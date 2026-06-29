@@ -1,0 +1,36 @@
+# Relay product brief
+
+**A solo developer should be able to leave several threads working, come back, and make one informed decision that moves the project forward.**
+
+Relay takes inspiration from T3 Code’s [project settings](https://github.com/pingdotgg/t3code/blob/main/docs/user/project-settings.md), [thread sidebar](https://github.com/pingdotgg/t3code/blob/main/docs/user/thread-sidebar.md) and [keyboard shortcuts](https://github.com/pingdotgg/t3code/blob/main/docs/user/keybindings.md), and from the visual workers in [Pixel Agents](https://github.com/pixel-agents-hq/pixel-agents). The office shows who owns the work. The list, quick search and inbox help a developer act across projects without reading every conversation.
+
+## One feature across four threads
+
+Start with a single agent and add teammates when work can proceed independently. For a passwordless sign-in rollout, a lead might divide responsibilities this way.
+
+| Owner | Assignment | What releases the next step |
+| --- | --- | --- |
+| Backend | Define the session contract | Developer chooses an expiry policy and accepts the design |
+| Frontend | Connect the sign-in form | Backend hands off the contract and relevant files |
+| QA | Exercise sign-in, expiry and revocation | Both implementations are available in the test checkout |
+| Lead | Review results and integration risks | The assigned workers return their findings |
+
+Make the contract a separate prerequisite if the frontend can start before implementation finishes. Use a shared checkout for tightly coupled edits or isolated worktrees for independent changes. A handoff shares information. The developer still needs to integrate separate branches before end-to-end tests can exercise the combined result.
+
+## Design decisions
+
+- **Keep context deliberate.** The project brief holds shared constraints. Agent instructions define recurring responsibilities. Templates reuse acceptance criteria. Peer messages carry specific evidence, and a decision or finding links back to its source.
+- **Make authority explicit.** Agents handle routine choices and ask peers for clarification. The lead can delegate within the configured team limit. The developer handles permissions, consequential decisions and requested reviews. The model still has to recognize when a choice merits escalation.
+- **Keep preferences separate from execution.** Display names, pins, shortcuts, layout, drafts and templates stay in the browser. Project and agent defaults persist with the coordinator. Changing a theme or rearranging workers leaves assignments intact.
+- **Record evidence.** The coordinator stores project state and new events together. Stable operation keys, a single queue owner and turn IDs guard against duplicate execution. Uncertain work requires inspection after recovery. A successful turn is the agent’s report. Verification still depends on tests and review.
+
+## First substantial trial
+
+Use a disposable project with a feature spanning an interface, implementation and tests. Require review on the contract. Leave the office, work in another project, then return through **Overview**.
+
+1. Identify each owner, blocker and pending decision within one minute. Use **Cmd/Ctrl+K** to find the source of a shared finding.
+2. Inspect a peer question and its answer. Return a result for revision and check that its consumer waits for acceptance.
+3. Interrupt the runtime during a turn. Restart and check that completed tasks stay complete, uncertain work is visible and old approvals have expired.
+4. Review changes in each checkout, integrate the intended branches and run the project’s tests.
+
+Count manual relays, missed blockers, unnecessary escalations and duplicate starts. Target zero manual relays and duplicate starts. Use the results to prioritize better integration evidence, grouped decisions or a concise summary of changes since the last visit.

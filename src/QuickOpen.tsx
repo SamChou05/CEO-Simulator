@@ -1,0 +1,320 @@
+import { useState, useRef, useLayoutEffect, useDeferredValue } from 'react'
+import {
+  Activity,
+  ArrowRight,
+  BookOpenText,
+  CheckSquare2,
+  GitCompare,
+  Folder,
+  Inbox,
+  MessageSquare,
+  Search,
+  SlidersHorizontal,
+  Zap,
+  MessagesSquare,
+  Pin,
+  Plus,
+  type LucideIcon,
+} from 'lucide-react'
+import { Avatar } from './Avatar'
+import { label, status, statuses } from './model'
+import type { Panel, Project, Worker } from './types'
+import {
+  bindings,
+  commands,
+  displayKey,
+  shortcut,
+  type Command,
+  type Prefs,
+  type SavedView,
+} from './preferences'
+
+const filters = ['All', 'Agents', 'Tasks', 'Messages', 'Projects', 'Commands'] as const
+type Result = {
+  key: string
+  title: string
+  detail: string
+  group: string
+  source?: string
+  action: () => void
+  icon: LucideIcon
+  worker?: Worker
+  shortcut?: string
+  pin?: boolean
+}
+type Props = {
+  openSavedView: (view: SavedView) => void
+  projects: Project[]
+  active: Project
+  prefs: Prefs
+  run: (command: Command) => void
+  jump: (p: Project, panel?: Panel) => void
+  close: () => void
+}
+
+function preview(text: string, term: string) {
+  const start = Math.max(0, text.toLowerCase().indexOf(term) - 26)
+  return (start ? '…' : '') + text.slice(start, start + 150).replace(/\s+/g, ' ')
+}
+function search(
+  { projects, active, prefs, run, jump, openSavedView }: Props,
+  query: string,
+  section: string,
+) {
+  const q = query.trim().toLowerCase()
+  const terms = q.split(/\s+/)
+  const rows: (Result & { score: number })[] = []
+  function add(result: Result) {
+    if (section !== 'All' && section !== result.group) return
+    const title = result.title.toLowerCase()
+    const corpus = (title + ' ' + result.detail + ' ' + (result.source || '')).toLowerCase()
+    if (!terms.every((word) => corpus.includes(word))) return
+    const score =
+      (q ? (title === q ? 20 : title.startsWith(q) ? 15 : title.includes(q) ? 10 : 0) : 0) +
+      (result.pin ? 2 : 0)
+    rows.push({ ...result, score })
+  }
+  const actions = commands
+    .filter((k) => k !== 'palette')
+    .map((id): Result => ({
+      key: id,
+      title: bindings[id][0],
+      group: 'Commands',
+      detail: ['agent', 'task', 'brief', 'message', 'git'].includes(id) ? active.name : 'Workspace',
+      source: id,
+      icon:
+        id === 'settings'
+          ? SlidersHorizontal
+          : id === 'git'
+            ? GitCompare
+            : id === 'task' || id === 'agent'
+              ? Plus
+              : id === 'inbox'
+                ? Inbox
+                : id === 'message'
+                  ? MessagesSquare
+                  : Zap,
+      action: () => run(id),
+      shortcut: displayKey(shortcut(prefs, id)),
+    }))
+  for (const result of actions.slice(0, 5)) add(result)
+  for (const v of prefs.savedViews)
+    add({
+      key: v.id,
+      title: v.name,
+      detail: 'Saved view · ' + v.page,
+      group: 'Commands',
+      icon: CheckSquare2,
+      source: v.filter + ' ' + v.query,
+      action: () => openSavedView(v),
+    })
+  for (const p of projects) {
+    const view = prefs.projectViews[p.id]
+    const project = p.name + (p.demo ? ' · Demo' : '')
+    add({
+      key: p.id,
+      group: 'Projects',
+      title: p.name,
+      detail: p.demo ? 'Example project' : p.cwd || p.branch,
+      action: () => jump(p),
+      icon: Folder,
+      pin: view?.pin,
+    })
+    for (const w of p.workers) {
+      if (w.archived && !q) continue
+      add({
+        key: w.id,
+        group: 'Agents',
+        title: w.name,
+        detail: project + ' · ' + w.role + ' · ' + (w.archived ? 'Archived' : statuses[status(p, w)]),
+        icon: Activity,
+        worker: w,
+        action: () => jump(p, { kind: 'thread', id: w.id }),
+        source: w.branch,
+        pin: view?.pins?.includes(w.id),
+      })
+    }
+    if (!q && section === 'All') continue
+    for (const i of p.issues) {
+      if (!q && i.closed) continue
+      add({
+        key: i.id,
+        group: 'Inbox',
+        title: i.title,
+        detail: project + ' · ' + label(p, i.worker),
+        source: [i.reason, i.closed].join(' '),
+        icon: Inbox,
+        action: () => jump(p, { kind: 'issue', id: i.id }),
+      })
+    }
+    for (const t of p.tasks.slice().reverse()) {
+      add({
+        key: t.id,
+        group: 'Tasks',
+        title: t.title,
+        detail: project + ' · ' + label(p, t.worker) + ' · ' + t.status,
+        source: [t.context, t.files, t.expected, t.result].join(' '),
+        icon: CheckSquare2,
+        action: () => jump(p, { kind: 'task', id: t.id }),
+      })
+    }
+    for (const [key, text] of Object.entries(p.brief || {}))
+      if (text)
+        add({
+          key: p.id + key,
+          group: 'Brief',
+          title: preview(text, terms[0]),
+          detail: project + ' · ' + key,
+          source: text,
+          icon: BookOpenText,
+          action: () => jump(p, { kind: 'brief' }),
+        })
+    for (const n of p.notes)
+      add({
+        key: n.id,
+        group: 'Brief',
+        title: preview(n.text, terms[0]),
+        detail: project + ' · ' + (n.decision ? 'Decision' : 'Finding'),
+        source: n.text,
+        icon: BookOpenText,
+        action: () => jump(p, { kind: 'brief', id: n.id }),
+      })
+    for (const m of p.messages)
+      add({
+        key: m.id,
+        group: 'Messages',
+        title: preview(m.text, terms[0]),
+        detail: project + ' · ' + label(p, m.from) + ' → ' + label(p, m.to),
+        source: [m.text, m.remaining, m.files, m.result, m.kind].join(' '),
+        icon: MessageSquare,
+        action: () => jump(p, { kind: 'message', id: m.id }),
+      })
+    if (q && (section === 'All' || section === 'Messages')) {
+      for (const w of p.workers) {
+        let matches = 0
+        for (let i = w.chat.length - 1; i >= 0 && matches < 10; i--) {
+          const c = w.chat[i]
+          if (c.role === 'peer' || !terms.every((word) => c.text.toLowerCase().includes(word))) continue
+          matches++
+          add({
+            key: w.id + c.id,
+            group: 'Messages',
+            title: preview(c.text, terms[0]),
+            detail: project + ' · ' + w.name + ' · Chat',
+            source: c.text,
+            icon: MessageSquare,
+            action: () => jump(p, { kind: 'thread', id: w.id, source: c.id }),
+          })
+        }
+      }
+    }
+  }
+  for (const result of actions.slice(5)) add(result)
+  return rows.sort((a, b) => b.score - a.score).slice(0, 75)
+}
+
+export function QuickOpen(props: Props) {
+  const [query, setQuery] = useState('')
+  const [section, select] = useState<string>('All')
+  const [idx, setIdx] = useState(0)
+  const input = useRef<HTMLInputElement>(null)
+  const list = useRef<HTMLDivElement>(null)
+  const value = useDeferredValue(query)
+  const results = search(props, value, section)
+  const selected = Math.min(idx, Math.max(0, results.length - 1))
+  useLayoutEffect(() => {
+    list.current?.children[selected]?.scrollIntoView({ block: 'nearest' })
+  }, [selected, value, section])
+  return (
+    <div
+      className="shade palette-shade"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) props.close()
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault()
+          if (results.length)
+            setIdx((selected + (e.key === 'ArrowDown' ? 1 : -1) + results.length) % results.length)
+        } else if (e.key === 'Enter' && e.target === input.current) {
+          e.preventDefault()
+          const rows = value === query ? results : search(props, query, section)
+          rows[selected]?.action()
+        }
+      }}
+    >
+      <section className="palette" role="dialog" aria-label="Quick search" aria-modal="true">
+        <div className="quick-input">
+          <Search size={19} />
+          <input
+            autoFocus
+            ref={input}
+            role="combobox"
+            aria-expanded
+            aria-label="Search workspace"
+            aria-controls="quick-results"
+            aria-activedescendant={results.length ? 'quick-' + selected : undefined}
+            value={query}
+            placeholder="Search projects, agents, tasks, or commands…"
+            onChange={(e) => {
+              setQuery(e.target.value)
+              setIdx(0)
+            }}
+          />
+          <button onClick={props.close}>
+            <kbd>Esc</kbd>
+          </button>
+        </div>
+        <div className="quick-filters">
+          {filters.map((name) => (
+            <button
+              key={name}
+              aria-pressed={section === name}
+              onClick={() => {
+                select(name)
+                setIdx(0)
+                input.current?.focus()
+              }}
+            >
+              {name}
+            </button>
+          ))}
+        </div>
+        <div ref={list} role="listbox" id="quick-results">
+          {results.map(({ key, title, detail, icon: Icon, worker, action, group, shortcut, pin }, i) => (
+            <button
+              role="option"
+              id={'quick-' + i}
+              key={group + key}
+              aria-selected={i === selected}
+              onClick={action}
+              onMouseMove={() => setIdx(i)}
+            >
+              <div className="quick-symbol">
+                {worker ? <Avatar size={28} skin={worker.skin} /> : <Icon size={17} />}
+              </div>
+              <div className="quick-text">
+                <strong>{title}</strong>
+                <small>{detail}</small>
+              </div>
+              {pin && <Pin size={13} />}
+              {shortcut ? <kbd>{shortcut}</kbd> : <small>{group}</small>}
+            </button>
+          ))}
+          {!results.length && <div className="blank">No matches. Try another name or phrase.</div>}
+        </div>
+        <div className="quick-footer">
+          <span>
+            <kbd>↑</kbd> <kbd>↓</kbd> Navigate
+          </span>
+          <span>
+            <kbd>↵</kbd> Open
+          </span>
+          <button onClick={() => props.run('settings')}>
+            Settings <ArrowRight size={13} />
+          </button>
+        </div>
+      </section>
+    </div>
+  )
+}

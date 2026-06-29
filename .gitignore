@@ -1,0 +1,12 @@
+node_modules/
+dist/
+*.log
+.env*
+.DS_Store
+.relay/
+*.sqlite
+*.sqlite-*
+*.sqlite.lock*
+coverage/
+playwright-report/
+test-results/

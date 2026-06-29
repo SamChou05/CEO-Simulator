@@ -1,0 +1,771 @@
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import '@fontsource-variable/inter/index.css'
+import './style.css'
+import {
+  Activity,
+  ArrowLeft,
+  BookOpen,
+  Pause,
+  Play,
+  Search,
+  GitCompare,
+  Folder,
+  FolderOpen,
+  FolderPlus,
+  GitBranch,
+  Inbox,
+  LayoutGrid,
+  List,
+  ListChecks,
+  MessagesSquare,
+  PanelLeft,
+  PanelRight,
+  Plus,
+  Minimize2,
+  Settings,
+  SquareTerminal,
+  WifiOff,
+  X,
+  Armchair,
+  TriangleAlert,
+} from 'lucide-react'
+import { Office } from './Office'
+import { Feed, Work, titles } from './Work'
+import type { Page, Go, Nav } from './Work'
+import { Details } from './Details'
+import type { Snapshot, Panel, Action, Log, Project } from './types'
+const Git = lazy(() => import('./Git').then((module) => ({ default: module.Git })))
+import { QuickOpen } from './QuickOpen'
+const PreferencesPanel = lazy(() =>
+  import('./PreferencesPanel').then((module) => ({ default: module.PreferencesPanel })),
+)
+import { ProjectTree, ResizeHandle } from './ProjectTree'
+import {
+  chord,
+  commands,
+  displayKey,
+  shortcut,
+  useSettings,
+  type SavedView,
+  type Command,
+} from './preferences'
+import './workspace.css'
+import './themes.css'
+
+const pages = [
+  ['overview', LayoutGrid],
+  ['inbox', Inbox],
+  ['tasks', ListChecks],
+  ['messages', MessagesSquare],
+  ['activity', Activity],
+] as const
+type Frame = Panel & { project: string }
+async function request(type: string, project: string, data: Record<string, unknown> = {}) {
+  const response = await fetch('/api/action', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...data, type, project, key: crypto.randomUUID() }),
+  })
+  const json = await response.json()
+  if (!response.ok) throw new Error(json.error || 'Request failed')
+  return json.result
+}
+function Repo({
+  close,
+  openProject,
+  act,
+}: {
+  close: () => void
+  openProject: (id: string) => void
+  act: Action
+}) {
+  const [cwd, setCwd] = useState(''),
+    [base, setBase] = useState(''),
+    [busy, setBusy] = useState(false)
+  useEffect(() => {
+    fetch('/api/cwd')
+      .then((r) => r.json())
+      .then((x) => setBase(x.cwd))
+      .catch(() => {})
+  }, [])
+  return (
+    <form
+      className="utility"
+      onSubmit={async (e) => {
+        e.preventDefault()
+        setBusy(true)
+        try {
+          const key = await act('open', { cwd })
+          openProject(key)
+        } catch {
+        } finally {
+          setBusy(false)
+        }
+      }}
+    >
+      <h2>
+        <FolderOpen size={20} />
+        Open repository
+        <button type="button" className="icon-btn" onClick={close}>
+          <X size={18} />
+        </button>
+      </h2>
+      <p>Open a local Git repository. You can import existing Codex threads or start with a new agent.</p>
+      <label>
+        Repository path
+        <input
+          autoFocus
+          placeholder="~/Projects/my-app"
+          value={cwd}
+          onChange={(e) => setCwd(e.target.value)}
+          required
+        />
+      </label>
+      {base && (
+        <button className="quick-path" type="button" onClick={() => setCwd(base)}>
+          <Folder size={17} />
+          Use current folder<small>{base}</small>
+        </button>
+      )}
+      <div className="ends">
+        <button className="btn" type="button" onClick={close}>
+          Cancel
+        </button>
+        <button disabled={!cwd.trim() || busy} className="btn primary">
+          {busy ? 'Opening…' : 'Open repository'}
+        </button>
+      </div>
+    </form>
+  )
+}
+function App() {
+  const ui = useSettings()
+  const { prefs, update: setPrefs } = ui
+  const [requested, setRequested] = useState<SavedView>()
+  const [searching, setSearching] = useState(false)
+  const [focusMode, setFocusMode] = useState(false)
+  const [width, setWidth] = useState(window.innerWidth)
+  const [s, setSnapshot] = useState<Snapshot>()
+  const [disconnected, setDisconnected] = useState(false)
+  const [selected, setSelected] = useState(() => localStorage.getItem('relay:project') || 'demo')
+  const [page, setPage] = useState<Page>(() =>
+    prefs.start !== 'last'
+      ? prefs.start
+      : (localStorage.getItem('relay:view') || (window.innerWidth < 700 ? 'list' : 'office')) === 'list'
+        ? 'list'
+        : 'office',
+  )
+  const [sidebar, setSidebar] = useState(() => window.innerWidth >= 1010 && prefs.sidebar !== false)
+  const [feed, setFeed] = useState(() => window.innerWidth >= 1240 && prefs.feed !== false)
+  const [panels, setPanels] = useState<Frame[]>([])
+  const [toast, setToast] = useState('')
+  const [history, setHistory] = useState<Record<string, Log[]>>({})
+
+  const [, update] = useState(0)
+  const alertsSeen = useRef<Set<string> | null>(null)
+  const timer = useRef<number>(undefined)
+  const serial = useRef(0)
+  const projects = (s?.projects || [])
+    .map((x) => {
+      const name = prefs.projectViews[x.id]?.label
+      return name ? { ...x, name } : x
+    })
+    .sort(
+      (a, b) =>
+        Number(!!prefs.projectViews[b.id]?.pin) - Number(!!prefs.projectViews[a.id]?.pin) ||
+        Number(!!a.demo) - Number(!!b.demo),
+    )
+  const real = projects.filter((x) => !x.demo)
+  const all = real.length ? real : projects
+  const available = page === 'office' || page === 'list' ? projects : all
+  const p = available.find((v) => v.id === selected) || available[0]
+  const current = panels.at(-1)
+  const contextual = projects.find((v) => v.id === current?.project) || p
+  const openIssues = all.flatMap((x) => x.issues.filter((i) => !i.closed))
+  function notify(text: string) {
+    clearTimeout(timer.current)
+    setToast(text)
+    timer.current = window.setTimeout(() => setToast(''), 4800)
+  }
+  useEffect(() => {
+    const es = new EventSource('/api/events')
+    es.onmessage = (e) => {
+      serial.current++
+      setSnapshot(JSON.parse(e.data))
+      setDisconnected(false)
+    }
+    es.onerror = () => setDisconnected(true)
+    const clock = setInterval(() => update((x) => x + 1), 20000)
+    const resize = () => {
+      setWidth(window.innerWidth)
+      if (window.innerWidth < 1010) setSidebar(false)
+      if (window.innerWidth < 1240) setFeed(false)
+    }
+    window.addEventListener('resize', resize)
+    return () => {
+      es.close()
+      clearInterval(clock)
+      window.removeEventListener('resize', resize)
+    }
+  }, [])
+  useEffect(() => {
+    document.title =
+      (openIssues.length ? '(' + openIssues.length + ') ' : '') + (p?.name || 'Office') + ' · Relay'
+  }, [openIssues.length, p?.name])
+  useEffect(() => {
+    if (!s) return
+    const ids = new Set<string>()
+    for (const project of s.projects.filter((x) => !x.demo))
+      for (const i of project.issues.filter((x) => !x.closed)) {
+        ids.add(i.id)
+        if (
+          !alertsSeen.current ||
+          alertsSeen.current.has(i.id) ||
+          localStorage.getItem('relay:alerts') !== 'on'
+        )
+          continue
+        if ('Notification' in window && Notification.permission === 'granted') {
+          try {
+            const notice = new Notification(project.name + ' needs your input', { body: i.title, tag: i.id })
+            notice.onclick = () => {
+              window.focus()
+              choose(project.id)
+              setPanels([{ kind: 'issue', project: project.id, id: i.id }])
+              notice.close()
+            }
+          } catch {
+            /* The in-app inbox stays available without desktop notifications. */
+          }
+        }
+      }
+    alertsSeen.current = ids
+  }, [s])
+  useEffect(() => {
+    if (!s || !['activity', 'overview'].includes(page)) return
+    let ignore = false
+    for (const a of all)
+      request('history', a.id)
+        .then((events) => {
+          if (!ignore) setHistory((x) => ({ ...x, [a.id]: events }))
+        })
+        .catch((e) => notify(e.message))
+    return () => {
+      ignore = true
+    }
+  }, [page, selected, !!s])
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing || !s || !p) return
+      if (e.key === 'Escape') {
+        if (searching) setSearching(false)
+        else if (current) setPanels((stack) => stack.slice(0, -1))
+        else if (focusMode) setFocusMode(false)
+        else if (width < 1010 && sidebar) setSidebar(false)
+        else if (width < 1240) setFeed(false)
+        return
+      }
+      const combo = chord(e)
+      if (!combo) return
+      const action = commands.find((k) => shortcut(prefs, k) === combo)
+      if (!action) return
+      if (action === 'palette') {
+        e.preventDefault()
+        setSearching(!searching)
+        return
+      }
+      if (searching || (current && !['thread', 'brief'].includes(current.kind))) return
+      e.preventDefault()
+      run(action)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  })
+  if (!s || !p || !contextual)
+    return (
+      <div className="loading">
+        <img width="34" src="/relay.svg" />
+        {disconnected ? 'Reconnecting to Relay…' : 'Opening Relay…'}
+      </div>
+    )
+  const actionFor =
+    (project: string): Action =>
+    async (type, data) => {
+      try {
+        const result = await request(type, project, data)
+        if (!['history', 'listThreads', 'changes', 'diff'].includes(type)) {
+          const before = serial.current
+          const next = await fetch('/api/state', { cache: 'no-store' }).then((r) => r.json())
+          if (serial.current === before) {
+            serial.current++
+            setSnapshot(next)
+          }
+        }
+        return result
+      } catch (e) {
+        if (!['changes', 'diff'].includes(type)) notify((e as Error).message)
+        throw e
+      }
+    }
+  const act = actionFor(p.id)
+  const go: Go = (panel, project = p) => {
+    setPanels([{ ...panel, project: project.id }])
+    if (project.id !== p.id && local && ['thread', 'brief'].includes(panel.kind)) choose(project.id)
+    if (window.innerWidth < 1240) setFeed(false)
+    if (window.innerWidth < 1010) setSidebar(false)
+  }
+  const open = (panel: Panel) =>
+    setPanels((stack) => [...stack.slice(-8), { ...panel, project: contextual.id }])
+  const close = () => setPanels([])
+  const local = page === 'list' || page === 'office'
+  const choose = (id: string) => {
+    setSelected(id)
+    localStorage.setItem('relay:project', id)
+    if (prefs.projectViews[id]?.collapsed) ui.view(id, { collapsed: false })
+  }
+  const nav: Nav = (next, project) => {
+    close()
+    setRequested(undefined)
+    setPage(next)
+    if (project) choose(project.id)
+    else if (!['office', 'list'].includes(next) && p.demo && real.length) choose(real[0].id)
+    if (window.innerWidth < 1010) setSidebar(false)
+    if (window.innerWidth < 1240) setFeed(false)
+    if (next === 'office' || next === 'list') localStorage.setItem('relay:view', next)
+  }
+  const openSavedView = (view: SavedView) => {
+    setSearching(false)
+    nav(view.page)
+    setRequested({ ...view })
+  }
+  const openProject = (id: string) => {
+    choose(id)
+    nav('office')
+  }
+  const newKind = page === 'overview' ? 'repo' : page === 'messages' ? 'message' : 'task'
+  const newItem = () => {
+    if (newKind !== 'repo' && !local && real.length > 1) go({ kind: 'choose', tab: newKind })
+    else go({ kind: newKind !== 'repo' && !p.workers.some((w) => !w.archived) ? 'worker' : newKind })
+  }
+  const toggleSidebar = () => {
+    setFocusMode(false)
+    const value = focusMode || !sidebar
+    setSidebar(value)
+    if (width >= 1010) setPrefs({ sidebar: value })
+  }
+  const docked = prefs.dock && width >= 1120 && ['brief', 'thread'].includes(current?.kind || '')
+  const toggleFeed = () => {
+    setFocusMode(false)
+    if (docked) close()
+    const value = focusMode || docked || !feed
+    setFeed(value)
+    if (width >= 1240) setPrefs({ feed: value })
+  }
+  const jump = (project: Project, panel?: Panel) => {
+    setSearching(false)
+    if (!panel) {
+      nav(local ? page : 'office', project)
+      return
+    }
+    choose(project.id)
+    if (!local && (project.demo || ['thread', 'brief'].includes(panel.kind))) setPage('office')
+    go(panel, project)
+  }
+  const run = (key: Command) => {
+    setSearching(false)
+    switch (key) {
+      case 'sidebar':
+        toggleSidebar()
+        break
+      case 'feed':
+        if (!local) nav('office')
+        toggleFeed()
+        break
+      case 'focus':
+        setFocusMode(!focusMode)
+        break
+      case 'workspace':
+        go({ kind: 'settings', tab: 'workspace' }, contextual)
+        break
+      case 'overview':
+      case 'messages':
+      case 'activity':
+      case 'tasks':
+      case 'inbox':
+        nav(key)
+        break
+      case 'next': {
+        const next = all
+          .flatMap((project) => project.issues.filter((i) => !i.closed).map((issue) => ({ project, issue })))
+          .sort((a, b) => a.issue.at - b.issue.at)[0]
+        if (next) jump(next.project, { kind: 'issue', id: next.issue.id })
+        else nav('inbox')
+        break
+      }
+      case 'list':
+        nav(page === 'office' ? 'list' : 'office')
+        break
+      case 'theme':
+        setPrefs({ theme: ui.theme === 'dark' ? 'light' : 'dark' })
+        break
+      case 'task':
+      case 'message':
+        if (!contextual.workers.some((w) => !w.archived)) go({ kind: 'worker' }, contextual)
+        else
+          go(
+            {
+              kind: key,
+              worker: key === 'task' && current?.kind === 'thread' ? current.id : undefined,
+              source: key === 'message' && current?.kind === 'thread' ? current.id : undefined,
+            },
+            contextual,
+          )
+        break
+      case 'agent':
+        go({ kind: 'worker' }, contextual)
+        break
+      case 'git':
+        go({ kind: 'git', worker: current?.kind === 'thread' ? current.id : undefined }, contextual)
+        break
+      case 'palette':
+        setSearching(true)
+        break
+      default:
+        go({ kind: key }, contextual)
+    }
+  }
+  const back = () => setPanels((x) => x.slice(0, -1))
+  const modal = (panel: Frame, index: number) => {
+    const drawer = ['thread', 'brief'].includes(panel.kind)
+    const depth = index + 1
+    const detail = { p: contextual, snapshot: s, panel, act: actionFor(contextual.id), open, close }
+    const dock = drawer && docked && depth === panels.length
+    return (
+      <div
+        key={[index, panel.project, panel.kind, panel.id, panel.tab].join('-')}
+        className={'shade ' + (drawer ? 'drawer ' : '') + (dock ? 'docked ' : '') + 'panel-' + panel.kind}
+        style={{ display: depth === panels.length ? 'flex' : 'none' }}
+        onMouseDown={(e) => {
+          if (e.target === e.currentTarget) close()
+        }}
+      >
+        <div className="modal" role="dialog" aria-label={panel.kind} aria-modal={!dock}>
+          {dock && <ResizeHandle ui={ui} side="chat" />}
+          {index > 0 && (
+            <button className="back" onClick={back}>
+              <ArrowLeft size={14} />
+              Back
+            </button>
+          )}
+          <Suspense fallback={<div className="blank">Opening…</div>}>
+            {panel.kind === 'choose' ? (
+              <div className="utility">
+                <h2>
+                  Choose a project
+                  <button className="icon-btn" onClick={close}>
+                    <X size={18} />
+                  </button>
+                </h2>
+                {real.map((project) => (
+                  <button
+                    className="quick-path"
+                    key={project.id}
+                    onClick={() => {
+                      choose(project.id)
+                      go({ kind: project.workers.some((w) => !w.archived) ? panel.tab! : 'worker' }, project)
+                    }}
+                  >
+                    <Folder size={16} />
+                    {project.name}
+                    <small>{project.cwd}</small>
+                  </button>
+                ))}
+              </div>
+            ) : panel.kind === 'repo' ? (
+              <Repo openProject={openProject} act={act} close={close} />
+            ) : panel.kind === 'settings' ? (
+              <PreferencesPanel
+                {...detail}
+                ui={ui}
+                s={s}
+                initial={panel.tab}
+                originalName={s.projects.find((x) => x.id === contextual.id)!.name}
+                close={index ? back : close}
+              />
+            ) : panel.kind === 'git' ? (
+              <Git {...detail} />
+            ) : panel.kind === 'event' ? (
+              <div className="utility">
+                <h2>
+                  Activity
+                  <button className="icon-btn" onClick={close}>
+                    <X size={18} />
+                  </button>
+                </h2>
+                {
+                  [...contextual.events, ...(history[contextual.id] || [])].find((e) => e.id === panel.id)
+                    ?.text
+                }
+              </div>
+            ) : (
+              <Details {...detail} />
+            )}
+          </Suspense>
+        </div>
+      </div>
+    )
+  }
+  const online = s.online && s.signedIn && !disconnected
+  return (
+    <div className="app">
+      {sidebar && !focusMode && (
+        <>
+          <div className="nav-shade" onClick={() => setSidebar(false)} />
+          <aside className="sidebar">
+            <div className="brand">
+              <img src="/relay.svg" width={30} height={30} />
+              Relay
+              <button className="icon-btn" onClick={toggleSidebar} title="Hide sidebar">
+                <PanelLeft size={17} />
+              </button>
+            </div>
+            <button className="open-search" onClick={() => setSearching(true)}>
+              <Search size={16} />
+              Quick search{shortcut(prefs, 'palette') && <kbd>{displayKey(shortcut(prefs, 'palette'))}</kbd>}
+            </button>
+            <nav>
+              {pages.map(([id, Icon]) => (
+                <button key={id} className={page === id ? 'selected' : ''} onClick={() => nav(id)}>
+                  <Icon size={17} />
+                  {titles[id]}
+                  {id === 'inbox' && !!openIssues.length && <em>{openIssues.length}</em>}
+                </button>
+              ))}
+            </nav>
+            <div className="projects-title">
+              Projects
+              <button title="Open repository" className="icon-btn" onClick={() => go({ kind: 'repo' })}>
+                <Plus size={17} />
+              </button>
+            </div>
+            <ProjectTree
+              projects={projects}
+              current={p}
+              page={page}
+              go={go}
+              nav={nav}
+              ui={ui}
+              active={current?.kind === 'thread' ? current.id : undefined}
+            />
+            <ResizeHandle ui={ui} side="sidebar" />
+            <div className="side-bottom">
+              <button onClick={() => go({ kind: 'repo' })}>
+                <FolderPlus size={17} />
+                Open repository
+              </button>
+              <button onClick={() => go({ kind: 'settings' })}>
+                <Settings size={17} />
+                Settings
+              </button>
+              <button className="connection" onClick={() => go({ kind: 'settings', tab: 'account' })}>
+                <SquareTerminal size={16} />
+                {online ? 'Codex connected' : 'Codex offline'}
+                <i className={'dot ' + (online ? 'working' : 'blocked')} />
+              </button>
+            </div>
+          </aside>
+        </>
+      )}
+      <main>
+        <header>
+          {(!sidebar || focusMode) && (
+            <button className="icon-btn" title="Show sidebar" onClick={toggleSidebar}>
+              <PanelLeft size={18} />
+            </button>
+          )}
+          {(!sidebar || focusMode) && (
+            <button className="icon-btn search-short" onClick={() => setSearching(true)} title="Quick search">
+              <Search size={17} />
+            </button>
+          )}
+          {(!sidebar || focusMode) && !!openIssues.length && page !== 'inbox' && (
+            <button
+              className="shortcut-inbox"
+              title="Open inbox"
+              aria-label={
+                'Open inbox · ' + openIssues.length + (openIssues.length === 1 ? ' decision' : ' decisions')
+              }
+              onClick={() => nav('inbox')}
+            >
+              <em>{openIssues.length}</em>
+            </button>
+          )}
+          <h1 title={local ? p.cwd : undefined}>{local ? p.name : titles[page]}</h1>
+          {local ? (
+            <>
+              <span className="branch">
+                <GitBranch size={14} />
+                {p.branch}
+              </span>
+              <b className="vr" />
+              <button className="brief-btn" onClick={() => go({ kind: 'brief' })} title="Project brief">
+                <BookOpen size={16} />
+                <span>Project brief</span>
+              </button>
+            </>
+          ) : (
+            <span className="branch">
+              {p.demo ? 'Demo' : all.length + ' ' + (all.length === 1 ? 'project' : 'projects')}
+            </span>
+          )}
+          <div className="spacer" />
+          {local && (
+            <button
+              className="brief-btn git-entry"
+              title="Review Git changes"
+              onClick={() => go({ kind: 'git' })}
+            >
+              <GitCompare size={16} />
+              <span>Changes</span>
+            </button>
+          )}
+          {focusMode && (
+            <button className="icon-btn" title="Leave focus mode" onClick={() => setFocusMode(false)}>
+              <Minimize2 size={16} />
+            </button>
+          )}
+          {local && (
+            <div className="seg view">
+              <button
+                title="Office"
+                className={page === 'office' ? 'chosen' : ''}
+                onClick={() => nav('office')}
+              >
+                <Armchair size={16} />
+                <span>Office</span>
+              </button>
+              <button title="List" className={page === 'list' ? 'chosen' : ''} onClick={() => nav('list')}>
+                <List size={16} />
+                <span>List</span>
+              </button>
+            </div>
+          )}
+          {local && !p.demo && (
+            <button
+              className="icon-btn"
+              title={p.paused ? 'Resume project queue' : 'Pause new assignments and deliveries'}
+              onClick={() => act('pause', { paused: !p.paused }).catch(() => {})}
+            >
+              {p.paused ? <Play size={17} /> : <Pause size={17} />}
+            </button>
+          )}
+          <button
+            className="btn primary new"
+            title={
+              page === 'overview'
+                ? 'Open repository'
+                : (local || real.length <= 1) && !p.workers.some((w) => !w.archived)
+                  ? 'Add agent'
+                  : page === 'messages'
+                    ? 'New message'
+                    : 'New task'
+            }
+            onClick={newItem}
+          >
+            <Plus size={17} />
+            <span>
+              {page === 'overview'
+                ? 'Open repository'
+                : (local || real.length <= 1) && !p.workers.some((w) => !w.archived)
+                  ? 'Add agent'
+                  : page === 'messages'
+                    ? 'New message'
+                    : 'New task'}
+            </span>
+          </button>
+          {local && (
+            <button
+              className={'icon-btn toggle-feed ' + (feed && !focusMode && !docked ? 'on' : '')}
+              onClick={toggleFeed}
+              title="Toggle activity"
+              aria-pressed={feed && !focusMode && !docked}
+            >
+              <PanelRight size={18} />
+            </button>
+          )}
+        </header>
+        {ui.unsaved && (
+          <div className="offline" role="alert">
+            Browser storage is full or unavailable. Workspace preferences may be lost on reload.
+          </div>
+        )}
+        {(disconnected || (!online && !p.demo)) && (
+          <div className="offline">
+            <WifiOff size={16} />
+            {disconnected
+              ? 'Connection lost. Reconnecting…'
+              : 'Codex is offline. Assignments will stay queued.'}
+            <button onClick={() => act('reconnect').catch(() => {})}>Reconnect</button>
+          </div>
+        )}
+        {p.paused && (
+          <div className="offline">
+            New assignments and messages are paused in {p.name}. Active turns continue.
+            <button onClick={() => act('pause', { paused: false }).catch(() => {})}>Resume queue</button>
+          </div>
+        )}
+        <div className="desk-space">
+          {page === 'office' ? (
+            <Office
+              key={p.id}
+              p={p}
+              open={go}
+              act={act}
+              ui={ui}
+              focusMode={focusMode}
+              toggleFocus={() => setFocusMode(!focusMode)}
+            />
+          ) : (
+            <Work
+              ui={ui}
+              requested={requested}
+              key={page + p.id}
+              page={page}
+              projects={all}
+              p={p}
+              nav={nav}
+              go={go}
+              history={history}
+            />
+          )}
+          {local && feed && !focusMode && !docked && (
+            <>
+              <div className="feed-shade" onClick={() => setFeed(false)} />
+              <Feed p={p} go={go} nav={nav} />
+            </>
+          )}
+        </div>
+      </main>
+      {panels.map(modal)}
+      {searching && (
+        <QuickOpen
+          openSavedView={openSavedView}
+          projects={projects.filter((x) => !x.demo || p.demo || prefs.showDemo)}
+          active={contextual}
+          prefs={prefs}
+          run={run}
+          jump={jump}
+          close={() => setSearching(false)}
+        />
+      )}
+      {toast && (
+        <button className="toast" role="alert" onClick={() => setToast('')}>
+          <TriangleAlert size={17} />
+          {toast}
+          <X size={14} />
+        </button>
+      )}
+    </div>
+  )
+}
+createRoot(document.getElementById('root')!).render(<App />)
