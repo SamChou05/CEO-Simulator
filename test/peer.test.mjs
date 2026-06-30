@@ -21,7 +21,9 @@ for (const scenario of ['failed turn', 'restart', 'failed dedicated delivery']) 
   test('unanswered peer question survives a ' + scenario, async (t) => {
     const db = new Store(':memory:')
     t.after(() => db.close())
-    let c = new Coordinator(db, client())
+    let c = new Coordinator(db, client(), undefined, {
+      observeCheckout: () => ({ branch: 'mock', dirty: false }),
+    })
     const project = await c.action({ type: 'open', key: id(), cwd: process.cwd() })
     const act = (type, data) => c.action({ type, project, key: id(), ...data })
     const sender = await act('worker', { name: 'UI', role: 'Frontend' })
@@ -40,7 +42,9 @@ for (const scenario of ['failed turn', 'restart', 'failed dedicated delivery']) 
     assert.equal(p.tasks[0].status, 'waiting')
 
     if (scenario === 'restart') {
-      c = new Coordinator(db, client())
+      c = new Coordinator(db, client(), undefined, {
+        observeCheckout: () => ({ branch: 'mock', dirty: false }),
+      })
       p = c.projects.find((x) => x.id === project)
     } else await c.finish(p, b, { status: 'failed' })
 

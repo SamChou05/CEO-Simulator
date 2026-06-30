@@ -1,6 +1,26 @@
+import { launchMission } from './missions/index.mjs'
+import { readers, presentProject } from './workspace-tools.mjs'
+import {
+  canStartTurn,
+  tagUsageMessage,
+  usageAction,
+  usageEnded,
+  usageEvent,
+  usageGate,
+  usageStarted,
+} from './usage/index.mjs'
 import { id, makeProject } from './store.mjs'
 import { demo, demoChanges, demoDiff } from './demo.mjs'
 import { changes, diff, createWorktree, verifyCheckout, dispatchBranches } from './git.mjs'
+import {
+  attemptOf,
+  codeDependencies,
+  endAttempt,
+  observe,
+  recordAttempt,
+  targetIssue,
+  verifyHandoff,
+} from './handoffs.mjs'
 import { input, options, tools, toolResult, contextEntries } from './codex.mjs'
 import { execFileSync } from 'node:child_process'
 import { realpathSync, statSync } from 'node:fs'
@@ -92,6 +112,8 @@ const resultOf = (t) =>
 function schedule(p) {
   for (const t of p.tasks) {
     if (['queued', 'waiting'].includes(t.status)) {
+      const run = t.codeDeps?.length && owner(p, t.worker).run
+      const checking = run?.checking && run.task === t.id
       const waitingOnPeer = t.peer && waiting(p, t.worker).some((m) => m.task === t.id)
       const satisfied = t.deps.every((k) => {
         const dep = task(p, k)
@@ -99,8 +121,8 @@ function schedule(p) {
         // children must still receive the cancellation in its final report.
         return dep.status === 'completed' || (dep.parent === t.id && dep.status === 'cancelled')
       })
-      t.status = !waitingOnPeer && satisfied ? 'queued' : 'waiting'
-    }
+      t.status = !waitingOnPeer && satisfied && !checking && !t.waitReason ? 'queued' : 'waiting'
+    } else delete t.waitReason
   }
 }
 
@@ -154,19 +176,21 @@ function repository(path) {
   return { cwd, branch, name: basename(cwd) }
 }
 export class Coordinator {
-  constructor(store, client, changed = () => {}, { worktreeRoot } = {}) {
+  constructor(store, client, changed = () => {}, { worktreeRoot, observeCheckout = observe } = {}) {
     this.store = store
     this.client = client
     this.changed = changed
     this.loaded = new Set()
     this.inflight = new Map()
     this.worktreeRoot = worktreeRoot
+    this.observeCheckout = observeCheckout
     this.preparing = new Map()
     this.pendingTools = new Map()
     this.accepting = new WeakMap()
     this.patches = new Map()
     this.archiving = new Set()
     this.projects = store.load()
+    for (const p of this.projects) for (const w of p.workers) if (w.run) usageEnded(p, w, null)
     if (!this.projects.length) this.reset()
     this.recover('The workspace restarted during this turn. Check the last changes before resuming.')
     client.on('ready', () => {
@@ -209,7 +233,7 @@ export class Coordinator {
       error: this.connectionError,
       models: this.client.models,
       defaultModel: this.client.accountDefault,
-      projects: this.projects.map(({ calls, ...p }) => p),
+      projects: this.projects.map(presentProject),
     }
   }
   save(p, ...events) {
@@ -225,7 +249,11 @@ export class Coordinator {
   recover(why) {
     for (const p of this.projects.filter((p) => !p.demo)) {
       for (const w of p.workers) {
-        if (w.run) this.fail(p, w, why, 'interrupted')
+        if (w.run?.checking) {
+          // Verification precedes any turn/start. There is no turn to replay.
+          w.run = null
+          this.save(p)
+        } else if (w.run) this.fail(p, w, why, 'interrupted')
       }
     }
   }
@@ -237,6 +265,8 @@ export class Coordinator {
     for (const i of p.issues.filter((i) => !i.closed && i.worker === w.id && i.request != null))
       i.closed = 'Expired'
     if (r.task) task(p, r.task).status = status
+    usageEnded(p, w)
+    endAttempt(p, r, status, reason)
     for (const m of p.messages.filter((m) => m.attempt === r.key && m.state === 'sent')) {
       m.failed = true
       if (m.id !== r.delivery) this.failedDelivery(p, w, m, reason)
@@ -255,6 +285,7 @@ export class Coordinator {
     p.issues.unshift(i)
     this.escalateUnanswered(p, w, r)
     this.log(p, w.id, 'issue', i.title, i.id, reason)
+    if (p.usage?.limits && this.client.online) queueMicrotask(() => this.pump(p))
   }
   failedDelivery(p, w, m, reason) {
     if (p.issues.some((i) => i.message === m.id && !i.closed)) return
@@ -284,6 +315,7 @@ export class Coordinator {
     const w = this.pick(p, a.worker)
     const title = required(a.title, 'Goal')
     const deps = validateDeps(p, a.deps || [], a.key)
+    const codeDeps = codeDependencies(p, deps, a.codeDeps)
     if (a.parent) {
       const parent = task(p, a.parent)
       check(parent.status === 'working' && owner(p, parent.worker).lead, 'Choose an active lead assignment')
@@ -298,13 +330,16 @@ export class Coordinator {
       context: a.context || '',
       files: a.files || '',
       deps,
+      codeDeps,
       status: 'queued',
       at: Date.now(),
       parent: a.parent,
       review: !!(a.review ?? p.defaultReview),
     }
     check(!p.tasks.some((x) => x.id === t.id), 'Task already exists')
-    p.tasks.push(t)
+    const next = a.next ? p.tasks.findIndex((x) => x.worker === w.id && x.status === 'queued') : -1
+    if (next < 0) p.tasks.push(t)
+    else p.tasks.splice(next, 0, t)
     this.log(p, w.id, 'task', 'Assigned “' + short(title) + '”', t.id)
     this.pump(p)
     return t.id
@@ -364,6 +399,7 @@ export class Coordinator {
       resume: source?.task,
       createdByUser,
     }
+    tagUsageMessage(p, m)
     p.messages.unshift(m)
     this.log(
       p,
@@ -463,12 +499,12 @@ export class Coordinator {
     if (p.paused) return
     for (const w of p.workers) {
       if (w.archived || this.archiving.has(w.id) || open(p, w.id)) continue
-      const m = sent(p, w.id).findLast((m) => !m.attempt)
+      const m = sent(p, w.id).findLast((m) => !m.attempt && !(m.resume && task(p, m.resume).waitReason))
       if (w.run) {
-        // A very fast peer can answer before the sending turn ends. Wait
-        // for that turn to close before resuming it with the answer.
-        if (m?.resume && m.resume === w.run.task) continue
-        if (m && w.run.turn && !w.run.stop && !w.run.steering)
+        // A reply resumes its own assignment. Never steer it into another
+        // task that took the slot while the original assignment was waiting.
+        if (m?.resume) continue
+        if (m && w.run.turn && !w.run.stop && !w.run.steering && !w.run.finishing)
           this.steer(p, w, messageText(p, m), m).catch(() => {})
         continue
       }
@@ -543,16 +579,33 @@ export class Coordinator {
           continue
         }
       }
+      const resume =
+        m?.resume &&
+        p.tasks.find((x) => x.id === m.resume && x.status === 'queued' && x.peer && x.worker === w.id)
+      const delivery = p.demo ? undefined : m
+      const next = delivery ? resume : t
+      const hold = usageGate(p, w, next, delivery)
+      if (hold) {
+        if (hold.escalate)
+          this.log(
+            p,
+            w.id,
+            'warning',
+            'Budget decision needed in Usage',
+            hold.task || hold.message,
+            hold.reason,
+          )
+        else if (hold.changed) this.save(p)
+        continue
+      }
       if (p.demo) {
+        usageStarted(p, w, { demoTask: t })
         t.status = 'working'
         addChat(w, 'user', t.title)
         this.log(p, w.id, 'task', 'Started “' + short(t.title) + '”', t.id)
         continue
       }
-      const resume =
-        m?.resume &&
-        p.tasks.find((x) => x.id === m.resume && x.status === 'queued' && x.peer && x.worker === w.id)
-      this.start(p, w, m ? resume : t, m)
+      this.start(p, w, next, delivery)
     }
   }
   context(p, w, t) {
@@ -573,7 +626,7 @@ export class Coordinator {
           this.slots(p) +
           ' additional workers by specifying a unique name and role. New workers use ' +
           (p.isolated ? 'isolated worktrees based on the project’s committed HEAD' : 'the shared checkout') +
-          '. End your turn after delegating. You will be resumed automatically with their results.',
+          '. Use after for a prerequisite task ID. Set requireCode to true when a task must run against that committed code. This does not authorize commits or merges. End your turn after delegating. You will be resumed automatically with their results.',
       t?.parent &&
         'Your final answer returns to your lead automatically. Do not send a separate message to report completion.',
       'Team and file ownership: ' + JSON.stringify(team(p)),
@@ -582,11 +635,14 @@ export class Coordinator {
       w.imported
         ? 'If Relay tools are unavailable, invoke one operation by ending your answer with a final line starting with "RELAY_' +
           w.run.key +
-          ' " followed by a JSON object with keys tool (relay_send, relay_note, relay_ack, relay_decide, or relay_delegate) and arguments (to, kind, text, files, remaining, replyTo for send, id and result for ack, question, reason and recommendation for decide, to, role, goal, context and expected for delegate).'
+          ' " followed by a JSON object with keys tool (relay_send, relay_note, relay_ack, relay_decide, or relay_delegate) and arguments (to, kind, text, files, remaining, replyTo for send, id and result for ack, question, reason and recommendation for decide, to, role, goal, context, expected, after and boolean requireCode for delegate).'
         : '',
       t?.context && 'Context: ' + t.context,
       t?.files && 'File scope: ' + t.files,
       t && 'Expected result: ' + t.expected,
+      t?.codeDeps?.length > 0 &&
+        'Verified prerequisite commits in your clean checkout at dispatch: ' +
+          JSON.stringify(attemptOf(p, w.run)?.verified),
       t?.peer && 'Resume your original assignment after receiving peer input: ' + t.title,
       t?.deps.length &&
         'Prerequisite results: ' +
@@ -600,15 +656,47 @@ export class Coordinator {
     ]
     return lines.filter(Boolean).join('\n')
   }
+  deferStart(p, w, t, m, reason) {
+    w.run = null
+    if (m) delete m.attempt
+    if (t) {
+      t.status = 'queued'
+      t.waitReason = reason
+    }
+    if (reason) this.log(p, w.id, 'task', 'Waiting for code in this checkout', t.id, reason)
+    else this.save(p)
+    this.pump(p)
+  }
   async start(p, w, t, m) {
     const r = (w.run = { key: id(), task: t?.id, delivery: m?.id })
-    if (t) t.status = 'working'
-    if (m) m.attempt = r.key
+    const cwd = checkout(p, w)
+    if (t?.codeDeps?.length) r.checking = true
+    else {
+      if (t) t.status = 'working'
+      if (m) m.attempt = r.key
+    }
     const text = m ? messageText(p, m) : t.title
     this.save(p)
     try {
+      const proof = r.checking && (await verifyHandoff(p, t, cwd))
+      if (w.run !== r) return
+      if (proof?.reason || p.paused) return this.deferStart(p, w, t, m, proof?.reason)
+      const fresh = !w.codex
       await this.bind(p, w)
       if (w.run !== r) return
+      const before = await this.observeCheckout(cwd)
+      if (w.run !== r) return
+      if (p.paused || m?.dismissed || !canStartTurn(p, w)) return this.deferStart(p, w, t, m)
+      if (r.checking) {
+        const reason = targetIssue(before, proof.target)
+        if (reason) return this.deferStart(p, w, t, m, reason)
+        delete r.checking
+        t.status = 'working'
+        if (m) m.attempt = r.key
+      }
+      const attempt = recordAttempt(p, w, r, t || m, before, proof?.verified)
+      usageStarted(p, w, { fresh })
+      this.save(p)
       const extra = this.context(p, w, t)
       const pending = []
       this.accepting.set(r, pending)
@@ -621,6 +709,7 @@ export class Coordinator {
       })
       if (w.run !== r) return
       r.turn = turn.id
+      attempt.turn = turn.id
       this.accepting.delete(r)
       if (m) this.received(p, w, m)
       else {
@@ -631,7 +720,10 @@ export class Coordinator {
       for (const packet of pending) this.route(packet)
       this.pump(p)
     } catch (err) {
-      if (w.run === r) this.fail(p, w, err.message)
+      if (w.run !== r) return
+      if (!attemptOf(p, r)) recordAttempt(p, w, r, t || m, { error: err.message })
+      if (m) m.attempt = r.key
+      this.fail(p, w, err.message)
     }
   }
   received(p, w, m) {
@@ -642,7 +734,10 @@ export class Coordinator {
   }
   async steer(p, w, text, m) {
     const r = w.run
-    check(r?.turn && !r.stop && !r.steering, 'Wait for the current request to finish connecting')
+    check(
+      r?.turn && !r.stop && !r.steering && !r.finishing,
+      'Wait for the current request to finish connecting',
+    )
     r.steering = true
     if (m) m.attempt = r.key
     this.save(p)
@@ -721,6 +816,11 @@ export class Coordinator {
       const run = w.run
       const name = required(a.to, 'Recipient')
       const goal = required(a.goal, 'Goal')
+      check(
+        a.requireCode === undefined || typeof a.requireCode === 'boolean',
+        'requireCode must be a boolean',
+      )
+      if (a.requireCode) required(a.after, 'Prerequisite task ID')
       const deps = validateDeps(p, a.after ? [a.after] : [], w.run.task)
       const delegate = (target) => {
         check(w.run === run && !run.stop && w.lead, 'Delegation is no longer active')
@@ -737,6 +837,7 @@ export class Coordinator {
             expected: a.expected,
             files: a.files,
             deps,
+            codeDeps: a.requireCode ? deps : [],
             parent: w.run.task,
           }),
           worker: target.name,
@@ -837,12 +938,16 @@ export class Coordinator {
   }
   onEvent({ method, params: q }) {
     const { p, w } = this.find(q?.threadId)
+    if (method === 'thread/tokenUsage/updated') {
+      if (usageEvent(p, w, { method, params: q })) this.save(p)
+      return
+    }
     if (method === 'thread/closed') {
       this.loaded.delete(q.threadId)
       if (w?.run) this.fail(p, w, 'The Codex thread closed unexpectedly.', 'interrupted')
       return
     }
-    if (!w?.run?.turn) return
+    if (!w?.run?.turn || w.run.finishing) return
     const r = w.run
     if (r.turn && (q.turnId || q.turn?.id) && r.turn !== (q.turnId || q.turn?.id)) return
     if (method === 'turn/started') {
@@ -929,9 +1034,18 @@ export class Coordinator {
   }
   async finish(p, w, turn) {
     const r = w.run
-    if (!r) return
+    if (!r || r.finishing) return
+    r.finishing = true
+    usageEnded(p, w)
     this.patches.delete(w.id)
     const t = r.task && task(p, r.task)
+    const attempt = attemptOf(p, r)
+    if (attempt) {
+      const observed = this.observeCheckout(attempt.cwd)
+      const after = observed instanceof Promise ? await observed : observed
+      if (w.run !== r) return
+      attempt.after = after
+    }
     if (!r.stop && turn.status !== 'completed')
       return this.fail(
         p,
@@ -953,6 +1067,7 @@ export class Coordinator {
           return
         }
     }
+    endAttempt(p, r, r.stop ? (r.stop === 'cancel' ? 'cancelled' : 'interrupted') : 'completed')
     w.run = null
     if (r.stop) {
       for (const i of p.issues.filter((i) => !i.closed && i.worker === w.id)) i.closed = 'Interrupted'
@@ -1072,6 +1187,8 @@ export class Coordinator {
     } else if (i.kind === 'dependency') {
       if (answer === 'Skip cancelled prerequisites') {
         t.deps = t.deps.filter((k) => task(p, k).status !== 'cancelled')
+        t.codeDeps = t.codeDeps?.filter((k) => t.deps.includes(k))
+        delete t.waitReason
         t.status = 'queued'
       } else {
         check(answer === 'Cancel task', 'Choose whether to skip the prerequisite')
@@ -1294,14 +1411,17 @@ export class Coordinator {
   }
   closeTaskIssues(p, t, why) {
     p.issues.filter((i) => i.task === t.id && !i.closed).forEach((i) => (i.closed = why))
-    p.messages
-      .filter((m) => m.task === t.id && m.kind === 'question' && m.state !== 'acted')
-      .forEach((m) => (m.dismissed = true))
+    for (const m of p.messages) {
+      if (m.task === t.id && m.kind === 'question' && m.state !== 'acted') m.dismissed = true
+      // A held reply belongs to the old assignment. Retain the answer in
+      // the transcript without waking its former worker after cancellation.
+      if (m.resume === t.id && m.state === 'sent') m.dismissed = true
+    }
     delete t.peer
   }
   async stop(p, w, stop, move) {
     const r = check(w.run, 'No active turn')
-    check(r.turn && !r.stop, 'Wait for the current request to finish connecting')
+    check(r.turn && !r.stop && !r.finishing, 'Wait for the current request to finish connecting')
     r.stop = stop
     r.move = move
     this.save(p)
@@ -1321,6 +1441,12 @@ export class Coordinator {
     const w = owner(p, t.worker)
     const next = a.worker && this.pick(p, a.worker)
     check(!terminal(t), 'This assignment has already ended.')
+    if (a.type === 'cancel' && a.queuedOnly)
+      check(
+        t.status === 'queued' && t.worker === a.worker,
+        'This task left the queue. Refresh before cancelling.',
+      )
+    check(!(w.run?.checking && w.run.task === t.id), 'Wait for the checkout check to finish.')
     if (next && t.parent)
       check(next.id !== task(p, t.parent).worker, 'Choose a different worker than the delegating lead')
     if (a.type === 'editTask') {
@@ -1330,6 +1456,11 @@ export class Coordinator {
       )
       const title = required(a.title, 'Goal')
       const deps = validateDeps(p, a.deps || [], t.id)
+      const codeDeps = codeDependencies(
+        p,
+        deps,
+        a.codeDeps === undefined ? t.codeDeps?.filter((k) => deps.includes(k)) : a.codeDeps,
+      )
       check(next, 'Choose a worker')
       if (t.worker !== next.id) this.closeTaskIssues(p, t, 'Reassigned')
       for (const issue of p.issues)
@@ -1338,6 +1469,8 @@ export class Coordinator {
       Object.assign(t, {
         title,
         deps,
+        codeDeps,
+        waitReason: undefined,
         worker: next.id,
         context: a.context || '',
         expected: a.expected || '',
@@ -1374,6 +1507,7 @@ export class Coordinator {
         t.worker = next.id
         t.status = 'queued'
         t.allowOverlap = false
+        delete t.waitReason
       } else t.status = a.type === 'cancel' ? 'cancelled' : 'interrupted'
       this.log(
         p,
@@ -1392,12 +1526,20 @@ export class Coordinator {
   }
   async dispatch(p, a) {
     switch (a.type) {
+      case 'launchMission':
+        return launchMission(p, a, this)
+      case 'usageLimits':
+      case 'usageRenew':
+        this.log(p, null, 'settings', usageAction(p, a))
+        this.pump(p)
+        return
       case 'changes':
       case 'diff': {
         const w = a.worker ? owner(p, a.worker) : undefined
         const cwd = checkout(p, w)
+        if (p.demo && (a.base || a.target)) throw new Error('Branch comparison requires a local repository.')
         if (p.demo) return a.type === 'changes' ? demoChanges() : demoDiff(a.path)
-        return a.type === 'changes' ? changes(cwd) : diff(cwd, a.path)
+        return a.type === 'changes' ? changes(cwd, a.base, a.target) : diff(cwd, a.path, a.base, a.target)
       }
       case 'history':
         return this.store.history(p)
@@ -1496,6 +1638,14 @@ export class Coordinator {
       }
       case 'task':
         return this.createTask(p, a)
+      case 'recheck': {
+        const t = task(p, a.task)
+        check(t.codeDeps?.length && t.status === 'waiting', 'Choose an assignment waiting for code.')
+        delete t.waitReason
+        this.save(p)
+        this.pump(p)
+        return t.id
+      }
       case 'prioritize': {
         const t = task(p, a.id)
         check(t.status === 'queued', 'Only ready tasks can move to the front of the queue.')
@@ -1514,6 +1664,11 @@ export class Coordinator {
       case 'chat': {
         const w = this.pick(p, a.worker)
         const text = required(a.text, 'Message')
+        if (a.expectedTurnId !== undefined)
+          check(
+            a.expectedTurnId && w.run?.turn === a.expectedTurnId && !w.run.finishing,
+            'The active turn changed. Review the latest reply before sending.',
+          )
         if (p.demo && active(p, w.id)) {
           addChat(w, 'user', text)
           this.log(p, w.id, 'steer', 'Updated direction', null, short(text))
@@ -1618,6 +1773,8 @@ export class Coordinator {
       this.projects.find((x) => x.id === a.project),
       'Project not found',
     )
+    const reader = readers.get(a.type)
+    if (reader) return reader(p, a)
     const op = 'action:' + key
     if (p.calls[op]) return p.calls[op].result
     if (this.inflight.has(key)) return this.inflight.get(key)

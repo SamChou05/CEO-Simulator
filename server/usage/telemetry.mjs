@@ -1,0 +1,56 @@
+const count = (n) => Number.isSafeInteger(n) && n >= 0
+const identifier = (id) => typeof id === 'string' && !!id.trim()
+
+// The caller matches the packet to a confirmed Relay turn and marks only a
+// newly created thread's first turn fresh. Save one watermark per worker so
+// duplicate notifications are harmless across restarts.
+export function recordTokens(meter, packet) {
+  if (packet?.method !== 'thread/tokenUsage/updated') return false
+  const { threadId, turnId, tokenUsage } = packet.params ?? {}
+  if (!identifier(threadId) || !identifier(turnId)) return false
+  const total = tokenUsage?.total?.totalTokens
+  const last = tokenUsage?.last?.totalTokens
+  if (!count(total) || (last !== undefined && (!count(last) || last > total))) return false
+
+  const previous = meter.sample
+  const sameThread = previous?.threadId === threadId
+  const sameTurn = sameThread && previous.turnId === turnId
+  if (sameThread && total === previous.total) return false
+  if (sameTurn && total < previous.total) {
+    // A reordered update and a mid-turn counter reset look alike. Never
+    // rewind the watermark and charge the same tokens again.
+    if (meter.partial) return false
+    meter.partial = true
+    return true
+  }
+
+  let amount
+  if (!previous && meter.fresh) amount = total
+  else if (sameTurn) amount = total - previous.total
+  else {
+    // A fork, import, missed turn or work in another client can contribute to
+    // the thread total. At this boundary only the latest call is attributable.
+    const delta = sameThread ? total - previous.total : total
+    if (delta !== last || (previous && !sameThread)) meter.partial = true
+    if (last !== undefined && (delta < 0 || last <= delta)) amount = last
+  }
+
+  const sample = { threadId, turnId, total, counted: sameTurn && previous.counted }
+  meter.sample = sample
+  const used = meter.tokens ?? 0
+  if (amount === undefined || !count(used + amount)) {
+    meter.partial = true
+    return true
+  }
+  meter.tokens = used + amount
+  if (!sample.counted) meter.reportedTurns = (meter.reportedTurns ?? 0) + 1
+  sample.counted = true
+  return true
+}
+
+export function tokenSummary(meter, starts = 0) {
+  return {
+    tokens: meter?.tokens,
+    partial: !!meter?.partial || (meter?.reportedTurns ?? 0) < starts,
+  }
+}

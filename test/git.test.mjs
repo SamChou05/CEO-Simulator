@@ -161,11 +161,7 @@ async function workspace(t) {
   const project = await c.action({ type: 'open', cwd, key: id() })
   const p = c.projects.find((x) => x.id === project)
   const action = (type, data = {}) => c.action({ type, key: id(), project, ...data })
-  const finish = (w) =>
-    client.emit('event', {
-      method: 'turn/completed',
-      params: { threadId: w.codex, turn: { id: w.run.turn, status: 'completed' } },
-    })
+  const finish = (w) => c.finish(p, w, { id: w.run.turn, status: 'completed' })
   return { ...fixtureData, db, c, p, client, calls, action, finish, replies }
 }
 
@@ -201,8 +197,8 @@ test('isolated worker and its fork share a persistent worktree, but never the pr
   await action('task', { worker: fork, title: 'Conflicting', files: 'src/index.js' })
   assert.equal(p.issues[0].kind, 'overlap')
   await action('cancel', { id: p.tasks.at(-1).id })
-  finish(a)
-  finish(b)
+  await finish(a)
+  await finish(b)
   await action('archive', { id: isolated })
   assert.ok(existsSync(join(b.cwd, 'src/index.js')))
   assert.equal(readFileSync(join(cwd, 'src/index.js'), 'utf8'), 'not committed\n')
@@ -236,8 +232,8 @@ test('lead-created worktrees honor project defaults, reserve capacity and includ
   const b = p.workers[1]
   await until(() => b.run?.turn)
   assert.ok(b.cwd)
-  finish(a)
-  finish(b)
+  await finish(a)
+  await finish(b)
   await until(() => a.run?.turn)
   const review = calls.filter((x) => x.method === 'turn/start').at(-1)
   assert.ok(JSON.stringify(review.params.additionalContext).includes(b.branch))
@@ -314,7 +310,7 @@ test('dispatch refreshes the project, fork and isolated branch labels before bui
   const [a, b] = p.workers
   await action('chat', { worker: shared, text: 'Initial plan' })
   await until(() => a.run?.turn)
-  finish(a)
+  await finish(a)
   git('switch', '--quiet', '-c', 'revised')
   git('-C', b.cwd, 'switch', '--quiet', '-c', 'another')
   await action('chat', { worker: shared, text: 'Update the plan' })
@@ -339,7 +335,7 @@ test('missing or replaced checkouts stop dispatch even when the Codex thread is 
   const shared = await action('worker', { name: 'Shared', role: 'Reviewer' })
   await action('chat', { worker: shared, text: 'Inspect work' })
   await until(() => p.workers[0].run?.turn)
-  finish(p.workers[0])
+  await finish(p.workers[0])
   renameSync(cwd, join(root, 'moved'))
   await action('chat', { worker: shared, text: 'Never dispatch' })
   await until(() => p.issues.length)

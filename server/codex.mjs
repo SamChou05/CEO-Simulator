@@ -11,7 +11,10 @@ const tool = (name, description, fields, required = Object.keys(fields)) => ({
     additionalProperties: false,
     required,
     properties: Object.fromEntries(
-      Object.entries(fields).map(([key, description]) => [key, { type: 'string', description }]),
+      Object.entries(fields).map(([key, field]) => [
+        key,
+        typeof field === 'string' ? { type: 'string', description: field } : field,
+      ]),
     ),
   },
 })
@@ -61,6 +64,11 @@ export const tools = [
       expected: 'Definition of done',
       files: 'Comma-separated paths this worker will edit',
       after: 'Optional prerequisite task ID',
+      requireCode: {
+        type: 'boolean',
+        description:
+          'With after, require the prerequisite commit in a clean checkout before starting. Omit for report-only prerequisites.',
+      },
     },
     ['to', 'goal', 'context', 'expected'],
   ),
