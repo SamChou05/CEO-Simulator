@@ -1,7 +1,11 @@
 import { useRef, useState, useLayoutEffect } from 'react'
 import {
+  AlarmClock,
   ArrowDown,
   ArrowUp,
+  BellRing,
+  Blocks,
+  CheckCheck,
   ChevronDown,
   ChevronRight,
   Crown,
@@ -10,11 +14,13 @@ import {
   FolderOpen,
   GitCompare,
   MessageSquarePlus,
+  Moon,
   PenLine,
   Pin,
   PinOff,
   Plus,
   Settings,
+  Target,
   UserRoundCog,
   type LucideIcon,
 } from 'lucide-react'
@@ -24,6 +30,17 @@ import type { Project, Worker } from './types'
 import { arrange, colors, type WorkspacePrefs } from './preferences'
 import { status } from './model'
 import { draftKey, useLocalText } from './localDrafts'
+import { useAttention } from './attention/useAttention'
+import './navigation.css'
+
+export function MissionsShortcut({ p, go }: { p: Project; go: Go }) {
+  return (
+    <button title={'Missions in ' + p.name} onClick={() => go({ kind: 'missions' }, p)}>
+      <Target size={17} />
+      Missions
+    </button>
+  )
+}
 
 function Draft({ project, id }: { project: string; id: string }) {
   const { text } = useLocalText(draftKey(project, id))
@@ -38,23 +55,46 @@ type Props = {
   ui: WorkspacePrefs
   active?: string
 }
-type Menu = { project: Project; worker?: Worker; x: number; y: number }
+type Menu = { project: string; worker?: string; anchor: HTMLElement }
 export function ProjectTree({ projects, current, page, go, nav, ui, active }: Props) {
   const { prefs, view } = ui
+  const focus = useAttention(projects)
+  const visible = (p: Project) => arrange(p, prefs).filter((w) => !focus.hidden(p, w))
   const [menu, setMenu] = useState<Menu>()
   const popup = useRef<HTMLDivElement>(null)
+  const menuProject = projects.find((p) => p.id === menu?.project)
+  const menuWorker = menuProject?.workers.find(
+    (w) => w.id === menu?.worker && !w.archived && !focus.hidden(menuProject, w),
+  )
   useLayoutEffect(() => {
-    if (menu) popup.current?.focus({ preventScroll: true })
-  }, [menu])
+    const el = popup.current
+    if (!menu) return
+    if (!el || !menu.anchor.isConnected) {
+      setMenu(undefined)
+      return
+    }
+    const position = () => {
+      const rect = menu.anchor.getBoundingClientRect()
+      el.style.left = Math.max(8, Math.min(window.innerWidth - el.offsetWidth - 8, rect.right - 16)) + 'px'
+      el.style.top = Math.max(8, Math.min(window.innerHeight - el.offsetHeight - 8, rect.bottom - 12)) + 'px'
+    }
+    position()
+    el.focus({ preventScroll: true })
+    const observer = new ResizeObserver(position)
+    observer.observe(el)
+    window.addEventListener('resize', position)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', position)
+    }
+  }, [menu, !!menuProject, !!menuWorker])
   const drag = useRef<{ project: string; id: string } | null>(null)
   const [over, setOver] = useState('')
   function reveal(el: HTMLElement, project: Project, worker?: Worker) {
-    const rect = el.getBoundingClientRect()
     setMenu({
-      x: Math.min(window.innerWidth - 211, Math.max(8, rect.right - 16)),
-      y: Math.max(6, Math.min(window.innerHeight - 270, rect.bottom - 12)),
-      project,
-      worker,
+      anchor: el.querySelector<HTMLElement>('.tree-menu') || el,
+      project: project.id,
+      worker: worker?.id,
     })
   }
   function reorder(p: Project, id: string, to: string) {
@@ -66,18 +106,22 @@ export function ProjectTree({ projects, current, page, go, nav, ui, active }: Pr
     ui.update({ sort: 'manual' })
     view(p.id, { order })
   }
-  function actions({ project: p, worker: w, x, y }: Menu) {
+  function actions(p: Project, w?: Worker) {
     const pv = prefs.projectViews[p.id] || {}
     const pins = pv.pins || []
-    const rows = arrange(p, prefs)
+    const rows = visible(p)
     const index = rows.findIndex((z) => z.id === w?.id)
+    const reason = w && focus.reason(p, w)
+    const issue = w && p.issues.find((i) => !i.closed && i.worker === w.id)
+    const urgent = w && focus.urgent.find((u) => u.project.id === p.id && u.worker === w.id)
     const isPinned = !!(w ? pins.includes(w.id) : pv.pin)
     const changePin = () =>
       view(p.id, w ? { pins: isPinned ? pins.filter((k) => k !== w.id) : [...pins, w.id] } : { pin: !pv.pin })
-    const item = (Icon: LucideIcon, text: string, action: () => void, disabled = false) => (
+    const item = (Icon: LucideIcon, text: string, action: () => void, disabled = false, title?: string) => (
       <button
         role="menuitem"
         disabled={disabled}
+        title={title}
         onClick={() => {
           setMenu(undefined)
           action()
@@ -103,7 +147,15 @@ export function ProjectTree({ projects, current, page, go, nav, ui, active }: Pr
         onKeyDown={(e) => {
           if (e.key === 'Escape') {
             e.stopPropagation()
+            menu?.anchor.focus({ preventScroll: true })
             setMenu(undefined)
+          } else if (['ArrowDown', 'ArrowUp', 'Home', 'End', 'Tab'].includes(e.key)) {
+            e.preventDefault()
+            const buttons = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('button:enabled')]
+            const i = buttons.findIndex((b) => b === document.activeElement)
+            const back = e.key === 'ArrowUp' || (e.key === 'Tab' && e.shiftKey)
+            const next = back ? (i <= 0 ? buttons.length - 1 : i - 1) : (i + 1) % buttons.length
+            buttons[e.key === 'Home' ? 0 : e.key === 'End' ? buttons.length - 1 : next]?.focus()
           }
         }}
         onContextMenu={(e) => {
@@ -111,7 +163,7 @@ export function ProjectTree({ projects, current, page, go, nav, ui, active }: Pr
           setMenu(undefined)
         }}
       >
-        <div className="side-popup" role="menu" tabIndex={-1} ref={popup} style={{ top: y, left: x }}>
+        <div className="side-popup" role="menu" aria-label={w?.name || p.name} tabIndex={-1} ref={popup}>
           <small>{w?.name || p.name}</small>
           {item(
             isPinned ? PinOff : Pin,
@@ -129,23 +181,68 @@ export function ProjectTree({ projects, current, page, go, nav, ui, active }: Pr
             go(w ? { kind: 'task', worker: w.id } : { kind: 'worker' }, p),
           )}
           {w && item(MessageSquarePlus, 'Send message', () => go({ kind: 'message', source: w.id }, p))}
+          {!w && item(Target, 'Missions', () => go({ kind: 'missions' }, p))}
           {item(GitCompare, 'Review changes', () => go({ kind: 'git', worker: w?.id }, p))}
+          {!w && item(Blocks, 'Project tools', () => go({ kind: 'tools' }, p))}
           {w
             ? item(UserRoundCog, 'Edit agent', () => go({ kind: 'worker', id: w.id }, p))
             : item(Settings, 'Project settings', () => go({ kind: 'settings' }, p))}
+          {w && (
+            <>
+              <hr />
+              {reason ? (
+                item(
+                  BellRing,
+                  issue ? 'Review decision' : 'Review · ' + reason,
+                  () =>
+                    go(issue ? { kind: 'issue', id: issue.id } : urgent?.panel || { kind: 'attention' }, p),
+                  false,
+                  'Resolve this alert before snoozing the thread.',
+                )
+              ) : (
+                <>
+                  {item(
+                    AlarmClock,
+                    'Snooze for 1 hour',
+                    () => focus.snooze(p, w),
+                    false,
+                    'Hide until the next update or one hour from now. Work continues.',
+                  )}
+                  {item(
+                    CheckCheck,
+                    'Settle until update',
+                    () => focus.settle(p, w),
+                    false,
+                    'Hide until the next reply, assignment or alert. Work continues.',
+                  )}
+                </>
+              )}
+            </>
+          )}
         </div>
       </div>
     )
   }
   return (
     <div className="projects">
+      {focus.quiet.size > 0 && (
+        <button
+          className="hidden-threads"
+          onClick={() => go({ kind: 'attention', tab: 'threads' })}
+          title="Manage snoozed and settled threads"
+        >
+          <Moon size={15} />
+          {focus.quiet.size} hidden {focus.quiet.size === 1 ? 'thread' : 'threads'}
+          <ChevronRight size={14} />
+        </button>
+      )}
       {projects
         .filter((p) => !p.demo || prefs.showDemo || current.demo)
         .map((project) => {
           const v = prefs.projectViews[project.id] || {}
           const chosen = project.id === current.id
           const expanded = !v.collapsed && (!project.demo || current.demo)
-          const workers = arrange(project, prefs)
+          const workers = visible(project)
           const needs = project.issues.filter((i) => !i.closed).length
           const Icon = expanded ? FolderOpen : Folder
           const local = page === 'list' || page === 'office'
@@ -179,6 +276,8 @@ export function ProjectTree({ projects, current, page, go, nav, ui, active }: Pr
                 </button>
                 <button
                   className="tree-menu"
+                  aria-haspopup="menu"
+                  aria-expanded={menu?.project === project.id && !menu.worker}
                   aria-label={'Options for project ' + project.name}
                   onClick={(e) => reveal(e.currentTarget, project)}
                 >
@@ -239,6 +338,8 @@ export function ProjectTree({ projects, current, page, go, nav, ui, active }: Pr
                         </button>
                         <button
                           className="tree-menu"
+                          aria-haspopup="menu"
+                          aria-expanded={menu?.project === project.id && menu.worker === w.id}
                           aria-label={'Options for agent ' + w.name}
                           onClick={(e) => reveal(e.currentTarget, project, w)}
                         >
@@ -256,7 +357,7 @@ export function ProjectTree({ projects, current, page, go, nav, ui, active }: Pr
             </div>
           )
         })}
-      {menu && actions(menu)}
+      {menu && menuProject && (!menu.worker || menuWorker) && actions(menuProject, menuWorker)}
     </div>
   )
 }

@@ -14,8 +14,29 @@ export type Worker = {
   archived?: boolean
   codex?: string
   chat: { role: string; text: string; id: string; at: number }[]
-  run?: { turn?: string; task?: string; stop?: string }
+  run?: { turn?: string; task?: string; stop?: string; checking?: boolean; finishing?: boolean }
   pos?: { x: number; y: number }
+}
+export type Revision = {
+  branch?: string
+  revision?: string
+  dirty?: boolean
+  error?: string
+}
+export type Attempt = {
+  id: string
+  worker: string
+  cwd: string
+  turn?: string
+  startedAt: number
+  endedAt?: number
+  status: string
+  before?: Revision
+  after?: Revision
+  shared: boolean
+  concurrent?: boolean
+  reason?: string
+  verified?: { task: string; revision: string }[]
 }
 export type Task = {
   id: string
@@ -27,6 +48,9 @@ export type Task = {
   status: Status
   at: number
   deps: string[]
+  codeDeps?: string[]
+  waitReason?: string
+  attempts?: Attempt[]
   result?: string
   parent?: string
   review?: boolean
@@ -69,6 +93,7 @@ export type Message = {
   dismissed?: boolean
   createdByUser?: boolean
   actedByUser?: boolean
+  attempts?: Attempt[]
 }
 export type Note = {
   id: string
@@ -122,8 +147,11 @@ export type Panel = {
   worker?: string
   source?: string
   tab?: string
+  target?: string
   task?: string
   file?: string
+  contextDraft?: string
+  reviewDraft?: { title: string; context: string; files: string; expected: string; key: string }
 }
 export type Action = (type: string, data?: Record<string, unknown>) => Promise<any>
 export type DetailProps = {

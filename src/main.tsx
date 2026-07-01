@@ -9,7 +9,7 @@ import {
   Pause,
   Play,
   Search,
-  GitCompare,
+  Blocks,
   Folder,
   FolderOpen,
   FolderPlus,
@@ -33,14 +33,15 @@ import {
 import { Office } from './Office'
 import { Feed, Work, titles } from './Work'
 import type { Page, Go, Nav } from './Work'
-import { Details } from './Details'
+const Details = lazy(() => import('./Details').then((module) => ({ default: module.Details })))
 import type { Snapshot, Panel, Action, Log, Project } from './types'
 const Git = lazy(() => import('./Git').then((module) => ({ default: module.Git })))
 import { QuickOpen } from './QuickOpen'
 const PreferencesPanel = lazy(() =>
   import('./PreferencesPanel').then((module) => ({ default: module.PreferencesPanel })),
 )
-import { ProjectTree, ResizeHandle } from './ProjectTree'
+import { isProjectTool, ToolPanel, ProjectTools, PinnedTool } from './ProjectTools'
+import { MissionsShortcut, ProjectTree, ResizeHandle } from './ProjectTree'
 import {
   chord,
   commands,
@@ -60,6 +61,7 @@ const pages = [
   ['messages', MessagesSquare],
   ['activity', Activity],
 ] as const
+const localReads = new Set(['changes', 'diff', 'listFiles', 'readFile', 'githubList', 'githubDetail'])
 type Frame = Panel & { project: string }
 async function request(type: string, project: string, data: Record<string, unknown> = {}) {
   const response = await fetch('/api/action', {
@@ -293,7 +295,7 @@ function App() {
     async (type, data) => {
       try {
         const result = await request(type, project, data)
-        if (!['history', 'listThreads', 'changes', 'diff'].includes(type)) {
+        if (!localReads.has(type) && !['history', 'listThreads'].includes(type)) {
           const before = serial.current
           const next = await fetch('/api/state', { cache: 'no-store' }).then((r) => r.json())
           if (serial.current === before) {
@@ -303,7 +305,7 @@ function App() {
         }
         return result
       } catch (e) {
-        if (!['changes', 'diff'].includes(type)) notify((e as Error).message)
+        if (!localReads.has(type)) notify((e as Error).message)
         throw e
       }
     }
@@ -425,7 +427,14 @@ function App() {
         go({ kind: 'worker' }, contextual)
         break
       case 'git':
-        go({ kind: 'git', worker: current?.kind === 'thread' ? current.id : undefined }, contextual)
+      case 'terminal':
+      case 'teams':
+      case 'missions':
+      case 'preview':
+      case 'files':
+      case 'tools':
+      case 'github':
+        go({ kind: key, worker: current?.kind === 'thread' ? current.id : undefined }, contextual)
         break
       case 'palette':
         setSearching(true)
@@ -436,6 +445,7 @@ function App() {
   }
   const back = () => setPanels((x) => x.slice(0, -1))
   const modal = (panel: Frame, index: number) => {
+    if (panel.kind === 'issue' && panel.id?.startsWith('budget:')) panel = { ...panel, kind: 'usage' }
     const drawer = ['thread', 'brief'].includes(panel.kind)
     const depth = index + 1
     const detail = { p: contextual, snapshot: s, panel, act: actionFor(contextual.id), open, close }
@@ -492,6 +502,17 @@ function App() {
                 originalName={s.projects.find((x) => x.id === contextual.id)!.name}
                 close={index ? back : close}
               />
+            ) : panel.kind === 'tools' ? (
+              <ProjectTools
+                p={contextual}
+                projects={projects.filter((x) => !x.demo || contextual.demo || prefs.showDemo)}
+                worker={panel.worker}
+                ui={ui}
+                jump={jump}
+                close={close}
+              />
+            ) : isProjectTool(panel.kind) ? (
+              <ToolPanel {...detail} snapshot={{ ...s, projects }} jump={jump} close={index ? back : close} />
             ) : panel.kind === 'git' ? (
               <Git {...detail} />
             ) : panel.kind === 'event' ? (
@@ -541,6 +562,7 @@ function App() {
                   {id === 'inbox' && !!openIssues.length && <em>{openIssues.length}</em>}
                 </button>
               ))}
+              <MissionsShortcut p={p} go={go} />
             </nav>
             <div className="projects-title">
               Projects
@@ -619,16 +641,16 @@ function App() {
             </span>
           )}
           <div className="spacer" />
-          {local && (
-            <button
-              className="brief-btn git-entry"
-              title="Review Git changes"
-              onClick={() => go({ kind: 'git' })}
-            >
-              <GitCompare size={16} />
-              <span>Changes</span>
-            </button>
-          )}
+          <button
+            className="brief-btn tools-entry"
+            title="Project tools"
+            aria-label="Project tools"
+            onClick={() => go({ kind: 'tools' })}
+          >
+            <Blocks size={16} />
+            <span>Tools</span>
+          </button>
+          {local && <PinnedTool p={p} prefs={prefs} open={go} />}
           {focusMode && (
             <button className="icon-btn" title="Leave focus mode" onClick={() => setFocusMode(false)}>
               <Minimize2 size={16} />

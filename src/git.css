@@ -511,3 +511,223 @@
     display: none;
   }
 }
+.git-compare,
+.git-compare label,
+.git-review-head,
+.git-review-actions,
+.git-note-editor > div,
+.git-note-text {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.git-compare {
+  border-block-end: 1px solid var(--line);
+  background: var(--bg);
+  padding: 8px 18px;
+  color: var(--secondary);
+  font-size: 12px;
+}
+.git-compare label {
+  font-weight: 550;
+  min-width: 0;
+}
+.git-compare select {
+  width: clamp(140px, 20vw, 218px);
+  padding: 6px 9px;
+  min-width: 0;
+  cursor: pointer;
+  text-overflow: ellipsis;
+  border-color: var(--control);
+  background: var(--surface);
+  color: var(--ink);
+}
+.git-compare .btn,
+.git-note-editor .btn,
+.git-review-head .btn {
+  min-height: 30px;
+  padding-inline: 10px;
+  font-size: 12px;
+}
+.git-compare .btn {
+  color: var(--ink);
+  margin-left: auto;
+}
+.git-compare .btn[aria-pressed='true'],
+.git-compare .btn span {
+  color: var(--accent);
+  background: var(--git-accent-bg);
+}
+.git-compare .btn span {
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+.git-scope {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.git-line:not(.git-note, .git-hunk) {
+  grid-template-columns: 24px 5ch 5ch 3ch minmax(auto, 1fr);
+}
+.git-line-comment {
+  color: var(--muted);
+  font-size: 11px;
+  grid-area: 1 / 1;
+  width: 22px;
+  margin-top: 1px;
+  align-self: start;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  border-radius: 4px;
+  opacity: 0.52;
+}
+.git-line-comment[aria-expanded='true'],
+.git-line:hover .git-line-comment,
+.git-line-comment:focus-visible {
+  background: var(--primary);
+  color: white;
+  opacity: 1;
+}
+.git-inline-review {
+  grid-column: 1 / -1;
+  position: sticky;
+  left: 0;
+  width: min(100%, 550px);
+  max-width: 100cqw;
+  padding: 10px 16px 10px 24px;
+}
+.git-diff {
+  container-type: inline-size;
+}
+.git-note-editor,
+.git-note-text {
+  font:
+    13px/1.55 'Inter Variable',
+    sans-serif;
+  background: var(--surface);
+  color: var(--ink);
+  letter-spacing: -0.1px;
+  padding: 10px 13px;
+  margin-bottom: 5px;
+  border: 1px solid var(--control);
+  box-shadow: 0 1px 4px #1516430a;
+  border-radius: 10px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.git-note-editor label {
+  font-size: 12px;
+  font-weight: 550;
+}
+.git-note-editor textarea {
+  color: var(--ink);
+  background: var(--surface);
+  resize: vertical;
+  display: block;
+  margin: 8px 0;
+  width: 100%;
+  min-height: 60px;
+  font-size: 13px;
+  font-weight: 420;
+}
+.git-note-editor > div {
+  justify-content: flex-end;
+}
+.git-note-text {
+  align-items: flex-start;
+  gap: 2px;
+}
+.git-note-text p {
+  white-space: pre-wrap;
+}
+.git-note-text > div {
+  flex: 1;
+  min-width: 0;
+  padding-right: 8px;
+  margin-block: 3px;
+}
+.git-note-text code {
+  display: block;
+  font-size: 12px;
+  white-space: pre-wrap;
+  padding: 6px 9px;
+  border-left: 2px solid var(--accent);
+  background: var(--bg);
+  margin-block: 6px;
+}
+.git-review-board {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.git-review-head,
+.git-review-actions {
+  justify-content: space-between;
+  padding: 14px 18px;
+  gap: 14px;
+}
+.git-review-actions {
+  border-top: 1px solid var(--line);
+}
+.git-review-actions > div {
+  overflow-wrap: anywhere;
+}
+.git-review-actions p {
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 3px;
+}
+.git-review-notes {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  flex: 1;
+  padding: 0 18px 15px;
+}
+.git-review-notes h3 {
+  font-weight: 550;
+  color: var(--secondary);
+  font-size: 12px;
+  letter-spacing: 0;
+  overflow-wrap: anywhere;
+  margin-block: 8px;
+}
+.git-review-notes section + section {
+  margin-top: 18px;
+}
+@media (max-width: 740px) {
+  .git-compare {
+    padding: 7px 12px;
+    gap: 7px;
+  }
+  .git-compare label {
+    gap: 6px;
+  }
+  .git-compare select {
+    width: 40vw;
+  }
+  .git-scope {
+    display: none;
+  }
+  .git-line:not(.git-note, .git-hunk) {
+    grid-template-columns: 24px 4ch 4ch 2.5ch minmax(auto, 1fr);
+  }
+  .git-inline-review {
+    padding: 8px;
+  }
+  .git-review-head,
+  .git-review-actions,
+  .git-review-notes {
+    padding-inline: 12px;
+  }
+  .git-review-actions {
+    gap: 10px;
+  }
+  .git-view .git-footer {
+    font-size: 10.5px;
+  }
+}

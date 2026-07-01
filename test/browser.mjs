@@ -42,6 +42,91 @@ async function search(section, text) {
   await query.press('Enter')
 }
 
+async function demoComposer() {
+  const before = (await state()).projects[0]
+  const current = before.tasks.find((t) => t.worker === 'Nova' && t.status === 'working')
+  assert.ok(current)
+  await search('Agents', 'Nova')
+  const input = modal.getByLabel('Message Nova')
+  const followup = 'Check the layout on small screens'
+  await press('Queue next')
+  await input.fill(followup)
+  await input.press('Enter')
+  await button('1 queued', modal).waitFor()
+  const queued = (await state()).projects[0].tasks.find((t) => t.title === followup)
+  assert.equal(queued.status, 'queued')
+  assert.equal(queued.worker, 'Nova')
+  assert.equal(await input.inputValue(), '')
+
+  await press('Steer now')
+  await modal.getByTitle('Quote reply').first().click()
+  const quote = await input.inputValue()
+  assert.match(quote, /^> You wrote\n> Build sign-in flow/)
+  const steer = quote + 'Keep the existing field labels.'
+  await input.fill(steer)
+  await press('Send')
+  await modal.locator('.rd-chat-user').filter({ hasText: 'Keep the existing field labels.' }).waitFor()
+  const updated = (await state()).projects[0]
+  assert.equal(updated.tasks.length, before.tasks.length + 1)
+  assert.equal(updated.tasks.find((t) => t.id === current.id).status, 'working')
+  assert.equal(updated.workers.find((w) => w.id === 'Nova').chat.at(-1).text, steer)
+
+  await press('1 queued')
+  const row = modal.locator('.rd-queued-row')
+  await button('Edit', row).click()
+  assert.equal(await taskField('title').inputValue(), followup)
+  await taskField('title').fill(followup + ' in landscape')
+  await press('Save changes')
+  await idle()
+  await search('Agents', 'Nova')
+  await press('Tasks')
+  await row.getByText(followup + ' in landscape').waitFor()
+  await button('Cancel', row).click()
+  await press('Confirm cancellation')
+  await row.waitFor({ state: 'hidden' })
+  const after = (await state()).projects[0]
+  assert.equal(after.tasks.find((t) => t.id === queued.id).status, 'cancelled')
+  assert.equal(after.tasks.find((t) => t.id === current.id).status, 'working')
+  await press('Close')
+}
+
+async function gitReviewDraft() {
+  const count = (await projectState()).tasks.length
+  const comment = 'Use the configurable season instead.'
+  await search('Agents', 'Sage')
+  await press('Git changes')
+  await modal.locator('.git-line.git-add').first().hover()
+  await press('Comment on line 1')
+  await modal.getByLabel('Review comment').fill(comment)
+  await press('Add to review')
+  await press(/^Review\s*1$/)
+  await press('Draft task')
+  assert.equal(await taskField('title').inputValue(), 'Address review feedback on src/season.ts')
+  assert.equal(await taskField('files').inputValue(), 'src/season.ts')
+  const context = await taskField('context').inputValue()
+  assert.match(context, /src\/season\.ts:1/)
+  assert.ok(context.includes('export const season'))
+  assert.ok(context.includes(comment))
+  await press('Close')
+  assert.equal((await projectState()).tasks.length, count)
+
+  await search('Agents', 'Sage')
+  await press('Git changes')
+  await press(/^Review\s*1$/)
+  await press('Draft task')
+  await press('Assign task')
+  await idle()
+  const project = await projectState()
+  assert.equal(project.tasks.length, count + 1)
+  assert.equal(project.tasks.at(-1).context, context)
+  assert.equal(project.tasks.at(-1).worker, project.workers.find((w) => w.name === 'Sage').id)
+  await search('Agents', 'Sage')
+  await press('Git changes')
+  await press('Review')
+  await modal.getByText('No comments yet').waitFor()
+  await press('Close Git changes')
+}
+
 async function preferencesAndDrafts() {
   await page.setViewportSize({ width: 1366, height: 810 })
   await page.reload()
@@ -309,6 +394,7 @@ try {
   await button('Messages').click()
   await button('Handoffs').click()
   await page.getByText('The contract is ready.').waitFor()
+  await demoComposer()
   await page.locator('.side-bottom').getByText('Open repository').click()
   await modal.getByPlaceholder('~/Projects/my-app').fill(repo)
   await press('Open repository')
@@ -360,9 +446,10 @@ try {
   await queueControls()
   await savedViewsAndKeys()
   await multipleProjects()
+  await gitReviewDraft()
   assert.deepEqual(errors, [])
   console.log(
-    'Passed decisions, dependencies, handoffs, local repository, delegation, queue recovery, compact layout, settings, search, pinned agents, drafts, templates, Git review, saved views, custom shortcuts, queue priorities and multi-project settings.',
+    'Passed decisions, dependencies, handoffs, steering with quotes, queue editing and cancellation, local repository, delegation, queue recovery, compact layout, settings, search, pinned agents, drafts, templates, Git review drafts, saved views, custom shortcuts, queue priorities and multi-project settings.',
   )
 } catch (error) {
   console.error(errors, (await page.locator('body').innerText()).slice(-1200))

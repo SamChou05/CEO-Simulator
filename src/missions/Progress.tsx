@@ -1,0 +1,253 @@
+import { ChevronRight, CircleAlert, Plus } from 'lucide-react'
+import type { DetailProps, Panel, Project, Task } from '../types'
+import { by, statuses } from '../model'
+import { Flow, ViewPicker, type Stage, type View } from './Flow'
+import type { Mission } from './plan'
+
+type Link = { label: string; panel: Panel }
+type Row = Stage & { links: Link[]; priority: number; number: number }
+type UsageWait = { task?: string; kind: string; reason: string }
+
+function describe(p: Project, task: Task, offline: boolean) {
+  const { id, worker, status } = task
+  const owner = by(p, worker)
+  const action = (label: string, panel: Panel = { kind: 'task', id }): Link => ({ label, panel })
+  const issue = p.issues.filter(
+    (i) => !i.closed && (i.task === id || (status === 'queued' && i.worker === worker)),
+  )
+  const questions = p.messages.filter(
+    (m) =>
+      m.from === worker &&
+      m.kind === 'question' &&
+      !m.dismissed &&
+      m.state !== 'acted' &&
+      (status === 'queued' || m.task === id),
+  )
+  const thread = action('Open thread', { kind: 'thread', id: worker })
+  if (issue.length)
+    return {
+      priority: 0,
+      hint: issue[0].task === id ? issue[0].reason : 'The owner has an open inbox item.',
+      links: issue.map((i) => action(i.title, { kind: 'issue', id: i.id })),
+    }
+  if (status === 'failed' || status === 'interrupted' || status === 'blocked')
+    return {
+      priority: 0,
+      hint: 'Check the last turn before continuing.',
+      links: [action('Inspect task'), thread],
+    }
+  if (status === 'completed') return { priority: 4, hint: task.result, links: [action('View result')] }
+  if (status === 'cancelled')
+    return { priority: 4, hint: 'Cancelled stages do not count as completed.', links: [] }
+  if (status === 'working')
+    return { priority: 3, hint: owner?.run?.finishing ? 'Finishing this turn.' : undefined, links: [thread] }
+  if (task.waitReason)
+    return {
+      priority: 0,
+      hint: task.waitReason,
+      links: [action('Review prerequisites'), action('Inspect checkout', { kind: 'git', worker })],
+    }
+  const waits = (p as Project & { usage?: { waits?: UsageWait[] } }).usage?.waits
+  const held = Array.isArray(waits) && waits.find((wait) => wait.task === id)
+  if (held)
+    return {
+      priority: held.kind === 'capacity' ? 1 : 0,
+      hint: held.reason,
+      links: [action('Usage & limits', { kind: 'usage' })],
+    }
+  if (status === 'waiting') {
+    // Live prerequisites may include tasks outside this mission, including
+    // work delegated by a lead. A cancelled child is reported back to its lead.
+    const waiting = p.tasks.filter(
+      (t) =>
+        task.deps.includes(t.id) &&
+        t.status !== 'completed' &&
+        !(t.status === 'cancelled' && t.parent === id),
+    )
+    const cancelled = waiting.some((t) => t.status === 'cancelled')
+    if (waiting.length)
+      return {
+        priority: cancelled ? 0 : 1,
+        hint: cancelled
+          ? 'Replace or remove the cancelled prerequisite.'
+          : 'Waiting for ' + waiting.map((t) => t.title).join(', '),
+        links: cancelled
+          ? [action('Edit prerequisites', { kind: 'task', id, tab: 'edit' })]
+          : waiting.map((t) => action(t.title + ' · ' + statuses[t.status], { kind: 'task', id: t.id })),
+      }
+    if (owner?.run?.checking && owner.run.task === id)
+      return {
+        priority: 1,
+        hint: 'Verifying code in the owner’s checkout.',
+        links: [action('Check prerequisites')],
+      }
+  }
+  if (questions.length)
+    return {
+      priority: 1,
+      hint: 'Waiting for a reply.',
+      links: questions.map((m) =>
+        action('Question for ' + (by(p, m.to)?.name || 'teammate'), { kind: 'message', id: m.id }),
+      ),
+    }
+  if (p.paused) return { priority: 2, hint: 'The project queue is paused.', links: [] }
+  if (offline) return { priority: 2, hint: 'Waiting for a signed-in Codex connection.', links: [] }
+  const busy = p.tasks.find(
+    (t) => t.worker === worker && t.id !== id && ['working', 'blocked'].includes(t.status),
+  )
+  const first = p.tasks.find((t) => t.worker === worker && t.status === 'queued')
+  const ahead = busy || (status === 'queued' && first !== task && first)
+  if (ahead)
+    return {
+      priority: 2,
+      hint: 'Behind “' + ahead.title + '” in the owner’s queue.',
+      links: [action('Open earlier task', { kind: 'task', id: ahead.id })],
+    }
+  return {
+    priority: 2,
+    hint: owner?.run
+      ? 'The owner is finishing another turn.'
+      : status === 'waiting'
+        ? 'Waiting for the scheduler to release this task.'
+        : 'Queued for the next available turn.',
+    links: [thread],
+  }
+}
+
+function stagesFor(p: Project, mission: Mission, offline: boolean): Row[] {
+  const ids = new Set(mission.steps.map((s) => s.task))
+  return mission.steps.map(({ task: id }, i) => {
+    const task = p.tasks.find((t) => t.id === id)
+    if (!task)
+      return {
+        id,
+        number: i + 1,
+        title: 'Task unavailable',
+        deps: [],
+        priority: 0,
+        links: [],
+        unavailable: true,
+      }
+    return {
+      id,
+      number: i + 1,
+      title: task.title,
+      owner: by(p, task.worker),
+      status: task.status,
+      review: task.review,
+      deps: task.deps.filter((d) => ids.has(d)),
+      codeDeps: task.codeDeps?.filter((d) => ids.has(d)),
+      ...describe(p, task, offline),
+    }
+  })
+}
+
+type Props = Pick<DetailProps, 'p' | 'open' | 'snapshot'> & {
+  missions: Mission[]
+  run?: string
+  show: (id: string) => void
+  plan: () => void
+  display: { view: View; change: (v: View) => void }
+}
+
+export default function Progress({ p, snapshot, open, missions, run, show, plan, display }: Props) {
+  const mission = run ? missions.find((m) => m.id === run) : missions[0]
+  if (!mission)
+    return (
+      <div className="ms-empty">
+        <h3>{run ? 'Mission unavailable' : 'No missions yet'}</h3>
+        <p className="ms-muted">
+          {run
+            ? 'This mission is missing from the current project snapshot.'
+            : 'Plan a goal and launch its stages to track them here.'}
+        </p>
+        {missions.length ? (
+          <button className="btn" onClick={() => show(missions[0].id)}>
+            View latest mission
+          </button>
+        ) : (
+          <button className="btn primary" onClick={plan}>
+            <Plus size={15} /> Plan a mission
+          </button>
+        )}
+      </div>
+    )
+  const offline = !!(!p.demo && snapshot && (!snapshot.online || !snapshot.signedIn))
+  const stages = stagesFor(p, mission, offline)
+  const completed = stages.filter((s) => s.status === 'completed').length
+  const cancelled = stages.filter((s) => s.status === 'cancelled').length
+  const attention = stages.filter((s) => s.priority === 0).length
+  const ordered = [...stages].sort((a, b) => a.priority - b.priority)
+  const task = (id: string) => open({ kind: 'task', id })
+  return (
+    <>
+      <div className="ms-goals">
+        <label className="ms-field ms-fill">
+          Mission
+          <select value={mission.id} title={mission.goal} onChange={(e) => show(e.target.value)}>
+            {missions.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.goal} · {new Date(m.at).toLocaleString()}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className="ms-meter" role="status">
+          <strong>
+            {completed} of {stages.length} complete
+          </strong>
+          {!!cancelled && ' · ' + cancelled + ' cancelled'}
+          <progress max={stages.length} value={completed} aria-label="Completed stages" />
+        </div>
+      </div>
+      <div className="ms-body" key={mission.id}>
+        <section className="ms-workflow" aria-label="Mission progress">
+          <div className="ms-toolbar ms-row ms-wrap">
+            <ViewPicker {...display} />
+            {!!attention && (
+              <span className="ms-row ms-warning">
+                <CircleAlert size={14} />
+                {attention === 1 ? '1 stage needs attention' : attention + ' stages need attention'}
+              </span>
+            )}
+          </div>
+          <Flow stages={stages} choose={task} view={display.view} />
+          <p className="ms-caption ms-muted">
+            Open a stage for task details, controls and results.
+            {display.view === 'graph' &&
+              stages.some((s) => s.codeDeps?.length) &&
+              ' Dashed arrows require code in the receiving checkout.'}
+          </p>
+        </section>
+        <aside className="ms-side" aria-label="Stage updates">
+          <h3>Stage updates</h3>
+          {ordered.map((s) => (
+            <div className="ms-update" data-alert={s.priority === 0} key={s.id}>
+              <button className="ms-row ms-title" disabled={s.unavailable} onClick={() => task(s.id)}>
+                <strong className="ms-fill">
+                  {s.number}. {s.title}
+                </strong>
+                {s.status && (
+                  <span className="ms-status" data-state={s.status}>
+                    {statuses[s.status]}
+                  </span>
+                )}
+                <ChevronRight size={14} />
+              </button>
+              {s.hint && (
+                <p className="ms-muted" title={s.hint}>
+                  {s.hint}
+                </p>
+              )}
+              {s.links.map(({ label, panel }) => (
+                <button className="ms-link" key={panel.kind + panel.id} onClick={() => open(panel)}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          ))}
+        </aside>
+      </div>
+    </>
+  )
+}

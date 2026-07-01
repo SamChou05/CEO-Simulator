@@ -1,0 +1,314 @@
+import { useRef, useState } from 'react'
+import {
+  ArrowLeft,
+  ArrowRight,
+  CheckCheck,
+  ChevronRight,
+  CircleHelp,
+  Clock3,
+  GitPullRequest,
+  ListChecks,
+  ShieldQuestion,
+  TriangleAlert,
+  Waypoints,
+} from 'lucide-react'
+import { Avatar } from '../Avatar'
+import { by, elapsed, statuses } from '../model'
+import type { Issue, Panel, Project, Task } from '../types'
+import { impactedTasks, type DecisionGroup } from './decisions.mjs'
+import { deadline, isPermission, type Urgent } from './signals.mjs'
+
+export type Jump = (project: Project, panel?: Panel) => void
+type Item = DecisionGroup | Urgent
+
+export function projectLabel(project: Project) {
+  return project.name + (project.demo ? ' · Demo' : '')
+}
+
+export function stamp(at: number) {
+  return new Date(at).toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  })
+}
+
+export function Age({ at }: { at: number }) {
+  return <time title={stamp(at)}>{elapsed(at)}</time>
+}
+
+function name(project: Project, id: string) {
+  return by(project, id)?.name || 'Unknown agent'
+}
+
+const kinds: Record<string, string> = {
+  permission: 'Permission',
+  approval: 'Permission',
+  review: 'Review',
+  input: 'Input',
+  question: 'Question',
+  failed: 'Failure',
+  interrupted: 'Interrupted',
+  overlap: 'File conflict',
+  dependency: 'Prerequisite',
+  delivery: 'Delivery',
+}
+
+export function permission(item: Item) {
+  return 'issues' in item && isPermission(item.issues[0])
+}
+
+function describe(item: Item) {
+  if (!('issues' in item))
+    return { Icon: item.due ? Clock3 : TriangleAlert, label: item.label, title: item.title }
+  const first = item.issues[0]
+  const label = kinds[first.kind] || 'Decision'
+  const Icon = permission(item)
+    ? ShieldQuestion
+    : first.kind === 'review'
+      ? GitPullRequest
+      : ['question', 'input'].includes(first.kind)
+        ? CircleHelp
+        : TriangleAlert
+  return { Icon, label, title: first.title }
+}
+
+function Preview({ item }: { item: Item }) {
+  const { Icon, title, label } = describe(item)
+  const decision = 'issues' in item
+  const worker = decision ? item.issues[0].worker : item.worker
+  const count = decision ? item.issues.length : 1
+  const impacted = decision ? item.blocked.length : 0
+  return (
+    <>
+      <span className="ac-line ac-meta">
+        <span className="ac-kind" data-alert={permission(item) || !decision}>
+          <Icon size={14} />
+          {label}
+        </span>
+        <span className="ac-clip">{projectLabel(item.project)}</span>
+        <Age at={item.at} />
+      </span>
+      <strong className="ac-clamp">{title}</strong>
+      {decision && permission(item) && item.issues[0].reason && (
+        <code className="ac-scope ac-clamp">{item.issues[0].reason}</code>
+      )}
+      <span className="ac-line ac-meta">
+        <span className="ac-clip">{count > 1 ? count + ' requests' : name(item.project, worker)}</span>
+        {!!impacted && (
+          <span className="ac-impact">
+            <Waypoints size={13} />
+            {impacted} downstream
+          </span>
+        )}
+      </span>
+    </>
+  )
+}
+
+function Assignments({
+  project,
+  tasks,
+  title,
+  jump,
+}: {
+  project: Project
+  tasks: Task[]
+  title: string
+  jump: Jump
+}) {
+  if (!tasks.length) return null
+  return (
+    <section className="ac-assignments">
+      <h3 className="ac-line">
+        <ListChecks size={16} />
+        {title}
+        <span>{tasks.length}</span>
+      </h3>
+      {tasks.map((task) => (
+        <button
+          key={task.id}
+          className="ac-line"
+          onClick={() => jump(project, { kind: 'task', id: task.id })}
+        >
+          <Avatar skin={by(project, task.worker)?.skin} size={24} />
+          <span className="ac-grow">
+            <strong className="ac-clamp">{task.title}</strong>
+            <small>
+              {name(project, task.worker)} · {statuses[task.status]}
+              {deadline(task) && ' · Due ' + stamp(deadline(task)!)}
+            </small>
+          </span>
+          <ChevronRight size={15} />
+        </button>
+      ))}
+    </section>
+  )
+}
+
+function Request({ project, issue, jump }: { project: Project; issue: Issue; jump: Jump }) {
+  const worker = by(project, issue.worker)
+  const review = isPermission(issue)
+  const action = review ? 'Review request' : issue.kind === 'question' ? 'Answer question' : 'Open decision'
+  return (
+    <section className="ac-request">
+      <div className="ac-line">
+        <button
+          className="ac-line ac-person"
+          disabled={!worker}
+          onClick={() => jump(project, { kind: 'thread', id: issue.worker })}
+        >
+          {worker && <Avatar skin={worker.skin} size={25} />}
+          <strong>{name(project, issue.worker)}</strong>
+        </button>
+        <Age at={issue.at} />
+      </div>
+      {issue.reason &&
+        (review ? (
+          <code className="ac-command">{issue.reason}</code>
+        ) : (
+          <p className="ac-copy">{issue.reason}</p>
+        ))}
+      {issue.recommendation && (
+        <div className="ac-advice">
+          <strong>Recommendation</strong>
+          <p className="ac-copy">{issue.recommendation}</p>
+        </div>
+      )}
+      <div className="ac-line ac-actions">
+        <button
+          className="btn primary"
+          aria-label={action + ' · ' + name(project, issue.worker)}
+          onClick={() => jump(project, { kind: 'issue', id: issue.id })}
+        >
+          {action}
+          <ArrowRight size={14} />
+        </button>
+        {issue.message && (
+          <button className="ac-text" onClick={() => jump(project, { kind: 'message', id: issue.message })}>
+            View message
+          </button>
+        )}
+      </div>
+    </section>
+  )
+}
+
+function Detail({ item, jump, back }: { item: Item; jump: Jump; back: () => void }) {
+  const impact = useRef<HTMLDivElement>(null)
+  const { project } = item
+  const { Icon, label, title } = describe(item)
+  const decision = 'issues' in item
+  const blocked = decision
+    ? item.blocked
+    : item.panel.kind === 'task' && item.panel.id
+      ? impactedTasks(project, [item.panel.id])
+      : []
+  const count = (decision ? item.tasks.length : 0) + blocked.length
+  return (
+    <div className="ac-detail">
+      <button className="ac-line ac-mobile-back ac-text" onClick={back}>
+        <ArrowLeft size={14} />
+        All requests
+      </button>
+      <div className="ac-line ac-meta">
+        <span className="ac-kind" data-alert={permission(item) || !decision}>
+          <Icon size={15} />
+          {label}
+        </span>
+        <button className="ac-project" onClick={() => jump(project)}>
+          {projectLabel(project)}
+        </button>
+      </div>
+      <h2>{title}</h2>
+      {count > 0 && (
+        <button
+          className="ac-text ac-line"
+          onClick={() => {
+            impact.current?.querySelector('button')?.focus({ preventScroll: true })
+            impact.current?.scrollIntoView({ block: 'nearest' })
+          }}
+        >
+          <Waypoints size={14} />
+          {count} affected {count === 1 ? 'task' : 'tasks'}
+          {blocked.length > 0 && ' · ' + blocked.length + ' downstream'}
+        </button>
+      )}
+      {decision ? (
+        <>
+          {item.issues.length > 1 && (
+            <p className="ac-muted">Review each of the {item.issues.length} requests separately.</p>
+          )}
+          {item.issues.map((issue) => (
+            <Request key={issue.id} project={project} issue={issue} jump={jump} />
+          ))}
+        </>
+      ) : (
+        <section className="ac-request">
+          <div className="ac-line">
+            <Avatar skin={by(project, item.worker)?.skin} size={25} />
+            <strong>{name(project, item.worker)}</strong>
+            {item.due && <small>Due {stamp(item.due)}</small>}
+          </div>
+          {item.detail && <p className="ac-copy">{item.detail}</p>}
+          <button className="btn primary" onClick={() => jump(project, item.panel)}>
+            {item.panel.kind === 'task' ? 'Open task' : 'Open message'}
+            <ArrowRight size={14} />
+          </button>
+        </section>
+      )}
+      <div ref={impact}>
+        {decision && (
+          <Assignments title="Directly affected" project={project} tasks={item.tasks} jump={jump} />
+        )}
+        <Assignments title="Downstream work" project={project} tasks={blocked} jump={jump} />
+      </div>
+    </div>
+  )
+}
+
+export function Review({ groups, urgent, jump }: { groups: DecisionGroup[]; urgent: Urgent[]; jump: Jump }) {
+  const [selected, setSelected] = useState('')
+  const main = groups.filter((g) => !g.project.demo || permission(g))
+  const demo = groups.filter((g) => g.project.demo && !permission(g))
+  const current = [...groups, ...urgent].find((item) => item.key === selected)
+  const item = current || main[0] || urgent[0] || demo[0]
+  if (!item)
+    return (
+      <div className="ac-empty">
+        <CheckCheck size={24} />
+        <h3>No requests or urgent work</h3>
+        <p>New decisions will appear here across all projects.</p>
+      </div>
+    )
+  const list = (title: string, items: Item[]) =>
+    items.length > 0 && (
+      <section>
+        <h3>
+          {title}
+          <span>{items.length}</span>
+        </h3>
+        {items.map((row) => (
+          <button
+            key={row.key}
+            className="ac-preview"
+            aria-pressed={row.key === item.key}
+            onClick={() => setSelected(row.key)}
+          >
+            <Preview item={row} />
+          </button>
+        ))}
+      </section>
+    )
+  return (
+    <div className="ac-review" data-picked={!!current}>
+      <div className="ac-list">
+        {list('Decision groups', main)}
+        {list('Urgent work', urgent)}
+        {list('Demo decisions', demo)}
+      </div>
+      <Detail key={item.key} item={item} jump={jump} back={() => setSelected('')} />
+    </div>
+  )
+}

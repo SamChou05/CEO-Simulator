@@ -17,6 +17,15 @@ export const bindings = {
   inbox: ['Go to inbox', 'mod+shift+i'],
   next: ['Next open decision', 'mod+shift+j'],
   git: ['Review Git changes', 'mod+shift+d'],
+  tools: ['Project tools', 'mod+shift+p'],
+  missions: ['Missions', 'mod+shift+m'],
+  teams: ['Team templates', ''],
+  attention: ['Attention center', ''],
+  usage: ['Usage and turn limits', ''],
+  files: ['Browse files', 'mod+shift+e'],
+  terminal: ['Terminal', 'mod+`'],
+  github: ['GitHub issues and pull requests', ''],
+  preview: ['Preview local app', ''],
   list: ['Switch office and list', 'mod+shift+l'],
   brief: ['Project brief', 'mod+shift+b'],
   sidebar: ['Toggle sidebar', 'mod+b'],
@@ -36,6 +45,7 @@ export type Command = keyof typeof bindings
 export const commands = Object.keys(bindings) as Command[]
 export type Hue = keyof typeof colors
 export type ProjectView = {
+  tool?: Command
   label?: string
   color?: Hue
   pin?: boolean

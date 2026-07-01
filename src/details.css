@@ -951,11 +951,99 @@
 .rd-modal .rd-form .rd-body:has(.rd-agent-options) {
   gap: 12px;
 }
-.rd .rd-queued-row > .rd-row {
-  flex: 1;
-  min-width: 0;
+.rd .rd-queued-row {
+  border-radius: 10px;
+  border: 1px solid var(--rd-line);
+  padding: 8px 10px;
 }
-.rd .rd-queued-row > .rd-muted {
+.rd .rd-queued-row > div > .rd-muted:first-child {
   min-width: 1.2em;
   text-align: center;
+}
+.rd .rd-queued-row > div:last-child {
+  padding: 6px 4px 0;
+  margin-top: 5px;
+  border-top: 1px solid var(--rd-line);
+  gap: 14px;
+}
+.rd .rd-queued-row button {
+  padding-block: 4px;
+}
+.rd .rd-queue-title {
+  padding: 4px;
+}
+.rd .rd-queue-title:hover {
+  background: var(--hover);
+}
+.rd .rd-queue-title span {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.rd .rd-send-options {
+  justify-content: space-between;
+  padding-bottom: 8px;
+}
+.rd .rd-send-options .rd-link {
+  gap: 4px;
+}
+.rd .rd-send-mode {
+  gap: 0;
+  background: var(--rd-soft);
+  padding: 3px;
+  border-radius: 9px;
+}
+.rd .rd-send-mode button {
+  border-radius: 7px;
+  font-size: 12px;
+  color: var(--rd-muted);
+  padding: 6px 9px;
+  gap: 5px;
+}
+.rd .rd-send-mode button:hover {
+  color: var(--rd-ink);
+}
+.rd .rd-send-mode [aria-pressed='true'] {
+  box-shadow: 0 1px 4px #2c24531c;
+  color: var(--active);
+  background: var(--surface);
+}
+.rd .rd-deps .rd-choices {
+  max-height: min(290px, 45dvh);
+}
+.rd .rd-dep-options {
+  padding: 0 8px 10px 24px;
+}
+.rd .rd-dep-options p {
+  padding: 3px 8px;
+}
+.rd .rd-evidence {
+  padding: 11px 13px;
+  border: 1px solid var(--rd-line);
+  border-radius: 10px;
+}
+.rd .rd-evidence article {
+  border-top: 1px solid var(--rd-line);
+  padding-block: 10px 4px;
+  font-size: 12px;
+}
+.rd .rd-evidence article + article {
+  margin-top: 8px;
+}
+.rd .rd-evidence article button {
+  align-self: flex-start;
+  padding: 4px 0;
+}
+.rd .rd-evidence code {
+  display: block;
+  user-select: all;
+  font-size: 11px;
+}
+.rd .rd-revision {
+  display: grid;
+  grid-template-columns: 50px auto;
+  background: var(--rd-soft);
+  padding: 7px;
+  border-radius: 6px;
 }

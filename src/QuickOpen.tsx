@@ -4,7 +4,6 @@ import {
   ArrowRight,
   BookOpenText,
   CheckSquare2,
-  GitCompare,
   Folder,
   Inbox,
   MessageSquare,
@@ -16,6 +15,7 @@ import {
   Plus,
   type LucideIcon,
 } from 'lucide-react'
+import { toolIcons } from './ProjectTools'
 import { Avatar } from './Avatar'
 import { label, status, statuses } from './model'
 import type { Panel, Project, Worker } from './types'
@@ -80,20 +80,20 @@ function search(
       key: id,
       title: bindings[id][0],
       group: 'Commands',
-      detail: ['agent', 'task', 'brief', 'message', 'git'].includes(id) ? active.name : 'Workspace',
+      detail:
+        toolIcons.has(id) || ['agent', 'task', 'message', 'tools'].includes(id) ? active.name : 'Workspace',
       source: id,
       icon:
-        id === 'settings'
+        toolIcons.get(id) ??
+        (id === 'settings'
           ? SlidersHorizontal
-          : id === 'git'
-            ? GitCompare
-            : id === 'task' || id === 'agent'
-              ? Plus
-              : id === 'inbox'
-                ? Inbox
-                : id === 'message'
-                  ? MessagesSquare
-                  : Zap,
+          : id === 'task' || id === 'agent'
+            ? Plus
+            : id === 'inbox'
+              ? Inbox
+              : id === 'message'
+                ? MessagesSquare
+                : Zap),
       action: () => run(id),
       shortcut: displayKey(shortcut(prefs, id)),
     }))
