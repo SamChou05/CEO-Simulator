@@ -29,13 +29,46 @@ Open [Relay on port 4321](http://127.0.0.1:4321). To serve the production build,
 
 Choose **Open repository**, enter a local Git checkout, and select **Add agent**. Name the agent and give it a purpose, or import a Codex thread from that checkout. A new agent connects to a persistent Codex thread on its first assignment.
 
-- **Chat** starts an assignment when idle and steers a running turn. The thread menu supports interrupt, fork, refresh and archive. Restore an agent from **List → Archived**.
+- **Chat** starts an assignment when idle. While a turn is active, **Steer now** changes direction and **Queue next** schedules a separate assignment. Quote a reply to keep the relevant text in view. You can edit or cancel queued work. The thread menu supports interrupt, fork, refresh and archive. Restore an agent from **List → Archived**.
 - **New task** captures a goal, context, expected result and file scope. Choose prerequisites under **Start after…**. From an agent’s **Tasks** tab, move an urgent queued assignment to the front. Active work continues and prerequisites still apply. Enable review to hold dependent tasks until you accept the result. Request changes to send feedback to the owner.
 - **Task templates** cover reviews, bug fixes, tests and planning. Save a custom template for recurring work. It remembers the task fields and review preference. Pick the owner and prerequisites for each assignment.
 - **Team lead** enables delegation. Ask the lead to plan and delegate a task, or assign subtasks yourself. The lead resumes with results from its children. A team size limit above the current roster permits automatic agent creation. Zero disables that permission. Manual additions remain available.
 - **Overview** summarizes outstanding work. **Inbox** collects questions, approvals, reviews and failures. Enable browser notifications under **Settings → Connection** while a tab is open. The local server continues when the tab closes. Pause a project to hold new assignments and deliveries. Active turns continue.
 
 Live turns, messages and delegation can consume Codex usage. Agents have workspace-write access with on-request approvals. Open trusted repositories and manage active threads from one client. Use **Refresh from Codex** after working elsewhere.
+
+## Project tools
+
+Open **Tools** in the toolbar or press **Cmd/Ctrl+Shift+P**. Choose a different project at the top or pin a tool beside the launcher. Shortcuts in a thread use that agent’s checkout when available.
+
+| Tool | What you can do |
+| --- | --- |
+| Missions | Map a goal to stages, assign owners and draw dependencies. Save the plan as a reusable workflow. Launch creates all tasks together. Follow progress and open a blocker from the affected stage. |
+| Team templates | Capture an existing team or start with a preset. Review agent names, roles, instructions and checkout settings before creating them. If creation stops partway through, the agents already created remain available. |
+| Attention center | Review related questions, see downstream work, or catch up on recent events. Snooze a thread from its menu or hide it until its next update. A blocker or permission request brings it back. |
+| Usage | Set project concurrency and turn allowances per root assignment, including delegated work and peer exchanges. A zero limit is unlimited. Review a held budget in the inbox and renew it explicitly. |
+| Files | Browse the shared or an agent’s checkout. Select lines to add a cited excerpt to an editable task. Previews are capped at 256 KiB. Check excerpts for secrets before submitting. |
+| Terminal | Attach to a running shell, open a new one or inspect a script before running it. Send selected output to a task draft. |
+| Changes | Compare a branch or the current checkout, collect line comments and turn them into a single editable task for an agent. |
+| GitHub | Inspect issues, pull requests, checks and reviews from a GitHub.com origin using a signed-in local `gh`. Reads begin when you open the tool. You can prepare a follow-up task without mutating GitHub. |
+| Preview | Open a trusted loopback app, bookmark it, mark a location and draft feedback for an agent. Bookmarks require an explicit load. Some apps block framing or require cookies. |
+| Project brief | Edit goals, constraints and conventions. Correct a decision or finding and follow it back to its source. |
+
+The usage ledger counts attempts at dispatch, including unconfirmed starts and retries. Steering an existing turn does not start another. Token observations can be incomplete. Mission stages have separate root assignments unless joined by delegation. Catch-up uses recent project events, with up to 200 entries per project.
+
+### Running local commands
+
+Terminals run on the Relay host with your local account’s access. Opening a shell reads your shell’s startup files. Inspect project code before trusting a command. Relay lists npm scripts and optional root-level `relay.json` actions. For example, this file adds a single action to the command picker.
+
+```json
+{
+  "actions": {
+    "smoke": "npm run check && npm test"
+  }
+}
+```
+
+Review the command and any npm pre/post steps, then choose **Run**. A change to the reviewed command requires a new review. Shells and recent output survive panel and browser closure while the server is running. Stop shells explicitly before shutting down Relay. Output stays out of the shared project record unless you send an excerpt. Demo projects have no shell.
 
 ## Choose defaults and organize the workspace
 
@@ -58,7 +91,9 @@ A shared checkout lets agents see one another’s uncommitted work. Declare file
 
 For independent work, choose **New isolated Git worktree** when adding an agent. The project default also applies to agents created by the lead. Each worktree starts from the project’s committed `HEAD` on a `codex/` branch under `~/.codex/worktrees/<unique-name>/<repo>`. Uncommitted edits stay in the original checkout. Forks share their source checkout. Archiving preserves branches and files.
 
-Open **Changes** and select a checkout. Refresh to see staged, unstaged and untracked files. Text previews combine staged and unstaged changes against that checkout’s `HEAD`. Select **New task** on a file to prepare a scoped review. The viewer is read-only, with up to 500 files and roughly 256 KiB per preview. Compare committed branches and integrate changes separately. Completing a task or accepting a review never merges code.
+Open **Changes** and select a checkout. Refresh to see staged, unstaged and untracked files. Text previews combine staged and unstaged changes against that checkout’s `HEAD`. Select **New task** on a file to prepare a scoped review. The viewer is read-only, with up to 500 files and roughly 256 KiB per preview. Compare branches from their merge base or open **Run history** to compare two recorded commits. An exact comparison excludes uncommitted edits. Changes are checkout-wide, so overlapping work can affect the result. Completing a task or accepting a review never merges code.
+
+For an ordinary dependency, task completion and any requested review release the waiting task. Select **Require code** when the next worker needs a committed change. Relay checks the producer’s recorded revisions, ancestry, changed paths and the clean target checkout. A dirty, conflicting or unverifiable result stays on hold. Integrate the commit yourself and use **Recheck**. Cherry-picks and equivalent patches with different commit IDs do not count.
 
 ## Coordination and recovery
 
