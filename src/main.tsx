@@ -36,6 +36,7 @@ import type { Page, Go, Nav } from './Work'
 const Details = lazy(() => import('./Details').then((module) => ({ default: module.Details })))
 import type { Snapshot, Panel, Action, Log, Project } from './types'
 const Git = lazy(() => import('./Git').then((module) => ({ default: module.Git })))
+import { PanelBoundary } from './PanelBoundary'
 import { QuickOpen } from './QuickOpen'
 const PreferencesPanel = lazy(() =>
   import('./PreferencesPanel').then((module) => ({ default: module.PreferencesPanel })),
@@ -61,7 +62,17 @@ const pages = [
   ['messages', MessagesSquare],
   ['activity', Activity],
 ] as const
-const localReads = new Set(['changes', 'diff', 'listFiles', 'readFile', 'githubList', 'githubDetail'])
+const localReads = new Set([
+  'changes',
+  'diff',
+  'listFiles',
+  'readFile',
+  'githubList',
+  'githubDetail',
+  'readQuota',
+  'readRecovery',
+  'searchFiles',
+])
 type Frame = Panel & { project: string }
 async function request(type: string, project: string, data: Record<string, unknown> = {}) {
   const response = await fetch('/api/action', {
@@ -467,71 +478,82 @@ function App() {
               Back
             </button>
           )}
-          <Suspense fallback={<div className="blank">Opening…</div>}>
-            {panel.kind === 'choose' ? (
-              <div className="utility">
-                <h2>
-                  Choose a project
-                  <button className="icon-btn" onClick={close}>
-                    <X size={18} />
-                  </button>
-                </h2>
-                {real.map((project) => (
-                  <button
-                    className="quick-path"
-                    key={project.id}
-                    onClick={() => {
-                      choose(project.id)
-                      go({ kind: project.workers.some((w) => !w.archived) ? panel.tab! : 'worker' }, project)
-                    }}
-                  >
-                    <Folder size={16} />
-                    {project.name}
-                    <small>{project.cwd}</small>
-                  </button>
-                ))}
-              </div>
-            ) : panel.kind === 'repo' ? (
-              <Repo openProject={openProject} act={act} close={close} />
-            ) : panel.kind === 'settings' ? (
-              <PreferencesPanel
-                {...detail}
-                ui={ui}
-                s={s}
-                initial={panel.tab}
-                originalName={s.projects.find((x) => x.id === contextual.id)!.name}
-                close={index ? back : close}
-              />
-            ) : panel.kind === 'tools' ? (
-              <ProjectTools
-                p={contextual}
-                projects={projects.filter((x) => !x.demo || contextual.demo || prefs.showDemo)}
-                worker={panel.worker}
-                ui={ui}
-                jump={jump}
-                close={close}
-              />
-            ) : isProjectTool(panel.kind) ? (
-              <ToolPanel {...detail} snapshot={{ ...s, projects }} jump={jump} close={index ? back : close} />
-            ) : panel.kind === 'git' ? (
-              <Git {...detail} />
-            ) : panel.kind === 'event' ? (
-              <div className="utility">
-                <h2>
-                  Activity
-                  <button className="icon-btn" onClick={close}>
-                    <X size={18} />
-                  </button>
-                </h2>
-                {
-                  [...contextual.events, ...(history[contextual.id] || [])].find((e) => e.id === panel.id)
-                    ?.text
-                }
-              </div>
-            ) : (
-              <Details {...detail} />
-            )}
-          </Suspense>
+          <PanelBoundary close={index ? back : close}>
+            <Suspense fallback={<div className="blank">Opening…</div>}>
+              {panel.kind === 'choose' ? (
+                <div className="utility">
+                  <h2>
+                    Choose a project
+                    <button className="icon-btn" onClick={close}>
+                      <X size={18} />
+                    </button>
+                  </h2>
+                  {real.map((project) => (
+                    <button
+                      className="quick-path"
+                      key={project.id}
+                      onClick={() => {
+                        choose(project.id)
+                        go(
+                          { kind: project.workers.some((w) => !w.archived) ? panel.tab! : 'worker' },
+                          project,
+                        )
+                      }}
+                    >
+                      <Folder size={16} />
+                      {project.name}
+                      <small>{project.cwd}</small>
+                    </button>
+                  ))}
+                </div>
+              ) : panel.kind === 'repo' ? (
+                <Repo openProject={openProject} act={act} close={close} />
+              ) : panel.kind === 'settings' ? (
+                <PreferencesPanel
+                  {...detail}
+                  ui={ui}
+                  s={s}
+                  initial={panel.tab}
+                  originalName={s.projects.find((x) => x.id === contextual.id)!.name}
+                  close={index ? back : close}
+                />
+              ) : panel.kind === 'tools' ? (
+                <ProjectTools
+                  p={contextual}
+                  projects={projects.filter((x) => !x.demo || contextual.demo || prefs.showDemo)}
+                  worker={panel.worker}
+                  ui={ui}
+                  jump={jump}
+                  close={close}
+                />
+              ) : isProjectTool(panel.kind) ? (
+                <ToolPanel
+                  {...detail}
+                  actFor={actionFor}
+                  snapshot={{ ...s, projects }}
+                  jump={jump}
+                  close={index ? back : close}
+                />
+              ) : panel.kind === 'git' ? (
+                <Git {...detail} />
+              ) : panel.kind === 'event' ? (
+                <div className="utility">
+                  <h2>
+                    Activity
+                    <button className="icon-btn" onClick={close}>
+                      <X size={18} />
+                    </button>
+                  </h2>
+                  {
+                    [...contextual.events, ...(history[contextual.id] || [])].find((e) => e.id === panel.id)
+                      ?.text
+                  }
+                </div>
+              ) : (
+                <Details {...detail} close={panel.onWorkerCreated ? back : close} />
+              )}
+            </Suspense>
+          </PanelBoundary>
         </div>
       </div>
     )

@@ -890,8 +890,3 @@ main {
 .shortcut-inbox:hover em {
   outline: 1px solid currentColor;
 }
-@container workspace (max-width:355px) {
-  header:has(.shortcut-inbox) .brief-btn:not(.git-entry) {
-    display: none;
-  }
-}

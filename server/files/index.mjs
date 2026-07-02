@@ -2,6 +2,7 @@ import { join } from 'node:path'
 import { dispatchBranches, git, verifyCheckout } from '../git.mjs'
 import { examples } from './demo.mjs'
 import { readPreview, regularFile, safePath } from './preview.mjs'
+import { literalPattern, searchFiles } from './search.mjs'
 
 const unavailable =
   'Choose a regular file in this checkout. Missing, ignored and private files are unavailable.'
@@ -23,32 +24,33 @@ async function checkout(project, cwd) {
 
 // The Git adapter disables hooks, optional writes and pathspec expansion. The
 // status tag distinguishes untracked entries without running diff filters.
-async function candidates(cwd, query, exact) {
+async function candidates(cwd, query = '', exact) {
+  const entries = new Map()
+  let omitted = 0
+  if (!cwd) {
+    for (const path of examples.keys())
+      if (path.toLowerCase().includes(query)) entries.set(path, path === 'tests/session.test.ts')
+    return { entries, omitted }
+  }
   const args = ['ls-files', '-z', '-t', '--cached', '--others', '--exclude-standard', '--']
   if (exact) args.push(exact)
   const raw = await git(cwd, args, exact ? 64 * 1024 : 16 * 1024 * 1024)
-  const entries = new Map()
   for (let start = 0; start < raw.length;) {
     const end = raw.indexOf('\0', start)
     if (end < 0) throw new Error('Incomplete file list.')
     const path = raw.slice(start + 2, end)
-    if (path.toLowerCase().includes(query) && safePath(path)) {
-      entries.set(path, raw[start] === '?')
-      if (entries.size > 200_000) throw new Error('Too many files.')
+    if (!query || path.toLowerCase().includes(query)) {
+      if (safePath(path)) entries.set(path, raw[start] === '?')
+      else omitted++
+      if (entries.size + omitted > 200_000) throw new Error('Too many files.')
     }
     start = end + 1
   }
-  return entries
+  return { entries, omitted }
 }
 
 async function listFiles(cwd, query, branch) {
-  const entries = cwd
-    ? await candidates(cwd, query)
-    : new Map(
-        [...examples.keys()]
-          .filter((path) => path.toLowerCase().includes(query))
-          .map((path) => [path, path === 'tests/session.test.ts']),
-      )
+  const { entries } = await candidates(cwd, query)
   const paths = [...entries.keys()].sort()
   const files = []
   const parents = new Map()
@@ -73,8 +75,24 @@ async function listFiles(cwd, query, branch) {
   return { files, branch, total, truncated: files.length < total }
 }
 
+// Bound checkout verification, Git listings and content scans together.
+let searching = 0
+async function runSearch(project, cwd, pattern) {
+  if (searching >= 4) throw new Error('Other searches are running. Try again in a moment.')
+  searching++
+  try {
+    if (!project.demo) await checkout(project.cwd, cwd)
+    const files = await candidates(cwd).catch(() => {
+      throw new Error('Could not search this checkout. Check its availability and size, then try again.')
+    })
+    return await searchFiles(cwd, files, pattern)
+  } finally {
+    searching--
+  }
+}
+
 export async function filesAction(p, a) {
-  if (a.type !== 'listFiles' && a.type !== 'readFile') throw new Error('Unknown file action.')
+  if (!['listFiles', 'readFile', 'searchFiles'].includes(a.type)) throw new Error('Unknown file action.')
   const { worker = '', query = '', path } = a
   const selected = worker && p.workers.find((w) => w.id === worker)
   if (typeof worker !== 'string' || (worker && !selected)) throw new Error('Choose an agent in this project.')
@@ -83,6 +101,7 @@ export async function filesAction(p, a) {
   if (a.type === 'readFile' && !safePath(path)) throw new Error(unavailable)
 
   const cwd = p.demo ? undefined : selected?.cwd || p.cwd
+  if (a.type === 'searchFiles') return runSearch(p, cwd, literalPattern(query, a.caseSensitive))
   const branch = p.demo ? 'main' : await checkout(p.cwd, cwd)
   if (a.type === 'listFiles') {
     try {
@@ -101,8 +120,8 @@ export async function filesAction(p, a) {
   try {
     // A previous listing does not authorize a read. Check the exact path again
     // against the current index and ignore rules, including after a refresh.
-    const files = await candidates(cwd, '', path)
-    if (files.has(path)) return await readPreview(cwd, path)
+    const { entries } = await candidates(cwd, '', path)
+    if (entries.has(path)) return await readPreview(cwd, path)
   } catch {
     throw new Error(unavailable)
   }

@@ -1,8 +1,9 @@
-import { isPermission } from './signals.mjs'
+import { deadline, isPermission } from './signals.mjs'
 
 /** @typedef {import('../types').Project} Project */
 /** @typedef {import('../types').Task} Task */
 /** @typedef {import('../types').Issue} Issue */
+/** @typedef {Issue & {peerQuestion?: boolean, permissions?: unknown, method?: string, request?: string|number, op?: string}} Request */
 /** @typedef {{key: string, project: Project, issues: Issue[], tasks: Task[], blocked: Task[], at: number}} DecisionGroup */
 
 /** @param {Project} project */
@@ -49,6 +50,33 @@ export function impactedTasks(project, taskIds) {
   return dependencies(project).downstream(taskIds)
 }
 
+// Peer escalations may have truncated titles. Relay tool requests carry a
+// request ID and op even for ordinary questions, so check the method instead.
+/** @param {Request} issue */
+function plainQuestion(issue) {
+  return issue.kind === 'question' &&
+    !issue.closed &&
+    !issue.peerQuestion &&
+    issue.message == null &&
+    issue.questions == null &&
+    issue.permissions == null &&
+    (issue.method == null || issue.method === 'relay') &&
+    typeof issue.title === 'string'
+    ? issue.title.trim()
+    : ''
+}
+
+// Mirror the coordinator's routing checks. An imported final question resumes
+// a blocked assignment, while a tool question replies to a specific live turn.
+/** @param {Project} project @param {Request} issue @param {import('../types').Worker} owner */
+function canAnswer(project, issue, owner) {
+  if (owner.archived || owner.run?.stop) return false
+  if (project.demo) return issue.request == null
+  if (issue.request != null)
+    return issue.method === 'relay' && !!owner.run?.turn && owner.run.task === issue.task
+  return !!issue.task && !owner.run
+}
+
 /** @param {Project[]} projects @returns {DecisionGroup[]} */
 export function decisionGroups(projects) {
   /** @type {DecisionGroup[]} */
@@ -65,8 +93,7 @@ export function decisionGroups(projects) {
     /** @type {Map<string, Issue[]>} */
     const byQuestion = new Map()
     for (const issue of open.sort((a, b) => a.at - b.at || a.id.localeCompare(b.id))) {
-      // Peer escalations can have identical truncated titles. Only match full, plain questions.
-      const question = issue.kind === 'question' && !issue.message && !issue.questions && issue.title.trim()
+      const question = plainQuestion(issue)
       const key = JSON.stringify(
         question ? [project.id, 'question', question] : [project.id, 'issue', issue.id],
       )
@@ -99,4 +126,136 @@ export function decisionGroups(projects) {
       a.at - b.at ||
       a.key.localeCompare(b.key),
   )
+}
+
+/** @param {string} id */
+const validId = (id) => typeof id === 'string' && id.length > 0 && id === id.trim()
+
+/** @param {Request} issue */
+function requestFields(issue) {
+  return [
+    issue.id,
+    plainQuestion(issue),
+    issue.worker,
+    issue.task,
+    issue.reason,
+    issue.recommendation,
+    issue.result,
+    issue.method,
+    issue.request,
+    issue.op,
+  ]
+}
+
+/** @param {{id: string}} a @param {{id: string}} b */
+const byId = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+
+/** @param {Task} t */
+function taskFields(t) {
+  return [
+    t.id,
+    t.worker,
+    t.title,
+    t.context,
+    t.expected,
+    t.files,
+    t.status,
+    t.waitReason,
+    t.parent,
+    t.review,
+    [...t.deps].sort(),
+    [...(t.codeDeps || [])].sort(),
+    deadline(t),
+  ]
+}
+
+/**
+ * Bind a review to the entire set of questions, even when sending to a subset.
+ * Keep this signature in memory only. Chat, activity, and list order can change
+ * while the user is typing without changing the decision they reviewed.
+ * @param {DecisionGroup} group
+ * @returns {string}
+ */
+export function answerScope({ project, issues, tasks, blocked }) {
+  if (issues.length < 2 || !validId(project.id)) return ''
+  const title = plainQuestion(issues[0])
+  const ids = new Set(issues.map((i) => i.id))
+  if (!title || ids.size !== issues.length) return ''
+
+  // Check both sides in case the displayed group has gone stale within the project.
+  const current = project.issues.filter((i) => ids.has(i.id) || plainQuestion(i) === title).sort(byId)
+  const requests = [...issues].sort(byId).map(requestFields)
+  if (
+    current.length !== issues.length ||
+    JSON.stringify(current.map(requestFields)) !== JSON.stringify(requests)
+  )
+    return ''
+
+  const workers = new Map(project.workers.map((w) => [w.id, w]))
+  const { tasks: assignments, downstream } = dependencies(project)
+  if (workers.size !== project.workers.length || assignments.size !== project.tasks.length) return ''
+  /** @type {Set<Task>} */
+  const direct = new Set()
+  for (const issue of current) {
+    const worker = workers.get(issue.worker)
+    if (
+      !validId(issue.id) ||
+      plainQuestion(issue) !== title ||
+      !validId(issue.worker) ||
+      !worker ||
+      !canAnswer(project, issue, worker)
+    )
+      return ''
+    if (issue.task != null) {
+      const task = assignments.get(issue.task)
+      if (!task || task.worker !== worker.id || task.status !== 'blocked') return ''
+      direct.add(task)
+    }
+  }
+
+  const work = [...tasks, ...blocked].sort(byId)
+  const affected = [...direct, ...downstream([...direct].map((t) => t.id))].sort(byId)
+  const context = work.map(taskFields)
+  if (work.length !== affected.length || JSON.stringify(context) !== JSON.stringify(affected.map(taskFields)))
+    return ''
+  const owners = new Set([...current, ...work].map((item) => item.worker))
+  const people = [...owners].sort().map((id) => {
+    const w = workers.get(id)
+    return [id, w?.name, w?.role, w?.codex, w?.cwd, w?.branch, w?.run?.turn]
+  })
+  return JSON.stringify([
+    project.id,
+    project.name,
+    !!project.demo,
+    project.cwd,
+    project.branch,
+    requests,
+    people,
+    context,
+  ])
+}
+
+/**
+ * @param {DecisionGroup | undefined} group
+ * @param {string} scope
+ * @param {string[]} ids
+ * @param {string} answer
+ * @returns {{ids:string[],title:string,answer:string} | undefined}
+ */
+export function groupAnswer(group, scope, ids, answer) {
+  if (
+    !group ||
+    !scope ||
+    typeof answer !== 'string' ||
+    !answer.trim() ||
+    !Array.isArray(ids) ||
+    ids.length < 2 ||
+    ids.length > 25 ||
+    new Set(ids).size !== ids.length ||
+    scope !== answerScope(group)
+  )
+    return
+  const candidates = new Set(group.issues.map((i) => i.id))
+  for (const id of ids) if (!validId(id) || !candidates.has(id)) return
+  return { ids: [...ids], title: plainQuestion(group.issues[0]), answer: answer.trim() }
 }

@@ -35,10 +35,6 @@ function Shell({ p, worker, open }: { p: DetailProps['p']; worker: string; open:
       setTip('Select a shorter excerpt, up to 24,000 characters.')
       return
     }
-    if (!p.workers.some((w) => !w.archived)) {
-      setTip('Add an agent first to create a task.')
-      return
-    }
     open({
       kind: 'task',
       worker: worker || undefined,
