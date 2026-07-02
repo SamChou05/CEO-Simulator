@@ -1,0 +1,136 @@
+import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { CheckCircle2, Clock3, PauseCircle } from 'lucide-react'
+import type { DetailProps } from '../types'
+import { ProgressItem } from './BudgetProgress'
+import type { ProgressRow, UsageSnapshot } from './Usage'
+
+type Wait = UsageSnapshot['waits'][number]
+type Props = Pick<DetailProps, 'p' | 'open' | 'act'> & {
+  usage: UsageSnapshot
+  rows: ProgressRow[]
+  target?: string
+}
+
+export default function Waits({ p, open, usage, act, rows, target }: Props) {
+  const [renewing, setRenewing] = useState<string>()
+  const [error, setError] = useState('')
+  const help = useId()
+  const holds = new Map<string, Wait[]>()
+  const capacity: Wait[] = []
+  for (const wait of usage.waits) {
+    if (wait.kind === 'capacity') capacity.push(wait)
+    else holds.set(wait.root, [...(holds.get(wait.root) ?? []), wait])
+  }
+  const names = (waits: Wait[]) =>
+    [...new Set(waits.map((wait) => wait.worker))]
+      .map((id) => p.workers.find((w) => w.id === id)?.name ?? 'Unknown agent')
+      .join(', ')
+  const reasons = (waits: Wait[]) => [...new Set(waits.map((wait) => wait.reason))].join(' ')
+
+  // Direct links can outlive a decision. Follow its replacement only when
+  // the focused row disappeared, never while the user edits a different control.
+  const anchor = useRef<HTMLDivElement>(null)
+  const previous = useRef<string>(undefined)
+  const resolved = !!target && !holds.has(target)
+  const source = resolved ? rows.find((row) => row.root.root === target) : undefined
+  const title = source?.task?.title ?? source?.message?.text
+  useLayoutEffect(() => {
+    const entered = previous.current !== target
+    previous.current = target
+    if (!target || (!entered && document.activeElement !== document.body)) return
+    anchor.current?.focus({ preventScroll: true })
+    anchor.current?.scrollIntoView({ block: 'center', inline: 'nearest' })
+  }, [target, resolved])
+
+  async function renew({ root, total }: ProgressRow['root']) {
+    setRenewing(root)
+    setError('')
+    try {
+      await act('usageRenew', { root, total })
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not renew budget.')
+    } finally {
+      setRenewing(undefined)
+    }
+  }
+
+  return (
+    <>
+      {resolved && (
+        <div role="status" className="usage-resolved" ref={anchor} tabIndex={-1}>
+          <CheckCircle2 size={16} />
+          <span>
+            {title ? (
+              <>
+                No budget decision is pending for <strong>“{title}”</strong>.
+              </>
+            ) : (
+              'This budget no longer needs a decision.'
+            )}
+          </span>
+        </div>
+      )}
+      {holds.size > 0 && (
+        <section className="usage-holds">
+          <h3 className="inline">
+            <PauseCircle size={16} />
+            Budget decision needed
+          </h3>
+          <p id={help}>
+            Raise a project limit or reset both counts by renewing one budget.{' '}
+            {p.paused ? 'Work stays queued until you resume.' : 'Queued work can start immediately.'}
+          </p>
+          {[...holds].map(([key, waits]) => {
+            const row = rows.find((x) => x.root.root === key)
+            const title = row?.task?.title ?? row?.message?.text ?? names(waits)
+            const selected = target === key
+            return (
+              <div
+                className="usage-hold"
+                key={key}
+                role="group"
+                aria-label={'Budget decision for ' + title}
+                ref={selected ? anchor : undefined}
+                tabIndex={selected ? -1 : undefined}
+                data-selected={selected}
+              >
+                <div>
+                  {row && <ProgressItem row={row} limits={usage.limits} open={open} />}
+                  <p>
+                    {names(waits)} ·{' '}
+                    {row
+                      ? waits[0].kind === 'peer'
+                        ? 'Peer turn limit reached'
+                        : 'Turn limit reached'
+                      : reasons(waits)}
+                  </p>
+                </div>
+                {row && (
+                  <button
+                    type="button"
+                    className="btn"
+                    aria-describedby={help}
+                    disabled={!!renewing}
+                    onClick={() => renew(row.root)}
+                  >
+                    {renewing === key ? 'Renewing…' : 'Renew budget'}
+                  </button>
+                )}
+              </div>
+            )
+          })}
+        </section>
+      )}
+      {error && <p role="alert">{error}</p>}
+      {capacity.length > 0 && (
+        <div className="usage-capacity">
+          <Clock3 size={15} />
+          <p>
+            <strong>Waiting for capacity</strong> · {names(capacity)}. {reasons(capacity)} Relay retries
+            automatically{p.paused && ' after you resume the queue'}.
+          </p>
+        </div>
+      )}
+    </>
+  )
+}

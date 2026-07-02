@@ -1,6 +1,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { attentionState, quietThread, readQuiet, threadKey, visitTime } from '../src/attention/signals.mjs'
+import {
+  attentionScope,
+  attentionState,
+  quietThread,
+  readQuiet,
+  threadKey,
+  visitTime,
+} from '../src/attention/signals.mjs'
 import { decisionGroups } from '../src/attention/decisions.mjs'
 
 const now = Date.UTC(2026, 11, 12)
@@ -48,6 +55,42 @@ test('invalid browser data falls back to visible threads and a fresh visit', () 
   for (const bad of ['NaN', '0', '-2', 'Infinity', '1.5', String(now + 1)])
     assert.equal(visitTime(bad, now), 0)
   assert.equal(visitTime(String(now - 1), now), now - 1)
+})
+
+test('only live repositories share the legacy visit timestamp, even if a demo was opened first', () => {
+  const demo = { ...fixture('demo'), demo: true }
+  const live = fixture('api')
+  const web = fixture('web')
+  const all = [demo, live, web]
+  const state = attentionState(all, [], now)
+  const key = (p) => attentionScope(all, p, state).visitKey
+  const visits = new Map([['relay:attention:visit:v1', String(now - hour)]])
+  assert.equal(visitTime(visits.get(key(demo)), now), 0)
+  visits.set(key(demo), String(now))
+  assert.equal(visitTime(visits.get(key(live)), now), now - hour)
+  assert.equal(key(live), key(web))
+  assert.equal(key(demo), attentionScope([demo], demo, state).visitKey)
+  assert.deepEqual(attentionScope([demo], live, state).projects, [])
+})
+
+test('out-of-scope wake-ups are evaluated without discarding other quiet threads', () => {
+  const demo = { ...fixture('demo'), demo: true }
+  const live = fixture('api')
+  const web = fixture('web')
+  const all = [demo, live, web]
+  const saved = all.map((p) => save(p))
+  live.issues.push({ ...item, kind: 'permission', title: 'Allow checks?' })
+  demo.tasks[0].status = 'failed'
+  const state = attentionState(all, saved, now)
+  const example = attentionScope(all, demo, state)
+  const real = attentionScope(all, live, state)
+  assert.equal(example.urgent.length, 1)
+  assert.equal(real.urgent.length, 0)
+  assert.equal(example.quiet.size, 0)
+  assert.deepEqual([...real.quiet.values()], [saved[2]])
+  assert.deepEqual(state.keep, [saved[2]])
+  assert.equal(decisionGroups(real.projects)[0].project, live)
+  assert.deepEqual(decisionGroups(example.projects), [])
 })
 
 test('quiet survives ordinary command activity, streaming deltas and outgoing chat', () => {

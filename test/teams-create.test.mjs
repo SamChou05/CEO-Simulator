@@ -106,6 +106,23 @@ test('a partial failure preserves confirmed agents and leaves later agents and l
   ])
 })
 
+test('only a lead request includes the active lead ID approved before dispatch', async () => {
+  const archived = { id: 'old', lead: true, archived: true }
+  const p = { workers: [archived] }
+  assert.equal(workerPayload(member('Lead', true), p).expectedLeadId, null)
+  p.workers.push({ id: 'approved', lead: true })
+  assert.equal(workerPayload(member('Lead', true), { ...p, demo: true }).expectedLeadId, 'approved')
+  const requests = []
+  const lead = { ...member('Lead', true), expectedLeadId: 'untrusted', isolated: true }
+  await createMembers([lead, member('Reviewer')], p, async (_type, fields) => {
+    requests.push(fields)
+    p.workers[1] = { id: 'new-lead', lead: true }
+    return fields.name
+  })
+  assert.ok(!Object.hasOwn(requests[0], 'expectedLeadId'))
+  assert.equal(requests[1].expectedLeadId, 'approved')
+})
+
 test('an unconfirmed response stops creation without retrying', async () => {
   let count = 0
   const states = await createMembers([member('A'), member('B')], {}, async () => {

@@ -96,13 +96,16 @@ async function harness() {
         const projects = ${JSON.stringify([demo(), project()])}
         window.jumps = []
         window.dispatches = []
-        window.update = (patch) => {
-          if (patch) patch(projects[1])
+        let active = 'relay'
+        window.update = (patch, id = active) => {
+          active = id
+          if (patch) patch(projects[1], projects)
           const snapshot = structuredClone({projects})
+          const current = snapshot.projects.find(p => p.id === active)
           root.render(<>
             <Sidebar projects={snapshot.projects}/>
             <div className="shade panel-attention"><div className="modal" role="dialog">
-              <Attention snapshot={snapshot} p={snapshot.projects[0]} panel={{kind:'attention'}}
+              <Attention snapshot={snapshot} p={current} panel={{kind:'attention'}}
                 act={(...args) => window.dispatches.push(args)}
                 jump={(p,panel) => window.jumps.push([p.id,panel])} />
             </div></div>
@@ -128,6 +131,110 @@ async function harness() {
   )
 }
 
+async function checkScopes(page) {
+  const button = (name) => page.getByRole('button', { name })
+  const liveVisit = () => page.evaluate(() => localStorage.getItem('relay:attention:visit:v1'))
+  const heading = page.locator('.ac-heading')
+  const switchTo = async (id, label) => {
+    // Only change p. A remount in the harness would mask stale view or visit state.
+    await page.evaluate((next) => window.update(undefined, next), id)
+    await heading.getByText(label, { exact: true }).waitFor()
+  }
+  await page.evaluate(() =>
+    window.update((_, projects) => {
+      const at = Date.now() - 60_000
+      const orbit = projects[0]
+      orbit.tasks.find((t) => t.worker === 'Pip').status = 'failed'
+      orbit.issues.push({
+        id: 'sample',
+        worker: 'Nova',
+        kind: 'permission',
+        title: 'Allow example checks?',
+        at,
+      })
+      orbit.notes.push({ id: 'guide', text: 'Orbit tutorial finding', at })
+      const harbor = {
+        id: 'harbor',
+        name: 'Harbor',
+        workers: [{ id: 'Sol', name: 'Sol', role: 'QA', skin: 1, chat: [] }],
+        tasks: [],
+        messages: [],
+        events: [],
+        notes: [],
+        issues: ['lint', 'tests'].map((id, index) => ({
+          id,
+          worker: 'Sol',
+          kind: 'permission',
+          title: 'Allow Harbor ' + id + '?',
+          at: at + index,
+        })),
+      }
+      projects.push(harbor, {
+        ...harbor,
+        id: 'lesson',
+        name: 'Lesson',
+        demo: true,
+        notes: [{ id: 'intro', text: 'Second demo finding', at }],
+      })
+    }),
+  )
+  await heading.getByText('2 repositories', { exact: true }).waitFor()
+  await button(/^Needs you\s*5$/).click()
+  await button(/^2 permissions$/).click()
+  assert.deepEqual(await page.evaluate(() => window.jumps.at(-1)), ['harbor', { kind: 'issue', id: 'lint' }])
+  await button(/Re-run failed checks/).waitFor()
+  assert.doesNotMatch(await page.locator('.ac-list').innerText(), /Orbit|Lesson|Test auth flows/)
+  await button(/^Threads$/).click()
+  assert.equal(await page.locator('.ac-thread').count(), 8)
+  await button('Settle Atlas').click()
+  await button(/^Threads\s*1$/).waitFor()
+
+  await switchTo('demo', 'Orbit · Demo')
+  await button(/^Needs you\s*3$/).click()
+  await button(/^1 permission$/).click()
+  assert.deepEqual(await page.evaluate(() => window.jumps.at(-1)), ['demo', { kind: 'issue', id: 'sample' }])
+  await page.locator('.ac-list').getByText('Test auth flows').waitFor()
+  assert.doesNotMatch(await page.locator('.ac-list').innerText(), /Garden|Harbor|Lesson|Re-run failed checks/)
+  await button(/^Threads$/).click()
+  assert.equal(await page.locator('.ac-thread').count(), 5)
+  // Both snapshots have an Atlas. Settling the live agent must leave the demo agent awake.
+  await button('Snooze Atlas').click()
+  await button('Settle Fern').click()
+  await button(/^Threads\s*2$/).waitFor()
+  await button(/^Catch up/).click()
+  await button(/Orbit tutorial finding/).waitFor()
+  assert.equal(await button(/Email previews|Second demo finding/).count(), 0)
+  assert.equal(await liveVisit(), null)
+
+  await switchTo('harbor', '2 repositories')
+  await button(/^Threads\s*1$/).click()
+  await button('Wake Atlas').click()
+  await button(/^Threads$/).waitFor()
+  assert.equal(await button('Wake Fern').count(), 0)
+  await button(/^Catch up\s*5$/).click()
+  await button(/Email previews/).waitFor()
+  assert.equal(await button(/Orbit tutorial finding|Second demo finding/).count(), 0)
+  const visited = await liveVisit()
+  assert.ok(Number(visited) > 0)
+
+  await switchTo('lesson', 'Lesson · Demo')
+  await button(/^Catch up/).click()
+  await button(/Second demo finding/).waitFor()
+  await switchTo('demo', 'Orbit · Demo')
+  await button(/^Threads\s*2$/).click()
+  await button('Wake Atlas').waitFor()
+  await button('Wake Fern').waitFor()
+  await button(/^Catch up$/).click()
+  await page.getByText('You’re caught up').waitFor()
+  assert.equal(await liveVisit(), visited)
+  await switchTo('relay', '2 repositories')
+  await button(/^Threads$/).click()
+  await button('Settle Atlas').waitFor()
+  await button(/^Catch up$/).click()
+  await page.getByText('You’re caught up').waitFor()
+  assert.deepEqual(await page.evaluate(() => window.dispatches), [])
+}
+
 test('attention center in a fresh browser', async (t) => {
   let browser
   try {
@@ -141,11 +248,9 @@ test('attention center in a fresh browser', async (t) => {
   const origin = 'http://127.0.0.1:49194/'
   const context = await browser.newContext({ viewport: { width: 1180, height: 800 } })
   const errors = []
-  await context.route('**/*', (route) =>
-    route.request().url() === origin
-      ? route.fulfill({ contentType: 'text/html', body: html })
-      : route.abort(),
-  )
+  const serve = (route) =>
+    route.request().url() === origin ? route.fulfill({ contentType: 'text/html', body: html }) : route.abort()
+  await context.route('**/*', serve)
   const page = await context.newPage()
   page.on('pageerror', (error) => errors.push(error.message))
   page.setDefaultTimeout(3500)
@@ -277,5 +382,15 @@ test('attention center in a fresh browser', async (t) => {
   )
   await button('Settle Ivy').waitFor()
   assert.equal(await hidden(), '')
+  await t.test('changing scope isolates approvals, urgent work, quiet threads and visits', async (child) => {
+    const isolated = await browser.newContext()
+    child.after(() => isolated.close())
+    await isolated.route('**/*', serve)
+    const scoped = await isolated.newPage()
+    scoped.on('pageerror', (error) => errors.push(error.message))
+    scoped.setDefaultTimeout(3500)
+    await scoped.goto(origin)
+    await checkScopes(scoped)
+  })
   assert.deepEqual(errors, [])
 })

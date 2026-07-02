@@ -1,0 +1,150 @@
+.ms-json,
+.ms-json-source {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  flex: 1;
+}
+
+.ms-json .ms-confirm {
+  flex-direction: row;
+  border-radius: 0;
+  padding-inline: var(--ms-pad);
+  border-bottom: 1px solid var(--line);
+}
+
+.ms-json .ms-confirm .ms-fill {
+  flex-basis: 180px;
+}
+
+.ms-json .ms-toolbar input[hidden] {
+  display: none;
+}
+
+.missions .ms-json-source textarea {
+  flex: 1;
+  border-radius: 0;
+  padding: 16px var(--ms-pad);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  line-height: 1.6;
+  font-size: 12.5px;
+  border: 0;
+  background: var(--subtle);
+  resize: none;
+  tab-size: 2;
+  letter-spacing: 0;
+}
+
+.missions .ms-json-source textarea:focus {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.ms-json .ms-caption {
+  overflow-y: auto;
+  max-height: 115px;
+}
+
+.ms-json-preview h3:focus {
+  outline: none;
+}
+
+.ms-json-preview h3:focus-visible {
+  color: var(--active);
+}
+
+.ms-json-guide p,
+.ms-json-preview > p {
+  margin-top: 10px;
+}
+
+.ms-json-guide p,
+.ms-json-guide dd,
+.ms-json-fields {
+  line-height: 1.55;
+  color: var(--secondary);
+  font-size: 12.5px;
+}
+
+.ms-json-guide dt {
+  margin-block: 14px 4px;
+  font-weight: 590;
+}
+
+.ms-json-guide dd {
+  margin: 0;
+}
+
+.ms-json-guide code {
+  color: var(--ink);
+  background: var(--subtle);
+  padding: 1px 4px;
+  border-radius: 4px;
+}
+
+.ms-json-preview ol {
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ms-json-preview li {
+  border-top: 1px solid var(--line);
+  padding-block: 12px;
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.ms-json-fields summary {
+  cursor: pointer;
+  color: var(--active);
+}
+
+.ms-json-fields summary:focus-visible {
+  outline: 2px solid var(--accent);
+}
+
+.ms-json-fields div,
+.ms-json-preview .ms-field {
+  margin-top: 6px;
+}
+
+.ms-json-fields p,
+.ms-json-goal {
+  white-space: pre-wrap;
+}
+
+@media (max-width: 760px), (max-height: 570px) {
+  .ms-json,
+  .ms-json-source {
+    flex: none;
+  }
+  .missions .ms-json-source textarea {
+    flex: none;
+    height: clamp(200px, 40dvh, 400px);
+  }
+  .ms-json-preview h3 {
+    scroll-margin-top: 14px;
+  }
+  .ms-json .ms-footer {
+    z-index: 1;
+  }
+}
+
+@media (max-width: 520px) {
+  .ms-json .ms-toolbar {
+    gap: 5px;
+  }
+  .ms-json .ms-toolbar .btn {
+    flex: 1;
+    padding: 0 5px;
+    font-size: 11.5px;
+  }
+}
+
+@media (max-width: 370px) {
+  .ms-json .ms-toolbar .btn svg {
+    display: none;
+  }
+}

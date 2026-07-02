@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { GitFork, Play, Plus, Target, X } from 'lucide-react'
 import { useLocalText } from '../localDrafts'
 import type { DetailProps } from '../types'
 import { Flow, ViewPicker, type View } from './Flow'
 import Progress from './Progress'
+import WorkflowEditor from './WorkflowEditor'
 import StageEditor from './StageEditor'
 import Templates from './Templates'
 import {
@@ -30,11 +31,16 @@ function Planner({
   act,
   display,
   launched,
+  editingJson,
+  setEditingJson,
 }: Props & {
   display: Display
   launched: (id: string) => void
+  editingJson: boolean
+  setEditingJson: (open: boolean) => void
 }) {
-  const draft = useLocalText('relay:missions:draft:' + p.id)
+  const draftKey = 'relay:missions:draft:' + p.id
+  const draft = useLocalText(draftKey)
   const latest = useRef(draft.text)
   latest.current = draft.text
   const [empty] = useState(() => newPlan(p, panel.worker))
@@ -52,20 +58,40 @@ function Planner({
   const offline = !p.demo && snapshot && (!snapshot.online || !snapshot.signedIn)
   const submitted = p.missions?.some((m) => m.id === plan.missionId)
 
-  // A launch may have reached Relay even if the response was lost. The
-  // persisted mission is authoritative, including across reloads or tabs.
+  // Another window may have written before its storage event reached React.
+  function isCurrentDraft() {
+    if (latest.current !== draft.text) return false
+    if (draft.temporary) return true
+    try {
+      return (localStorage.getItem(draftKey) ?? '') === draft.text
+    } catch {
+      return true
+    }
+  }
+
+  // Recover from a lost response only for the exact revision that launched.
   useEffect(() => {
-    if (submitted && !busy) {
+    if (submitted && !busy && !editingJson && isCurrentDraft()) {
       draft.setText('')
       launched(plan.missionId)
     }
-  }, [submitted, busy, plan.missionId])
+  }, [submitted, busy, plan.missionId, editingJson])
 
   function update(next: Plan) {
     setError('')
-    draft.setText(JSON.stringify(next))
+    // Keep the operation ID across retries. Editing an in-flight plan in
+    // another tab must produce a different revision before the reply arrives.
+    const revision = next.missionId === plan.missionId ? { ...next, missionId: crypto.randomUUID() } : next
+    draft.setText(JSON.stringify(revision))
   }
   function change(data: Partial<Step>) {
+    // A stacked worker form can call back after a different tab replaced
+    // this draft. Never apply the captured step to the newer workflow.
+    if (!root.current) return
+    if (!isCurrentDraft()) {
+      setError('The draft changed while the agent form was open. Choose an owner in the updated plan.')
+      return
+    }
     update({ ...plan, steps: steps.map((s) => (s === current ? { ...s, ...data } : s)) })
   }
   function edit(id: string, field = 'title') {
@@ -92,7 +118,7 @@ function Planner({
     edit(invalid.step?.id || current.id, field)
   }
   async function launch() {
-    if (invalid || submitted || sending.current) return
+    if (invalid || submitted || sending.current || editingJson || !isCurrentDraft()) return
     sending.current = true
     setBusy(true)
     setError('')
@@ -100,7 +126,7 @@ function Planner({
       const { missionId, goal, steps } = plan
       await act('launchMission', { missionId, goal, steps })
       if (!root.current) return
-      if (latest.current === draft.text) draft.setText('')
+      if (isCurrentDraft()) draft.setText('')
       launched(missionId)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Unable to launch the mission. Retry this plan.')
@@ -109,6 +135,27 @@ function Planner({
       setBusy(false)
     }
   }
+  if (editingJson) {
+    return (
+      <WorkflowEditor
+        p={p}
+        plan={plan}
+        back={() => {
+          setEditingJson(false)
+          requestAnimationFrame(() =>
+            root.current?.querySelector<HTMLElement>('[data-workflow-json]')?.focus(),
+          )
+        }}
+        apply={(next) => {
+          if (!isCurrentDraft()) return
+          update(next)
+          setEditingJson(false)
+          const missing = next.steps.find((step) => !step.worker)
+          edit(missing?.id || next.steps[0].id, missing ? 'worker' : 'goal')
+        }}
+      />
+    )
+  }
   return (
     <>
       <div ref={root} className="ms-plan" inert={busy}>
@@ -116,6 +163,7 @@ function Planner({
           project={p.id}
           plan={plan}
           update={update}
+          editJson={() => setEditingJson(true)}
           reset={() => update(newPlan(p, panel.worker))}
         />
         <div className="ms-body">
@@ -207,37 +255,52 @@ function Workspace(props: Props) {
   const [planning, setPlanning] = useState(panel.tab === 'plan' || (!panel.id && !missions.length))
   const [run, setRun] = useState(panel.id || missions[0]?.id)
   const [view, change] = useState<View>('graph')
+  const [editingJson, setEditingJson] = useState(false)
+  const scroller = useRef<HTMLDivElement>(null)
+  // The phone layout scrolls the entire panel. Only reset when switching
+  // views or runs, so returning from a stacked task panel keeps its position.
+  useLayoutEffect(() => {
+    if (scroller.current) scroller.current.scrollTop = 0
+  }, [planning, run, editingJson])
   const display = { view, change }
   function show(id: string) {
     setRun(id)
     setPlanning(false)
   }
   return (
-    <div className="missions">
-      <div className="ms-row ms-head">
-        <span className="ms-symbol">
-          <Target size={20} />
-        </span>
-        <div className="ms-fill">
-          <h2>Missions</h2>
-          <p className="ms-muted ms-truncate">
-            {p.name} · {p.demo ? 'Demo' : 'Live'}
-          </p>
-        </div>
-        <div className="ms-switch" role="group" aria-label="Missions">
-          <button aria-pressed={planning} onClick={() => setPlanning(true)}>
-            Plan
+    <div className="missions" ref={scroller}>
+      {!editingJson && (
+        <div className="ms-row ms-head">
+          <span className="ms-symbol">
+            <Target size={20} />
+          </span>
+          <div className="ms-fill">
+            <h2>Missions</h2>
+            <p className="ms-muted ms-truncate">
+              {p.name} · {p.demo ? 'Demo' : 'Live'}
+            </p>
+          </div>
+          <div className="ms-switch" role="group" aria-label="Missions">
+            <button aria-pressed={planning} onClick={() => setPlanning(true)}>
+              Plan
+            </button>
+            <button aria-pressed={!planning} onClick={() => setPlanning(false)}>
+              Progress ({missions.length})
+            </button>
+          </div>
+          <button className="icon-btn" onClick={close} aria-label="Close" title="Close">
+            <X size={18} />
           </button>
-          <button aria-pressed={!planning} onClick={() => setPlanning(false)}>
-            Progress ({missions.length})
-          </button>
         </div>
-        <button className="icon-btn" onClick={close} aria-label="Close" title="Close">
-          <X size={18} />
-        </button>
-      </div>
+      )}
       {planning ? (
-        <Planner {...props} launched={show} display={display} />
+        <Planner
+          {...props}
+          launched={show}
+          display={display}
+          editingJson={editingJson}
+          setEditingJson={setEditingJson}
+        />
       ) : (
         <Progress
           {...props}

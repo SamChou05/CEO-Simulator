@@ -439,6 +439,18 @@
     animation: gh-spin 1s linear infinite;
   }
 }
+/* Keep results reachable when filters or the task bar fill a short window. */
+@media (max-height: 480px) {
+  .gh-view {
+    overflow: auto;
+  }
+  .gh-scroll,
+  .gh-notice,
+  .gh-empty {
+    min-height: 120px;
+    overscroll-behavior: auto;
+  }
+}
 @container github (max-width: 830px) {
   .gh-filters .seg {
     margin-right: auto;

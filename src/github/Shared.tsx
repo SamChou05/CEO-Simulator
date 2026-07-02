@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useState } from 'react'
+import { useEffect, useEffectEvent, useState, type ReactNode } from 'react'
 import {
   CircleCheck,
   CircleDot,
@@ -53,11 +53,13 @@ export function Heading({
   close,
   reload,
   busy,
+  children,
 }: {
   repo: string
   close: () => void
   reload?: () => void
   busy?: boolean
+  children?: ReactNode
 }) {
   return (
     <div className="gh-top">
@@ -69,6 +71,7 @@ export function Heading({
         <span title={repo}>{repo}</span>
       </div>
       <span className="gh-readonly">Read-only</span>
+      {children}
       {reload && (
         <button
           className="icon-btn"

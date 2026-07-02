@@ -37,6 +37,16 @@ function project(count, id = 'garden') {
   return { id, name: id, workers, tasks, issues, events: [], messages: [], notes: [] }
 }
 
+function overlappingProjects() {
+  // Worker, task and issue IDs, timestamps and question text all collide.
+  const shared = project(2, 'shared')
+  return [
+    { ...structuredClone(shared), id: 'api', name: 'Garden API' },
+    { ...structuredClone(shared), id: 'web', name: 'Garden Web' },
+    { ...structuredClone(shared), id: 'demo', name: 'Orbit Example', demo: true },
+  ]
+}
+
 // A controlled promise lets the snapshot change before the action response.
 // No Relay process, network access, user preferences or model calls.
 async function bundle() {
@@ -58,9 +68,9 @@ async function bundle() {
           window.respond = resolve
           window.fail = message => reject(new Error(message))
         })
-        window.render = ({projects, enabled}) => flushSync(() => root.render(
-          <Attention p={projects[0]} snapshot={{online:true,projects}} panel={{kind:'attention'}}
-            act={actFor(projects[0].id)} actFor={enabled ? actFor : undefined} jump={() => {}} />
+        window.render = ({projects, enabled, active}) => flushSync(() => root.render(
+          <Attention p={projects[active]} snapshot={{online:true,projects}} panel={{kind:'attention'}}
+            act={actFor(projects[active].id)} actFor={enabled ? actFor : undefined} jump={() => {}} />
         ))
       `,
     },
@@ -89,7 +99,7 @@ test('sharing an answer across plain questions', { timeout: 35_000 }, async (t) 
   const html = await bundle()
   const origin = 'http://127.0.0.1:49195/'
 
-  async function scenario(name, count, verify) {
+  async function scenario(name, fixture, verify) {
     await t.test(name, async (child) => {
       const context = await browser.newContext()
       child.after(() => context.close())
@@ -104,8 +114,9 @@ test('sharing an answer across plain questions', { timeout: 35_000 }, async (t) 
       page.on('pageerror', (error) => errors.push(error.message))
       await page.goto(origin)
       // A matching question in the active project must stay separate.
-      const projects = [project(1, 'elsewhere'), project(count)]
-      const render = (enabled = true) => page.evaluate((data) => window.render(data), { projects, enabled })
+      const projects = Array.isArray(fixture) ? fixture : [project(1, 'elsewhere'), project(fixture)]
+      const render = (enabled = true, active = 0) =>
+        page.evaluate((data) => window.render(data), { projects, enabled, active })
       const calls = () => page.evaluate(() => window.calls)
       const button = (name) => page.getByRole('button', { name, exact: true })
       const include = (name) => page.getByRole('checkbox', { name: 'Include ' + name, exact: true })
@@ -121,6 +132,7 @@ test('sharing an answer across plain questions', { timeout: 35_000 }, async (t) 
       await render()
       await verify({
         page,
+        projects,
         target: projects[1],
         render,
         calls,
@@ -135,6 +147,69 @@ test('sharing an answer across plain questions', { timeout: 35_000 }, async (t) 
       assert.deepEqual(errors, [])
     })
   }
+
+  await scenario(
+    'routes identical questions only to the chosen live project or active demo',
+    overlappingProjects(),
+    async ({ page, projects, render, calls, button, textbox, start, review, send }) => {
+      const dialog = page.getByRole('dialog')
+      const rows = page.getByRole('button').filter({ hasText: title })
+      const ids = projects[0].issues.map((i) => i.id)
+      const expected = []
+      for (const [active, chosen] of [
+        [0, 1],
+        [0, 0],
+        [2, 2],
+      ]) {
+        await render(true, active)
+        const target = projects[chosen]
+        assert.equal(await rows.count(), target.demo ? 1 : 2)
+        const visible = await dialog.innerText()
+        for (const p of projects) assert.equal(visible.includes(p.name), !!p.demo === !!target.demo, p.name)
+        await rows.filter({ hasText: target.name }).click()
+        await start()
+        assert.equal(await textbox.inputValue(), '')
+        const reply = answer + '\nRoll out in phase ' + (chosen + 1) + '.'
+        await textbox.fill(reply)
+        await review.click()
+        await send.waitFor()
+        const summary = await dialog.innerText()
+        for (const p of projects) assert.equal(summary.includes(p.name), p.id === target.id, p.name)
+        assert.deepEqual(await calls(), expected)
+        await send.click()
+        expected.push([target.id, 'resolveGroup', { ids, title, answer: reply }])
+        assert.deepEqual(await calls(), expected)
+        await page.evaluate((resolved) => window.respond({ resolved, remaining: [] }), ids)
+        await button('Done').click()
+      }
+      assert.deepEqual(await calls(), expected)
+    },
+  )
+
+  await scenario(
+    'switching between live and demo discards an open confirmation without sending',
+    overlappingProjects(),
+    async ({ page, projects, render, calls, button, start, textbox, review, send }) => {
+      const rows = page.getByRole('button').filter({ hasText: title })
+      for (const [chosen, next] of [
+        [1, 2],
+        [2, 0],
+      ]) {
+        await rows.filter({ hasText: projects[chosen].name }).click()
+        await start()
+        assert.equal(await textbox.inputValue(), '')
+        await textbox.fill(answer)
+        await review.click()
+        assert.ok(await send.isEnabled())
+        await render(true, next)
+        await button('Answer together').waitFor()
+        assert.equal(await send.count(), 0)
+        assert.equal(await page.getByText(answer, { exact: true }).count(), 0)
+        assert.ok(!(await page.getByRole('dialog').innerText()).includes(projects[chosen].name))
+        assert.deepEqual(await calls(), [])
+      }
+    },
+  )
 
   await scenario(
     'confirms the exact subset and answer before a single project-scoped dispatch',

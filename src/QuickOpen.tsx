@@ -232,18 +232,27 @@ export function QuickOpen(props: Props) {
         if (e.target === e.currentTarget) props.close()
       }}
       onKeyDown={(e) => {
+        if (e.target !== input.current || e.nativeEvent.isComposing || e.defaultPrevented) return
         if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
           e.preventDefault()
           if (results.length)
             setIdx((selected + (e.key === 'ArrowDown' ? 1 : -1) + results.length) % results.length)
-        } else if (e.key === 'Enter' && e.target === input.current) {
+        } else if (e.key === 'Enter') {
           e.preventDefault()
           const rows = value === query ? results : search(props, query, section)
           rows[selected]?.action()
         }
       }}
     >
-      <section className="palette" role="dialog" aria-label="Quick search" aria-modal="true">
+      <section
+        className="palette"
+        role="dialog"
+        aria-label="Quick search"
+        aria-modal="true"
+        tabIndex={-1}
+        data-active-layer="search"
+        style={{ display: 'flex', flexDirection: 'column', maxHeight: '84dvh' }}
+      >
         <div className="quick-input">
           <Search size={19} />
           <input
@@ -251,6 +260,7 @@ export function QuickOpen(props: Props) {
             ref={input}
             role="combobox"
             aria-expanded
+            aria-autocomplete="list"
             aria-label="Search workspace"
             aria-controls="quick-results"
             aria-activedescendant={results.length ? 'quick-' + selected : undefined}
@@ -261,11 +271,11 @@ export function QuickOpen(props: Props) {
               setIdx(0)
             }}
           />
-          <button onClick={props.close}>
+          <button onClick={props.close} aria-label="Close quick search">
             <kbd>Esc</kbd>
           </button>
         </div>
-        <div className="quick-filters">
+        <div className="quick-filters" style={{ flexShrink: 0 }}>
           {filters.map((name) => (
             <button
               key={name}
@@ -280,15 +290,19 @@ export function QuickOpen(props: Props) {
             </button>
           ))}
         </div>
-        <div ref={list} role="listbox" id="quick-results">
+        <div ref={list} role="listbox" tabIndex={-1} id="quick-results" aria-label="Search results">
           {results.map(({ key, title, detail, icon: Icon, worker, action, group, shortcut, pin }, i) => (
             <button
               role="option"
+              tabIndex={-1}
               id={'quick-' + i}
               key={group + key}
               aria-selected={i === selected}
               onClick={action}
-              onMouseMove={() => setIdx(i)}
+              onMouseDown={(e) => e.preventDefault()}
+              onMouseMove={(e) => {
+                if (e.movementX || e.movementY) setIdx(i)
+              }}
             >
               <div className="quick-symbol">
                 {worker ? <Avatar size={28} skin={worker.skin} /> : <Icon size={17} />}
@@ -301,8 +315,12 @@ export function QuickOpen(props: Props) {
               {shortcut ? <kbd>{shortcut}</kbd> : <small>{group}</small>}
             </button>
           ))}
-          {!results.length && <div className="blank">No matches. Try another name or phrase.</div>}
         </div>
+        {!results.length && (
+          <div className="blank" role="status">
+            No matches. Try another name or phrase.
+          </div>
+        )}
         <div className="quick-footer">
           <span>
             <kbd>↑</kbd> <kbd>↓</kbd> Navigate

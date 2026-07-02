@@ -31,8 +31,8 @@ export const prFilters: Record<string, (item: Item) => boolean> = {
   'Changes requested': (item) => item.reviewDecision === 'CHANGES_REQUESTED',
   'Review required': (item) => item.reviewDecision === 'REVIEW_REQUIRED',
   Approved: (item) => item.reviewDecision === 'APPROVED',
-  Conflicts: (item) => item.mergeState === 'DIRTY',
-  'Behind base': (item) => item.mergeState === 'BEHIND',
+  Conflicts: (item) => item.state === 'OPEN' && item.mergeState === 'DIRTY',
+  'Behind base': (item) => item.state === 'OPEN' && item.mergeState === 'BEHIND',
   Drafts: (item) => !!item.draft,
 }
 
@@ -75,20 +75,25 @@ export function draftContext(item: Detail, include: Selection) {
   ]
   if (item.kind === 'pr') {
     if (item.oid) lines.push('Head commit ' + item.oid)
+    if (item.state === 'OPEN') lines.push('Merge status · ' + label(item.mergeState || 'UNKNOWN'))
     lines.push(
-      'Merge status · ' + label(item.mergeState || 'UNKNOWN'),
       'Checks · ' + (item.checksState ? label(item.checksState) : 'No status reported'),
       'Review · ' + (item.reviewDecision ? label(item.reviewDecision) : 'No decision'),
     )
   }
+  if (item.truncated) lines.push('Partial GitHub details. Check the source link for the full record.')
   const data = {
     title: item.title,
     head: item.head,
     base: item.base,
     description: include.description ? excerpt(item.body, 1800) : undefined,
-    checks: include.checks ? item.checks : undefined,
+    checks: include.checks && item.checks?.length ? item.checks : undefined,
     reviews: include.reviews
-      ? item.reviews?.map((review) => ({ ...review, body: excerpt(review.body, 300) }))
+      ? item.reviews?.map((review) => ({
+          ...review,
+          revision: review.oid && item.oid && review.oid !== item.oid ? 'Different revision' : undefined,
+          body: excerpt(review.body, 300),
+        }))
       : undefined,
   }
   lines.push(

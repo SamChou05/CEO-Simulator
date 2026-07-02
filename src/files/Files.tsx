@@ -1,7 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, Check, Copy, FolderOpen, GitBranch, LoaderCircle, RefreshCw, X } from 'lucide-react'
+import {
+  ArrowLeft,
+  Check,
+  Copy,
+  FolderOpen,
+  GitBranch,
+  LoaderCircle,
+  RefreshCw,
+  Search,
+  X,
+} from 'lucide-react'
 import type { Action, DetailProps } from '../types'
 import Navigator, { type FileEntry } from './Navigator'
+import RepositorySearch, { type SearchHit } from './RepositorySearch'
 import Source from './Source'
 import './files.css'
 
@@ -85,8 +96,16 @@ function CopyPath({ path }: { path: string }) {
 
 export default function Files(props: DetailProps) {
   const { p, panel } = props
-  const [worker, setWorker] = useState(() => p.workers.find((w) => w.id === panel.worker && w.cwd)?.id || '')
-  return <Checkout {...props} key={JSON.stringify([p.id, worker])} worker={worker} choose={setWorker} />
+  return <ProjectFiles key={JSON.stringify([p.id, panel.worker, panel.file])} {...props} />
+}
+
+function ProjectFiles(props: DetailProps) {
+  const { p, panel } = props
+  const [worker, setWorker] = useState(() => {
+    const initial = p.workers.find((w) => w.id === panel.worker)
+    return initial && !initial.cwd ? '' : panel.worker || ''
+  })
+  return <Checkout {...props} key={worker} worker={worker} choose={setWorker} />
 }
 
 function Checkout({
@@ -104,32 +123,83 @@ function Checkout({
   const [revision, setRevision] = useState(0)
   const [filter, setFilter] = useState('')
   const [selection, setSelection] = useState(panel.file)
+  const [searching, setSearching] = useState(false)
+  const [hit, setHit] = useState<SearchHit>()
+  const [readVersion, setReadVersion] = useState(0)
+  const [pending, setPending] = useState<string>()
+  const view = useRef<HTMLElement>(null)
+  const searchField = useRef<HTMLInputElement>(null)
   const [showFile, setShowFile] = useState(!!panel.file)
   const selected = p.workers.find((w) => w.id === worker)
   const agents = p.workers.filter((w) => !w.archived && (w.cwd || p.cwd) === (selected?.cwd || p.cwd))
-  const assignee = agents.find((w) => w.id === (worker || panel.worker)) || agents[0]
-  const refresh = () => setRevision((n) => n + 1)
+  // For a shared checkout without an explicit owner, the task form chooses a
+  // shared agent. Keep the draft key stable when it creates the first one.
+  const assignee = agents.find((w) => w.id === (worker || panel.worker)) || (worker ? agents[0] : undefined)
+  function refresh() {
+    setPending(undefined)
+    setHit(undefined)
+    setRevision((n) => n + 1)
+  }
   const result = useRead<Listing>(act, 'listFiles', worker, revision, '')
   const list = result?.value
   const query = filter.trim()
-  const remote = list?.truncated && query ? query : undefined
+  const remote = !searching && list?.truncated && query ? query : undefined
   const matches = useRead<Listing>(act, 'listFiles', worker, revision, remote, 160)
   const branch = list?.branch || selected?.branch || p.branch
 
   const path =
     list && (selection || list.files.find((f) => /^readme\.md$/i.test(f.path))?.path || list.files[0]?.path)
-  const read = useRead<Preview>(act, 'readFile', worker, revision, path)
+  const read = useRead<Preview>(act, 'readFile', worker, revision + readVersion, path)
   const preview = read?.value
+  // A preview can stay open while another worker edits or removes the file.
+  // Validate again at handoff, without replacing a user's selection silently.
+  const check = useRead<Preview>(act, 'readFile', worker, revision + readVersion, pending ? path : undefined)
+  const current = check?.value
+  const changed =
+    pending &&
+    check &&
+    (!current ||
+      current.binary ||
+      current.path !== path ||
+      current.text !== preview?.text ||
+      current.size !== preview.size ||
+      current.truncated !== preview.truncated)
+  useEffect(() => {
+    if (!pending || !check || changed || !path) return
+    setPending(undefined)
+    if (worker && !assignee) return
+    open({ kind: 'task', worker: assignee?.id, file: path, contextDraft: pending })
+  }, [pending, check, changed, path, worker, assignee, open])
   const busy = !result || (!!path && !read)
   const split = path ? path.lastIndexOf('/') + 1 : 0
   const filtered = remote ? matches?.value : list
-  function select(path: string) {
+  function select(path: string, match?: SearchHit) {
+    setPending(undefined)
+    // Recheck permissions and line contents even for a match in the open file.
+    setReadVersion((n) => n + 1)
+    setHit(match)
     setSelection(path)
     setShowFile(true)
   }
+  function openSearch() {
+    setSearching(true)
+    setShowFile(false)
+    requestAnimationFrame(() => searchField.current?.select())
+  }
+
+  useEffect(() => {
+    function shortcut(event: KeyboardEvent) {
+      if (!(event.metaKey || event.ctrlKey) || !event.shiftKey || event.key.toLowerCase() !== 'f') return
+      if (event.altKey || event.defaultPrevented || !view.current?.getClientRects().length) return
+      event.preventDefault()
+      openSearch()
+    }
+    window.addEventListener('keydown', shortcut)
+    return () => window.removeEventListener('keydown', shortcut)
+  }, [])
 
   return (
-    <section className="files-view">
+    <section className="files-view" ref={view}>
       <div className="files-head">
         <span className="files-icon">
           <FolderOpen size={19} />
@@ -154,6 +224,7 @@ function Checkout({
           onChange={(e) => choose(e.target.value)}
         >
           <option value="">{p.demo ? 'Example checkout' : 'Shared checkout'}</option>
+          {worker && !selected && <option value={worker}>Unavailable checkout</option>}
           {p.workers
             .filter((w) => w.cwd)
             .map((w) => (
@@ -186,23 +257,47 @@ function Checkout({
         <Notice message="No files available in this checkout." />
       ) : (
         <div className="files-body" data-preview={showFile}>
-          <Navigator
-            files={filtered?.files}
-            total={filtered?.total}
-            truncated={filtered?.truncated}
-            error={matches?.error}
-            filter={filter}
-            setFilter={setFilter}
-            path={path}
-            select={select}
-          />
+          <div className="files-rail" data-search={searching}>
+            <div className="files-switch" role="group" aria-label="Project navigation">
+              <button aria-pressed={!searching} onClick={() => setSearching(false)}>
+                <FolderOpen size={14} /> Files
+              </button>
+              <button
+                aria-pressed={searching}
+                title="Search file contents (Ctrl or ⌘ + Shift + F)"
+                onClick={openSearch}
+              >
+                <Search size={14} /> Search
+              </button>
+            </div>
+            <Navigator
+              files={filtered?.files}
+              total={filtered?.total}
+              truncated={filtered?.truncated}
+              error={matches?.error}
+              filter={filter}
+              setFilter={setFilter}
+              path={path}
+              select={select}
+            />
+            <RepositorySearch
+              act={act}
+              worker={worker}
+              field={searchField}
+              selected={hit}
+              choose={(item) => select(item.path, item)}
+            />
+          </div>
           {path && (
             <section className="files-preview" key={path} aria-label="File preview">
               <div className="files-path">
                 <button
                   className="icon-btn files-back"
                   aria-label="Back to files"
-                  onClick={() => setShowFile(false)}
+                  onClick={() => {
+                    setPending(undefined)
+                    setShowFile(false)
+                  }}
                 >
                   <ArrowLeft size={16} />
                 </button>
@@ -223,6 +318,11 @@ function Checkout({
                   retry={read?.error ? refresh : undefined}
                   busy={!read}
                 />
+              ) : changed ? (
+                <Notice
+                  message="This file changed or is unavailable. Refresh and select the lines again."
+                  retry={refresh}
+                />
               ) : preview.binary ? (
                 <Notice message="Binary file. Only UTF-8 text can be previewed." />
               ) : !preview.text ? (
@@ -231,9 +331,11 @@ function Checkout({
                 <Source
                   path={path}
                   text={preview.text}
+                  hit={hit}
                   truncated={preview.truncated}
                   archived={!!worker && !assignee}
-                  draft={(contextDraft) => open({ kind: 'task', worker: assignee?.id, contextDraft })}
+                  checking={!!pending}
+                  draft={setPending}
                 />
               )}
             </section>

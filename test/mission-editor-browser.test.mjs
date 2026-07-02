@@ -1,0 +1,371 @@
+import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
+import { readFile } from 'node:fs/promises'
+import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { build } from 'esbuild'
+import { chromium } from 'playwright'
+import { Coordinator } from '../server/coordinator.mjs'
+import { Store, id, makeProject } from '../server/store.mjs'
+
+async function bundle() {
+  const root = fileURLToPath(new URL('..', import.meta.url))
+  const { outputFiles } = await build({
+    stdin: {
+      resolveDir: root,
+      loader: 'tsx',
+      contents: `
+      import { useState } from 'react'
+      import { createRoot } from 'react-dom/client'
+      import './src/style.css'
+      import './src/workspace.css'
+      import './src/themes.css'
+      import Missions from './src/missions/Missions'
+      import { Details } from './src/Details'
+      const root = createRoot(document.querySelector('.app'))
+      function Panels({p}) {
+        const [child,open] = useState()
+        const back = () => open(undefined)
+        async function act(type,data) {
+          const reply=await window.action(type,data)
+          window.refresh(reply.p)
+          return reply.result
+        }
+        return <>
+          <div className="shade panel-missions" style={{display:child?'none':'flex'}}>
+            <div role="dialog" className="modal">
+              <Missions p={p} panel={{kind:'missions'}} open={open} close={()=>root.unmount()} act={act}/>
+            </div>
+          </div>
+          {child && <div className="shade">
+            <div role="dialog" className="modal">
+              <button onClick={back}>Back</button>
+              <Details p={p} panel={child} open={open} close={back} act={act}/>
+            </div>
+          </div>}
+        </>
+      }
+      window.refresh = p => root.render(<Panels p={p}/>)
+      window.addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.defaultPrevented)root.unmount()})
+      Object.defineProperty(navigator, 'clipboard', {value:{
+        writeText(text){ if (window.denied) throw Error('Denied'); window.copied=text }
+      }})
+    `,
+    },
+    jsx: 'automatic',
+    bundle: true,
+    write: false,
+    outdir: 'memory',
+    define: { 'process.env.NODE_ENV': '"production"' },
+  })
+  const code = (ext) => outputFiles.find((file) => file.path.endsWith(ext)).text
+  return `<!doctype html><style>${code('.css')}</style>
+    <div class="app"></div>
+    <script>${code('.js')}</script>`
+}
+
+const source = {
+  version: 1,
+  goal: 'Review the form',
+  steps: [
+    { id: 'test', title: 'Check keyboard navigation', owner: 'Sam', deps: ['build'] },
+    {
+      id: 'build',
+      title: 'Build form',
+      owner: 'Former',
+      deps: [],
+      files: 'src/form',
+      expected: 'Accessible labels',
+    },
+  ],
+}
+
+test('mission JSON editor and mobile navigation', async (t) => {
+  let browser
+  try {
+    browser = await chromium.launch()
+  } catch (e) {
+    if (!e.message.includes("Executable doesn't exist")) throw e
+    return t.skip('Install Playwright Chromium for editor checks')
+  }
+  t.after(() => browser.close())
+  const body = await bundle()
+  async function setup(t, { mobile = false, empty = false, launchGate } = {}) {
+    const db = new Store(':memory:')
+    const p = makeProject('Orbit', null, 'main')
+    p.demo = !empty
+    p.workers = empty
+      ? []
+      : ['Sam', 'Sam', 'Former'].map((name, i) => ({
+          id: 'private-' + i,
+          name,
+          skin: i,
+          role: 'Engineer',
+          chat: [],
+          archived: i === 2,
+        }))
+    db.save(p)
+    const c = new Coordinator(db, new EventEmitter())
+    const context = await browser.newContext({
+      viewport: mobile ? { width: 320, height: 568 } : { width: 1250, height: 810 },
+    })
+    const page = await context.newPage()
+    const errors = [],
+      sent = []
+    page.setDefaultTimeout(4000)
+    page.on('pageerror', (err) => errors.push(err.message))
+    t.after(async () => {
+      await context.close()
+      db.close()
+      assert.deepEqual(errors, [])
+    })
+    await context.route('**/*', (route) => route.fulfill({ contentType: 'text/html', body }))
+    await context.exposeFunction('action', async (type, data) => {
+      if (empty && (type !== 'worker' || data.isolated || data.importId || data.fork))
+        throw Error('Unexpected worker action')
+      sent.push({ type, data })
+      if (launchGate) await launchGate.promise
+      const result = await c.action({ type, project: p.id, key: id(), ...data })
+      if (mobile && sent.length === 1) throw Error('Lost reply')
+      return { result, p: c.snapshot().projects[0] }
+    })
+    await page.goto('http://127.0.0.1:49452/')
+    const refresh = (tab = page) => tab.evaluate((p) => window.refresh(p), c.snapshot().projects[0])
+    await refresh()
+    const button = (name) => page.getByRole('button', { name, exact: true })
+    const json = page.getByLabel('Workflow JSON', { exact: true })
+    const owner = (i) => page.getByLabel('Owner for stage ' + i)
+    const draft = () =>
+      page.evaluate((key) => JSON.parse(localStorage.getItem(key)), 'relay:missions:draft:' + p.id)
+    return { page, button, json, owner, draft, sent, project: c.projects[0], refresh }
+  }
+
+  for (const otherTab of [false, true])
+    await t.test(
+      otherTab
+        ? 'another tab can update the draft during agent creation'
+        : 'first agent returns to the originating stage',
+      async (t) => {
+        const { page, button, draft, project, sent } = await setup(t, { empty: true })
+        await page.locator('[name=goal]').fill('New project')
+        await page.locator('[name=title]').fill('Initial task')
+        await button('Add stage').click()
+        await page.locator('[name=title]').fill('Next task')
+        const original = await draft()
+        await button('Add agent').click()
+        await page.getByLabel('Agent name').fill('Maya')
+        await page.getByLabel('Role or purpose').fill('Engineering')
+        if (otherTab) {
+          const tab = await page.context().newPage()
+          await tab.route('**/*', (route) =>
+            route.fulfill({ contentType: 'text/html', body: '<html></html>' }),
+          )
+          await tab.goto(page.url())
+          await tab.evaluate(
+            ({ key, plan }) => localStorage.setItem(key, JSON.stringify({ ...plan, goal: 'New tab edit' })),
+            { key: 'relay:missions:draft:' + project.id, plan: original },
+          )
+          await tab.close()
+        }
+        await button('Create agent').click()
+        await page.locator('.ms-editor').waitFor()
+        assert.equal(await page.locator('[name=title]').inputValue(), 'Next task')
+        assert.equal(project.workers.length, 1)
+        const updated = await draft()
+        assert.equal(updated.steps[0].worker, '')
+        if (otherTab) {
+          assert.deepEqual(updated, { ...original, goal: 'New tab edit' })
+          await page.getByText(/draft changed while/).waitFor()
+        } else {
+          assert.equal(updated.steps[1].worker, project.workers[0].id)
+          assert.equal(await page.locator('[name=worker]').inputValue(), project.workers[0].id)
+        }
+        assert.deepEqual(
+          sent.map((s) => s.type),
+          ['worker'],
+        )
+      },
+    )
+
+  await t.test(
+    'an in-flight launch preserves another tab’s edits and only clears the submitted revision',
+    async (t) => {
+      const launchGate = Promise.withResolvers()
+      const { page, button, draft, project, sent, refresh } = await setup(t, { launchGate })
+      await page.locator('[name=goal]').fill('Check seasonal pricing')
+      await page.locator('[name=title]').fill('Test dates')
+      await page.locator('[name=worker]').selectOption('private-0')
+      const before = await draft()
+      const tab = await page.context().newPage()
+      tab.setDefaultTimeout(4000)
+      await tab.goto(page.url())
+      await refresh(tab)
+      const secondGoal = tab.locator('[name=goal]')
+      await secondGoal.waitFor()
+      await button('Launch mission').click()
+      await button('Launching…').waitFor()
+      await secondGoal.fill('Check pricing AND refunds')
+      const revised = await draft()
+      assert.notEqual(revised.missionId, before.missionId)
+      launchGate.resolve()
+      await page.getByText('0 of 1 complete').waitFor()
+      await refresh(tab)
+      await tab.waitForFunction(() => document.body.innerText.includes('Progress (1)'))
+      assert.equal(await secondGoal.inputValue(), revised.goal)
+      assert.deepEqual(await draft(), revised)
+      assert.equal(project.missions.length, 1)
+      assert.equal(project.missions[0].goal, before.goal)
+      assert.equal(sent.length, 1)
+    },
+  )
+
+  await t.test('snapshot recovers the unchanged launch after a lost response', async (t) => {
+    const { page, button, draft, refresh, sent } = await setup(t, { mobile: true })
+    await page.locator('[name=goal]').fill('Ship pricing')
+    await page.locator('[name=title]').fill('Verify totals')
+    await page.locator('[name=worker]').selectOption('private-1')
+    await button('Launch mission').click()
+    await page.getByText('Lost reply').waitFor()
+    assert.ok(await draft())
+    await refresh()
+    await page.getByText('0 of 1 complete').waitFor()
+    assert.equal(await draft(), null)
+    assert.equal(sent.length, 1)
+  })
+
+  await t.test('a changed source or concurrent draft edit invalidates the open import preview', async (t) => {
+    const { page, button, json, draft, sent, refresh } = await setup(t)
+    await page.locator('[name=goal]').fill('First draft')
+    const tab = await page.context().newPage()
+    await tab.goto(page.url())
+    await refresh(tab)
+    await button('JSON').click()
+    await json.fill(JSON.stringify(source))
+    await button('Preview import').click()
+    await button('Apply to draft').waitFor()
+    await json.fill(JSON.stringify({ ...source, goal: 'Edited JSON' }))
+    assert.equal(await button('Apply to draft').count(), 0)
+    await button('Preview import').click()
+    await tab.locator('[name=goal]').fill('Edited elsewhere')
+    await page.getByText(/changed elsewhere/).waitFor()
+    assert.equal(await button('Apply to draft').count(), 0)
+    await button('Back to plan').click()
+    await button('Discard edits').click()
+    assert.equal((await draft()).goal, 'Edited elsewhere')
+    assert.deepEqual(sent, [])
+  })
+
+  await t.test(
+    'portable exports, keyboard validation, explicit owner mapping and no implicit launch',
+    async (t) => {
+      const { page, button, json, owner, draft, sent, project, refresh } = await setup(t)
+      await page.locator('[name=goal]').fill('Current goal')
+      await page.locator('[name=title]').fill('Current step')
+      await page.locator('[name=worker]').selectOption('private-0')
+      const before = await draft()
+      await button('JSON').press('Enter')
+      await button('Copy JSON').click()
+      const copied = await page.evaluate(() => window.copied)
+      assert.ok(!copied.includes('private-') && !copied.includes(before.missionId))
+      assert.equal(JSON.parse(copied).steps[0].owner, 'Sam')
+      const download = page.waitForEvent('download')
+      await button('Export JSON').click()
+      assert.equal(await readFile(await (await download).path(), 'utf8'), copied)
+      await json.fill('{')
+      await json.press('Control+Enter')
+      await page.getByText(/Invalid JSON/).waitFor()
+      await json.press('Escape')
+      await button('Keep editing').click()
+      assert.equal(await json.inputValue(), '{')
+      const bad = structuredClone(source)
+      bad.steps[1].deps = ['test']
+      await json.fill(JSON.stringify(bad))
+      await button('Preview import').click()
+      await page.getByText(/creates a cycle/).waitFor()
+      assert.equal(await json.evaluate((el) => el.selectionStart), JSON.stringify(bad).lastIndexOf('"deps"'))
+      assert.equal(await button('Apply to draft').count(), 0)
+      await json.fill(JSON.stringify(source))
+      await page.evaluate(() => (window.denied = true))
+      await button('Copy JSON').click()
+      const fallback = page.getByLabel('Portable JSON')
+      assert.equal(JSON.parse(await fallback.inputValue()).steps[0].deps[0], 'stage-2')
+      assert.ok(
+        await fallback.evaluate((el) => el.selectionStart === 0 && el.selectionEnd === el.value.length),
+      )
+      await fallback.press('Escape')
+      assert.equal(await json.inputValue(), JSON.stringify(source))
+      await json.press('Meta+Enter')
+      await page.getByText(/Multiple matches/).waitFor()
+      await page.getByText(/No active match/).waitFor()
+      assert.equal(await owner(1).inputValue(), '')
+      assert.equal(await owner(2).inputValue(), '')
+      assert.deepEqual(await draft(), before)
+      await owner(1).selectOption('private-0')
+      project.workers[0].archived = true
+      await refresh()
+      await page.getByText(/Multiple matches/).waitFor({ state: 'hidden' })
+      assert.equal(await owner(1).inputValue(), '')
+      await owner(1).selectOption('private-1')
+      await button('Apply to draft').press('Enter')
+      const after = await draft()
+      assert.notEqual(after.missionId, before.missionId)
+      assert.ok(after.steps.every((s) => !['test', 'build', before.steps[0].id].includes(s.id)))
+      assert.deepEqual(after.steps[0].deps, [after.steps[1].id])
+      assert.deepEqual(
+        after.steps.map((s) => s.worker),
+        ['private-1', ''],
+      )
+      assert.equal(await button('Launch mission').isDisabled(), true)
+      assert.deepEqual(sent, [])
+    },
+  )
+
+  await t.test('320×568 dark mode, file error recovery, retry and stacked Back', async (t) => {
+    const { page, button, owner, sent, project } = await setup(t, { mobile: true })
+    await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'))
+    const panel = page.locator('.missions')
+    const scroll = () => panel.evaluate((el) => el.scrollTop)
+    const fits = async () => assert.ok(await panel.evaluate((el) => el.clientWidth === el.scrollWidth))
+    const file = (buffer) =>
+      page
+        .locator('input[type=file]')
+        .setInputFiles({ name: 'workflow.json', mimeType: 'application/json', buffer })
+    for (let i = 0; i < 2; i++) {
+      if (i) await button('Plan').click()
+      await button('JSON').click()
+      await fits()
+      await file(Buffer.alloc(1024 * 1024 + 1))
+      await page.getByText(/File exceeds/).waitFor()
+      await file(Buffer.from(JSON.stringify({ ...source, goal: 'Run ' + i })))
+      await page.getByText(/File opened/).waitFor()
+      await button('Preview import').click()
+      await owner(1).selectOption('private-0')
+      await owner(2).selectOption('private-1')
+      await fits()
+      await button('Apply to draft').click()
+      await panel.evaluate((el) => (el.scrollTop = el.scrollHeight))
+      assert.ok((await scroll()) > 0)
+      await button('Launch mission').click()
+      if (!i) {
+        await page.getByText('Lost reply').waitFor()
+        await button('Launch mission').click()
+        assert.deepEqual(sent[0], sent[1])
+      }
+      await page.getByText('0 of 2 complete').waitFor()
+      assert.equal(await scroll(), 0)
+      await fits()
+    }
+    assert.equal(project.tasks.length, 4)
+    assert.equal(sent.length, 3)
+    assert.notEqual(sent[0].data.missionId, sent[2].data.missionId)
+    await panel.evaluate((el) => (el.scrollTop = el.scrollHeight))
+    await page.getByRole('combobox').selectOption(project.missions[1].id)
+    await page.waitForFunction(() => document.querySelector('.missions').scrollTop === 0)
+    await panel.evaluate((el) => (el.scrollTop = el.scrollHeight))
+    const position = await scroll()
+    assert.ok(position > 0)
+    await page.locator('.ms-update .ms-title').last().click()
+    await button('Back').click()
+    assert.equal(await scroll(), position)
+  })
+})

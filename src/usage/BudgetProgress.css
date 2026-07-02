@@ -1,0 +1,133 @@
+.budget-progress {
+  border-block: 1px solid var(--line);
+  padding-block: 8px 4px;
+}
+.budget-progress-heading,
+.budget-progress-count > div:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.budget-progress-heading h3 {
+  font-size: 13px;
+  letter-spacing: -0.15px;
+}
+.budget-progress > p {
+  margin: 3px 0 6px;
+}
+.budget-progress-heading button,
+.budget-progress-source button {
+  display: flex;
+  align-items: center;
+  min-height: 24px;
+  max-width: 100%;
+  gap: 5px;
+  min-width: 0;
+  font-weight: 550;
+  text-align: left;
+}
+.budget-progress-heading button {
+  font-size: 12px;
+  color: var(--active);
+}
+.budget-progress-heading button:hover,
+.budget-progress-source button:hover {
+  text-decoration: underline;
+  color: var(--active);
+}
+.budget-progress-item {
+  min-width: 0;
+  width: 100%;
+  container: budget-item / inline-size;
+}
+/* A contained row has no intrinsic width in a stacked hold. */
+.usage-hold > div:has(> .budget-progress-item) {
+  align-self: stretch;
+}
+.budget-progress > .budget-progress-item {
+  padding-block: 4px;
+}
+.budget-progress-item + .budget-progress-item {
+  border-top: 1px solid var(--line);
+}
+.budget-progress-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 24% 26%;
+  gap: 14px;
+  align-items: center;
+}
+.budget-progress-grid > div {
+  min-width: 0;
+}
+.budget-progress-source button span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.budget-progress-title {
+  font-size: 13px;
+}
+.budget-progress-title svg {
+  color: var(--secondary);
+}
+.budget-progress-meta {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--secondary);
+  font-size: 12px;
+}
+.budget-progress-meta > span {
+  flex: none;
+  font-weight: 550;
+  font-size: 11px;
+  color: light-dark(#127752, #79e4bc);
+}
+.budget-progress-meta > span[data-attention='true'],
+.budget-progress-count[data-attention='true'] strong {
+  color: light-dark(#97500f, #ffca84);
+}
+.budget-progress-count {
+  color: var(--secondary);
+  font-size: 12px;
+}
+.budget-progress-count strong {
+  color: var(--ink);
+}
+.budget-progress-meter {
+  height: 4px;
+  border-radius: 4px;
+  background: var(--line);
+  margin-top: 5px;
+}
+.budget-progress-meter span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+.budget-progress-count[data-attention='true'] .budget-progress-meter span {
+  background: light-dark(#b55811, #ffbd6c);
+}
+@container budget-item (max-width: 425px) {
+  .budget-progress-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px 14px;
+  }
+  .budget-progress-grid > div:first-child {
+    grid-column: 1 / -1;
+  }
+  .budget-progress-grid .budget-progress-count {
+    margin-bottom: 4px;
+  }
+}
+
+.usage table .budget-progress-meta {
+  flex-wrap: wrap;
+  gap: 0 6px;
+}
+.usage table .budget-progress-source {
+  line-height: 1.25;
+}

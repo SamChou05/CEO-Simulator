@@ -174,12 +174,57 @@ async function files() {
   await press('Line 1')
   await button('Line 2').click({ modifiers: ['Shift'] })
   await press('New task')
-  const draft = await modal.locator('textarea[name=context]').inputValue()
+  const goal = modal.locator('[name=title]')
+  const context = modal.locator('[name=context]')
+  const review = modal.locator('[name=review]')
+  const scope = modal.locator('[name=files]')
+  const draft = await context.inputValue()
+  assert.equal(await goal.inputValue(), '')
+  assert.equal(await scope.inputValue(), 'season.ts')
   assert.ok(draft.includes('season.ts#L1-L2'))
   assert.ok(draft.includes('export const season = label'))
   assert.ok(!draft.includes('unrelated'))
+  const updated = draft + '\nKeep the current export name.'
+  await goal.fill('Make the season configurable')
+  await context.fill(updated)
+  const revisedReview = !(await review.isChecked())
+  await review.setChecked(revisedReview)
+  await press('Back')
+  await press('New task')
+  assert.equal(await goal.inputValue(), 'Make the season configurable')
+  assert.equal(await context.inputValue(), updated)
+  assert.equal(await review.isChecked(), revisedReview)
+  assert.equal(await scope.inputValue(), 'season.ts')
+  await archiveAssigneeInDraft()
+  assert.equal(await context.inputValue(), updated)
   await press('Close')
   assert.equal((await project()).tasks.length, 2)
+}
+
+async function archiveAssigneeInDraft() {
+  // Simulate another tab changing the roster while the form is open.
+  const { id, workers } = await project()
+  async function act(type, data) {
+    const response = await page.request.post(url + '/api/action', {
+      data: { type, project: id, key: crypto.randomUUID(), ...data },
+    })
+    const body = await response.json()
+    assert.ok(response.ok(), body.error)
+    return body.result
+  }
+  const temporary = await act('worker', { name: 'Leaf', role: 'Reviewer' })
+  const assignee = modal.getByRole('combobox', { name: /^Assign to/ })
+  await assignee.selectOption(temporary)
+  await act('archive', { id: temporary })
+  await assignee
+    .locator('option:checked')
+    .filter({ hasText: 'Agent unavailable' })
+    .waitFor({ state: 'attached' })
+  assert.equal(await assignee.isVisible(), true)
+  assert.equal(await assignee.inputValue(), '')
+  assert.equal(await button('Assign task').isDisabled(), true)
+  await assignee.selectOption(workers[0].id)
+  assert.equal(await button('Assign task').isEnabled(), true)
 }
 
 async function preview() {
@@ -254,7 +299,7 @@ try {
   await terminal()
   assert.deepEqual(errors, [])
   console.log(
-    'Passed attention, team preview, limits, mission dependencies, source selection, local preview, offline GitHub, shell replay and reviewed actions.',
+    'Passed attention, team preview, limits, mission dependencies, source drafts, unavailable assignees, local preview, offline GitHub, shell replay and reviewed actions.',
   )
 } catch (error) {
   if (serverLog) console.error(serverLog)

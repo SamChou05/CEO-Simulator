@@ -730,3 +730,40 @@ test('reused project-local identifiers never cross file approval boundaries', as
   assert.match(q.issues[0].reason, /BETA/)
   assert.doesNotMatch(q.issues[0].reason, /ALPHA/)
 })
+
+test('lead replacement checks the approved predecessor before and after a delayed import', async (t) => {
+  const { client, p, a, b, action } = await fixture(t)
+  const gate = Promise.withResolvers()
+  const original = client.rpc.bind(client)
+  client.rpc = (method, params) => (method === 'thread/read' ? gate.promise : original(method, params))
+  const pending = action('worker', {
+    name: 'Incoming',
+    role: 'Lead',
+    lead: true,
+    expectedLeadId: a.id,
+    importId: 'imported',
+  })
+  await action('editWorker', { id: b.id, name: b.name, role: b.role, lead: true, expectedLeadId: a.id })
+  gate.resolve({ thread: { id: 'imported', cwd: p.cwd } })
+  await assert.rejects(pending, /lead changed/)
+  for (const expectedLeadId of [a.id, null]) {
+    await assert.rejects(
+      action('worker', { name: 'Late', role: 'Lead', lead: true, expectedLeadId }),
+      /lead changed/,
+    )
+    await assert.rejects(
+      action('editWorker', { id: a.id, name: a.name, role: a.role, lead: true, expectedLeadId }),
+      /lead changed/,
+    )
+  }
+  assert.deepEqual(
+    p.workers.filter((w) => w.lead).map((w) => w.id),
+    [b.id],
+  )
+  assert.equal(p.workers.length, 2)
+  const next = await action('worker', { name: 'New lead', role: 'Lead', lead: true, expectedLeadId: b.id })
+  assert.deepEqual(
+    p.workers.filter((w) => w.lead).map((w) => w.id),
+    [next],
+  )
+})

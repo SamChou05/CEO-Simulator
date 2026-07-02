@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { Check, Pencil, Plus, Scan, Trash2 } from 'lucide-react'
+import { Check, ListPlus, Pencil, Plus, Scan, Trash2 } from 'lucide-react'
 import type { DetailProps } from '../types'
 import { feedbackContext, type Annotation, type Rect, type Viewport } from './annotations'
 
@@ -114,12 +114,23 @@ type FeedbackProps = Pick<DetailProps, 'p' | 'open'> & {
   worker: string
   onWorker: (id: string) => void
   onEdit: (note: Note) => void
+  onCheck: (note: Annotation, worker: string) => void
+  checksFull: boolean
 }
 
-export function FeedbackPane({ feedback, p, open, worker, onWorker, onEdit }: FeedbackProps) {
+export function FeedbackPane({
+  feedback,
+  p,
+  open,
+  worker,
+  onWorker,
+  onEdit,
+  onCheck,
+  checksFull,
+}: FeedbackProps) {
   const { draft, notes, selected, toggle, remove, mark } = feedback
   const agents = p.workers.filter((worker) => !worker.archived)
-  const owner = agents.find((w) => w.id === worker) || agents[0]
+  const owner = agents.find((w) => w.id === worker)
   return (
     <section className="pv-feedback" aria-label="Preview feedback">
       {draft ? (
@@ -135,6 +146,7 @@ export function FeedbackPane({ feedback, p, open, worker, onWorker, onEdit }: Fe
               </button>
             </div>
             <p>Drag over the preview to add a note. Turn off Annotate to interact with the app.</p>
+            {checksFull && <p>Delete a saved check to make room for another.</p>}
             {notes.map((n) => (
               <div className="pv-note" key={n.id}>
                 <div className="pv-row">
@@ -170,14 +182,28 @@ export function FeedbackPane({ feedback, p, open, worker, onWorker, onEdit }: Fe
                 <small title={n.url}>
                   {n.viewport.name} · {n.url}
                 </small>
+                <button
+                  className="pv-text-button"
+                  aria-label={'Save check for ' + n.label}
+                  disabled={checksFull}
+                  onClick={() => onCheck(n, owner?.id ?? '')}
+                >
+                  <ListPlus size={14} />
+                  Save check
+                </button>
               </div>
             ))}
           </div>
           <div className="pv-task">
-            {owner ? (
+            {agents.length ? (
               <label>
                 Assign to
-                <select value={owner.id} onChange={(e) => onWorker(e.target.value)}>
+                <select value={owner?.id ?? ''} onChange={(e) => onWorker(e.target.value)}>
+                  {!owner && (
+                    <option value="" disabled>
+                      Choose an active agent
+                    </option>
+                  )}
                   {agents.map((agent) => (
                     <option value={agent.id} key={agent.id}>
                       {agent.name}
@@ -193,7 +219,7 @@ export function FeedbackPane({ feedback, p, open, worker, onWorker, onEdit }: Fe
               className="btn primary"
               disabled={!selected.length || !owner}
               onClick={() =>
-                open({ kind: 'task', worker: owner.id, contextDraft: feedbackContext(selected) })
+                owner && open({ kind: 'task', worker: owner.id, contextDraft: feedbackContext(selected) })
               }
             >
               <Plus size={15} />

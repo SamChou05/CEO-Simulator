@@ -299,16 +299,14 @@ type Props = {
 }
 
 export function Review({ groups, urgent, jump, selected, select, start }: Props) {
-  const main = groups.filter((g) => !g.project.demo || permission(g))
-  const demo = groups.filter((g) => g.project.demo && !permission(g))
   const current = [...groups, ...urgent].find((item) => item.key === selected)
-  const item = current || main[0] || urgent[0] || demo[0]
+  const item = current || groups[0] || urgent[0]
   if (!item)
     return (
       <div className="ac-empty">
         <CheckCheck size={24} />
         <h3>No requests or urgent work</h3>
-        <p>New decisions will appear here across all projects.</p>
+        <p>New decisions and alerts will appear here.</p>
       </div>
     )
   const list = (title: string, items: Item[]) =>
@@ -333,9 +331,8 @@ export function Review({ groups, urgent, jump, selected, select, start }: Props)
   return (
     <div className="ac-review" data-picked={!!current}>
       <div className="ac-list">
-        {list('Decision groups', main)}
+        {list('Decision groups', groups)}
         {list('Urgent work', urgent)}
-        {list('Demo decisions', demo)}
       </div>
       <Detail key={item.key} item={item} jump={jump} start={start} back={() => select('')} />
     </div>

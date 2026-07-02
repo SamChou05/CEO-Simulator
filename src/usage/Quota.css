@@ -1,0 +1,57 @@
+.usage-quota {
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-size: 12px;
+}
+.usage-quota-head,
+.usage-quota-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.usage-quota h3 {
+  font-size: 13px;
+  letter-spacing: -0.15px;
+}
+.usage-quota .btn {
+  font-size: 12px;
+  padding-inline: 10px;
+  min-height: 32px;
+}
+.usage-quota-bucket {
+  margin-top: 11px;
+}
+.usage-quota-bucket + .usage-quota-bucket {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.usage-quota-bucket > strong {
+  display: block;
+  margin-bottom: 5px;
+}
+.usage-quota-windows {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+  gap: 14px 22px;
+}
+.usage-quota-track {
+  height: 5px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--line);
+  margin: 5px 0;
+}
+.usage-quota-track span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  border-radius: inherit;
+}
+.usage-quota-track[aria-valuenow='100'] span {
+  background: light-dark(#b55811, #ffbd6c);
+}
+.usage-quota time {
+  color: inherit;
+}

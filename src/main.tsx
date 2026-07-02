@@ -37,6 +37,7 @@ const Details = lazy(() => import('./Details').then((module) => ({ default: modu
 import type { Snapshot, Panel, Action, Log, Project } from './types'
 const Git = lazy(() => import('./Git').then((module) => ({ default: module.Git })))
 import { PanelBoundary } from './PanelBoundary'
+import { panelLabel, useModalFocus } from './ModalFocus'
 import { QuickOpen } from './QuickOpen'
 const PreferencesPanel = lazy(() =>
   import('./PreferencesPanel').then((module) => ({ default: module.PreferencesPanel })),
@@ -120,7 +121,7 @@ function Repo({
       <h2>
         <FolderOpen size={20} />
         Open repository
-        <button type="button" className="icon-btn" onClick={close}>
+        <button type="button" className="icon-btn" aria-label="Close repository picker" onClick={close}>
           <X size={18} />
         </button>
       </h2>
@@ -193,8 +194,26 @@ function App() {
   const all = real.length ? real : projects
   const available = page === 'office' || page === 'list' ? projects : all
   const p = available.find((v) => v.id === selected) || available[0]
-  const current = panels.at(-1)
-  const contextual = projects.find((v) => v.id === current?.project) || p
+  // Never render a saved panel or its draft with another project's action handler.
+  const orphaned = !!s && panels.some((panel) => !projects.some((v) => v.id === panel.project))
+  const visiblePanels = orphaned ? [] : panels
+  const current = visiblePanels.at(-1)
+  const contextual = current ? projects.find((v) => v.id === current.project) : p
+  useEffect(() => {
+    if (orphaned) setPanels([])
+  }, [orphaned])
+  const local = page === 'list' || page === 'office'
+  const docked = prefs.dock && width >= 1120 && ['brief', 'thread'].includes(current?.kind || '')
+  const mobileSidebar = sidebar && !focusMode && width < 1010
+  const mobileFeed = local && feed && !focusMode && !docked && width < 1240
+  const layer =
+    (searching && 'search') ||
+    (current && !docked && 'panel') ||
+    (mobileSidebar && 'sidebar') ||
+    (mobileFeed && 'feed') ||
+    (docked && 'dock') ||
+    null
+  const focus = useModalFocus(layer, current)
   const openIssues = all.flatMap((x) => x.issues.filter((i) => !i.closed))
   function notify(text: string) {
     clearTimeout(timer.current)
@@ -272,10 +291,10 @@ function App() {
       if (e.defaultPrevented || e.isComposing || !s || !p) return
       if (e.key === 'Escape') {
         if (searching) setSearching(false)
+        else if (layer === 'sidebar') setSidebar(false)
+        else if (layer === 'feed') setFeed(false)
         else if (current) setPanels((stack) => stack.slice(0, -1))
         else if (focusMode) setFocusMode(false)
-        else if (width < 1010 && sidebar) setSidebar(false)
-        else if (width < 1240) setFeed(false)
         return
       }
       const combo = chord(e)
@@ -308,10 +327,20 @@ function App() {
         const result = await request(type, project, data)
         if (!localReads.has(type) && !['history', 'listThreads'].includes(type)) {
           const before = serial.current
-          const next = await fetch('/api/state', { cache: 'no-store' }).then((r) => r.json())
-          if (serial.current === before) {
-            serial.current++
-            setSnapshot(next)
+          try {
+            const response = await fetch('/api/state', { cache: 'no-store' })
+            if (!response.ok) throw new Error('Snapshot unavailable')
+            const next = await response.json()
+            if (!Array.isArray(next?.projects)) throw new Error('Invalid snapshot')
+            if (serial.current === before) {
+              serial.current++
+              setSnapshot(next)
+            }
+          } catch {
+            // A successful POST is authoritative. A failed follow-up read
+            // must not invite the caller to submit the same work a second time.
+            if (serial.current === before)
+              notify('Action saved. Could not refresh the workspace. Waiting for a live update.')
           }
         }
         return result
@@ -330,7 +359,6 @@ function App() {
   const open = (panel: Panel) =>
     setPanels((stack) => [...stack.slice(-8), { ...panel, project: contextual.id }])
   const close = () => setPanels([])
-  const local = page === 'list' || page === 'office'
   const choose = (id: string) => {
     setSelected(id)
     localStorage.setItem('relay:project', id)
@@ -366,7 +394,6 @@ function App() {
     setSidebar(value)
     if (width >= 1010) setPrefs({ sidebar: value })
   }
-  const docked = prefs.dock && width >= 1120 && ['brief', 'thread'].includes(current?.kind || '')
   const toggleFeed = () => {
     setFocusMode(false)
     if (docked) close()
@@ -459,7 +486,15 @@ function App() {
     if (panel.kind === 'issue' && panel.id?.startsWith('budget:')) panel = { ...panel, kind: 'usage' }
     const drawer = ['thread', 'brief'].includes(panel.kind)
     const depth = index + 1
-    const detail = { p: contextual, snapshot: s, panel, act: actionFor(contextual.id), open, close }
+    const detail = {
+      p: contextual,
+      snapshot: s,
+      panel,
+      parentPanel: panels[index - 1],
+      act: actionFor(contextual.id),
+      open,
+      close,
+    }
     const dock = drawer && docked && depth === panels.length
     return (
       <div
@@ -470,7 +505,19 @@ function App() {
           if (e.target === e.currentTarget) close()
         }}
       >
-        <div className="modal" role="dialog" aria-label={panel.kind} aria-modal={!dock}>
+        <div
+          className="modal"
+          role="dialog"
+          aria-label={panelLabel(panel, contextual)}
+          aria-modal={!dock}
+          aria-description={
+            panel.kind === 'terminal'
+              ? 'Press Shift+Escape to move from terminal input to Close terminal.'
+              : undefined
+          }
+          tabIndex={-1}
+          data-active-layer={depth === panels.length ? (dock ? 'dock' : 'panel') : undefined}
+        >
           {dock && <ResizeHandle ui={ui} side="chat" />}
           {index > 0 && (
             <button className="back" onClick={back}>
@@ -484,7 +531,7 @@ function App() {
                 <div className="utility">
                   <h2>
                     Choose a project
-                    <button className="icon-btn" onClick={close}>
+                    <button className="icon-btn" aria-label="Close project picker" onClick={close}>
                       <X size={18} />
                     </button>
                   </h2>
@@ -540,7 +587,7 @@ function App() {
                 <div className="utility">
                   <h2>
                     Activity
-                    <button className="icon-btn" onClick={close}>
+                    <button className="icon-btn" aria-label="Close activity" onClick={close}>
                       <X size={18} />
                     </button>
                   </h2>
@@ -560,11 +607,18 @@ function App() {
   }
   const online = s.online && s.signedIn && !disconnected
   return (
-    <div className="app">
+    <div className="app" {...focus}>
       {sidebar && !focusMode && (
         <>
           <div className="nav-shade" onClick={() => setSidebar(false)} />
-          <aside className="sidebar">
+          <aside
+            className="sidebar"
+            aria-label="Workspace navigation"
+            role={mobileSidebar ? 'dialog' : undefined}
+            aria-modal={mobileSidebar || undefined}
+            tabIndex={mobileSidebar ? -1 : undefined}
+            data-active-layer={mobileSidebar ? 'sidebar' : undefined}
+          >
             <div className="brand">
               <img src="/relay.svg" width={30} height={30} />
               Relay
@@ -782,15 +836,29 @@ function App() {
               history={history}
             />
           )}
-          {local && feed && !focusMode && !docked && (
-            <>
-              <div className="feed-shade" onClick={() => setFeed(false)} />
+          {mobileFeed ? (
+            <div
+              className="feed-shade"
+              role="dialog"
+              aria-label="Activity"
+              aria-modal="true"
+              tabIndex={-1}
+              data-active-layer="feed"
+              onClick={(e) => {
+                if (e.target === e.currentTarget) setFeed(false)
+              }}
+            >
+              <button className="icon-btn" aria-label="Close activity" onClick={() => setFeed(false)}>
+                <X size={18} />
+              </button>
               <Feed p={p} go={go} nav={nav} />
-            </>
+            </div>
+          ) : (
+            local && feed && !focusMode && !docked && <Feed p={p} go={go} nav={nav} />
           )}
         </div>
       </main>
-      {panels.map(modal)}
+      {visiblePanels.map(modal)}
       {searching && (
         <QuickOpen
           openSavedView={openSavedView}
@@ -803,7 +871,12 @@ function App() {
         />
       )}
       {toast && (
-        <button className="toast" role="alert" onClick={() => setToast('')}>
+        <button
+          className="toast"
+          role="alert"
+          tabIndex={layer && layer !== 'dock' ? -1 : 0}
+          onClick={() => setToast('')}
+        >
           <TriangleAlert size={17} />
           {toast}
           <X size={14} />

@@ -547,10 +547,20 @@
   .ms-goals > .ms-field {
     flex-basis: 100%;
   }
-  .ms-goals > .btn {
+  .ms-goal-actions {
     margin-left: auto;
   }
   .ms-meter {
     width: 100%;
+  }
+}
+
+@media (max-width: 385px) {
+  .ms-workflow .ms-toolbar :is(.btn, .ms-switch button) {
+    padding-inline: 5px;
+    font-size: 11.5px;
+  }
+  .ms-workflow .ms-toolbar :is(.btn, .ms-switch button) svg {
+    display: none;
   }
 }

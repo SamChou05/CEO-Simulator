@@ -54,7 +54,7 @@ export function LimitForm({ limits, act }: { limits: Limits; act: Action }) {
         <SlidersHorizontal size={16} />
         Project limits
       </h3>
-      <p>Enter 0 for no limit. Running and connecting turns keep their slots. Counts stay unchanged.</p>
+      <p>Enter 0 for no limit. Changing limits preserves existing counts and lets running turns finish.</p>
       {fields.map(([field, label, help]) => (
         <div className="usage-field" key={field}>
           <label>

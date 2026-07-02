@@ -1,0 +1,368 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { build } from 'esbuild'
+import { chromium } from 'playwright'
+
+const repo = 'garden/picker'
+const workers = [
+  { id: 'one', name: 'Ari' },
+  { id: 'two', name: 'Bea' },
+]
+const issue = {
+  number: 18,
+  kind: 'issue',
+  title: 'Private issue title',
+  author: 'private-reporter',
+  state: 'OPEN',
+  updatedAt: '2026-12-01T12:00:00Z',
+  labels: ['private-label'],
+}
+const pr = {
+  ...issue,
+  number: 42,
+  kind: 'pr',
+  title: 'Private pull request',
+  head: 'private-branch',
+  base: 'main',
+  mergeState: 'CLEAN',
+  checksState: 'SUCCESS',
+  reviewDecision: 'APPROVED',
+}
+
+// A real browser origin gives localStorage its normal lifetime across remounts.
+// The only document is fulfilled in memory. No Relay process or provider runs.
+async function fixture(t, browser) {
+  const page = await browser.newPage({ offline: true })
+  t.after(() => page.close())
+  page.setDefaultTimeout(4000)
+  const origin = 'http://127.0.0.1:49912/'
+  const errors = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  await page.route('**/*', (route) => {
+    if (route.request().url() === origin)
+      return route.fulfill({
+        contentType: 'text/html',
+        body: '<!doctype html><div class="shade panel-github"><div class="modal"></div></div>',
+      })
+    errors.push(route.request().url())
+    return route.abort()
+  })
+  await page.goto(origin)
+  const { outputFiles } = await build({
+    stdin: {
+      resolveDir: fileURLToPath(new URL('..', import.meta.url)),
+      loader: 'tsx',
+      contents: `
+        import {StrictMode} from 'react'
+        import {createRoot} from 'react-dom/client'
+        import './src/style.css'
+        import './src/workspace.css'
+        import './src/themes.css'
+        import GitHub from './src/github/GitHub'
+        const root = createRoot(document.querySelector('.modal'))
+        window.drafts = []
+        window.show = p => root.render(<StrictMode>
+          <GitHub p={p} panel={{kind:'github',worker:'one'}} act={(type,data)=>window.read({type,...data})}
+            open={draft=>window.drafts.push(draft)} close={()=>root.render(null)}/>
+        </StrictMode>)
+      `,
+    },
+    bundle: true,
+    write: false,
+    outdir: 'memory',
+    jsx: 'automatic',
+  })
+  const output = (ext) => outputFiles.find((file) => file.path.endsWith(ext)).text
+  await page.addStyleTag({ content: output('.css') })
+  await page.addScriptTag({ content: output('.js') })
+  const calls = []
+  const source = { repo, items: [issue, pr] }
+  await page.exposeFunction('read', (action) => {
+    calls.push(action.type)
+    const { repo, items } = source
+    const rows = items.map((item) => ({
+      ...item,
+      url: 'https://github.com/' + repo + (item.kind === 'pr' ? '/pull/' : '/issues/') + item.number,
+    }))
+    if (action.type === 'githubList')
+      return {
+        repo,
+        items: rows.filter((item) => item.state.toLowerCase() === action.state),
+        truncated: false,
+      }
+    const item = rows.find((item) => action.kind === item.kind && item.number === action.number)
+    if (action.type !== 'githubDetail' || action.repo !== repo || !item) {
+      errors.push(action)
+      throw new Error('Unexpected action')
+    }
+    const detail = { ...item, body: 'Private description' }
+    if (item.kind === 'pr') {
+      detail.oid = 'a'.repeat(40)
+      detail.checks = [{ name: 'Private test name', state: item.checksState }]
+      detail.reviews = [
+        { author: 'private-reviewer', state: item.reviewDecision, body: 'Private review body' },
+      ]
+    }
+    return { repo, item: detail }
+  })
+  t.after(() => assert.deepEqual(errors, []))
+  const button = (name) => page.getByRole('button', { name })
+  const press = (name) => button(name).click()
+  const storage = () => page.evaluate(() => JSON.stringify(localStorage))
+  const project = { id: 'first', cwd: '/fixture', name: 'Picker', workers }
+  const render = (changes = {}) => page.evaluate((p) => window.show(p), { ...project, ...changes })
+  async function delayedRefresh() {
+    // Hold one response after capturing its data, not the provider's next state.
+    await page.evaluate(() => {
+      delete window.release
+      const read = window.read
+      window.read = async (request) => {
+        window.read = read
+        const value = await read(request)
+        return new Promise((resolve) => {
+          window.release = () => resolve(value)
+        })
+      }
+    })
+    await press('Refresh from GitHub')
+    await page.waitForFunction(() => typeof window.release === 'function')
+    return () => page.evaluate(() => window.release())
+  }
+  async function reopen(changes = {}) {
+    await press('Close GitHub')
+    await button('Close GitHub').waitFor({ state: 'hidden' })
+    await render(changes)
+    await button(/Private issue title/).waitFor()
+  }
+  await render()
+  return { page, calls, source, button, press, storage, render, reopen, delayedRefresh }
+}
+
+test('local GitHub tracking in an offline browser', async (t) => {
+  let browser
+  try {
+    browser = await chromium.launch()
+  } catch (error) {
+    if (!error.message.includes("Executable doesn't exist")) throw error
+    return t.skip('Install Playwright Chromium for browser tests')
+  }
+  t.after(() => browser.close())
+  await t.test(
+    'stale tabs cannot mix revisions in drafts or reverse another tab’s acknowledgement',
+    async (t) => {
+      const context = await browser.newContext({ offline: true })
+      const first = await fixture(t, context)
+      await first.press(/Private pull request/)
+      await first.press('Track locally')
+      await first.button('Stop tracking').waitFor()
+      const second = await fixture(t, context)
+      await second.press(/Private pull request/)
+      await second.button('Stop tracking').waitFor()
+
+      second.source.items = [issue, { ...pr, checksState: 'FAILURE', reviewDecision: 'CHANGES_REQUESTED' }]
+      await second.press('Refresh from GitHub')
+      await second.button('Acknowledge').waitFor()
+      await first.page.getByText('Refresh this item').waitFor()
+      assert.equal(await first.button('Acknowledge').count(), 0)
+      assert.equal(await first.button('Draft task').count(), 0)
+      first.source.items = second.source.items
+      await first.press('Refresh from GitHub')
+      await first.button('Acknowledge').waitFor()
+      await first.press('Draft task')
+      const draft = await first.page.evaluate(() => window.drafts[0].contextDraft)
+      assert.match(draft, /Checks.*Passed.*Failed/)
+      assert.doesNotMatch(draft, /Checks · Passed\n|Review · Approved\n/)
+
+      const release = await first.delayedRefresh()
+      second.source.items = [issue, { ...pr, checksState: 'PENDING' }]
+      await second.press('Refresh from GitHub')
+      await second.page.getByText(/Checks.*Passed.*Pending/).waitFor()
+      await second.press('Acknowledge')
+      await second.button('Acknowledge').waitFor({ state: 'hidden' })
+      const acknowledged = await second.storage()
+      await release()
+      await first.page.getByText('Refresh this item').waitFor()
+      assert.equal(await first.storage(), acknowledged)
+      assert.equal(await second.button('Acknowledge').count(), 0)
+
+      await first.press('Back to list')
+      const releaseList = await first.delayedRefresh()
+      second.source.items = [issue, pr]
+      await second.press('Refresh from GitHub')
+      await second.page.getByText(/Checks.*Pending.*Passed/).waitFor()
+      await second.press('Acknowledge')
+      await second.button('Acknowledge').waitFor({ state: 'hidden' })
+      const latest = await second.storage()
+      await releaseList()
+      await first.button(/Private pull request/).waitFor()
+      assert.equal(await first.storage(), latest)
+      assert.equal(await first.button(/^Tracked.*changed/).count(), 0)
+    },
+  )
+
+  await t.test(
+    'retains an off-page change until acknowledged and drafts once for its selected owner',
+    async (t) => {
+      const { page, calls, source, button, press, storage, render, reopen } = await fixture(t, browser)
+      await press(/Private pull request/)
+      const owner = page.getByLabel('Tracking owner')
+      await owner.selectOption('two')
+      assert.equal(await storage(), '{}')
+      await press('Track locally')
+      await button('Stop tracking').waitFor()
+      await render({ name: 'New snapshot' })
+      assert.equal(await owner.inputValue(), 'two')
+      assert.deepEqual(calls, ['githubList', 'githubDetail'])
+      source.items = [
+        issue,
+        { ...pr, state: 'CLOSED', checksState: 'FAILURE', reviewDecision: 'CHANGES_REQUESTED' },
+      ]
+      await press('Refresh from GitHub')
+      await button('Acknowledge').waitFor()
+      const saved = await storage()
+      assert.doesNotMatch(saved, /private|github\.com/i)
+      assert.deepEqual(calls, ['githubList', 'githubDetail', 'githubDetail'])
+      await reopen()
+      await press(/Tracked/)
+      assert.equal(calls.length, 4)
+      await press(/Pull request #42/)
+      await button('Acknowledge').waitFor()
+      assert.equal(await owner.inputValue(), 'two')
+      assert.deepEqual(await page.evaluate(() => window.drafts), [])
+      await press('Draft task')
+      const drafts = await page.evaluate(() => window.drafts)
+      assert.equal(drafts.length, 1)
+      assert.equal(drafts[0].kind, 'task')
+      assert.equal(drafts[0].worker, 'two')
+      assert.match(drafts[0].contextDraft, /Checks.*Passed.*Failed/i)
+      assert.match(drafts[0].contextDraft, /Review.*Approved.*Changes requested/i)
+      assert.match(drafts[0].contextDraft, /Status.*Open.*Closed/i)
+      assert.equal(await storage(), saved)
+      await render({ workers: [workers[0], { ...workers[1], archived: true }] })
+      await page.getByRole('button', { name: 'Draft task', disabled: true }).waitFor()
+      await owner.selectOption('one')
+      await page.getByRole('button', { name: 'Draft task', disabled: false }).waitFor()
+      await press('Acknowledge')
+      await button('Acknowledge').waitFor({ state: 'hidden' })
+      assert.doesNotMatch(await storage(), /private|github\.com/i)
+      await press('Refresh from GitHub')
+      await button('Stop tracking').waitFor()
+      assert.equal(await owner.inputValue(), 'one')
+      assert.equal(await button('Acknowledge').count(), 0)
+      await press('Preview context')
+      assert.doesNotMatch(await page.locator('pre').innerText(), /Tracked changes/)
+      assert.deepEqual(calls, [
+        'githubList',
+        'githubDetail',
+        'githubDetail',
+        'githubList',
+        'githubDetail',
+        'githubDetail',
+      ])
+    },
+  )
+
+  await t.test('a late detail cannot replace the same PR number in another repository', async (t) => {
+    const { page, source, button, press, storage, delayedRefresh } = await fixture(t, browser)
+    await press(/Private pull request/)
+    await page.getByLabel('Tracking owner').selectOption('two')
+    await press('Track locally')
+    await button('Stop tracking').waitFor()
+    const before = await storage()
+    source.items = [{ ...pr, checksState: 'FAILURE' }]
+    const release = await delayedRefresh()
+    await press('Back to list')
+    source.repo = 'other/picker'
+    source.items = [{ ...pr, title: 'New repository PR' }]
+    await press('Refresh from GitHub')
+    await press(/New repository PR/)
+    await button('Track locally').waitFor()
+    await release()
+    await press('Draft task')
+    const [draft] = await page.evaluate(() => window.drafts)
+    assert.equal(draft.worker, 'one')
+    assert.ok(draft.contextDraft.includes('https://github.com/other/picker/pull/42'))
+    assert.doesNotMatch(draft.contextDraft, /garden\/picker|Tracked changes|Failed/)
+    assert.equal(await storage(), before)
+    // Even a completed response for this number must belong to the requested repository.
+    await page.evaluate(() => {
+      const read = window.read
+      window.read = async (request) => ({ ...(await read(request)), repo: 'garden/picker' })
+    })
+    await press('Refresh from GitHub')
+    await page.getByText(/item or repository changed/).waitFor()
+    assert.equal(await button('Draft task').count(), 0)
+    assert.equal(await storage(), before)
+  })
+
+  await t.test('isolates issue tracking by project and repository and persists removal', async (t) => {
+    const { page, source, button, press, reopen, storage } = await fixture(t, browser)
+    await press(/Private issue title/)
+    await press('Track locally')
+    await button('Stop tracking').waitFor()
+    assert.doesNotMatch(await storage(), /private|github\.com/i)
+    await reopen({ id: 'second' })
+    await press(/Private issue title/)
+    await button('Track locally').waitFor()
+    source.repo = 'other/picker'
+    await reopen()
+    await press(/Private issue title/)
+    await button('Track locally').waitFor()
+    source.repo = repo
+    await reopen()
+    source.items = [pr, { ...issue, state: 'CLOSED' }]
+    await page.getByLabel('GitHub state').selectOption('closed')
+    await button(/Private issue title/).waitFor()
+    await press(/^Tracked/)
+    await button(/Private issue title #18.*Status.*Open.*Closed/).click()
+    await press('Stop tracking')
+    await button('Track locally').waitFor()
+    source.items = [issue, pr]
+    await reopen()
+    await press(/Private issue title/)
+    await button('Track locally').waitFor()
+  })
+
+  await t.test(
+    'a failed local write keeps tracking temporary without losing the pending change',
+    async (t) => {
+      const { page, source, button, press, storage, calls } = await fixture(t, browser)
+      await page.setViewportSize({ width: 360, height: 700 })
+      await page.evaluate(() => {
+        document.documentElement.dataset.theme = 'dark'
+        Storage.prototype.setItem = () => {
+          throw new DOMException('Storage full', 'QuotaExceededError')
+        }
+      })
+      await press(/Private pull request/)
+      await press('Track locally')
+      await page.getByText(/Browser storage is unavailable/).waitFor()
+      source.items = [
+        issue,
+        {
+          ...pr,
+          checksState: 'FAILURE',
+          draft: true,
+          mergeState: 'BEHIND',
+          author: 'a'.repeat(80),
+          labels: ['label'.repeat(12)],
+        },
+      ]
+      await press('Back to list')
+      await press('Refresh from GitHub')
+      await press(/^Tracked.*1 changed/)
+      await button(/Private pull request #42.*Passed.*Failed/).click()
+      await button('Acknowledge').waitFor()
+      assert.equal(await storage(), '{}')
+      assert.ok(await page.locator('.gh-scroll:visible').evaluate((el) => el.scrollWidth <= el.clientWidth))
+      await press('Back to list')
+      await press('All results')
+      await button(/^Tracked.*1 changed/).waitFor()
+      await page.setViewportSize({ width: 732, height: 700 })
+      const changed = page.locator('.gh-by .gh-watched:visible')
+      assert.ok(await changed.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+      assert.deepEqual(calls, ['githubList', 'githubDetail', 'githubList', 'githubDetail'])
+    },
+  )
+})

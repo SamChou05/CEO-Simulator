@@ -83,9 +83,9 @@ function AnnotationLayer({ viewport, feedback }: { viewport: Viewport; feedback:
   )
 }
 
-type StageProps = { url: string; revision: number; viewport: Viewport; feedback?: Feedback }
+type StageProps = { url: string; revision: number; viewport: Viewport; feedback?: Feedback; highlight?: Rect }
 
-export function PreviewStage({ url, revision, viewport, feedback }: StageProps) {
+export function PreviewStage({ url, revision, viewport, feedback, highlight }: StageProps) {
   const space = useRef<HTMLDivElement>(null)
   const [full, setFull] = useState(false)
   const [fit, setFit] = useState(1)
@@ -121,6 +121,9 @@ export function PreviewStage({ url, revision, viewport, feedback }: StageProps) 
             />
             {feedback && (
               <AnnotationLayer key={revision + viewport.name} viewport={viewport} feedback={feedback} />
+            )}
+            {highlight && (
+              <div className="pv-highlight" aria-hidden="true" style={position(highlight, viewport)} />
             )}
           </div>
         </div>

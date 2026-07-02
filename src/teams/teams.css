@@ -169,6 +169,20 @@
 .relay-teams .rd-foot > [role='status']:not(:empty) {
   flex-basis: 180px;
 }
+.relay-teams .rt-transfer textarea {
+  flex: 1;
+  min-height: 140px;
+  resize: none;
+  font:
+    12px/1.55 ui-monospace,
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.relay-teams .rt-review {
+  flex: 1 0 260px;
+  font-size: 12px;
+}
 @container relay-teams (max-width: 740px) {
   .relay-teams .rt-wide {
     display: none;
@@ -230,9 +244,14 @@
     padding-inline: 9px;
     font-size: 12px;
   }
-  .relay-teams .rd-foot > [role='status']:not(:empty) {
+  .relay-teams .rd-foot > [role='status']:not(:empty),
+  .relay-teams .rt-review {
     flex-basis: 100%;
     order: -1;
+  }
+  .relay-teams .rd-foot .rd-link {
+    padding-inline: 0;
+    gap: 4px;
   }
   .relay-teams .rt-member {
     gap: 9px;

@@ -168,6 +168,7 @@ export type Panel = {
 }
 export type Action = (type: string, data?: Record<string, unknown>) => Promise<any>
 export type DetailProps = {
+  parentPanel?: Panel
   p: Project
   snapshot?: Snapshot
   panel: Panel
