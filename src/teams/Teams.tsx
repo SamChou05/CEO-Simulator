@@ -120,12 +120,14 @@ function TeamLibrary(props: DetailProps) {
     writing.current = true
     setWriteError('')
     try {
-      const expected = next ? draft?.original?.id === next.id ? draft.original : undefined : deleting
+      const expected = next ? (draft?.original?.id === next.id ? draft.original : undefined) : deleting
       await commitLibrary(key, store, expected, next)
       setDraft(undefined)
       setTransfer(undefined)
       choose(next?.id)
-      setMessage(!next ? 'Preset deleted.' : next.kind === 'team' ? 'Team template saved.' : 'Role preset saved.')
+      setMessage(
+        !next ? 'Preset deleted.' : next.kind === 'team' ? 'Team template saved.' : 'Role preset saved.',
+      )
     } catch (error) {
       setWriteError((error as Error).message)
     } finally {
@@ -189,7 +191,9 @@ function TeamLibrary(props: DetailProps) {
       {writeError && (
         <div className="rd-alert rd-inline" role="alert">
           <span className="rd-fill">{writeError}</span>
-          <button aria-label="Dismiss save error" onClick={() => setWriteError('')}><X size={14}/></button>
+          <button aria-label="Dismiss save error" onClick={() => setWriteError('')}>
+            <X size={14} />
+          </button>
         </div>
       )}
       {transfer ? (
@@ -210,7 +214,12 @@ function TeamLibrary(props: DetailProps) {
           onCancel={() => setDraft(undefined)}
         />
       ) : preview ? (
-        <Preview {...props} preset={preview} latest={library.find((item) => item.id === preview.id)} back={() => setPreview(undefined)} />
+        <Preview
+          {...props}
+          preset={preview}
+          latest={library.find((item) => item.id === preview.id)}
+          back={() => setPreview(undefined)}
+        />
       ) : (
         <>
           <div className="rt-split rt-scroll">
@@ -255,10 +264,7 @@ function TeamLibrary(props: DetailProps) {
                     <button className="rd-btn rd-mini" onClick={() => setDeleting(undefined)}>
                       Cancel
                     </button>
-                    <button
-                      className="rd-danger rd-mini"
-                      onClick={() => save()}
-                    >
+                    <button className="rd-danger rd-mini" onClick={() => save()}>
                       Delete preset
                     </button>
                   </div>

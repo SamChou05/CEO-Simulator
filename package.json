@@ -13,7 +13,7 @@
     "test": "node --test test/*.test.mjs",
     "check": "tsc --noEmit",
     "test:cli": "node --test test/codex.integration.mjs",
-    "test:ui": "npm run build && node test/browser.mjs && node test/workspace.mjs --built && node test/decisions.mjs --built",
+    "test:ui": "npm run build && node test/browser.mjs && node test/workspace.mjs --built && node test/decisions.mjs --built && node test/keyboard.mjs --built",
     "verify": "npm run check && npm test && npm run test:cli && npm run test:ui",
     "format": "prettier --write src server test index.html vite.config.js",
     "postinstall": "node scripts/prepare-pty.mjs"
@@ -33,6 +33,7 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^5.2.0",
+    "esbuild": "^0.28.2",
     "playwright": "^1.56.1",
     "prettier": "^3.10.2",
     "typescript": "^5.9.3",

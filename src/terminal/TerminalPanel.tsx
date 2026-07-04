@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   ArrowUpRight,
   ChevronDown,
@@ -21,6 +21,7 @@ function Shell({ p, worker, open }: { p: DetailProps['p']; worker: string; open:
     worker,
   )
   const [action, setAction] = useState('')
+  useEffect(() => setAction(''), [catalog])
   const [stop, setStop] = useState('')
   const [tip, setTip] = useState('')
   const session = sessions.find((s) => s.id === active)
@@ -153,7 +154,11 @@ function Shell({ p, worker, open }: { p: DetailProps['p']; worker: string; open:
           <div className="term-empty">
             <SquareTerminal size={27} />
             <strong>
-              {connected ? 'Start a terminal in this checkout' : 'Waiting for the local server'}
+              {!connected
+                ? 'Waiting for the local server'
+                : sessions.length
+                  ? 'Select a terminal tab to reconnect'
+                  : 'Start a terminal in this checkout'}
             </strong>
             <span>{catalog?.cwd}</span>
             {connected && (
@@ -227,20 +232,26 @@ function Shell({ p, worker, open }: { p: DetailProps['p']; worker: string; open:
 }
 
 export default function TerminalPanel({ p, panel, open, close }: DetailProps) {
-  const [worker, setWorker] = useState(p.workers.find((w) => !w.archived && w.id === panel.worker)?.id || '')
-  const owner = p.workers.find((w) => w.id === worker)
+  const [worker, setWorker] = useState(panel.worker || '')
+  const owner = p.workers.find((w) => w.id === worker && !w.archived)
+  const unavailable = !!worker && !owner
   return (
     <section className="relay-terminal">
       <div className="term-heading">
         <SquareTerminal size={19} />
         <h2>Terminal</h2>
         <select
-          title={owner?.cwd || p.cwd}
+          title={unavailable ? 'Agent unavailable' : owner?.cwd || p.cwd}
           aria-label="Terminal checkout"
           value={worker}
           onChange={(e) => setWorker(e.target.value)}
         >
           <option value="">{p.name} · Shared checkout</option>
+          {unavailable && (
+            <option disabled value={worker}>
+              Agent unavailable
+            </option>
+          )}
           {p.workers
             .filter((w) => !w.archived)
             .map((w) => (
@@ -253,7 +264,13 @@ export default function TerminalPanel({ p, panel, open, close }: DetailProps) {
           <X size={17} />
         </button>
       </div>
-      <Shell key={p.id + worker} p={p} worker={worker} open={open} />
+      {unavailable ? (
+        <div role="alert" className="term-info">
+          This agent is unavailable. Choose another checkout or restore the agent to reconnect.
+        </div>
+      ) : (
+        <Shell key={JSON.stringify([p.id, p.cwd, worker, owner?.cwd])} p={p} worker={worker} open={open} />
+      )}
     </section>
   )
 }

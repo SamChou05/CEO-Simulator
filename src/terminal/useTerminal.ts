@@ -69,6 +69,9 @@ export function useTerminal(project: string, worker: string) {
       disposed = false,
       retry = 0,
       selected = '',
+      revision = 0,
+      replaying = false,
+      readOnly = true,
       attempts = 0
     const transmit: Send = (packet) => {
       if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(packet))
@@ -83,6 +86,7 @@ export function useTerminal(project: string, worker: string) {
       if (selected) transmit({ type: 'resize', id: selected, cols, rows })
     })
     function connect() {
+      let restore = true
       socket = new WebSocket(url, 'relay.terminal.v1')
       socket.onopen = () => {
         if (disposed) return
@@ -95,6 +99,7 @@ export function useTerminal(project: string, worker: string) {
         const message: Packet = JSON.parse(e.data)
         switch (message.type) {
           case 'catalog':
+            setError('')
             setCatalog(message)
             break
           case 'error':
@@ -103,19 +108,25 @@ export function useTerminal(project: string, worker: string) {
             break
           case 'sessions': {
             setSessions(message.items)
-            if (!selected && message.items.length) {
+            if (restore && !selected) {
+              // Only the first list restores a tab. A removed session must
+              // never redirect input to another shell after a disconnect.
+              restore = false
               const last = preferred.get(search)
-              const id = message.items.find((x) => x.id === last)?.id || message.items.at(-1)!.id
-              transmit({ type: 'attach', id })
+              const session = last ? message.items.find((x) => x.id === last) : message.items.at(-1)
+              if (session) transmit({ type: 'attach', id: session.id })
             }
             const current = message.items.find((x) => x.id === selected)
-            term.options.disableStdin = !!current?.exit || !!current?.stopping
+            readOnly = !current || !!current.exit || current.stopping
+            term.options.disableStdin = replaying || readOnly
             break
           }
           case 'removed':
             if (message.id === selected) {
+              revision++
               setActive('')
               selected = ''
+              term.options.disableStdin = true
               term.reset()
               preferred.delete(search)
             }
@@ -125,13 +136,24 @@ export function useTerminal(project: string, worker: string) {
             setError('')
             selected = message.id
             preferred.set(search, selected)
-            setActive(selected)
-            term.reset()
-            term.options.disableStdin = message.readOnly
-            term.write(message.buffer)
-            resize()
-            transmit({ type: 'resize', id: selected, cols: term.cols, rows: term.rows })
-            term.focus()
+            readOnly = message.readOnly
+            replaying = true
+            term.options.disableStdin = true
+            const current = ++revision
+            // xterm parses writes asynchronously. Flush old output before
+            // resetting, and suppress terminal query replies during replay.
+            term.write('', () => {
+              if (!disposed && revision === current) term.reset()
+            })
+            term.write(message.buffer, () => {
+              if (disposed || revision !== current) return
+              replaying = false
+              term.options.disableStdin = readOnly
+              setActive(selected)
+              resize()
+              transmit({ type: 'resize', id: selected, cols: term.cols, rows: term.rows })
+              term.focus()
+            })
             break
           }
           case 'data':
@@ -143,6 +165,8 @@ export function useTerminal(project: string, worker: string) {
         if (disposed) return
         setConnected(false)
         setPending(false)
+        setCatalog(undefined)
+        revision++
         selected = ''
         setActive('')
         setSessions([])

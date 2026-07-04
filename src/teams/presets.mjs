@@ -75,7 +75,7 @@ export const starters = [
 
 // Whitelist reusable settings. Never copy a worker ID, thread, checkout path or history.
 /** @param {Project['workers'][number] | Role} source @param {boolean | null} isolated @returns {Role} */
-function roleFields(source, isolated) {
+export function roleFields(source, isolated) {
   const { name, role, instructions = '', skin, lead = false, model = '', effort = '' } = source
   return {
     name: name.trim(),

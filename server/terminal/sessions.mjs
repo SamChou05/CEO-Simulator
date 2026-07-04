@@ -87,15 +87,34 @@ export class Terminals {
     this.projects = projects
     this.launch = launch
   }
-  connect(project, worker, send) {
+  connect(project, worker, notify) {
     const scope = scopeFor(this.projects(), project, worker)
-    const matches = (s) => s.scope.project === scope.project && s.scope.cwd === scope.cwd
+    const matches = (s) =>
+      s.scope.project === scope.project && s.scope.root === scope.root && s.scope.cwd === scope.cwd
+    // Keep keystrokes and output bound to the original checkout without
+    // running a Git command for every terminal packet.
+    const checkBinding = () => {
+      const fresh = scopeFor(this.projects(), project, worker)
+      if (fresh.root !== scope.root || fresh.cwd !== scope.cwd)
+        throw new Error('Checkout changed. Open the terminal again.')
+    }
+    const send = (message) => {
+      try {
+        checkBinding()
+      } catch (error) {
+        detach()
+        notify({ type: 'error', message: error.message })
+        return
+      }
+      notify(message)
+    }
     const local = () => [...this.sessions.values()].filter(matches)
     const list = () => send({ type: 'sessions', items: local().map((s) => s.summary()) })
     const changed = () => {
       for (const peer of this.connections) if (peer.matches({ scope })) peer.list()
     }
-    let selected = null,
+    let reviewedBranch,
+      selected = null,
       disposed = false
     const detach = () => {
       selected?.listeners.delete(send)
@@ -113,8 +132,7 @@ export class Terminals {
       return s
     }
     const validate = () => {
-      const fresh = scopeFor(this.projects(), project, worker)
-      if (fresh.root !== scope.root || fresh.cwd !== scope.cwd) throw new Error('Checkout changed. Open the terminal again.')
+      checkBinding()
       if (scope.root !== scope.cwd && !dispatchBranches(scope.root, scope.root).has(scope.cwd))
         throw new Error('This checkout no longer belongs to the project.')
       return dispatchBranches(scope.root, scope.cwd).get(scope.cwd)
@@ -123,11 +141,13 @@ export class Terminals {
       const branch = validate()
       const catalog = await actionCatalog(scope.cwd)
       if (disposed) return
+      reviewedBranch = branch
       send({ type: 'catalog', cwd: scope.cwd, branch, ...catalog })
       list()
     }
     const handle = async (message) => {
       if (!message || disposed || this.closed) return
+      checkBinding()
       const { type, id } = message
       switch (type) {
         case 'refresh':
@@ -135,12 +155,13 @@ export class Terminals {
         case 'start': {
           const size = dimensions(message)
           let action
-          validate()
+          const branch = validate()
           if (message.fingerprint !== undefined) {
             const { actions } = await actionCatalog(scope.cwd)
             action = actions.find((a) => a.fingerprint === message.fingerprint)
-            validate()
             if (!action) throw new Error('This action changed. Refresh and review the new command.')
+            if (branch !== reviewedBranch || validate() !== branch)
+              throw new Error('The checkout branch changed. Refresh and review the action again.')
           }
           if (disposed || this.closed) return
           const sessions = local()
@@ -154,6 +175,7 @@ export class Terminals {
           return
         }
         case 'attach':
+          validate()
           return attach(find(id))
         case 'input': {
           if (!selected || selected.id !== id || !selected.pty || selected.stopping)

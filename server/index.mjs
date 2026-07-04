@@ -5,25 +5,14 @@ import { join } from 'node:path'
 import { Store } from './store.mjs'
 import { Codex } from './codex.mjs'
 import { Coordinator } from './coordinator.mjs'
+import { createEventStream } from './events.mjs'
 import { mountTerminals } from './terminal/socket.mjs'
 
 const port = Number(process.env.PORT || 4321)
-const clients = new Set()
 const codex = new Codex()
-let workspace, store, vite, timer
+let workspace, store, vite
+const events = createEventStream(() => workspace.snapshot())
 
-// Batch token deltas. A refreshed browser always receives the latest state.
-const frame = () => 'data: ' + JSON.stringify(workspace.snapshot()) + '\n\n'
-function publish() {
-  if (timer || !clients.size) return
-  timer = setTimeout(() => {
-    timer = null
-    const update = frame()
-    for (const response of clients) {
-      if (!response.writableNeedDrain) response.write(update)
-    }
-  }, 70)
-}
 function json(res, status, data) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
   res.end(JSON.stringify(data))
@@ -34,18 +23,7 @@ async function api(req, res, path) {
     if (path === '/api/terminal-count') return json(res, 200, { active: terminals.count() })
     if (path === '/api/cwd') return json(res, 200, { cwd: process.cwd() })
     if (path === '/api/state') return json(res, 200, workspace.snapshot())
-    if (path === '/api/events') {
-      res.writeHead(200, {
-        'Content-Type': 'text/event-stream',
-        Connection: 'keep-alive',
-        'X-Accel-Buffering': 'no',
-      })
-      clients.add(res)
-      res.write(frame())
-      res.on('drain', publish)
-      res.on('close', () => clients.delete(res))
-      return
-    }
+    if (path === '/api/events') return events.subscribe(res)
   }
   if (path === '/api/action' && req.method === 'POST') {
     if (req.headers['content-type']?.split(';')[0] !== 'application/json')
@@ -113,20 +91,15 @@ if (process.argv.includes('--dev')) {
 const mask = process.umask(0o077)
 store = new Store(process.env.RELAY_DB || join(homedir(), '.relay', 'workspace.sqlite'))
 process.umask(mask)
-workspace = new Coordinator(store, codex, publish)
+workspace = new Coordinator(store, codex, events.publish)
 const terminals = mountTerminals(server, port, () => workspace.projects)
-const heartbeat = setInterval(() => {
-  for (const client of clients) if (!client.writableNeedDrain) client.write(': heartbeat\n\n')
-}, 15000)
 server.listen(port, '127.0.0.1', () => {
   console.log('Relay available at http://127.0.0.1:' + port)
   codex.connect().catch((err) => console.warn('Codex unavailable:', err.message))
 })
 function close() {
-  clearInterval(heartbeat)
-  clearTimeout(timer)
   server.close()
-  for (const client of clients) client.end()
+  events.close()
   terminals.close()
   codex.close()
   store.close()
