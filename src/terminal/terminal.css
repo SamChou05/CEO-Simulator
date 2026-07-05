@@ -36,6 +36,7 @@
   gap: 6px;
 }
 .term-controls .btn,
+.term-running .btn,
 .term-foot .btn,
 .term-review .btn {
   min-height: 32px;
@@ -44,6 +45,41 @@
 .term-indicator {
   margin-left: auto;
   gap: 5px;
+}
+.term-project {
+  overflow: auto;
+  max-height: min(230px, 32dvh);
+  background: var(--bg);
+  border-top: 1px solid var(--line);
+  padding: 0 18px;
+}
+.term-running {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 10px 0;
+}
+.term-running + .term-running {
+  border-top: 1px solid var(--line);
+}
+.term-running > div {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+.term-running small,
+.term-running strong {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.term-running small {
+  color: var(--muted);
+}
+.term-running span {
+  font-size: 12px;
+  color: light-dark(#90520b, #ffcd84);
 }
 .term-actions {
   position: relative;
@@ -188,6 +224,13 @@
   margin-right: auto;
 }
 @media (max-width: 650px) {
+  .term-running:has(span) {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .term-running:has(span) > div {
+    flex-basis: calc(100% - 20px);
+  }
   .term-controls .term-branch,
   .term-controls .term-indicator {
     display: none;

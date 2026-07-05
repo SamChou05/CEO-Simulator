@@ -19,9 +19,10 @@ type Session = {
   stopping: boolean
   action?: string
 }
+export type RunningShell = Pick<Session, 'id' | 'title' | 'openedAt' | 'stopping'> & { cwd: string }
 type Packet =
   | ({ type: 'catalog' } & Catalog)
-  | { type: 'sessions'; items: Session[] }
+  | { type: 'sessions'; items: Session[]; running?: RunningShell[] }
   | { type: 'data'; data: string; id: string }
   | { type: 'attached'; buffer: string; id: string; readOnly: boolean }
   | { type: 'removed'; id: string }
@@ -29,9 +30,10 @@ type Packet =
 type Send = (packet: Record<string, unknown>) => void
 const preferred = new Map<string, string>()
 
-export function useTerminal(project: string, worker: string) {
+export function useTerminal(project: string, worker: string, initialSession?: string | null) {
   const host = useRef<HTMLDivElement>(null)
   const [sessions, setSessions] = useState<Session[]>([])
+  const [running, setRunning] = useState<RunningShell[]>([])
   const [active, setActive] = useState('')
   const [catalog, setCatalog] = useState<Catalog>()
   const [error, setError] = useState('')
@@ -69,6 +71,7 @@ export function useTerminal(project: string, worker: string) {
       disposed = false,
       retry = 0,
       selected = '',
+      target = initialSession,
       revision = 0,
       replaying = false,
       readOnly = true,
@@ -108,13 +111,18 @@ export function useTerminal(project: string, worker: string) {
             break
           case 'sessions': {
             setSessions(message.items)
+            setRunning(message.running || [])
             if (restore && !selected) {
               // Only the first list restores a tab. A removed session must
               // never redirect input to another shell after a disconnect.
               restore = false
-              const last = preferred.get(search)
-              const session = last ? message.items.find((x) => x.id === last) : message.items.at(-1)
+              // Opening the overview alone (null) must not attach a shell.
+              const last = target === undefined ? preferred.get(search) : target
+              const session =
+                last === undefined ? message.items.at(-1) : message.items.find((x) => x.id === last)
               if (session) transmit({ type: 'attach', id: session.id })
+              else if (last)
+                setError('That shell is unavailable. Choose a terminal tab or start a new shell.')
             }
             const current = message.items.find((x) => x.id === selected)
             readOnly = !current || !!current.exit || current.stopping
@@ -135,6 +143,7 @@ export function useTerminal(project: string, worker: string) {
             setPending(false)
             setError('')
             selected = message.id
+            target = undefined
             preferred.set(search, selected)
             readOnly = message.readOnly
             replaying = true
@@ -170,6 +179,7 @@ export function useTerminal(project: string, worker: string) {
         selected = ''
         setActive('')
         setSessions([])
+        setRunning([])
         term.options.disableStdin = true
         if (e.code !== 1008) retry = window.setTimeout(connect, Math.min(8000, 650 * 2 ** attempts++))
       }
@@ -183,7 +193,7 @@ export function useTerminal(project: string, worker: string) {
       term.dispose()
       display.current = null
     }
-  }, [project, worker])
+  }, [project, worker, initialSession])
   const start = (fingerprint?: string) => {
     const t = display.current
     if (!connected || !t || pending) return
@@ -195,6 +205,7 @@ export function useTerminal(project: string, worker: string) {
     host,
     active,
     sessions,
+    running,
     catalog,
     connected,
     error,

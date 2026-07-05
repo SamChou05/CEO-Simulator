@@ -1,0 +1,97 @@
+.gh-related {
+  margin-top: 14px;
+  border-block: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--secondary);
+}
+.gh-related-head,
+.gh-duplicate {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.gh-related-head {
+  min-height: 36px;
+  font-variant-numeric: tabular-nums;
+}
+.gh-related .gh-related-head h3 {
+  margin: 0 auto 0 0;
+  color: var(--ink);
+}
+.gh-related-head .icon-btn {
+  height: 26px;
+  width: 26px;
+}
+.gh-related-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 24% 96px 14px;
+  gap: 8px;
+  align-items: center;
+  text-align: left;
+  width: 100%;
+  border-top: 1px solid var(--line);
+  padding: 8px 5px;
+}
+.gh-related-row strong {
+  color: var(--text);
+  font-weight: 570;
+  font-size: 12.5px;
+}
+.gh-related-row strong,
+.gh-related-row > span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+button.gh-related-row:hover {
+  background: var(--subtle);
+}
+button.gh-related-row:hover strong {
+  color: var(--active);
+}
+.gh-related-status {
+  text-align: right;
+  font-weight: 550;
+}
+.gh-related-status[data-state='completed'] {
+  color: var(--gh-green);
+}
+.gh-related-status[data-state='working'] {
+  color: var(--active);
+}
+.gh-related-status[data-state='blocked'] {
+  color: var(--gh-amber);
+}
+.gh-related-status[data-state='failed'] {
+  color: var(--gh-red);
+}
+.gh-duplicate {
+  order: -1;
+  flex: 0 0 100%;
+  justify-content: space-between;
+  padding: 8px 10px;
+  border-radius: 8px;
+  color: var(--gh-amber);
+  background: color-mix(in srgb, var(--gh-amber) 8%, var(--surface));
+  line-height: 1.45;
+}
+@container github (max-width: 570px) {
+  .gh-related-row {
+    grid-template-columns: minmax(0, 1fr) auto 14px;
+    gap: 2px 6px;
+  }
+  .gh-related-row strong {
+    grid-column: 1 / 3;
+  }
+  .gh-related-row svg {
+    grid-column: 3;
+    grid-row: 1 / 3;
+  }
+  .gh-duplicate {
+    flex-wrap: wrap;
+  }
+  .gh-view .gh-duplicate .btn {
+    flex: none;
+  }
+}

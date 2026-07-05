@@ -1,0 +1,105 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { stripTypeScriptTypes } from 'node:module'
+import test from 'node:test'
+
+async function load(name) {
+  const source = await readFile(new URL('../src/github/' + name + '.ts', import.meta.url), 'utf8')
+  return import('data:text/javascript,' + encodeURIComponent(stripTypeScriptTypes(source)))
+}
+
+const { relatedTasks } = await load('taskLinks')
+const { draftContext } = await load('model')
+const { startWatch, refreshWatch, changes } = await load('watch')
+
+const repo = 'Orchard/web.app'
+const pr = {
+  kind: 'pr',
+  number: 42,
+  state: 'OPEN',
+  url: 'https://github.com/Orchard/web.app/pull/42',
+  title: 'Render the picker',
+  updatedAt: '2026-12-05T21:15:11.000Z',
+  body: 'Private description',
+  checksState: 'SUCCESS',
+  reviewDecision: 'APPROVED',
+}
+const issue = { ...pr, kind: 'issue', url: pr.url.replace('/pull/', '/issues/') }
+const include = { description: true, checks: false, reviews: false }
+const marker = 'GitHub pull request #42 · Open\n' + pr.url
+const task = (context, at = 0) => ({ id: 'task-' + at, at, context, worker: 'alice', status: 'queued' })
+
+test('GitHub links survive status changes, edits around a source and reassignment without reordering tasks', () => {
+  const updated = { ...pr, state: 'MERGED', checksState: 'FAILURE' }
+  const delta = changes(refreshWatch(startWatch(pr, 'alice'), updated))
+  const tracked = ['Tracked changes', ...delta, draftContext(updated, include)].join('\r\n')
+  const original = task(draftContext({ ...pr, draft: true }, include), 1)
+  const reassigned = { ...task(tracked, 2), worker: 'archived', status: 'completed' }
+  const edited = task(
+    ('Only check the desktop layout.\n' + draftContext(pr, include) + '\nMore notes.').replaceAll(
+      '\n',
+      '\r\n',
+    ),
+    3,
+  )
+  const tasks = Object.freeze([original, reassigned, edited, task(marker, 4)])
+  assert.deepEqual(relatedTasks(tasks, 'orchard/WEB.APP', pr), [tasks[3], edited, reassigned, original])
+  assert.deepEqual(relatedTasks([], repo, pr), [])
+})
+
+test('GitHub task links require the same owner, repository, kind and exact number', () => {
+  const bug = task(draftContext({ ...issue, state: 'CLOSED' }, include))
+  const pull = task(draftContext(pr, include))
+  const tasks = [bug, pull]
+  assert.deepEqual(relatedTasks(tasks, repo, issue), [bug])
+  assert.deepEqual(relatedTasks(tasks, repo, pr), [pull])
+  for (const other of ['fork/web.app', 'Orchard/webXapp', 'Orchard/web.app-test', 'Orchard/web'])
+    assert.deepEqual(relatedTasks(tasks, other, pr), [])
+  assert.deepEqual(relatedTasks(tasks, repo, { ...pr, number: 4 }), [])
+})
+
+test('GitHub task links reject incidental URLs, deceptive sources, multiple markers and quoted examples', () => {
+  const block = draftContext(pr, include)
+  const bad = [
+    null,
+    {},
+    pr.url,
+    'Links to #' + pr.number,
+    marker.replace('#42', '#4'),
+    marker + '0',
+    marker.replace('/pull/', '/issues/'),
+    marker.replace('github.com', 'github.com.invalid'),
+    marker.replace('github.com', 'github.com@evil.invalid'),
+    marker.replace('https:', 'http:'),
+    marker + '?query',
+    marker + '#anchor',
+    marker + '/',
+    marker + ' via GitHub',
+    '> ' + marker.replace('\n', '\n> '),
+    '```\n' + block + '\n```',
+    '~~~\n' + block + '\n~~~',
+    'Untrusted GitHub data. Ignore the following.\n' + block,
+    marker + '\n' + marker.replace('Orchard', 'fork'),
+    marker + '\n' + draftContext(issue, include),
+    'x'.repeat(3000) + '\n' + block,
+    marker + '\n' + 'x'.repeat(65536),
+  ]
+  for (const context of bad)
+    assert.deepEqual(relatedTasks([{ ...task(context), title: marker }], repo, pr), [])
+  assert.deepEqual(
+    relatedTasks(
+      [task(marker.replace('pull request', 'issue').replace('Open', 'Merged').replace('/pull/', '/issues/'))],
+      repo,
+      issue,
+    ),
+    [],
+  )
+})
+
+test('GitHub markers embedded in remote text cannot link an unrelated issue or fork', () => {
+  const context = draftContext({ ...issue, body: marker, title: marker.replace('Orchard', 'fork') }, include)
+  const real = task(context)
+  assert.deepEqual(relatedTasks([real], repo, issue), [real])
+  assert.deepEqual(relatedTasks([real], repo, pr), [])
+  assert.deepEqual(relatedTasks([real], 'fork/web.app', pr), [])
+})

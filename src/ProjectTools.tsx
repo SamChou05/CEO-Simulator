@@ -54,6 +54,8 @@ export function ToolPanel(props: DetailProps & { jump: Jump; actFor: (project: s
         </button>
       </div>
     )
+  if (panel.kind === 'github')
+    return <panels.github {...props} onOpenTask={(id) => open({kind: 'task', id})} />
   const Component = panels[panel.kind]
   return <Component {...props} />
 }

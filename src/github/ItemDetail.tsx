@@ -1,6 +1,8 @@
-import { useEffectEvent, useLayoutEffect, useState, type ReactNode } from 'react'
-import { ArrowLeft, ArrowRight, ExternalLink, GitBranch, Plus } from 'lucide-react'
-import type { DetailProps } from '../types'
+import { useEffectEvent, useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
+import { ArrowLeft, ArrowRight, ExternalLink, GitBranch } from 'lucide-react'
+import type { GitHubProps } from './GitHub'
+import { DraftAction, RelatedTasks } from './RelatedTasks'
+import { relatedTasks } from './taskLinks'
 import { draftContext, label, stateOf, type Detail, type Selection } from './model'
 import { Heading, ItemIcon, Notice, Signal, useRead } from './Shared'
 import { TrackingControls } from './Tracking'
@@ -123,9 +125,19 @@ function Summary({ item, children }: { item: Detail; children: ReactNode }) {
   )
 }
 
-type ItemProps = DetailProps & { selected: Target; tracking: Tracking }
+type ItemProps = GitHubProps & { selected: Target; tracking: Tracking; repo: string }
 
-function FollowUp({ item, p, panel, open, tracking, selected }: ItemProps & { item?: Detail }) {
+function FollowUp({
+  item,
+  p,
+  panel,
+  open,
+  tracking,
+  selected,
+  repo,
+  onOpenTask,
+}: ItemProps & { item?: Detail }) {
+  const tasks = useMemo(() => relatedTasks(p.tasks, repo, selected), [p.tasks, repo, selected])
   const watch = tracking.find(selected)
   const people = p.workers.filter((w) => !w.archived)
   const [preview, setPreview] = useState(false)
@@ -144,6 +156,7 @@ function FollowUp({ item, p, panel, open, tracking, selected }: ItemProps & { it
   // An empty project has an Add agent step in the task form. Never silently
   // substitute another agent if the selected owner goes away.
   const needsOwner = !owner && (!!watch || people.length > 0)
+  const links = <RelatedTasks tasks={tasks} workers={p.workers} onOpenTask={onOpenTask} />
   function option(key: keyof Selection, name: string) {
     return (
       <label>
@@ -173,6 +186,8 @@ function FollowUp({ item, p, panel, open, tracking, selected }: ItemProps & { it
                 'Add an agent in the task form to continue with this context.'
               )}
             </p>
+            <p>Keep the GitHub heading and URL together in the context to link this task.</p>
+            {links}
             <pre>{contextDraft}</pre>
           </div>
         ) : (
@@ -184,6 +199,7 @@ function FollowUp({ item, p, panel, open, tracking, selected }: ItemProps & { it
               worker={worker}
               choose={setChosen}
             />
+            {links}
           </Summary>
         )}
       </div>
@@ -198,23 +214,18 @@ function FollowUp({ item, p, panel, open, tracking, selected }: ItemProps & { it
         <button className="btn" aria-pressed={preview} onClick={() => setPreview(!preview)}>
           {preview ? 'Item details' : 'Preview context'}
         </button>
-        <button
-          className="btn primary"
+        <DraftAction
+          tasks={tasks}
+          owner={owner}
           disabled={needsOwner}
-          title={
-            owner ? 'Draft task for ' + owner.name : needsOwner ? 'Choose an active owner first' : undefined
-          }
-          onClick={() => open({ kind: 'task', worker, contextDraft })}
-        >
-          <Plus size={15} />
-          Draft task
-        </button>
+          draft={() => open({ kind: 'task', worker, contextDraft })}
+        />
       </div>
     </>
   )
 }
 
-export function ItemDetail(props: ItemProps & { repo: string; back: () => void }) {
+export function ItemDetail(props: ItemProps & { back: () => void }) {
   const { act, close, selected, repo, back, tracking } = props
   const { number, kind } = selected
   const url = `https://github.com/${repo}/${kind === 'pr' ? 'pull' : 'issues'}/${number}`

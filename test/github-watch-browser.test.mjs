@@ -62,8 +62,10 @@ async function fixture(t, browser) {
         import GitHub from './src/github/GitHub'
         const root = createRoot(document.querySelector('.modal'))
         window.drafts = []
-        window.show = p => root.render(<StrictMode>
+        window.opened = []
+        window.show = (p, navigate) => root.render(<StrictMode>
           <GitHub p={p} panel={{kind:'github',worker:'one'}} act={(type,data)=>window.read({type,...data})}
+            onOpenTask={navigate ? id=>window.opened.push(id) : undefined}
             open={draft=>window.drafts.push(draft)} close={()=>root.render(null)}/>
         </StrictMode>)
       `,
@@ -110,8 +112,9 @@ async function fixture(t, browser) {
   const button = (name) => page.getByRole('button', { name })
   const press = (name) => button(name).click()
   const storage = () => page.evaluate(() => JSON.stringify(localStorage))
-  const project = { id: 'first', cwd: '/fixture', name: 'Picker', workers }
-  const render = (changes = {}) => page.evaluate((p) => window.show(p), { ...project, ...changes })
+  const project = { id: 'first', cwd: '/fixture', name: 'Picker', workers, tasks: [] }
+  const render = (changes = {}, navigate = false) =>
+    page.evaluate(({ p, navigate }) => window.show(p, navigate), { p: { ...project, ...changes }, navigate })
   async function delayedRefresh() {
     // Hold one response after capturing its data, not the provider's next state.
     await page.evaluate(() => {
@@ -148,6 +151,105 @@ test('local GitHub tracking in an offline browser', async (t) => {
     return t.skip('Install Playwright Chromium for browser tests')
   }
   t.after(() => browser.close())
+  await t.test(
+    'a fresh task snapshot links actual owners and guards separate work from the preview',
+    async (t) => {
+      const { page, calls, source, button, press, render, storage } = await fixture(t, browser)
+      await press(/Private pull request/)
+      await press('Track locally')
+      source.items = [issue, { ...pr, checksState: 'FAILURE' }]
+      await press('Refresh from GitHub')
+      await button('Acknowledge').waitFor()
+      const saved = await storage()
+      await press('Draft task')
+      const [draft] = await page.evaluate(() => window.drafts)
+      assert.match(draft.contextDraft, /Tracked changes/)
+      // The saved task was reassigned after the draft opened. The watch still belongs to Ari.
+      const task = {
+        id: 'fix',
+        worker: 'two',
+        title: 'Fix picker focus',
+        status: 'working',
+        at: 2,
+        context: draft.contextDraft,
+      }
+      const done = {
+        ...task,
+        id: 'inspect',
+        worker: 'one',
+        title: 'Inspect regression',
+        status: 'completed',
+        at: 1,
+      }
+      await render({ tasks: [done, task] }, true)
+      const current = button(/Fix picker focus/)
+      await current.waitFor()
+      assert.match(await current.innerText(), /Bea/)
+      assert.match(await current.innerText(), /Working/)
+      await current.click()
+      await press(/Inspect regression/)
+      assert.deepEqual(await page.evaluate(() => window.opened), ['fix', 'inspect'])
+      await press('Draft task')
+      await press('Cancel')
+      await press('Preview context')
+      await page.getByRole('region', { name: 'Related tasks' }).waitFor()
+      await press('Draft task')
+      await button('Draft separate task').waitFor()
+      // A changed assignment invalidates the pending confirmation.
+      await render({ tasks: [done, { ...task, worker: 'one' }] }, true)
+      await button(/Fix picker focus.*Ari/).waitFor()
+      await press('Draft task')
+      await button('Draft separate task').waitFor()
+      assert.deepEqual(await page.evaluate(() => window.drafts), [draft])
+      await press('Draft separate task')
+      assert.deepEqual(await page.evaluate(() => window.drafts), [draft, draft])
+      assert.deepEqual(calls, ['githubList', 'githubDetail', 'githubDetail'])
+      assert.equal(await storage(), saved)
+    },
+  )
+
+  await t.test(
+    'closed task history survives remount but never follows a project switch or fork',
+    async (t) => {
+      const { page, source, button, press, reopen } = await fixture(t, browser)
+      await press(/Private issue title/)
+      await press('Track locally')
+      await press('Draft task')
+      const context = await page.evaluate(() => window.drafts[0].contextDraft)
+      const task = {
+        id: 'audit',
+        worker: 'one',
+        title: 'Audit keyboard controls',
+        status: 'completed',
+        at: 1,
+        context,
+      }
+      const cancelled = { ...task, id: 'cancel', title: 'Extra audit', status: 'cancelled', at: 2 }
+      await reopen({ tasks: [task, cancelled] })
+      await press(/Private issue title/)
+      await page.getByText(task.title).waitFor()
+      assert.match(await page.locator('body').innerText(), /Completed/)
+      assert.match(await page.locator('body').innerText(), /Cancelled/)
+      assert.equal(
+        await page.getByRole('button', { name: /Audit keyboard controls/, disabled: false }).count(),
+        0,
+      )
+      await press('Draft task')
+      assert.equal(await page.evaluate(() => window.drafts.length), 2)
+      await reopen({ id: 'second' })
+      await press(/Private issue title/)
+      await button('Draft task').waitFor()
+      assert.equal(await page.getByText(task.title).count(), 0)
+      source.repo = 'fork/picker'
+      await reopen({ tasks: [{ ...task, status: 'working' }] })
+      await press(/Private issue title/)
+      await button('Draft task').waitFor()
+      assert.equal(await page.getByText(task.title).count(), 0)
+      await press('Draft task')
+      assert.match(await page.evaluate(() => window.drafts.at(-1).contextDraft), /fork\/picker\/issues\/18/)
+    },
+  )
+
   await t.test(
     'stale tabs cannot mix revisions in drafts or reverse another tab’s acknowledgement',
     async (t) => {
@@ -264,14 +366,22 @@ test('local GitHub tracking in an offline browser', async (t) => {
   )
 
   await t.test('a late detail cannot replace the same PR number in another repository', async (t) => {
-    const { page, source, button, press, storage, delayedRefresh } = await fixture(t, browser)
+    const { page, source, button, press, storage, delayedRefresh, render } = await fixture(t, browser)
     await press(/Private pull request/)
     await page.getByLabel('Tracking owner').selectOption('two')
     await press('Track locally')
     await button('Stop tracking').waitFor()
+    await press('Preview context')
+    const context = await page.locator('pre').innerText()
+    const task = { id: 'fix', title: 'Original task', status: 'queued', at: 1, worker: 'two', context }
+    await render({ tasks: [task] }, true)
+    await button(/Original task/).waitFor()
+    await press('Draft task')
+    await button('Draft separate task').waitFor()
     const before = await storage()
     source.items = [{ ...pr, checksState: 'FAILURE' }]
     const release = await delayedRefresh()
+    assert.equal(await button(/Original task|Draft separate task/).count(), 0)
     await press('Back to list')
     source.repo = 'other/picker'
     source.items = [{ ...pr, title: 'New repository PR' }]
@@ -279,6 +389,7 @@ test('local GitHub tracking in an offline browser', async (t) => {
     await press(/New repository PR/)
     await button('Track locally').waitFor()
     await release()
+    assert.equal(await button(/Original task|Draft separate task/).count(), 0)
     await press('Draft task')
     const [draft] = await page.evaluate(() => window.drafts)
     assert.equal(draft.worker, 'one')
