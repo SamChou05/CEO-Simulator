@@ -484,6 +484,8 @@ function App() {
   const back = () => setPanels((x) => x.slice(0, -1))
   const modal = (panel: Frame, index: number) => {
     if (panel.kind === 'issue' && panel.id?.startsWith('budget:')) panel = { ...panel, kind: 'usage' }
+    if (panel.kind === 'issue' && panel.id?.startsWith('decision-change:'))
+      panel = { ...panel, kind: 'task', id: panel.id.slice('decision-change:'.length) }
     const drawer = ['thread', 'brief'].includes(panel.kind)
     const depth = index + 1
     const detail = {

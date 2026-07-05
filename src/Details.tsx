@@ -46,6 +46,7 @@ import {
   X,
 } from 'lucide-react'
 import { Avatar } from './Avatar'
+import { DecisionChooser, DecisionHistory, DecisionRequirements } from './decision-gates'
 import { TaskTemplates } from './TaskTemplates'
 import { TurnSettings } from './TurnSettings'
 import Recovery from './recovery/Recovery'
@@ -818,6 +819,7 @@ function TaskPanel() {
     worker: t?.worker || panel.worker || copy?.worker || people[0]?.id || '',
     deps: t?.deps || [],
     codeDeps: t?.codeDeps || [],
+    decisionRefs: t?.decisionRefs || [],
     delegate: false,
     content: {
       title:
@@ -829,8 +831,9 @@ function TaskPanel() {
     },
   })
   const { worker, setWorker, content, setContent } = form
+  const [acceptedRefs, setAcceptedRefs] = useState(t?.decisionRefs || [])
   if (panel.id && !t) return <Missing />
-  const needs = t && p.issues.find((i) => i.task === t.id && !i.closed)
+  const needs = t && p.issues.find((i) => i.task === t.id && !i.closed && i.kind !== 'decision change')
   const peers = p.messages.filter(
     (m) =>
       m.from === t?.worker &&
@@ -855,6 +858,8 @@ function TaskPanel() {
       files: value(fields, 'files'),
       deps: fields.getAll('deps'),
       codeDeps: fields.getAll('codeDeps'),
+      decisionRefs: form.decisionRefs,
+      expectedDecisionRefs: t && acceptedRefs,
       review: fields.has('review'),
     }
     run(
@@ -1019,6 +1024,11 @@ function TaskPanel() {
                 />
                 <span>Ask me to review the result before marking this task complete</span>
               </label>
+              <DecisionChooser
+                p={p}
+                selected={form.decisionRefs}
+                onChange={(decisionRefs) => form.update({ decisionRefs })}
+              />
               {dependencies.length > 0 && (
                 <details className="rd-deps" open={!!form.deps.length}>
                   <summary>
@@ -1059,7 +1069,14 @@ function TaskPanel() {
               Reuse task
             </button>
             {editable && (
-              <button className="rd-btn rd-mini" onClick={() => setEdit(true)}>
+              <button
+                className="rd-btn rd-mini"
+                onClick={() => {
+                  setAcceptedRefs(t.decisionRefs || [])
+                  form.update({ decisionRefs: t.decisionRefs || [] })
+                  setEdit(true)
+                }}
+              >
                 <Pencil size={13} />
                 Edit
               </button>
@@ -1092,6 +1109,19 @@ function TaskPanel() {
           </div>
         )}
         {byId(p, t.worker) && <Checkout worker={byId(p, t.worker)!} />}
+        <DecisionRequirements
+          p={p}
+          task={t}
+          open={open}
+          busy={busy}
+          onConfirm={
+            editable
+              ? (ref, revision) => {
+                  run('confirmDecision', { task: t.id, id: ref.id, previousRevision: ref.revision, revision })
+                }
+              : undefined
+          }
+        />
         {(t.waitReason || (t.status === 'waiting' && !!t.codeDeps?.length)) && (
           <div className="rd-box rd-callout">
             <span className="rd-name rd-inline">
@@ -1531,6 +1561,8 @@ function IssueDetail({ i }: { i: Issue }) {
   const { p, run, open, close, busy } = usePanel()
   const [answer, setAnswer] = useState('')
   const [answers, setAnswers] = useState<Record<string, string>>({})
+  const [acknowledged, setAcknowledged] = useState('')
+  const changed = i.reviewChanges?.length ? JSON.stringify(i.reviewChanges) : ''
   const t = p.tasks.find((t) => t.id === i.task)
   const affected = p.tasks.filter((other) => t && other.deps.includes(t.id) && !done(other))
   const permission = i.kind === 'permission',
@@ -1547,7 +1579,7 @@ function IssueDetail({ i }: { i: Issue }) {
           ? 'Decision needed'
           : 'Review needed'
   function resolve(answer: string) {
-    run('resolve', { id: i.id, answer, answers }, close)
+    run('resolve', { id: i.id, answer, answers, reviewChanges: i.reviewChanges }, close)
   }
   return (
     <>
@@ -1586,12 +1618,13 @@ function IssueDetail({ i }: { i: Issue }) {
             ))}
           </div>
         )}
-        {i.message && (
-          <button className="rd-btn" onClick={() => open({ kind: 'message', id: i.message })}>
+        {(i.deliveries ?? (i.message ? [i.message] : [])).map((id) => (
+          <button key={id} className="rd-btn" onClick={() => open({ kind: 'message', id })}>
             Review message
+            {i.deliveries?.length ? ' from ' + name(p, p.messages.find((m) => m.id === id)?.from) : ''}
             <ChevronRight size={14} />
           </button>
-        )}
+        ))}
         {i.recommendation && (
           <div className="rd-box rd-suggest">
             <span className="rd-name rd-inline">
@@ -1620,6 +1653,19 @@ function IssueDetail({ i }: { i: Issue }) {
             <div className="rd-box">
               <Rich text={i.result || ''} />
             </div>
+            {changed && t && (
+              <>
+                <DecisionRequirements p={p} task={t} open={open} busy={busy} />
+                <label className="rd-check">
+                  <input
+                    type="checkbox"
+                    checked={acknowledged === changed}
+                    onChange={(e) => setAcknowledged(e.target.checked ? changed : '')}
+                  />
+                  <span>I reviewed the changed decisions. This result still applies.</span>
+                </label>
+              </>
+            )}
             <label className="rd-field">
               Request changes
               <textarea
@@ -1637,7 +1683,11 @@ function IssueDetail({ i }: { i: Issue }) {
               >
                 Send back
               </button>
-              <button className="rd-primary rd-fill" disabled={busy} onClick={() => resolve('Accept result')}>
+              <button
+                className="rd-primary rd-fill"
+                disabled={busy || (!!changed && acknowledged !== changed)}
+                onClick={() => resolve('Accept result')}
+              >
                 Accept result
               </button>
             </div>
@@ -1746,13 +1796,29 @@ function NoteEditor({
   source?: string
   exit: () => void
 }) {
-  const { run, busy } = usePanel()
+  const { run, busy, p } = usePanel()
   const [confirm, setConfirm] = useState(false)
+  const [expectedRevision] = useState(note?.decision ? (note.revision ?? 1) : undefined)
+  const stale = note?.decision && expectedRevision !== (note.revision ?? 1)
+  const references = note?.decision
+    ? p.tasks.filter((t) => !done(t) && t.decisionRefs?.some((ref) => ref.id === note.id)).length
+    : 0
   return (
     <form
       className="rd-stack rd-tight rd-box"
       onSubmit={submit((fields) =>
-        run('note', { id: note?.id, text: value(fields, 'text'), worker, source }, exit),
+        run(
+          'note',
+          {
+            id: note?.id,
+            text: value(fields, 'text'),
+            worker,
+            source,
+            expectedRevision,
+            decision: fields.has('decision'),
+          },
+          exit,
+        ),
       )}
     >
       <label className="rd-field">
@@ -1766,19 +1832,45 @@ function NoteEditor({
           placeholder="Keep a concise, reusable finding…"
         />
       </label>
+      {!note && (
+        <label className="rd-check">
+          <input type="checkbox" name="decision" />
+          <span>Record as a decision that tasks can require</span>
+        </label>
+      )}
+      {note?.decision && (
+        <div className="rd-muted">
+          {references
+            ? references +
+              (references === 1 ? ' open assignment uses' : ' open assignments use') +
+              ' this decision. Changes hold future starts and require review of active results. '
+            : ''}
+          {confirm
+            ? 'Withdrawal keeps previous versions and removes this decision from future prompts.'
+            : 'Edits keep earlier versions.'}
+        </div>
+      )}
+      {stale && (
+        <span role="alert">This decision changed while you were editing. Reopen it to compare versions.</span>
+      )}
       <div className="rd-inline rd-wrap">
         {note &&
           (confirm ? (
             <button
               type="button"
               className="rd-danger rd-mini"
-              disabled={busy}
-              onClick={() => run('deleteNote', { id: note.id }, exit)}
+              disabled={busy || stale}
+              onClick={() => run('deleteNote', { id: note.id, expectedRevision }, exit)}
             >
-              Confirm removal
+              {note.decision ? 'Confirm withdrawal' : 'Confirm removal'}
             </button>
           ) : (
-            <button type="button" className="rd-icon" onClick={() => setConfirm(true)} title="Delete note">
+            <button
+              type="button"
+              className="rd-icon"
+              onClick={() => setConfirm(true)}
+              title={note.decision ? 'Withdraw decision' : 'Delete note'}
+            >
               <Trash2 size={14} />
             </button>
           ))}
@@ -1786,7 +1878,7 @@ function NoteEditor({
         <button className="rd-btn rd-mini" type="button" onClick={exit}>
           Cancel
         </button>
-        <button className="rd-primary rd-mini" disabled={busy}>
+        <button className="rd-primary rd-mini" disabled={busy || stale}>
           Save
         </button>
       </div>
@@ -1887,13 +1979,26 @@ function Brief() {
               className={'rd-box ' + (n.id === panel.id ? 'rd-suggest' : 'rd-outline')}
             >
               <div className="rd-inline">
-                <span className="rd-pill">{n.decision ? 'Decision' : 'Finding'}</span>
-                <span className="rd-muted rd-fill">{date(n.at)}</span>
-                <button className="rd-icon" title="Edit note" onClick={() => setNote(n.id)}>
-                  <Pencil size={14} />
-                </button>
+                <span className="rd-pill">
+                  {n.decision
+                    ? (n.withdrawn ? 'Withdrawn' : 'Decision') + ' · v' + (n.revision ?? 1)
+                    : 'Finding'}
+                </span>
+                <span className="rd-muted rd-fill">{date(n.updatedAt ?? n.at)}</span>
+                {!n.withdrawn && (
+                  <button className="rd-icon" title="Edit note" onClick={() => setNote(n.id)}>
+                    <Pencil size={14} />
+                  </button>
+                )}
               </div>
-              <p className="rd-copy">{n.text}</p>
+              {n.withdrawn ? (
+                <p className="rd-muted">
+                  Removed from the shared brief. Earlier versions remain available for review.
+                </p>
+              ) : (
+                <p className="rd-copy">{n.text}</p>
+              )}
+              {n.decision && <DecisionHistory p={p} note={n} open={open} />}
               {n.sources?.length
                 ? n.sources.map(({ worker, issue }) => (
                     <button

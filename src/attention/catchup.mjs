@@ -73,7 +73,7 @@ function changes(p, since) {
   for (const n of p.notes) {
     if (!n.decision || !n.sources || n.sources.length < 2) continue
     const at = Math.max(
-      n.at,
+      n.updatedAt ?? n.at,
       events.get('note:' + n.id)?.at || 0,
       ...n.sources.map(({ issue }) => events.get('decision:' + issue)?.at || 0),
     )
@@ -86,13 +86,20 @@ function changes(p, since) {
       'decision',
       { kind: 'brief', id: n.id },
       undefined,
-      'Answered ' + n.sources.length + ' questions together',
+      n.withdrawn
+        ? 'Withdrew shared decision'
+        : n.updatedAt
+          ? 'Revised shared decision'
+          : 'Answered ' + n.sources.length + ' questions together',
       n.text,
     )
   }
   for (const i of p.issues) {
     const panel = { kind: 'issue', id: i.id }
-    if (i.message && !i.closed) relatedMessages.add(i.message)
+    if (!i.closed) {
+      if (i.message) relatedMessages.add(i.message)
+      for (const id of i.deliveries ?? []) relatedMessages.add(id)
+    }
     if (i.task && ['failed', 'interrupted'].includes(i.kind))
       relatedFailures.set(i.task, Math.max(i.at, relatedFailures.get(i.task) || 0))
     if (!i.closed) {
@@ -156,8 +163,16 @@ function changes(p, since) {
   for (const n of p.notes) {
     if (n.decision && n.sources && n.sources.length > 1) continue
     const event = events.get('note:' + n.id)
-    if (n.decision && n.issue && issues.has(n.issue) && event?.text !== 'Updated note') continue
-    add(event?.at || n.at, n.decision ? 'decision' : 'finding', { kind: 'brief', id: n.id }, n.worker, n.text)
+    if (n.decision && n.issue && issues.has(n.issue) && !n.updatedAt && event?.text !== 'Updated note')
+      continue
+    const prefix = n.withdrawn ? 'Withdrawn · ' : n.updatedAt ? 'Revised · ' : ''
+    add(
+      event?.at || n.updatedAt || n.at,
+      n.decision ? 'decision' : 'finding',
+      { kind: 'brief', id: n.id },
+      n.worker,
+      prefix + n.text,
+    )
   }
 
   // A peer reply also marks the original question acted on. Link to the reply only.

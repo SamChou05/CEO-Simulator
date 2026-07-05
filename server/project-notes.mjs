@@ -1,0 +1,135 @@
+import { affectedTasks, decisionBlocks, decisionRevision, decisionWaitReason } from './decision-gates.mjs'
+
+// Source links are immutable. Only the text in the brief can be corrected.
+// Withdrawing a decision keeps its history for work that used it.
+export function updateNote(p, a, now = Date.now()) {
+  const note = a.id ? p.notes.find((item) => item.id === a.id) : { id: a.key, at: now }
+  if (!note) throw new Error('Note not found')
+  if (note.withdrawn) throw new Error('This decision has been withdrawn.')
+  const remove = a.type === 'deleteNote'
+  if (!remove && (typeof a.text !== 'string' || !a.text.trim())) throw new Error('Note is required')
+  if (!a.id) {
+    if (remove) throw new Error('Note not found')
+    if (p.notes.some((n) => n.id === note.id)) throw new Error('Note already exists')
+    if (a.worker) {
+      if (!p.workers.some((worker) => worker.id === a.worker)) throw new Error('Thread not found')
+      note.worker = a.worker
+    }
+    if (a.source) note.source = a.source
+    if (a.decision === true) Object.assign(note, { decision: true, revision: 1 })
+    note.text = a.text.trim()
+    p.notes.unshift(note)
+    return { note, event: note.decision ? 'Recorded a decision' : 'Saved a note' }
+  }
+  if (!note.decision) {
+    if (remove) p.notes = p.notes.filter((item) => item !== note)
+    else note.text = a.text.trim()
+    return { note, event: remove ? 'Removed note' : 'Updated note' }
+  }
+  const revision = decisionRevision(note)
+  if (a.expectedRevision !== revision)
+    throw new Error('This decision changed. Reopen it to review the latest version.')
+  if (!remove && a.text.trim() === note.text) return { note }
+  note.history ??= []
+  note.history.push({ revision, text: note.text, at: note.updatedAt ?? note.at })
+  note.revision = revision + 1
+  note.updatedAt = now
+  if (remove) note.withdrawn = true
+  else note.text = a.text.trim()
+  const affected = affectedTasks(p, note.id)
+  const detail = affected.length
+    ? affected.length +
+      (affected.length === 1 ? ' assignment references' : ' assignments reference') +
+      ' an earlier version.'
+    : undefined
+  return { note, event: remove ? 'Withdrew decision' : 'Updated decision to v' + note.revision, detail }
+}
+
+// Keep full histories out of the agent prompt. A pin can point to a decision
+// outside the usual window of recent decisions.
+export function pinnedDecisions(p, t) {
+  return t.decisionRefs.map(({ id, revision }) => ({
+    id,
+    revision,
+    text: p.notes.find((note) => note.id === id)?.text,
+  }))
+}
+
+// Derived issues flag the affected task without preventing an agent from
+// working on its other assignments. They disappear when all pins are current.
+export function decisionAlerts(p) {
+  const alerts = []
+  for (const t of p.tasks) {
+    if (!t.decisionRefs?.length || !['waiting', 'working', 'queued'].includes(t.status)) continue
+    const reason = decisionWaitReason(p, t)
+    if (!reason) continue
+    const at = Math.max(
+      t.at,
+      ...t.decisionRefs.map(({ id }) => p.notes.find((n) => n.id === id)?.updatedAt || 0),
+    )
+    alerts.push({
+      id: 'decision-change:' + t.id,
+      at,
+      worker: t.worker,
+      task: t.id,
+      kind: 'decision change',
+      title: 'Review the decision for “' + t.title.slice(0, 100) + '”',
+      reason:
+        reason + (t.status === 'working' ? ' The current turn can finish. Its result requires review.' : ''),
+    })
+  }
+  return alerts
+}
+
+// Even if a decision changes after the review was opened, an earlier approval
+// must not silently release downstream work against an unseen new version.
+export function reviewChanges(p, t) {
+  return decisionBlocks(p, t).map(({ id, currentRevision }) => ({ id, revision: currentRevision ?? 0 }))
+}
+
+export function checkReview(p, t, seen) {
+  const changed = reviewChanges(p, t)
+  if (!changed.length) return
+  if (
+    !Array.isArray(seen) ||
+    changed.length !== seen.length ||
+    changed.some(({ id, revision }, index) => id !== seen[index]?.id || revision !== seen[index]?.revision)
+  )
+    throw new Error('A required decision changed. Review the result and updated decisions again.')
+}
+
+export const decisionContinuation =
+  'Resume after the developer response. Follow the required project decisions.'
+
+// Older builds copied the answer into a saved prompt. Reconnect it to the
+// actual question and decision before the first scheduler pass. A deleted or
+// ambiguous source must not silently turn into permission to proceed.
+export function migrateDecisionPrompts(p) {
+  const prefix = 'Developer decision: '
+  let changed = false
+  for (const t of p.tasks) {
+    if (['completed', 'cancelled'].includes(t.status) || !t.continuation?.startsWith(prefix)) continue
+    const answer = t.continuation.slice(prefix.length)
+    const question = p.issues.find(
+      (i) => i.kind === 'question' && i.task === t.id && !i.peerQuestion && i.closed === answer,
+    )
+    const matches = question
+      ? p.notes.filter(
+          (n) => n.decision && (n.issue === question.id || n.sources?.some((s) => s.issue === question.id)),
+        )
+      : []
+    const note = matches.length === 1 ? matches[0] : undefined
+    // A pre-versioning edit changed the note in place. Reconstruct v1 from
+    // the original source, leaving the corrected text at v2 for review.
+    if (note && note.revision === undefined && note.text !== question.title + ' ' + answer) {
+      note.history = [{ revision: 1, text: question.title + ' ' + answer, at: note.at }]
+      note.revision = 2
+    }
+    const id = note?.id || 'missing-answer:' + (question?.id || t.id)
+    t.decisionRefs ??= []
+    if (!t.decisionRefs.some((ref) => ref.id === id)) t.decisionRefs.push({ id, revision: 1 })
+    t.continuation = decisionContinuation
+    changed = true
+  }
+  return changed
+}

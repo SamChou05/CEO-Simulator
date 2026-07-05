@@ -43,18 +43,26 @@ Open **Tools** in the toolbar or press **Cmd/Ctrl+Shift+P**. Choose a different 
 
 | Tool | What you can do |
 | --- | --- |
-| Missions | Map a goal to stages, assign owners and draw dependencies. Save the plan as a reusable workflow. Launch creates all tasks together. Follow progress and open a blocker from the affected stage. |
-| Team templates | Capture an existing team or start with a preset. Review agent names, roles, instructions and checkout settings before creating them. If creation stops partway through, the agents already created remain available. |
-| Attention center | Review related questions, see downstream work, or catch up on recent events. Snooze a thread from its menu or hide it until its next update. A blocker or permission request brings it back. |
-| Usage | Set project concurrency and turn allowances per root assignment, including delegated work and peer exchanges. A zero limit is unlimited. Review a held budget in the inbox and renew it explicitly. |
-| Files | Browse the shared or an agent’s checkout. Select lines to add a cited excerpt to an editable task. Previews are capped at 256 KiB. Check excerpts for secrets before submitting. |
-| Terminal | Attach to a running shell, open a new one or inspect a script before running it. Send selected output to a task draft. |
+| Missions | Map a goal to stages, assign owners and draw dependencies. Check **Preview** for free slots, shared owners, reviews and potential file overlaps. Try a different slot limit without changing settings. Save the plan as a reusable workflow. Launch creates all tasks together. Follow progress and open a blocker from the affected stage. |
+| Team templates | Capture an existing team or start with a preset. Review agent names, roles, instructions and checkout settings before creating them. If the lead changes during creation, Relay asks you to review the replacement again. If creation stops partway through, the agents already created remain available. |
+| Attention center | Review related questions, see downstream work, or catch up on recent events. **Answer together** lets you select 2–25 matching ordinary questions in one project. Confirm the recipients and check the receipt for unanswered questions. Permissions and reviews stay separate. Snooze a thread from its menu or hide it until its next update. A blocker or permission request brings it back. |
+| Usage | Set project concurrency and turn allowances per root assignment, including delegated work and peer exchanges. A zero limit is unlimited. Check remaining turns and near-limit warnings. Renew a held budget explicitly from the inbox. **Check quota** reads available account windows from Codex on demand. |
+| Files | Browse the shared or an agent’s checkout. Search for literal text, optionally matching case. Select lines to add a cited excerpt to an editable task. Previews are capped at 256 KiB. Check excerpts for secrets before submitting. |
+| Terminal | Open **Project shells** to see active terminals across checkouts. Attach to one, open a new shell or inspect a script before running it. Send selected output to a task draft. |
 | Changes | Compare a branch or the current checkout, collect line comments and turn them into a single editable task for an agent. |
-| GitHub | Inspect issues, pull requests, checks and reviews from a GitHub.com origin using a signed-in local `gh`. Reads begin when you open the tool. You can prepare a follow-up task without mutating GitHub. |
-| Preview | Open a trusted loopback app, bookmark it, mark a location and draft feedback for an agent. Bookmarks require an explicit load. Some apps block framing or require cookies. |
+| GitHub | Inspect issues, pull requests, checks and reviews from a GitHub.com origin using a signed-in local `gh`. Choose **Track locally** to compare checks and review status on refresh. Open related tasks or prepare follow-up work. Relay makes no GitHub changes. |
+| Preview | Open a trusted loopback app, bookmark it, mark a location and draft feedback for an agent. **Save check** records steps and observations. **Retest** lets you repeat the steps and record a manual verdict. Bookmarks require an explicit load. Some apps block framing or require cookies. |
 | Project brief | Edit goals, constraints and conventions. Correct a decision or finding and follow it back to its source. |
 
-The usage ledger counts attempts at dispatch, including unconfirmed starts and retries. Steering an existing turn does not start another. Token observations can be incomplete. Mission stages have separate root assignments unless joined by delegation. Catch-up uses recent project events, with up to 200 entries per project.
+### Planning and following up
+
+- In **Missions → Plan → JSON**, inspect a workflow, preview an import and choose the agents. Apply it to a draft and launch when ready. Team templates also support JSON import and export. Check exported text for project details or secrets. Shared templates include your typed fields and can contain names.
+- Mission previews estimate contention from the latest snapshot and declared file scopes. “Independent” means the stage has no prerequisites. The scheduler checks actual conditions at dispatch.
+- File searches stop at 750 files, 8 MiB read or 100 matching lines. The preview indicates incomplete results. Review the exact source text before submitting an assignment. Source-based drafts stay in memory when you go back to their tool. Closing the parent tool discards those edits.
+- Track up to 12 GitHub items per project and repository in this browser. Refresh the list or open the item for its latest details. Items absent from the list keep their last known state. The generated GitHub heading and URL in a task’s context link it to the item. Removing or rewriting the source block can break that link. The tool warns when it finds unfinished work.
+- Preview stores saved checks in your browser, including the full URL. Keep credentials out of URLs and notes. A check records what you observed. It does not automatically run a browser test.
+
+The usage ledger counts attempts at dispatch, including unconfirmed starts and retries. Steering an existing turn does not start another. Token observations can be incomplete. Quota is account-wide and can change outside Relay. There is no cost estimate. Mission stages have separate root assignments unless joined by delegation. Catch-up uses recent project events, with up to 200 entries per project.
 
 ### Running local commands
 
@@ -68,14 +76,14 @@ Terminals run on the Relay host with your local account’s access. Opening a sh
 }
 ```
 
-Review the command and any npm pre/post steps, then choose **Run**. A change to the reviewed command requires a new review. Shells and recent output survive panel and browser closure while the server is running. Stop shells explicitly before shutting down Relay. Output stays out of the shared project record unless you send an excerpt. Demo projects have no shell.
+Review the command and any npm pre/post steps, then choose **Run**. A change to the reviewed command requires a new review. Shells and recent output survive panel and browser closure while the server is running. Stop shells explicitly before shutting down Relay. Archiving a worker leaves its shell running. If no active agent has access to that checkout, you can stop it with confirmation from **Project shells**. Press **Shift+Escape** to move keyboard focus out of the terminal. Output stays out of the shared project record unless you send an excerpt. Demo projects have no shell.
 
 ## Choose defaults and organize the workspace
 
 | Scope | Example |
 | --- | --- |
 | Settings → Project | Choose a default model and reasoning effort when the CLI advertises them. Set review, worktree and team size defaults. |
-| Edit agent | Give the reviewer higher reasoning effort and instructions to report regressions with file references. Clear overrides to inherit compatible project defaults. |
+| Edit agent | Give the reviewer higher reasoning effort and instructions to report regressions with file references. Clear overrides to inherit compatible project defaults. The running turn and its history show the settings sent at launch. Changes apply to the next turn. An unsupported reasoning level falls back to a compatible value when available. |
 | Sidebar | Pin projects and agents, drag agents to reorder them, and collapse inactive projects. Display names and folder colors are local labels. |
 | Settings → Workspace | Choose the starting view, theme, office backdrop, density, motion, agent labels, sorting, chat docking and send key. |
 
@@ -97,7 +105,13 @@ For an ordinary dependency, task completion and any requested review release the
 
 ## Coordination and recovery
 
-Each assignment includes the brief, recent decisions, team scopes and relevant prerequisite results. Agents can request findings. Peer communication stays within a project. A fork inherits its source conversation.
+Each assignment includes the brief, recent decisions, team scopes and relevant prerequisite results. To make a decision binding for a task, choose **Require decisions** in its form. Record a decision from the brief or answer an agent’s question. Versioned decisions keep their original source links.
+
+- If a required decision changes while a task waits, open it from **Inbox** and compare the two versions. Accept the new version for that task or edit its requirements. Withdrawing a decision keeps the history. Remove or replace the requirement to continue.
+- An active turn can finish. Relay requires a result review before releasing dependents if the decision changed. Confirm that the result still applies or request changes. Completed work retains the original versions.
+- When an answer resumes a stopped question in a new turn, Relay pins it automatically. A live Codex question receives your reply directly. Changing the brief cannot recall text already received by an agent.
+
+ Agents can request findings. Peer communication stays within a project. A fork inherits its source conversation.
 
 | Message state | Evidence |
 | --- | --- |
@@ -105,7 +119,9 @@ Each assignment includes the brief, recent decisions, team scopes and relevant p
 | Received | Codex accepted the turn or steering input. |
 | Acted on | The recipient reported an action, answered a question, or the developer recorded an action. Manual responses are labeled. |
 
-Relay binds to loopback and stores plaintext project data in `~/.relay/workspace.sqlite`. Keep this file private. Override defaults with `RELAY_DB`, `PORT` or `CODEX_BIN`. After a disconnect or restart, inspect interrupted work before resuming. External side effects may already have occurred.
+Relay binds to loopback and stores plaintext project data in `~/.relay/workspace.sqlite`. Keep this file private. Override defaults with `RELAY_DB`, `PORT` or `CODEX_BIN`. After a disconnect or restart, inspect interrupted work before resuming. **Check turn** looks up the latest failed or interrupted attempt without resubmitting it. An unavailable or inconclusive lookup leaves the work on hold. Review the checkout for side effects before retrying. A permission request from a lost connection expires. It cannot be used to authorize a later turn.
+
+If a task asks several peers for input, Relay waits for the answers. Eligible replies for the same task and budget can resume it together in one turn. Each reply still has its own receipt. When an agent fails while waiting for a reply, the answer stays attached to the assignment. Dismissing the failure leaves the task stopped. Resuming it from the inbox or task checks the same prerequisites and usage allowance.
 
 Relay uses the [Codex App Server](https://developers.openai.com/codex/app-server/) over stdio. The experimental tool protocol was tested with CLI 0.151.0. Imported threads without Relay tools use a more limited final-message protocol.
 

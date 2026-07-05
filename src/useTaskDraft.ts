@@ -1,5 +1,5 @@
 import { useLayoutEffect, useState } from 'react'
-import type { Panel } from './types'
+import type { DecisionRef, Panel } from './types'
 import type { TaskContent } from './TaskTemplates'
 
 type Draft = {
@@ -7,6 +7,7 @@ type Draft = {
   content: TaskContent
   deps: string[]
   codeDeps: string[]
+  decisionRefs: DecisionRef[]
   delegate: boolean
 }
 

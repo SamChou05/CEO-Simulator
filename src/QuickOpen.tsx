@@ -174,7 +174,7 @@ function search(
         key: n.id,
         group: 'Brief',
         title: preview(n.text, terms[0]),
-        detail: project + ' · ' + (n.decision ? 'Decision' : 'Finding'),
+        detail: project + ' · ' + (n.withdrawn ? 'Withdrawn decision' : n.decision ? 'Decision' : 'Finding'),
         source: n.text,
         icon: BookOpenText,
         action: () => jump(p, { kind: 'brief', id: n.id }),
