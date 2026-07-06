@@ -18,7 +18,7 @@ export function budgetProgress(p, usage) {
   const messages = new Map(p.messages.map((m) => [m.id, m]))
   const active = new Set()
   const pending = new Set()
-  const held = new Set(usage.waits.filter((w) => w.kind !== 'capacity').map((w) => w.root))
+  const held = new Set(usage.waits.filter((w) => w.kind !== 'capacity').map((w) => w.workRoot ?? w.root))
   const ancestry = new Map()
   function taskRoot(id) {
     const path = new Set()

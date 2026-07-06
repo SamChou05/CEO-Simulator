@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react'
+import { useId, useMemo, useState } from 'react'
 import { BookmarkPlus, FileJson, LayoutTemplate, Trash2 } from 'lucide-react'
 import { useLocalText } from '../localDrafts'
-import { instantiate, readTemplates, type Plan, type Template } from './plan'
+import { draftLimit, instantiate, readTemplates, validTurnLimit, type Plan, type Template } from './plan'
 
 type Props = {
   project: string
@@ -11,6 +11,8 @@ type Props = {
   editJson: () => void
 }
 type Mode = 'browse' | 'save' | 'load' | 'delete' | 'update' | 'clear'
+const limitHelp =
+  'All stages share this lifetime limit, including retries and delegated work. New turns wait at the cap. Blank or 0 means no mission cap. Project limits still apply.'
 const labels = {
   save: 'Save template',
   load: 'Load template',
@@ -24,7 +26,7 @@ function promptFor(mode: Mode, selected?: Template) {
     return 'Clear the current plan? Saved templates and launched missions will stay unchanged.'
   if (!selected) return 'This template is unavailable.'
   if (mode === 'load')
-    return 'Replace your draft with “' + selected.name + '”? You can edit it before launch.'
+    return 'Replace your draft with “' + selected.name + '”? This clears the mission turn limit.'
   if (mode === 'delete') return 'Delete “' + selected.name + '” from this browser?'
   return 'Replace “' + selected.name + '” with the current plan?'
 }
@@ -36,9 +38,10 @@ export default function Templates({ project, plan, update, reset, editJson }: Pr
   const [id, setId] = useState('')
   const [name, setName] = useState('')
   const [message, setMessage] = useState('')
+  const limitHint = useId()
   const selected = templates.find((t) => t.id === id)
   const conflict = templates.some((t) => t.name.toLowerCase() === name.trim().toLowerCase())
-  const { goal, steps } = plan
+  const { goal, steps, turnLimit } = plan
 
   function show(next?: Mode) {
     setMode(next)
@@ -92,6 +95,20 @@ export default function Templates({ project, plan, update, reset, editJson }: Pr
         />
       </label>
       <div className="ms-row ms-goal-actions">
+        <label className="ms-field ms-run-limit">
+          Turn limit
+          <input
+            name="turnLimit"
+            inputMode="numeric"
+            aria-label="Mission turn limit"
+            aria-describedby={limitHint}
+            aria-invalid={!validTurnLimit(turnLimit)}
+            title={limitHelp}
+            placeholder="No limit"
+            value={turnLimit ?? ''}
+            onChange={(e) => update({ ...plan, turnLimit: draftLimit(e.target.value) })}
+          />
+        </label>
         <button
           type="button"
           className="btn"
@@ -105,6 +122,9 @@ export default function Templates({ project, plan, update, reset, editJson }: Pr
           <LayoutTemplate size={15} /> Templates{templates.length ? ' (' + templates.length + ')' : ''}
         </button>
       </div>
+      <p id={limitHint} className="ms-muted ms-limit-hint" hidden={turnLimit === undefined}>
+        {limitHelp}
+      </p>
       {mode && (
         <section className="ms-templates" aria-label="Workflow templates">
           {mode === 'browse' ? (
@@ -157,7 +177,7 @@ export default function Templates({ project, plan, update, reset, editJson }: Pr
               </div>
               <p className="ms-muted" role="status">
                 {message ||
-                  'Templates save goals, owners, prerequisites and other stage settings in this browser for this project.'}
+                  'Templates save this project’s goals, owners and stage settings in this browser. Mission turn limits stay with the run.'}
               </p>
             </>
           ) : (

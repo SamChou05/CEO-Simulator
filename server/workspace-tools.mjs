@@ -31,12 +31,15 @@ export function presentProject({ calls, ...project }, modelDefaults) {
     const owner = project.workers.find((w) => w.id === wait.worker)
     const source =
       project.tasks.find((t) => t.id === wait.task) || project.messages.find((m) => m.id === wait.message)
+    const mission = wait.kind === 'mission' && usage.missions?.find((m) => m.id === wait.mission)
     holds.set(wait.root, {
       id: 'budget:' + wait.root,
       kind: 'budget',
       worker: wait.worker,
       task: wait.task,
-      title: 'Review the turn limit for ' + (owner?.name || 'this assignment'),
+      title: mission
+        ? 'Review the mission limit for “' + mission.goal.slice(0, 100) + '”'
+        : 'Review the turn limit for ' + (owner?.name || 'this assignment'),
       reason: wait.reason,
       at: source?.at || usage.since || 0,
     })

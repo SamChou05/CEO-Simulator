@@ -5,6 +5,7 @@ import type { DetailProps, Project } from '../types'
 import { LimitForm, type Limits } from './Limits'
 import BudgetProgress, { BudgetSource } from './BudgetProgress'
 import Waits from './Waits'
+import { MissionBudgets } from './MissionBudgets'
 import { budgetProgress } from './progress.mjs'
 import Quota from './Quota'
 import './usage.css'
@@ -21,11 +22,15 @@ type AgentUsage = {
 type Root = { root: string; task?: string; message?: string; turns: number; peer: number; total: number }
 type Wait = Pick<Root, 'root' | 'task' | 'message'> & {
   worker: string
-  kind: 'capacity' | 'turns' | 'peer'
+  kind: 'capacity' | 'turns' | 'peer' | 'mission'
+  mission?: string
+  workRoot?: string
+  turnLimit?: number
   reason: string
 }
 export type UsageSnapshot = {
   limits: Limits
+  missions?: { id: string; goal: string; total: number; turnLimit: number }[]
   workers: AgentUsage[]
   roots: Root[]
   waits: Wait[]
@@ -216,6 +221,7 @@ export default function Usage({ p, act, open, close, snapshot, panel }: DetailPr
             ) : (
               <p>Turns include unconfirmed start requests. Steering adds no turns.</p>
             )}
+            <MissionBudgets missions={usage.missions} open={open} />
             <Waits p={p} open={open} usage={usage} act={act} rows={rows} target={target} />
             {!budgets && (
               <BudgetProgress

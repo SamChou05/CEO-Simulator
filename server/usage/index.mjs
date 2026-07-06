@@ -1,7 +1,9 @@
 import { activeWorker, charge, ledger, limitsOf, runCharge, usageWaits, workerKey } from './budget.mjs'
+import { missionSnapshot } from './missions.mjs'
 import { recordTokens, tokenSummary } from './telemetry.mjs'
 
 export { canStartTurn, tagUsageMessage, usageAction, usageGate } from './budget.mjs'
+export { hasUsageLimits } from './missions.mjs'
 
 // Call synchronously just before turn/start, then save before sending. A lost
 // response must not make a potentially initiated turn free to retry.
@@ -59,6 +61,7 @@ export function usageSnapshot(p) {
   return {
     since: p.usage?.since,
     limits: { ...limitsOf(p) },
+    missions: missionSnapshot(p),
     workers: p.workers.map((w) => {
       const worker = p.usage?.workers[workerKey(w)]
       return {

@@ -115,6 +115,21 @@
   flex-wrap: wrap;
   padding-top: 12px;
 }
+.ms-goal-actions {
+  align-items: end;
+}
+.ms-run-limit {
+  width: 102px;
+}
+.ms-run-limit [aria-invalid='true'] {
+  border-color: var(--ms-red);
+}
+.ms-limit-hint {
+  width: 100%;
+}
+.ms-goals > .ms-picker {
+  min-width: min(180px, 100%);
+}
 .ms-field,
 .ms-prereqs legend {
   font-weight: 570;
@@ -548,7 +563,16 @@
     flex-basis: 100%;
   }
   .ms-goal-actions {
-    margin-left: auto;
+    width: 100%;
+  }
+  .ms-run-limit {
+    margin-right: auto;
+  }
+  .ms-goal-actions .btn {
+    padding-inline: 8px;
+  }
+  .ms-goal-actions .btn svg {
+    display: none;
   }
   .ms-meter {
     width: 100%;

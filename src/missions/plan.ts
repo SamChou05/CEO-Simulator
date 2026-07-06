@@ -4,6 +4,7 @@ export type Mission = {
   id: string
   at: number
   goal: string
+  turnLimit?: number
   steps: { id: string; task: string }[]
 }
 export type MissionProject = Project & { missions?: Mission[] }
@@ -19,9 +20,24 @@ export type Step = Vertex & {
   codeDeps: string[]
 }
 export type Workflow = { goal: string; steps: Step[] }
-export type Plan = Workflow & { missionId: string }
+// Only a draft can retain invalid input. Reloading it must not silently turn
+// a mistyped cap into an unlimited launch.
+export type Plan = Workflow & { missionId: string; turnLimit?: number | string }
 export type Template = Workflow & { id: string; name: string }
 export const stageLimit = 50
+
+export function validTurnLimit(value: unknown): value is number | undefined {
+  return (
+    value === undefined ||
+    (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= 1_000_000)
+  )
+}
+
+export function draftLimit(input: string) {
+  if (!input) return undefined
+  const value = Number(input)
+  return /^\d+$/.test(input) && validTurnLimit(value) ? value : input
+}
 
 export function blankStep(p: Project, owner?: string): Step {
   const active = p.workers.filter((w) => !w.archived)
@@ -91,6 +107,8 @@ export function removeStep(steps: Step[], id: string) {
 }
 
 export function problem(plan: Plan, owners: Worker[]) {
+  if (!validTurnLimit(plan.turnLimit))
+    return { message: 'Enter a mission turn limit from 0 to 1,000,000 in whole turns.', field: 'turnLimit' }
   if (!plan.goal.trim()) return { message: 'Enter a mission goal.' }
   if (!layers(plan.steps)) return { message: 'Fix missing prerequisites or a cycle before launch.' }
   for (const [index, step] of plan.steps.entries()) {
