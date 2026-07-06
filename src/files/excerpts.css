@@ -1,0 +1,130 @@
+.files-body[hidden] {
+  display: none;
+}
+.files-view .files-footer {
+  flex-wrap: wrap;
+}
+.files-warning span {
+  overflow-wrap: anywhere;
+}
+.files-actions,
+.files-collection,
+.files-pick {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.files-actions {
+  margin-left: auto;
+}
+.files-collection {
+  background: var(--tint);
+  border-bottom: 1px solid var(--line);
+  padding: 8px 16px;
+  font-size: 12px;
+  color: var(--secondary);
+}
+.files-collection > svg {
+  color: var(--active);
+}
+.files-collection strong {
+  color: var(--ink);
+}
+.files-collection > div {
+  display: grid;
+  gap: 2px;
+  margin-right: auto;
+  font-variant-numeric: tabular-nums;
+}
+.files-review {
+  display: grid;
+  flex: 1;
+  grid-template-columns: clamp(240px, 29%, 300px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  min-height: 0;
+}
+.files-review h3 {
+  font-size: 13px;
+  margin: 0 0 8px;
+  color: var(--ink);
+}
+.files-review .files-footer {
+  grid-column: 1 / -1;
+}
+.files-picks,
+.files-context {
+  padding: 16px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+.files-picks {
+  background: var(--bg);
+  border-right: 1px solid var(--line);
+}
+.files-pick {
+  border-top: 1px solid var(--line);
+  padding: 6px 0;
+  justify-content: space-between;
+  font: 12px/1.5 var(--code-font);
+}
+.files-pick strong {
+  display: block;
+  font-weight: 550;
+}
+.files-context pre {
+  white-space: pre-wrap;
+  font: 12.5px/1.6 var(--code-font);
+  tab-size: 2;
+  margin: 0;
+  padding: 12px;
+  background: var(--bg);
+  border-radius: 8px;
+}
+.files-scope {
+  font-size: 12px;
+  color: var(--secondary);
+  margin-bottom: 16px;
+}
+.files-scope strong {
+  color: var(--ink);
+  margin-right: 6px;
+}
+@media (max-width: 740px) {
+  .files-review {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, auto) minmax(38%, 1fr) auto;
+  }
+  .files-picks {
+    border-right: none;
+    border-bottom: 1px solid var(--line);
+  }
+  .files-picks,
+  .files-context,
+  .files-collection {
+    padding: 8px 10px;
+  }
+  .files-collection > svg {
+    display: none;
+  }
+  .files-collection {
+    flex-wrap: wrap;
+  }
+  .files-collection > span {
+    flex-basis: 100%;
+    order: 1;
+    font-size: 11px;
+  }
+  .files-pick {
+    padding: 2px 0;
+  }
+  .files-actions,
+  .files-collection {
+    gap: 5px;
+  }
+}
+@media (max-width: 415px) {
+  .files-actions .btn svg {
+    display: none;
+  }
+}

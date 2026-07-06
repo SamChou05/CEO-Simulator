@@ -253,7 +253,6 @@ main {
 .brand .icon-btn,
 .feed h3 button,
 .utility h2 button,
-.project-summary > .inline > .icon-btn,
 .utility > .inline > .btn {
   margin-left: auto;
 }
@@ -986,8 +985,7 @@ time {
   border: 0;
   box-shadow: none;
 }
-.records,
-.project-summary {
+.records {
   border: 1px solid var(--line);
   background: var(--surface);
   box-shadow: 0 1px 2px #20203a05;
@@ -1114,44 +1112,6 @@ time {
   color: var(--muted);
   font-size: 13px;
   text-align: center;
-}
-.project-summary {
-  padding: 16px 20px;
-  margin-bottom: 14px;
-}
-.project-summary small {
-  display: flex;
-  gap: 4px;
-  align-items: center;
-}
-.project-summary button:hover {
-  color: var(--accent);
-}
-.metrics,
-.mini-decision {
-  display: flex;
-  gap: 16px;
-  font-size: 13px;
-  color: var(--secondary);
-  padding: 13px 0;
-  flex-wrap: wrap;
-}
-.mini-decision {
-  background: light-dark(#fff6e6, #442e21);
-  color: light-dark(#9a5712, #ffc780);
-  border-radius: 8px;
-  padding: 12px;
-  width: 100%;
-  gap: 9px;
-  align-items: center;
-  margin-top: 5px;
-  text-align: left;
-}
-.mini-decision svg:last-child {
-  margin-left: auto;
-}
-.section-title {
-  padding: 15px 0;
 }
 .shade,
 .nav-shade,

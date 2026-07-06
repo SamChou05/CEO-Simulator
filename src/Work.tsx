@@ -3,16 +3,13 @@ import { arrange, type SavedView, type WorkspacePrefs, type ViewFilters } from '
 import { SavedViews } from './SavedViews'
 import { attentionSignals } from './attention/signals.mjs'
 import {
-  BookOpen,
   ArrowUpRight,
   ArrowRight,
   ChevronRight,
   Search,
-  GitBranch,
   CornerDownRight,
   Crown,
   UserRoundPlus,
-  Folder,
   Check,
   CheckCheck,
   Activity,
@@ -22,7 +19,9 @@ import {
 } from 'lucide-react'
 import { Avatar } from './Avatar'
 import { Pill } from './Office'
-import { by, assignment, label, elapsed, status, live, destination } from './model'
+import { EventRow, Face } from './EventRow'
+import { Overview } from './overview/Overview'
+import { assignment, label, elapsed, status, live } from './model'
 import type { Panel, Project, Task, Issue, Message, Log, Worker } from './types'
 export type Page = 'office' | 'inbox' | 'messages' | 'tasks' | 'overview' | 'activity' | 'list'
 export const titles = {
@@ -36,16 +35,6 @@ export const titles = {
 }
 export type Go = (panel: Panel, project?: Project) => void
 export type Nav = (page: Page, project?: Project) => void
-export function Face({ p, id, size = 28 }: { p: Project; id?: string; size?: number }) {
-  const w = by(p, id)
-  return w ? (
-    <Avatar skin={w.skin} size={size} />
-  ) : (
-    <span style={{ width: size }} className="user-badge">
-      {id ? '?' : 'Y'}
-    </span>
-  )
-}
 function impact(p: Project, task?: string) {
   if (!task) return []
   const affected = new Set([task])
@@ -114,22 +103,6 @@ function InboxAttention({ projects, go }: { projects: Project[]; go: Go }) {
     </button>
   )
 }
-function EventRow({ p, e, go, full = false }: { p: Project; e: Log; go: Go; full?: boolean }) {
-  return (
-    <button className="event-row" onClick={() => go(destination(p, e), p)}>
-      <Face p={p} id={e.worker} size={25} />
-      <div>
-        <div className="inline">
-          <strong>{label(p, e.worker)}</strong>
-          {full && <small>{p.name}</small>}
-          <time title={new Date(e.at).toLocaleString()}>{elapsed(e.at)}</time>
-        </div>
-        <span>{e.text}</span>
-        {e.detail && <code title={e.detail}>{e.detail}</code>}
-      </div>
-    </button>
-  )
-}
 export function Feed({ p, go, nav }: { p: Project; go: Go; nav: Nav }) {
   const alerts = p.issues.filter((i) => !i.closed)
   return (
@@ -175,9 +148,11 @@ export function Feed({ p, go, nav }: { p: Project; go: Go; nav: Nav }) {
   )
 }
 function waitingOn(p: Project, t: Task) {
+  if (!live(t)) return ''
+  if (t.waitReason) return t.waitReason
   const reasons = t.deps.flatMap((key) => {
     const d = p.tasks.find((x) => x.id === key)
-    return d && d.status !== 'completed'
+    return d && d.status !== 'completed' && !(d.status === 'cancelled' && d.parent === t.id)
       ? [label(p, d.worker) + ' · ' + d.title + (d.status === 'cancelled' ? ' (cancelled)' : '')]
       : []
   })
@@ -295,81 +270,6 @@ function ThreadItem({ p, w, go }: { p: Project; w: Worker; go: Go }) {
     </div>
   )
 }
-function Overview({ projects, go, nav }: { projects: Project[]; go: Go; nav: Nav }) {
-  const [cutoff, setCutoff] = useState(() => Number(localStorage.getItem('relay:read') || 0))
-  const updates = projects
-    .flatMap((p) =>
-      p.events
-        .filter(
-          (e) =>
-            e.at > cutoff &&
-            ['decision', 'handoff', 'issue', 'warning', 'note', 'task', 'question'].includes(e.kind),
-        )
-        .map((e) => ({ p, e })),
-    )
-    .sort((a, b) => b.e.at - a.e.at)
-  return (
-    <>
-      {projects.map((p) => {
-        const active = p.workers.filter((w) => !w.archived)
-        const issues = p.issues.filter((i) => !i.closed)
-        const tasks = p.tasks.filter(live)
-        return (
-          <div className="project-summary" key={p.id}>
-            <div className="inline">
-              <button className="inline" onClick={() => nav('office', p)}>
-                <Folder size={18} />
-                <strong>{p.name}</strong>
-                <ChevronRight size={16} />
-              </button>
-              <small>
-                <GitBranch size={13} />
-                {p.branch}
-              </small>
-              <button className="icon-btn" title="Project brief" onClick={() => go({ kind: 'brief' }, p)}>
-                <BookOpen size={17} />
-              </button>
-            </div>
-            <div className="metrics">
-              <button onClick={() => nav('list', p)}>{active.length} agents</button>
-              <span>{tasks.filter((t) => t.status === 'working').length} working</span>
-              <span>{tasks.filter((t) => t.status === 'waiting').length} waiting</span>
-              <button onClick={() => nav('inbox')}>{issues.length} need you</button>
-            </div>
-            {issues.map((i) => (
-              <button key={i.id} className="mini-decision" onClick={() => go({ kind: 'issue', id: i.id }, p)}>
-                <Bell size={15} />
-                {i.title}
-                <ArrowRight size={15} />
-              </button>
-            ))}
-          </div>
-        )
-      })}
-      <div className="inline section-title">
-        <h3>Since your last review</h3>
-        <button
-          className="link"
-          disabled={!updates.length}
-          onClick={() => {
-            const at = Date.now()
-            localStorage.setItem('relay:read', String(at))
-            setCutoff(at)
-          }}
-        >
-          Mark reviewed
-        </button>
-      </div>
-      <div className="records">
-        {updates.length ? (
-          updates.map(({ e, p }) => <EventRow key={e.id} p={p} e={e} go={go} full />)
-        ) : (
-          <div className="blank">You’re up to date.</div>
-        )}
-      </div>
-    </>
-  )
-}
 export function Work({
   ui,
   requested,
@@ -442,7 +342,7 @@ export function Work({
         .sort((a, b) => b.deps.length - a.deps.length || b.i.at - a.i.at)
         .map(({ i, p, deps }) => (
           <button
-            key={i.id}
+            key={JSON.stringify([p.id, i.id])}
             className="record decision-row"
             onClick={() => go({ kind: 'issue', id: i.id }, p)}
           >
@@ -511,7 +411,7 @@ export function Work({
             ).includes(e.kind)),
       )
       .sort((a, b) => b.e.at - a.e.at)
-      .map(({ p, e }) => <EventRow key={e.id} p={p} e={e} go={go} full />)
+      .map(({ p, e }) => <EventRow key={JSON.stringify([p.id, e.id])} p={p} e={e} go={go} full />)
   }
   const rows = page === 'overview' ? [] : content()
   return (

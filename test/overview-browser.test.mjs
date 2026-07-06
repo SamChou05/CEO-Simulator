@@ -1,0 +1,243 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { build } from 'esbuild'
+import { chromium } from 'playwright'
+
+// Worker, issue, task, mission and event IDs deliberately collide across projects.
+function project(name, limit = 2) {
+  const at = Date.now() - 60_000
+  const task = { worker: 'lead', at, deps: [], context: '', expected: '' }
+  const run = { task: 'policy', turn: 'current' }
+  const workers = [
+    { id: 'lead', name: 'Nova', role: 'Engineer', skin: 1, chat: [], run },
+    { id: 'qa', name: 'Pip', role: 'QA', skin: 2, chat: [] },
+  ]
+  return {
+    id: name.toLowerCase(),
+    name,
+    branch: 'main',
+    workers,
+    brief: { goals: '', constraints: '', conventions: '' },
+    messages: [],
+    notes: [],
+    tasks: [
+      { ...task, id: 'prep', title: 'Prepare fixtures', status: 'completed' },
+      { ...task, id: 'policy', title: 'Set the link lifetime', status: 'blocked' },
+      { ...task, id: 'test', worker: 'qa', title: 'Resume ' + name + ' checks', status: 'interrupted' },
+      { ...task, id: 'client', worker: 'qa', title: 'Check redirects', status: 'waiting', deps: ['policy'] },
+    ],
+    issues: [
+      {
+        id: 'decision',
+        kind: 'question',
+        title: 'Retain ' + name + ' links?',
+        reason: 'Check the redirect at ' + 'web/auth/'.repeat(10) + 'redirect.ts',
+        worker: 'lead',
+        task: 'policy',
+        at,
+      },
+    ],
+    events: [
+      { id: 'event', kind: 'task', worker: 'lead', text: name + ' fixtures prepared', ref: 'prep', at },
+    ],
+    missions: [
+      {
+        id: 'launch',
+        goal: 'Launch ' + name + ' sessions',
+        at,
+        steps: ['prep', 'policy'].map((id) => ({ id, task: id })),
+      },
+    ],
+    usage: {
+      limits: { concurrent: limit, turns: 0, peer: 0 },
+      waits: [],
+      roots: [],
+      workers: workers.map((w) => ({ worker: w.id, active: !!w.run, turns: 1, elapsedMs: 1000 })),
+    },
+  }
+}
+
+async function harness() {
+  const result = await build({
+    stdin: {
+      loader: 'tsx',
+      resolveDir: fileURLToPath(new URL('..', import.meta.url)),
+      contents: `
+        import { createRoot } from 'react-dom/client'
+        import { flushSync } from 'react-dom'
+        import '@fontsource-variable/inter/index.css'
+        import './src/style.css'
+        import './src/workspace.css'
+        import './src/themes.css'
+        import { Overview } from './src/overview/Overview'
+        const root = createRoot(document.querySelector('.work-inner'))
+        window.calls = []
+        const go = (panel, p) => window.calls.push(['go',panel,p?.id])
+        const nav = (page, p) => window.calls.push(['nav',page,p?.id])
+        window.render = projects => flushSync(() => root.render(
+          <Overview projects={projects} go={go} nav={nav} />
+        ))
+      `,
+    },
+    loader: { '.woff2': 'dataurl' },
+    jsx: 'automatic',
+    bundle: true,
+    write: false,
+    outdir: 'memory',
+    define: { 'process.env.NODE_ENV': '"production"' },
+  })
+  const output = (ext) => result.outputFiles.find((f) => f.path.endsWith(ext)).text
+  return `<!doctype html><meta name="viewport" content="width=device-width"><style>${output('.css')}</style><body style="margin:0">
+    <div class="app"><main><section class="work"><div class="work-inner"></div></section></main></div>
+    <script>${output('.js')}</script>`
+}
+
+test('overview routes overlapping IDs and isolates demo history', { timeout: 25_000 }, async (t) => {
+  let browser
+  try {
+    browser = await chromium.launch()
+  } catch (error) {
+    if (!error.message.includes("Executable doesn't exist")) throw error
+    return t.skip('Install Playwright Chromium for overview checks')
+  }
+  t.after(() => browser.close())
+  const html = await harness()
+  const origin = 'http://127.0.0.1:49196/'
+  const page = await browser.newPage()
+  await page
+    .context()
+    .route('**/*', (route) =>
+      route.request().url() === origin
+        ? route.fulfill({ contentType: 'text/html', body: html })
+        : route.abort(),
+    )
+  const errors = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  page.setDefaultTimeout(3000)
+  await page.goto(origin)
+  const render = (projects) => page.evaluate((data) => window.render(data), projects)
+  const button = (name) => page.getByRole('button', { name })
+  const signal = (region, name) => page.getByRole('region', { name: region }).getByRole('button', { name })
+  const follow = async (link, p, target) => {
+    await link.click()
+    assert.deepEqual(await page.evaluate(() => window.calls.splice(0)), [
+      [typeof target === 'string' ? 'nav' : 'go', target, p.id],
+    ])
+  }
+
+  const demo = { ...project('Orbit'), demo: true }
+  const live = [project('Garden'), project('Harbor', 3)]
+  live[1].tasks.push({
+    ...live[1].tasks[3],
+    id: 'verify',
+    title: 'Verify fixture changes',
+    deps: ['prep'],
+    codeDeps: ['prep'],
+    waitReason: 'Integrate the fixture commit before running the checks.',
+  })
+  const mixed = [demo, ...live]
+  await render(mixed)
+  await page.getByText('Since your last review', { exact: true }).waitFor()
+  assert.doesNotMatch(await page.locator('.work').innerText(), /Orbit/)
+  for (const p of live) {
+    const card = page.getByRole('article', { name: p.name })
+    await follow(signal('Needs you', p.issues[0].title), p, { kind: 'issue', id: 'decision' })
+    await follow(page.getByTitle('Open Nova thread in ' + p.name), p, { kind: 'thread', id: 'lead' })
+    await follow(signal('Work to check', p.tasks[2].title), p, { kind: 'task', id: 'test' })
+    await follow(card.getByRole('button', { name: 'Check redirects' }), p, { kind: 'task', id: 'client' })
+    await follow(card.getByRole('button', { name: 'Open prerequisite' }), p, { kind: 'task', id: 'policy' })
+    await follow(button('Open ' + p.name + ' office'), p, 'office')
+    const mission = button(p.missions[0].goal)
+    assert.match(await mission.innerText(), /1 of 2 complete/)
+    assert.equal(await mission.locator('progress').evaluate((el) => el.position), 0.5)
+    await follow(mission, p, { kind: 'missions', id: 'launch' })
+    await follow(
+      button('Usage & limits for ' + p.name + ', 1 of ' + p.usage.limits.concurrent + ' turns active'),
+      p,
+      { kind: 'usage' },
+    )
+    await follow(button(p.events[0].text), p, { kind: 'task', id: 'prep' })
+  }
+  await follow(signal('Work to check', 'Verify fixture changes'), live[1], { kind: 'task', id: 'verify' })
+  await follow(signal('Work to check', 'Inspect checkout'), live[1], { kind: 'git', worker: 'qa' })
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.evaluate(() => document.fonts.ready)
+  const clipped = await page.locator('.work, .work-inner, .work button').evaluateAll((nodes) =>
+    nodes
+      .filter((el) => {
+        const box = el.getBoundingClientRect()
+        return (
+          box.left < -1 ||
+          box.right > innerWidth + 1 ||
+          (!el.matches('button') && el.scrollWidth > el.clientWidth + 1)
+        )
+      })
+      .map((el) => el.className || el.textContent),
+  )
+  assert.deepEqual(clipped, [])
+
+  const mark = button('Mark reviewed')
+  await render([demo])
+  await page.getByRole('heading', { name: 'Demo projects' }).waitFor()
+  assert.doesNotMatch(await page.locator('.work').innerText(), /Garden|Harbor/)
+  await follow(button(demo.issues[0].title), demo, { kind: 'issue', id: 'decision' })
+  await button(demo.events[0].text).waitFor()
+  await mark.click()
+  await button(demo.events[0].text).waitFor({ state: 'hidden' })
+  assert.equal(await page.evaluate(() => localStorage.getItem('relay:read')), null)
+  await page.reload()
+  await render([demo])
+  assert.equal(await button(/fixtures prepared/).count(), 0)
+  await render(mixed)
+  for (const p of live) await button(p.events[0].text).waitFor()
+  await mark.click()
+  await page.reload()
+  await render(mixed)
+  await page.getByText('You’re up to date.').waitFor()
+  assert.equal(await button(/fixtures prepared/).count(), 0)
+  await render([demo])
+  assert.equal(await button(/fixtures prepared/).count(), 0)
+
+  const queued = project('Solo')
+  const pending = { ...queued.tasks[0], status: 'queued', title: 'Plan migration' }
+  await render([
+    {
+      ...queued,
+      workers: [{ ...queued.workers[0], run: undefined }],
+      tasks: [pending],
+      missions: [],
+      usage: undefined,
+      issues: [],
+      events: [{ ...queued.events[0], text: 'Assigned “Plan migration”' }],
+    },
+  ])
+  await page.getByText('Plan migration', { exact: true }).waitFor()
+
+  const busy = project('Studio')
+  busy.paused = true
+  const budget = {
+    id: 'budget:mission:launch',
+    worker: 'qa',
+    kind: 'budget',
+    title: 'Review launch budget',
+    at: Date.now(),
+  }
+  busy.issues.push(
+    ...['alpha', 'beta'].map((id) => ({ ...budget, kind: 'permission', title: 'Allow ' + id + '?', id })),
+    budget,
+  )
+  busy.missions.push({ id: 'done', goal: 'Previous launch', at: 1, steps: [{ task: 'prep' }] })
+  await render([busy])
+  await page.getByText('Paused', { exact: true }).waitFor()
+  assert.equal(await button(budget.title).count(), 0)
+  await button('Show 1 more decision').click()
+  await follow(button(budget.title), busy, { kind: 'usage', id: budget.id })
+  const card = page.getByRole('article', { name: 'Studio' })
+  await card.getByRole('button', { name: 'Show 1 more' }).click()
+  await follow(button('Previous launch'), busy, { kind: 'missions', id: 'done' })
+  await follow(button('Project brief for Studio'), busy, { kind: 'brief' })
+  await follow(card.getByRole('button', { name: '2 agents' }), busy, 'list')
+  assert.deepEqual(errors, [])
+})

@@ -1,0 +1,321 @@
+import { useState } from 'react'
+import {
+  BellRing,
+  BookOpen,
+  CheckCheck,
+  ChevronDown,
+  ChevronRight,
+  CircleCheck,
+  Folder,
+  Gauge,
+  GitBranch,
+  Pause,
+  Target,
+  TriangleAlert,
+  Users,
+  Waypoints,
+} from 'lucide-react'
+import { Avatar } from '../Avatar'
+import { EventRow } from '../EventRow'
+import type { Go, Nav } from '../Work'
+import { visitTime } from '../attention/signals.mjs'
+import { by, elapsed } from '../model'
+import type { Project } from '../types'
+import { assignments, capacity, decisionRows, missionProgress, type Row } from './summary.mjs'
+import { workSignals } from './waits.mjs'
+import './overview.css'
+
+type Props = { projects: Project[]; go: Go; nav: Nav }
+
+function Signal({ row, go, local }: { row: Row; go: Go; local?: boolean }) {
+  const { project, worker, title, label, panel, at, detail, secondary, impact } = row
+  const owner = by(project, worker)
+  const source = [!local && project.name, !local && project.demo && 'Demo', owner?.name]
+    .filter(Boolean)
+    .join(' · ')
+  return (
+    <div className="ov-signal" data-local={local}>
+      {owner && (
+        <button
+          className="ov-owner"
+          title={'Open ' + owner.name + ' thread in ' + project.name}
+          onClick={() => go({ kind: 'thread', id: worker }, project)}
+        >
+          <Avatar skin={owner.skin} size={25} />
+        </button>
+      )}
+      <button className="ov-main" onClick={() => go(panel, project)}>
+        <span className="ov-meta">
+          <b>{label}</b>
+          <span className="ov-clamp" title={source}>
+            {source}
+          </span>
+          {!!impact?.length && (
+            <span className="ov-impact" title={impact.map((t) => t.title).join('\n')}>
+              <Waypoints size={13} /> {impact.length} downstream {impact.length === 1 ? 'task' : 'tasks'}
+            </span>
+          )}
+          {!local && at > 0 && <time title={new Date(at).toLocaleString()}>{elapsed(at)}</time>}
+        </span>
+        <strong className="ov-clamp" title={title}>
+          {title}
+        </strong>
+        {detail && (
+          <span className="ov-clamp ov-detail" title={detail}>
+            {detail}
+          </span>
+        )}
+        <ChevronRight size={15} />
+      </button>
+      {secondary && (
+        <button className="ov-secondary" title={secondary.label} onClick={() => go(secondary.panel, project)}>
+          <span className="ov-truncate">{secondary.label}</span>
+          <ChevronRight size={13} />
+        </button>
+      )}
+    </div>
+  )
+}
+
+function More({
+  count,
+  expanded,
+  toggle,
+  what,
+}: {
+  count: number
+  expanded: boolean
+  toggle: () => void
+  what?: string
+}) {
+  if (!count) return null
+  return (
+    <button className="ov-more" aria-expanded={expanded} onClick={toggle}>
+      <ChevronDown size={14} />{' '}
+      {expanded
+        ? 'Show less'
+        : 'Show ' + count + ' more' + (what ? ' ' + what + (count === 1 ? '' : 's') : '')}
+    </button>
+  )
+}
+
+function Priorities({ rows, go, decisions = false }: { rows: Row[]; go: Go; decisions?: boolean }) {
+  const [expanded, setExpanded] = useState(false)
+  if (!rows.length) return null
+  const title = decisions ? 'Needs you' : 'Work to check'
+  const Icon = decisions ? BellRing : TriangleAlert
+  return (
+    <section aria-label={title} className="ov-card ov-actions" data-alert={!decisions}>
+      <h2>
+        <Icon size={17} /> {title} <span>{rows.length}</span>
+      </h2>
+      {rows.slice(0, expanded ? undefined : 3).map((row) => (
+        <Signal row={row} key={row.key} go={go} />
+      ))}
+      <More
+        count={Math.max(0, rows.length - 3)}
+        what={decisions ? 'decision' : 'alert'}
+        expanded={expanded}
+        toggle={() => setExpanded(!expanded)}
+      />
+    </section>
+  )
+}
+
+function ProjectSummary({ p, go, nav, signals }: Omit<Props, 'projects'> & { p: Project; signals: Row[] }) {
+  const [expanded, setExpanded] = useState(false)
+  const { active, limit } = capacity(p)
+  const turns =
+    (limit ? active + ' of ' + limit : active) + ((limit || active) === 1 ? ' turn active' : ' turns active')
+  const agents = p.workers.filter((w) => !w.archived).length
+  const missions = missionProgress(p)
+  const rows = assignments(p, signals)
+  const hidden = Math.max(0, missions.length - 1) + Math.max(0, rows.length - 1)
+  const counts = ['working', 'queued', 'waiting']
+    .map((state) => {
+      const count = p.tasks.filter((t) => t.status === state).length
+      return count ? count + ' ' + state : ''
+    })
+    .filter(Boolean)
+  const open = p.issues.filter((i) => !i.closed).length
+  if (open) counts.push(open + (open === 1 ? ' open request' : ' open requests'))
+  return (
+    <article aria-label={p.name}>
+      <div className="ov-project">
+        <button
+          className="ov-name"
+          onClick={() => nav('office', p)}
+          aria-label={'Open ' + p.name + ' office' + (p.paused ? ', queue paused' : '')}
+          title={p.cwd || p.name}
+        >
+          <Folder size={17} />
+          <strong className="ov-truncate">{p.name}</strong>
+          {p.paused && (
+            <b title="New work and deliveries are paused. Open the office for queue controls.">
+              <Pause size={12} /> Paused
+            </b>
+          )}
+          <span className="ov-branch" title={p.branch}>
+            <GitBranch size={13} />
+            <span className="ov-truncate">{p.branch}</span>
+          </span>
+        </button>
+        <div className="ov-tools">
+          <button onClick={() => nav('list', p)} title={'Agent list for ' + p.name}>
+            <Users size={14} /> {agents} {agents === 1 ? 'agent' : 'agents'}
+          </button>
+          <button
+            aria-label={'Usage & limits for ' + p.name + ', ' + turns}
+            onClick={() => go({ kind: 'usage' }, p)}
+            title={limit === 0 ? 'No concurrency limit' : 'Usage & limits'}
+            data-full={!!limit && active >= limit}
+          >
+            <Gauge size={15} /> {turns}
+          </button>
+          <button
+            title="Project brief"
+            aria-label={'Project brief for ' + p.name}
+            onClick={() => go({ kind: 'brief' }, p)}
+          >
+            <BookOpen size={15} />
+          </button>
+        </div>
+      </div>
+      {missions.slice(0, expanded ? undefined : 1).map((m) => (
+        <button key={m.id} className="ov-mission" onClick={() => go({ kind: 'missions', id: m.id }, p)}>
+          <Target size={16} />
+          <strong className="ov-truncate" title={m.goal}>
+            {m.goal}
+          </strong>
+          <span className="ov-meter">
+            <progress value={m.complete} max={m.total || 1} aria-label="Completed stages" />
+            {m.complete} of {m.total} complete
+            {!!m.cancelled && ' · ' + m.cancelled + ' cancelled'}
+            {!!m.missing && ' · ' + m.missing + ' unavailable'}
+          </span>
+          <ChevronRight size={15} />
+        </button>
+      ))}
+      {rows.slice(0, expanded ? undefined : 1).map((row) => (
+        <Signal row={row} key={row.key} local go={go} />
+      ))}
+      {(hidden > 0 || !!counts.length) && (
+        <div className="ov-totals">
+          {counts.join(' · ')}
+          <More count={hidden} expanded={expanded} toggle={() => setExpanded(!expanded)} />
+        </div>
+      )}
+    </article>
+  )
+}
+
+const reviewKinds = new Set([
+  'decision',
+  'handoff',
+  'issue',
+  'warning',
+  'note',
+  'task',
+  'question',
+  'mission',
+])
+
+function Activity({ projects, go, storageKey }: Pick<Props, 'projects' | 'go'> & { storageKey: string }) {
+  const [cutoff, setCutoff] = useState(() => {
+    try {
+      return visitTime(localStorage.getItem(storageKey) || '', Date.now())
+    } catch {
+      return 0
+    }
+  })
+  const [temporary, setTemporary] = useState(false)
+  const [expanded, setExpanded] = useState(false)
+  const updates = projects
+    .flatMap((p) => p.events.filter((e) => e.at > cutoff && reviewKinds.has(e.kind)).map((e) => ({ p, e })))
+    .sort((a, b) => b.e.at - a.e.at)
+  function mark() {
+    const at = Math.min(Date.now(), updates[0].e.at)
+    try {
+      localStorage.setItem(storageKey, String(at))
+    } catch {
+      setTemporary(true)
+    }
+    setCutoff(at)
+    setExpanded(false)
+  }
+  return (
+    <section aria-label="Review activity">
+      <div className="ov-heading">
+        <h2>Since your last review</h2>
+        <button
+          className="link"
+          disabled={!updates.length}
+          onClick={mark}
+          title={'Mark all ' + updates.length + ' updates reviewed'}
+        >
+          <CheckCheck size={16} /> Mark reviewed
+        </button>
+      </div>
+      {temporary && (
+        <p role="status">Your browser couldn’t save this review. It applies only to this view.</p>
+      )}
+      <div className="records">
+        {updates.length ? (
+          updates
+            .slice(0, expanded ? undefined : 5)
+            .map(({ e, p }) => <EventRow key={JSON.stringify([p.id, e.id])} p={p} e={e} go={go} full />)
+        ) : (
+          <div className="blank">You’re up to date.</div>
+        )}
+        <More
+          count={Math.max(0, updates.length - 5)}
+          what="update"
+          expanded={expanded}
+          toggle={() => setExpanded(!expanded)}
+        />
+      </div>
+    </section>
+  )
+}
+
+export function Overview({ projects, go, nav }: Props) {
+  const real = projects.filter((p) => !p.demo)
+  const visible = real.length ? real : projects
+  const demo = !!visible[0]?.demo
+  const storageKey = demo
+    ? 'relay:read:demo:' +
+      visible
+        .map((p) => p.id)
+        .sort()
+        .join(',')
+    : 'relay:read'
+  const { decisions, interruptions } = decisionRows(visible)
+  const signals = workSignals(visible, Date.now())
+  const alerts = [...interruptions, ...signals.filter((row) => !row.routine)]
+  return (
+    <div className="ov" key={storageKey}>
+      {decisions.length || alerts.length ? (
+        <div className="ov-priority">
+          <Priorities rows={decisions} go={go} decisions />
+          <Priorities rows={alerts} go={go} />
+        </div>
+      ) : (
+        <div className="ov-clear">
+          <CircleCheck size={17} /> No open decisions or urgent work
+        </div>
+      )}
+      <section aria-label="Projects">
+        <div className="ov-heading">
+          <h2>{demo ? 'Demo projects' : 'Projects'}</h2>
+        </div>
+        <div className="ov-card">
+          {visible.map((p) => (
+            <ProjectSummary key={p.id} p={p} nav={nav} go={go} signals={signals} />
+          ))}
+          {!visible.length && <div className="blank">Open a repository to see work here.</div>}
+        </div>
+      </section>
+      <Activity projects={visible} go={go} storageKey={storageKey} />
+    </div>
+  )
+}

@@ -1,0 +1,159 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { assignments, capacity, decisionRows, missionProgress } from '../src/overview/summary.mjs'
+import { workSignals } from '../src/overview/waits.mjs'
+
+const task = (id, status, deps = []) => ({ id, title: id, worker: id, at: 1, status, deps })
+const issue = (id, kind, at = 1) => ({ id, task: id, worker: id, title: 'Keep existing links?', kind, at })
+function project(id) {
+  return {
+    id,
+    workers: [],
+    tasks: [],
+    messages: [],
+    events: [],
+    issues: [],
+  }
+}
+
+test('orders actual decisions by permission and transitive impact, including identical questions', () => {
+  const api = project('api')
+  api.tasks = [
+    task('policy', 'blocked'),
+    task('client', 'waiting', ['policy']),
+    task('api', 'waiting', ['policy']),
+    task('qa', 'waiting', ['client', 'api']),
+    task('done', 'completed', ['qa']),
+    task('links', 'blocked'),
+  ]
+  api.issues = [
+    issue('links', 'question', 1),
+    issue('policy', 'question', 2),
+    { ...issue('closed', 'permission'), closed: 'Expired' },
+  ]
+  const web = project('web')
+  web.issues = [issue('policy', 'question', 3), issue('access', 'approval', 4)]
+  const { decisions, interruptions } = decisionRows([api, web])
+  assert.deepEqual(
+    decisions.map((r) => [r.project.id, r.panel.id, r.impact.length]),
+    [
+      ['web', 'access', 0],
+      ['api', 'policy', 3],
+      ['api', 'links', 0],
+      ['web', 'policy', 0],
+    ],
+  )
+  assert.deepEqual(
+    decisions[1].impact.map((t) => t.id),
+    ['client', 'api', 'qa'],
+  )
+  assert.equal(new Set(decisions.map((r) => r.key)).size, 4)
+  assert.equal(interruptions.length, 0)
+})
+
+test('interruptions own a single recovery path across the task and all unconfirmed deliveries', () => {
+  const p = project('web')
+  p.tasks = [task('site', 'interrupted')]
+  p.messages = ['first', 'extra', 'steer', 'other'].map((id) => ({
+    id,
+    text: id,
+    to: 'site',
+    kind: 'message',
+    state: 'sent',
+    failed: true,
+    at: 1,
+  }))
+  p.issues = [{ ...issue('site', 'interrupted'), message: 'first', deliveries: ['extra', 'steer'] }]
+  const { decisions, interruptions } = decisionRows([p])
+  assert.equal(decisions.length, 0)
+  assert.equal(interruptions.length, 1)
+  assert.deepEqual(interruptions[0].panel, { kind: 'issue', id: 'site' })
+  assert.deepEqual(interruptions[0].secondary.panel, { kind: 'task', id: 'site' })
+  assert.deepEqual(
+    workSignals([p], 100).map((r) => r.panel),
+    [{ kind: 'message', id: 'other' }],
+  )
+  p.issues[0].closed = 'Reviewed'
+  assert.equal(workSignals([p], 100).length, 5)
+})
+
+test('keeps budget and decision-change IDs intact and shows ordinary waits before ready work', () => {
+  const p = project('web')
+  const other = project('other')
+  p.tasks = [
+    task('ready', 'queued'),
+    task('held', 'queued'),
+    task('running', 'working'),
+    task('gate', 'waiting'),
+    task('qa', 'waiting', ['gate']),
+  ]
+  p.issues = [
+    { ...issue('held', 'budget'), id: 'budget:task:root' },
+    { ...issue('gate', 'decision change'), id: 'decision-change:gate' },
+  ]
+  other.tasks = [task('ready', 'failed')]
+  const signals = workSignals([p, other], 100)
+  assert.deepEqual(
+    decisionRows([p]).decisions.map((r) => r.panel),
+    [
+      { kind: 'issue', id: 'decision-change:gate' },
+      { kind: 'usage', id: 'budget:task:root' },
+    ],
+  )
+  assert.deepEqual(
+    assignments(p, signals).map((r) => r.panel.id),
+    ['qa', 'running', 'ready'],
+  )
+  assert.deepEqual(assignments(other, signals), [])
+})
+
+test('uses project turn reservations independently of team size, pauses and task counts', () => {
+  const p = project('web')
+  p.workerLimit = 30
+  p.paused = true
+  p.workers = [{ id: 'owner', run: {} }, { id: 'idle' }]
+  assert.deepEqual(capacity(p), { active: 1, limit: undefined })
+  p.usage = { workers: [{ active: true }, { active: true }], limits: { concurrent: 1 } }
+  assert.deepEqual(capacity(p), { active: 2, limit: 1 })
+  p.usage.limits.concurrent = 0
+  assert.equal(capacity(p).limit, 0)
+})
+
+test('one mission budget request covers every held stage without repeating queued work', () => {
+  const p = project('web')
+  p.tasks = [task('docs', 'queued'), task('api', 'queued')]
+  p.usage = {
+    waits: p.tasks.map(({ id, worker }) => ({ kind: 'mission', root: 'mission:launch', worker, task: id })),
+  }
+  p.issues = [{ ...issue('api', 'budget'), id: 'budget:mission:launch' }]
+  const signals = workSignals([p], 100)
+  assert.deepEqual(signals, [])
+  assert.deepEqual(assignments(p, signals), [])
+  assert.deepEqual(
+    decisionRows([p]).decisions.map((r) => r.panel),
+    [{ kind: 'usage', id: 'budget:mission:launch' }],
+  )
+})
+
+test('surfaces unfinished missions first and never infers completion for cancelled or unavailable stages', () => {
+  const p = project('web')
+  p.tasks = [task('a', 'completed'), task('b', 'cancelled'), task('c', 'waiting')]
+  const mission = (at, ids) => ({ at, id: String(at), goal: 'Release', steps: ids.map((task) => ({ task })) })
+  p.missions = [mission(3, ['a']), mission(1, ['a', 'b']), mission(2, ['a', 'b', 'c', 'missing'])]
+  const rows = missionProgress(p)
+  assert.deepEqual(
+    rows.map((r) => r.id),
+    ['2', '3', '1'],
+  )
+  assert.deepEqual(rows[0], {
+    id: '2',
+    at: 2,
+    goal: 'Release',
+    total: 4,
+    complete: 1,
+    cancelled: 1,
+    missing: 1,
+    active: true,
+  })
+  assert.equal(rows[2].complete, 1)
+})

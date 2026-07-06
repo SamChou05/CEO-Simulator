@@ -33,7 +33,7 @@ Choose **Open repository**, enter a local Git checkout, and select **Add agent**
 - **New task** captures a goal, context, expected result and file scope. Choose prerequisites under **Start after…**. From an agent’s **Tasks** tab, move an urgent queued assignment to the front. Active work continues and prerequisites still apply. Enable review to hold dependent tasks until you accept the result. Request changes to send feedback to the owner.
 - **Task templates** cover reviews, bug fixes, tests and planning. Save a custom template for recurring work. It remembers the task fields and review preference. Pick the owner and prerequisites for each assignment.
 - **Team lead** enables delegation. Ask the lead to plan and delegate a task, or assign subtasks yourself. The lead resumes with results from its children. A team size limit above the current roster permits automatic agent creation. Zero disables that permission. Manual additions remain available.
-- **Overview** summarizes outstanding work. **Inbox** collects questions, approvals, reviews and failures. Enable browser notifications under **Settings → Connection** while a tab is open. The local server continues when the tab closes. Pause a project to hold new assignments and deliveries. Active turns continue.
+- **Overview** ranks decisions and work to check across repositories. Expand a project to see its missions, queued assignments and dependencies. Open a specific prerequisite, thread or decision directly. **Inbox** collects questions, approvals, reviews and failures. Enable browser notifications under **Settings → Connection** while a tab is open. The local server continues when the tab closes. Pause a project to hold new assignments and deliveries. Active turns continue.
 
 Live turns, messages and delegation can consume Codex usage. Agents have workspace-write access with on-request approvals. Open trusted repositories and manage active threads from one client. Use **Refresh from Codex** after working elsewhere.
 
@@ -58,7 +58,7 @@ Open **Tools** in the toolbar or press **Cmd/Ctrl+Shift+P**. Choose a different 
 
 - In **Missions → Plan → JSON**, inspect a workflow, preview an import and choose the agents. Apply it to a draft and launch when ready. Team templates also support JSON import and export. Check exported text for project details or secrets. Shared templates include your typed fields and can contain names.
 - Mission previews estimate contention from the latest snapshot and declared file scopes. “Independent” means the stage has no prerequisites. The scheduler checks actual conditions at dispatch.
-- File searches stop at 750 files, 8 MiB read or 100 matching lines. The preview indicates incomplete results. Review the exact source text before submitting an assignment. Source-based drafts stay in memory when you go back to their tool. Closing the parent tool discards those edits.
+- Choose **Add excerpt** to collect up to six ranges from one checkout. **Review excerpts** shows the combined text and file scope before you create the task. File searches stop at 750 files, 8 MiB read or 100 matching lines. The preview indicates incomplete results. Review the exact source text before submitting an assignment. Source-based drafts stay in memory when you go back to their tool. Closing the parent tool discards those edits.
 - Track up to 12 GitHub items per project and repository in this browser. Refresh the list or open the item for its latest details. Items absent from the list keep their last known state. The generated GitHub heading and URL in a task’s context link it to the item. Removing or rewriting the source block can break that link. The tool warns when it finds unfinished work.
 - Preview stores saved checks in your browser, including the full URL. Keep credentials out of URLs and notes. A check records what you observed. It does not automatically run a browser test.
 
@@ -111,7 +111,7 @@ Each assignment includes the brief, recent decisions, team scopes and relevant p
 - An active turn can finish. Relay requires a result review before releasing dependents if the decision changed. Confirm that the result still applies or request changes. Completed work retains the original versions.
 - When an answer resumes a stopped question in a new turn, Relay pins it automatically. A live Codex question receives your reply directly. Changing the brief cannot recall text already received by an agent.
 
- Agents can request findings. Peer communication stays within a project. A fork inherits its source conversation.
+Agents can request findings. Peer communication stays within a project. A fork inherits its source conversation.
 
 | Message state | Evidence |
 | --- | --- |
