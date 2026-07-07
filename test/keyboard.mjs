@@ -1,47 +1,15 @@
 // Run with node test/keyboard.mjs or --built for an existing production bundle.
 // The terminal socket is intercepted. No shell, real project or model is needed.
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
-import { once } from 'node:events'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { createServer } from 'node:net'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { chromium } from 'playwright'
+import { relayServer } from './helpers/relay-server.mjs'
 
-const home = mkdtempSync(join(tmpdir(), 'relay-keys-'))
-const built = process.argv.includes('--built')
+const relay = relayServer('keys', { database: ':memory:', provider: 'offline' })
 const errors = []
-let browser, page, child, url
+let browser, page
 
 async function start() {
-  const probe = createServer()
-  probe.listen(0, '127.0.0.1')
-  await once(probe, 'listening')
-  const port = String(probe.address().port)
-  await new Promise((resolve) => probe.close(resolve))
-  url = 'http://127.0.0.1:' + port
-  child = spawn(process.execPath, ['server/index.mjs', ...(built ? [] : ['--dev'])], {
-    env: {
-      PATH: process.env.PATH,
-      PORT: port,
-      HOME: home,
-      RELAY_DB: ':memory:',
-      CODEX_BIN: join(home, 'offline'),
-    },
-    stdio: ['ignore', 'pipe', 'inherit'],
-  })
-  await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('Server startup timed out')), 15000)
-    timer.unref()
-    child.once('exit', () => reject(new Error('Server exited during startup')))
-    child.stdout.on('data', (data) => {
-      if (data.toString().includes('Relay available')) {
-        clearTimeout(timer)
-        resolve()
-      }
-    })
-  })
+  const url = await relay.start()
   browser = await chromium.launch()
   page = await browser.newPage({ viewport: { width: 1366, height: 810 } })
   page.setDefaultTimeout(5000)
@@ -183,7 +151,7 @@ async function mobile() {
 }
 
 async function terminalAndRemoval() {
-  const snapshot = await fetch(url + '/api/state').then((r) => r.json())
+  const snapshot = await relay.state()
   const project = { ...snapshot.projects[0], id: 'temporary', name: 'Temporary', demo: false }
   await page.evaluate((s) => window.publishFixture(s), { ...snapshot, projects: [project] })
   await page.getByRole('heading', { name: 'Temporary' }).waitFor()
@@ -215,11 +183,5 @@ try {
   assert.deepEqual(errors, [])
   console.log('Keyboard navigation, focus restoration and project removal passed.')
 } finally {
-  await browser?.close()
-  if (child && child.exitCode === null) {
-    const exit = once(child, 'exit')
-    child.kill()
-    await exit
-  }
-  rmSync(home, { recursive: true, force: true })
+  await relay.cleanup(browser)
 }
