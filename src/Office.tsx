@@ -1,4 +1,4 @@
-import { useState, useRef, useLayoutEffect, useEffect } from 'react'
+import { useState, useRef, useLayoutEffect } from 'react'
 import type { PointerEvent } from 'react'
 import {
   Plus,
@@ -8,10 +8,8 @@ import {
   Maximize2,
   Settings2,
   Crown,
-  MessageSquare,
-  ArrowRightLeft,
   Hourglass,
-  GitFork,
+  List,
   Network,
   Check,
   RotateCcw,
@@ -20,16 +18,12 @@ import {
 import type { Action, Panel, Project, Status } from './types'
 import { OfficeArt } from './OfficeArt'
 import { Desk } from './Avatar'
-import { status, assignment, statuses, label, live } from './model'
+import { status, assignment, statuses } from './model'
+import { connections, kinds, waitHint } from './office/connections'
+import { type Point, clamp, fittedRoom, routeLayout } from './office/layout'
+import { ConnectionPicker, Routes, colors, icons } from './office/Routes'
 import type { WorkspacePrefs } from './preferences'
-type Point = { x: number; y: number }
-type Link = {
-  a: string
-  b: string
-  kind: 'message' | 'handoff' | 'dependency' | 'delegation'
-  id: string
-  description: string
-}
+import './office.css'
 type Props = {
   p: Project
   act: Action
@@ -37,52 +31,6 @@ type Props = {
   ui: WorkspacePrefs
   focusMode: boolean
   toggleFocus: () => void
-}
-const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(n, min))
-const kinds = ['message', 'handoff', 'dependency', 'delegation'] as const
-const colors = { message: '#8163d6', handoff: '#209e96', dependency: '#ac7944', delegation: '#4977c8' }
-const icons = { message: MessageSquare, handoff: ArrowRightLeft, dependency: Hourglass, delegation: GitFork }
-function connections(p: Project, show: Set<string>) {
-  const links = new Map<string, Link>()
-  const add = (link: Link) => {
-    const key = [link.a, link.b].sort().join('/')
-    if (show.has(link.kind) && link.a !== link.b && !links.has(key)) links.set(key, link)
-  }
-  for (const t of p.tasks.filter(live)) {
-    for (const d of t.deps) {
-      const pre = p.tasks.find((k) => k.id === d && k.status !== 'completed')
-      if (pre && pre.parent !== t.id)
-        add({
-          a: pre.worker,
-          b: t.worker,
-          kind: 'dependency',
-          id: t.id + '|' + pre.id,
-          description: label(p, t.worker) + ' is waiting on ' + label(p, pre.worker) + ' · ' + pre.title,
-        })
-    }
-  }
-  for (const m of p.messages) {
-    if (m.from)
-      add({
-        a: m.from,
-        b: m.to,
-        kind: m.kind === 'handoff' ? 'handoff' : 'message',
-        id: m.id,
-        description: label(p, m.from) + ' → ' + label(p, m.to) + ' · ' + m.text,
-      })
-  }
-  for (const t of p.tasks.filter(live)) {
-    const parent = p.tasks.find((x) => x.id === t.parent)
-    if (parent)
-      add({
-        a: parent.worker,
-        b: t.worker,
-        kind: 'delegation',
-        id: t.id,
-        description: label(p, parent.worker) + ' delegated to ' + label(p, t.worker) + ' · ' + t.title,
-      })
-  }
-  return [...links.values()]
 }
 function position(i: number, n: number): Point {
   if (n === 1) return { x: 50, y: 53 }
@@ -108,39 +56,13 @@ function position(i: number, n: number): Point {
     y: (rows === 2 ? 34 : 25) + ((rows === 2 ? 41 : 59) * Math.floor(i / 3)) / (rows - 1),
   }
 }
-export function Pill({ value }: { value: Status }) {
+export function Pill({ value, text }: { value: Status; text?: string }) {
   return (
     <span className={'pill ' + value}>
       <i />
-      {statuses[value]}
+      {text || statuses[value]}
     </span>
   )
-}
-function path(a: Point, b: Point, w: number, h: number) {
-  const x = b.x - a.x,
-    y = b.y - a.y
-  const dx = Math.sign(x),
-    dy = Math.sign(y)
-  if (Math.abs(x) < w * 0.76) {
-    const ay = a.y + dy * (h / 2 - 2),
-      by = b.y - dy * (h / 2 - 3)
-    return {
-      d: `M ${a.x} ${ay} C ${a.x} ${(ay + by) / 2} ${b.x} ${(ay + by) / 2} ${b.x} ${by}`,
-      x: (a.x + b.x) / 2,
-      y: (ay + by) / 2,
-    }
-  }
-  const ax = a.x + dx * w * 0.32,
-    bx = b.x - dx * w * 0.32,
-    ay = a.y - h * 0.055,
-    by = b.y - h * 0.055
-  const mid = (ax + bx) / 2,
-    r = Math.min(24, Math.abs(ax - bx) * 0.4, Math.abs(ay - by) * 0.45)
-  const d =
-    Math.abs(y) < 25
-      ? `M ${ax} ${ay} L ${bx} ${by}`
-      : `M${ax} ${ay} H${mid - r * dx} Q${mid} ${ay} ${mid} ${ay + dy * r} V${by - dy * r} Q${mid} ${by} ${mid + r * dx} ${by} H${bx}`
-  return { x: mid, y: (ay + by) / 2, d }
 }
 export function Office({ p, act, open, ui, focusMode, toggleFocus }: Props) {
   const { prefs, theme, view: saveView } = ui
@@ -151,7 +73,9 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus }: Props) {
   const [size, setSize] = useState({ width: 960, height: 720 })
   const zoom = saved.zoom ?? 1
   const [menu, setMenu] = useState(false)
-  const show = new Set<string>(kinds.filter((k) => !saved.hiddenLayers?.includes(k)))
+  const [fit, setFit] = useState<boolean>()
+  const [picker, setPicker] = useState<string>()
+  const menuButton = useRef<HTMLButtonElement>(null)
   const [drag, setDrag] = useState<{ id: string; pos: Point } | null>(null)
   const [focus, setFocus] = useState('')
   const pointer = useRef<{ id: string; x: number; y: number; start: Point; moved: boolean } | null>(null)
@@ -167,16 +91,28 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus }: Props) {
   const width = Math.max(size.width, workers.length <= 1 ? 310 : workers.length === 2 ? 450 : 585)
   const height = Math.max(size.height, rows <= 2 ? 606 : rows * 365 + 120)
   const space = { width: Math.max(size.width, width * zoom), height: Math.max(size.height, height * zoom) }
-  const w = 198 * scale,
-    h = (prefs.labels === 'both' ? 213 : 194) * scale
+  const fitting = fit ?? (workers.length > 6 && saved.zoom === undefined)
+  const compact =
+    fitting && workers.length && (workers.length > 6 || width > size.width || height > size.height)
+      ? fittedRoom(size, workers.length, prefs.labels === 'both')
+      : undefined
+  const stage = compact?.space ?? space
+  const w = compact?.w ?? 198 * scale,
+    h = compact?.h ?? (prefs.labels === 'both' ? 215 : 194) * scale
   const coords = new Map<string, Point>()
   workers.forEach((worker, index) => {
-    const { x, y } = drag?.id === worker.id ? drag.pos : worker.pos || position(index, workers.length)
-    coords.set(worker.id, { x: (space.width * x) / 100, y: (space.height * y) / 100 })
+    const custom = drag?.id === worker.id ? drag.pos : worker.pos
+    if (compact && !custom) coords.set(worker.id, compact.position(index))
+    else {
+      const { x, y } = custom || position(index, workers.length)
+      coords.set(worker.id, {
+        x: clamp((stage.width * x) / 100, w / 2, stage.width - w / 2),
+        y: clamp((stage.height * y) / 100, h / 2, stage.height - h / 2 - (compact ? 68 : 0)),
+      })
+    }
   })
-  const paths = connections(p, show)
-    .filter((l) => coords.has(l.a) && coords.has(l.b) && show.has(l.kind))
-    .map((l) => ({ ...l, ...path(coords.get(l.a)!, coords.get(l.b)!, w, h) }))
+  const pairs = connections(p, saved.hiddenLayers)
+  const paths = routeLayout(pairs, coords, w, h, stage)
   function down(e: PointerEvent, id: string) {
     if (e.button !== 0) return
     const start = coords.get(id)!
@@ -194,8 +130,10 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus }: Props) {
     setDrag({
       id: a.id,
       pos: {
-        x: (clamp(a.start.x + dx, w / 2, space.width - w / 2) * 100) / space.width,
-        y: (clamp(a.start.y + dy, h / 2 + 10, space.height - h / 2 - 10) * 100) / space.height,
+        x: (clamp(a.start.x + dx, w / 2, stage.width - w / 2) * 100) / stage.width,
+        y:
+          (clamp(a.start.y + dy, h / 2 + 10, stage.height - h / 2 - (compact ? 68 : 10)) * 100) /
+          stage.height,
       },
     })
   }
@@ -209,71 +147,35 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus }: Props) {
   function changeZoom(z: number, fit = false) {
     const next = clamp(Math.round(z * 10) / 10, 0.7, 1.8)
     const el = view.current!,
-      left = (el.scrollLeft + size.width / 2) / space.width,
-      top = (el.scrollTop + size.height / 2) / space.height
-    saveView(p.id, { zoom: next })
+      left = (el.scrollLeft + size.width / 2) / stage.width,
+      top = (el.scrollTop + size.height / 2) / stage.height
+    setFit(fit)
+    saveView(p.id, { zoom: fit ? undefined : next })
     requestAnimationFrame(() => {
       el.scrollLeft = fit ? 0 : el.scrollWidth * left - size.width / 2
       el.scrollTop = fit ? 0 : el.scrollHeight * top - size.height / 2
     })
   }
-  const seen = useRef(new Set([...p.messages, ...p.tasks].map((m) => m.id)))
-  useEffect(() => {
-    for (const m of [...p.messages, ...p.tasks]) seen.current.add(m.id)
-  }, [p.messages, p.tasks])
   return (
-    <section className="office" data-room={room}>
+    <section
+      className="office"
+      data-room={room}
+      data-fit={compact ? 'true' : undefined}
+      data-narrow={compact?.narrow || undefined}
+      data-detail={compact?.detail}
+    >
       <div className="pan" ref={view} onClick={() => setMenu(false)}>
-        <div style={{ ...space, position: 'relative', overflow: 'hidden' }}>
+        <div style={{ ...stage, position: 'relative', overflow: 'hidden' }}>
           {room !== 'plain' && <OfficeArt key={room} night={room === 'night'} />}
-          <svg aria-hidden width="100%" height="100%" className="routes">
-            {paths.map((l) => (
-              <g key={l.id} opacity={focus && l.a !== focus && l.b !== focus ? 0.25 : 1}>
-                <path
-                  d={l.d}
-                  stroke={room === 'night' || (room === 'plain' && theme === 'dark') ? '#211f34' : '#fffbf5'}
-                  strokeWidth={5}
-                  opacity=".8"
-                />
-                <path
-                  d={l.d}
-                  stroke={colors[l.kind]}
-                  strokeDasharray={l.kind === 'handoff' ? '0' : l.kind === 'message' ? '6 7' : '2 6'}
-                  strokeWidth={2.3}
-                />
-                {prefs.motion && !seen.current.has(l.id) && l.kind !== 'dependency' && (
-                  <circle r={5} fill={colors[l.kind]}>
-                    <animateMotion path={l.d} dur="1s" repeatCount="1" />
-                  </circle>
-                )}
-              </g>
-            ))}
-          </svg>
-          {paths.map((l) => {
-            const Icon = icons[l.kind]
-            return (
-              <button
-                className="route"
-                key={l.id}
-                style={{
-                  left: l.x,
-                  top: l.y,
-                  color: colors[l.kind],
-                  opacity: focus && l.a !== focus && l.b !== focus ? 0.35 : 1,
-                }}
-                onClick={() =>
-                  open({
-                    kind: ['dependency', 'delegation'].includes(l.kind) ? 'task' : 'message',
-                    id: l.id.split('|')[0],
-                  })
-                }
-                title={l.description}
-                aria-label={l.description}
-              >
-                <Icon size={15} />
-              </button>
-            )
-          })}
+          <Routes
+            paths={paths}
+            p={p}
+            motion={prefs.motion}
+            dark={room === 'night' || (room === 'plain' && theme === 'dark')}
+            focus={focus}
+            open={open}
+            choose={setPicker}
+          />
           {!workers.length && (
             <div className="empty-office">
               <UserRoundPlus size={32} />
@@ -285,26 +187,37 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus }: Props) {
             </div>
           )}
           {workers.map((worker) => {
-            const s = status(p, worker),
-              t = assignment(p, worker)
+            const s = status(p, worker)
+            const t = worker.run
+              ? p.tasks.find((task) => task.id === worker.run?.task)
+              : assignment(p, worker)
             const pos = coords.get(worker.id)!
             const issue = p.issues.find((i) => i.worker === worker.id && !i.closed)
-            const waiting = t?.deps
-              .map((k) => p.tasks.find((x) => x.id === k && x.status !== 'completed'))
-              .filter(Boolean)[0]
-            const event = p.events.find((e) => e.worker === worker.id)
+            const waiting = waitHint(p, t)
+            const reason = waiting?.text
+            const event = p.events.find(
+              (e) =>
+                e.worker === worker.id &&
+                ['command', 'file', 'reply', 'message', 'handoff', 'question'].includes(e.kind),
+            )
             return (
               <div
                 key={worker.id}
                 className={'station' + (drag?.id === worker.id ? ' dragging' : '')}
-                style={{ left: pos.x, top: pos.y, transform: 'translate(-50%, -50%) scale(' + scale + ')' }}
+                style={{
+                  left: pos.x,
+                  top: pos.y,
+                  width: compact?.w,
+                  transform: 'translate(-50%, -50%) scale(' + (compact ? 1 : scale) + ')',
+                }}
                 onMouseEnter={() => setFocus(worker.id)}
                 onMouseLeave={() => setFocus('')}
               >
                 <button
                   className="select-agent"
                   aria-label={'Open ' + worker.name + ' · ' + worker.role}
-                  title={worker.role + ' · ' + (t?.title || 'No active task')}
+                  title={[worker.role, t?.title || 'No active task', reason].filter(Boolean).join(' · ')}
+                  aria-description={[statuses[s], t?.title, reason].filter(Boolean).join(' · ')}
                   onPointerDown={(e) => down(e, worker.id)}
                   onPointerMove={move}
                   onPointerUp={up}
@@ -317,18 +230,21 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus }: Props) {
                     pointer.current = null
                   }}
                 >
-                  <div className="desk">
+                  <div className="desk" style={{ width: compact?.deskWidth }}>
                     <Desk skin={worker.skin} pulse={prefs.motion ? event?.id : undefined} />
                   </div>
-                  <div className={'worker-tag ' + (issue ? 'attention' : '')}>
+                  <div
+                    style={{ height: compact?.tag }}
+                    className={'worker-tag ' + (issue ? 'attention' : '')}
+                  >
                     <div>
                       <strong>
-                        {worker.name}
+                        <span>{worker.name}</span>
                         {worker.lead && <Crown size={14} strokeWidth={2.2} />}
                       </strong>
-                      <Pill value={s} />
+                      <Pill value={s} text={s === 'waiting' && t?.waitReason ? 'Needs code' : undefined} />
                     </div>
-                    {prefs.labels === 'both' && <small>{worker.role}</small>}
+                    {prefs.labels === 'both' && !compact?.narrow && <small>{worker.role}</small>}
                     <span>
                       {prefs.labels === 'role'
                         ? worker.role
@@ -353,8 +269,9 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus }: Props) {
                 {waiting && !issue && (
                   <button
                     className="thought wait"
-                    title={'Waiting for ' + label(p, waiting.worker)}
-                    onClick={() => open({ kind: 'task', id: waiting.id })}
+                    title={reason}
+                    aria-label={reason}
+                    onClick={() => open(waiting.target)}
                   >
                     <Hourglass size={15} />
                   </button>
@@ -365,18 +282,19 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus }: Props) {
         </div>
       </div>
       <div className="zoom tools">
-        <button title="Zoom out" onClick={() => changeZoom(zoom - 0.1)} disabled={zoom <= 0.7}>
+        <button title="Zoom out" onClick={() => changeZoom(zoom - 0.1)} disabled={!!compact || zoom <= 0.7}>
           <Minus size={16} />
         </button>
         <button className="zoom-label" title="Reset zoom" onClick={() => changeZoom(1)}>
-          {Math.round(zoom * 100)}%
+          {compact ? 'Fit' : Math.round(zoom * 100) + '%'}
         </button>
-        <button title="Zoom in" onClick={() => changeZoom(zoom + 0.1)} disabled={zoom >= 1.8}>
+        <button title="Zoom in" onClick={() => changeZoom(compact ? 1 : zoom + 0.1)} disabled={zoom >= 1.8}>
           <Plus size={16} />
         </button>
         <b />
         <button
           title="Fit to view"
+          aria-pressed={!!compact}
           onClick={() => {
             changeZoom(1, true)
           }}
@@ -387,7 +305,16 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus }: Props) {
           {focusMode ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
         </button>
       </div>
-      <div className="tools layers">
+      <div
+        className="tools layers"
+        onKeyDown={(e) => {
+          if (menu && e.key === 'Escape') {
+            e.stopPropagation()
+            setMenu(false)
+            menuButton.current?.focus()
+          }
+        }}
+      >
         <button
           className="customize-office"
           aria-label="Customize workspace"
@@ -397,7 +324,13 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus }: Props) {
           <Settings2 size={16} />
         </button>
         <b />
-        <button className={menu ? 'picked' : ''} onClick={() => setMenu(!menu)} title="Connection settings">
+        <button
+          ref={menuButton}
+          aria-expanded={menu}
+          className={menu ? 'picked' : ''}
+          onClick={() => setMenu(!menu)}
+          title="Connection settings"
+        >
           <Network size={16} />
           <span>Connections</span>
         </button>
@@ -408,8 +341,9 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus }: Props) {
               return (
                 <button
                   key={k}
+                  aria-pressed={!saved.hiddenLayers?.includes(k)}
                   onClick={() => {
-                    const set = new Set(show)
+                    const set = new Set(kinds.filter((x) => !saved.hiddenLayers?.includes(x)))
                     if (set.has(k)) set.delete(k)
                     else set.add(k)
                     saveView(p.id, { hiddenLayers: kinds.filter((x) => !set.has(x)) })
@@ -417,11 +351,22 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus }: Props) {
                 >
                   <Icon size={16} color={colors[k]} />
                   {['Messages', 'Handoffs', 'Dependencies', 'Delegation'][i]}
-                  {show.has(k) && <Check size={15} />}
+                  {!saved.hiddenLayers?.includes(k) && <Check size={15} />}
                 </button>
               )
             })}
             <hr />
+            <button
+              disabled={!pairs.length}
+              aria-haspopup="dialog"
+              onClick={() => {
+                menuButton.current?.focus()
+                setMenu(false)
+                setPicker('*')
+              }}
+            >
+              <List size={15} /> All connections
+            </button>
             <button
               onClick={() => {
                 act('move', { reset: true }).catch(() => {})
@@ -434,6 +379,13 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus }: Props) {
           </div>
         )}
       </div>
+      {picker && (
+        <ConnectionPicker
+          pairs={picker === '*' ? pairs : pairs.filter((pair) => pair.key === picker)}
+          close={() => setPicker(undefined)}
+          open={open}
+        />
+      )}
     </section>
   )
 }

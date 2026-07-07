@@ -1,0 +1,173 @@
+.office .route > span {
+  position: absolute;
+  right: -5px;
+  top: -6px;
+  color: white;
+  background: #514570;
+  border: 1px solid white;
+  border-radius: 10px;
+  padding: 0 3px;
+  min-width: 16px;
+  font-size: 10px;
+  line-height: 15px;
+  font-weight: 650;
+}
+.office .layer-pop {
+  max-height: min(320px, 60dvh);
+  overflow-y: auto;
+}
+.office .layer-pop button[aria-pressed='false'] {
+  color: var(--secondary);
+}
+
+.office[data-fit] .select-agent {
+  gap: 4px;
+}
+.office[data-fit] .worker-tag {
+  gap: 3px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  justify-content: center;
+}
+.office[data-fit] .worker-tag strong {
+  font-size: 13px;
+}
+.office[data-fit] .worker-tag > span {
+  font-size: 12px;
+}
+.office[data-fit] .worker-tag small {
+  font-size: 11px;
+}
+.office[data-fit] .thought {
+  right: 4px;
+}
+.office[data-narrow] .worker-tag {
+  padding: 4px;
+  gap: 2px;
+  text-align: center;
+}
+.office[data-narrow] .worker-tag > div {
+  flex-direction: column;
+  gap: 2px;
+}
+.office[data-narrow] .worker-tag strong {
+  font-size: 12px;
+  max-width: 100%;
+  gap: 2px;
+}
+.office[data-narrow] .worker-tag > span {
+  font-size: 11px;
+}
+.office[data-narrow] .pill {
+  font-size: 10px;
+  padding: 3px 4px;
+  gap: 3px;
+}
+.office[data-narrow] .thought {
+  top: -5px;
+  right: -3px;
+  height: 24px;
+  width: 24px;
+  font-size: 13px;
+  line-height: 18px;
+}
+.office[data-detail='false'] .worker-tag > span {
+  display: none;
+}
+
+.office-links {
+  background: var(--surface);
+  color: var(--ink);
+  border: none;
+  border-radius: 15px;
+  width: min(386px, calc(100vw - 30px));
+  padding: 0;
+  box-shadow: 0 8px 50px #24203435;
+  overflow: hidden;
+}
+.office-links::backdrop {
+  background: #27253d36;
+}
+.office-links-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 9px 12px 9px 17px;
+  border-bottom: 1px solid var(--line);
+}
+.office-links-head svg,
+.office-links-head span {
+  color: var(--muted);
+}
+.office-links-head button {
+  margin-left: auto;
+}
+.office-links-list {
+  padding: 6px;
+  max-height: min(52dvh, 400px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.office-links-list p {
+  padding: 10px;
+}
+.office-links-list button {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  text-align: left;
+  border-radius: 9px;
+  padding: 10px;
+  gap: 11px;
+}
+.office-links-list button:hover,
+.office-links-list button:focus-visible {
+  background: var(--hover);
+}
+.office-links-list button > span {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.4;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.office-links-list button > span > span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.office-links-list small {
+  display: block;
+  margin: 2px 0;
+  color: var(--secondary);
+}
+.office-links-list button > svg:last-child {
+  color: var(--muted);
+}
+.office-traffic {
+  opacity: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .office-traffic {
+    animation: office-delivery 0.85s linear both;
+  }
+}
+@keyframes office-delivery {
+  0% {
+    offset-distance: 0%;
+    opacity: 0;
+  }
+  8%,
+  92% {
+    opacity: 1;
+  }
+  100% {
+    offset-distance: 100%;
+    opacity: 0;
+  }
+}
+.office .worker-tag strong > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

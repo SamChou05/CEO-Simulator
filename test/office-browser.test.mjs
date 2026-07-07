@@ -1,0 +1,294 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { build } from 'esbuild'
+import { chromium } from 'playwright'
+
+function project(id, count) {
+  const names = [
+    'Atlas',
+    'Kestrel',
+    'Willow',
+    'Nova',
+    'Iris',
+    'Brook',
+    'Orion',
+    'Pixel',
+    'Hazel',
+    'Echo',
+    'Sage',
+    'River',
+    'Ash',
+    'Parker',
+    'Sophie',
+  ]
+  const workers = names
+    .slice(0, count)
+    .map((name, i) => ({ id: 'w' + i, name, lead: i === 0, role: 'Engineer', skin: i % 5, chat: [] }))
+  const tasks = workers.map((w, i) => ({
+    worker: w.id,
+    id: 't' + i,
+    status: 'working',
+    title: 'Build ' + w.name,
+    deps: [],
+  }))
+  Object.assign(tasks[1], { status: 'waiting', deps: ['t0'] })
+  Object.assign(tasks[3], { status: 'waiting', deps: ['t1'] })
+  Object.assign(tasks[4], { status: 'waiting', deps: ['t0'] })
+  tasks[5].status = 'completed'
+  Object.assign(tasks[8], {
+    status: 'waiting',
+    deps: ['t5'],
+    codeDeps: ['t5'],
+    waitReason: 'Integrate Brook’s patch in this checkout.',
+  })
+  if (tasks[12]) tasks[12].parent = 't0'
+  const issues = [{ id: 'question', worker: 'w10', title: 'Approve release?', kind: 'question' }]
+  const messages = [
+    [0, 1],
+    [1, 0],
+    [0, 2],
+    [1, 7],
+    [3, 5],
+    [6, 8],
+    [7, 9],
+    [6, 10],
+    [8, 11],
+    [2, 5],
+    [11, 10],
+    [4, 7],
+  ].map(([a, b], i) => ({
+    id: 'm|' + i,
+    from: 'w' + a,
+    to: 'w' + b,
+    text: id + ' note ' + i,
+    state: i === 11 ? 'acted' : i % 2 ? 'received' : 'sent',
+    kind: [1, 4, 6].includes(i) ? 'handoff' : 'message',
+    dismissed: i === 10,
+  }))
+  return { id, workers, tasks, issues, messages, events: [] }
+}
+
+async function fixture(t) {
+  let browser
+  try {
+    browser = await chromium.launch()
+  } catch (error) {
+    if (!error.message.includes("Executable doesn't exist")) throw error
+    t.skip('Install Playwright Chromium for Office checks')
+    return
+  }
+  t.after(() => browser.close())
+  const result = await build({
+    stdin: {
+      loader: 'tsx',
+      resolveDir: fileURLToPath(new URL('..', import.meta.url)),
+      contents: `
+      import {createRoot} from 'react-dom/client'
+      import {flushSync} from 'react-dom'
+      import '@fontsource-variable/inter/index.css'
+      import './src/style.css'
+      import './src/workspace.css'
+      import './src/themes.css'
+      import {Office} from './src/Office'
+      import {useSettings} from './src/preferences'
+      const root=createRoot(document.getElementById('root'))
+      window.actions=[]
+      function App({p}) {
+        const ui=useSettings()
+        return <Office key={p.id} p={p} ui={ui} open={target=>window.actions.push([p.id,target])}
+          act={async (type,data)=>window.actions.push([type,data])} toggleFocus={()=>{}} focusMode={false}/>
+      }
+      window.render=p=>flushSync(()=>root.render(<App p={p}/>))
+    `,
+    },
+    loader: { '.woff2': 'dataurl' },
+    jsx: 'automatic',
+    bundle: true,
+    write: false,
+    outdir: 'memory',
+    define: { 'process.env.NODE_ENV': '"production"' },
+  })
+  const output = (ext) => result.outputFiles.find((f) => f.path.endsWith(ext)).text
+  const page = await browser.newPage()
+  page.setDefaultTimeout(3500)
+  const errors = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  const origin = 'http://127.0.0.1:49381/'
+  const body =
+    '<!doctype html><meta name="viewport" content="width=device-width"><style>' +
+    output('.css') +
+    '#root{display:flex;width:100%;height:100dvh}@media(min-width:1000px){#root{width:calc(100% - 516px);height:calc(100dvh - 67px)}}</style><body style="margin:0"><div id="root"></div><script>' +
+    output('.js') +
+    '</script>'
+  await page.route('**/*', (route) =>
+    route.request().url() === origin ? route.fulfill({ contentType: 'text/html', body }) : route.abort(),
+  )
+  await page.goto(origin)
+  const render = async (data) =>
+    page.evaluate(async (p) => {
+      window.render(p)
+      await document.fonts.ready
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    }, data)
+  return { page, render, errors }
+}
+
+test(
+  'dense Office keeps connection targets, waiting reasons and desk labels accessible at both viewport sizes',
+  { timeout: 30000 },
+  async (t) => {
+    const app = await fixture(t)
+    if (!app) return
+    const { page, render, errors } = app
+    const button = (name) => page.getByRole('button', { name })
+    const actions = () => page.evaluate(() => window.actions.splice(0))
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: width === 390 ? 783 : 900 })
+      for (const count of [12, 15]) {
+        const id = width + '-' + count
+        const p = project(id, count)
+        await render(p)
+        await page.getByTitle('Zoom in').click()
+        await page.getByTitle('Fit to view').click()
+        assert.equal(await page.locator('.station').count(), count)
+        assert.equal(await page.locator('.route').count(), count === 12 ? 13 : 14)
+        assert.equal(await page.locator('.routes circle').count(), 0)
+        const hidden = await page.evaluate(() => {
+          const blocked = []
+          const panel = document.querySelector('.pan').getBoundingClientRect()
+          for (const element of document.querySelectorAll('.worker-tag,.thought,.route')) {
+            const r = element.getBoundingClientRect()
+            const center = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
+            if (
+              r.left < panel.left ||
+              r.top < panel.top ||
+              r.right > panel.right ||
+              r.bottom > panel.bottom ||
+              !element.contains(center)
+            )
+              blocked.push(element.title || element.innerText)
+          }
+          return blocked
+        })
+        assert.deepEqual(hidden, [])
+        await button(/^Integrate Brook’s patch in this checkout.$/).click()
+        await button('Waiting for Atlas').first().click()
+        await button('Approve release?').click()
+        await button(/Open Willow/).click()
+        assert.deepEqual(await actions(), [
+          [id, { kind: 'task', id: 't8' }],
+          [id, { kind: 'task', id: 't0' }],
+          [id, { kind: 'issue', id: 'question' }],
+          [id, { kind: 'thread', id: 'w2' }],
+        ])
+        const pair = button(/3 connections/)
+        await pair.focus()
+        await page.keyboard.press('Enter')
+        const dialog = page.getByRole('dialog', { name: 'Office connections' })
+        await dialog.waitFor()
+        const text = await dialog.innerText()
+        assert.match(text, /Kestrel is waiting on Atlas/)
+        assert.match(text, /Handoff · Received/)
+        assert.match(text, /Message · Sent/)
+        await page.keyboard.press('Escape')
+        await dialog.waitFor({ state: 'hidden' })
+        assert.ok(await pair.evaluate((el) => el === document.activeElement))
+        await pair.click()
+        await dialog.getByRole('button', { name: /Handoff/ }).click()
+        await pair.click()
+        await dialog.getByRole('button', { name: /Dependency/ }).click()
+        await button(/Atlas → Willow/).click()
+        assert.deepEqual(await actions(), [
+          [id, { kind: 'message', id: 'm|1' }],
+          [id, { kind: 'task', id: 't1' }],
+          [id, { kind: 'message', id: 'm|2' }],
+        ])
+        await page.getByTitle('Connection settings').click()
+        await button('All connections').click()
+        const all = await dialog.innerText()
+        assert.ok(all.includes(id + ' note 11'))
+        assert.match(all, /Acted on/)
+        assert.ok(!all.includes(id + ' note 10'))
+        await page.keyboard.press('Escape')
+      }
+    }
+    assert.deepEqual(errors, [])
+  },
+)
+
+test(
+  'motion uses fresh traffic only and settings, dragging and repeated snapshots do not replay events',
+  { timeout: 25000 },
+  async (t) => {
+    const app = await fixture(t)
+    if (!app) return
+    const { page, render, errors } = app
+    await page.setViewportSize({ width: 1440, height: 900 })
+    const p = project('Garden', 12)
+    await render(p)
+    const desk = () =>
+      page
+        .locator('.desk canvas')
+        .first()
+        .evaluate((el) => el.toDataURL())
+    const rest = await desk()
+    p.events.unshift({ id: 'profile', worker: 'w0', kind: 'worker', text: 'Updated worker profile' })
+    await render(p)
+    await page.waitForTimeout(140)
+    assert.equal(await desk(), rest)
+    await page.getByTitle('Connection settings').click()
+    const layer = page.locator('.layer-pop').getByRole('button', { name: 'Dependencies' })
+    await layer.click()
+    assert.equal(await page.locator('.route[aria-haspopup=dialog]').innerText(), '2')
+    await layer.click()
+    await page.keyboard.press('Escape')
+    assert.equal(await page.locator('.routes circle').count(), 0)
+    // The SVG clock has already passed the end of any animation starting at zero.
+    await page.waitForTimeout(1010)
+    p.messages.unshift({
+      id: 'later',
+      from: 'w0',
+      to: 'w1',
+      kind: 'message',
+      state: 'sent',
+      text: 'Current question',
+    })
+    await render(p)
+    const marker = page.locator('.office-traffic')
+    const distance = await marker.evaluate((el) => {
+      const animation = el.getAnimations()[0]
+      animation.pause()
+      animation.currentTime = 50
+      const a = el.getBoundingClientRect()
+      animation.currentTime = 650
+      const b = el.getBoundingClientRect()
+      return Math.hypot(a.x - b.x, a.y - b.y)
+    })
+    assert.ok(distance > 30)
+    await marker.waitFor({ state: 'detached' })
+    await render(p)
+    assert.equal(await marker.count(), 0)
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    p.messages.unshift({
+      id: 'silent',
+      from: 'w1',
+      to: 'w0',
+      kind: 'handoff',
+      state: 'received',
+      text: 'New build',
+    })
+    await render(p)
+    assert.equal(await marker.count(), 0)
+    const box = await page.locator('.select-agent').first().boundingBox()
+    await page.mouse.move(box.x + 12, box.y + 30)
+    await page.mouse.down()
+    await page.mouse.move(box.x + 45, box.y + 60, { steps: 5 })
+    await page.mouse.up()
+    const actions = await page.evaluate(() => window.actions)
+    assert.equal(actions.length, 1)
+    assert.equal(actions[0][0], 'move')
+    assert.equal(actions[0][1].id, 'w0')
+    assert.deepEqual(errors, [])
+  },
+)
