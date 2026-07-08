@@ -81,10 +81,12 @@ async function mount(page) {
         const project = ${JSON.stringify(project)}
         const github = {kind:'github', worker:'second'}
         window.sent = []
-        function Fixture({changes}) {
+        function Fixture({changes, target}) {
           const [stack, setStack] = useState([])
           const open = panel => setStack(current => [...current, panel])
           const back = () => setStack(current => current.slice(0,-1))
+          const read = (type,data) => window.read({type,...data})
+          const openTask = id => open({kind:'task',id})
           const [created, add] = useState([])
           const p = {...project,...changes,workers:[...(changes.workers ?? project.workers), ...created]}
           async function submit(type, data) {
@@ -96,15 +98,17 @@ async function mount(page) {
           }
           return <>
             <div className="shade panel-github" style={{display: stack.length ? 'none':'flex'}}><div className="modal">
-              <GitHub p={p} panel={github} onOpenTask={id=>open({kind:'task',id})}
-                act={(type,data)=>window.read({type,...data})} open={open} close={()=>root.unmount()}/>
+              <GitHub p={p} panel={target === undefined ? github : {...github, github: target}} onOpenTask={openTask}
+                act={read} open={open} close={()=>root.unmount()}/>
             </div></div>
-            {stack.map((panel,i) => <div key={i} className="shade" style={{display:i===stack.length-1?'flex':'none'}}><div className="modal">
-              <Details p={p} panel={panel} parentPanel={stack[i-1] ?? github} act={submit} open={open} close={back}/>
+            {stack.map((panel,i) => <div key={i} className={'shade panel-'+panel.kind} style={{display:i===stack.length-1?'flex':'none'}}><div className="modal">
+              {panel.kind === 'github'
+                ? <GitHub p={p} panel={panel} act={read} onOpenTask={openTask} open={open} close={back}/>
+                : <Details p={p} panel={panel} parentPanel={stack[i-1] ?? github} act={submit} open={open} close={back}/>}
             </div></div>)}
           </>
         }
-        window.show = (changes = {}) => root.render(<StrictMode><Fixture changes={changes}/></StrictMode>)
+        window.show = (changes = {}, target) => root.render(<StrictMode><Fixture changes={changes} target={target}/></StrictMode>)
         window.show({demo:true})
       `,
     },
@@ -119,7 +123,7 @@ async function mount(page) {
   await page.addScriptTag({ content: output('.js') })
 }
 
-test('GitHub modal reads on demand, filters locally and hands off exactly the previewed context', async (t) => {
+async function offlinePage(t) {
   let browser
   try {
     browser = await chromium.launch()
@@ -130,11 +134,89 @@ test('GitHub modal reads on demand, filters locally and hands off exactly the pr
   t.after(() => browser.close())
   const page = await browser.newPage({ offline: true })
   page.setDefaultTimeout(4000)
-  const calls = [],
-    errors = []
+  const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
   page.on('request', (req) => errors.push(req.url()))
   await page.route('**/*', (route) => route.abort())
+  t.after(() => assert.deepEqual(errors, []))
+  return page
+}
+
+test('a saved task opens only its exact GitHub item after the host verifies the checkout origin', async (t) => {
+  const page = await offlinePage(t)
+  if (!page) return
+  const requests = []
+  const queries = []
+  let origin = 'fork/garden'
+  const link = { repo: 'Orchard/Garden', kind: 'pr', number: 4 }
+  const task = {
+    id: 'history',
+    title: 'Previous fix',
+    status: 'working',
+    at: 2,
+    worker: 'second',
+    context: 'Fully replaced the original context.',
+    github: link,
+  }
+  await page.exposeFunction('read', (action) => {
+    requests.push(action)
+    return githubAction(project, action, async (file, args) => {
+      if (file === 'git')
+        return { stdout: args.includes('rev-parse') ? project.cwd : 'git@github.com:' + origin }
+      queries.push(args)
+      const repository = { nameWithOwner: origin, issue, pullRequest: { ...pullRequest, state: 'MERGED' } }
+      return { stdout: JSON.stringify({ data: { repository } }) }
+    })
+  })
+  await mount(page)
+  const open = (target, tasks = [task]) =>
+    page.evaluate(({ target, tasks }) => window.show({ tasks }, target), { target, tasks })
+  const button = (name) => page.getByRole('button', { name })
+  const external = page.getByRole('link', { name: 'Open on GitHub' })
+  await open({ ...link, repo: 'https://example.invalid/not-an-origin' })
+  await page.getByText('Invalid GitHub link').waitFor()
+  assert.deepEqual(requests, [])
+  await open(link)
+  await page.getByText(/GitHub origin changed/).waitFor()
+  assert.deepEqual(requests, [{ type: 'githubDetail', ...link }])
+  assert.deepEqual(queries, [])
+  assert.equal(await external.count(), 0)
+  assert.equal(await button(/Previous fix|Draft task|Track locally/).count(), 0)
+
+  origin = repo
+  await button('Try again').click()
+  await button(/Previous fix.*Bo.*Working/).waitFor()
+  await page.getByText('Merged pull request').waitFor()
+  assert.equal(await external.getAttribute('href'), 'https://github.com/orchard/garden/pull/4')
+  assert.equal(queries.length, 1)
+  assert.deepEqual(queries[0].slice(-6), ['-f', 'owner=orchard', '-f', 'repo=garden', '-F', 'number=4'])
+  await button('Draft task').click()
+  await button('Draft separate task').waitFor()
+  await open(link, [
+    {
+      ...task,
+      github: null,
+      context: 'GitHub pull request #4 · Merged\nhttps://github.com/orchard/garden/pull/4',
+    },
+  ])
+  await button('Draft task').waitFor()
+  assert.equal(await button(/Previous fix/).count(), 0)
+  assert.equal(requests.length, 2)
+  origin = 'fork/garden'
+  await button('Refresh from GitHub').click()
+  await page.getByText(/GitHub origin changed/).waitFor()
+  assert.equal(queries.length, 1)
+  assert.equal(await button('Draft task').count(), 0)
+  assert.equal(await external.count(), 0)
+  assert.deepEqual(await page.evaluate(() => window.sent), [])
+  await button('Back to task').click()
+  await button('Back to task').waitFor({ state: 'hidden' })
+})
+
+test('GitHub modal reads on demand, filters locally and hands off exactly the previewed context', async (t) => {
+  const page = await offlinePage(t)
+  if (!page) return
+  const calls = []
   let authError = false,
     merged = false
   await page.exposeFunction('read', async (action) => {
@@ -217,13 +299,16 @@ test('GitHub modal reads on demand, filters locally and hands off exactly the pr
   const goal = page.locator('[name=title]')
   const taskContext = page.locator('[name=context]')
   const assignee = page.getByLabel('Assign to')
+  const checkbox = page.getByRole('checkbox', { name: /Link to orchard\/garden · PR #4/ })
   await goal.waitFor()
   assert.equal(await goal.inputValue(), '')
   assert.equal(await assignee.inputValue(), 'first')
   assert.equal(await taskContext.inputValue(), preview)
+  assert.ok(await checkbox.isChecked())
   assert.deepEqual(await page.evaluate(() => window.sent), [])
   await goal.fill('Reproduce the keyboard failure')
-  await taskContext.fill(preview + '\nKeep this local.')
+  const replacement = 'Check both dialogs with Escape and Tab.'
+  await taskContext.fill(replacement)
   await page.evaluate(() =>
     window.show({
       workers: [
@@ -242,7 +327,8 @@ test('GitHub modal reads on demand, filters locally and hands off exactly the pr
   assert.equal(sent.length, 1)
   assert.equal(sent[0].type, 'task')
   assert.equal(sent[0].data.worker, 'first')
-  assert.equal(sent[0].data.context, preview + '\nKeep this local.')
+  assert.equal(sent[0].data.context, replacement)
+  assert.deepEqual(sent[0].data.github, { repo, kind: 'pr', number: 4 })
   // A later project snapshot contains the saved, edited context. Navigate
   // through the same stacked task panel the user would open in Relay.
   await page.setViewportSize({ width: 360, height: 720 })
@@ -273,10 +359,28 @@ test('GitHub modal reads on demand, filters locally and hands off exactly the pr
   await press(/Reproduce the keyboard failure.*Ari.*Queued/)
   await page.getByRole('heading', { name: 'Task details' }).waitFor()
   await page.getByRole('heading', { name: task.title }).waitFor()
-  await press('Close')
-  await press('Previous tasks')
   assert.equal(calls.length, 3)
+  await press(/Open orchard\/garden · PR #4/)
+  await page.getByRole('heading', { name: /Restore focus in the picker/ }).waitFor()
+  assert.deepEqual(calls[3], { type: 'githubDetail', repo, kind: 'pr', number: 4 })
+  assert.equal(await owner.inputValue(), 'first')
+  await press('Back to task')
+  await page.getByRole('heading', { name: task.title }).waitFor()
   assert.deepEqual(await page.evaluate(() => window.sent), sent)
+  await press('Edit')
+  assert.ok(await checkbox.isChecked())
+  await checkbox.uncheck()
+  assert.equal(await taskContext.inputValue(), replacement)
+  await press('Save changes')
+  await press('Previous tasks')
+  assert.equal(calls.length, 4)
+  const edit = await page.evaluate(() => window.sent.at(-1))
+  assert.equal(edit.type, 'editTask')
+  assert.equal(edit.data.id, task.id)
+  assert.equal(edit.data.github, null)
+  assert.equal(edit.data.context, replacement)
+  await page.evaluate((tasks) => window.show({ tasks }), [{ ...task, ...edit.data }, ...history])
+  await button('Next tasks').waitFor({ state: 'hidden' })
   await press('Back to list')
   await search.fill('#3')
   await press(/Escape closes/)
@@ -284,15 +388,30 @@ test('GitHub modal reads on demand, filters locally and hands off exactly the pr
   assert.equal(await page.getByRole('region', { name: 'Related tasks' }).count(), 0)
   assert.equal(await page.locator('img').count(), 0)
   assert.ok(await page.locator('.modal').evaluate((el) => el.scrollWidth <= el.clientWidth))
-  await press('Back to list')
-  await search.clear()
-  assert.equal(calls.length, 4)
-  authError = true
-  await press('Refresh from GitHub')
-  await page.getByText(/gh auth login/).waitFor()
-  authError = false
-  await press('Try again')
-  await button(/Restore focus/).waitFor()
+  try {
+    await press('Back to list')
+    await search.clear()
+    assert.equal(await search.inputValue(), '', 'The issue search must be cleared before the retry')
+    assert.equal(calls.length, 5)
+    authError = true
+    await press('Refresh from GitHub')
+    await page.getByText(/gh auth login/).waitFor()
+    authError = false
+    await press('Try again')
+    await button(/Restore focus/).waitFor()
+  } catch (error) {
+    const state = await page
+      .evaluate(() => ({
+        search: document.querySelector('.gh-search input')?.value,
+        filters: Array.from(document.querySelectorAll('.gh-filters select'), (el) => el.value),
+        selected: document.querySelector('.gh-filters [aria-pressed="true"]')?.textContent,
+        focus: document.activeElement?.outerHTML.slice(0, 120),
+        view: document.querySelector('.gh-view')?.innerText.slice(0, 500),
+      }))
+      .catch(() => 'Page unavailable')
+    t.diagnostic('GitHub retry fixture ' + JSON.stringify({ calls, authError, state }))
+    throw error
+  }
   await page.getByLabel('GitHub state').selectOption('closed')
   await button(/Merged/).waitFor()
   merged = true
@@ -313,8 +432,25 @@ test('GitHub modal reads on demand, filters locally and hands off exactly the pr
   assert.equal(await assignee.inputValue(), 'new')
   assert.equal(await taskContext.inputValue(), mergedContext)
   assert.equal(await goal.inputValue(), '')
-  await press('Cancel')
+  assert.ok(await checkbox.isChecked())
+  await checkbox.uncheck()
+  assert.equal(await taskContext.inputValue(), mergedContext)
+  await goal.fill('Independent check')
+  await press('Assign task')
+  await button('Back to list').waitFor()
+  const unlinked = await page.evaluate(() => window.sent.at(-1))
+  assert.equal(unlinked.type, 'task')
+  assert.equal(unlinked.data.worker, 'new')
+  assert.equal(unlinked.data.github, null)
+  assert.equal(unlinked.data.context, mergedContext)
+  await page.evaluate((saved) => window.show({ workers: [], tasks: [saved] }), {
+    ...unlinked.data,
+    id: 'unlinked',
+    at: 2,
+    status: 'queued',
+  })
+  await button('Draft task').waitFor()
+  assert.equal(await page.getByRole('region', { name: 'Related tasks' }).count(), 0)
   await press('Close GitHub')
-  assert.equal(calls.length, 8)
-  assert.deepEqual(errors, [])
+  assert.equal(calls.length, 9)
 })

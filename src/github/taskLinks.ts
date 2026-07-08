@@ -6,7 +6,7 @@ type Target = Pick<Item, 'kind' | 'number'>
 // Match the source block emitted by draftContext. A title, branch or isolated
 // URL might just mention another item. Reject multiple sources to avoid
 // counting a pasted comparison against both repositories.
-function hasSource(context: string, repo: string, target: Target) {
+function hasLegacySource(context: string, repo: string, target: Target) {
   if (typeof context !== 'string' || context.length > 64 * 1024 || !context.includes('GitHub ')) return false
   const header = /(?:^|\n)GitHub (issue|pull request) #([1-9]\d{0,9}) · (Open|Closed|Draft|Merged)\r?\n/g
   const match = header.exec(context)
@@ -43,5 +43,17 @@ function hasSource(context: string, repo: string, target: Target) {
 // work and archived owners. Do not reorder Relay's queue in place.
 export function relatedTasks(tasks: readonly Task[] = [], repo: string, item: Target): Task[] {
   const origin = repo.toLowerCase()
-  return tasks.filter((task) => hasSource(task.context, origin, item)).sort((a, b) => b.at - a.at)
+  return tasks
+    .filter(({ github, context }) => {
+      // Only legacy tasks lack a reference. A removed link stays removed
+      // even when the original source block is still in the editable context.
+      if (github === undefined) return hasLegacySource(context, origin, item)
+      return (
+        typeof github?.repo === 'string' &&
+        github.repo.toLowerCase() === origin &&
+        github.kind === item.kind &&
+        github.number === item.number
+      )
+    })
+    .sort((a, b) => b.at - a.at)
 }

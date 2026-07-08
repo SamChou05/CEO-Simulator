@@ -1,5 +1,4 @@
-import { nextDelivery } from '../delivery.mjs'
-import { waiting } from '../scheduling.mjs'
+import { blockedByQuestion, nextDelivery } from '../delivery.mjs'
 import { hasUsageLimits, increaseMission, missionForRoot } from './missions.mjs'
 
 // Prefix keys because task and message IDs are user-supplied and may coincide.
@@ -176,10 +175,9 @@ export function usageWaits(p) {
       continue
     const m = p.demo ? undefined : nextDelivery(p, w.id)
     if (m?.id !== saved.message) continue
-    // Unanswered outbound questions block queued tasks but still allow incoming deliveries.
-    if (!m && waiting(p, w.id).length) continue
     const t = saved.task && p.tasks.find((x) => x.id === saved.task)
     if (saved.task && (t?.worker !== w.id || t.status !== 'queued')) continue
+    if (!m && (!t || blockedByQuestion(p, t))) continue
     if (!m && p.tasks.find((x) => x.worker === w.id && x.status === 'queued') !== t) continue
     const wait = currentWait(p, w, t, m)
     if (wait && (wait.workRoot ?? wait.root) === (saved.workRoot ?? saved.root)) waits.push(wait)

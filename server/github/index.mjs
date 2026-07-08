@@ -81,8 +81,8 @@ export async function githubAction(p, a, run = execute) {
   if (!p || p.demo || typeof p.cwd !== 'string' || !isAbsolute(p.cwd)) throw new Error(checkoutHint)
   const query = queryFor(a)
   const repo = await origin(p.cwd, run)
-  if (a.repo !== undefined && a.repo !== repo)
-    throw new Error('The GitHub origin changed. Refresh the list before choosing an item.')
+  if (a.repo !== undefined && (typeof a.repo !== 'string' || a.repo.toLowerCase() !== repo.toLowerCase()))
+    throw new Error('The GitHub origin changed. Check the project checkout and its origin before retrying.')
   const [owner, name] = repo.split('/')
   // `gh api graphql` uses POST for queries. Only static query operations are
   // allowed. No user-provided selection, endpoint, repository or CLI option.

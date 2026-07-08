@@ -146,6 +146,21 @@ test('invalid GitHub filters, item IDs and stale repository selections never rea
   assert.ok(calls.every((c) => c.file === 'git'))
 })
 
+test('a saved task can constrain the checkout origin but cannot select a remote', async () => {
+  const current = fixture({ repository: { pullRequest: pr } })
+  const ref = { ...detail, repo: 'EXAMPLE/RELAY.UI' }
+  const result = await current.read({ ...ref, owner: 'fork', cwd: '/other' })
+  queryOf(current.calls, 7)
+  assert.equal(result.repo, repo)
+  assert.equal(result.item.url, 'https://github.com/Example/relay.ui/pull/7')
+  const fork = fixture({ origin: 'git@github.com:fork/relay.ui.git' })
+  await assert.rejects(fork.read(ref), /origin changed/)
+  assert.deepEqual(
+    fork.calls.map(({ file }) => file),
+    ['git', 'git'],
+  )
+})
+
 test('GitHub rejects a moved checkout and ambiguous or untrusted origins before calling gh', async () => {
   const moved = fixture({ root: '/fixture' })
   await assert.rejects(moved.read(), /checkout|project|repository/i)

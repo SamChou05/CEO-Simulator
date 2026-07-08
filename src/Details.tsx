@@ -53,7 +53,7 @@ import Recovery from './recovery/Recovery'
 import { AttemptHistory } from './TaskEvidence'
 import { useTaskDraft } from './useTaskDraft'
 import { clearSentDraft, draftKey, useLocalText } from './localDrafts'
-import { assignment, by as byId, label as name } from './model'
+import { assignment, blocksWorker, by as byId, label as name } from './model'
 import type { DetailProps, Worker, Task, Issue, Message, Note, Panel, Log } from './types'
 import './details.css'
 
@@ -813,6 +813,7 @@ function TaskPanel() {
   )
   const copy = p.tasks.find((x) => x.id === panel.task)
   const source = t || copy
+  const github = t?.github || panel.github
   const draft = panel.reviewDraft
   const excerpt = !!(panel.file && panel.contextDraft && !draft && parentPanel?.kind !== 'git')
   const form = useTaskDraft(parentPanel, panel, {
@@ -820,6 +821,7 @@ function TaskPanel() {
     deps: t?.deps || [],
     codeDeps: t?.codeDeps || [],
     decisionRefs: t?.decisionRefs || [],
+    linked: !!github,
     delegate: false,
     content: {
       title:
@@ -860,6 +862,7 @@ function TaskPanel() {
       codeDeps: fields.getAll('codeDeps'),
       decisionRefs: form.decisionRefs,
       expectedDecisionRefs: t && acceptedRefs,
+      ...(github ? { github: form.linked ? github : null } : {}),
       review: fields.has('review'),
     }
     run(
@@ -984,6 +987,21 @@ function TaskPanel() {
                   </div>
                 </div>
               )}
+              {github && (
+                <label className="rd-check">
+                  <input
+                    type="checkbox"
+                    checked={form.linked}
+                    onChange={(e) => form.update({ linked: e.target.checked })}
+                  />
+                  <span className="rd-fill rd-stack rd-tight">
+                    <span>
+                      Link to {github.repo} · {github.kind === 'pr' ? 'PR' : 'Issue'} #{github.number}
+                    </span>
+                    <span className="rd-muted">Changing the link leaves your context text intact.</span>
+                  </span>
+                </label>
+              )}
               <label className="rd-field">
                 Context
                 <textarea
@@ -1090,6 +1108,17 @@ function TaskPanel() {
           <Status task={t} />
         </div>
         <h3 className="rd-title">{t.title}</h3>
+        {github && (
+          <button
+            className="rd-link rd-wrap"
+            type="button"
+            onClick={() => open({ kind: 'github', github, worker: t.worker })}
+          >
+            <GitBranch size={14} />
+            Open {github.repo} · {github.kind === 'pr' ? 'PR' : 'Issue'} #{github.number}
+            <ChevronRight size={14} />
+          </button>
+        )}
         {t.status === 'queued' && (
           <div className="rd-inline rd-wrap rd-box">
             <Clock3 size={15} />
@@ -1479,7 +1508,9 @@ function MessageDetail({ m }: { m: Message }) {
           <div className="rd-box rd-callout">Delivery needs review. Check the inbox before resending.</div>
         )}
         {m.dismissed ? (
-          <div className="rd-muted">This question is no longer waiting for an answer.</div>
+          <div className="rd-muted">
+            {question ? 'This question is no longer waiting for an answer.' : 'This delivery was dismissed.'}
+          </div>
         ) : m.result ? (
           <div className="rd-box rd-success">
             <Block label={question ? 'Answer' : 'Action taken'} text={m.result} />
@@ -1563,6 +1594,9 @@ function IssueDetail({ i }: { i: Issue }) {
   const [answers, setAnswers] = useState<Record<string, string>>({})
   const [acknowledged, setAcknowledged] = useState('')
   const changed = i.reviewChanges?.length ? JSON.stringify(i.reviewChanges) : ''
+  const held = i.kind === 'exchange' ? new Set(i.deliveries) : null
+  const questioning =
+    held && new Set(p.messages.filter((m) => held.has(m.id) && m.kind === 'question').map((m) => m.task))
   const t = p.tasks.find((t) => t.id === i.task)
   const affected = p.tasks.filter((other) => t && other.deps.includes(t.id) && !done(other))
   const permission = i.kind === 'permission',
@@ -1579,7 +1613,17 @@ function IssueDetail({ i }: { i: Issue }) {
           ? 'Decision needed'
           : 'Review needed'
   function resolve(answer: string) {
-    run('resolve', { id: i.id, answer, answers, reviewChanges: i.reviewChanges }, close)
+    run(
+      'resolve',
+      {
+        id: i.id,
+        answer,
+        answers,
+        reviewChanges: i.reviewChanges,
+        deliveries: held ? i.deliveries : undefined,
+      },
+      close,
+    )
   }
   return (
     <>
@@ -1647,6 +1691,30 @@ function IssueDetail({ i }: { i: Issue }) {
         {i.closed ? (
           <div className="rd-box rd-success">
             <Block label="Response" text={i.closed} />
+          </div>
+        ) : held ? (
+          <div className="rd-stack" key={JSON.stringify(i.deliveries)}>
+            {questioning && p.tasks.some((t) => questioning.has(t.id) && t.status === 'waiting') && (
+              <>
+                <p className="rd-copy">
+                  Stopping this exchange interrupts work waiting for these answers. You can resume each
+                  assignment separately.
+                </p>
+                {p.tasks
+                  .filter((t) => questioning.has(t.id) && t.status === 'waiting')
+                  .map((t) => (
+                    <TaskRow key={t.id} task={t} person />
+                  ))}
+              </>
+            )}
+            <div className="rd-inline rd-wrap">
+              <button className="rd-btn rd-fill" disabled={busy} onClick={() => resolve('Allow 6 more')}>
+                Allow 6 more
+              </button>
+              <button className="rd-primary rd-fill" disabled={busy} onClick={() => resolve('Stop exchange')}>
+                Stop exchange
+              </button>
+            </div>
           </div>
         ) : i.kind === 'review' ? (
           <div className="rd-stack">
@@ -2178,7 +2246,9 @@ function Thread({ w }: { w: Worker }) {
   const pinned = useRef(!panel.source)
   const tasks = p.tasks.filter((t) => t.worker === w.id)
   const queued = tasks.filter((t) => t.status === 'queued')
-  const issues = p.issues.filter((i) => !i.closed && i.worker === w.id)
+  const issues = p.issues
+    .filter((i) => !i.closed && i.worker === w.id)
+    .sort((a, b) => Number(blocksWorker(b)) - Number(blocksWorker(a)))
   const current = assignment(p, w)
   const teammate = p.messages.find(
     (m) => m.from === w.id && m.kind === 'question' && m.state !== 'acted' && !m.dismissed,
@@ -2199,7 +2269,7 @@ function Thread({ w }: { w: Worker }) {
       })),
   ].sort((a, b) => a.at - b.at)
   const tick = p.events.find((e) => e.worker === w.id)
-  const muted = !!issues.length && !running
+  const muted = !running && issues.some(blocksWorker)
   const transitioning = !!w.run && (!w.run.turn || w.run.checking || w.run.finishing || !!w.run.stop)
   const unavailable = !queueNext && (muted || transitioning)
   const waitingOn = w.run?.stop
@@ -2435,7 +2505,11 @@ function Thread({ w }: { w: Worker }) {
               const user = c.role === 'user',
                 peer = c.role === 'peer'
               const source = panel.source === c.id
-              const saved = p.notes.find((n) => n.source === c.id && n.worker === w.id)
+              const saved = p.notes.find(
+                (n) =>
+                  (n.source === c.id && n.worker === w.id) ||
+                  n.sources?.some((source) => source.worker === w.id && source.source === c.id),
+              )
               const m = peer ? byMessage.get(c.id) : undefined
               if (m && m.from === w.id)
                 return (

@@ -1,7 +1,14 @@
 import { waiting } from './scheduling.mjs'
+import { heldByPeerGuard } from './peer-guard.mjs'
 
 export const sent = (p, key) =>
   p.messages.filter((m) => m.to === key && m.state === 'sent' && !m.failed && !m.dismissed)
+
+// The asking assignment still needs its answer. While the exchange is
+// parked for review, let the same worker take unrelated work.
+export function blockedByQuestion(p, t) {
+  return waiting(p, t.worker).some((m) => m.task === t.id || !heldByPeerGuard(p, m))
+}
 
 // Only answers that resume the same assignment may share a turn. Preserve
 // chronological order even when a later answer represents the peer budget.
@@ -22,7 +29,7 @@ export function includesDelivery(record, message) {
 // dependency gate. They must never consume a standalone turn in that gap.
 export function nextDelivery(p, workerId) {
   const first = sent(p, workerId).findLast((m) => {
-    if (m.attempt) return false
+    if (m.attempt || heldByPeerGuard(p, m)) return false
     if (!m.resume) return true
     const t = p.tasks.find((x) => x.id === m.resume)
     return t?.worker === workerId && t.status === 'queued' && !t.waitReason

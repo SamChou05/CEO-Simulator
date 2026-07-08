@@ -1,4 +1,5 @@
 import { decisionWaitReason } from './decision-gates.mjs'
+import { peerGuardIssues } from './peer-guard.mjs'
 import { decisionAlerts, reviewChanges } from './project-notes.mjs'
 import { resolveTurnSettings } from './turn-settings.mjs'
 import { readRecovery } from './recovery/index.mjs'
@@ -60,5 +61,11 @@ export function presentProject({ calls, ...project }, modelDefaults) {
       reason: [decisionWaitReason(project, task), task.expected].filter(Boolean).join(' '),
     }
   })
-  return { ...project, workers, usage, issues: [...holds.values(), ...decisionAlerts(project), ...issues] }
+  const { peerGuards, peerGuardSequence, ...visible } = project
+  return {
+    ...visible,
+    workers,
+    usage,
+    issues: [...holds.values(), ...decisionAlerts(project), ...peerGuardIssues(project), ...issues],
+  }
 }

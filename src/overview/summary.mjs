@@ -15,6 +15,7 @@ const kinds = {
   dependency: 'Prerequisite',
   failed: 'Failed',
   interrupted: 'Interrupted',
+  exchange: 'Exchange paused',
   delivery: 'Delivery',
 }
 

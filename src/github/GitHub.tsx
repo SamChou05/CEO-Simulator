@@ -1,6 +1,7 @@
-import { useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { ChevronRight, ExternalLink, Eye, Search } from 'lucide-react'
-import type { DetailProps } from '../types'
+import { githubRef } from '../../server/github/ref.mjs'
+import type { DetailProps, GitHubRef } from '../types'
 import { elapsed } from '../model'
 import { matches, prFilters, stateOf, label, type Item, type List } from './model'
 import { Heading, ItemIcon, Notice, Signal, useRead } from './Shared'
@@ -67,8 +68,16 @@ function Tracker(props: GitHubProps) {
   const [selected, setSelected] = useState<Target>()
   const [tracked, setTracked] = useState(false)
   const previous = useRef<HTMLButtonElement>(null)
+  // Restore focus when React reveals the list. Waiting for the next frame
+  // can steal focus from a search edit that has already started.
+  useLayoutEffect(() => {
+    if (!selected) {
+      previous.current?.focus({ preventScroll: true })
+      previous.current = null
+    }
+  }, [selected])
   const { value, error, busy, at, reload } = useRead<List>(() => act('githubList', { state }))
-  const tracking = useWatches(p.id, value, busy)
+  const tracking = useWatches(p.id, value?.repo, value?.items, busy)
   // A detail read may have refreshed a tracked item since the list loaded.
   const items = (value?.items || [])
     .map<Item>((item) => {
@@ -231,18 +240,31 @@ function Tracker(props: GitHubProps) {
           tracking={tracking}
           repo={repo}
           selected={selected}
-          back={() => {
-            setSelected(undefined)
-            requestAnimationFrame(() => previous.current?.focus({ preventScroll: true }))
-          }}
+          back={() => setSelected(undefined)}
         />
       )}
     </>
   )
 }
 
+// A task may point outside the open results, including to an older or closed
+// item. The detail reader verifies the expected origin before querying gh.
+function LinkedItem({ target, ...props }: GitHubProps & { target: GitHubRef }) {
+  const tracking = useWatches(props.p.id, target.repo)
+  return <ItemDetail {...props} tracking={tracking} repo={target.repo} selected={target} back={props.close} />
+}
+
+function savedTarget(value: GitHubRef | undefined): GitHubRef | null | undefined {
+  try {
+    return githubRef(value)
+  } catch {
+    return null
+  }
+}
+
 export default function GitHub(props: GitHubProps) {
   const { p, close } = props
+  const target = savedTarget(props.panel.github)
   return (
     <section className="gh-view">
       {p.demo || !p.cwd ? (
@@ -253,6 +275,16 @@ export default function GitHub(props: GitHubProps) {
             message="Open a local repository with a GitHub.com origin to see issues and pull requests."
           />
         </>
+      ) : target === null ? (
+        <>
+          <Heading repo={p.name} close={close} />
+          <Notice
+            title="Invalid GitHub link"
+            message="Return to the task and check its source. No repository was queried."
+          />
+        </>
+      ) : target ? (
+        <LinkedItem key={JSON.stringify([p.id, target])} {...props} target={target} />
       ) : (
         <Tracker key={p.id} {...props} />
       )}

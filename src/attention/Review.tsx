@@ -53,6 +53,8 @@ const kinds: Record<string, string> = {
   interrupted: 'Interrupted',
   overlap: 'File conflict',
   dependency: 'Prerequisite',
+  'decision change': 'Decision changed',
+  exchange: 'Exchange paused',
   delivery: 'Delivery',
 }
 
