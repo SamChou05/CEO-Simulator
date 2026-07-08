@@ -83,9 +83,17 @@ export class Terminals {
   sessions = new Map()
   connections = new Set()
   closed = false
-  constructor(projects, launch = launchShell) {
+  constructor(projects, launch = launchShell, blocked = () => false) {
     this.projects = projects
     this.launch = launch
+    this.blocked = blocked
+  }
+  busy(cwd) {
+    // A checkout can be shared across projects. Stopping PTYs own it until exit.
+    for (const session of this.sessions.values()) {
+      if (session.scope.cwd === cwd && !session.exit) return true
+    }
+    return false
   }
   connect(project, worker, notify) {
     const scope = scopeFor(this.projects(), project, worker)
@@ -157,6 +165,12 @@ export class Terminals {
         throw new Error('This checkout no longer belongs to the project.')
       return dispatchBranches(scope.root, scope.cwd).get(scope.cwd)
     }
+    const checkAvailable = () => {
+      if (this.blocked(scope.cwd))
+        throw new Error(
+          'A task check is running in this checkout. Wait for it to finish before starting a terminal.',
+        )
+    }
     const refresh = async () => {
       const branch = validate()
       const catalog = await actionCatalog(scope.cwd)
@@ -177,6 +191,7 @@ export class Terminals {
           let action
           const branch = validate()
           if (message.fingerprint !== undefined) {
+            checkAvailable()
             const { actions } = await actionCatalog(scope.cwd)
             action = actions.find((a) => a.fingerprint === message.fingerprint)
             if (!action) throw new Error('This action changed. Refresh and review the new command.')
@@ -187,6 +202,8 @@ export class Terminals {
           const sessions = local()
           if (sessions.length >= 12 || this.sessions.size >= 48)
             throw new Error('Close an unused terminal before starting another.')
+          // A check can start during the catalog read. Keep this guard and registration synchronous.
+          checkAvailable()
           const pty = this.launch(scope.cwd, action, size)
           const s = new Session(scope, pty, action, changed)
           this.sessions.set(s.id, s)

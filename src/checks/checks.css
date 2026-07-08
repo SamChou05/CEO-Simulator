@@ -1,0 +1,68 @@
+.rd .tc-checks {
+  gap: 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tc-checks .rd-name svg {
+  color: var(--active);
+}
+.tc-scope {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 0;
+  font-size: 12px;
+}
+.tc-scope dt {
+  color: var(--secondary);
+}
+.tc-scope dd {
+  margin: 0;
+}
+.tc-checks code {
+  display: block;
+  font:
+    11.5px/1.55 ui-monospace,
+    'SFMono-Regular',
+    monospace;
+  font-variant-ligatures: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+.tc-commands {
+  background: var(--subtle);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.tc-commands > div {
+  padding: 7px 11px;
+}
+.tc-commands > div + div {
+  border-top: 1px solid var(--line);
+}
+.tc-checks .tc-commands code {
+  background: transparent;
+  padding: 0;
+}
+.tc-commands span {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--secondary);
+  font-size: 11.5px;
+  font-weight: 560;
+}
+.rd .tc-checks .tc-risk {
+  flex-direction: row;
+  align-items: flex-start;
+  padding: 9px 11px;
+  font-size: 12px;
+  border-radius: 8px;
+}
+.tc-risk svg {
+  margin-top: 2px;
+}
+.tc-start {
+  align-self: flex-end;
+}

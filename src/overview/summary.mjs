@@ -16,6 +16,7 @@ const kinds = {
   failed: 'Failed',
   interrupted: 'Interrupted',
   exchange: 'Exchange paused',
+  check: 'Check required',
   delivery: 'Delivery',
 }
 

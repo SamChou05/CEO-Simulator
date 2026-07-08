@@ -18,7 +18,8 @@ import {
 import type { Action, Panel, Project, Status } from './types'
 import { OfficeArt } from './OfficeArt'
 import { Desk } from './Avatar'
-import { status, assignment, statuses } from './model'
+import { status, currentTask, statuses, priorityIssue } from './model'
+import { isPermission } from './attention/signals.mjs'
 import { connections, kinds, waitHint } from './office/connections'
 import { type Point, clamp, fittedRoom, routeLayout } from './office/layout'
 import { ConnectionPicker, Routes, colors, icons } from './office/Routes'
@@ -188,11 +189,21 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus }: Props) {
           )}
           {workers.map((worker) => {
             const s = status(p, worker)
-            const t = worker.run
-              ? p.tasks.find((task) => task.id === worker.run?.task)
-              : assignment(p, worker)
+            const t = currentTask(p, worker)
+            const title = t?.title || (worker.run ? 'Reviewing message' : '')
             const pos = coords.get(worker.id)!
-            const issue = p.issues.find((i) => i.worker === worker.id && !i.closed)
+            const issues = p.issues.filter((i) => i.worker === worker.id && !i.closed)
+            const issue = priorityIssue(issues)
+            const review =
+              issue &&
+              [
+                worker.name,
+                isPermission(issue) ? 'Review permission' : 'Review',
+                issue.title,
+                issues.length > 1 && issues.length + ' open requests',
+              ]
+                .filter(Boolean)
+                .join(' · ')
             const waiting = waitHint(p, t)
             const reason = waiting?.text
             const event = p.events.find(
@@ -216,8 +227,8 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus }: Props) {
                 <button
                   className="select-agent"
                   aria-label={'Open ' + worker.name + ' · ' + worker.role}
-                  title={[worker.role, t?.title || 'No active task', reason].filter(Boolean).join(' · ')}
-                  aria-description={[statuses[s], t?.title, reason].filter(Boolean).join(' · ')}
+                  title={[worker.role, title || 'No active task', reason].filter(Boolean).join(' · ')}
+                  aria-description={[statuses[s], title, reason, issue?.title].filter(Boolean).join(' · ')}
                   onPointerDown={(e) => down(e, worker.id)}
                   onPointerMove={move}
                   onPointerUp={up}
@@ -248,29 +259,25 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus }: Props) {
                     <span>
                       {prefs.labels === 'role'
                         ? worker.role
-                        : t?.title ||
-                          (worker.run
-                            ? 'Reviewing message'
-                            : prefs.labels === 'both'
-                              ? 'No active task'
-                              : worker.role)}
+                        : title || (prefs.labels === 'both' ? 'No active task' : worker.role)}
                     </span>
                   </div>
                 </button>
                 {issue && (
                   <button
                     className="thought"
-                    aria-label={issue.title}
+                    aria-label={review}
+                    title={review}
                     onClick={() => open({ kind: 'issue', id: issue.id })}
                   >
-                    !
+                    {issues.length > 1 ? issues.length : '!'}
                   </button>
                 )}
                 {waiting && !issue && (
                   <button
                     className="thought wait"
                     title={reason}
-                    aria-label={reason}
+                    aria-label={worker.name + ' · ' + reason}
                     onClick={() => open(waiting.target)}
                   >
                     <Hourglass size={15} />

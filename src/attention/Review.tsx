@@ -55,6 +55,7 @@ const kinds: Record<string, string> = {
   dependency: 'Prerequisite',
   'decision change': 'Decision changed',
   exchange: 'Exchange paused',
+  check: 'Check required',
   delivery: 'Delivery',
 }
 

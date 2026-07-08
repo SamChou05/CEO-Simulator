@@ -1,3 +1,4 @@
+import { checkAlerts } from './checks/requirements.mjs'
 import { decisionWaitReason } from './decision-gates.mjs'
 import { peerGuardIssues } from './peer-guard.mjs'
 import { decisionAlerts, reviewChanges } from './project-notes.mjs'
@@ -66,6 +67,12 @@ export function presentProject({ calls, ...project }, modelDefaults) {
     ...visible,
     workers,
     usage,
-    issues: [...holds.values(), ...decisionAlerts(project), ...peerGuardIssues(project), ...issues],
+    issues: [
+      ...holds.values(),
+      ...decisionAlerts(project),
+      ...peerGuardIssues(project),
+      ...checkAlerts(project),
+      ...issues,
+    ],
   }
 }

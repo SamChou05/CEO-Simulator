@@ -51,9 +51,10 @@ import { TaskTemplates } from './TaskTemplates'
 import { TurnSettings } from './TurnSettings'
 import Recovery from './recovery/Recovery'
 import { AttemptHistory } from './TaskEvidence'
+import { TaskChecks } from './checks/TaskChecks'
 import { useTaskDraft } from './useTaskDraft'
 import { clearSentDraft, draftKey, useLocalText } from './localDrafts'
-import { assignment, blocksWorker, by as byId, label as name } from './model'
+import { assignment, blocksWorker, priorityIssue, currentTask, by as byId, label as name } from './model'
 import type { DetailProps, Worker, Task, Issue, Message, Note, Panel, Log } from './types'
 import './details.css'
 
@@ -797,12 +798,11 @@ function RecoveryOption({ task, message }: { task?: Task; message?: Message }) {
 }
 
 function TaskPanel() {
-  const { p, panel, parentPanel, run, open, close, busy } = usePanel()
+  const { p, panel, parentPanel, run, act, open, close, busy } = usePanel()
   const t = p.tasks.find((x) => x.id === panel.id)
   const parent = p.tasks.find((x) => x.id === (t?.parent || panel.source))
   const [edit, setEdit] = useState(!panel.id || panel.tab === 'edit')
-  const [moving, setMoving] = useState(false)
-  const [cancel, setCancel] = useState(false)
+  const [review, setReview] = useState<{ intent: 'move' | 'cancel'; target: string }>()
   // A diff can describe uncommitted files found in this checkout only.
   const fileOwner = byId(p, panel.worker)
   const people = p.workers.filter(
@@ -822,6 +822,8 @@ function TaskPanel() {
     codeDeps: t?.codeDeps || [],
     decisionRefs: t?.decisionRefs || [],
     linked: !!github,
+    requireCheck: !!source?.requireCheck,
+    checkGeneration: t?.checkGeneration ?? null,
     delegate: false,
     content: {
       title:
@@ -835,7 +837,7 @@ function TaskPanel() {
   const { worker, setWorker, content, setContent } = form
   const [acceptedRefs, setAcceptedRefs] = useState(t?.decisionRefs || [])
   if (panel.id && !t) return <Missing />
-  const needs = t && p.issues.find((i) => i.task === t.id && !i.closed && i.kind !== 'decision change')
+  const needs = t && priorityIssue(p.issues.filter((i) => i.task === t.id && blocksWorker(i)))
   const peers = p.messages.filter(
     (m) =>
       m.from === t?.worker &&
@@ -862,6 +864,7 @@ function TaskPanel() {
       codeDeps: fields.getAll('codeDeps'),
       decisionRefs: form.decisionRefs,
       expectedDecisionRefs: t && acceptedRefs,
+      ...(!p.demo && { requireCheck: form.requireCheck, expectedCheckGeneration: t && form.checkGeneration }),
       ...(github ? { github: form.linked ? github : null } : {}),
       review: fields.has('review'),
     }
@@ -1042,6 +1045,25 @@ function TaskPanel() {
                 />
                 <span>Ask me to review the result before marking this task complete</span>
               </label>
+              {!p.demo && (
+                <>
+                  <label className="rd-check">
+                    <input
+                      type="checkbox"
+                      name="requireCheck"
+                      checked={form.requireCheck}
+                      onChange={(e) => form.update({ requireCheck: e.target.checked })}
+                    />
+                    <span>Require a passing check before starting</span>
+                  </label>
+                  {form.requireCheck && (
+                    <span className="rd-muted">
+                      After saving, open the task or Inbox to review and run a command in the assigned agent’s
+                      clean Git checkout. Editing this task requires a fresh check.
+                    </span>
+                  )}
+                </>
+              )}
               <DecisionChooser
                 p={p}
                 selected={form.decisionRefs}
@@ -1073,7 +1095,23 @@ function TaskPanel() {
     )
   if (!t) return <Missing />
   const deps = p.tasks.filter((v) => t.deps.includes(v.id) && v.parent !== t.id)
-  const editable = !active(t) && !done(t)
+  const checking = t.checkRuns?.at(-1)?.status === 'running'
+  const turn = byId(p, t.worker)?.run
+  const target = {
+    id: t.id,
+    expectedWorker: t.worker,
+    expectedStatus: t.status,
+    expectedTurnId: turn?.task === t.id ? (turn.turn ?? null) : null,
+  }
+  const reviewed = JSON.stringify(target)
+  const changed = !!review && review.target !== reviewed
+  // A status change permanently invalidates an open confirmation, even if
+  // the same worker or queue position is restored in a later snapshot.
+  if (changed && review.target) setReview({ ...review, target: '' })
+  const moving = review?.intent === 'move' && !changed
+  const cancel = review?.intent === 'cancel' && !changed
+
+  const editable = !checking && !active(t) && !done(t)
   const queue = p.tasks.filter((x) => x.worker === t.worker && x.status === 'queued')
   return (
     <>
@@ -1091,7 +1129,11 @@ function TaskPanel() {
                 className="rd-btn rd-mini"
                 onClick={() => {
                   setAcceptedRefs(t.decisionRefs || [])
-                  form.update({ decisionRefs: t.decisionRefs || [] })
+                  form.update({
+                    decisionRefs: t.decisionRefs || [],
+                    requireCheck: !!t.requireCheck,
+                    checkGeneration: t.checkGeneration ?? null,
+                  })
                   setEdit(true)
                 }}
               >
@@ -1138,6 +1180,7 @@ function TaskPanel() {
           </div>
         )}
         {byId(p, t.worker) && <Checkout worker={byId(p, t.worker)!} />}
+        <TaskChecks p={p} task={t} act={act} focusRun={panel.tab === 'checks' ? panel.source : undefined} />
         <DecisionRequirements
           p={p}
           task={t}
@@ -1243,8 +1286,13 @@ function TaskPanel() {
               <ChevronRight size={14} />
             </button>
           ))}
-        {!done(t) && (
+        {!done(t) && !checking && (
           <div className="rd-stack">
+            {changed && (
+              <span role="status" className="rd-muted">
+                The assignment changed. Review it again.
+              </span>
+            )}
             {moving && (
               <div className="rd-box">
                 <label className="rd-field">
@@ -1264,7 +1312,7 @@ function TaskPanel() {
                 <button
                   className="rd-primary"
                   disabled={busy || !assigned || t.worker === worker}
-                  onClick={() => run('reassign', { id: t.id, worker }, close)}
+                  onClick={() => run('reassign', { ...target, worker }, close)}
                 >
                   Reassign task
                 </button>
@@ -1274,13 +1322,13 @@ function TaskPanel() {
               <div className="rd-box">
                 <span>Cancel this task? Changes already made will stay in the repository.</span>
                 <div className="rd-inline">
-                  <button className="rd-btn rd-mini" onClick={() => setCancel(false)}>
+                  <button className="rd-btn rd-mini" onClick={() => setReview(undefined)}>
                     Keep task
                   </button>
                   <button
                     className="rd-danger rd-mini"
                     disabled={busy}
-                    onClick={() => run('cancel', { id: t.id }, close)}
+                    onClick={() => run('cancel', target, close)}
                   >
                     Confirm cancellation
                   </button>
@@ -1289,7 +1337,10 @@ function TaskPanel() {
             ) : (
               <div className="rd-inline rd-wrap">
                 {people.length > 1 && (
-                  <button className="rd-btn rd-mini" onClick={() => setMoving(!moving)}>
+                  <button
+                    className="rd-btn rd-mini"
+                    onClick={() => setReview(moving ? undefined : { intent: 'move', target: reviewed })}
+                  >
                     {moving ? 'Keep assignee' : 'Reassign'}
                   </button>
                 )}
@@ -1297,13 +1348,16 @@ function TaskPanel() {
                   <button
                     className="rd-btn rd-mini"
                     disabled={busy}
-                    onClick={() => run('interrupt', { worker: t.worker }, close)}
+                    onClick={() => run('interrupt', { ...target, worker: t.worker }, close)}
                   >
                     <Square size={12} />
                     Interrupt
                   </button>
                 )}
-                <button className="rd-link rd-warn" onClick={() => setCancel(true)}>
+                <button
+                  className="rd-link rd-warn"
+                  onClick={() => setReview({ intent: 'cancel', target: reviewed })}
+                >
                   Cancel task
                 </button>
                 <span className="rd-fill" />
@@ -2246,10 +2300,8 @@ function Thread({ w }: { w: Worker }) {
   const pinned = useRef(!panel.source)
   const tasks = p.tasks.filter((t) => t.worker === w.id)
   const queued = tasks.filter((t) => t.status === 'queued')
-  const issues = p.issues
-    .filter((i) => !i.closed && i.worker === w.id)
-    .sort((a, b) => Number(blocksWorker(b)) - Number(blocksWorker(a)))
-  const current = assignment(p, w)
+  const issue = priorityIssue(p.issues.filter((i) => i.worker === w.id))
+  const current = currentTask(p, w)
   const teammate = p.messages.find(
     (m) => m.from === w.id && m.kind === 'question' && m.state !== 'acted' && !m.dismissed,
   )
@@ -2269,7 +2321,7 @@ function Thread({ w }: { w: Worker }) {
       })),
   ].sort((a, b) => a.at - b.at)
   const tick = p.events.find((e) => e.worker === w.id)
-  const muted = !running && issues.some(blocksWorker)
+  const muted = !running && !!issue && blocksWorker(issue)
   const transitioning = !!w.run && (!w.run.turn || w.run.checking || w.run.finishing || !!w.run.stop)
   const unavailable = !queueNext && (muted || transitioning)
   const waitingOn = w.run?.stop
@@ -2458,11 +2510,11 @@ function Thread({ w }: { w: Worker }) {
           </button>
         </div>
       )}
-      {!!issues.length && (
+      {issue && (
         <div className="rd-strip">
-          <button className="rd-row rd-callout" onClick={() => open({ kind: 'issue', id: issues[0].id })}>
+          <button className="rd-row rd-callout" onClick={() => open({ kind: 'issue', id: issue.id })}>
             <CircleAlert size={16} />
-            <span className="rd-fill">{issues[0].title}</span>
+            <span className="rd-fill">{issue.title}</span>
             <ChevronRight size={15} />
           </button>
         </div>
@@ -2597,7 +2649,7 @@ function Thread({ w }: { w: Worker }) {
                 </div>
               )
             })}
-            {w.run && !issues.length && (
+            {w.run && (!issue || !blocksWorker(issue)) && (
               <button
                 className="rd-link"
                 onClick={() => setTab('Activity')}
@@ -2785,7 +2837,7 @@ function Thread({ w }: { w: Worker }) {
                   className="rd-btn rd-mini"
                   type="button"
                   disabled={busy || transitioning}
-                  onClick={() => run('interrupt', { worker: w.id })}
+                  onClick={() => run('interrupt', { worker: w.id, expectedTurnId: w.run?.turn ?? null })}
                 >
                   <Square size={11} fill="currentColor" />
                   Interrupt

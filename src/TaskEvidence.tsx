@@ -66,6 +66,50 @@ function CompareRun({ attempt: a, open }: { attempt: Attempt; open: DetailProps[
 export function AttemptHistory({ p, open, attempts }: Props) {
   if (!attempts?.length) return null
   const recent = [...attempts].sort((a, b) => b.startedAt - a.startedAt)
+  function checkEvidence(attempt: Attempt) {
+    const id = attempt.checkRunId
+    if (!id) return null
+    // A retry or reassignment can change the task's latest run. Only show
+    // the historical record linked to this attempt, in its original scope.
+    const [task, other] = p.tasks.filter((t) =>
+      t.attempts?.some((a) => a.id === attempt.id && a.checkRunId === id),
+    )
+    const [run, duplicate] = task?.checkRuns?.filter((r) => r.id === id) || []
+    const ended = new Date(run?.endedAt ?? NaN)
+    if (
+      other ||
+      duplicate ||
+      !run ||
+      run.status !== 'passed' ||
+      (run.code !== undefined && run.code !== 0) ||
+      run.signal ||
+      run.worker !== attempt.worker ||
+      run.cwd !== attempt.cwd ||
+      !run.revision ||
+      (attempt.before?.revision && attempt.before.revision !== run.revision) ||
+      !Number.isFinite(ended.getTime())
+    )
+      return (
+        <span className="rd-muted" title={id}>
+          Check record unavailable
+        </span>
+      )
+    return (
+      <button
+        type="button"
+        className="rd-link"
+        title={'Open task check history · ' + run.revision + ' · ' + id}
+        onClick={() => open({ kind: 'task', id: task.id, tab: 'checks', source: id })}
+      >
+        <CheckCircle2 size={14} />
+        <span>
+          Passed {run.name} · {short(run.revision)} ·{' '}
+          <time dateTime={ended.toISOString()}>{when(ended.getTime())}</time>
+        </span>
+        <ChevronRight size={13} />
+      </button>
+    )
+  }
   return (
     <details className="rd-deps rd-evidence">
       <summary>
@@ -98,6 +142,7 @@ export function AttemptHistory({ p, open, attempts }: Props) {
           <GitState title="Before" value={a.before} />
           <GitState title="After" value={a.after} />
           {a.reason && <p>{a.reason}</p>}
+          {checkEvidence(a)}
           {(a.concurrent || a.shared) && (
             <p className="rd-muted rd-inline">
               <TriangleAlert size={14} />
