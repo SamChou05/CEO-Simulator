@@ -55,6 +55,7 @@ export type Attempt = {
   verified?: { task: string; revision: string }[]
 }
 export type Task = {
+  assignmentVersion?: string
   requireCheck?: boolean
   checkGeneration?: string
   checkRuns?: import('./checks/types').CheckRun[]

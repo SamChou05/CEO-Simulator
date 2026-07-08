@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { ChevronLeft, ChevronRight, Plus } from 'lucide-react'
-import { live, statuses } from '../model'
+import { statuses } from '../model'
 import type { Task, Worker } from '../types'
 import './related.css'
 
@@ -72,25 +72,18 @@ export function RelatedTasks({ tasks, workers, onOpenTask }: Links) {
 }
 
 type DraftActionProps = {
-  tasks: Task[]
+  count: number
   disabled: boolean
   owner?: Worker
   draft: () => void
 }
 
 // Reconfirm if the target owner or the set of outstanding assignments changes.
-export function DraftAction({ tasks, ...props }: DraftActionProps) {
-  const unfinished = tasks.filter(live)
-  const key = JSON.stringify([props.owner?.id, unfinished.map((t) => [t.id, t.worker])])
-  return <ConfirmDraft key={key} count={unfinished.length} {...props} />
+export function DraftAction({ scope, ...props }: DraftActionProps & { scope: string }) {
+  return <ConfirmDraft key={JSON.stringify([props.owner?.id, scope])} {...props} />
 }
 
-function ConfirmDraft({
-  count,
-  disabled,
-  owner,
-  draft,
-}: Omit<DraftActionProps, 'tasks'> & { count: number }) {
+function ConfirmDraft({ count, disabled, owner, draft }: DraftActionProps) {
   const [confirm, setConfirm] = useState(false)
   if (confirm && !disabled)
     return (

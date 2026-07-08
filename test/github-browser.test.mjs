@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { chromium } from 'playwright'
+import { Coordinator } from '../server/coordinator.mjs'
+import { id, makeProject, Store } from '../server/store.mjs'
 import { githubAction } from '../server/github/index.mjs'
 
 const project = {
@@ -91,6 +94,7 @@ async function mount(page) {
           const p = {...project,...changes,workers:[...(changes.workers ?? project.workers), ...created]}
           async function submit(type, data) {
             window.sent.push({type,data})
+            if(window.assign) return window.assign(type, data)
             if(type==='worker') {
               add([{...data, id:'new'}])
               return 'new'
@@ -123,16 +127,19 @@ async function mount(page) {
   await page.addScriptTag({ content: output('.js') })
 }
 
-async function offlinePage(t) {
-  let browser
-  try {
-    browser = await chromium.launch()
-  } catch (error) {
-    if (!error.message.includes("Executable doesn't exist")) throw error
-    return t.skip('Install Playwright Chromium for this browser test')
+async function offlinePage(t, context) {
+  if (!context) {
+    let browser
+    try {
+      browser = await chromium.launch()
+    } catch (error) {
+      if (!error.message.includes("Executable doesn't exist")) throw error
+      return t.skip('Install Playwright Chromium for this browser test')
+    }
+    t.after(() => browser.close())
+    context = await browser.newContext({ offline: true })
   }
-  t.after(() => browser.close())
-  const page = await browser.newPage({ offline: true })
+  const page = await context.newPage()
   page.setDefaultTimeout(4000)
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
@@ -141,6 +148,119 @@ async function offlinePage(t) {
   t.after(() => assert.deepEqual(errors, []))
   return page
 }
+
+test('two GitHub task forms must reconfirm new or reassigned work before dispatch', async (t) => {
+  const first = await offlinePage(t)
+  if (!first) return
+  const second = await offlinePage(t, first.context())
+  const store = new Store(':memory:')
+  t.after(() => store.close())
+  store.save({
+    ...makeProject(project.name, project.cwd, 'main'),
+    ...project,
+    paused: true,
+    workers: project.workers.map((worker) => ({ ...worker, chat: [] })),
+  })
+  const relay = new Coordinator(store, new EventEmitter())
+  const snapshot = () => relay.snapshot().projects[0]
+  const act = (type, data) => relay.action({ ...data, type, project: project.id, key: id() })
+  const link = { repo, kind: 'pr', number: 4 }
+  const render = (page) => page.evaluate(({ p, link }) => window.show(p, link), { p: snapshot(), link })
+  const reads = []
+  const rejected = []
+  const button = (page, name) => page.getByRole('button', { name })
+  for (const page of [first, second]) {
+    await page.exposeFunction('assign', async (type, data) => {
+      try {
+        return await act(type, data)
+      } catch (error) {
+        rejected.push(error.message)
+        throw error
+      }
+    })
+    await page.exposeFunction('read', (action) => {
+      reads.push(action)
+      return githubAction(project, action, async (file, args) => {
+        if (file === 'git')
+          return { stdout: args.includes('rev-parse') ? project.cwd : 'git@github.com:' + repo }
+        return { stdout: JSON.stringify({ data: { repository: { nameWithOwner: repo, pullRequest } } }) }
+      })
+    })
+    await mount(page)
+    await render(page)
+    await button(page, 'Draft task').click()
+    await page.locator('[name=title]').fill('Check keyboard focus')
+  }
+
+  await second.setViewportSize({ width: 360, height: 720 })
+  await second.evaluate(() => (document.documentElement.dataset.theme = 'dark'))
+  const context = second.locator('[name=context]')
+  await context.fill('Keep this edit across snapshots.')
+  await button(first, 'Assign task').click()
+  await button(first, 'Back to task').waitFor()
+  const [saved] = snapshot().tasks
+  assert.equal(saved.worker, 'second')
+  // A submit before the snapshot arrives still goes through the server guard.
+  const assign = button(second, 'Assign task')
+  await assign.click()
+  await second.getByRole('button', { name: 'Assign task', disabled: false }).waitFor()
+  assert.equal(rejected.length, 1)
+  assert.match(rejected[0], /Linked GitHub tasks changed/)
+  assert.equal(snapshot().tasks.length, 1)
+
+  await render(second)
+  const confirm = button(second, 'Confirm separate task')
+  const list = second.getByRole('list', { name: 'Unfinished GitHub tasks' })
+  await confirm.waitFor()
+  assert.match(await list.innerText(), /Check keyboard focus\s+Bo · Queued/)
+  assert.ok(await assign.isDisabled())
+  await second.locator('form.rd-form').evaluate((form) => form.requestSubmit())
+  assert.equal(await second.evaluate(() => window.sent.length), 1)
+  const checkbox = second.getByRole('checkbox', { name: /Link to orchard\/garden/ })
+  await checkbox.uncheck()
+  assert.ok(await assign.isEnabled())
+  await checkbox.check()
+  assert.ok(await assign.isDisabled())
+  await confirm.click()
+  assert.ok(await assign.isEnabled())
+
+  await act('reassign', { id: saved.id, worker: 'first' })
+  await render(second)
+  await confirm.waitFor()
+  assert.match(await list.innerText(), /Ari · Queued/)
+  assert.ok(await assign.isDisabled())
+  assert.equal(await context.inputValue(), 'Keep this edit across snapshots.')
+  await confirm.click()
+  assert.equal(snapshot().tasks.length, 1)
+  await assign.click()
+  await button(second, 'Back to task').waitFor()
+  assert.deepEqual(
+    snapshot().tasks.map((t) => [t.worker, t.status, t.github]),
+    [
+      ['first', 'queued', link],
+      ['second', 'queued', link],
+    ],
+  )
+
+  // Confirming at the item is sufficient if the snapshot is still current.
+  await render(first)
+  await first.getByRole('region', { name: 'Related tasks' }).waitFor()
+  await button(first, 'Draft task').click()
+  await button(first, 'Draft separate task').click()
+  await button(first, 'Assign task').waitFor()
+  assert.ok(await button(first, 'Assign task').isEnabled())
+  assert.equal(await button(first, 'Confirm separate task').count(), 0)
+  for (const task of snapshot().tasks) await act('cancel', { id: task.id, worker: task.worker })
+  await render(first)
+  const empty = button(first, 'Confirm updated list')
+  await empty.waitFor()
+  assert.ok(await button(first, 'Assign task').isDisabled())
+  await empty.click()
+  assert.ok(await button(first, 'Assign task').isEnabled())
+  assert.ok(snapshot().tasks.every((task) => task.status === 'cancelled'))
+  assert.equal(rejected.length, 1)
+  assert.deepEqual(reads, Array(2).fill({ type: 'githubDetail', ...link }))
+})
 
 test('a saved task opens only its exact GitHub item after the host verifies the checkout origin', async (t) => {
   const page = await offlinePage(t)

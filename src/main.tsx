@@ -75,7 +75,10 @@ const localReads = new Set([
   'readRecovery',
   'searchFiles',
 ])
-type Frame = Panel & { project: string }
+type Frame = Panel & { project: string; frameId: string }
+// Frames retain their identity when the stack evicts its oldest entry.
+// A hidden tool must not restart a read simply because its index changed.
+const frame = (panel: Panel, project: string): Frame => ({ ...panel, project, frameId: crypto.randomUUID() })
 async function request(type: string, project: string, data: Record<string, unknown> = {}) {
   const response = await fetch('/api/action', {
     method: 'POST',
@@ -264,7 +267,7 @@ function App() {
             notice.onclick = () => {
               window.focus()
               choose(project.id)
-              setPanels([{ kind: 'issue', project: project.id, id: i.id }])
+              setPanels([frame({ kind: 'issue', id: i.id }, project.id)])
               notice.close()
             }
           } catch {
@@ -352,13 +355,15 @@ function App() {
     }
   const act = actionFor(p.id)
   const go: Go = (panel, project = p) => {
-    setPanels([{ ...panel, project: project.id }])
+    setPanels([frame(panel, project.id)])
     if (project.id !== p.id && local && ['thread', 'brief'].includes(panel.kind)) choose(project.id)
     if (window.innerWidth < 1240) setFeed(false)
     if (window.innerWidth < 1010) setSidebar(false)
   }
-  const open = (panel: Panel) =>
-    setPanels((stack) => [...stack.slice(-8), { ...panel, project: contextual.id }])
+  const open = (panel: Panel) => {
+    const next = frame(panel, contextual.id)
+    setPanels((stack) => [...stack.slice(-8), next])
+  }
   const close = () => setPanels([])
   const choose = (id: string) => {
     setSelected(id)
@@ -503,7 +508,7 @@ function App() {
     const dock = drawer && docked && depth === panels.length
     return (
       <div
-        key={[index, panel.project, panel.kind, panel.id, panel.tab].join('-')}
+        key={panel.frameId}
         className={'shade ' + (drawer ? 'drawer ' : '') + (dock ? 'docked ' : '') + 'panel-' + panel.kind}
         style={{ display: depth === panels.length ? 'flex' : 'none' }}
         onMouseDown={(e) => {

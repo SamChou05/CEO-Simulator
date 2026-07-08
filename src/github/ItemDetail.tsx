@@ -2,7 +2,7 @@ import { useEffectEvent, useLayoutEffect, useMemo, useState, type ReactNode } fr
 import { ArrowLeft, ArrowRight, ExternalLink, GitBranch } from 'lucide-react'
 import type { GitHubProps } from './GitHub'
 import { DraftAction, RelatedTasks } from './RelatedTasks'
-import { relatedTasks } from './taskLinks'
+import { linkedTasks, type GitHubDraftPanel } from './taskLinks'
 import { draftContext, label, stateOf, type Detail, type Selection } from './model'
 import { Heading, ItemIcon, Notice, Signal, useRead } from './Shared'
 import { TrackingControls } from './Tracking'
@@ -137,7 +137,11 @@ function FollowUp({
   repo,
   onOpenTask,
 }: ItemProps & { item?: Detail }) {
-  const tasks = useMemo(() => relatedTasks(p.tasks, repo, selected), [p.tasks, repo, selected])
+  const github = useMemo(
+    () => ({ repo, kind: selected.kind, number: selected.number }),
+    [repo, selected.kind, selected.number],
+  )
+  const { tasks, unfinished, scope } = useMemo(() => linkedTasks(p, github), [p, github])
   const watch = tracking.find(selected)
   const people = p.workers.filter((w) => !w.archived)
   const [preview, setPreview] = useState(false)
@@ -215,17 +219,20 @@ function FollowUp({
           {preview ? 'Item details' : 'Preview context'}
         </button>
         <DraftAction
-          tasks={tasks}
+          scope={scope}
+          count={unfinished.length}
           owner={owner}
           disabled={needsOwner}
-          draft={() =>
-            open({
+          draft={() => {
+            const draft: GitHubDraftPanel = {
               kind: 'task',
               worker,
               contextDraft,
-              github: { repo, kind: item.kind, number: item.number },
-            })
-          }
+              github,
+              expectedGitHub: scope,
+            }
+            open(draft)
+          }}
         />
       </div>
     </>

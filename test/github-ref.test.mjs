@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events'
 import test from 'node:test'
 import { Coordinator } from '../server/coordinator.mjs'
 import { githubRef } from '../server/github/ref.mjs'
+import { assignmentState } from '../server/github/related.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
 
 const link = { repo: 'Example-1/relay.UI_v2', kind: 'pr', number: 7 }
@@ -79,31 +80,43 @@ test('GitHub references reject URLs, ambiguous paths and invalid owner or reposi
   )
 })
 
-test('Coordinator persists a task link across context edits and only allows removing it', async (t) => {
+const context = 'GitHub pull request #7 · Open\nhttps://github.com/' + link.repo + '/pull/7'
+const changed = /Linked GitHub tasks changed/
+
+function fixture(t, seed = []) {
   const store = new Store(':memory:')
   t.after(() => store.close())
   const project = makeProject('Garden', '/fixture', 'main')
   project.paused = true
-  project.workers.push({ id: 'ari', name: 'Ari', chat: [] })
+  project.workers.push({ id: 'ari', name: 'Ari', chat: [] }, { id: 'bea', name: 'Bea', chat: [] })
+  project.tasks.push(...seed)
   store.save(project)
-  const restore = () => new Coordinator(store, new EventEmitter())
-  let coordinator = restore()
+  let coordinator = new Coordinator(store, new EventEmitter())
+  const restore = () => {
+    coordinator = new Coordinator(store, new EventEmitter())
+  }
   const act = (type, data) =>
     coordinator.action({ type, key: id(), project: project.id, worker: 'ari', title: 'Check focus', ...data })
-  const tasks = () => coordinator.snapshot().projects[0].tasks
+  const snapshot = () => coordinator.snapshot().projects[0]
+  const tasks = () => snapshot().tasks
   const task = (key) => tasks().find((row) => row.id === key)
-  const context = 'GitHub pull request #7 · Open\nhttps://github.com/' + link.repo + '/pull/7'
+  const state = () => assignmentState(snapshot(), link)
+  return { act, restore, tasks, task, state }
+}
+
+test('Coordinator persists a task link across context edits and only allows removing it', async (t) => {
+  const { act, restore, tasks, task } = fixture(t)
 
   await assert.rejects(act('task', { github: { ...link, number: 0 } }), /Invalid GitHub reference/)
   assert.equal(tasks().length, 0)
   const plain = await act('task', { context })
   const linked = await act('task', { context, github: { ...link, body: 'private' } })
-  coordinator = restore()
+  restore()
   assert.equal(task(plain).github, null)
   assert.deepEqual(task(linked).github, link)
 
   await act('editTask', { id: linked, context: 'No source text' })
-  coordinator = restore()
+  restore()
   assert.equal(task(linked).context, 'No source text')
   assert.deepEqual(task(linked).github, link)
   for (const change of [{ repo: 'fork/relay.UI_v2' }, { kind: 'issue' }, { number: 8 }])
@@ -112,9 +125,57 @@ test('Coordinator persists a task link across context edits and only allows remo
   assert.equal(task(linked).context, 'No source text')
 
   await act('editTask', { id: linked, context, github: null })
-  coordinator = restore()
+  restore()
   assert.equal(task(linked).context, context)
   assert.equal(task(linked).github, null)
   await assert.rejects(act('editTask', { id: linked, github: link }), /GitHub link/)
   assert.ok(tasks().every((row) => row.status === 'queued' && row.github === null))
+})
+
+test('only one of two tabs can assign against the same GitHub confirmation', async (t) => {
+  const { act, restore, tasks, state } = fixture(t)
+  const expectedGitHub = state().scope
+  const attempts = [id(), id()].map((key) => ({ key, github: link, expectedGitHub }))
+  const results = await Promise.allSettled(attempts.map((draft) => act('task', draft)))
+  assert.equal(results.filter((result) => result.status === 'fulfilled').length, 1)
+  assert.match(results.find((result) => result.status === 'rejected').reason.message, changed)
+  const winner = attempts[results.findIndex((result) => result.status === 'fulfilled')]
+  restore()
+  assert.deepEqual(
+    tasks().map((row) => row.id),
+    [winner.key],
+  )
+  // An actual transport retry must still return the first result after reload.
+  assert.equal(await act('task', winner), winner.key)
+  await assert.rejects(act('task', { github: link }), changed)
+  assert.equal(tasks().length, 1)
+
+  const confirmed = state().scope
+  await act('task', { github: link, expectedGitHub: confirmed })
+  await assert.rejects(act('task', { github: link, expectedGitHub: confirmed }), changed)
+  assert.equal(tasks().length, 2)
+  assert.ok(tasks().every((row) => row.status === 'queued' && !Object.hasOwn(row, 'expectedGitHub')))
+})
+
+test('legacy reassignment and cancellation invalidate confirmation but deliberate unlinking is allowed', async (t) => {
+  const legacy = { id: id(), title: 'Original', context, worker: 'ari', status: 'queued', deps: [], at: 1 }
+  const { act, restore, task, state } = fixture(t, [legacy])
+  const initial = state().scope
+  await assert.rejects(act('task', { github: link }), changed)
+  await act('reassign', { id: legacy.id, worker: 'bea' })
+  await assert.rejects(act('task', { github: link, expectedGitHub: initial }), changed)
+  const moved = state().scope
+  await act('cancel', { id: legacy.id, worker: 'bea' })
+  await assert.rejects(act('task', { github: link, expectedGitHub: moved }), changed)
+  const replacement = await act('task', { github: link, worker: 'bea', expectedGitHub: state().scope })
+  // Same number of tasks and same assignee, but the outstanding task changed.
+  await assert.rejects(act('task', { github: link, expectedGitHub: moved }), changed)
+  const detached = await act('task', { github: null, context, expectedGitHub: moved })
+  restore()
+  assert.equal(task(detached).github, null)
+  assert.equal(task(detached).context, context)
+  assert.deepEqual(
+    state().unfinished.map((row) => row.id),
+    [replacement],
+  )
 })

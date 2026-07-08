@@ -8,6 +8,9 @@ type Draft = {
   deps: string[]
   codeDeps: string[]
   decisionRefs: DecisionRef[]
+  acceptedRefs: DecisionRef[]
+  assignmentVersion?: string
+  github?: Panel['github']
   linked: boolean
   requireCheck: boolean
   checkGeneration: string | null
@@ -44,5 +47,7 @@ export function useTaskDraft(parent: Panel | undefined, panel: Panel, initial: D
       if (code && include) codeDeps.push(task)
       return { ...current, deps, codeDeps }
     })
-  return { ...draft, update, select, setWorker, setContent }
+  // Reading a task is not the start of an edit session. Begin or reload
+  // from the latest *entire* assignment, leaving a live draft alone.
+  return { ...draft, reload: () => set(initial), update, select, setWorker, setContent }
 }

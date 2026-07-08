@@ -279,7 +279,9 @@ test('local GitHub tracking in an offline browser', async (t) => {
       await button('Draft separate task').waitFor()
       assert.deepEqual(await page.evaluate(() => window.drafts), [draft])
       await press('Draft separate task')
-      assert.deepEqual(await page.evaluate(() => window.drafts), [draft, draft])
+      const separate = await page.evaluate(() => window.drafts[1])
+      assert.notEqual(separate.expectedGitHub, draft.expectedGitHub)
+      assert.deepEqual(separate, { ...draft, expectedGitHub: separate.expectedGitHub })
       assert.deepEqual(calls, ['githubList', 'githubDetail', 'githubDetail'])
       assert.equal(await storage(), saved)
     },

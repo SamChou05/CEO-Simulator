@@ -1,0 +1,47 @@
+import { createHash } from 'node:crypto'
+
+// One entry per live task. Rebuild the small fields on every read because
+// prerequisites and decision references can change in place.
+const versions = new WeakMap()
+
+export function assignmentVersion(task) {
+  const { github } = task
+  const fields = JSON.stringify({
+    id: task.id,
+    worker: task.worker,
+    deps: task.deps ?? [],
+    codeDeps: task.codeDeps ?? [],
+    decisionRefs: (task.decisionRefs ?? []).map((ref) => [ref.id, ref.revision]),
+    // Omitting the key allows legacy context matching. Null explicitly unlinks.
+    github: github == null ? github : [github.repo, github.kind, github.number],
+    review: task.review ?? false,
+    requireCheck: task.requireCheck ?? false,
+    checkGeneration: task.checkGeneration ?? null,
+    parent: task.parent ?? null,
+  })
+  // Compare immutable strings directly to avoid copying or hashing long
+  // instructions on each snapshot. Never cache a mutable text value by identity.
+  const text = [task.title ?? '', task.expected ?? '', task.files ?? '', task.context ?? '']
+  const saved = versions.get(task)
+  if (saved?.fields === fields && text.every((value, i) => value === saved.text[i])) return saved.version
+
+  const hash = createHash('sha256').update(fields)
+  const strings = text.every((value) => typeof value === 'string')
+  if (strings) {
+    // Lengths frame each string in UTF-16 code units. Stream the exact units,
+    // including lone surrogates, without JSON-escaping the entire context.
+    hash.update(JSON.stringify(text.map((value) => value.length)))
+    for (const value of text) hash.update(value, 'utf16le')
+  } else {
+    hash.update(JSON.stringify({ text }))
+  }
+  const version = hash.digest('hex').slice(0, 32)
+  if (strings) versions.set(task, { fields, text, version })
+  return version
+}
+
+export function checkAssignmentVersion(task, action) {
+  const expected = action.expectedAssignmentVersion
+  if (expected !== undefined && expected !== assignmentVersion(task))
+    throw new Error('This assignment changed. Reopen it and review the latest details before continuing.')
+}
