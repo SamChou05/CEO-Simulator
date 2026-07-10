@@ -10,6 +10,7 @@ type Draft = {
   decisionRefs: DecisionRef[]
   acceptedRefs: DecisionRef[]
   assignmentVersion?: string
+  fileEvidence?: Panel['fileEvidence']
   github?: Panel['github']
   linked: boolean
   requireCheck: boolean
@@ -24,7 +25,14 @@ const drafts = new WeakMap<Panel, Map<string, Draft>>()
 export function useTaskDraft(parent: Panel | undefined, panel: Panel, initial: Draft) {
   const [key] = useState(() =>
     parent && !panel.id && (panel.contextDraft || panel.reviewDraft)
-      ? JSON.stringify([panel.worker, panel.file, panel.contextDraft, panel.reviewDraft, panel.github])
+      ? JSON.stringify([
+          panel.worker,
+          panel.file,
+          panel.contextDraft,
+          panel.reviewDraft,
+          panel.github,
+          panel.fileEvidence,
+        ])
       : '',
   )
   const [draft, set] = useState(() => (key && parent && drafts.get(parent)?.get(key)) || initial)
@@ -49,5 +57,5 @@ export function useTaskDraft(parent: Panel | undefined, panel: Panel, initial: D
     })
   // Reading a task is not the start of an edit session. Begin or reload
   // from the latest *entire* assignment, leaving a live draft alone.
-  return { ...draft, reload: () => set(initial), update, select, setWorker, setContent }
+  return { ...draft, draft, reload: () => set(initial), update, select, setWorker, setContent }
 }

@@ -15,6 +15,7 @@ import {
   CircleAlert,
   CircleX,
   Clock3,
+  Mail,
   Activity,
   MessagesSquare,
   Bell,
@@ -23,6 +24,7 @@ import {
 import { Avatar } from './Avatar'
 import { Pill } from './Office'
 import { deliveryLabel, deliveryState } from './messageDelivery'
+import { useUnreadReplies } from './office/unread'
 import { EventRow, Face } from './EventRow'
 import { Overview } from './overview/Overview'
 import { blocksWorker, currentTask, label, elapsed, status, statuses, live, priorityIssue } from './model'
@@ -244,29 +246,35 @@ function MessageItem({ p, m, go }: { p: Project; m: Message; go: Go }) {
     </button>
   )
 }
-function threadSummary(p: Project, w: Worker) {
+function threadSummary(p: Project, w: Worker, unread: boolean) {
   const t = currentTask(p, w)
   const issue = priorityIssue(p.issues.filter((i) => i.worker === w.id))
   const blocker = issue && blocksWorker(issue) ? issue : undefined
   const why = blocker?.title || (t && waitingOn(p, t))
   const state = status(p, w)
   const title = t?.title || (w.run ? 'Reviewing message' : '+ Assign a task')
-  return { w, t, why, title, state, blocker }
+  return { w, t, why, title, state, blocker, unread }
 }
 function ThreadItem({ p, entry, go }: { p: Project; entry: ReturnType<typeof threadSummary>; go: Go }) {
-  const { w, t, why, title, state, blocker } = entry
+  const { w, t, why, title, state, blocker, unread } = entry
+  const reply = unread ? 'New reply' : undefined
+  const marker = unread && <Mail className="reply-marker" size={13} strokeWidth={2.5} aria-hidden />
   if (w.archived)
     return (
       <div className="record thread-item">
         <button
           className="inline archived-thread"
           aria-label={'Open archived thread · ' + w.name}
-          aria-description={w.role}
+          title={reply}
+          aria-description={[reply, w.role].filter(Boolean).join(' · ')}
           onClick={() => go({ kind: 'thread', id: w.id }, p)}
         >
           <Avatar skin={w.skin} size={38} />
           <div className="grow">
-            <strong>{w.name}</strong>
+            <strong>
+              {marker}
+              {w.name}
+            </strong>
             <small>{w.role}</small>
           </div>
           <span className="pill">Archived</span>
@@ -280,12 +288,14 @@ function ThreadItem({ p, entry, go }: { p: Project; entry: ReturnType<typeof thr
     <div className="record thread-item">
       <button
         className="inline"
-        aria-description={[statuses[state], title, why].filter(Boolean).join(' · ')}
+        title={reply}
+        aria-description={[statuses[state], reply, title, why].filter(Boolean).join(' · ')}
         onClick={() => go({ kind: 'thread', id: w.id }, p)}
       >
         <Avatar skin={w.skin} size={38} />
         <div>
           <strong>
+            {marker}
             {w.name} {w.lead && <Crown size={13} />}
           </strong>
           <small>{w.role}</small>
@@ -351,6 +361,7 @@ export function Work({
   history: Record<string, Log[]>
 }) {
   const [agent, setAgent] = useState('')
+  const unread = useUnreadReplies(page === 'list' ? p : undefined)
   const [query, setQuery] = useState('')
   const [selection, setSelection] = useState(page === 'list' ? p.id : 'all')
   const [filter, setFilter] = useState(page === 'inbox' ? 'Open' : page === 'list' ? 'Active' : 'All')
@@ -388,12 +399,13 @@ export function Work({
     if (page === 'list')
       return (filter === 'Archived' ? p.workers : arrange(p, ui.prefs))
         .filter((w) => !!w.archived === (filter === 'Archived'))
-        .map((w) => threadSummary(p, w))
-        .filter(({ w, title, state, why, blocker }) =>
-          w.archived
-            ? matches(w.name, w.role, 'Archived')
-            : matches(w.name, w.role, title, statuses[state], why, blocker?.kind),
-        )
+        .map((w) => threadSummary(p, w, unread.has(w.id)))
+        .filter(({ w, title, state, why, blocker, unread }) => {
+          const reply = unread ? 'New reply unread' : undefined
+          return w.archived
+            ? matches(w.name, w.role, 'Archived', reply)
+            : matches(w.name, w.role, title, statuses[state], why, blocker?.kind, reply)
+        })
         .map((entry) => <ThreadItem key={entry.w.id} entry={entry} p={p} go={go} />)
     if (page === 'inbox')
       return set

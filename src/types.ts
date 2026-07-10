@@ -175,6 +175,7 @@ export type Snapshot = {
   projects: Project[]
 }
 export type Panel = {
+  fileEvidence?: import('./files/provenance').FileEvidence
   github?: GitHubRef
   onWorkerCreated?: (id: string) => void
   kind: string
@@ -190,6 +191,7 @@ export type Panel = {
 }
 export type Action = (type: string, data?: Record<string, unknown>) => Promise<any>
 export type DetailProps = {
+  foreground?: boolean
   parentPanel?: Panel
   p: Project
   snapshot?: Snapshot

@@ -165,7 +165,7 @@ test('multiple decision waits collapse per root while capacity alone requires no
   assert.equal(decision.root.turns, 8)
 })
 
-test('completed work stops highlighting unless a descendant or undelivered message remains', () => {
+test('completed work stops highlighting unless a descendant or pending delivery can use a turn', () => {
   const { p, usage } = fixture()
   p.workers.forEach((w) => (w.run = null))
   usage.workers.forEach((w) => (w.active = false))
@@ -188,6 +188,35 @@ test('completed work stops highlighting unless a descendant or undelivered messa
     p.messages = [{ ...pending, ...change }]
     assert.equal(highlighted(), false)
   }
+})
+
+test('deferred context and in-flight steering do not keep a completed sender in budget progress', () => {
+  const { p, usage } = fixture()
+  p.tasks = [task('launch', 'completed', 'Lead'), task('other', 'working', 'API')]
+  p.workers[3].run = null
+  usage.workers[3].active = false
+  p.workers[2].run = { task: 'other', key: 'recipient-run', turn: 'one' }
+  const finding = { id: 'note', state: 'sent', from: 'Lead', to: 'API', usageRoot: 'task:launch' }
+  usage.roots = [taskRoot('launch', 1), taskRoot('other', 1)]
+  const visible = () =>
+    budgetProgress(p, usage)
+      .filter((r) => r.highlight)
+      .map((r) => r.root.task)
+  for (const turns of [1, 2]) {
+    usage.limits.turns = turns
+    for (const delivery of [{ defer: true }, { attempt: 'recipient-run' }]) {
+      p.messages = [{ ...finding, ...delivery }]
+      assert.deepEqual(visible(), ['other'])
+      assert.equal(budgetProgress(p, usage).length, 2)
+      p.messages.push({ ...finding, id: 'immediate', to: 'QA' })
+      assert.deepEqual(visible(), ['launch', 'other'])
+    }
+  }
+  // A dedicated delivery still owns a turn while confirmation is pending.
+  p.messages = [{ ...finding, attempt: 'delivery-run', to: 'QA' }]
+  p.workers[3].run = { delivery: finding.id, key: 'delivery-run' }
+  usage.workers[3].active = true
+  assert.deepEqual(visible(), ['launch', 'other'])
 })
 
 test('priority is stable within decisions, live warnings, active work and historical rows', () => {

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -65,7 +66,13 @@ test('source drafts keep checkout scope and reject stale search and preview text
   page.on('pageerror', (error) => errors.push(error.message))
   page.setDefaultTimeout(5000)
   await page.exposeFunction('action', (type, args) => filesAction(project, { type, ...args }))
-  await page.setContent('<div class="shade panel-files"><div class="modal"></div></div>')
+  // Give Web Crypto a secure origin without contacting a server.
+  const origin = 'http://127.0.0.1:49197/'
+  const body = '<!doctype html><div class="shade panel-files"><div class="modal"></div></div>'
+  await page.route('**/*', (route) =>
+    route.request().url() === origin ? route.fulfill({ contentType: 'text/html', body }) : route.abort(),
+  )
+  await page.goto(origin)
   const bundled = (ext) => outputFiles.find((file) => file.path.endsWith(ext)).text
   await page.addStyleTag({ content: bundled('.css') })
   await page.addScriptTag({ content: bundled('.js') })
@@ -89,6 +96,15 @@ test('source drafts keep checkout scope and reject stale search and preview text
     assert.equal(panel.worker, worker)
     assert.equal(panel.file, path)
     assert.equal(panel.contextDraft, 'Source excerpt from ' + path + '#L2\n~~~\nmarker: ' + value + '\n~~~')
+    const digest = createHash('sha256')
+      .update('marker: ' + value)
+      .digest('hex')
+    assert.deepEqual(panel.fileEvidence, {
+      project: project.id,
+      worker: worker === 'solo' ? 'solo' : '',
+      cwd: worker === 'solo' ? linked : cwd,
+      ranges: [{ path, start: 2, end: 2, digest }],
+    })
   }
   await page.evaluate((p) => window.show(p, 'missing'), project)
   await page.getByText(/Choose an agent in this project/).waitFor()
@@ -118,6 +134,27 @@ test('source drafts keep checkout scope and reject stale search and preview text
   write(linked, 'edited again')
   await click('New task')
   await page.getByText(/changed or is unavailable/).waitFor()
+  assert.deepEqual(await page.evaluate(() => window.drafts), [])
+
+  // A hash computed for one project must not open a task in its successor.
+  await click('Try again')
+  await click('Line 2')
+  await page.evaluate(() => {
+    const digest = crypto.subtle.digest.bind(crypto.subtle)
+    crypto.subtle.digest = async (...args) => {
+      const hash = await digest(...args)
+      await new Promise((resolve) => {
+        window.releaseDigest = resolve
+      })
+      return hash
+    }
+  })
+  await click('New task')
+  await page.waitForFunction(() => !!window.releaseDigest)
+  await page.evaluate((p) => window.show({ ...p, id: 'other' }, 'first'), project)
+  await button('Search').waitFor()
+  await page.evaluate(() => window.releaseDigest())
+  await click('Search')
   assert.deepEqual(await page.evaluate(() => window.drafts), [])
   assert.deepEqual(errors, [])
 })

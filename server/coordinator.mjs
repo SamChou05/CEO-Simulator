@@ -790,7 +790,8 @@ export class Coordinator {
     try {
       const proof = t?.codeDeps?.length && (await verifyHandoff(p, t, cwd))
       if (w.run !== r) return
-      if (proof?.reason || p.paused) return this.deferStart(p, w, t, messages, proof?.reason)
+      if (proof?.reason || p.paused || !this.client.online || !this.client.signedIn)
+        return this.deferStart(p, w, t, messages, proof?.reason)
       const fresh = !w.codex
       await this.bind(p, w)
       if (w.run !== r) return
@@ -802,8 +803,12 @@ export class Coordinator {
         t.checkReason = checked.reason || 'The checkout changed before dispatch. Run the check again.'
         return this.deferStart(p, w, t, messages)
       }
+      // A user can sign out while checkout verification is pending.
+      // Recheck before reserving messages, spending usage or submitting.
       if (
         p.paused ||
+        !this.client.online ||
+        !this.client.signedIn ||
         messages.some((item) => item.dismissed) ||
         (t?.decisionRefs?.length && decisionWaitReason(p, t)) ||
         !canStartTurn(p, w)

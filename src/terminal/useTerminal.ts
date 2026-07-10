@@ -28,7 +28,27 @@ type Packet =
   | { type: 'removed'; id: string }
   | { type: 'error'; message: string }
 type Send = (packet: Record<string, unknown>) => void
+
+// Only the server-confirmed ID belongs in this tab's storage. An empty string
+// means stay detached, while an absent key is a first visit to this scope.
 const preferred = new Map<string, string>()
+function preference(key: string) {
+  if (preferred.has(key)) return preferred.get(key)
+  try {
+    return sessionStorage.getItem(key) ?? undefined
+  } catch {
+    return ''
+  }
+}
+
+function remember(key: string, id: string) {
+  preferred.set(key, id)
+  try {
+    sessionStorage.setItem(key, id)
+  } catch {
+    // Keep the in-memory choice when storage is unavailable.
+  }
+}
 
 export function useTerminal(project: string, worker: string, initialSession?: string | null) {
   const host = useRef<HTMLDivElement>(null)
@@ -43,12 +63,14 @@ export function useTerminal(project: string, worker: string, initialSession?: st
   const display = useRef<Terminal | null>(null)
   useEffect(() => {
     const search = new URLSearchParams({ project, worker }).toString()
+    const key = 'relay.terminal.selection.v1.' + search
     const url = 'ws://' + location.host + '/api/terminal?' + search
     const el = host.current!
     const term = new Terminal({
       fontFamily: '"SF Mono", Menlo, Consolas, monospace',
       fontSize: 13,
       scrollback: 5000,
+      disableStdin: true,
       cursorBlink: true,
       theme: {
         background: '#161720',
@@ -79,18 +101,57 @@ export function useTerminal(project: string, worker: string, initialSession?: st
     const transmit: Send = (packet) => {
       if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(packet))
     }
-    send.current = transmit
     term.onData((data) => {
-      if (!selected) return
+      if (disposed || !selected || replaying || readOnly) return
       for (let i = 0; i < data.length; i += 16384)
         transmit({ type: 'input', id: selected, data: data.slice(i, i + 16384) })
     })
     term.onResize(({ cols, rows }) => {
       if (selected) transmit({ type: 'resize', id: selected, cols, rows })
     })
+    function detach() {
+      revision++
+      selected = ''
+      readOnly = true
+      replaying = false
+      setActive('')
+      term.options.disableStdin = true
+      term.reset()
+      remember(key, '')
+    }
     function connect() {
       let restore = true
+      let listed: Session[] = []
+      // An empty request ID means a new shell. Undefined means no request.
+      let requested: string | undefined
       socket = new WebSocket(url, 'relay.terminal.v1')
+      send.current = (packet) => {
+        if (packet.type === 'start' || packet.type === 'attach') {
+          // If the acknowledgement is lost, never fall back to the old process.
+          requested = typeof packet.id === 'string' ? packet.id : ''
+          target = undefined
+          if (!requested || requested !== selected) detach()
+        }
+        transmit(packet)
+      }
+      function restoreSelection(items: Session[]) {
+        // Opening the overview alone preserves the earlier choice.
+        if (target === null) return
+        const last = target ?? preference(key)
+        if (last === '') return
+        // A first visit or an explicit overview choice stays detached until confirmed.
+        if (last === undefined || target !== undefined) remember(key, '')
+        target = undefined
+        const id = last ?? (items.length === 1 ? items[0].id : undefined)
+        if (!id) return
+        if (!items.some((item) => item.id === id)) {
+          remember(key, '')
+          setError('That shell is unavailable. Choose a terminal tab or start a new shell.')
+          return
+        }
+        requested = id
+        transmit({ type: 'attach', id })
+      }
       socket.onopen = () => {
         if (disposed) return
         setError('')
@@ -110,41 +171,37 @@ export function useTerminal(project: string, worker: string, initialSession?: st
             setError(message.message)
             break
           case 'sessions': {
-            setSessions(message.items)
+            listed = message.items
+            setSessions(listed)
             setRunning(message.running || [])
-            if (restore && !selected) {
-              // Only the first list restores a tab. A removed session must
-              // never redirect input to another shell after a disconnect.
-              restore = false
-              // Opening the overview alone (null) must not attach a shell.
-              const last = target === undefined ? preferred.get(search) : target
-              const session =
-                last === undefined ? message.items.at(-1) : message.items.find((x) => x.id === last)
-              if (session) transmit({ type: 'attach', id: session.id })
-              else if (last)
-                setError('That shell is unavailable. Choose a terminal tab or start a new shell.')
+            if (restore && !selected && requested === undefined) restoreSelection(listed)
+            restore = false
+            const current = listed.find((x) => x.id === selected)
+            if ((selected && !current) || (requested && !listed.some((x) => x.id === requested))) {
+              requested = undefined
+              detach()
             }
-            const current = message.items.find((x) => x.id === selected)
             readOnly = !current || !!current.exit || current.stopping
             term.options.disableStdin = replaying || readOnly
             break
           }
           case 'removed':
-            if (message.id === selected) {
-              revision++
-              setActive('')
-              selected = ''
-              term.options.disableStdin = true
-              term.reset()
-              preferred.delete(search)
+            if (message.id === selected || message.id === requested) {
+              requested = undefined
+              detach()
             }
             break
           case 'attached': {
+            if (requested === undefined) return
+            // A new PTY is attached before its first listing. An already
+            // listed ID can only be a delayed response to an earlier switch.
+            if (requested ? message.id !== requested : listed.some((x) => x.id === message.id)) return
+            requested = undefined
             setPending(false)
             setError('')
             selected = message.id
             target = undefined
-            preferred.set(search, selected)
+            remember(key, selected)
             readOnly = message.readOnly
             replaying = true
             term.options.disableStdin = true
