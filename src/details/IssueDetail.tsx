@@ -1,0 +1,275 @@
+import { useState } from 'react'
+import { ArrowRight, Check, ChevronRight, Inbox, Lightbulb, Send, ShieldQuestion } from 'lucide-react'
+import { DecisionRequirements } from '../decision-gates'
+import { OpenWorker, Checkout } from './AgentRows'
+import { RecoveryOption } from './RecoveryOption'
+import { AttemptHistory } from '../TaskEvidence'
+import { by as byId, label as name } from '../model'
+import type { Issue } from '../types'
+import { usePanel } from './context'
+import { submit, Rich, Head, Block } from './Panel'
+import { date } from './format'
+import { done, TaskRow } from './TaskRows'
+
+export function IssueDetail({ i }: { i: Issue }) {
+  const { p, run, open, close, busy } = usePanel()
+  const [answer, setAnswer] = useState('')
+  const [answers, setAnswers] = useState<Record<string, string>>({})
+  const [acknowledged, setAcknowledged] = useState('')
+  const changed = i.reviewChanges?.length ? JSON.stringify(i.reviewChanges) : ''
+  const held = i.kind === 'exchange' ? new Set(i.deliveries) : null
+  const questioning =
+    held && new Set(p.messages.filter((m) => held.has(m.id) && m.kind === 'question').map((m) => m.task))
+  const t = p.tasks.find((t) => t.id === i.task)
+  const affected = p.tasks.filter((other) => t && other.deps.includes(t.id) && !done(other))
+  const permission = i.kind === 'permission',
+    overlap = i.kind === 'overlap',
+    input = i.kind === 'input',
+    question = i.kind === 'question'
+  const title = i.closed
+    ? 'Resolved'
+    : permission
+      ? 'Permission request'
+      : overlap
+        ? 'File conflict'
+        : input || question
+          ? 'Decision needed'
+          : 'Review needed'
+  function resolve(answer: string) {
+    run(
+      'resolve',
+      {
+        id: i.id,
+        answer,
+        answers,
+        reviewChanges: i.reviewChanges,
+        deliveries: held ? i.deliveries : undefined,
+      },
+      close,
+    )
+  }
+  return (
+    <>
+      <Head
+        icon={permission ? <ShieldQuestion size={19} /> : <Inbox size={18} />}
+        title={title}
+        detail={date(i.at)}
+      />
+      <div className="rd-body rd-issue">
+        <div className="rd-inline rd-space">
+          <OpenWorker id={i.worker} />
+          {!i.closed && (
+            <span className="rd-pill" data-status="blocked">
+              Needs you
+            </span>
+          )}
+        </div>
+        <h3 className="rd-title">{i.title}</h3>
+        {i.kind === 'review' && byId(p, i.worker) && <Checkout worker={byId(p, i.worker)!} />}
+        {t && <AttemptHistory p={p} open={open} attempts={t.attempts} />}
+        {!i.closed &&
+          (i.kind === 'failed' || i.kind === 'interrupted' || i.kind === 'delivery') &&
+          (t ? (
+            <RecoveryOption task={t} />
+          ) : (
+            <RecoveryOption message={p.messages.find((m) => m.id === i.message)} />
+          ))}
+        {i.reason &&
+          (permission ? <code className="rd-copy">{i.reason}</code> : <p className="rd-copy">{i.reason}</p>)}
+        {(t || affected.length > 0) && (
+          <div className="rd-stack rd-tight">
+            <span className="rd-name">Affected work</span>
+            {t && <TaskRow task={t} person />}
+            {affected.map((v) => (
+              <TaskRow key={v.id} task={v} person />
+            ))}
+          </div>
+        )}
+        {(i.deliveries ?? (i.message ? [i.message] : [])).map((id) => (
+          <button key={id} className="rd-btn" onClick={() => open({ kind: 'message', id })}>
+            Review message
+            {i.deliveries?.length ? ' from ' + name(p, p.messages.find((m) => m.id === id)?.from) : ''}
+            <ChevronRight size={14} />
+          </button>
+        ))}
+        {i.recommendation && (
+          <div className="rd-box rd-suggest">
+            <span className="rd-name rd-inline">
+              <Lightbulb size={16} />
+              Recommendation
+            </span>
+            <p className="rd-copy">{i.recommendation}</p>
+            {!i.closed && question && (
+              <button
+                className="rd-link"
+                style={{ alignSelf: 'flex-start' }}
+                onClick={() => setAnswer(i.recommendation!)}
+              >
+                Use recommendation
+                <ArrowRight size={14} />
+              </button>
+            )}
+          </div>
+        )}
+        {i.closed ? (
+          <div className="rd-box rd-success">
+            <Block label="Response" text={i.closed} />
+          </div>
+        ) : held ? (
+          <div className="rd-stack" key={JSON.stringify(i.deliveries)}>
+            {questioning && p.tasks.some((t) => questioning.has(t.id) && t.status === 'waiting') && (
+              <>
+                <p className="rd-copy">
+                  Stopping this exchange interrupts work waiting for these answers. You can resume each
+                  assignment separately.
+                </p>
+                {p.tasks
+                  .filter((t) => questioning.has(t.id) && t.status === 'waiting')
+                  .map((t) => (
+                    <TaskRow key={t.id} task={t} person />
+                  ))}
+              </>
+            )}
+            <div className="rd-inline rd-wrap">
+              <button className="rd-btn rd-fill" disabled={busy} onClick={() => resolve('Allow 6 more')}>
+                Allow 6 more
+              </button>
+              <button className="rd-primary rd-fill" disabled={busy} onClick={() => resolve('Stop exchange')}>
+                Stop exchange
+              </button>
+            </div>
+          </div>
+        ) : i.kind === 'review' ? (
+          <div className="rd-stack">
+            <div className="rd-box">
+              <Rich text={i.result || ''} />
+            </div>
+            {changed && t && (
+              <>
+                <DecisionRequirements p={p} task={t} open={open} busy={busy} />
+                <label className="rd-check">
+                  <input
+                    type="checkbox"
+                    checked={acknowledged === changed}
+                    onChange={(e) => setAcknowledged(e.target.checked ? changed : '')}
+                  />
+                  <span>I reviewed the changed decisions. This result still applies.</span>
+                </label>
+              </>
+            )}
+            <label className="rd-field">
+              Request changes
+              <textarea
+                rows={2}
+                placeholder="What should the agent revise?"
+                value={answer}
+                onChange={(e) => setAnswer(e.target.value)}
+              />
+            </label>
+            <div className="rd-inline">
+              <button
+                className="rd-btn rd-fill"
+                disabled={busy || !answer.trim()}
+                onClick={() => run('resolve', { id: i.id, revise: true, answer }, close)}
+              >
+                Send back
+              </button>
+              <button
+                className="rd-primary rd-fill"
+                disabled={busy || (!!changed && acknowledged !== changed)}
+                onClick={() => resolve('Accept result')}
+              >
+                Accept result
+              </button>
+            </div>
+          </div>
+        ) : i.kind === 'dependency' ? (
+          <div className="rd-inline">
+            <button className="rd-btn" disabled={busy} onClick={() => resolve('Cancel task')}>
+              Cancel task
+            </button>
+            <button
+              className="rd-primary"
+              disabled={busy}
+              onClick={() => resolve('Skip cancelled prerequisites')}
+            >
+              Skip cancelled prerequisites
+            </button>
+          </div>
+        ) : question || input ? (
+          <form
+            className="rd-stack"
+            onSubmit={submit(() => resolve(input ? Object.values(answers).join(' · ') : answer.trim()))}
+          >
+            {input ? (
+              i.questions?.map((q, n) => (
+                <div className="rd-stack rd-tight" key={q.id}>
+                  <label className="rd-field">
+                    {n ? q.question : q.header || 'Your answer'}
+                    <textarea
+                      required
+                      rows={2}
+                      value={answers[q.id] || ''}
+                      onChange={(e) => setAnswers({ ...answers, [q.id]: e.target.value })}
+                    />
+                  </label>
+                  {q.options?.map((opt) => (
+                    <button
+                      key={opt.label}
+                      type="button"
+                      className="rd-row"
+                      onClick={() => setAnswers({ ...answers, [q.id]: opt.label })}
+                    >
+                      <div className="rd-fill">
+                        {opt.label}
+                        <span className="rd-muted" style={{ display: 'block' }}>
+                          {opt.description}
+                        </span>
+                      </div>
+                      {answers[q.id] === opt.label && <Check size={15} />}
+                    </button>
+                  ))}
+                </div>
+              ))
+            ) : (
+              <label className="rd-field">
+                Your decision
+                <textarea
+                  required
+                  rows={2}
+                  value={answer}
+                  placeholder="Give direction or use the recommendation…"
+                  onChange={(e) => setAnswer(e.target.value)}
+                />
+                <span className="rd-muted">
+                  Sends to {name(p, i.worker)} and saves the decision in the brief.
+                </span>
+              </label>
+            )}
+            <button type="submit" className="rd-primary" disabled={busy || (!input && !answer.trim())}>
+              <Send size={14} />
+              Send and resume
+            </button>
+          </form>
+        ) : (
+          <div className="rd-inline rd-wrap">
+            <button
+              className="rd-btn rd-fill"
+              disabled={busy}
+              onClick={() => resolve(permission ? 'Decline' : overlap ? 'Proceed' : 'Dismiss')}
+            >
+              {permission ? 'Decline' : overlap ? 'Proceed anyway' : 'Dismiss'}
+            </button>
+            <button
+              className="rd-primary rd-fill"
+              disabled={busy}
+              onClick={() => resolve(permission ? 'Allow once' : overlap ? 'Wait' : 'Resume')}
+            >
+              {permission ? 'Allow once' : overlap ? 'Wait for task' : 'Resume'}
+            </button>
+          </div>
+        )}
+      </div>
+    </>
+  )
+}

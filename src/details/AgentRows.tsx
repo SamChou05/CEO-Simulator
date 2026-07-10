@@ -1,0 +1,79 @@
+import { ChevronRight, FileDiff, GitBranch, Pencil } from 'lucide-react'
+import { Avatar } from '../Avatar'
+import { TurnSettings } from '../TurnSettings'
+import { by as byId } from '../model'
+import type { Worker } from '../types'
+import { usePanel } from './context'
+
+export function OpenWorker({ id, source }: { id: string; source?: string }) {
+  const { p, open } = usePanel()
+  const w = byId(p, id)
+  if (!w) return null
+  return (
+    <button
+      type="button"
+      className="rd-identity"
+      onClick={() => open({ kind: 'thread', id, source })}
+      title={'Open ' + w.name}
+    >
+      <Avatar skin={w.skin} size={21} />
+      <span className="rd-ellipsis">{w.name}</span>
+      <ChevronRight size={13} />
+    </button>
+  )
+}
+
+export function ThreadList({ workers }: { workers: Worker[] }) {
+  return workers.map((w) => (
+    <option value={w.id} key={w.id}>
+      {w.name} · {w.role}
+      {w.branch ? ' · ' + w.branch : ''}
+    </option>
+  ))
+}
+
+export function Checkout({ worker, withModel = false }: { worker: Worker; withModel?: boolean }) {
+  const { p, snapshot, open } = usePanel()
+  const branch = worker.branch || p.branch || 'No branch'
+  const cwd = worker.cwd || p.cwd
+  const id = worker.run ? worker.run.settings?.model : worker.nextSettings?.model
+  const model = snapshot?.models?.find((m) => m.id === id)
+  return (
+    <div className="rd-checkout">
+      <details className="rd-fill">
+        <summary title={cwd}>
+          <GitBranch size={13} />
+          <span className="rd-ellipsis">{branch}</span>
+          {withModel && (
+            <span className="rd-ellipsis rd-muted">
+              ·{' '}
+              {p.demo
+                ? 'Demo'
+                : model?.name ||
+                  id ||
+                  (worker.run && !worker.run.turn && !worker.run.settings ? 'Starting' : 'Model unknown')}
+            </span>
+          )}
+          <ChevronRight size={13} />
+        </summary>
+        <div className="rd-stack rd-tight">
+          <span>
+            {p.demo ? 'Example checkout' : worker.cwd ? 'Isolated worktree' : 'Shared checkout'} · {branch}
+          </span>
+          {cwd && <code>{cwd}</code>}
+          {withModel && !p.demo && <TurnSettings worker={worker} />}
+          {withModel && !worker.archived && (
+            <button className="rd-link" onClick={() => open({ kind: 'worker', id: worker.id })}>
+              <Pencil size={12} />
+              Edit agent
+            </button>
+          )}
+        </div>
+      </details>
+      <button type="button" className="rd-link" onClick={() => open({ kind: 'git', worker: worker.id })}>
+        <FileDiff size={14} />
+        Git changes
+      </button>
+    </div>
+  )
+}
