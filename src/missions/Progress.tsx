@@ -1,6 +1,6 @@
 import { ChevronRight, CircleAlert, Plus } from 'lucide-react'
-import type { DetailProps, Panel, Project, Task } from '../types'
-import { by, statuses } from '../model'
+import type { DetailProps, Issue, Panel, Project, Task } from '../types'
+import { blocksWorker, by, statuses } from '../model'
 import { Flow, ViewPicker, type Stage, type View } from './Flow'
 import { missionTurns } from './missionUsage.mjs'
 import type { Mission } from './plan'
@@ -9,26 +9,37 @@ type Link = { label: string; panel: Panel }
 type Row = Stage & { links: Link[]; priority: number; number: number }
 type UsageWait = { task?: string; kind: string; reason: string }
 
-function describe(p: Project, task: Task, offline: boolean) {
+function describe(p: Project, task: Task, offline: boolean, exchanges: Map<string, Issue>) {
   const { id, worker, status } = task
   const owner = by(p, worker)
   const action = (label: string, panel: Panel = { kind: 'task', id }): Link => ({ label, panel })
-  const issue = p.issues.filter(
-    (i) => !i.closed && (i.task === id || (status === 'queued' && i.worker === worker)),
-  )
+  // A parked question holds its asking assignment. Other assignments on
+  // either side of the exchange are still eligible for work.
   const questions = p.messages.filter(
     (m) =>
       m.from === worker &&
       m.kind === 'question' &&
       !m.dismissed &&
       m.state !== 'acted' &&
-      (status === 'queued' || m.task === id),
+      (m.task === id || (status === 'queued' && !exchanges.has(m.id))),
+  )
+  const reviews = new Set(questions.map((m) => exchanges.get(m.id)))
+  const issue = p.issues.filter(
+    (i) =>
+      !i.closed &&
+      (i.task === id ||
+        reviews.has(i) ||
+        (status === 'queued' && i.worker === worker && blocksWorker(i) && i.kind !== 'budget')),
   )
   const thread = action('Open thread', { kind: 'thread', id: worker })
   if (issue.length)
     return {
       priority: 0,
-      hint: issue[0].task === id ? issue[0].reason : 'The owner has an open inbox item.',
+      hint: reviews.has(issue[0])
+        ? 'A question from this stage needs your review.'
+        : issue[0].task === id
+          ? issue[0].reason
+          : 'The owner has an open inbox item.',
       links: issue.map((i) => action(i.title, { kind: 'issue', id: i.id })),
     }
   if (status === 'failed' || status === 'interrupted' || status === 'blocked')
@@ -117,6 +128,12 @@ function describe(p: Project, task: Task, offline: boolean) {
 
 function stagesFor(p: Project, mission: Mission, offline: boolean): Row[] {
   const ids = new Set(mission.steps.map((s) => s.task))
+  const exchanges = new Map<string, Issue>()
+  for (const issue of p.issues) {
+    if (issue.closed || issue.kind !== 'exchange') continue
+    if (issue.message) exchanges.set(issue.message, issue)
+    for (const id of issue.deliveries ?? []) exchanges.set(id, issue)
+  }
   return mission.steps.map(({ task: id }, i) => {
     const task = p.tasks.find((t) => t.id === id)
     if (!task)
@@ -138,7 +155,7 @@ function stagesFor(p: Project, mission: Mission, offline: boolean): Row[] {
       review: task.review,
       deps: task.deps.filter((d) => ids.has(d)),
       codeDeps: task.codeDeps?.filter((d) => ids.has(d)),
-      ...describe(p, task, offline),
+      ...describe(p, task, offline, exchanges),
     }
   })
 }

@@ -54,13 +54,13 @@ async function bundle() {
   return `<!doctype html><style>${code('.css')}</style><div class="app"></div><script>${code('.js')}</script>`
 }
 
-test('mission turn limit in the planner, workflow tools and live progress snapshots', async (t) => {
+test('mission planner, cross-tab edits and live turn limit snapshots', async (t) => {
   let browser
   try {
     browser = await chromium.launch()
   } catch (e) {
     if (!e.message.includes("Executable doesn't exist")) throw e
-    return t.skip('Install Playwright Chromium for mission limit checks')
+    return t.skip('Install Playwright Chromium for mission planner checks')
   }
   t.after(() => browser.close())
   const body = await bundle()
@@ -71,35 +71,51 @@ test('mission turn limit in the planner, workflow tools and live progress snapsh
     p.workers = [{ id: 'sam', name: 'Sam', skin: 1, role: 'Engineer', chat: [] }]
     db.save(p)
     const c = new Coordinator(db, new EventEmitter())
-    const page = await browser.newPage({ viewport: { width: 1250, height: 810 } })
-    page.setDefaultTimeout(4500)
+    const context = await browser.newContext({ viewport: { width: 1250, height: 810 } })
+    context.setDefaultTimeout(4500)
     const sent = [],
       errors = []
-    page.on('pageerror', (e) => errors.push(e.message))
     t.after(async () => {
-      await page.close()
+      await context.close()
       db.close()
       assert.deepEqual(errors, [])
     })
     const snapshot = () => c.snapshot().projects[0]
-    const refresh = () => page.evaluate((p) => window.refresh(p), snapshot())
+    const refresh = (tab) => tab.evaluate((p) => window.refresh(p), snapshot())
     const act = (type, data) => c.action({ type, project: p.id, key: id(), ...data })
-    await page.exposeFunction('action', async (type, data) => {
+    await context.exposeFunction('action', async (type, data) => {
       sent.push({ type, data })
       if (sent.length <= failures) throw Error('Failed request ' + sent.length)
       const result = await act(type, data)
       return { result, p: snapshot() }
     })
-    await page.route('**/*', (route) => route.fulfill({ contentType: 'text/html', body }))
-    await page.goto('http://127.0.0.1:49454/')
-    await refresh()
-    const button = (name) => page.getByRole('button', { name, exact: true })
+    await context.route('**/*', (route) => route.fulfill({ contentType: 'text/html', body }))
+    async function newTab() {
+      const tab = await context.newPage()
+      tab.on('pageerror', (e) => errors.push(e.message))
+      await tab.goto('http://127.0.0.1:49454/')
+      await refresh(tab)
+      return tab
+    }
+    const page = await newTab()
+    const button = (name, tab = page) => tab.getByRole('button', { name, exact: true })
     const limit = page.getByLabel('Mission turn limit', { exact: true })
     const stored = (kind) =>
       page.evaluate((key) => JSON.parse(localStorage.getItem(key)), 'relay:missions:' + kind + ':' + p.id)
     await page.locator('[name=goal]').fill('Ship the layout')
     await page.locator('[name=title]').fill('Style the page')
-    return { page, button, limit, stored, sent, act, snapshot, refresh, launch: button('Launch mission') }
+    return {
+      page,
+      newTab,
+      button,
+      limit,
+      stored,
+      sent,
+      act,
+      snapshot,
+      refresh: () => refresh(page),
+      launch: button('Launch mission'),
+    }
   }
 
   await t.test(
@@ -216,4 +232,199 @@ test('mission turn limit in the planner, workflow tools and live progress snapsh
       await fits()
     },
   )
+
+  const review = (tab) => tab.getByLabel('Require my review before completion')
+  async function reviewThenLaunch({ page, button, stored, sent, launch }, draft) {
+    assert.deepEqual(sent, [])
+    assert.ok(!(await launch.isVisible()) || (await launch.isDisabled()))
+    await button('Review updated plan').press('Enter')
+    await page.locator('[name=goal]:focus').waitFor()
+    assert.deepEqual(sent, [])
+    assert.deepEqual(await stored('draft'), draft)
+    await launch.click()
+    await page.getByText(`0 of ${draft.steps.length} complete`).waitFor()
+    assert.deepEqual(sent, [{ type: 'launchMission', data: draft }])
+  }
+
+  await t.test('320×568 stale Enter and local typing cannot acknowledge another tab’s goal', async (t) => {
+    const fixture = await setup(t)
+    const { page, newTab, stored, sent, launch, limit } = fixture
+    const other = await newTab()
+    await page.setViewportSize({ width: 320, height: 568 })
+    await launch.focus()
+    await other.locator('[name=goal]').fill('Publish the layout')
+    await page.locator('[name=goal][value="Publish the layout"]').waitFor()
+    await page.keyboard.press('Enter')
+    assert.deepEqual(sent, [])
+    await limit.fill('5')
+    const draft = await stored('draft')
+    assert.equal(draft.goal, 'Publish the layout')
+    assert.equal(draft.turnLimit, 5)
+    await reviewThenLaunch(fixture, draft)
+  })
+
+  await t.test('320×568 releasing Space cannot launch after review moves between stages', async (t) => {
+    const fixture = await setup(t)
+    const { page, newTab, button, stored, launch } = fixture
+    await review(page).check()
+    await button('Add stage').click()
+    await page.locator('[name=title]').fill('Verify layout')
+    const other = await newTab()
+    await page.setViewportSize({ width: 320, height: 568 })
+    await launch.focus()
+    await page.keyboard.down('Space')
+    await review(other).uncheck()
+    await other.getByTitle('Verify layout').click()
+    await review(other).check()
+    await page.getByTitle('Verify layout').getByRole('img', { name: 'Review required' }).waitFor()
+    const draft = await stored('draft')
+    assert.deepEqual(
+      draft.steps.map((step) => step.review),
+      [false, true],
+    )
+    await page.keyboard.up('Space')
+    await reviewThenLaunch(fixture, draft)
+  })
+
+  await t.test('a pending clear expires when the other tab edits the draft', async (t) => {
+    const { page, newTab, button, stored, sent } = await setup(t)
+    const other = await newTab()
+    await button('Templates').click()
+    await button('Clear draft').click()
+    await button('Confirm clear').focus()
+    await other.locator('[name=goal]').fill('Check mobile layout')
+    await page.locator('[name=goal][value="Check mobile layout"]').waitFor()
+    const draft = await stored('draft')
+    await page.keyboard.press('Enter')
+    assert.deepEqual(await stored('draft'), draft)
+    assert.deepEqual(sent, [])
+  })
+
+  await t.test(
+    'a stale template save keeps the name and requires explicit acceptance before saving',
+    async (t) => {
+      const { page, newTab, button, stored, sent } = await setup(t)
+      const other = await newTab()
+      await page.setViewportSize({ width: 320, height: 568 })
+      await button('Templates').click()
+      await button('Save as template').click()
+      const name = page.getByLabel('Template name')
+      const accept = button('Use updated plan')
+      const save = button('Save template')
+      await name.fill('Layout review')
+      await review(other).check()
+      await accept.waitFor()
+      assert.ok(await name.evaluate((el) => el === document.activeElement))
+      await page.keyboard.press('Enter')
+      assert.equal(await stored('templates'), null)
+      assert.equal(await name.inputValue(), 'Layout review')
+      await accept.press('Enter')
+      assert.equal(await stored('templates'), null)
+
+      // A second edit while Space is held must not activate the replacement action.
+      await save.focus()
+      await page.keyboard.down('Space')
+      await other.locator('[name=goal]').fill('Review mobile layout')
+      await accept.waitFor()
+      await page.keyboard.up('Space')
+      assert.equal(await stored('templates'), null)
+      await accept.press('Enter')
+      assert.equal(await name.inputValue(), 'Layout review')
+      assert.equal(await stored('templates'), null)
+      await save.press('Enter')
+      const templates = await stored('templates')
+      assert.equal(templates.length, 1)
+      assert.equal(templates[0].name, 'Layout review')
+      assert.equal(templates[0].goal, 'Review mobile layout')
+      assert.equal(templates[0].steps[0].review, true)
+      assert.ok(await button('Review updated plan').isVisible())
+      assert.deepEqual(sent, [])
+    },
+  )
+
+  await t.test(
+    'a pending deletion expires on a same-ID template update without a draft change',
+    async (t) => {
+      const { page, newTab, button, stored, sent } = await setup(t)
+      await button('Templates').click()
+      await button('Save as template').click()
+      await page.getByLabel('Template name').fill('Layout')
+      await button('Save template').click()
+      const [original] = await stored('templates')
+      const other = await newTab()
+      await review(other).check()
+      await page.getByRole('img', { name: 'Review required' }).waitFor()
+      await button('Templates (1)', other).click()
+      await other.getByLabel('Workflow template', { exact: true }).selectOption(original.id)
+      await button('Update', other).click()
+      const draft = await stored('draft')
+      await button('Delete template').click()
+      await button('Confirm deletion').focus()
+      await button('Update template', other).click()
+      const templates = await stored('templates')
+      assert.equal(templates[0].id, original.id)
+      assert.equal(templates[0].steps[0].review, true)
+      await page.keyboard.press('Enter')
+      assert.deepEqual(await stored('templates'), templates)
+      assert.deepEqual(await stored('draft'), draft)
+      assert.deepEqual(sent, [])
+    },
+  )
+
+  await t.test('a pending removal cannot drop a new dependency on that stage', async (t) => {
+    const { page, newTab, button, stored, sent } = await setup(t)
+    await button('Add parallel').click()
+    await page.locator('[name=title]').fill('Verify layout')
+    await page.getByTitle('Style the page').click()
+    const other = await newTab()
+    await button('Remove stage').click()
+    await button('Confirm removal').focus()
+    await other.getByTitle('Verify layout').click()
+    await other.getByRole('checkbox', { name: /Stage 1/ }).check()
+    await page.getByTitle('Verify layout').getByText('After stage 1').waitFor({ state: 'attached' })
+    const draft = await stored('draft')
+    assert.deepEqual(draft.steps[1].deps, [draft.steps[0].id])
+    await page.keyboard.press('Enter')
+    assert.deepEqual(await stored('draft'), draft)
+    assert.deepEqual(sent, [])
+  })
+
+  for (const edit of ['Add parallel', 'typing']) {
+    await t.test(`${edit} cannot overwrite review before its storage event arrives`, async (t) => {
+      const { page, newTab, button, stored, sent, refresh } = await setup(t)
+      const other = await newTab()
+      // Install the one-shot delay before React subscribes to storage.
+      await page.reload()
+      await page.evaluate(() => {
+        window.addEventListener(
+          'storage',
+          (event) => {
+            event.stopImmediatePropagation()
+            window.delayed = event
+          },
+          { once: true },
+        )
+      })
+      await refresh()
+      await review(page).waitFor()
+      await review(other).check()
+      await page.waitForFunction(() => !!window.delayed)
+      assert.equal(await review(page).isChecked(), false)
+      const draft = await stored('draft')
+      assert.equal(draft.steps[0].review, true)
+      if (edit === 'typing') {
+        const goal = page.locator('[name=goal]')
+        await goal.focus()
+        await page.keyboard.press('End')
+        await page.keyboard.type(' and refunds')
+        const recovered = page.getByRole('textbox', { name: 'Unsaved text' })
+        assert.equal(await recovered.inputValue(), draft.goal + ' and refunds')
+        assert.equal(await goal.inputValue(), draft.goal)
+      } else await button('Add parallel').click()
+      await page.evaluate(() => window.dispatchEvent(window.delayed))
+      assert.deepEqual(await stored('draft'), draft)
+      await page.getByRole('img', { name: 'Review required' }).waitFor()
+      assert.deepEqual(sent, [])
+    })
+  }
 })

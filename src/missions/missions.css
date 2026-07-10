@@ -489,6 +489,7 @@
   .missions {
     --ms-pad: 14px;
     overflow: auto;
+    scroll-padding-bottom: calc(var(--ms-footer-height, 0px) + 6px);
   }
   .ms-plan,
   .ms-body {

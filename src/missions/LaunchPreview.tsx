@@ -4,6 +4,7 @@ import type { DetailProps } from '../types'
 import type { Step } from './plan'
 import { capacityPreview } from './capacityPreview.mjs'
 import { scopePreview } from './scopePreview.mjs'
+import { measureFooter } from './measureFooter'
 import './preflight.css'
 
 type Props = Pick<DetailProps, 'p' | 'snapshot' | 'open'> & {
@@ -196,6 +197,7 @@ export default function LaunchPreview({
   }
   return (
     <div
+      ref={measureFooter}
       className="ms-footer ms-preflight"
       inert={busy}
       onKeyDown={(e) => {

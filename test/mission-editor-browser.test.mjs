@@ -233,8 +233,55 @@ test('mission JSON editor and mobile navigation', async (t) => {
     assert.equal(sent.length, 1)
   })
 
+  await t.test('an edit before first preview needs explicit replacement of the newest draft', async (t) => {
+    const { page, button, json, draft, sent, refresh, owner } = await setup(t, { mobile: true })
+    await page.locator('[name=goal]').fill('Ship layout')
+    await page.locator('[name=title]').fill('Check pricing')
+    const tab = await page.context().newPage()
+    await tab.goto(page.url())
+    await refresh(tab)
+    await button('JSON').click()
+    const edited = JSON.parse(await json.inputValue())
+    edited.steps[0].title = 'Check layout on mobile'
+    await json.fill(JSON.stringify(edited))
+
+    await tab.locator('[name=goal]').fill('Ship layout and refunds')
+    await tab.getByLabel('Require my review before completion').check()
+    await tab.locator('[name=turnLimit]').fill('4')
+    const newer = await draft()
+    const conflict = page.getByRole('alert').filter({ hasText: /changed elsewhere/ })
+    await conflict.getByText('Ship layout and refunds').waitFor()
+    await conflict.getByText(/4-turn limit/).waitFor()
+    assert.equal(await json.inputValue(), JSON.stringify(edited))
+    const text = JSON.stringify(edited, null, 2)
+    await json.fill(text)
+    await json.press('Control+Enter')
+    assert.equal(await button('Apply to draft').count(), 0)
+    assert.deepEqual(await draft(), newer)
+    await button('Preview replacement').click()
+    await owner(1).selectOption('private-0')
+    assert.deepEqual(await draft(), newer)
+
+    // Acknowledgement of one revision cannot cover a subsequent edit.
+    await tab.locator('[name=goal]').fill('Newest change')
+    await conflict.getByText('Newest change').waitFor()
+    assert.equal(await button('Apply to draft').count(), 0)
+    assert.equal(await json.inputValue(), text)
+    await button('Preview replacement').click()
+    assert.equal(await owner(1).inputValue(), 'private-0')
+    await owner(1).selectOption('private-1')
+    await button('Apply to draft').click()
+    await page.locator('[name=goal]').waitFor()
+    const applied = await draft()
+    assert.equal(applied.goal, edited.goal)
+    assert.equal(applied.steps[0].title, edited.steps[0].title)
+    assert.equal(applied.steps[0].worker, 'private-1')
+    assert.equal(applied.turnLimit, undefined)
+    assert.deepEqual(sent, [])
+  })
+
   await t.test('a changed source or concurrent draft edit invalidates the open import preview', async (t) => {
-    const { page, button, json, draft, sent, refresh } = await setup(t)
+    const { page, button, json, draft, sent, refresh, owner } = await setup(t)
     await page.locator('[name=goal]').fill('First draft')
     const tab = await page.context().newPage()
     await tab.goto(page.url())
@@ -246,12 +293,64 @@ test('mission JSON editor and mobile navigation', async (t) => {
     await json.fill(JSON.stringify({ ...source, goal: 'Edited JSON' }))
     assert.equal(await button('Apply to draft').count(), 0)
     await button('Preview import').click()
+    await owner(1).focus()
     await tab.locator('[name=goal]').fill('Edited elsewhere')
     await page.getByText(/changed elsewhere/).waitFor()
     assert.equal(await button('Apply to draft').count(), 0)
-    await button('Back to plan').click()
+    assert.ok(await json.evaluate((el) => el === document.activeElement))
+    await page.keyboard.press('Escape')
     await button('Discard edits').click()
     assert.equal((await draft()).goal, 'Edited elsewhere')
+    assert.deepEqual(sent, [])
+  })
+
+  await t.test('Apply preserves both edits when storage changes before the editor is notified', async (t) => {
+    const { page, button, json, draft, sent, project } = await setup(t)
+    await page.locator('[name=goal]').fill('Initial draft')
+    await button('JSON').click()
+    const text = JSON.stringify(source)
+    await json.fill(text)
+    await button('Preview import').click()
+    const next = { ...(await draft()), goal: 'Same ID, newer draft' }
+    // Same-page storage writes simulate a pending notification from another tab.
+    await page.evaluate(({ key, next }) => localStorage.setItem(key, JSON.stringify(next)), {
+      key: 'relay:missions:draft:' + project.id,
+      next,
+    })
+    await button('Apply to draft').click()
+    await page.getByRole('alert').getByText(next.goal).waitFor()
+    assert.equal(await json.inputValue(), text)
+    assert.equal(await button('Apply to draft').count(), 0)
+    assert.deepEqual(await draft(), next)
+    assert.deepEqual(sent, [])
+  })
+
+  await t.test('preview, copy, export and apply agree if the default review setting changes', async (t) => {
+    const { page, button, json, draft, sent, project, refresh } = await setup(t)
+    project.defaultReview = true
+    await refresh()
+    await button('JSON').click()
+    await json.fill(JSON.stringify(source))
+    await button('Preview import').click()
+    await button('Apply to draft').waitFor()
+    assert.equal(await page.getByText('Review required').count(), 2)
+    project.defaultReview = false
+    await refresh()
+    await button('Copy JSON').click()
+    await page.getByText('Workflow JSON copied.').waitFor()
+    const copy = await page.evaluate(() => window.copied)
+    assert.deepEqual(
+      JSON.parse(copy).steps.map((s) => s.review),
+      [true, true],
+    )
+    const download = page.waitForEvent('download')
+    await button('Export JSON').click()
+    assert.equal(await readFile(await (await download).path(), 'utf8'), copy)
+    await button('Apply to draft').click()
+    assert.deepEqual(
+      (await draft()).steps.map((s) => s.review),
+      [true, true],
+    )
     assert.deepEqual(sent, [])
   })
 

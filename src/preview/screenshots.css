@@ -1,0 +1,84 @@
+.pv-picker,
+.pv-comparison > div {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+  min-width: 0;
+}
+.pv-picker,
+.pv-comparison {
+  border-radius: 8px;
+  background: var(--panel);
+  padding: 9px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.pv-picker small,
+.pv-comparison small,
+.pv-comparison span {
+  color: var(--secondary);
+  font-size: 11.5px;
+}
+.pv-picker [role='alert'] {
+  color: light-dark(#b32540, #ff99ab);
+}
+.pv-comparison {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.pv-thumbnail {
+  padding: 0;
+  cursor: zoom-in;
+  border-radius: 5px;
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.pv-thumbnail img {
+  display: block;
+  width: 100%;
+  height: 94px;
+  object-fit: contain;
+}
+.pv-comparison .pv-thumbnail img {
+  height: 80px;
+}
+.pv-inspect {
+  margin: auto;
+  padding: 12px;
+  max-width: 95vw;
+  max-height: 95dvh;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.pv-inspect::backdrop {
+  background: #11141c9c;
+}
+.pv-inspect .pv-row {
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.pv-inspect strong {
+  flex: 1;
+}
+.pv-image-view {
+  overflow: auto;
+  max-height: 78dvh;
+  max-width: 88vw;
+}
+.pv-image-view img {
+  margin: auto;
+  display: block;
+  max-width: none;
+}
+.pv-image-view img.pv-fit {
+  max-width: 88vw;
+  max-height: 78dvh;
+}
+.pv-image-count {
+  float: right;
+  font-weight: 450;
+}

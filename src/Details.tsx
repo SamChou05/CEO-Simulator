@@ -53,6 +53,15 @@ function DetailView(props: DetailProps) {
     setBusy(true)
     try {
       const result = await act(type, data)
+      if (type === 'task' && typeof result === 'string' && panel.previewCheck) {
+        // An unavailable local attachment must not make a saved assignment
+        // appear to have failed or invite the user to launch it again.
+        try {
+          panel.previewCheck.created(result)
+        } catch {
+          /* best effort browser link */
+        }
+      }
       if (typeof data?.worker === 'string') {
         const sent =
           type === 'chat' ? data.text : type === 'task' && panel.kind === 'thread' ? data.title : null

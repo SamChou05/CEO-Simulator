@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 import { ShieldCheck } from 'lucide-react'
 import type { Worker } from '../types'
 import type { parseWorkflow } from './workflowJson.mjs'
@@ -38,13 +38,13 @@ function Fields({ step }: { step: Step }) {
 
 export default function ImportPreview({ workflow, owners, workers, assign }: Props) {
   const heading = useRef<HTMLHeadingElement>(null)
-  useEffect(() => {
+  useLayoutEffect(() => {
     heading.current?.focus()
     heading.current?.scrollIntoView({ block: 'start' })
   }, [])
   return (
     <aside className="ms-side ms-json-preview" aria-label="Import preview">
-      <h3 tabIndex={-1} ref={heading}>
+      <h3 tabIndex={0} ref={heading}>
         Import preview
       </h3>
       <p className="ms-json-goal">{workflow.goal}</p>

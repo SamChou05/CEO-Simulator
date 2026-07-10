@@ -111,6 +111,7 @@ export function TaskPanel() {
   const { p, panel, parentPanel, run, act, open, close, busy, foreground } = usePanel()
   const t = p.tasks.find((x) => x.id === panel.id)
   const parent = p.tasks.find((x) => x.id === (t?.parent || panel.source))
+  const [previewChanged, setPreviewChanged] = useState(false)
   const [edit, setEdit] = useState(!panel.id || panel.tab === 'edit')
   const [review, setReview] = useState<{ intent: 'move' | 'cancel'; target: string }>()
   // A diff can describe uncommitted files found in this checkout only.
@@ -169,6 +170,10 @@ export function TaskPanel() {
   const blankGoal = !!content.title && !content.title.trim()
   function save(fields: FormData) {
     if (!assigned || stale || locked || githubAssignment.blocked || !value(fields, 'title')) return
+    if (panel.previewCheck && !panel.previewCheck.current()) {
+      setPreviewChanged(true)
+      return
+    }
     const direction = fields.has('delegate')
       ? 'Break this goal into independently verifiable tasks. Delegate with relay_delegate, then review the results and report what remains.'
       : ''
@@ -249,6 +254,11 @@ export function TaskPanel() {
         ) : (
           <form className="rd-form" onSubmit={submit(save)}>
             <div className="rd-body">
+              {previewChanged && (
+                <p className="rd-box rd-callout" role="alert">
+                  This preview check changed. Go back and review it before assigning.
+                </p>
+              )}
               {stale && (
                 <div role="alert" className="rd-box rd-callout">
                   This assignment changed in another tab. Your draft is still here. Reloading replaces it with

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { GitFork, Play, Plus, Target, X } from 'lucide-react'
-import { useLocalText } from '../localDrafts'
 import type { DetailProps } from '../types'
+import { useMissionText } from './useMissionText'
 import { Flow, ViewPicker, type View } from './Flow'
 import LaunchPreview from './LaunchPreview'
 import Progress from './Progress'
@@ -41,14 +41,17 @@ function Planner({
   editingJson: boolean
   setEditingJson: (open: boolean) => void
 }) {
-  const draftKey = 'relay:missions:draft:' + p.id
-  const draft = useLocalText(draftKey)
-  const latest = useRef(draft.text)
-  latest.current = draft.text
+  const draft = useMissionText('relay:missions:draft:' + p.id)
+  // The current storage value can be newer than the plan the user saw when
+  // they focused Launch. Local typing must not acknowledge a foreign change.
+  const [reviewed, setReviewed] = useState(draft.text)
+  const changedElsewhere = reviewed !== draft.text
   const [empty] = useState(() => newPlan(p, panel.worker))
   const plan = useMemo(() => readPlan(draft.text) || empty, [draft.text, empty])
   const [selection, select] = useState('')
   const [error, setError] = useState('')
+  const [unsaved, setUnsaved] = useState<string>()
+  const caret = useRef<number | null>(null)
   const [busy, setBusy] = useState(false)
   const sending = useRef(false)
   const root = useRef<HTMLDivElement>(null)
@@ -59,46 +62,57 @@ function Planner({
   const full = steps.length >= stageLimit
   const submitted = p.missions?.some((m) => m.id === plan.missionId)
 
-  // Another window may have written before its storage event reached React.
-  function isCurrentDraft() {
-    if (latest.current !== draft.text) return false
-    if (draft.temporary) return true
-    try {
-      return (localStorage.getItem(draftKey) ?? '') === draft.text
-    } catch {
-      return true
-    }
-  }
-
   // Recover from a lost response only for the exact revision that launched.
   useEffect(() => {
-    if (submitted && !busy && !editingJson && isCurrentDraft()) {
+    if (submitted && !busy && !editingJson && draft.current()) {
       draft.setText('')
       launched(plan.missionId)
     }
   }, [submitted, busy, plan.missionId, editingJson])
 
-  function update(next: Plan) {
+  function update(next: Plan, input?: string) {
+    if (!draft.current()) {
+      // Keep a paste or keystroke that raced a storage event available for
+      // copying. Its destination may no longer exist in the updated plan.
+      if (input !== undefined) {
+        const field = document.activeElement
+        caret.current =
+          field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement
+            ? (field.selectionStart ?? input.length)
+            : input.length
+        setUnsaved(input)
+      }
+      setError('The draft changed while you were editing. Check the latest plan and try again.')
+      return false
+    }
     setError('')
     // Keep the operation ID across retries. Editing an in-flight plan in
     // another tab must produce a different revision before the reply arrives.
     const revision = next.missionId === plan.missionId ? { ...next, missionId: crypto.randomUUID() } : next
-    draft.setText(JSON.stringify(revision))
+    const text = JSON.stringify(revision)
+    if (!changedElsewhere) setReviewed(text)
+    draft.setText(text)
+    return true
   }
   function change(data: Partial<Step>) {
     // A stacked worker form can call back after a different tab replaced
     // this draft. Never apply the captured step to the newer workflow.
     if (!root.current) return
-    if (!isCurrentDraft()) {
-      setError('The draft changed while the agent form was open. Choose an owner in the updated plan.')
-      return
-    }
-    update({ ...plan, steps: steps.map((s) => (s === current ? { ...s, ...data } : s)) })
+    update(
+      { ...plan, steps: steps.map((s) => (s === current ? { ...s, ...data } : s)) },
+      data.title ?? data.context ?? data.expected ?? data.files,
+    )
   }
   // A frame callback could steal focus back from the next field while
   // the user is already editing it. Focus the newly committed DOM instead.
   const focus = useRef<string | null>(null)
   useLayoutEffect(() => {
+    if (caret.current !== null) {
+      const recovery = root.current?.querySelector<HTMLTextAreaElement>('[name=unsaved]')
+      recovery?.focus()
+      recovery?.setSelectionRange(caret.current, caret.current)
+      caret.current = null
+    }
     if (!focus.current) return
     const selector = focus.current
     focus.current = null
@@ -115,14 +129,18 @@ function Planner({
     const next = blankStep(p)
     next.deps = parallel ? current.deps : [current.id]
     if (parallel) next.codeDeps = current.codeDeps
-    update({ ...plan, steps: [...steps, next] })
-    edit(next.id)
+    if (update({ ...plan, steps: [...steps, next] })) edit(next.id)
   }
   function remove() {
     const remaining = removeStep(steps, current.id)
     const neighbor = remaining[Math.max(0, steps.indexOf(current) - 1)]
-    update({ ...plan, steps: remaining })
-    edit(neighbor.id)
+    if (update({ ...plan, steps: remaining })) edit(neighbor.id)
+  }
+  function reviewChanges() {
+    if (!draft.current()) return
+    setReviewed(draft.text)
+    setError('')
+    edit(current.id, 'goal')
   }
   function focusProblem() {
     if (!invalid) return
@@ -137,7 +155,8 @@ function Planner({
       submitted ||
       sending.current ||
       editingJson ||
-      !isCurrentDraft()
+      changedElsewhere ||
+      !draft.current()
     )
       return
     sending.current = true
@@ -146,7 +165,7 @@ function Planner({
     try {
       await act('launchMission', { missionId, goal, steps, ...(turnLimit && { turnLimit }) })
       if (!root.current) return
-      if (isCurrentDraft()) draft.setText('')
+      if (draft.current()) draft.setText('')
       launched(missionId)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Unable to launch the mission. Retry this plan.')
@@ -165,11 +184,11 @@ function Planner({
           focus.current = '[data-workflow-json]'
         }}
         apply={(next) => {
-          if (!isCurrentDraft()) return
-          update(next)
+          if (!update(next)) return false
           setEditingJson(false)
           const missing = next.steps.find((step) => !step.worker)
           edit(missing?.id || next.steps[0].id, missing ? 'worker' : 'goal')
+          return true
         }}
       />
     )
@@ -181,9 +200,31 @@ function Planner({
           project={p.id}
           plan={plan}
           update={update}
+          current={draft.current}
           editJson={() => setEditingJson(true)}
           reset={() => update(newPlan(p, panel.worker))}
         />
+        {unsaved !== undefined && (
+          <div className="ms-goals">
+            <label className="ms-field ms-fill">
+              Unsaved text
+              <textarea
+                name="unsaved"
+                aria-label="Unsaved text"
+                rows={2}
+                value={unsaved}
+                onChange={(e) => setUnsaved(e.target.value)}
+              />
+              <span className="ms-muted">
+                A newer draft arrived as you typed. Copy any text you need into the updated plan before
+                leaving.
+              </span>
+            </label>
+            <button className="btn" onClick={() => setUnsaved(undefined)}>
+              Dismiss
+            </button>
+          </div>
+        )}
         <div className="ms-body">
           <section className="ms-workflow" aria-label="Plan stages">
             <div className="ms-toolbar ms-row ms-wrap">
@@ -237,15 +278,32 @@ function Planner({
         edit={edit}
         busy={busy}
         launchButton={
-          <button className="btn primary" disabled={!!invalid || busy || submitted} onClick={launch}>
-            <Play size={15} /> {busy ? 'Launching…' : 'Launch mission'}
-          </button>
+          changedElsewhere && !busy ? (
+            <button className="btn" key="review" onClick={reviewChanges}>
+              Review updated plan
+            </button>
+          ) : (
+            <button
+              className="btn primary"
+              key="launch"
+              disabled={!!invalid || busy || submitted}
+              onClick={launch}
+            >
+              <Play size={15} /> {busy ? 'Launching…' : 'Launch mission'}
+            </button>
+          )
         }
       >
-        {error && (
-          <p className="ms-danger" role="alert">
-            {error}
+        {changedElsewhere ? (
+          <p className="ms-caution" role="alert">
+            The draft changed while this plan was open. Check the goal and required reviews.
           </p>
+        ) : (
+          error && (
+            <p className="ms-danger" role="alert">
+              {error}
+            </p>
+          )
         )}
         {invalid && (
           <button className="ms-link" onClick={focusProblem}>
@@ -277,7 +335,12 @@ function Workspace(props: Props) {
   // views or runs, so returning from a stacked task panel keeps its position.
   useLayoutEffect(() => {
     if (scroller.current) scroller.current.scrollTop = 0
-  }, [planning, run, editingJson])
+  }, [planning, run])
+  // On return from JSON the planner has already focused and revealed the
+  // first unassigned owner. A second scroll reset would hide that control.
+  useLayoutEffect(() => {
+    if (editingJson && scroller.current) scroller.current.scrollTop = 0
+  }, [editingJson])
   const display = { view, change }
   function show(id: string) {
     setRun(id)

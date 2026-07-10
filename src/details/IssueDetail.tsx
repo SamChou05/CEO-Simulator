@@ -21,6 +21,7 @@ export function IssueDetail({ i }: { i: Issue }) {
   const questioning =
     held && new Set(p.messages.filter((m) => held.has(m.id) && m.kind === 'question').map((m) => m.task))
   const t = p.tasks.find((t) => t.id === i.task)
+  const agent = byId(p, i.worker)
   const affected = p.tasks.filter((other) => t && other.deps.includes(t.id) && !done(other))
   const permission = i.kind === 'permission',
     overlap = i.kind === 'overlap',
@@ -53,7 +54,7 @@ export function IssueDetail({ i }: { i: Issue }) {
       <Head
         icon={permission ? <ShieldQuestion size={19} /> : <Inbox size={18} />}
         title={title}
-        detail={date(i.at)}
+        detail={[p.name, p.demo ? 'Demo' : agent?.branch || p.branch, date(i.at)].filter(Boolean).join(' · ')}
       />
       <div className="rd-body rd-issue">
         <div className="rd-inline rd-space">
@@ -64,6 +65,15 @@ export function IssueDetail({ i }: { i: Issue }) {
             </span>
           )}
         </div>
+        {permission && (
+          <div className="rd-box rd-stack rd-tight">
+            <strong>
+              {p.name}
+              {p.demo ? ' · Demo' : ''}
+            </strong>
+            {!p.demo && <code className="rd-copy">{agent?.cwd || p.cwd}</code>}
+          </div>
+        )}
         <h3 className="rd-title">{i.title}</h3>
         {i.kind === 'review' && byId(p, i.worker) && <Checkout worker={byId(p, i.worker)!} />}
         {t && <AttemptHistory p={p} open={open} attempts={t.attempts} />}
