@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import {
   BellRing,
   BookOpen,
@@ -9,6 +9,7 @@ import {
   Folder,
   Gauge,
   GitBranch,
+  History,
   Pause,
   Target,
   TriangleAlert,
@@ -20,6 +21,7 @@ import { EventRow } from '../EventRow'
 import type { Go, Nav } from '../Work'
 import { visitTime } from '../attention/signals.mjs'
 import { by, elapsed } from '../model'
+import { ProjectRecap } from '../recap/ProjectRecap'
 import type { Project } from '../types'
 import { assignments, capacity, decisionRows, missionProgress, type Row } from './summary.mjs'
 import { workSignals } from './waits.mjs'
@@ -124,6 +126,8 @@ function Priorities({ rows, go, decisions = false }: { rows: Row[]; go: Go; deci
 
 function ProjectSummary({ p, go, nav, signals }: Omit<Props, 'projects'> & { p: Project; signals: Row[] }) {
   const [expanded, setExpanded] = useState(false)
+  const [reviewing, setReviewing] = useState(false)
+  const reviewId = useId()
   const { active, limit } = capacity(p)
   const turns =
     (limit ? active + ' of ' + limit : active) + ((limit || active) === 1 ? ' turn active' : ' turns active')
@@ -199,12 +203,20 @@ function ProjectSummary({ p, go, nav, signals }: Omit<Props, 'projects'> & { p: 
       {rows.slice(0, expanded ? undefined : 1).map((row) => (
         <Signal row={row} key={row.key} local go={go} />
       ))}
-      {(hidden > 0 || !!counts.length) && (
-        <div className="ov-totals">
-          {counts.join(' · ')}
-          <More count={hidden} expanded={expanded} toggle={() => setExpanded(!expanded)} />
-        </div>
-      )}
+      <div className="ov-totals recap-tools">
+        <button
+          className="recap-toggle"
+          aria-label={'Since last review for ' + p.name}
+          aria-expanded={reviewing}
+          aria-controls={reviewing ? reviewId : undefined}
+          onClick={() => setReviewing(!reviewing)}
+        >
+          <History size={14} /> Since last review <ChevronDown size={13} />
+        </button>
+        {!!counts.length && <span>{counts.map((c) => c.replaceAll(' ', '\u00a0')).join(' · ')}</span>}
+        <More count={hidden} expanded={expanded} toggle={() => setExpanded(!expanded)} />
+      </div>
+      {reviewing && <ProjectRecap id={reviewId} p={p} go={go} />}
     </article>
   )
 }

@@ -53,6 +53,8 @@ import Recovery from './recovery/Recovery'
 import { AttemptHistory } from './TaskEvidence'
 import { TaskChecks } from './checks/TaskChecks'
 import { useGitHubAssignment } from './github/Assignment'
+import { DeferredReceipt, DeliveryTiming } from './DeferredDelivery'
+import { deliveryLabel } from './messageDelivery'
 import { useTaskDraft } from './useTaskDraft'
 import { clearSentDraft, draftKey, useLocalText } from './localDrafts'
 import { assignment, blocksWorker, priorityIssue, currentTask, by as byId, label as name } from './model'
@@ -1303,7 +1305,7 @@ function TaskPanel() {
             <button className="rd-row" key={m.id} onClick={() => open({ kind: 'message', id: m.id })}>
               <Network size={15} />
               <span className="rd-fill">
-                Handoff to {name(p, m.to)} · {m.state === 'acted' ? 'acted on' : m.state}
+                Handoff to {name(p, m.to)} · {deliveryLabel(m)}
               </span>
               <ChevronRight size={14} />
             </button>
@@ -1439,6 +1441,7 @@ function ComposeMessage() {
       files: value(fields, 'files'),
       remaining: value(fields, 'remaining'),
       task: origin?.worker === from ? origin.id : undefined,
+      ...(!question && fields.has('defer') && { defer: true }),
     }
     run('message', data, (id) => open({ kind: 'message', id }))
   }
@@ -1515,6 +1518,7 @@ function ComposeMessage() {
               />
             </label>
           )}
+          {!question && <DeliveryTiming />}
           {question && from && (
             <p className="rd-muted">
               {name(p, from)} will wait for a reply before taking its next assignment.
@@ -1580,6 +1584,13 @@ function MessageDetail({ m }: { m: Message }) {
             </div>
           ))}
         </div>
+        <DeferredReceipt
+          p={p}
+          message={m}
+          open={open}
+          busy={busy}
+          dismiss={() => run('dismissDeferred', { id: m.id })}
+        />
         {m.failed && (
           <div className="rd-box rd-callout">Delivery needs review. Check the inbox before resending.</div>
         )}
@@ -2618,8 +2629,7 @@ function Thread({ w }: { w: Worker }) {
                       </span>
                       <span className="rd-preview">{m.text}</span>
                       <span className="rd-muted">
-                        {kinds[m.kind]} ·{' '}
-                        {m.state === 'acted' ? 'Acted on' : m.state === 'received' ? 'Received' : 'Sent'}
+                        {kinds[m.kind]} · {deliveryLabel(m)}
                         {m.createdByUser ? ' · Sent by you' : ''}
                       </span>
                     </span>
@@ -2736,7 +2746,7 @@ function Thread({ w }: { w: Worker }) {
                   </span>
                   <span className="rd-copy">{m.text}</span>
                   <span className="rd-muted">
-                    {kinds[m.kind]} · {m.state === 'acted' ? 'Acted on' : m.state} · {date(m.at)}
+                    {kinds[m.kind]} · {deliveryLabel(m)} · {date(m.at)}
                   </span>
                 </div>
                 <ChevronRight size={14} />

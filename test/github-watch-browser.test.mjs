@@ -3,6 +3,7 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { chromium } from 'playwright'
+import { assignmentState } from '../server/github/related.mjs'
 
 const repo = 'garden/picker'
 const workers = [
@@ -240,6 +241,7 @@ test('local GitHub tracking in an offline browser', async (t) => {
       const [draft] = await page.evaluate(() => window.drafts)
       assert.match(draft.contextDraft, /Tracked changes/)
       assert.deepEqual(draft.github, { repo, kind: 'pr', number: 42 })
+      assert.equal(draft.expectedGitHub, assignmentState({ id: 'first', tasks: [] }, draft.github).scope)
       // The saved task was reassigned after the draft opened. The watch still belongs to Ari.
       const task = {
         id: 'fix',
@@ -273,15 +275,15 @@ test('local GitHub tracking in an offline browser', async (t) => {
       await press('Draft task')
       await button('Draft separate task').waitFor()
       // A changed assignment invalidates the pending confirmation.
-      await render({ tasks: [done, { ...task, worker: 'one' }] }, true)
+      const updated = { tasks: [done, { ...task, worker: 'one' }] }
+      await render(updated, true)
       await button(/Fix picker focus.*Ari/).waitFor()
       await press('Draft task')
       await button('Draft separate task').waitFor()
       assert.deepEqual(await page.evaluate(() => window.drafts), [draft])
       await press('Draft separate task')
-      const separate = await page.evaluate(() => window.drafts[1])
-      assert.notEqual(separate.expectedGitHub, draft.expectedGitHub)
-      assert.deepEqual(separate, { ...draft, expectedGitHub: separate.expectedGitHub })
+      const expectedGitHub = assignmentState({ id: 'first', ...updated }, draft.github).scope
+      assert.deepEqual(await page.evaluate(() => window.drafts), [draft, { ...draft, expectedGitHub }])
       assert.deepEqual(calls, ['githubList', 'githubDetail', 'githubDetail'])
       assert.equal(await storage(), saved)
     },

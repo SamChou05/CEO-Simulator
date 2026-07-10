@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { ChevronLeft, ChevronRight, Plus } from 'lucide-react'
 import { statuses } from '../model'
 import type { Task, Worker } from '../types'
+import { taskOwner } from './taskLinks'
 import './related.css'
 
 const pageSize = 4
@@ -45,8 +46,7 @@ export function RelatedTasks({ tasks, workers, onOpenTask }: Links) {
         )}
       </div>
       {tasks.slice(offset, offset + pageSize).map((task) => {
-        const owner = workers.find((worker) => worker.id === task.worker)
-        const person = owner ? owner.name + (owner.archived ? ' (archived)' : '') : 'Owner unavailable'
+        const person = taskOwner(workers, task.worker)
         const content = (
           <>
             <strong title={task.title}>{task.title}</strong>

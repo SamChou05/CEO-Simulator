@@ -1,0 +1,126 @@
+.ov .recap-tools,
+.recap-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px 14px;
+}
+.recap-toggle,
+.recap-bar label,
+.recap-group h3,
+.recap-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.recap-toggle,
+.recap-filter {
+  color: var(--active);
+  font-weight: 540;
+  min-height: 26px;
+}
+.recap-toggle:hover,
+.recap-filter:hover {
+  text-decoration: underline;
+}
+.recap-toggle[aria-expanded='true'] svg:last-child {
+  transform: rotate(180deg);
+}
+@container overview (max-width: 540px) {
+  .recap-tools > span {
+    flex-basis: 100%;
+    order: -1;
+  }
+}
+.recap {
+  margin-block: 6px 2px;
+  padding: 7px 12px;
+  border-radius: 9px;
+  background: var(--subtle);
+  font-size: 12px;
+}
+.recap-bar {
+  color: var(--secondary);
+  justify-content: space-between;
+  min-height: 28px;
+}
+.recap-bar label {
+  min-height: 28px;
+  cursor: pointer;
+}
+.recap-bar input {
+  margin: 0;
+}
+.recap-bar .link {
+  min-height: 28px;
+  color: var(--active);
+  gap: 5px;
+}
+.ov .recap > p {
+  padding-block: 5px;
+}
+.ov .recap .recap-warning,
+.recap-group[data-group='risks'] h3 svg {
+  color: var(--ov-amber);
+}
+.recap-groups {
+  display: grid;
+  gap: 8px 22px;
+  align-items: start;
+}
+@container overview (min-width: 680px) {
+  .recap-groups {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .recap-group:only-child {
+    grid-column: 1 / -1;
+  }
+}
+.recap-group {
+  min-width: 0;
+  border-top: 1px solid var(--line);
+}
+.recap-group h3 {
+  padding-block: 10px 3px;
+  font-size: 13px;
+  letter-spacing: -0.2px;
+}
+.recap-group h3 svg {
+  color: var(--active);
+}
+.recap-group[data-group='finished'] h3 svg {
+  color: var(--ov-green);
+}
+.recap-group h3 span,
+.recap-meta {
+  color: var(--secondary);
+  font-size: 12px;
+  font-weight: 450;
+}
+.recap-row {
+  justify-content: space-between;
+  width: 100%;
+  padding: 6px 0;
+  text-align: left;
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+.recap-row strong {
+  font-size: 13px;
+  font-weight: 540;
+}
+.recap-row time,
+.recap-row > svg {
+  color: var(--secondary);
+}
+.recap-row:hover {
+  background: var(--hover);
+  box-shadow:
+    -5px 0 var(--hover),
+    5px 0 var(--hover);
+  color: var(--active);
+}
+.recap-group .ov-more {
+  padding: 5px 0;
+  justify-content: start;
+}

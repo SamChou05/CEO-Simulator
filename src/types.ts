@@ -36,6 +36,7 @@ export type Revision = {
 export type GitHubRef = { repo: string; kind: 'issue' | 'pr'; number: number }
 export type DecisionRef = { id: string; revision: number }
 export type Attempt = {
+  deferred?: string[]
   checkRunId?: string
   deliveries?: string[]
   decisionRefs?: DecisionRef[]
@@ -100,6 +101,7 @@ export type Issue = {
   message?: string
 }
 export type Message = {
+  defer?: boolean
   id: string
   from?: string
   to: string

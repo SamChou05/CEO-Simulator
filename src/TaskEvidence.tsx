@@ -143,6 +143,18 @@ export function AttemptHistory({ p, open, attempts }: Props) {
           <GitState title="After" value={a.after} />
           {a.reason && <p>{a.reason}</p>}
           {checkEvidence(a)}
+          {a.deferred?.map((id) => {
+            const note = p.messages.find((m) => m.id === id && m.to === a.worker)
+            if (!note) return null
+            return (
+              <button key={id} className="rd-row" onClick={() => open({ kind: 'message', id })}>
+                <span className="rd-fill">
+                  Attached {note.kind} from {label(p, note.from)} · {note.text.slice(0, 90)}
+                </span>
+                <ChevronRight size={14} />
+              </button>
+            )
+          })}
           {(a.concurrent || a.shared) && (
             <p className="rd-muted rd-inline">
               <TriangleAlert size={14} />

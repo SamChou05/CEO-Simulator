@@ -29,7 +29,7 @@ export function includesDelivery(record, message) {
 // dependency gate. They must never consume a standalone turn in that gap.
 export function nextDelivery(p, workerId) {
   const first = sent(p, workerId).findLast((m) => {
-    if (m.attempt || heldByPeerGuard(p, m)) return false
+    if (m.defer || m.attempt || heldByPeerGuard(p, m)) return false
     if (!m.resume) return true
     const t = p.tasks.find((x) => x.id === m.resume)
     return t?.worker === workerId && t.status === 'queued' && !t.waitReason

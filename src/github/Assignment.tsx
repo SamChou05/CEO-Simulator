@@ -2,7 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { TriangleAlert } from 'lucide-react'
 import { statuses } from '../model'
 import type { Project, Task } from '../types'
-import { linkedTasks, type GitHubDraftPanel } from './taskLinks'
+import { linkedTasks, taskOwner, type GitHubDraftPanel } from './taskLinks'
 import './assignment.css'
 
 function ChangedAssignments({
@@ -32,18 +32,14 @@ function ChangedAssignments({
       </div>
       {!!tasks.length && (
         <ul aria-label="Unfinished GitHub tasks">
-          {tasks.map((task) => {
-            const owner = project.workers.find((w) => w.id === task.worker)
-            const name = owner ? owner.name + (owner.archived ? ' (archived)' : '') : 'Owner unavailable'
-            return (
-              <li key={task.id}>
-                <strong>{task.title}</strong>
-                <span>
-                  {name} · {statuses[task.status]}
-                </span>
-              </li>
-            )
-          })}
+          {tasks.map((task) => (
+            <li key={task.id}>
+              <strong>{task.title}</strong>
+              <span>
+                {taskOwner(project.workers, task.worker)} · {statuses[task.status]}
+              </span>
+            </li>
+          ))}
         </ul>
       )}
       <button type="button" className="rd-btn rd-mini" onClick={confirm}>
@@ -62,7 +58,7 @@ export function useGitHubAssignment(project: Project, panel: GitHubDraftPanel, l
   // Never re-accept a superseded confirmation if the old set later returns.
   const scope = current?.scope
   useLayoutEffect(() => {
-    if (confirmed !== scope) setConfirmed(undefined)
+    if (confirmed !== undefined && confirmed !== scope) setConfirmed(undefined)
   }, [confirmed, scope])
 
   if (!linked || !current) return { blocked: false, fields: {}, notice: null }

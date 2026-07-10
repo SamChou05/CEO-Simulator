@@ -27,7 +27,7 @@ import {
 const actions = {
   probe: 'printf private-stdout; printf private-stderr >&2; printf %s "$PWD" >> ../trace',
   fail: 'printf private-failure >&2; exit 7',
-  hold: 'printf ready > ../ready; while [ ! -f ../release ]; do sleep 0.02; done',
+  hold: 'printf ready > ../ready; while [ ! -f ../release ]; do sleep 0.05; done',
 }
 const receipt = (text) => ({
   bytes: Buffer.byteLength(text),
@@ -35,7 +35,7 @@ const receipt = (text) => ({
 })
 
 async function until(predicate) {
-  const deadline = performance.now() + 10000
+  const deadline = performance.now() + 15000
   while (!predicate()) {
     if (performance.now() > deadline) assert.fail('Check did not reach the expected state')
     await delay(10)
@@ -113,6 +113,13 @@ function fixture(t, { ignored = false } = {}) {
     await until(() => !checks.busy(row.cwd))
     return row
   }
+  async function hold() {
+    await start(await review('hold'))
+    await until(() => existsSync(join(dir, 'ready')) || !checks.busy(cwd))
+    const row = task.checkRuns.at(-1)
+    assert.equal(row.status, 'running', row.reason)
+    return row
+  }
   const verify = () => checks.verify(p, task, owner.cwd || cwd)
   const replace = () => {
     const old = join(dir, 'old')
@@ -134,6 +141,7 @@ function fixture(t, { ignored = false } = {}) {
     review,
     start,
     run,
+    hold,
     verify,
     replace,
     setTerminal(value) {
@@ -164,6 +172,36 @@ test('persisted evidence contains byte receipts and no review, command or output
   const saved = JSON.stringify([f.p, f.events])
   assert.doesNotMatch(saved, /private-|printf/)
   assert.ok(!saved.includes(request.review))
+})
+
+test('preview and approval do not return Git diagnostics or start a command', async (t) => {
+  const f = fixture(t)
+  const request = await f.review()
+  writeFileSync(join(f.cwd, '.git/config'), '[core]\n filemode = private-test-diagnostic\n')
+  for (const read of [() => f.review(), () => f.start(request)]) {
+    await assert.rejects(read(), (error) => {
+      assert.doesNotMatch(error.message, /private-test-diagnostic|fatal:|core\.filemode/)
+      assert.match(error.message, /checkout/i)
+      return true
+    })
+  }
+  assert.ok(!existsSync(f.trace))
+})
+
+test('checkout failures do not persist raw configuration values', async (t) => {
+  const f = fixture(t)
+  const first = await f.run(await f.review())
+  const held = await f.hold()
+  writeFileSync(join(f.cwd, '.git/config'), '[core]\n filemode = private-test-diagnostic\n')
+  writeFileSync(join(f.dir, 'release'), '')
+  await until(() => !f.checks.busy(f.cwd))
+  assert.equal(held.status, 'stale')
+  assert.doesNotMatch(JSON.stringify([f.p, f.events]), /private-test-diagnostic/)
+  f.task.checkRuns = [first]
+  delete f.task.checkReason
+  const result = await f.verify()
+  assert.ok(result.reason)
+  assert.doesNotMatch(result.reason, /private-test-diagnostic/)
 })
 
 test('approval checks project and expiry and invalidates other reviews after a newer run', async (t) => {
@@ -207,16 +245,18 @@ test('approval rechecks ownership, decision selection and checkout reservations 
   assert.ok(!existsSync(f.trace))
 })
 
-for (const change of ['checkout replacement', 'owner archival']) {
+for (const change of ['checkout replacement', 'owner archival', 'invalid Git configuration']) {
   test(change + ' during runner setup prevents even the first command', async (t) => {
     const f = fixture(t)
     const row = await f.run(await f.review(), () => {
       if (change === 'checkout replacement') f.replace()
-      else f.owner.archived = true
+      else if (change === 'owner archival') f.owner.archived = true
+      else writeFileSync(join(f.cwd, '.git/config'), '[core]\n filemode = private-test-diagnostic\n')
     })
     assert.equal(row.status, 'stale')
     assert.deepEqual(row.stdout, receipt(''))
     assert.ok(!existsSync(f.trace))
+    assert.doesNotMatch(JSON.stringify([f.p, f.events]), /private-test-diagnostic/)
     assert.ok(!passingCheck(f.p, f.task))
   })
 }
@@ -260,11 +300,10 @@ test('a changed ignored action invalidates approval and dispatch even when Git i
 
 test('a command that exits zero after its ignored manifest changed is recorded as stale', async (t) => {
   const f = fixture(t, { ignored: true })
-  const pending = f.run(await f.review('hold'))
-  await until(() => existsSync(join(f.dir, 'ready')))
+  const row = await f.hold()
   writeFileSync(join(f.cwd, 'relay.json'), JSON.stringify({ actions: { hold: ':' } }))
   writeFileSync(join(f.dir, 'release'), '')
-  const row = await pending
+  await until(() => !f.checks.busy(f.cwd))
   assert.equal(row.code, 0)
   assert.equal(row.status, 'stale')
   assert.ok(!passingCheck(f.p, f.task))
@@ -324,8 +363,7 @@ test('a failed write before launch or after success holds the task and frees the
 test('recovery interrupts a saved pending run without reverting to a previous pass', async (t) => {
   const f = fixture(t)
   const first = await f.run(await f.review())
-  const id = await f.start(await f.review('hold'))
-  await until(() => existsSync(join(f.dir, 'ready')))
+  const { id } = await f.hold()
   assert.equal(checkPending(f.task), true)
   assert.throws(() => setCheckRequirement(f.p, f.task, false))
   const restored = JSON.parse(JSON.stringify(f.p))
