@@ -2,7 +2,8 @@ import { decisionGroups, impactedTasks } from '../attention/decisions.mjs'
 import { isPermission } from '../attention/signals.mjs'
 
 /** @typedef {import('./waits.mjs').Project} Project */
-/** @typedef {import('./waits.mjs').WorkSignal & {impact?:import('../types').Task[]}} Row */
+/** @typedef {import('../types').Task} Task */
+/** @typedef {import('./waits.mjs').WorkSignal & {affected?:Task[], impact?:Task[]}} Row */
 
 /** @type {Record<string, string>} */
 const kinds = {
@@ -28,9 +29,15 @@ const kinds = {
 export function decisionRows(projects) {
   const requests = decisionGroups(projects).flatMap(({ project, issues, tasks, blocked }) =>
     issues.map((issue) => {
-      const task = tasks.find((t) => t.id === issue.task)
-      const impact = issues.length === 1 ? blocked : task ? impactedTasks(project, [task.id]) : []
-      return { project, issue, task, impact }
+      const affected = issues.length === 1 ? tasks : tasks.filter((t) => t.id === issue.task)
+      const impact =
+        issues.length === 1
+          ? blocked
+          : impactedTasks(
+              project,
+              affected.map((t) => t.id),
+            )
+      return { project, issue, affected, impact }
     }),
   )
   requests.sort(
@@ -43,9 +50,13 @@ export function decisionRows(projects) {
   const decisions = []
   /** @type {Row[]} */
   const interruptions = []
-  for (const { project, issue, task, impact } of requests) {
+  for (const { project, issue, affected, impact } of requests) {
     const { id, kind, worker, at, title } = issue
     const stopped = ['interrupted', 'failed', 'delivery'].includes(kind)
+    const hold = kind === 'budget' || kind === 'exchange'
+    const [task] = affected
+    const detail =
+      issue.reason || (issue.recommendation && 'Suggested by the agent · ' + issue.recommendation)
     const rows = stopped ? interruptions : decisions
     rows.push({
       key: JSON.stringify([project.id, 'issue', id]),
@@ -55,10 +66,14 @@ export function decisionRows(projects) {
       at,
       label: isPermission(issue) ? 'Permission' : kinds[kind] || 'Decision',
       title,
-      detail: issue.reason || (issue.recommendation && 'Suggested by the agent · ' + issue.recommendation),
+      detail:
+        hold && affected.length > 1
+          ? [affected.length + ' directly affected tasks', detail].filter(Boolean).join(' · ')
+          : detail,
+      affected,
       impact,
       secondary:
-        stopped && task
+        task && (stopped || (hold && affected.length === 1))
           ? { label: 'Open task · ' + task.title, panel: { kind: 'task', id: task.id } }
           : undefined,
     })

@@ -197,6 +197,7 @@ export function MessageDetail({ m }: { m: Message }) {
         {m.dismissed ? (
           <div className="rd-muted">
             {question ? 'This question is no longer waiting for an answer.' : 'This delivery was dismissed.'}
+            {m.dismissReason && ' ' + m.dismissReason}
           </div>
         ) : m.result ? (
           <div className="rd-box rd-success">

@@ -14,7 +14,9 @@ import {
   deliveryBatch,
   includesDelivery,
   nextDelivery,
+  questionTask,
   resumeTask,
+  retireStaleReplies,
   sent,
 } from './delivery.mjs'
 import { checkDeferred, deferredFor, dismissDeferred, reserveDeferred } from './deferred-messages.mjs'
@@ -299,6 +301,7 @@ export class Coordinator {
           this.save(p)
         } else if (w.run) this.fail(p, w, why, 'interrupted')
       }
+      this.repairReplies(p)
       this.recoverDeliveries(p)
     }
   }
@@ -339,6 +342,20 @@ export class Coordinator {
     this.escalateUnanswered(p, w, r)
     this.log(p, w.id, 'issue', i.title, i.id, reason)
     if ((r.checking || hasUsageLimits(p)) && this.client.online) queueMicrotask(() => this.pump(p))
+  }
+  repairReplies(p, candidates) {
+    const retired = retireStaleReplies(p, candidates)
+    if (!retired.length) return
+    const events = retired.map((m) => ({
+      id: id(),
+      at: Date.now(),
+      worker: m.to,
+      kind: 'message',
+      text: 'Retired a reply to an unavailable assignment',
+      ref: m.id,
+      detail: m.dismissReason,
+    }))
+    this.save(p, ...events)
   }
   recoverDeliveries(p) {
     // A turn may finish before its steer acknowledgement. After disconnect
@@ -470,7 +487,7 @@ export class Coordinator {
       remaining: a.remaining || '',
       at: Date.now(),
       state: 'sent',
-      task: origin?.id || (from && active(p, from)?.id),
+      task: origin?.id || (from && (kind === 'question' ? questionTask(p, from) : active(p, from)?.id)),
       replyTo: source?.id,
       resume: source?.task,
       createdByUser,
@@ -488,6 +505,7 @@ export class Coordinator {
       m.id,
       m.files,
     )
+    if (m.resume) this.repairReplies(p, [m])
     if (!m.defer) this.pump(p)
     return m.id
   }
@@ -1493,30 +1511,46 @@ export class Coordinator {
           resumeTask(p, t)
           t.continuation = 'Continue from the previous attempt. Verify changes before redoing any work.'
         }
-        if (!t && m && m.state !== 'acted' && !m.dismissed) {
+        if (!t && m && m.to === w.id && m.state !== 'acted' && !m.dismissed) {
           m.failed = false
           m.attempt = null
           m.state = 'sent'
         }
       } else if (i.deliveries) {
         for (const reply of p.messages) {
-          if (!includesDelivery(i, reply.id) || reply.state !== 'sent') continue
+          if (
+            reply.to !== w.id ||
+            reply.dismissed ||
+            !includesDelivery(i, reply.id) ||
+            reply.state !== 'sent'
+          )
+            continue
           reply.dismissed = true
           reply.failed = false
         }
-      } else if (m && (m.state === 'sent' || (m.kind === 'question' && m.state !== 'acted'))) {
+      } else if (
+        m &&
+        m.to === w.id &&
+        !m.dismissed &&
+        (m.state === 'sent' || (m.kind === 'question' && m.state !== 'acted'))
+      ) {
         m.dismissed = true
         m.failed = false
         if (m.kind === 'question' && m.task) {
-          const source = task(p, m.task)
-          if (source.status === 'waiting') {
+          const source = p.tasks.find((t) => t.id === m.task && t.worker === m.from)
+          if (source?.status === 'waiting') {
             source.status = 'interrupted'
+            delete source.peer
             this.log(p, source.worker, 'task', 'Interrupted after the question was dismissed', source.id)
           }
         }
       }
     }
     i.closed = answer
+    if (i.kind === 'review' && t.status === 'completed') {
+      const replies = p.messages.filter((m) => m.resume === t.id)
+      this.repairReplies(p, replies)
+    }
     if (t?.status === 'blocked' && !open(p, w.id)) t.status = 'working'
     this.log(p, w.id, 'decision', 'Resolved “' + short(i.title) + '”', i.id, answer)
     if (!batch) this.pump(p)

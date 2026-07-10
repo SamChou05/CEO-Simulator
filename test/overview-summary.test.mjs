@@ -157,3 +157,53 @@ test('surfaces unfinished missions first and never infers completion for cancell
   })
   assert.equal(rows[2].complete, 1)
 })
+
+test('one mission row counts downstream work behind every held stage and keeps distinct direct links', () => {
+  const p = project('release')
+  p.tasks = [
+    task('api', 'queued'),
+    task('docs', 'queued'),
+    task('review', 'waiting', ['docs']),
+    task('ship', 'waiting', ['api', 'review']),
+  ]
+  p.usage = {
+    waits: ['api', 'docs'].map((id) => ({ kind: 'mission', worker: id, root: 'mission:m', task: id })),
+  }
+  p.issues = [{ ...issue('api', 'budget'), id: 'budget:mission:m' }]
+  const { decisions } = decisionRows([p])
+  assert.equal(decisions.length, 1)
+  const [row] = decisions
+  assert.deepEqual(row.panel, { kind: 'usage', id: 'budget:mission:m' })
+  assert.deepEqual(
+    row.affected.map((t) => t.id),
+    ['api', 'docs'],
+  )
+  assert.deepEqual(
+    row.impact.map((t) => t.id),
+    ['ship', 'review'],
+  )
+  assert.match(row.detail, /2 directly affected tasks/)
+  assert.deepEqual(
+    assignments(p, workSignals([p], 10)).map((r) => r.panel.id),
+    ['review', 'ship'],
+  )
+})
+
+test('message-only budget denial routes to the question sender and its dependent exactly once', () => {
+  const p = project('support')
+  p.tasks = [task('sender', 'waiting'), task('qa', 'waiting', ['sender'])]
+  p.messages = [{ id: 'q', task: 'sender', kind: 'question', state: 'sent', from: 'sender', to: 'peer' }]
+  p.issues = [{ ...issue('peer', 'budget'), id: 'budget:task:sender', task: undefined }]
+  p.usage = { waits: [{ kind: 'turns', worker: 'peer', root: 'task:sender', message: 'q' }] }
+  const [row] = decisionRows([p]).decisions
+  assert.deepEqual(row.panel, { kind: 'usage', id: 'budget:task:sender' })
+  assert.deepEqual(row.secondary.panel, { kind: 'task', id: 'sender' })
+  assert.deepEqual(
+    row.impact.map((t) => t.id),
+    ['qa'],
+  )
+  assert.deepEqual(
+    workSignals([p], 10).map((s) => s.panel.id),
+    ['qa'],
+  )
+})

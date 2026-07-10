@@ -1,6 +1,6 @@
 import { deadline, isPermission } from './signals.mjs'
 
-/** @typedef {import('../types').Project} Project */
+/** @typedef {import('../overview/waits.mjs').Project} Project */
 /** @typedef {import('../types').Task} Task */
 /** @typedef {import('../types').Issue} Issue */
 /** @typedef {Issue & {peerQuestion?: boolean, permissions?: unknown, method?: string, request?: string|number, op?: string}} Request */
@@ -85,11 +85,28 @@ export function decisionGroups(projects) {
     const open = project.issues.filter((issue) => !issue.closed)
     if (!open.length) continue
     const { tasks, downstream } = dependencies(project)
-    const waiting = new Map(
-      project.messages
-        .filter((m) => m.kind === 'question' && !m.dismissed && m.state !== 'acted')
-        .map((m) => [m.id, m.task]),
-    )
+    /** @type {Map<string, Task>} */
+    const asking = new Map()
+    for (const m of project.messages) {
+      if (m.kind !== 'question' || m.dismissed || m.state === 'acted') continue
+      const task = m.task && tasks.get(m.task)
+      if (task && (!m.from || task.worker === m.from) && !['completed', 'cancelled'].includes(task.status))
+        asking.set(m.id, task)
+    }
+    // A single budget decision represents all denied starts for this root.
+    // A message-only denial can still leave an asking assignment waiting.
+    /** @type {Map<string, Set<Task>>} */
+    const budgets = new Map()
+    for (const wait of project.usage?.waits ?? []) {
+      if (wait.kind === 'capacity') continue
+      const key = 'budget:' + wait.root
+      const held = budgets.get(key) ?? new Set()
+      const task = wait.task && tasks.get(wait.task)
+      if (task && task.worker === wait.worker && task.status === 'queued') held.add(task)
+      const sender = wait.message && asking.get(wait.message)
+      if (sender) held.add(sender)
+      budgets.set(key, held)
+    }
     /** @type {Map<string, Issue[]>} */
     const byQuestion = new Map()
     for (const issue of open.sort((a, b) => a.at - b.at || a.id.localeCompare(b.id))) {
@@ -105,10 +122,15 @@ export function decisionGroups(projects) {
       /** @type {Set<Task>} */
       const affected = new Set()
       for (const issue of issues) {
-        // A failed delivery may have no recipient assignment but still hold the sender.
-        for (const id of [issue.task, issue.message && waiting.get(issue.message)]) {
-          const task = id && tasks.get(id)
-          if (task) affected.add(task)
+        const task = issue.task && tasks.get(issue.task)
+        if (task) affected.add(task)
+        if (issue.kind === 'budget') {
+          for (const held of budgets.get(issue.id) ?? []) affected.add(held)
+        }
+        // The first delivery in an exchange can be an ordinary finding.
+        for (const id of [issue.message, ...(issue.deliveries ?? [])]) {
+          const sender = id && asking.get(id)
+          if (sender) affected.add(sender)
         }
       }
       const direct = [...affected]

@@ -119,6 +119,7 @@ export type Message = {
   replyTo?: string
   attempt?: string
   dismissed?: boolean
+  dismissReason?: string
   createdByUser?: boolean
   actedByUser?: boolean
   attempts?: Attempt[]
@@ -175,6 +176,7 @@ export type Snapshot = {
   projects: Project[]
 }
 export type Panel = {
+  previewCheck?: { key: string; current: () => boolean; created: (id: string) => void }
   fileEvidence?: import('./files/provenance').FileEvidence
   github?: GitHubRef
   onWorkerCreated?: (id: string) => void
