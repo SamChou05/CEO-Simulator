@@ -145,7 +145,7 @@ export function useReproChecks(project: string) {
     try {
       return temporary || (localStorage.getItem(key) ?? '') === text
     } catch {
-      return true // Allow the existing session-only text fallback.
+      return !text // A new check can still use the session-only fallback.
     }
   }
 

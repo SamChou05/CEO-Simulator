@@ -146,3 +146,38 @@ test('preview task context preserves original observations alongside the latest 
   assert.ok(latest.startsWith(original))
   assert.match(latest, /manual result · FAIL · 2026-06-02T00:00:00.000Z\nStill visible after refresh/)
 })
+
+test('preview keeps only validated local attachment references and omits them from task text', () => {
+  const { read, storage, checkContext } = fixture()
+  const picture = { id: 'local-image', addedAt: 1234 }
+  const withImage = { ...picture, name: 'private.png', url: 'data:image/png;base64,private' }
+  read().save({ ...check, taskId: 'saved-task', before: withImage, result: { ...result, image: withImage } })
+  const [saved] = JSON.parse(storage.get(key))
+  assert.deepEqual(saved.before, picture)
+  assert.deepEqual(saved.result.image, picture)
+  assert.equal(saved.taskId, 'saved-task')
+  assert.equal(checkContext(saved), checkContext({ ...check, result }))
+
+  for (const image of [
+    null,
+    'invalid',
+    { ...picture, id: '' },
+    { ...picture, addedAt: Number.MAX_SAFE_INTEGER },
+  ]) {
+    read().save({ ...check, taskId: ' ', before: image, result: { ...result, image } })
+    assert.deepEqual(JSON.parse(storage.get(key)), [{ ...check, result }])
+  }
+})
+
+test('preview caps saved checks and detects stale snapshots before storage events arrive', () => {
+  const { read, storage, checkLimit } = fixture()
+  storage.set(
+    key,
+    JSON.stringify(Array.from({ length: checkLimit + 1 }, (_, i) => ({ ...check, id: String(i) }))),
+  )
+  const snapshot = read()
+  assert.equal(snapshot.checks.length, checkLimit)
+  assert.equal(snapshot.current(), true)
+  storage.delete(key)
+  assert.equal(snapshot.current(), false)
+})

@@ -95,7 +95,7 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus }: Props) {
   const width = Math.max(size.width, workers.length <= 1 ? 310 : workers.length === 2 ? 450 : 585)
   const height = Math.max(size.height, rows <= 2 ? 606 : rows * 365 + 120)
   const space = { width: Math.max(size.width, width * zoom), height: Math.max(size.height, height * zoom) }
-  const fitting = fit ?? (workers.length > 6 && saved.zoom === undefined)
+  const fitting = fit ?? saved.zoom === undefined
   const compact =
     fitting && workers.length && (workers.length > 6 || width > size.width || height > size.height)
       ? fittedRoom(size, workers.length, prefs.labels === 'both')

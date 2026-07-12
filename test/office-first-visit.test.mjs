@@ -1,0 +1,222 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { build } from 'esbuild'
+import { chromium } from 'playwright'
+import { demo } from '../server/demo.mjs'
+import { makeProject } from '../server/store.mjs'
+
+// Use the actual entry point and Orbit seed, but serve every asset, snapshot
+// and action from memory. Opening a project never touches a checkout here.
+async function fixture(t) {
+  let browser
+  try {
+    browser = await chromium.launch()
+  } catch (error) {
+    if (!error.message.includes("Executable doesn't exist")) throw error
+    return t.skip('Install Playwright Chromium for browser tests')
+  }
+  t.after(() => browser.close())
+  const { outputFiles } = await build({
+    absWorkingDir: fileURLToPath(new URL('..', import.meta.url)),
+    entryPoints: ['src/main.tsx'],
+    loader: { '.woff2': 'dataurl' },
+    jsx: 'automatic',
+    bundle: true,
+    write: false,
+    outdir: 'memory',
+  })
+  const output = (ext) => outputFiles.find((file) => file.path.endsWith(ext)).text
+  const errors = []
+  t.after(() => assert.deepEqual(errors, []))
+  return async (width, projects) => {
+    const page = await browser.newPage({
+      offline: true,
+      viewport: { width, height: width < 700 ? 844 : 900 },
+      hasTouch: width < 700,
+    })
+    page.setDefaultTimeout(4000)
+    page.on('pageerror', (e) => errors.push(e.message))
+    const snapshot = () => ({ projects, online: true, signedIn: true })
+    const actions = []
+    await page.route('**/*', (route) => {
+      const request = route.request()
+      const path = new URL(request.url()).pathname
+      if (path === '/')
+        return route.fulfill({
+          contentType: 'text/html',
+          body:
+            '<!doctype html><style>' +
+            output('.css') +
+            '</style><div id="root"></div><script src="/app.js"></script>',
+        })
+      if (path === '/relay.svg') return route.fulfill({ status: 204 })
+      if (path === '/app.js') return route.fulfill({ contentType: 'text/javascript', body: output('.js') })
+      if (path === '/api/cwd') return route.fulfill({ json: { cwd: '/fixture' } })
+      if (path === '/api/state') return route.fulfill({ json: snapshot() })
+      if (path === '/api/action') {
+        const a = request.postDataJSON()
+        actions.push(a.type)
+        if (a.type === 'open') {
+          const p = makeProject('Garden', a.cwd, 'main')
+          projects.push(p)
+          return route.fulfill({ json: { result: p.id } })
+        }
+        if (a.type === 'worker') {
+          const p = projects.find((p) => p.id === a.project)
+          p.workers.push({ id: a.key, name: a.name, role: a.role, skin: a.skin, chat: [] })
+          return route.fulfill({ json: { result: a.key } })
+        }
+      }
+      errors.push(path)
+      return route.abort()
+    })
+    await page.addInitScript(() => {
+      window.EventSource = class {
+        constructor() {
+          window.publish = (snapshot) => this.onmessage({ data: JSON.stringify(snapshot) })
+        }
+        close() {}
+      }
+    })
+    const publish = async () => {
+      await page.waitForFunction(() => !!window.publish)
+      await page.evaluate((data) => window.publish(data), snapshot())
+      await page.locator('header h1').waitFor()
+      await page.evaluate(() => document.fonts.ready)
+    }
+    await page.goto('https://relay.invalid/')
+    await publish()
+    const title = (name) => page.getByTitle(name, { exact: true })
+    const sidebar = async () => {
+      if (!(await page.locator('.sidebar').isVisible())) await title('Show sidebar').press('Enter')
+    }
+    return { page, actions, title, sidebar, publish }
+  }
+}
+
+test('first visit fits the phone Office, identifies the Inbox scope and retires submitted agent forms', async (t) => {
+  const open = await fixture(t)
+  if (!open) return
+  await t.test('the default Office keeps both the blocked and waiting workers reachable', async () => {
+    const { page, title, actions } = await open(390, [demo()])
+    await page.locator('header').getByText('Demo', { exact: true }).waitFor()
+    await title('Office').press('Enter')
+    const fit = title('Fit to view')
+    await page.locator('.office[data-fit]').waitFor()
+    for (const [width, height] of [
+      [390, 844],
+      [320, 568],
+      [375, 812],
+      [430, 932],
+    ]) {
+      await page.setViewportSize({ width, height })
+      await page.evaluate(
+        () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+      )
+      assert.equal(await fit.getAttribute('aria-pressed'), 'true')
+      const desks = page.locator('.worker-tag')
+      assert.equal(await desks.count(), 5)
+      const hidden = await page.locator('.worker-tag,.thought,.route').evaluateAll((items) =>
+        items
+          .filter((el) => {
+            const box = el.getBoundingClientRect()
+            const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
+            return box.left < 0 || box.right > innerWidth || box.bottom > innerHeight || !el.contains(hit)
+          })
+          .map((el) => el.title || el.innerText),
+      )
+      assert.deepEqual(hidden, [], width + 'px')
+      if (width === 390) {
+        const labels = page.locator('.worker-tag > span')
+        assert.equal(await labels.count(), 5)
+        assert.ok(await labels.evaluateAll((items) => items.every((el) => el.clientWidth >= el.scrollWidth)))
+      }
+    }
+    await page.getByRole('button', { name: /Bolt · Review/ }).press('Enter')
+    const dialog = page.getByRole('dialog')
+    await dialog
+      .getByText(/Orbit · Demo/)
+      .first()
+      .waitFor()
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: /Pip · Waiting for Bolt/ }).press('Enter')
+    await dialog.getByText('Implement session API', { exact: true }).first().waitFor()
+    await page.keyboard.press('Escape')
+    await title('Zoom in').click()
+    await title('List').click()
+    await title('Office').click()
+    assert.equal(await fit.getAttribute('aria-pressed'), 'false')
+    await fit.click()
+    assert.equal(await fit.getAttribute('aria-pressed'), 'true')
+    assert.deepEqual(actions, [])
+  })
+
+  for (const width of [390, 1440]) {
+    await t.test('switching to the demo keeps repository decisions distinct at ' + width + 'px', async () => {
+      const repo = makeProject('Catalog Service', '/fixture/catalog', 'main')
+      repo.workers.push({
+        id: 'vega',
+        name: 'Vega',
+        role: 'QA',
+        skin: 1,
+        chat: [],
+        branch: 'catalog-check',
+        cwd: '/fixture/check',
+      })
+      repo.issues.push({
+        id: 'ask',
+        kind: 'permission',
+        worker: 'vega',
+        title: 'Allow a local check?',
+        reason: 'Review migration',
+        at: Date.now(),
+      })
+      const { page, sidebar, title, actions, publish } = await open(width, [demo(), repo])
+      const heading = page.locator('header h1')
+      assert.equal(await heading.textContent(), repo.name)
+      await sidebar()
+      await page.locator('.project-name').filter({ hasText: 'Orbit' }).press('Enter')
+      await page.reload()
+      await publish()
+      assert.equal(await heading.textContent(), 'Orbit')
+      await page.locator('header').getByText('Demo', { exact: true }).waitFor()
+      const inbox =
+        width === 390
+          ? title('Open inbox')
+          : page.locator('nav').getByRole('button', { name: /Repository inbox/ })
+      assert.match(await inbox.innerText(), /Repo(sitory)? inbox\s*1/)
+      assert.match(await inbox.getAttribute('aria-description'), /repositories/)
+      await inbox.press('Enter')
+      const rows = page.locator('.decision-row')
+      assert.equal(await rows.count(), 1)
+      assert.match(await rows.innerText(), /Catalog Service/)
+      await rows.press('Enter')
+      const dialog = page.getByRole('dialog')
+      await dialog.getByRole('button', { name: 'Allow once' }).waitFor()
+      assert.match(await dialog.innerText(), /Catalog Service · catalog-check/)
+      assert.match(await dialog.innerText(), /\/fixture\/check/)
+      await page.keyboard.press('Escape')
+      assert.deepEqual(actions, [])
+    })
+  }
+
+  await t.test('opening the first agent replaces the submitted creation form', async () => {
+    const { page, sidebar, actions } = await open(390, [demo()])
+    const dialog = page.getByRole('dialog')
+    await sidebar()
+    await page.locator('.side-bottom').getByRole('button', { name: 'Open repository' }).press('Enter')
+    await dialog.getByPlaceholder('~/Projects/my-app').fill('/fixture/garden')
+    await dialog.getByRole('button', { name: 'Open repository' }).press('Enter')
+    await page.locator('.empty-office').getByRole('button', { name: 'Add agent' }).press('Enter')
+    await dialog.getByLabel('Agent name').fill('Devon')
+    await dialog.getByLabel('Role or purpose').fill('Developer')
+    await dialog.getByRole('button', { name: 'Create agent' }).press('Enter')
+    await dialog.getByLabel('Message Devon').waitFor()
+    assert.equal(await dialog.getByRole('button', { name: 'Back', exact: true }).count(), 0)
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'detached' })
+    await page.getByRole('button', { name: 'Open Devon · Developer' }).waitFor()
+    assert.deepEqual(actions, ['open', 'worker'])
+  })
+})

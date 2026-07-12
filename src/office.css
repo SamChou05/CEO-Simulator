@@ -1,3 +1,58 @@
+header .workspace-heading {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 7px;
+}
+header .demo-scope {
+  flex: none;
+  padding: 3px 6px;
+  border-radius: 5px;
+  background: var(--tint);
+  color: var(--active);
+  font-size: 11px;
+  font-weight: 600;
+}
+header .shortcut-inbox {
+  flex: none;
+  gap: 4px;
+  padding: 5px 4px;
+  min-height: 32px;
+  color: var(--secondary);
+  font-size: 12px;
+  font-weight: 550;
+  border-radius: 7px;
+}
+header .shortcut-inbox:hover {
+  background: var(--hover);
+}
+header .shortcut-inbox em {
+  padding: 0 3px;
+}
+@container workspace (max-width: 555px) {
+  header .workspace-heading {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1px;
+  }
+  header .workspace-heading h1 {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.15;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+  header .demo-scope {
+    padding: 0;
+    background: none;
+  }
+  header .shortcut-inbox {
+    font-size: 11px;
+    padding-inline: 1px;
+  }
+}
 .office .route > span {
   position: absolute;
   right: -5px;

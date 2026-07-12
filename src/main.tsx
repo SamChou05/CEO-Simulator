@@ -167,7 +167,7 @@ function App() {
   const [width, setWidth] = useState(window.innerWidth)
   const [s, setSnapshot] = useState<Snapshot>()
   const [disconnected, setDisconnected] = useState(false)
-  const [selected, setSelected] = useState(() => localStorage.getItem('relay:project') || 'demo')
+  const [selected, setSelected] = useState(() => localStorage.getItem('relay:project') || '')
   const [page, setPage] = useState<Page>(() =>
     prefs.start !== 'last'
       ? prefs.start
@@ -199,7 +199,11 @@ function App() {
   const real = projects.filter((x) => !x.demo)
   const all = real.length ? real : projects
   const available = page === 'office' || page === 'list' ? projects : all
-  const p = available.find((v) => v.id === selected) || available[0]
+  const p = available.find((v) => v.id === selected) || all[0]
+  // Keep the initial project selected if a later snapshot reorders the list.
+  useEffect(() => {
+    if (!selected && p) setSelected(p.id)
+  }, [selected, p?.id])
   // Never render a saved panel or its draft with another project's action handler.
   const orphaned = !!s && panels.some((panel) => !projects.some((v) => v.id === panel.project))
   const visiblePanels = orphaned ? [] : panels
@@ -221,6 +225,8 @@ function App() {
     null
   const focus = useModalFocus(layer, current)
   const openIssues = all.flatMap((x) => x.issues.filter((i) => !i.closed))
+  const repoInbox = p?.demo && real.length > 0
+  const inboxScope = real.length ? 'Decisions across your repositories. Excludes the demo.' : 'Demo decisions'
   function notify(text: string) {
     clearTimeout(timer.current)
     setToast(text)
@@ -364,7 +370,21 @@ function App() {
   }
   const open = (panel: Panel) => {
     const next = frame(panel, contextual.id)
-    setPanels((stack) => [...stack.slice(-8), next])
+    setPanels((stack) => {
+      const top = stack.at(-1)
+      if (
+        top?.kind === 'worker' &&
+        top.frameId === current?.frameId &&
+        (panel.kind === 'thread' || panel.kind === 'task')
+      ) {
+        // Do not return to an already submitted creation form on Back.
+        const previous = stack.at(-2)
+        if (panel.kind === 'thread' && previous?.kind === 'thread' && previous.id === panel.id)
+          return stack.slice(0, -1)
+        return [...stack.slice(0, -1), next]
+      }
+      return [...stack.slice(-8), next]
+    })
   }
   const close = () => setPanels([])
   const choose = (id: string) => {
@@ -645,9 +665,14 @@ function App() {
             </button>
             <nav>
               {pages.map(([id, Icon]) => (
-                <button key={id} className={page === id ? 'selected' : ''} onClick={() => nav(id)}>
+                <button
+                  key={id}
+                  className={page === id ? 'selected' : ''}
+                  aria-description={id === 'inbox' ? inboxScope : undefined}
+                  onClick={() => nav(id)}
+                >
                   <Icon size={17} />
-                  {titles[id]}
+                  {id === 'inbox' && repoInbox ? 'Repository inbox' : titles[id]}
                   {id === 'inbox' && !!openIssues.length && <em>{openIssues.length}</em>}
                 </button>
               ))}
@@ -699,19 +724,14 @@ function App() {
               <Search size={17} />
             </button>
           )}
-          {(!sidebar || focusMode) && !!openIssues.length && page !== 'inbox' && (
-            <button
-              className="shortcut-inbox"
-              title="Open inbox"
-              aria-label={
-                'Open inbox · ' + openIssues.length + (openIssues.length === 1 ? ' decision' : ' decisions')
-              }
-              onClick={() => nav('inbox')}
-            >
-              <em>{openIssues.length}</em>
-            </button>
-          )}
-          <h1 title={local ? p.cwd : undefined}>{local ? p.name : titles[page]}</h1>
+          <div className="workspace-heading">
+            <h1 title={local ? p.cwd : undefined}>{local ? p.name : titles[page]}</h1>
+            {p.demo && (
+              <span className="demo-scope" title="Example project">
+                Demo
+              </span>
+            )}
+          </div>
           {local ? (
             <>
               <span className="branch">
@@ -725,11 +745,27 @@ function App() {
               </button>
             </>
           ) : (
-            <span className="branch">
-              {p.demo ? 'Demo' : all.length + ' ' + (all.length === 1 ? 'project' : 'projects')}
-            </span>
+            !p.demo && (
+              <span className="branch">{all.length + (all.length === 1 ? ' project' : ' projects')}</span>
+            )
           )}
           <div className="spacer" />
+          {(!sidebar || focusMode) && !!openIssues.length && page !== 'inbox' && (
+            <button
+              className="shortcut-inbox"
+              title="Open inbox"
+              aria-label={
+                (repoInbox ? 'Open repo inbox · ' : 'Open inbox · ') +
+                openIssues.length +
+                (openIssues.length === 1 ? ' decision' : ' decisions')
+              }
+              aria-description={inboxScope}
+              onClick={() => nav('inbox')}
+            >
+              {repoInbox ? <span>Repo inbox</span> : <Inbox size={16} />}
+              <em>{openIssues.length}</em>
+            </button>
+          )}
           <button
             className="brief-btn tools-entry"
             title="Project tools"
