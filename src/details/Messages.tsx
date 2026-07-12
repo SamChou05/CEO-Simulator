@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import {
   ArrowRight,
   Check,
@@ -29,6 +29,8 @@ export function ComposeMessage() {
   const [from, setFrom] = useState(panel.worker || '')
   const [to, setTo] = useState(panel.source || people.find((x) => x.id !== from)?.id || '')
   const [kind, setKind] = useState(kinds[panel.tab || ''] ? panel.tab! : 'message')
+  const [remaining, setRemaining] = useState('')
+  const attempts = useRef(new Map<string, string>())
   const handoff = kind === 'handoff',
     question = kind === 'question'
   function save(fields: FormData) {
@@ -38,11 +40,16 @@ export function ComposeMessage() {
       kind,
       text: value(fields, 'text'),
       files: value(fields, 'files'),
-      remaining: value(fields, 'remaining'),
-      task: origin?.worker === from ? origin.id : undefined,
+      remaining: handoff ? remaining.trim() : undefined,
+      task: handoff && origin?.worker === from ? origin.id : undefined,
       ...(!question && fields.has('defer') && { defer: true }),
     }
-    run('message', data, (id) => open({ kind: 'message', id }))
+    // A lost response can leave this draft open after the server has saved it.
+    // Only retry the same key for an identical submission in this composer.
+    const signature = JSON.stringify([p.id, data])
+    const key = attempts.current.get(signature) ?? crypto.randomUUID?.()
+    if (key) attempts.current.set(signature, key)
+    run('message', { ...data, key }, (id) => open({ kind: 'message', id }))
   }
   return (
     <>
@@ -112,12 +119,16 @@ export function ComposeMessage() {
               <textarea
                 required
                 name="remaining"
+                value={remaining}
+                onChange={(e) => setRemaining(e.target.value)}
                 rows={2}
                 placeholder="What should the recipient pick up next?"
               />
             </label>
           )}
-          {!question && <DeliveryTiming />}
+          <div hidden={question}>
+            <DeliveryTiming />
+          </div>
           {question && from && (
             <p className="rd-muted">
               {name(p, from)} will wait for a reply before taking its next assignment.

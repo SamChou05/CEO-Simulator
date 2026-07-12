@@ -115,6 +115,20 @@
   flex-wrap: wrap;
   padding-top: 12px;
 }
+.ms-origin {
+  flex: none;
+  padding: 9px var(--ms-pad);
+  background: var(--subtle);
+  border-bottom: 1px solid var(--line);
+  gap: 5px 14px;
+}
+.ms-origin > .ms-fill {
+  flex-basis: 180px;
+  min-width: 0;
+}
+.ms-origin > .ms-link {
+  align-self: center;
+}
 .ms-goal-actions {
   align-items: end;
 }

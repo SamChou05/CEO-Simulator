@@ -10,6 +10,7 @@ import { usePanel } from './context'
 import { submit, Rich, Head, Block } from './Panel'
 import { date } from './format'
 import { done, TaskRow } from './TaskRows'
+import { Proposal } from './Proposal'
 
 export function IssueDetail({ i }: { i: Issue }) {
   const { p, run, open, close, busy } = usePanel()
@@ -121,7 +122,13 @@ export function IssueDetail({ i }: { i: Issue }) {
             )}
           </div>
         )}
-        {i.closed ? (
+        {i.kind === 'review' && (i.proposalId || t?.planOnly || t?.proposal) ? (
+          t ? (
+            <Proposal task={t} issue={i} />
+          ) : (
+            <p role="status">The planning task is unavailable.</p>
+          )
+        ) : i.closed ? (
           <div className="rd-box rd-success">
             <Block label="Response" text={i.closed} />
           </div>

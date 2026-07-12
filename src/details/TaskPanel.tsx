@@ -25,11 +25,13 @@ import { TaskTemplates } from '../TaskTemplates'
 import { OpenWorker, ThreadList, Checkout } from './AgentRows'
 import { RecoveryOption } from './RecoveryOption'
 import { AttemptHistory } from '../TaskEvidence'
+import { Proposal } from './Proposal'
 import { TaskChecks } from '../checks/TaskChecks'
 import { useGitHubAssignment } from '../github/Assignment'
 import { deliveryLabel } from '../messageDelivery'
 import { useFileReview } from '../FileReview'
 import { useTaskDraft } from '../useTaskDraft'
+import { prerequisiteChoices } from './prerequisites'
 import { blocksWorker, priorityIssue, by as byId, label as name } from '../model'
 import type { Worker, Task } from '../types'
 import { usePanel } from './context'
@@ -90,7 +92,6 @@ function DependencyChoice({
               />
               Code present
             </label>
-            {requireCode && <input type="hidden" value={task.id} name="codeDeps" />}
           </div>
           <p className="rd-muted">
             {p.demo
@@ -140,6 +141,7 @@ export function TaskPanel() {
     requireCheck: !!source?.requireCheck,
     checkGeneration: t?.checkGeneration ?? null,
     delegate: false,
+    planOnly: !!source?.planOnly,
     content: {
       title:
         source?.title || draft?.title || (panel.file && !excerpt ? 'Review changes to ' + panel.file : ''),
@@ -167,16 +169,27 @@ export function TaskPanel() {
   )
   const assigned = people.find((w) => w.id === worker)
   const slots = Math.max(0, (p.workerLimit || 0) - p.workers.filter((w) => !w.archived).length)
+  const needsLead = form.planOnly && !assigned?.lead
   const blankGoal = !!content.title && !content.title.trim()
   function save(fields: FormData) {
-    if (!assigned || stale || locked || githubAssignment.blocked || !value(fields, 'title')) return
+    if (
+      !assigned ||
+      needsLead ||
+      unavailable.length ||
+      stale ||
+      locked ||
+      githubAssignment.blocked ||
+      !value(fields, 'title')
+    )
+      return
     if (panel.previewCheck && !panel.previewCheck.current()) {
       setPreviewChanged(true)
       return
     }
-    const direction = fields.has('delegate')
-      ? 'Break this goal into independently verifiable tasks. Delegate with relay_delegate, then review the results and report what remains.'
-      : ''
+    const direction =
+      !form.planOnly && fields.has('delegate')
+        ? 'Break this goal into independently verifiable tasks. Delegate with relay_delegate, then review the results and report what remains.'
+        : ''
     const context = [value(fields, 'context'), direction].filter(Boolean).join('\n')
     const data = {
       worker,
@@ -184,15 +197,17 @@ export function TaskPanel() {
       context,
       expected: value(fields, 'expected'),
       files: value(fields, 'files'),
-      deps: fields.getAll('deps'),
-      codeDeps: fields.getAll('codeDeps'),
+      // A live snapshot can remove inputs between selection and submit.
+      deps: form.deps,
+      codeDeps: form.codeDeps,
       decisionRefs: form.decisionRefs,
       expectedDecisionRefs: t && form.acceptedRefs,
       expectedAssignmentVersion: t && form.assignmentVersion,
       ...(!p.demo && { requireCheck: form.requireCheck, expectedCheckGeneration: t && form.checkGeneration }),
       ...(github ? { github: form.linked ? github : null } : {}),
       ...githubAssignment.fields,
-      review: fields.has('review'),
+      review: form.planOnly || fields.has('review'),
+      ...(!t && form.planOnly && { planOnly: true }),
     }
     fileReview.verify(() =>
       run(
@@ -202,21 +217,9 @@ export function TaskPanel() {
       ),
     )
   }
-  function dependsOn(x: Task, seen = new Set<string>()): boolean {
-    if (seen.has(x.id)) return false
-    seen.add(x.id)
-    return (
-      x.id === t?.id ||
-      x.id === parent?.id ||
-      x.deps.some((key) => {
-        const dep = p.tasks.find((v) => v.id === key)
-        return dep ? dependsOn(dep, seen) : false
-      })
-    )
-  }
-  const dependencies = p.tasks.filter(
-    (v) => v.id !== t?.id && ((v.status !== 'cancelled' && !dependsOn(v)) || t?.deps.includes(v.id)),
-  )
+  const { dependencies, unavailable } = edit
+    ? prerequisiteChoices(p.tasks, form.deps, t?.id, parent?.id)
+    : { dependencies: [], unavailable: [] }
   if (edit)
     return (
       <>
@@ -317,7 +320,31 @@ export function TaskPanel() {
                   </span>
                 )}
               </label>
-              {!t && assigned?.lead && !p.demo && (
+              {!p.demo && !parent && (form.planOnly || (!t && assigned?.lead)) && (
+                <div className="rd-stack rd-tight">
+                  <label className="rd-check">
+                    <input
+                      type="checkbox"
+                      checked={form.planOnly}
+                      disabled={!!t}
+                      onChange={(e) => form.update({ planOnly: e.target.checked, delegate: false })}
+                    />
+                    <span>Draft a mission for my review</span>
+                  </label>
+                  {form.planOnly && (
+                    <span className="rd-muted">
+                      The lead gets one read-only planning turn. You can edit the proposed stages and choose
+                      when to launch.
+                    </span>
+                  )}
+                  {needsLead && (
+                    <span role="alert" className="rd-muted">
+                      Choose the project lead to draft this mission.
+                    </span>
+                  )}
+                </div>
+              )}
+              {!t && assigned?.lead && !p.demo && !form.planOnly && (
                 <div className="rd-stack rd-tight">
                   <label className="rd-check">
                     <input
@@ -395,10 +422,15 @@ export function TaskPanel() {
                 <input
                   type="checkbox"
                   name="review"
-                  checked={content.review}
+                  disabled={form.planOnly}
+                  checked={form.planOnly || content.review}
                   onChange={(e) => setContent({ ...content, review: e.target.checked })}
                 />
-                <span>Ask me to review the result before marking this task complete</span>
+                <span>
+                  {form.planOnly
+                    ? 'Mission proposals always require your review'
+                    : 'Ask me to review the result before marking this task complete'}
+                </span>
               </label>
               {!p.demo && (
                 <>
@@ -425,6 +457,24 @@ export function TaskPanel() {
                 selected={form.decisionRefs}
                 onChange={(decisionRefs) => form.update({ decisionRefs })}
               />
+              {unavailable.map(({ id, title, reason }) => (
+                <div className="rd-box rd-stack rd-tight" key={id} role="alert">
+                  <strong>Prerequisite unavailable</strong>
+                  <span>
+                    {title} · {form.codeDeps.includes(id) ? 'Code present' : 'Result available'}
+                  </span>
+                  <span className="rd-muted">
+                    {reason} Remove this prerequisite or wait for the dependency to change.
+                  </span>
+                  <button
+                    type="button"
+                    className="rd-btn rd-mini"
+                    onClick={() => form.select(id, false, false)}
+                  >
+                    Remove prerequisite
+                  </button>
+                </div>
+              ))}
               {dependencies.length > 0 && (
                 <details className="rd-deps" open={!!form.deps.length}>
                   <summary>
@@ -443,9 +493,18 @@ export function TaskPanel() {
             </div>
             <Footer
               disabled={
-                !assigned || blankGoal || stale || locked || githubAssignment.blocked || fileReview.blocked
+                !assigned ||
+                needsLead ||
+                unavailable.length > 0 ||
+                blankGoal ||
+                stale ||
+                locked ||
+                githubAssignment.blocked ||
+                fileReview.blocked
               }
-              label={t ? 'Save changes' : parent ? 'Delegate task' : 'Assign task'}
+              label={
+                t ? 'Save changes' : form.planOnly ? 'Request plan' : parent ? 'Delegate task' : 'Assign task'
+              }
               icon={t ? <Check size={15} /> : <ArrowRight size={15} />}
             />
           </form>
@@ -468,6 +527,7 @@ export function TaskPanel() {
   // A status change permanently invalidates an open confirmation, even if
   // the same worker or queue position is restored in a later snapshot.
   if (changed && review.target) setReview({ ...review, target: '' })
+  const destinations = t.planOnly ? people.filter((w) => w.lead) : people
   const moving = review?.intent === 'move' && !changed
   const cancel = review?.intent === 'cancel' && !changed
 
@@ -536,19 +596,31 @@ export function TaskPanel() {
         )}
         {byId(p, t.worker) && <Checkout worker={byId(p, t.worker)!} />}
         <TaskChecks p={p} task={t} act={act} focusRun={panel.tab === 'checks' ? panel.source : undefined} />
-        <DecisionRequirements
-          p={p}
-          task={t}
-          open={open}
-          busy={busy}
-          onConfirm={
-            editable
-              ? (ref, revision) => {
-                  run('confirmDecision', { task: t.id, id: ref.id, previousRevision: ref.revision, revision })
-                }
-              : undefined
-          }
-        />
+        {t.proposal ? (
+          <Proposal task={t} />
+        ) : t.planOnly ? (
+          <span className="rd-muted">Read-only mission planning. Review is required before launch.</span>
+        ) : null}
+        {!(t.proposal && t.status === 'blocked') && (
+          <DecisionRequirements
+            p={p}
+            task={t}
+            open={open}
+            busy={busy}
+            onConfirm={
+              editable
+                ? (ref, revision) => {
+                    run('confirmDecision', {
+                      task: t.id,
+                      id: ref.id,
+                      previousRevision: ref.revision,
+                      revision,
+                    })
+                  }
+                : undefined
+            }
+          />
+        )}
         {(t.waitReason || (t.status === 'waiting' && !!t.codeDeps?.length)) && (
           <div className="rd-box rd-callout">
             <span className="rd-name rd-inline">
@@ -641,7 +713,7 @@ export function TaskPanel() {
               <ChevronRight size={14} />
             </button>
           ))}
-        {!done(t) && !checking && (
+        {!done(t) && !checking && !(t.proposal && t.status === 'blocked') && (
           <div className="rd-stack">
             {changed && (
               <span role="status" className="rd-muted">
@@ -652,13 +724,16 @@ export function TaskPanel() {
               <div className="rd-box">
                 <label className="rd-field">
                   Reassign to
-                  <select value={assigned?.id || ''} onChange={(e) => setWorker(e.target.value)}>
-                    {!assigned && (
+                  <select
+                    value={!needsLead ? assigned?.id || '' : ''}
+                    onChange={(e) => setWorker(e.target.value)}
+                  >
+                    {(!assigned || needsLead) && (
                       <option value="" disabled>
                         Choose an active agent
                       </option>
                     )}
-                    <ThreadList workers={people} />
+                    <ThreadList workers={destinations} />
                   </select>
                 </label>
                 {active(t) && (
@@ -666,7 +741,7 @@ export function TaskPanel() {
                 )}
                 <button
                   className="rd-primary"
-                  disabled={busy || !assigned || t.worker === worker}
+                  disabled={busy || !assigned || needsLead || t.worker === worker}
                   onClick={() => run('reassign', { ...target, worker }, close)}
                 >
                   Reassign task
@@ -691,7 +766,7 @@ export function TaskPanel() {
               </div>
             ) : (
               <div className="rd-inline rd-wrap">
-                {people.length > 1 && (
+                {destinations.some((w) => w.id !== t.worker) && (
                   <button
                     className="rd-btn rd-mini"
                     onClick={() => setReview(moving ? undefined : { intent: 'move', target: reviewed })}

@@ -1,10 +1,12 @@
-import type { Project, Worker } from '../types'
+import type { Panel, Project, Worker } from '../types'
 
 export type Mission = {
   id: string
   at: number
   goal: string
   turnLimit?: number
+  proposal?: Panel['proposal']
+  proposalEdited?: boolean
   steps: { id: string; task: string }[]
 }
 export type MissionProject = Project & { missions?: Mission[] }
@@ -122,7 +124,7 @@ const validId = (v: unknown) => typeof v === 'string' && /^[A-Za-z0-9_-]{1,80}$/
 function links(v: unknown): v is string[] {
   return Array.isArray(v) && v.length < stageLimit && v.every(validId) && new Set(v).size === v.length
 }
-function validWorkflow(v: Workflow) {
+export function validWorkflow(v: Workflow) {
   return (
     typeof v?.goal === 'string' &&
     v.goal.length <= 4000 &&

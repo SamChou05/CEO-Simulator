@@ -21,7 +21,9 @@ import {
 } from './delivery.mjs'
 import { checkDeferred, deferredFor, dismissDeferred, reserveDeferred } from './deferred-messages.mjs'
 import { claimPeerSteer, peerGuardIssues, prunePeerGuards, resolvePeerGuard } from './peer-guard.mjs'
-import { launchMission } from './missions/index.mjs'
+import { launchMission, declineProposal } from './missions/index.mjs'
+import { parseProposal } from './missions/proposals.mjs'
+import { Planning } from './missions/planning.mjs'
 import { owner, schedule, task, terminal, validateDeps, waitForChildren, waiting } from './scheduling.mjs'
 import { resolveTurnSettings } from './turn-settings.mjs'
 import { applyTaskStop, beginStop, checkStopTarget, clearStop, rollbackStop } from './stop.mjs'
@@ -83,10 +85,11 @@ const brief = (p) => ({
     .slice(0, 10)
     .map((n) => n.text),
 })
-const team = (p) =>
+const team = (p, includeIds = false) =>
   p.workers
     .filter((w) => !w.archived)
     .map((w) => ({
+      ...(includeIds && { id: w.id }),
       name: w.name,
       role: w.role,
       lead: w.lead,
@@ -185,6 +188,8 @@ export class Coordinator {
     this.readers.set('checkPreview', (p, a) => this.checks.preview(p, a))
     this.changed = changed
     this.loaded = new Set()
+    this.connection = 0
+    this.planning = new Planning()
     this.inflight = new Map()
     this.worktreeRoot = worktreeRoot
     this.observeCheckout = observeCheckout
@@ -213,6 +218,8 @@ export class Coordinator {
     })
     client.on('offline', (reason) => {
       this.connectionError = reason
+      this.connection++
+      this.planning.clear()
       this.loaded.clear()
       this.recover(reason)
       this.changed()
@@ -405,9 +412,14 @@ export class Coordinator {
     const title = required(a.title, 'Goal')
     const deps = validateDeps(p, a.deps || [], a.key)
     const codeDeps = codeDependencies(p, deps, a.codeDeps)
+    check(a.planOnly === undefined || typeof a.planOnly === 'boolean', 'Invalid planning mode')
+    if (a.planOnly) check(!p.demo && w.lead && !a.parent, 'Choose the project lead to draft a mission.')
     if (a.parent) {
       const parent = task(p, a.parent)
-      check(parent.status === 'working' && owner(p, parent.worker).lead, 'Choose an active lead assignment')
+      check(
+        !parent.planOnly && parent.status === 'working' && owner(p, parent.worker).lead,
+        'Choose an active lead assignment',
+      )
       check(parent.worker !== w.id, 'Delegate to another worker')
       validateDeps(p, deps, parent.id)
     }
@@ -425,7 +437,8 @@ export class Coordinator {
       status: 'queued',
       at: Date.now(),
       parent: a.parent,
-      review: !!(a.review ?? p.defaultReview),
+      ...(a.planOnly && { planOnly: true }),
+      review: !!(a.planOnly || (a.review ?? p.defaultReview)),
     }
     check(!p.tasks.some((x) => x.id === t.id), 'Task already exists')
     if (a.requireCheck !== undefined) setCheckRequirement(p, t, a.requireCheck)
@@ -541,10 +554,18 @@ export class Coordinator {
     if (w.codex && this.loaded.has(w.codex)) return
     const { cwd, model } = this.config(p, w)
     const config = { ...options(cwd), model }
-    const { thread } = w.codex
+    const connection = this.connection
+    const response = w.codex
       ? await this.client.rpc('thread/resume', { ...config, threadId: w.codex, excludeTurns: true })
       : await this.client.rpc('thread/start', { ...config, dynamicTools: tools })
+    check(connection === this.connection, 'The Codex connection changed while opening this thread.')
+    const { thread } = response
+    check(
+      thread?.id && (!w.codex || thread.id === w.codex),
+      'Codex returned a different thread while reconnecting.',
+    )
     check(thread.status?.type !== 'active', 'This thread is busy in another session.')
+    this.planning.capture(thread.id, response)
     w.codex = thread.id
     this.loaded.add(w.codex)
     this.save(p)
@@ -615,7 +636,8 @@ export class Coordinator {
       if (w.run) {
         // A reply resumes its own assignment. Never steer it into another
         // task that took the slot while the original assignment was waiting.
-        if (m?.resume) continue
+        // Planning turns cannot act on a peer message or answer its question.
+        if (m?.resume || w.run.planning) continue
         if (m && w.run.turn && !w.run.stop && !w.run.steering && !w.run.finishing)
           this.steer(p, w, messageText(p, m), m).catch(() => {})
         continue
@@ -730,18 +752,24 @@ export class Coordinator {
     }
   }
   context(p, w, t, deferred = []) {
+    const planning = t?.planOnly
     const lines = [
+      planning &&
+        'Draft a mission for developer review. This is a read-only planning turn. Do not modify files, act externally, send messages or delegate. The only allowed Relay tool is relay_team. Return only the requested JSON with one to twelve concrete stages, exact active worker IDs, success criteria and acyclic prerequisites. Use codeDeps only for prerequisites requiring committed code. No work starts until the developer approves.',
       'Relay thread: ' +
         w.name +
         ' — ' +
         w.role +
-        (w.lead ? ' (lead, can delegate scoped tasks to named teammates)' : ''),
+        (w.lead && !planning ? ' (lead, can delegate scoped tasks to named teammates)' : ''),
       w.instructions && 'Instructions for this worker: ' + w.instructions,
-      'Your workspace is the ' +
-        locationOf(p, w) +
-        '. Edit only this workspace. Work on other checkouts is separate. Report cross-checkout dependencies and do not merge, remove or overwrite another checkout.',
+      planning
+        ? 'Inspect only the ' + locationOf(p, w) + '.'
+        : 'Your workspace is the ' +
+          locationOf(p, w) +
+          '. Edit only this workspace. Work on other checkouts is separate. Report cross-checkout dependencies and do not merge, remove or overwrite another checkout.',
       w.lead &&
         t &&
+        !planning &&
         !t.continuation &&
         'You may use relay_delegate to create up to ' +
           this.slots(p) +
@@ -750,11 +778,13 @@ export class Coordinator {
           '. Use after for a prerequisite task ID. Set requireCode to true when a task must run against that committed code. This does not authorize commits or merges. End your turn after delegating. You will be resumed automatically with their results.',
       t?.parent &&
         'Your final answer returns to your lead automatically. Do not send a separate message to report completion.',
-      'Team and file ownership: ' + JSON.stringify(team(p)),
+      'Team and file ownership: ' + JSON.stringify(team(p, planning)),
       'Shared brief: ' + JSON.stringify(brief(p)),
-      'For a routine finding or handoff that can wait, relay_send supports defer: true. It goes with the recipient’s next assignment and never starts a turn. Questions and replies must be immediate.',
-      'Avoid conflicting edits. Use relay_team for current ownership. Use relay_send to communicate findings or request input. Reply to questions from another worker with relay_send using replyTo. Use relay_ack after acting on a message or answering a user question. Do not automatically thank or echo a message. For project blockers and consequential choices use relay_decide. After sending a question, end your turn until the answer comes back. Report results and verification when finished.',
-      w.imported
+      !planning &&
+        'For a routine finding or handoff that can wait, relay_send supports defer: true. It goes with the recipient’s next assignment and never starts a turn. Questions and replies must be immediate.',
+      !planning &&
+        'Avoid conflicting edits. Use relay_team for current ownership. Use relay_send to communicate findings or request input. Reply to questions from another worker with relay_send using replyTo. Use relay_ack after acting on a message or answering a user question. Do not automatically thank or echo a message. For project blockers and consequential choices use relay_decide. After sending a question, end your turn until the answer comes back. Report results and verification when finished.',
+      w.imported && !planning
         ? 'If Relay tools are unavailable, invoke one operation by ending your answer with a final line starting with "RELAY_' +
           w.run.key +
           ' " followed by a JSON object with keys tool (relay_send, relay_note, relay_ack, relay_decide, or relay_delegate) and arguments (to, kind, text, files, remaining, replyTo and optional boolean defer for send, id and result for ack, question, reason and recommendation for decide, to, role, goal, context, expected, after and boolean requireCode for delegate).'
@@ -796,6 +826,7 @@ export class Coordinator {
   async start(p, w, t, m) {
     const messages = deliveryBatch(p, m)
     const r = (w.run = { key: id(), task: t?.id, delivery: m?.id })
+    if (t?.planOnly) r.planning = true
     if (messages.length > 1) r.deliveries = Object.freeze(messages.map((item) => item.id))
     const cwd = checkout(p, w)
     if (t?.codeDeps?.length || t?.requireCheck) r.checking = true
@@ -839,7 +870,10 @@ export class Coordinator {
         t.status = 'working'
         for (const item of messages) item.attempt = r.key
       }
+      check(!r.planning || w.lead, 'The project lead changed. Reassign this plan to the current lead.')
+      const policy = this.planning.forTurn(w.codex, t)
       const attempt = recordAttempt(p, w, r, t || m, before, proof?.verified)
+      if (r.planning) attempt.planning = true
       if (checked) attempt.checkRunId = checked.id
       if (r.deliveries) attempt.deliveries = r.deliveries
       // Resolve once after binding. The durable attempt, live run and RPC
@@ -848,7 +882,7 @@ export class Coordinator {
       if (t?.decisionRefs?.length) attempt.decisionRefs = t.decisionRefs.map((ref) => ({ ...ref }))
       attempt.settings = Object.freeze(settings)
       r.settings = attempt.settings
-      const deferred = t ? deferredFor(p, w.id) : []
+      const deferred = t && !r.planning ? deferredFor(p, w.id) : []
       const extra = this.context(p, w, t, deferred)
       reserveDeferred(attempt, deferred)
       usageStarted(p, w, { fresh })
@@ -861,9 +895,12 @@ export class Coordinator {
         clientUserMessageId: r.key,
         cwd: turnCwd,
         ...settings,
+        ...policy,
         additionalContext: { ...contextEntries(extra), ...deferredEntries(p, deferred) },
       })
       if (w.run !== r) return
+      check(turn?.id, 'Codex did not confirm the turn.')
+      this.planning.accepted(w.codex, t, policy)
       r.turn = turn.id
       attempt.turn = turn.id
       this.accepting.delete(r)
@@ -946,10 +983,13 @@ export class Coordinator {
     )
   }
   agent(p, w, tool, a, request) {
+    check(!w.run?.stop, 'This turn is stopping.')
+    const planning = w.run?.planning
+    check(!planning || tool === 'relay_team', 'Only relay_team is available while drafting a mission.')
     if (tool === 'relay_team')
       return {
-        team: team(p),
-        newWorkerSlots: w.lead ? this.slots(p) : 0,
+        team: team(p, planning),
+        newWorkerSlots: !planning && w.lead ? this.slots(p) : 0,
         brief: brief(p),
         findings: p.notes
           .filter((n) => !n.withdrawn)
@@ -1071,6 +1111,16 @@ export class Coordinator {
     if (method === 'mcpServer/elicitation/request')
       return respond({ action: 'decline', content: null, _meta: null })
     if (!w?.run?.turn || w.run.finishing || w.run.turn !== q.turnId) return reject('No matching active turn')
+    // A late question could otherwise lose its assignment and wake a cancelled worker.
+    if (w.run.stop) return reject('This turn is stopping.')
+    if (w.run.planning) {
+      // Check before consulting the tool call cache. An earlier turn may
+      // have been authorized to mutate state or request wider permissions.
+      if (method !== 'item/tool/call')
+        return reject('Planning cannot request input or additional permissions.')
+      if (q.tool !== 'relay_team')
+        return respond(toolResult('Only relay_team is available during planning.', false))
+    }
     if (method === 'item/tool/call') {
       const op = 'tool:' + w.id + ':' + q.callId
       const pendingKey = JSON.stringify([p.id, op])
@@ -1171,6 +1221,7 @@ export class Coordinator {
       this.save(p)
     }
     if (method === 'item/agentMessage/delta') {
+      if (r.planning) r.planningMessage = q.itemId
       const prev = w.chat.find((c) => c.id === q.itemId)
       addChat(w, 'agent', (prev?.text || '') + q.delta, q.itemId)
       this.changed()
@@ -1180,7 +1231,17 @@ export class Coordinator {
       if (it.type === 'agentMessage' && method === 'item/completed') {
         addChat(w, 'agent', it.text, it.id)
         r.output = it.text
-        this.log(p, w.id, 'reply', short(it.text), it.id)
+        if (r.planning) {
+          r.finalAnswer = it.phase === 'final_answer'
+          r.planningMessage = r.finalAnswer ? it.id : undefined
+        }
+        this.log(
+          p,
+          w.id,
+          'reply',
+          r.finalAnswer ? 'Returned a mission draft for validation' : short(it.text),
+          it.id,
+        )
       }
       if (it.type === 'commandExecution') {
         if (method === 'item/started') this.log(p, w.id, 'command', 'Running command', it.id, it.command)
@@ -1210,7 +1271,7 @@ export class Coordinator {
           it.id,
           files.join('\n'),
         )
-        if (r.task && method === 'item/started') {
+        if (!r.planning && r.task && method === 'item/started') {
           const t = task(p, r.task)
           const scopes = new Set(pathList(t.files))
           files.forEach((f) => scopes.add(f.replace(checkout(p, w) + '/', '')))
@@ -1276,7 +1337,16 @@ export class Coordinator {
         turn.error?.message || 'Turn stopped before completion.',
         turn.status === 'failed' ? 'failed' : 'interrupted',
       )
-    if (w.imported && !r.stop) {
+    if (r.planning && !r.stop) {
+      try {
+        check(r.finalAnswer, 'The lead did not return a final answer.')
+        t.proposal = parseProposal(p, t, r.key, r.output)
+        t.proposal.message = r.planningMessage
+      } catch (err) {
+        return this.fail(p, w, 'Could not prepare the mission. ' + err.message)
+      }
+    }
+    if (w.imported && !r.stop && !r.planning) {
       const line = r.output?.trimEnd().split('\n').at(-1)
       const prefix = 'RELAY_' + r.key + ' '
       if (line?.startsWith(prefix))
@@ -1319,6 +1389,14 @@ export class Coordinator {
             ? 'Cancelled assignment'
             : 'Interrupted work',
         t?.id,
+      )
+    } else if (t?.proposal) {
+      const count = t.proposal.steps.length
+      this.complete(
+        p,
+        w,
+        t,
+        count + (count === 1 ? ' proposed stage' : ' proposed stages') + ' · ' + t.proposal.goal,
       )
     } else if (t) {
       if (p.issues.some((i) => i.task === t.id && !i.closed && !i.peerQuestion)) {
@@ -1383,7 +1461,7 @@ export class Coordinator {
   complete(p, w, t, result) {
     t.result = result
     const decisionChange = decisionWaitReason(p, t)
-    if (t.review || decisionChange) {
+    if (t.review || t.proposal || decisionChange) {
       t.status = 'blocked'
       const i = {
         id: id(),
@@ -1391,8 +1469,14 @@ export class Coordinator {
         worker: w.id,
         task: t.id,
         kind: 'review',
-        title: 'Review “' + short(t.title) + '”',
-        reason: [decisionChange, t.expected].filter(Boolean).join(' '),
+        ...(t.proposal && { proposalId: t.proposal.id }),
+        title: t.proposal ? 'Review proposed mission' : 'Review “' + short(t.title) + '”',
+        reason: [
+          decisionChange,
+          t.proposal ? 'Review the stages and owners before launching, or decline the proposal.' : t.expected,
+        ]
+          .filter(Boolean)
+          .join(' '),
         result,
       }
       p.issues.unshift(i)
@@ -1421,6 +1505,7 @@ export class Coordinator {
       return
     }
     if (i.kind === 'review') {
+      check(!t?.planOnly && !i.proposalId, 'Open the proposal to launch or decline this mission.')
       check(t?.status === 'blocked', 'Review is no longer pending')
       if (a.revise) {
         t.status = 'queued'
@@ -1659,13 +1744,17 @@ export class Coordinator {
       extra = { chat: structuredClone(src.chat), imported: src.imported, cwd: src.cwd, branch: src.branch }
       if (src.cwd) await verifyCheckout(src.cwd)
       if (src.codex) {
-        const { thread } = await this.client.rpc('thread/fork', {
+        const connection = this.connection
+        const response = await this.client.rpc('thread/fork', {
           threadId: src.codex,
           ...options(checkout(p, src)),
           model: this.config(p, fields).model,
           excludeTurns: true,
           deferGoalContinuation: true,
         })
+        check(connection === this.connection, 'The Codex connection changed while forking this thread.')
+        const { thread } = response
+        this.planning.capture(thread.id, response)
         extra.codex = thread.id
         this.loaded.add(thread.id)
         await this.client.rpc('thread/name/set', { threadId: thread.id, name: a.name })
@@ -1743,6 +1832,13 @@ export class Coordinator {
     const next = a.worker && this.pick(p, a.worker)
     checkAssignmentVersion(t, a)
     check(!terminal(t), 'This assignment has already ended.')
+    check(!t.proposal, 'Open the proposal to launch or decline this mission.')
+    check(
+      a.planOnly === undefined || a.planOnly === !!t.planOnly,
+      'Planning mode cannot change on an existing assignment.',
+    )
+    if (t.planOnly && next && ['editTask', 'reassign'].includes(a.type))
+      check(next.lead, 'Choose the project lead to draft a mission.')
     check(!checkPending(t), 'Stop the running check before changing this assignment.')
     if (a.type === 'cancel' && a.queuedOnly)
       check(
@@ -1801,7 +1897,7 @@ export class Coordinator {
         expected: a.expected || '',
         files: a.files || '',
         allowOverlap: false,
-        review: a.review ?? t.review,
+        review: t.planOnly || (a.review ?? t.review),
       })
       this.log(p, t.worker, 'task', 'Updated “' + short(title) + '”', t.id)
     } else if (a.type === 'resume') {
@@ -1848,6 +1944,8 @@ export class Coordinator {
   }
   async dispatch(p, a) {
     switch (a.type) {
+      case 'declineProposal':
+        return declineProposal(p, a, this)
       case 'launchMission':
         return launchMission(p, a, this)
       case 'usageLimits':
@@ -1973,8 +2071,16 @@ export class Coordinator {
       case 'confirmDecision': {
         const t = task(p, a.task)
         const w = owner(p, t.worker)
+        const pendingPlan =
+          t.planOnly &&
+          t.proposal &&
+          t.status === 'blocked' &&
+          p.issues.some(
+            (i) => i.task === t.id && !i.closed && i.kind === 'review' && i.proposalId === t.proposal.id,
+          )
         check(
-          ['waiting', 'queued', 'interrupted', 'failed'].includes(t.status) && w.run?.task !== t.id,
+          (pendingPlan || ['waiting', 'queued', 'interrupted', 'failed'].includes(t.status)) &&
+            w.run?.task !== t.id,
           'This assignment changed. Review its current state before updating decisions.',
         )
         t.decisionRefs = confirmDecision(p, t, a)

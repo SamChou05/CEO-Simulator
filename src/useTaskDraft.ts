@@ -16,6 +16,7 @@ type Draft = {
   requireCheck: boolean
   checkGeneration: string | null
   delegate: boolean
+  planOnly: boolean
 }
 
 // Keep edits while navigating back to a source tool. Forget them when the

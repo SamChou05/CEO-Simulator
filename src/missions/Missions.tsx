@@ -5,6 +5,8 @@ import { useMissionText } from './useMissionText'
 import { Flow, ViewPicker, type View } from './Flow'
 import LaunchPreview from './LaunchPreview'
 import Progress from './Progress'
+import ProposalOrigin from './ProposalOrigin'
+import { copyProposal, proposalKey, resolveProposal, type ProposalState } from './proposal'
 import WorkflowEditor from './WorkflowEditor'
 import StageEditor from './StageEditor'
 import Templates from './Templates'
@@ -32,21 +34,35 @@ function Planner({
   open,
   act,
   display,
+  source,
   launched,
   editingJson,
   setEditingJson,
 }: Props & {
   display: Display
+  source?: ProposalState
   launched: (id: string) => void
   editingJson: boolean
   setEditingJson: (open: boolean) => void
 }) {
-  const draft = useMissionText('relay:missions:draft:' + p.id)
+  const draft = useMissionText(
+    panel.proposal ? proposalKey(p.id, panel.proposal) : 'relay:missions:draft:' + p.id,
+  )
   // The current storage value can be newer than the plan the user saw when
   // they focused Launch. Local typing must not acknowledge a foreign change.
   const [reviewed, setReviewed] = useState(draft.text)
   const changedElsewhere = reviewed !== draft.text
-  const [empty] = useState(() => newPlan(p, panel.worker))
+  const proposal = source?.kind === 'review' ? source : undefined
+  const freshPlan = () => (proposal ? copyProposal(proposal.original) : newPlan(p, panel.worker))
+  const [empty] = useState(freshPlan)
+  // Persist even an untouched proposal so a reload or retry keeps its run ID.
+  // Seed only on entry. A removal in another tab can be a successful launch.
+  useLayoutEffect(() => {
+    if (!proposal || draft.text || !draft.current()) return
+    const text = JSON.stringify(empty)
+    setReviewed(text)
+    draft.setText(text)
+  }, [])
   const plan = useMemo(() => readPlan(draft.text) || empty, [draft.text, empty])
   const [selection, select] = useState('')
   const [error, setError] = useState('')
@@ -64,13 +80,14 @@ function Planner({
 
   // Recover from a lost response only for the exact revision that launched.
   useEffect(() => {
-    if (submitted && !busy && !editingJson && draft.current()) {
+    if (!panel.proposal && submitted && !busy && !editingJson && draft.current()) {
       draft.setText('')
       launched(plan.missionId)
     }
   }, [submitted, busy, plan.missionId, editingJson])
 
   function update(next: Plan, input?: string) {
+    if (panel.proposal && !proposal) return false
     if (!draft.current()) {
       // Keep a paste or keystroke that raced a storage event available for
       // copying. Its destination may no longer exist in the updated plan.
@@ -151,6 +168,7 @@ function Planner({
     const { missionId, goal, steps, turnLimit } = plan
     if (
       invalid ||
+      (panel.proposal && !proposal) ||
       !validTurnLimit(turnLimit) ||
       submitted ||
       sending.current ||
@@ -163,7 +181,13 @@ function Planner({
     setBusy(true)
     setError('')
     try {
-      await act('launchMission', { missionId, goal, steps, ...(turnLimit && { turnLimit }) })
+      await act('launchMission', {
+        missionId,
+        goal,
+        steps,
+        ...(turnLimit && { turnLimit }),
+        ...(proposal && { proposal: { task: proposal.task.id, id: proposal.original.id } }),
+      })
       if (!root.current) return
       if (draft.current()) draft.setText('')
       launched(missionId)
@@ -179,6 +203,8 @@ function Planner({
       <WorkflowEditor
         p={p}
         plan={plan}
+        proposal={!!panel.proposal}
+        unavailable={source?.kind === 'unavailable' ? source.reason : undefined}
         back={() => {
           setEditingJson(false)
           focus.current = '[data-workflow-json]'
@@ -196,13 +222,15 @@ function Planner({
   return (
     <>
       <div ref={root} className="ms-plan" inert={busy}>
+        {proposal && <ProposalOrigin p={p} open={open} task={proposal.task} draft />}
         <Templates
           project={p.id}
           plan={plan}
+          proposal={!!proposal}
           update={update}
           current={draft.current}
           editJson={() => setEditingJson(true)}
-          reset={() => update(newPlan(p, panel.worker))}
+          reset={() => update(freshPlan())}
         />
         {unsaved !== undefined && (
           <div className="ms-goals">
@@ -294,6 +322,11 @@ function Planner({
           )
         }
       >
+        {proposal && submitted && (
+          <p className="ms-danger" role="alert">
+            This run ID is already in use. Edit the proposal draft to get a new ID.
+          </p>
+        )}
         {changedElsewhere ? (
           <p className="ms-caution" role="alert">
             The draft changed while this plan was open. Check the goal and required reviews.
@@ -323,11 +356,24 @@ function Planner({
   )
 }
 
-function Workspace(props: Props) {
-  const { p, panel, close } = props
+// A snapshot can arrive before the POST returns or in another tab. Clear
+// only the submitted proposal copy, never a newer local edit.
+function SubmittedCopy({ storageKey, run }: { storageKey: string; run: string }) {
+  const draft = useMissionText(storageKey)
+  useEffect(() => {
+    if (readPlan(draft.text)?.missionId === run && draft.current()) draft.setText('')
+  }, [run, draft.text])
+  return null
+}
+
+function Workspace(props: Props & { source?: ProposalState; initialRun?: string }) {
+  const { p, panel, close, open, source, initialRun } = props
   const missions = p.missions || []
-  const [planning, setPlanning] = useState(panel.tab === 'plan' || (!panel.id && !missions.length))
-  const [run, setRun] = useState(panel.id || missions[0]?.id)
+  const [planning, setPlanning] = useState(
+    !initialRun && (!!source || panel.tab === 'plan' || !missions.length),
+  )
+  const [run, setRun] = useState(initialRun || missions[0]?.id)
+  const [launched, setLaunched] = useState(source?.kind === 'launched' ? source.mission : undefined)
   const [view, change] = useState<View>('graph')
   const [editingJson, setEditingJson] = useState(false)
   const scroller = useRef<HTMLDivElement>(null)
@@ -348,6 +394,9 @@ function Workspace(props: Props) {
   }
   return (
     <div className="missions" ref={scroller}>
+      {launched && panel.proposal && (
+        <SubmittedCopy storageKey={proposalKey(p.id, panel.proposal)} run={launched} />
+      )}
       {!editingJson && (
         <div className="ms-row ms-head">
           <span className="ms-symbol">
@@ -359,23 +408,40 @@ function Workspace(props: Props) {
               {p.name} · {p.demo ? 'Demo' : 'Live'}
             </p>
           </div>
-          <div className="ms-switch" role="group" aria-label="Missions">
-            <button aria-pressed={planning} onClick={() => setPlanning(true)}>
-              Plan
-            </button>
-            <button aria-pressed={!planning} onClick={() => setPlanning(false)}>
-              Progress ({missions.length})
-            </button>
-          </div>
+          {!launched && (
+            <div className="ms-switch" role="group" aria-label="Missions">
+              <button aria-pressed={planning} onClick={() => setPlanning(true)}>
+                Plan
+              </button>
+              <button aria-pressed={!planning} onClick={() => setPlanning(false)}>
+                Progress ({missions.length})
+              </button>
+            </div>
+          )}
           <button className="icon-btn" onClick={close} aria-label="Close" title="Close">
             <X size={18} />
           </button>
         </div>
       )}
-      {planning ? (
+      {planning && !editingJson && source?.kind === 'unavailable' ? (
+        <div className="ms-empty">
+          <h3>Proposal unavailable</h3>
+          <p className="ms-muted" role="alert">
+            {source.reason}
+          </p>
+          {source.task && (
+            <button className="btn" onClick={() => open({ kind: 'task', id: source.task?.id })}>
+              Open planning task
+            </button>
+          )}
+        </div>
+      ) : planning && !launched ? (
         <Planner
           {...props}
-          launched={show}
+          launched={(id) => {
+            if (source) setLaunched(id)
+            show(id)
+          }}
           display={display}
           editingJson={editingJson}
           setEditingJson={setEditingJson}
@@ -395,5 +461,11 @@ function Workspace(props: Props) {
 }
 
 export default function Missions(props: DetailProps) {
-  return <Workspace key={[props.p.id, props.panel.id, props.panel.tab].join('|')} {...props} />
+  const { p, panel } = props
+  const ref = panel.proposal
+  const source = ref && resolveProposal(p, ref)
+  const initialRun = panel.id || (source?.kind === 'launched' ? source.mission : undefined)
+  // A newly consumed proposal takes priority over an unrelated recent run.
+  const key = JSON.stringify([p.id, ref?.task, ref?.id, panel.tab, initialRun, source?.kind === 'launched'])
+  return <Workspace key={key} {...props} source={source} initialRun={initialRun} />
 }

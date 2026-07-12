@@ -30,7 +30,7 @@ export function includesDelivery(record, message) {
 export function questionTask(p, from) {
   if (p.demo) return p.tasks.find((t) => t.worker === from && t.status === 'working')?.id
   const run = p.workers.find((w) => w.id === from)?.run
-  return run?.turn && !run.stop ? run.task : undefined
+  return run?.turn && !run.planning && !run.stop ? run.task : undefined
 }
 
 // Older reviews could strand a reply on an assignment that cannot resume.

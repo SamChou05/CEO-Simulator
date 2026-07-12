@@ -50,7 +50,7 @@ export function Delegation({ task, compact = false }: { task: Task; compact?: bo
   const live = children.filter((t) => t.status !== 'cancelled')
   const count = live.filter((t) => t.status === 'completed').length
   const issues = p.issues.filter((i) => !i.closed && live.some((t) => t.id === i.task))
-  const assign = task.status === 'working' && byId(p, task.worker)?.lead
+  const assign = !task.planOnly && task.status === 'working' && byId(p, task.worker)?.lead
   const candidates = p.workers.filter((w) => w.id !== task.worker && !w.archived)
   const next = candidates.find((w) => !assignment(p, w)) || candidates[0]
   if (!children.length && !assign) return null

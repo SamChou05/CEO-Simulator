@@ -193,6 +193,9 @@ export function Thread({ w }: { w: Worker }) {
   const running = !!w.run || !!(p.demo && current && active(current))
   const inbox = p.messages.filter((m) => m.to === w.id || m.from === w.id)
   const byMessage = new Map(inbox.map((m) => [m.id, m]))
+  const proposals = new Map(
+    tasks.flatMap((task) => (task.proposal?.message ? [[task.proposal.message, task] as const] : [])),
+  )
   const chatIds = new Set(w.chat.map((c) => c.id))
   const chat = [
     ...w.chat,
@@ -464,6 +467,8 @@ export function Thread({ w }: { w: Worker }) {
               const user = c.role === 'user',
                 peer = c.role === 'peer'
               const source = panel.source === c.id
+              const proposal = c.role === 'agent' ? proposals.get(c.id) : undefined
+              const drafting = w.run?.planningMessage === c.id
               const saved = p.notes.find(
                 (n) =>
                   (n.source === c.id && n.worker === w.id) ||
@@ -548,7 +553,36 @@ export function Thread({ w }: { w: Worker }) {
                       </button>
                     )}
                   </div>
-                  {user ? <div className="rd-chat-user rd-copy">{c.text}</div> : <Rich text={c.text} />}
+                  {user ? (
+                    <div className="rd-chat-user rd-copy">{c.text}</div>
+                  ) : proposal?.proposal ? (
+                    <div className="rd-box rd-stack rd-tight">
+                      <strong>{proposal.proposal.goal}</strong>
+                      <span className="rd-muted">
+                        {proposal.proposal.steps.length === 1
+                          ? '1 stage'
+                          : proposal.proposal.steps.length + ' stages'}{' '}
+                        ·{' '}
+                        {proposal.proposal.mission
+                          ? 'Launched'
+                          : proposal.proposal.declinedAt
+                            ? 'Declined'
+                            : 'Awaiting review'}
+                      </span>
+                      <button className="rd-link" onClick={() => open({ kind: 'task', id: proposal.id })}>
+                        {proposal.status === 'blocked' ? 'Review proposal' : 'View proposal'}
+                        <ChevronRight size={14} />
+                      </button>
+                      <details>
+                        <summary>Original response</summary>
+                        <div className="rd-copy">{c.text}</div>
+                      </details>
+                    </div>
+                  ) : drafting ? (
+                    <span className="rd-muted">Drafting mission…</span>
+                  ) : (
+                    <Rich text={c.text} />
+                  )}
                   {saving === c.id && (
                     <NoteEditor text={c.text} worker={w.id} source={c.id} exit={() => setSaving('')} />
                   )}

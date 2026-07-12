@@ -7,7 +7,14 @@ import { maxWorkflowBytes, parseWorkflow, serializeWorkflow } from './workflowJs
 import ImportPreview from './ImportPreview'
 import './workflowEditor.css'
 
-type Props = { p: Project; plan: Plan; back: () => void; apply: (plan: Plan) => boolean }
+type Props = {
+  p: Project
+  plan: Plan
+  proposal: boolean
+  unavailable?: string
+  back: () => void
+  apply: (plan: Plan) => boolean
+}
 type Preview = ReturnType<typeof parseWorkflow>
 
 function download(text: string) {
@@ -23,7 +30,7 @@ function download(text: string) {
 }
 
 // Only Apply can change the draft. This view has no action/dispatch prop.
-export default function WorkflowEditor({ p, plan, back, apply }: Props) {
+export default function WorkflowEditor({ p, plan, proposal, unavailable, back, apply }: Props) {
   const [initial] = useState(() => serializeWorkflow(plan, p.workers))
   // The source is based on the plan that opened the editor. Typing, opening
   // a file or using Ctrl+Enter must never silently accept another tab's edit.
@@ -39,10 +46,10 @@ export default function WorkflowEditor({ p, plan, back, apply }: Props) {
   const picker = useRef<HTMLInputElement>(null)
   const stale = origin !== plan
   useLayoutEffect(() => {
-    if (!stale) return
+    if (!stale && !unavailable) return
     // A removed owner picker or Apply button leaves Escape outside this editor.
     if (document.activeElement === document.body) editor.current?.focus()
-  }, [stale, plan])
+  }, [stale, plan, unavailable])
   useLayoutEffect(() => {
     if (manualCopy) {
       editor.current?.focus()
@@ -100,7 +107,7 @@ export default function WorkflowEditor({ p, plan, back, apply }: Props) {
   }
 
   async function inspect(action: 'preview' | 'replace' | 'copy' | 'export') {
-    if (busy || manualCopy || (stale && action === 'preview')) return
+    if (busy || manualCopy || ((stale || unavailable) && action === 'preview')) return
     setNotice('')
     setError('')
     setDiscard(false)
@@ -175,6 +182,7 @@ export default function WorkflowEditor({ p, plan, back, apply }: Props) {
         <div className="ms-fill">
           <h2>Workflow JSON</h2>
           <p className="ms-muted ms-truncate">
+            {proposal && 'Lead proposal · '}
             {p.name} · {p.demo ? 'Demo' : 'Live'} · Version 1
           </p>
         </div>
@@ -286,7 +294,12 @@ export default function WorkflowEditor({ p, plan, back, apply }: Props) {
           </aside>
         )}
       </div>
-      {!manualCopy && stale && (
+      {!manualCopy && unavailable && (
+        <div ref={measureFooter} className="ms-footer ms-danger" role="alert">
+          {unavailable} You can still copy your JSON.
+        </div>
+      )}
+      {!manualCopy && !unavailable && stale && (
         <div ref={measureFooter} className="ms-row ms-footer ms-wrap ms-json-conflict">
           <div className="ms-fill" role="alert">
             <strong className="ms-danger">The plan changed elsewhere.</strong>
@@ -312,7 +325,7 @@ export default function WorkflowEditor({ p, plan, back, apply }: Props) {
           </button>
         </div>
       )}
-      {!manualCopy && !stale && (
+      {!manualCopy && !unavailable && !stale && (
         <div ref={measureFooter} className="ms-row ms-footer">
           {workflow ? (
             <>
