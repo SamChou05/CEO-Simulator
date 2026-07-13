@@ -65,7 +65,8 @@ function DetailView(props: DetailProps) {
       if (typeof data?.worker === 'string') {
         const sent =
           type === 'chat' ? data.text : type === 'task' && panel.kind === 'thread' ? data.title : null
-        if (typeof sent === 'string') clearSentDraft(props.p.id, data.worker, sent)
+        if (typeof sent === 'string')
+          clearSentDraft(props.p.id, data.worker, sent, typeof data.key === 'string' ? data.key : undefined)
       }
       if (type === 'task' && panel.reviewDraft?.key.startsWith('relay:review:')) {
         try {
@@ -105,6 +106,10 @@ export function Details(props: DetailProps) {
         panel.task,
         panel.file,
         panel.contextDraft,
+        panel.evidenceKind,
+        panel.github?.repo,
+        panel.github?.kind,
+        panel.github?.number,
         panel.reviewDraft?.key,
         panel.reviewDraft?.context,
       ].join('|')}

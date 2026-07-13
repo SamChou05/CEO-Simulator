@@ -67,7 +67,9 @@ export type MissionProposal = {
   mission?: string
   declinedAt?: number
 }
+export type TaskEvidence = import('../server/evidence.mjs').TaskEvidence
 export type Task = {
+  evidence?: TaskEvidence | null
   planOnly?: boolean
   proposal?: MissionProposal
   assignmentVersion?: string
@@ -205,6 +207,7 @@ export type Panel = {
   task?: string
   file?: string
   contextDraft?: string
+  evidenceKind?: TaskEvidence['kind']
   reviewDraft?: { title: string; context: string; files: string; expected: string; key: string }
 }
 export type Action = (type: string, data?: Record<string, unknown>) => Promise<any>

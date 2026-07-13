@@ -88,7 +88,10 @@ async function request(type: string, project: string, data: Record<string, unkno
       ...data,
       type,
       project,
-      key: type === 'message' && typeof data.key === 'string' ? data.key : crypto.randomUUID(),
+      key:
+        ['message', 'task', 'chat', 'worker'].includes(type) && typeof data.key === 'string'
+          ? data.key
+          : crypto.randomUUID(),
     }),
   })
   const json = await response.json()
@@ -379,12 +382,22 @@ function App() {
       const top = stack.at(-1)
       const sent = current?.kind === 'message' && !current.id && panel.kind === 'message' && panel.id
       const created = current?.kind === 'worker' && (panel.kind === 'thread' || panel.kind === 'task')
-      if (sent || created) {
+      const delegated =
+        current?.kind === 'task' &&
+        !current.id &&
+        current.source &&
+        panel.kind === 'task' &&
+        panel.id === current.source
+      if (sent || created || delegated) {
         // The submitter may have left or switched projects before the response.
         if (top?.frameId !== current?.frameId) return stack
         // Do not return to an already submitted creation form on Back.
         const previous = stack.at(-2)
-        if (panel.kind === 'thread' && previous?.kind === 'thread' && previous.id === panel.id)
+        if (
+          (delegated || panel.kind === 'thread') &&
+          previous?.kind === panel.kind &&
+          previous.id === panel.id
+        )
           return stack.slice(0, -1)
         return [...stack.slice(0, -1), next]
       }

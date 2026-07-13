@@ -9,7 +9,7 @@ import type { Issue } from '../types'
 import { usePanel } from './context'
 import { submit, Rich, Head, Block } from './Panel'
 import { date } from './format'
-import { done, TaskRow } from './TaskRows'
+import { done, TaskRow, resumeTarget } from './TaskRows'
 import { Proposal } from './Proposal'
 
 export function IssueDetail({ i }: { i: Issue }) {
@@ -43,6 +43,7 @@ export function IssueDetail({ i }: { i: Issue }) {
       {
         id: i.id,
         answer,
+        ...(answer === 'Resume' && t && resumeTarget(t)),
         answers,
         reviewChanges: i.reviewChanges,
         deliveries: held ? i.deliveries : undefined,

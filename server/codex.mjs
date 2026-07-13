@@ -92,31 +92,7 @@ export const options = (cwd) => ({
 })
 export const input = (text) => [{ type: 'text', text, text_elements: [] }]
 
-// Codex truncates the middle of individual context entries above 4 KB.
-// Separate entries preserve task criteria and prerequisite results.
-export function contextEntries(text, kind = 'application') {
-  const chunks = ['']
-  let bytes = 0
-  for (const char of text) {
-    const n = Buffer.byteLength(char)
-    if (bytes + n > 3600) {
-      chunks.push('')
-      bytes = 0
-    }
-    chunks[chunks.length - 1] += char
-    bytes += n
-  }
-  return Object.fromEntries(
-    chunks.map((value, i) => [
-      kind === 'untrusted'
-        ? 'relayDeferred' + String(i).padStart(3, '0')
-        : i
-          ? 'relay' + String(i).padStart(5, '0')
-          : 'relay',
-      { kind, value },
-    ]),
-  )
-}
+export { contextEntries } from './evidence.mjs'
 
 // One JSON-RPC transport. No scheduling, persistence, or UI policy here.
 export class Codex extends EventEmitter {

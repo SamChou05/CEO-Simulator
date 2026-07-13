@@ -11,10 +11,18 @@ export async function observe(cwd) {
   }
 }
 
-export function codeDependencies(p, deps, value = []) {
+export function codeDependencies(p, deps, value = [], existing = []) {
   if (!Array.isArray(value) || !value.every((k) => deps.includes(k)))
     throw new Error('Each code prerequisite must also be a task dependency.')
   if (p.demo && value.length) throw new Error('Code prerequisites require a local Git repository.')
+  for (const key of value) {
+    if (existing.includes(key)) continue
+    const producer = p.tasks.find((t) => t.id === key)
+    if (producer?.planOnly || producer?.status === 'cancelled')
+      throw new Error(
+        'A read-only plan or cancelled assignment cannot provide code. Choose Result available.',
+      )
+  }
   return [...new Set(value)]
 }
 
@@ -71,6 +79,7 @@ const missing = (t, why) => ({
 // A peer question, a review round or a final summary may split one assignment
 // across turns. Walk only a continuous, clean chain on the same checkout.
 function producer(t) {
+  if (t.planOnly || t.status === 'cancelled') return missing(t, 'cannot provide a verified commit.')
   const attempts = t.attempts || []
   const last = attempts.at(-1)
   if (!last?.turn || last.status !== 'completed') return missing(t, 'has no completed turn evidence.')

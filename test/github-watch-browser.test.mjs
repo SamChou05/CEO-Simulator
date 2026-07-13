@@ -211,7 +211,9 @@ test('local GitHub tracking in an offline browser', async (t) => {
       await press('Draft task')
       const draft = await page.evaluate(() => window.drafts.at(-1))
       assert.deepEqual(draft.github, github)
+      assert.equal(draft.evidenceKind, 'github')
       assert.equal(draft.worker, 'two')
+      assert.equal(draft.expectedGitHub, assignmentState({ id: 'first', tasks: [task] }, github).scope)
 
       source.items = [{ ...issue, state: 'CLOSED' }, pr]
       const release = await delayedRefresh()
@@ -240,6 +242,8 @@ test('local GitHub tracking in an offline browser', async (t) => {
       await press('Draft task')
       const [draft] = await page.evaluate(() => window.drafts)
       assert.match(draft.contextDraft, /Tracked changes/)
+      assert.equal(draft.evidenceKind, 'github')
+      assert.equal(draft.worker, 'one')
       assert.deepEqual(draft.github, { repo, kind: 'pr', number: 42 })
       assert.equal(draft.expectedGitHub, assignmentState({ id: 'first', tasks: [] }, draft.github).scope)
       // The saved task was reassigned after the draft opened. The watch still belongs to Ari.
@@ -270,7 +274,7 @@ test('local GitHub tracking in an offline browser', async (t) => {
       assert.deepEqual(await page.evaluate(() => window.opened), ['fix', 'inspect'])
       await press('Draft task')
       await press('Cancel')
-      await press('Preview context')
+      await press('Preview reference')
       await page.getByRole('region', { name: 'Related tasks' }).waitFor()
       await press('Draft task')
       await button('Draft separate task').waitFor()
@@ -434,7 +438,7 @@ test('local GitHub tracking in an offline browser', async (t) => {
       await button('Stop tracking').waitFor()
       assert.equal(await owner.inputValue(), 'one')
       assert.equal(await button('Acknowledge').count(), 0)
-      await press('Preview context')
+      await press('Preview reference')
       assert.doesNotMatch(await page.locator('pre').innerText(), /Tracked changes/)
       assert.deepEqual(calls, [
         'githubList',
@@ -453,7 +457,7 @@ test('local GitHub tracking in an offline browser', async (t) => {
     await page.getByLabel('Tracking owner').selectOption('two')
     await press('Track locally')
     await button('Stop tracking').waitFor()
-    await press('Preview context')
+    await press('Preview reference')
     const context = await page.locator('pre').innerText()
     const task = { id: 'fix', title: 'Original task', status: 'queued', at: 1, worker: 'two', context }
     await render({ tasks: [task] }, true)
@@ -475,6 +479,10 @@ test('local GitHub tracking in an offline browser', async (t) => {
     await press('Draft task')
     const [draft] = await page.evaluate(() => window.drafts)
     assert.equal(draft.worker, 'one')
+    assert.equal(draft.evidenceKind, 'github')
+    const github = { repo: 'other/picker', kind: 'pr', number: 42 }
+    assert.deepEqual(draft.github, github)
+    assert.equal(draft.expectedGitHub, assignmentState({ id: 'first', tasks: [task] }, github).scope)
     assert.ok(draft.contextDraft.includes('https://github.com/other/picker/pull/42'))
     assert.doesNotMatch(draft.contextDraft, /garden\/picker|Tracked changes|Failed/)
     assert.equal(await storage(), before)

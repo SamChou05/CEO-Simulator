@@ -174,14 +174,14 @@ function Checkout({
       cwd: p.demo ? '' : selected?.cwd || p.cwd || '',
       ranges: items.map(({ range }) => ({ ...range })),
     }
-    const task = {
+    open({
       kind: 'task',
       worker: assignee?.id,
       file: paths.join(', '),
+      evidenceKind: 'files',
       contextDraft: context,
       fileEvidence,
-    }
-    open(task)
+    })
   }
   // A preview can stay open while another worker edits or removes the file.
   // Validate again at handoff, without replacing a user's selection silently.

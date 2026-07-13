@@ -29,6 +29,13 @@ export function prerequisiteChoices(tasks: Task[], selected: string[], self?: st
         unavailable.set(next, 'Its dependency on “' + (byId.get(id)?.title || id) + '” is unavailable.')
     }
   }
+  // A lead must review every child already linked to this assignment.
+  // Cancellation is a report to that lead, never a result for another task.
+  if (self) {
+    for (const key of byId.get(self)?.deps || []) {
+      if (byId.get(key)?.parent === self) unavailable.delete(key)
+    }
+  }
   return {
     dependencies: tasks.filter((t) => !unavailable.has(t.id)),
     unavailable: selected

@@ -41,6 +41,10 @@ Review the proposal in **Inbox** or the lead’s conversation. Decline it, or op
 
 Mission drafts and saved workflows detect edits from other tabs. Review a changed draft before launching. The same protection applies to JSON preview and import.
 
+New tasks from **Files**, **GitHub** and **Terminal** separate the selected **Reference** from the instructions you type in **Context**. Review the reference, edit it or remove it before assigning. Confirm any file paths you want the team to treat as the assignment’s scope. References stay with the task and are sent to Codex as untrusted material, even after editing. Templates exclude them. The encoded limit is 96 KiB. Previous tasks retain their original context.
+
+When a response is lost, retry an unchanged submission from the same form. Relay reuses its request ID. A chat retry keeps the original target turn and action, including across tabs. Editing the draft starts a new request.
+
 Editing a task starts from its latest saved fields. If another tab changes the assignment, your draft stays visible. Copy any edits you want to keep before choosing **Reload assignment**. Relay also checks the current owner and turn before cancelling or moving work.
 
 When two agents attempt more than six automatic messages to active turns in a minute, Relay holds the exchange for review in the inbox. Inspect the pending messages and allow six more or stop the exchange. Stopping dismisses the held messages and interrupts assignments waiting for those answers. Direct instructions, replies to open questions and unrelated work can continue.

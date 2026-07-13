@@ -95,6 +95,7 @@ test('source drafts keep checkout scope and reject stale search and preview text
     assert.equal(panel.kind, 'task')
     assert.equal(panel.worker, worker)
     assert.equal(panel.file, path)
+    assert.equal(panel.evidenceKind, 'files')
     assert.equal(panel.contextDraft, 'Source excerpt from ' + path + '#L2\n~~~\nmarker: ' + value + '\n~~~')
     const digest = createHash('sha256')
       .update('marker: ' + value)

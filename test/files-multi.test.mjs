@@ -143,6 +143,7 @@ test('multi-file task excerpts stay in one checkout and validate the reviewed co
     worker: 'shared',
     file: one,
     contextDraft: first,
+    evidenceKind: 'files',
     fileEvidence: { project: project.id, worker: '', cwd: project.cwd, ranges: [range(one, 1, 1, 'one')] },
   })
 
@@ -221,6 +222,7 @@ test('multi-file task excerpts stay in one checkout and validate the reviewed co
     worker: 'solo',
     file: one + ', ' + two,
     contextDraft: combined,
+    evidenceKind: 'files',
     fileEvidence: {
       project: project.id,
       worker: 'solo',

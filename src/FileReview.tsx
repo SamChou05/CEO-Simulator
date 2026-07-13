@@ -9,7 +9,8 @@ type Review = { result: FileEvidenceCheck; send: () => void }
 // The reviewed context and its authorization last only for one draft in
 // one checkout. A late read must never submit an edited or abandoned form.
 export function useFileReview(p: Project, form: Form, act: Action, foreground = true) {
-  const evidence = form.fileEvidence
+  const reference = form.evidence
+  const evidence = reference === undefined || reference?.kind === 'files' ? form.fileEvidence : undefined
   const [review, setReview] = useState<Review>()
   const [reading, setReading] = useState(false)
   const active = useRef<symbol | undefined>(undefined)
@@ -29,9 +30,10 @@ export function useFileReview(p: Project, form: Form, act: Action, foreground = 
       source?.archived,
     ])
   useLayoutEffect(() => {
-    if (!evidence) return
+    // Removing a reference must also dismiss a pending read or Keep action.
     setReview(undefined)
     setReading(false)
+    if (!evidence) return
     return () => {
       active.current = undefined
     }
@@ -46,11 +48,13 @@ export function useFileReview(p: Project, form: Form, act: Action, foreground = 
     setReading(true)
     let result: FileEvidenceCheck
     try {
-      result = await checkFileEvidence(act, p, form.worker, evidence, form.content.context)
+      // Only legacy drafts store the cited blocks in the authored context.
+      const text = reference ? reference.text : form.content.context
+      result = await checkFileEvidence(act, p, form.worker, evidence, text)
     } catch {
       result = {
         status: 'unavailable',
-        message: 'Could not read the cited files. Review the captured context.',
+        message: 'Could not read the cited files. Review the captured excerpts.',
       }
     }
     if (active.current !== token) return
@@ -71,6 +75,7 @@ export function useFileReview(p: Project, form: Form, act: Action, foreground = 
 
 function SourceReview({ review, form, close }: { review: Review; form: Form; close: () => void }) {
   const { refresh, message, status } = review.result
+  const field = form.evidence ? 'reference' : 'context'
   const region = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     region.current?.focus()
@@ -81,10 +86,10 @@ function SourceReview({ review, form, close }: { review: Review; form: Form; clo
       <span>{message}</span>
       {refresh && (
         <details>
-          <summary>Preview refreshed context</summary>
+          <summary>Preview refreshed {field}</summary>
           <textarea
             readOnly
-            aria-label="Updated assignment context"
+            aria-label={'Updated assignment ' + field}
             rows={6}
             value={refresh.context}
             style={{ width: '100%', boxSizing: 'border-box' }}
@@ -92,7 +97,7 @@ function SourceReview({ review, form, close }: { review: Review; form: Form; clo
         </details>
       )}
       {status !== 'checkout' && (
-        <span className="rd-muted">Keep captured context sends your current draft as it is.</span>
+        <span className="rd-muted">Keep submits the draft with the {field} as shown.</span>
       )}
       <div className="rd-inline rd-wrap">
         {refresh && (
@@ -101,13 +106,15 @@ function SourceReview({ review, form, close }: { review: Review; form: Form; clo
             className="rd-btn rd-mini"
             onClick={() => {
               form.update({
-                content: { ...form.content, context: refresh.context },
+                ...(form.evidence
+                  ? { evidence: { ...form.evidence, text: refresh.context, edited: false } }
+                  : { content: { ...form.content, context: refresh.context } }),
                 fileEvidence: refresh.fileEvidence,
               })
               close()
             }}
           >
-            Use refreshed context
+            Use refreshed {field}
           </button>
         )}
         {status !== 'checkout' && (
@@ -119,7 +126,7 @@ function SourceReview({ review, form, close }: { review: Review; form: Form; clo
               review.send()
             }}
           >
-            Keep captured context
+            {form.evidence ? 'Keep current reference' : 'Keep captured context'}
           </button>
         )}
         <button type="button" className="rd-link" onClick={close}>

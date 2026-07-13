@@ -174,6 +174,7 @@ const byId = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 
 /** @param {Task} t */
 function taskFields(t) {
+  const { evidence } = t
   return [
     t.id,
     t.worker,
@@ -188,6 +189,7 @@ function taskFields(t) {
     [...t.deps].sort(),
     [...(t.codeDeps || [])].sort(),
     deadline(t),
+    ...(evidence == null ? [] : [evidence.kind, evidence.edited, evidence.text]),
   ]
 }
 
@@ -237,9 +239,13 @@ export function answerScope({ project, issues, tasks, blocked }) {
 
   const work = [...tasks, ...blocked].sort(byId)
   const affected = [...direct, ...downstream([...direct].map((t) => t.id))].sort(byId)
+  if (work.length !== affected.length) return ''
   const context = work.map(taskFields)
-  if (work.length !== affected.length || JSON.stringify(context) !== JSON.stringify(affected.map(taskFields)))
-    return ''
+  // A fresh group already points at the project's tasks. Only serialize long
+  // instructions and evidence again when comparing a detached snapshot.
+  for (const [i, task] of affected.entries()) {
+    if (work[i] !== task && JSON.stringify(context[i]) !== JSON.stringify(taskFields(task))) return ''
+  }
   const owners = new Set([...current, ...work].map((item) => item.worker))
   const people = [...owners].sort().map((id) => {
     const w = workers.get(id)

@@ -32,7 +32,7 @@ import { Avatar } from '../Avatar'
 import { Checkout } from './AgentRows'
 import { deliveryLabel } from '../messageDelivery'
 import { markRepliesRead } from '../office/unread'
-import { draftKey, useLocalText } from '../localDrafts'
+import { useChatDraft, useLocalText } from '../localDrafts'
 import { blocksWorker, priorityIssue, currentTask, by as byId, label as name } from '../model'
 import type { Worker, Task, Panel, Log } from '../types'
 import { usePanel } from './context'
@@ -106,7 +106,8 @@ function ThreadActivity({ w }: { w: Worker }) {
 
 function QueuedTask({ task, index }: { task: Task; index: number }) {
   const { open, run, busy } = usePanel()
-  const [confirm, setConfirm] = useState(false)
+  const [confirm, setConfirm] = useState<{ version?: string }>()
+  if (confirm && confirm.version !== task.assignmentVersion) setConfirm(undefined)
   return (
     <div className="rd-queued-row">
       <div className="rd-inline rd-tight">
@@ -124,13 +125,20 @@ function QueuedTask({ task, index }: { task: Task; index: number }) {
         {confirm ? (
           <>
             <span className="rd-fill rd-muted">Remove this task?</span>
-            <button className="rd-btn rd-mini" onClick={() => setConfirm(false)}>
+            <button className="rd-btn rd-mini" onClick={() => setConfirm(undefined)}>
               Keep
             </button>
             <button
               className="rd-danger rd-mini"
               disabled={busy}
-              onClick={() => run('cancel', { id: task.id, queuedOnly: true, worker: task.worker })}
+              onClick={() =>
+                run('cancel', {
+                  id: task.id,
+                  queuedOnly: true,
+                  worker: task.worker,
+                  expectedAssignmentVersion: confirm.version,
+                })
+              }
             >
               Confirm cancellation
             </button>
@@ -157,7 +165,11 @@ function QueuedTask({ task, index }: { task: Task; index: number }) {
               </button>
             )}
             <span className="rd-fill" />
-            <button className="rd-link rd-warn" disabled={busy} onClick={() => setConfirm(true)}>
+            <button
+              className="rd-link rd-warn"
+              disabled={busy}
+              onClick={() => setConfirm({ version: task.assignmentVersion })}
+            >
               Cancel
             </button>
           </>
@@ -171,9 +183,6 @@ export function Thread({ w }: { w: Worker }) {
   const { p, panel, open, run, busy, foreground } = usePanel()
   const tabs = ['Chat', 'Tasks', 'Messages', 'Activity']
   const [tab, setTab] = useState(tabs.find((v) => v.toLowerCase() === panel.tab?.toLowerCase()) || 'Chat')
-  const { text, setText, temporary } = useLocalText(draftKey(p.id, w.id))
-  const mode = useLocalText('relay:composeMode:' + p.id + ':' + w.id)
-  const queueNext = mode.text === 'queue'
   const modSend = useLocalText('relay:send').text === 'mod'
   const [menu, setMenu] = useState(false)
   const [saving, setSaving] = useState('')
@@ -191,6 +200,9 @@ export function Thread({ w }: { w: Worker }) {
     (m) => m.from === w.id && m.kind === 'question' && m.state !== 'acted' && !m.dismissed,
   )
   const running = !!w.run || !!(p.demo && current && active(current))
+  const draft = useChatDraft(p.id, w.id, running, w.run?.turn)
+  const { text, setText, temporary, queueNext, retry, changed } = draft
+  const retryLabel = retry === 'steer' ? 'steering message' : retry === 'queue' ? 'queued task' : 'assignment'
   const inbox = p.messages.filter((m) => m.to === w.id || m.from === w.id)
   const byMessage = new Map(inbox.map((m) => [m.id, m]))
   const proposals = new Map(
@@ -211,7 +223,7 @@ export function Thread({ w }: { w: Worker }) {
   const tick = p.events.find((e) => e.worker === w.id)
   const muted = !running && !!issue && blocksWorker(issue)
   const transitioning = !!w.run && (!w.run.turn || w.run.checking || w.run.finishing || !!w.run.stop)
-  const unavailable = !queueNext && (muted || transitioning)
+  const unavailable = changed || (!retry && !queueNext && (muted || transitioning))
   const waitingOn = w.run?.stop
     ? 'Stopping…'
     : w.run?.checking
@@ -220,9 +232,6 @@ export function Thread({ w }: { w: Worker }) {
         ? 'Recording results…'
         : 'Connecting…'
   const last = chat.at(-1)
-  useEffect(() => {
-    if (queueNext && !running && !text) mode.setText('')
-  }, [queueNext, running, text])
   useLayoutEffect(() => {
     if (tab !== 'Chat') return
     if (panel.source && focus.current) {
@@ -268,15 +277,14 @@ export function Thread({ w }: { w: Worker }) {
   }, [menu])
   const send = () => {
     if (busy || !text.trim() || unavailable) return
-    // Sending from idle must create an assignment even if another turn starts
-    // between rendering and submission. Only an explicit steer targets a turn.
-    const action = running && !queueNext ? 'chat' : 'task'
-    const data = queueNext
-      ? { worker: w.id, title: text, next: true }
-      : running
-        ? { worker: w.id, text, expectedTurnId: w.run?.turn }
-        : { worker: w.id, title: text }
-    run(action, data, () => {
+    const intent = draft.submit()
+    if (!intent) return
+    const { key, mode, turn } = intent
+    const data =
+      mode === 'steer'
+        ? { key, worker: w.id, text, expectedTurnId: turn }
+        : { key, worker: w.id, title: text, ...(mode === 'queue' && { next: true }) }
+    run(mode === 'steer' ? 'chat' : 'task', data, () => {
       pinned.current = true
       if (!queueNext) {
         setTab('Chat')
@@ -673,15 +681,25 @@ export function Thread({ w }: { w: Worker }) {
         </div>
       ) : (
         <div className="rd-composer">
-          {(running || queueNext || !!queued.length) && (
+          {retry && !busy && (
+            <div className="rd-muted" role="status">
+              Delivery unconfirmed. Retry the original {retryLabel} or edit to send as new.
+            </div>
+          )}
+          {changed && (
+            <div className="rd-muted" role="status">
+              The turn or send mode changed. Choose how to send this draft.
+            </div>
+          )}
+          {(running || changed || queueNext || !!queued.length) && (
             <div className="rd-inline rd-wrap rd-send-options">
-              {(running || queueNext) && (
+              {!retry && (running || changed || queueNext) && (
                 <div className="rd-inline rd-send-mode" role="group" aria-label="Send as">
                   <button
-                    aria-pressed={!queueNext}
+                    aria-pressed={!changed && !queueNext}
                     title={running ? 'Change direction during the current turn' : 'Add an assignment'}
                     onClick={() => {
-                      mode.setText('')
+                      draft.choose(false)
                       composer.current?.focus()
                     }}
                   >
@@ -689,10 +707,10 @@ export function Thread({ w }: { w: Worker }) {
                     {running ? 'Steer now' : 'Assign'}
                   </button>
                   <button
-                    aria-pressed={queueNext}
+                    aria-pressed={!changed && queueNext}
                     title="Start a separate task at the front of this queue"
                     onClick={() => {
-                      mode.setText('queue')
+                      draft.choose(true)
                       composer.current?.focus()
                     }}
                   >
@@ -787,8 +805,13 @@ export function Thread({ w }: { w: Worker }) {
                 type="submit"
                 className="rd-primary rd-send"
                 title={
-                  (queueNext ? 'Queue next' : running ? 'Steer now' : 'Send') +
-                  (modSend ? ' (⌘ / Ctrl + Enter)' : ' (Enter)')
+                  (retry
+                    ? 'Retry ' + retryLabel
+                    : queueNext
+                      ? 'Queue next'
+                      : running
+                        ? 'Steer now'
+                        : 'Send') + (modSend ? ' (⌘ / Ctrl + Enter)' : ' (Enter)')
                 }
                 aria-label="Send"
                 disabled={!text.trim() || busy || unavailable}

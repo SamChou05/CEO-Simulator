@@ -70,11 +70,13 @@ export function TaskTemplates({
   content,
   apply,
   defaultReview,
+  scopePending = false,
 }: {
   project: string
   content: TaskContent
   apply: (next: TaskContent) => void
   defaultReview: boolean
+  scopePending?: boolean
 }) {
   const store = useLocalText('relay:templates:' + project)
   const saved = useMemo(() => readSaved(store.text), [store.text])
@@ -92,6 +94,8 @@ export function TaskTemplates({
       (t) => (action !== 'rename' || t.id !== choice) && t.name.toLowerCase() === name.trim().toLowerCase(),
     )
   const hasGoal = !!content.title.trim()
+  const writesFields = action === 'save' || action === 'update'
+  const blocked = (nameEntry && (!name.trim() || !!conflict)) || (writesFields && (!hasGoal || scopePending))
 
   function start(kind?: Action) {
     setFeedback('')
@@ -106,10 +110,12 @@ export function TaskTemplates({
     setFeedback('Template applied. Edit any field before assigning.')
   }
   function confirm() {
+    // Enter in the name field also confirms. Recheck in case the scope
+    // changed while a template action was open.
+    if (blocked) return
     if (action === 'replace') return fill()
-    if (nameEntry && (!name.trim() || conflict)) return
     const title = name.trim()
-    if (action === 'save' && hasGoal) {
+    if (action === 'save') {
       const template = { ...content, name: title, id: crypto.randomUUID() }
       store.setText(JSON.stringify([template, ...saved]))
       setChoice(template.id)
@@ -118,7 +124,7 @@ export function TaskTemplates({
       store.setText(JSON.stringify(saved.filter((t) => t.id !== choice)))
       setChoice('')
       setFeedback('Template deleted. Task fields are unchanged.')
-    } else if (custom && (action === 'rename' || (action === 'update' && hasGoal))) {
+    } else if (custom && (action === 'rename' || action === 'update')) {
       const changes = action === 'rename' ? { name: title } : content
       store.setText(JSON.stringify(saved.map((t) => (t.id === choice ? { ...t, ...changes } : t))))
       setFeedback(action === 'rename' ? 'Template renamed.' : 'Template updated.')
@@ -181,7 +187,7 @@ export function TaskTemplates({
           </button>
         )}
         {!selected && (
-          <button type="button" className="rd-link" onClick={() => start('save')}>
+          <button type="button" className="rd-link" disabled={scopePending} onClick={() => start('save')}>
             <BookmarkPlus size={14} />
             Save as template
           </button>
@@ -189,13 +195,18 @@ export function TaskTemplates({
       </div>
       {selected && !action && (
         <div className="rd-inline rd-wrap">
-          <button type="button" className="rd-link" onClick={() => start('save')}>
+          <button type="button" className="rd-link" disabled={scopePending} onClick={() => start('save')}>
             <BookmarkPlus size={13} />
             Save as new
           </button>
           {custom && (
             <>
-              <button type="button" className="rd-link" onClick={() => start('update')}>
+              <button
+                type="button"
+                className="rd-link"
+                disabled={scopePending}
+                onClick={() => start('update')}
+              >
                 <RefreshCw size={12} />
                 Update
               </button>
@@ -210,6 +221,11 @@ export function TaskTemplates({
             </>
           )}
         </div>
+      )}
+      {scopePending && (!action || writesFields) && (
+        <span className="rd-muted" role="status">
+          Confirm or clear the file scope below to save or update templates.
+        </span>
       )}
       {action && (
         <div className="rd-box rd-tight">
@@ -242,9 +258,7 @@ export function TaskTemplates({
                     : 'Only the template name will change.'}
           </span>
           {conflict && <span className="rd-muted rd-warn">This name is already in use.</span>}
-          {!hasGoal && (action === 'save' || action === 'update') && (
-            <span className="rd-muted">Enter a goal below first.</span>
-          )}
+          {!hasGoal && writesFields && <span className="rd-muted">Enter a goal below first.</span>}
           <div className="rd-inline">
             <button className="rd-btn rd-mini" type="button" onClick={() => start()}>
               Cancel
@@ -252,11 +266,7 @@ export function TaskTemplates({
             <button
               className={(action === 'delete' ? 'rd-danger' : 'rd-primary') + ' rd-mini'}
               type="button"
-              disabled={
-                !!conflict ||
-                (nameEntry && !name.trim()) ||
-                (!hasGoal && (action === 'save' || action === 'update'))
-              }
+              disabled={blocked}
               onClick={confirm}
             >
               {submitLabel}

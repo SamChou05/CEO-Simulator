@@ -1,5 +1,5 @@
 import { useLayoutEffect, useState } from 'react'
-import type { DecisionRef, Panel } from './types'
+import type { DecisionRef, Panel, TaskEvidence } from './types'
 import type { TaskContent } from './TaskTemplates'
 
 type Draft = {
@@ -11,6 +11,8 @@ type Draft = {
   acceptedRefs: DecisionRef[]
   assignmentVersion?: string
   fileEvidence?: Panel['fileEvidence']
+  evidence?: TaskEvidence | null
+  confirmedScope?: string
   github?: Panel['github']
   linked: boolean
   requireCheck: boolean
@@ -30,6 +32,7 @@ export function useTaskDraft(parent: Panel | undefined, panel: Panel, initial: D
           panel.worker,
           panel.file,
           panel.contextDraft,
+          panel.evidenceKind,
           panel.reviewDraft,
           panel.github,
           panel.fileEvidence,
@@ -48,7 +51,8 @@ export function useTaskDraft(parent: Panel | undefined, panel: Panel, initial: D
   }, [draft, parent, key])
   const update = (change: Partial<Draft>) => set((d) => ({ ...d, ...change }))
   const setWorker = (worker: string) => update({ worker, delegate: false })
-  const setContent = (content: TaskContent) => update({ content })
+  const setContent = (content: TaskContent) =>
+    update({ content, ...(draft.content.files !== content.files && { confirmedScope: undefined }) })
   const select = (task: string, include: boolean, code: boolean) =>
     set((current) => {
       const deps = current.deps.filter((id) => id !== task)

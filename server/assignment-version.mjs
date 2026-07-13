@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 const versions = new WeakMap()
 
 export function assignmentVersion(task) {
-  const { github } = task
+  const { github, evidence } = task
   const fields = JSON.stringify({
     id: task.id,
     worker: task.worker,
@@ -14,6 +14,8 @@ export function assignmentVersion(task) {
     decisionRefs: (task.decisionRefs ?? []).map((ref) => [ref.id, ref.revision]),
     // Omitting the key allows legacy context matching. Null explicitly unlinks.
     github: github == null ? github : [github.repo, github.kind, github.number],
+    // Preserve the original hash input for assignments without evidence.
+    evidence: evidence == null ? undefined : [evidence.kind, evidence.edited],
     review: task.review ?? false,
     requireCheck: task.requireCheck ?? false,
     checkGeneration: task.checkGeneration ?? null,
@@ -22,6 +24,7 @@ export function assignmentVersion(task) {
   // Compare immutable strings directly to avoid copying or hashing long
   // instructions on each snapshot. Never cache a mutable text value by identity.
   const text = [task.title ?? '', task.expected ?? '', task.files ?? '', task.context ?? '']
+  if (evidence != null) text.push(evidence.text)
   const saved = versions.get(task)
   if (saved?.fields === fields && text.every((value, i) => value === saved.text[i])) return saved.version
 
