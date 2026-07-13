@@ -121,6 +121,67 @@ async function checkWidths(page, region) {
   }
 }
 
+async function checkTiedReviews(page, render, reload, storage) {
+  const p = fixture('Elm')
+  const legacy = 'relay:recap:review:v1:' + JSON.stringify([!!p.demo, p.id])
+  const cutoff = p.events[0].at
+  const change = (id, decision = true) => ({ id, decision, at: cutoff + 1, text: 'Private wording ' + id })
+  p.notes.push(change('first'))
+  const other = { ...structuredClone(p), id: 'oak', name: 'Oak' }
+  const elm = controls(page, p.name)
+  const oak = controls(page, other.name)
+  const risk = elm.row('Allow Elm checks?')
+  const reviewed = elm.row(/Publish Elm|Private wording/)
+  const mark = async () => {
+    await elm.mark.click()
+    assert.doesNotMatch(JSON.stringify(await storage()), /Private wording|Allow Elm checks|Publish Elm/)
+    await risk.waitFor()
+  }
+
+  // Opening a legacy review keeps its exclusive cutoff and writes nothing.
+  await page.evaluate(([key, at]) => localStorage.setItem(key, String(at)), [legacy, cutoff])
+  const before = await storage()
+  await reload([p, other])
+  await elm.toggle.click()
+  assert.equal(await elm.row(/Publish Elm|Keep Elm links/).count(), 0)
+  await elm.row('Private wording first').waitFor()
+  await risk.waitFor()
+  assert.deepEqual(await storage(), before)
+  await mark()
+  assert.notDeepEqual(await storage(), before)
+  assert.equal(await reviewed.count(), 0)
+
+  // Two late rows share the exact millisecond of the already reviewed decision.
+  await elm.mute.check()
+  p.notes.unshift(change('second'), change('finding', false))
+  await render([other, p])
+  await elm.follow('Private wording second', { kind: 'brief', id: 'second' })
+  assert.equal(await reviewed.count(), 1)
+  assert.ok(await elm.mark.isDisabled())
+  await elm.row('Include 1 hidden update to review').click()
+  await elm.row('Private wording finding').waitFor()
+  await mark()
+
+  p.notes.reverse()
+  await reload([p, other])
+  await elm.toggle.click()
+  await elm.mute.uncheck()
+  assert.equal(await reviewed.count(), 0)
+  assert.ok(await elm.mark.isDisabled())
+  p.notes.push(change('third'))
+  await render([other, p])
+  await elm.row('Private wording third').waitFor()
+  await mark()
+  await reload([other, p])
+  await elm.toggle.click()
+  assert.equal(await reviewed.count(), 0)
+  await risk.waitFor()
+  await oak.toggle.click()
+  await oak.row('Private wording first').waitFor()
+  const after = await storage()
+  for (const [key, value] of Object.entries(before)) if (key !== legacy) assert.equal(after[key], value)
+}
+
 test('per-project recap links, mute and review markers', { timeout: 20_000 }, async (t) => {
   let browser
   try {
@@ -145,9 +206,9 @@ test('per-project recap links, mute and review markers', { timeout: 20_000 }, as
   page.setDefaultTimeout(3000)
   const projects = [fixture('Garden'), fixture('Harbor')]
   const render = (snapshot = projects) => page.evaluate((p) => window.render(p), snapshot)
-  const reload = async () => {
+  const reload = async (snapshot = projects) => {
     await page.goto(origin)
-    await render()
+    await render(snapshot)
   }
   await reload()
   const garden = controls(page, 'Garden')
@@ -229,6 +290,8 @@ test('per-project recap links, mute and review markers', { timeout: 20_000 }, as
   await harbor.toggle.click()
   await harbor.region.getByText(/First review/).waitFor()
   await harbor.row('Publish Harbor manual').waitFor()
+
+  await checkTiedReviews(page, render, reload, storage)
 
   const pine = fixture('Pine')
   const pending = pine.issues.pop()

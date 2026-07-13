@@ -28,6 +28,7 @@ import {
   type Prefs,
   type SavedView,
 } from './preferences'
+import './quick-search.css'
 
 const filters = ['All', 'Agents', 'Tasks', 'Messages', 'Projects', 'Commands'] as const
 type Result = {
@@ -41,6 +42,7 @@ type Result = {
   worker?: Worker
   shortcut?: string
   pin?: boolean
+  request?: 'Open' | 'Resolved' | 'Expired'
 }
 type Props = {
   openSavedView: (view: SavedView) => void
@@ -64,7 +66,7 @@ function search(
   const q = query.trim().toLowerCase()
   const terms = q.split(/\s+/)
   const rows: (Result & { score: number })[] = []
-  function add(result: Result) {
+  function collect(result: Result, project?: string) {
     if (section !== 'All' && section !== result.group) return
     const title = result.title.toLowerCase()
     const corpus = (title + ' ' + result.detail + ' ' + (result.source || '')).toLowerCase()
@@ -72,7 +74,8 @@ function search(
     const score =
       (q ? (title === q ? 20 : title.startsWith(q) ? 15 : title.includes(q) ? 10 : 0) : 0) +
       (result.pin ? 2 : 0)
-    rows.push({ ...result, score })
+    const key = JSON.stringify([project, result.group, result.key])
+    rows.push({ ...result, key, score })
   }
   const actions = commands
     .filter((k) => k !== 'palette')
@@ -97,10 +100,10 @@ function search(
       action: () => run(id),
       shortcut: displayKey(shortcut(prefs, id)),
     }))
-  for (const result of actions.slice(0, 5)) add(result)
+  for (const result of actions.slice(0, 5)) collect(result)
   for (const v of prefs.savedViews)
-    add({
-      key: v.id,
+    collect({
+      key: 'view:' + v.id,
       title: v.name,
       detail: 'Saved view · ' + v.page,
       group: 'Commands',
@@ -109,6 +112,7 @@ function search(
       action: () => openSavedView(v),
     })
   for (const p of projects) {
+    const add = (result: Result) => collect(result, p.id)
     const view = prefs.projectViews[p.id]
     const project = p.name + (p.demo ? ' · Demo' : '')
     add({
@@ -140,6 +144,7 @@ function search(
       add({
         key: i.id,
         group: 'Inbox',
+        request: !i.closed ? 'Open' : i.closed === 'Expired' ? 'Expired' : 'Resolved',
         title: i.title,
         detail: project + ' · ' + label(p, i.worker),
         source: [i.reason, i.closed].join(' '),
@@ -161,7 +166,7 @@ function search(
     for (const [key, text] of Object.entries(p.brief || {}))
       if (text)
         add({
-          key: p.id + key,
+          key: 'field:' + key,
           group: 'Brief',
           title: preview(text, terms[0]),
           detail: project + ' · ' + key,
@@ -171,7 +176,7 @@ function search(
         })
     for (const n of p.notes)
       add({
-        key: n.id,
+        key: 'note:' + n.id,
         group: 'Brief',
         title: preview(n.text, terms[0]),
         detail: project + ' · ' + (n.withdrawn ? 'Withdrawn decision' : n.decision ? 'Decision' : 'Finding'),
@@ -181,7 +186,7 @@ function search(
       })
     for (const m of p.messages)
       add({
-        key: m.id,
+        key: 'message:' + m.id,
         group: 'Messages',
         title: preview(m.text, terms[0]),
         detail: project + ' · ' + label(p, m.from) + ' → ' + label(p, m.to),
@@ -197,7 +202,7 @@ function search(
           if (c.role === 'peer' || !terms.every((word) => c.text.toLowerCase().includes(word))) continue
           matches++
           add({
-            key: w.id + c.id,
+            key: JSON.stringify([w.id, c.id]),
             group: 'Messages',
             title: preview(c.text, terms[0]),
             detail: project + ' · ' + w.name + ' · Chat',
@@ -209,19 +214,26 @@ function search(
       }
     }
   }
-  for (const result of actions.slice(5)) add(result)
-  return rows.sort((a, b) => b.score - a.score).slice(0, 75)
+  for (const result of actions.slice(5)) collect(result)
+  rows.sort((a, b) => b.score - a.score)
+  // Prioritize open matches within the Inbox slots before limiting results.
+  // Keep other results in place and preserve relevance within each state.
+  const requests = rows.filter((r) => r.request)
+  requests.sort((a, b) => Number(b.request === 'Open') - Number(a.request === 'Open'))
+  let next = 0
+  return rows.slice(0, 75).map((row) => (row.request ? requests[next++] : row))
 }
 
 export function QuickOpen(props: Props) {
   const [query, setQuery] = useState('')
   const [section, select] = useState<string>('All')
-  const [idx, setIdx] = useState(0)
+  const [selection, setSelection] = useState<string>()
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const value = useDeferredValue(query)
   const results = search(props, value, section)
-  const selected = Math.min(idx, Math.max(0, results.length - 1))
+  const index = results.findIndex((row) => row.key === selection)
+  const selected = Math.max(0, index)
   useLayoutEffect(() => {
     list.current?.children[selected]?.scrollIntoView({ block: 'nearest' })
   }, [selected, value, section])
@@ -235,12 +247,13 @@ export function QuickOpen(props: Props) {
         if (e.target !== input.current || e.nativeEvent.isComposing || e.defaultPrevented) return
         if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
           e.preventDefault()
-          if (results.length)
-            setIdx((selected + (e.key === 'ArrowDown' ? 1 : -1) + results.length) % results.length)
+          if (!results.length) return
+          const next = (selected + (e.key === 'ArrowDown' ? 1 : -1) + results.length) % results.length
+          setSelection(results[next].key)
         } else if (e.key === 'Enter') {
           e.preventDefault()
-          const rows = value === query ? results : search(props, query, section)
-          rows[selected]?.action()
+          const row = value === query ? results[selected] : search(props, query, section)[0]
+          row?.action()
         }
       }}
     >
@@ -268,7 +281,7 @@ export function QuickOpen(props: Props) {
             placeholder="Search projects, agents, tasks, or commands…"
             onChange={(e) => {
               setQuery(e.target.value)
-              setIdx(0)
+              setSelection(undefined)
             }}
           />
           <button onClick={props.close} aria-label="Close quick search">
@@ -282,7 +295,7 @@ export function QuickOpen(props: Props) {
               aria-pressed={section === name}
               onClick={() => {
                 select(name)
-                setIdx(0)
+                setSelection(undefined)
                 input.current?.focus()
               }}
             >
@@ -291,30 +304,39 @@ export function QuickOpen(props: Props) {
           ))}
         </div>
         <div ref={list} role="listbox" tabIndex={-1} id="quick-results" aria-label="Search results">
-          {results.map(({ key, title, detail, icon: Icon, worker, action, group, shortcut, pin }, i) => (
-            <button
-              role="option"
-              tabIndex={-1}
-              id={'quick-' + i}
-              key={group + key}
-              aria-selected={i === selected}
-              onClick={action}
-              onMouseDown={(e) => e.preventDefault()}
-              onMouseMove={(e) => {
-                if (e.movementX || e.movementY) setIdx(i)
-              }}
-            >
-              <div className="quick-symbol">
-                {worker ? <Avatar size={28} skin={worker.skin} /> : <Icon size={17} />}
-              </div>
-              <div className="quick-text">
-                <strong>{title}</strong>
-                <small>{detail}</small>
-              </div>
-              {pin && <Pin size={13} />}
-              {shortcut ? <kbd>{shortcut}</kbd> : <small>{group}</small>}
-            </button>
-          ))}
+          {results.map(
+            ({ key, title, detail, icon: Icon, worker, action, group, shortcut, pin, request }, i) => (
+              <button
+                role="option"
+                tabIndex={-1}
+                id={'quick-' + i}
+                key={key}
+                aria-selected={i === selected}
+                onClick={action}
+                onMouseDown={(e) => e.preventDefault()}
+                onMouseMove={(e) => {
+                  if (e.movementX || e.movementY) setSelection(key)
+                }}
+              >
+                <div className="quick-symbol">
+                  {worker ? <Avatar size={28} skin={worker.skin} /> : <Icon size={17} />}
+                </div>
+                <div className="quick-text">
+                  <strong>{title}</strong>
+                  <small>{detail}</small>
+                </div>
+                {pin && <Pin size={13} />}
+                {shortcut ? (
+                  <kbd>{shortcut}</kbd>
+                ) : (
+                  <small className={request && 'quick-request'}>
+                    {request && <span data-open={request === 'Open'}>{request}</span>}
+                    <span>{group}</span>
+                  </small>
+                )}
+              </button>
+            ),
+          )}
         </div>
         {!results.length && (
           <div className="blank" role="status">

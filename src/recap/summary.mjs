@@ -7,7 +7,7 @@ import { isPermission, threadKey } from '../attention/signals.mjs'
 /** @typedef {import('../types').Attempt} Attempt */
 /** @typedef {{key:string, label:string, title:string, panel:Panel, worker?:string, at?:number, detail?:string}} RecapRow */
 /** @typedef {{finished:RecapRow[], decisions:RecapRow[], risks:RecapRow[], evidence:RecapRow[], limited:boolean}} Recap */
-/** @typedef {{muted?:boolean, quiet?:Pick<ReadonlyMap<string, unknown>, 'has'>}} RecapOptions */
+/** @typedef {{muted?:boolean, quiet?:Pick<ReadonlyMap<string, unknown>, 'has'>, seen?:ReadonlySet<string>}} RecapOptions */
 /** @typedef {(group: Exclude<keyof Recap, 'limited'>, data: Omit<RecapRow, 'key'>, source?: string) => void} Add */
 
 /** @param {unknown} at @returns {at is number} */
@@ -149,7 +149,8 @@ function evidence(task, attempt, tasks, add) {
 
 /**
  * Summarize one project snapshot. Pass an exclusive epoch-ms cutoff, or 0
- * for all dated records. With no valid cutoff only current risks are shown.
+ * for all dated records. With a set of seen keys, unseen records exactly
+ * at the cutoff are also included. Invalid cutoffs show only current risks.
  * Risks can predate the visit. Their onset is omitted when not recorded.
  * `limited` means the 200-event window may have lost relevant transitions.
  * Pass useAttention().quiet or mute the entire project's routine updates.
@@ -158,9 +159,11 @@ function evidence(task, attempt, tasks, add) {
  * @param {RecapOptions} [options]
  * @returns {Recap}
  */
-export function recap(project, sinceTimestamp, { muted = false, quiet } = {}) {
+export function recap(project, sinceTimestamp, { muted = false, quiet, seen } = {}) {
   const since = sinceTimestamp === 0 || dated(sinceTimestamp) ? sinceTimestamp : Infinity
-  const { completed, resolved, edited, limited } = history(project.events, since)
+  // With an inclusive boundary the retained log could omit other events from
+  // the oldest millisecond, even when it reaches the marker exactly.
+  const { completed, resolved, edited, limited } = history(project.events, seen ? since - 1 : since)
   /** @type {Recap} */
   const result = { finished: [], decisions: [], risks: [], evidence: [], limited }
   const tasks = new Map(project.tasks.map((task) => [task.id, task]))
@@ -172,13 +175,14 @@ export function recap(project, sinceTimestamp, { muted = false, quiet } = {}) {
   /** @type {Add} */
   const add = (group, { panel, label, title, worker, at, detail }, source = '') => {
     if (!panel?.id || !title) return
-    if (group !== 'risks' && (!dated(at) || at <= since)) return
+    if (group !== 'risks' && (!dated(at) || at < since)) return
     if (
       (group === 'finished' || group === 'evidence') &&
       (muted || (worker && quiet?.has(threadKey(project, worker))))
     )
       return
     const key = JSON.stringify([project.id, group, panel, source])
+    if (group !== 'risks' && at === since && (!seen || seen.has(key))) return
     /** @type {RecapRow} */
     const row = { key, panel, label, title: excerpt(title) }
     if (worker) row.worker = worker
@@ -216,13 +220,17 @@ export function recap(project, sinceTimestamp, { muted = false, quiet } = {}) {
         : sources.size > 1
           ? 'Shared decision'
           : 'Decision recorded'
-    add('decisions', {
-      panel,
-      label,
-      title: note.text,
-      worker: sources.size > 1 ? undefined : note.worker,
-      at,
-    })
+    add(
+      'decisions',
+      {
+        panel,
+        label,
+        title: note.text,
+        worker: sources.size > 1 ? undefined : note.worker,
+        at,
+      },
+      String(note.revision ?? 1),
+    )
   }
 
   for (const issue of project.issues) {
