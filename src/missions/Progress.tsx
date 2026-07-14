@@ -204,6 +204,25 @@ export default function Progress({ p, snapshot, open, missions, run, show, plan,
   const task = (id: string) => open({ kind: 'task', id })
   return (
     <>
+      {mission.source && (
+        <div className="ms-origin ms-row ms-wrap">
+          <div className="ms-fill">
+            <strong>
+              {mission.source.github.repo} · {mission.source.github.kind === 'pr' ? 'PR' : 'Issue'} #
+              {mission.source.github.number}
+            </strong>
+            <p className="ms-muted">
+              Reference for stage {mission.steps.findIndex((s) => s.id === mission.source?.stepId) + 1}
+            </p>
+          </div>
+          <button
+            className="ms-link"
+            onClick={() => open({ kind: 'github', github: mission.source?.github })}
+          >
+            Open GitHub item
+          </button>
+        </div>
+      )}
       {mission.proposal && (
         <ProposalOrigin
           p={p}

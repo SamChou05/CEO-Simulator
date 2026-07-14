@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { GitFork, Play, Plus, Target, X } from 'lucide-react'
 import type { DetailProps } from '../types'
 import { useMissionText } from './useMissionText'
+import { GitHubDraft, githubDraftKey } from './GitHubDraft'
+import { GitHubSource, useGitHubSource } from './GitHubSource'
 import { Flow, ViewPicker, type View } from './Flow'
 import LaunchPreview from './LaunchPreview'
 import Progress from './Progress'
@@ -38,15 +40,21 @@ function Planner({
   launched,
   editingJson,
   setEditingJson,
+  exitGitHub,
 }: Props & {
   display: Display
   source?: ProposalState
   launched: (id: string) => void
   editingJson: boolean
   setEditingJson: (open: boolean) => void
+  exitGitHub?: () => void
 }) {
   const draft = useMissionText(
-    panel.proposal ? proposalKey(p.id, panel.proposal) : 'relay:missions:draft:' + p.id,
+    panel.github
+      ? githubDraftKey(p.id, panel.github)
+      : panel.proposal
+        ? proposalKey(p.id, panel.proposal)
+        : 'relay:missions:draft:' + p.id,
   )
   // The current storage value can be newer than the plan the user saw when
   // they focused Launch. Local typing must not acknowledge a foreign change.
@@ -63,7 +71,17 @@ function Planner({
     setReviewed(text)
     draft.setText(text)
   }, [])
-  const plan = useMemo(() => readPlan(draft.text) || empty, [draft.text, empty])
+  const savedPlan = useMemo(() => readPlan(draft.text), [draft.text])
+  const plan = savedPlan || empty
+  const unavailable =
+    panel.github && !savedPlan
+      ? draft.text
+        ? 'This GitHub draft is unreadable. Reopen the item to recover the saved text.'
+        : 'This GitHub draft was cleared in another tab. Check mission progress before preparing it again.'
+      : source?.kind === 'unavailable'
+        ? source.reason
+        : undefined
+  const githubSource = useGitHubSource(p, panel.github, plan)
   const [selection, select] = useState('')
   const [error, setError] = useState('')
   const [unsaved, setUnsaved] = useState<string>()
@@ -87,7 +105,7 @@ function Planner({
   }, [submitted, busy, plan.missionId, editingJson])
 
   function update(next: Plan, input?: string) {
-    if (panel.proposal && !proposal) return false
+    if (unavailable || (panel.proposal && !proposal)) return false
     if (!draft.current()) {
       // Keep a paste or keystroke that raced a storage event available for
       // copying. Its destination may no longer exist in the updated plan.
@@ -105,6 +123,9 @@ function Planner({
     setError('')
     // Keep the operation ID across retries. Editing an in-flight plan in
     // another tab must produce a different revision before the reply arrives.
+    // Replacement workflows have fresh stage IDs. The developer must choose
+    // a recipient again before a linked mission can launch.
+    if (panel.github && !next.source) next = { ...next, source: { github: panel.github, stepId: '' } }
     const revision = next.missionId === plan.missionId ? { ...next, missionId: crypto.randomUUID() } : next
     const text = JSON.stringify(revision)
     if (!changedElsewhere) setReviewed(text)
@@ -168,6 +189,8 @@ function Planner({
     const { missionId, goal, steps, turnLimit } = plan
     if (
       invalid ||
+      unavailable ||
+      githubSource.blocked ||
       (panel.proposal && !proposal) ||
       !validTurnLimit(turnLimit) ||
       submitted ||
@@ -186,6 +209,7 @@ function Planner({
         goal,
         steps,
         ...(turnLimit && { turnLimit }),
+        ...githubSource.fields,
         ...(proposal && { proposal: { task: proposal.task.id, id: proposal.original.id } }),
       })
       if (!root.current) return
@@ -204,7 +228,7 @@ function Planner({
         p={p}
         plan={plan}
         proposal={!!panel.proposal}
-        unavailable={source?.kind === 'unavailable' ? source.reason : undefined}
+        unavailable={unavailable}
         back={() => {
           setEditingJson(false)
           focus.current = '[data-workflow-json]'
@@ -219,6 +243,15 @@ function Planner({
       />
     )
   }
+  if (unavailable && panel.github)
+    return (
+      <div className="ms-empty">
+        <p role="alert">{unavailable}</p>
+        <button className="btn" onClick={exitGitHub}>
+          Return to GitHub workflow
+        </button>
+      </div>
+    )
   return (
     <>
       <div ref={root} className="ms-plan" inert={busy}>
@@ -230,7 +263,20 @@ function Planner({
           update={update}
           current={draft.current}
           editJson={() => setEditingJson(true)}
-          reset={() => update(freshPlan())}
+          reset={() => {
+            if (!panel.github) return update(freshPlan())
+            if (!draft.current() || changedElsewhere) return false
+            draft.setText('')
+            exitGitHub?.()
+            return true
+          }}
+        />
+        <GitHubSource
+          review={githubSource.review}
+          open={open}
+          select={(stepId) => {
+            if (panel.github) update({ ...plan, source: { github: panel.github, stepId } })
+          }}
         />
         {unsaved !== undefined && (
           <div className="ms-goals">
@@ -314,7 +360,7 @@ function Planner({
             <button
               className="btn primary"
               key="launch"
-              disabled={!!invalid || busy || submitted}
+              disabled={!!invalid || githubSource.blocked || busy || submitted}
               onClick={launch}
             >
               <Play size={15} /> {busy ? 'Launching…' : 'Launch mission'}
@@ -366,11 +412,18 @@ function SubmittedCopy({ storageKey, run }: { storageKey: string; run: string })
   return null
 }
 
-function Workspace(props: Props & { source?: ProposalState; initialRun?: string }) {
+function Workspace(
+  props: Props & {
+    source?: ProposalState
+    initialRun?: string
+    onGitHubLaunch?: (id: string) => void
+    exitGitHub?: () => void
+  },
+) {
   const { p, panel, close, open, source, initialRun } = props
   const missions = p.missions || []
   const [planning, setPlanning] = useState(
-    !initialRun && (!!source || panel.tab === 'plan' || !missions.length),
+    !initialRun && (!!source || !!panel.github || panel.tab === 'plan' || !missions.length),
   )
   const [run, setRun] = useState(initialRun || missions[0]?.id)
   const [launched, setLaunched] = useState(source?.kind === 'launched' ? source.mission : undefined)
@@ -439,6 +492,7 @@ function Workspace(props: Props & { source?: ProposalState; initialRun?: string 
         <Planner
           {...props}
           launched={(id) => {
+            if (props.onGitHubLaunch) return props.onGitHubLaunch(id)
             if (source) setLaunched(id)
             show(id)
           }}
@@ -462,6 +516,25 @@ function Workspace(props: Props & { source?: ProposalState; initialRun?: string 
 
 export default function Missions(props: DetailProps) {
   const { p, panel } = props
+  if (panel.github) {
+    return (
+      <GitHubDraft
+        p={p}
+        github={panel.github}
+        open={props.open}
+        close={props.close}
+        key={githubDraftKey(p.id, panel.github)}
+      >
+        {(onGitHubLaunch, exitGitHub, run) =>
+          run ? (
+            <Workspace key={run} {...props} panel={{ kind: 'missions', id: run }} initialRun={run} />
+          ) : (
+            <Workspace {...props} onGitHubLaunch={onGitHubLaunch} exitGitHub={exitGitHub} />
+          )
+        }
+      </GitHubDraft>
+    )
+  }
   const ref = panel.proposal
   const source = ref && resolveProposal(p, ref)
   const initialRun = panel.id || (source?.kind === 'launched' ? source.mission : undefined)

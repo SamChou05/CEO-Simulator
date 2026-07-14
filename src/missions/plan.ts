@@ -1,6 +1,8 @@
 import type { Panel, Project, Worker } from '../types'
 
+export type MissionSource = { github: import('../types').GitHubRef; stepId: string }
 export type Mission = {
+  source?: MissionSource
   id: string
   at: number
   goal: string
@@ -24,7 +26,7 @@ export type Step = Vertex & {
 export type Workflow = { goal: string; steps: Step[] }
 // Only a draft can retain invalid input. Reloading it must not silently turn
 // a mistyped cap into an unlimited launch.
-export type Plan = Workflow & { missionId: string; turnLimit?: number | string }
+export type Plan = Workflow & { source?: MissionSource; missionId: string; turnLimit?: number | string }
 export type Template = Workflow & { id: string; name: string }
 export const stageLimit = 50
 

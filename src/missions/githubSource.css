@@ -1,0 +1,110 @@
+.ms-gh-source {
+  flex: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  gap: 10px 20px;
+  padding: 10px var(--ms-pad);
+  border-bottom: 1px solid var(--line);
+  background: var(--subtle);
+}
+.ms-gh-receiver {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(200px, 35%);
+  align-items: center;
+  gap: 6px 14px;
+}
+.ms-gh-source svg {
+  flex: none;
+}
+.ms-gh-receiver .ms-link {
+  width: fit-content;
+  max-width: 100%;
+  gap: 5px;
+}
+.ms-gh-receiver p {
+  margin-top: 2px;
+}
+.ms-gh-receiver:has(select[aria-invalid='true']) p,
+.ms-gh-review strong {
+  color: var(--ms-warn);
+}
+.ms-gh-receiver select[aria-invalid='true']:not(:focus) {
+  border-color: var(--ms-warn);
+}
+.ms-gh-review {
+  min-width: 0;
+  font-size: 12px;
+}
+.ms-gh-review ul {
+  margin: 4px 0;
+  padding: 0 5px;
+  list-style: none;
+  max-height: 90px;
+  overflow: auto;
+  scroll-padding: 4px;
+}
+.ms-gh-review li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 10px;
+  color: var(--secondary);
+}
+.ms-gh-review li + li {
+  border-top: 1px solid var(--line);
+}
+.ms-gh-review button {
+  min-width: 0;
+  padding-block: 4px;
+  overflow-wrap: anywhere;
+}
+.ms-gh-review button span {
+  color: var(--secondary);
+  font-weight: 450;
+  margin-right: 4px;
+}
+.ms-gh-review li > span {
+  flex: none;
+  max-width: 45%;
+  text-align: right;
+}
+.ms-gh-review .ms-check {
+  min-height: 24px;
+  font-weight: 550;
+}
+@media (min-width: 761px) and (min-height: 571px) {
+  .ms-plan:has(> .ms-gh-source) {
+    overflow: auto;
+    scroll-padding-block: 8px;
+  }
+  .ms-plan:has(> .ms-gh-source) > .ms-body {
+    min-height: 235px;
+  }
+  .ms-gh-source:has(.ms-gh-review) {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  }
+  .ms-gh-source:has(.ms-gh-review) .ms-gh-receiver {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ms-gh-review {
+    border-left: 1px solid var(--line);
+    padding-left: 16px;
+  }
+}
+@media (max-width: 760px), (max-height: 570px) {
+  .ms-gh-receiver {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ms-gh-review {
+    border-top: 1px solid var(--line);
+    padding-top: 8px;
+  }
+  .ms-gh-review ul {
+    max-height: min(32dvh, 210px);
+  }
+  .ms-gh-review button,
+  .ms-gh-review .ms-check {
+    min-height: 36px;
+  }
+}

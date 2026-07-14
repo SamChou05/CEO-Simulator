@@ -218,6 +218,9 @@ function FollowUp({
         <button className="btn" aria-pressed={preview} onClick={() => setPreview(!preview)}>
           {preview ? 'Item details' : 'Preview reference'}
         </button>
+        <button className="btn" onClick={() => open({ kind: 'missions', tab: 'plan', github })}>
+          Plan mission
+        </button>
         <DraftAction
           scope={scope}
           count={unfinished.length}

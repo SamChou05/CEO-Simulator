@@ -337,7 +337,18 @@ export class Coordinator {
     this.patches.delete(w)
     this.loaded.delete(w.codex)
     this.expireRequests(w)
-    if (r.task) task(p, r.task).status = status
+    if (r.task) {
+      const t = task(p, r.task)
+      // Disconnect can win the race with bind/checkout observation. Record
+      // the reserved attempt so an older Resume cannot release this one.
+      // No turn was submitted, so do not reserve usage or invent a turn ID.
+      if (!r.checking && !r.turn && typeof r.key === 'string' && r.key && !attemptOf(p, r)) {
+        const attempt = recordAttempt(p, w, r, t, { error: reason })
+        if (r.planning) attempt.planning = true
+        if (r.deliveries) attempt.deliveries = r.deliveries
+      }
+      t.status = status
+    }
     usageEnded(p, w)
     endAttempt(p, r, status, reason)
     for (const m of p.messages.filter((m) => m.attempt === r.key && m.state === 'sent' && !m.dismissed)) {

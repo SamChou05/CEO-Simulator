@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { reviewMissionSource, validateMissionSource } from '../github/mission-source.mjs'
 import { checkReview } from '../project-notes.mjs'
 
 function check(ok, message) {
@@ -152,8 +153,17 @@ function stage(p, mission, order, coordinator) {
   const tasksByStep = new Map(mission.steps.map((s) => [s.id, s.task]))
   const taskId = (id) => tasksByStep.get(id)
   for (const step of order) {
+    const github = mission.source?.stepId === step.id ? mission.source.github : undefined
     batch.createTask(draft, {
       ...step,
+      ...(github && {
+        github,
+        evidence: {
+          kind: 'github',
+          text: `https://github.com/${github.repo}/${github.kind === 'issue' ? 'issues' : 'pull'}/${github.number}`,
+          edited: false,
+        },
+      }),
       key: taskId(step.id),
       context: ['Mission: ' + mission.goal, step.context].filter(Boolean).join('\n\n'),
       deps: step.deps.map(taskId),
@@ -173,28 +183,39 @@ export function launchMission(p, a, coordinator) {
     Number.isSafeInteger(turnLimit) && turnLimit >= 0 && turnLimit <= 1_000_000,
     'Mission turn limit must be a whole number from 0 to 1,000,000',
   )
-  const source = proposalSource(p, a)
+  const source = validateMissionSource(a.source, steps)
+  if (source) {
+    check(a.proposal === undefined, 'A GitHub mission cannot also launch a proposal.')
+    check(a.project === undefined || a.project === p.id, 'Choose a GitHub item from this project.')
+  }
+  const origin = source ? { source } : proposalSource(p, a)
 
   // Omit unlimited caps to keep pre-limit digests valid. Retries compare the
   // original launch plan even if Usage has since increased the live limit.
   const limit = turnLimit ? { turnLimit } : {}
   const digest = createHash('sha256')
-    .update(JSON.stringify({ goal, steps, ...limit, ...source }))
+    .update(JSON.stringify({ goal, steps, ...limit, ...origin }))
     .digest('hex')
   const prior = p.missions?.find((m) => m.id === id)
   if (prior) {
     check(prior.digest === digest, 'This mission ID has already been used for a different plan')
     return id
   }
-  // Only an exact replay can succeed once the proposal has been consumed.
-  const pending = source.proposal && pendingProposal(p, source.proposal, coordinator)
+  // The launch itself changes the reviewed scope. Check new work only, against
+  // the full project before stage() creates its isolated task list.
+  if (source)
+    check(
+      a.expectedGitHub === reviewMissionSource(p, source).scope,
+      'Linked work changed. Review GitHub tasks and missions before launching.',
+    )
+  const pending = origin.proposal && pendingProposal(p, origin.proposal, coordinator)
   // Launch cannot implicitly accept decisions that changed after planning.
   if (pending) checkReview(p, pending.task)
   const mission = {
     id,
     goal,
     ...limit,
-    ...source,
+    ...origin,
     digest,
     at: Date.now(),
     steps: steps.map((s) => ({ id: s.id, task: 'mission:' + id + ':' + s.id })),
