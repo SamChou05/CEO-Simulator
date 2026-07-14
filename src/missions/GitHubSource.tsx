@@ -1,14 +1,13 @@
-import { useId, useLayoutEffect, useState } from 'react'
+import { useId, useLayoutEffect, useMemo, useState } from 'react'
 import { CircleDot, ExternalLink, GitPullRequest, TriangleAlert } from 'lucide-react'
 import { reviewMissionSource, validateMissionSource } from '../../server/github/mission-source.mjs'
 import { githubRef } from '../../server/github/ref.mjs'
 import { taskOwner } from '../github/taskLinks'
 import { statuses } from '../model'
 import type { DetailProps, GitHubRef } from '../types'
-import type { MissionProject, Plan } from './plan'
+import type { MissionProject, MissionSource, Plan } from './plan'
 import './githubSource.css'
 
-type Source = NonNullable<ReturnType<typeof validateMissionSource>>
 type Linked = ReturnType<typeof reviewMissionSource>
 type Review = {
   github?: GitHubRef
@@ -21,7 +20,7 @@ type Review = {
 }
 type Props = Pick<DetailProps, 'open'> & { review?: Review; select: (stepId: string) => void }
 
-function selection(item: GitHubRef, plan: Plan): { github?: GitHubRef; source?: Source } {
+function selection(item: GitHubRef, plan: Plan): { github?: GitHubRef; source?: MissionSource } {
   let github: GitHubRef
   try {
     github = githubRef(item)
@@ -48,9 +47,13 @@ function selection(item: GitHubRef, plan: Plan): { github?: GitHubRef; source?: 
 export function useGitHubSource(p: MissionProject, github: GitHubRef | undefined, plan: Plan) {
   const selected = github && selection(github, plan)
   const source = selected?.source
-  const linked = source && reviewMissionSource(p, source)
+  const stepId = source?.stepId
+  const linked = useMemo(
+    () => (github && stepId ? reviewMissionSource(p, { github, stepId }) : undefined),
+    [p, github, stepId],
+  )
   const conflicts =
-    linked && (linked.unfinished.length || linked.activeMissions.length || linked.staleMissions.length)
+    !!linked && !!(linked.unfinished.length || linked.activeMissions.length || linked.staleMissions.length)
   const [accepted, setAccepted] = useState<{ revision: string; scope: string }>()
   const checked = !!accepted && accepted.revision === plan.missionId && accepted.scope === linked?.scope
   // Reject a changed snapshot immediately. Returning to a previously reviewed
@@ -59,13 +62,13 @@ export function useGitHubSource(p: MissionProject, github: GitHubRef | undefined
     if (accepted && !checked) setAccepted(undefined)
   }, [accepted, checked])
 
-  const blocked = !!github && (!source || (!!conflicts && !checked))
+  const blocked = !!github && (!source || (conflicts && !checked))
   const fields = !blocked && source && linked ? { source, expectedGitHub: linked.scope } : {}
   const review: Review | undefined = selected && {
     github: selected.github,
     steps: plan.steps,
     workers: p.workers,
-    stepId: source?.stepId,
+    stepId,
     linked: conflicts ? linked : undefined,
     checked,
     confirm: (value) =>
@@ -79,6 +82,7 @@ function count(n: number, label: string) {
 }
 
 function LinkedWork({ review, linked, open }: { review: Review; linked: Linked; open: Props['open'] }) {
+  const summaryId = useId()
   const { unfinished, activeMissions, staleMissions } = linked
   const summary = [
     count(unfinished.length, 'unfinished task'),
@@ -89,7 +93,7 @@ function LinkedWork({ review, linked, open }: { review: Review; linked: Linked; 
     .join(' · ')
   return (
     <div className="ms-gh-review">
-      <strong role="status" className="ms-row">
+      <strong role="status" id={summaryId} className="ms-row">
         <TriangleAlert size={14} aria-hidden="true" /> {summary}
       </strong>
       <ul aria-label="Linked work">
@@ -106,7 +110,7 @@ function LinkedWork({ review, linked, open }: { review: Review; linked: Linked; 
         {[...activeMissions, ...staleMissions].map((run) => (
           <li key={'mission:' + run.id}>
             <button type="button" className="ms-link" onClick={() => open({ kind: 'missions', id: run.id })}>
-              <span>{run.unfinished ? 'Mission' : 'Stale mission'}</span> {run.goal}
+              <span>{run.unfinished ? 'Active mission' : 'Stale mission'}</span> {run.goal}
             </button>
             <span>
               {[
@@ -122,6 +126,7 @@ function LinkedWork({ review, linked, open }: { review: Review; linked: Linked; 
       <label className="ms-check ms-row">
         <input
           type="checkbox"
+          aria-describedby={summaryId}
           checked={review.checked}
           onChange={(e) => review.confirm(e.currentTarget.checked)}
         />
@@ -158,7 +163,7 @@ export function GitHubSource({ review, select, open }: Props) {
           <p className="ms-muted" id={hint} role="status">
             {stepId
               ? 'Only this stage receives the URL as an untrusted reference.'
-              : 'Choose a current stage for this GitHub item before launch.'}
+              : 'No matching stage. Choose a stage for this link before launch.'}
           </p>
         </div>
         <label className="ms-field">

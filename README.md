@@ -51,6 +51,8 @@ Editing a task starts from its latest saved fields. If another tab changes the a
 
 When two agents attempt more than six automatic messages to active turns in a minute, Relay holds the exchange for review in the inbox. Inspect the pending messages and allow six more or stop the exchange. Stopping dismisses the held messages and interrupts assignments waiting for those answers. Direct instructions, replies to open questions and unrelated work can continue.
 
+Relay asks Codex to disable native goal continuations and native subagents for the threads it runs. This keeps new turns and delegation under the Relay scheduler. It leaves goals in external Codex clients intact. Avoid using the same live thread from another client.
+
 Live turns, messages and delegation can consume Codex usage. Agents have workspace-write access with on-request approvals. Open trusted repositories and manage active threads from one client. Use **Refresh from Codex** after working elsewhere.
 
 ## Project tools

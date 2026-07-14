@@ -1,4 +1,4 @@
-import { confirmDecision, decisionRefs, decisionWaitReason } from './decision-gates.mjs'
+import { confirmDecision, decisionRefs, decisionWaitReason, proposalReviewReason } from './decision-gates.mjs'
 import {
   checkReview,
   pinnedDecisions,
@@ -1511,12 +1511,9 @@ export class Coordinator {
         kind: 'review',
         ...(t.proposal && { proposalId: t.proposal.id }),
         title: t.proposal ? 'Review proposed mission' : 'Review “' + short(t.title) + '”',
-        reason: [
-          decisionChange,
-          t.proposal ? 'Review the stages and owners before launching, or decline the proposal.' : t.expected,
-        ]
-          .filter(Boolean)
-          .join(' '),
+        reason: t.proposal
+          ? proposalReviewReason(p, t)
+          : [decisionChange, t.expected].filter(Boolean).join(' '),
         result,
       }
       p.issues.unshift(i)

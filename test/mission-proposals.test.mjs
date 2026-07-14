@@ -261,6 +261,23 @@ test('launch and decline both reject a stale review, a different project, or a l
   assert.equal(pump.mock.callCount(), 0)
 })
 
+test('live proposal reviews explain only the actions possible for the current decision state', (t) => {
+  const { c, p } = fixture(t)
+  const task = p.tasks[0]
+  task.expected = 'Ordinary result instructions'
+  task.decisionRefs = [{ id: 'scope', revision: 1 }]
+  const reason = () => c.snapshot().projects[0].issues.find((i) => i.id === 'review').reason
+  assert.match(reason(), /Decline this proposal/)
+  p.notes.push({ id: 'scope', decision: true, revision: 2, text: 'Use a local index' })
+  assert.match(reason(), /Confirm the current versions/)
+  task.decisionRefs[0].revision = 2
+  assert.match(reason(), /stages and owners/)
+  p.notes[0].withdrawn = true
+  assert.match(reason(), /withdrawn/)
+  assert.doesNotMatch(reason(), /Edit the task|Ordinary result/)
+  assert.equal(p.issues[0].reason, undefined)
+})
+
 test('review cannot approve a changed, missing or withdrawn decision even with an override', (t) => {
   const { c, p, a } = fixture(t)
   p.tasks[0].decisionRefs = [{ id: 'scope', revision: 1 }]

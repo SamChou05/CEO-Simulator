@@ -84,6 +84,10 @@ export const toolResult = (value, success = true) => ({
 })
 export const options = (cwd) => ({
   cwd,
+  // A native goal can start extra turns on resume or after completion,
+  // outside the Relay scheduler. Keep an imported goal intact and dormant.
+  // Delegation must use relay_delegate to respect project ownership and limits.
+  config: { 'features.goals': false, 'features.multi_agent': false },
   sandbox: 'workspace-write',
   approvalPolicy: 'on-request',
   approvalsReviewer: 'user',
