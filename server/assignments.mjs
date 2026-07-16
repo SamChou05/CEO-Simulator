@@ -1,0 +1,101 @@
+import { setCheckRequirement } from './checks/requirements.mjs'
+import { decisionRefs } from './decision-gates.mjs'
+import { githubRef } from './github/ref.mjs'
+import { githubAssignment } from './github/related.mjs'
+import { codeDependencies } from './handoffs.mjs'
+import { verifyReply } from './reply-evidence.mjs'
+import { owner, revisedDeps, task, validateDeps } from './scheduling.mjs'
+import { id } from './store.mjs'
+import { check, required } from './validation.mjs'
+
+// Construct a detached assignment. The caller controls queue placement,
+// logging and whether to schedule work or stage the task in a mission.
+export function newTask(p, w, a) {
+  const title = required(a.title, 'Goal')
+  const evidence = verifyReply(p, a.evidence)
+  if (evidence?.kind === 'reply') check(a.worker === w.id, 'Choose an active recipient by ID.')
+  const deps = validateDeps(p, a.deps || [], a.key)
+  const codeDeps = codeDependencies(p, deps, a.codeDeps)
+  check(a.planOnly === undefined || typeof a.planOnly === 'boolean', 'Invalid planning mode')
+  if (a.planOnly) check(!p.demo && w.lead && !a.parent, 'Choose the project lead to draft a mission.')
+  if (a.parent) {
+    const parent = task(p, a.parent)
+    check(
+      !parent.planOnly && parent.status === 'working' && owner(p, parent.worker).lead,
+      'Choose an active lead assignment',
+    )
+    check(parent.worker !== w.id, 'Delegate to another worker')
+    validateDeps(p, deps, parent.id)
+  }
+  const t = {
+    id: a.key || id(),
+    worker: w.id,
+    title,
+    expected: a.expected || 'Complete the goal, verify the result and summarize changes.',
+    context: a.context || '',
+    ...(evidence !== undefined && { evidence }),
+    files: a.files || '',
+    deps,
+    codeDeps,
+    decisionRefs: decisionRefs(p, a.decisionRefs),
+    github: githubAssignment(p, a),
+    status: 'queued',
+    at: Date.now(),
+    parent: a.parent,
+    ...(a.planOnly && { planOnly: true }),
+    review: !!(a.planOnly || (a.review ?? p.defaultReview)),
+  }
+  check(!p.tasks.some((x) => x.id === t.id), 'Task already exists')
+  if (a.requireCheck !== undefined) setCheckRequirement(p, t, a.requireCheck)
+  return t
+}
+
+// Validate an edit without changing the current owner, issues or check state.
+export function editFields(p, t, next, a) {
+  check(
+    ['queued', 'waiting', 'interrupted', 'failed'].includes(t.status),
+    'Interrupt active work before editing its assignment',
+  )
+  const title = required(a.title, 'Goal')
+  const deps = revisedDeps(p, t, a.deps)
+  const prior = (t.codeDeps || []).filter((key) => deps.includes(key))
+  const codeDeps = codeDependencies(p, deps, a.codeDeps === undefined ? prior : a.codeDeps, prior)
+  // Dropping a locked child from an edit is not consent to waive its code gate.
+  for (const key of prior) if (!a.deps?.includes(key) && !codeDeps.includes(key)) codeDeps.push(key)
+  if (a.expectedDecisionRefs !== undefined)
+    check(
+      JSON.stringify(a.expectedDecisionRefs) === JSON.stringify(t.decisionRefs || []),
+      'The required decisions changed in another tab. Reopen this assignment.',
+    )
+  const refs = decisionRefs(p, a.decisionRefs, t.decisionRefs)
+  const evidence = verifyReply(p, a.evidence, t.evidence)
+  if (evidence?.kind === 'reply') check(a.worker === next?.id, 'Choose an active recipient by ID.')
+  if (a.github !== undefined && a.github !== null) {
+    const link = githubRef(a.github)
+    check(
+      link.repo === t.github?.repo && link.kind === t.github.kind && link.number === t.github.number,
+      'The GitHub link changed. Reopen the task to review it.',
+    )
+  }
+  check(next, 'Choose a worker')
+  if (a.expectedCheckGeneration !== undefined || (t.requireCheck && a.requireCheck === false))
+    check(
+      a.expectedCheckGeneration === (t.checkGeneration ?? null),
+      'Check requirements changed in another tab. Reopen this assignment.',
+    )
+  return {
+    title,
+    deps,
+    codeDeps,
+    decisionRefs: refs,
+    ...(evidence !== undefined && { evidence }),
+    ...(a.github === null ? { github: null } : {}),
+    waitReason: undefined,
+    worker: next.id,
+    context: a.context || '',
+    expected: a.expected || '',
+    files: a.files || '',
+    allowOverlap: false,
+    review: t.planOnly || (a.review ?? t.review),
+  }
+}
