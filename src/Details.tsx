@@ -107,6 +107,7 @@ export function Details(props: DetailProps) {
         panel.file,
         panel.contextDraft,
         panel.evidenceKind,
+        panel.replySource && JSON.stringify(panel.replySource),
         panel.github?.repo,
         panel.github?.kind,
         panel.github?.number,

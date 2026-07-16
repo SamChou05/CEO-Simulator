@@ -15,7 +15,8 @@ export type Worker = {
   lead?: boolean
   archived?: boolean
   codex?: string
-  chat: { role: string; text: string; id: string; at: number }[]
+  managedDelegation?: boolean
+  chat: { completedReply?: boolean; role: string; text: string; id: string; at: number }[]
   run?: {
     planningMessage?: string
     deliveries?: string[]
@@ -208,6 +209,7 @@ export type Panel = {
   file?: string
   contextDraft?: string
   evidenceKind?: TaskEvidence['kind']
+  replySource?: import('../server/evidence.mjs').ReplySource
   reviewDraft?: { title: string; context: string; files: string; expected: string; key: string }
 }
 export type Action = (type: string, data?: Record<string, unknown>) => Promise<any>

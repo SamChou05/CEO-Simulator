@@ -1,4 +1,5 @@
 import { dispatchBranches, git, inspect } from './git.mjs'
+import { addFootprint, changedPaths, checkoutIssue } from './handoff-files.mjs'
 
 // Observations describe an entire checkout. They are never proof that one
 // particular person or agent authored a change.
@@ -84,11 +85,33 @@ function producer(t) {
   const last = attempts.at(-1)
   if (!last?.turn || last.status !== 'completed') return missing(t, 'has no completed turn evidence.')
   const after = last.after
+  if (!last.worker || !last.cwd || !after?.branch)
+    return missing(t, 'has incomplete checkout identity evidence.')
+  const intervals = []
   let before
   for (let i = attempts.length - 1; i >= 0; --i) {
     const a = attempts[i]
-    if (a.worker !== last.worker || a.cwd !== last.cwd || a.status !== 'completed' || !a.turn) break
-    if (before && before.revision !== a.after?.revision) break
+    if (
+      a.worker !== last.worker ||
+      a.cwd !== last.cwd ||
+      a.status !== 'completed' ||
+      !a.turn ||
+      (before && before.revision !== a.after?.revision)
+    ) {
+      // A retry can start a fresh chain, but never discard an earlier
+      // contribution and verify only the last round of review changes.
+      const earlier = attempts.slice(0, i + 1).some((item) => {
+        const from = item.before?.revision
+        const to = item.after?.revision
+        if (sha(from) && sha(to) && from !== to) return true
+        return (
+          item.status === 'completed' &&
+          (!sha(from) || !sha(to) || item.before?.dirty !== false || item.after?.dirty !== false)
+        )
+      })
+      if (earlier) return missing(t, 'has a gap in checkout evidence between turns.')
+      break
+    }
     if (a.concurrent) return missing(t, 'ran alongside another turn in the same checkout.')
     if (a.before?.dirty || a.after?.dirty) return missing(t, 'started or finished with uncommitted changes.')
     if (a.before?.dirty !== false || a.after?.dirty !== false)
@@ -97,32 +120,17 @@ function producer(t) {
       return missing(t, 'has incomplete Git revision evidence.')
     if (a.before.branch !== after.branch || a.after.branch !== after.branch)
       return missing(t, 'changed branches during the assignment.')
+    if (a.before.revision !== a.after.revision) intervals.push([a.before.revision, a.after.revision])
     before = a.before
   }
-  if (before && before.revision !== after.revision) return { base: before.revision, revision: after.revision }
+  if (before && before.revision !== after.revision)
+    return { base: before.revision, revision: after.revision, intervals }
   return missing(t, 'did not record a new commit.')
 }
 
 async function ancestor(cwd, base, head) {
   if (base === head) return true
   return (await git(cwd, ['--no-replace-objects', 'merge-base', base, head])).trim() === base
-}
-
-async function changedPaths(cwd, base, head) {
-  const output = await git(cwd, [
-    '--no-replace-objects',
-    'diff',
-    '--no-ext-diff',
-    '--no-textconv',
-    '--no-renames',
-    '--ignore-submodules=none',
-    '--name-only',
-    '-z',
-    base,
-    head,
-    '--',
-  ])
-  return new Set(output.split('\0').filter(Boolean))
 }
 
 // Git status deliberately skips assume-unchanged paths and paths omitted by
@@ -149,9 +157,10 @@ async function hiddenPath(cwd, paths) {
 export function targetIssue(state, expected) {
   if (state.error) return 'Cannot inspect the target checkout. ' + state.error
   if (!sha(state.revision)) return 'The target checkout needs an initial commit. Then recheck.'
-  if (state.dirty) return 'The target checkout has uncommitted changes. Clean it and recheck.'
+  if (state.dirty !== false) return 'The target checkout has uncommitted changes. Clean it and recheck.'
   if (expected && (state.revision !== expected.revision || state.branch !== expected.branch))
     return 'The target checkout changed during verification. Recheck its current revision.'
+  if (expected?.files) return checkoutIssue(expected.files)
 }
 
 // Only immutable commit IDs observed by Relay go into Git. Never check out,
@@ -170,9 +179,11 @@ export async function verifyHandoff(p, t, cwd) {
     const reason = targetIssue(target)
     if (reason) return { reason }
     const verified = []
-    for (const { dep, base, revision } of refs) {
+    const files = { cwd, modes: new Map(), stamps: new Map() }
+    for (const { dep, base, revision, intervals } of refs) {
       const label = revision.slice(0, 12) + ' from ' + title(dep)
-      if (!(await ancestor(cwd, base, revision))) return missing(dep, 'changed its Git history.')
+      for (const [from, to] of intervals)
+        if (!(await ancestor(cwd, from, to))) return missing(dep, 'changed its Git history.')
       if (!(await ancestor(cwd, revision, target.revision)))
         return { reason: 'The target checkout needs commit ' + label + '. Integrate it and recheck.' }
       const paths = await changedPaths(cwd, base, revision)
@@ -181,11 +192,11 @@ export async function verifyHandoff(p, t, cwd) {
       // silently release a test against a different version of its files.
       if (revision !== target.revision) {
         const newer = await changedPaths(cwd, revision, target.revision)
-        const changed = [...paths].find((path) => newer.has(path))
+        const changed = [...paths.keys()].find((path) => newer.has(path))
         if (changed)
           return { reason: changed + ' differs from ' + label + '. Review the changes and recheck.' }
       }
-      const hidden = await hiddenPath(cwd, paths)
+      const hidden = await hiddenPath(cwd, paths.keys())
       if (hidden)
         return {
           reason:
@@ -193,8 +204,14 @@ export async function verifyHandoff(p, t, cwd) {
             hidden +
             '. Restore the tracked file to normal checkout status and recheck.',
         }
+      addFootprint(files.modes, paths)
       verified.push({ task: dep.id, revision })
     }
+    const issue = checkoutIssue(files)
+    if (issue) return { reason: issue }
+    // Keep the physical checks local to this dispatch. targetIssue repeats
+    // them after binding, without serializing paths into an agent's context.
+    target.files = files
     return { verified, target }
   } catch (err) {
     return {

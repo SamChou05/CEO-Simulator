@@ -27,6 +27,7 @@ import { deliveryLabel, deliveryState } from './messageDelivery'
 import { useUnreadReplies } from './office/unread'
 import { EventRow, Face } from './EventRow'
 import { Overview } from './overview/Overview'
+import { proposalSearch } from './proposalSearch'
 import { blocksWorker, currentTask, label, elapsed, status, statuses, live, priorityIssue } from './model'
 import type { Panel, Project, Task, Issue, Message, Log, Worker } from './types'
 import './office/thread-list.css'
@@ -42,6 +43,27 @@ export const titles = {
 }
 export type Go = (panel: Panel, project?: Project) => void
 export type Nav = (page: Page, project?: Project) => void
+
+function emptyInbox(projects: Project[], { query, selection, agent, filter }: ViewFilters) {
+  const resolved = filter === 'Resolved'
+  const state = resolved ? 'resolved' : 'open'
+  if (selection === 'all' && !agent && !query.trim()) return `No ${state} decisions.`
+  const total = projects.reduce(
+    (sum, p) => sum + p.issues.filter((i) => Boolean(i.closed) === resolved).length,
+    0,
+  )
+  return (
+    <>
+      No {state} decisions match these filters.
+      {total > 0 && (
+        <div>
+          {total} {state} in the inbox.
+        </div>
+      )}
+    </>
+  )
+}
+
 function impact(p: Project, task?: string) {
   if (!task) return []
   const affected = new Set([task])
@@ -409,27 +431,35 @@ export function Work({
         .map((entry) => <ThreadItem key={entry.w.id} entry={entry} p={p} go={go} />)
     if (page === 'inbox')
       return set
-        .flatMap((p) => p.issues.map((i) => ({ i, p, deps: impact(p, i.task) })))
-        .filter(
-          ({ i, p }) =>
-            matchesAgent(i.worker) &&
-            !!i.closed === (filter === 'Resolved') &&
-            matches(i.title, i.reason, label(p, i.worker)),
+        .flatMap((p) => {
+          const proposal = proposalSearch(p, query)
+          return p.issues
+            .filter((i) => matchesAgent(i.worker) && !!i.closed === (filter === 'Resolved'))
+            .map((i) => ({ p, i, plan: proposal(i) }))
+        })
+        .filter(({ i, p, plan }) =>
+          matches(i.title, i.reason, i.closed, i.kind, p.name, label(p, i.worker), plan?.source),
         )
-        .sort((a, b) => b.deps.length - a.deps.length || b.i.at - a.i.at)
-        .map(({ i, p, deps }) => (
+        .map((row) => ({ ...row, deps: impact(row.p, row.i.task) }))
+        .sort(
+          (a, b) =>
+            Number(!b.i.closed && isPermission(b.i)) - Number(!a.i.closed && isPermission(a.i)) ||
+            b.deps.length - a.deps.length ||
+            b.i.at - a.i.at,
+        )
+        .map(({ i, p, plan, deps }) => (
           <button
             key={JSON.stringify([p.id, i.id])}
             className="record decision-row"
-            onClick={() => go({ kind: 'issue', id: i.id }, p)}
+            onClick={() => go(plan?.panel ?? { kind: 'issue', id: i.id }, p)}
           >
             <Face p={p} id={i.worker} size={36} />
             <div className="grow">
               <small>
-                {p.name} · {label(p, i.worker)} · {i.kind}
+                {p.name} · {label(p, i.worker)} · {plan && !i.closed ? i.title : (plan?.state ?? i.kind)}
               </small>
-              <strong>{i.title}</strong>
-              <span>{i.closed || i.reason}</span>
+              <strong title={plan?.title}>{plan?.title ?? i.title}</strong>
+              <span title={plan?.context}>{plan?.context || i.closed || i.reason}</span>
               {!i.closed && !!deps.length && (
                 <small className="blocks">
                   Blocks {deps.map((t) => label(p, t.worker) + ' · ' + t.title).join(', ')}
@@ -565,11 +595,11 @@ export function Work({
               {rows.length ? (
                 rows
               ) : (
-                <div className="blank">
-                  {query
-                    ? 'No matches found.'
-                    : page === 'inbox' && filter === 'Open'
-                      ? 'No open decisions.'
+                <div className="blank" role={page === 'inbox' ? 'status' : undefined}>
+                  {page === 'inbox'
+                    ? emptyInbox(projects, filters)
+                    : query
+                      ? 'No matches found.'
                       : 'Nothing here yet.'}
                 </div>
               )}

@@ -1,3 +1,4 @@
+import { digest } from '../digest'
 import type { Action, Project } from '../types'
 import {
   citationFor,
@@ -20,11 +21,6 @@ export type FileEvidenceCheck = {
   status: 'current' | 'changed' | 'unavailable' | 'checkout'
   message: string
   refresh?: { context: string; fileEvidence: FileEvidence }
-}
-
-async function digest(text: string) {
-  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
-  return Array.from(new Uint8Array(bytes), (n) => n.toString(16).padStart(2, '0')).join('')
 }
 
 export async function captureRange({ source, start, end, snippet }: Excerpt): Promise<Range> {

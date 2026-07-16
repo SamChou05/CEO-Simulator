@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { ArrowRight, Check, ChevronRight, Inbox, Lightbulb, Send, ShieldQuestion } from 'lucide-react'
 import { DecisionRequirements } from '../decision-gates'
 import { OpenWorker, Checkout } from './AgentRows'
@@ -11,10 +11,33 @@ import { submit, Rich, Head, Block } from './Panel'
 import { date } from './format'
 import { done, TaskRow, resumeTarget } from './TaskRows'
 import { Proposal } from './Proposal'
+import { inboxAnswerScope, useInboxAnswerDraft } from './useInboxAnswerDraft'
 
 export function IssueDetail({ i }: { i: Issue }) {
+  const { p } = usePanel()
+  const scope = useMemo(() => inboxAnswerScope(p, i), [p, i])
+  // A replacement request can reuse the same panel. Never carry structured
+  // answers, review feedback or acknowledgments across that boundary.
+  const key =
+    scope ||
+    JSON.stringify([
+      p.id,
+      i.id,
+      i.at,
+      i.kind,
+      !!i.closed,
+      i.worker,
+      i.task,
+      'request' in i ? i.request : null,
+      i.reviewChanges,
+    ])
+  return <IssueBody key={key} i={i} scope={scope} />
+}
+
+function IssueBody({ i, scope }: { i: Issue; scope: string }) {
   const { p, run, open, close, busy } = usePanel()
-  const [answer, setAnswer] = useState('')
+  const draft = useInboxAnswerDraft(scope, i)
+  const [feedback, setFeedback] = useState('')
   const [answers, setAnswers] = useState<Record<string, string>>({})
   const [acknowledged, setAcknowledged] = useState('')
   const changed = i.reviewChanges?.length ? JSON.stringify(i.reviewChanges) : ''
@@ -44,7 +67,7 @@ export function IssueDetail({ i }: { i: Issue }) {
         id: i.id,
         answer,
         ...(answer === 'Resume' && t && resumeTarget(t)),
-        answers,
+        ...(input && { answers }),
         reviewChanges: i.reviewChanges,
         deliveries: held ? i.deliveries : undefined,
       },
@@ -115,7 +138,7 @@ export function IssueDetail({ i }: { i: Issue }) {
               <button
                 className="rd-link"
                 style={{ alignSelf: 'flex-start' }}
-                onClick={() => setAnswer(i.recommendation!)}
+                onClick={() => draft.edit(i.recommendation!)}
               >
                 Use recommendation
                 <ArrowRight size={14} />
@@ -180,15 +203,15 @@ export function IssueDetail({ i }: { i: Issue }) {
               <textarea
                 rows={2}
                 placeholder="What should the agent revise?"
-                value={answer}
-                onChange={(e) => setAnswer(e.target.value)}
+                value={feedback}
+                onChange={(e) => setFeedback(e.target.value)}
               />
             </label>
             <div className="rd-inline">
               <button
                 className="rd-btn rd-fill"
-                disabled={busy || !answer.trim()}
-                onClick={() => run('resolve', { id: i.id, revise: true, answer }, close)}
+                disabled={busy || !feedback.trim()}
+                onClick={() => run('resolve', { id: i.id, revise: true, answer: feedback }, close)}
               >
                 Send back
               </button>
@@ -217,7 +240,10 @@ export function IssueDetail({ i }: { i: Issue }) {
         ) : question || input ? (
           <form
             className="rd-stack"
-            onSubmit={submit(() => resolve(input ? Object.values(answers).join(' · ') : answer.trim()))}
+            onSubmit={submit(() => {
+              if (scope) void draft.send()
+              else resolve(input ? Object.values(answers).join(' · ') : draft.text.trim())
+            })}
           >
             {input ? (
               i.questions?.map((q, n) => (
@@ -255,16 +281,25 @@ export function IssueDetail({ i }: { i: Issue }) {
                 <textarea
                   required
                   rows={2}
-                  value={answer}
+                  value={draft.text}
                   placeholder="Give direction or use the recommendation…"
-                  onChange={(e) => setAnswer(e.target.value)}
+                  onChange={(e) => draft.edit(e.target.value)}
                 />
                 <span className="rd-muted">
                   Sends to {name(p, i.worker)} and saves the decision in the brief.
                 </span>
+                {draft.oversized && (
+                  <span role="status" className="rd-muted">
+                    This answer is too long to keep when you leave the panel.
+                  </span>
+                )}
               </label>
             )}
-            <button type="submit" className="rd-primary" disabled={busy || (!input && !answer.trim())}>
+            <button
+              type="submit"
+              className="rd-primary"
+              disabled={busy || draft.pending || (!input && !draft.text.trim())}
+            >
               <Send size={14} />
               Send and resume
             </button>

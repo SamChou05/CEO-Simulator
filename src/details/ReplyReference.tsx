@@ -1,0 +1,184 @@
+import { useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
+import { taskEvidence } from '../../server/evidence.mjs'
+import { replyDigest } from '../digest'
+import { usePanel } from './context'
+
+type Span = { start: number; end: number }
+type Capture = {
+  project: string
+  worker: string
+  item: string
+  text: string
+  span?: Span
+  reason?: string
+}
+
+// A Markdown selection need not be a contiguous slice of the original. Only
+// accept an exact, unambiguous selection inside one plain paragraph.
+function selectedSpan(button: HTMLElement, text: string): Span | undefined {
+  const selection = window.getSelection()
+  if (!selection || selection.isCollapsed) return { start: 0, end: text.length }
+  if (selection.rangeCount !== 1) return
+  const body = button.closest('.rd-chat')?.querySelector(':scope > .rd-md')
+  const range = selection.getRangeAt(0)
+  const node = range.startContainer
+  const paragraph = node.parentElement
+  if (
+    !body ||
+    node !== range.endContainer ||
+    node.nodeType !== Node.TEXT_NODE ||
+    paragraph?.tagName !== 'P' ||
+    paragraph.parentElement !== body ||
+    paragraph.childElementCount ||
+    !text.includes(node.textContent || '')
+  )
+    return
+  const slice = range.toString()
+  const start = text.indexOf(slice)
+  if (!slice.trim() || start < 0 || start !== text.lastIndexOf(slice)) return
+  return { start, end: start + slice.length }
+}
+
+// Textareas expose LF line endings even when the original has CRLF. Count
+// UTF-16 positions in the display and the original without normalizing the copy.
+function originalOffset(text: string, position: number) {
+  let offset = 0
+  for (let i = 0; i < position; i++) {
+    if (text[offset] === '\r' && text[offset + 1] === '\n') offset++
+    offset++
+  }
+  return offset
+}
+
+function splitsPair(text: string, i: number) {
+  return /[\uD800-\uDBFF]/.test(text.charAt(i - 1)) && /[\uDC00-\uDFFF]/.test(text.charAt(i))
+}
+
+// One in-flight choice per thread. Unrelated project snapshots leave it alone.
+export function useReplyReference(worker: string, replies: Map<string, string>, visible: boolean) {
+  const { p, open, foreground } = usePanel()
+  const [capture, setCapture] = useState<Capture>()
+  const field = useRef<HTMLTextAreaElement>(null)
+  const current =
+    capture &&
+    visible &&
+    foreground !== false &&
+    p.id === capture.project &&
+    worker === capture.worker &&
+    replies.get(capture.item) === capture.text
+
+  function begin(item: string, button: HTMLElement) {
+    const text = replies.get(item)
+    if (!text) return
+    const span = selectedSpan(button, text)
+    setCapture({
+      project: p.id,
+      worker,
+      item,
+      text,
+      span,
+      reason: span
+        ? undefined
+        : 'Choose the exact passage in the original reply. Formatting or repeated text can change the selection.',
+    })
+  }
+
+  const finish = useEffectEvent((digest: string) => {
+    if (!current || !capture?.span) return
+    const { project, worker, item, text, span } = capture
+    const replySource = { project, worker, item, ...span, digest }
+    const contextDraft = text.slice(span.start, span.end)
+    try {
+      // Apply the same escaped JSON byte limit as the final task submission.
+      taskEvidence({ kind: 'reply', text: contextDraft, edited: false, source: replySource })
+    } catch (error) {
+      setCapture({
+        ...capture,
+        span: undefined,
+        reason: error instanceof Error ? error.message : 'Select a shorter passage.',
+      })
+      return
+    }
+    setCapture(undefined)
+    open({ kind: 'task', worker, evidenceKind: 'reply', contextDraft, replySource })
+  })
+
+  useLayoutEffect(() => {
+    if (!capture) return
+    if (!current) return setCapture(undefined)
+    const { text, span } = capture
+    if (!span) {
+      field.current?.focus()
+      field.current?.parentElement?.scrollIntoView({ block: 'nearest' })
+      return
+    }
+    if (
+      splitsPair(text, span.start) ||
+      splitsPair(text, span.end) ||
+      !text.slice(span.start, span.end).trim()
+    ) {
+      setCapture({ ...capture, span: undefined, reason: 'Select nonblank text with complete characters.' })
+      return
+    }
+    let active = true
+    replyDigest(text).then(
+      (digest) => {
+        if (active) finish(digest)
+      },
+      () => {
+        if (active)
+          setCapture({
+            ...capture,
+            span: undefined,
+            reason: 'Could not verify this reply. Use localhost or HTTPS and try again.',
+          })
+      },
+    )
+    return () => {
+      active = false
+    }
+  }, [capture, current])
+
+  function useSelection() {
+    const input = field.current
+    if (!capture || !input) return
+    const start = originalOffset(capture.text, input.selectionStart)
+    const end = originalOffset(capture.text, input.selectionEnd)
+    setCapture({ ...capture, span: { start, end } })
+  }
+
+  const cancel = () => setCapture(undefined)
+  const picker = current && capture?.reason && (
+    <div
+      className="rd-box"
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') {
+          event.stopPropagation()
+          cancel()
+        }
+      }}
+    >
+      <strong>Choose a reply excerpt</strong>
+      <p className="rd-muted" role="status">
+        {capture.reason}
+      </p>
+      <textarea
+        ref={field}
+        aria-label="Original reply"
+        readOnly
+        spellCheck={false}
+        value={capture.text}
+        rows={5}
+      />
+      <div className="rd-inline rd-wrap">
+        <button type="button" className="rd-btn rd-mini" onClick={cancel}>
+          Cancel
+        </button>
+        <button type="button" className="rd-primary rd-mini" onClick={useSelection} disabled={!!capture.span}>
+          Use selection
+        </button>
+      </div>
+    </div>
+  )
+  return { begin, item: capture?.item, picker }
+}

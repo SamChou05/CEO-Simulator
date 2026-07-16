@@ -1,5 +1,12 @@
-import { useId } from 'react'
-import { taskEvidence, type TaskEvidence } from '../../server/evidence.mjs'
+import { useEffect, useId, useState } from 'react'
+import {
+  resolveReplySource,
+  taskEvidence,
+  type ReplyEvidence,
+  type TaskEvidence,
+} from '../../server/evidence.mjs'
+import { replyDigest } from '../digest'
+import { usePanel } from './context'
 
 type Props = { evidence?: TaskEvidence | null }
 
@@ -11,7 +18,7 @@ export function referenceError(evidence?: TaskEvidence | null): string | undefin
   }
 }
 
-const sources = { files: 'Files', github: 'GitHub', terminal: 'Terminal' }
+const sources = { files: 'Files', github: 'GitHub', terminal: 'Terminal', reply: 'Reply' }
 
 function Source({ evidence: { kind, edited } }: { evidence: TaskEvidence }) {
   const name = typeof kind === 'string' && Object.hasOwn(sources, kind) ? sources[kind] : 'Unknown source'
@@ -22,6 +29,60 @@ function Source({ evidence: { kind, edited } }: { evidence: TaskEvidence }) {
   )
 }
 
+function ReplyCitation({ evidence }: { evidence: ReplyEvidence }) {
+  const panel = usePanel()
+  const p = panel?.p
+  const { project, worker, item, start, end, digest } = evidence.source
+  const agents = p?.id === project ? p.workers.filter((w) => w.id === worker) : []
+  const agent = agents.length === 1 ? agents[0] : undefined
+  const original = resolveReplySource(p, evidence)?.text
+
+  // A previous digest must never enable navigation while a new snapshot
+  // is being checked. Compare the full reply, including unselected text.
+  const [proof, setProof] = useState<{ text: string; hash?: string }>()
+  useEffect(() => {
+    if (original === undefined) return
+    let current = true
+    const finish = (hash?: string) => {
+      if (current) setProof({ text: original, hash })
+    }
+    replyDigest(original).then(finish, () => finish())
+    return () => {
+      current = false
+    }
+  }, [original])
+  const checking = original !== undefined && proof?.text !== original
+  const verified = original !== undefined && proof?.text === original && proof.hash === digest
+
+  return (
+    <div className="rd-stack rd-tight rd-muted" style={{ marginTop: 6 }}>
+      <span>
+        <bdi title={worker}>{agent?.name || worker}</bdi>
+        {agent?.archived && ' · Archived'} · Item <bdi>{item}</bdi> ·{' '}
+        <span title="Zero-based UTF-16 offsets, end exclusive">
+          UTF-16 [{start}, {end})
+        </span>
+      </span>
+      {verified ? (
+        <button
+          className="rd-link"
+          type="button"
+          style={{ alignSelf: 'flex-start' }}
+          onClick={() => panel.open({ kind: 'thread', id: worker, source: item })}
+        >
+          Open original reply
+        </button>
+      ) : (
+        <span role="status">
+          {checking
+            ? 'Checking original reply…'
+            : 'Historical reference · Original reply changed or unavailable.'}
+        </span>
+      )}
+    </div>
+  )
+}
+
 export function ReferenceEditor({
   evidence,
   onChange,
@@ -29,6 +90,7 @@ export function ReferenceEditor({
   const id = useId()
   if (evidence == null) return null
   const error = referenceError(evidence)
+  const reply = evidence.kind === 'reply'
   return (
     <div className="rd-output rd-stack rd-tight">
       <div className="rd-inline rd-wrap">
@@ -52,13 +114,17 @@ export function ReferenceEditor({
         name="evidence"
         rows={4}
         spellCheck={false}
+        readOnly={reply}
         aria-describedby={id + '-source ' + id + '-hint' + (error ? ' ' + id + '-error' : '')}
         aria-invalid={!!error}
         value={typeof evidence.text === 'string' ? evidence.text : ''}
-        onChange={(e) => onChange({ kind: evidence.kind, text: e.target.value, edited: true })}
+        onChange={
+          reply ? undefined : (e) => onChange({ kind: evidence.kind, text: e.target.value, edited: true })
+        }
       />
+      {reply && !error && <ReplyCitation evidence={evidence} />}
       <p className="rd-muted" id={id + '-hint'}>
-        Sent separately from Context. Templates omit references.
+        {reply && 'Read-only. '}Sent separately from Context. Templates omit references.
       </p>
       {error && (
         <p className="rd-warn" id={id + '-error'} role="alert">
@@ -84,6 +150,7 @@ export function Reference({ evidence }: Props) {
           {evidence.text}
         </code>
       )}
+      {evidence.kind === 'reply' && !error && <ReplyCitation evidence={evidence} />}
     </details>
   )
 }

@@ -32,6 +32,15 @@ export function ThreadList({ workers }: { workers: Worker[] }) {
   ))
 }
 
+export function DelegationNotice() {
+  return (
+    <span className="rd-muted">
+      Older Codex threads may retain native tools that start agents outside Relay’s limits. Create a new agent
+      for delegation managed by Relay.
+    </span>
+  )
+}
+
 export function Checkout({ worker, withModel = false }: { worker: Worker; withModel?: boolean }) {
   const { p, snapshot, open } = usePanel()
   const branch = worker.branch || p.branch || 'No branch'
@@ -62,6 +71,7 @@ export function Checkout({ worker, withModel = false }: { worker: Worker; withMo
           </span>
           {cwd && <code>{cwd}</code>}
           {withModel && !p.demo && <TurnSettings worker={worker} />}
+          {!p.demo && worker.codex && !worker.managedDelegation && <DelegationNotice />}
           {withModel && !worker.archived && (
             <button className="rd-link" onClick={() => open({ kind: 'worker', id: worker.id })}>
               <Pencil size={12} />

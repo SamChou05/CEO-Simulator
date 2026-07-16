@@ -16,21 +16,32 @@ async function reconnect(c) {
 }
 
 test(
-  'Relay leaves an external goal untouched across resume, fork, restore and ordinary assignments',
+  'Relay keeps external goals dormant and disables native delegation on Relay-created threads',
   { timeout: 20000 },
   async (t) => {
-    // One synthetic answer per explicit assignment. Stop the fixture if a
-    // native goal unexpectedly starts a turn, so a regression cannot loop.
+    // Stop on any unsolicited turn so a regression cannot loop. Probe tool
+    // discovery once per turn, without ever invoking a native agent.
     let expected = 'Synthetic history'
-    const { c, root, requests } = await isolated(t, (body) => {
+    const { c, root, requests } = await isolated(t, (body, n) => {
       const user = body.input.findLast((item) => item.role === 'user')
       if (!expected || user?.content[0]?.text !== expected) {
         c.close()
         throw new Error('Unexpected model request outside the scheduled assignment')
       }
+      if (n % 2 === 1)
+        return { type: 'tool_search_call', execution: 'client', arguments: { query: 'spawn_agent' } }
       expected = null
       return 'Synthetic result.'
     })
+    // Codex can defer the entire multi_agent namespace to tool search.
+    function availableTools() {
+      const [request, reply] = requests.slice(-2)
+      const search = reply.input.at(-1)
+      assert.equal(search.type, 'tool_search_output')
+      return [...request.tools, ...search.tools]
+        .flatMap((x) => [x.name, ...(x.tools || []).map((tool) => tool.name)])
+        .filter(Boolean)
+    }
     const starts = []
     const completed = []
     c.on('event', ({ method, params }) => {
@@ -44,14 +55,16 @@ test(
       cwd: root,
       sandbox: 'read-only',
       approvalPolicy: 'never',
-      config: { 'features.goals': true },
+      config: { 'features.goals': true, 'features.multi_agent': true },
       dynamicTools: tools,
     })
     const threadId = thread.id
     const goal = async (threadId) => (await c.rpc('thread/goal/get', { threadId })).goal
     await c.rpc('turn/start', { threadId, input: input(expected) })
     await until(() => completed.length === 1, 'external seed turn')
-    assert.ok(requests[0].tools.some((x) => x.name === 'create_goal'))
+    const external = availableTools()
+    assert.ok(external.includes('create_goal'))
+    assert.ok(external.includes('spawn_agent'))
     await reconnect(c)
     assert.equal(await goal(threadId), null)
     const { goal: original } = await c.rpc('thread/goal/set', {
@@ -80,19 +93,25 @@ test(
       await until(() => task.status === 'completed' || p.issues.some((i) => !i.closed), title)
       assert.equal(task.status, 'completed', p.issues[0]?.reason)
       assert.equal(task.result, 'Synthetic result.')
-      const body = requests.at(-1)
-      assert.ok(body.tools.some((x) => x.name === 'relay_team'))
-      assert.ok(!body.tools.some((x) => ['create_goal', 'get_goal', 'update_goal'].includes(x.name)))
-      assert.doesNotMatch(JSON.stringify(body.input), /EXTERNAL_GOAL_ONLY/)
+      const names = availableTools()
+      assert.ok(names.includes('relay_team') && names.includes('relay_delegate'))
+      assert.deepEqual(
+        names.filter((name) => ['create_goal', 'get_goal', 'update_goal'].includes(name)),
+        [],
+      )
+      assert.doesNotMatch(JSON.stringify(requests.at(-1).input), /EXTERNAL_GOAL_ONLY/)
+      return names
     }
 
     const source = await worker('Imported', { importId: threadId })
     await assign(source, 'Resume the worker')
     assert.equal(source.codex, threadId)
+    assert.notEqual(source.managedDelegation, true)
     assert.deepEqual(await goal(threadId), original)
 
     const fork = await worker('Fork', { fork: source.id })
     assert.notEqual(fork.codex, threadId)
+    assert.notEqual(fork.managedDelegation, true)
     assert.equal(await goal(fork.codex), null)
     await assign(fork, 'Review the fork')
     assert.equal(await goal(fork.codex), null)
@@ -101,14 +120,31 @@ test(
     await act('restore', { id: source.id })
     assert.deepEqual(await goal(threadId), original)
     await assign(source, 'Review after restore')
+
+    // Codex 0.151 can retain the original multi-agent setting on imported
+    // threads and their forks. Verify the lifecycle we control from creation.
+    const managed = async (w, title) => {
+      const names = await assign(w, title)
+      assert.equal(w.managedDelegation, true)
+      assert.deepEqual(
+        names.filter((name) => name === 'spawn_agent' || name.startsWith('multi_agent')),
+        [],
+      )
+    }
     const fresh = await worker('Fresh')
-    await assign(fresh, 'Start a new worker')
+    await managed(fresh, 'Start a new worker')
+    const freshId = fresh.codex
+    await reconnect(c)
+    await managed(fresh, 'Resume the Relay worker')
+    assert.equal(fresh.codex, freshId)
+    const branch = await worker('Branch', { fork: fresh.id })
+    await managed(branch, 'Review the Relay fork')
 
     // The app-server can return idle before starting a goal continuation.
     await wait(350)
-    assert.deepEqual(starts, [threadId, threadId, fork.codex, threadId, fresh.codex])
-    assert.deepEqual(completed, Array(5).fill('completed'))
-    assert.equal(requests.length, 5)
+    assert.deepEqual(starts, [threadId, threadId, fork.codex, threadId, freshId, freshId, branch.codex])
+    assert.deepEqual(completed, Array(starts.length).fill('completed'))
+    assert.equal(requests.length, 2 * starts.length)
     await reconnect(c)
     assert.deepEqual(await goal(threadId), original)
     assert.equal(await goal(fork.codex), null)

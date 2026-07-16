@@ -15,13 +15,13 @@ import {
 } from 'lucide-react'
 import { Avatar } from '../Avatar'
 import { useLocalText } from '../localDrafts'
-import { assignment, by, status, statuses } from '../model'
+import { assignment, by, priorityIssue, status, statuses } from '../model'
 import type { DetailProps, Project } from '../types'
 import { catchUp, type Change } from './catchup.mjs'
 import { decisionGroups, type DecisionGroup } from './decisions.mjs'
 import { Age, permission, projectLabel, Review, stamp, type Jump } from './Review'
 import { SharedAnswer, type ActFor } from './SharedAnswer'
-import { attentionScope, isPermission, threadKey, visitTime } from './signals.mjs'
+import { attentionScope, threadKey, visitTime } from './signals.mjs'
 import { useAttention, type AttentionState } from './useAttention'
 import './attention.css'
 
@@ -178,8 +178,7 @@ function Threads({ projects, focus, jump }: { projects: Project[]; focus: Attent
               <button
                 className="btn"
                 onClick={() => {
-                  const pending = p.issues.filter((i) => !i.closed && i.worker === w.id)
-                  const issue = pending.find(isPermission) || pending[0]
+                  const issue = priorityIssue(p.issues.filter((i) => i.worker === w.id))
                   const urgent = focus.urgent.find((u) => u.project.id === p.id && u.worker === w.id)
                   jump(p, issue ? { kind: 'issue', id: issue.id } : urgent?.panel)
                 }}
