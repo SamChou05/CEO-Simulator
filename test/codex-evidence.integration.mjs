@@ -43,6 +43,7 @@ for (const evidence of [
   fullReference(),
   { kind: 'github', text: citation, edited: false },
   { kind: 'terminal', text: citation, edited: true },
+  { kind: 'review', text: citation, edited: false },
 ]) {
   test(
     'resumed assignment keeps ' + evidence.kind + ' evidence separate from deferred peers',

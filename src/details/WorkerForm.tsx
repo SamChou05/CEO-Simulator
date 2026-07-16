@@ -359,7 +359,10 @@ export function WorkerForm() {
               </button>
             )}
           </div>
-          <AgentSettings source={w || fork} allowCheckout={!w && !fork && !importing && !panel.file} />
+          <AgentSettings
+            source={w || fork}
+            allowCheckout={!w && !fork && !importing && !panel.file && panel.evidenceKind !== 'review'}
+          />
           {w && !w.archived && (
             <div className="rd-inline rd-wrap">
               {confirmArchive ? (

@@ -18,7 +18,13 @@ export function referenceError(evidence?: TaskEvidence | null): string | undefin
   }
 }
 
-const sources = { files: 'Files', github: 'GitHub', terminal: 'Terminal', reply: 'Reply' }
+const sources = {
+  files: 'Files',
+  github: 'GitHub',
+  terminal: 'Terminal',
+  review: 'Git review',
+  reply: 'Reply',
+}
 
 function Source({ evidence: { kind, edited } }: { evidence: TaskEvidence }) {
   const name = typeof kind === 'string' && Object.hasOwn(sources, kind) ? sources[kind] : 'Unknown source'

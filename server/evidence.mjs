@@ -1,7 +1,7 @@
 // Shared with the task editor. Keep this module independent of the Node transport.
 /** @typedef {{project: string, worker: string, item: string, start: number, end: number, digest: string}} ReplySource */
 /** @typedef {{kind: 'reply', text: string, edited: false, source: ReplySource}} ReplyEvidence */
-/** @typedef {{kind: 'github' | 'files' | 'terminal', text: string, edited: boolean} | ReplyEvidence} TaskEvidence */
+/** @typedef {{kind: 'github' | 'files' | 'terminal' | 'review', text: string, edited: boolean} | ReplyEvidence} TaskEvidence */
 /** @typedef {Record<string, {kind: 'application' | 'untrusted', value: string}>} ContextEntries */
 
 const encoder = new TextEncoder()
@@ -68,7 +68,7 @@ function prepare(value) {
   const text = field(data, 'text')
   const edited = field(data, 'edited')
   if (
-    (kind !== 'github' && kind !== 'files' && kind !== 'terminal' && kind !== 'reply') ||
+    (kind !== 'github' && kind !== 'files' && kind !== 'terminal' && kind !== 'review' && kind !== 'reply') ||
     (kind === 'reply' && edited !== false) ||
     typeof text !== 'string' ||
     typeof edited !== 'boolean'

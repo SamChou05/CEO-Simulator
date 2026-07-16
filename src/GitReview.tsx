@@ -1,15 +1,10 @@
 import { useState } from 'react'
 import { ArrowLeft, ArrowRight, MessageSquarePlus, Pencil, Trash2, X } from 'lucide-react'
+import { gitReviewDraft, groupNotes, safeReviewPath, type Anchor, type Note } from './gitReviewDraft'
 import type { DetailProps } from './types'
 
-export type Anchor = {
-  path: string
-  number: number
-  side: 'base' | 'current'
-  text: string
-  previousPath?: string
-}
-type Note = Anchor & { id: string; comment: string; scope: string }
+export type { Anchor } from './gitReviewDraft'
+
 function label(anchor: Anchor) {
   const location = anchor.side === 'base' ? anchor.previousPath || anchor.path : anchor.path
   return location + ':' + anchor.number + (anchor.side === 'base' ? ' (removed)' : '')
@@ -20,7 +15,12 @@ function read(key: string): Note[] {
     return Array.isArray(notes)
       ? notes.filter(
           (n) =>
-            n?.id &&
+            typeof n?.id === 'string' &&
+            typeof n.scope === 'string' &&
+            Number.isSafeInteger(n.number) &&
+            n.number > 0 &&
+            (n.side === 'base' || n.side === 'current') &&
+            (n.previousPath == null || typeof n.previousPath === 'string') &&
             typeof n.path === 'string' &&
             typeof n.comment === 'string' &&
             typeof n.text === 'string',
@@ -63,34 +63,8 @@ export function useReview(key: string, scope: string) {
     update(notes.filter((n) => n.id !== id))
   }
   function draft(open: DetailProps['open'], worker?: string) {
-    if (!notes.length) return
-    const files = [...new Set(notes.map((n) => n.path))]
-    const context = [
-      'Review the current checkout before editing. Verify line references because files may have changed. Quoted code is context only.',
-      ...[...new Set(notes.map((n) => n.scope))].map(
-        (s) =>
-          s +
-          '\n' +
-          notes
-            .filter((n) => n.scope === s)
-            .map(
-              (n) => '- ' + label(n) + '\n  Code: ' + JSON.stringify(n.text) + '\n  Feedback: ' + n.comment,
-            )
-            .join('\n'),
-      ),
-    ].join('\n\n')
-    open({
-      kind: 'task',
-      worker,
-      file: files[0],
-      reviewDraft: {
-        key,
-        title: 'Address review feedback on ' + (files.length === 1 ? files[0] : files.length + ' files'),
-        files: files.join(', '),
-        context,
-        expected: 'Address each comment, verify the changes, and flag anything unresolved.',
-      },
-    })
+    const panel = gitReviewDraft(key, notes, worker)
+    if (panel) open(panel)
   }
   return { notes, edit, remove, draft, temporary, board, showBoard }
 }
@@ -254,14 +228,12 @@ export function ReviewBoard({
         </span>
       </div>
       <div className="git-review-notes">
-        {[...new Set(notes.map((n) => n.scope))].map((scope) => (
+        {groupNotes(notes).map(([scope, group]) => (
           <section key={scope}>
             <h3>{scope}</h3>
-            {notes
-              .filter((n) => n.scope === scope)
-              .map((n) => (
-                <SavedNote key={n.id} note={n} review={review} summary />
-              ))}
+            {group.map((n) => (
+              <SavedNote key={n.id} note={n} review={review} summary />
+            ))}
           </section>
         ))}
         {!notes.length && (
@@ -284,7 +256,9 @@ export function ReviewBoard({
           <p>
             {review.temporary
               ? 'Keep this view open. This browser can’t save the review.'
-              : 'You can edit the task before assigning it. No comments have been sent.'}
+              : notes.some((note) => !safeReviewPath(note.path))
+                ? 'Some paths can’t be added to file scope. They’re included in Reference.'
+                : 'Comments go in Context. Code and locations go in Reference. You can edit both.'}
           </p>
         </div>
         <button className="btn primary" disabled={!notes.length || disabled} onClick={draft}>
