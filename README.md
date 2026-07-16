@@ -29,6 +29,7 @@ Open [Relay on port 4321](http://127.0.0.1:4321). To serve the production build,
 
 Choose **Open repository**, enter a local Git checkout, and select **Add agent**. Name the agent and give it a purpose, or import a Codex thread from that checkout. A new agent connects to a persistent Codex thread on its first assignment.
 
+- **Set goal** gives one agent standing context for future assignments. Saving a goal uses no turns. A running turn keeps its original goal. Open the task’s attempt history to see which version was sent. Clearing the goal stops Relay from adding it to new turns. Codex may replay earlier goals from conversation history, including on a fork with an empty goal field. Use a fresh agent for a clean start.
 - **Chat** starts an assignment when idle. While a turn is active, **Steer now** changes direction and **Queue next** schedules a separate assignment. Quote a reply to keep the relevant text in view. You can edit or cancel queued work. The thread menu supports interrupt, fork, refresh and archive. Restore an agent from **List → Archived**.
 - **New task** captures a goal, context, expected result and file scope. Choose prerequisites under **Start after…**. From an agent’s **Tasks** tab, move an urgent queued assignment to the front. Active work continues and prerequisites still apply. Enable review to hold dependent tasks until you accept the result. Request changes to send feedback to the owner.
 - **Task templates** cover reviews, bug fixes, tests and planning. Save a custom template for recurring work. It remembers the task fields and review preference. Pick the owner and prerequisites for each assignment.
@@ -146,6 +147,7 @@ Each assignment includes the brief, recent decisions, team scopes and relevant p
 
 - If a required decision changes while a task waits, open it from **Inbox** and compare the two versions. Accept the new version for that task or edit its requirements. Withdrawing a decision keeps the history. Remove or replace the requirement to continue.
 - An active turn can finish. Relay requires a result review before releasing dependents if the decision changed. Confirm that the result still applies or request changes. Completed work retains the original versions.
+- On a task with an accepted review, select **View review receipt** to see the reviewed result, attempt, observed Git revision and decision versions at acceptance. A revision identifies the checkout Relay observed. It does not establish who wrote each change. Older reviews can have incomplete records.
 - When an answer resumes a stopped question in a new turn, Relay pins it automatically. A live Codex question receives your reply directly. Changing the brief cannot recall text already received by an agent.
 
 Older Codex threads can retain the tool definitions from when they were created. If an agent does not see deferred delivery in its tools, the message form still offers it.

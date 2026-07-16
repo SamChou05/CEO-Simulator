@@ -1,6 +1,6 @@
 import { confirmDecision, decisionRefs, decisionWaitReason, proposalReviewReason } from './decision-gates.mjs'
 import {
-  checkReview,
+  reviewReceipt,
   pinnedDecisions,
   updateNote,
   migrateDecisionPrompts,
@@ -9,6 +9,7 @@ import {
 import { githubAssignment } from './github/related.mjs'
 import { githubRef } from './github/ref.mjs'
 import { evidenceEntries } from './evidence.mjs'
+import { setWorkerGoal, workerGoalContext } from './worker-goals.mjs'
 import { verifyReply } from './reply-evidence.mjs'
 import {
   addChat,
@@ -747,6 +748,7 @@ export class Coordinator {
         w.role +
         (w.lead && !planning ? ' (lead, can delegate scoped tasks to named teammates)' : ''),
       w.instructions && 'Instructions for this worker: ' + w.instructions,
+      workerGoalContext(w),
       planning
         ? 'Inspect only the ' + locationOf(p, w) + '.'
         : 'Your workspace is the ' +
@@ -869,6 +871,10 @@ export class Coordinator {
       if (t?.decisionRefs?.length) attempt.decisionRefs = t.decisionRefs.map((ref) => ({ ...ref }))
       attempt.settings = Object.freeze(settings)
       r.settings = attempt.settings
+      if (w.goal?.text) {
+        attempt.goal = Object.freeze({ ...w.goal })
+        r.goal = attempt.goal
+      }
       const deferred = t && !r.planning ? deferredFor(p, w.id) : []
       const extra = this.context(p, w, t, deferred)
       // Keep references out of developer instructions, chat and peer receipts.
@@ -1505,7 +1511,7 @@ export class Coordinator {
         delete t.result
       } else {
         check(answer === 'Accept result', 'Choose whether to accept this result')
-        checkReview(p, t, a.reviewChanges)
+        i.acceptance = reviewReceipt(p, t, a.reviewChanges)
         t.status = 'completed'
       }
     } else if (i.kind === 'dependency') {
@@ -1992,6 +1998,23 @@ export class Coordinator {
         return
       case 'worker':
         return this.worker(p, a)
+      case 'workerGoal': {
+        const matches = p.workers.filter((w) => w.id === a.worker)
+        check(matches.length === 1, 'Choose one active agent by ID.')
+        const [worker] = matches
+        check(!worker.archived && !this.archiving.has(worker), 'Restore the agent before setting its goal.')
+        if (setWorkerGoal(worker, a)) {
+          const { text, revision } = worker.goal
+          this.log(
+            p,
+            worker.id,
+            'worker',
+            (text ? 'Updated' : 'Cleared') + ' worker goal · v' + revision,
+            worker.id,
+          )
+        }
+        return worker.id
+      }
       case 'editWorker': {
         const w = owner(p, a.id)
         const fields = this.workerFields(p, a, w)

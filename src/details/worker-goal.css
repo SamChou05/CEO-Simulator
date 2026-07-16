@@ -1,0 +1,59 @@
+.rd .rd-worker-goal {
+  flex: 0 1 auto;
+  min-height: 36px;
+  max-height: min(44dvh, 360px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-bottom: 1px solid var(--rd-line);
+  padding: 3px 22px;
+  font-size: 12px;
+}
+.rd .rd-worker-goal summary,
+.rd .rd-worker-goal > p {
+  padding-block: 5px;
+}
+.rd .rd-goal-summary {
+  color: var(--rd-accent);
+  width: 100%;
+  min-height: 29px;
+  justify-content: flex-start;
+}
+.rd .rd-goal-summary .rd-ellipsis {
+  color: var(--rd-ink);
+  font-weight: 440;
+}
+.rd .rd-goal-summary:hover .rd-ellipsis {
+  color: var(--rd-accent);
+}
+.rd .rd-goal-editor {
+  padding-block: 3px;
+}
+.rd .rd-goal-actions {
+  position: sticky;
+  bottom: 0;
+  background: var(--surface);
+  padding-block: 4px;
+}
+.rd .rd-goal-editor textarea {
+  font-size: 13px;
+}
+@media (max-height: 640px) {
+  .rd .rd-goal-editor {
+    gap: 3px;
+  }
+  .rd .rd-goal-editor textarea {
+    height: 62px;
+    padding-block: 6px;
+  }
+}
+@media (max-width: 460px) {
+  .rd .rd-worker-goal {
+    padding-inline: 15px;
+  }
+  .rd .rd-goal-editor textarea {
+    font-size: 16px;
+  }
+  .rd .rd-goal-editor button {
+    min-height: 34px;
+  }
+}

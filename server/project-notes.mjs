@@ -98,6 +98,29 @@ export function checkReview(p, t, seen) {
     throw new Error('A required decision changed. Review the result and updated decisions again.')
 }
 
+// The client confirms versions only. Rebuild every field from the same
+// server state so later edits cannot change what was accepted at review.
+export function reviewReceipt(p, t, seen) {
+  checkReview(p, t, seen)
+  const changes = new Map(decisionBlocks(p, t).map((change) => [change.id, change]))
+  const decisions = (t.decisionRefs ?? []).map(({ id, revision }) => {
+    const change = changes.get(id)
+    const reason = change?.reason ?? 'current'
+    const entry = { id, pinnedRevision: revision, reason }
+    if (reason !== 'missing') entry.currentRevision = change?.currentRevision ?? revision
+    return entry
+  })
+  const receipt = { at: Date.now(), decisions }
+  // Older reviews and examples may have no recorded turn. Never infer a
+  // result from an earlier attempt or the current state of a checkout.
+  const last = t.attempts?.at(-1)
+  if (last?.status === 'completed' && last.worker === t.worker && last.id) {
+    receipt.attempt = last.id
+    if (last.after?.revision) receipt.revision = last.after.revision
+  }
+  return receipt
+}
+
 export const decisionContinuation =
   'Resume after the developer response. Follow the required project decisions.'
 

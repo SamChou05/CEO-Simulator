@@ -29,13 +29,25 @@ function selectedSpan(button: HTMLElement, text: string): Span | undefined {
     node.nodeType !== Node.TEXT_NODE ||
     paragraph?.tagName !== 'P' ||
     paragraph.parentElement !== body ||
-    paragraph.childElementCount ||
-    !text.includes(node.textContent || '')
+    paragraph.childElementCount
   )
     return
   const slice = range.toString()
   const start = text.indexOf(slice)
   if (!slice.trim() || start < 0 || start !== text.lastIndexOf(slice)) return
+  // A Markdown entity may look identical to text hidden in a link target.
+  // Match the containing paragraph at the same offset, on a line of its own.
+  const plain = node.textContent || ''
+  const offset = start - range.startOffset
+  if (
+    offset < 0 ||
+    !text.startsWith(plain, offset) ||
+    !/(?:^|[\r\n]) {0,3}$/.test(text.slice(0, offset)) ||
+    !/^[ \t]*(?:[\r\n]|$)/.test(text.slice(offset + plain.length))
+  )
+    return
+  const rendered = body.textContent || ''
+  if (rendered.indexOf(slice) !== rendered.lastIndexOf(slice)) return
   return { start, end: start + slice.length }
 }
 
@@ -79,7 +91,7 @@ export function useReplyReference(worker: string, replies: Map<string, string>, 
       span,
       reason: span
         ? undefined
-        : 'Choose the exact passage in the original reply. Formatting or repeated text can change the selection.',
+        : 'The selection could not be matched uniquely. Select the exact text to attach below.',
     })
   }
 
@@ -139,7 +151,7 @@ export function useReplyReference(worker: string, replies: Map<string, string>, 
     }
   }, [capture, current])
 
-  function useSelection() {
+  function acceptSelection() {
     const input = field.current
     if (!capture || !input) return
     const start = originalOffset(capture.text, input.selectionStart)
@@ -152,7 +164,8 @@ export function useReplyReference(worker: string, replies: Map<string, string>, 
     <div
       className="rd-box"
       onKeyDown={(event) => {
-        if (event.key === 'Escape') {
+        if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+          event.preventDefault()
           event.stopPropagation()
           cancel()
         }
@@ -174,7 +187,13 @@ export function useReplyReference(worker: string, replies: Map<string, string>, 
         <button type="button" className="rd-btn rd-mini" onClick={cancel}>
           Cancel
         </button>
-        <button type="button" className="rd-primary rd-mini" onClick={useSelection} disabled={!!capture.span}>
+        <button
+          type="button"
+          className="rd-primary rd-mini"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={acceptSelection}
+          disabled={!!capture.span}
+        >
           Use selection
         </button>
       </div>

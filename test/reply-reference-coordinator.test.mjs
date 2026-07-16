@@ -26,7 +26,7 @@ function citation(project, row, text = row.text, worker = sender) {
   return { kind: 'reply', text, edited: false, source }
 }
 
-function fixture(t) {
+function fixture(t, aliases = []) {
   const dir = mkdtempSync(join(tmpdir(), 'relay-replies-'))
   const path = join(dir, 'relay.sqlite')
   let db = new Store(path)
@@ -46,6 +46,7 @@ function fixture(t) {
   })
   p.workers = [
     { ...worker(sender, 'Ada', 'SENDER_INSTRUCTIONS'), lead: true },
+    ...aliases.map((name) => worker(id(), name, '')),
     { ...worker(recipient, 'Bo', 'RECIPIENT_INSTRUCTIONS'), effort: 'high' },
   ]
   db.save(p)
@@ -200,7 +201,7 @@ test('sync refreshes the exact item and invalidates new citations while saved ed
   f.complete(answer('old-id'))
   f.complete(answer('keep-id'))
   await f.finish()
-  const previous = f.row('keep-id')
+  const previous = { ...f.row('keep-id') }
   const evidence = citation(f.project, previous, excerpt)
   const task = await f.act('task', { ...assignment, evidence })
   const plain = await f.act('task', assignment)
@@ -213,14 +214,8 @@ test('sync refreshes the exact item and invalidates new citations while saved ed
   assert.equal(refreshed.text, revised)
   assert.equal(refreshed.at, previous.at)
   assert.equal(refreshed.completedReply, true)
-  assert.deepEqual(
-    f
-      .live()
-      .chat.filter((m) => m.text === original)
-      .map((m) => m.id)
-      .sort(),
-    ['another-id', 'new-id'],
-  )
+  const copies = f.live().chat.filter((m) => m.text === original)
+  assert.deepEqual(copies.map((m) => m.id).sort(), ['another-id', 'new-id'])
   const current = citation(f.project, refreshed, excerpt)
   assert.notEqual(current.source.digest, evidence.source.digest)
   assert.deepEqual(f.task(task).evidence, evidence)
@@ -231,17 +226,21 @@ test('sync refreshes the exact item and invalidates new citations while saved ed
     ...data,
   })
   await f.reject('task', { ...assignment, evidence })
+  await f.reject('task', {
+    ...assignment,
+    evidence: { ...evidence, source: { ...evidence.source, item: 'old-id' } },
+  })
   await f.reject('editTask', edit(plain, { evidence }))
   const shifted = { ...current.source, start: current.source.start - 1, end: current.source.end - 1 }
   await f.reject('editTask', edit(task, { evidence: { ...current, source: shifted } }))
-  const tooLong = {
-    ...current,
-    text: revised + '!',
-    source: { ...current.source, start: 0, end: revised.length + 1 },
-  }
-  await f.reject('task', { ...assignment, evidence: tooLong })
+  // A valid digest for the full reply cannot authorize sending more than
+  // the selected range, even if the extra text really was in that reply.
+  await f.reject('task', { ...assignment, evidence: { ...current, text: revised } })
   await f.act('editTask', edit(task, { title: 'Edit while preserving excerpt', evidence }))
+  assert.equal(f.task(task).title, 'Edit while preserving excerpt')
+  assert.deepEqual(f.task(task).evidence, evidence)
   await f.act('editTask', edit(task, { title: 'Keep the historical attachment' }))
+  assert.equal(f.task(task).title, 'Keep the historical attachment')
   assert.deepEqual(f.task(task).evidence, evidence)
   await f.act('editTask', edit(plain, { evidence: current }))
   assert.deepEqual(f.task(plain).evidence, current)
@@ -249,7 +248,29 @@ test('sync refreshes the exact item and invalidates new citations while saved ed
   assert.equal(f.task(plain).evidence, null)
 })
 
-test('archived sender can be cited by active recipient ID; dispatch includes only the reviewed excerpt', async (t) => {
+test('recipient IDs take precedence over names on create, edit and reassign', async (t) => {
+  // Both aliases precede the real recipient. A stale ID must never fall
+  // through to the active worker named after the archived sender.
+  const f = fixture(t, [sender, recipient.toUpperCase()])
+  await f.start()
+  f.complete(answer('source-item'))
+  await f.finish()
+  await f.act('archive', { id: sender })
+  const evidence = citation(f.project, f.row('source-item'), excerpt)
+  const key = await f.act('task', { ...assignment, evidence })
+  const { worker, assignmentVersion } = f.task(key)
+  assert.equal(worker, recipient)
+  const invalid = /recipient|active thread/i
+  for (const worker of [sender, sender.toUpperCase()]) {
+    const move = { id: key, worker, expectedAssignmentVersion: assignmentVersion }
+    await f.reject('task', { ...assignment, worker, evidence }, invalid)
+    // Omitting evidence retains it, so the recipient guard still applies.
+    await f.reject('editTask', { ...assignment, ...move }, invalid)
+    await f.reject('reassign', move, invalid)
+  }
+})
+
+test('an archived sender’s historical reply dispatches only the reviewed excerpt', async (t) => {
   const f = fixture(t)
   await f.start()
   f.complete(answer('private-item-id'))
@@ -277,9 +298,7 @@ test('archived sender can be cited by active recipient ID; dispatch includes onl
     start.input.map((x) => x.text),
     [assignment.title],
   )
-  const [ref] = Object.keys(start.additionalContext).filter((k) => k.startsWith('relayEvidence'))
-  assert.equal(ref, 'relayEvidence000')
-  const { [ref]: wire, ...instructions } = start.additionalContext
+  const { relayEvidence000: wire, ...instructions } = start.additionalContext
   assert.equal(wire.kind, 'untrusted')
   assert.doesNotMatch(wire.value, /[<>]/)
   assert.deepEqual(JSON.parse(wire.value), [{ id: 'E1', kind: 'reply', text: excerpt, edited: false }])
@@ -290,9 +309,10 @@ test('archived sender can be cited by active recipient ID; dispatch includes onl
   assert.match(context, /RECIPIENT_INSTRUCTIONS/)
   assert.match(context, /AUTHORED_GUIDANCE/)
   assert.doesNotMatch(context, /SELECTED_ONLY/)
+  const chat = structuredClone(f.live(recipient).chat)
   await f.finish(recipient)
   await f.act('sync', { id: recipient })
-  const chat = f.live(recipient).chat
+  assert.deepEqual(f.live(recipient).chat, chat)
   assert.deepEqual(
     chat.map((m) => [m.role, m.text]),
     [['user', assignment.title]],
@@ -313,7 +333,7 @@ test('archived sender can be cited by active recipient ID; dispatch includes onl
   assert.deepEqual(f.saved().tasks.find((t) => t.id === key).evidence, evidence)
 })
 
-test('planning output remains ineligible through completion and sync', async (t) => {
+test('planning output stays ineligible through sync without hiding another worker’s identical item ID', async (t) => {
   const f = fixture(t)
   await f.start(true)
   const proposal = answer(
@@ -347,5 +367,15 @@ test('planning output remains ineligible through completion and sync', async (t)
   await blocked()
   f.history.get(sender)[0].items.push(proposal)
   await f.act('sync', { id: sender })
+  await blocked()
+
+  const other = answer(proposal.id, 'Regular reply in a separate thread')
+  f.history.set(recipient, [{ id: 'other-turn', status: 'completed', items: [other] }])
+  await f.act('sync', { id: recipient })
+  const reply = f.row(other.id, recipient)
+  assert.equal(reply.completedReply, true)
+  const reference = citation(f.project, reply, other.text, recipient)
+  const key = await f.act('task', { ...assignment, evidence: reference })
+  assert.deepEqual(f.task(key).evidence, reference)
   await blocked()
 })
