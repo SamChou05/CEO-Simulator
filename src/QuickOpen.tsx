@@ -20,6 +20,7 @@ import { Avatar } from './Avatar'
 import { isPermission } from './attention/signals.mjs'
 import { label, status, statuses } from './model'
 import { planningReplies, proposalSearch } from './proposalSearch'
+import { matchWorkerGoal, WorkerGoalMatch } from './WorkerGoalMatch'
 import type { Panel, Project, Worker } from './types'
 import {
   bindings,
@@ -43,6 +44,7 @@ type Result = {
   action: () => void
   icon: LucideIcon
   worker?: Worker
+  goal?: ReturnType<typeof matchWorkerGoal>
   shortcut?: string
   pin?: boolean
   request?: 'Open' | 'Resolved' | 'Expired'
@@ -74,12 +76,14 @@ function search(
     if (section !== 'All' && section !== result.group) return
     const title = result.title.toLowerCase()
     const corpus = (title + ' ' + result.detail + ' ' + (result.source || '')).toLowerCase()
-    if (!terms.every((word) => corpus.includes(word))) return
+    const direct = terms.every((word) => corpus.includes(word))
+    const goal = !direct && result.worker ? matchWorkerGoal(result.worker, terms, corpus) : undefined
+    if (!direct && !goal) return
     const score =
       (q ? (title === q ? 20 : title.startsWith(q) ? 15 : title.includes(q) ? 10 : 0) : 0) +
       (result.pin ? 2 : 0)
     const key = JSON.stringify([project, result.group, result.key])
-    rows.push({ ...result, key, score })
+    rows.push({ ...result, key, score, goal })
   }
   const actions = commands
     .filter((k) => k !== 'palette')
@@ -292,7 +296,11 @@ export function QuickOpen(props: Props) {
             aria-controls="quick-results"
             aria-activedescendant={results.length ? 'quick-' + selected : undefined}
             value={query}
-            placeholder="Search projects, agents, tasks, or commands…"
+            placeholder={
+              section === 'Agents'
+                ? 'Search by name, role, or goal…'
+                : 'Search projects, agents, goals, tasks, or commands…'
+            }
             onChange={(e) => {
               setQuery(e.target.value)
               setSelection(undefined)
@@ -320,7 +328,20 @@ export function QuickOpen(props: Props) {
         <div ref={list} role="listbox" tabIndex={-1} id="quick-results" aria-label="Search results">
           {results.map(
             (
-              { key, title, detail, context, icon: Icon, worker, action, group, shortcut, pin, request },
+              {
+                key,
+                title,
+                detail,
+                context,
+                icon: Icon,
+                worker,
+                goal,
+                action,
+                group,
+                shortcut,
+                pin,
+                request,
+              },
               i,
             ) => (
               <button
@@ -341,6 +362,7 @@ export function QuickOpen(props: Props) {
                 <div className="quick-text">
                   <strong title={title}>{title}</strong>
                   <small title={detail}>{detail}</small>
+                  {goal && <WorkerGoalMatch match={goal} />}
                   {context && <small title={context}>{context}</small>}
                 </div>
                 {pin && <Pin size={13} />}

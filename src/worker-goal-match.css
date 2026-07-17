@@ -1,0 +1,42 @@
+.list-controls .worker-search {
+  width: min(100%, 210px);
+}
+.list-controls .search.worker-search input[type='search'] {
+  min-width: 0;
+  width: 100%;
+}
+@container workspace (max-width: 550px) {
+  .list-controls .worker-search {
+    width: 100%;
+  }
+}
+.quick-text .worker-goal-match,
+.thread-item .worker-goal-match {
+  margin-top: 4px;
+  color: var(--secondary);
+  line-height: 1.4;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.worker-goal-match mark {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--ink);
+  border-radius: 3px;
+  font-weight: 600;
+}
+.thread-item > .inline:not(.archived-thread):has(.worker-goal-match) {
+  width: 44%;
+}
+@container workspace (max-width: 680px) {
+  .thread-item > .inline:not(.archived-thread):has(.worker-goal-match) {
+    width: 100%;
+  }
+}
+@media (max-width: 680px) {
+  .thread-item > .inline:not(.archived-thread):has(.worker-goal-match) {
+    width: 100%;
+  }
+}

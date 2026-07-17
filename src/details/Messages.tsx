@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { questionSource, sameQuestionSource, type QuestionSource } from '../../server/message-source.mjs'
 import { useIntentKey } from '../useIntentKey'
 import {
   ArrowRight,
@@ -17,24 +18,39 @@ import { RecoveryOption } from './RecoveryOption'
 import { AttemptHistory } from '../TaskEvidence'
 import { DeferredReceipt, DeliveryTiming } from '../DeferredDelivery'
 import { label as name } from '../model'
-import type { Message } from '../types'
+import type { Message, Project } from '../types'
 import { usePanel } from './context'
 import { submit, value, Rich, Head, Footer, Block } from './Panel'
 import { date, time, kinds } from './format'
 import { TaskRow } from './TaskRows'
 
+function sourceLabel(p: Project, source: QuestionSource) {
+  if (source.task) return p.tasks.find((t) => t.id === source.task)?.title
+  return source.run || source.turn ? 'No linked task' : 'Idle · No linked task'
+}
+
 export function ComposeMessage() {
-  const { p, panel, run, open } = usePanel()
+  const { p, panel, run, open, busy } = usePanel()
   const origin = p.tasks.find((t) => t.id === panel.task)
   const people = p.workers.filter((w) => !w.archived)
-  const [from, setFrom] = useState(panel.worker || '')
+  // Preserve the original sender and turn across snapshots and tab changes.
+  const [source, setSource] = useState(() => (panel.worker ? questionSource(p, panel.worker) : undefined))
+  const from = source?.worker || ''
   const [to, setTo] = useState(panel.source || people.find((x) => x.id !== from)?.id || '')
   const [kind, setKind] = useState(kinds[panel.tab || ''] ? panel.tab! : 'message')
   const [remaining, setRemaining] = useState('')
   const intent = useIntentKey()
   const handoff = kind === 'handoff',
     question = kind === 'question'
+  const sender = p.workers.find((w) => w.id === from)
+  const missingSender = !!from && (!sender || sender.archived)
+  const missingRecipient = !!to && !people.some((w) => w.id === to)
+  const current = question && from && !missingSender ? questionSource(p, from) : undefined
+  const changed = current && !sameQuestionSource(source, current)
+  const title = current && sourceLabel(p, current)
+  const disabled = !to || missingSender || missingRecipient || changed || (!!current && !title)
   function save(fields: FormData) {
+    if (disabled || busy) return
     const data = {
       from: from || undefined,
       to,
@@ -43,6 +59,7 @@ export function ComposeMessage() {
       files: value(fields, 'files'),
       remaining: handoff ? remaining.trim() : undefined,
       task: handoff && origin?.worker === from ? origin.id : undefined,
+      ...(current && { expectedSource: source }),
       ...(!question && fields.has('defer') && { defer: true }),
     }
     run('message', { ...data, key: intent.keyFor(data) }, (id) => {
@@ -69,11 +86,16 @@ export function ComposeMessage() {
                 value={from}
                 onChange={(e) => {
                   const next = e.target.value
-                  setFrom(next)
+                  setSource(next ? questionSource(p, next) : undefined)
                   if (next === to || !to) setTo(people.find((x) => x.id !== next)?.id || '')
                 }}
               >
                 <option value="">You</option>
+                {missingSender && (
+                  <option value={from} disabled>
+                    {sender ? sender.name + ' · Archived' : 'Unavailable sender'}
+                  </option>
+                )}
                 <ThreadList workers={people} />
               </select>
             </label>
@@ -81,10 +103,52 @@ export function ComposeMessage() {
               To
               <select value={to} required onChange={(e) => setTo(e.target.value)}>
                 {!to && <option value="">Choose a thread</option>}
+                {missingRecipient && (
+                  <option value={to} disabled>
+                    Unavailable recipient
+                  </option>
+                )}
                 <ThreadList workers={people.filter((x) => x.id !== from)} />
               </select>
             </label>
           </div>
+          {(missingSender || missingRecipient) && (
+            <div className="rd-box rd-callout" role="alert">
+              {missingSender
+                ? 'This sender is unavailable. Choose a sender.'
+                : 'Choose an available recipient.'}
+            </div>
+          )}
+          {current && source && sender && (
+            <div className={'rd-box' + (changed || !title ? ' rd-callout' : '')} role="status">
+              {changed && (
+                <strong>
+                  {source.task === current.task
+                    ? sender.name + '’s turn changed.'
+                    : sender.name + ' changed tasks.'}
+                </strong>
+              )}
+              {changed && source.task !== current.task && (
+                <span>Previously · {sourceLabel(p, source) || 'Task unavailable'}</span>
+              )}
+              <span>
+                {changed ? 'Current source' : 'Question source'} ·{' '}
+                <strong>{title || 'Task unavailable'}</strong>
+              </span>
+              <span>{sender.name} will wait for a reply before taking another assignment.</span>
+              {changed && title && (
+                <button
+                  type="button"
+                  key={JSON.stringify(current)}
+                  disabled={busy}
+                  className="rd-btn"
+                  onClick={() => setSource(current)}
+                >
+                  Use current source
+                </button>
+              )}
+            </div>
+          )}
           {!to && (
             <button type="button" className="rd-btn" onClick={() => open({ kind: 'worker' })}>
               <UserRoundPlus size={15} />
@@ -128,14 +192,11 @@ export function ComposeMessage() {
           <div hidden={question}>
             <DeliveryTiming />
           </div>
-          {question && from && (
-            <p className="rd-muted">
-              {name(p, from)} will wait for a reply before taking its next assignment.
-            </p>
+          {sender && !missingSender && (
+            <p className="rd-muted">This will be sent on behalf of {sender.name}.</p>
           )}
-          {from && <p className="rd-muted">This will be sent on behalf of {name(p, from)}.</p>}
         </div>
-        <Footer label={'Send ' + kind} disabled={!to} icon={<Send size={14} />} />
+        <Footer label={'Send ' + kind} disabled={disabled} icon={<Send size={14} />} />
       </form>
     </>
   )

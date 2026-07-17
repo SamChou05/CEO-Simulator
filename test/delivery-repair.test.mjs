@@ -1,3 +1,4 @@
+import { questionSource } from '../server/message-source.mjs'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import test from 'node:test'
@@ -34,7 +35,14 @@ function fixture(t) {
   const worker = (name) => p.workers.find((w) => w.id === name)
   const message = (key) => p.messages.find((m) => m.id === key)
   const assign = (review = false) => act('task', { worker: 'A', title: 'Build endpoint', review })
-  const ask = () => act('message', { from: 'A', to: 'B', kind: 'question', text: 'Which API?' })
+  const ask = () =>
+    act('message', {
+      from: 'A',
+      to: 'B',
+      kind: 'question',
+      text: 'Which API?',
+      expectedSource: questionSource(p, 'A'),
+    })
   const resolve = (issue, answer) => act('resolve', { id: issue.id, answer })
   const finish = async (name, status = 'completed', output = '') => {
     const w = worker(name)

@@ -1,3 +1,4 @@
+import { questionSource, sameQuestionSource } from './message-source.mjs'
 import { editFields, newTask } from './assignments.mjs'
 import { check, required } from './validation.mjs'
 import {
@@ -23,7 +24,6 @@ import {
   deliveryBatch,
   includesDelivery,
   nextDelivery,
-  questionTask,
   resumeTask,
   retireStaleReplies,
   sent,
@@ -378,6 +378,13 @@ export class Coordinator {
     const text = required(a.text)
     const kind = check(['message', 'question', 'handoff'].includes(a.kind) && a.kind, 'Invalid message type')
     checkDeferred(p, to.id, a)
+    const asking = kind === 'question' && from ? questionSource(p, from) : undefined
+    if (asking && createdByUser) {
+      check(
+        a.from === from && a.to === to.id && sameQuestionSource(a.expectedSource, asking),
+        'The sender’s assignment or turn changed. Review the current sender before asking.',
+      )
+    }
     const origin = createdByUser && a.task && kind === 'handoff' ? task(p, a.task) : null
     if (origin)
       check(
@@ -422,7 +429,7 @@ export class Coordinator {
       remaining: a.remaining || '',
       at: Date.now(),
       state: 'sent',
-      task: origin?.id || (from && (kind === 'question' ? questionTask(p, from) : active(p, from)?.id)),
+      task: origin?.id || (from && (kind === 'question' ? (asking?.task ?? undefined) : active(p, from)?.id)),
       replyTo: source?.id,
       resume: source?.task,
       createdByUser,

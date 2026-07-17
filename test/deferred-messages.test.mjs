@@ -1,3 +1,4 @@
+import { questionSource } from '../server/message-source.mjs'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import test from 'node:test'
@@ -196,7 +197,12 @@ test('questions and answers cannot be deferred or dismissed as routine findings'
   const f = fixture(t)
   await assert.rejects(f.send({ defer: 'yes' }), /boolean/)
   await assert.rejects(f.send({ kind: 'question' }), /immediate/)
-  const question = await f.send({ from: 'A', kind: 'question', defer: false })
+  const question = await f.send({
+    from: 'A',
+    kind: 'question',
+    defer: false,
+    expectedSource: questionSource(f.p, 'A'),
+  })
   assert.equal(f.message(question).state, 'received')
   await assert.rejects(f.send({ from: 'B', to: 'A', replyTo: question }), /immediate/)
   await assert.rejects(f.act('dismissDeferred', { id: question }), /no longer/)

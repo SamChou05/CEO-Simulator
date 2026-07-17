@@ -28,6 +28,7 @@ import { useUnreadReplies } from './office/unread'
 import { EventRow, Face } from './EventRow'
 import { Overview } from './overview/Overview'
 import { proposalSearch } from './proposalSearch'
+import { matchWorkerGoal, WorkerGoalMatch } from './WorkerGoalMatch'
 import { blocksWorker, currentTask, label, elapsed, status, statuses, live, priorityIssue } from './model'
 import type { Panel, Project, Task, Issue, Message, Log, Worker } from './types'
 import './office/thread-list.css'
@@ -268,17 +269,27 @@ function MessageItem({ p, m, go }: { p: Project; m: Message; go: Go }) {
     </button>
   )
 }
-function threadSummary(p: Project, w: Worker, unread: boolean) {
+function threadSummary(p: Project, w: Worker, unread: boolean, query: string) {
   const t = currentTask(p, w)
   const issue = priorityIssue(p.issues.filter((i) => i.worker === w.id))
   const blocker = issue && blocksWorker(issue) ? issue : undefined
   const why = blocker?.title || (t && waitingOn(p, t))
   const state = status(p, w)
   const title = t?.title || (w.run ? 'Reviewing message' : '+ Assign a task')
-  return { w, t, why, title, state, blocker, unread }
+  const reply = unread ? 'New reply unread' : undefined
+  const fields = (
+    w.archived
+      ? [w.name, w.role, 'Archived', reply]
+      : [w.name, w.role, title, statuses[state], why, blocker?.kind, reply]
+  )
+    .join(' ')
+    .toLowerCase()
+  const direct = fields.includes(query)
+  const goal = direct ? undefined : matchWorkerGoal(w, query.split(/\s+/), fields)
+  return { w, t, why, title, state, blocker, unread, goal, matches: direct || !!goal }
 }
 function ThreadItem({ p, entry, go }: { p: Project; entry: ReturnType<typeof threadSummary>; go: Go }) {
-  const { w, t, why, title, state, blocker, unread } = entry
+  const { w, t, why, title, state, blocker, unread, goal } = entry
   const reply = unread ? 'New reply' : undefined
   const marker = unread && <Mail className="reply-marker" size={13} strokeWidth={2.5} aria-hidden />
   if (w.archived)
@@ -288,7 +299,7 @@ function ThreadItem({ p, entry, go }: { p: Project; entry: ReturnType<typeof thr
           className="inline archived-thread"
           aria-label={'Open archived thread · ' + w.name}
           title={reply}
-          aria-description={[reply, w.role].filter(Boolean).join(' · ')}
+          aria-description={[reply, w.role, goal?.label].filter(Boolean).join(' · ')}
           onClick={() => go({ kind: 'thread', id: w.id }, p)}
         >
           <Avatar skin={w.skin} size={38} />
@@ -298,6 +309,7 @@ function ThreadItem({ p, entry, go }: { p: Project; entry: ReturnType<typeof thr
               {w.name}
             </strong>
             <small>{w.role}</small>
+            {goal && <WorkerGoalMatch match={goal} inThread />}
           </div>
           <span className="pill">Archived</span>
           <ChevronRight size={16} />
@@ -311,7 +323,7 @@ function ThreadItem({ p, entry, go }: { p: Project; entry: ReturnType<typeof thr
       <button
         className="inline"
         title={reply}
-        aria-description={[statuses[state], reply, title, why].filter(Boolean).join(' · ')}
+        aria-description={[statuses[state], reply, title, why, goal?.label].filter(Boolean).join(' · ')}
         onClick={() => go({ kind: 'thread', id: w.id }, p)}
       >
         <Avatar skin={w.skin} size={38} />
@@ -321,6 +333,7 @@ function ThreadItem({ p, entry, go }: { p: Project; entry: ReturnType<typeof thr
             {w.name} {w.lead && <Crown size={13} />}
           </strong>
           <small>{w.role}</small>
+          {goal && <WorkerGoalMatch match={goal} inThread />}
         </div>
       </button>
       <button
@@ -418,17 +431,14 @@ export function Work({
             ? ['Active', 'Archived']
             : ['All', 'Work', 'Communication', 'Decisions']
   const content = () => {
-    if (page === 'list')
+    if (page === 'list') {
+      const phrase = query.trim().toLowerCase()
       return (filter === 'Archived' ? p.workers : arrange(p, ui.prefs))
         .filter((w) => !!w.archived === (filter === 'Archived'))
-        .map((w) => threadSummary(p, w, unread.has(w.id)))
-        .filter(({ w, title, state, why, blocker, unread }) => {
-          const reply = unread ? 'New reply unread' : undefined
-          return w.archived
-            ? matches(w.name, w.role, 'Archived', reply)
-            : matches(w.name, w.role, title, statuses[state], why, blocker?.kind, reply)
-        })
+        .map((w) => threadSummary(p, w, unread.has(w.id), phrase))
+        .filter((entry) => entry.matches)
         .map((entry) => <ThreadItem key={entry.w.id} entry={entry} p={p} go={go} />)
+    }
     if (page === 'inbox')
       return set
         .flatMap((p) => {
@@ -580,12 +590,13 @@ export function Work({
                   ))}
                 </select>
               )}
-              <div className="search">
+              <div className={page === 'list' ? 'search worker-search' : 'search'}>
                 <Search size={15} />
                 <input
                   type="search"
                   value={query}
-                  placeholder="Search"
+                  aria-label={page === 'list' ? 'Search agents by name, role, or goal' : undefined}
+                  placeholder={page === 'list' ? 'Name, role, or goal' : 'Search'}
                   onChange={(e) => setQuery(e.target.value)}
                 />
               </div>

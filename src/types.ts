@@ -20,6 +20,9 @@ export type Worker = {
   managedDelegation?: boolean
   chat: { completedReply?: boolean; role: string; text: string; id: string; at: number }[]
   run?: {
+    key?: string
+    planning?: boolean
+    delivery?: string
     goal?: WorkerGoal
     planningMessage?: string
     deliveries?: string[]
@@ -229,6 +232,7 @@ export type Panel = {
 }
 export type Action = (type: string, data?: Record<string, unknown>) => Promise<any>
 export type DetailProps = {
+  retire?: () => void
   foreground?: boolean
   parentPanel?: Panel
   p: Project
