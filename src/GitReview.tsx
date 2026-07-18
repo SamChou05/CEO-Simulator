@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useLayoutEffect, useMemo, useState } from 'react'
 import { ArrowLeft, ArrowRight, MessageSquarePlus, Pencil, Trash2, X } from 'lucide-react'
 import { gitReviewDraft, groupNotes, safeReviewPath, type Anchor, type Note } from './gitReviewDraft'
 import type { DetailProps } from './types'
@@ -39,12 +39,35 @@ function save(key: string, notes: Note[]) {
     return false
   }
 }
+
+// A receipt can arrive while a saved comment is open in an editor. Wait
+// until it closes so clearing the note cannot unmount an unsaved edit.
+function commentEditors() {
+  let active = 0
+  const pending = new Set<() => void>()
+  return {
+    enter() {
+      active++
+      return () => {
+        if (--active) return
+        for (const finish of pending) finish()
+        pending.clear()
+      }
+    },
+    whenIdle(finish: () => void) {
+      if (active) pending.add(finish)
+      else finish()
+    },
+  }
+}
+
 export function useReview(key: string, scope: string) {
   // Scope contains the selected checkout and base. Save feedback only in
   // this tab until the developer explicitly assigns the prepared task.
   const [changes, setChanges] = useState<Record<string, Note[]>>({})
   const [temporary, setTemporary] = useState(false)
   const [board, showBoard] = useState(false)
+  const editors = useMemo(commentEditors, [key])
   const notes = changes[key] ?? read(key)
   function update(next: Note[]) {
     setChanges((old) => ({ ...old, [key]: next }))
@@ -64,9 +87,25 @@ export function useReview(key: string, scope: string) {
   }
   function draft(open: DetailProps['open'], worker?: string) {
     const panel = gitReviewDraft(key, notes, worker)
-    if (panel) open(panel)
+    if (!panel?.reviewDraft) return
+    // A checkout can acquire new comments under the same storage key while
+    // a task is in flight. Clear only the exact review used for this task.
+    const sent = JSON.stringify(notes)
+    panel.reviewDraft.created = () =>
+      editors.whenIdle(() => {
+        try {
+          if (sessionStorage.getItem(key) === sent) sessionStorage.removeItem(key)
+        } catch {
+          // The in-memory review remains usable with storage disabled.
+        }
+        setChanges((old) => {
+          if (old[key] && JSON.stringify(old[key]) !== sent) return old
+          return { ...old, [key]: [] }
+        })
+      })
+    open(panel)
   }
-  return { notes, edit, remove, draft, temporary, board, showBoard }
+  return { notes, edit, remove, draft, temporary, board, showBoard, editors }
 }
 type Review = ReturnType<typeof useReview>
 
@@ -122,6 +161,9 @@ function Editor({
 }
 function SavedNote({ review, note, summary = false }: { review: Review; note: Note; summary?: boolean }) {
   const [editing, setEditing] = useState(false)
+  useLayoutEffect(() => {
+    if (editing) return review.editors.enter()
+  }, [editing, review.editors])
   return editing ? (
     <Editor
       heading={label(note)}
