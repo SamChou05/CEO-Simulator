@@ -1,10 +1,56 @@
-/** @typedef {import('../types').Project} Project */
+/** @typedef {import('../overview/waits.mjs').Project & import('../missions/plan').MissionProject} Project */
 /** @typedef {import('../types').Panel} Panel */
+/** @typedef {import('../types').Log} Log */
 /** @typedef {'result'|'risk'|'decision'|'message'|'finding'} ChangeKind */
 /** @typedef {{key:string, project:Project, at:number, kind:ChangeKind, title:string, detail?:string, worker?:string, panel:Panel}} Change */
 
 const priority = { risk: 0, decision: 1, result: 2, message: 3, finding: 4 }
 const risks = new Set(['failed', 'error', 'interrupted', 'dependency', 'delivery', 'overlap'])
+
+/** @param {Log} event */
+export function isBudgetWarning(event) {
+  if (event.kind !== 'warning') return false
+  if (event.usage) return event.usage.action === 'hold'
+  return event.text === 'Budget decision needed in Usage' && !!event.ref
+}
+
+/** @param {Project} p @param {import('../overview/waits.mjs').Wait[]} waits @param {Log} e */
+function legacyBudgetRoot(p, waits, e) {
+  const wait = waits.find((w) => w.worker === e.worker && (w.task || w.message) === e.ref)
+  if (wait && (!e.detail || e.detail === wait.reason)) return wait.root
+
+  // A cancelled stage can leave the original hold in place for its siblings.
+  if (!e.detail) return
+  const mission = p.missions?.find((m) => m.steps.some((step) => step.task === e.ref))
+  if (mission) return waits.find((w) => w.root === 'mission:' + mission.id && w.reason === e.detail)?.root
+}
+
+/**
+ * The scheduler records one warning per budget, with only the first denied
+ * task or message as its reference. A sibling may still be held after that
+ * source leaves the queue. Keep the live root even if its warning is gone.
+ * @param {Project} p
+ */
+export function budgetHolds(p) {
+  const waits = p.usage?.waits?.filter((w) => w.kind !== 'capacity') ?? []
+  /** @type {Map<string, Log | undefined>} */
+  const holds = new Map()
+  for (const wait of waits) holds.set('budget:' + wait.root, undefined)
+  if (!p.usage?.waits) {
+    for (const i of p.issues) if (i.kind === 'budget' && !i.closed) holds.set(i.id, undefined)
+  }
+  if (!holds.size) return holds
+
+  for (const e of p.events) {
+    if (!isBudgetWarning(e)) continue
+    const root = e.usage ? e.usage.root : legacyBudgetRoot(p, waits, e)
+    const id = 'budget:' + root
+    if (!root || !holds.has(id)) continue
+    // Equal timestamps retain the first (newest) log entry.
+    if ((holds.get(id)?.at ?? 0) < e.at) holds.set(id, e)
+  }
+  return holds
+}
 
 /** @param {string} text @param {number} limit */
 function excerpt(text, limit) {
@@ -46,7 +92,7 @@ function changes(p, since) {
 
   // The activity window is bounded. Prefer a retained record over guessing a transition
   // time from when the assignment or question was created.
-  /** @type {Map<string, import('../types').Log>} */
+  /** @type {Map<string, Log>} */
   const events = new Map()
   for (const e of p.events) {
     if (e.at <= since) continue
@@ -55,6 +101,7 @@ function changes(p, since) {
       if ((events.get(key)?.at || 0) < e.at) events.set(key, e)
     }
     if (e.kind === 'warning' || e.kind === 'error') {
+      if (isBudgetWarning(e)) continue
       if (e.ref && issues.has(e.ref)) continue
       const task = e.ref && tasks.get(e.ref)
       if (task && ['completed', 'cancelled'].includes(task.status)) continue
@@ -64,6 +111,20 @@ function changes(p, since) {
           : { kind: 'event', id: e.id }
       add(e.at, 'risk', panel, e.worker, e.text, e.detail)
     }
+  }
+
+  // Derived budget issues carry the assignment date, which can predate a
+  // fresh denial. Prefer the matched warning time when one was retained.
+  for (const [id, warning] of budgetHolds(p)) {
+    const issue = issues.get(id)
+    add(
+      warning?.at ?? issue?.at,
+      'risk',
+      { kind: 'usage', id },
+      issue?.worker ?? warning?.worker,
+      issue?.title || warning?.text || 'Review turn limit',
+      issue?.reason || warning?.detail,
+    )
   }
 
   const decisions = new Map(p.notes.filter((n) => n.issue && n.decision).map((n) => [n.issue, n]))
@@ -95,6 +156,7 @@ function changes(p, since) {
     )
   }
   for (const i of p.issues) {
+    if (i.kind === 'budget' && !i.closed) continue
     const panel = { kind: 'issue', id: i.id }
     if (!i.closed) {
       if (i.message) relatedMessages.add(i.message)

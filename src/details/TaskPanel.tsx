@@ -33,7 +33,8 @@ import { deliveryLabel } from '../messageDelivery'
 import { useFileReview } from '../FileReview'
 import { useTaskDraft } from '../useTaskDraft'
 import { prerequisiteChoices } from './prerequisites'
-import { blocksWorker, priorityIssue, by as byId, label as name } from '../model'
+import { by as byId, label as name } from '../model'
+import { gateAction, workGate } from '../attention/workGate.mjs'
 import type { Worker, Task } from '../types'
 import { usePanel } from './context'
 import { submit, value, Rich, Head, Footer, Block, Missing } from './Panel'
@@ -187,15 +188,6 @@ export function TaskPanel() {
   const stale = !!t && t.assignmentVersion !== form.assignmentVersion
   const locked = !!t && (active(t) || done(t) || t.checkRuns?.at(-1)?.status === 'running')
   if (panel.id && !t) return <Missing />
-  const needs = t && priorityIssue(p.issues.filter((i) => i.task === t.id && blocksWorker(i)))
-  const peers = p.messages.filter(
-    (m) =>
-      m.from === t?.worker &&
-      m.kind === 'question' &&
-      m.state !== 'acted' &&
-      !m.dismissed &&
-      (!m.task || m.task === t?.id),
-  )
   const assigned = people.find((w) => w.id === worker)
   const slots = Math.max(0, (p.workerLimit || 0) - p.workers.filter((w) => !w.archived).length)
   const needsLead = form.planOnly && !assigned?.lead
@@ -589,6 +581,25 @@ export function TaskPanel() {
       </>
     )
   if (!t) return <Missing />
+  const gate = workGate(p, t)
+  // These requests have dedicated controls below. Avoid linking back to
+  // this same task or repeating an issue shown in the delegation section.
+  const inline =
+    gate &&
+    (gate.direct
+      ? gate.issue.kind === 'check' || gate.issue.kind === 'decision change' || !!gate.issue.proposalId
+      : p.tasks.some((child) => child.parent === t.id && child.id === gate.issue.task))
+  const action = gate && !inline && gateAction(p, gate)
+  // The exchange review and the original question have different targets.
+  // Keep the recipient and individual message visible while delivery is held.
+  const peers = p.messages.filter(
+    (m) =>
+      m.task === t.id &&
+      m.from === t.worker &&
+      m.kind === 'question' &&
+      m.state !== 'acted' &&
+      !m.dismissed,
+  )
   const deps = p.tasks.filter((v) => t.deps.includes(v.id) && v.parent !== t.id)
   const checking = t.checkRuns?.at(-1)?.status === 'running'
   const turn = byId(p, t.worker)?.run
@@ -663,7 +674,17 @@ export function TaskPanel() {
             <ChevronRight size={14} />
           </button>
         )}
-        {t.status === 'queued' && (
+        {action && (
+          <button className="rd-row rd-callout" onClick={() => open(action.panel)}>
+            <CircleAlert size={15} />
+            <span className="rd-fill rd-stack rd-tight">
+              <span className="rd-name">{action.label}</span>
+              <span>{action.hint}</span>
+            </span>
+            <ChevronRight size={14} />
+          </button>
+        )}
+        {t.status === 'queued' && !gate && (
           <div className="rd-inline rd-wrap rd-box">
             <Clock3 size={15} />
             <span className="rd-fill">
@@ -708,7 +729,7 @@ export function TaskPanel() {
             }
           />
         )}
-        {(t.waitReason || (t.status === 'waiting' && !!t.codeDeps?.length)) && (
+        {(t.waitReason || (!gate && t.status === 'waiting' && !!t.codeDeps?.length)) && (
           <div className="rd-box rd-callout">
             <span className="rd-name rd-inline">
               <Clock3 size={15} />
@@ -732,13 +753,6 @@ export function TaskPanel() {
               </>
             )}
           </div>
-        )}
-        {needs && (
-          <button className="rd-row rd-callout" onClick={() => open({ kind: 'issue', id: needs.id })}>
-            <CircleAlert size={15} />
-            <span className="rd-fill">{needs.title}</span>
-            <ChevronRight size={14} />
-          </button>
         )}
         <Reference evidence={t.evidence} />
         {t.context && <Block label="Context" text={t.context} />}

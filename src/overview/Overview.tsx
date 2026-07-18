@@ -23,7 +23,7 @@ import { visitTime } from '../attention/signals.mjs'
 import { by, elapsed } from '../model'
 import { ProjectRecap } from '../recap/ProjectRecap'
 import type { Project } from '../types'
-import { assignments, capacity, decisionRows, missionProgress, type Row } from './summary.mjs'
+import { assignments, capacity, decisionRows, missionProgress, reviewActivity, type Row } from './summary.mjs'
 import { workSignals } from './waits.mjs'
 import './overview.css'
 
@@ -221,17 +221,6 @@ function ProjectSummary({ p, go, nav, signals }: Omit<Props, 'projects'> & { p: 
   )
 }
 
-const reviewKinds = new Set([
-  'decision',
-  'handoff',
-  'issue',
-  'warning',
-  'note',
-  'task',
-  'question',
-  'mission',
-])
-
 function Activity({ projects, go, storageKey }: Pick<Props, 'projects' | 'go'> & { storageKey: string }) {
   const [cutoff, setCutoff] = useState(() => {
     try {
@@ -242,9 +231,7 @@ function Activity({ projects, go, storageKey }: Pick<Props, 'projects' | 'go'> &
   })
   const [temporary, setTemporary] = useState(false)
   const [expanded, setExpanded] = useState(false)
-  const updates = projects
-    .flatMap((p) => p.events.filter((e) => e.at > cutoff && reviewKinds.has(e.kind)).map((e) => ({ p, e })))
-    .sort((a, b) => b.e.at - a.e.at)
+  const updates = reviewActivity(projects, cutoff)
   function mark() {
     const at = Math.min(Date.now(), updates[0].e.at)
     try {

@@ -175,6 +175,7 @@ export type Note = {
   sources?: { worker: string; issue: string; source: string }[]
 }
 export type Log = {
+  usage?: { action: 'hold' | 'usageLimits' | 'usageRenew' | 'usageMissionIncrease'; root?: string }
   id: string
   worker?: string
   kind: string

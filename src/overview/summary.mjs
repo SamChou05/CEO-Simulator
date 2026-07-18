@@ -1,9 +1,48 @@
+import { budgetHolds, isBudgetWarning } from '../attention/catchup.mjs'
 import { decisionGroups, impactedTasks } from '../attention/decisions.mjs'
 import { isPermission } from '../attention/signals.mjs'
 
 /** @typedef {import('./waits.mjs').Project} Project */
 /** @typedef {import('../types').Task} Task */
 /** @typedef {import('./waits.mjs').WorkSignal & {affected?:Task[], impact?:Task[]}} Row */
+
+const reviewKinds = new Set([
+  'decision',
+  'handoff',
+  'issue',
+  'warning',
+  'note',
+  'task',
+  'question',
+  'mission',
+])
+
+/** @param {import('../types').Log} event */
+function reviewable(event) {
+  if (event.kind !== 'settings') return reviewKinds.has(event.kind)
+  if (event.usage) return ['usageLimits', 'usageRenew', 'usageMissionIncrease'].includes(event.usage.action)
+  // Older settings events only recorded the outcome as text.
+  return (
+    event.text.startsWith('Raised the mission limit for “') ||
+    event.text.startsWith('Renewed the turn budget for ') ||
+    event.text === 'Updated project turn limits'
+  )
+}
+
+/** @param {Project[]} projects @param {number} cutoff */
+export function reviewActivity(projects, cutoff = 0) {
+  return projects
+    .flatMap((p) => {
+      const current = new Set(budgetHolds(p).values())
+      return p.events
+        .filter((e) => e.at > cutoff && reviewable(e))
+        .map((e) => ({
+          p,
+          e: isBudgetWarning(e) && !current.has(e) ? { ...e, text: 'Past budget hold' } : e,
+        }))
+    })
+    .sort((a, b) => b.e.at - a.e.at)
+}
 
 /** @type {Record<string, string>} */
 const kinds = {
