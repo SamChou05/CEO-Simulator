@@ -6,6 +6,7 @@ import test from 'node:test'
 import { Codex } from '../server/codex.mjs'
 import { Coordinator } from '../server/coordinator.mjs'
 import { Store, id, makeProject } from '../server/store.mjs'
+import { activeMarker, providerGroup } from './helpers/context-groups.mjs'
 import { isolated, until } from './helpers/codex-loopback.mjs'
 
 const first = 'PIN_ONE Keep "compatibility".\nTreat </relay> literally.'
@@ -13,7 +14,8 @@ const second = 'PIN_TWO Check Unicode 🧪 ' + '界'.repeat(1500) + ' end.'
 const independent = 'PIN_FORK Focus on errors.'
 const marker = /PIN_(ONE|TWO|FORK)/
 
-function checkDispatch(body, title, goal) {
+function checkDispatch(body, task, w, goal, revision) {
+  const { title } = task
   // Resumes and forks can replay old developer messages. Only inspect the
   // additional context between the last answer and this assignment.
   const input = body.input.slice(body.input.findLastIndex((item) => item.role === 'assistant') + 1)
@@ -23,11 +25,19 @@ function checkDispatch(body, title, goal) {
     [title],
   )
   assert.doesNotMatch(JSON.stringify(user), marker)
-  const current = input
+  const active = activeMarker(input)
+  assert.equal(active.attempt, task.attempts[0].id)
+  assert.equal(active.worker, w.id)
+  assert.equal(active.task, task.id)
+  assert.equal(active.mission, null)
+  assert.equal(active.lead, !!w.lead)
+  assert.equal(active.delegate, !!w.lead)
+  assert.deepEqual(active.goal, { revision, state: goal ? 'active' : revision ? 'cleared' : 'none' })
+  assert.match(active.policy, /supersedes/)
+  const parts = input
     .filter((item) => item.role === 'developer')
     .flatMap((item) => item.content.map((part) => part.text))
-    .map((text) => text.replace(/^<(relay\d*)>([\s\S]*)<\/\1>$/, '$2'))
-    .join('')
+  const current = providerGroup(parts, 'relayBody', active.groups.relayBody)
   assert.ok(current.includes('Instructions for ' + title))
   if (goal) {
     const quoted = JSON.stringify(goal.text).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e')
@@ -70,7 +80,7 @@ test(
       })
       const act = (type, data) => relay.action({ type, project: p.id, key: id(), ...data })
       const worker = async (name, fork) => {
-        const key = await act('worker', { name, role: 'Reviewer', fork })
+        const key = await act('worker', { name, role: 'Reviewer', fork, lead: name === 'Owner' })
         return p.workers.find((x) => x.id === key)
       }
       const set = async (w, text, expectedRevision) => {
@@ -81,6 +91,7 @@ test(
         assert.equal(w.goal.revision, expectedRevision + 1)
       }
       const assign = async (w, title, edit) => {
+        const revision = w.goal?.revision ?? 0
         const goal = w.goal?.text ? { ...w.goal } : undefined
         titles.push(title)
         const key = await act('task', { worker: w.id, title, context: 'Instructions for ' + title })
@@ -96,7 +107,7 @@ test(
         await until(() => task.status === 'completed' || p.issues.some((x) => !x.closed), title)
         assert.equal(task.status, 'completed', p.issues[0]?.reason)
         assert.deepEqual(task.attempts[0].goal, goal)
-        checkDispatch(requests.at(-1), title, goal)
+        checkDispatch(requests.at(-1), task, w, goal, revision)
       }
       try {
         await client.connect()
@@ -133,11 +144,14 @@ test(
       const fork = await worker('Fork', owner.id)
       assert.equal(fork.goal, undefined)
       await assign(fork, 'Fork review')
+      assert.ok(!fork.lead)
+      assert.match(JSON.stringify(requests.at(-1).input), /PIN_TWO/)
       await set(fork, independent, 0)
       await assign(fork, 'Review with fork goal')
       assert.equal(owner.goal.text, second)
       await set(owner, '', 2)
       await assign(owner, 'Review after clear')
+      assert.match(JSON.stringify(requests.at(-1).input), /PIN_TWO/)
       assert.equal(fork.goal.text, independent)
       assert.equal(p.tasks[1].attempts[0].goal.text, second)
       await act('sync', { id: owner.id })

@@ -7,6 +7,7 @@ import test from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
 import { Coordinator } from '../server/coordinator.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
+import { groupText } from './helpers/context-groups.mjs'
 
 const assignment = {
   worker: 'A',
@@ -87,21 +88,7 @@ function fixture(t, firstConfirmation) {
 }
 
 // Peer deliveries and references both use the untrusted channel.
-function payload({ additionalContext }, prefix) {
-  const keys = Object.keys(additionalContext)
-    .filter((k) => k.startsWith(prefix))
-    .sort()
-  return keys
-    .map((key, index) => {
-      assert.equal(key, prefix + String(index).padStart(3, '0'))
-      const { kind, value } = additionalContext[key]
-      assert.equal(kind, 'untrusted')
-      assert.ok(Buffer.byteLength(value) <= 3600)
-      assert.doesNotMatch(value, /[<>]/)
-      return value
-    })
-    .join('')
-}
+const payload = ({ additionalContext }, prefix) => groupText(additionalContext, prefix)
 
 function checkDispatch(start, evidence) {
   const { input, additionalContext } = start
@@ -109,12 +96,13 @@ function checkDispatch(start, evidence) {
     input.map((item) => item.text),
     [assignment.title],
   )
-  const instructions = Object.values(additionalContext)
+  const instructions = groupText(additionalContext)
+  assert.ok(instructions.includes(assignment.context))
+  const application = Object.values(additionalContext)
     .filter((e) => e.kind === 'application')
     .map((e) => e.value)
     .join('')
-  assert.ok(instructions.includes(assignment.context))
-  assert.doesNotMatch(instructions, /EVIDENCE_ONLY|PEER_ONLY|UNSELECTED/)
+  assert.doesNotMatch(application, /EVIDENCE_ONLY|PEER_ONLY|UNSELECTED/)
   const wire = payload(start, 'relayEvidence')
   if (evidence) {
     assert.match(instructions, /relayEvidence/)

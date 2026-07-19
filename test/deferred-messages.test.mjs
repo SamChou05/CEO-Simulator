@@ -6,6 +6,7 @@ import { setImmediate as flush } from 'node:timers/promises'
 import { Coordinator } from '../server/coordinator.mjs'
 import { tools } from '../server/codex.mjs'
 import { Store, makeProject, id } from '../server/store.mjs'
+import { groupText } from './helpers/context-groups.mjs'
 
 const context = (turn) =>
   Object.values(turn.additionalContext)
@@ -497,4 +498,32 @@ test('peer references stay outside the developer prompt and user instructions', 
   assert.doesNotMatch(data, /<|>/)
   assert.deepEqual(JSON.parse(data), [{ id, kind: 'message', from: 'You', text, files: '', remaining: '' }])
   assert.ok(entries.every((x) => Buffer.byteLength(x.value) <= 3600))
+})
+
+test('oversized context fails before reserving deferred messages or submitting a turn', async (t) => {
+  const f = fixture(t)
+  const key = await f.send()
+  await f.act('task', { worker: 'B', title: 'Review', context: 'x'.repeat(127 * 3600) })
+  assert.equal(f.starts.length, 0)
+  assert.match(f.p.issues[0].reason, /context is too large/)
+  assert.equal(f.message(key).state, 'sent')
+  assert.equal(f.message(key).attempt, undefined)
+  assert.equal(f.p.tasks[0].attempts[0].deferred, undefined)
+})
+
+test('only the compacted worker refreshes source names and no automatic turn starts', async (t) => {
+  const f = fixture(t)
+  f.client.emit('event', {
+    method: 'item/completed',
+    params: { threadId: 'B', item: { type: 'contextCompaction' } },
+  })
+  assert.equal(f.starts.length, 0)
+  await f.send()
+  await f.assign('C')
+  await f.assign('B')
+  assert.equal(f.starts.length, 2)
+  assert.ok(groupText(f.starts[0].additionalContext))
+  const entries = f.starts[1].additionalContext
+  assert.ok(groupText(entries, 'relayBody', 1))
+  assert.equal(JSON.parse(groupText(entries, 'relayDeferred', 1))[0].text, 'Use profileId')
 })

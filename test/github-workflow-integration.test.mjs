@@ -9,6 +9,7 @@ import { Coordinator } from '../server/coordinator.mjs'
 import { githubAction } from '../server/github/index.mjs'
 import { reviewMissionSource } from '../server/github/mission-source.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
+import { groupText } from './helpers/context-groups.mjs'
 
 const repo = 'Orchard/Garden'
 const pr = { repo, kind: 'pr', number: 42 }
@@ -272,9 +273,12 @@ test('GitHub workflows use the verified item, a single stage and the reviewed sc
     await flush()
     assert.equal(starts.length, 2)
     assert.equal(starts[1].threadId, 'bea')
-    const { relayEvidence000: evidence, ...other } = starts[1].additionalContext
-    assert.equal(evidence.kind, 'untrusted')
-    assert.deepEqual(JSON.parse(evidence.value), [{ id: 'E1', ...check.evidence }])
+    const { additionalContext } = starts[1]
+    const evidence = groupText(additionalContext, 'relayEvidence')
+    assert.deepEqual(JSON.parse(evidence), [{ id: 'E1', ...check.evidence }])
+    const other = Object.fromEntries(
+      Object.entries(additionalContext).filter(([key]) => !key.startsWith('relayEvidence')),
+    )
     assert.ok(!JSON.stringify([starts[0], other, starts[1].input]).includes(url))
     assert.ok(!JSON.stringify(starts).includes(remoteText))
   })

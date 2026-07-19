@@ -8,6 +8,7 @@ import test from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
 import { Coordinator } from '../server/coordinator.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
+import { groupText } from './helpers/context-groups.mjs'
 
 const sender = 'source-worker'
 const recipient = 'review-worker'
@@ -298,17 +299,17 @@ test('an archived sender’s historical reply dispatches only the reviewed excer
     start.input.map((x) => x.text),
     [assignment.title],
   )
-  const { relayEvidence000: wire, ...instructions } = start.additionalContext
-  assert.equal(wire.kind, 'untrusted')
-  assert.doesNotMatch(wire.value, /[<>]/)
-  assert.deepEqual(JSON.parse(wire.value), [{ id: 'E1', kind: 'reply', text: excerpt, edited: false }])
-  assert.ok(Object.values(instructions).every((entry) => entry.kind === 'application'))
-  const context = Object.values(instructions)
-    .map((e) => e.value)
-    .join('')
+  const wire = groupText(start.additionalContext, 'relayEvidence')
+  assert.doesNotMatch(wire, /[<>]/)
+  assert.deepEqual(JSON.parse(wire), [{ id: 'E1', kind: 'reply', text: excerpt, edited: false }])
+  const instructions = Object.entries(start.additionalContext).filter(
+    ([key]) => !key.startsWith('relayEvidence'),
+  )
+  assert.ok(instructions.every(([, entry]) => entry.kind === 'application'))
+  const context = groupText(start.additionalContext)
   assert.match(context, /RECIPIENT_INSTRUCTIONS/)
   assert.match(context, /AUTHORED_GUIDANCE/)
-  assert.doesNotMatch(context, /SELECTED_ONLY/)
+  assert.doesNotMatch(instructions.map(([, entry]) => entry.value).join(''), /SELECTED_ONLY/)
   const chat = structuredClone(f.live(recipient).chat)
   await f.finish(recipient)
   await f.act('sync', { id: recipient })

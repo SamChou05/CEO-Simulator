@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { Coordinator } from '../server/coordinator.mjs'
 import { makeProject, id, Store } from '../server/store.mjs'
 import { temporaryRepository } from './temporary-repository.mjs'
+import { groupText } from './helpers/context-groups.mjs'
 
 // Never call a live model in these tests. Complete each turn explicitly so
 // notification ordering, disconnects and concurrent delivery are reproducible.
@@ -119,7 +120,7 @@ test('stable queue, persisted action identity, dependencies and role assignments
   assert.equal(next.status, 'working')
   assert.equal(client.count('thread/start'), 2)
   const params = client.calls.filter((x) => x.method === 'turn/start').at(-1).params
-  assert.match(params.additionalContext.relay.value, /Use \/session/)
+  assert.match(groupText(params.additionalContext), /Use \/session/)
   client.finish(a)
   client.finish(b)
   assert.equal(await action('task', payload), key)
@@ -550,10 +551,12 @@ test('model, effort and private instructions apply per worker and can revert to 
   assert.equal(t2.review, false)
   assert.equal(turns()[0].model, 'specialist')
   assert.equal(turns()[0].effort, 'low')
-  assert.match(turns()[0].additionalContext.relay.value, /Check schema compatibility/)
+  assert.match(groupText(turns()[0].additionalContext), /Check schema compatibility/)
   assert.equal(turns()[1].model, 'primary')
   assert.equal(turns()[1].effort, 'high')
-  assert.doesNotMatch(turns()[1].additionalContext.relay.value, /Check schema compatibility/)
+  const otherContext = groupText(turns()[1].additionalContext)
+  assert.ok(otherContext)
+  assert.doesNotMatch(otherContext, /Check schema compatibility/)
   client.finish(a)
   assert.equal(t1.status, 'blocked')
   await action('resolve', { id: p.issues[0].id, answer: 'Accept result' })
@@ -571,7 +574,9 @@ test('model, effort and private instructions apply per worker and can revert to 
   await flush()
   assert.equal(turns().at(-1).model, 'primary')
   assert.equal(turns().at(-1).effort, 'high')
-  assert.doesNotMatch(turns().at(-1).additionalContext.relay.value, /Check schema compatibility/)
+  const resetContext = groupText(turns().at(-1).additionalContext)
+  assert.ok(resetContext)
+  assert.doesNotMatch(resetContext, /Check schema compatibility/)
   assert.equal(p.tasks.at(-1).review, true)
   await assert.rejects(action('limits', { workerLimit: 3, model: 'missing' }))
   await assert.rejects(action('worker', { name: 'X', role: 'Review', model: 'specialist', effort: 'high' }))

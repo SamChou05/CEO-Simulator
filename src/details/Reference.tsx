@@ -92,7 +92,8 @@ function ReplyCitation({ evidence }: { evidence: ReplyEvidence }) {
 export function ReferenceEditor({
   evidence,
   onChange,
-}: Props & { onChange: (value: TaskEvidence | null) => void }) {
+  disabled = false,
+}: Props & { onChange: (value: TaskEvidence | null) => void; disabled?: boolean }) {
   const id = useId()
   if (evidence == null) return null
   const error = referenceError(evidence)
@@ -110,6 +111,7 @@ export function ReferenceEditor({
           type="button"
           className="rd-link"
           aria-label="Remove reference"
+          disabled={disabled}
           onClick={() => onChange(null)}
         >
           Remove
@@ -120,6 +122,7 @@ export function ReferenceEditor({
         name="evidence"
         rows={4}
         spellCheck={false}
+        disabled={disabled}
         readOnly={reply}
         aria-describedby={id + '-source ' + id + '-hint' + (error ? ' ' + id + '-error' : '')}
         aria-invalid={!!error}

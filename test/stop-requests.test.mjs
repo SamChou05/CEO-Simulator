@@ -4,6 +4,7 @@ import test from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
 import { Coordinator } from '../server/coordinator.mjs'
 import { Store, id, makeProject } from '../server/store.mjs'
+import { groupText } from './helpers/context-groups.mjs'
 
 function fixture(t) {
   const db = new Store(':memory:')
@@ -159,7 +160,7 @@ test('after a child cancellation the lead still reviews remaining results before
     starts.map((x) => x.threadId),
     ['A', 'B', 'C', 'A'],
   )
-  const context = starts.at(-1).additionalContext.relay.value
+  const context = groupText(starts.at(-1).additionalContext)
   assert.match(context, /Cancelled by developer/)
   assert.match(context, /Result from C/)
   await finish('A')
@@ -188,7 +189,7 @@ test('overlap Wait retains a delegated cancellation while waiting on the active 
   assert.equal(lead.status, 'waiting')
   await finish('C')
   assert.equal(lead.status, 'working')
-  const context = starts.at(-1).additionalContext.relay.value
+  const context = groupText(starts.at(-1).additionalContext)
   assert.match(context, /Cancelled by developer/)
   assert.match(context, /Result from C/)
   await finish('A')
@@ -210,7 +211,7 @@ test('editing a review cannot trigger an early or duplicate review by dropping d
   await finish('A')
   assert.equal(p.tasks[0].status, 'completed')
   assert.equal(starts.length, 3)
-  assert.match(starts[2].additionalContext.relay.value, /Result from B/)
+  assert.match(groupText(starts[2].additionalContext), /Result from B/)
 })
 
 test('editing or skipping other cancelled work cannot silently remove a retained child code gate', async (t) => {
