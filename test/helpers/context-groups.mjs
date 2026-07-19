@@ -56,6 +56,11 @@ export function activeMarker(input) {
   assert.equal(markers.length, 1)
   assert.ok(markers[0].endsWith('</relayActive>'))
   const active = JSON.parse(markers[0].slice('<relayActive>'.length, -'</relayActive>'.length))
-  assert.deepEqual(Object.keys(active.groups).sort(), ['relayBody', 'relayDeferred', 'relayEvidence'])
+  assert.deepEqual(Object.keys(active.groups).sort(), [
+    'relayBody',
+    'relayDeferred',
+    'relayEvidence',
+    'relayResults',
+  ])
   return active
 }

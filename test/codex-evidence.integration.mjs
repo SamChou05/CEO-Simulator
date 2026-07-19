@@ -182,7 +182,9 @@ test(
       ids.push(message)
       const evidence = reference(tail)
       const { groups, users } = await assign('Review ' + tail, evidence)
-      for (const [channel, ref] of Object.entries(groups)) {
+      const { relayResults, ...present } = groups
+      assert.equal(relayResults, null)
+      for (const [channel, ref] of Object.entries(present)) {
         assert.ok(ref.parts >= 2)
         assert.notEqual(ref.id, previous?.[channel].id)
       }

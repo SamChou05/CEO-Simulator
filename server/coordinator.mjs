@@ -7,7 +7,6 @@ import {
   short,
   checkout,
   locationOf,
-  sameCheckout,
   brief,
   team,
   messageText,
@@ -34,7 +33,9 @@ import { claimPeerSteer, peerGuardIssues, prunePeerGuards, resolvePeerGuard } fr
 import { launchMission, declineProposal } from './missions/index.mjs'
 import { parseProposal } from './missions/proposals.mjs'
 import { Planning } from './missions/planning.mjs'
+import { commitDelegation, requestDelegation } from './delegation.mjs'
 import {
+  isChildReview,
   owner,
   revisedDeps,
   schedule,
@@ -44,6 +45,13 @@ import {
   waitForChildren,
   waiting,
 } from './scheduling.mjs'
+import {
+  cancelledPrerequisite,
+  delegatedWait,
+  editingPeer,
+  overlapOwner,
+  pathList,
+} from './delegation-scope.mjs'
 import { resolveTurnSettings } from './turn-settings.mjs'
 import { applyTaskStop, beginStop, checkStopTarget, clearStop, rollbackStop } from './stop.mjs'
 import { checkAssignmentVersion } from './assignment-version.mjs'
@@ -80,6 +88,8 @@ import { homedir } from 'node:os'
 
 const active = (p, key) => p.tasks.find((t) => t.worker === key && ['working', 'blocked'].includes(t.status))
 const open = (p, key) => p.issues.find((i) => i.worker === key && !i.closed)
+const reviewDenied = 'Finish reviewing delegated results without delegating more work.'
+const reviewing = (p, w) => isChildReview(p, w.run?.task && p.tasks.find((t) => t.id === w.run.task))
 function checkResume(t, a) {
   checkAssignmentVersion(t, a)
   check(['interrupted', 'failed'].includes(t.status), 'Choose an interrupted or failed assignment')
@@ -88,12 +98,6 @@ function checkResume(t, a) {
     'This task has a newer attempt. Review it before resuming.',
   )
 }
-const pathList = (s) =>
-  String(s || '')
-    .split(/[,\n]/)
-    .map((v) => v.trim().replace(/^\.\//, '').replace(/\/$/, ''))
-    .filter(Boolean)
-const overlaps = (a, b) => a === b || a.startsWith(b + '/') || b.startsWith(a + '/')
 
 function repository(path) {
   const location = resolve(required(path, 'Repository path').replace(/^~(?=\/|$)/, homedir()))
@@ -122,7 +126,7 @@ export class Coordinator {
     store,
     client,
     changed = () => {},
-    { worktreeRoot, observeCheckout = observe, terminalBusy } = {},
+    { worktreeRoot, observeCheckout = observe, terminalBusy, prepareWorktree = createWorktree } = {},
   ) {
     this.store = store
     this.client = client
@@ -138,6 +142,7 @@ export class Coordinator {
     this.planning = new Planning()
     this.inflight = new Map()
     this.worktreeRoot = worktreeRoot
+    this.prepareWorktree = prepareWorktree
     this.observeCheckout = observeCheckout
     this.preparing = new Map()
     this.pendingTools = new Map()
@@ -203,10 +208,17 @@ export class Coordinator {
       models: this.client.models,
       defaultModel: this.client.accountDefault,
       projects: this.projects.map((p) =>
-        presentProject(p, {
-          models: this.client.models,
-          defaultModel: this.client.accountDefault,
-        }),
+        presentProject(
+          p,
+          {
+            models: this.client.models,
+            defaultModel: this.client.accountDefault,
+          },
+          (w) =>
+            (p.demo || (this.client.online && this.client.signedIn)) &&
+            !this.archiving.has(w) &&
+            !this.checks.busy(checkout(p, w)),
+        ),
       ),
     }
   }
@@ -261,12 +273,14 @@ export class Coordinator {
   fail(p, w, reason, status = 'failed') {
     const r = w.run
     if (!r) return
+    let releasedDelegation = false
     clearStop(r)
     this.patches.delete(w)
     this.loaded.delete(w.codex)
     this.expireRequests(w)
     if (r.task) {
       const t = task(p, r.task)
+      releasedDelegation = !!t.files && (!!t.parent || p.tasks.some((x) => x.parent === t.id))
       // Disconnect can win the race with bind/checkout observation. Record
       // the reserved attempt so an older Resume cannot release this one.
       // No turn was submitted, so do not reserve usage or invent a turn ID.
@@ -305,7 +319,8 @@ export class Coordinator {
     p.issues.unshift(i)
     this.escalateUnanswered(p, w, r)
     this.log(p, w.id, 'issue', i.title, i.id, reason)
-    if ((r.checking || hasUsageLimits(p)) && this.client.online) queueMicrotask(() => this.pump(p))
+    if ((releasedDelegation || r.checking || hasUsageLimits(p)) && this.client.online)
+      queueMicrotask(() => this.pump(p))
   }
   repairReplies(p, candidates) {
     const retired = retireStaleReplies(p, candidates)
@@ -531,15 +546,7 @@ export class Coordinator {
       }
       if (active(p, w.id)) continue
       // Escalate a cancelled prerequisite without interrupting unrelated work.
-      const stuck = p.tasks.find(
-        (x) =>
-          x.worker === w.id &&
-          x.status === 'waiting' &&
-          x.deps.some((k) => {
-            const d = task(p, k)
-            return d.status === 'cancelled' && d.parent !== x.id
-          }),
-      )
+      const stuck = p.tasks.find((x) => x.worker === w.id && cancelledPrerequisite(x, (key) => task(p, key)))
       if (stuck && !m) {
         const cancelled = stuck.deps
           .map((k) => task(p, k))
@@ -570,18 +577,9 @@ export class Coordinator {
         : p.tasks.find((x) => x.worker === w.id && x.status === 'queued')
       if (!delivery && (!t || blockedByQuestion(p, t))) continue
       if (!p.demo && (!this.client.online || !this.client.signedIn)) continue
-      if (t?.files && !t.allowOverlap) {
-        const targets = pathList(t.files)
-        const other = p.tasks.find((x) => {
-          if (x.worker === w.id || x.id === t.parent || !x.files) return false
-          const peer = owner(p, x.worker)
-          const checking = peer.run?.checking && peer.run.task === x.id
-          if (!checking && !['working', 'blocked'].includes(x.status)) return false
-          return (
-            checkout(p, peer) === checkout(p, w) &&
-            pathList(x.files).some((a) => targets.some((b) => overlaps(a, b)))
-          )
-        })
+      if (t?.files) {
+        if (delegatedWait(p, w, t)) continue
+        const other = overlapOwner(p, w, t)
         // Verification reserves a scope before the turn starts. Leave the
         // other task queued until the check confirms or releases ownership.
         if (other?.status === 'waiting') continue
@@ -687,6 +685,7 @@ export class Coordinator {
         !this.client.signedIn ||
         messages.some((item) => item.dismissed) ||
         (t?.decisionRefs?.length && decisionWaitReason(p, t)) ||
+        delegatedWait(p, w, t) ||
         !canStartTurn(p, w)
       )
         return this.deferStart(p, w, t, messages)
@@ -816,14 +815,14 @@ export class Coordinator {
       (p.workerLimit || 0) - p.workers.filter((w) => !w.archived).length - (this.preparing.get(p)?.size || 0),
     )
   }
-  agent(p, w, tool, a, request) {
+  agent(p, w, tool, a, request, ticket) {
     check(!w.run?.stop, 'This turn is stopping.')
     const planning = w.run?.planning
     check(!planning || tool === 'relay_team', 'Only relay_team is available while drafting a mission.')
     if (tool === 'relay_team')
       return {
         team: team(p, planning),
-        newWorkerSlots: !planning && w.lead ? this.slots(p) : 0,
+        newWorkerSlots: !planning && w.lead && w.run?.task && !reviewing(p, w) ? this.slots(p) : 0,
         brief: brief(p),
         findings: p.notes
           .filter((n) => !n.withdrawn)
@@ -866,6 +865,22 @@ export class Coordinator {
     if (tool === 'relay_delegate') {
       check(w.lead && w.run?.task, 'Only the lead can delegate during an assignment')
       const run = w.run
+      // Imported threads can request a final-line action inside finish(). A
+      // regular tool call still pending when its turn ends has no such grant.
+      const finalLine = w.imported && run.finishing && request == null
+      const authorize = () => {
+        check(
+          w.run === run && !run.stop && (!run.finishing || finalLine) && w.lead && !w.archived,
+          'Delegation is no longer active',
+        )
+        const parent = task(p, run.task)
+        check(!isChildReview(p, parent), reviewDenied)
+        check(
+          parent.worker === w.id && parent.status === 'working' && !parent.planOnly,
+          'Choose an active lead assignment',
+        )
+      }
+      authorize()
       const name = required(a.to, 'Recipient')
       const goal = required(a.goal, 'Goal')
       check(
@@ -873,17 +888,20 @@ export class Coordinator {
         'requireCode must be a boolean',
       )
       if (a.requireCode) required(a.after, 'Prerequisite task ID')
-      const deps = validateDeps(p, a.after ? [a.after] : [], w.run.task)
+      const deps = validateDeps(p, a.after ? [a.after] : [], run.task)
       const codeDeps = codeDependencies(p, deps, a.requireCode ? deps : [])
-      const delegate = (target) => {
-        check(w.run === run && !run.stop && w.lead, 'Delegation is no longer active')
+      const delegate = (target, fresh = false) => {
         check(target !== w, 'Delegate to another thread')
+        check(!this.archiving.has(target), 'Choose an active thread')
         check(
           !p.tasks.some((t) => t.worker === target.id && !terminal(t) && t.title === goal),
           'Already assigned',
         )
-        return {
-          task: this.createTask(p, {
+        return commitDelegation(
+          this,
+          p,
+          target,
+          {
             worker: target.id,
             title: goal,
             context: a.context,
@@ -891,18 +909,25 @@ export class Coordinator {
             files: a.files,
             deps,
             codeDeps,
-            parent: w.run.task,
-          }),
-          worker: target.name,
-          checkout: locationOf(p, target),
-        }
+            parent: run.task,
+          },
+          fresh,
+          ticket,
+        )
       }
-      const target = p.workers.find((x) => !x.archived && x.name.toLowerCase() === name.toLowerCase())
-      if (target) return delegate(target)
+      const targets = p.workers.filter((x) => !x.archived && x.name.toLowerCase() === name.toLowerCase())
+      check(targets.length <= 1, 'Choose an unambiguous worker name.')
+      if (targets.length) return delegate(targets[0])
       check(this.slots(p) > 0, 'Choose an existing worker. There are no authorized slots for a new worker.')
-      const role = required(a.role, 'New worker role')
-      if (p.isolated && !p.demo) return this.isolatedWorker(p, { name, role }).then(delegate)
-      return delegate(this.addWorker(p, { name, role }))
+      const fields = { name, role: required(a.role, 'New worker role') }
+      const register = (worktree) => {
+        authorize()
+        // This request reserved a slot. Recheck the latest capacity, name
+        // and prerequisite graph before committing either object.
+        check(p.workers.filter((x) => !x.archived).length < p.workerLimit, 'No worker slot remains.')
+        return delegate(this.newWorker(p, fields, worktree), true)
+      }
+      return p.isolated && !p.demo ? this.isolatedWorker(p, fields, register) : register()
     }
     throw new Error('Unsupported Relay tool')
   }
@@ -957,17 +982,19 @@ export class Coordinator {
         return respond(toolResult('Only relay_team is available during planning.', false))
     }
     if (method === 'item/tool/call') {
-      const op = 'tool:' + w.id + ':' + q.callId
-      const pendingKey = JSON.stringify([p.id, op])
+      // A saved or in-flight delegation receipt cannot grant review authority.
+      // Preserve ordinary retries, but refresh roster and slot data per turn.
+      if (q.tool === 'relay_delegate') {
+        if (reviewing(p, w)) return respond(toolResult(reviewDenied, false))
+        return requestDelegation(this, p, w, q, request)
+      }
+      const op =
+        q.tool === 'relay_team'
+          ? 'team:' + JSON.stringify([w.id, w.run.key, q.callId])
+          : 'tool:' + w.id + ':' + q.callId
       if (p.calls[op]) return respond(p.calls[op])
-      const current = w.run
       try {
-        let result = this.pendingTools.get(pendingKey) || this.agent(p, w, q.tool, q.arguments, request)
-        if (result instanceof Promise) {
-          this.pendingTools.set(pendingKey, result)
-          result = await result
-          if (current !== w.run) return
-        }
+        const result = this.agent(p, w, q.tool, q.arguments, request)
         if (result === null) {
           p.issues.find((i) => i.request === request).op = op
           this.save(p)
@@ -977,9 +1004,7 @@ export class Coordinator {
         this.save(p)
         return respond(p.calls[op])
       } catch (err) {
-        if (current === w.run) return respond(toolResult(err.message, false))
-      } finally {
-        this.pendingTools.delete(pendingKey)
+        return respond(toolResult(err.message, false))
       }
     }
     if (method === 'item/tool/requestUserInput') {
@@ -1046,6 +1071,8 @@ export class Coordinator {
     const r = w.run
     if (r.turn && (q.turnId || q.turn?.id) && r.turn !== (q.turnId || q.turn?.id)) return
     if (method === 'serverRequest/resolved') {
+      for (const ticket of this.pendingTools.values())
+        if (ticket.run === r && ticket.requests.delete(q.requestId)) return
       const live = this.requests.get(q.requestId)
       if (!live || live.w !== w || live.run !== r || live.turn !== r.turn) return
       this.requests.delete(q.requestId)
@@ -1116,13 +1143,7 @@ export class Coordinator {
           const scopes = new Set(pathList(t.files))
           files.forEach((f) => scopes.add(f.replace(checkout(p, w) + '/', '')))
           t.files = [...scopes].join(', ')
-          const peer = p.tasks.find(
-            (x) =>
-              x.worker !== w.id &&
-              sameCheckout(p, w, x.worker) &&
-              x.status === 'working' &&
-              pathList(x.files).some((a) => [...scopes].some((b) => overlaps(a, b))),
-          )
+          const peer = editingPeer(p, w, t, [...scopes], this.accepting)
           if (peer && !t.warned) {
             t.warned = true
             const warning =
@@ -1156,6 +1177,7 @@ export class Coordinator {
     this.expireRequests(w)
     // A request to interrupt is only intent. A successful completion can
     // overtake that RPC. Moving finished work would run it a second time.
+    const stopped = !!r.stop
     if (r.stop && turn.status !== 'interrupted') {
       clearStop(r)
       this.log(p, w.id, 'task', 'The turn ended before it could be interrupted', r.task)
@@ -1186,7 +1208,9 @@ export class Coordinator {
         return this.fail(p, w, 'Could not prepare the mission. ' + err.message)
       }
     }
-    if (w.imported && !r.stop && !r.planning) {
+    // A completed turn can win the stop race. Its final text is still a
+    // result, but no new imported command may begin after the stop request.
+    if (w.imported && !stopped && !r.planning) {
       const line = r.output?.trimEnd().split('\n').at(-1)
       const prefix = 'RELAY_' + r.key + ' '
       if (line?.startsWith(prefix))
@@ -1530,9 +1554,13 @@ export class Coordinator {
       instructions: instructions.trim(),
     }
   }
-  addWorker(p, a, extra = {}) {
+  newWorker(p, a, extra = {}) {
     const w = { ...this.workerFields(p, a), id: a.key || id(), chat: [], ...extra }
     check(!p.workers.some((x) => x.id === w.id), 'Worker already exists')
+    return w
+  }
+  addWorker(p, a, extra) {
+    const w = this.newWorker(p, a, extra)
     if (w.lead) p.workers.forEach((x) => (x.lead = false))
     p.workers.push(w)
     this.log(
@@ -1548,7 +1576,7 @@ export class Coordinator {
     )
     return w
   }
-  async isolatedWorker(p, a) {
+  async isolatedWorker(p, a, register) {
     const fields = this.workerFields(p, a)
     const pending = this.preparing.get(p) || new Set()
     this.preparing.set(p, pending)
@@ -1556,7 +1584,25 @@ export class Coordinator {
     check(!pending.has(name), 'This worktree is already being prepared')
     pending.add(name)
     try {
-      const worktree = await createWorktree(p.cwd, fields.name, this.worktreeRoot)
+      const worktree = await this.prepareWorktree(p.cwd, fields.name, this.worktreeRoot)
+      // Recheck before registering or logging a worker. Keep registration and
+      // delegation synchronous so another turn cannot intervene.
+      try {
+        if (register) return register(worktree)
+      } catch (error) {
+        if (p.workers.some((w) => w.cwd === worktree.cwd)) throw error
+        // Git already created the checkout. Keep its location in project
+        // activity only, with no task or thread link and no tool disclosure.
+        this.log(
+          p,
+          null,
+          'warning',
+          'Isolated worktree left unassigned on branch ' + worktree.branch,
+          undefined,
+          worktree.cwd,
+        )
+        throw error
+      }
       const worker = this.addWorker(p, a, worktree)
       this.log(
         p,

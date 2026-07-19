@@ -140,6 +140,40 @@ test('a rejected interrupt restores live calls, and a successful completion can 
   assert.equal(p.tasks[0].result, 'Result from A')
 })
 
+function checkCancelledReports(entries) {
+  const context = groupText(entries)
+  assert.match(context, /Cancelled by developer/)
+  assert.match(context, /Do not repeat cancelled work/)
+  assert.doesNotMatch(context, /Build B|Result from [BC]/)
+  assert.deepEqual(JSON.parse(groupText(entries, 'relayResults')), [
+    { id: 'R1', source: 'title', text: 'Build B', truncated: false },
+    { id: 'R2', source: 'result', text: 'Result from C', truncated: false },
+  ])
+}
+
+test('a failed child holds review until cancelled, then the lead sees its status and assignment', async (t) => {
+  const { p, act, starts, assign, finish } = fixture(t)
+  const parent = await assign('A')
+  const child = await assign('B', { parent })
+  await finish('A')
+  await finish('B', 'failed')
+  assert.equal(p.tasks[0].status, 'waiting')
+  assert.equal(p.tasks[1].status, 'failed')
+  assert.equal(starts.length, 2)
+  await act('cancel', { id: child })
+  assert.equal(starts.length, 3)
+  const entries = starts[2].additionalContext
+  const context = groupText(entries)
+  assert.match(context, /"status":"cancelled"/)
+  assert.match(context, /"status":"failed"/)
+  assert.doesNotMatch(context, /Build B|Result from B|Turn stopped before completion/)
+  assert.deepEqual(JSON.parse(groupText(entries, 'relayResults')), [
+    { id: 'R1', source: 'title', text: 'Build B', truncated: false },
+  ])
+  await finish('A')
+  assert.equal(p.tasks[0].status, 'completed')
+})
+
 test('after a child cancellation the lead still reviews remaining results before downstream work', async (t) => {
   const { p, starts, act, assign, finish } = fixture(t)
   const parent = await assign('A')
@@ -160,9 +194,7 @@ test('after a child cancellation the lead still reviews remaining results before
     starts.map((x) => x.threadId),
     ['A', 'B', 'C', 'A'],
   )
-  const context = groupText(starts.at(-1).additionalContext)
-  assert.match(context, /Cancelled by developer/)
-  assert.match(context, /Result from C/)
+  checkCancelledReports(starts.at(-1).additionalContext)
   await finish('A')
   assert.equal(p.tasks[0].status, 'completed')
   assert.equal(p.tasks.find((t) => t.id === follow).status, 'working')
@@ -189,9 +221,7 @@ test('overlap Wait retains a delegated cancellation while waiting on the active 
   assert.equal(lead.status, 'waiting')
   await finish('C')
   assert.equal(lead.status, 'working')
-  const context = groupText(starts.at(-1).additionalContext)
-  assert.match(context, /Cancelled by developer/)
-  assert.match(context, /Result from C/)
+  checkCancelledReports(starts.at(-1).additionalContext)
   await finish('A')
   assert.equal(lead.status, 'completed')
   assert.equal(starts.length, 4)
@@ -211,7 +241,8 @@ test('editing a review cannot trigger an early or duplicate review by dropping d
   await finish('A')
   assert.equal(p.tasks[0].status, 'completed')
   assert.equal(starts.length, 3)
-  assert.match(groupText(starts[2].additionalContext), /Result from B/)
+  assert.doesNotMatch(groupText(starts[2].additionalContext), /Result from B/)
+  assert.match(groupText(starts[2].additionalContext, 'relayResults'), /Result from B/)
 })
 
 test('editing or skipping other cancelled work cannot silently remove a retained child code gate', async (t) => {

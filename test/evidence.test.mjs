@@ -151,6 +151,7 @@ test('every key binds the full UTF-8 wire even when only the last Unicode scalar
     ['application', 'relayBody', 'relay'],
     ['untrusted', 'relayDeferred', 'relayDeferred'],
     ['untrusted', 'relayEvidence', 'relayEvidence'],
+    ['untrusted', 'relayResults', 'relayResults'],
   ]) {
     const parts = ['a'.repeat(3599), '🚦'.repeat(900), '終']
     const text = parts.join('')
@@ -176,6 +177,8 @@ test('only fixed reference key prefixes can carry untrusted context', () => {
   for (const [kind, key] of [
     ['application', 'relayBody'],
     ['application', 'relayEvidence'],
+    ['application', 'relayResults'],
+    ['untrusted', 'relayResults000'],
     ['application', 'relayDeferred'],
     ['untrusted', 'relay'],
     ['untrusted', 'relayBody'],

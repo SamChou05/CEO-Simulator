@@ -1,4 +1,5 @@
 import { gateAction, workGate } from '../attention/workGate.mjs'
+import { delegatedWait } from '../attention/delegatedWait.mjs'
 import { isPermission } from '../attention/signals.mjs'
 import { label, live, statuses } from '../model'
 import { deliveryLabel, pendingAssignment } from '../messageDelivery'
@@ -52,6 +53,10 @@ export function waitingForCode(p: Project, t?: Task): boolean {
 }
 
 export function waitHint(p: Project, t?: Task) {
+  if (t?.status === 'queued') {
+    const wait = delegatedWait(p, t)
+    if (wait) return { text: join(wait.text, missionLabels(p)(t.id)), target: wait.panel }
+  }
   if (!t || t.status !== 'waiting') return
   const mission = missionLabels(p)(t.id)
   const gate = workGate(p, t)
@@ -129,7 +134,12 @@ export function connections(p: Project, hidden: string[] = [], scope?: MissionSc
   // Filter by the dependent task. A stage can be waiting on outside work,
   // even on a completed task in another checkout.
   const active = p.tasks.filter((t) => live(t) && (!scope || scope.tasks.has(t.id)))
+  // A lead can wait for a child, or vice versa. Annotate their existing
+  // delegation only for the in-scope waiter, never add a dependency.
+  const shared = new Map<string, NonNullable<ReturnType<typeof delegatedWait>>>()
   for (const t of active) {
+    const wait = delegatedWait(p, t)
+    if (wait) shared.set(t.parent === wait.blocker.id ? t.id : wait.blocker.id, wait)
     const code = waitingForCode(p, t)
     for (const id of t.deps) {
       const pre = tasks.get(id)
@@ -184,15 +194,23 @@ export function connections(p: Project, hidden: string[] = [], scope?: MissionSc
     const parent = t.parent && tasks.get(t.parent)
     if (parent) {
       const review = action(t)
+      const wait = shared.get(t.id)
+      const waiter = wait?.blocker === parent ? t : parent
       add({
         a: parent.worker,
         b: t.worker,
         kind: 'delegation',
         key: 'delegation:' + t.id,
-        heading: agents.get(parent.worker) + ' delegated to ' + agents.get(t.worker),
-        detail: join(t.title, review?.hint),
-        state: join(statuses[t.status], review?.label, mission(t.id)),
-        target: review?.panel || { kind: 'task', id: t.id },
+        heading: wait
+          ? join(agents.get(waiter.worker), wait.text)
+          : agents.get(parent.worker) + ' delegated to ' + agents.get(t.worker),
+        detail: wait ? join(waiter.title, wait.blocker.title, review?.hint) : join(t.title, review?.hint),
+        state: join(
+          wait ? 'Shared files' : statuses[t.status],
+          review?.label,
+          mission(wait ? waiter.id : t.id),
+        ),
+        target: review?.panel || wait?.panel || { kind: 'task', id: t.id },
         priority: review?.priority,
       })
     }
