@@ -141,7 +141,7 @@ test('first visit fits the phone Office, identifies the Inbox scope and retires 
       .waitFor()
     await page.keyboard.press('Escape')
     await page.getByRole('button', { name: /Pip · Waiting for Bolt/ }).press('Enter')
-    await dialog.getByText('Implement session API', { exact: true }).first().waitFor()
+    await dialog.getByText('How long should sessions last?', { exact: true }).first().waitFor()
     await page.keyboard.press('Escape')
     await title('Zoom in').click()
     await title('List').click()

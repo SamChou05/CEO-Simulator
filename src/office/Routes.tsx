@@ -145,7 +145,7 @@ export function ConnectionPicker({ pairs, close, open }: { pairs: Pair[]; close:
     el.showModal()
     return () => el.close()
   }, [])
-  const links = pairs.flatMap((pair) => pair.links)
+  const links = pairs.flatMap((pair) => pair.links).sort((a, b) => (a.priority ?? 2) - (b.priority ?? 2))
   return (
     <dialog
       ref={ref}

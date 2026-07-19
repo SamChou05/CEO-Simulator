@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Bookmark, BookmarkPlus, Pencil, Trash2, X } from 'lucide-react'
 import type { SavedView, ViewFilters, WorkspacePrefs } from './preferences'
+import { sameRuns } from './missions/runSelection'
 import type { Page } from './Work'
 
 type Props = {
@@ -26,7 +27,9 @@ export function SavedViews({ ui, page, current, apply }: Props) {
   )
   const reset = { query: '', agent: '', selection: 'all', filter: page === 'inbox' ? 'Open' : 'All' }
   const same = (v: ViewFilters) =>
+    sameRuns(v.runs, current.runs) &&
     v.agent === current.agent &&
+    v.agentProject === current.agentProject &&
     v.selection === current.selection &&
     v.filter === current.filter &&
     v.query === current.query

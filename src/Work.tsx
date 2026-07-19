@@ -1,5 +1,11 @@
-import { useState, useEffect } from 'react'
-import { arrange, type SavedView, type WorkspacePrefs, type ViewFilters } from './preferences'
+import { useState, useLayoutEffect } from 'react'
+import { arrange, type WorkspacePrefs, type ViewFilters } from './preferences'
+import { RunPicker } from './missions/RunPicker'
+import { runSelection, type RunRef } from './missions/runSelection'
+import { messageTaskIds, missionWork, type MissionScope } from './missions/scope'
+import { taskMissionNames } from './missions/taskMissionNames'
+import { agentFilter } from './AgentFilter'
+import { workGate, gateAction } from './attention/workGate.mjs'
 import { SavedViews } from './SavedViews'
 import { attentionSignals, isPermission } from './attention/signals.mjs'
 import {
@@ -180,6 +186,11 @@ export function Feed({ p, go, nav }: { p: Project; go: Go; nav: Nav }) {
 }
 function waitingOn(p: Project, t: Task) {
   if (!live(t)) return ''
+  const gate = workGate(p, t)
+  if (gate) {
+    const { label, hint } = gateAction(p, gate)
+    return gate.direct ? hint : label + ' · ' + hint
+  }
   if (t.waitReason) return t.waitReason
   const reasons = t.deps.flatMap((key) => {
     const d = p.tasks.find((x) => x.id === key)
@@ -190,10 +201,9 @@ function waitingOn(p: Project, t: Task) {
   for (const m of p.messages)
     if (m.task === t.id && !m.dismissed && m.kind === 'question' && m.state !== 'acted')
       reasons.push(label(p, m.to) + ' · ' + m.text)
-  const blocker = priorityIssue(p.issues.filter((i) => i.task === t.id))
-  return blocker ? blocker.title : reasons.length ? 'Waiting for ' + reasons.join(', ') : ''
+  return reasons.length ? 'Waiting for ' + reasons.join(', ') : ''
 }
-function TaskItem({ p, t, go }: { p: Project; t: Task; go: Go }) {
+function TaskItem({ p, t, go, mission }: { p: Project; t: Task; go: Go; mission?: string }) {
   const why = waitingOn(p, t)
   const parent = t.parent && p.tasks.find((v) => v.id === t.parent)
   const children = p.tasks.filter((v) => v.parent === t.id)
@@ -205,19 +215,24 @@ function TaskItem({ p, t, go }: { p: Project; t: Task; go: Go }) {
       {parent && <CornerDownRight size={15} />}
       <div className="grow">
         <strong>{t.title}</strong>
+        {mission && (
+          <small title={mission}>
+            {p.name} · {mission}
+          </small>
+        )}
         <small>
-          {why ||
-            [
-              p.name,
-              children.length
+          {[
+            !mission && p.name,
+            why ||
+              (children.length
                 ? children.filter((v) => v.status === 'completed').length +
                   ' of ' +
                   children.filter((v) => v.status !== 'cancelled').length +
                   ' subtasks complete'
-                : t.files,
-            ]
-              .filter(Boolean)
-              .join(' · ')}
+                : t.files),
+          ]
+            .filter(Boolean)
+            .join(' · ')}
         </small>
       </div>
       <div className="inline person">
@@ -237,7 +252,7 @@ const receiptIcons = {
   received: CheckCheck,
   acted: CheckCheck,
 }
-function MessageItem({ p, m, go }: { p: Project; m: Message; go: Go }) {
+function MessageItem({ p, m, go, mission }: { p: Project; m: Message; go: Go; mission?: string }) {
   const state = deliveryState(m)
   const Icon = receiptIcons[state]
   return (
@@ -248,10 +263,11 @@ function MessageItem({ p, m, go }: { p: Project; m: Message; go: Go }) {
           {label(p, m.from)}
           <ArrowRight size={14} />
           {label(p, m.to)}
-          <small>
-            {p.name} · {m.kind}
-          </small>
         </strong>
+        <small title={[p.name, mission, m.kind].filter(Boolean).join(' · ')}>
+          {p.name} · {mission && mission + ' · '}
+          {m.kind}
+        </small>
         <span>{m.text}</span>
       </div>
       <div
@@ -269,13 +285,16 @@ function MessageItem({ p, m, go }: { p: Project; m: Message; go: Go }) {
     </button>
   )
 }
-function threadSummary(p: Project, w: Worker, unread: boolean, query: string) {
+function threadSummary(p: Project, w: Worker, unread: boolean, query: string, scope?: MissionScope) {
   const t = currentTask(p, w)
   const issue = priorityIssue(p.issues.filter((i) => i.worker === w.id))
-  const blocker = issue && blocksWorker(issue) ? issue : undefined
+  const gate = workGate(p, t)
+  const blocker = issue && blocksWorker(issue) ? issue : gate?.direct ? gate.issue : undefined
   const why = blocker?.title || (t && waitingOn(p, t))
   const state = status(p, w)
-  const title = t?.title || (w.run ? 'Reviewing message' : '+ Assign a task')
+  const work = scope && missionWork(scope, w, t)
+  const prefix = work === 'other' ? 'Other work · ' : work === 'input' ? 'Prerequisite · ' : ''
+  const title = prefix + (t?.title || (w.run ? 'Reviewing message' : '+ Assign a task'))
   const reply = unread ? 'New reply unread' : undefined
   const fields = (
     w.archived
@@ -339,7 +358,7 @@ function ThreadItem({ p, entry, go }: { p: Project; entry: ReturnType<typeof thr
       <button
         className="grow"
         aria-label={[title, w.name, why].filter(Boolean).join(' · ')}
-        title={why || title}
+        title={[title, why].filter(Boolean).join(' · ')}
         onClick={() =>
           go(
             t
@@ -378,6 +397,7 @@ function ThreadItem({ p, entry, go }: { p: Project; entry: ReturnType<typeof thr
 }
 export function Work({
   ui,
+  scope,
   requested,
   page,
   p,
@@ -387,7 +407,8 @@ export function Work({
   history,
 }: {
   ui: WorkspacePrefs
-  requested?: SavedView
+  scope?: MissionScope
+  requested?: ViewFilters & { page: Page }
   page: Page
   p: Project
   projects: Project[]
@@ -395,29 +416,28 @@ export function Work({
   nav: Nav
   history: Record<string, Log[]>
 }) {
-  const [agent, setAgent] = useState('')
+  const [agent, setAgent] = useState<Pick<ViewFilters, 'agent' | 'agentProject'>>({ agent: '' })
   const unread = useUnreadReplies(page === 'list' ? p : undefined)
   const [query, setQuery] = useState('')
   const [selection, setSelection] = useState(page === 'list' ? p.id : 'all')
   const [filter, setFilter] = useState(page === 'inbox' ? 'Open' : page === 'list' ? 'Active' : 'All')
   const set = selection === 'all' ? projects : projects.filter((x) => x.id === selection)
-  const filters = { query, selection, filter, agent }
+  const canFilterRuns = page === 'tasks' || page === 'messages'
+  const [runs, setRuns] = useState<RunRef[]>([])
+  const selectedRuns = canFilterRuns ? runSelection(projects, runs) : undefined
+  const filters = { query, selection, filter, ...agent, ...(selectedRuns && { runs }) }
   function apply(view: ViewFilters) {
+    // A damaged saved filter must stay visibly unavailable until cleared.
+    setRuns(view.runs === undefined ? [] : view.runs)
     setSelection(view.selection)
     setFilter(view.filter)
-    setAgent(view.agent)
+    setAgent({ agent: view.agent, agentProject: view.agentProject })
     setQuery(view.query)
   }
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (requested?.page === page) apply(requested)
   }, [requested, page])
-  const matchesAgent = (...ids: (string | undefined)[]) => !agent || ids.includes(agent)
-  const choices = set.flatMap((project) =>
-    project.workers.map((w) => ({
-      id: w.id,
-      label: (set.length > 1 ? project.name + ' · ' : '') + w.name + (w.archived ? ' · Archived' : ''),
-    })),
-  )
+  const { matches: matchesAgent, control: agentPicker } = agentFilter(set, agent, setAgent)
   const matches = (...terms: (string | undefined)[]) =>
     !query.trim() || terms.join(' ').toLowerCase().includes(query.toLowerCase().trim())
   const options =
@@ -426,7 +446,7 @@ export function Work({
       : page === 'messages'
         ? ['All', 'Questions', 'Handoffs', 'Awaiting action']
         : page === 'tasks'
-          ? ['All', 'Open', 'Queued', 'Waiting', 'Blocked', 'Completed']
+          ? ['All', 'Open', 'Needs action', 'Queued', 'Waiting', 'Blocked', 'Completed']
           : page === 'list'
             ? ['Active', 'Archived']
             : ['All', 'Work', 'Communication', 'Decisions']
@@ -434,8 +454,8 @@ export function Work({
     if (page === 'list') {
       const phrase = query.trim().toLowerCase()
       return (filter === 'Archived' ? p.workers : arrange(p, ui.prefs))
-        .filter((w) => !!w.archived === (filter === 'Archived'))
-        .map((w) => threadSummary(p, w, unread.has(w.id), phrase))
+        .filter((w) => (!scope || scope.participants.has(w.id)) && !!w.archived === (filter === 'Archived'))
+        .map((w) => threadSummary(p, w, unread.has(w.id), phrase, scope))
         .filter((entry) => entry.matches)
         .map((entry) => <ThreadItem key={entry.w.id} entry={entry} p={p} go={go} />)
     }
@@ -444,7 +464,7 @@ export function Work({
         .flatMap((p) => {
           const proposal = proposalSearch(p, query)
           return p.issues
-            .filter((i) => matchesAgent(i.worker) && !!i.closed === (filter === 'Resolved'))
+            .filter((i) => matchesAgent(p, i.worker) && !!i.closed === (filter === 'Resolved'))
             .map((i) => ({ p, i, plan: proposal(i) }))
         })
         .filter(({ i, p, plan }) =>
@@ -482,6 +502,9 @@ export function Work({
         ))
     if (page === 'tasks')
       return set.flatMap((p) => {
+        const selected = selectedRuns?.get(p.id)
+        if (selectedRuns && !selected) return []
+        const missions = taskMissionNames(p)
         const roots = p.tasks.filter((t) => !t.parent || !p.tasks.find((x) => x.id === t.parent))
         const sorted = roots
           .sort((a, b) => Number(live(b)) - Number(live(a)) || b.at - a.at)
@@ -489,18 +512,38 @@ export function Work({
         return [...sorted, ...p.tasks.filter((x) => !sorted.includes(x))]
           .filter(
             (t) =>
-              matchesAgent(t.worker) &&
-              (filter === 'All' || (filter === 'Open' ? live(t) : t.status === filter.toLowerCase())) &&
-              matches(t.title, t.files, t.context, t.expected, label(p, t.worker)),
+              (!selected || selected.tasks.has(t.id)) &&
+              matchesAgent(p, t.worker) &&
+              (filter === 'All' ||
+                (filter === 'Open'
+                  ? live(t)
+                  : filter === 'Needs action'
+                    ? workGate(p, t)?.direct
+                    : t.status === filter.toLowerCase())) &&
+              matches(t.title, t.files, t.context, t.expected, label(p, t.worker), missions.get(t.id)),
           )
-          .map((t) => <TaskItem key={t.id} t={t} p={p} go={go} />)
+          .map((t) => (
+            <TaskItem key={JSON.stringify([p.id, t.id])} t={t} p={p} go={go} mission={missions.get(t.id)} />
+          ))
       })
     if (page === 'messages')
       return set
-        .flatMap((p) => p.messages.map((m) => ({ p, m })))
+        .flatMap((p) => {
+          const selected = selectedRuns?.get(p.id)
+          if (selectedRuns && !selected) return []
+          const names = taskMissionNames(p)
+          const sources = names.size ? messageTaskIds(p.messages) : undefined
+          return p.messages
+            .filter((m) => !selected || selected.messages.has(m.id))
+            .map((m) => ({
+              p,
+              m,
+              mission: names.get(sources?.get(m.id) ?? ''),
+            }))
+        })
         .filter(
-          ({ p, m }) =>
-            matchesAgent(m.to, m.from) &&
+          ({ p, m, mission }) =>
+            matchesAgent(p, m.to, m.from) &&
             matches(
               label(p, m.from),
               label(p, m.to),
@@ -508,6 +551,7 @@ export function Work({
               m.files,
               m.remaining,
               m.result,
+              mission,
               deliveryLabel(m),
             ) &&
             (filter === 'All' ||
@@ -516,7 +560,9 @@ export function Work({
                 : m.kind + 's' === filter.toLowerCase())),
         )
         .sort((a, b) => b.m.at - a.m.at)
-        .map(({ p, m }) => <MessageItem key={m.id} p={p} m={m} go={go} />)
+        .map(({ p, m, mission }) => (
+          <MessageItem key={JSON.stringify([p.id, m.id])} p={p} m={m} go={go} mission={mission} />
+        ))
     return set
       .flatMap((p) =>
         Array.from(new Map([...p.events, ...(history[p.id] || [])].map((e) => [e.id, e])).values()).map(
@@ -525,7 +571,7 @@ export function Work({
       )
       .filter(
         ({ p, e }) =>
-          matchesAgent(e.worker) &&
+          matchesAgent(p, e.worker) &&
           matches(label(p, e.worker), e.kind, e.text, e.detail) &&
           (filter === 'All' ||
             (filter === 'Communication'
@@ -566,10 +612,15 @@ export function Work({
                   value={selection}
                   onChange={(e) => {
                     setSelection(e.target.value)
-                    setAgent('')
+                    setAgent({ agent: '' })
                   }}
                 >
                   <option value="all">All projects</option>
+                  {selection !== 'all' && !projects.some((v) => v.id === selection) && (
+                    <option value={selection} disabled>
+                      Missing project
+                    </option>
+                  )}
                   {projects.map((v) => (
                     <option key={v.id} value={v.id}>
                       {v.name}
@@ -577,19 +628,8 @@ export function Work({
                   ))}
                 </select>
               )}
-              {page !== 'list' && (
-                <select aria-label="Filter by agent" value={agent} onChange={(e) => setAgent(e.target.value)}>
-                  <option value="">All agents</option>
-                  {agent && !choices.some((a) => a.id === agent) && (
-                    <option value={agent}>Missing agent</option>
-                  )}
-                  {choices.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.label}
-                    </option>
-                  ))}
-                </select>
-              )}
+              {page !== 'list' && agentPicker}
+              {canFilterRuns && <RunPicker projects={projects} value={runs} onChange={setRuns} />}
               <div className={page === 'list' ? 'search worker-search' : 'search'}>
                 <Search size={15} />
                 <input
@@ -609,7 +649,7 @@ export function Work({
                 <div className="blank" role={page === 'inbox' ? 'status' : undefined}>
                   {page === 'inbox'
                     ? emptyInbox(projects, filters)
-                    : query
+                    : query || selectedRuns
                       ? 'No matches found.'
                       : 'Nothing here yet.'}
                 </div>

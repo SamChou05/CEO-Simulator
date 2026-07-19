@@ -55,7 +55,14 @@ export type ProjectView = {
   hiddenLayers?: string[]
   zoom?: number
 }
-export type ViewFilters = { selection: string; query: string; filter: string; agent: string }
+export type ViewFilters = {
+  runs?: import('./missions/runSelection').RunRef[]
+  selection: string
+  query: string
+  filter: string
+  agent: string
+  agentProject?: string
+}
 export type SavedView = ViewFilters & { id: string; name: string; page: Page }
 export type Prefs = {
   savedViews: SavedView[]

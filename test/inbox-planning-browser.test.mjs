@@ -147,7 +147,7 @@ test('Inbox and quick search scope proposal reviews and history', { timeout: 20_
   assert.equal(await rows.count(), 0)
   await show(false, busy, harbor)
   await query.clear()
-  await page.getByLabel('Filter by agent').selectOption('harbor-lead')
+  await page.getByLabel('Filter by agent').selectOption({ label: 'Harbor · Bea' })
   await show(false, busy, declined)
   const blank = page.locator('.records .blank')
   assert.match(await blank.innerText(), /No open decisions match these filters.*2/is)

@@ -15,25 +15,64 @@ import {
   Check,
   RotateCcw,
   UserRoundPlus,
+  Flag,
+  GitFork,
+  Link2,
+  MessageSquare,
 } from 'lucide-react'
-import type { Action, Panel, Project, Status } from './types'
+import type { Action, Panel, Project, Status, Task, Worker } from './types'
+import { missionWork, type MissionScope } from './missions/scope'
 import { OfficeArt } from './OfficeArt'
 import { Desk } from './Avatar'
 import { status, currentTask, statuses, priorityIssue } from './model'
 import { isPermission } from './attention/signals.mjs'
-import { connections, kinds, waitHint } from './office/connections'
-import { type Point, clamp, fittedRoom, routeLayout } from './office/layout'
+import { workGate } from './attention/workGate.mjs'
+import { connections, kinds, waitHint, waitingForCode } from './office/connections'
+import { type Point, clamp, deskLayout, routeLayout } from './office/layout'
 import { ConnectionPicker, Routes, colors, icons } from './office/Routes'
 import { useUnreadReplies } from './office/unread'
 import type { WorkspacePrefs } from './preferences'
 import './office.css'
+import './office/mission-focus.css'
 type Props = {
   p: Project
+  scope?: MissionScope
   act: Action
   open: (x: Panel) => void
   ui: WorkspacePrefs
   focusMode: boolean
   toggleFocus: () => void
+}
+
+// An agent can own a stage while working on an unrelated task. Give the
+// current task priority over a message delivered into an existing turn.
+function missionDesk(scope: MissionScope, worker: Worker, task: Task | undefined, external: Set<string>) {
+  if (!scope.participants.has(worker.id)) return
+  const work = missionWork(scope, worker, task)
+  if (task && work === 'task') {
+    const stage = scope.mission.steps.findIndex((step) => step?.task === task.id) + 1
+    return stage
+      ? { work: 'stage', icon: Flag, label: 'Stage ' + stage, stage, description: 'Mission stage ' + stage }
+      : { work: 'delegate', icon: GitFork, label: 'Delegated', description: 'Delegated mission task' }
+  }
+  if (work === 'input')
+    return { work: 'input', icon: Link2, label: 'Prerequisite', description: 'External mission prerequisite' }
+  if (work === 'message')
+    return { work: 'message', icon: MessageSquare, label: 'Message', description: 'Mission message' }
+
+  const role = scope.owners.has(worker.id)
+    ? { icon: Flag, label: 'Mission', description: 'Mission owner' }
+    : external.has(worker.id)
+      ? { icon: Link2, label: 'Prerequisite', description: 'Owns an external prerequisite' }
+      : { icon: MessageSquare, label: 'Contact', description: 'Mission contact' }
+  return work === 'other'
+    ? {
+        work: 'other',
+        icon: role.icon,
+        label: 'Other work',
+        description: role.description + ' · Other work',
+      }
+    : { ...role, work: 'idle' }
 }
 function position(i: number, n: number): Point {
   if (n === 1) return { x: 50, y: 53 }
@@ -67,7 +106,7 @@ export function Pill({ value, text }: { value: Status; text?: string }) {
     </span>
   )
 }
-export function Office({ p, act, open, ui, focusMode, toggleFocus }: Props) {
+export function Office({ p, act, open, ui, focusMode, toggleFocus, scope }: Props) {
   const { prefs, theme, view: saveView } = ui
   const unread = useUnreadReplies(p)
   const room = prefs.room === 'auto' ? (theme === 'dark' ? 'night' : 'day') : prefs.room
@@ -96,26 +135,17 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus }: Props) {
   const height = Math.max(size.height, rows <= 2 ? 606 : rows * 365 + 120)
   const space = { width: Math.max(size.width, width * zoom), height: Math.max(size.height, height * zoom) }
   const fitting = fit ?? saved.zoom === undefined
-  const compact =
-    fitting && workers.length && (workers.length > 6 || width > size.width || height > size.height)
-      ? fittedRoom(size, workers.length, prefs.labels === 'both')
-      : undefined
-  const stage = compact?.space ?? space
-  const w = compact?.w ?? 198 * scale,
-    h = compact?.h ?? (prefs.labels === 'both' ? 215 : 194) * scale
-  const coords = new Map<string, Point>()
-  workers.forEach((worker, index) => {
-    const custom = drag?.id === worker.id ? drag.pos : worker.pos
-    if (compact && !custom) coords.set(worker.id, compact.position(index))
-    else {
-      const { x, y } = custom || position(index, workers.length)
-      coords.set(worker.id, {
-        x: clamp((stage.width * x) / 100, w / 2, stage.width - w / 2),
-        y: clamp((stage.height * y) / 100, h / 2, stage.height - h / 2 - (compact ? 68 : 0)),
-      })
-    }
+  const { compact, stage, w, h, coords } = deskLayout(workers, {
+    size,
+    space,
+    scale,
+    fitting,
+    both: prefs.labels === 'both',
+    position,
+    drag,
   })
-  const pairs = connections(p, saved.hiddenLayers)
+  const pairs = connections(p, saved.hiddenLayers, scope)
+  const external = new Set(scope && p.tasks.filter((t) => scope.prerequisites.has(t.id)).map((t) => t.worker))
   const deferred = new Map(p.messages.filter((m) => m.defer).map((m) => [m.id, m]))
   const paths = routeLayout(pairs, coords, w, h, stage)
   function down(e: PointerEvent, id: string) {
@@ -164,6 +194,8 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus }: Props) {
   return (
     <section
       className="office"
+      aria-label={scope && 'Mission · ' + scope.mission.goal}
+      data-mission={scope?.mission.id}
       data-room={room}
       data-fit={compact ? 'true' : undefined}
       data-narrow={compact?.narrow || undefined}
@@ -173,11 +205,16 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus }: Props) {
         <div style={{ ...stage, position: 'relative', overflow: 'hidden' }}>
           {room !== 'plain' && <OfficeArt key={room} night={room === 'night'} />}
           <Routes
+            key={scope?.mission.id}
             paths={paths}
             p={p}
             motion={prefs.motion}
             dark={room === 'night' || (room === 'plain' && theme === 'dark')}
-            focus={focus}
+            focus={
+              scope && !pairs.some(({ links: [first] }) => first.a === focus || first.b === focus)
+                ? ''
+                : focus
+            }
             open={open}
             choose={setPicker}
           />
@@ -195,9 +232,13 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus }: Props) {
             const s = status(p, worker)
             const reply = unread.has(worker.id) && 'New reply'
             const t = currentTask(p, worker)
+            const mark = scope && missionDesk(scope, worker, t, external)
+            const relation = mark?.description || (scope && 'Outside this mission')
             const title = t?.title || (worker.run ? 'Reviewing message' : '')
             const pos = coords.get(worker.id)!
             const issues = p.issues.filter((i) => i.worker === worker.id && !i.closed)
+            const gate = workGate(p, t)
+            if (gate?.direct && !issues.includes(gate.issue)) issues.push(gate.issue)
             const issue = priorityIssue(issues)
             const review =
               issue &&
@@ -211,17 +252,23 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus }: Props) {
                 .join(' · ')
             const waiting = waitHint(p, t)
             const reason = waiting?.text
-            const event = p.events.find((e) => {
-              if (e.worker !== worker.id) return false
-              if (['command', 'file', 'reply'].includes(e.kind)) return true
-              if (!['message', 'handoff', 'question'].includes(e.kind)) return false
-              // Saving or dismissing context doesn't start either worker.
-              const note = e.ref && deferred.get(e.ref)
-              return !note || (note.to === worker.id && !note.dismissed && note.state !== 'sent')
-            })
+            const animate =
+              prefs.motion && (!scope || (mark && mark.work !== 'other' && mark.work !== 'idle'))
+            const event = animate
+              ? p.events.find((e) => {
+                  if (e.worker !== worker.id) return false
+                  if (['command', 'file', 'reply'].includes(e.kind)) return true
+                  if (!['message', 'handoff', 'question'].includes(e.kind)) return false
+                  if (scope && (!e.ref || !scope.messages.has(e.ref))) return false
+                  // Saving or dismissing context doesn't start either worker.
+                  const note = e.ref && deferred.get(e.ref)
+                  return !note || (note.to === worker.id && !note.dismissed && note.state !== 'sent')
+                })
+              : undefined
             return (
               <div
                 key={worker.id}
+                data-mission-work={mark?.work}
                 className={'station' + (drag?.id === worker.id ? ' dragging' : '')}
                 style={{
                   left: pos.x,
@@ -231,12 +278,16 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus }: Props) {
                 }}
                 onMouseEnter={() => setFocus(worker.id)}
                 onMouseLeave={() => setFocus('')}
+                onFocus={() => setFocus(worker.id)}
+                onBlur={() => setFocus('')}
               >
                 <button
                   className="select-agent"
                   aria-label={'Open ' + worker.name + ' · ' + worker.role}
-                  title={[reply, worker.role, title || 'No active task', reason].filter(Boolean).join(' · ')}
-                  aria-description={[statuses[s], reply, title, reason, issue?.title]
+                  title={[relation, reply, worker.role, title || 'No active task', reason]
+                    .filter(Boolean)
+                    .join(' · ')}
+                  aria-description={[relation, statuses[s], reply, title, reason, issue?.title]
                     .filter(Boolean)
                     .join(' · ')}
                   onPointerDown={(e) => down(e, worker.id)}
@@ -252,8 +303,20 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus }: Props) {
                   }}
                 >
                   <div className="desk" style={{ width: compact?.deskWidth }}>
-                    <Desk skin={worker.skin} pulse={prefs.motion ? event?.id : undefined} />
+                    <Desk
+                      key={scope && JSON.stringify([scope.mission.id, mark?.work, t?.id])}
+                      skin={worker.skin}
+                      pulse={event?.id}
+                    />
                   </div>
+                  {mark && (
+                    <span className="mission-mark" aria-hidden>
+                      <mark.icon size={12} strokeWidth={2.5} />
+                      <span>{mark.label}</span>
+                      {'stage' in mark && <b>{mark.stage}</b>}
+                      {mark.work === 'other' && <b>Other</b>}
+                    </span>
+                  )}
                   <div
                     style={{ height: compact?.tag }}
                     className={'worker-tag ' + (issue ? 'attention' : '')}
@@ -264,7 +327,10 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus }: Props) {
                         <span>{worker.name}</span>
                         {worker.lead && <Crown size={14} strokeWidth={2.2} />}
                       </strong>
-                      <Pill value={s} text={s === 'waiting' && t?.waitReason ? 'Needs code' : undefined} />
+                      <Pill
+                        value={s}
+                        text={s === 'waiting' && waitingForCode(p, t) ? 'Needs code' : undefined}
+                      />
                     </div>
                     {prefs.labels === 'both' && !compact?.narrow && <small>{worker.role}</small>}
                     <span>
@@ -383,7 +449,7 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus }: Props) {
                 setPicker('*')
               }}
             >
-              <List size={15} /> All connections
+              <List size={15} /> {scope ? 'Mission connections' : 'All connections'}
             </button>
             <button
               onClick={() => {
