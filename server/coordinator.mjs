@@ -1,5 +1,6 @@
 import { questionSource, sameQuestionSource } from './message-source.mjs'
-import { editFields, newTask } from './assignments.mjs'
+import { checkResultUpdate, editFields, newTask } from './assignments.mjs'
+import { sendResult } from './send-result.mjs'
 import { check, required } from './validation.mjs'
 import {
   nameOf,
@@ -1673,6 +1674,7 @@ export class Coordinator {
     const next = a.worker && this.pick(p, a.worker)
     if (next && t.evidence?.kind === 'reply') check(next.id === a.worker, 'Choose an active recipient by ID.')
     checkAssignmentVersion(t, a)
+    checkResultUpdate(t, next, a)
     check(!terminal(t), 'This assignment has already ended.')
     check(!t.proposal, 'Open the proposal to launch or decline this mission.')
     check(
@@ -2012,6 +2014,7 @@ export class Coordinator {
   }
   async action(a) {
     const key = required(a.key, 'Request key')
+    if (a.type === 'sendResult') return sendResult(this, a)
     if (a.type === 'open') {
       const spec = repository(a.cwd)
       const existing = this.projects.find((x) => x.cwd === spec.cwd)

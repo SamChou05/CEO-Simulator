@@ -5,6 +5,7 @@ import type { DetailProps } from './types'
 import { taskReceipt } from './useTaskDraft'
 import { type Scope, Context, usePanel } from './details/context'
 import { Missing } from './details/Panel'
+import { SendResult } from './details/SendResult'
 import { TaskPanel } from './details/TaskPanel'
 import { WorkerForm } from './details/WorkerForm'
 import { ComposeMessage, MessageDetail } from './details/Messages'
@@ -21,6 +22,8 @@ function Content() {
   switch (panel.kind) {
     case 'thread':
       return w ? <Thread w={w} /> : <Missing />
+    case 'sendResult':
+      return <SendResult />
     case 'task':
       return <TaskPanel />
     case 'worker':

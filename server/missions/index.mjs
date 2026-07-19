@@ -31,6 +31,10 @@ function references(values, label) {
 function readStep(step, index) {
   const label = 'Step ' + (index + 1)
   check(step && typeof step === 'object' && !Array.isArray(step), label + ' must be an object')
+  check(
+    step.handoff === undefined && step.evidence?.kind !== 'result',
+    'Share a result from its completed source task.',
+  )
   const deps = references(step.deps, label + ' dependencies')
   const codeDeps = references(step.codeDeps === undefined ? [] : step.codeDeps, label + ' code dependencies')
   check(

@@ -76,7 +76,18 @@ export type MissionProposal = {
   declinedAt?: number
 }
 export type TaskEvidence = import('../server/evidence.mjs').TaskEvidence
+export type ResultSource = {
+  project: string
+  task: string
+  worker: string
+  attempt: string
+  version: string
+  digest: string
+  start: number
+  end: number
+}
 export type Task = {
+  handoff?: { source: ResultSource; to: string; at: number; intent: string; hash: string }
   evidence?: TaskEvidence | null
   planOnly?: boolean
   proposal?: MissionProposal
@@ -240,6 +251,7 @@ export type Panel = {
 }
 export type Action = (type: string, data?: Record<string, unknown>) => Promise<any>
 export type DetailProps = {
+  openProjectTask?: (projectId: string, taskId: string) => void
   retire?: () => void
   foreground?: boolean
   parentPanel?: Panel

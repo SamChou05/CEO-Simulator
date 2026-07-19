@@ -1,0 +1,248 @@
+import assert from 'node:assert/strict'
+import { createHash, randomUUID } from 'node:crypto'
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import test from 'node:test'
+import { chromium } from 'playwright'
+import { assignmentVersion } from '../server/assignment-version.mjs'
+import { newTask } from '../server/assignments.mjs'
+import { makeProject, Store } from '../server/store.mjs'
+import { relayServer } from './helpers/relay-server.mjs'
+
+const title = 'Check the session lifetime'
+const goal = 'Update the client expiry hint'
+const expected = 'Show the time left in minutes'
+const prefix = 'PRIVATE preface 🔒\r\n'
+const excerpt = 'Sessions last 15 minutes ⏱️'
+const result = prefix + excerpt + '\r\nPRIVATE appendix'
+
+// Repeat names and all local IDs. The intended recipient is the second agent
+// in the second project, with a worktree separate from the project root.
+function seed(app) {
+  const store = new Store(app.db)
+  try {
+    for (const id of ['other', 'client', 'api']) {
+      const p = makeProject('Atlas', join(app.home, id), 'main')
+      p.id = id
+      p.paused = true
+      mkdirSync(p.cwd)
+      const ari = { id: 'ari', name: 'Ari', role: 'Engineer', skin: 0, chat: [] }
+      if (id === 'client') {
+        ari.cwd = join(app.home, 'client-worktree')
+        mkdirSync(ari.cwd)
+      }
+      p.workers.push({ id: 'cal', name: 'Cal', role: 'Designer', skin: 1, chat: [] }, ari)
+      const task = newTask(p, ari, { key: 'job', title: id === 'api' ? title : 'Previous work' })
+      p.tasks.push({
+        ...task,
+        status: 'completed',
+        result: id === 'api' ? result : 'Unrelated result',
+        attempts: [
+          {
+            id: 'attempt',
+            worker: ari.id,
+            turn: 'turn-' + id,
+            cwd: ari.cwd || p.cwd,
+            status: 'completed',
+            startedAt: task.at,
+            endedAt: task.at,
+          },
+        ],
+      })
+      store.save(p)
+    }
+  } finally {
+    store.close()
+  }
+}
+
+function stored(app) {
+  const db = new DatabaseSync(app.db, { readOnly: true })
+  try {
+    const projects = db.prepare('SELECT id, data FROM projects').all()
+    const history = db.prepare('SELECT project, event FROM history').all()
+    return {
+      ...Object.fromEntries(projects.map((row) => [row.id, JSON.parse(row.data)])),
+      history: history.map((row) => ({ project: row.project, ...JSON.parse(row.event) })),
+    }
+  } finally {
+    db.close()
+  }
+}
+
+const dialog = (page) => page.getByRole('dialog')
+const button = (page, name) => dialog(page).getByRole('button', { name, exact: typeof name === 'string' })
+const heading = (page, name) => dialog(page).getByRole('heading', { name, exact: true }).waitFor()
+const send = (req) => req.url().endsWith('/api/action') && req.postDataJSON().type === 'sendResult'
+
+async function openTask(page, name) {
+  await page.locator('header h1').waitFor()
+  await page.keyboard.press('ControlOrMeta+k')
+  await page.getByRole('combobox', { name: 'Search workspace' }).fill(name)
+  await page.getByRole('option', { name }).click()
+  await heading(page, name)
+}
+
+async function review(page, url, { api, client }) {
+  await page.goto(url)
+  await openTask(page, title)
+  await button(page, 'Send to another project').click()
+  const field = (name) =>
+    dialog(page).getByRole(name.startsWith('Destination') ? 'combobox' : 'textbox', { name, exact: true })
+  await field('Source result').evaluate((el, text) => {
+    const start = el.value.indexOf(text)
+    el.setSelectionRange(start, start + text.length)
+  }, excerpt)
+  await button(page, 'Use selection').click()
+  await field('Destination project').selectOption({ label: 'Atlas · ' + client.cwd })
+  await field('Destination agent').selectOption({ label: 'Ari · ' + client.workers[1].cwd })
+  await field('Goal').fill(goal)
+  await field('Expected result').fill(expected)
+  await button(page, 'Review assignment').click()
+  await button(page, 'Assign task').waitFor()
+  const preview = await dialog(page).innerText()
+  for (const text of [api.cwd, client.cwd, 'Worktree · ' + client.workers[1].cwd, excerpt])
+    assert.ok(preview.split('\n').includes(text), 'Missing from review ' + text)
+  assert.doesNotMatch(preview, /PRIVATE/)
+}
+
+async function followLinks(page, { api, client }) {
+  await heading(page, goal)
+  const incoming = dialog(page).getByRole('region', { name: 'Result from another project' })
+  await incoming.getByText('Result excerpt', { exact: true }).click()
+  assert.equal(await incoming.locator('code').textContent(), excerpt)
+  const original = button(page, /^Open original task/)
+  assert.ok((await original.innerText()).includes(api.cwd))
+  await original.click()
+  await heading(page, title)
+  const outgoing = button(page, /^Open destination task/)
+  assert.ok((await outgoing.innerText()).includes(client.cwd))
+  await outgoing.click()
+  await heading(page, goal)
+  await page.keyboard.press('Escape')
+  await dialog(page).waitFor({ state: 'hidden' })
+}
+
+test('result stays bound to one recipient across tabs and restart', { timeout: 60000 }, async (t) => {
+  const app = relayServer('result-http')
+  let browser
+  t.after(() => app.cleanup(browser))
+  try {
+    browser = await chromium.launch()
+  } catch (error) {
+    if (!error.message.includes("Executable doesn't exist")) throw error
+    return t.skip('Install Playwright Chromium to run the HTTP result test')
+  }
+  seed(app)
+  const url = await app.start()
+  const before = stored(app)
+  const context = await browser.newContext({ viewport: { width: 1280, height: 820 } })
+  context.setDefaultTimeout(12000)
+  const page = await context.newPage()
+  const stale = await context.newPage()
+  // Delay the sender's real SSE frames without fabricating any state. The
+  // other tab continues to receive the Coordinator's stream normally.
+  await page.addInitScript(() => {
+    window.EventSource = class extends EventSource {
+      constructor(...args) {
+        super(...args)
+        this.addEventListener('message', (event) => {
+          if (!window.holdUpdates) return
+          event.stopImmediatePropagation()
+          window.resumeUpdates = () => {
+            window.holdUpdates = false
+            this.onmessage(event)
+          }
+        })
+      }
+    }
+  })
+  const errors = []
+  for (const tab of [page, stale]) tab.on('pageerror', (e) => errors.push(e.message))
+  await Promise.all([page, stale].map((tab) => review(tab, url, before)))
+
+  // Hold only the second tab's POST. Both confirmations were reviewed against
+  // the same empty history and both go through Relay's actual HTTP handler.
+  const release = Promise.withResolvers()
+  await stale.route('**/api/action', async (route) => {
+    if (send(route.request())) await release.promise
+    await route.continue()
+  })
+  const [held] = await Promise.all([stale.waitForRequest(send), button(stale, 'Assign task').click()])
+  await page.evaluate(() => {
+    window.holdUpdates = true
+  })
+  await page.route('**/api/state', (route) => route.abort(), { times: 1 })
+  const [response] = await Promise.all([
+    page.waitForResponse((r) => send(r.request())),
+    button(page, 'Assign task').click(),
+  ])
+  const payload = response.request().postDataJSON()
+  assert.notEqual(held.postDataJSON().intent, payload.intent)
+  assert.deepEqual(held.postDataJSON().prior, [])
+  assert.equal(response.status(), 200)
+  const { result: receipt } = await response.json()
+  assert.equal(receipt.project, 'client')
+  const saved = button(page, 'Open assigned task')
+  const waiting = dialog(page).getByText(/Waiting for task details/)
+  await waiting.waitFor()
+  assert.ok(await saved.isDisabled())
+  assert.ok((await dialog(page).innerText()).includes(receipt.task))
+  await page.waitForFunction(() => !!window.resumeUpdates)
+  await page.evaluate(() => window.resumeUpdates())
+  await waiting.waitFor({ state: 'hidden' })
+  assert.ok(await saved.isEnabled())
+  const rejected = stale.waitForResponse((r) => send(r.request()))
+  release.resolve()
+  const failure = await rejected
+  assert.equal(failure.status(), 400)
+  assert.match((await failure.json()).error, /Prior assignments changed/)
+  await button(stale, 'Review assignment').press('Enter')
+  await button(stale, 'Assign again').waitFor()
+  await dialog(stale).getByRole('alert').getByText(receipt.task, { exact: true }).waitFor()
+  await stale.close()
+
+  await saved.click()
+  await followLinks(page, before)
+  // The same intent must recover its receipt with a fresh HTTP key, even
+  // after the Coordinator loses its in-memory state.
+  await app.restart(page)
+  const retry = await context.request.post(url + '/api/action', { data: { ...payload, key: randomUUID() } })
+  assert.equal(retry.status(), 200)
+  assert.deepEqual(await retry.json(), { result: receipt })
+  await page.reload()
+  await openTask(page, goal)
+  await followLinks(page, before)
+
+  const after = stored(app)
+  assert.deepEqual(after.api, before.api)
+  assert.deepEqual(after.other, before.other)
+  assert.deepEqual(after.client.tasks.slice(0, -1), before.client.tasks)
+  const task = after.client.tasks.at(-1)
+  assert.equal(task.id, receipt.task)
+  assert.equal(task.worker, 'ari')
+  assert.equal(task.handoff.to, 'ari')
+  assert.equal(task.handoff.intent, payload.intent)
+  assert.deepEqual(task.handoff.source, {
+    project: 'api',
+    task: 'job',
+    worker: 'ari',
+    attempt: 'attempt',
+    version: assignmentVersion(before.api.tasks[0]),
+    digest: createHash('sha256').update(JSON.stringify(result)).digest('hex'),
+    start: prefix.length,
+    end: prefix.length + excerpt.length,
+  })
+  assert.deepEqual(task.evidence, { kind: 'result', edited: false, text: excerpt })
+  assert.equal(task.status, 'queued')
+  assert.equal(task.review, true)
+  assert.equal(task.title, goal)
+  assert.equal(task.expected, expected)
+  assert.deepEqual(
+    after.history.map(({ project, worker, kind, ref }) => ({ project, worker, kind, ref })),
+    [{ project: 'client', worker: 'ari', kind: 'task', ref: receipt.task }],
+  )
+  assert.doesNotMatch(JSON.stringify([after.client, after.history, payload]), /PRIVATE/)
+  assert.deepEqual(errors, [])
+})

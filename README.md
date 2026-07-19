@@ -54,6 +54,10 @@ When you draft a task from a Git review, your comments stay in **Context**. Each
 
 In a conversation, use **New task from reply** on a completed answer. Select text first to share just that passage. If the rendered selection is ambiguous, choose the exact passage from the original text. The new task carries a read-only reference. Relay rechecks the source before saving, and keeps the saved excerpt if the original later changes. Older conversations may need **Refresh from Codex** before a reply can be referenced.
 
+To pass a finished result between local projects, open a completed task and choose **Send to another project**. Select the passage to share, choose an existing agent in another checkout, write the goal and expected result, then review the destination and exact text. The destination gets a queued assignment under its own permissions, limits and review settings. Relay sends only the selected text as an untrusted reference alongside your new instructions. The receiving thread can retain or repeat that text. Check it for sensitive information.
+
+Follow the links on either task to check progress. The excerpt and recipient stay fixed. To send a different excerpt or choose a different agent, start again from the original task. A second assignment for the same result and recipient requires explicit review, even after cancellation. This action shares no files, grants no access to the other checkout and creates no dependency. It requires a recorded completed Codex turn. Demo tasks and planning proposals are excluded.
+
 When a response is lost, retry an unchanged submission from the same form. Relay reuses its request ID. A chat retry keeps the original target turn and action, including across tabs. Editing the draft starts a new request.
 
 Editing a task starts from its latest saved fields. If another tab changes the assignment, your draft stays visible. Copy any edits you want to keep before choosing **Reload assignment**. Relay also checks the current owner and turn before cancelling or moving work.

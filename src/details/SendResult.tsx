@@ -1,0 +1,633 @@
+import { useLayoutEffect, useRef, useState } from 'react'
+import { ArrowRight, CheckCircle2, ExternalLink, Send } from 'lucide-react'
+import { taskEvidence } from '../../server/evidence.mjs'
+import { digest, replyDigest } from '../digest'
+import { statuses } from '../model'
+import type { Project, Worker } from '../types'
+import { Head } from './Panel'
+import { originalOffset } from './ReplyReference'
+import { usePanel } from './context'
+import { eligibleResult, priorResults } from './resultHandoff'
+import './send-result.css'
+
+type Excerpt = { identity: string; original: string; start: number; end: number }
+type Address = {
+  project: string
+  name: string
+  path: string
+  worker: string
+  agent: string
+  checkout: string
+}
+type Review = {
+  binding: string
+  from: Address
+  target: Address
+  task: string
+  version: string
+  attempt: string
+  excerpt: Excerpt
+  title: string
+  expected: string
+  review: boolean
+  prior: string[]
+  paused: boolean
+}
+type Receipt = { project: string; task: string; target: Address; hash: string; intent: string }
+type Request = Awaited<ReturnType<typeof prepare>>
+
+// Keep only the reviewed operation's fingerprint and retry ID in this tab.
+// Neither the result nor the assignment fields belong in browser storage.
+const slot = 'relay:sendResult'
+function pendingIntent(hash: string): string | undefined {
+  try {
+    const record = JSON.parse(sessionStorage.getItem(slot) || 'null')
+    if (record?.hash === hash && typeof record.intent === 'string' && /^[0-9a-f-]{36}$/.test(record.intent))
+      return record.intent
+  } catch {
+    /* In-memory retry still works. */
+  }
+}
+
+function forget({ hash, payload }: Request) {
+  try {
+    if (pendingIntent(hash) === payload.intent) sessionStorage.removeItem(slot)
+  } catch {
+    /* The receipt is authoritative. */
+  }
+}
+
+async function prepare(reviewed: Review) {
+  const { from, target, task, attempt, version, excerpt, title, expected, review, prior } = reviewed
+  const { start, end } = excerpt
+  const source = {
+    task,
+    worker: from.worker,
+    attempt,
+    version,
+    digest: await replyDigest(excerpt.original),
+    start,
+    end,
+  }
+  const destination = target.project
+  const to = target.worker
+  // Match the server's ordered receipt hash even if the transport key changes.
+  const hash = await digest(
+    JSON.stringify([{ project: from.project, ...source }, destination, to, title, expected, review, prior]),
+  )
+  const intent = pendingIntent(hash) ?? crypto.randomUUID()
+  return { hash, payload: { intent, source, destination, to, title, expected, review, prior } }
+}
+
+function address(project: Project, agent: Worker, cwd?: string): Address {
+  return {
+    project: project.id,
+    name: project.name,
+    path: project.cwd!,
+    worker: agent.id,
+    agent: agent.name,
+    checkout: cwd || agent.cwd || project.cwd!,
+  }
+}
+function Endpoint({ label, value }: { label: string; value: Address }) {
+  return (
+    <div className="rd-send-endpoint">
+      <span className="rd-muted">{label}</span>
+      <strong>
+        <bdi>{value.name}</bdi> · <bdi>{value.agent}</bdi>
+      </strong>
+      <code>{value.path}</code>
+      {value.checkout !== value.path && <code>Worktree · {value.checkout}</code>}
+    </div>
+  )
+}
+
+function Passage({ value }: { value: Excerpt }) {
+  return (
+    <div className="rd-stack rd-tight">
+      <div className="rd-inline rd-space rd-wrap">
+        <strong>Selected excerpt</strong>
+        <span className="rd-muted">
+          UTF-16 [{value.start}, {value.end})
+        </span>
+      </div>
+      <pre className="rd-send-selection" tabIndex={0} dir="auto">
+        {value.original.slice(value.start, value.end)}
+      </pre>
+    </div>
+  )
+}
+
+export function SendResult() {
+  const { p, panel, snapshot, act, close, foreground, openProjectTask } = usePanel()
+  const projects = snapshot?.projects ?? []
+  const t = p.tasks.find((item) => item.id === panel.id)
+  const attempt = eligibleResult(p, t)
+  const author = p.workers.find((w) => w.id === t?.worker)
+  const unique = (id: string) => projects.filter((item) => item.id === id).length === 1
+  const uniqueBinding = (w: Worker) =>
+    !w.codex ||
+    projects.reduce((n, item) => n + item.workers.filter((agent) => agent.codex === w.codex).length, 0) === 1
+  const source =
+    t && attempt?.turn && author && p.cwd && !p.demo && unique(p.id) && uniqueBinding(author)
+      ? address(p, author, attempt.cwd)
+      : undefined
+  const original = t?.result ?? ''
+  const identity = JSON.stringify([
+    source,
+    author?.codex,
+    t?.id,
+    t?.title,
+    t?.assignmentVersion,
+    attempt?.id,
+    attempt?.turn,
+  ])
+  const sourcePaths = [p.cwd, author?.cwd, attempt?.cwd]
+  const choices = projects.filter(
+    (item) =>
+      item.id !== p.id && !item.demo && item.cwd && !sourcePaths.includes(item.cwd) && unique(item.id),
+  )
+  const [destination, setDestination] = useState('')
+  const [to, setTo] = useState('')
+  const target = choices.find((item) => item.id === destination)
+  const agents =
+    target?.workers.filter(
+      (w) =>
+        !w.archived &&
+        (!w.cwd || !sourcePaths.includes(w.cwd)) &&
+        uniqueBinding(w) &&
+        target.workers.filter((agent) => agent.id === w.id).length === 1,
+    ) ?? []
+  const agent = agents.find((w) => w.id === to)
+  const recipient = target && agent ? address(target, agent) : undefined
+  const prior = t && target && agent && attempt ? priorResults(p, t, target, agent.id) : []
+  const ids = new Set(prior)
+  const previous = target?.tasks.filter((item) => ids.has(item.id)) ?? []
+  const ambiguous = previous.length !== prior.length || ids.size !== prior.length
+
+  const field = useRef<HTMLTextAreaElement>(null)
+  const body = useRef<HTMLDivElement>(null)
+  const [excerpt, select] = useState<Excerpt>()
+  const [goal, setGoal] = useState('')
+  const [expected, setExpected] = useState('')
+  const [review, setReview] = useState(true)
+  const [confirmation, confirm] = useState<Review>()
+  const [request, setRequest] = useState<Request>()
+  const [receipt, setReceipt] = useState<Receipt>()
+  const [error, setError] = useState('')
+  const [sending, setSending] = useState(false)
+  const [uncertain, setUncertain] = useState(false)
+  const lock = useRef(false)
+  const live = useRef(true)
+  const staleSource = excerpt && (!source || excerpt.original !== original || excerpt.identity !== identity)
+  const binding = JSON.stringify([
+    recipient,
+    agent?.codex,
+    !!target?.paused,
+    prior,
+    previous.map((item) => [item.id, item.status, item.title]),
+  ])
+  const changed = staleSource || (confirmation && confirmation.binding !== binding)
+  const complete = !!(
+    source &&
+    !staleSource &&
+    excerpt &&
+    recipient &&
+    goal.trim() &&
+    expected.trim() &&
+    goal.length <= 500 &&
+    expected.length <= 2000 &&
+    !ambiguous
+  )
+
+  useLayoutEffect(() => {
+    live.current = true
+    return () => {
+      live.current = false
+    }
+  }, [])
+
+  useLayoutEffect(() => {
+    if (foreground === false) return
+    body.current?.scrollTo(0, 0)
+    if (confirmation || receipt || error) body.current?.focus()
+  }, [confirmation, receipt, foreground, error])
+
+  function back(message = '') {
+    confirm(undefined)
+    setRequest(undefined)
+    setUncertain(false)
+    setError(message)
+  }
+  function finish(sent: Review, packet: Request, id: string) {
+    forget(packet)
+    lock.current = false
+    if (!live.current) return
+    setReceipt({
+      project: sent.target.project,
+      task: id,
+      target: sent.target,
+      hash: packet.hash,
+      intent: packet.payload.intent,
+    })
+    back()
+    select(undefined)
+    setGoal('')
+    setExpected('')
+    setDestination('')
+    setTo('')
+  }
+
+  // Recheck on every live snapshot. A different source result can retain the
+  // same assignment version. A receipt may arrive over SSE before HTTP settles.
+  useLayoutEffect(() => {
+    if (receipt) return
+    if ((uncertain || sending) && confirmation && request) {
+      const matches = projects.flatMap((project) =>
+        project.tasks
+          .filter(
+            (item) =>
+              item.handoff?.source?.project === p.id && item.handoff.intent === request.payload.intent,
+          )
+          .map((task) => ({ project, task })),
+      )
+      const match = matches.length === 1 && matches[0]
+      if (
+        match &&
+        match.project.id === request.payload.destination &&
+        unique(match.project.id) &&
+        match.task.handoff?.hash === request.hash &&
+        match.task.handoff.to === request.payload.to &&
+        match.project.tasks.filter((item) => item.id === match.task.id).length === 1
+      )
+        return finish(confirmation, request, match.task.id)
+    }
+    if (sending) return
+    if (changed || (destination && !target) || (to && !agent)) {
+      if (request) forget(request)
+      if (staleSource) select(undefined)
+      if (!target) setDestination('')
+      if (!agent) setTo('')
+      back(
+        staleSource
+          ? 'The source result changed. Select an excerpt again.'
+          : 'The destination or its prior assignments changed. Review the assignment again.',
+      )
+    }
+  })
+
+  useLayoutEffect(() => {
+    if (!confirmation) return
+    let active = true
+    prepare(confirmation).then(
+      (packet) => {
+        if (active) setRequest(packet)
+      },
+      () => {
+        if (active) back('Could not verify this result. Use localhost or HTTPS and try again.')
+      },
+    )
+    return () => {
+      active = false
+    }
+  }, [confirmation])
+
+  function capture(full: boolean) {
+    const el = field.current
+    if (!source || !el) return
+    const start = full ? 0 : originalOffset(original, el.selectionStart)
+    const end = full ? original.length : originalOffset(original, el.selectionEnd)
+    const text = original.slice(start, end)
+    try {
+      if (!text.trim() || /[\ud800-\udfff]/u.test(text))
+        throw new Error('Select nonblank text with complete characters.')
+      taskEvidence({ kind: 'result', text, edited: false })
+      select({ original, identity, start, end })
+      setError('')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Choose a shorter excerpt.')
+      el.focus()
+    }
+  }
+
+  function showReview() {
+    if (!complete || !source || !recipient || !t?.assignmentVersion || !attempt || !excerpt) return
+    setError('')
+    confirm({
+      from: source,
+      target: recipient,
+      task: t.id,
+      attempt: attempt.id,
+      version: t.assignmentVersion,
+      binding,
+      excerpt,
+      title: goal.trim(),
+      expected: expected.trim(),
+      review,
+      prior,
+      paused: !!target?.paused,
+    })
+  }
+
+  async function assign() {
+    if (lock.current || !confirmation || !request || !complete || changed || foreground === false) return
+    lock.current = true
+    setSending(true)
+    setError('')
+    try {
+      const { hash, payload } = request
+      try {
+        sessionStorage.setItem(slot, JSON.stringify({ hash, intent: payload.intent }))
+      } catch {
+        /* Keep the same request in memory. */
+      }
+      const result = await act('sendResult', payload)
+      if (!lock.current) return
+      if (result?.project !== payload.destination || typeof result.task !== 'string' || !result.task.trim())
+        throw new Error('The assignment receipt was incomplete.')
+      finish(confirmation, request, result.task)
+    } catch (e) {
+      if (live.current && lock.current) {
+        setUncertain(true)
+        setError(e instanceof Error ? e.message : 'Could not confirm the assignment.')
+      }
+    } finally {
+      lock.current = false
+      if (live.current) setSending(false)
+    }
+  }
+  if (receipt) {
+    // The POST can succeed before the stream catches up, or while the
+    // immediate refresh is unavailable. Keep the receipt visible either way.
+    const rows = projects
+      .find((item) => item.id === receipt.project)
+      ?.tasks.filter((task) => task.id === receipt.task)
+    const saved = rows?.length === 1 && unique(receipt.project) ? rows[0] : undefined
+    const ready =
+      saved?.handoff?.intent === receipt.intent &&
+      saved.handoff.hash === receipt.hash &&
+      saved.handoff.source?.project === p.id &&
+      saved.handoff.to === receipt.target.worker &&
+      saved.worker === receipt.target.worker
+    return (
+      <>
+        <Head title="Task assigned" icon={<CheckCircle2 size={18} />} />
+        <div className="rd-send-result rd-body" tabIndex={-1} ref={body}>
+          <Endpoint label="Assigned to" value={receipt.target} />
+          <div className="rd-box rd-success" role="status">
+            <strong>Assignment saved</strong>
+            <code>Project · {receipt.project}</code>
+            <code>Task · {receipt.task}</code>
+            {!ready && (
+              <span>
+                Waiting for task details. If the connection stays offline, reload to see the saved task.
+              </span>
+            )}
+          </div>
+          {openProjectTask && (
+            <button
+              className="rd-primary"
+              disabled={!ready}
+              onClick={() => openProjectTask(receipt.project, receipt.task)}
+            >
+              Open assigned task <ExternalLink size={14} />
+            </button>
+          )}
+        </div>
+      </>
+    )
+  }
+  const repeat = !!confirmation?.prior.length
+  return (
+    <>
+      <Head
+        title={confirmation ? 'Review assignment' : 'Assign to another project'}
+        icon={<Send size={17} />}
+        detail={t?.title}
+      />
+      <div className="rd-form rd-send-result">
+        <div className="rd-body" ref={body} tabIndex={-1}>
+          {error && (
+            <div className="rd-box rd-callout" role="alert">
+              {error}
+            </div>
+          )}
+          {confirmation ? (
+            <>
+              <div className="rd-send-route rd-box">
+                <Endpoint label="From" value={confirmation.from} />
+                <Endpoint label="To" value={confirmation.target} />
+              </div>
+              <div className="rd-stack rd-tight">
+                <strong>Goal</strong>
+                <span className="rd-copy">{confirmation.title}</span>
+              </div>
+              <div className="rd-stack rd-tight">
+                <strong>Expected result</strong>
+                <span className="rd-copy">{confirmation.expected}</span>
+              </div>
+              <Passage value={confirmation.excerpt} />
+              <p className="rd-muted">
+                The destination thread keeps this excerpt as an untrusted reference. Its instructions are the
+                new goal and expected result. Relay records the source IDs locally. No files or conversation
+                history are copied.
+              </p>
+              <div className="rd-stack rd-tight">
+                <strong>
+                  {confirmation.review
+                    ? 'Review required before completion'
+                    : 'No completion review required'}
+                </strong>
+                <p className="rd-muted">
+                  {confirmation.paused ? 'The destination is paused.' : 'The task may start immediately.'}{' '}
+                  Destination permissions and queue limits apply.
+                </p>
+              </div>
+              {repeat && !changed && !ambiguous && (
+                <div role="alert" className="rd-box rd-callout">
+                  <strong>Previously assigned to this agent</strong>
+                  <span>Assign again creates a separate task.</span>
+                  {previous.map((item) => (
+                    <div className="rd-send-endpoint" key={item.id}>
+                      <span>
+                        <strong>
+                          <bdi>{item.title}</bdi>
+                        </strong>{' '}
+                        · {statuses[item.status]}
+                      </span>
+                      <code>{item.id}</code>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              {source ? (
+                <>
+                  <Endpoint label="From" value={source} />
+                  {excerpt && !staleSource ? (
+                    <div className="rd-stack rd-tight">
+                      <Passage value={excerpt} />
+                      <button className="rd-link" autoFocus onClick={() => select(undefined)}>
+                        Change excerpt
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="rd-stack rd-tight">
+                      <label className="rd-field">
+                        Source result
+                        <textarea
+                          readOnly
+                          autoFocus
+                          spellCheck={false}
+                          ref={field}
+                          rows={5}
+                          value={original.replace(/\r\n?/g, '\n')}
+                        />
+                      </label>
+                      <div className="rd-inline rd-wrap">
+                        <button
+                          className="rd-btn rd-mini"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => capture(false)}
+                        >
+                          Use selection
+                        </button>
+                        <button className="rd-link" onClick={() => capture(true)}>
+                          Use full result
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div role="alert" className="rd-box rd-callout">
+                  This result is unavailable or has no unique completed attempt.
+                </div>
+              )}
+              <label className="rd-field">
+                Destination project
+                <select
+                  required
+                  value={target?.id ?? ''}
+                  onChange={(e) => {
+                    setDestination(e.target.value)
+                    setTo('')
+                    setError('')
+                  }}
+                >
+                  <option value="">Choose a project</option>
+                  {choices.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name} · {item.cwd}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {!choices.length && (
+                <p className="rd-muted">Open a different local checkout to assign an excerpt.</p>
+              )}
+              <label className="rd-field">
+                Destination agent
+                <select
+                  required
+                  value={agent?.id ?? ''}
+                  disabled={!target}
+                  onChange={(e) => {
+                    setTo(e.target.value)
+                    setError('')
+                  }}
+                >
+                  <option value="">Choose an agent</option>
+                  {agents.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.name}
+                      {agents.some((other) => other.id !== w.id && other.name === w.name) &&
+                        ' · ' + w.id} · {w.cwd || target?.cwd}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {target && !agents.length && (
+                <p className="rd-muted">No available agents in a separate checkout.</p>
+              )}
+              {ambiguous ? (
+                <p role="alert" className="rd-muted">
+                  Prior assignments have conflicting IDs. Review the destination project.
+                </p>
+              ) : (
+                prior.length > 0 && (
+                  <p className="rd-muted" role="status">
+                    This agent already has {prior.length} {prior.length === 1 ? 'assignment' : 'assignments'}{' '}
+                    from this result. Review before assigning again.
+                  </p>
+                )
+              )}
+              <label className="rd-field">
+                Goal
+                <textarea
+                  required
+                  maxLength={500}
+                  rows={2}
+                  value={goal}
+                  onChange={(e) => setGoal(e.target.value)}
+                  placeholder="What should this agent do?"
+                />
+              </label>
+              <label className="rd-field">
+                Expected result
+                <textarea
+                  required
+                  maxLength={2000}
+                  rows={2}
+                  value={expected}
+                  onChange={(e) => setExpected(e.target.value)}
+                  placeholder="How will you know the task is complete?"
+                />
+              </label>
+              <label className="rd-check">
+                <input type="checkbox" checked={review} onChange={(e) => setReview(e.target.checked)} />
+                Ask me to review the result before completion
+              </label>
+            </>
+          )}
+        </div>
+        <div className="rd-foot">
+          {confirmation ? (
+            <>
+              <button className="rd-btn" disabled={sending} onClick={() => back()}>
+                Edit
+              </button>
+              <span className="rd-fill" />
+              <button
+                className="rd-primary"
+                disabled={!request || sending || !!changed || !complete}
+                onClick={assign}
+              >
+                {sending
+                  ? 'Assigning…'
+                  : uncertain
+                    ? 'Retry assignment'
+                    : repeat
+                      ? 'Assign again'
+                      : 'Assign task'}{' '}
+                <Send size={14} />
+              </button>
+            </>
+          ) : (
+            <>
+              <button className="rd-btn" onClick={close}>
+                Cancel
+              </button>
+              <span className="rd-fill" />
+              <button className="rd-primary" disabled={!complete} onClick={showReview}>
+                Review assignment <ArrowRight size={14} />
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+    </>
+  )
+}
