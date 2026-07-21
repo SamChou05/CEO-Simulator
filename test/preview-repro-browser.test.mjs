@@ -123,15 +123,16 @@ test('manual preview checks', async (t) => {
   const html = await harness()
 
   async function setup(t) {
-    const page = await browser.newPage({ viewport: { width: 1366, height: 810 } })
+    const context = await browser.newContext({ viewport: { width: 1366, height: 810 } })
+    const page = await context.newPage()
     const errors = []
     const requests = []
-    page.on('pageerror', (error) => errors.push(error.message))
+    context.on('weberror', (error) => errors.push(error.error().message))
     t.after(async () => {
-      await page.close()
+      await context.close()
       assert.deepEqual(errors, [])
     })
-    await page.context().route('**/*', (route) => {
+    await context.route('**/*', (route) => {
       const request = route.request()
       const url = request.url()
       if (
@@ -150,7 +151,7 @@ test('manual preview checks', async (t) => {
       errors.push('Unexpected request ' + url)
       return route.abort()
     })
-    page.setDefaultTimeout(5000)
+    context.setDefaultTimeout(5000)
     await page.goto(relay)
     const button = (name) => page.getByRole('button', { name, exact: true })
     const app = page.frameLocator('iframe').frameLocator('iframe').getByText('Order details')
@@ -247,6 +248,121 @@ test('manual preview checks', async (t) => {
       assert.ok(panel.contextDraft.includes(item), 'Missing draft context: ' + item)
     }
     await record('Pass', 'Updated address survives reload.', 2)
+  })
+
+  await t.test('Open preview checks storage before a queued change event arrives', async (t) => {
+    const { page, button, saveCheck, reopen, retest, requests } = await setup(t)
+    await saveCheck()
+    await reopen(1)
+    await retest.click()
+    const open = button('Open preview')
+    await open.evaluate((button) =>
+      button.addEventListener('click', () => localStorage.removeItem('relay:preview:checks:Garden'), {
+        capture: true,
+        once: true,
+      }),
+    )
+    await open.click()
+    await page.getByText(/checklist changed in another tab/).waitFor()
+    assert.equal(await page.locator('iframe').count(), 0)
+    assert.equal(requests.length, 1)
+  })
+
+  await t.test('a prior load cannot enable Pass while the retest response is pending', async (t) => {
+    const { page, button, saveCheck, retest, app, requests } = await setup(t)
+    await saveCheck()
+    await retest.click()
+    await button('Open preview').click()
+    await app.waitFor()
+    await page.getByLabel('Retest notes').fill('Previous manual result')
+    await button('Fail').click()
+    await page.locator('[data-result="fail"]').waitFor()
+    await retest.click()
+    const url = start.split('#')[0]
+    const gate = Promise.withResolvers()
+    await page.route(url, async (route) => {
+      await gate.promise
+      await route.fallback()
+    })
+    try {
+      await Promise.all([page.waitForRequest(url), button('Open preview').click()])
+      assert.equal(requests.length, 2)
+      assert.equal(await button('Pass').isDisabled(), true)
+      await page.getByText(/Previous manual result/).waitFor()
+    } finally {
+      gate.resolve()
+    }
+    await app.waitFor()
+    assert.equal(requests.length, 3)
+    await button('Pass').click()
+    await page.locator('[data-result="pass"]').waitFor()
+  })
+
+  // A highlight can be rendered but clipped by the outer scroll container.
+  async function assertMobileTarget(page) {
+    const target = page.locator('.pv-highlight')
+    await target.waitFor()
+    const area = await target.boundingBox()
+    const canvas = await page.locator('.pv-canvas').boundingBox()
+    assert.ok(area.x >= canvas.x && area.x + area.width <= canvas.x + canvas.width)
+    assert.ok(area.y >= canvas.y && area.y + area.height <= canvas.y + canvas.height)
+    const screen = await page.locator('.pv-screen').boundingBox()
+    const scale = screen.width / 390
+    assert.deepEqual(
+      [area.x - screen.x, area.y - screen.y, area.width, area.height].map((v) => Math.round(v / scale)),
+      [0, 0, 120, 60],
+    )
+  }
+
+  await t.test('retesting reveals the marked area after scrolling at actual size', async (t) => {
+    const { page, button, saveCheck, retest, app } = await setup(t)
+    await saveCheck()
+    await button('Actual size').click()
+    const scrolled = await page.locator('.pv-canvas').evaluate((canvas) => {
+      canvas.scrollTop = canvas.scrollHeight
+      return canvas.scrollTop
+    })
+    assert.ok(scrolled > 80, 'The marked area should start above the visible canvas')
+    await retest.click()
+    await button('Open preview').click()
+    await app.waitFor()
+    await assertMobileTarget(page)
+  })
+
+  await t.test('saving a mobile annotation from Desktop restores its original viewport', async (t) => {
+    const { page, button, saveCheck, saveCurrentNote, app, requests } = await setup(t)
+    await saveCheck()
+    await button('Annotate (1)').click()
+    await button('Desktop').click()
+    const size = () => app.evaluate(() => [window.innerWidth, window.innerHeight])
+    assert.deepEqual(await size(), [1280, 800])
+    await saveCurrentNote(async () => {
+      assert.equal(await button('Mobile').getAttribute('aria-pressed'), 'true')
+      assert.deepEqual(await size(), [390, 844])
+      await assertMobileTarget(page)
+    })
+    assert.equal(requests.length, 1)
+  })
+
+  await t.test('a note from another start URL requires consent before restoring the target', async (t) => {
+    const { page, button, saveCheck, app, requests } = await setup(t)
+    await saveCheck()
+    await button('Desktop').click()
+    const address = page.getByLabel('Dev server URL')
+    await address.fill(start.replace('#details', '#billing'))
+    await button('Load').click()
+    await app.waitFor()
+    await button('Annotate (1)').click()
+    await button('Save check for ' + label).click()
+    await button('Open preview').waitFor()
+    assert.equal(requests.length, 2)
+    assert.equal(await page.locator('.pv-highlight').count(), 0)
+    await button('Open preview').click()
+    await page.getByLabel('Steps to reproduce').waitFor()
+    await app.waitFor()
+    assert.equal(requests.length, 3)
+    assert.equal(await address.inputValue(), start)
+    await assertMobileTarget(page)
   })
 
   await t.test('keeps screenshots private and replaces the latest retest independently', async (t) => {
@@ -512,6 +628,7 @@ test('manual preview checks', async (t) => {
     await button('Edit check ' + label).click()
     await page.getByLabel('Include original note in feedback').uncheck()
     await button('Save check').click()
+    await button('Retest ' + label).waitFor()
     await page.reload()
     await button('Checks').click()
     await button('Draft feedback for ' + label).click()
@@ -551,6 +668,7 @@ test('manual preview checks', async (t) => {
     await page.getByLabel('Expected result').fill('Show address')
     await page.getByLabel('Actual result').fill('No address')
     await button('Save check').click()
+    await button('Retest ' + second).waitFor()
     await page.reload()
     await button('Checks').click()
     await page.getByText(second, { exact: true }).waitFor()
@@ -562,6 +680,7 @@ test('manual preview checks', async (t) => {
     await button('Open preview').click()
     await app.waitFor()
     await button('Pass').click()
+    await page.locator('[data-result="pass"]').waitFor()
     const untouched = page.getByText('Not retested', { exact: true })
     assert.equal(await untouched.count(), 1)
     await button('Draft feedback for ' + second).click()
@@ -569,15 +688,97 @@ test('manual preview checks', async (t) => {
     await button('Edit check ' + label).click()
     await page.getByLabel('Steps to reproduce').fill('Edit the name instead.')
     await button('Save check').click()
+    await retest.waitFor()
     assert.equal(await untouched.count(), 2)
     await button('Delete check ' + second).click()
     await button('Delete').click()
+    await button('Delete check ' + second).waitFor({ state: 'detached' })
     await page.reload()
     await button('Checks').click()
     await retest.waitFor()
     assert.equal(await button('Retest ' + second).count(), 0)
     assert.equal(requests.length, 2)
   })
+
+  await t.test('concurrent retests of one observation cannot overwrite each other', async (t) => {
+    const { page, saveCheck, reopen } = await setup(t)
+    await saveCheck()
+    const peer = await page.context().newPage()
+    await peer.goto(relay)
+    await peer.getByRole('button', { name: 'Checks' }).click()
+    const pass = (tab) => tab.getByRole('button', { name: 'Pass', exact: true })
+    for (const tab of [page, peer]) {
+      await tab.getByRole('button', { name: 'Retest ' + label }).click()
+      await tab.getByRole('button', { name: 'Open preview' }).click()
+      await tab.getByLabel('Retest notes').fill(tab === page ? 'First observation' : 'Stale observation')
+    }
+    // Queue both writes on the same original snapshot, then release them together.
+    await page.evaluate(async () => {
+      const held = Promise.withResolvers()
+      const gate = Promise.withResolvers()
+      window.release = gate.resolve
+      navigator.locks.request('relay:preview:checks:Garden', () => {
+        held.resolve()
+        return gate.promise
+      })
+      await held.promise
+    })
+    try {
+      await pass(page).click()
+      await pass(peer).click()
+    } finally {
+      await page.evaluate(() => window.release())
+    }
+    await page.locator('[data-result="pass"]').waitFor()
+    await peer
+      .getByText(/checklist changed in another tab/)
+      .first()
+      .waitFor()
+    await reopen(3)
+    await page.getByText('Steps and results').click()
+    await page.getByText(/First observation/).waitFor()
+  })
+
+  await t.test(
+    'a temporary edit cannot overwrite a newer check in another tab after storage recovers',
+    async (t) => {
+      const { page, button, saveCheck, reopen } = await setup(t)
+      await saveCheck()
+      const edit = button('Edit check ' + label)
+      await edit.click()
+      await page.getByLabel('Actual result').fill('Temporary observation')
+      await page.evaluate(() => {
+        const setItem = Storage.prototype.setItem
+        Storage.prototype.setItem = function (key, value) {
+          if (key !== 'relay:preview:checks:Garden') return setItem.call(this, key, value)
+          Storage.prototype.setItem = setItem
+          throw new DOMException('Storage full', 'QuotaExceededError')
+        }
+      })
+      await button('Save check').click()
+      await page.getByText(/Checks are in memory/).waitFor()
+      await edit.click()
+      assert.equal(await page.getByLabel('Actual result').inputValue(), 'Temporary observation')
+      await page.getByLabel('Actual result').fill('Stale retry')
+
+      const peer = await page.context().newPage()
+      await peer.goto(relay)
+      const press = (name) => peer.getByRole('button', { name, exact: true }).click()
+      await press('Checks')
+      await press('Edit check ' + label)
+      await peer.getByLabel('Actual result').fill('Newer observation')
+      await press('Save check')
+      await peer.getByRole('button', { name: 'Retest ' + label }).waitFor()
+      await button('Save check').click()
+      await page
+        .getByText(/checklist changed in another tab/)
+        .first()
+        .waitFor()
+      await reopen(1)
+      await edit.click()
+      assert.equal(await page.getByLabel('Actual result').inputValue(), 'Newer observation')
+    },
+  )
 
   await t.test('warns and removes orphaned screenshots when the check is only in memory', async (t) => {
     const { page, saveCheck, assertNoCheck } = await setup(t)

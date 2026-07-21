@@ -48,7 +48,11 @@ In **Tasks** and **Messages**, filter by one or more mission runs across reposit
 
 Mission drafts and saved workflows detect edits from other tabs. Review a changed draft before launching. The same protection applies to JSON preview and import.
 
-New tasks from **Files**, **GitHub**, **Git review** and **Terminal** separate the selected **Reference** from the instructions you type in **Context**. Review the reference, edit it or remove it before assigning. Confirm any file paths you want the team to treat as the assignment’s scope. References stay with the task and are sent to Codex as untrusted material, even after editing. Templates exclude them. The encoded limit is 96 KiB. Previous tasks retain their original context.
+New tasks from **Files**, **GitHub**, **Git review**, **Preview** and **Terminal** separate the selected **Reference** from the instructions you type in **Context**. Review the reference, edit it or remove it before assigning. Confirm any file paths you want the team to treat as the assignment’s scope. References stay with the task and are sent to Codex as untrusted material, even after editing. Templates exclude them. The encoded limit is 96 KiB. Previous tasks retain their original context.
+
+When drafting from a saved Preview check, review the app URL, query string, steps and observations before sending them to an agent. Screenshots stay in this browser. Removing the reference creates an ordinary, unlinked task. Follow-up drafts use the latest linked task’s current owner.
+
+Choose **Retest fix** in a linked task to inspect the saved URL and viewport before loading the app. Repeat the steps manually. For a completed Codex turn, Relay associates your observation with its assignment version, owner, turn and available Git details. A later attempt makes it a prior result. Check which build is serving the URL yourself. A page load alone cannot verify the build or prove a fix. A manual pass does not satisfy a required command check.
 
 When you draft a task from a Git review, your comments stay in **Context**. Each numbered comment points to the matching code and line in **Reference**. Check the paths before assigning and remove anything the agent should not receive.
 

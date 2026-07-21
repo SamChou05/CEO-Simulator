@@ -219,7 +219,13 @@ export function FeedbackPane({
               className="btn primary"
               disabled={!selected.length || !owner}
               onClick={() =>
-                owner && open({ kind: 'task', worker: owner.id, contextDraft: feedbackContext(selected) })
+                owner &&
+                open({
+                  kind: 'task',
+                  worker: owner.id,
+                  evidenceKind: 'preview',
+                  contextDraft: feedbackContext(selected),
+                })
               }
             >
               <Plus size={15} />

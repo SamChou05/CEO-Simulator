@@ -16,10 +16,11 @@ import {
 import type { DetailProps } from '../types'
 import type { Viewport } from './annotations'
 import { useBookmarks } from './bookmarks'
-import { CheckPane, type CheckView } from './Checks'
+import { CheckPane, staleCheck, type CheckView } from './Checks'
 import { FeedbackPane, useFeedback } from './Feedback'
 import { PreviewStage } from './PreviewStage'
 import { checkLimit, useReproChecks, viewports } from './repro'
+import { captureTaskReceipt } from './taskReceipt'
 import { validatePreviewUrl } from './url'
 import './preview.css'
 
@@ -35,15 +36,27 @@ function ProjectPreview({ p, panel, open, close }: DetailProps) {
   const [error, setError] = useState('')
   const [url, setUrl] = useState('')
   const [revision, setRevision] = useState(0)
+  const [loadedRevision, setLoadedRevision] = useState<number>()
   const [viewport, setViewport] = useState<Viewport>(viewports[0])
-  const [side, show] = useState<Side>()
+  const store = useReproChecks(p.id)
+  // Open the same consent screen as the checklist. A saved URL never
+  // navigates a frame until the developer confirms it.
+  const [side, show] = useState<Side | undefined>(() => {
+    if (!panel.target || !panel.task) return
+    const check = store.checks.find((c) => c.id === panel.target && c.taskId === panel.task)
+    if (!check || p.tasks.filter((t) => t.id === panel.task).length !== 1) return { kind: 'checks' }
+    return { kind: 'confirm', check, receipt: captureTaskReceipt(p, check) }
+  })
   const annotating = side?.kind === 'annotate'
   // Keep the initial owner stable if the roster changes while a draft is open.
   const [worker, setWorker] = useState(() => panel.worker || p.workers.find((w) => !w.archived)?.id || '')
   const bookmarks = useBookmarks(p.id)
   const feedback = useFeedback(url, viewport)
-  const store = useReproChecks(p.id)
   const reviewing = side && side.kind !== 'annotate' ? side : undefined
+  const target =
+    (reviewing?.kind === 'create' || reviewing?.kind === 'retest') && !staleCheck(reviewing, store.checks)
+      ? reviewing.check.annotation
+      : undefined
   const editing = !!feedback.draft || (!!reviewing && reviewing.kind !== 'checks')
   const saved = bookmarks.urls.includes(url)
   const saveLabel = saved ? 'Remove bookmark' : 'Bookmark preview'
@@ -285,9 +298,10 @@ function ProjectPreview({ p, panel, open, close }: DetailProps) {
           <PreviewStage
             url={url}
             revision={revision}
+            onLoad={setLoadedRevision}
             viewport={viewport}
             feedback={annotating ? feedback : undefined}
-            highlight={side?.kind === 'retest' ? side.check.annotation.rect : undefined}
+            highlight={target?.url === url ? target.rect : undefined}
           />
         )}
         {annotating && (
@@ -298,12 +312,13 @@ function ProjectPreview({ p, panel, open, close }: DetailProps) {
             onWorker={setWorker}
             open={open}
             checksFull={store.checks.length >= checkLimit}
-            onCheck={(annotation, worker) =>
+            onCheck={(annotation, worker) => {
+              if (annotation.url === url) setViewport(annotation.viewport)
               show({
                 kind: 'create',
                 check: { id: crypto.randomUUID(), annotation, worker, expected: '', actual: '' },
               })
-            }
+            }}
             onEdit={(note) => {
               if (note.url !== url || !current) load(note.url)
               setViewport(note.viewport)
@@ -315,6 +330,8 @@ function ProjectPreview({ p, panel, open, close }: DetailProps) {
           <CheckPane
             p={p}
             open={open}
+            url={url}
+            loaded={loadedRevision === revision}
             view={reviewing}
             store={store}
             show={show}
@@ -322,7 +339,7 @@ function ProjectPreview({ p, panel, open, close }: DetailProps) {
             start={(check) => {
               if (!load(check.annotation.url)) return
               setViewport(check.annotation.viewport)
-              show({ kind: 'retest', check })
+              if (reviewing.kind === 'confirm') show({ kind: 'retest', check, receipt: reviewing.receipt })
             }}
           />
         )}

@@ -1,20 +1,32 @@
 import { useState } from 'react'
 import { Check, ClipboardList, Pencil, RotateCw, Trash2, X } from 'lucide-react'
 import type { DetailProps, Worker } from '../types'
+import { captureTaskReceipt, currentTaskReceipt, taskReceiptState, type TaskReceipt } from './taskReceipt'
 import { checkLimit, type ReproCheck, type useReproChecks } from './repro'
 import { Comparison, ScreenshotPicker, useSelection } from './Screenshots'
 import { sameCheck, useCheckActions } from './useCheckActions'
 import './checks.css'
 
 export type CheckView =
-  { kind: 'checks' } | { kind: 'create' | 'edit' | 'confirm' | 'retest'; check: ReproCheck }
+  | { kind: 'checks' }
+  | { kind: 'create' | 'edit' | 'confirm' | 'retest'; check: ReproCheck; receipt?: TaskReceipt }
 
 type Props = Pick<DetailProps, 'p' | 'open'> & {
   store: ReturnType<typeof useReproChecks>
+  url: string
+  loaded: boolean
   view: CheckView
   show: (view: CheckView) => void
   cancel: () => void
   start: (check: ReproCheck) => void
+}
+
+export function staleCheck(view: Exclude<CheckView, { kind: 'checks' }>, checks: ReproCheck[]) {
+  if (view.kind === 'create') return checks.length >= checkLimit
+  return !sameCheck(
+    checks.find((item) => item.id === view.check.id),
+    view.check,
+  )
 }
 
 function Target({ check }: { check: ReproCheck }) {
@@ -28,6 +40,28 @@ function Target({ check }: { check: ReproCheck }) {
       <span>
         Area {rect.width} × {rect.height} at ({rect.x}, {rect.y})
       </span>
+    </div>
+  )
+}
+
+function RetestTarget({ p, receipt }: { p: DetailProps['p']; receipt?: TaskReceipt }) {
+  if (!receipt) return null
+  const worker = p.workers.find((w) => w.id === receipt.worker)
+  const task = p.tasks.find((t) => t.id === receipt.task)
+  return (
+    <div className="pv-target">
+      <strong>{task?.title || receipt.task}</strong>
+      <span>
+        {worker?.name || receipt.worker} · Turn {receipt.turn}
+      </span>
+      {receipt.cwd && <bdi>{receipt.cwd}</bdi>}
+      {receipt.revision && (
+        <span>
+          Recorded revision {receipt.revision.slice(0, 12)}
+          {receipt.dirty && ' · Local edits'}
+        </span>
+      )}
+      <span>Check that the running app uses this build. Relay can’t verify it from the URL.</span>
     </div>
   )
 }
@@ -198,10 +232,11 @@ function CheckEditor({ check, cancel, save, agents, project }: FormProps & { age
   )
 }
 
-function Retest({ check, cancel, save, project }: FormProps) {
+function Retest({ check, cancel, save, project, loaded }: FormProps & { loaded: boolean }) {
   const [actual, setActual] = useState('')
   const selection = useSelection()
   function record(status: 'pass' | 'fail') {
+    if (status === 'pass' && !loaded) return
     save({ ...check, result: { status, actual: actual.trim(), at: Date.now() } }, selection.image)
   }
   return (
@@ -210,7 +245,11 @@ function Retest({ check, cancel, save, project }: FormProps) {
       <Target check={check} />
       <Instructions check={check} />
       <Comparison project={project} check={check} />
-      <p>Repeat the steps in the app, then record your result. Cancel if the app is blocked.</p>
+      {loaded ? (
+        <p>Repeat the steps in the app, then record your manual result. Cancel if the app is blocked.</p>
+      ) : (
+        <p role="status">Loading preview… Wait for the app before recording a pass.</p>
+      )}
       <label>
         Retest notes
         <textarea
@@ -231,7 +270,7 @@ function Retest({ check, cancel, save, project }: FormProps) {
           <X size={14} />
           Fail
         </button>
-        <button className="btn" disabled={selection.busy} onClick={() => record('pass')}>
+        <button className="btn" disabled={selection.busy || !loaded} onClick={() => record('pass')}>
           <Check size={14} />
           Pass
         </button>
@@ -252,6 +291,7 @@ function CheckDetails({ p, check, open }: Pick<Props, 'p' | 'open'> & { check: R
       </summary>
       <Target check={check} />
       <Instructions check={check} />
+      {check.result?.receipt && <RetestTarget p={p} receipt={check.result.receipt} />}
       {expanded && <Comparison project={p.id} check={check} />}
       {task && (
         <div className="pv-target">
@@ -288,7 +328,14 @@ function CheckList({
       </p>
       {store.checks.map((check) => {
         const { id, annotation, result } = check
-        const owner = p.workers.find((w) => w.id === check.worker && !w.archived)
+        const historical = !!result && taskReceiptState(p, check, result.receipt) === 'historical'
+        // A check remembers the original selection. A submitted or moved
+        // assignment follows its actual owner, including after a restart.
+        const linked = check.taskId ? p.tasks.filter((t) => t.id === check.taskId) : []
+        const recipient = check.taskId ? linked.length === 1 && linked[0].worker : check.worker
+        const agents = p.workers.filter((w) => w.id === recipient)
+        const owner = agents.length === 1 && !agents[0].archived ? agents[0] : undefined
+        const replace = !owner && !!check.taskId && p.workers.some((agent) => !agent.archived)
         return (
           <div key={id} className="pv-check">
             <div className="pv-row">
@@ -323,7 +370,8 @@ function CheckList({
             ) : (
               <>
                 <div className="pv-check-meta">
-                  <span data-result={result?.status}>
+                  <span data-result={historical ? undefined : result?.status}>
+                    {historical && 'Previous · '}
                     {result ? (result.status === 'pass' ? 'Passed' : 'Failed') : 'Not retested'}
                   </span>
                   <span>
@@ -331,18 +379,21 @@ function CheckList({
                   </span>
                 </div>
                 <CheckDetails p={p} check={check} open={open} />
+                {owner && check.taskId && <p>New feedback creates a separate assignment for {owner.name}.</p>}
                 {!owner && (
                   <p>
-                    {p.workers.some((w) => !w.archived)
-                      ? 'Edit this check to choose an active agent before drafting feedback.'
-                      : 'Add or restore an agent before drafting feedback.'}
+                    {replace
+                      ? 'Linked agent unavailable. Choose an active agent in the next draft.'
+                      : p.workers.some((w) => !w.archived)
+                        ? 'Edit this check to choose an active agent before drafting feedback.'
+                        : 'Add or restore an agent before drafting feedback.'}
                   </p>
                 )}
                 <div className="pv-row">
                   <button
                     className="btn"
                     aria-label={'Retest ' + annotation.label}
-                    onClick={() => show({ kind: 'confirm', check })}
+                    onClick={() => show({ kind: 'confirm', check, receipt: captureTaskReceipt(p, check) })}
                   >
                     <RotateCw size={14} />
                     Retest
@@ -350,8 +401,8 @@ function CheckList({
                   <button
                     className="pv-text-button"
                     aria-label={'Draft feedback for ' + annotation.label}
-                    disabled={!owner}
-                    onClick={() => owner && open(actions.draft(check))}
+                    disabled={!owner && !replace}
+                    onClick={() => open(actions.draft(check, owner?.id || ''))}
                   >
                     <ClipboardList size={14} />
                     Draft feedback
@@ -368,15 +419,13 @@ function CheckList({
 
 export function CheckPane(props: Props) {
   const { store, view, cancel, show, start, p } = props
-  const actions = useCheckActions(p.id, store, view, show)
+  const actions = useCheckActions(p, store, view, show)
   const { save, warning, pending } = actions
   function content() {
     if (view.kind === 'checks') return <CheckList {...props} actions={actions} />
     const { check } = view
     // Don't reopen or overwrite a different version after a cross-tab storage change.
-    const current = store.checks.find((item) => item.id === check.id)
-    const stale = view.kind === 'create' ? store.checks.length >= checkLimit : !sameCheck(current, check)
-    if (stale)
+    if (staleCheck(view, store.checks))
       return (
         <div className="pv-editor">
           <p role="status">The checklist changed in another tab. Review it before continuing.</p>
@@ -385,27 +434,45 @@ export function CheckPane(props: Props) {
           </button>
         </div>
       )
-    if (view.kind === 'confirm')
+    if (view.receipt && !currentTaskReceipt(p, check, view.receipt))
       return (
         <div className="pv-editor">
-          <h3>Retest {check.annotation.label}</h3>
+          <p role="status">The linked assignment changed. Review the current task before retesting.</p>
+          <button className="btn" onClick={() => show({ kind: 'checks' })}>
+            Back to checks
+          </button>
+        </div>
+      )
+    if (view.kind === 'confirm' || (view.kind === 'create' && check.annotation.url !== props.url))
+      return (
+        <div className="pv-editor">
+          <h3>
+            {view.kind === 'create' ? 'Review' : 'Retest'} {check.annotation.label}
+          </h3>
           <Target check={check} />
+          <RetestTarget p={p} receipt={view.receipt} />
+          {check.taskId && !view.receipt && (
+            <p>This check has no verified completed turn. The manual result will stay with the check only.</p>
+          )}
           <p>
             Open this URL in the sandbox and restore its viewport? Only continue if you trust the running app.
-            You’ll repeat the steps manually.
+            {view.kind === 'create'
+              ? 'This note is from a different page.'
+              : 'You’ll repeat the steps manually.'}
           </p>
           <div className="pv-row">
             <button className="btn" onClick={cancel}>
               Cancel
             </button>
-            <button className="btn primary" onClick={() => start(check)}>
+            <button className="btn primary" onClick={() => actions.canOpen() && start(check)}>
               Open preview
             </button>
           </div>
-          <Instructions check={check} />
+          {view.kind === 'confirm' && <Instructions check={check} />}
         </div>
       )
-    if (view.kind === 'retest') return <Retest project={p.id} check={check} cancel={cancel} save={save} />
+    if (view.kind === 'retest')
+      return <Retest project={p.id} check={check} cancel={cancel} save={save} loaded={props.loaded} />
     return (
       <CheckEditor
         check={check}
@@ -417,7 +484,8 @@ export function CheckPane(props: Props) {
     )
   }
   return (
-    <section className="pv-feedback pv-checks" aria-label="Saved checks" inert={pending}>
+    <section className="pv-feedback pv-checks" aria-label="Saved checks" aria-busy={pending} inert={pending}>
+      {pending && <small className="pv-info">Saving check…</small>}
       {warning && (
         <div className="pv-error" role="status">
           {warning}

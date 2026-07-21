@@ -1,7 +1,7 @@
 // Shared with the task editor. Keep this module independent of the Node transport.
 /** @typedef {{project: string, worker: string, item: string, start: number, end: number, digest: string}} ReplySource */
 /** @typedef {{kind: 'reply', text: string, edited: false, source: ReplySource}} ReplyEvidence */
-/** @typedef {{kind: 'github' | 'files' | 'terminal' | 'review', text: string, edited: boolean} | ReplyEvidence | {kind: 'result', text: string, edited: false}} TaskEvidence */
+/** @typedef {{kind: 'github' | 'files' | 'terminal' | 'review' | 'preview', text: string, edited: boolean} | ReplyEvidence | {kind: 'result', text: string, edited: false}} TaskEvidence */
 
 const encoder = new TextEncoder()
 const limit = 96 * 1024
@@ -77,6 +77,7 @@ function prepare(value) {
     (kind !== 'github' &&
       kind !== 'files' &&
       kind !== 'terminal' &&
+      kind !== 'preview' &&
       kind !== 'review' &&
       kind !== 'reply' &&
       kind !== 'result') ||

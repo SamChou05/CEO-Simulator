@@ -83,15 +83,27 @@ function AnnotationLayer({ viewport, feedback }: { viewport: Viewport; feedback:
   )
 }
 
-type StageProps = { url: string; revision: number; viewport: Viewport; feedback?: Feedback; highlight?: Rect }
+type StageProps = {
+  url: string
+  revision: number
+  onLoad: (revision: number) => void
+  viewport: Viewport
+  feedback?: Feedback
+  highlight?: Rect
+}
 
-export function PreviewStage({ url, revision, viewport, feedback, highlight }: StageProps) {
+export function PreviewStage({ url, revision, onLoad, viewport, feedback, highlight }: StageProps) {
   const space = useRef<HTMLDivElement>(null)
   const [full, setFull] = useState(false)
   const [fit, setFit] = useState(1)
   const { width, height } = viewport
   const annotating = !!feedback
   const srcDoc = useMemo(() => frameDocument(url), [url])
+  // Start each observation with the whole marked area visible, even after
+  // scrolling an earlier page at actual size. Zoom remains available.
+  useLayoutEffect(() => {
+    if (highlight) setFull(false)
+  }, [highlight])
   useLayoutEffect(() => {
     const container = space.current!
     function measure() {
@@ -112,6 +124,7 @@ export function PreviewStage({ url, revision, viewport, feedback, highlight }: S
           <div className="pv-screen" style={{ width: width * scale, height: height * scale }}>
             <iframe
               key={revision}
+              onLoad={() => onLoad(revision)}
               title="Sandboxed app preview"
               sandbox={sandbox}
               referrerPolicy="no-referrer"

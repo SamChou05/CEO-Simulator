@@ -62,11 +62,20 @@ function DetailView(props: DetailProps) {
       const accept = creating && taskReceipt(props.parentPanel, panel)
       const result = await act(type, data)
       if (accept) accept()
-      if (type === 'task' && typeof result === 'string' && panel.previewCheck) {
+      const evidence = data?.evidence
+      if (
+        creating &&
+        typeof result === 'string' &&
+        panel.previewCheck &&
+        evidence &&
+        typeof evidence === 'object' &&
+        'kind' in evidence &&
+        evidence.kind === 'preview'
+      ) {
         // An unavailable local attachment must not make a saved assignment
         // appear to have failed or invite the user to launch it again.
         try {
-          panel.previewCheck.created(result)
+          await panel.previewCheck.created(result)
         } catch {
           /* best effort browser link */
         }

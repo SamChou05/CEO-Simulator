@@ -23,6 +23,7 @@ const sources = {
   github: 'GitHub',
   terminal: 'Terminal',
   review: 'Git review',
+  preview: 'Preview',
   reply: 'Reply',
   result: 'Project result',
 }

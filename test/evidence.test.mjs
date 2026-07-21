@@ -23,7 +23,7 @@ test('only the exact reviewed fields survive validation and dispatch', () => {
   assert.equal(taskEvidence(null), null)
   assert.deepEqual(evidenceEntries(undefined), {})
   assert.deepEqual(evidenceEntries(null), {})
-  for (const kind of ['files', 'github', 'terminal', 'review']) {
+  for (const kind of ['files', 'github', 'terminal', 'review', 'preview']) {
     const expected = { kind, text: '  首行\r\nchanged by user\n ', edited: true }
     const raw = Object.freeze({
       ...expected,

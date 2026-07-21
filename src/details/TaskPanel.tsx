@@ -24,6 +24,7 @@ import { DecisionChooser, DecisionRequirements } from '../decision-gates'
 import { TaskTemplates } from '../TaskTemplates'
 import { OpenWorker, ThreadList, Checkout, DelegationNotice } from './AgentRows'
 import { RecoveryOption } from './RecoveryOption'
+import { LinkedChecks } from '../preview/LinkedChecks'
 import { ResultLinks } from './ResultLinks'
 import { AttemptHistory } from '../TaskEvidence'
 import { Proposal } from './Proposal'
@@ -149,7 +150,9 @@ export function TaskPanel() {
   const draft = panel.reviewDraft
   const excerpt = !!(panel.file && panel.contextDraft && !draft && parentPanel?.kind !== 'git')
   const form = useTaskDraft(parentPanel, panel, {
-    worker: t?.worker || panel.worker || copy?.worker || people[0]?.id || '',
+    worker: panel.previewCheck
+      ? panel.worker || ''
+      : t?.worker || panel.worker || copy?.worker || people[0]?.id || '',
     deps: t?.deps || [],
     codeDeps: t?.codeDeps || [],
     decisionRefs: t?.decisionRefs || [],
@@ -237,7 +240,7 @@ export function TaskPanel() {
   if (panel.id && !t) return <Missing />
   function save(fields: FormData) {
     if (blocked || fileReview.blocked || !value(fields, 'title')) return
-    if (panel.previewCheck && !panel.previewCheck.current()) {
+    if (form.evidence?.kind === 'preview' && panel.previewCheck && !panel.previewCheck.current()) {
       setPreviewChanged(true)
       return
     }
@@ -315,9 +318,10 @@ export function TaskPanel() {
           <form className="rd-form" onSubmit={submit(save)} aria-busy={busy}>
             <div className="rd-body">
               <fieldset disabled={busy} style={{ display: 'contents' }}>
-                {previewChanged && (
+                {previewChanged && form.evidence?.kind === 'preview' && (
                   <p className="rd-box rd-callout" role="alert">
-                    This preview check changed. Go back and review it before assigning.
+                    This preview check changed. Go back and review it before assigning, or remove the
+                    reference to create an unlinked task.
                   </p>
                 )}
                 {stale && !busy && (
@@ -831,6 +835,7 @@ export function TaskPanel() {
             )}
           </div>
         )}
+        <LinkedChecks p={p} task={t} open={open} />
         <ResultLinks task={t} />
         <AttemptHistory p={p} open={open} attempts={t.attempts} />
         <RecoveryOption task={t} />
