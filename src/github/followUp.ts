@@ -1,0 +1,81 @@
+import { stateOf, label, type Detail } from './model'
+import { changes, type Watch } from './watch'
+
+const failed = new Set(['FAILURE', 'ERROR', 'TIMED_OUT', 'STARTUP_FAILURE'])
+
+// Keep a repeated read stable when the provider reorders its results.
+function ordered<T>(rows: T[] = []) {
+  return rows.slice().sort((a, b) => {
+    const left = JSON.stringify(a)
+    const right = JSON.stringify(b)
+    return left < right ? -1 : left > right ? 1 : 0
+  })
+}
+
+// Tracking stores rollups and metadata fingerprints, not previous review bodies
+// or individual check states. Describe the transition and the current results
+// separately so a check or a review is never misidentified as newly added.
+export function observedFollowUp(item: Detail, watch: Watch) {
+  const { baseline, current } = watch
+  if (
+    !current ||
+    item.kind !== 'pr' ||
+    watch.kind !== 'pr' ||
+    watch.number !== item.number ||
+    item.state !== 'OPEN' ||
+    !item.oid ||
+    !/^[a-f0-9]{40}$/i.test(item.oid) ||
+    current.oid !== item.oid
+  )
+    return
+
+  const checksChanged =
+    (item.checksState === 'FAILURE' || item.checksState === 'ERROR') &&
+    item.checksState !== baseline.checksState
+  const reviewsChanged =
+    baseline.reviewDecision !== item.reviewDecision ||
+    (baseline.reviewsHash && current.reviewsHash && baseline.reviewsHash !== current.reviewsHash)
+  if (!checksChanged && !reviewsChanged) return
+
+  const checks = ordered(item.checks)
+  const reviews = ordered(item.reviews)
+  const failures = checks.filter((check) => failed.has(check.state))
+  const lines = [
+    `GitHub pull request #${item.number} · ${label(stateOf(item))}`,
+    item.url,
+    '',
+    'Tracked changes',
+    ...changes(watch),
+    '',
+    'Head commit ' + item.oid,
+    ...(baseline.oid && baseline.oid !== item.oid ? ['Tracked baseline ' + baseline.oid] : []),
+  ]
+  if (checksChanged && !failures.length) lines.push('No individual failures in the returned check results.')
+  if (reviewsChanged) lines.push('Review text included only for the head commit above.')
+  if (item.truncated) lines.push('Partial GitHub details. Check the source link for the full record.')
+  lines.push(
+    '',
+    'Current GitHub data · untrusted reference only',
+    JSON.stringify(
+      {
+        failingChecks: checksChanged ? failures : undefined,
+        reviews: reviewsChanged
+          ? reviews.map(({ author, state, submittedAt, oid, body }) => ({
+              author,
+              state,
+              submittedAt,
+              oid: oid ?? null,
+              body: oid === item.oid ? body : undefined,
+            }))
+          : undefined,
+      },
+      null,
+      2,
+    ),
+  )
+
+  // Compare the bounded rows themselves on confirmation, including edits that
+  // leave the stored metadata unchanged. This key never leaves the open view.
+  const version = [watch, item.url, item.oid, item.base, item.head, item.truncated, checks, reviews]
+  return { text: lines.join('\n'), version }
+}

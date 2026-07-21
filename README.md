@@ -100,6 +100,8 @@ When you assign from Files, Relay rereads the cited ranges and compares them wit
 
 The usage ledger counts attempts at dispatch, including unconfirmed starts and retries. Steering an existing turn does not start another. Token observations can be incomplete. Quota is account-wide and can change outside Relay. There is no cost estimate. Mission stages have separate root assignments. Set a **Turn limit** in the mission plan to cap total starts across its stages, children, retries and peer turns. When exhausted, one inbox decision lists affected work. Increase the limit explicitly from **Usage**. Renewing a task’s budget leaves the mission limit in place. Templates and JSON exports omit this run-specific limit. Catch-up uses recent project events, with up to 200 entries per project.
 
+On a tracked open pull request, choose **Review follow-up** when checks start failing or review feedback changes. Inspect the observed change and any related work. **Refresh & draft** rereads the pull request and prepares an editable reference if the revision and feedback still match. Write a goal before assigning. This is a manual check. A newer change can arrive after the refresh. Relay leaves the pull request and tracking baseline untouched.
+
 ### Running local commands
 
 Terminals run on the Relay host with your local account’s access. Opening a shell reads your shell’s startup files. Inspect project code before trusting a command. Relay lists npm scripts and optional root-level `relay.json` actions. For example, this file adds a single action to the command picker.
