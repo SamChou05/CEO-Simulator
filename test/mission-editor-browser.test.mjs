@@ -248,10 +248,14 @@ test('mission JSON editor and mobile navigation', async (t) => {
     await tab.locator('[name=goal]').fill('Ship layout and refunds')
     await tab.getByLabel('Require my review before completion').check()
     await tab.locator('[name=turnLimit]').fill('4')
-    const newer = await draft()
     const conflict = page.getByRole('alert').filter({ hasText: /changed elsewhere/ })
     await conflict.getByText('Ship layout and refunds').waitFor()
     await conflict.getByText(/4-turn limit/).waitFor()
+    // Capture the revision after this tab has observed all three edits.
+    // Cross-process localStorage can still report the preceding revision.
+    const newer = await draft()
+    assert.equal(newer.turnLimit, 4)
+    assert.equal(newer.steps[0].review, true)
     assert.equal(await json.inputValue(), JSON.stringify(edited))
     const text = JSON.stringify(edited, null, 2)
     await json.fill(text)

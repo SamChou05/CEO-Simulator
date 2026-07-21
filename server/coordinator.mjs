@@ -1,4 +1,5 @@
 import { questionSource, sameQuestionSource } from './message-source.mjs'
+import { peerKey, recordPeer, requestPeer } from './peer-command.mjs'
 import { checkResultUpdate, editFields, newTask } from './assignments.mjs'
 import { sendResult } from './send-result.mjs'
 import { check, required } from './validation.mjs'
@@ -388,7 +389,7 @@ export class Coordinator {
     this.pump(p)
     return t.id
   }
-  post(p, a, from, createdByUser = false) {
+  post(p, a, from, createdByUser = false, ticket) {
     if (a.key && p.messages.some((m) => m.id === a.key)) return a.key
     const to = this.pick(p, a.to)
     check(to.id !== from, 'Choose another thread')
@@ -423,9 +424,6 @@ export class Coordinator {
         ),
         'Question is not open',
       )
-      Object.assign(source, { state: 'acted', result: text, actedAt: Date.now(), actedByUser: createdByUser })
-      const blocker = p.issues.find((i) => !i.closed && i.peerQuestion && i.message === source.id)
-      if (blocker) blocker.closed = text
     } else if (kind === 'question') {
       const seen = new Set()
       const reaches = (k) => {
@@ -453,31 +451,41 @@ export class Coordinator {
     }
     if (a.defer) m.defer = true
     tagUsageMessage(p, m)
-    p.messages.unshift(m)
-    this.log(
-      p,
-      from,
-      kind,
-      m.defer
-        ? 'Queued a ' + kind + ' for ' + to.name + '’s next assignment'
-        : { message: 'Sent a message to ', question: 'Asked ', handoff: 'Handed off to ' }[kind] + to.name,
-      m.id,
-      m.files,
-    )
+    recordPeer(this, p, ticket, {
+      send: m,
+      source,
+      result: text,
+      byUser: createdByUser,
+      notice: {
+        worker: from,
+        kind,
+        text: m.defer
+          ? 'Queued a ' + kind + ' for ' + to.name + '’s next assignment'
+          : { message: 'Sent a message to ', question: 'Asked ', handoff: 'Handed off to ' }[kind] + to.name,
+        ref: m.id,
+        detail: m.files,
+      },
+    })
     if (m.resume) this.repairReplies(p, [m])
     if (!m.defer) this.pump(p)
     return m.id
   }
-  ack(p, worker, key, result, actedByUser = false) {
+  ack(p, worker, key, result, actedByUser = false, ticket) {
     const m = check(
       p.messages.find((m) => m.id === key && m.to === worker && m.state === 'received'),
       'Message is not awaiting action by this thread',
     )
-    m.result = required(result)
-    m.state = 'acted'
-    m.actedAt = Date.now()
-    m.actedByUser = actedByUser
-    this.log(p, worker, 'message', 'Acted on a ' + m.kind + ' from ' + nameOf(p, m.from), m.id)
+    recordPeer(this, p, ticket, {
+      source: m,
+      result: required(result),
+      byUser: actedByUser,
+      notice: {
+        worker,
+        kind: 'message',
+        text: 'Acted on a ' + m.kind + ' from ' + nameOf(p, m.from),
+        ref: m.id,
+      },
+    })
   }
   config(p, w) {
     const settings = resolveTurnSettings(p, w, {
@@ -852,14 +860,15 @@ export class Coordinator {
         a.kind !== 'question' || w.run?.task,
         'Ask follow-up questions inside an assignment. Otherwise share findings or reply.',
       )
-      return { message: this.post(p, a, w.id) }
+      check(a.key === undefined, 'Relay assigns the message ID.')
+      return { message: this.post(p, a, w.id, false, ticket) }
     }
     if (tool === 'relay_ack') {
       check(
         !p.messages.some((m) => m.kind === 'question' && m.from && m.id === a.id),
         'Use relay_send with replyTo to answer the question',
       )
-      this.ack(p, w.id, a.id, a.result)
+      this.ack(p, w.id, a.id, a.result, false, ticket)
       return { acted: true }
     }
     if (tool === 'relay_delegate') {
@@ -982,6 +991,9 @@ export class Coordinator {
         return respond(toolResult('Only relay_team is available during planning.', false))
     }
     if (method === 'item/tool/call') {
+      if (q.tool === 'relay_send' || q.tool === 'relay_ack') return requestPeer(this, p, w, q, request)
+      if (q.tool !== 'relay_team' && p.calls[peerKey(w, q.callId)])
+        return respond(toolResult('Another peer command already used this call ID.', false))
       // A saved or in-flight delegation receipt cannot grant review authority.
       // Preserve ordinary retries, but refresh roster and slot data per turn.
       if (q.tool === 'relay_delegate') {
