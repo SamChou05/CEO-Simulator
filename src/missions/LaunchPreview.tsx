@@ -1,7 +1,8 @@
 import { useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ChevronDown, ChevronUp, Gauge, TriangleAlert } from 'lucide-react'
 import type { DetailProps } from '../types'
-import type { Step } from './plan'
+import type { Plan, Step } from './plan'
+import { StageForecast } from './StageForecast'
 import { capacityPreview } from './capacityPreview.mjs'
 import { scopePreview } from './scopePreview.mjs'
 import { measureFooter } from './measureFooter'
@@ -9,13 +10,14 @@ import './preflight.css'
 
 type Props = Pick<DetailProps, 'p' | 'snapshot' | 'open'> & {
   steps: Step[]
+  turnLimit?: Plan['turnLimit']
   edit: (id: string, field: string) => void
   busy: boolean
   launchButton: ReactNode
   children: ReactNode
 }
 type Capacity = ReturnType<typeof capacityPreview>
-type Jump = (stage: number, field: 'files' | 'worker') => void
+type Jump = (stage: number, field: 'files' | 'worker' | 'title') => void
 
 const stages = (ids: number[]) => (ids.length === 1 ? 'Stage ' : 'Stages ') + ids.join(', ')
 const cap = (n?: number) => (n === undefined ? 'unknown' : n || 'no cap')
@@ -31,41 +33,6 @@ function slots({ free, limit }: Capacity) {
   if (limit === 0) return 'No project slot cap'
   if (free === undefined) return 'Free slots unknown'
   return free + ' of ' + limit + (limit === 1 ? ' slot free' : ' slots free')
-}
-
-// This comparison is intentionally local. It has no path to settings or launch.
-function SlotComparison({ active, limit }: Pick<Capacity, 'active' | 'limit'>) {
-  const [input, setInput] = useState('')
-  const n = Number(input)
-  const valid = /^\d+$/.test(input) && Number.isSafeInteger(n)
-  return (
-    <>
-      <label className="ms-row">
-        Try a turn cap
-        <input
-          type="text"
-          aria-label="Try a concurrent turn cap"
-          inputMode="numeric"
-          placeholder={String(cap(limit))}
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          aria-invalid={!!input && !valid}
-        />
-      </label>
-      <p className="ms-muted" role="status">
-        {!input
-          ? 'Preview only. Enter 0 for no cap.'
-          : !valid
-            ? 'Use a whole number of 0 or more.'
-            : 'Preview only · ' +
-              (!n
-                ? 'no slot cap'
-                : active === undefined
-                  ? 'free slots unknown'
-                  : Math.max(0, n - active) + (n - active === 1 ? ' free slot' : ' free slots'))}
-      </p>
-    </>
-  )
 }
 
 function Owners({ info, jump, open }: { info: Capacity; jump: Jump; open: Props['open'] }) {
@@ -165,6 +132,7 @@ export default function LaunchPreview({
   p,
   snapshot,
   steps,
+  turnLimit,
   edit,
   open,
   busy,
@@ -212,6 +180,7 @@ export default function LaunchPreview({
         className="ms-row ms-preview-toggle"
         ref={toggle}
         aria-label="Launch preview"
+        title="Preview stages and try a different concurrency limit"
         aria-expanded={expanded}
         aria-controls={expanded ? id : undefined}
         aria-describedby={id + '-summary'}
@@ -232,6 +201,15 @@ export default function LaunchPreview({
       </div>
       {expanded && (
         <section id={id} className="ms-preview-details" aria-label="Launch details" tabIndex={0}>
+          <StageForecast
+            key={p.id}
+            p={p}
+            steps={steps}
+            info={info}
+            scope={scope}
+            turnLimit={turnLimit}
+            select={(stage) => jump(stage, 'title')}
+          />
           <div>
             <h3>Project capacity</h3>
             <p>
@@ -243,7 +221,6 @@ export default function LaunchPreview({
               <br />
               Turns {cap(info.turns)} · Peer turns {cap(info.peer)}
             </p>
-            <SlotComparison active={info.active} limit={info.limit} />
             <button className="ms-link" onClick={() => open({ kind: 'usage' })}>
               Usage &amp; limits
             </button>

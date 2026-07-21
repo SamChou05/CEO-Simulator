@@ -85,6 +85,7 @@ export function capacityPreview(p, steps, snapshot) {
     roots,
     owners: [...owners.values()],
     unassigned,
+    paused: !!p.paused,
     connection: connection(p.demo, snapshot),
     active,
     limit,
