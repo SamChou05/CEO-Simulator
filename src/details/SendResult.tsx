@@ -85,7 +85,9 @@ function address(project: Project, agent: Worker, cwd?: string): Address {
     name: project.name,
     path: project.cwd!,
     worker: agent.id,
-    agent: agent.name,
+    agent: project.workers.some((other) => other.id !== agent.id && other.name === agent.name)
+      ? agent.name + ' · ' + agent.id
+      : agent.name,
     checkout: cwd || agent.cwd || project.cwd!,
   }
 }

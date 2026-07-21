@@ -87,17 +87,12 @@ function scopedMessages(rows: Delivery[], tasks: Set<string>, participants: Set<
   return messages
 }
 
-/** Select one recorded mission in this project. Membership never follows worker identity. */
-export function missionScope(p: MissionProject, id?: string): MissionScope | undefined {
-  if (!validId(id) || !Array.isArray(p.missions)) return
-  const matches = p.missions.filter((m) => m?.id === id)
-  if (matches.length !== 1) return
-  const [mission] = matches
-  if (!Array.isArray(mission.steps)) return
-  const tasks = new Set(mission.steps.map((s) => s?.task).filter(validId))
-  if (!tasks.size) return
-
-  const index = indexById(p.tasks)
+// Step IDs are local to a workflow. Attribute work by the recorded task ID,
+// retaining missing historical stages for messages but rejecting duplicate
+// task records and claims shared across runs.
+export function taskMissions(p: MissionProject, index = indexById(p.tasks)) {
+  const runs = new Map<string, Mission>()
+  if (!p.missions?.length) return runs
   const children = new Map<string, string[]>()
   for (const task of index.values()) {
     if (!validId(task?.parent)) continue
@@ -105,10 +100,39 @@ export function missionScope(p: MissionProject, id?: string): MissionScope | und
     if (siblings) siblings.push(task.id)
     else children.set(task.parent, [task.id])
   }
-  // Set iteration visits additions once, even when parent links cycle.
-  for (const parent of tasks) {
-    for (const child of children.get(parent) ?? []) tasks.add(child)
+  const conflicts = new Set<string>()
+  function claim(id: string, mission: Mission) {
+    if (!validId(id) || (index.has(id) && !index.get(id))) return
+    const previous = runs.get(id)
+    if (previous && previous !== mission) conflicts.add(id)
+    else runs.set(id, mission)
   }
+  for (const mission of indexById(p.missions).values()) {
+    if (!mission || !Array.isArray(mission.steps)) continue
+    for (const step of mission.steps) claim(step?.task, mission)
+  }
+  // A delegate may be directly claimed before we visit its parent. Propagate
+  // conflicts separately so the whole branch is independent of record order.
+  for (const [id, mission] of runs) {
+    for (const child of children.get(id) ?? []) claim(child, mission)
+  }
+  for (const id of conflicts) {
+    runs.delete(id)
+    for (const child of children.get(id) ?? []) conflicts.add(child)
+  }
+  return runs
+}
+
+/** Select one recorded mission in this project. Membership never follows worker identity. */
+export function missionScope(p: MissionProject, id?: string): MissionScope | undefined {
+  if (!validId(id) || !Array.isArray(p.missions)) return
+  const matches = p.missions.filter((m) => m?.id === id)
+  if (matches.length !== 1) return
+  const [mission] = matches
+  const index = indexById(p.tasks)
+  const tasks = new Set<string>()
+  for (const [task, owner] of taskMissions(p, index)) if (owner === mission) tasks.add(task)
+  if (!tasks.size) return
 
   // Leads can depend on their own delegates. Classify dependencies only
   // after the full delegation tree is known, and stop at its boundary.

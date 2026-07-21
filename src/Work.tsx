@@ -394,9 +394,14 @@ export function Work({
   const [filter, setFilter] = useState(page === 'inbox' ? 'Open' : page === 'list' ? 'Active' : 'All')
   const set = selection === 'all' ? projects : projects.filter((x) => x.id === selection)
   const canFilterRuns = page === 'tasks' || page === 'messages'
+  const missingProject = canFilterRuns && selection !== 'all' && !set.length
   const [runs, setRuns] = useState<RunRef[]>([])
   const selectedRuns = canFilterRuns ? runSelection(projects, runs) : undefined
   const filters = { query, selection, filter, ...agent, ...(selectedRuns && { runs }) }
+  function chooseProject(id: string) {
+    setSelection(id)
+    setAgent({ agent: '' })
+  }
   function apply(view: ViewFilters) {
     // A damaged saved filter must stay visibly unavailable until cleared.
     setRuns(view.runs === undefined ? [] : view.runs)
@@ -484,6 +489,38 @@ export function Work({
       <EventRow key={JSON.stringify([p.id, e.id])} p={p} e={e} go={go} full />
     ))
   }
+  function empty() {
+    if (page === 'inbox') return emptyInbox(projects, filters)
+    const otherProjects = selection !== 'all' && !!selectedRuns?.size && !selectedRuns.has(selection)
+    const showProjects = missingProject || otherProjects
+    if (!showProjects && selectedRuns?.size !== 0) {
+      return query || selectedRuns ? 'No matches found.' : 'Nothing here yet.'
+    }
+    return (
+      <>
+        <div role="status">
+          {missingProject
+            ? 'The selected project is unavailable.'
+            : otherProjects
+              ? 'No selected missions match this project.'
+              : 'No work could be matched to the selected missions.'}
+          {showProjects && agent.agent && ' Showing all projects also clears the agent filter.'}
+        </div>
+        <div className="run-recovery">
+          {showProjects && (
+            <button type="button" className="btn" onClick={() => chooseProject('all')}>
+              Show all projects
+            </button>
+          )}
+          {!missingProject && (
+            <button type="button" className="btn" onClick={() => setRuns([])}>
+              Clear mission filter
+            </button>
+          )}
+        </div>
+      </>
+    )
+  }
   const rows = page === 'overview' ? [] : content()
   return (
     <section className="work">
@@ -506,14 +543,11 @@ export function Work({
                   </button>
                 ))}
               </div>
-              {page !== 'list' && projects.length > 1 && (
+              {page !== 'list' && (projects.length > 1 || missingProject) && (
                 <select
                   aria-label="Filter by project"
                   value={selection}
-                  onChange={(e) => {
-                    setSelection(e.target.value)
-                    setAgent({ agent: '' })
-                  }}
+                  onChange={(e) => chooseProject(e.target.value)}
                 >
                   <option value="all">All projects</option>
                   {selection !== 'all' && !projects.some((v) => v.id === selection) && (
@@ -547,11 +581,7 @@ export function Work({
                 rows
               ) : (
                 <div className="blank" role={page === 'inbox' ? 'status' : undefined}>
-                  {page === 'inbox'
-                    ? emptyInbox(projects, filters)
-                    : query || selectedRuns
-                      ? 'No matches found.'
-                      : 'Nothing here yet.'}
+                  {empty()}
                 </div>
               )}
             </div>

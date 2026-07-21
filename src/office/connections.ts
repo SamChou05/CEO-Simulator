@@ -28,11 +28,16 @@ const join = (...parts: (string | undefined | false)[]) => parts.filter(Boolean)
 
 function missionLabels(p: MissionProject) {
   const names = taskMissionNames(p)
+  // A reused stage ID is local to its run. Never attach a stage number
+  // to an ambiguous claim or a task excluded by the mission index.
+  const stages = new Map<string, number | undefined>()
   for (const mission of p.missions ?? []) {
-    mission.steps.forEach(({ task }, index) => {
-      names.set(task, join(names.get(task), 'Stage ' + (index + 1)))
+    if (!Array.isArray(mission.steps)) continue
+    mission.steps.forEach((step, index) => {
+      if (step && names.has(step.task)) stages.set(step.task, stages.has(step.task) ? undefined : index + 1)
     })
   }
+  for (const [id, stage] of stages) if (stage) names.set(id, join(names.get(id), 'Stage ' + stage))
   return (id?: string) => (names.size ? (id && names.get(id)) || 'Outside missions' : undefined)
 }
 

@@ -171,3 +171,105 @@ test('activity merges history by project and ID before filtering and stable time
   assert.deepEqual(events({ filter: 'Decisions', query: 'sam' }), ['q/same'])
   assert.deepEqual(events({ matchesAgent: (project, id) => project === q && id === 'b' }), ['q/same'])
 })
+
+test('reused workflow stage IDs retain the exact run on delegates and linked messages', () => {
+  const p = project('p')
+  p.missions = ['new', 'old'].map((id) => ({
+    id,
+    goal: 'Release',
+    at: 1,
+    steps: [{ id: 'verify', task: id + '-task' }],
+  }))
+  p.tasks = [task('new-task', 2), task('old-task', 1), task('child', 3, { parent: 'old-task' })]
+  p.messages = [
+    message('answer', 2, { replyTo: 'question', task: 'new-task' }),
+    message('question', 1, { task: 'child' }),
+  ]
+  const labels = taskRows([p], all).map(({ t, mission }) => [t.id, mission])
+  assert.deepEqual(labels, [
+    ['new-task', 'Run 2 · Release'],
+    ['old-task', 'Run 1 · Release'],
+    ['child', 'Run 1 · Release'],
+  ])
+  const selectedRuns = runSelection([p], [{ project: 'p', mission: 'old' }])
+  const replies = messageRows([p], { ...all, selectedRuns })
+  assert.deepEqual(
+    replies.map((row) => row.mission),
+    ['Run 1 · Release', 'Run 1 · Release'],
+  )
+})
+
+test('overlapping direct and inherited claims stay ambiguous even with only one run selected', () => {
+  const p = project('p')
+  p.tasks = [
+    task('root', 5),
+    task('child', 4, { parent: 'root' }),
+    task('leaf', 3, { parent: 'child' }),
+    task('shared', 2),
+    task('other', 1),
+  ]
+  p.messages = [message('reply', 1, { task: 'leaf' }), message('shared', 2, { task: 'shared' })]
+  const run = (id, ...tasks) => ({
+    id,
+    goal: id,
+    at: 1,
+    steps: tasks.map((task, i) => ({ id: 's' + i, task })),
+  })
+  const a = run('A', 'root', 'shared')
+  const b = run('B', 'other', 'child', 'shared')
+  for (const missions of [
+    [a, b],
+    [b, a],
+  ]) {
+    p.missions = missions
+    const named = taskRows([p], all).filter((row) => row.mission)
+    assert.deepEqual(
+      named.map(({ t, mission }) => [t.id, mission]),
+      [
+        ['root', 'A'],
+        ['other', 'B'],
+      ],
+    )
+    assert.ok(messageRows([p], all).every((row) => !row.mission))
+    for (const [mission, task] of [
+      ['A', 'root'],
+      ['B', 'other'],
+    ]) {
+      const selectedRuns = runSelection([p], [{ project: 'p', mission }])
+      assert.deepEqual(keys(taskRows([p], { ...all, selectedRuns })), ['p/' + task])
+      assert.deepEqual(messageRows([p], { ...all, selectedRuns }), [])
+    }
+  }
+})
+
+test('invalid stage references and duplicate task records cannot label unrelated work', () => {
+  const p = project('p')
+  p.missions = [
+    null,
+    { id: 'broken' },
+    {
+      id: 'ok',
+      goal: 'Audit',
+      at: 1,
+      steps: [null, ...['', ' ', 23, 'duplicate', 'archived', 'safe', 'safe'].map((task) => ({ task }))],
+    },
+  ]
+  p.tasks = [
+    task('duplicate', 3),
+    task('duplicate', 2),
+    task('child', 1, { parent: 'duplicate' }),
+    task('safe', 0),
+  ]
+  p.messages = [
+    message('standalone', 4),
+    message('duplicate', 3, { task: 'duplicate' }),
+    message('child', 2, { task: 'child' }),
+    message('old', 1, { task: 'archived' }),
+  ]
+  const labeled = (rows) => keys(rows.filter((row) => row.mission))
+  assert.deepEqual(labeled(taskRows([p], all)), ['p/safe'])
+  assert.deepEqual(labeled(messageRows([p], all)), ['p/old'])
+  const selectedRuns = runSelection([p], [{ project: 'p', mission: 'ok' }])
+  assert.deepEqual(keys(taskRows([p], { ...all, selectedRuns })), ['p/safe'])
+  assert.deepEqual(keys(messageRows([p], { ...all, selectedRuns })), ['p/old'])
+})

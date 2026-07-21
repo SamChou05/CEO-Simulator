@@ -41,3 +41,9 @@
 .rd .rd-send-result .rd-field {
   min-width: 0;
 }
+
+/* A transient network error must leave the review controls reachable. */
+.panel-sendResult:has(> .modal[data-active-layer='panel']) ~ .toast {
+  top: max(12px, env(safe-area-inset-top));
+  bottom: auto;
+}

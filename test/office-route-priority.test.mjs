@@ -142,3 +142,10 @@ test('cancelled or missing prerequisites lead to repair and never signal a check
   assert.match(waitHint(p, dependent).text, /Prerequisite missing/)
   assert.deepEqual(waitHint(p, dependent).target, repair)
 })
+
+test('ambiguous claims do not add stage numbers to an unrelated Office link', () => {
+  const p = project(task('api', 'Ada'), task('smoke', 'Ben', ['api']))
+  p.missions = ['a', 'b'].map((id) => ({ id, goal: 'Repeat', at: 1, steps: [{ task: 'smoke' }] }))
+  const [route] = links(p)
+  assert.doesNotMatch(route.state, /Repeat|Stage/)
+})

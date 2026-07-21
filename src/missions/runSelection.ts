@@ -1,5 +1,5 @@
 import type { Mission, MissionProject } from './plan'
-import { missionScope, type MissionScope } from './scope'
+import { messageTaskIds, taskMissions } from './scope'
 
 export type RunRef = { project: string; mission: string }
 type Matches = { tasks: Map<string, Mission>; messages: Map<string, Mission> }
@@ -35,20 +35,6 @@ export function sameRuns(a?: RunRef[], b?: RunRef[]): boolean {
   return true
 }
 
-function matches(scopes: MissionScope[], kind: 'tasks' | 'messages') {
-  const rows = new Map<string, Mission>()
-  const ambiguous = new Set<string>()
-  for (const scope of scopes) {
-    for (const id of scope[kind]) {
-      if (rows.has(id)) ambiguous.add(id)
-      else rows.set(id, scope.mission)
-    }
-  }
-  // A corrupt overlap cannot be attributed to whichever run was picked first.
-  for (const id of ambiguous) rows.delete(id)
-  return rows
-}
-
 /** Resolve exact project-local memberships. An empty map means no matching work. */
 export function runSelection(projects: MissionProject[], refs?: RunRef[]): Map<string, Matches> | undefined {
   const groups = groupRuns(refs)
@@ -62,15 +48,17 @@ export function runSelection(projects: MissionProject[], refs?: RunRef[]): Map<s
   for (const [project, ids] of groups) {
     const p = available.get(project)
     if (!p) continue
-    const scopes: MissionScope[] = []
-    for (const id of ids) {
-      const scope = missionScope(p, id)
-      if (scope) scopes.push(scope)
+    const tasks = new Map<string, Mission>()
+    for (const [task, mission] of taskMissions(p)) {
+      if (ids.has(mission.id)) tasks.set(task, mission)
     }
-    if (!scopes.length) continue
-    const tasks = matches(scopes, 'tasks')
-    const messages = matches(scopes, 'messages')
-    if (tasks.size || messages.size) result.set(project, { tasks, messages })
+    if (!tasks.size) continue
+    const messages = new Map<string, Mission>()
+    for (const [id, task] of messageTaskIds(p.messages)) {
+      const mission = tasks.get(task)
+      if (mission) messages.set(id, mission)
+    }
+    result.set(project, { tasks, messages })
   }
   return result
 }
