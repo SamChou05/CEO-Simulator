@@ -74,12 +74,13 @@ export function endAttempt(p, run, status, reason) {
 const sha = (s) => typeof s === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(s)
 const title = (t) => '“' + t.title.slice(0, 80) + '”'
 const missing = (t, why) => ({
+  detail: why,
   reason: title(t) + ' ' + why + ' Use a verified follow-up task or choose Result available after review.',
 })
 
 // A peer question, a review round or a final summary may split one assignment
 // across turns. Walk only a continuous, clean chain on the same checkout.
-function producer(t) {
+export function handoffProof(t) {
   if (t.planOnly || t.status === 'cancelled') return missing(t, 'cannot provide a verified commit.')
   const attempts = t.attempts || []
   const last = attempts.at(-1)
@@ -163,6 +164,50 @@ export function targetIssue(state, expected) {
   if (expected?.files) return checkoutIssue(expected.files)
 }
 
+// The read-only review continues with the next requirement after a failure.
+// Dispatch combines all footprints and stops at the first failed proof.
+export async function checkRequiredRevision(cwd, { dep, base, revision, intervals }, target, files, review) {
+  const label = revision.slice(0, 12) + ' from ' + title(dep)
+  for (const [from, to] of intervals) {
+    if (review && performance.now() > review.until) return { status: 'limit' }
+    if (!(await ancestor(cwd, from, to))) return missing(dep, 'changed its Git history.')
+  }
+  if (!(await ancestor(cwd, revision, target.revision)))
+    return {
+      status: 'missing',
+      reason: 'The target checkout needs commit ' + label + '. Integrate it and recheck.',
+    }
+  const paths = await changedPaths(cwd, base, revision)
+  if (!paths.size) return missing(dep, 'recorded a commit with no file changes.')
+  if (review) {
+    if (paths.size > review.paths) return { status: 'limit' }
+    review.paths -= paths.size
+    for (const path of paths.keys()) {
+      review.bytes -= Buffer.byteLength(path) + 1
+      if (review.bytes < 0) return { status: 'limit' }
+    }
+  }
+  // A commit can be in history but reverted or superseded. Do not
+  // silently release a test against a different version of its files.
+  if (revision !== target.revision) {
+    const newer = await changedPaths(cwd, revision, target.revision)
+    if (review && newer.size > 8192) return { status: 'limit' }
+    const changed = [...paths.keys()].find((path) => newer.has(path))
+    if (changed)
+      return {
+        status: 'changed',
+        reason: changed + ' differs from ' + label + '. Review the changes and recheck.',
+      }
+  }
+  const hidden = await hiddenPath(cwd, paths.keys())
+  if (hidden)
+    return {
+      reason:
+        'Git skips checking ' + hidden + '. Restore the tracked file to normal checkout status and recheck.',
+    }
+  addFootprint(files.modes, paths)
+}
+
 // Only immutable commit IDs observed by Relay go into Git. Never check out,
 // fetch, patch, commit, or merge anything to satisfy a prerequisite.
 export async function verifyHandoff(p, t, cwd) {
@@ -170,8 +215,8 @@ export async function verifyHandoff(p, t, cwd) {
     const refs = []
     for (const key of t.codeDeps) {
       const dep = p.tasks.find((x) => x.id === key)
-      const proof = producer(dep)
-      if (proof.reason) return proof
+      const proof = handoffProof(dep)
+      if (proof.reason) return { reason: proof.reason }
       refs.push({ dep, ...proof })
     }
     dispatchBranches(p.cwd, cwd)
@@ -180,32 +225,10 @@ export async function verifyHandoff(p, t, cwd) {
     if (reason) return { reason }
     const verified = []
     const files = { cwd, modes: new Map(), stamps: new Map() }
-    for (const { dep, base, revision, intervals } of refs) {
-      const label = revision.slice(0, 12) + ' from ' + title(dep)
-      for (const [from, to] of intervals)
-        if (!(await ancestor(cwd, from, to))) return missing(dep, 'changed its Git history.')
-      if (!(await ancestor(cwd, revision, target.revision)))
-        return { reason: 'The target checkout needs commit ' + label + '. Integrate it and recheck.' }
-      const paths = await changedPaths(cwd, base, revision)
-      if (!paths.size) return missing(dep, 'recorded a commit with no file changes.')
-      // A commit can be in history but reverted or superseded. Do not
-      // silently release a test against a different version of its files.
-      if (revision !== target.revision) {
-        const newer = await changedPaths(cwd, revision, target.revision)
-        const changed = [...paths.keys()].find((path) => newer.has(path))
-        if (changed)
-          return { reason: changed + ' differs from ' + label + '. Review the changes and recheck.' }
-      }
-      const hidden = await hiddenPath(cwd, paths.keys())
-      if (hidden)
-        return {
-          reason:
-            'Git skips checking ' +
-            hidden +
-            '. Restore the tracked file to normal checkout status and recheck.',
-        }
-      addFootprint(files.modes, paths)
-      verified.push({ task: dep.id, revision })
+    for (const ref of refs) {
+      const issue = await checkRequiredRevision(cwd, ref, target, files)
+      if (issue) return { reason: issue.reason }
+      verified.push({ task: ref.dep.id, revision: ref.revision })
     }
     const issue = checkoutIssue(files)
     if (issue) return { reason: issue }

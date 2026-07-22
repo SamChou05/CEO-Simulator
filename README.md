@@ -96,7 +96,7 @@ When you assign from Files, Relay rereads the cited ranges and compares them wit
 ### Planning and following up
 
 - In **Missions → Plan → JSON**, inspect a workflow, preview an import and choose the agents. Apply it to a draft and launch when ready. Team templates also support JSON import and export. Check exported text for project details or secrets. Shared templates include your typed fields and can contain names.
-- Mission previews estimate contention from the latest snapshot and declared file scopes. “Independent” means the stage has no prerequisites. The scheduler checks actual conditions at dispatch.
+- Mission previews estimate contention from the latest snapshot and declared file scopes. “Independent” means the stage has no prerequisites. In **Preview → What if?**, try a concurrency limit to estimate which stages can take a first turn. Enter zero to try unlimited slots. This leaves project settings and the queue unchanged. The scheduler checks actual conditions at dispatch.
 - Choose **Add excerpt** to collect up to six ranges from one checkout. **Review excerpts** shows the combined text and file scope before you create the task. File searches stop at 750 files, 8 MiB read or 100 matching lines. The preview indicates incomplete results. Review the exact source text before submitting an assignment. Source-based drafts stay in memory when you go back to their tool. Closing the parent tool discards those edits.
 - Track up to 12 GitHub items per project and repository in this browser. Refresh the list or open the item for its latest details. Items absent from the list keep their last known state. New tasks keep a project-specific GitHub link even when you edit the context. Uncheck the link to remove it. Older tasks are recognized from their generated heading and URL. The tool warns when it finds unfinished work. If another tab starts or reassigns related work while you draft, review the updated list before creating a separate task.
 - Add a PNG or JPEG screenshot when saving a Preview check, then compare it with the latest retest. Images stay in this browser. Review them for private information. Opening a task from the check links the created assignment to that observation.
@@ -176,6 +176,8 @@ A lead and its delegated worker can run in parallel in separate checkouts or on 
 
 When an assignment depends on another result, Relay identifies the prerequisite, checkout and latest attempt separately from the report. Codex gets the end of each report as untrusted reference material. Long reports can be shortened. Open the original task for the full text. A cancelled child returns its title and status. Use a code prerequisite whenever a reported change must be present in the receiving checkout.
 
+Open **Inspect code prerequisites** on a waiting assignment to check all required commits together. On the producer’s completed task, **Inspect code destinations** shows which receiving checkouts have the work. Look for missing commits, changed files and local edits. Inspection is read-only. After integrating the change yourself, choose **Recheck code** on the waiting task to ask Relay to check again and release eligible work.
+
 Agents can request findings. Peer communication stays within a project. A fork inherits its source conversation.
 
 | Message state | Evidence |
@@ -185,6 +187,8 @@ Agents can request findings. Peer communication stays within a project. A fork i
 | Acted on | The recipient reported an action, answered a question, or the developer recorded an action. Manual responses are labeled. |
 
 Relay binds to loopback and stores plaintext project data in `~/.relay/workspace.sqlite`. Keep this file private. Override defaults with `RELAY_DB`, `PORT` or `CODEX_BIN`. After a disconnect or restart, inspect interrupted work before resuming. **Check turn** looks up the latest failed or interrupted attempt without resubmitting it. An unavailable or inconclusive lookup leaves the work on hold. Review the checkout for side effects before retrying. A permission request from a lost connection expires. It cannot be used to authorize a later turn.
+
+A specialist can answer a single question with a final chat reply. If additional input arrives during that turn, Relay keeps the reply in the conversation and requires an explicit answer linked to the question. Unanswered questions surface in the inbox.
 
 If a task asks several peers for input, Relay waits for the answers. Eligible replies for the same task and budget can resume it together in one turn. Each reply still has its own receipt. When an agent fails while waiting for a reply, the answer stays attached to the assignment. Dismissing the failure leaves the task stopped. Resuming it from the inbox or task checks the same prerequisites and usage allowance.
 

@@ -1,5 +1,6 @@
 import { questionSource, sameQuestionSource } from './message-source.mjs'
 import { peerKey, recordPeer, requestPeer } from './peer-command.mjs'
+import { QuestionTurns } from './question-turns.mjs'
 import { checkResultUpdate, editFields, newTask } from './assignments.mjs'
 import { sendResult } from './send-result.mjs'
 import { check, required } from './validation.mjs'
@@ -148,6 +149,7 @@ export class Coordinator {
     this.preparing = new Map()
     this.pendingTools = new Map()
     this.accepting = new WeakMap()
+    this.questionTurns = new QuestionTurns()
     // Codex can reuse request IDs after reconnecting. Only the original
     // in-memory issue and turn may answer a live provider request.
     this.requests = new Map()
@@ -668,6 +670,7 @@ export class Coordinator {
       for (const item of messages) item.attempt = r.key
     }
     const text = m ? deliveryText(p, messages) : t.title
+    this.questionTurns.begin(r, messages, text)
     this.save(p)
     try {
       const proof = t?.codeDeps?.length && (await verifyHandoff(p, t, cwd))
@@ -785,6 +788,7 @@ export class Coordinator {
       queueMicrotask(() => this.pump(p))
       return
     }
+    this.questionTurns.steer(r)
     r.steering = true
     if (m) m.attempt = r.key
     this.save(p)
@@ -1107,6 +1111,7 @@ export class Coordinator {
     }
     if (method === 'item/started' || method === 'item/completed') {
       const it = q.item
+      this.questionTurns.observe(r, it, method === 'item/completed')
       if (it.type === 'agentMessage' && method === 'item/completed') {
         addReply(w, it.id, it.text, { planning: r.planning, phase: it.phase })
         r.output = it.text
@@ -1290,14 +1295,17 @@ export class Coordinator {
       if (t.status === 'waiting') this.log(p, w.id, 'task', 'Waiting for input', t.id)
     } else {
       const m = p.messages.find((m) => m.id === r.delivery)
-      // A dedicated question turn can finish with an ordinary answer. Only
-      // route a final reply to that exact question, never an unrelated task.
+      // Keep ambiguous prose in the specialist's conversation. Explicit
+      // replies have already been routed by ID. Escalate any unanswered ones.
       if (
+        !stopped &&
         m?.kind === 'question' &&
+        m.to === w.id &&
         m.state === 'received' &&
         !m.dismissed &&
+        this.questionTurns.allows(r, m) &&
         !open(p, w.id) &&
-        r.output &&
+        r.output?.trim() &&
         !r.output.includes('RELAY_' + r.key)
       ) {
         if (m.from) this.post(p, { kind: 'message', to: m.from, text: r.output, replyTo: m.id }, w.id)
