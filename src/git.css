@@ -48,6 +48,25 @@
   border-bottom: 1px solid var(--line);
   padding: 15px 18px;
 }
+.git-active-path {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px clamp(10px, 2vw, 18px);
+  border-bottom: 1px solid var(--line);
+  color: var(--secondary);
+  font-size: 12px;
+}
+.git-active-path code {
+  flex: 1;
+  min-width: 0;
+  max-height: 4.5em;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  color: var(--text);
+  font: 12px/1.5 var(--git-code);
+}
 .git-symbol {
   display: grid;
   place-items: center;

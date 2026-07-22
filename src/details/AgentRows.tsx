@@ -23,11 +23,11 @@ export function OpenWorker({ id, source }: { id: string; source?: string }) {
   )
 }
 
-export function ThreadList({ workers }: { workers: Worker[] }) {
+export function ThreadList({ workers, showBranch = true }: { workers: Worker[]; showBranch?: boolean }) {
   return workers.map((w) => (
     <option value={w.id} key={w.id}>
       {w.name} · {w.role}
-      {w.branch ? ' · ' + w.branch : ''}
+      {showBranch && w.branch ? ' · ' + w.branch : ''}
     </option>
   ))
 }

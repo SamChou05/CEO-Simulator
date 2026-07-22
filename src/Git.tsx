@@ -295,6 +295,7 @@ export function Git({ p, panel, act, close, open }: DetailProps) {
   const bases = changes?.bases || []
   const lastBases = useRef<Base[]>([])
   if (changes) lastBases.current = bases
+  const checkoutPath = changes?.cwd || (worker ? selected?.cwd : p.cwd)
   const checkout = selected?.cwd || p.cwd || 'demo'
   const originalCheckout = checkout === (initial?.cwd || p.cwd || 'demo')
   const range =
@@ -454,6 +455,12 @@ export function Git({ p, panel, act, close, open }: DetailProps) {
           <X size={18} />
         </button>
       </div>
+      {!p.demo && checkoutPath && (
+        <div className="git-active-path">
+          {changes?.cwd ? 'Checkout' : 'Requested checkout'}
+          <code dir="ltr">{checkoutPath}</code>
+        </div>
+      )}
       <div className="git-compare">
         {p.demo ? (
           <span>Example checkout</span>

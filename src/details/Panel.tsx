@@ -70,13 +70,18 @@ export function Footer({
   children?: ReactNode
   disabled?: boolean
 }) {
-  const { close, busy } = usePanel()
+  const { close, busy, panel, parentPanel, retire } = usePanel()
+  // The Git frame owns both the review board and the in-memory draft.
+  const backToReview =
+    panel.kind === 'task' && !panel.id && panel.evidenceKind === 'review' && parentPanel?.kind === 'git'
+      ? retire
+      : undefined
   return (
     <div className="rd-foot">
       {children}
       <span className="rd-fill" />
-      <button type="button" className="rd-btn" onClick={close}>
-        Cancel
+      <button type="button" className="rd-btn" onClick={backToReview ?? close}>
+        {backToReview ? 'Back to review' : 'Cancel'}
       </button>
       <button type="submit" className="rd-primary" disabled={busy || disabled}>
         {busy ? <LoaderCircle className="rd-spin" size={15} /> : icon}

@@ -1,0 +1,29 @@
+.rd .rd-find {
+  gap: 4px;
+  border-bottom: 1px solid var(--rd-line);
+  padding: 7px 13px;
+  flex: none;
+}
+.rd .rd-find input {
+  padding: 6px 8px;
+  font-size: 12px;
+}
+.rd .rd-find .rd-muted {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  margin-inline: 3px;
+}
+.rd .rd-find-hit {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+  border-radius: 6px;
+}
+.rd .rd-find-hit :is(.rd-preview, .rd-ellipsis) {
+  display: block;
+  white-space: pre-wrap;
+  overflow: visible;
+}
+::highlight(thread-find) {
+  background: #ffda76;
+  color: #3a2900;
+}
