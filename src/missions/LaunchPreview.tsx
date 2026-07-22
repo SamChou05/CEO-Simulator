@@ -11,6 +11,7 @@ import './preflight.css'
 type Props = Pick<DetailProps, 'p' | 'snapshot' | 'open'> & {
   steps: Step[]
   turnLimit?: Plan['turnLimit']
+  proposal?: DetailProps['panel']['proposal']
   edit: (id: string, field: string) => void
   busy: boolean
   launchButton: ReactNode
@@ -133,6 +134,7 @@ export default function LaunchPreview({
   snapshot,
   steps,
   turnLimit,
+  proposal,
   edit,
   open,
   busy,
@@ -207,6 +209,8 @@ export default function LaunchPreview({
             steps={steps}
             info={info}
             scope={scope}
+            projects={snapshot?.projects}
+            proposal={proposal}
             turnLimit={turnLimit}
             select={(stage) => jump(stage, 'title')}
           />

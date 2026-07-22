@@ -135,8 +135,8 @@ test('mission JSON editor and mobile navigation', async (t) => {
     const button = (name) => page.getByRole('button', { name, exact: true })
     const json = page.getByLabel('Workflow JSON', { exact: true })
     const owner = (i) => page.getByLabel('Owner for stage ' + i)
-    const draft = () =>
-      page.evaluate((key) => JSON.parse(localStorage.getItem(key)), 'relay:missions:draft:' + p.id)
+    const draft = (tab = page) =>
+      tab.evaluate((key) => JSON.parse(localStorage.getItem(key)), 'relay:missions:draft:' + p.id)
     return { page, button, json, owner, draft, sent, project: c.projects[0], refresh }
   }
 
@@ -205,8 +205,9 @@ test('mission JSON editor and mobile navigation', async (t) => {
       await button('Launch mission').click()
       await button('Launching…').waitFor()
       await secondGoal.fill('Check pricing AND refunds')
-      const revised = await draft()
+      const revised = await draft(tab)
       assert.notEqual(revised.missionId, before.missionId)
+      await page.getByText(/The draft changed while/).waitFor()
       launchGate.resolve()
       await page.getByText('0 of 1 complete').waitFor()
       await refresh(tab)
@@ -219,6 +220,62 @@ test('mission JSON editor and mobile navigation', async (t) => {
     },
   )
 
+  await t.test('a stale launch receipt cannot erase a newer draft in the writing tab', async (t) => {
+    const { page, button, draft, sent, refresh } = await setup(t)
+    await page.locator('[name=goal]').fill('Check seasonal pricing')
+    await page.locator('[name=title]').fill('Test dates')
+    await page.locator('[name=worker]').selectOption('private-0')
+    const before = await draft()
+    const tab = await page.context().newPage()
+    tab.setDefaultTimeout(4000)
+    await tab.goto(page.url())
+    await refresh(tab)
+    const goal = tab.locator('[name=goal]')
+    await goal.waitFor()
+
+    // Pause the launching renderer inside its successful receipt while the other
+    // tab writes. A synchronous, intercepted request queues real storage events
+    // without relying on the timing of two clicks.
+    let revised
+    await page.route('**/hold-receipt', async (route) => {
+      try {
+        await goal.fill('Check pricing AND refunds')
+        revised = await draft(tab)
+      } finally {
+        await route.fulfill({ body: '' })
+      }
+    })
+    await page.evaluate(() => {
+      const refresh = window.refresh
+      window.refresh = (p) => {
+        const hold = new XMLHttpRequest()
+        hold.open('GET', '/hold-receipt', false)
+        hold.send()
+        refresh(p)
+      }
+    })
+    await button('Launch mission').click()
+    await page.getByText('0 of 1 complete').waitFor()
+    assert.equal(revised.goal, 'Check pricing AND refunds')
+    assert.notEqual(revised.missionId, before.missionId)
+    await refresh(tab)
+    await tab.waitForFunction(() => document.body.innerText.includes('Progress (1)'))
+    assert.equal(await goal.inputValue(), revised.goal)
+    assert.equal(sent.length, 1)
+
+    await tab.reload()
+    await refresh(tab)
+    await tab.getByRole('button', { name: 'Plan', exact: true }).click()
+    assert.equal(await goal.inputValue(), revised.goal)
+    assert.equal(await tab.locator('[name=title]').inputValue(), revised.steps[0].title)
+    await tab.getByRole('button', { name: 'Launch mission', exact: true }).click()
+    await tab.getByText('0 of 1 complete').waitFor()
+    assert.deepEqual(
+      sent.map(({ data }) => data.missionId),
+      [before.missionId, revised.missionId],
+    )
+  })
+
   await t.test('snapshot recovers the unchanged launch after a lost response', async (t) => {
     const { page, button, draft, refresh, sent } = await setup(t, { mobile: true })
     await page.locator('[name=goal]').fill('Ship pricing')
@@ -230,7 +287,42 @@ test('mission JSON editor and mobile navigation', async (t) => {
     await refresh()
     await page.getByText('0 of 1 complete').waitFor()
     assert.equal(await draft(), null)
+    await button('Plan').click()
+    assert.equal(await page.locator('[name=goal]').inputValue(), '')
     assert.equal(sent.length, 1)
+  })
+
+  await t.test('a temporary launch never deletes an older durable draft when storage recovers', async (t) => {
+    const { page, button, draft, sent, refresh } = await setup(t)
+    const goal = page.locator('[name=goal]')
+    await goal.fill('Saved locally')
+    await page.locator('[name=title]').fill('Verify totals')
+    await page.locator('[name=worker]').selectOption('private-0')
+    const saved = await draft()
+    // Fail publication after a recovery copy could have been created.
+    await page.evaluate(() => {
+      const write = Storage.prototype.setItem
+      Storage.prototype.setItem = function (key, value) {
+        if (key.startsWith('relay:missions:draft:')) throw new DOMException('Full', 'QuotaExceededError')
+        write.call(this, key, value)
+      }
+      window.restoreStorage = () => {
+        Storage.prototype.setItem = write
+      }
+    })
+    await goal.fill('Temporary pricing change')
+    await page.getByText(/Draft storage unavailable/).waitFor()
+    await page.evaluate(() => window.restoreStorage())
+    await button('Launch mission').click()
+    await page.getByText('0 of 1 complete').waitFor()
+    assert.equal(sent[0].data.goal, 'Temporary pricing change')
+    assert.notEqual(sent[0].data.missionId, saved.missionId)
+    assert.deepEqual(await draft(), saved)
+    assert.doesNotMatch(await page.evaluate(() => JSON.stringify(localStorage)), /Temporary pricing change/)
+    await page.reload()
+    await refresh()
+    await button('Plan').click()
+    assert.equal(await goal.inputValue(), saved.goal)
   })
 
   await t.test('an edit before first preview needs explicit replacement of the newest draft', async (t) => {

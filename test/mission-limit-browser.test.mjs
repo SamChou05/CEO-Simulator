@@ -393,17 +393,19 @@ test('mission planner, cross-tab edits and live turn limit snapshots', async (t)
     await t.test(`${edit} cannot overwrite review before its storage event arrives`, async (t) => {
       const { page, newTab, button, stored, sent, refresh } = await setup(t)
       const other = await newTab()
-      // Install the one-shot delay before React subscribes to storage.
+      // Hold every storage notification for this edit, including the recovery
+      // copy. Wait for the draft itself before racing the event delivery.
       await page.reload()
       await page.evaluate(() => {
-        window.addEventListener(
-          'storage',
-          (event) => {
-            event.stopImmediatePropagation()
-            window.delayed = event
-          },
-          { once: true },
-        )
+        const delay = (event) => {
+          event.stopImmediatePropagation()
+          if (event.key?.startsWith('relay:missions:draft:')) window.delayed = event
+        }
+        window.addEventListener('storage', delay)
+        window.resumeStorage = () => {
+          window.removeEventListener('storage', delay)
+          window.dispatchEvent(window.delayed)
+        }
       })
       await refresh()
       await review(page).waitFor()
@@ -421,7 +423,7 @@ test('mission planner, cross-tab edits and live turn limit snapshots', async (t)
         assert.equal(await recovered.inputValue(), draft.goal + ' and refunds')
         assert.equal(await goal.inputValue(), draft.goal)
       } else await button('Add parallel').click()
-      await page.evaluate(() => window.dispatchEvent(window.delayed))
+      await page.evaluate(() => window.resumeStorage())
       assert.deepEqual(await stored('draft'), draft)
       await page.getByRole('img', { name: 'Review required' }).waitFor()
       assert.deepEqual(sent, [])

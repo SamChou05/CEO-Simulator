@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
 import type { DetailProps, GitHubRef } from '../types'
 import { validateMissionSource } from '../../server/github/mission-source.mjs'
-import { useMissionText } from './useMissionText'
+import { useMissionDraft } from './useMissionDraft'
 import { readPlan, type MissionProject, type Plan } from './plan'
 import { GitHubWorkflow } from './GitHubWorkflow'
 
@@ -18,7 +18,7 @@ type Props = Pick<DetailProps, 'close' | 'open'> & {
 // tab cannot replace an occupied slot simply by opening a GitHub item.
 export function GitHubDraft({ p, github, close, open, children }: Props) {
   const key = githubDraftKey(p.id, github)
-  const slot = useMissionText(key)
+  const slot = useMissionDraft(key)
   const [editing, setEditing] = useState(false)
   const [run, setRun] = useState('')
   const [discard, setDiscard] = useState<string>()
