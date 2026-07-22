@@ -1,0 +1,17 @@
+.rd .rd-role-picker dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 14px;
+  margin: 2px 0;
+  padding-block: 10px;
+  border-block: 1px solid var(--rd-line);
+}
+.rd .rd-role-picker dt {
+  color: var(--rd-muted);
+}
+.rd .rd-role-picker dd {
+  margin: 0;
+}
+.rd .rd-role-picker .rd-copy {
+  margin-top: 4px;
+}

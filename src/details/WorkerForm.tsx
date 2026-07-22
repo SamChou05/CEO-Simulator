@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { resolveTurnSettings } from '../../server/turn-settings.mjs'
 import { useIntentKey } from '../useIntentKey'
 import { DelegationNotice } from './AgentRows'
 import {
@@ -8,6 +9,7 @@ import {
   Crown,
   GitBranch,
   GitFork,
+  Library,
   Pencil,
   Plus,
   RefreshCw,
@@ -19,17 +21,34 @@ import { by as byId } from '../model'
 import type { Worker } from '../types'
 import { usePanel } from './context'
 import { submit, value, Head, Footer } from './Panel'
+import { RolePicker, roleSettings, type RoleDraft } from './RolePicker'
 
-function AgentSettings({ source, allowCheckout }: { source?: Worker; allowCheckout: boolean }) {
+type Draft = RoleDraft & {
+  fromPreset?: boolean
+  skin: number
+  isolated: boolean
+  lead: boolean
+  expectedLeadId: string | null
+}
+
+function AgentSettings({
+  source,
+  allowCheckout,
+  draft,
+  change,
+}: {
+  source?: Worker
+  allowCheckout: boolean
+  draft: Draft
+  change: (patch: Partial<Draft>) => void
+}) {
   const { p, snapshot } = usePanel()
-  const [model, setModel] = useState(source?.model || '')
-  const [effort, setEffort] = useState(source?.effort || '')
-  const [isolated, setIsolated] = useState(!!p.isolated)
+  const { model, effort, isolated } = draft
   const models = snapshot?.models || []
   const defaultId = p.model || snapshot?.defaultModel
   const selected = models.find((m) => m.id === (model || defaultId))
   const choices = selected?.efforts || []
-  const defaultEffort = choices.includes(p.effort || '') ? p.effort : selected?.defaultEffort
+  const defaultEffort = resolveTurnSettings(p, { model }, snapshot).effort
   return (
     <>
       {!p.demo && allowCheckout && (
@@ -40,7 +59,7 @@ function AgentSettings({ source, allowCheckout }: { source?: Worker; allowChecko
               aria-label="Checkout"
               name="checkout"
               value={isolated ? 'isolated' : 'shared'}
-              onChange={(e) => setIsolated(e.target.value === 'isolated')}
+              onChange={(e) => change({ isolated: e.target.value === 'isolated' })}
             >
               <option value="shared">Shared checkout{p.branch ? ' · ' + p.branch : ''}</option>
               <option value="isolated">New isolated Git worktree</option>
@@ -82,10 +101,7 @@ function AgentSettings({ source, allowCheckout }: { source?: Worker; allowChecko
                   aria-label="Model"
                   name="model"
                   value={model}
-                  onChange={(e) => {
-                    setModel(e.target.value)
-                    setEffort('')
-                  }}
+                  onChange={(e) => change({ model: e.target.value, effort: '' })}
                 >
                   <option value="">Project default{defaultId ? ' · ' + defaultId : ''}</option>
                   {model && !models.some((m) => m.id === model) && (
@@ -104,7 +120,7 @@ function AgentSettings({ source, allowCheckout }: { source?: Worker; allowChecko
                   aria-label="Reasoning effort"
                   name="effort"
                   value={effort}
-                  onChange={(e) => setEffort(e.target.value)}
+                  onChange={(e) => change({ effort: e.target.value })}
                 >
                   <option value="">Default{defaultEffort ? ' · ' + defaultEffort : ''}</option>
                   {effort && !choices.includes(effort) && <option value={effort}>{effort} · saved</option>}
@@ -126,7 +142,8 @@ function AgentSettings({ source, allowCheckout }: { source?: Worker; allowChecko
               rows={3}
               aria-label="Custom instructions"
               name="instructions"
-              defaultValue={source?.instructions}
+              value={draft.instructions}
+              onChange={(e) => change({ instructions: e.target.value })}
               placeholder="e.g. Keep API changes backward compatible and test error cases."
             />
             <span className="rd-muted">
@@ -140,20 +157,42 @@ function AgentSettings({ source, allowCheckout }: { source?: Worker; allowChecko
 }
 
 export function WorkerForm() {
-  const { p, panel, run, open, close, busy } = usePanel()
+  const { p, panel, run, open, close, busy, snapshot } = usePanel()
   const w = byId(p, panel.id),
     fork = byId(p, panel.worker)
   const intent = useIntentKey()
   const [importing, setImporting] = useState(false)
   const [items, setItems] = useState<{ id: string; name: string; preview: string }[]>()
   const [importId, setImportId] = useState('')
-  const [skin, setSkin] = useState(w?.skin ?? p.workers.length % 6)
-  const [workerName, setName] = useState(w?.name || (fork ? fork.name + ' fork' : ''))
-  const [lead, setLead] = useState(w?.lead || false)
+  const [picking, setPicking] = useState(false)
   const [confirmArchive, setConfirmArchive] = useState(false)
   const currentLead = p.workers.find((x) => x.lead && !x.archived)
   const otherLead = currentLead !== w ? currentLead : undefined
-  const [expectedLeadId, expectLead] = useState(currentLead?.id ?? null)
+  const source = w || fork
+  const initial: Draft = {
+    name: w?.name || (fork ? fork.name + ' fork' : ''),
+    skin: w?.skin ?? p.workers.length % 6,
+    role: source?.role || '',
+    model: source?.model || '',
+    effort: source?.effort || '',
+    instructions: source?.instructions || '',
+    isolated: !!p.isolated,
+    lead: w?.lead || false,
+    expectedLeadId: currentLead?.id ?? null,
+  }
+  // Imports and new agents have separate drafts. Switching tabs must never
+  // carry a preset onto an existing Codex thread or erase unsaved edits.
+  const [createDraft, setCreateDraft] = useState(initial)
+  const [importDraft, setImportDraft] = useState(initial)
+  const draft = importing ? importDraft : createDraft
+  const { name: workerName, skin, lead, expectedLeadId } = draft
+  function change(patch: Partial<Draft>) {
+    const update = importing ? setImportDraft : setCreateDraft
+    update((prev) => ({ ...prev, ...patch }))
+  }
+  const creating = !panel.id && !panel.worker && !importing
+  const settings = roleSettings(draft, p, snapshot)
+  const unavailable = creating && !!settings.warning && !!(draft.fromPreset || draft.model || draft.effort)
   const changingLead = lead || !!w?.lead
   const leadChanged = changingLead && (currentLead?.id ?? null) !== expectedLeadId
   const currentCount = p.workers.filter((x) => !x.archived).length + (w ? 0 : 1)
@@ -166,7 +205,7 @@ export function WorkerForm() {
     )
   }
   function save(fields: FormData) {
-    if (leadChanged) return
+    if (leadChanged || unavailable) return
     const data = {
       name: workerName.trim(),
       role: value(fields, 'role'),
@@ -205,6 +244,17 @@ export function WorkerForm() {
       })
     }
   }
+  if (creating && picking)
+    return (
+      <RolePicker
+        draft={draft}
+        back={() => setPicking(false)}
+        apply={(values) => {
+          change({ ...values, fromPreset: true })
+          setPicking(false)
+        }}
+      />
+    )
   return (
     <>
       <Head
@@ -212,18 +262,21 @@ export function WorkerForm() {
         title={w ? 'Edit agent' : fork ? 'Fork ' + fork.name : importing ? 'Import a thread' : 'Add agent'}
         detail={p.demo ? p.name + ' · Demo' : p.name}
       />
-      <form onSubmit={submit(save)} className="rd-form">
+      <form
+        onSubmit={submit(save)}
+        className="rd-form"
+        onClickCapture={(event) => {
+          // The sticky Create button can appear under Apply role on small screens.
+          if (creating && event.detail > 1 && (event.target as Element).closest('.rd-foot')) {
+            event.preventDefault()
+            event.stopPropagation()
+          }
+        }}
+      >
         <div className="rd-body">
           {!p.demo && !w && !fork && (
             <div className="rd-tabs">
-              <button
-                type="button"
-                aria-pressed={!importing}
-                onClick={() => {
-                  setImporting(false)
-                  setName('')
-                }}
-              >
+              <button type="button" aria-pressed={!importing} onClick={() => setImporting(false)}>
                 Create
               </button>
               <button type="button" aria-pressed={importing} onClick={getItems}>
@@ -256,7 +309,7 @@ export function WorkerForm() {
                   onChange={(e) => {
                     const selected = items.find((it) => it.id === e.target.value)
                     setImportId(e.target.value)
-                    setName((selected?.name || selected?.preview || '').slice(0, 28))
+                    change({ name: (selected?.name || selected?.preview || '').slice(0, 28) })
                   }}
                 >
                   <option value="">Select a thread</option>
@@ -281,7 +334,14 @@ export function WorkerForm() {
             </div>
           )}
           <div className="rd-stack rd-tight">
-            <span className="rd-name">Appearance</span>
+            <div className="rd-inline rd-space rd-wrap">
+              <span className="rd-name">Appearance</span>
+              {creating && (
+                <button type="button" className="rd-link" disabled={busy} onClick={() => setPicking(true)}>
+                  <Library size={14} /> Use a role preset
+                </button>
+              )}
+            </div>
             <div className="rd-avatars">
               {Array.from({ length: 6 }, (_, i) => (
                 <button
@@ -289,7 +349,7 @@ export function WorkerForm() {
                   key={i}
                   aria-pressed={skin === i}
                   aria-label={'Appearance ' + (i + 1)}
-                  onClick={() => setSkin(i)}
+                  onClick={() => change({ skin: i })}
                 >
                   <Avatar skin={i} size={34} />
                 </button>
@@ -302,7 +362,7 @@ export function WorkerForm() {
               required
               autoFocus={!importing}
               value={workerName}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => change({ name: e.target.value })}
               placeholder="e.g. Nova"
               autoComplete="off"
             />
@@ -312,7 +372,8 @@ export function WorkerForm() {
             <input
               name="role"
               required
-              defaultValue={w?.role || fork?.role}
+              value={draft.role}
+              onChange={(e) => change({ role: e.target.value })}
               placeholder="e.g. Frontend development"
             />
           </label>
@@ -321,10 +382,7 @@ export function WorkerForm() {
               <input
                 type="checkbox"
                 checked={lead}
-                onChange={(e) => {
-                  setLead(e.target.checked)
-                  expectLead(currentLead?.id ?? null)
-                }}
+                onChange={(e) => change({ lead: e.target.checked, expectedLeadId: currentLead?.id ?? null })}
               />
               <Crown size={15} />
               <span className="rd-name">Team lead</span>
@@ -342,7 +400,11 @@ export function WorkerForm() {
                 {currentLead
                   ? currentLead.name + ' is now the team lead.'
                   : 'The project no longer has a lead.'}{' '}
-                <button type="button" className="rd-link" onClick={() => expectLead(currentLead?.id ?? null)}>
+                <button
+                  type="button"
+                  className="rd-link"
+                  onClick={() => change({ expectedLeadId: currentLead?.id ?? null })}
+                >
                   {lead ? 'Confirm lead selection' : 'Confirm removal'}
                 </button>
               </div>
@@ -360,9 +422,39 @@ export function WorkerForm() {
             )}
           </div>
           <AgentSettings
-            source={w || fork}
+            source={source}
+            draft={draft}
+            change={change}
             allowCheckout={!w && !fork && !importing && !panel.file && panel.evidenceKind !== 'review'}
           />
+          {unavailable && (
+            <div className="rd-box rd-callout" role="alert">
+              {settings.warning}
+              {settings.chooseModel ? (
+                <button
+                  type="button"
+                  className="rd-link"
+                  onClick={(e) => {
+                    const select =
+                      e.currentTarget.form?.querySelector<HTMLSelectElement>('select[name=model]')
+                    const details = select?.closest('details')
+                    if (details) details.open = true
+                    select?.focus()
+                  }}
+                >
+                  Choose model
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="rd-link"
+                  onClick={() => change({ model: settings.model, effort: settings.effort })}
+                >
+                  Use defaults
+                </button>
+              )}
+            </div>
+          )}
           {w && !w.archived && (
             <div className="rd-inline rd-wrap">
               {confirmArchive ? (
@@ -390,7 +482,7 @@ export function WorkerForm() {
           )}
         </div>
         <Footer
-          disabled={leadChanged || !workerName.trim() || (importing && !importId)}
+          disabled={leadChanged || unavailable || !workerName.trim() || (importing && !importId)}
           label={w ? 'Save changes' : fork ? 'Fork thread' : importing ? 'Import thread' : 'Create agent'}
           icon={w ? <Check size={15} /> : fork ? <GitFork size={15} /> : <Plus size={16} />}
         />
