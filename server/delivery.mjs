@@ -1,4 +1,5 @@
 import { terminal, waiting } from './scheduling.mjs'
+import { heldByStop } from './stop.mjs'
 import { heldByPeerGuard } from './peer-guard.mjs'
 
 export const sent = (p, key) =>
@@ -64,7 +65,7 @@ export function retireStaleReplies(p, candidates = p.messages) {
 // dependency gate. They must never consume a standalone turn in that gap.
 export function nextDelivery(p, workerId, { steerOnly = false } = {}) {
   const first = sent(p, workerId).findLast((m) => {
-    if (m.defer || m.attempt || heldByPeerGuard(p, m)) return false
+    if (m.defer || m.attempt || heldByPeerGuard(p, m) || heldByStop(p, m)) return false
     if (!m.resume) return true
     // Keep assignment-bound replies queued without hiding later messages
     // that can be steered into the current turn.

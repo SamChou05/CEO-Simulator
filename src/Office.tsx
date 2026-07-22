@@ -19,6 +19,8 @@ import {
   GitFork,
   Link2,
   MessageSquare,
+  MailPlus,
+  X,
 } from 'lucide-react'
 import type { Action, Panel, Project, Status, Task, Worker } from './types'
 import { missionWork, type MissionScope } from './missions/scope'
@@ -119,6 +121,8 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope }: Prop
   const [fit, setFit] = useState<boolean>()
   const [picker, setPicker] = useState<string>()
   const menuButton = useRef<HTMLButtonElement>(null)
+  const messageButton = useRef<HTMLButtonElement>(null)
+  const [draft, setDraft] = useState<{ project: string; mission?: string; from?: string }>()
   const [drag, setDrag] = useState<{ id: string; pos: Point } | null>(null)
   const [focus, setFocus] = useState('')
   const pointer = useRef<{ id: string; x: number; y: number; start: Point; moved: boolean } | null>(null)
@@ -129,6 +133,25 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope }: Prop
     return () => ro.disconnect()
   }, [])
   const workers = p.workers.filter((w) => !w.archived).sort((a, b) => Number(!!b.lead) - Number(!!a.lead))
+  // Desk order can change while choosing. Never fall back to a different
+  // worker, even if a project reuses the same local IDs.
+  const available =
+    workers.length > 1 && new Set(p.workers.map((w) => w.id).filter(Boolean)).size === p.workers.length
+  const sender = draft?.from && workers.find((w) => w.id === draft.from)
+  if (
+    draft &&
+    (!available || draft.project !== p.id || draft.mission !== scope?.mission.id || (draft.from && !sender))
+  )
+    setDraft(undefined)
+  function select(worker: Worker) {
+    if (!draft) return open({ kind: 'thread', id: worker.id })
+    if (!sender || sender.id === worker.id) {
+      setDraft({ ...draft, from: sender ? undefined : worker.id })
+      return
+    }
+    setDraft(undefined)
+    open({ kind: 'message', worker: sender.id, source: worker.id })
+  }
   const rows = Math.max(2, Math.ceil(workers.length / 3))
   const scale = Math.min(1.17, Math.max(0.71, Math.min(size.width / 855, size.height / 690))) * zoom
   const width = Math.max(size.width, workers.length <= 1 ? 310 : workers.length === 2 ? 450 : 585)
@@ -200,6 +223,20 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope }: Prop
       data-fit={compact ? 'true' : undefined}
       data-narrow={compact?.narrow || undefined}
       data-detail={compact?.detail}
+      data-drafting={!!draft || undefined}
+      onKeyDown={(e) => {
+        if (!draft || e.key !== 'Escape' || e.nativeEvent.isComposing) return
+        e.preventDefault()
+        setDraft(undefined)
+        messageButton.current?.focus()
+      }}
+      onBlur={(e) => {
+        if (draft && e.relatedTarget instanceof Node && !e.currentTarget.contains(e.relatedTarget))
+          setDraft(undefined)
+      }}
+      onClickCapture={(e) => {
+        if (draft && (e.target as Element).closest('.thought,.route')) setDraft(undefined)
+      }}
     >
       <div className="pan" ref={view} onClick={() => setMenu(false)}>
         <div style={{ ...stage, position: 'relative', overflow: 'hidden' }}>
@@ -235,6 +272,13 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope }: Prop
             const mark = scope && missionDesk(scope, worker, t, external)
             const relation = mark?.description || (scope && 'Outside this mission')
             const title = t?.title || (worker.run ? 'Reviewing message' : '')
+            const action = !draft
+              ? 'Open'
+              : !sender
+                ? 'Choose sender'
+                : sender === worker
+                  ? 'Change sender'
+                  : 'Choose recipient'
             const pos = coords.get(worker.id)!
             const issues = p.issues.filter((i) => i.worker === worker.id && !i.closed)
             const gate = workGate(p, t)
@@ -283,22 +327,23 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope }: Prop
               >
                 <button
                   className="select-agent"
-                  aria-label={'Open ' + worker.name + ' · ' + worker.role}
+                  aria-label={action + ' ' + worker.name + ' · ' + worker.role}
+                  aria-pressed={draft ? sender === worker : undefined}
                   title={[relation, reply, worker.role, title || 'No active task', reason]
                     .filter(Boolean)
                     .join(' · ')}
                   aria-description={[relation, statuses[s], reply, title, reason, issue?.title]
                     .filter(Boolean)
                     .join(' · ')}
-                  onPointerDown={(e) => down(e, worker.id)}
-                  onPointerMove={move}
-                  onPointerUp={up}
+                  onPointerDown={draft ? undefined : (e) => down(e, worker.id)}
+                  onPointerMove={draft ? undefined : move}
+                  onPointerUp={draft ? undefined : up}
                   onPointerCancel={() => {
                     pointer.current = null
                     setDrag(null)
                   }}
                   onClick={(e) => {
-                    if (e.detail === 0 || !pointer.current?.moved) open({ kind: 'thread', id: worker.id })
+                    if (e.detail === 0 || !pointer.current?.moved) select(worker)
                     pointer.current = null
                   }}
                 >
@@ -399,6 +444,30 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope }: Prop
           }
         }}
       >
+        {draft && (
+          <span className="desk-prompt" role="status">
+            {sender && <strong>From {sender.name}</strong>}
+            {sender ? 'Choose recipient' : 'Choose sender'}
+          </span>
+        )}
+        {available && (
+          <button
+            ref={messageButton}
+            className="desk-message"
+            title={draft ? 'Cancel message selection' : 'Draft a message between agents'}
+            aria-label={draft ? 'Cancel message selection' : 'Draft a message between agents'}
+            onClick={(e) => {
+              setMenu(false)
+              pointer.current = null
+              setDraft(draft ? undefined : { project: p.id, mission: scope?.mission.id })
+              if (!draft && !e.detail)
+                view.current?.querySelector<HTMLButtonElement>('.select-agent')?.focus()
+            }}
+          >
+            {draft ? <X size={16} /> : <MailPlus size={16} />}
+            <span>{draft ? 'Cancel' : 'Message'}</span>
+          </button>
+        )}
         <button
           className="customize-office"
           aria-label="Customize workspace"

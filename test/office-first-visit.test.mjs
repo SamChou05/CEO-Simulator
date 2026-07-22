@@ -220,3 +220,88 @@ test('first visit fits the phone Office, identifies the Inbox scope and retires 
     assert.deepEqual(actions, ['open', 'worker'])
   })
 })
+
+test('Office pairs desks only on request and opens the existing draft for review', async (t) => {
+  const open = await fixture(t)
+  if (!open) return
+  const trigger = 'Draft a message between agents'
+  for (const width of [390, 1366]) {
+    await t.test('desk messaging at ' + width, async () => {
+      const p = demo()
+      const { page, title, actions, publish } = await open(width, [p])
+      const touch = width === 390
+      const button = (name) => page.getByRole('button', { name })
+      const activate = (el) => (touch ? el.tap() : el.press('Enter'))
+      const escape = () => page.keyboard.press('Escape')
+      const draft = title(trigger)
+      if (touch) await title('Office').tap()
+      await activate(draft)
+      if (!touch) {
+        assert.equal(
+          await button(/^Choose sender Atlas/).evaluate((el) => el === document.activeElement),
+          true,
+        )
+        await page.keyboard.press('Enter')
+        await escape()
+        assert.equal(await draft.evaluate((el) => el === document.activeElement), true)
+        await activate(draft)
+      }
+      await activate(button(/^Choose sender Fern/))
+      await activate(button(/^Change sender Fern/))
+      await activate(button(/^Choose sender Fern/))
+      assert.equal(await button(/^Change sender Fern/).getAttribute('aria-pressed'), 'true')
+
+      // A roster reorder must not redirect the selected sender or recipient.
+      p.workers.reverse()
+      await publish()
+      await activate(button(/^Choose recipient Pip/))
+      const dialog = page.getByRole('dialog', { name: 'New message' })
+      const recipient = dialog.getByRole('combobox', { name: 'To', exact: true })
+      await recipient.waitFor()
+      assert.equal(await recipient.inputValue(), 'Pip')
+      assert.equal(await dialog.getByRole('combobox', { name: 'From' }).inputValue(), 'Fern')
+      await dialog.getByRole('textbox', { name: 'Message', exact: true }).fill('Ask about coverage')
+      await activate(dialog.getByRole('button', { name: 'Question', exact: true }))
+      await dialog.getByText(/Question source/).waitFor()
+      await activate(dialog.getByRole('button', { name: 'Handoff', exact: true }))
+      await dialog.getByLabel('Remaining work').waitFor()
+      const pip = p.workers.find((w) => w.id === 'Pip')
+      pip.archived = true
+      await publish()
+      await dialog.getByText('Choose an available recipient.').waitFor()
+      assert.ok(await dialog.getByRole('button', { name: 'Send handoff' }).isDisabled())
+      await escape()
+      await draft.waitFor()
+
+      // Pending decisions stay directly actionable during selection.
+      await activate(draft)
+      await activate(button(/^Choose sender Fern/))
+      await activate(button(/^Bolt · Review/))
+      await page.getByRole('dialog', { name: 'Review decision' }).waitFor()
+      await escape()
+      await draft.waitFor()
+      await activate(draft)
+      await activate(button(/^Choose sender Fern/))
+      p.workers.find((w) => w.id === 'Fern').archived = true
+      await publish()
+      await draft.waitFor()
+      await activate(button(/^Open Nova/))
+      await page.getByRole('dialog', { name: 'Thread with Nova' }).waitFor()
+      assert.deepEqual(actions, [])
+    })
+  }
+  await t.test('selection clears on project change even with matching thread IDs', async () => {
+    const p = demo()
+    const live = makeProject('Garden', '/fixture/garden', 'main')
+    live.workers = structuredClone(p.workers)
+    const { page, title, actions } = await open(1366, [p, live])
+    await title(trigger).click()
+    await page.getByRole('button', { name: /Choose sender Fern/ }).click()
+    await page.locator('.project-name').filter({ hasText: 'Orbit' }).click()
+    await page.locator('header h1').getByText('Orbit').waitFor()
+    await title(trigger).waitFor()
+    await page.getByRole('button', { name: /Open Pip/ }).click()
+    await page.getByRole('dialog', { name: 'Thread with Pip' }).waitFor()
+    assert.deepEqual(actions, [])
+  })
+})

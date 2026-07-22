@@ -51,3 +51,54 @@ export function applyTaskStop(project, task, kind, move) {
   task.allowOverlap = false
   delete task.waitReason
 }
+
+// An interrupt acknowledgement is not proof of the final turn status.
+// Preserve the request for review, never apply it after losing the turn.
+const unsentQuestion = (m) =>
+  m.task && m.kind === 'question' && m.state === 'sent' && !m.dismissed && !m.failed && !m.attempt
+
+export function stopRecovery(p, w, run, reason) {
+  if (!run.stop) return { reason }
+  const destination = run.move && p.workers.find((worker) => worker.id === run.move)
+  const label = run.move
+    ? 'reassignment to ' + (destination?.name || run.move)
+    : run.stop === 'cancel'
+      ? 'cancellation'
+      : 'interruption'
+  const questions = p.messages
+    .filter((m) => unsentQuestion(m) && m.from === w.id && m.task === run.task)
+    .map((m) => m.id)
+  let notice = 'Relay did not finalize your requested ' + label + '.'
+  if (questions.length)
+    notice += ' Resume to release queued questions from this task, or Dismiss to retire them.'
+  return {
+    reason: notice + ' ' + reason,
+    stop: { kind: run.move ? 'reassign' : run.stop, move: run.move, questions },
+  }
+}
+
+export function heldByStop(p, m) {
+  if (!unsentQuestion(m)) return false
+  const run = p.workers.find((w) => w.id === m.from)?.run
+  if (run?.stop && run.task === m.task) return true
+  return p.issues?.some(
+    (i) => !i.closed && i.task === m.task && i.worker === m.from && i.stop?.questions?.includes(m.id),
+  )
+}
+
+// Received questions and uncertain attempts have separate evidence and
+// decisions. Dismissing a stop cannot invalidate those on another worker.
+export function dismissStoppedQuestions(p, issue) {
+  if (!issue.stop?.questions?.length) return
+  for (const m of p.messages) {
+    if (
+      m.from !== issue.worker ||
+      m.task !== issue.task ||
+      !unsentQuestion(m) ||
+      !issue.stop.questions.includes(m.id)
+    )
+      continue
+    m.dismissed = true
+    m.dismissReason = 'The sender’s interruption was dismissed before this question was delivered.'
+  }
+}
