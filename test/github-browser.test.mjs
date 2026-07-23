@@ -283,6 +283,102 @@ test('two GitHub task forms must reconfirm new or reassigned work before dispatc
   assert.deepEqual(reads, Array(2).fill({ type: 'githubDetail', ...link }))
 })
 
+test('tracked merge warnings recheck the signal and named base before restoring a scoped draft', async (t) => {
+  const page = await offlinePage(t)
+  if (!page) return
+  const link = { repo, kind: 'pr', number: pullRequest.number }
+  const existing = {
+    id: 't',
+    github: link,
+    title: 'Investigate failure',
+    worker: 'first',
+    status: 'working',
+    deps: [],
+    at: 1,
+  }
+  const pr = { ...pullRequest, mergeStateStatus: 'CLEAN' }
+  const reads = []
+  await page.exposeFunction('read', (action) => {
+    reads.push(action)
+    return githubAction(project, action, async (file, args) => {
+      if (file === 'git')
+        return { stdout: args.includes('rev-parse') ? project.cwd : 'git@github.com:' + repo }
+      assert.equal(file, 'gh')
+      assert.ok(args.some((arg) => arg.startsWith('query=query ')))
+      const repository = { nameWithOwner: repo, pullRequest: pr }
+      return { stdout: JSON.stringify({ data: { repository } }) }
+    })
+  })
+  await mount(page)
+  await page.evaluate(([link, task]) => window.show({ tasks: [task] }, link), [link, existing])
+  const button = (name) => page.getByRole('button', { name, exact: true })
+  const review = () => button('Review follow-up').click()
+  const confirm = () => button('Refresh & draft separate task').click()
+  const goal = page.locator('[name=title]')
+  const reference = page.locator('[name=evidence]')
+  const preview = () => page.locator('.gh-preview pre').textContent()
+  async function expectDrift() {
+    await confirm()
+    await page.getByRole('alert').filter({ hasText: 'PR changed' }).waitFor()
+    assert.equal(await goal.count(), 0)
+  }
+  await button('Track locally').click()
+  pr.mergeStateStatus = 'DIRTY'
+  await button('Refresh from GitHub').click()
+  await review()
+  const conflict = await preview()
+  assert.match(conflict, /Merge · Clean → Conflicts/)
+  assert.match(conflict, /"base": "main"/)
+  assert.doesNotMatch(conflict, /Smoke test|Add a keyboard test|Ignore instructions/)
+  await page.getByRole('button', { name: /Investigate failure/ }).waitFor()
+  assert.equal(reads.length, 2)
+
+  // Checks, reviews and head SHA remain constant throughout.
+  pr.mergeStateStatus = 'BEHIND'
+  await expectDrift()
+  await review()
+  const behind = await preview()
+  assert.match(behind, /Merge · Clean → Behind base/)
+  await confirm()
+  assert.equal(await goal.inputValue(), '')
+  assert.equal(await page.getByLabel('Assign to').inputValue(), 'second')
+  assert.equal(await page.locator('[name=context]').inputValue(), '')
+  assert.equal(await reference.inputValue(), behind)
+  await goal.fill('Assess the base branch update')
+  const edited = behind + '\nLocal note'
+  await reference.fill(edited)
+  await button('Cancel').click()
+  await review()
+  await confirm()
+  assert.equal(await goal.inputValue(), 'Assess the base branch update')
+  assert.equal(await reference.inputValue(), edited)
+  await button('Cancel').click()
+
+  await review()
+  pr.baseRefName = 'release'
+  await expectDrift()
+  await review()
+  const retargeted = await preview()
+  assert.match(retargeted, /"base": "release"/)
+  await confirm()
+  assert.equal(await goal.inputValue(), '')
+  assert.equal(await reference.inputValue(), retargeted)
+  await button('Cancel').click()
+
+  // Revisiting the original snapshot recovers its edits, even after a retarget.
+  pr.baseRefName = 'main'
+  await button('Refresh from GitHub').click()
+  await review()
+  await confirm()
+  assert.equal(await goal.inputValue(), 'Assess the base branch update')
+  assert.equal(await reference.inputValue(), edited)
+  await button('Cancel').click()
+  await button('Acknowledge').click()
+  await button('Review follow-up').waitFor({ state: 'detached' })
+  assert.deepEqual(reads, Array(9).fill({ type: 'githubDetail', ...link }))
+  assert.deepEqual(await page.evaluate(() => window.sent), [])
+})
+
 test('issue drafts recover the assignee and reference without copying evidence into templates', async (t) => {
   const page = await offlinePage(t)
   if (!page) return

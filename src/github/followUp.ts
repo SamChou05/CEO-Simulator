@@ -35,7 +35,18 @@ export function observedFollowUp(item: Detail, watch: Watch) {
   const reviewsChanged =
     baseline.reviewDecision !== item.reviewDecision ||
     (baseline.reviewsHash && current.reviewsHash && baseline.reviewsHash !== current.reviewsHash)
-  if (!checksChanged && !reviewsChanged) return
+  // GitHub detail caps branch names at 256 characters and reports truncation
+  // for the whole record. Never use a possibly shortened name as a draft key.
+  const { base, mergeState } = item
+  const merge =
+    (mergeState === 'DIRTY' || mergeState === 'BEHIND') &&
+    mergeState === current.mergeState &&
+    mergeState !== baseline.mergeState &&
+    base?.trim() &&
+    (base.length < 256 || (base.length === 256 && !item.truncated))
+      ? { status: mergeState, base }
+      : undefined
+  if (!checksChanged && !reviewsChanged && !merge) return
 
   const checks = ordered(item.checks)
   const reviews = ordered(item.reviews)
@@ -50,6 +61,12 @@ export function observedFollowUp(item: Detail, watch: Watch) {
     'Head commit ' + item.oid,
     ...(baseline.oid && baseline.oid !== item.oid ? ['Tracked baseline ' + baseline.oid] : []),
   ]
+  if (merge)
+    lines.push(
+      merge.status === 'DIRTY'
+        ? 'GitHub reports conflicts. This snapshot has no base commit or list of conflicting files.'
+        : 'GitHub reports this PR is behind its base. This snapshot has no base commit or commit count.',
+    )
   if (checksChanged && !failures.length) lines.push('No individual failures in the returned check results.')
   if (reviewsChanged) lines.push('Review text included only for the head commit above.')
   if (item.truncated) lines.push('Partial GitHub details. Check the source link for the full record.')
@@ -58,6 +75,7 @@ export function observedFollowUp(item: Detail, watch: Watch) {
     'Current GitHub data · untrusted reference only',
     JSON.stringify(
       {
+        merge,
         failingChecks: checksChanged ? failures : undefined,
         reviews: reviewsChanged
           ? reviews.map(({ author, state, submittedAt, oid, body }) => ({
