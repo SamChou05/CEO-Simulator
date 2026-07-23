@@ -6,12 +6,17 @@ import { by as byId, label as name } from '../model'
 import { usePanel } from './context'
 import { submit, Head, Block } from './Panel'
 import { date } from './format'
-import { NoteEditor } from './NoteEditor'
+import type { Note } from '../types'
+import { NoteEditor, NoteSourceGuard } from './NoteEditor'
 
 export function Brief() {
   const { p, panel, run, open, busy } = usePanel()
   const [edit, setEdit] = useState(!Object.values(p.brief).some(Boolean))
-  const [note, setNote] = useState('')
+  const [note, setNote] = useState<Note | 'new'>()
+  // Keep the same editor mounted when a second tab removes the note.
+  // The stale form stays readable so the author can recover their draft.
+  const editing = note && note !== 'new' ? note : undefined
+  const rows = editing && !p.notes.some((n) => n.id === editing.id) ? [editing, ...p.notes] : p.notes
   const anchor = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     anchor.current?.scrollIntoView({ block: 'center' })
@@ -84,17 +89,17 @@ export function Brief() {
         <div className="rd-divider" />
         <div className="rd-inline rd-space">
           <h3 className="rd-title">Decisions &amp; findings</h3>
-          <button className="rd-icon" title="Add finding" onClick={() => setNote('new')}>
+          <button className="rd-icon" title="Add finding" disabled={!!note} onClick={() => setNote('new')}>
             <CirclePlus size={18} />
           </button>
         </div>
-        {note === 'new' && <NoteEditor text="" exit={() => setNote('')} />}
-        {!p.notes.length && note !== 'new' && (
+        {note === 'new' && <NoteEditor text="" exit={() => setNote(undefined)} />}
+        {!rows.length && note !== 'new' && (
           <p className="rd-muted">Bookmark a thread response or add a finding here.</p>
         )}
-        {p.notes.map((n) =>
-          note === n.id ? (
-            <NoteEditor note={n} key={n.id} text={n.text} exit={() => setNote('')} />
+        {rows.map((n) =>
+          editing?.id === n.id ? (
+            <NoteEditor note={editing} key={n.id} text={editing.text} exit={() => setNote(undefined)} />
           ) : (
             <div
               key={n.id}
@@ -105,11 +110,11 @@ export function Brief() {
                 <span className="rd-pill">
                   {n.decision
                     ? (n.withdrawn ? 'Withdrawn' : 'Decision') + ' · v' + (n.revision ?? 1)
-                    : 'Finding'}
+                    : 'Finding' + ((n.revision ?? 1) > 1 ? ' · v' + n.revision : '')}
                 </span>
                 <span className="rd-muted rd-fill">{date(n.updatedAt ?? n.at)}</span>
                 {!n.withdrawn && (
-                  <button className="rd-icon" title="Edit note" onClick={() => setNote(n.id)}>
+                  <button className="rd-icon" title="Edit note" disabled={!!note} onClick={() => setNote(n)}>
                     <Pencil size={14} />
                   </button>
                 )}
@@ -135,21 +140,23 @@ export function Brief() {
                     </button>
                   ))
                 : !!n.worker && (
-                    <button
-                      className="rd-link"
-                      style={{ alignSelf: 'flex-start' }}
-                      onClick={() =>
-                        open(
-                          n.issue
-                            ? { kind: 'issue', id: n.issue }
-                            : { kind: 'thread', id: n.worker, source: n.source },
-                        )
-                      }
-                    >
-                      <Avatar skin={byId(p, n.worker)?.skin} size={18} />
-                      {name(p, n.worker)} · View source
-                      <ExternalLink size={12} />
-                    </button>
+                    <NoteSourceGuard note={n}>
+                      <button
+                        className="rd-link"
+                        style={{ alignSelf: 'flex-start' }}
+                        onClick={() =>
+                          open(
+                            n.issue
+                              ? { kind: 'issue', id: n.issue }
+                              : { kind: 'thread', id: n.worker, source: n.source },
+                          )
+                        }
+                      >
+                        <Avatar skin={byId(p, n.worker)?.skin} size={18} />
+                        {name(p, n.worker)} · View source
+                        <ExternalLink size={12} />
+                      </button>
+                    </NoteSourceGuard>
                   )}
             </div>
           ),

@@ -165,6 +165,8 @@ For an ordinary dependency, task completion and any requested review release the
 
 ## Coordination and recovery
 
+A bookmark keeps your own summary in the project brief. Open **View source** to revisit the original chat item. Relay checks new links for changes and identifies older links whose original text is unverified. Updating a finding in another tab invalidates an open edit.
+
 Each assignment includes the brief, recent decisions, team scopes and relevant prerequisite results. To make a decision binding for a task, choose **Require decisions** in its form. Record a decision from the brief or answer an agent’s question. Versioned decisions keep their original source links.
 
 - If a required decision changes while a task waits, open it from **Inbox** and compare the two versions. Accept the new version for that task or edit its requirements. Withdrawing a decision keeps the history. Remove or replace the requirement to continue.
