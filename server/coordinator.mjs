@@ -64,6 +64,7 @@ import {
   rollbackStop,
   stopRecovery,
 } from './stop.mjs'
+import { closeStopReview, openStopReview, resolveStopReview } from './stop-uncertain.mjs'
 import { checkAssignmentVersion } from './assignment-version.mjs'
 import { TaskChecks } from './checks/service.mjs'
 import { setCheckRequirement, checkPending, recoverChecks } from './checks/requirements.mjs'
@@ -285,6 +286,7 @@ export class Coordinator {
     const r = w.run
     if (!r) return
     let releasedDelegation = false
+    const uncertain = closeStopReview(p, r, 'Moved to recovery')
     const review = stopRecovery(p, w, r, reason)
     this.patches.delete(w)
     this.loaded.delete(w.codex)
@@ -316,7 +318,7 @@ export class Coordinator {
       task: r.task,
       kind: status,
       ...review,
-      title: status === 'failed' ? 'Turn failed' : 'Turn interrupted',
+      title: status === 'failed' ? 'Turn failed' : uncertain ? 'Review the previous turn' : 'Turn interrupted',
       at: Date.now(),
       message: r.delivery,
     }
@@ -1203,11 +1205,14 @@ export class Coordinator {
     this.expireRequests(w)
     // A request to interrupt is only intent. A successful completion can
     // overtake that RPC. Moving finished work would run it a second time.
+    const uncertain = closeStopReview(p, r, 'Turn ended')
     const stopped = !!r.stop
-    if (r.stop && turn.status !== 'interrupted') {
+    const reviewCompletion = uncertain && turn.status === 'completed' && r.task
+    const missedStop = () => {
       clearStop(r)
       this.log(p, w.id, 'task', 'The turn ended before it could be interrupted', r.task)
     }
+    if (r.stop && turn.status !== 'interrupted' && !reviewCompletion) missedStop()
     usageEnded(p, w)
     this.patches.delete(w)
     const t = r.task && task(p, r.task)
@@ -1218,6 +1223,31 @@ export class Coordinator {
       if (w.run !== r) return
       attempt.after = after
     }
+    if (reviewCompletion) {
+      // Keep delegated dependencies and review-only authority on an explicit
+      // Resume. A late completion is not permission for a charged continuation.
+      const delegated = waitForChildren(p, t)
+      if (
+        delegated ||
+        waiting(p, w.id).some((m) => m.task === t.id) ||
+        sent(p, w.id).some((m) => m.resume === t.id)
+      )
+        return this.fail(
+          p,
+          w,
+          'Codex finished the turn. Review the pending peer work before resuming.',
+          'interrupted',
+        )
+      missedStop()
+    }
+    // A timed-out move must never start a second owner on a late confirmation.
+    if (uncertain && r.move && turn.status === 'interrupted')
+      return this.fail(
+        p,
+        w,
+        'Codex confirmed the interruption late. Review before reassigning.',
+        'interrupted',
+      )
     if (!r.stop && turn.status !== 'completed')
       return this.fail(
         p,
@@ -1381,6 +1411,7 @@ export class Coordinator {
     const w = owner(p, i.worker)
     const t = i.task && task(p, i.task)
     const answer = required(a.answer, 'Answer')
+    if (i.kind === 'stop') return resolveStopReview(this, p, w, i, a)
     if (i.kind === 'exchange') {
       const stopped = resolvePeerGuard(p, { ...i, deliveries: a.deliveries }, answer)
       const pair = nameOf(p, i.peer) + ' and ' + w.name
@@ -1734,6 +1765,10 @@ export class Coordinator {
     try {
       await this.client.rpc('turn/interrupt', { threadId: w.codex, turnId: r.turn })
     } catch (err) {
+      if (err?.code === 'CODEX_RPC_TIMEOUT' && w.run === r && !r.finishing) {
+        openStopReview(this, p, w, r)
+        throw new Error('Codex did not confirm the stop. Open the inbox to review the active turn.')
+      }
       if (rollbackStop(w, r)) {
         this.save(p)
         this.pump(p)

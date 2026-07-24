@@ -196,7 +196,11 @@ export class Codex extends EventEmitter {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.#pending.delete(id)
-        reject(new Error('Codex did not confirm ' + method + '. Check the conversation before retrying.'))
+        const error = new Error(
+          'Codex did not confirm ' + method + '. Check the conversation before retrying.',
+        )
+        error.code = 'CODEX_RPC_TIMEOUT'
+        reject(error)
       }, 45000)
       const wrap = (fn) => (v) => {
         clearTimeout(timer)
