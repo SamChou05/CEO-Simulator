@@ -29,6 +29,7 @@ test('a dismissed repository picker cannot redirect a newer draft when its open 
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
   const projects = [demo()]
+  let order = 10
   const opens = []
   const held = new Map()
   const failOnce = new Set(['/fixture/Harbor'])
@@ -42,7 +43,11 @@ test('a dismissed repository picker cannot redirect a newer draft when its open 
       })
     if (path === '/relay.svg') return route.fulfill({ status: 204 })
     if (path === '/api/cwd') return route.fulfill({ json: { cwd: '/fixture' } })
-    if (path === '/api/state') return route.fulfill({ json: { projects, online: false } })
+    if (path === '/api/state')
+      return route.fulfill({
+        headers: { 'X-Relay-Snapshot': 'first:' + (order += 10) },
+        json: { projects, online: false },
+      })
     if (path === '/api/action' && request.postDataJSON().type === 'open') {
       const { cwd } = request.postDataJSON()
       opens.push(cwd)
@@ -60,7 +65,9 @@ test('a dismissed repository picker cannot redirect a newer draft when its open 
   await page.evaluate((projects) => {
     window.EventSource = class {
       set onmessage(send) {
-        send({ data: JSON.stringify({ projects, online: false }) })
+        window.publish = (projects, lastEventId) =>
+          send({ data: JSON.stringify({ projects, online: false }), lastEventId })
+        window.publish(projects, 'first:10')
       }
       close() {}
     }
@@ -136,5 +143,25 @@ test('a dismissed repository picker cannot redirect a newer draft when its open 
   await picker.waitFor({ state: 'hidden' })
   assert.equal(await selected(), projects.at(-1).id)
   assert.deepEqual(opens, ['/fixture/Orchard', '/fixture/Cedar', '/fixture/Harbor', '/fixture/Harbor'])
+
+  // A slow event stream can deliver an older frame after the HTTP snapshot
+  // has selected the new repository. It must not undo that selection.
+  const publish = (rows, cursor) =>
+    page.evaluate(
+      async ([rows, cursor]) => {
+        window.publish(rows, cursor)
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      },
+      [rows, cursor],
+    )
+  await publish(projects.slice(0, -1), 'first:' + (order - 1))
+  assert.equal(await header.innerText(), 'Harbor')
+  const restored = projects.map((p) => ({ ...p, name: p.name + ' online' }))
+  await publish(restored, 'second:1')
+  await header.getByText('Harbor online', { exact: true }).waitFor()
+  await publish(projects, 'first:' + (order + 1))
+  assert.equal(await header.innerText(), 'Harbor online')
+  await publish(projects, 'second:2')
+  await header.getByText('Harbor', { exact: true }).waitFor()
   assert.deepEqual(errors, [])
 })

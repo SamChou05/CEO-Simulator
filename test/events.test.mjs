@@ -3,7 +3,8 @@ import { EventEmitter, once } from 'node:events'
 import { createServer, get } from 'node:http'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { createEventStream } from '../server/events.mjs'
+import { createEventStream, snapshotCursor } from '../server/events.mjs'
+import { SnapshotOrder } from '../src/snapshotOrder.mjs'
 
 class Response extends EventEmitter {
   frames = []
@@ -144,4 +145,43 @@ test('an oversized frame on a real idle HTTP connection drains once', { timeout:
   await delay(180)
   assert.equal(snapshot.mock.callCount(), 1)
   assert.equal(data.split('data: ').length, 2)
+})
+
+test('a slow stream and HTTP refresh share read order even across a restart', (t) => {
+  const cursor = snapshotCursor()
+  const stream = createEventStream(() => ({ projects: [] }), cursor)
+  const res = new Response()
+  t.after(stream.close)
+  const order = new SnapshotOrder()
+  stream.subscribe(res)
+  const match = /^id: (\S+)\ndata: \{"projects":\[\]\}\n\n$/.exec(res.frames[0])
+  assert.ok(match)
+  const first = match[1]
+  const second = cursor()
+  const third = cursor()
+  const request = order.serial
+  assert.equal(order.accept(first), true)
+  assert.equal(order.accept(third, request), true)
+  assert.equal(order.accept(second), false)
+  assert.equal(order.accept(third), false)
+  const stale = order.serial
+  assert.equal(order.accept(cursor()), true)
+  const restart = snapshotCursor()
+  assert.equal(order.accept(restart(), stale), false)
+  assert.equal(order.accept(restart()), true)
+  assert.equal(order.accept(cursor()), false)
+  assert.equal(order.accept(restart()), true)
+  assert.equal(order.serial, 5)
+})
+
+test('only a fresh unversioned refresh may overwrite a live frame', () => {
+  const order = new SnapshotOrder()
+  const before = order.serial
+  assert.equal(order.accept(''), true)
+  assert.equal(order.accept(null, before), false)
+  assert.equal(order.accept(null, order.serial), true)
+  for (const value of ['boot:0', 'bad', 'boot:1.5', 'boot:9007199254740993']) {
+    assert.equal(order.accept(value), false)
+  }
+  assert.equal(order.serial, 2)
 })

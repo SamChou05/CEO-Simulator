@@ -92,7 +92,10 @@ test('an upstream permission wins the wait shortcut without hijacking sibling ro
   p.issues = [issue('access', 'permission', deep)]
   const route = (worker) => links(p).find((link) => link.a === worker && link.b === 'Ben')
   assert.deepEqual(waitHint(p, root).target, { kind: 'issue', id: 'access' })
-  assert.match(waitHint(p, root).text, /Waiting for Dai.*Review permission/)
+  assert.equal(
+    waitHint(p, root).text,
+    'Waiting for Ada + Cleo · Prerequisite · Build endpoint · Review permission for Dai · Review deep',
+  )
   assert.equal(route('Cleo').priority, 0)
   assert.deepEqual(route('Cleo').target, { kind: 'issue', id: 'access' })
   assert.deepEqual(route('Ada').target, { kind: 'task', id: 'root' })
@@ -148,4 +151,32 @@ test('ambiguous claims do not add stage numbers to an unrelated Office link', ()
   p.missions = ['a', 'b'].map((id) => ({ id, goal: 'Repeat', at: 1, steps: [{ task: 'smoke' }] }))
   const [route] = links(p)
   assert.doesNotMatch(route.state, /Repeat|Stage/)
+})
+
+test('an unanswered question identifies its recipient during an exchange hold and returns to its own receipt', () => {
+  const sender = task('sender', 'Ada')
+  const p = project(sender)
+  const question = {
+    id: 'ask',
+    task: 'sender',
+    from: 'Ada',
+    to: 'Dai',
+    kind: 'question',
+    text: 'Keep expiration?',
+    state: 'sent',
+  }
+  p.messages = [question]
+  p.issues = [
+    { id: 'hold', worker: 'Dai', kind: 'exchange', title: 'Check this exchange', deliveries: ['ask'] },
+  ]
+  const hint = () => waitHint(p, sender)
+  assert.equal(hint().text, 'Waiting for Dai · Review exchange · Check this exchange')
+  assert.deepEqual(hint().target, { kind: 'issue', id: 'hold' })
+  p.issues = []
+  assert.equal(hint().text, 'Waiting for Dai · Awaiting delivery · Keep expiration?')
+  assert.deepEqual(hint().target, { kind: 'message', id: 'ask' })
+  question.failed = true
+  assert.match(hint().text, /Delivery failed/)
+  question.dismissed = true
+  assert.equal(hint(), undefined)
 })

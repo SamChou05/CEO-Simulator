@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { pruneInboxAnswerDrafts } from './details/useInboxAnswerDraft'
+import { SnapshotOrder } from './snapshotOrder.mjs'
 import '@fontsource-variable/inter/index.css'
 import './style.css'
 import {
@@ -201,7 +202,7 @@ function App() {
   const [, update] = useState(0)
   const alertsSeen = useRef<Set<string> | null>(null)
   const timer = useRef<number>(undefined)
-  const serial = useRef(0)
+  const [order] = useState(() => new SnapshotOrder())
   const projects = (s?.projects || [])
     .map((x) => {
       const name = prefs.projectViews[x.id]?.label
@@ -252,11 +253,11 @@ function App() {
   useEffect(() => {
     const es = new EventSource('/api/events')
     es.onmessage = (e) => {
-      serial.current++
+      setDisconnected(false)
+      if (!order.accept(e.lastEventId)) return
       const next = JSON.parse(e.data)
       pruneInboxAnswerDrafts(next.projects)
       setSnapshot(next)
-      setDisconnected(false)
     }
     es.onerror = () => setDisconnected(true)
     const clock = setInterval(() => update((x) => x + 1), 20000)
@@ -357,21 +358,20 @@ function App() {
       try {
         const result = await request(type, project, data)
         if (!localReads.has(type) && !['history', 'listThreads'].includes(type)) {
-          const before = serial.current
+          const before = order.serial
           try {
             const response = await fetch('/api/state', { cache: 'no-store' })
             if (!response.ok) throw new Error('Snapshot unavailable')
             const next = await response.json()
             if (!Array.isArray(next?.projects)) throw new Error('Invalid snapshot')
-            if (serial.current === before) {
-              serial.current++
+            if (order.accept(response.headers.get('X-Relay-Snapshot'), before)) {
               pruneInboxAnswerDrafts(next.projects)
               setSnapshot(next)
             }
           } catch {
             // A successful POST is authoritative. A failed follow-up read
             // must not invite the caller to submit the same work a second time.
-            if (serial.current === before)
+            if (order.serial === before)
               notify('Action saved. Could not refresh the workspace. Waiting for a live update.')
           }
         }
