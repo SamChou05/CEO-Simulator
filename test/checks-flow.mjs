@@ -33,7 +33,17 @@ async function start() {
       { env: relay.env, encoding: 'utf8' },
     )
   execFileSync('git', ['init', '-q', '--template=', '-b', 'main', repo], { env: relay.env })
-  writeFileSync(join(repo, 'relay.json'), JSON.stringify({ actions }))
+  writeFileSync(
+    join(repo, 'relay.json'),
+    JSON.stringify({
+      version: 1,
+      actions: {
+        ...actions,
+        service: { purpose: 'dev', command: 'echo development' },
+        test: { purpose: 'check', command: actions.test, description: 'Check the planting plan' },
+      },
+    }),
+  )
   git('add', 'relay.json')
   git('commit', '-qm', 'Synthetic checks')
   revision = git('rev-parse', 'HEAD').trim()
@@ -113,7 +123,10 @@ async function review(name, expectedStarts) {
   const select = checks.getByRole('combobox', { name: 'Check to run' })
   assert.equal(await select.inputValue(), '')
   assert.equal(await button('Run check').count(), 0)
+  assert.equal(await select.locator('option').filter({ hasText: 'service' }).count(), 0)
+  assert.equal(await select.locator('optgroup[label="Checks · relay.json"] option').count(), 1)
   await select.selectOption({ label: name + ' · relay.json' })
+  if (name === 'test') await checks.getByText('Check the planting plan', { exact: true }).waitFor()
   await checks.getByText(actions[name], { exact: true }).waitFor()
   const scope = checks.locator('dl').first()
   for (const value of [repo, 'main', revision, 'Fern'])

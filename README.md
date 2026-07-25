@@ -108,15 +108,23 @@ On a tracked open pull request, choose **Review follow-up** when checks start fa
 
 ### Running local commands
 
-Terminals run on the Relay host with your local account’s access. Opening a shell reads your shell’s startup files. Inspect project code before trusting a command. Relay lists npm scripts and optional root-level `relay.json` actions. For example, this file adds a single action to the command picker.
+Terminals run on the Relay host with your local account’s access. Opening a shell reads your shell’s startup files. Inspect project code before trusting a command. Relay lists npm scripts and optional root-level `relay.json` actions. Use version 1 to label commands by purpose and include a short description.
 
 ```json
 {
+  "version": 1,
   "actions": {
-    "smoke": "npm run check && npm test"
+    "smoke": {
+      "purpose": "check",
+      "command": "npm run check && npm test",
+      "description": "Run type checking and the test suite."
+    },
+    "preview": { "purpose": "dev", "command": "npm run dev" }
   }
 }
 ```
+
+The Terminal lists all four purposes. Task checks prioritize declared `check` actions and exclude commands marked `setup`, `dev` or `cleanup`. String actions and npm scripts remain available in both places. Each list shows up to 100 eligible actions. Descriptions are one line of up to 160 characters. The repository supplies these labels. Check the command yourself.
 
 Review the command and any npm pre/post steps, then choose **Run**. A change to the reviewed command requires a new review. Shells and recent output survive panel and browser closure while the server is running. Stop shells explicitly before shutting down Relay. Archiving a worker leaves its shell running. If no active agent has access to that checkout, you can stop it with confirmation from **Project shells**. Press **Shift+Escape** to move keyboard focus out of the terminal. Output stays out of the shared project record unless you send an excerpt. Demo projects have no shell.
 

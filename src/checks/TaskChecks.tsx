@@ -1,3 +1,4 @@
+import { ActionOptions, ActionPurpose } from '../ProjectActions'
 import { useId, useRef, useState } from 'react'
 import { FileCheck2, LoaderCircle, Play, Square, TriangleAlert } from 'lucide-react'
 import type { Action, Project, Task } from '../types'
@@ -24,6 +25,8 @@ function validate(data: CheckPreview, worker: string, cwd?: string) {
     data.actions.some(
       (a) =>
         !a ||
+        (a.purpose !== undefined && (a.purpose !== 'check' || a.source !== 'relay.json')) ||
+        (a.description !== undefined && (!a.purpose || !validText(a.description))) ||
         ![a.source, a.name, a.launch, a.fingerprint].every(validText) ||
         !Array.isArray(a.steps) ||
         a.steps.some((s) => !s || !validText(s.name) || typeof s.command !== 'string'),
@@ -102,11 +105,7 @@ function Review({
             disabled={starting}
           >
             <option value="">Choose a check…</option>
-            {preview.actions.map((a) => (
-              <option key={a.fingerprint} value={a.fingerprint}>
-                {a.name} · {a.source}
-              </option>
-            ))}
+            <ActionOptions actions={preview.actions} />
           </select>
         </label>
       ) : (
@@ -114,6 +113,7 @@ function Review({
       )}
       {action && (
         <>
+          <ActionPurpose action={action} />
           <Commands action={action} />
           <div id={warning} className="rd-inline rd-box rd-callout tc-risk">
             <TriangleAlert size={15} aria-hidden />

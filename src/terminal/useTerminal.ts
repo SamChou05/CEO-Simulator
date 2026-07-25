@@ -2,15 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
+import type { ProjectAction } from '../ProjectActions'
 
-type Action = {
-  source: string
-  name: string
-  launch: string
-  steps: { name: string; command: string }[]
-  fingerprint: string
-}
-type Catalog = { actions: Action[]; warnings: string[]; cwd: string; branch: string }
+type Catalog = { actions: ProjectAction[]; warnings: string[]; cwd: string; branch: string }
 type Session = {
   id: string
   title: string

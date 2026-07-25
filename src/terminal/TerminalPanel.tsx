@@ -1,3 +1,4 @@
+import { ActionOptions, ActionPurpose } from '../ProjectActions'
 import { useEffect, useState } from 'react'
 import {
   ArrowUpRight,
@@ -67,11 +68,7 @@ function Shell({ p, worker, initialSession, open, navigate }: ShellProps) {
             disabled={!catalog?.actions.length || !connected}
           >
             <option value="">{catalog?.actions.length ? 'Project actions' : 'No project actions'}</option>
-            {catalog?.actions.map((a) => (
-              <option value={a.fingerprint} key={a.fingerprint}>
-                {a.name} · {a.source}
-              </option>
-            ))}
+            <ActionOptions actions={catalog?.actions ?? []} />
           </select>
           <ChevronDown size={13} />
         </label>
@@ -126,6 +123,7 @@ function Shell({ p, worker, initialSession, open, navigate }: ShellProps) {
       {chosen && (
         <div className="term-review">
           <strong>Review project action</strong>
+          <ActionPurpose action={chosen} />
           <small>
             {chosen.source} · {catalog?.cwd}
           </small>

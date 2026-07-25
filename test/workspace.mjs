@@ -28,7 +28,14 @@ async function start() {
   writeFileSync(
     join(repo, 'relay.json'),
     JSON.stringify({
-      actions: { sample: "printf 'action-%s\\n' complete; printf x >> run-count" },
+      version: 1,
+      actions: {
+        sample: {
+          purpose: 'dev',
+          description: 'Start the fixture preview',
+          command: "printf 'action-%s\\n' complete; printf x >> run-count",
+        },
+      },
     }),
   )
   app.listen(0, '127.0.0.1')
@@ -238,6 +245,8 @@ async function terminal() {
 
   const choose = () => modal.getByLabel('Project action').selectOption({ label: 'sample · relay.json' })
   await choose()
+  await modal.getByText('Development · relay.json', { exact: true }).waitFor()
+  await modal.getByText('Start the fixture preview', { exact: true }).waitFor()
   await modal.getByText(/printf x >> run-count/).waitFor()
   await press('Cancel')
   assert.ok(!existsSync(countFile), 'Previewing a command must not execute it')
