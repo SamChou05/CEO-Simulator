@@ -1,5 +1,7 @@
 import { CheckCircle2, ChevronRight, FileDiff, History, TriangleAlert } from 'lucide-react'
 import { by, label } from './model'
+import { decisionById, textAt } from './details/decisionHistory'
+import { BriefReceipt } from './details/BriefReceipt'
 import type { Attempt, DetailProps, Revision } from './types'
 
 const short = (hash: string) => hash.slice(0, 8)
@@ -144,6 +146,7 @@ export function AttemptHistory({ p, open, attempts }: Props) {
               <p className="rd-copy">{a.goal.text}</p>
             </details>
           )}
+          {a.brief && <BriefReceipt p={p} open={open} receipt={a.brief} />}
           <code>{a.cwd}</code>
           <GitState title="Before" value={a.before} />
           <GitState title="After" value={a.after} />
@@ -170,11 +173,8 @@ export function AttemptHistory({ p, open, attempts }: Props) {
             </p>
           )}
           {a.decisionRefs?.map((ref) => {
-            const note = p.notes.find((n) => n.id === ref.id)
-            const text =
-              (note?.revision ?? 1) === ref.revision
-                ? note?.text
-                : note?.history?.find((v) => v.revision === ref.revision)?.text
+            const note = decisionById(p.notes, ref.id)
+            const text = textAt(note, ref.revision)
             return (
               <button
                 key={ref.id}

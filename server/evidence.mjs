@@ -1,7 +1,9 @@
 // Shared with the task editor. Keep this module independent of the Node transport.
 /** @typedef {{project: string, worker: string, item: string, start: number, end: number, digest: string}} ReplySource */
 /** @typedef {{kind: 'reply', text: string, edited: false, source: ReplySource}} ReplyEvidence */
-/** @typedef {{kind: 'github' | 'files' | 'terminal' | 'review' | 'preview', text: string, edited: boolean} | ReplyEvidence | {kind: 'result', text: string, edited: false}} TaskEvidence */
+/** @typedef {{project: string, note: string, revision: number, start: number, end: number, digest: string}} FindingSource */
+/** @typedef {{kind: 'finding', text: string, edited: false, source: FindingSource}} FindingEvidence */
+/** @typedef {{kind: 'github' | 'files' | 'terminal' | 'review' | 'preview', text: string, edited: boolean} | ReplyEvidence | FindingEvidence | {kind: 'result', text: string, edited: false}} TaskEvidence */
 
 const encoder = new TextEncoder()
 const limit = 96 * 1024
@@ -27,19 +29,14 @@ const field = (value, key) => Object.getOwnPropertyDescriptor(value, key)?.value
 const validId = (id) =>
   typeof id === 'string' && id.length > 0 && id.length <= 256 && !/[\s\x00-\x1f\x7f]/.test(id)
 
-/** @param {unknown} value @param {string} text @returns {ReplySource} */
-function replySource(value, text) {
-  const data = record(value)
+/** @param {object} data @param {string} text */
+function passage(data, text) {
   const project = field(data, 'project')
-  const worker = field(data, 'worker')
-  const item = field(data, 'item')
   const start = field(data, 'start')
   const end = field(data, 'end')
   const digest = field(data, 'digest')
   if (
     !validId(project) ||
-    !validId(worker) ||
-    !validId(item) ||
     !Number.isSafeInteger(start) ||
     start < 0 ||
     !Number.isSafeInteger(end) ||
@@ -48,7 +45,32 @@ function replySource(value, text) {
     !/^[a-f0-9]{64}$/.test(digest)
   )
     throw new Error(invalid)
+  return { project, start, end, digest }
+}
+
+/** @param {unknown} value @param {string} text @returns {ReplySource} */
+function replySource(value, text) {
+  const data = record(value)
+  const worker = field(data, 'worker')
+  const item = field(data, 'item')
+  if (!validId(worker) || !validId(item)) throw new Error(invalid)
+  const { project, start, end, digest } = passage(data, text)
   return { project, worker, item, start, end, digest }
+}
+
+/** @param {unknown} value @param {string} text @returns {FindingSource} */
+function findingSource(value, text) {
+  const data = record(value)
+  const note = field(data, 'note')
+  const revision = field(data, 'revision')
+  if (!validId(note) || !Number.isSafeInteger(revision) || revision < 1) throw new Error(invalid)
+  return { ...passage(data, text), note, revision }
+}
+
+/** @param {FindingSource | undefined} source */
+export function findingSourceTuple(source) {
+  if (!source) return []
+  return [source.project, source.note, source.revision, source.start, source.end, source.digest]
 }
 
 // Keep review signatures independent of key order, including after a restart.
@@ -80,8 +102,9 @@ function prepare(value) {
       kind !== 'preview' &&
       kind !== 'review' &&
       kind !== 'reply' &&
+      kind !== 'finding' &&
       kind !== 'result') ||
-    ((kind === 'reply' || kind === 'result') && edited !== false) ||
+    ((kind === 'reply' || kind === 'finding' || kind === 'result') && edited !== false) ||
     typeof text !== 'string' ||
     typeof edited !== 'boolean'
   )
@@ -93,10 +116,12 @@ function prepare(value) {
   const evidence =
     kind === 'reply'
       ? { kind, text, edited: false, source: replySource(field(data, 'source'), text) }
-      : kind === 'result'
-        ? { kind, text, edited: false }
-        : { kind, text, edited }
-  // Reply and result provenance stays local. Only the reviewed excerpt travels.
+      : kind === 'finding'
+        ? { kind, text, edited: false, source: findingSource(field(data, 'source'), text) }
+        : kind === 'result'
+          ? { kind, text, edited: false }
+          : { kind, text, edited }
+  // Source provenance stays local. Only the reviewed excerpt travels.
   // Codex wraps each chunk in external tags. Escape after JSON encoding so
   // decoding restores the exact selection, including literal backslashes.
   const wire = JSON.stringify([{ id: 'E1', kind, text, edited }])
@@ -121,6 +146,49 @@ function splitsPair(text, offset) {
   const before = text.charCodeAt(offset - 1)
   const after = text.charCodeAt(offset)
   return before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff
+}
+
+/**
+ * @param {string} original
+ * @param {ReplyEvidence | FindingEvidence} evidence
+ */
+function matchesExcerpt(original, { text, source: { start, end } }) {
+  return (
+    end <= original.length &&
+    !splitsPair(original, start) &&
+    !splitsPair(original, end) &&
+    original.slice(start, end) === text
+  )
+}
+
+/** Return only unambiguous current findings. A missing revision denotes v1.
+ * @param {import('../src/types').Project} p
+ */
+export function activeFindings(p) {
+  const counts = new Map()
+  for (const n of p.notes ?? []) counts.set(n.id, (counts.get(n.id) || 0) + 1)
+  return (p.notes ?? []).filter(
+    (n) =>
+      validId(n.id) &&
+      counts.get(n.id) === 1 &&
+      (n.decision === undefined || n.decision === false) &&
+      !n.withdrawn &&
+      (n.revision === undefined || (Number.isSafeInteger(n.revision) && n.revision > 0)) &&
+      typeof n.text === 'string' &&
+      n.text.trim(),
+  )
+}
+
+/** Callers must also compare the digest of the complete current finding.
+ * @param {import('../src/types').Project} p
+ * @param {unknown} value
+ */
+export function resolveFindingSource(p, value) {
+  const evidence = taskEvidence(value)
+  if (evidence?.kind !== 'finding' || p.id !== evidence.source.project) return
+  const note = activeFindings(p).find((n) => n.id === evidence.source.note)
+  if (note && (note.revision ?? 1) === evidence.source.revision && matchesExcerpt(note.text, evidence))
+    return note
 }
 
 /**
@@ -165,7 +233,7 @@ export function resolveReplySource(project, value) {
     return
   }
   if (evidence?.kind !== 'reply' || project?.id !== evidence.source.project) return
-  const { source, text } = evidence
+  const { source } = evidence
 
   // Forks can share item IDs. Check uniqueness within this exact worker,
   // including archived workers, before considering role or completion.
@@ -182,14 +250,7 @@ export function resolveReplySource(project, value) {
     planningReply(project, worker, reply)
   )
     return
-  const { start, end } = source
-  if (
-    end > reply.text.length ||
-    splitsPair(reply.text, start) ||
-    splitsPair(reply.text, end) ||
-    reply.text.slice(start, end) !== text
-  )
-    return
+  if (!matchesExcerpt(reply.text, evidence)) return
   return reply
 }
 

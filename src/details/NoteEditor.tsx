@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Trash2 } from 'lucide-react'
 import type { Note, Project } from '../types'
 import { replyDigest } from '../digest'
@@ -65,6 +65,8 @@ export function NoteEditor({
   exit: () => void
 }) {
   const { run, busy, p } = usePanel()
+  const form = useRef<HTMLFormElement>(null)
+  const [sending, setSending] = useState(false)
   const [confirm, setConfirm] = useState(false)
   const item = chatItem(p, worker, source)
   const [initial] = useState(() => ({
@@ -91,36 +93,44 @@ export function NoteEditor({
       sourceDigest === null)
   const same = (n: Pick<Note, 'worker' | 'source'>) => n.worker === worker && n.source === source
   const bookmarked = source && p.notes.some((n) => same(n) || n.sources?.some(same))
-  const blocked = busy || !!changed || !!bookmarked || !!sourceChanged || (!!initial.source && !sourceDigest)
+  const blocked =
+    busy || sending || !!changed || !!bookmarked || !!sourceChanged || (!!initial.source && !sourceDigest)
+  async function send(type: 'note' | 'deleteNote', data: Record<string, unknown>) {
+    if (blocked) return
+    setSending(true)
+    const saved = await run(type, data)
+    // Chat can switch to another bookmark before the request returns.
+    if (!form.current) return
+    setSending(false)
+    if (saved) exit()
+  }
   const references = note?.decision
     ? p.tasks.filter((t) => !done(t) && t.decisionRefs?.some((ref) => ref.id === note.id)).length
     : 0
   return (
     <form
+      ref={form}
+      aria-busy={sending}
       className="rd-stack rd-tight rd-box"
       onSubmit={submit((fields) => {
-        if (blocked) return
-        run(
-          'note',
-          {
-            id: note?.id,
-            text: value(fields, 'text'),
-            worker,
-            source,
-            sourceDigest,
-            sourceRole: initial.sourceRole,
-            sourceAt: initial.sourceAt,
-            expectedRevision,
-            decision: fields.has('decision'),
-          },
-          exit,
-        )
+        void send('note', {
+          id: note?.id,
+          text: value(fields, 'text'),
+          worker,
+          source,
+          sourceDigest,
+          sourceRole: initial.sourceRole,
+          sourceAt: initial.sourceAt,
+          expectedRevision,
+          decision: fields.has('decision'),
+        })
       })}
     >
       <label className="rd-field">
         {note ? 'Edit ' + (note.decision ? 'decision' : 'finding') : 'Save to project brief'}
         <textarea
           required
+          readOnly={sending}
           name="text"
           rows={3}
           defaultValue={initial.text}
@@ -130,7 +140,7 @@ export function NoteEditor({
       </label>
       {!note && (
         <label className="rd-check">
-          <input type="checkbox" name="decision" />
+          <input type="checkbox" name="decision" disabled={sending} />
           <span>Record as a decision that tasks can require</span>
         </label>
       )}
@@ -166,7 +176,7 @@ export function NoteEditor({
               type="button"
               className="rd-danger rd-mini"
               disabled={blocked}
-              onClick={() => run('deleteNote', { id: note.id, expectedRevision }, exit)}
+              onClick={() => send('deleteNote', { id: note.id, expectedRevision })}
             >
               {note.decision ? 'Confirm withdrawal' : 'Confirm removal'}
             </button>
@@ -182,7 +192,7 @@ export function NoteEditor({
             </button>
           ))}
         <span className="rd-fill" />
-        <button className="rd-btn rd-mini" type="button" onClick={exit}>
+        <button className="rd-btn rd-mini" type="button" disabled={sending} onClick={exit}>
           Cancel
         </button>
         <button className="rd-primary rd-mini" disabled={blocked}>

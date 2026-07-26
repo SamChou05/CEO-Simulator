@@ -29,6 +29,7 @@ import { ResultLinks } from './ResultLinks'
 import { AttemptHistory } from '../TaskEvidence'
 import { Proposal } from './Proposal'
 import { ReferenceEditor, Reference, referenceError } from './Reference'
+import { useFindingPicker, useFindingStatus } from './FindingReference'
 import { TaskChecks } from '../checks/TaskChecks'
 import { useGitHubAssignment } from '../github/Assignment'
 import { deliveryLabel } from '../messageDelivery'
@@ -164,14 +165,17 @@ export function TaskPanel() {
     github: savedLink,
     fileEvidence: panel.fileEvidence,
     evidence: source
-      ? !t && source.evidence?.kind === 'result'
+      ? !t && (source.evidence?.kind === 'result' || source.evidence?.kind === 'finding')
         ? undefined
         : source.evidence
       : panel.evidenceKind === 'reply'
         ? panel.replySource && panel.contextDraft
           ? { kind: 'reply', text: panel.contextDraft, edited: false, source: panel.replySource }
           : undefined
-        : panel.evidenceKind && panel.evidenceKind !== 'result' && panel.contextDraft
+        : panel.evidenceKind &&
+            panel.evidenceKind !== 'result' &&
+            panel.evidenceKind !== 'finding' &&
+            panel.contextDraft
           ? { kind: panel.evidenceKind, text: panel.contextDraft, edited: false }
           : undefined,
     linked: !!savedLink,
@@ -205,6 +209,9 @@ export function TaskPanel() {
   const confirmScope = (panel.evidenceKind === 'files' || gitReview) && !!content.files.trim()
   const scopePending = confirmScope && form.confirmedScope !== content.files
   const referenceBlocked = edit && !!referenceError(form.evidence)
+  const picker = useFindingPicker(edit && !t && !form.evidence, (evidence) => form.update({ evidence }))
+  const finding = useFindingStatus(p, edit && !referenceBlocked ? form.evidence : undefined)
+  const staleFinding = finding !== undefined && finding !== 'current' && (!t || worker !== t.worker)
   const invalidCodeGate =
     edit &&
     form.codeDeps.some((id) => {
@@ -221,6 +228,8 @@ export function TaskPanel() {
     needsLead ||
     scopePending ||
     referenceBlocked ||
+    picker.pending ||
+    staleFinding ||
     invalidCodeGate ||
     unavailable.length > 0 ||
     blankGoal ||
@@ -467,14 +476,21 @@ export function TaskPanel() {
                   </label>
                 )}
                 {githubAssignment.notice}
+                {picker.control}
               </fieldset>
               <ReferenceEditor
+                findingStatus={finding}
                 disabled={busy}
                 evidence={form.evidence}
                 onChange={(evidence) =>
                   form.update({ evidence, ...(!evidence && { fileEvidence: undefined }) })
                 }
               />
+              {staleFinding && finding !== 'checking' && (
+                <span role="alert" className="rd-warn">
+                  Remove this outdated reference before assigning it to an agent.
+                </span>
+              )}
               <fieldset disabled={busy} style={{ display: 'contents' }}>
                 <label className="rd-field">
                   Context

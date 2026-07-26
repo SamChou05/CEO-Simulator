@@ -1,32 +1,17 @@
 import { useId } from 'react'
 import { CheckCircle2, ExternalLink, GitCommitHorizontal } from 'lucide-react'
 import { AttemptHistory } from '../TaskEvidence'
-import type { Issue, Note } from '../types'
+import type { Issue } from '../types'
+import { decisionById, textAt, validRevision as valid } from './decisionHistory'
 import { usePanel } from './context'
 import { Block, Rich } from './Panel'
 
 type RecordedDecision = NonNullable<Issue['acceptance']>['decisions'][number]
-const valid = (value?: number): value is number =>
-  value !== undefined && Number.isSafeInteger(value) && value > 0
-
-// The receipt records versions, never a mutable copy of the brief. A
-// withdrawn version has no active text, even if the prior text remains.
-function textAt(note: Note | undefined, revision?: number) {
-  if (!note || !valid(revision)) return
-  const latest = note.revision === undefined ? 1 : note.revision
-  if (!valid(latest) || revision > latest) return
-  if (latest === revision) return note.withdrawn ? undefined : note.text
-  const rows = note.history?.filter((row) => row.revision === revision)
-  if (rows?.length === 1) return rows[0].text
-}
-
 function Decision({ entry }: { entry: RecordedDecision }) {
   const { p, open } = usePanel()
   const description = useId()
   const { id, pinnedRevision, currentRevision, reason } = entry
-  const matches = p.notes.filter((n) => n.id === id)
-  const note =
-    reason !== 'missing' && matches.length === 1 && matches[0].decision === true ? matches[0] : undefined
+  const note = reason === 'missing' ? undefined : decisionById(p.notes, id)
   const pin = textAt(note, pinnedRevision)
   const atReview = reason === 'revised' && textAt(note, currentRevision)
   const status =

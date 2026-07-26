@@ -1,7 +1,9 @@
 import { questionSource, sameQuestionSource } from './message-source.mjs'
 import { peerKey, recordPeer, requestPeer } from './peer-command.mjs'
 import { QuestionTurns } from './question-turns.mjs'
+import { brief, briefReceipt, updateBrief } from './project-brief.mjs'
 import { checkResultUpdate, editFields, newTask } from './assignments.mjs'
+import { verifyFinding } from './finding-evidence.mjs'
 import { sendResult } from './send-result.mjs'
 import { check, required } from './validation.mjs'
 import {
@@ -9,7 +11,6 @@ import {
   short,
   checkout,
   locationOf,
-  brief,
   team,
   messageText,
   deliveryText,
@@ -739,6 +740,7 @@ export class Coordinator {
       // Keep references out of developer instructions, chat and peer receipts.
       // Validate all channels before reserving deliveries or charging usage.
       const additionalContext = turnEntries(p, w, t, deferred, extra, this.contextVersions.get(w))
+      attempt.brief = briefReceipt(p)
       reserveDeferred(attempt, deferred)
       usageStarted(p, w, { fresh })
       this.save(p)
@@ -1509,6 +1511,9 @@ export class Coordinator {
         if (!t.decisionRefs.some((ref) => ref.id === note.id))
           t.decisionRefs.push({ id: note.id, revision: 1 })
         t.continuation = decisionContinuation
+        // A final-line decision blocked this assignment before finish() could
+        // mark its peer wait. A partial answer must not start a paid turn.
+        if (waiting(p, t.worker).some((m) => m.task === t.id)) t.peer = true
         t.status = 'queued'
       }
       if (p.demo) addReply(w, id(), 'I’ll use that decision to continue the assignment.')
@@ -1787,6 +1792,7 @@ export class Coordinator {
     if (next && t.evidence?.kind === 'reply') check(next.id === a.worker, 'Choose an active recipient by ID.')
     checkAssignmentVersion(t, a)
     checkResultUpdate(t, next, a)
+    if (a.type === 'reassign') verifyFinding(p, t.evidence, next, a.worker)
     check(!terminal(t), 'This assignment has already ended.')
     check(!t.proposal, 'Open the proposal to launch or decline this mission.')
     check(
@@ -2110,8 +2116,7 @@ export class Coordinator {
           a,
         )
       case 'brief':
-        p.brief = { goals: a.goals || '', constraints: a.constraints || '', conventions: a.conventions || '' }
-        this.log(p, null, 'note', 'Updated project brief')
+        if (updateBrief(p, a)) this.log(p, null, 'note', 'Updated project brief to v' + p.briefRevision)
         return
       case 'deleteNote':
       case 'note': {

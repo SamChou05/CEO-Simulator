@@ -46,6 +46,7 @@ export type Revision = {
 export type GitHubRef = { repo: string; kind: 'issue' | 'pr'; number: number }
 export type DecisionRef = { id: string; revision: number }
 export type Attempt = {
+  brief?: { revision: number; decisions: DecisionRef[] }
   goal?: WorkerGoal
   deferred?: string[]
   checkRunId?: string
@@ -216,6 +217,9 @@ export type Project = {
   events: Log[]
   notes: Note[]
   brief: { goals: string; constraints: string; conventions: string }
+  briefRevision?: number
+  briefUpdatedAt?: number
+  briefHistory?: { revision: number; at?: number; brief: Project['brief'] }[]
   paused?: boolean
   workerLimit?: number
   model?: string

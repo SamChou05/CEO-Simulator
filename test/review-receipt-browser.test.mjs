@@ -1,14 +1,19 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { fileURLToPath } from 'node:url'
-import { build } from 'esbuild'
-import { chromium } from 'playwright'
+import { detailsPage } from './helpers/details-page.mjs'
 import { reviewChanges, reviewReceipt } from '../server/project-notes.mjs'
 
 const at = Date.parse('2026-05-24T18:15:06Z')
 const worker = { id: 'ari', name: 'Ari', skin: 1, role: 'Developer', chat: [] }
 const run = {
   id: 'reviewed-attempt',
+  brief: {
+    revision: 1,
+    decisions: [
+      { id: 'api', revision: 1 },
+      { id: 'limit', revision: 1 },
+    ],
+  },
   worker: worker.id,
   cwd: '/fixture',
   startedAt: at - 5000,
@@ -69,6 +74,10 @@ const project = {
   branch: 'new-branch',
   cwd: '/new-checkout',
   brief: { goals: 'Use dates' },
+  briefRevision: 2,
+  briefHistory: [
+    { revision: 1, brief: { goals: 'Parse imported calendars', conventions: 'No new dependencies' } },
+  ],
   workers: [worker],
   events: [],
   messages: [],
@@ -85,49 +94,9 @@ const project = {
 }
 
 test('a closed review shows the recorded acceptance, independent of later tasks and decision revisions', async (t) => {
-  let browser
-  try {
-    browser = await chromium.launch()
-  } catch (error) {
-    if (!error.message.includes("Executable doesn't exist")) throw error
-    return t.skip('Install Playwright Chromium for review receipts')
-  }
-  t.after(() => browser.close())
-  const { outputFiles } = await build({
-    stdin: {
-      resolveDir: fileURLToPath(new URL('..', import.meta.url)),
-      loader: 'tsx',
-      contents: `
-        import {createRoot} from 'react-dom/client'
-        import {flushSync} from 'react-dom'
-        import './src/style.css'
-        import './src/workspace.css'
-        import './src/themes.css'
-        import {Details} from './src/Details'
-        const root=createRoot(document.querySelector('.modal'))
-        window.events=[]
-        const open=panel=>window.events.push(panel)
-        const act=async(type,data)=>window.events.push({type,data})
-        window.show=([p,panel])=>flushSync(()=>root.render(
-          <Details p={p} panel={panel} open={open} act={act} close={()=>{}}/>
-        ))
-      `,
-    },
-    bundle: true,
-    jsx: 'automatic',
-    write: false,
-    outdir: 'memory',
-  })
-  const page = await browser.newPage({ offline: true, viewport: { width: 375, height: 812 } })
-  page.setDefaultTimeout(4500)
-  const errors = []
-  page.on('pageerror', (error) => errors.push(error.message))
-  await page.setContent(
-    '<div class="app"><div class="shade panel-issue"><div class="modal"></div></div></div>',
-  )
-  const output = (ext) => outputFiles.find((file) => file.path.endsWith(ext)).text
-  await page.addStyleTag({ content: output('.css') })
-  await page.addScriptTag({ content: output('.js') })
+  const fixture = await detailsPage(t)
+  if (!fixture) return
+  const { page, errors } = fixture
   const review = { kind: 'issue', id: issue.id }
   const show = (fields = {}, panel = review) =>
     page.evaluate((data) => window.show(data), [{ ...project, ...fields }, panel])
@@ -151,6 +120,18 @@ test('a closed review shows the recorded acceptance, independent of later tasks 
   for (const part of [run.id, 'Observed revision', run.after.revision, run.turn, 'Original result'])
     assert.ok(text.includes(part), text)
   assert.doesNotMatch(text, /new-attempt|new-turn|bbbbbbbb|Replacement result|Subsequent change|v3/)
+  const summary = receipt.getByText('Project brief at dispatch · v1 · Now v2')
+  await summary.click()
+  const brief = summary.locator('..')
+  const context = await brief.innerText()
+  assert.match(context, /Parse imported calendars[\s\S]*No new dependencies/)
+  assert.match(context, /Since edited · Use ISO dates/)
+  assert.match(context, /Since withdrawn · Limit results/)
+  assert.doesNotMatch(context, /Use dates|Use Unix timestamps|Subsequent change/)
+  await brief.getByRole('button', { name: /Use ISO dates/ }).click()
+  assert.deepEqual(await events(), [{ kind: 'brief', id: api.id }])
+  await brief.getByRole('button', { name: 'Open current brief' }).click()
+  assert.deepEqual(await events(), [{ kind: 'brief' }])
   assert.equal(await entries.count(), 4)
   assert.match(
     await entries.nth(0).innerText(),
@@ -168,7 +149,11 @@ test('a closed review shows the recorded acceptance, independent of later tasks 
   assert.deepEqual(await events(), [{ kind: 'issue', id: api.issue }])
 
   // Even a matching decision ID or version number can be ambiguous.
-  await show({ notes: [revised, { ...revised, text: 'Duplicate decision' }, utc] })
+  await show({ notes: [revised, { ...revised, text: 'Duplicate decision' }, utc], briefHistory: [] })
+  await receipt.getByText('Run history (1)').click()
+  await summary.click()
+  assert.match(await brief.innerText(), /This brief version is unavailable/)
+  assert.doesNotMatch(await brief.innerText(), /Use dates|Use ISO dates|Duplicate decision/)
   assert.equal(await openDecision.count(), 1)
   assert.match(await entries.first().innerText(), /Pinned text unavailable/)
   assert.doesNotMatch(await entries.first().innerText(), /Subsequent change|Duplicate decision|Use ISO dates/)

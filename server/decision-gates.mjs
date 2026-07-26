@@ -22,16 +22,22 @@ function references(values) {
   })
 }
 
+export function readableDecision(note) {
+  return (
+    note.decision === true &&
+    typeof note.id === 'string' &&
+    !!note.id.trim() &&
+    (note.revision === undefined || validRevision(note.revision)) &&
+    typeof note.text === 'string' &&
+    !!note.text.trim()
+  )
+}
+
 function block(p, { id, revision }) {
   const notes = p.notes.filter((n) => n.id === id)
   const note = notes[0]
   // Ambiguous or unreadable data should hold only the affected task.
-  if (
-    notes.length !== 1 ||
-    note.decision !== true ||
-    (note.revision !== undefined && !validRevision(note.revision))
-  )
-    return { id, revision, reason: 'missing' }
+  if (notes.length !== 1 || !readableDecision(note)) return { id, revision, reason: 'missing' }
   const currentRevision = decisionRevision(note)
   if (note.withdrawn) return { id, revision, currentRevision, reason: 'withdrawn' }
   if (currentRevision !== revision) return { id, revision, currentRevision, reason: 'revised' }
