@@ -95,9 +95,23 @@ export function parseTaskReceipt(value: unknown): TaskReceipt | undefined {
   }
 }
 
-function unique<T extends { id: string }>(rows: T[], id: string) {
+export function unique<T extends { id: string }>(rows: T[], id?: string) {
+  if (!id) return
   const matches = rows.filter((row) => row.id === id)
   return matches.length === 1 ? matches[0] : undefined
+}
+
+export function recordedRun(p: Project, check: ReproCheck) {
+  const run = check.result?.receipt
+  if (run?.project === p.id && run.check === check.id && run.definition === checkDefinition(check)) return run
+}
+
+// Older checklists can still identify the observed task through its receipt.
+export function earlierTasks(p: Project, check: ReproCheck) {
+  const ids = new Set(check.earlierTaskIds)
+  const run = recordedRun(p, check)
+  if (run && run.task !== check.taskId) ids.add(run.task)
+  return [...ids]
 }
 
 export function captureTaskReceipt(p: Project, check: ReproCheck): TaskReceipt | undefined {
@@ -141,6 +155,6 @@ export function taskReceiptState(
   check: ReproCheck,
   receipt?: TaskReceipt,
 ): 'current' | 'historical' | 'unlinked' {
-  if (!receipt && !check.taskId) return 'unlinked'
+  if (!receipt && !check.taskId && !check.earlierTaskIds?.length) return 'unlinked'
   return currentTaskReceipt(p, check, receipt) ? 'current' : 'historical'
 }

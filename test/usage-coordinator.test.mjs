@@ -171,3 +171,51 @@ test('the Orbit question retains its simulated slot and Reset demo clears limits
   assert.deepEqual(restored.usage.roots, [])
   assert.ok(restored.usage.workers.every((w) => w.turns === 0 && w.tokens === undefined))
 })
+
+test('retry counters survive restart and stay bound to the confirmed turn in each project', async (t) => {
+  const { c, p, act, view, finish } = fixture(t)
+  const lead = p.workers[0]
+  const other = makeProject('Other', '/other', 'main')
+  other.workers = [{ ...lead, chat: [], codex: 'other-thread' }]
+  c.projects.push(other)
+  const packet = (threadId, turnId, total, last) => ({
+    method: 'thread/tokenUsage/updated',
+    params: { threadId, turnId, tokenUsage: { total: { totalTokens: total }, last: { totalTokens: last } } },
+  })
+  c.client.rpc = async (method, { threadId }) => {
+    if (method !== 'turn/start') return {}
+    const turn = { id: id() }
+    const total = threadId === 'other-thread' ? 40 : 90
+    // Both initial readings can arrive before the start response.
+    for (let n = 0; n < 2; n++) c.client.emit('event', packet(threadId, turn.id, total, total))
+    return { turn }
+  }
+  const plan = {
+    missionId: 'same',
+    goal: 'Ship',
+    steps: [{ id: 'write', worker: lead.id, title: 'Write', deps: [] }],
+  }
+  await act('launchMission', plan)
+  await c.action({ type: 'launchMission', key: id(), project: other.id, ...plan })
+  await flush()
+  const first = lead.run
+  await c.finish(p, lead, { id: first.turn, status: 'interrupted' })
+  await act('resume', { id: first.task })
+  await flush()
+  c.onEvent(packet(lead.codex, first.turn, 99999, 99999))
+  const retry = view().usage.workers[0]
+  assert.deepEqual([retry.turns, retry.tokens, retry.partial], [2, 90, true])
+  const late = packet(lead.codex, lead.run.turn, 10100, 10)
+  await finish(lead)
+  await c.finish(other, other.workers[0], { id: other.workers[0].run.turn, status: 'completed' })
+  const restored = new Coordinator(c.store, new EventEmitter())
+  restored.onEvent(late)
+  restored.onEvent(late)
+  const usage = (project) => restored.snapshot().projects.find((x) => x.id === project.id).usage
+  const counts = (project) => {
+    const { workers, roots } = usage(project)
+    return [workers[0].turns, workers[0].tokens, workers[0].partial, roots[0].total]
+  }
+  assert.deepEqual(counts(p), [2, 10100, false, 2])
+  assert.deepEqual(counts(other), [1, 40, false, 1])
+})

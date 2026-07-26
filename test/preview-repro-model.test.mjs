@@ -112,6 +112,21 @@ test('preview checklist isolates malformed records, unsafe URLs and out-of-bound
   assert.deepEqual(structuredClone(read().checks), [good])
 })
 
+test('preview keeps four distinct earlier tasks locally without exporting their IDs', () => {
+  const { read, taskLinks, checkContext, storage } = fixture()
+  let row = { ...check, result }
+  for (const id of ['a', 'b', 'c', 'd', 'e', 'f', 'e']) {
+    read().save({ ...row, ...taskLinks(row, id) })
+    row = read().checks[0]
+  }
+  assert.equal(row.taskId, 'e')
+  assert.deepEqual([...row.earlierTaskIds], ['f', 'd', 'c', 'b'])
+  assert.equal(checkContext(row), checkContext({ ...check, result }))
+  const earlierTaskIds = [null, 'live', '', {}, 'x'.repeat(129), 'prev', 'prev']
+  storage.set(key, JSON.stringify([{ ...check, taskId: 'live', earlierTaskIds }]))
+  assert.deepEqual([...read().checks[0].earlierTaskIds], ['prev'])
+})
+
 test('preview checklist recovers from blocked writes and removes the last stored entry', () => {
   const { read, storage, localStorage } = fixture()
   const setItem = localStorage.setItem
