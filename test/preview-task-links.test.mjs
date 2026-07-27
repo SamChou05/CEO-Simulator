@@ -134,6 +134,10 @@ test('Preview task links require an exact local check and report only manual res
   await page.keyboard.press('Enter')
   assert.deepEqual(await opened(), [{ kind: 'preview', task: 'fix', target: 'old' }])
 
+  await page.evaluate(() => window.paint({ attempts: [] }))
+  assert.match(await links.innerText(), /Manual fail · No verified current run/)
+  assert.doesNotMatch(await links.innerText(), /Awaiting retest|Latest run/)
+
   await page.evaluate(() => window.paint({ assignmentVersion: 'v2' }))
   assert.match(await links.innerText(), /Prior manual pass/)
   assert.doesNotMatch(await links.innerText(), /Latest run/)

@@ -102,7 +102,10 @@ export function PreviewStage({ url, revision, onLoad, viewport, feedback, highli
   // Start each observation with the whole marked area visible, even after
   // scrolling an earlier page at actual size. Zoom remains available.
   useLayoutEffect(() => {
-    if (highlight) setFull(false)
+    if (!highlight) return
+    setFull(false)
+    // On phones the previous review can leave the entire canvas above the notes.
+    space.current?.scrollIntoView({ block: 'nearest' })
   }, [highlight])
   useLayoutEffect(() => {
     const container = space.current!

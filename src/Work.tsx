@@ -1,4 +1,4 @@
-import { useState, useLayoutEffect } from 'react'
+import { useState, useLayoutEffect, useRef } from 'react'
 import { arrange, type WorkspacePrefs, type ViewFilters } from './preferences'
 import { RunPicker } from './missions/RunPicker'
 import { runSelection, type RunRef } from './missions/runSelection'
@@ -273,16 +273,47 @@ function threadSummary(
   const fields = (
     w.archived
       ? [w.name, w.role, 'Archived', reply]
-      : [w.name, w.role, title, statuses[state], why, blocker?.kind, other?.detail, blocker?.title, reply]
+      : [
+          w.name,
+          w.role,
+          title,
+          statuses[state],
+          why,
+          wait?.compact,
+          blocker && 'Needs you',
+          blocker?.kind,
+          other?.detail,
+          blocker?.title,
+          reply,
+        ]
   )
     .join(' ')
     .toLowerCase()
   const direct = fields.includes(query)
-  const goal = direct ? undefined : matchWorkerGoal(w, query.split(/\s+/), fields)
-  return { w, t, why, title, state, blocker, other, wait, unread, goal, matches: direct || !!goal }
+  const reason =
+    !direct &&
+    !w.archived &&
+    [blocker?.reason && [other?.label, blocker.reason].filter(Boolean).join(' · '), gate?.issue.reason].find(
+      (text) => text?.toLowerCase().includes(query),
+    )
+  const goal = direct || reason ? undefined : matchWorkerGoal(w, query.split(/\s+/), fields)
+  return {
+    w,
+    t,
+    why,
+    title,
+    state,
+    blocker,
+    other,
+    wait,
+    unread,
+    goal,
+    reason,
+    matches: direct || !!goal || !!reason,
+  }
 }
 function ThreadItem({ p, entry, go }: { p: Project; entry: ReturnType<typeof threadSummary>; go: Go }) {
-  const { w, t, why, title, state, blocker, other, wait, unread, goal } = entry
+  const { w, t, why, title, state, blocker, other, wait, unread, goal, reason } = entry
   const reply = unread ? 'New reply' : undefined
   const marker = unread && <Mail className="reply-marker" size={13} strokeWidth={2.5} aria-hidden />
   if (w.archived)
@@ -326,6 +357,7 @@ function ThreadItem({ p, entry, go }: { p: Project; entry: ReturnType<typeof thr
           why,
           other?.detail,
           other && blocker?.title,
+          reason,
           goal?.label,
         ]
           .filter(Boolean)
@@ -339,6 +371,11 @@ function ThreadItem({ p, entry, go }: { p: Project; entry: ReturnType<typeof thr
             {w.name} {w.lead && <Crown size={13} />}
           </strong>
           <small>{w.role}</small>
+          {reason && (
+            <small className="thread-reason" aria-hidden title={reason}>
+              {reason}
+            </small>
+          )}
           {goal && <WorkerGoalMatch match={goal} inThread />}
         </div>
       </button>
@@ -370,7 +407,7 @@ function ThreadItem({ p, entry, go }: { p: Project; entry: ReturnType<typeof thr
           onClick={() => go({ kind: 'issue', id: blocker.id }, p)}
         >
           <Pill value={state} />
-          {other && <small>{other.label}</small>}
+          {other ? <small>{other.label}</small> : state !== 'blocked' && <small>Needs you</small>}
         </button>
       ) : wait ? (
         <button
@@ -394,6 +431,47 @@ function ThreadItem({ p, entry, go }: { p: Project; entry: ReturnType<typeof thr
     </div>
   )
 }
+// Count distinct agents in the searched mission roster. A different assignment
+// can need a review while this one waits, so groups deliberately overlap.
+function rosterFilter(
+  entries: ReturnType<typeof threadSummary>[],
+  selected: string,
+  change: (value: string) => void,
+  menu: React.Ref<HTMLSelectElement>,
+) {
+  const options = ['blocked', 'waiting', 'working', 'idle', 'queued', 'failed', 'interrupted'] as const
+  function matches(entry: (typeof entries)[number], value: string) {
+    if (value === 'blocked') return !!entry.blocker || entry.state === 'blocked'
+    if (value === 'waiting') return !!entry.wait || entry.state === 'waiting'
+    return !value || entry.state === value
+  }
+  const description =
+    'Counts reflect agents matching the search. Waiting agents can also be queued or need a review.'
+  const control = (
+    <select
+      ref={menu}
+      className="roster-filter"
+      aria-label="Filter agents by status"
+      aria-description={description}
+      title={description}
+      value={selected}
+      data-active={!!selected}
+      onChange={(e) => change(e.target.value)}
+    >
+      <option value="">All statuses ({entries.length})</option>
+      {options.map((value) => {
+        const count = entries.filter((entry) => matches(entry, value)).length
+        return (
+          <option key={value} value={value}>
+            {statuses[value]} ({count})
+          </option>
+        )
+      })}
+    </select>
+  )
+  return { control, rows: entries.filter((entry) => matches(entry, selected)) }
+}
+
 export function Work({
   ui,
   scope,
@@ -418,6 +496,8 @@ export function Work({
   const [agent, setAgent] = useState<Pick<ViewFilters, 'agent' | 'agentProject'>>({ agent: '' })
   const unread = useUnreadReplies(page === 'list' ? p : undefined)
   const [query, setQuery] = useState('')
+  const [rosterStatus, setRosterStatus] = useState('')
+  const statusMenu = useRef<HTMLSelectElement>(null)
   const [selection, setSelection] = useState(page === 'list' ? p.id : 'all')
   const [filter, setFilter] = useState(page === 'inbox' ? 'Open' : page === 'list' ? 'Active' : 'All')
   const set = selection === 'all' ? projects : projects.filter((x) => x.id === selection)
@@ -453,16 +533,21 @@ export function Work({
           : page === 'list'
             ? ['Active', 'Archived']
             : ['All', 'Work', 'Communication', 'Decisions']
+  function rosterRows() {
+    const phrase = query.trim().toLowerCase()
+    const tasks = taskContext(p)
+    const archived = filter === 'Archived'
+    const entries = (archived ? p.workers : arrange(p, ui.prefs))
+      .filter((w) => (!scope || scope.participants.has(w.id)) && !!w.archived === archived)
+      .map((w) => threadSummary(tasks, w, unread.has(w.id), phrase, scope))
+      .filter((entry) => entry.matches)
+    return archived
+      ? { rows: entries, control: null }
+      : rosterFilter(entries, rosterStatus, setRosterStatus, statusMenu)
+  }
+  const roster = page === 'list' ? rosterRows() : undefined
   const content = () => {
-    if (page === 'list') {
-      const phrase = query.trim().toLowerCase()
-      const tasks = taskContext(p)
-      return (filter === 'Archived' ? p.workers : arrange(p, ui.prefs))
-        .filter((w) => (!scope || scope.participants.has(w.id)) && !!w.archived === (filter === 'Archived'))
-        .map((w) => threadSummary(tasks, w, unread.has(w.id), phrase, scope))
-        .filter((entry) => entry.matches)
-        .map((entry) => <ThreadItem key={entry.w.id} entry={entry} p={p} go={go} />)
-    }
+    if (roster) return roster.rows.map((entry) => <ThreadItem key={entry.w.id} entry={entry} p={p} go={go} />)
     if (page === 'inbox')
       return set
         .flatMap((p) => {
@@ -518,6 +603,21 @@ export function Work({
     ))
   }
   function empty() {
+    if (roster?.control && rosterStatus)
+      return (
+        <>
+          <div role="status">No agents match this status{query.trim() && ' and search'}.</div>
+          <button
+            className="link clear-roster"
+            onClick={() => {
+              setRosterStatus('')
+              statusMenu.current?.focus()
+            }}
+          >
+            Clear status filter
+          </button>
+        </>
+      )
     if (page === 'inbox') return emptyInbox(projects, filters)
     const otherProjects = selection !== 'all' && !!selectedRuns?.size && !selectedRuns.has(selection)
     const showProjects = missingProject || otherProjects
@@ -565,12 +665,16 @@ export function Work({
                     key={f}
                     aria-pressed={f === filter}
                     className={f === filter ? 'chosen' : ''}
-                    onClick={() => setFilter(f)}
+                    onClick={() => {
+                      setFilter(f)
+                      if (page === 'list') setRosterStatus('')
+                    }}
                   >
                     {f}
                   </button>
                 ))}
               </div>
+              {roster?.control}
               {page !== 'list' && (projects.length > 1 || missingProject) && (
                 <select
                   aria-label="Filter by project"
@@ -597,8 +701,10 @@ export function Work({
                 <input
                   type="search"
                   value={query}
-                  aria-label={page === 'list' ? 'Search agents by name, role, or goal' : undefined}
-                  placeholder={page === 'list' ? 'Name, role, or goal' : 'Search'}
+                  aria-label={
+                    page === 'list' ? 'Search agents by name, role, goal, or wait reason' : undefined
+                  }
+                  placeholder={page === 'list' ? 'Search agents or waits' : 'Search'}
                   onChange={(e) => setQuery(e.target.value)}
                 />
               </div>

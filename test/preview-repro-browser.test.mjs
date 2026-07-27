@@ -114,7 +114,7 @@ async function harness() {
     outdir: 'memory',
   })
   const output = (ext) => outputFiles.find((file) => file.path.endsWith(ext)).text
-  return `<!doctype html><style>${output('.css')}</style>
+  return `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><style>${output('.css')}</style>
     <div class="app"><div class="shade panel-preview"><div class="modal" role="dialog"></div></div></div>
     <script>${output('.js')}</script>`
 }
@@ -130,8 +130,8 @@ test('manual preview checks', async (t) => {
   t.after(() => browser.close())
   const html = await harness()
 
-  async function setup(t) {
-    const context = await browser.newContext({ viewport: { width: 1366, height: 810 } })
+  async function setup(t, options = {}) {
+    const context = await browser.newContext({ viewport: { width: 1366, height: 810 }, ...options })
     const page = await context.newPage()
     const errors = []
     const requests = []
@@ -257,6 +257,85 @@ test('manual preview checks', async (t) => {
     }
     await record('Pass', 'Updated address survives reload.', 2)
   })
+
+  await t.test('a phone returns to the exact check and reveals the next retest target', async (t) => {
+    const { page, button, app, requests } = await setup(t, {
+      viewport: { width: 320, height: 568 },
+      isMobile: true,
+      hasTouch: true,
+    })
+    const title = 'W'.repeat(80)
+    const rows = Array.from({ length: 40 }, (_, i) => ({
+      id: String(i),
+      worker: 'b',
+      expected,
+      actual,
+      annotation: {
+        id: i + 1,
+        label: title,
+        url: start,
+        note: note + i,
+        viewport: { name: 'Mobile', width: 390, height: 844 },
+        rect: { x: 10, y: 10, width: 90, height: 40 },
+      },
+    }))
+    await page.evaluate(
+      (rows) => localStorage.setItem('relay:preview:checks:Garden', JSON.stringify(rows)),
+      rows,
+    )
+    await page.reload()
+    await button('Checks').tap()
+    const last = page.locator('.pv-check').last()
+    const retest = last.getByRole('button', { name: 'Retest ' + title })
+    // Inspect without scrolling. Playwright's visible state alone allows off-screen elements.
+    const onScreen = (locator) =>
+      locator.evaluate((el) => {
+        const r = el.getBoundingClientRect()
+        return el.parentElement.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+      })
+    await retest.tap()
+    await button('Open preview').tap()
+    await app.waitFor()
+    await button('Fail').tap()
+    await last.locator('[data-result=fail]').waitFor()
+    assert.ok(await onScreen(last.locator('.pv-check-meta')), 'verdict visible after save')
+    await retest.tap()
+    await button('Open preview').tap()
+    await app.waitFor()
+    assert.ok(await onScreen(page.locator('.pv-highlight')), 'marked area visible on reopening')
+    await button('Cancel').tap()
+    assert.ok(await onScreen(last.locator('.pv-check-meta')), 'same check visible after cancel')
+    assert.equal(requests.length, 2)
+  })
+
+  await t.test(
+    'restoring the original steps preserves links even when the tasks are unavailable',
+    async (t) => {
+      const { page, button, saveCheck, retest } = await setup(t)
+      const steps = page.getByLabel('Steps to reproduce')
+      await saveCheck(() => steps.fill(note))
+      for (const id of ['earlier', 'current']) {
+        await button('Draft feedback for ' + label).click()
+        await page.evaluate((id) => window.opened.previewCheck.created(id), id)
+      }
+      await button('Edit check ' + label).click()
+      await steps.fill('Temporary edit')
+      const include = page.getByLabel('Include original note in feedback')
+      await include.uncheck()
+      await steps.fill(note)
+      assert.equal(await include.count(), 0)
+      await button('Save check').click()
+      await retest.waitFor()
+      const [saved] = await page.evaluate(() =>
+        JSON.parse(localStorage.getItem('relay:preview:checks:Garden')),
+      )
+      assert.equal(saved.taskId, 'current')
+      assert.deepEqual(saved.earlierTaskIds, ['earlier'])
+      await page.getByText('Steps and results').click()
+      await page.getByText('Current task unavailable · current').waitFor()
+      await page.getByText('Task unavailable · earlier').waitFor()
+    },
+  )
 
   for (const phase of ['confirmation', 'loaded retest']) {
     await t.test('restoring a changed assignment cannot revive a ' + phase, async (t) => {

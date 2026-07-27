@@ -76,7 +76,7 @@ function ProjectPreview({ p, panel, open, close }: DetailProps) {
   function back() {
     if (feedback.draft) feedback.setDraft(undefined)
     else if (side?.kind === 'create') show({ kind: 'annotate' })
-    else if (reviewing && reviewing.kind !== 'checks') show({ kind: 'checks' })
+    else if (reviewing && reviewing.kind !== 'checks') show({ kind: 'checks', reveal: reviewing.check.id })
     else show(undefined)
   }
 
