@@ -82,7 +82,12 @@ async function fixture(t) {
   }
   const issue = () => view().issues.find((i) => !i.closed && i.kind === 'stop')
   const resolve = (answer, expectedTurnId = turn) =>
-    act('resolve', { id: issue()?.id, expectedTurnId, answer })
+    act('resolve', {
+      id: issue()?.id,
+      expectedTurnId,
+      expectedStopRevision: issue()?.stopRevision ?? 0,
+      answer,
+    })
   return {
     act,
     db,
@@ -137,6 +142,27 @@ function history(f, status, prior = f.turn) {
         }
       : { data: [{ id: prior, status }] }
 }
+
+test('a retry supersedes another tab’s detach consent even if it missed every update', async (t) => {
+  const f = await fixture(t)
+  await f.ask()
+  await f.expire()
+  const stale = { id: f.issue().id, expectedTurnId: f.turn, expectedStopRevision: 0, answer: detach }
+  history(f, 'inProgress')
+  f.client.interrupt = () => ({})
+  await f.resolve(retry)
+  f.client.read = () => {
+    throw new Error('History unavailable')
+  }
+  const reads = f.reads.length
+  await assert.rejects(f.act('resolve', stale), /stop review changed/)
+  assert.equal(f.reads.length, reads)
+  assert.equal(f.issue().id, stale.id)
+  assert.equal(f.view().workers[0].run.turn, f.turn)
+  await f.resolve(detach)
+  assert.deepEqual(f.view().issues[0].stop.questions, [f.view().messages[0].id])
+  assert.deepEqual(f.starts, ['Lead'])
+})
 
 test('a late interruption after a move never launches the destination, including after retry', async (t) => {
   const f = await fixture(t)

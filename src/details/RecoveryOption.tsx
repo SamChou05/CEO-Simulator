@@ -3,7 +3,15 @@ import { by as byId } from '../model'
 import type { Task, Message } from '../types'
 import { usePanel } from './context'
 
-export function RecoveryOption({ task, message }: { task?: Task; message?: Message }) {
+export function RecoveryOption({
+  task,
+  message,
+  onHold,
+}: {
+  task?: Task
+  message?: Message
+  onHold?: (hold: boolean) => void
+}) {
   const { p, act } = usePanel()
   if (p.demo) return null
   const attempt = (task || message)?.attempts?.at(-1)
@@ -18,6 +26,7 @@ export function RecoveryOption({ task, message }: { task?: Task; message?: Messa
     <Recovery
       key={attempt.id}
       act={act}
+      onHold={onHold}
       attempt={attempt}
       worker={owner.id}
       task={task?.id}

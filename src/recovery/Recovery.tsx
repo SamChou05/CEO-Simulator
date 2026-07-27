@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useLayoutEffect, useState } from 'react'
 import {
   Activity,
   CircleCheck,
@@ -12,7 +12,14 @@ import {
 import type { Action, Attempt } from '../types'
 import './recovery.css'
 
-type Props = { act: Action; worker: string; attempt: Attempt; task?: string; message?: string }
+type Props = {
+  onHold?: (hold: boolean) => void
+  act: Action
+  worker: string
+  attempt: Attempt
+  task?: string
+  message?: string
+}
 
 const labels = {
   completed: ['Turn completed', CircleCheck],
@@ -45,10 +52,16 @@ function date(at: number) {
   })
 }
 
-function Check({ act, worker, attempt, task, message }: Props) {
+function Check({ act, worker, attempt, task, message, onHold }: Props) {
   const [report, setReport] = useState<Report>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  // A stop review can release queued work even when the user dismisses it.
+  const hold = busy || report?.state === 'active' || !!report?.threadActive
+  useLayoutEffect(() => {
+    onHold?.(hold)
+    return () => onHold?.(false)
+  }, [hold, onHold])
   async function check() {
     if (busy) return
     setBusy(true)

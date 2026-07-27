@@ -3,7 +3,7 @@ import { ArrowRight, Check, ChevronRight, Inbox, Lightbulb, Send, ShieldQuestion
 import { DecisionRequirements } from '../decision-gates'
 import { OpenWorker, Checkout } from './AgentRows'
 import { RecoveryOption } from './RecoveryOption'
-import { HeldQuestions, StopReview } from './StopReview'
+import { HeldQuestions, liveStop, StopOutcome, StopReview } from './StopReview'
 import { AttemptHistory } from '../TaskEvidence'
 import { by as byId, label as name } from '../model'
 import type { Issue } from '../types'
@@ -40,6 +40,7 @@ export function IssueDetail({ i }: { i: Issue }) {
 function IssueBody({ i, scope }: { i: Issue; scope: string }) {
   const { p, run, open, close, busy } = usePanel()
   const draft = useInboxAnswerDraft(scope, i)
+  const [checkingOrActive, setCheckingOrActive] = useState(false)
   const [feedback, setFeedback] = useState('')
   const [answers, setAnswers] = useState<Record<string, string>>({})
   const [acknowledged, setAcknowledged] = useState('')
@@ -56,6 +57,10 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
     overlap = i.kind === 'overlap',
     input = i.kind === 'input',
     question = i.kind === 'question'
+  const closedStop = i.kind === 'stop' && !!i.closed
+  const stopping = !i.closed && 'request' in i && i.request != null && !!agent?.run?.stop
+  const stop = stopping && p.issues.find((v) => v.worker === i.worker && v.task === i.task && liveStop(p, v))
+  const onHold = i.stop ? setCheckingOrActive : undefined
   const title = i.closed
     ? 'Resolved'
     : permission
@@ -83,7 +88,7 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
     <>
       <Head
         icon={permission ? <ShieldQuestion size={19} /> : <Inbox size={18} />}
-        title={receipt ? 'Review receipt' : title}
+        title={closedStop ? 'Stop request closed' : receipt ? 'Review receipt' : title}
         detail={
           receipt
             ? p.name + ' · Requested ' + date(i.at)
@@ -95,7 +100,7 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
           <OpenWorker id={i.worker} />
           {!i.closed && (
             <span className="rd-pill" data-status="blocked">
-              Needs you
+              {stopping ? 'Stopping' : 'Needs you'}
             </span>
           )}
         </div>
@@ -113,18 +118,21 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
           <ReviewReceipt issue={i} />
         ) : (
           <>
-            {i.kind === 'review' && agent && <Checkout worker={agent} />}
+            {(i.kind === 'review' || (i.kind === 'stop' && !i.closed)) && agent && (
+              <Checkout worker={agent} />
+            )}
             {t && <AttemptHistory p={p} open={open} attempts={t.attempts} />}
           </>
         )}
         {!i.closed &&
           (i.kind === 'failed' || i.kind === 'interrupted' || i.kind === 'delivery') &&
           (t ? (
-            <RecoveryOption task={t} />
+            <RecoveryOption task={t} onHold={onHold} />
           ) : (
-            <RecoveryOption message={p.messages.find((m) => m.id === i.message)} />
+            <RecoveryOption onHold={onHold} message={p.messages.find((m) => m.id === i.message)} />
           ))}
-        {i.reason &&
+        {!closedStop &&
+          i.reason &&
           (permission ? <code className="rd-copy">{i.reason}</code> : <p className="rd-copy">{i.reason}</p>)}
         {(t || affected.length > 0) && (
           <div className="rd-stack rd-tight">
@@ -168,6 +176,17 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
           ) : (
             <p role="status">The planning task is unavailable.</p>
           )
+        ) : closedStop ? (
+          <StopOutcome issue={i} />
+        ) : stopping ? (
+          <div className="rd-stack rd-tight">
+            <p role="status">This turn is stopping. Relay cannot send a response to this request.</p>
+            {stop && (
+              <button className="rd-btn" onClick={() => open({ kind: 'issue', id: stop.id })}>
+                Review stop <ChevronRight size={14} />
+              </button>
+            )}
+          </div>
         ) : i.closed ? (
           !receipt && (
             <div className="rd-box rd-success">
@@ -326,16 +345,22 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
           </form>
         ) : (
           <div className="rd-inline rd-wrap">
+            {i.stop && (
+              <p className="rd-muted">
+                Dismiss and Resume can both start queued work for {name(p, i.worker)}. Verify the turn has
+                stopped first.
+              </p>
+            )}
             <button
               className="rd-btn rd-fill"
-              disabled={busy}
+              disabled={busy || checkingOrActive}
               onClick={() => resolve(permission ? 'Decline' : overlap ? 'Proceed' : 'Dismiss')}
             >
               {permission ? 'Decline' : overlap ? 'Proceed anyway' : 'Dismiss'}
             </button>
             <button
               className="rd-primary rd-fill"
-              disabled={busy}
+              disabled={busy || checkingOrActive}
               onClick={() => resolve(permission ? 'Allow once' : overlap ? 'Wait' : 'Resume')}
             >
               {permission ? 'Allow once' : overlap ? 'Wait for task' : 'Resume'}

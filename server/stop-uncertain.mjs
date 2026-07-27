@@ -59,6 +59,14 @@ export async function resolveStopReview(c, p, w, issue, a) {
   const retry = a.answer === 'Retry interrupt'
   check(retry || a.answer === 'Detach for review', 'Choose how to handle the unconfirmed stop.')
   check(!run.checkingStop, 'A stop check is already in progress.')
+  // A different tab may have checked the same issue and turn since the
+  // user opened the confirmation. Even identical outcomes supersede it.
+  const revision = issue.stopRevision ?? 0
+  check(
+    (a.expectedStopRevision ?? 0) === revision,
+    'The stop review changed. Reload Relay and review the current turn.',
+  )
+  issue.stopRevision = revision + 1
   const refuse = (reason) => {
     issue.reason = notice(run, reason + ' ')
     throw new Error(reason)
