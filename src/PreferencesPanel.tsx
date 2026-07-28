@@ -14,6 +14,7 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react'
+import { codexStatus } from './codexStatus'
 import type { DetailProps, Snapshot } from './types'
 import {
   bindings,
@@ -329,6 +330,8 @@ export function PreferencesPanel({
   const [reset, setReset] = useState(false)
   const [notice, setNotice] = useState('')
   const [alerts, setAlerts] = useState(() => localStorage.getItem('relay:alerts') === 'on')
+  const runtime = codexStatus(s)
+  const [checked, setChecked] = useState(false)
   const selected = s.models?.find((m) => m.id === (model || s.defaultModel))
   const workers = p.workers.filter((w) => !w.archived)
   const lead = workers.find((w) => w.lead)
@@ -339,7 +342,8 @@ export function PreferencesPanel({
       await act(type, data)
       if (type === 'limits') view(p.id, { label: label.trim(), color, pin: pinned })
       if (type === 'reset') view(p.id, { zoom: 1, hiddenLayers: [], order: [], pins: [] })
-      close()
+      if (type === 'reconnect') setChecked(true)
+      else close()
     } catch {
     } finally {
       setPending(false)
@@ -372,12 +376,10 @@ export function PreferencesPanel({
           <div className="pref-row">
             <div>
               Codex CLI
-              <small>
-                {s.online
-                  ? s.signedIn
-                    ? 'Connected and signed in'
-                    : 'Run codex login in a terminal, then reconnect.'
-                  : s.error || 'Check that Codex is installed.'}
+              <small role="status">
+                {pending
+                  ? 'Checking Codex…'
+                  : (checked && s.online && s.signedIn === false ? 'Still signed out. ' : '') + runtime.help}
               </small>
             </div>
             <button className="btn" onClick={() => run('reconnect')} disabled={pending}>
@@ -385,6 +387,13 @@ export function PreferencesPanel({
               Reconnect
             </button>
           </div>
+          {!s.online && s.error && (
+            <details className="connection-details">
+              <summary>Connection details</summary>
+              <p>{s.error}</p>
+            </details>
+          )}
+          {p.demo && <p>Demo agents are simulated. Your connection applies to local repositories.</p>}
           {s.defaultModel && (
             <div className="pref-row">
               <div>Default model</div>

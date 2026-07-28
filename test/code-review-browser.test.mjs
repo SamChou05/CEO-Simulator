@@ -165,8 +165,13 @@ test('read-only code inspection keeps checkouts distinct and invalidates late an
   await page.addScriptTag({ content: code('.js') })
   const show = (p, tab = 'consumer') => page.evaluate((args) => window.show(args), [p, tab])
   const requests = () => page.evaluate(() => window.reads.map(({ type, data }) => ({ type, data })))
-  const reply = (index, data) =>
-    page.evaluate(([index, data]) => window.reads[index].resolve(data), [index, data])
+  // React starts each read in an effect, which may run after the keypress
+  // returns. Wait for the actual request before driving its response.
+  const waitForRead = (index) => page.waitForFunction((i) => window.reads.length > i, index)
+  async function reply(index, data) {
+    await waitForRead(index)
+    await page.evaluate(([index, data]) => window.reads[index].resolve(data), [index, data])
+  }
   const events = () => page.evaluate(() => window.events.splice(0))
   const button = (name) => page.getByRole('button', { name })
   const refresh = () => button('Refresh inspection').press('Enter')
@@ -265,6 +270,7 @@ test('read-only code inspection keeps checkouts distinct and invalidates late an
   await page.getByRole('alert').waitFor()
   assert.equal(await record.count(), 0)
   await refresh()
+  await waitForRead(5)
   await page.evaluate(() => window.reads[5].reject(Error('Checkout unavailable')))
   await page.getByText('Checkout unavailable', { exact: true }).waitFor()
   await refresh()

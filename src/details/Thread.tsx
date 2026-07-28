@@ -28,6 +28,7 @@ import {
   Square,
   Terminal,
 } from 'lucide-react'
+import { codexStatus } from '../codexStatus'
 import { Avatar } from '../Avatar'
 import { delegatedWait } from '../attention/delegatedWait.mjs'
 import { gateAction, workGate } from '../attention/workGate.mjs'
@@ -202,10 +203,8 @@ function queueWait(p: Project & { usage?: UsageSnapshot }, task: Task, snapshot?
   if (hold) return { hint: hold.reason, label: 'Usage & limits', panel: { kind: 'usage' } }
   if (p.paused) return { hint: 'The project queue is paused.' }
   if (p.demo || !snapshot) return
-  const connection = { label: 'Connection settings', panel: { kind: 'settings', tab: 'account' } }
-  if (snapshot.online === false) return { ...connection, hint: 'Waiting for Codex to connect.' }
-  if (snapshot.online && snapshot.signedIn === false)
-    return { ...connection, hint: 'Sign in to Codex to run queued work.' }
+  const hint = codexStatus(snapshot).queue
+  if (hint) return { label: 'Connection settings', panel: { kind: 'settings', tab: 'account' }, hint }
 }
 
 export function Thread({ w }: { w: Worker }) {
@@ -230,6 +229,7 @@ export function Thread({ w }: { w: Worker }) {
     (m) => m.from === w.id && m.kind === 'question' && m.state !== 'acted' && !m.dismissed,
   )
   const running = !!w.run || !!(p.demo && current && active(current))
+  const offline = !running && !p.demo && snapshot ? codexStatus(snapshot).queue : undefined
   const draft = useChatDraft(p.id, w.id, running, w.run?.turn)
   const { text, setText, temporary, queueNext, retry, changed } = draft
   const retryLabel = retry === 'steer' ? 'steering message' : retry === 'queue' ? 'queued task' : 'assignment'
@@ -384,7 +384,7 @@ export function Thread({ w }: { w: Worker }) {
             {w.lead && <Crown size={15} color="#d19415" />}
           </span>
         }
-        detail={w.role}
+        detail={p.demo ? 'Demo · Simulated agent · ' + w.role : w.role}
         actions={
           <div className="rd-menu rd-inline" ref={popover}>
             {find.button}
@@ -530,10 +530,25 @@ export function Thread({ w }: { w: Worker }) {
             {!chat.length && !running && !current && !queued.length && !issue && !teammate && !w.archived && (
               <div className="rd-empty">
                 <Avatar skin={w.skin} size={52} />
-                <h3>Ready for an assignment</h3>
-                <p className="rd-muted">
-                  Give {w.name} an assignment below, or create a task to specify context and prerequisites.
-                </p>
+                {offline ? (
+                  <>
+                    <h3>Queue an assignment</h3>
+                    <p className="rd-muted">
+                      {offline} Relay can start your assignment automatically once connected.
+                    </p>
+                    <button className="rd-link" onClick={() => open({ kind: 'settings', tab: 'account' })}>
+                      Connection settings <ChevronRight size={13} />
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <h3>Ready for an assignment</h3>
+                    <p className="rd-muted">
+                      Give {w.name} an assignment below, or create a task to specify context and
+                      prerequisites.
+                    </p>
+                  </>
+                )}
               </div>
             )}
             {chat.map((c) => {
@@ -871,7 +886,9 @@ export function Thread({ w }: { w: Worker }) {
                         ? 'Steer ' + w.name + '…'
                         : queued.length
                           ? 'Add another assignment…'
-                          : 'Give ' + w.name + ' an assignment…'
+                          : offline
+                            ? 'Queue an assignment for ' + w.name + '…'
+                            : 'Give ' + w.name + ' an assignment…'
               }
               value={text}
               onChange={(e) => setText(e.target.value)}
@@ -931,12 +948,17 @@ export function Thread({ w }: { w: Worker }) {
                       ? 'Queue next'
                       : running
                         ? 'Steer now'
-                        : 'Send') + (modSend ? ' (⌘ / Ctrl + Enter)' : ' (Enter)')
+                        : offline
+                          ? 'Queue assignment'
+                          : 'Send') + (modSend ? ' (⌘ / Ctrl + Enter)' : ' (Enter)')
                 }
                 aria-label="Send"
+                aria-description={
+                  offline && !queueNext && !retry ? 'Queue assignment. ' + offline : undefined
+                }
                 disabled={!text.trim() || busy || unavailable}
               >
-                {queueNext ? <ListPlus size={18} /> : <ArrowUp size={18} />}
+                {queueNext || offline ? <ListPlus size={18} /> : <ArrowUp size={18} />}
               </button>
             </div>
           </form>

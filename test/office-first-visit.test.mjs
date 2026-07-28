@@ -29,7 +29,7 @@ async function fixture(t) {
   const output = (ext) => outputFiles.find((file) => file.path.endsWith(ext)).text
   const errors = []
   t.after(() => assert.deepEqual(errors, []))
-  return async (width, projects) => {
+  return async (width, projects, runtime = { online: true, signedIn: true }) => {
     const page = await browser.newPage({
       offline: true,
       viewport: { width, height: width < 700 ? 844 : 900 },
@@ -37,7 +37,7 @@ async function fixture(t) {
     })
     page.setDefaultTimeout(4000)
     page.on('pageerror', (e) => errors.push(e.message))
-    const snapshot = () => ({ projects, online: true, signedIn: true })
+    const snapshot = () => ({ projects, ...runtime })
     const actions = []
     await page.route('**/*', (route) => {
       const request = route.request()
@@ -57,6 +57,7 @@ async function fixture(t) {
       if (path === '/api/action') {
         const a = request.postDataJSON()
         actions.push(a.type)
+        if (a.type === 'reconnect') return route.fulfill({ json: { result: null } })
         if (a.type === 'open') {
           const p = makeProject('Garden', a.cwd, 'main')
           projects.push(p)
@@ -304,4 +305,67 @@ test('Office pairs desks only on request and opens the existing draft for review
     await page.getByRole('dialog', { name: 'Thread with Pip' }).waitFor()
     assert.deepEqual(actions, [])
   })
+})
+
+test('first use separates simulated assignments from Codex sign-in and preserves the draft across setup', async (t) => {
+  const open = await fixture(t)
+  if (!open) return
+  for (const width of [390, 1440]) {
+    const runtime = { online: true, signedIn: true }
+    const { page, actions, publish } = await open(width, [demo()], runtime)
+    const dialog = page.getByRole('dialog')
+    const button = (name, root = page) => root.getByRole('button', { name, exact: true })
+    const activate = (el) => (width === 390 ? el.tap() : el.press('Enter'))
+    await page.getByText('Demo agents are simulated.').waitFor()
+    await activate(page.locator('header .new'))
+    await dialog.getByText('Demo · Orbit').waitFor()
+    assert.equal(await dialog.getByText(/sign in to Codex/i).count(), 0)
+    await page.keyboard.press('Escape')
+    runtime.signedIn = false
+    await publish()
+    await activate(button('Open a repository'))
+    await dialog.getByPlaceholder('~/Projects/my-app').fill('/fixture/garden')
+    await activate(button('Open repository', dialog))
+    await page.getByText('Codex is signed out. Assignments will queue.').waitFor()
+    await activate(button('How to connect'))
+    await dialog.getByText(/Run codex login/).waitFor()
+    await activate(button('Reconnect', dialog))
+    await dialog.getByText(/Still signed out/).waitFor()
+    await page.keyboard.press('Escape')
+    await activate(button('Add agent', page.locator('.empty-office')))
+    await dialog.getByLabel('Agent name').fill('Devon')
+    await dialog.getByLabel('Role or purpose').fill('Developer')
+    await activate(button('Create agent', dialog))
+    const composer = dialog.getByLabel('Message Devon')
+    await composer.fill('Inspect the checkout')
+    await dialog.getByText('Queue an assignment').waitFor()
+    assert.match(await button('Send', dialog).getAttribute('aria-description'), /Sign in to Codex/)
+    assert.ok(await button('Send', dialog).isEnabled())
+    await activate(button('Connection settings', dialog))
+    await dialog.getByText(/Run codex login/).waitFor()
+    runtime.online = false
+    runtime.error = 'spawn codex ENOENT'
+    await publish()
+    await dialog.getByText(/couldn’t find the Codex CLI/).waitFor()
+    await activate(button('Back', dialog))
+    assert.equal(await composer.inputValue(), 'Inspect the checkout')
+    await activate(dialog.getByTitle('New task'))
+    await dialog.getByText(/Codex CLI not found/).waitFor()
+    const title = dialog.locator('[name=title]')
+    await title.fill('Add a unit test')
+    await activate(button('Connection settings', dialog))
+    runtime.online = true
+    runtime.signedIn = true
+    runtime.error = ''
+    await publish()
+    await dialog.getByText('Connected and signed in').waitFor()
+    await activate(button('Back', dialog))
+    assert.equal(await title.inputValue(), 'Add a unit test')
+    assert.equal(await button('Connection settings', dialog).count(), 0)
+    await activate(button('Back', dialog))
+    await dialog.getByText('Ready for an assignment').waitFor()
+    assert.equal(await composer.inputValue(), 'Inspect the checkout')
+    assert.deepEqual(actions, ['open', 'reconnect', 'worker'])
+    await page.close()
+  }
 })

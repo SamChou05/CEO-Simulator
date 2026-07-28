@@ -1,0 +1,73 @@
+import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
+import test from 'node:test'
+import { Coordinator } from '../server/coordinator.mjs'
+import { id, makeProject, Store } from '../server/store.mjs'
+
+function fixture(t, prepareWorktree) {
+  const db = new Store(':memory:')
+  t.after(() => db.close())
+  const p = makeProject('Profiles', '/fixture', 'main')
+  db.save(p)
+  const client = Object.assign(new EventEmitter(), {
+    accountDefault: 'First',
+    models: [
+      { id: 'First', efforts: ['low'] },
+      { id: 'Project', efforts: ['high'] },
+    ],
+  })
+  const c = new Coordinator(db, client, undefined, { prepareWorktree })
+  const act = (type, data) => c.action({ type, key: id(), project: p.id, ...data })
+  const limits = (data) => act('limits', { workerLimit: 3, ...data })
+  const worker = (data) => act('worker', { role: 'Review', ...data })
+  return { client, act, limits, worker, saved: () => db.load()[0] }
+}
+
+test('worker effort inherits the project but clearing the project model uses the current account', async (t) => {
+  const { client, limits, worker, saved } = fixture(t)
+  await limits({ model: 'Project', effort: 'high' })
+  client.models = [client.models[1], { id: 'Second', efforts: ['medium'] }]
+  client.accountDefault = 'Second'
+  await assert.rejects(worker({ name: 'Reviewer', effort: 'medium' }), /supported reasoning effort/)
+  await worker({ name: 'Reviewer', effort: 'high' })
+  await assert.rejects(limits({ model: '', effort: 'high' }), /supported reasoning effort/)
+  assert.equal(saved().model, 'Project')
+  await limits({ model: '', effort: 'medium' })
+  await worker({ name: 'Next', effort: 'medium' })
+  assert.deepEqual(
+    saved().workers.map((w) => [w.model, w.effort]),
+    [
+      ['', 'high'],
+      ['', 'medium'],
+    ],
+  )
+})
+
+test('unlisted settings survive unchanged edits but cannot register a newly prepared worker', async (t) => {
+  const prepared = Promise.withResolvers()
+  const started = Promise.withResolvers()
+  const { client, act, limits, worker, saved } = fixture(t, () => {
+    started.resolve()
+    return prepared.promise
+  })
+  const profile = { model: 'First', effort: 'low' }
+  await limits(profile)
+  const key = await worker({ name: 'Original', ...profile })
+  const pending = worker({ name: 'Pending', isolated: true, ...profile })
+  await started.promise
+  client.models = [client.models[1]]
+  client.accountDefault = 'Project'
+  prepared.resolve({ cwd: '/fixture/pending', branch: 'codex/pending' })
+  await assert.rejects(pending, /current Codex account/)
+  await limits({ workerLimit: 4 })
+  const edit = { id: key, name: 'Original', role: 'Design' }
+  await act('editWorker', edit)
+  await assert.rejects(act('editWorker', { ...edit, effort: 'high' }), /supported reasoning effort/)
+  const project = saved()
+  assert.equal(project.model, 'First')
+  assert.equal(project.effort, 'low')
+  assert.deepEqual(
+    project.workers.map((w) => [w.role, w.model, w.effort]),
+    [['Design', 'First', 'low']],
+  )
+})

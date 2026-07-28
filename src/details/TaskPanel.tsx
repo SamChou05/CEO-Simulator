@@ -161,7 +161,7 @@ export function TaskPanel() {
       <Head
         icon={<ClipboardList size={18} />}
         title="Task details"
-        detail={p.name}
+        detail={p.demo ? 'Demo · ' + p.name : p.name}
         actions={
           <>
             <button className="rd-btn rd-mini" onClick={() => open({ kind: 'task', task: t.id })}>

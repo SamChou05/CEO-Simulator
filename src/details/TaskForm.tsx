@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { ArrowRight, Check, ChevronRight, Link2, ListChecks, Plus } from 'lucide-react'
+import { codexStatus } from '../codexStatus'
 import { Avatar } from '../Avatar'
 import { DecisionChooser } from '../decision-gates'
 import { TaskTemplates } from '../TaskTemplates'
@@ -100,7 +101,8 @@ function DependencyChoice({ task, form, assigned }: { task: Task; form: Form; as
 }
 
 export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
-  const { p, panel, run, act, open, close, busy, foreground } = usePanel()
+  const { p, panel, run, act, open, close, busy, foreground, snapshot } = usePanel()
+  const queueNotice = !t && !p.demo && snapshot && codexStatus(snapshot).banner
   const [previewChanged, setPreviewChanged] = useState(false)
   // The worker's recorded branch can lag a manual Git refresh. The path
   // is also what restricts this assignment to agents in the same checkout.
@@ -202,7 +204,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
       <Head
         icon={<ListChecks size={19} />}
         title={t ? 'Edit task' : parent ? 'Delegate task' : 'New task'}
-        detail={parent ? name(p, parent.worker) + ' · ' + parent.title : p.name}
+        detail={(p.demo ? 'Demo · ' : '') + (parent ? name(p, parent.worker) + ' · ' + parent.title : p.name)}
       />
       {!people.length && checkout?.owner?.cwd ? (
         <div className="rd-body">
@@ -235,6 +237,18 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
         <form className="rd-form" onSubmit={submit(save)} aria-busy={busy}>
           <div className="rd-body">
             <fieldset disabled={busy} style={{ display: 'contents' }}>
+              {queueNotice && (
+                <div className="rd-inline rd-wrap rd-muted">
+                  {queueNotice}
+                  <button
+                    type="button"
+                    className="rd-link"
+                    onClick={() => open({ kind: 'settings', tab: 'account' })}
+                  >
+                    Connection settings
+                  </button>
+                </div>
+              )}
               {previewChanged && form.evidence?.kind === 'preview' && (
                 <p className="rd-box rd-callout" role="alert">
                   This preview check changed. Go back and review it before assigning, or remove the reference
