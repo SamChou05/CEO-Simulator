@@ -35,6 +35,24 @@ const project = (tasks = [], messages = []) => ({
 })
 const rows = (p) => workSignals([p], now)
 
+test('paused recipients and paused owners have distinct routine waits with links to their queues', () => {
+  const q = message('question', { kind: 'question', task: 'ask' })
+  const p = project([task('ask'), task('other', 'queued', { worker: 'peer' })], [q])
+  p.workers[1].queuePaused = true
+  const waits = rows(p)
+  assert.deepEqual(waits.map((s) => s.label).sort(), ['Agent queue paused', 'Recipient queue paused'])
+  for (const signal of waits) {
+    assert.ok(signal.routine)
+    assert.deepEqual(signal.secondary.panel, { kind: 'thread', id: 'peer' })
+  }
+  q.state = 'received'
+  assert.equal(rows(p).find((s) => s.worker === 'w').label, 'Waiting for reply')
+  p.paused = true
+  assert.match(rows(p).find((s) => s.worker === 'peer').detail, /also paused/)
+  p.tasks[1].waitReason = 'Missing commit'
+  assert.equal(rows(p).find((s) => s.worker === 'peer').label, 'Checkout blocked')
+})
+
 test('prioritizes confirmed interruptions and deadlines over waits with stable project-local links', () => {
   const stopped = { id: 'turn', worker: 'peer', status: 'interrupted', reason: 'Disconnected', endedAt: 10 }
   const p = project(

@@ -9,6 +9,7 @@ import { scopePreview } from './scopePreview.mjs'
 // Projected inbox alerts are not stored worker-wide stops. An exchange
 // awaiting intervention parks its messages, not an unrelated assignment.
 const alerts = new Set(['budget', 'exchange', 'check', 'decision change'])
+const queuePause = 'Agent queue paused'
 
 // A full project can hide another limit. When a trial opens slots, older
 // candidates still share the remaining mission, root and peer allowances.
@@ -138,7 +139,10 @@ export function launchQueue(p, projects = []) {
     .map((w) => {
       const issue = issues.get(w.id)
       const mail = incoming.get(w.id)
+      // Keep a running turn in the slot count and checkout conflicts. Only
+      // new assignments and deliveries are held by the queue pause.
       const wait =
+        (w.queuePaused ? queuePause : '') ||
         (issue === 'review' ? 'Review pending' : issue ? 'Inbox decision pending' : '') ||
         (busy.has(w.id) || w.run ? 'Owner busy' : '') ||
         (checking.has(w.cwd || p.cwd) ? 'Checkout check running' : '') ||
@@ -223,7 +227,7 @@ function indexConflicts(scope) {
  * @param {number | string | undefined} [turnLimit]
  */
 export function firstTurns(queue, steps, info, scope, limit = info.limit, turnLimit = 0) {
-  const owners = new Set(info.owners.map((o) => o.worker.id))
+  const owners = new Map(info.owners.map(({ worker }) => [worker.id, worker]))
   const numbers = new Map(steps.map((step, i) => [step.id, i + 1]))
   const { current, pairs } = scope.index ?? indexConflicts(scope)
   const stopped = info.paused
@@ -252,7 +256,8 @@ export function firstTurns(queue, steps, info, scope, limit = info.limit, turnLi
   const rows = steps.map((step, index) => {
     const stage = index + 1
     let reason = ''
-    if (!owners.has(step.worker)) reason = 'Choose an owner'
+    const owner = owners.get(step.worker)
+    if (!owner) reason = 'Choose an owner'
     else if (!step.title.trim()) reason = 'Add a stage title'
     else if (step.deps.length) {
       const deps = step.deps.map((id) => numbers.get(id))
@@ -264,6 +269,8 @@ export function firstTurns(queue, steps, info, scope, limit = info.limit, turnLi
     /** @type {Row} */
     const row = { stage, state: 'wait', reason }
     if (!reason) first.set(step.worker, row)
+    // Keep dependency and shared-owner explanations alongside a pause.
+    if (owner?.queuePaused) row.reason = [reason || stopped, queuePause].filter(Boolean).join(' · ')
     return row
   })
 
@@ -280,7 +287,7 @@ export function firstTurns(queue, steps, info, scope, limit = info.limit, turnLi
     const row = first.get(owner.id)
     const reason = stopped || owner.wait
     if (reason) {
-      if (row) row.reason = reason
+      if (row && !row.reason) row.reason = reason
       continue
     }
     const stage = owner.ahead ? owner.stage : row?.stage

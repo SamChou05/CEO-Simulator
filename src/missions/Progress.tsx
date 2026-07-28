@@ -1,5 +1,5 @@
 import { ChevronRight, CircleAlert, CopyPlus, Plus } from 'lucide-react'
-import type { DetailProps, Panel, Project, Task } from '../types'
+import type { DetailProps, Panel, Project, Task, Worker } from '../types'
 import { blocksWorker, by, statuses } from '../model'
 import { gateAction, workGate } from '../attention/workGate.mjs'
 import { Flow, ViewPicker, type Stage, type View } from './Flow'
@@ -11,9 +11,12 @@ type Link = { label: string; panel: Panel }
 type Row = Stage & { links: Link[]; priority: number; number: number }
 type UsageWait = { task?: string; worker: string; kind: string; reason: string }
 
-function describe(p: Project, task: Task, offline: boolean) {
+function pausedQueue({ id, name }: Worker): Link {
+  return { label: 'Queue paused · Open ' + name + ' to resume', panel: { kind: 'thread', id } }
+}
+
+function describe(p: Project, task: Task, owner: Worker | undefined, offline: boolean, queuePaused: boolean) {
   const { id, worker, status } = task
-  const owner = by(p, worker)
   const action = (label: string, panel: Panel = { kind: 'task', id }): Link => ({ label, panel })
   const thread = action('Open thread', { kind: 'thread', id: worker })
   const gate = workGate(p, task)
@@ -66,6 +69,7 @@ function describe(p: Project, task: Task, offline: boolean) {
     }
   const waits = (p as Project & { usage?: { waits?: UsageWait[] } }).usage?.waits
   const held =
+    !queuePaused &&
     status === 'queued' &&
     Array.isArray(waits) &&
     waits.find((wait) => wait.kind === 'capacity' && wait.task === id && wait.worker === worker)
@@ -105,16 +109,31 @@ function describe(p: Project, task: Task, offline: boolean) {
   const questions = p.messages.filter(
     (m) => m.task === id && m.from === worker && m.kind === 'question' && !m.dismissed && m.state !== 'acted',
   )
-  if (questions.length)
-    return {
-      priority: 1,
-      hint: 'Waiting for a reply.',
-      links: questions.map((m) =>
-        action('Question for ' + (by(p, m.to)?.name || 'teammate'), { kind: 'message', id: m.id }),
-      ),
+  if (questions.length) {
+    const links = questions.map((m) =>
+      action('Question for ' + (by(p, m.to)?.name || 'teammate'), { kind: 'message', id: m.id }),
+    )
+    // A sent question can be waiting in another agent's paused queue.
+    // Received questions and messages already in delivery are unaffected.
+    const linked = new Set([worker])
+    for (const m of questions) {
+      if (m.state !== 'sent' || m.attempt || m.failed || m.defer || linked.has(m.to)) continue
+      const recipient = by(p, m.to)
+      if (
+        !recipient?.queuePaused ||
+        recipient.archived ||
+        recipient.run?.delivery === m.id ||
+        recipient.run?.deliveries?.includes(m.id)
+      )
+        continue
+      links.push(pausedQueue(recipient))
+      linked.add(m.to)
     }
+    return { priority: 1, hint: 'Waiting for a reply.', links }
+  }
   if (p.paused) return { priority: 2, hint: 'The project queue is paused.', links: [] }
   if (offline) return { priority: 2, hint: 'Waiting for a signed-in Codex connection.', links: [] }
+  if (queuePaused) return { priority: 1, links: [] }
   const busy = p.tasks.find(
     (t) => t.worker === worker && t.id !== id && ['working', 'blocked'].includes(t.status),
   )
@@ -150,16 +169,26 @@ function stagesFor(p: Project, mission: Mission, offline: boolean): Row[] {
         links: [],
         unavailable: true,
       }
+    const owner = by(p, task.worker)
+    // Keep a running turn or checkout verification distinct from future work.
+    const queuePaused =
+      !!owner?.queuePaused &&
+      !owner.archived &&
+      (task.status === 'queued' || task.status === 'waiting') &&
+      owner.run?.task !== task.id
+    const detail = describe(p, task, owner, offline, queuePaused)
     return {
       id,
       number: i + 1,
       title: task.title,
-      owner: by(p, task.worker),
+      owner,
+      queuePaused,
       status: task.status,
       review: task.review,
       deps: task.deps.filter((d) => ids.has(d)),
       codeDeps: task.codeDeps?.filter((d) => ids.has(d)),
-      ...describe(p, task, offline),
+      ...detail,
+      links: queuePaused ? [...detail.links, pausedQueue(owner)] : detail.links,
     }
   })
 }

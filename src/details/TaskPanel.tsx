@@ -125,7 +125,8 @@ export function TaskPanel() {
   )
   const deps = p.tasks.filter((v) => t.deps.includes(v.id) && v.parent !== t.id)
   const checking = t.checkRuns?.at(-1)?.status === 'running'
-  const turn = byId(p, t.worker)?.run
+  const owner = byId(p, t.worker)
+  const turn = owner?.run
   const stopping = turn?.task === t.id && !!turn.stop
   const stopIssue = stopping && p.issues.find((issue) => issue.id === turn.stopIssue && liveStop(p, issue))
   const target = {
@@ -188,6 +189,13 @@ export function TaskPanel() {
           <Status task={t} />
         </div>
         <h3 className="rd-title">{t.title}</h3>
+        {owner?.queuePaused && (t.status === 'queued' || t.status === 'waiting') && (
+          <button className="rd-row rd-callout" onClick={() => open({ kind: 'thread', id: owner.id })}>
+            <Clock3 size={15} />
+            <span className="rd-fill">{owner.name}’s queue is paused</span>
+            <ChevronRight size={14} />
+          </button>
+        )}
         {github && (
           <button
             className="rd-link rd-wrap"
@@ -330,7 +338,9 @@ export function TaskPanel() {
             <button className="rd-row" key={m.id} onClick={() => open({ kind: 'message', id: m.id })}>
               <CircleHelp size={15} />
               <span className="rd-fill">
-                {p.issues.some((issue) => holdsQuestion(p, issue, m)) ? 'Question on hold for' : 'Waiting for'}{' '}
+                {p.issues.some((issue) => holdsQuestion(p, issue, m))
+                  ? 'Question on hold for'
+                  : 'Waiting for'}{' '}
                 {name(p, m.to)}
               </span>
               <ChevronRight size={14} />

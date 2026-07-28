@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react'
-import { GitFork, List, ShieldCheck, UserRound } from 'lucide-react'
+import { CirclePause, GitFork, List, ShieldCheck, UserRound } from 'lucide-react'
 import { Avatar } from '../Avatar'
 import { statuses } from '../model'
 import type { Status, Worker } from '../types'
@@ -13,6 +13,7 @@ export type Stage = Vertex & {
   status?: Status
   unavailable?: boolean
   hint?: string
+  queuePaused?: boolean
 }
 export type View = 'graph' | 'list'
 
@@ -84,6 +85,7 @@ export function Flow({ stages, view, choose, selected }: Props) {
     const after = numbers(stage.deps)
     const code = numbers(stage.codeDeps || [])
     const owner = stage.owner
+    const queuePaused = stage.status ? stage.queuePaused : owner?.queuePaused
     const position = points.get(stage.id)
     return (
       <button
@@ -120,14 +122,20 @@ export function Flow({ stages, view, choose, selected }: Props) {
           <span className="ms-truncate">
             {owner?.name || (stage.status || stage.unavailable ? 'Owner unavailable' : 'Choose owner')}
           </span>
+          {graph && queuePaused && (
+            <span className="ms-warning" title="Agent queue paused" aria-hidden="true">
+              <CirclePause size={14} />
+            </span>
+          )}
         </span>
         <span className={graph ? 'ms-sr' : 'ms-after'}>
           {after
             ? 'After stage' + (stage.deps.length > 1 ? 's ' : ' ') + after
-            : stage.status || stage.unavailable
+            : stage.status || stage.unavailable || queuePaused
               ? ''
               : 'At launch'}
           {code && ' · Code required from ' + code}
+          {queuePaused && <span className="ms-warning">{after && ' · '}Agent queue paused</span>}
         </span>
         {stage.hint && <span className={graph ? 'ms-sr' : 'ms-hint'}>{stage.hint}</span>}
       </button>

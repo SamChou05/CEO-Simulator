@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { capacityPreview } from '../src/missions/capacityPreview.mjs'
 import { scopePreview } from '../src/missions/scopePreview.mjs'
-import { firstTurns, launchQueue } from '../src/missions/firstTurns.mjs'
+import { firstTurns, forecastInputs, launchQueue } from '../src/missions/firstTurns.mjs'
 
 const project = (...ids) => ({
   cwd: '/work',
@@ -75,6 +75,67 @@ test('queued owners outside the plan compete for slots, held queues and already 
   assert.match(trial(p, steps).rows[1].reason, /budget decision/)
   p.usage.waits[0].kind = 'capacity'
   assert.equal(trial(p, steps).possible, 0)
+})
+
+test('pausing a running owner keeps its current slot and files but prevents new starts at every trial cap', () => {
+  const p = project('a', 'b', 'c', 'd')
+  p.workers[0].queuePaused = true
+  p.workers[0].run = { task: 'live' }
+  p.usage.workers[0].active = true
+  p.tasks.push({ id: 'live', worker: 'a', status: 'working', files: 'web' })
+  const steps = [stage('a'), stage('b', 'b', { files: 'web/auth' }), stage('c'), stage('d')]
+  const current = trial(p, steps)
+  assert.equal(current.free, 1)
+  assert.deepEqual(reasons(current), [
+    'Agent queue paused',
+    'Files in use · overlap review',
+    'Could start',
+    'Needs a free slot',
+  ])
+  assert.equal(trial(p, steps, 0).possible, 2)
+  delete p.workers[0].run
+  p.usage.workers[0].active = false
+  p.tasks[0].status = 'completed'
+  assert.equal(trial(p, steps, 0).possible, 3)
+  p.workers[0].queuePaused = false
+  assert.equal(trial(p, steps, 0).possible, 4)
+})
+
+test('paused deliveries and assignments outside the plan do not take trial slots or reserve queued files', () => {
+  const p = project('task', 'mail', 'free')
+  p.workers[0].queuePaused = p.workers[1].queuePaused = true
+  p.tasks.push({ id: 'prior', worker: 'task', status: 'queued', files: 'web' })
+  p.messages.push({ id: 'msg', to: 'mail', state: 'sent' })
+  p.usage.waits = [
+    { kind: 'capacity', worker: 'task' },
+    { kind: 'capacity', worker: 'mail' },
+  ]
+  const steps = [stage('free', 'free', { files: 'web/auth' })]
+  const info = capacityPreview(p, steps, { online: true, signedIn: true })
+  const { queue, scope } = forecastInputs(p, steps, scopePreview(p, steps))
+  const preview = firstTurns(queue, steps, info, scope, 1)
+  assert.equal(preview.ahead, 0)
+  assert.deepEqual(reasons(preview), ['Could start'])
+  assert.equal(scope.conflicts.length, 0)
+})
+
+test('paused queues remain explicit alongside shared owners, dependencies and global holds', () => {
+  const p = project('a', 'b')
+  p.workers[0].queuePaused = true
+  const steps = [
+    stage('a'),
+    stage('other', 'a'),
+    stage('after', 'a', { deps: ['b'], codeDeps: ['b'] }),
+    stage('b', 'b', { review: true }),
+  ]
+  assert.deepEqual(reasons(trial(p, steps, 0, 1)), [
+    'Agent queue paused',
+    'Owner shared with stage 1 · Agent queue paused',
+    'After stage 4 · review 4 · verify commit · Agent queue paused',
+    'Could start',
+  ])
+  p.paused = true
+  assert.equal(trial(p, steps, 0).rows[0].reason, 'Needs project resume · Agent queue paused')
 })
 
 test('holds are attached to a worker or delivery, including parked questions and deferred messages', () => {

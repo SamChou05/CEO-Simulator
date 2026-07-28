@@ -172,7 +172,13 @@ export function usageWaits(p) {
   const waits = []
   for (const saved of Object.values(p.usage?.waits ?? {})) {
     const w = p.workers.find((x) => x.id === saved.worker)
-    if (!w || w.archived || activeWorker(p, w) || p.issues.some((i) => i.worker === w.id && !i.closed))
+    if (
+      !w ||
+      w.queuePaused ||
+      w.archived ||
+      activeWorker(p, w) ||
+      p.issues.some((i) => i.worker === w.id && !i.closed)
+    )
       continue
     const m = p.demo ? undefined : nextDelivery(p, w.id)
     if (m?.id !== saved.message) continue

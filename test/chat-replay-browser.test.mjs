@@ -55,7 +55,7 @@ async function workspace(t, browser, output, paused = false) {
     if (path === '/relay.svg') return route.fulfill({ status: 204 })
     if (path === '/api/state') return route.fulfill({ json: relay.snapshot() })
     const action = path === '/api/action' && request.postDataJSON()
-    if (!['task', 'chat', 'cancel', 'interrupt'].includes(action.type)) {
+    if (!['task', 'chat', 'cancel', 'interrupt', 'pauseWorker'].includes(action.type)) {
       errors.push(action || path)
       return route.abort()
     }
@@ -148,6 +148,43 @@ test('chat retries, shared drafts and queue confirmations', async (t) => {
     { width: 320, height: 568 },
     { width: 1366, height: 900 },
   ]) {
+    await t.test(
+      'an agent queue holds work and keeps a draft through pause and resume at ' + viewport.width,
+      async (t) => {
+        const { tab, actions, calls, p } = await workspace(t, browser, output)
+        const { modal, field, text, click, button, publish } = await tab(viewport)
+        const draft = 'Check the session expiry behavior'
+        await field.fill(draft)
+        await click('Thread options')
+        await click('Pause agent queue')
+        await button('Resume agent queue').waitFor()
+        await text(draft)
+        assert.equal(actions[0].expectedRevision, 0)
+        assert.equal(actions[0].paused, true)
+        assert.match(await button('Send').getAttribute('title'), /Queue assignment/)
+        await click('Send')
+        await text('')
+        assert.equal(p.tasks[0].status, 'queued')
+        assert.deepEqual(calls, [])
+        await field.fill('Next idea')
+        await publish()
+        await click('Resume agent queue')
+        await button('Resume agent queue').waitFor({ state: 'detached' })
+        await text('Next idea')
+        assert.equal(actions.at(-1).expectedRevision, 1)
+        assert.equal(actions.at(-1).paused, false)
+        assert.equal(p.tasks[0].status, 'working')
+        assert.deepEqual(calls, ['turn/start'])
+        await publish()
+        await click('Thread options')
+        await click('Pause agent queue')
+        await modal.getByText(/Active work continues/).waitFor()
+        assert.ok(await modal.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+        assert.equal(p.tasks[0].status, 'working')
+        assert.deepEqual(calls, ['turn/start'])
+      },
+    )
+
     await t.test('offline assignment and changing queue holds at ' + viewport.width, async (t) => {
       const { tab, client, snapshot, actions, calls, p } = await workspace(t, browser, output)
       client.online = false

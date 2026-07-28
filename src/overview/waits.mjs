@@ -78,7 +78,8 @@ function waiting(p, task, tasks, question, hold, check) {
       secondary: { label: 'Open prerequisite', panel: { kind: 'task', id: pending[0].id } },
     }
 
-  const run = p.workers.find((w) => w.id === worker)?.run
+  const owner = p.workers.find((w) => w.id === worker)
+  const run = owner?.run
   if (run?.checking && run.task === id) {
     if (task.requireCheck)
       return {
@@ -96,7 +97,7 @@ function waiting(p, task, tasks, question, hold, check) {
     }
   }
   if (hold) return usage(hold)
-  if (check && task.status === 'queued' && !p.paused)
+  if (check && task.status === 'queued' && !p.paused && !owner?.queuePaused)
     return {
       label: 'Waiting for check',
       detail: 'A check is running in this checkout · ' + check.run.name,
@@ -108,6 +109,13 @@ function waiting(p, task, tasks, question, hold, check) {
     }
   if (question) {
     const recipient = p.workers.find((w) => w.id === question.to)
+    if (recipient?.queuePaused && question.state === 'sent' && !question.attempt)
+      return {
+        label: 'Recipient queue paused',
+        detail: recipient.name + ' · ' + question.text,
+        routine: true,
+        secondary: { label: 'Open recipient', panel: { kind: 'thread', id: recipient.id } },
+      }
     return {
       label: question.state === 'sent' ? 'Awaiting delivery' : 'Waiting for reply',
       detail: (recipient?.name || 'Teammate') + ' · ' + question.text,
@@ -115,6 +123,13 @@ function waiting(p, task, tasks, question, hold, check) {
       secondary: { label: 'Open question', panel: { kind: 'message', id: question.id } },
     }
   }
+  if (owner?.queuePaused)
+    return {
+      label: 'Agent queue paused',
+      detail: 'Open ' + owner.name + ' to resume.' + (p.paused ? ' The project queue is also paused.' : ''),
+      routine: true,
+      secondary: { label: 'Open thread', panel: { kind: 'thread', id: worker } },
+    }
 }
 
 /**

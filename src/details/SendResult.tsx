@@ -545,12 +545,18 @@ export function SendResult() {
                   {agents.map((w) => (
                     <option key={w.id} value={w.id}>
                       {w.name}
+                      {w.queuePaused && ' · Queue paused'}
                       {agents.some((other) => other.id !== w.id && other.name === w.name) &&
                         ' · ' + w.id} · {w.cwd || target?.cwd}
                     </option>
                   ))}
                 </select>
               </label>
+              {agent?.queuePaused && (
+                <p role="status" className="rd-muted">
+                  This task will wait until {agent.name}’s queue resumes.
+                </p>
+              )}
               {target && !agents.length && (
                 <p className="rd-muted">No available agents in a separate checkout.</p>
               )}

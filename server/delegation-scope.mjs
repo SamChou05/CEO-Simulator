@@ -88,7 +88,7 @@ export function delegatedWaits(p, available = () => true) {
     if (m.kind === 'question' && m.state !== 'acted') asking.add(m.from)
   }
   for (const w of p.workers) {
-    if (!heads.has(w.id) || w.archived || w.run || busy.has(w.id) || !available(w)) continue
+    if (!heads.has(w.id) || w.queuePaused || w.archived || w.run || busy.has(w.id) || !available(w)) continue
     const m = !p.demo && incoming.has(w.id) && nextDelivery(p, w.id)
     const t = m ? m.resume && tasks.get(m.resume) : heads.get(w.id)
     if (!t || (!m && (stuck.has(w.id) || (asking.has(w.id) && blockedByQuestion(p, t))))) continue
