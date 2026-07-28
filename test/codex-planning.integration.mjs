@@ -218,3 +218,56 @@ test(
     assert.equal(requests[3].text?.format, undefined)
   },
 )
+
+// Inject one contradictory notification into a real, acknowledged planning
+// turn. The CLI itself keeps its sandbox, and the fixture never writes a patch.
+for (const [description, overrides] of [
+  ['approvals re-enabled', { approvalPolicy: 'on-request' }],
+  ['network access enabled', { sandboxPolicy: { type: 'readOnly', networkAccess: true } }],
+  ['file change completed', null],
+]) {
+  test('planning must withhold a proposal after reporting ' + description, { timeout: 15000 }, async (t) => {
+    let settings,
+      injected = false
+    const fixture = await isolated(t, async (_, n) => {
+      assert.equal(n, 1)
+      await until(() => settings && lead.run?.turn, 'acknowledged planning turn and settings')
+      assert.equal(settings.threadSettings.approvalPolicy, 'never')
+      assert.deepEqual(settings.threadSettings.sandboxPolicy, { type: 'readOnly', networkAccess: false })
+      if (overrides) {
+        c.emit('event', {
+          method: 'thread/settings/updated',
+          params: {
+            ...settings,
+            threadSettings: { ...settings.threadSettings, ...overrides },
+          },
+        })
+      } else {
+        c.emit('event', {
+          method: 'item/completed',
+          params: {
+            threadId: lead.codex,
+            turnId: lead.run.turn,
+            item: {
+              id: id(),
+              type: 'fileChange',
+              status: 'completed',
+              changes: [{ path: fixture.root + '/example.txt', kind: { type: 'add' }, diff: '+fixture' }],
+            },
+          },
+        })
+      }
+      injected = true
+      return JSON.stringify(draft)
+    })
+    const { c } = fixture
+    const { assign, draft, lead, p } = await project(t, fixture)
+    c.on('event', ({ method, params }) => {
+      if (method === 'thread/settings/updated' && params.threadId === lead.codex) settings = params
+    })
+    const task = await assign('Propose a plan only', true)
+    assert.ok(injected, 'The fixture must exercise an active planning turn')
+    assert.ok(!task.proposal, 'Contradictory planning events must prevent a launchable draft')
+    assert.ok(!p.issues.some((i) => !i.closed && i.task === task.id && i.proposalId))
+  })
+}

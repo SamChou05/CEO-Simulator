@@ -45,6 +45,7 @@ import { claimPeerSteer, peerGuardIssues, prunePeerGuards, resolvePeerGuard } fr
 import { launchMission, declineProposal } from './missions/index.mjs'
 import { parseProposal } from './missions/proposals.mjs'
 import { Planning } from './missions/planning.mjs'
+import { guardPlanning } from './missions/planning-guard.mjs'
 import { commitDelegation, requestDelegation } from './delegation.mjs'
 import {
   isChildReview,
@@ -297,6 +298,9 @@ export class Coordinator {
     if (!r) return
     let releasedDelegation = false
     const uncertain = closeStopReview(p, r, 'Moved to recovery')
+    // A guard interrupt is distinct from a user's cancellation or move.
+    if (r.planningStop && r.stop === 'interrupt' && !r.move) clearStop(r)
+    if (r.planningFailure) reason = [r.planningFailure, reason].filter(Boolean).join(' ')
     const review = stopRecovery(p, w, r, reason)
     this.patches.delete(w)
     this.loaded.delete(w.codex)
@@ -767,6 +771,7 @@ export class Coordinator {
       if (m || deferred.length) this.received(p, w, ...messages, ...deferred)
       if (!m) this.log(p, w.id, 'task', 'Started “' + short(text) + '”', t.id)
       if (!w.imported) this.client.rpc('thread/name/set', { threadId: w.codex, name: w.name }).catch(() => {})
+      if (r.planning) guardPlanning(this, p, w, pending)
       for (const packet of pending) this.route(packet)
       this.pump(p)
     } catch (err) {
@@ -791,6 +796,7 @@ export class Coordinator {
   }
   async steer(p, w, text, m) {
     const r = w.run
+    check(!r?.planningFailure, r?.planningFailure)
     check(
       r?.turn && !r.stop && !r.steering && !r.finishing,
       'Wait for the current request to finish connecting',
@@ -1000,7 +1006,7 @@ export class Coordinator {
       return respond({ action: 'decline', content: null, _meta: null })
     if (!w?.run?.turn || w.run.finishing || w.run.turn !== q.turnId) return reject('No matching active turn')
     // A late question could otherwise lose its assignment and wake a cancelled worker.
-    if (w.run.stop) return reject('This turn is stopping.')
+    if (w.run.stop || w.run.planningFailure) return reject('This turn is stopping.')
     if (w.run.planning) {
       // Check before consulting the tool call cache. An earlier turn may
       // have been authorized to mutate state or request wider permissions.
@@ -1071,7 +1077,8 @@ export class Coordinator {
     }
     reject('Request unavailable in Relay')
   }
-  onEvent({ method, params: q }) {
+  onEvent(packet) {
+    const { method, params: q } = packet
     const { p, w } = this.find(q?.threadId)
     if (method === 'thread/tokenUsage/updated') {
       if (usageEvent(p, w, { method, params: q })) this.save(p)
@@ -1088,6 +1095,13 @@ export class Coordinator {
       if (w?.run) this.fail(p, w, 'The Codex thread closed unexpectedly.', 'interrupted')
       return
     }
+    if (
+      w?.run?.planning &&
+      !w.run.planningFailure &&
+      (w.run.turn || this.accepting.has(w.run)) &&
+      (method === 'thread/settings/updated' || method === 'item/completed')
+    )
+      guardPlanning(this, p, w, [packet])
     if (!w?.run?.turn || w.run.finishing) return
     const r = w.run
     if (r.turn && (q.turnId || q.turn?.id) && r.turn !== (q.turnId || q.turn?.id)) return
@@ -1153,7 +1167,7 @@ export class Coordinator {
           )
       }
       if (it.type === 'fileChange') {
-        const files = it.changes.map((x) => x.path)
+        const files = (it.changes ?? []).map((x) => x.path)
         if (method === 'item/started') {
           if (!this.patches.has(w)) this.patches.set(w, new Map())
           this.patches
@@ -1225,6 +1239,7 @@ export class Coordinator {
       if (w.run !== r) return
       attempt.after = after
     }
+    if (r.planningFailure) return this.fail(p, w)
     if (reviewCompletion) {
       // Keep delegated dependencies and review-only authority on an explicit
       // Resume. A late completion is not permission for a charged continuation.
