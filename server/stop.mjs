@@ -1,3 +1,4 @@
+import { unsentQuestion } from './message-source.mjs'
 import { setCheckRequirement } from './checks/requirements.mjs'
 
 // A queued assignment can share its worker with a different active turn.
@@ -54,9 +55,6 @@ export function applyTaskStop(project, task, kind, move) {
 
 // An interrupt acknowledgement is not proof of the final turn status.
 // Preserve the request for review, never apply it after losing the turn.
-const unsentQuestion = (m) =>
-  m.task && m.kind === 'question' && m.state === 'sent' && !m.dismissed && !m.failed && !m.attempt
-
 export function stopRecovery(p, w, run, reason) {
   if (!run.stop) return { reason }
   const destination = run.move && p.workers.find((worker) => worker.id === run.move)
@@ -66,7 +64,7 @@ export function stopRecovery(p, w, run, reason) {
       ? 'cancellation'
       : 'interruption'
   const questions = p.messages
-    .filter((m) => unsentQuestion(m) && m.from === w.id && m.task === run.task)
+    .filter((m) => unsentQuestion(p, m) && m.from === w.id && m.task === run.task)
     .map((m) => m.id)
   let notice = 'Relay did not finalize your requested ' + label + '.'
   if (questions.length)
@@ -78,7 +76,7 @@ export function stopRecovery(p, w, run, reason) {
 }
 
 export function heldByStop(p, m) {
-  if (!unsentQuestion(m)) return false
+  if (!unsentQuestion(p, m)) return false
   const run = p.workers.find((w) => w.id === m.from)?.run
   if (run?.stop && run.task === m.task) return true
   return p.issues?.some(
@@ -94,7 +92,7 @@ export function dismissStoppedQuestions(p, issue) {
     if (
       m.from !== issue.worker ||
       m.task !== issue.task ||
-      !unsentQuestion(m) ||
+      !unsentQuestion(p, m) ||
       !issue.stop.questions.includes(m.id)
     )
       continue

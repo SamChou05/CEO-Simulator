@@ -2,7 +2,8 @@ import { id } from './store.mjs'
 import { check } from './validation.mjs'
 import { checkout } from './turn-context.mjs'
 import { task, waitForChildren } from './scheduling.mjs'
-import { readStopState } from './recovery/index.mjs'
+import { readRecovery, readStopState, stopBinding } from './recovery/index.mjs'
+import { assignmentVersion } from './assignment-version.mjs'
 
 function notice(run, update = '') {
   return (
@@ -74,9 +75,15 @@ export async function resolveStopReview(c, p, w, issue, a) {
   run.checkingStop = true
   c.save(p)
   try {
-    const state = await readStopState(c.client, { threadId, turnId: run.turn, cwd })
+    const state = await readStopState(c.client, { threadId, turnId: run.turn, cwd }, () => {
+      if (current() && !run.stopActive) {
+        run.stopActive = true
+        c.save(p)
+      }
+    })
     check(current(), 'The turn changed during the check. Review the latest activity.')
-    const ended = ['completed', 'failed', 'interrupted'].includes(state)
+    const ended = terminal(state)
+    if (ended) delete run.stopActive
     if (!retry || ended) {
       if (state === 'active' || state === 'busy')
         refuse('Codex still reports an active thread. Retry the interrupt or stop it in Codex.')
@@ -109,5 +116,98 @@ export async function resolveStopReview(c, p, w, issue, a) {
   } finally {
     delete run.checkingStop
     if (w.run === run) c.save(p)
+  }
+}
+
+const terminal = (state) => ['completed', 'failed', 'interrupted'].includes(state)
+const checking = new WeakMap()
+const stale = 'This stop recovery changed. Review the latest turn in the inbox.'
+const busy =
+  'Codex reported an active thread. Wait for the turn to end and check again before releasing work.'
+
+// Persist the original identities with the hold. Legacy holds still have
+// their last attempt, but cannot supply a caller-selected thread or turn.
+export function bindStopReview(review, w, run) {
+  Object.assign(review.stop, { attempt: run.key, turn: run.turn, thread: w.codex })
+  if (run.stopActive && !run.finishing) review.stop.active = true
+  review.reason +=
+    ' If Codex history is unavailable, verify the turn has stopped before choosing Resume or Dismiss. Either can start queued work.'
+}
+
+function noteActive(c, p, issue) {
+  const probe = checking.get(issue)
+  if (probe) probe.active = true
+  if (issue.stop.active) return
+  issue.stop.active = true
+  c.save(p)
+}
+
+// A check requested from any tab can observe activity while another tab
+// is trying to release work. Remember only this safety bit, never RPC data.
+export function inspectRecovery(c, p, a) {
+  return readRecovery(c.client, p, a, ({ worker, record, attempt, threadId }) => {
+    if (worker.run || worker.codex !== threadId || record.attempts?.at(-1) !== attempt) return
+    const issue = p.issues.find(
+      (i) =>
+        !i.closed &&
+        i.stop &&
+        i.worker === worker.id &&
+        (a.task ? i.task === record.id : !i.task && i.message === record.id),
+    )
+    if (issue && (!issue.stop.attempt || issue.stop.attempt === attempt.id)) noteActive(c, p, issue)
+  })
+}
+
+// Revalidate just before committing. No task edits, question retirement or
+// scheduler wakeups are allowed between the lookup and this decision.
+export async function releaseStop(c, p, issue, action, commit) {
+  check(!checking.has(issue), 'A stop recovery check is already in progress.')
+  const stop = issue.stop
+  const before = stopBinding(p, issue)
+  const connection = c.connection
+  const version = issue.task && assignmentVersion(before.record)
+  const status = before.record.status
+  const current = () => {
+    if (
+      c.connection !== connection ||
+      !c.projects.includes(p) ||
+      !p.issues.includes(issue) ||
+      issue.closed ||
+      issue.stop !== stop
+    )
+      return false
+    const after = stopBinding(p, issue)
+    return (
+      after.worker === before.worker &&
+      after.record === before.record &&
+      after.attempt === before.attempt &&
+      after.turnId === before.turnId &&
+      after.threadId === before.threadId &&
+      after.cwd === before.cwd &&
+      status === after.record.status &&
+      (!issue.task || assignmentVersion(after.record) === version)
+    )
+  }
+  const probe = { active: false }
+  checking.set(issue, probe)
+  try {
+    const state = await readStopState(c.client, before, () => {
+      if (current()) noteActive(c, p, issue)
+    })
+    check(current(), stale)
+    check(state !== 'changed', 'The thread or checkout changed. Inspect the original turn in Codex.')
+    check(!probe.active && state !== 'active' && state !== 'busy', busy)
+    check(!stop.active || terminal(state), busy)
+    if (!terminal(state)) {
+      check(
+        action.type === 'resume' ||
+          (action.type === 'resolve' && ['Resume', 'Dismiss'].includes(action.answer)),
+        'Codex history is unavailable. Verify the turn has stopped, then choose Resume or Dismiss in the inbox. Either can start queued work.',
+      )
+    }
+    if (terminal(state)) delete stop.active
+    return commit()
+  } finally {
+    checking.delete(issue)
   }
 }

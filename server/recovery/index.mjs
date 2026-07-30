@@ -49,7 +49,25 @@ function binding(p, a) {
     (worker.codex != null && !identifier(worker.codex))
   )
     throw new Error('Choose the latest interrupted or failed attempt on its original worker.')
-  return { cwd, threadId: worker.codex, turnId: attempt.turn }
+  return { cwd, threadId: worker.codex, turnId: attempt.turn, worker, record, attempt }
+}
+
+// Bind both the original hold and the latest attempt. Older holds have
+// no saved identity of their own, so use the same checks as Check turn.
+export function stopBinding(p, issue) {
+  const { task, message, worker, stop } = issue
+  const attempt =
+    stop.attempt ??
+    (task ? p.tasks : p.messages).find((x) => x.id === (task || message))?.attempts?.at(-1)?.id
+  const scope = binding(p, { worker, attempt, ...(task ? { task } : { message }) })
+  if (
+    !scope.turnId ||
+    !scope.threadId ||
+    (stop.thread && scope.threadId !== stop.thread) ||
+    (stop.turn && scope.turnId !== stop.turn)
+  )
+    throw new Error('The original stop no longer matches this thread. Review the latest turn.')
+  return scope
 }
 
 function milliseconds(value) {
@@ -142,15 +160,16 @@ const summaries = {
   unknown: 'Codex could not confirm the outcome of this turn. Inspect the checkout before retrying.',
 }
 
-async function inspect(client, scope) {
+async function inspect(client, scope, onActive) {
   const { threadId, turnId, cwd } = scope
   if (!turnId || !threadId)
     return { summary: 'Relay did not record both a thread and turn ID. This attempt may have run.' }
   if (client.online === false) return { summary: 'Reconnect Codex to check this turn.' }
   const { thread } = await client.rpc('thread/read', { threadId, includeTurns: false })
+  const threadActive = thread?.id === threadId && thread.status?.type === 'active'
+  if (threadActive) onActive()
   if (thread?.id !== threadId || thread.cwd !== cwd)
-    return { summary: 'The Codex thread or checkout no longer matches the stored attempt.' }
-  const threadActive = thread.status?.type === 'active'
+    return { threadActive, summary: 'The Codex thread or checkout no longer matches the stored attempt.' }
   const { turn, newest, truncated } = await findTurn(client, scope)
   if (!turn)
     return {
@@ -184,13 +203,21 @@ async function inspect(client, scope) {
   }
 }
 
-export async function readRecovery(client, p, a) {
+export async function readRecovery(client, p, a, onActive) {
   const scope = binding(p, a)
-  let result
+  let result,
+    active = false
   try {
-    result = await inspect(client, scope)
+    result = await inspect(client, scope, () => {
+      // A later history error cannot erase direct evidence of activity.
+      active = true
+      onActive?.(scope)
+    })
   } catch {
-    result = { summary: 'Codex turn history is unavailable. Reconnect or check again later.' }
+    result = {
+      summary: 'Codex turn history is unavailable. Reconnect or check again later.',
+      threadActive: active,
+    }
   }
   // A concurrent resume, reassignment or replacement invalidates the lookup.
   const current = binding(p, a)
@@ -208,18 +235,23 @@ export async function readRecovery(client, p, a) {
   }
 }
 
-// A live stop has no ended attempt yet. Inspect only the current thread
-// and recent turn IDs, never its items. A slow lookup must not prevent
+// Inspect only the bound thread and recent turn IDs for a live stop
+// or its recovery, never the items. A slow lookup must not prevent
 // explicit recovery. Preserve a positive active signal even if history hangs.
-export async function readStopState(client, { threadId, turnId, cwd }) {
+export async function readStopState(client, { threadId, turnId, cwd }, onActive) {
   let timer,
     expired = false,
     fallback = 'unknown'
   async function probe() {
     const { thread } = await client.rpc('thread/read', { threadId, includeTurns: false })
     if (expired) return fallback
-    if (thread?.id !== threadId) return 'changed'
-    if (thread.status?.type === 'active') fallback = 'busy'
+    if (!thread?.id) return thread?.status?.type === 'active' ? 'busy' : fallback
+    if (thread.id !== threadId) return 'changed'
+    if (thread.status?.type === 'active') {
+      fallback = 'busy'
+      onActive?.()
+    }
+    if (!thread.cwd) return fallback
     if (thread.cwd !== cwd) return fallback === 'busy' ? fallback : 'changed'
     const { turn, newest } = await findTurn(client, { threadId, turnId }, 1)
     if (fallback === 'busy' && newest && turn?.status === 'inProgress') return 'active'

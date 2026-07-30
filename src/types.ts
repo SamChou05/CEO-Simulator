@@ -34,6 +34,7 @@ export type Worker = {
     stop?: string
     stopIssue?: string
     checkingStop?: boolean
+    reservingQuestion?: boolean
     checking?: boolean
     finishing?: boolean
   }
@@ -123,7 +124,7 @@ export type Task = {
 export type Issue = {
   turn?: string
   stopRevision?: number
-  stop?: { kind: string; move?: string; questions: string[] }
+  stop?: { kind: string; move?: string; questions: string[]; active?: boolean }
   proposalId?: string
   deliveries?: string[]
   id: string

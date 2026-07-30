@@ -36,7 +36,7 @@ test('the inbox scopes interrupt retries and detach consent to one live turn', a
             ...p,
             workers: [
               { ...worker, run },
-              { id: 'peer', name: 'Bo', skin: 1, chat: [] },
+              { id: 'peer', name: 'Bo', skin: 1, chat: [], run: p.reservation },
             ],
             issues: [issue, ...related],
           },
@@ -111,6 +111,15 @@ test('the inbox scopes interrupt retries and detach consent to one live turn', a
   ]
   await show()
   await page.getByText('Questions on hold (1)').waitFor()
+  // Dedicated delivery reserves a question before the RPC is submitted.
+  // The sender may still stop it during that interval, never afterwards.
+  p.reservation = { key: 'x', delivery: 'attempted', reservingQuestion: true }
+  await show()
+  await page.getByText('Questions on hold (2)').waitFor()
+  delete p.reservation.reservingQuestion
+  await show()
+  await page.getByText('Questions on hold (1)').waitFor()
+  delete p.reservation
   const taskPanel = { kind: 'task', id: issue.task }
   await show({ ...run, stopIssue: undefined }, issue, [], taskPanel)
   await page.getByText('Waiting for Codex to confirm the stop').waitFor()

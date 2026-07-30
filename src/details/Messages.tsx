@@ -1,5 +1,10 @@
 import { useState } from 'react'
-import { questionSource, sameQuestionSource, type QuestionSource } from '../../server/message-source.mjs'
+import {
+  questionSource,
+  sameQuestionSource,
+  type QuestionSource,
+  unsentQuestion,
+} from '../../server/message-source.mjs'
 import { useIntentKey } from '../useIntentKey'
 import {
   ArrowRight,
@@ -229,14 +234,7 @@ export function MessageDetail({ m }: { m: Message }) {
   const original = m.replyTo && links.question
   const result = m.result || (question && links.reply?.text)
   const sender = p.workers.find((w) => w.id === m.from)?.run
-  const stopping =
-    !!m.task &&
-    m.state === 'sent' &&
-    !m.attempt &&
-    !m.failed &&
-    !m.dismissed &&
-    sender?.task === m.task &&
-    !!sender.stop
+  const stopping = unsentQuestion(p, m) && sender?.task === m.task && !!sender?.stop
   const held = question && (stopping || p.issues.some((issue) => holdsQuestion(p, issue, m)))
   const names = [held ? 'On hold' : 'Sent', 'Received', 'Acted on']
   const times = [m.at, m.receivedAt, m.actedAt]

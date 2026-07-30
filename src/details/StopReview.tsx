@@ -1,3 +1,4 @@
+import { unsentQuestion } from '../../server/message-source.mjs'
 import { useState } from 'react'
 import { ChevronRight, RotateCcw } from 'lucide-react'
 import type { Issue, Message, Project } from '../types'
@@ -25,11 +26,7 @@ export function holdsQuestion(p: Project, issue: Issue, m: Message) {
     !!m.task &&
     m.task === issue.task &&
     m.from === issue.worker &&
-    m.kind === 'question' &&
-    m.state === 'sent' &&
-    !m.dismissed &&
-    !m.failed &&
-    !m.attempt &&
+    unsentQuestion(p, m) &&
     (issue.kind === 'stop' ? !!liveStop(p, issue) : !!issue.stop?.questions.includes(m.id))
   )
 }
