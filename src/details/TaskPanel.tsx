@@ -33,6 +33,7 @@ import { gateAction, workGate } from '../attention/workGate.mjs'
 import { usePanel } from './context'
 import { Rich, Head, Block, Missing } from './Panel'
 import { TaskForm } from './TaskForm'
+import { moveRequest } from './moveRequest'
 import { active, done, Status, TaskRow, Delegation, resumeTarget } from './TaskRows'
 
 export function TaskPanel() {
@@ -157,6 +158,7 @@ export function TaskPanel() {
         issue.acceptance,
     )
   const queue = p.tasks.filter((x) => x.worker === t.worker && x.status === 'queued')
+  const reserved = queue.some((x) => x.id === turn?.task)
   return (
     <>
       <Head
@@ -234,15 +236,19 @@ export function TaskPanel() {
             <span className="rd-fill">
               Queue position {queue.indexOf(t) + 1} of {queue.length}
             </span>
-            {queue[0] !== t && (
-              <button
-                className="rd-btn rd-mini"
-                disabled={busy}
-                onClick={() => run('prioritize', { id: t.id, worker: t.worker })}
-              >
-                <ArrowUp size={14} />
-                Move to front
-              </button>
+            {reserved ? (
+              <span className="rd-muted">Checking prerequisites before start</span>
+            ) : (
+              queue[0] !== t && (
+                <button
+                  className="rd-btn rd-mini"
+                  disabled={busy}
+                  onClick={() => run('moveQueued', moveRequest(t, queue, 1))}
+                >
+                  <ArrowUp size={14} />
+                  Move to front
+                </button>
+              )
             )}
           </div>
         )}

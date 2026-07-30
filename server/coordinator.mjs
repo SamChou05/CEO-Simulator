@@ -4,6 +4,7 @@ import { requestContext, saveFinding } from './context-tools.mjs'
 import { QuestionTurns } from './question-turns.mjs'
 import { brief, briefReceipt, updateBrief } from './project-brief.mjs'
 import { checkResultUpdate, editFields, newTask } from './assignments.mjs'
+import { moveQueued } from './queue-order.mjs'
 import { verifyFinding } from './finding-evidence.mjs'
 import { sendResult } from './send-result.mjs'
 import { check, required } from './validation.mjs'
@@ -23,10 +24,12 @@ import { reviewReceipt, updateNote, migrateDecisionPrompts, decisionContinuation
 import { setWorkerGoal } from './worker-goals.mjs'
 import {
   availableSlots,
+  checkDelegationChoice,
   checkLead,
   newWorker,
   pickActive,
   projectPreferences,
+  receivesDelegation,
   workerFields,
 } from './worker-profiles.mjs'
 import { addChat, addReply, conversation, receiptBatches, reconcileChat } from './conversation.mjs'
@@ -955,6 +958,15 @@ export class Coordinator {
       const delegate = (target, fresh = false) => {
         check(target !== w, 'Delegate to another thread')
         check(!this.archiving.has(target), 'Choose an active thread')
+        // Check the resolved recipient. Treating an opt-out as a missing
+        // name could mistakenly spend a slot on a new worker.
+        check(!p.workers.some((x) => x !== target && x.id === target.id), 'Choose an unambiguous worker.')
+        check(
+          receivesDelegation(target),
+          '“' +
+            short(target.name) +
+            '” does not accept assignments from the lead. Check relay_team for another agent with receiveDelegation enabled.',
+        )
         check(
           !p.tasks.some((t) => t.worker === target.id && !terminal(t) && t.title === goal),
           'Already assigned',
@@ -1955,8 +1967,11 @@ export class Coordinator {
       case 'editWorker': {
         const w = owner(p, a.id)
         const fields = workerFields(p, a, this.modelCatalog(), w)
-        if (w.codex && w.name !== fields.name)
+        if (w.codex && w.name !== fields.name) {
+          const previous = receivesDelegation(w)
           await this.client.rpc('thread/name/set', { threadId: w.codex, name: fields.name })
+          if (fields.receiveDelegation !== undefined) checkDelegationChoice(w, previous)
+        }
         checkLead(p, a)
         if (fields.lead) p.workers.forEach((x) => (x.lead = false))
         Object.assign(w, fields)
@@ -2061,18 +2076,13 @@ export class Coordinator {
         this.pump(p)
         return t.id
       }
-      case 'prioritize': {
-        const t = task(p, a.id)
-        check(t.status === 'queued', 'Only ready tasks can move to the front of the queue.')
-        check(t.worker === a.worker, 'This assignment has changed owners. Refresh the queue.')
-        // The scheduler takes the first eligible task for each worker. Only
-        // rotate that worker's eligible slots so other queues remain intact.
-        const queue = p.tasks.filter((x) => x.worker === t.worker && x.status === 'queued')
-        if (queue[0] === t) return
-        const next = [t, ...queue.filter((x) => x !== t)]
-        let index = 0
-        p.tasks = p.tasks.map((x) => (x.worker === t.worker && x.status === 'queued' ? next[index++] : x))
-        this.log(p, t.worker, 'task', 'Moved “' + short(t.title) + '” to the front of the queue', t.id)
+      case 'prioritize':
+      case 'moveQueued': {
+        const moved = moveQueued(p, a)
+        if (!moved) return
+        const { selected: t, position } = moved
+        const where = position === 1 ? 'the front of the queue' : 'queue position ' + position
+        this.log(p, t.worker, 'task', 'Moved “' + short(t.title) + '” to ' + where, t.id)
         this.pump(p)
         return
       }

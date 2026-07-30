@@ -20,7 +20,7 @@ function fixture(t, prepareWorktree) {
   const act = (type, data) => c.action({ type, key: id(), project: p.id, ...data })
   const limits = (data) => act('limits', { workerLimit: 3, ...data })
   const worker = (data) => act('worker', { role: 'Review', ...data })
-  return { client, act, limits, worker, saved: () => db.load()[0] }
+  return { c, client, act, limits, worker, saved: () => db.load()[0] }
 }
 
 test('worker effort inherits the project but clearing the project model uses the current account', async (t) => {
@@ -70,4 +70,61 @@ test('unlisted settings survive unchanged edits but cannot register a newly prep
     project.workers.map((w) => [w.role, w.model, w.effort]),
     [['Design', 'First', 'low']],
   )
+})
+
+test('the recipient choice is explicit, validated and preserved on unrelated profile updates', async (t) => {
+  const { act, worker, saved } = fixture(t)
+  const first = await worker({ name: 'First' })
+  const id = await worker({ name: 'Rin', receiveDelegation: false })
+  assert.deepEqual(
+    saved().workers.map((w) => w.receiveDelegation),
+    [true, false],
+  )
+  for (const receiveDelegation of ['false', 0, null]) {
+    await assert.rejects(worker({ name: 'Invalid', receiveDelegation }), /assignments from the lead/)
+  }
+  const edit = { id, name: 'Rin', role: 'Engineer' }
+  await act('editWorker', { ...edit, lead: true })
+  await act('editWorker', { id: first, name: 'First', role: 'Owner', lead: true })
+  await assert.rejects(
+    act('editWorker', { ...edit, receiveDelegation: true, expectedReceiveDelegation: true }),
+    /delegation setting changed/,
+  )
+  assert.equal(saved().workers[1].receiveDelegation, false)
+  assert.equal(saved().workers[1].lead, false)
+  await act('editWorker', { ...edit, receiveDelegation: true, expectedReceiveDelegation: false })
+  assert.equal(saved().workers[1].receiveDelegation, true)
+})
+
+test('a delayed rename cannot undo an opt-out, including when an older editor omits the setting', async (t) => {
+  for (const explicit of [true, false]) {
+    const { c, client, act, worker, saved } = fixture(t)
+    const id = await worker({ name: 'Rin' })
+    c.projects[0].workers[0].codex = 'thread'
+    const renamed = Promise.withResolvers()
+    const started = Promise.withResolvers()
+    client.rpc = async (method) => {
+      assert.equal(method, 'thread/name/set')
+      started.resolve()
+      return renamed.promise
+    }
+    const pending = act('editWorker', {
+      id,
+      name: 'Rin 2',
+      role: 'Engineer',
+      ...(explicit && { receiveDelegation: true, expectedReceiveDelegation: true }),
+    })
+    await started.promise
+    await act('editWorker', {
+      id,
+      name: 'Rin',
+      role: 'Review',
+      receiveDelegation: false,
+      expectedReceiveDelegation: true,
+    })
+    renamed.resolve({})
+    if (explicit) await assert.rejects(pending, /delegation setting changed/)
+    else await pending
+    assert.equal(saved().workers[0].receiveDelegation, false)
+  }
 })

@@ -47,6 +47,7 @@ import { Rich, Head } from './Panel'
 import { WorkerGoal } from './WorkerGoal'
 import { date, time, kinds } from './format'
 import { active, done, TaskRow, Delegation } from './TaskRows'
+import { Queue } from './Queue'
 import { NoteEditor } from './NoteEditor'
 import { useThreadFind } from './ThreadFind'
 import { useReplyReference } from './ReplyReference'
@@ -113,81 +114,6 @@ function ThreadActivity({ w }: { w: Worker }) {
           </div>
         )
       })}
-    </div>
-  )
-}
-
-function QueuedTask({ task, index }: { task: Task; index: number }) {
-  const { open, run, busy } = usePanel()
-  const [confirm, setConfirm] = useState<{ version?: string }>()
-  if (confirm && confirm.version !== task.assignmentVersion) setConfirm(undefined)
-  return (
-    <div className="rd-queued-row">
-      <div className="rd-inline rd-tight">
-        <span className="rd-muted">{index + 1}</span>
-        <button
-          className="rd-fill rd-queue-title"
-          title="View task"
-          onClick={() => open({ kind: 'task', id: task.id })}
-        >
-          <span className="rd-fill">{task.title}</span>
-          <ChevronRight size={14} />
-        </button>
-      </div>
-      <div className="rd-inline rd-wrap rd-tight">
-        {confirm ? (
-          <>
-            <span className="rd-fill rd-muted">Remove this task?</span>
-            <button className="rd-btn rd-mini" onClick={() => setConfirm(undefined)}>
-              Keep
-            </button>
-            <button
-              className="rd-danger rd-mini"
-              disabled={busy}
-              onClick={() =>
-                run('cancel', {
-                  id: task.id,
-                  queuedOnly: true,
-                  worker: task.worker,
-                  expectedAssignmentVersion: confirm.version,
-                })
-              }
-            >
-              Confirm cancellation
-            </button>
-          </>
-        ) : (
-          <>
-            <button
-              className="rd-link"
-              disabled={busy}
-              onClick={() => open({ kind: 'task', id: task.id, tab: 'edit' })}
-            >
-              <Pencil size={13} />
-              Edit
-            </button>
-            {index > 0 && (
-              <button
-                className="rd-link"
-                title={'Move to front · ' + task.title}
-                disabled={busy}
-                onClick={() => run('prioritize', { id: task.id, worker: task.worker })}
-              >
-                <ArrowUp size={14} />
-                Move to front
-              </button>
-            )}
-            <span className="rd-fill" />
-            <button
-              className="rd-link rd-warn"
-              disabled={busy}
-              onClick={() => setConfirm({ version: task.assignmentVersion })}
-            >
-              Cancel
-            </button>
-          </>
-        )}
-      </div>
     </div>
   )
 }
@@ -806,14 +732,7 @@ export function Thread({ w }: { w: Worker }) {
             {tasks.filter(active).map((t) => (
               <TaskRow key={t.id} task={t} />
             ))}
-            {!!queued.length && (
-              <div className="rd-stack">
-                <h3 className="rd-title">Queue</h3>
-                {queued.map((t, i) => (
-                  <QueuedTask key={t.id} task={t} index={i} />
-                ))}
-              </div>
-            )}
+            {!!queued.length && <Queue queue={queued} worker={w} />}
             {tasks.some((t) => !active(t) && t.status !== 'queued') && (
               <h3 className="rd-title">Other assignments</h3>
             )}

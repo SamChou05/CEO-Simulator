@@ -31,10 +31,26 @@ export function checkLead(p, a) {
   )
 }
 
+// Existing profiles predate the per-recipient choice.
+export const receivesDelegation = (worker) =>
+  worker.receiveDelegation === undefined || worker.receiveDelegation === true
+
+export function checkDelegationChoice(worker, expected) {
+  check(
+    worker && receivesDelegation(worker) === expected,
+    'This agent’s delegation setting changed. Review the current setting before saving.',
+  )
+}
+
 export function workerFields(p, a, catalog, except) {
   // Called both before asynchronous setup and at insertion. A different
   // tab may have installed a new lead while a thread was being prepared.
   checkLead(p, a)
+  check(
+    a.receiveDelegation === undefined || typeof a.receiveDelegation === 'boolean',
+    'Choose whether this agent receives assignments from the lead.',
+  )
+  if (a.expectedReceiveDelegation !== undefined) checkDelegationChoice(except, a.expectedReceiveDelegation)
   const name = required(a.name, 'Name')
   check(
     !p.workers.some(
@@ -52,13 +68,15 @@ export function workerFields(p, a, catalog, except) {
     role,
     skin,
     lead: !!a.lead,
+    // Older editors omit this field. Never overwrite a later opt-out on save.
+    ...(a.receiveDelegation !== undefined && { receiveDelegation: a.receiveDelegation }),
     ...preferences(a, except, catalog, p.model),
     instructions: instructions.trim(),
   }
 }
 
 export function newWorker(p, a, catalog, extra = {}) {
-  const w = { ...workerFields(p, a, catalog), id: a.key || id(), chat: [], ...extra }
+  const w = { receiveDelegation: true, ...workerFields(p, a, catalog), id: a.key || id(), chat: [], ...extra }
   check(!p.workers.some((x) => x.id === w.id), 'Worker already exists')
   return w
 }
