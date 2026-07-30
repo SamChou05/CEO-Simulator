@@ -1,4 +1,4 @@
-import { ActionOptions, ActionPurpose } from '../ProjectActions'
+import { ActionCommands, ActionOptions, ActionPurpose } from '../ProjectActions'
 import { useEffect, useState } from 'react'
 import {
   ArrowUpRight,
@@ -121,18 +121,14 @@ function Shell({ p, worker, initialSession, open, navigate }: ShellProps) {
         />
       )}
       {chosen && (
-        <div className="term-review">
+        <div className="term-review" key={chosen.fingerprint}>
           <strong>Review project action</strong>
           <ActionPurpose action={chosen} />
           <small>
-            {chosen.source} · {catalog?.cwd}
+            <bdi>{catalog?.branch}</bdi> · <bdi>{catalog?.cwd}</bdi>
           </small>
-          {chosen.steps.map((step) => (
-            <code key={step.name}>
-              {step.name} → {step.command}
-            </code>
-          ))}
-          <div>
+          <ActionCommands action={chosen} className="term-commands" />
+          <div className="term-confirm">
             <small>This runs with your local permissions. Only run trusted code.</small>
             <button className="btn" onClick={() => setAction('')}>
               Cancel

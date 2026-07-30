@@ -239,6 +239,7 @@ export type Snapshot = {
   projects: Project[]
 }
 export type Panel = {
+  focusComposer?: boolean
   proposal?: { task: string; id: string }
   previewCheck?: { key: string; current: () => boolean; created: (id: string) => void }
   fileEvidence?: import('./files/provenance').FileEvidence

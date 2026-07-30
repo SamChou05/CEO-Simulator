@@ -131,7 +131,7 @@ Terminals run on the Relay host with your local account’s access. Opening a sh
 
 The Terminal lists all four purposes. Task checks prioritize declared `check` actions and exclude commands marked `setup`, `dev` or `cleanup`. String actions and npm scripts remain available in both places. Each list shows up to 100 eligible actions. Descriptions are one line of up to 160 characters. The repository supplies these labels. Check the command yourself.
 
-Review the command and any npm pre/post steps, then choose **Run**. A change to the reviewed command requires a new review. Shells and recent output survive panel and browser closure while the server is running. Stop shells explicitly before shutting down Relay. Archiving a worker leaves its shell running. If no active agent has access to that checkout, you can stop it with confirmation from **Project shells**. Press **Shift+Escape** to move keyboard focus out of the terminal. Output stays out of the shared project record unless you send an excerpt. Demo projects have no shell.
+Review the command and any npm pre/post steps, then choose **Run**. A change to the command requires a new review. For structured actions containing a literal npm command, changing the root `package.json` also invalidates the review. Relay shows declared steps for simple root npm commands. Review other scripts, dependencies and shell behavior in the repository. Shells and recent output survive panel and browser closure while the server is running. Stop shells explicitly before shutting down Relay. Archiving a worker leaves its shell running. If no active agent has access to that checkout, you can stop it with confirmation from **Project shells**. Press **Shift+Escape** to move keyboard focus out of the terminal. Output stays out of the shared project record unless you send an excerpt. Demo projects have no shell.
 
 ### Require a check before work starts
 
@@ -159,6 +159,10 @@ In **Office**, choose **Message**, then select the sender’s desk and the recip
 For a longer conversation, open **Find in chat** or **Find in activity** in an agent’s thread. **Cmd/Ctrl+F** focuses the search unless you assigned the shortcut elsewhere. Enter and Shift+Enter move between matching loaded entries. Escape returns to your previous position. Activity searches the recent event details Relay has loaded, including collapsed command output.
 
 In **List**, search the roster and filter by status. Counts follow the current search and mission. A worker waiting on a peer can also need a decision for a different task. Choose a waiting badge to see the blocker or open the title to inspect the assignment.
+
+In **Messages**, open a question to follow its answer back to the requester. An agent can answer a question before the original sender has received or acted on that answer. Each reply keeps its own delivery status. Search for the answer, files or remaining work to reopen the exchange.
+
+In **Usage**, select **Turns started** for the breakdown by mission, other tasks and independent messages. Sort **Agents** by turns or reported tokens. Missing token reports stay separate from reported zeroes.
 
 A dot on a thread in Office or List means a new agent reply arrived in this browser. Open Chat and scroll to the latest reply to mark it read. Activity and approval indicators are separate.
 

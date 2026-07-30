@@ -261,12 +261,14 @@ test('task check review, ownership races and run history', { timeout: 20_000 }, 
   await scenario('a single action still needs selection and its full launch fits on a phone', async () => {
     await page.setViewportSize({ width: 375, height: 760 })
     const launch = 'node ' + 'test/'.repeat(35) + 'smoke.mjs'
-    const only = { ...alternate, launch, steps: [{ name: alternate.name, command: launch }] }
+    const name = 'lint'.repeat(20)
+    const only = { ...alternate, name, launch, steps: [{ name, command: launch }] }
     await request()
     await reply({ ...preview(workers[0], 'direct'), actions: [only] })
     assert.equal(await selector.inputValue(), '')
     assert.equal(await run.count(), 0)
-    await selector.selectOption({ label: 'lint · relay.json' })
+    await selector.selectOption({ label: name + ' · relay.json' })
+    assert.ok((await page.locator('.tc-commands').innerText()).includes(name))
     assert.deepEqual(await page.locator('.tc-commands code').allTextContents(), [launch])
     assert.equal(await page.locator('.modal').evaluate((el) => el.scrollWidth > el.clientWidth + 1), false)
     await button('Close review').click()

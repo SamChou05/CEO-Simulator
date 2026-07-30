@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -46,6 +46,40 @@ test('legacy strings and npm lifecycle steps retain exact review identities', as
   assert.deepEqual(await actionCatalog(cwd), before)
   write({ scripts: { ...scripts, presmoke: 'printf revised' } }, 'package.json')
   assert.notEqual((await review()).actions[2].fingerprint, before.actions[2].fingerprint)
+})
+
+test('versioned npm reviews preserve launch bytes and bind nested scripts without parsing shell', async (t) => {
+  const { write, review } = fixture(t)
+  const simple = { ...smoke, command: ' \tnpm run verify &&\n npm test  ' }
+  const compound = { ...smoke, command: 'npm run verify -- --flag && printf done' }
+  const plain = smoke
+  write({ version: 1, actions: { simple, compound, plain } })
+  const scripts = { verify: 'npm run unit', unit: 'printf one', test: 'printf test' }
+  write({ scripts }, 'package.json')
+  const before = (await review()).actions
+  assert.equal(before[0].launch, simple.command)
+  assert.deepEqual(
+    before[0].steps.map((s) => s.name),
+    ['verify', 'test'],
+  )
+  assert.deepEqual(before[1].steps, [{ name: 'compound', command: compound.command }])
+  write({ scripts: { ...scripts, unit: 'printf two' } }, 'package.json')
+  const after = (await review()).actions
+  assert.notEqual(before[0].fingerprint, after[0].fingerprint)
+  assert.notEqual(before[1].fingerprint, after[1].fingerprint)
+  assert.equal(before[2].fingerprint, after[2].fingerprint)
+})
+
+test('hidden or oversized npm hooks cannot supply a misleading preview', async (t) => {
+  const { write, review } = fixture(t)
+  write({ version: 1, actions: { simple: { ...smoke, command: 'npm test' }, plain: smoke } })
+  for (const pretest of ['x'.repeat(8001), 'printf bad\u202Etext']) {
+    write({ scripts: { pretest, test: 'printf test' } }, 'package.json')
+    const data = await review()
+    assert.deepEqual(names(data), ['plain'])
+    assert.match(data.warnings.join(' '), /hooks/)
+    assert.doesNotMatch(JSON.stringify(data), /bad|xxxx/)
+  }
 })
 
 test('only declared checks and unlabeled choices reach task review, with no execution', async (t) => {
@@ -178,7 +212,7 @@ test('invalid bytes, large files and symlinks never expose commands', async (t) 
   assert.equal((await review()).actions.length, 0)
 })
 
-test('a metadata-only edit invalidates a Terminal review before any launch', async (t) => {
+test('Terminal requires an offered action, unchanged metadata and the original checkout', async (t) => {
   const cwd = temporaryRepository(t)
   const write = (description) =>
     writeFileSync(
@@ -197,9 +231,25 @@ test('a metadata-only edit invalidates a Terminal review before any launch', asy
   const [entry] = events.find((event) => event.type === 'catalog').actions
   assert.equal(entry.description, 'Initial')
   write('Updated')
+  const [newEntry] = (await actionCatalog(cwd)).actions
+  await assert.rejects(
+    client.handle({ type: 'start', cols: 90, rows: 30, fingerprint: newEntry.fingerprint }),
+    /changed/,
+  )
   await assert.rejects(
     client.handle({ type: 'start', cols: 90, rows: 30, fingerprint: entry.fingerprint }),
     /changed/,
+  )
+
+  // Same path, branch and reviewed action in a different repository.
+  const replacement = temporaryRepository(t)
+  const saved = join(replacement, 'original')
+  renameSync(join(cwd, '.git'), saved)
+  renameSync(join(replacement, '.git'), join(cwd, '.git'))
+  write('Initial')
+  await assert.rejects(
+    client.handle({ type: 'start', cols: 90, rows: 30, fingerprint: entry.fingerprint }),
+    /checkout.*changed/,
   )
   assert.ok(!existsSync(join(cwd, 'never-created')))
 })

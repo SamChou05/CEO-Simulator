@@ -371,13 +371,30 @@ export function ProjectTree({ projects, current, page, go, nav, ui, active }: Pr
 export function ResizeHandle({ ui, side }: { ui: WorkspacePrefs; side: 'sidebar' | 'chat' }) {
   const sidebar = side === 'sidebar'
   const min = sidebar ? 200 : 360
-  const max = sidebar ? 340 : 690
+  // Keep the requested width in preferences. A temporary viewport cap
+  // shouldn't overwrite the user's preferred size for a larger screen.
+  const max = sidebar ? 340 : Math.min(690, Math.round(window.innerWidth * 0.42))
   const key = sidebar ? 'sidebarWidth' : 'chatWidth'
-  const size = ui.prefs[key] || (sidebar ? 230 : 430)
+  const handle = useRef<HTMLDivElement>(null)
   const start = useRef(0)
-  const resize = (width: number) => ui.update({ [key]: Math.max(min, Math.min(max, width)) })
+  const [size, setSize] = useState(min)
+  useLayoutEffect(() => {
+    const pane = handle.current!.parentElement!
+    const measure = () => {
+      if (pane.offsetWidth) setSize(pane.offsetWidth)
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(pane)
+    return () => observer.disconnect()
+  }, [])
+  const resize = (width: number) => {
+    const next = Math.max(min, Math.min(max, Math.round(width)))
+    if (next !== handle.current!.parentElement!.offsetWidth) ui.update({ [key]: next })
+  }
   return (
     <div
+      ref={handle}
       className={'resize-handle ' + side + '-handle'}
       role="separator"
       aria-orientation="vertical"
@@ -386,6 +403,7 @@ export function ResizeHandle({ ui, side }: { ui: WorkspacePrefs; side: 'sidebar'
       aria-valuemin={min}
       aria-valuemax={max}
       aria-valuenow={size}
+      aria-valuetext={size + ' pixels'}
       onPointerDown={(e) => {
         start.current =
           e.currentTarget.parentElement!.getBoundingClientRect().width + (sidebar ? -1 : 1) * e.clientX
@@ -393,13 +411,18 @@ export function ResizeHandle({ ui, side }: { ui: WorkspacePrefs; side: 'sidebar'
       }}
       onPointerMove={(e) => {
         if (e.currentTarget.hasPointerCapture(e.pointerId))
-          resize(Math.round(start.current + (sidebar ? 1 : -1) * e.clientX))
+          resize(start.current + (sidebar ? 1 : -1) * e.clientX)
       }}
       onDoubleClick={() => ui.update({ [key]: undefined })}
       onKeyDown={(e) => {
-        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        if (e.key === 'Home' || e.key === 'End') {
           e.preventDefault()
-          resize(size + (e.key === 'ArrowLeft' ? -10 : 10) * (sidebar ? 1 : -1))
+          resize(e.key === 'Home' ? min : max)
+        } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+          e.preventDefault()
+          // Read the rendered width even between consecutive observer frames.
+          const current = e.currentTarget.parentElement!.offsetWidth
+          resize(current + (e.key === 'ArrowLeft' ? -10 : 10) * (sidebar ? 1 : -1))
         }
       }}
     />

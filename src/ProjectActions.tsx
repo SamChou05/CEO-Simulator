@@ -43,6 +43,33 @@ export function ActionOptions({ actions }: { actions: ProjectAction[] }) {
   )
 }
 
+export function ActionCommands({ action, className }: { action: ProjectAction; className: string }) {
+  const { name, source, launch, steps } = action
+  const direct = steps.length === 1 && steps[0].name === name && steps[0].command === launch
+  return (
+    <div className={className}>
+      <div>
+        <span>
+          Launch {name} · {source}
+        </span>
+        <code>{launch}</code>
+        {!direct ? (
+          <small>Declared npm scripts follow. npm settings can change which hooks run.</small>
+        ) : /\bnpm\b/.test(launch) ? (
+          <small>Only the launch command is shown. Review npm scripts and hooks in this checkout.</small>
+        ) : null}
+      </div>
+      {!direct &&
+        steps.map((step, index) => (
+          <div key={index}>
+            <span>{step.name} · package.json</span>
+            <code>{step.command}</code>
+          </div>
+        ))}
+    </div>
+  )
+}
+
 export function ActionPurpose({ action }: { action: ProjectAction }) {
   if (!action.purpose) return null
   return (

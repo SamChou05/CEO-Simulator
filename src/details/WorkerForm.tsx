@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { resolveTurnSettings } from '../../server/turn-settings.mjs'
 import { useIntentKey } from '../useIntentKey'
 import { DelegationNotice } from './AgentRows'
@@ -164,6 +164,7 @@ export function WorkerForm() {
   const w = byId(p, panel.id),
     fork = byId(p, panel.worker)
   const intent = useIntentKey()
+  const keyboardSubmit = useRef(false)
   const [importing, setImporting] = useState(false)
   const [listing, setListing] = useState<{ cwd?: string; items?: ImportThread[] }>()
   const [importId, setImportId] = useState<string | null>('')
@@ -241,6 +242,7 @@ export function WorkerForm() {
     if (w) run('editWorker', { ...data, id: w.id }, () => open({ kind: 'thread', id: w.id }))
     else {
       const payload = { ...data, fork: fork?.id, importId: importing ? selected?.id : undefined }
+      const focusComposer = creating && keyboardSubmit.current
       run('worker', { ...payload, key: intent.keyFor(payload) }, (id) => {
         intent.clear()
         if (panel.onWorkerCreated) {
@@ -260,7 +262,7 @@ export function WorkerForm() {
                 replySource: panel.replySource,
                 fileEvidence: panel.fileEvidence,
               }
-            : { kind: 'thread', id },
+            : { kind: 'thread', id, ...(focusComposer && { focusComposer: true }) },
         )
       })
     }
@@ -287,6 +289,10 @@ export function WorkerForm() {
         onSubmit={submit(save)}
         className="rd-form"
         onClickCapture={(event) => {
+          // Native keyboard activation (including implicit Enter) has no
+          // click count. Touch creation should not open the software keyboard.
+          if ((event.target as Element).closest('button[type="submit"]'))
+            keyboardSubmit.current = event.detail === 0
           // The sticky Create button can appear under Apply role on small screens.
           if (creating && event.detail > 1 && (event.target as Element).closest('.rd-foot')) {
             event.preventDefault()
