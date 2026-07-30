@@ -1,5 +1,6 @@
 import { attentionSignals } from '../attention/signals.mjs'
 import { delegatedWait } from '../attention/delegatedWait.mjs'
+import { pausedRecipient } from '../attention/pausedRecipient.mjs'
 
 /** @typedef {import('../types').Project & {usage?:{waits?:Wait[], workers?:{active:boolean}[], limits?:{concurrent:number}}}} Project */
 /** @typedef {import('../types').Task} Task */
@@ -108,8 +109,8 @@ function waiting(p, task, tasks, question, hold, check) {
       },
     }
   if (question) {
-    const recipient = p.workers.find((w) => w.id === question.to)
-    if (recipient?.queuePaused && question.state === 'sent' && !question.attempt)
+    const recipient = pausedRecipient(p, question)
+    if (recipient)
       return {
         label: 'Recipient queue paused',
         detail: recipient.name + ' · ' + question.text,
@@ -118,7 +119,7 @@ function waiting(p, task, tasks, question, hold, check) {
       }
     return {
       label: question.state === 'sent' ? 'Awaiting delivery' : 'Waiting for reply',
-      detail: (recipient?.name || 'Teammate') + ' · ' + question.text,
+      detail: (p.workers.find((w) => w.id === question.to)?.name || 'Teammate') + ' · ' + question.text,
       routine: true,
       secondary: { label: 'Open question', panel: { kind: 'message', id: question.id } },
     }

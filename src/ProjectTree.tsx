@@ -373,7 +373,8 @@ export function ResizeHandle({ ui, side }: { ui: WorkspacePrefs; side: 'sidebar'
   const min = sidebar ? 200 : 360
   // Keep the requested width in preferences. A temporary viewport cap
   // shouldn't overwrite the user's preferred size for a larger screen.
-  const max = sidebar ? 340 : Math.min(690, Math.round(window.innerWidth * 0.42))
+  // A keypress or drag can arrive before React renders a viewport change.
+  const maximum = () => (sidebar ? 340 : Math.min(690, Math.round(window.innerWidth * 0.42)))
   const key = sidebar ? 'sidebarWidth' : 'chatWidth'
   const handle = useRef<HTMLDivElement>(null)
   const start = useRef(0)
@@ -389,7 +390,7 @@ export function ResizeHandle({ ui, side }: { ui: WorkspacePrefs; side: 'sidebar'
     return () => observer.disconnect()
   }, [])
   const resize = (width: number) => {
-    const next = Math.max(min, Math.min(max, Math.round(width)))
+    const next = Math.max(min, Math.min(maximum(), Math.round(width)))
     if (next !== handle.current!.parentElement!.offsetWidth) ui.update({ [key]: next })
   }
   return (
@@ -401,7 +402,7 @@ export function ResizeHandle({ ui, side }: { ui: WorkspacePrefs; side: 'sidebar'
       aria-label={'Resize ' + side}
       tabIndex={0}
       aria-valuemin={min}
-      aria-valuemax={max}
+      aria-valuemax={maximum()}
       aria-valuenow={size}
       aria-valuetext={size + ' pixels'}
       onPointerDown={(e) => {
@@ -417,7 +418,7 @@ export function ResizeHandle({ ui, side }: { ui: WorkspacePrefs; side: 'sidebar'
       onKeyDown={(e) => {
         if (e.key === 'Home' || e.key === 'End') {
           e.preventDefault()
-          resize(e.key === 'Home' ? min : max)
+          resize(e.key === 'Home' ? min : maximum())
         } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
           e.preventDefault()
           // Read the rendered width even between consecutive observer frames.

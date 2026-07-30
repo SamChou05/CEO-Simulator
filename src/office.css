@@ -267,3 +267,27 @@ header .shortcut-inbox em {
   fill: none;
   flex: none;
 }
+.office .worker-tag:has(.queue-label) {
+  position: relative;
+  border-top-left-radius: 0;
+}
+.office .queue-label {
+  position: absolute;
+  left: -1px;
+  bottom: 100%;
+  padding: 2px 6px;
+  border: 1px solid var(--line);
+  border-bottom: none;
+  border-radius: 6px 6px 0 0;
+  background: inherit;
+  color: var(--active);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+.office .worker-tag strong .queue-marker {
+  flex: none;
+  fill: none;
+  color: var(--active);
+}

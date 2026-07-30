@@ -634,6 +634,7 @@ test('List status counts follow the searched mission and preserve keyboard acces
       'Queued (1)',
       'Failed (1)',
       'Interrupted (1)',
+      'Queue paused (0)',
     ])
     assert.ok(
       await page
@@ -690,5 +691,101 @@ test('List status counts follow the searched mission and preserve keyboard acces
   await render(p, 'list')
   assert.deepEqual(await names(), ['Nova', 'Iris'])
   assert.equal((await options())[1], 'Needs you (2)')
+  assert.deepEqual(errors, [])
+})
+
+test('Office and List show paused agent queues alongside current work and reviews', async (t) => {
+  const app = await fixture(t)
+  if (!app) return
+  const { page, render, errors } = app
+  await page.addStyleTag({ content: '#root{container:workspace / inline-size}' })
+  const button = (name) => page.getByRole('button', { name })
+  const actions = () => page.evaluate(() => window.actions.splice(0))
+  const menu = page.getByRole('combobox', { name: 'Filter agents by status' })
+  const rows = page.locator('.thread-item')
+  const search = page.getByRole('searchbox')
+  const items = [
+    ['Atlas', 'Working'],
+    ['Kestrel', 'Waiting'],
+    ['Brook', 'Idle'],
+    ['Pixel', 'Queued'],
+    ['Sage', 'Needs you'],
+  ]
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: width === 390 ? 783 : 900 })
+    const p = project('Garden', 15)
+    p.paused = true // Project-wide hold is independent of per-agent pauses.
+    p.workers[0].run = { task: 't0', turn: 'active' }
+    p.tasks[7].status = 'queued'
+    p.workers.push({ id: 'old', name: 'Former', archived: true, queuePaused: true, skin: 1 })
+    for (const i of [0, 1, 5, 7, 10]) p.workers[i].queuePaused = true
+    p.missions = [{ id: 'review', goal: 'Review', steps: [{ task: 't10' }] }]
+    p.focused = 'review'
+    await render(p)
+    const marks = page.locator('.station :is(.queue-label, .queue-marker)')
+    assert.equal(await marks.count(), 5)
+    for (const [name, state] of items) {
+      const agent = button('Open ' + name)
+      assert.match(await agent.getAttribute('aria-description'), /Queue paused/)
+      assert.equal(await agent.locator('.pill').innerText(), state)
+    }
+    assert.ok(
+      await marks.evaluateAll((marks) =>
+        marks.every((mark) => {
+          const a = mark.getBoundingClientRect()
+          const station = mark.closest('.station')
+          const center = document.elementFromPoint(a.left + a.width / 2, a.top + a.height / 2)
+          return (
+            a.width > 0 &&
+            a.height > 0 &&
+            station.querySelector('.select-agent').contains(center) &&
+            [...station.querySelectorAll('.thought, .mission-mark, .pill')].every((target) => {
+              const b = target.getBoundingClientRect()
+              return a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom
+            })
+          )
+        }),
+      ),
+    )
+    await button('Open Atlas').click()
+    await button(/Approve release/).click()
+    assert.deepEqual(await actions(), [
+      [p.id, { kind: 'thread', id: 'w0' }],
+      [p.id, { kind: 'issue', id: 'question' }],
+    ])
+
+    await render(p, 'list')
+    await menu.selectOption('paused')
+    assert.equal(await menu.locator('option:checked').innerText(), 'Queue paused (1)')
+    assert.equal(await rows.count(), 1)
+    delete p.focused
+    await render(p, 'list')
+    assert.equal(await menu.locator('option:checked').innerText(), 'Queue paused (5)')
+    assert.equal(await rows.count(), 5)
+    for (const [name, state] of items) {
+      const row = rows.filter({ has: button(name + ' Engineer') })
+      assert.equal(await row.locator('.pill').innerText(), state)
+      assert.equal(await row.locator('.queue-label').innerText(), 'Queue paused')
+    }
+    await button('Atlas Engineer').press('Enter')
+    await menu.selectOption('blocked')
+    await button(/Needs you · Review · Sage/).click()
+    assert.deepEqual(await actions(), [
+      [p.id, { kind: 'thread', id: 'w0' }],
+      [p.id, { kind: 'issue', id: 'question' }],
+    ])
+    await search.fill('queue paused')
+    await menu.selectOption('working')
+    assert.equal(await rows.count(), 1)
+    await menu.selectOption('paused')
+    await search.fill('Sage')
+    p.workers[10].queuePaused = false
+    await render(p, 'list')
+    assert.equal(await menu.locator('option:checked').innerText(), 'Queue paused (0)')
+    assert.equal(await rows.count(), 0)
+    await button('Clear status filter').click()
+    assert.equal(await rows.locator('.pill').innerText(), 'Needs you')
+    assert.equal(await rows.locator('.queue-label').count(), 0)
+  }
   assert.deepEqual(errors, [])
 })

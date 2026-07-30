@@ -30,7 +30,8 @@
   }
 }
 .list-controls select.roster-filter {
-  width: 140px;
+  width: 162px;
+  max-width: none;
   padding-block: 7px;
   font-variant-numeric: tabular-nums;
 }
@@ -44,12 +45,19 @@
     flex: 1 1 120px;
   }
   .list-controls select.roster-filter {
-    width: 130px;
-    max-width: 45%;
+    width: 148px;
+    max-width: 52%;
     font-size: 12px;
   }
 }
 .blank .clear-roster {
   margin: 6px auto 0;
   padding: 6px 10px;
+}
+.thread-item .queue-label {
+  color: var(--active);
+  font-weight: 600;
+  font-size: 11px;
+  line-height: 1.35;
+  white-space: normal;
 }
