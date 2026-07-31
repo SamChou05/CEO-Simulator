@@ -20,6 +20,7 @@ import type { DetailProps, Project } from '../types'
 import { catchUp, type Change } from './catchup.mjs'
 import { decisionGroups, type DecisionGroup } from './decisions.mjs'
 import { Age, permission, projectLabel, Review, stamp, type Jump } from './Review'
+import { ProjectSnooze, useProjectSnoozes, type ProjectSnoozes } from './ProjectSnooze'
 import { SharedAnswer, type ActFor } from './SharedAnswer'
 import { attentionScope, threadKey, visitTime } from './signals.mjs'
 import { useAttention, type AttentionState } from './useAttention'
@@ -33,11 +34,29 @@ const categories = {
   finding: ['Finding', BookOpen],
 } as const
 
-function Report({ rows, since, jump }: { rows: Change[]; since: number; jump: Jump }) {
+function Report({
+  rows,
+  since,
+  jump,
+  snooze,
+  manage,
+}: {
+  rows: Change[]
+  since: number
+  jump: Jump
+  snooze: ProjectSnoozes
+  manage: () => void
+}) {
   const [recent, setRecent] = useState(false)
   const [filter, setFilter] = useState('')
   const [limit, setLimit] = useState(20)
-  const filtered = rows.filter((row) => (recent || row.at > since) && (!filter || row.kind === filter))
+  const [revealed, setRevealed] = useState<string>()
+  const include = revealed === snooze.revision
+  const matching = rows.filter((row) => (recent || row.at > since) && (!filter || row.kind === filter))
+  const visible = matching.filter((row) => !snooze.hidden(row))
+  const hidden = matching.length - visible.length
+  const filtered = include ? matching : visible
+  const { active } = snooze
   return (
     <div className="ac-scroll">
       <div className="ac-toolbar ac-line">
@@ -69,6 +88,28 @@ function Report({ rows, since, jump }: { rows: Change[]; since: number; jump: Ju
           ))}
         </select>
       </div>
+      {!!active.length && (
+        <div className="ac-line ac-snooze-status">
+          <span className="ac-muted ac-grow">
+            {active.length === 1
+              ? snooze.label(active[0]) + ' · Progress snoozed until ' + stamp(snooze.until(active[0])!)
+              : active.length + ' projects snoozed · Next expiry ' + stamp(snooze.until(active[0])!)}
+          </span>
+          {hidden > 0 && (
+            <button
+              type="button"
+              className="ac-text"
+              aria-pressed={include}
+              onClick={() => setRevealed(include ? undefined : snooze.revision)}
+            >
+              {include ? 'Hide again' : 'Show ' + hidden + ' snoozed'}
+            </button>
+          )}
+          <button type="button" className="ac-text" onClick={manage}>
+            Manage snoozes
+          </button>
+        </div>
+      )}
       {filtered.slice(0, limit).map((row) => {
         const [label, Icon] = categories[row.kind]
         const worker = by(row.project, row.worker)
@@ -98,14 +139,23 @@ function Report({ rows, since, jump }: { rows: Change[]; since: number; jump: Ju
           Show {Math.min(20, filtered.length - limit)} more
         </button>
       )}
-      {!filtered.length && (
+      {!filtered.length && hidden > 0 && (
+        <div className="ac-empty">
+          <Moon size={23} />
+          <h3>Routine updates are snoozed</h3>
+          <p>Messages and alerts still appear here.</p>
+        </div>
+      )}
+      {!matching.length && (
         <div className="ac-empty">
           <History size={23} />
           <h3>{filter ? 'No matching updates' : 'You’re caught up'}</h3>
           <p>
             {filter
               ? 'Select all updates to see other activity.'
-              : 'New results, decisions and messages will appear here.'}
+              : since && !recent
+                ? 'Choose All recent to see earlier updates, including snoozed progress.'
+                : 'New results, decisions and messages will appear here.'}
           </p>
         </div>
       )}
@@ -113,7 +163,19 @@ function Report({ rows, since, jump }: { rows: Change[]; since: number; jump: Ju
   )
 }
 
-function Threads({ projects, focus, jump }: { projects: Project[]; focus: AttentionState; jump: Jump }) {
+function Threads({
+  projects,
+  focus,
+  jump,
+  initial,
+  snooze,
+}: {
+  projects: Project[]
+  focus: AttentionState
+  jump: Jump
+  initial: Project
+  snooze: ProjectSnoozes
+}) {
   const [minutes, setMinutes] = useState(60)
   const rows = projects
     .flatMap((p) =>
@@ -137,16 +199,24 @@ function Threads({ projects, focus, jump }: { projects: Project[]; focus: Attent
         <div className="ac-grow">
           <strong>{focus.quiet.size ? focus.quiet.size + ' snoozed or settled' : 'Manage threads'}</strong>
           <p className="ac-muted">
-            Settle until the next reply, assignment or alert. Snooze also ends on a timer. Work continues.
+            Settle a thread until the next reply, assignment or alert. Snooze adds a timer. Work continues.
           </p>
         </div>
-        <select aria-label="Snooze for" value={minutes} onChange={(e) => setMinutes(Number(e.target.value))}>
-          <option value={15}>15 minutes</option>
-          <option value={60}>1 hour</option>
-          <option value={240}>4 hours</option>
-          <option value={1440}>24 hours</option>
-        </select>
+        <label className="ac-line ac-muted">
+          Snooze for
+          <select
+            aria-label="Snooze for"
+            value={minutes}
+            onChange={(e) => setMinutes(Number(e.target.value))}
+          >
+            <option value={15}>15 minutes</option>
+            <option value={60}>1 hour</option>
+            <option value={240}>4 hours</option>
+            <option value={1440}>24 hours</option>
+          </select>
+        </label>
       </div>
+      <ProjectSnooze projects={projects} initial={initial} minutes={minutes} snooze={snooze} />
       {rows.map(({ p, w, key, quiet, reason }) => {
         const task = assignment(p, w)
         const state = quiet
@@ -238,6 +308,8 @@ export default function Attention(props: Props) {
 type InboxProps = Props & { projects: Project[]; focus: AttentionState; visitKey: string }
 
 function Inbox({ p, projects, visitKey, focus, panel, close, jump, actFor }: InboxProps) {
+  const snooze = useProjectSnoozes(projects, focus)
+  const threadsTab = useRef<HTMLButtonElement>(null)
   const groups = useMemo(() => decisionGroups(projects), [projects])
   const permissions = groups.filter(permission)
   const needs = groups.reduce((n, group) => n + group.issues.length, focus.urgent.length)
@@ -306,6 +378,7 @@ function Inbox({ p, projects, visitKey, focus, panel, close, jump, actFor }: Inb
             <button
               key={key}
               autoFocus={view === key}
+              ref={key === 'threads' ? threadsTab : undefined}
               aria-pressed={view === key}
               className="ac-line"
               onClick={() => setView(key)}
@@ -316,7 +389,7 @@ function Inbox({ p, projects, visitKey, focus, panel, close, jump, actFor }: Inb
           ))}
         </div>
       )}
-      {(visit.temporary || focus.temporary) && (
+      {(visit.temporary || focus.temporary || snooze.temporary) && (
         <p className="ac-warning" role="alert">
           Browser storage unavailable. Changes last only in this tab.
         </p>
@@ -345,9 +418,25 @@ function Inbox({ p, projects, visitKey, focus, panel, close, jump, actFor }: Inb
           }
         />
       ) : view === 'catchup' ? (
-        <Report rows={rows} since={since} jump={jump} />
+        <Report
+          rows={rows}
+          since={since}
+          jump={jump}
+          snooze={snooze}
+          manage={() => {
+            threadsTab.current?.focus()
+            setView('threads')
+          }}
+        />
       ) : (
-        <Threads projects={projects} focus={focus} jump={jump} />
+        <Threads
+          key={p.id}
+          projects={projects}
+          focus={focus}
+          jump={jump}
+          snooze={snooze}
+          initial={snooze.active[0] ?? p}
+        />
       )}
     </div>
   )

@@ -85,6 +85,7 @@
     text-decoration: underline;
   }
   .ac-tabs {
+    flex: none;
     padding: 0 var(--pad);
     gap: 22px;
     border-bottom: 1px solid var(--line);
@@ -311,6 +312,45 @@
     margin-top: 2px;
     text-wrap: pretty;
   }
+  .ac-project-snooze,
+  .ac-snooze-status {
+    padding: 12px var(--pad);
+    border-bottom: 1px solid var(--line);
+    flex-wrap: wrap;
+    gap: 8px 14px;
+  }
+  .ac-project-snooze .ac-grow {
+    flex-basis: 300px;
+  }
+  .ac-project-snooze > .ac-line {
+    max-width: 100%;
+    flex: 0 1 330px;
+    justify-content: space-between;
+  }
+  .ac-project-snooze select {
+    margin-left: 0;
+    min-width: 0;
+    flex: 1;
+  }
+  .ac-project-snooze .btn {
+    flex: none;
+    font-size: 12px;
+    min-height: 32px;
+  }
+  .ac-project-snooze [role='status'] {
+    flex-basis: 100%;
+    color: var(--active);
+    font-size: 12px;
+  }
+  .ac-snooze-status {
+    background: var(--subtle);
+  }
+  .ac-snooze-status .ac-grow {
+    flex-basis: 230px;
+  }
+  .ac-snooze-status button {
+    min-height: 28px;
+  }
   select {
     margin-left: auto;
     font-size: 12px;
@@ -430,6 +470,8 @@
       flex-basis: 100%;
     }
     .ac-heading,
+    .ac-project-snooze,
+    .ac-snooze-status,
     .ac-tabs,
     .ac-toolbar,
     .ac-thread,
@@ -449,8 +491,12 @@
     .ac-tabs span {
       padding-inline: 4px;
     }
+    .ac-snooze-status .ac-grow,
     .ac-toolbar .ac-grow {
       flex-basis: 100%;
+    }
+    .ac-snooze-status {
+      column-gap: 18px;
     }
     .ac-toolbar select {
       margin-left: 0;

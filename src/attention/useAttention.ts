@@ -3,19 +3,8 @@ import { useLocalText } from '../localDrafts'
 import type { Project, Worker } from '../types'
 import { attentionState, quietThread, readQuiet, threadKey, type Quiet } from './signals.mjs'
 
-/** Mount with the current projects, including those whose folders are collapsed. */
-export function useAttention(projects: Project[]) {
-  const { text, setText, temporary } = useLocalText('relay:attention:threads:v1')
-  const saved = useMemo(() => readQuiet(text), [text])
+export function useWakeAt(wakeAt: number) {
   const [tick, refresh] = useReducer((n) => n + 1, 0)
-  const { quiet, required, urgent, keep, wakeAt } = attentionState(projects, saved, Date.now())
-  const write = (records: Quiet[]) => setText(records.length ? JSON.stringify(records) : '')
-
-  // Remove woken records permanently. A resolved issue must never cause the
-  // old preference to hide the worker again.
-  useEffect(() => {
-    if (keep.length !== saved.length) write(keep)
-  }, [keep, saved])
   useEffect(() => {
     if (!Number.isFinite(wakeAt)) return
     // Bound the delay for deadlines beyond the browser timer limit.
@@ -24,11 +13,28 @@ export function useAttention(projects: Project[]) {
       if (Date.now() >= wakeAt) refresh()
     }
     document.addEventListener('visibilitychange', check)
+    window.addEventListener('pageshow', check)
     return () => {
       window.clearTimeout(timer)
       document.removeEventListener('visibilitychange', check)
+      window.removeEventListener('pageshow', check)
     }
   }, [wakeAt, tick])
+}
+
+/** Mount with the current projects, including those whose folders are collapsed. */
+export function useAttention(projects: Project[]) {
+  const { text, setText, temporary } = useLocalText('relay:attention:threads:v1')
+  const saved = useMemo(() => readQuiet(text), [text])
+  const { quiet, required, urgent, keep, wakeAt } = attentionState(projects, saved, Date.now())
+  const write = (records: Quiet[]) => setText(records.length ? JSON.stringify(records) : '')
+  useWakeAt(wakeAt)
+
+  // Remove woken records permanently. A resolved issue must never cause the
+  // old preference to hide the worker again.
+  useEffect(() => {
+    if (keep.length !== saved.length) write(keep)
+  }, [keep, saved])
 
   function change(project: Project, worker: Worker, minutes?: number | null) {
     const remaining = keep.filter((q) => q.project !== project.id || q.worker !== worker.id)

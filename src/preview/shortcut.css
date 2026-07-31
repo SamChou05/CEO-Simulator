@@ -1,0 +1,104 @@
+.pv-shortcut {
+  flex: none;
+  border-bottom: 1px solid var(--line);
+  padding: 0 16px;
+  font-size: 12px;
+  color: var(--secondary);
+  overflow-wrap: anywhere;
+}
+.pv-shortcut summary {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 8px 0;
+  cursor: pointer;
+  font-weight: 550;
+}
+.pv-shortcut summary::-webkit-details-marker {
+  display: none;
+}
+.pv-shortcut summary span {
+  flex: none;
+}
+.pv-shortcut summary bdi {
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+  font-weight: 400;
+}
+.pv-shortcut[open] summary svg {
+  transform: rotate(90deg);
+}
+.pv-shortcut[open] summary bdi {
+  display: none;
+}
+.pv-shortcut-body {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 12px;
+  align-items: start;
+}
+.pv-shortcut-picker {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 32px;
+  padding: 7px 9px;
+  border: 1px solid var(--control);
+  border-radius: 8px;
+}
+.pv-shortcut-picker strong {
+  color: var(--ink);
+}
+.pv-shortcut-picker:focus-within {
+  outline: 2px solid var(--accent);
+}
+/* Keep native keyboard and touch selection while wrapping the complete path. */
+.pv-shortcut-picker select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.pv-shortcut-actions small {
+  display: block;
+  color: var(--secondary);
+}
+.pv-shortcut-actions {
+  display: grid;
+  gap: 6px;
+  min-height: 32px;
+  align-content: center;
+}
+.pv-shortcut-actions bdi {
+  flex: 1;
+  color: var(--ink);
+}
+.pv-shortcut .pv-row {
+  gap: 10px;
+}
+.pv-shortcut .pv-text-button {
+  min-height: 32px;
+}
+.pv-shortcut .btn {
+  min-height: 32px;
+  font-size: 12px;
+  padding: 0 10px;
+}
+.pv-shortcut > p {
+  font-size: 12px;
+  margin: 7px 0 10px;
+}
+@container app-preview (max-width: 740px) {
+  .pv-shortcut {
+    padding: 0 8px;
+  }
+  .pv-shortcut-body {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+}
