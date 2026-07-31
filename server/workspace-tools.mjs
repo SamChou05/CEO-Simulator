@@ -1,4 +1,5 @@
 import { reviewIntegration } from './integration-review.mjs'
+import { presentMessages } from './withdraw-message.mjs'
 import { assignmentVersion } from './assignment-version.mjs'
 import { delegatedWaits } from './delegation-scope.mjs'
 import { checkAlerts } from './checks/requirements.mjs'
@@ -86,6 +87,7 @@ export function presentProject({ calls, ...project }, modelDefaults, available) 
   const { peerGuards, peerGuardSequence, ...visible } = project
   return {
     ...visible,
+    messages: presentMessages(project),
     tasks: project.tasks.map((task) => {
       const { delegatedWait, ...row } = task
       row.assignmentVersion = assignmentVersion(task)

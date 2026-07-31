@@ -6,6 +6,8 @@ export function pendingAssignment(m: Message) {
 }
 
 const labels = {
+  queued: 'Queued',
+  withdrawn: 'Withdrawn',
   dismissed: 'Dismissed',
   failed: 'Failed',
   deferred: 'Next assignment',
@@ -15,9 +17,23 @@ const labels = {
 }
 
 export function deliveryState(m: Message) {
-  if (m.dismissed) return 'dismissed'
+  if (m.dismissed) return m.state === 'sent' && m.withdrawnAt != null ? 'withdrawn' : 'dismissed'
   if (m.failed) return 'failed'
-  return pendingAssignment(m) ? 'deferred' : m.state
+  if (pendingAssignment(m)) return 'deferred'
+  // A retry can look like a fresh send. Only the server can verify the
+  // complete delivery history and issue a first-dispatch version.
+  if (
+    m.state === 'sent' &&
+    m.canWithdraw === true &&
+    m.withdrawalVersion &&
+    (m.kind === 'message' || m.kind === 'handoff') &&
+    !m.defer &&
+    !m.attempt &&
+    !m.replyTo &&
+    !('resume' in m && m.resume)
+  )
+    return 'queued'
+  return m.state
 }
 
 export function deliveryLabel(m: Message): string {

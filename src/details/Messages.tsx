@@ -26,6 +26,8 @@ import { label as name, status } from '../model'
 import type { Message, Project } from '../types'
 import { holdsQuestion } from './StopReview'
 import { DeliveryReviews, RecipientQueue, ReplyReceipt } from './ReplyReceipt'
+import { Withdrawal } from './Withdrawal'
+import { deliveryState } from '../messageDelivery'
 import { messageLinks } from '../messageExchange'
 import { usePanel } from './context'
 import { submit, value, Rich, Head, Footer, Block } from './Panel'
@@ -236,7 +238,10 @@ export function MessageDetail({ m }: { m: Message }) {
   const sender = p.workers.find((w) => w.id === m.from)?.run
   const stopping = unsentQuestion(p, m) && sender?.task === m.task && !!sender?.stop
   const held = question && (stopping || p.issues.some((issue) => holdsQuestion(p, issue, m)))
-  const names = [held ? 'On hold' : 'Sent', 'Received', 'Acted on']
+  const delivery = deliveryState(m)
+  const queued = delivery === 'queued'
+  const withdrawn = delivery === 'withdrawn'
+  const names = [held ? 'On hold' : queued ? 'Queued' : 'Sent', 'Received', 'Acted on']
   const times = [m.at, m.receivedAt, m.actedAt]
   const current = ['sent', 'received', 'acted'].indexOf(m.state)
   return (
@@ -279,21 +284,33 @@ export function MessageDetail({ m }: { m: Message }) {
         ) : null}
         {m.files && <Block label="Relevant files" text={m.files} />}
         {m.remaining && <Block label="Remaining work" text={m.remaining} />}
-        <div className="rd-track">
-          {names.map((label, index) => (
-            <div key={label} data-reached={!held && index <= current}>
-              <span>{!held && index <= current ? <Check size={13} /> : <Clock3 size={13} />}</span>
-              {label}
-              <small>{time(times[index])}</small>
-            </div>
-          ))}
-        </div>
+        {withdrawn ? (
+          <div className="rd-box rd-tight" role="status">
+            <strong>Withdrawn · {date(m.withdrawnAt!)}</strong>
+            <span>
+              This {m.kind} was withdrawn before delivery to {name(p, m.to)}.
+            </span>
+          </div>
+        ) : (
+          <div className="rd-track">
+            {names.map((label, index) => (
+              <div key={label} data-reached={!held && index <= current}>
+                <span>
+                  {!held && !queued && index <= current ? <Check size={13} /> : <Clock3 size={13} />}
+                </span>
+                {label}
+                <small>{time(times[index])}</small>
+              </div>
+            ))}
+          </div>
+        )}
         {held && (
           <p className="rd-muted" role="status">
             Delivery is on hold while the sender’s stop is under review.
           </p>
         )}
         {!held && m !== links.question && links.paused && <RecipientQueue worker={links.paused} />}
+        {queued && <Withdrawal message={m} origin={origin} />}
         <DeferredReceipt
           p={p}
           message={m}
@@ -302,7 +319,7 @@ export function MessageDetail({ m }: { m: Message }) {
           dismiss={() => run('dismissDeferred', { id: m.id })}
         />
         <DeliveryReviews message={m} />
-        {m.dismissed ? (
+        {withdrawn ? null : m.dismissed ? (
           <div className="rd-muted">
             {question ? 'This question is no longer waiting for an answer.' : 'This delivery was dismissed.'}
             {m.dismissReason && ' ' + m.dismissReason}
@@ -369,7 +386,7 @@ export function MessageDetail({ m }: { m: Message }) {
           </form>
         ) : (
           <div className="rd-inline rd-wrap">
-            {!held && m.from && (!question || current !== 1) && (
+            {!held && !withdrawn && m.from && (!question || current !== 1) && (
               <button
                 className="rd-btn"
                 onClick={() => open({ kind: 'message', worker: m.to, source: m.from })}
