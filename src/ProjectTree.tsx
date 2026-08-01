@@ -24,6 +24,7 @@ import {
   UserRoundCog,
   type LucideIcon,
 } from 'lucide-react'
+import { ProjectGroups } from './ProjectGroups'
 import { Avatar } from './Avatar'
 import type { Go, Nav, Page } from './Work'
 import type { Project, Worker } from './types'
@@ -242,9 +243,12 @@ export function ProjectTree({ projects, current, page, go, nav, ui, active }: Pr
           <ChevronRight size={14} />
         </button>
       )}
-      {projects
-        .filter((p) => !p.demo || prefs.showDemo || current.demo)
-        .map((project) => {
+      <ProjectGroups
+        projects={projects.filter((p) => !p.demo || prefs.showDemo || current.demo)}
+        current={current}
+        ui={ui}
+      >
+        {(project) => {
           const v = prefs.projectViews[project.id] || {}
           const chosen = project.id === current.id
           const expanded = !v.collapsed && (!project.demo || current.demo)
@@ -362,7 +366,8 @@ export function ProjectTree({ projects, current, page, go, nav, ui, active }: Pr
               )}
             </div>
           )
-        })}
+        }}
+      </ProjectGroups>
       {menu && menuProject && (!menu.worker || menuWorker) && actions(menuProject, menuWorker)}
     </div>
   )

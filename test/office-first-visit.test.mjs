@@ -466,3 +466,143 @@ test('a first keyboard assignment survives dock, search and pane resizing', asyn
     await page.close()
   }
 })
+
+test('project groups stay local and cannot overwrite newer project defaults', async (t) => {
+  const open = await fixture(t)
+  if (!open) return
+  for (const width of [390, 1440]) {
+    await t.test(width + 'px', async () => {
+      const api = makeProject('Catalog', '/fixture/catalog', 'main')
+      const web = makeProject('Portal', '/fixture/portal', 'main')
+      const tools = makeProject('Toolbox', '/fixture/tools', 'main')
+      for (const p of [api, web]) {
+        p.workers.push({ id: p.id, name: p === api ? 'June' : 'Ari', role: 'Developer', skin: 1, chat: [] })
+        p.issues.push({ id: p.id, worker: p.id, kind: 'permission', title: 'Review files', at: Date.now() })
+      }
+      api.issues.push(
+        { ...api.issues[0], id: 'open' },
+        { ...api.issues[0], id: 'closed', closed: 'Resolved' },
+      )
+      const { page, actions, sidebar, publish } = await open(width, [api, web, tools])
+      const root = page.locator('.sidebar')
+      const panel = page.getByRole('dialog', { name: 'Settings' })
+      const button = (name, within = page) => within.getByRole('button', { name, exact: true })
+      const activate = (el) => (width === 390 ? el.tap() : el.press('Enter'))
+      const settings = async (p) => {
+        await sidebar()
+        await activate(button('Options for project ' + p.name, root))
+        await activate(page.getByRole('menuitem', { name: 'Project settings' }))
+        await panel.getByText(p.cwd, { exact: true }).waitFor()
+      }
+      const input = panel.getByLabel('Project group', { exact: true })
+      const limit = panel.getByLabel('Team size limit')
+      const limitInView = () =>
+        limit.evaluate((el) => {
+          const box = el.getBoundingClientRect()
+          return (
+            document.activeElement === el &&
+            document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === el
+          )
+        })
+      const reload = button('Reload defaults', panel)
+      const submit = button('Save settings', panel)
+      const save = async () => {
+        assert.ok(await submit.isEnabled())
+        await activate(submit)
+        await panel.waitFor({ state: 'detached' })
+        assert.deepEqual(actions, [])
+        await sidebar()
+      }
+      const collapse = (name) => button('Collapse project group ' + name, root)
+      const expand = (name) => button('Expand project group ' + name, root)
+      const groups = root.getByRole('button', { name: /^(Collapse|Expand) project group / })
+      const names = () => root.locator('.project-name strong:visible').allTextContents()
+      await sidebar()
+      assert.equal(await groups.count(), 0)
+      assert.deepEqual(await names(), ['Catalog', 'Portal', 'Toolbox'])
+
+      // The form mixes local preferences with defaults shared by all tabs.
+      await settings(api)
+      await input.fill('Studio')
+      await limit.fill('8')
+      api.workerLimit = 4
+      await publish()
+      await reload.waitFor()
+      assert.ok(await submit.isDisabled())
+      assert.equal(await limit.inputValue(), '8')
+      assert.ok(await limitInView(), 'The conflict notice must not hide the focused field')
+      await activate(reload)
+      assert.ok(await limitInView(), 'Reload defaults must restore focus to the field')
+      assert.equal(await limit.inputValue(), '4')
+      assert.equal(await input.inputValue(), 'Studio')
+      await save()
+
+      // An external update alone must never turn a local change into a limits request.
+      await settings(web)
+      await input.fill('Studio')
+      web.workerLimit = 6
+      await publish()
+      await reload.waitFor()
+      await save()
+      await settings(tools)
+      await panel.getByRole('switch', { name: 'Pin project' }).check()
+      await save()
+      const pinned = root.locator('.project-name').filter({ hasText: 'Toolbox' })
+      assert.ok((await pinned.boundingBox()).y < (await collapse('Studio').boundingBox()).y)
+      await activate(collapse('Studio'))
+      const folded = expand('Studio')
+      await folded.waitFor()
+      assert.equal(await folded.getAttribute('aria-expanded'), 'false')
+      assert.deepEqual(await names(), ['Toolbox'])
+      await folded.getByText('2', { exact: true }).waitFor()
+      await folded.getByText('3', { exact: true }).waitFor()
+      assert.match(await folded.getAttribute('aria-description'), /2 projects.*3 open issues/)
+      api.issues[0].closed = 'Resolved'
+      api.issues[1].closed = 'Resolved'
+      await publish()
+      await folded.getByText('1', { exact: true }).waitFor()
+      await page.reload()
+      await publish()
+      await sidebar()
+      await folded.waitFor()
+      assert.deepEqual(await names(), ['Toolbox'])
+
+      await page.keyboard.press('ControlOrMeta+k')
+      const palette = page.getByRole('dialog', { name: 'Quick search' })
+      await button('Projects', palette).press('Enter')
+      await palette.getByRole('combobox').fill('Studio')
+      const results = palette.getByRole('option')
+      await results.filter({ hasText: 'Toolbox' }).waitFor({ state: 'detached' })
+      await results.filter({ hasText: 'Portal' }).waitFor()
+      assert.deepEqual((await results.locator('strong').allTextContents()).sort(), ['Catalog', 'Portal'])
+      await activate(results.filter({ hasText: 'Portal' }))
+      await page.locator('header h1').filter({ hasText: 'Portal' }).waitFor()
+      await sidebar()
+      await collapse('Studio').waitFor()
+      assert.equal(await collapse('Studio').getAttribute('aria-expanded'), 'true')
+      await settings(web)
+      assert.equal(await limit.inputValue(), '6')
+      assert.equal(await input.inputValue(), 'Studio')
+      await input.fill('')
+      await save()
+      await activate(collapse('Studio'))
+      await folded.waitFor()
+      assert.deepEqual(await names(), ['Toolbox', 'Portal'])
+      await activate(folded)
+      await settings(api)
+      await input.fill('__proto__')
+      await save()
+      assert.equal(await collapse('Studio').count(), 0)
+      await activate(collapse('__proto__'))
+      await expand('__proto__').waitFor()
+      assert.deepEqual(await names(), ['Toolbox', 'Portal'])
+      await activate(expand('__proto__'))
+      await settings(api)
+      await input.fill('')
+      await save()
+      assert.equal(await groups.count(), 0)
+      assert.deepEqual(await names(), ['Toolbox', 'Catalog', 'Portal'])
+      await page.close()
+    })
+  }
+})

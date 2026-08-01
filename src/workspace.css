@@ -921,3 +921,15 @@ main {
 .pref-content .connection-details summary {
   cursor: pointer;
 }
+.pref-actions:has(.pref-stale) {
+  flex-wrap: wrap;
+}
+.pref-stale {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-basis: 100%;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--secondary);
+}

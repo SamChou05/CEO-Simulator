@@ -130,7 +130,7 @@ function search(
       key: p.id,
       group: 'Projects',
       title: p.name,
-      detail: p.demo ? 'Example project' : p.cwd || p.branch,
+      detail: [view?.group, p.demo ? 'Example project' : p.cwd || p.branch].filter(Boolean).join(' · '),
       action: () => jump(p),
       icon: Folder,
       pin: view?.pin,

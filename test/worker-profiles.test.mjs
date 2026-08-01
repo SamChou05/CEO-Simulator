@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import test from 'node:test'
+import { projectDefaults } from '../server/project-defaults.mjs'
 import { Coordinator } from '../server/coordinator.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
 
@@ -127,4 +128,34 @@ test('a delayed rename cannot undo an opt-out, including when an older editor om
     else await pending
     assert.equal(saved().workers[0].receiveDelegation, false)
   }
+})
+
+test('saving defaults requires the reviewed project settings even when another tab changes only one field', async (t) => {
+  const { saved, limits, worker } = fixture(t)
+  await limits({ model: 'First', effort: 'low', defaultReview: true, isolated: true })
+  const reviewed = projectDefaults(saved())
+  await worker({ name: 'Other progress', isolated: false })
+  const key = id()
+  const save = { key, expectedDefaults: reviewed, workerLimit: 8, model: 'Project', effort: 'high' }
+  await limits(save)
+  const updated = projectDefaults(saved())
+  assert.deepEqual(updated, { ...reviewed, workerLimit: 8, model: 'Project', effort: 'high' })
+  await limits({ workerLimit: 1, expectedDefaults: updated })
+  await limits(save)
+  assert.equal(saved().workerLimit, 1)
+  const current = projectDefaults(saved())
+  for (const stale of [
+    null,
+    {},
+    updated,
+    { ...current, model: 'First' },
+    { ...current, effort: '' },
+    { ...current, isolated: false },
+    { ...current, defaultReview: false },
+  ]) {
+    await assert.rejects(limits({ expectedDefaults: stale, workerLimit: 4 }), /defaults changed/)
+    assert.deepEqual(projectDefaults(saved()), current)
+  }
+  await limits({ expectedDefaults: current, workerLimit: 0 })
+  assert.equal(saved().workerLimit, 0)
 })

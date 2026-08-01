@@ -5,6 +5,7 @@ import { QuestionTurns } from './question-turns.mjs'
 import { brief, briefReceipt, updateBrief } from './project-brief.mjs'
 import { checkResultUpdate, editFields, newTask } from './assignments.mjs'
 import { moveQueued } from './queue-order.mjs'
+import { matchesDefaults } from './project-defaults.mjs'
 import { verifyFinding } from './finding-evidence.mjs'
 import { withdrawMessage } from './withdraw-message.mjs'
 import { sendResult } from './send-result.mjs'
@@ -1933,6 +1934,10 @@ export class Coordinator {
         this.pump(p)
         return
       case 'limits':
+        check(
+          a.expectedDefaults === undefined || matchesDefaults(p, a.expectedDefaults),
+          'Project defaults changed. Reload the current defaults before saving.',
+        )
         check(Number.isSafeInteger(a.workerLimit) && a.workerLimit >= 0, 'Enter a nonnegative worker limit')
         Object.assign(p, projectPreferences(p, a, this.modelCatalog()))
         if (a.isolated !== undefined) p.isolated = !p.demo && !!a.isolated
