@@ -148,3 +148,20 @@ test('one reviewed reference can include merge status, failed checks and current
   assert.match(text, /Check focus\./)
   assert.ok(!JSON.stringify(refreshWatch(watch, item)).includes('candidate'))
 })
+
+test('a repair reference identifies its base and can be reviewed again for a different failing head', () => {
+  const item = { ...failed, base: 'main' }
+  const first = changed(item)
+  assert.equal(first.legacyText, changed(failed).text)
+  assert.notEqual(first.text, changed({ ...item, base: 'other' }).text)
+  const acknowledged = acknowledgeWatch(refreshWatch(watch, item))
+  const noise = { ...item, checks: [...failed.checks, { name: 'Optional', state: 'SUCCESS' }] }
+  assert.equal(observedFollowUp(noise, refreshWatch(acknowledged, noise)), undefined)
+  const retry = { ...item, oid: 'b'.repeat(40), checks: [{ name: 'Packaging', state: 'FAILURE' }] }
+  const next = observedFollowUp(retry, refreshWatch(acknowledged, retry))
+  assert.match(next.text, /Packaging/)
+  assert.match(next.text, /Checks at this head · Failed/)
+  assert.match(next.text, /Head · aaaaaaaa → bbbbbbbb/)
+  assert.doesNotMatch(next.text, /Lint|Passed → Failed/)
+  assert.equal(observedFollowUp(retry, acknowledged), undefined)
+})

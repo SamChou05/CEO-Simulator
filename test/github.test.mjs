@@ -106,6 +106,7 @@ test('GitHub reads only the project origin and combines open issues and PRs in u
     assert.equal(pull.draft, true)
     assert.equal(pull.head, 'fix/empty')
     assert.equal(pull.base, 'main')
+    assert.equal(pull.oid, oid)
     assert.equal(pull.mergeState, 'DIRTY')
     assert.equal(pull.reviewDecision, 'CHANGES_REQUESTED')
     assert.equal(pull.checksState, 'FAILURE')

@@ -116,8 +116,8 @@ function itemFor(repo, kind, node, detail) {
   const commit = nodes(node.commits)[0]?.commit
   const rollup = validOid(oid) && commit?.oid === oid ? commit.statusCheckRollup : null
   item.checksState = enumValue(rollup?.state)
-  if (!detail) return item
   if (validOid(oid)) item.oid = oid
+  if (!detail) return item
   const statuses = nodes(rollup?.contexts)
   const feedback = nodes(node.reviews)
   item.checks = statuses.slice(0, checks).map((run) => ({

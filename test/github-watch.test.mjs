@@ -151,3 +151,22 @@ test('storage decoder discards invalid or repeated rows, unexpected text and ove
   const many = Array.from({ length: watchLimit + 1 }, (_, i) => ({ ...watch, number: i + 1 }))
   assert.deepEqual(decodeWatches(JSON.stringify(many)), many.slice(0, watchLimit))
 })
+
+test('manual list reads bind the rollup to its head and detect retargets without storing branch text', () => {
+  const original = { ...pr, base: 'private-base' }
+  const watch = startWatch(original, 'ari')
+  const next = { ...summary, base: original.base, oid: 'b'.repeat(40) }
+  const updated = refreshWatch(watch, next)
+  assert.deepEqual(changes(updated), ['Head · aaaaaaaa → bbbbbbbb'])
+  assert.equal(updated.current.checksHash, undefined)
+  assert.equal(updated.current.reviewsHash, undefined)
+  const retargeted = refreshWatch(updated, { ...next, base: 'release-private' })
+  assert.match(changes(retargeted).join(' '), /Base branch changed/)
+  assert.doesNotMatch(JSON.stringify(retargeted), /private/)
+  const [saved] = decodeWatches(JSON.stringify([retargeted]))
+  assert.deepEqual(saved, retargeted)
+  const read = { ...pr, ...next, base: 'release-private' }
+  assert.deepEqual(changes(refreshWatch(acknowledgeWatch(saved), read)), [])
+  // A legacy record lacks the fingerprint. A first observation only seeds it.
+  assert.deepEqual(changes(refreshWatch(startWatch(pr, 'ari'), original)), [])
+})

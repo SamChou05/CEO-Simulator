@@ -12,7 +12,7 @@ import {
 } from 'lucide-react'
 import type { Action, DetailProps } from '../types'
 import Navigator, { type FileEntry } from './Navigator'
-import RepositorySearch, { type SearchHit } from './RepositorySearch'
+import RepositorySearch, { type SearchHit, type SearchOptions } from './RepositorySearch'
 import Source from './Source'
 import { ExcerptBar, ExcerptReview } from './ExcerptReview'
 import { combine, unchanged, type Preview, type Selection } from './excerpts'
@@ -134,6 +134,7 @@ function Checkout({
   const [filter, setFilter] = useState('')
   const [selection, setSelection] = useState(panel.file)
   const [searching, setSearching] = useState(false)
+  const [search, setSearch] = useState<SearchOptions>({ query: '', scope: '', caseSensitive: false })
   const [hit, setHit] = useState<SearchHit>()
   const [readVersion, setReadVersion] = useState(0)
   const [pending, setPending] = useState<Selection>()
@@ -365,8 +366,16 @@ function Checkout({
               setFilter={setFilter}
               path={path}
               select={select}
+              searchHere={(folder) => {
+                setSearch({ ...search, scope: folder + '/' })
+                openSearch()
+              }}
             />
             <RepositorySearch
+              key={JSON.stringify([branch, selected?.branch, p.branch])}
+              active={searching && !reviewing}
+              options={search}
+              change={setSearch}
               act={act}
               worker={worker}
               field={searchField}

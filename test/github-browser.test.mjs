@@ -781,3 +781,116 @@ test('GitHub modal reads on demand, filters locally and hands off exactly the pr
   await press('Close GitHub')
   assert.equal(calls.length, 9)
 })
+
+test('a completed repair keeps its original evidence separate from manually refreshed PR checks', async (t) => {
+  const page = await offlinePage(t)
+  if (!page) return
+  await page.setViewportSize({ width: 390, height: 844 })
+  const link = { repo, kind: 'pr', number: pullRequest.number }
+  const store = new Store(':memory:')
+  t.after(() => store.close())
+  store.save({
+    ...makeProject(project.name, project.cwd, 'main'),
+    ...project,
+    paused: true,
+    workers: project.workers.map((worker) => ({ ...worker, chat: [] })),
+  })
+  const relay = new Coordinator(store, new EventEmitter())
+  const render = () =>
+    page.evaluate(([p, link]) => window.show(p, link), [relay.snapshot().projects[0], link])
+  const pr = structuredClone(pullRequest)
+  const commit = pr.commits.nodes[0].commit
+  const checks = commit.statusCheckRollup
+  const update = (head, state) => {
+    pr.headRefOid = commit.oid = head.repeat(40)
+    checks.state = checks.contexts.nodes[0].conclusion = state
+  }
+  const reads = []
+  await page.exposeFunction('read', (action) => {
+    reads.push(action)
+    return githubAction(project, action, async (file, args) => {
+      if (file === 'git')
+        return { stdout: args.includes('rev-parse') ? project.cwd : 'git@github.com:' + repo }
+      assert.equal(file, 'gh')
+      assert.ok(args.some((arg) => arg.startsWith('query=query ')))
+      const repository = { nameWithOwner: repo, pullRequest: pr }
+      return { stdout: JSON.stringify({ data: { repository } }) }
+    })
+  })
+  await page.exposeFunction('assign', (type, data) =>
+    relay.action({ ...data, type, project: project.id, key: id() }),
+  )
+  const button = (name) => page.getByRole('button', { name, exact: true })
+  const press = (name) => button(name).click()
+  await mount(page)
+  update('a', 'SUCCESS')
+  await render()
+  await press('Track locally')
+  update('b', 'FAILURE')
+  await press('Refresh from GitHub')
+  await press('Review follow-up')
+  await press('Refresh & draft')
+  const reference = await page.locator('[name=evidence]').inputValue()
+  assert.match(reference, /Smoke test/)
+  await page.locator('[name=title]').fill('Repair focus test')
+  await press('Assign task')
+  await button('Back to task').waitFor()
+  const [p] = relay.projects
+  const [task] = p.tasks
+  assert.deepEqual(task.github, link)
+  assert.equal(task.worker, 'second')
+  assert.equal(task.context, '')
+  task.status = 'working'
+  await render()
+  await page.locator('.gh-related-status').filter({ hasText: 'Working' }).waitFor()
+  relay.complete(p, p.workers[1], task, 'Repaired locally. Review the patch.')
+  await render()
+  await page.locator('.gh-related-status').filter({ hasText: 'Completed' }).waitFor()
+  assert.equal(reads.length, 3)
+  assert.match(await page.locator('.gh-summary').innerText(), /A linked task completed/)
+  assert.ok(reference.includes('"base": "main"'))
+  await page.getByRole('button', { name: /Repair focus test/ }).click()
+  await page.getByText('Repaired locally. Review the patch.').waitFor()
+  await press('Close')
+  await press('Refresh checks')
+  await press('Review follow-up')
+  await page.getByText(/A linked task already has this reference/).waitFor()
+  await button('Refresh & draft separate task').waitFor()
+  await press('Cancel')
+
+  // Older repair references omitted the base. Preserve the warning without
+  // assuming that an unknown historical target matches today's base.
+  const legacy = relay.snapshot().projects[0]
+  const evidence = { ...task.evidence, text: reference.replace('  "base": "main",\n', '') }
+  await page.evaluate(
+    ([p, link]) => window.show(p, link),
+    [{ ...legacy, tasks: [{ ...task, evidence }] }, link],
+  )
+  await press('Review follow-up')
+  await page.getByText(/matching evidence without a recorded base branch/).waitFor()
+  await button('Refresh & draft separate task').waitFor()
+  await press('Cancel')
+  await render()
+
+  update('c', 'SUCCESS')
+  pr.baseRefName = 'release'
+  await press('Refresh checks')
+  const snapshot = page.getByRole('region', { name: 'GitHub check snapshot' })
+  await snapshot.getByText(/Passed.*cccccccc/).waitFor()
+  assert.match(await snapshot.innerText(), /Previous read · Failed.*bbbbbbbb/)
+  assert.match(await snapshot.innerText(), /Latest read · Passed.*cccccccc/)
+  assert.doesNotMatch(await snapshot.innerText(), /A linked task completed/)
+  assert.ok(await snapshot.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+  assert.match(await page.locator('.gh-changed').innerText(), /Base branch changed/)
+  assert.equal(await button('Review follow-up').count(), 0)
+  assert.equal(task.evidence.text, reference)
+  assert.equal(p.tasks.length, 1)
+  assert.equal(reads.length, 5)
+  assert.equal(await page.evaluate(() => window.sent.length), 1)
+  assert.doesNotMatch(
+    await page.evaluate(() => JSON.stringify(localStorage)),
+    /Repaired locally|Smoke test|release/,
+  )
+  await press('Acknowledge')
+  assert.equal(reads.length, 5)
+})

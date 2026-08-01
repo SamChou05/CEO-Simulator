@@ -1,6 +1,7 @@
 import { excerpt } from './excerpt.mjs'
 import { examples } from './demo.mjs'
 import { readPreview } from './preview.mjs'
+import { pages, stale } from './pages.mjs'
 
 const hitLimit = 100
 const fileLimit = 750
@@ -21,15 +22,16 @@ export function literalPattern(query, caseSensitive = false) {
   return new RegExp(query.replace(/[.*+?^$()|[\]{}\\]/g, '\\$&'), caseSensitive ? 'gu' : 'giu')
 }
 
-function collect(path, { text, truncated }, pattern, matches) {
+function collect(path, { text, truncated }, pattern, matches, resume) {
   // Skip straight to a hit, then advance both cursors past its line. Even a
   // preview with 250,000 blank lines needs no array of lines or occurrences.
   const newline = /\r\n?|\n/g
-  let line = 1
-  let start = 0
-  pattern.lastIndex = 0
+  let line = resume?.line ?? 1
+  let start = resume?.start ?? 0
+  newline.lastIndex = start
+  pattern.lastIndex = start
   for (let hit; (hit = pattern.exec(text));) {
-    if (matches.length === hitLimit) return false
+    if (matches.length === hitLimit) return { line, start, text }
     let next = newline.exec(text)
     while (next && next.index < hit.index) {
       line++
@@ -49,32 +51,39 @@ function collect(path, { text, truncated }, pattern, matches) {
     start = newline.lastIndex
     pattern.lastIndex = start
   }
-  return true
 }
 
-export async function searchFiles(cwd, { entries, omitted }, pattern) {
+export async function searchFiles(cwd, { entries, omitted }, pattern, binding, cursor) {
   const matches = []
   const paths = [...entries.keys()].sort()
+  const page = pages(paths, [binding, pattern.source, pattern.flags], cursor)
   const reasons = new Set()
   if (omitted) reasons.add(unavailable)
   const budget = { remaining: byteLimit }
   let scanned = 0
+  let nextCursor
   // Read one verified descriptor at a time, in deterministic path order.
   // Attempted files count against the cap even if no text can be returned.
-  for (const [index, path] of paths.entries()) {
-    if (index === fileLimit) {
+  for (let index = page.index; index < paths.length; index++) {
+    if (index - page.index === fileLimit) {
       reasons.add('750 file limit reached.')
+      nextCursor = page.next(index)
       break
     }
+    const path = paths[index]
+    const resume = index === page.index && page.resume
     let file
     try {
       file = cwd ? await readPreview(cwd, path, budget) : { text: examples.get(path) }
     } catch {
+      if (resume) throw new Error(stale)
       reasons.add(unavailable)
       continue
     }
+    if (resume && !resume.unchanged(file)) throw new Error(stale)
     if (!file) {
       reasons.add('8 MiB read limit reached.')
+      nextCursor = page.next(index)
       break
     }
     if (file.binary) {
@@ -83,11 +92,23 @@ export async function searchFiles(cwd, { entries, omitted }, pattern) {
     }
     if (file.truncated) reasons.add('Large files limited to 256 KiB.')
     scanned++
-    if (!collect(path, file, pattern, matches) || (matches.length === hitLimit && index + 1 < paths.length)) {
+    const more = collect(path, file, pattern, matches, resume)
+    if (more || (matches.length === hitLimit && index + 1 < paths.length)) {
       reasons.add('100 matching lines reached.')
+      nextCursor = more ? page.next(index, more) : page.next(index + 1)
       break
     }
   }
-  const skipped = omitted + entries.size - scanned
-  return { matches, scanned, skipped, partial: reasons.size > 0, reasons: [...reasons] }
+  const skipped = omitted + paths.length - page.index - scanned
+  // Going back to page one must still verify the original checkout and scope.
+  const firstCursor = nextCursor && !cursor ? page.next(0) : undefined
+  return {
+    matches,
+    scanned,
+    skipped,
+    partial: reasons.size > 0,
+    reasons: [...reasons],
+    firstCursor,
+    nextCursor,
+  }
 }
