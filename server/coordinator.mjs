@@ -37,7 +37,6 @@ import {
 import { addChat, addReply, conversation, receiptBatches, reconcileChat } from './conversation.mjs'
 import { resolveGroup } from './decisions.mjs'
 import {
-  blockedByQuestion,
   deliveryBatch,
   includesDelivery,
   nextDelivery,
@@ -63,13 +62,8 @@ import {
   waitForChildren,
   waiting,
 } from './scheduling.mjs'
-import {
-  cancelledPrerequisite,
-  delegatedWait,
-  editingPeer,
-  overlapOwner,
-  pathList,
-} from './delegation-scope.mjs'
+import { delegatedWait, editingPeer, pathList } from './delegation-scope.mjs'
+import { dispatchHead } from './queue-head.mjs'
 import { resolveTurnSettings } from './turn-settings.mjs'
 import {
   applyTaskStop,
@@ -604,67 +598,15 @@ export class Coordinator {
         for (const note of sent(p, w.id).reverse()) if (!note.defer) this.received(p, w, note)
       }
       if (active(p, w.id)) continue
-      // Escalate a cancelled prerequisite without interrupting unrelated work.
-      const stuck = p.tasks.find((x) => x.worker === w.id && cancelledPrerequisite(x, (key) => task(p, key)))
-      if (stuck && !m) {
-        const cancelled = stuck.deps
-          .map((k) => task(p, k))
-          .filter((d) => d.status === 'cancelled' && d.parent !== stuck.id)
-        const issue = {
-          id: id(),
-          kind: 'dependency',
-          worker: w.id,
-          task: stuck.id,
-          at: Date.now(),
-          title: 'A prerequisite was cancelled',
-          reason:
-            '“' +
-            short(stuck.title) +
-            '” requires ' +
-            cancelled.map((x) => '“' + short(x.title) + '”').join(', ') +
-            '. Edit the task to replace the dependency, proceed without it, or cancel this assignment.',
-        }
-        p.issues.unshift(issue)
-        this.log(p, w.id, 'issue', issue.title, issue.id)
+      const head = dispatchHead(p, w, m, this.client.online && this.client.signedIn)
+      if (!head) continue
+      const { task: t, delivery, issue } = head
+      if (issue) {
+        if (issue.kind === 'overlap') t.status = 'blocked'
+        const i = { id: id(), worker: w.id, task: t.id, at: Date.now(), ...issue }
+        p.issues.unshift(i)
+        this.log(p, w.id, 'issue', i.title, i.id)
         continue
-      }
-      const delivery = p.demo ? undefined : m
-      // A reply can restart a task whose files have changed owners while it
-      // waited. Apply the same checks to the assignment that will actually run.
-      const t = delivery
-        ? delivery.resume && task(p, delivery.resume)
-        : p.tasks.find((x) => x.worker === w.id && x.status === 'queued')
-      if (!delivery && (!t || blockedByQuestion(p, t))) continue
-      if (!p.demo && (!this.client.online || !this.client.signedIn)) continue
-      if (t?.files) {
-        if (delegatedWait(p, w, t)) continue
-        const other = overlapOwner(p, w, t)
-        // Verification reserves a scope before the turn starts. Leave the
-        // other task queued until the check confirms or releases ownership.
-        if (other?.status === 'waiting') continue
-        if (other) {
-          t.status = 'blocked'
-          const i = {
-            id: id(),
-            worker: w.id,
-            task: t.id,
-            kind: 'overlap',
-            at: Date.now(),
-            title: 'Overlapping file ownership',
-            reason:
-              nameOf(p, other.worker) +
-              ' is working on ' +
-              other.files +
-              '. This task targets ' +
-              t.files +
-              '.',
-            other: other.id,
-            recommendation: 'Wait for ' + nameOf(p, other.worker) + ' to finish.',
-          }
-          p.issues.unshift(i)
-          this.log(p, w.id, 'issue', i.title, i.id)
-          continue
-        }
       }
       const hold = usageGate(p, w, t, delivery)
       if (hold) {

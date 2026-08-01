@@ -3,7 +3,7 @@ import { ArrowRight, Check, ChevronRight, Inbox, Lightbulb, Send, ShieldQuestion
 import { DecisionRequirements } from '../decision-gates'
 import { OpenWorker, Checkout } from './AgentRows'
 import { RecoveryOption } from './RecoveryOption'
-import { HeldQuestions, liveStop, StopOutcome, StopReview } from './StopReview'
+import { HeldQuestions, holdsQuestion, liveStop, StopOutcome, StopReview } from './StopReview'
 import { AttemptHistory } from '../TaskEvidence'
 import { by as byId, label as name } from '../model'
 import type { Issue } from '../types'
@@ -133,7 +133,23 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
           ))}
         {!closedStop &&
           i.reason &&
-          (permission ? <code className="rd-copy">{i.reason}</code> : <p className="rd-copy">{i.reason}</p>)}
+          (!i.closed && i.stop?.active ? (
+            <details className="rd-output">
+              <summary>
+                Original request ·{' '}
+                {i.stop.move
+                  ? 'Reassign to ' + (byId(p, i.stop.move)?.name || 'another agent')
+                  : i.stop.kind === 'cancel'
+                    ? 'Cancel task'
+                    : 'Interrupt'}
+              </summary>
+              <p className="rd-copy">{i.reason}</p>
+            </details>
+          ) : permission ? (
+            <code className="rd-copy">{i.reason}</code>
+          ) : (
+            <p className="rd-copy">{i.reason}</p>
+          ))}
         {(t || affected.length > 0) && (
           <div className="rd-stack rd-tight">
             <span className="rd-name">Affected work</span>
@@ -346,9 +362,12 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
         ) : (
           <div className="rd-inline rd-wrap">
             {i.stop && (
-              <p className="rd-muted">
-                Dismiss and Resume can both start queued work for {name(p, i.worker)}. Verify the turn has
-                stopped first.
+              <p className="rd-muted" style={{ flexBasis: '100%' }}>
+                Dismiss and Resume can both start queued work for {name(p, i.worker)}.
+                {i.stop.active
+                  ? p.messages.some((m) => holdsQuestion(p, i, m)) &&
+                    ' Resume releases held questions. Dismiss retires them.'
+                  : ' Verify the turn has stopped first.'}
               </p>
             )}
             <button

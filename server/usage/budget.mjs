@@ -1,5 +1,5 @@
-import { blockedByQuestion, nextDelivery } from '../delivery.mjs'
-import { delegatedWait } from '../delegation-scope.mjs'
+import { nextDelivery } from '../delivery.mjs'
+import { queueHead } from '../queue-head.mjs'
 import { hasUsageLimits, increaseMission, missionForRoot } from './missions.mjs'
 
 // Prefix keys because task and message IDs are user-supplied and may coincide.
@@ -182,13 +182,9 @@ export function usageWaits(p) {
       continue
     const m = p.demo ? undefined : nextDelivery(p, w.id)
     if (m?.id !== saved.message) continue
-    const t = saved.task && p.tasks.find((x) => x.id === saved.task)
-    if (saved.task && (t?.worker !== w.id || t.status !== 'queued')) continue
-    if (!m && (!t || blockedByQuestion(p, t))) continue
-    if (!m && p.tasks.find((x) => x.worker === w.id && x.status === 'queued') !== t) continue
-    // File ownership takes precedence over a denial from an earlier pump.
-    if (delegatedWait(p, w, t)) continue
-    const wait = currentWait(p, w, t, m)
+    const head = queueHead(p, w, m)
+    if (!head || head.task?.id !== saved.task) continue
+    const wait = currentWait(p, w, head.task, head.delivery)
     if (wait && (wait.workRoot ?? wait.root) === (saved.workRoot ?? saved.root)) waits.push(wait)
   }
   return waits

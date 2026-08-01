@@ -9,11 +9,12 @@ import {
   LoaderCircle,
   RefreshCw,
 } from 'lucide-react'
-import type { Action, Attempt } from '../types'
+import type { Action, Attempt, Issue } from '../types'
 import './recovery.css'
 
 type Props = {
   onHold?: (hold: boolean) => void
+  stop?: Issue['stop']
   act: Action
   worker: string
   attempt: Attempt
@@ -52,12 +53,26 @@ function date(at: number) {
   })
 }
 
-function Check({ act, worker, attempt, task, message, onHold }: Props) {
-  const [report, setReport] = useState<Report>()
+export function PreviousActivity({ unavailable, again }: { unavailable?: boolean; again?: boolean }) {
+  return (
+    <p role="status">
+      <strong>Codex previously reported this thread as active.</strong>{' '}
+      {unavailable ? 'Inspect the original thread in Codex. ' : !again && 'Use “Check turn” for an update. '}
+      Resume and Dismiss require an idle thread and a confirmed end to this turn.
+    </p>
+  )
+}
+
+function Check({ act, worker, attempt, task, message, onHold, stop }: Props) {
+  const [latest, setLatest] = useState<{ report: Report; afterActivity: boolean }>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  // A stop review can release queued work even when the user dismisses it.
-  const hold = busy || report?.state === 'active' || !!report?.threadActive
+  const active = latest?.report.state === 'active' || !!latest?.report.threadActive
+  // The first active observation from another tab supersedes earlier history.
+  // A subsequent Check turn can report an end without clearing the server hold.
+  const report = stop?.active && !latest?.afterActivity && !active ? undefined : latest?.report
+  const previous = stop?.active && !active && (!report || report.state === 'unknown')
+  const hold = busy || active
   useLayoutEffect(() => {
     onHold?.(hold)
     return () => onHold?.(false)
@@ -65,7 +80,7 @@ function Check({ act, worker, attempt, task, message, onHold }: Props) {
   async function check() {
     if (busy) return
     setBusy(true)
-    setReport(undefined)
+    setLatest(undefined)
     setError('')
     try {
       const result: Report = await act('readRecovery', {
@@ -75,7 +90,7 @@ function Check({ act, worker, attempt, task, message, onHold }: Props) {
       })
       if (result?.attempt !== attempt.id || result.turn !== attempt.turn)
         throw new Error('The recorded turn changed. Reopen the assignment to check it.')
-      setReport(result)
+      setLatest({ report: result, afterActivity: !!stop?.active })
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not check the turn. Try again.')
     } finally {
@@ -104,6 +119,7 @@ function Check({ act, worker, attempt, task, message, onHold }: Props) {
           {busy ? 'Checking…' : report || error ? 'Check again' : 'Check turn'}
         </button>
       </div>
+      {previous && <PreviousActivity again={busy || !!report || !!error} />}
       {error ? (
         <p role="alert" className="rd-warn">
           {error}
@@ -111,8 +127,17 @@ function Check({ act, worker, attempt, task, message, onHold }: Props) {
       ) : report ? (
         <>
           <p>{report.summary}</p>
-          {report.threadActive && report.state !== 'active' && (
+          {active && stop && (
+            <p className="rd-name">
+              {report.state !== 'active' && 'The thread was active at this check. '}
+              Check again after it stops to use Resume or Dismiss.
+            </p>
+          )}
+          {!stop && report.threadActive && report.state !== 'active' && (
             <p className="rd-name">This thread is active. Wait for it to stop before retrying.</p>
+          )}
+          {stop?.active && !active && !previous && (
+            <p>Relay rechecks that the thread is idle and this turn has ended before Resume or Dismiss.</p>
           )}
           {report.reply && (
             <div className="recovery-reply" role="region" aria-label="Last Codex reply" tabIndex={0}>
@@ -140,7 +165,7 @@ function Check({ act, worker, attempt, task, message, onHold }: Props) {
           </span>
         </>
       ) : (
-        <p className="rd-muted">Read the last turn’s status without restarting work.</p>
+        !previous && <p className="rd-muted">Read the last turn’s status without restarting work.</p>
       )}
     </section>
   )
@@ -148,6 +173,7 @@ function Check({ act, worker, attempt, task, message, onHold }: Props) {
 
 export default function Recovery(props: Props) {
   const { worker, attempt, task, message } = props
+  if (!attempt.turn && props.stop?.active) return <PreviousActivity unavailable />
   if (!attempt.turn)
     return (
       <p className="rd-inline rd-muted">
