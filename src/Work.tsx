@@ -3,7 +3,7 @@ import { arrange, type WorkspacePrefs, type ViewFilters } from './preferences'
 import { RunPicker } from './missions/RunPicker'
 import { runSelection, type RunRef } from './missions/runSelection'
 import { missionWork, type MissionScope } from './missions/scope'
-import { activityRows, taskRows, messageRows, matchQuery, type TaskRow } from './work/projection'
+import { activityRows, taskResults, messageRows, matchQuery, type TaskRow } from './work/projection'
 import { taskContext, type TaskContext } from './work/tasks'
 import { agentFilter } from './AgentFilter'
 import { SavedViews } from './SavedViews'
@@ -32,6 +32,7 @@ import { Avatar } from './Avatar'
 import { Pill } from './Office'
 import { deliveryLabel, deliveryState } from './messageDelivery'
 import './message-exchange.css'
+import './work/task-reviews.css'
 import { useUnreadReplies } from './office/unread'
 import { EventRow, Face } from './EventRow'
 import { Overview } from './overview/Overview'
@@ -619,10 +620,42 @@ export function Work({
           </button>
         ))
     const projection = { query, filter, matchesAgent, selectedRuns }
-    if (page === 'tasks')
-      return taskRows(set, projection).map((row) => (
+    if (page === 'tasks') {
+      const { rows, reviews } = taskResults(set, projection)
+      const items = rows.map((row) => (
         <TaskItem key={JSON.stringify([row.p.id, row.t.id])} {...row} go={go} />
       ))
+      if (reviews.length)
+        items.push(
+          <section key="reviews" className="task-reviews" aria-label="Prerequisite reviews">
+            <div className="task-reviews-head">
+              <strong>Prerequisite reviews</strong>
+              <small>
+                {!rows.length && 'No matching tasks need a direct response. '}
+                These requests come from outside the selected missions.
+              </small>
+            </div>
+            {reviews.map(({ p, key, prerequisite, issue, action, affected }) => (
+              <button key={key} className="record" onClick={() => go(action.panel, p)}>
+                <div className="grow">
+                  <small>
+                    {p.name} · {label(p, issue.worker)} · {action.label}
+                  </small>
+                  <strong>{issue.title}</strong>
+                  <small>
+                    {prerequisite.title} ·{' '}
+                    {affected.size === 1
+                      ? 'Blocks ' + [...affected][0].title
+                      : 'Blocks ' + affected.size + ' matching tasks'}
+                  </small>
+                </div>
+                <ChevronRight size={16} />
+              </button>
+            ))}
+          </section>,
+        )
+      return items
+    }
     if (page === 'messages')
       return messageRows(set, projection).map((row) => (
         <MessageItem key={JSON.stringify([row.p.id, row.m.id])} {...row} go={go} />

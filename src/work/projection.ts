@@ -1,9 +1,11 @@
+import { workGate, gateAction } from '../attention/workGate.mjs'
+import { isPermission } from '../attention/signals.mjs'
 import { deliveryLabel } from '../messageDelivery'
 import { messageLinks, messageCaption, messageSearch } from '../messageExchange'
 import type { runSelection } from '../missions/runSelection'
 import { messageTaskIds } from '../missions/scope'
 import { taskMissionNames } from '../missions/taskMissionNames'
-import { label, live } from '../model'
+import { label, live, statuses } from '../model'
 import type { Log, Message, Project, Task } from '../types'
 import { orderedTasks, subtaskProgress, taskContext } from './tasks'
 
@@ -21,10 +23,25 @@ export function matchQuery(query: string) {
 
 export type TaskRow = { p: Project; t: Task; mission?: string; child: boolean; detail?: string }
 
-export function taskRows(projects: Project[], { query, filter, matchesAgent, selectedRuns }: Filters) {
+type Review = {
+  p: Project
+  key: string
+  prerequisite: Task
+  issue: Project['issues'][number]
+  action: ReturnType<typeof gateAction>
+  affected: Set<Task>
+}
+
+export function taskRows(projects: Project[], filters: Filters) {
+  return taskResults(projects, filters).rows
+}
+
+export function taskResults(projects: Project[], { query, filter, matchesAgent, selectedRuns }: Filters) {
   const matches = matchQuery(query)
   const status = ['All', 'Open', 'Needs action'].includes(filter) ? undefined : filter.toLowerCase()
   const rows: TaskRow[] = []
+  const external = new Map<string, Review>()
+  const direct = new Set<string>()
   for (const p of projects) {
     const selected = selectedRuns?.get(p.id)
     if (selectedRuns && !selected) continue
@@ -36,15 +53,57 @@ export function taskRows(projects: Project[], { query, filter, matchesAgent, sel
       if (status !== undefined && t.status !== status) continue
       if (filter === 'Open' && !live(t)) continue
       const mission = missions.get(t.id)
-      if (query && !matches(t.title, t.files, t.context, t.expected, label(p, t.worker), mission)) continue
-      const gate = tasks.gateFor(t)
+      const match = matches(
+        t.title,
+        t.files,
+        t.context,
+        t.expected,
+        label(p, t.worker),
+        mission,
+        p.name,
+        t.status,
+        statuses[t.status],
+      )
+      // Keep direct tasks scoped to the selected missions. Other assignments
+      // can block several selected stages or share a single budget request.
+      const scoped = selected && filter === 'Needs action'
+      const gate = scoped
+        ? workGate(p, t, (candidate) => {
+            if (selected.tasks.has(candidate.task)) return
+            const prerequisite = tasks.byId.get(candidate.task)
+            if (!prerequisite) return
+            const { issue } = candidate
+            const action = gateAction(p, candidate)
+            if (
+              !match &&
+              !matches(action.label, action.hint, issue.title, issue.reason, label(p, issue.worker))
+            )
+              return
+            const key = JSON.stringify([p.id, issue.id])
+            const review = external.get(key) ?? {
+              p,
+              key,
+              prerequisite,
+              issue,
+              action,
+              affected: new Set<Task>(),
+            }
+            review.affected.add(t)
+            external.set(key, review)
+          })
+        : tasks.gateFor(t)
       if (filter === 'Needs action' && !gate?.direct) continue
-      const child = !!t.parent && tasks.byId.has(t.parent)
       const detail = tasks.waitingOn(t, gate) || subtaskProgress(tasks.children.get(t.id)) || t.files
+      if (!match && !matches(detail, gate?.issue.title, gate?.issue.reason)) continue
+      if (scoped && gate?.direct) direct.add(JSON.stringify([p.id, gate.issue.id]))
+      const child = !!t.parent && tasks.byId.has(t.parent)
       rows.push({ p, t, mission, child, detail })
     }
   }
-  return rows
+  const reviews = [...external.values()]
+    .filter(({ key }) => !direct.has(key))
+    .sort((a, b) => Number(isPermission(b.issue)) - Number(isPermission(a.issue)) || a.issue.at - b.issue.at)
+  return { rows, reviews }
 }
 
 export function messageRows(projects: Project[], { query, filter, matchesAgent, selectedRuns }: Filters) {

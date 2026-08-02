@@ -66,13 +66,14 @@ function project(name, goal, lead, developer) {
   return p
 }
 
-async function workspace(t, browser, output, phone) {
+async function workspace(t, browser, output, phone, setup) {
   const store = new Store(':memory:')
   t.after(() => store.close())
   store.save(project('Atlas', 'Passwordless API', 'Ari', 'Backend'))
   store.save(project('Harbor', 'Passwordless client', 'Bea', 'Bolt'))
   store.save(project('Beacon', 'Passwordless rollout', 'Cora', 'Release'))
   const relay = new Coordinator(store, Object.assign(new EventEmitter(), { online: true, signedIn: true }))
+  if (setup) for (const p of relay.projects) setup(p)
   const page = await browser.newPage({
     offline: true,
     serviceWorkers: 'block',
@@ -282,4 +283,75 @@ test('mission focus across the workspace', async (t) => {
       await dialog.getByText('Bolt', { exact: true }).first().waitFor()
     },
   )
+  for (const phone of [false, true]) {
+    await t.test(
+      (phone ? 'phone' : 'desktop') + ' opens the exact external requests holding selected tasks',
+      async (t) => {
+        const { page, button, records, addHarbor } = await workspace(t, browser, output, phone, (p) => {
+          const audit = p.tasks.find((t) => t.id === 'audit')
+          audit.status = 'blocked'
+          const signoff = {
+            ...audit,
+            id: 'signoff',
+            worker: p.workers[3].id,
+            title: 'Approve expiration policy',
+          }
+          p.tasks.push(signoff)
+          p.tasks.find((t) => t.id === 'contract').deps.push(audit.id, signoff.id)
+          const issue = (task, kind, title) => ({
+            id: kind,
+            task: task.id,
+            worker: task.worker,
+            at: task.at,
+            kind,
+            title,
+            reason: 'Evidence for ' + p.name + ' ' + kind,
+          })
+          p.issues.push(
+            issue(audit, 'permission', 'Run the audit?'),
+            issue(signoff, 'review', 'Review policy'),
+          )
+        })
+        if (phone) await page.getByTitle('Show sidebar').click()
+        await button('Tasks', page.locator('.sidebar nav')).click()
+        const search = page.locator('.list-controls input[type=search]')
+        await search.fill('Needs you')
+        assert.equal(await records.count(), 6)
+        await search.fill('')
+        await addHarbor()
+        await button('Waiting').click()
+        await search.fill('Review permission')
+        assert.equal(await records.count(), 2)
+        await search.fill('')
+        await button('Needs action').click()
+        assert.equal(await records.count(), 0)
+        const section = page.getByRole('region', { name: 'Prerequisite reviews' })
+        const reviews = section.getByRole('button')
+        assert.equal(await reviews.count(), 2)
+        assert.equal(await section.getByText(/Blocks 2 matching tasks/).count(), 2)
+        assert.ok(
+          await section.evaluate(
+            (el) => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth,
+          ),
+        )
+        for (const kind of ['permission', 'review']) {
+          const request = reviews.filter({
+            hasText: kind === 'permission' ? 'Run the audit?' : 'Review policy',
+          })
+          if (phone) await request.tap()
+          else await request.press('Enter')
+          const dialog = page.getByRole('dialog')
+          await dialog.getByText('Evidence for Harbor ' + kind, { exact: true }).waitFor()
+          await button('Close', dialog).click()
+        }
+        await page.getByLabel('Filter by agent').selectOption({ label: 'Harbor · QA' })
+        assert.equal(await section.getByText(/Blocks Run sign-in suite/).count(), 2)
+        await search.fill('review policy')
+        assert.equal(await reviews.count(), 1)
+        await search.fill('not in this mission')
+        assert.equal(await section.count(), 0)
+        await page.getByText('No matches found.').waitFor()
+      },
+    )
+  }
 })

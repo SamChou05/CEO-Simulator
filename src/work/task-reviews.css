@@ -1,0 +1,15 @@
+.task-reviews-head {
+  display: grid;
+  gap: 4px;
+  padding: 14px clamp(12px, 2vw, 20px);
+  font-size: 13px;
+  line-height: 1.45;
+  background: var(--subtle);
+}
+.task-reviews .record {
+  border-top: 1px solid var(--line);
+}
+.task-reviews .record .grow > :is(small, strong) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
