@@ -140,18 +140,15 @@ function completion(task: Task) {
 function CheckSnapshot({
   item,
   snapshot,
-  tasks,
+  stale,
   reload,
 }: {
   item: Detail
   snapshot: Snapshot
-  tasks: Task[]
+  stale: boolean
   reload: () => void
 }) {
-  const completed = tasks.filter((task) => task.status === 'completed')
-  if (!completed.length) return null
   const { previous, at } = snapshot
-  const stale = completed.some((task) => !snapshot.completed.has(completion(task)))
   const different =
     previous && ((previous.oid && previous.oid !== item.oid) || previous.checksState !== item.checksState)
   function result({ checksState, oid }: Pick<Signals, 'checksState' | 'oid'>) {
@@ -238,6 +235,10 @@ function FollowUp({
       : change.legacyText && hasReference(change.legacyText)
         ? 'A linked task has matching evidence without a recorded base branch.'
         : undefined)
+  // A repair may start and finish during the read, leaving the same unfinished set.
+  const completed = tasks.filter((task) => task.status === 'completed')
+  const staleChecks =
+    !!checkSnapshot && completed.some((task) => !checkSnapshot.completed.has(completion(task)))
   const version = change && worker && JSON.stringify([scope, repeated, change.version])
   const [review, setReview] = useState<string>()
   const [changed, setChanged] = useState(false)
@@ -253,9 +254,9 @@ function FollowUp({
     if (matches && !confirming.current) return
     confirming.current = false
     setReview(undefined)
-    if (matches) finish()
+    if (matches && !staleChecks) finish()
     else setChanged(!busy && !error && foreground !== false)
-  }, [review, busy, version, error, foreground])
+  }, [review, busy, version, error, foreground, staleChecks])
 
   // Hold the user's choices through refreshes, without showing a stale draft.
   if (!item) return null
@@ -356,8 +357,8 @@ function FollowUp({
               choose={setChosen}
             />
             {links}
-            {watch && item.kind === 'pr' && checkSnapshot && (
-              <CheckSnapshot item={item} snapshot={checkSnapshot} tasks={tasks} reload={reload} />
+            {watch && item.kind === 'pr' && checkSnapshot && completed.length > 0 && (
+              <CheckSnapshot item={item} snapshot={checkSnapshot} stale={staleChecks} reload={reload} />
             )}
           </Summary>
         )}
