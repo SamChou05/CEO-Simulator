@@ -229,6 +229,7 @@ export type Project = {
   briefUpdatedAt?: number
   briefHistory?: { revision: number; at?: number; brief: Project['brief'] }[]
   paused?: boolean
+  queueRevision?: number
   workerLimit?: number
   model?: string
   effort?: string
