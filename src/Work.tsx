@@ -1,3 +1,4 @@
+import { ScheduledInbox, type ScheduledReview } from './missions/ScheduledInbox'
 import { useState, useLayoutEffect, useRef } from 'react'
 import { arrange, type WorkspacePrefs, type ViewFilters } from './preferences'
 import { RunPicker } from './missions/RunPicker'
@@ -503,6 +504,7 @@ function rosterFilter(
 }
 
 export function Work({
+  due = [],
   ui,
   scope,
   requested,
@@ -516,6 +518,7 @@ export function Work({
   ui: WorkspacePrefs
   scope?: MissionScope
   requested?: ViewFilters & { page: Page }
+  due?: ScheduledReview[]
   page: Page
   p: Project
   projects: Project[]
@@ -535,6 +538,11 @@ export function Work({
   const missingProject = canFilterRuns && selection !== 'all' && !set.length
   const [runs, setRuns] = useState<RunRef[]>([])
   const selectedRuns = canFilterRuns ? runSelection(projects, runs) : undefined
+  const showScheduled =
+    page === 'inbox' &&
+    filter === 'Open' &&
+    !agent.agent &&
+    due.some(({ project }) => set.some((p) => p.id === project.id))
   const filters = { query, selection, filter, ...agent, ...(selectedRuns && { runs }) }
   function chooseProject(id: string) {
     setSelection(id)
@@ -772,15 +780,18 @@ export function Work({
               </div>
               {page !== 'list' && <SavedViews page={page} ui={ui} apply={apply} current={filters} />}
             </div>
-            <div className="records">
-              {rows.length ? (
-                rows
-              ) : (
-                <div className="blank" role={page === 'inbox' ? 'status' : undefined}>
-                  {empty()}
-                </div>
-              )}
-            </div>
+            {(!showScheduled || rows.length > 0) && (
+              <div className="records">
+                {rows.length ? (
+                  rows
+                ) : (
+                  <div className="blank" role={page === 'inbox' ? 'status' : undefined}>
+                    {empty()}
+                  </div>
+                )}
+              </div>
+            )}
+            {showScheduled && <ScheduledInbox projects={set} go={go} due={due} query={query} />}
             {page === 'list' && (
               <button className="btn add-under" onClick={() => go({ kind: 'worker' })}>
                 <UserRoundPlus size={16} />

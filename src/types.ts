@@ -3,6 +3,7 @@ export type Status =
 export type TurnSettings = { model?: string; effort?: string }
 export type WorkerGoal = import('../server/worker-goals.mjs').WorkerGoal
 export type Worker = {
+  scheduleVersion?: string
   receiveDelegation?: boolean
   queuePaused?: boolean
   queueRevision?: number
@@ -213,6 +214,7 @@ export type Log = {
   detail?: string
 }
 export type Project = {
+  missionSchedules?: import('../server/missions/schedules.mjs').MissionSchedule[]
   id: string
   name: string
   cwd?: string
@@ -245,6 +247,7 @@ export type Snapshot = {
   projects: Project[]
 }
 export type Panel = {
+  scheduleRevision?: number
   focusComposer?: boolean
   proposal?: { task: string; id: string }
   previewCheck?: { key: string; current: () => boolean; created: (id: string) => void }

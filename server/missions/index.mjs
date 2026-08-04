@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { checkAssignmentVersion } from '../assignment-version.mjs'
 import { reviewMissionSource, validateMissionSource } from '../github/mission-source.mjs'
 import { checkReview } from '../project-notes.mjs'
+import { actionFields, fields, readScheduleReview, settleSchedule, uuid } from './schedule-review.mjs'
 
 function check(ok, message) {
   if (!ok) throw new Error(message)
@@ -181,6 +182,32 @@ function stage(p, mission, order, coordinator) {
 }
 
 export function launchMission(p, a, coordinator) {
+  // Even if the editor drops the review envelope, a scheduled draft must
+  // never fall through to an ordinary, unguarded mission launch.
+  check(
+    !(typeof a?.missionId === 'string' && a.missionId.startsWith('scheduled_')) &&
+      !['schedule', 'scheduleId', 'templateId', 'approval', 'fingerprint'].some((key) =>
+        Object.hasOwn(a ?? {}, key),
+      ),
+    'Launch this scheduled mission from its pending review.',
+  )
+  return launch(p, a, coordinator)
+}
+
+export function launchScheduledMission(p, a, coordinator, calls = p.calls) {
+  check(a.type === 'launchScheduledMission', 'Use the scheduled review to launch this mission.')
+  actionFields(p, a, ['missionId', 'goal', 'steps', 'turnLimit', 'schedule'])
+  check(
+    typeof a.missionId === 'string' &&
+      a.missionId.startsWith('scheduled_') &&
+      uuid(a.missionId.slice('scheduled_'.length)),
+    'Choose a new scheduled mission ID.',
+  )
+  const review = readScheduleReview(a.schedule)
+  return launch(p, a, coordinator, { review, calls })
+}
+
+function launch(p, a, coordinator, scheduled) {
   const id = identifier(a?.missionId, 'mission')
   const { goal, steps, order } = normalizePlan(a)
   const { turnLimit = 0 } = a
@@ -194,12 +221,20 @@ export function launchMission(p, a, coordinator) {
     check(a.project === undefined || a.project === p.id, 'Choose a GitHub item from this project.')
   }
   const origin = source ? { source } : proposalSource(p, a)
+  if (scheduled) {
+    for (const step of a.steps) {
+      fields(step, ['id', 'worker', 'title', 'files', 'context', 'expected', 'review', 'deps', 'codeDeps'])
+      check(step.worker === step.worker.trim(), 'Choose a current agent by ID.')
+    }
+    const { id, revision, first, through } = scheduled.review
+    origin.schedule = { id, revision, first, through }
+  }
 
   // Omit unlimited caps to keep pre-limit digests valid. Retries compare the
   // original launch plan even if Usage has since increased the live limit.
   const limit = turnLimit ? { turnLimit } : {}
   const digest = createHash('sha256')
-    .update(JSON.stringify({ goal, steps, ...limit, ...origin }))
+    .update(JSON.stringify({ goal, steps, ...limit, ...origin, review: scheduled?.review }))
     .digest('hex')
   const prior = p.missions?.find((m) => m.id === id)
   if (prior) {
@@ -237,7 +272,11 @@ export function launchMission(p, a, coordinator) {
     mission.proposalEdited =
       goal !== original.goal || JSON.stringify(steps) !== JSON.stringify(original.steps)
   }
-  commit(p, coordinator, { pending, mission, tasks, events })
+  const settlement = scheduled && {
+    missionSchedules: settleSchedule(p, scheduled.review, coordinator, steps),
+    calls: scheduled.calls,
+  }
+  commit(p, coordinator, { pending, mission, tasks, events, settlement })
   return id
 }
 
@@ -249,7 +288,7 @@ export function declineProposal(p, a, coordinator) {
   return pending.task.id
 }
 
-function commit(p, coordinator, { pending, mission, tasks, events }) {
+function commit(p, coordinator, { pending, mission, tasks, events, settlement }) {
   const at = mission?.at ?? Date.now()
   const closed = mission ? 'Mission launched' : 'Declined proposal'
   if (pending) {
@@ -281,6 +320,7 @@ function commit(p, coordinator, { pending, mission, tasks, events }) {
       pending.task.status = mission ? 'completed' : 'cancelled'
       p.issues = p.issues.map((i) => (i === pending.review ? { ...i, closed } : i))
     }
+    if (settlement) Object.assign(p, settlement)
     coordinator.save(p, ...events)
   } catch (error) {
     Object.assign(p, before)

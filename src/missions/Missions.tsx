@@ -13,6 +13,9 @@ import { copyProposal, proposalKey, resolveProposal, type ProposalState } from '
 import WorkflowEditor from './WorkflowEditor'
 import StageEditor from './StageEditor'
 import Templates from './Templates'
+import { ScheduleManager } from './ScheduleManager'
+import { scheduledId } from './scheduledDraft'
+import { ScheduledReview, type PlannerSession } from './ScheduledReview'
 import {
   blankStep,
   newPlan,
@@ -43,6 +46,7 @@ function Planner({
   setEditingJson,
   exitDraft,
   layoutSlot,
+  scheduled,
 }: Props & {
   display: Display
   source?: ProposalState
@@ -51,9 +55,11 @@ function Planner({
   setEditingJson: (open: boolean) => void
   exitDraft?: () => void
   layoutSlot?: string
+  scheduled?: PlannerSession
 }) {
   const draft = useMissionDraft(
-    layoutSlot ??
+    scheduled?.slot ??
+      layoutSlot ??
       (panel.github
         ? githubDraftKey(p.id, panel.github)
         : panel.proposal
@@ -77,19 +83,21 @@ function Planner({
   }, [])
   const savedPlan = useMemo(() => {
     const saved = readPlan(draft.text)
-    return saved && layoutSlot ? standalonePlan(saved) : saved
-  }, [draft.text, layoutSlot])
+    return saved && (layoutSlot || scheduled) ? standalonePlan(saved) : saved
+  }, [draft.text, layoutSlot, !!scheduled])
   const plan = savedPlan || empty
   const unavailable =
-    layoutSlot && !savedPlan
-      ? 'This separate draft was cleared or cannot be read. Return to progress and reopen the layout.'
-      : panel.github && !savedPlan
-        ? draft.text
-          ? 'This GitHub draft is unreadable. Reopen the item to recover the saved text.'
-          : 'This GitHub draft was cleared in another tab. Check mission progress before preparing it again.'
-        : source?.kind === 'unavailable'
-          ? source.reason
-          : undefined
+    scheduled && (!savedPlan || !savedPlan.missionId.startsWith('scheduled_'))
+      ? 'This scheduled draft changed. Return to the review before editing.'
+      : layoutSlot && !savedPlan
+        ? 'This separate draft was cleared or cannot be read. Return to progress and reopen the layout.'
+        : panel.github && !savedPlan
+          ? draft.text
+            ? 'This GitHub draft is unreadable. Reopen the item to recover the saved text.'
+            : 'This GitHub draft was cleared in another tab. Check mission progress before preparing it again.'
+          : source?.kind === 'unavailable'
+            ? source.reason
+            : undefined
   const githubSource = useGitHubSource(p, panel.github, plan)
   const [selection, select] = useState('')
   const [error, setError] = useState('')
@@ -107,7 +115,7 @@ function Planner({
 
   // Recover from a lost response only for the exact revision that launched.
   useEffect(() => {
-    if (!panel.proposal && submitted && !busy && !editingJson && draft.current()) {
+    if (!panel.proposal && !scheduled && submitted && !busy && !editingJson && draft.current()) {
       draft.setText('')
       launched(plan.missionId)
     }
@@ -136,7 +144,11 @@ function Planner({
     // a recipient again before a linked mission can launch.
     if (panel.github && !next.source) next = { ...next, source: { github: panel.github, stepId: '' } }
     if (layoutSlot) next = standalonePlan(next)
-    const revision = next.missionId === plan.missionId ? { ...next, missionId: crypto.randomUUID() } : next
+    const revision = scheduled
+      ? { ...standalonePlan(next), missionId: scheduledId() }
+      : next.missionId === plan.missionId
+        ? { ...next, missionId: crypto.randomUUID() }
+        : next
     const text = JSON.stringify(revision)
     if (!changedElsewhere) setReviewed(text)
     draft.setText(text)
@@ -210,6 +222,10 @@ function Planner({
       !draft.current()
     )
       return
+    if (scheduled) {
+      scheduled.review(plan)
+      return
+    }
     sending.current = true
     setBusy(true)
     setError('')
@@ -282,12 +298,18 @@ function Planner({
         {proposal && <ProposalOrigin p={p} open={open} task={proposal.task} draft />}
         <Templates
           project={p.id}
+          schedule={
+            p.demo || scheduled || panel.github || panel.proposal || layoutSlot
+              ? undefined
+              : (templateId) => open({ kind: 'missions', tab: 'schedules', source: templateId })
+          }
           plan={plan}
           proposal={!!proposal}
           update={update}
           current={draft.current}
           editJson={() => setEditingJson(true)}
           reset={() => {
+            if (scheduled) return update(scheduled.reset())
             if (!panel.github && !layoutSlot) return update(freshPlan())
             if (!draft.current() || changedElsewhere) return false
             if (!draft.setText('')) return false
@@ -389,7 +411,7 @@ function Planner({
               disabled={!!invalid || githubSource.blocked || busy || submitted}
               onClick={launch}
             >
-              <Play size={15} /> {busy ? 'Launching…' : 'Launch mission'}
+              <Play size={15} /> {busy ? 'Launching…' : scheduled ? 'Review launch' : 'Launch mission'}
             </button>
           )
         }
@@ -598,6 +620,25 @@ function Workspace(
 
 export default function Missions(props: DetailProps) {
   const { p, panel } = props
+  if (panel.tab === 'schedules') return <ScheduleManager {...props} key={p.id} />
+  if (panel.tab === 'scheduled') {
+    return (
+      <ScheduledReview {...props} key={JSON.stringify([p.id, panel.id, panel.scheduleRevision])}>
+        {(session) => (
+          <Planner
+            {...props}
+            panel={{ kind: 'missions', tab: 'scheduled' }}
+            display={session.display}
+            editingJson={session.editingJson}
+            setEditingJson={session.setEditingJson}
+            scheduled={session}
+            launched={session.back}
+            exitDraft={session.back}
+          />
+        )}
+      </ScheduledReview>
+    )
+  }
   if (panel.github) {
     return (
       <GitHubDraft

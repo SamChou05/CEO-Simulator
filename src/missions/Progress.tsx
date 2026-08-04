@@ -234,9 +234,30 @@ export default function Progress({ p, snapshot, open, missions, run, show, plan,
   const ordered = [...stages].sort((a, b) => a.priority - b.priority)
   const limit = mission.turnLimit
   const used = limit ? missionTurns(p, mission) : undefined
+  const receipt = mission.schedule
   const task = (id: string) => open({ kind: 'task', id })
   return (
     <>
+      {receipt && (
+        <div className="ms-origin ms-row ms-wrap" data-schedule-receipt>
+          <div className="ms-fill">
+            <strong>Scheduled review · Launched once</strong>
+            <p className="ms-muted">
+              {receipt.first === receipt.through
+                ? `Covered ${receipt.first}`
+                : `Covered ${receipt.first} through ${receipt.through}`}
+            </p>
+          </div>
+          {p.missionSchedules?.some((s) => s.id === receipt.id) && (
+            <button
+              className="ms-link"
+              onClick={() => open({ kind: 'missions', tab: 'schedules', id: receipt.id })}
+            >
+              Manage schedule
+            </button>
+          )}
+        </div>
+      )}
       {mission.source && (
         <div className="ms-origin ms-row ms-wrap">
           <div className="ms-fill">

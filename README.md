@@ -100,6 +100,14 @@ Open **Tools** in the toolbar or press **Cmd/Ctrl+Shift+P**. Choose a different 
 
 When you assign from Files, Relay rereads the cited ranges and compares them with the originals. If they changed, review a proposed refresh or keep the current text. A different checkout requires a new selection. These checks apply to the open draft. They cannot lock the source or refresh an already saved task.
 
+### Schedule a workflow review
+
+In a repository, open **Missions → Plan → Templates**, save or select a workflow and choose **Schedule review**. Choose a future date, local time and time zone. Relay supports one-time, daily and weekly reviews. A calendar badge beside **Inbox** counts due reviews separately from decisions. A due review never starts a Codex turn on its own.
+
+Open a review to edit a separate copy. Check the stages, agents, dependencies and limits, then choose **Review launch** and **Launch once**. **Skip review** also asks for confirmation. One choice covers all the missed dates shown, even after a restart. **Progress** records the dates for each launch. Later occurrences need fresh approval. Pausing a schedule discards pending dates after confirmation. Resuming picks the next future date.
+
+The host stores timing, a template ID and a fingerprint. Template text and review drafts stay in the browser until you submit work. If the template changes or is unavailable, use **Manage schedule** to relink a saved template, or skip the review. A launch checks the schedule, displayed date range and selected agent settings again. Queued stages still use the effective settings when they start.
+
 ### Planning and following up
 
 - In **Missions → Plan → JSON**, inspect a workflow, preview an import and choose the agents. Apply it to a draft and launch when ready. Team templates also support JSON import and export. Check exported text for project details or secrets. Shared templates include your typed fields and can contain names.
