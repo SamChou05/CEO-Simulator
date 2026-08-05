@@ -1,4 +1,4 @@
-import { activeWorker, charge, ledger, limitsOf, runCharge, usageWaits, workerKey } from './budget.mjs'
+import { charge, ledger, limitsOf, runCharge, turnSlots, usageWaits, workerKey } from './budget.mjs'
 import { missionSnapshot } from './missions.mjs'
 import { recordTokens, tokenSummary } from './telemetry.mjs'
 
@@ -32,14 +32,15 @@ export function usageStarted(p, w, { fresh = false, demoTask, now = Date.now() }
   return true
 }
 
-// A late token notification can arrive after completion. Accept it only until
-// the next run is assigned, never by thread ID alone.
+// A reservation can still be paused or fail before dispatch. Accept late
+// updates for the last confirmed turn until the next start is charged.
 export function usageEvent(p, w, packet, now = Date.now()) {
   if (!w || p?.demo || packet?.method !== 'thread/tokenUsage/updated') return false
   const worker = p?.usage?.workers[workerKey(w)]
   const q = packet.params
   if (!worker || !q?.turnId || q.threadId !== w.codex) return false
-  if (w.run ? worker.key !== w.run.key || q.turnId !== w.run.turn : q.turnId !== worker.lastTurn) return false
+  const turn = w.run && worker.key === w.run.key ? w.run.turn : worker.lastTurn
+  if (q.turnId !== turn) return false
   if (!recordTokens(worker.meter, packet)) return false
   if (worker.startedAt != null) worker.observedAt = now
   return true
@@ -58,6 +59,7 @@ export function usageEnded(p, w, now = Date.now()) {
 }
 
 export function usageSnapshot(p) {
+  const slots = turnSlots(p)
   return {
     since: p.usage?.since,
     limits: { ...limitsOf(p) },
@@ -66,7 +68,7 @@ export function usageSnapshot(p) {
       const worker = p.usage?.workers[workerKey(w)]
       return {
         worker: w.id,
-        active: activeWorker(p, w),
+        active: slots.active.has(w),
         turns: worker?.turns ?? 0,
         elapsedMs: worker?.elapsedMs ?? 0,
         startedAt: worker?.startedAt,
@@ -80,6 +82,6 @@ export function usageSnapshot(p) {
         ...counts,
         ...(root.startsWith('task:') ? { task: root.slice(5) } : { message: root.slice(8) }),
       })),
-    waits: usageWaits(p),
+    waits: usageWaits(p, slots),
   }
 }
