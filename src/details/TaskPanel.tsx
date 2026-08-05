@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { Activity, useState } from 'react'
 import {
   ArrowUp,
   Check,
@@ -40,7 +40,9 @@ export function TaskPanel() {
   const { p, panel, parentPanel, run, act, open, close, busy } = usePanel()
   const t = p.tasks.find((x) => x.id === panel.id)
   const parent = p.tasks.find((x) => x.id === (t?.parent || panel.source))
-  const [edit, setEdit] = useState(!panel.id || panel.tab === 'edit')
+  const [edit, setEdit] = useState<{ checkedStop?: string } | null>(
+    !panel.id || panel.tab === 'edit' ? {} : null,
+  )
   const [review, setReview] = useState<{ intent: 'move' | 'cancel'; target: string }>()
   const [stopHeld, setStopHeld] = useState(false)
   const actionsBlocked = busy || stopHeld
@@ -104,7 +106,37 @@ export function TaskPanel() {
     },
   })
   if (panel.id && !t) return <Missing />
-  if (edit) return <TaskForm task={t} parent={parent} people={people} checkout={checkout} form={form} />
+  const activeStop =
+    t && p.issues.find((i) => !i.closed && i.stop?.active && i.task === t.id && i.worker === t.worker)?.id
+  if (edit) {
+    const editor = <TaskForm task={t} parent={parent} people={people} checkout={checkout} form={form} />
+    if (!t) return editor
+    // Another tab can discover activity after the user begins an owner edit.
+    // Keep the form and its draft mounted while checking the original turn.
+    const recheck = activeStop && activeStop !== edit.checkedStop
+    return (
+      <>
+        <Activity mode={recheck ? 'hidden' : 'visible'}>{editor}</Activity>
+        {recheck && (
+          <>
+            <Head icon={<Pencil size={16} />} title="Edit task" detail={p.name} />
+            <div className="rd-body">
+              <strong>{t.title}</strong>
+              <p>Your edits stay in this panel while you check the previous turn.</p>
+              <RecoveryOption task={t} onHold={setStopHeld} held />
+              <button
+                className="rd-primary"
+                disabled={actionsBlocked}
+                onClick={() => setEdit({ checkedStop: activeStop })}
+              >
+                Continue editing
+              </button>
+            </div>
+          </>
+        )}
+      </>
+    )
+  }
   if (!t) return <Missing />
 
   const { worker, setWorker } = form
@@ -181,7 +213,7 @@ export function TaskPanel() {
                 disabled={actionsBlocked}
                 onClick={() => {
                   form.reload()
-                  setEdit(true)
+                  setEdit({ checkedStop: activeStop })
                 }}
               >
                 <Pencil size={13} />

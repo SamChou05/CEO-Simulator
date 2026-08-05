@@ -193,3 +193,29 @@ test('direct task checks hold only stop reviews and invalidate earlier confirmat
   }
   assert.deepEqual(errors, [])
 })
+
+test('an open owner edit keeps its draft through a stop reported in another tab', async (t) => {
+  const fixture = await recoveryPage(t)
+  if (!fixture) return
+  const { page, errors, panel } = fixture
+  const { project, issue, show, direct, check } = panel('task')
+  const button = (name) => page.getByRole('button', { name, exact: true })
+  project.workers.push({ ...owner, id: 'peer', codex: 'other', name: 'Bo' })
+  delete issue.stop.active
+  await show(direct)
+  await button('Edit').click()
+  await page.locator('[name=title]').fill('Revised goal')
+  await page.getByLabel('Assign to').selectOption('peer')
+  issue.stop.active = true
+  await show(direct)
+  assert.ok(await button('Save changes').isHidden())
+  assert.ok(await button('Continue editing').isDisabled())
+  await check('Check turn', 'unknown', false, 'History unavailable.')
+  assert.ok(await button('Continue editing').isDisabled())
+  await check('Check again', 'completed', false, 'Turn ended.')
+  await button('Continue editing').click()
+  assert.ok(await button('Save changes').isEnabled())
+  assert.equal(await page.locator('[name=title]').inputValue(), 'Revised goal')
+  assert.equal(await page.getByLabel('Assign to').inputValue(), 'peer')
+  assert.deepEqual(errors, [])
+})
