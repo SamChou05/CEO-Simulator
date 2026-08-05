@@ -251,6 +251,7 @@ export type Panel = {
   focusComposer?: boolean
   proposal?: { task: string; id: string }
   previewCheck?: { key: string; current: () => boolean; created: (id: string) => void }
+  terminalCheckout?: { root: string; cwd: string }
   fileEvidence?: import('./files/provenance').FileEvidence
   github?: GitHubRef
   onWorkerCreated?: (id: string) => void

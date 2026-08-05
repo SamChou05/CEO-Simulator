@@ -185,6 +185,12 @@
 .term-foot {
   padding: 10px 16px;
 }
+.term-foot:has(.term-preview) {
+  flex-wrap: wrap;
+}
+.term-foot:has(.term-preview) small {
+  flex: 1 1 120px;
+}
 .term-foot small {
   margin-right: auto;
   overflow: hidden;
@@ -264,6 +270,12 @@
   }
   .term-foot {
     gap: 4px;
+  }
+  .term-foot:has(.term-preview) small {
+    flex-basis: 100%;
+  }
+  .term-foot:has(.term-preview) .btn {
+    padding-inline: 5px;
   }
   .relay-terminal {
     overflow: auto;

@@ -189,7 +189,7 @@ function ProjectPreview({ p, panel, open, close, foreground }: DetailProps) {
             spellCheck={false}
             inputMode="url"
             aria-label="Dev server URL"
-            placeholder="http://localhost:5173"
+            placeholder={panel.terminalCheckout ? 'Local app URL' : 'http://localhost:5173'}
             value={input}
             aria-invalid={!!error}
             disabled={editing}
@@ -248,6 +248,7 @@ function ProjectPreview({ p, panel, open, close, foreground }: DetailProps) {
       <CheckoutShortcut
         p={p}
         worker={panel.worker}
+        terminalCheckout={panel.terminalCheckout}
         revision={revision}
         manualUrl={manualLoad && current ? url : undefined}
         disabled={editing || foreground === false}
@@ -308,8 +309,9 @@ function ProjectPreview({ p, panel, open, close, foreground }: DetailProps) {
               <>
                 <h3>Preview a running app</h3>
                 <p>
-                  Start your dev server and enter its full HTTP or HTTPS URL above. Use localhost or 127.x.x.x
-                  on a different port from Relay.
+                  {panel.terminalCheckout
+                    ? 'Confirm the address of your running app. Enter its local URL or use a checkout shortcut, then choose Load.'
+                    : 'Start your dev server and enter its full HTTP or HTTPS URL above. Use localhost or 127.x.x.x on a different port from Relay.'}
                 </p>
                 <p>
                   Only open trusted apps. Bookmarks and task drafts include the full URL, so leave out

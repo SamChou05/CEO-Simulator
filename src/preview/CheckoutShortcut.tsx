@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
-import type { Project } from '../types'
+import type { Panel, Project } from '../types'
 import { useShortcutStorage } from './shortcutStorage'
 import { unique } from './taskReceipt'
 import './shortcut.css'
@@ -26,19 +26,30 @@ type Choice = { key: string; worker?: string; since: number }
 type Props = {
   p: Project
   worker?: string
+  terminalCheckout?: Panel['terminalCheckout']
   revision: number
   manualUrl?: string
   disabled: boolean
   useAddress: (url: string) => void
 }
 
-export function CheckoutShortcut({ p, worker, revision, manualUrl, disabled, useAddress }: Props) {
+export function CheckoutShortcut({
+  p,
+  worker,
+  terminalCheckout,
+  revision,
+  manualUrl,
+  disabled,
+  useAddress,
+}: Props) {
   const paths = checkouts(p)
   // A worker suggestion follows only the original worker and path. Once the
   // user picks a path, another active worker can keep that checkout available.
   const suggested = worker ? unique(p.workers, worker) : undefined
   const initialPath = worker ? suggested && !suggested.archived && (suggested.cwd || p.cwd) : p.cwd
   const [choice, choose] = useState<Choice | undefined>(() => {
+    // Preview can mount after the worker or project has moved.
+    if (terminalCheckout && (terminalCheckout.root !== p.cwd || terminalCheckout.cwd !== initialPath)) return
     const initial = paths.find((row) => row.path === initialPath)
     if (initial) return { key: initial.key, worker: worker ?? '', since: revision }
   })
@@ -63,7 +74,7 @@ export function CheckoutShortcut({ p, worker, revision, manualUrl, disabled, use
   }
 
   return (
-    <details className="pv-shortcut">
+    <details className="pv-shortcut" open={terminalCheckout ? true : undefined}>
       <summary>
         <ChevronRight size={14} />
         <span>Checkout shortcut</span>
@@ -126,7 +137,13 @@ export function CheckoutShortcut({ p, worker, revision, manualUrl, disabled, use
               </button>
             </div>
           )}
-          {!checkout && <p role="status">Checkout unavailable. Choose an active path.</p>}
+          {!checkout && (
+            <p role="status">
+              {terminalCheckout
+                ? 'Terminal checkout changed. Choose a checkout to continue.'
+                : 'Checkout unavailable. Choose an active path.'}
+            </p>
+          )}
           {pending && <p role="status">Updating shortcut…</p>}
           {warning && <p role="status">{warning}</p>}
           {checkout && !saved && !invalid && !canSave && !warning && !pending && (

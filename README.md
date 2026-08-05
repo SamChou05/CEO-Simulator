@@ -143,6 +143,8 @@ Terminals run on the Relay host with your local account’s access. Opening a sh
 
 The Terminal lists all four purposes. Task checks prioritize declared `check` actions and exclude commands marked `setup`, `dev` or `cleanup`. String actions and npm scripts remain available in both places. Each list shows up to 100 eligible actions. Descriptions are one line of up to 160 characters. The repository supplies these labels. Check the command yourself.
 
+While attached to a running `dev` action, choose **Open Preview** to see its checkout. Enter or select a trusted loopback URL, verify the address and choose **Load**. Relay never loads a URL from terminal output automatically. **Back** returns to the terminal.
+
 Review the command and any npm pre/post steps, then choose **Run**. A change to the command requires a new review. For structured actions containing a literal npm command, changing the root `package.json` also invalidates the review. Relay shows declared steps for simple root npm commands. Review other scripts, dependencies and shell behavior in the repository. Shells and recent output survive panel and browser closure while the server is running. Stop shells explicitly before shutting down Relay. Archiving a worker leaves its shell running. If no active agent has access to that checkout, you can stop it with confirmation from **Project shells**. Press **Shift+Escape** to move keyboard focus out of the terminal. Output stays out of the shared project record unless you send an excerpt. Demo projects have no shell.
 
 ### Require a check before work starts

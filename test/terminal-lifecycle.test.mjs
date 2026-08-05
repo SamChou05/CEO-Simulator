@@ -96,6 +96,46 @@ test('a branch switch requires reviewing an unchanged action again', async (t) =
   assert.deepEqual(launches, ['echo sample'])
 })
 
+test('terminal sessions keep the reviewed launch purpose local to their checkout', async (t) => {
+  const { client, events, service, project, worker, emit } = fixture(t, true)
+  const shared = []
+  service.connect(project.id, '', (event) => shared.push(event))
+  const command = 'npm run dev'
+  writeFileSync(join(worker.cwd, 'package.json'), JSON.stringify({ scripts: { dev: 'private-command' } }))
+  async function review(dev) {
+    writeFileSync(join(worker.cwd, 'relay.json'), JSON.stringify({ version: 1, actions: { dev } }))
+    await client.handle({ type: 'refresh' })
+    const catalog = events.findLast((packet) => packet.type === 'catalog')
+    assert.equal(catalog.root, project.cwd)
+    assert.equal(catalog.cwd, worker.cwd)
+    return catalog.actions
+  }
+
+  // Identical names and launch strings. Neither a catalog edit nor a client
+  // claiming a different purpose can reclassify an existing session.
+  const [development] = await review({ command, purpose: 'dev' })
+  await client.handle({ ...start, fingerprint: development.fingerprint, purpose: 'check' })
+  emit('private-output')
+  const [check] = await review({ command, purpose: 'check' })
+  await client.handle({ ...start, fingerprint: check.fingerprint, purpose: 'dev' })
+  const [legacy, npm] = await review(command)
+  for (const { fingerprint } of [legacy, npm]) await client.handle({ ...start, fingerprint, purpose: 'dev' })
+  await client.handle({ ...start, purpose: 'dev' })
+  const { items } = events.at(-1)
+  assert.ok(items.slice(0, 4).every((s) => s.title === 'dev' && s.action === command))
+  assert.deepEqual(
+    items.map((s) => s.purpose),
+    ['dev', 'check', undefined, undefined, undefined],
+  )
+
+  const overview = shared.at(-1)
+  assert.deepEqual(overview.items, [])
+  assert.equal(overview.running.length, items.length)
+  for (const shell of overview.running)
+    assert.deepEqual(Object.keys(shell).sort(), ['cwd', 'id', 'openedAt', 'stopping', 'title'])
+  assert.doesNotMatch(JSON.stringify(shared), /private-command|private-output|npm run dev/)
+})
+
 test('project shells expose only metadata and require a confirmed, still-detached stop', async (t) => {
   const { client, events, service, project, worker, inputs, emit } = fixture(t, true)
   const sharedEvents = [],
