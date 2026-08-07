@@ -1,7 +1,11 @@
+import { discussionUrl } from './ref.mjs'
+
 const rows = 30
 const labels = 8
 const checks = 20
 const reviews = 8
+const threadLimit = 8
+const commentLimit = 2
 const fields = `
   number title state updatedAt author { login }
   labels(first: ${labels}) { nodes { name } pageInfo { hasNextPage } }
@@ -22,6 +26,18 @@ const pullFields = (detail) => `
 const feedback = `reviews(last: ${reviews}) {
   pageInfo { hasPreviousPage }
   nodes { author { login } state body submittedAt commit { oid } }
+}
+reviewThreads(first: ${threadLimit}) {
+  totalCount
+  pageInfo { hasNextPage }
+  nodes {
+    id path line originalLine diffSide isOutdated isResolved
+    comments(first: ${commentLimit}) {
+      totalCount
+      pageInfo { hasNextPage }
+      nodes { author { login } body url }
+    }
+  }
 }`
 const order = `first: ${rows}, orderBy: {field: UPDATED_AT, direction: DESC}`
 const validNumber = (n) => Number.isInteger(n) && n > 0 && n <= 2147483647
@@ -68,6 +84,88 @@ function nodes(connection) {
   return connection.nodes.filter(Boolean)
 }
 
+function cleanText(value) {
+  return value.replace(/\r\n?/g, '\n').replace(/[\p{Bidi_Control}\x00-\x08\x0B-\x1F\x7F-\x9F]/gu, '')
+}
+
+function inlineThread(node, prUrl) {
+  const rows = node.comments?.nodes
+  if (
+    typeof node.path !== 'string' ||
+    typeof node.isResolved !== 'boolean' ||
+    typeof node.isOutdated !== 'boolean' ||
+    !Array.isArray(rows) ||
+    typeof rows[0]?.body !== 'string'
+  )
+    return
+
+  let partial = node.comments.pageInfo?.hasNextPage !== false || rows.length > commentLimit
+  function excerpt(value, limit, multiline = false) {
+    const clean = cleanText(value)
+    // Spaces in file paths are significant. Keep them even in metadata.
+    const content = multiline ? clean : clean.replace(/[\n\t\u2028\u2029]/g, ' ')
+    const clipped = content.slice(0, limit).toWellFormed()
+    partial ||= clipped !== (multiline ? value.replace(/\r\n?/g, '\n') : value)
+    return clipped
+  }
+  const path = excerpt(node.path, 512)
+  if (!path.trim()) return
+  const thread = { id: node.id, path, resolved: node.isResolved, outdated: node.isOutdated, comments: [] }
+  for (const field of ['line', 'originalLine']) {
+    if (validNumber(node[field])) thread[field] = node[field]
+    else if (node[field] != null) partial = true
+  }
+  if (['LEFT', 'RIGHT'].includes(node.diffSide)) thread.side = node.diffSide
+  else partial = true
+
+  // Never use a reply as the root or forward an arbitrary provider URL.
+  const link = discussionUrl(prUrl, rows[0].url)
+  if (link) thread.url = link
+  else partial = true
+  for (const row of rows.slice(0, commentLimit)) {
+    if (typeof row?.body !== 'string') {
+      partial = true
+      continue
+    }
+    const login = row.author?.login
+    const author = typeof login === 'string' ? excerpt(login, 80) : ''
+    if (row.author != null && !author) partial = true
+    thread.comments.push({ author: author || 'ghost', body: excerpt(row.body, 800, true) })
+  }
+  const count = node.comments.totalCount
+  if (validNumber(count) && count > thread.comments.length) {
+    thread.commentCount = count
+    partial = true
+  }
+  return { ...thread, partial }
+}
+
+function inlineThreads(connection, prUrl) {
+  if (connection === undefined) return {}
+  if (!Array.isArray(connection?.nodes)) return { threadsPartial: true }
+  const rows = connection.nodes.slice(0, threadLimit)
+  let threadsPartial = connection.pageInfo?.hasNextPage !== false || connection.nodes.length > threadLimit
+  const threads = []
+  for (const row of rows) {
+    // Ambiguous identities cannot be matched safely after a manual refresh.
+    if (
+      typeof row?.id !== 'string' ||
+      !/^[a-zA-Z0-9_+/:=-]{1,128}$/.test(row.id) ||
+      rows.filter((other) => other?.id === row.id).length !== 1
+    ) {
+      threadsPartial = true
+      continue
+    }
+    const thread = inlineThread(row, prUrl)
+    if (thread) threads.push(thread)
+    threadsPartial ||= !thread || thread.partial
+  }
+  const count = connection.totalCount
+  return validNumber(count) && count > threads.length
+    ? { threads, threadsPartial: true, threadCount: count }
+    : { threads, threadsPartial }
+}
+
 function itemFor(repo, kind, node, detail) {
   const states = kind === 'pr' ? ['OPEN', 'CLOSED', 'MERGED'] : ['OPEN', 'CLOSED']
   if (
@@ -84,7 +182,7 @@ function itemFor(repo, kind, node, detail) {
   // Keep metadata on a single line, and flag any omitted text in the detail.
   function text(value, limit, multiline = false) {
     if (typeof value !== 'string') return ''
-    const clean = value.replace(/\r\n?/g, '\n').replace(/[\p{Bidi_Control}\x00-\x08\x0B-\x1F\x7F-\x9F]/gu, '')
+    const clean = cleanText(value)
     const content = multiline ? clean : clean.replace(/\s+/g, ' ').trim()
     truncated ||= content.length > limit
     return content.slice(0, limit)
@@ -143,7 +241,7 @@ function itemFor(repo, kind, node, detail) {
     statuses.length > checks ||
     !!node.reviews?.pageInfo?.hasPreviousPage ||
     feedback.length > reviews
-  return item
+  return { ...item, ...inlineThreads(node.reviewThreads, item.url) }
 }
 
 export function resultFor(repo, action, data) {

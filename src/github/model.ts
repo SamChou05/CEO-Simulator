@@ -16,7 +16,24 @@ export type Item = {
   checksState?: string
 }
 
+export type ReviewThread = {
+  id: string
+  path: string
+  line?: number
+  originalLine?: number
+  side?: 'LEFT' | 'RIGHT'
+  outdated: boolean
+  resolved: boolean
+  url?: string
+  comments: { author: string; body: string }[]
+  commentCount?: number
+  partial: boolean
+}
+
 export type Detail = Item & {
+  threads?: ReviewThread[]
+  threadCount?: number
+  threadsPartial?: boolean
   body: string
   checks?: { name: string; state: string }[]
   reviews?: { author: string; state: string; body: string; oid?: string; submittedAt?: string }[]

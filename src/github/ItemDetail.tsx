@@ -8,7 +8,8 @@ import { draftContext, label, stateOf, type Detail, type Selection } from './mod
 import { Heading, ItemIcon, Notice, Signal, useRead } from './Shared'
 import { TrackingControls } from './Tracking'
 import { changes, refreshWatch, type Signals } from './watch'
-import { observedFollowUp } from './followUp'
+import { observedFollowUp, threadFollowUp } from './followUp'
+import { InlineReviews } from './InlineReviews'
 import type { Target, Tracking } from './useWatches'
 
 function Evidence({ item }: { item: Detail }) {
@@ -55,14 +56,23 @@ function Evidence({ item }: { item: Detail }) {
             </div>
           ))
         ) : (
-          <p>No reviews reported.</p>
+          <p>No review summaries reported.</p>
         )}
       </div>
     </div>
   )
 }
 
-function Summary({ item, children }: { item: Detail; children: ReactNode }) {
+function Summary({
+  item,
+  children,
+  reviewThread,
+}: {
+  item: Detail
+  children: ReactNode
+  reviewThread?: (id: string) => void
+}) {
+  const inline = useRef<HTMLElement>(null)
   const pr = item.kind === 'pr'
   return (
     <div className="gh-summary">
@@ -78,6 +88,18 @@ function Summary({ item, children }: { item: Detail; children: ReactNode }) {
         </strong>
         <span>@{item.author}</span>
         <time dateTime={item.updatedAt}>Updated {new Date(item.updatedAt).toLocaleString()}</time>
+        {pr && !!item.threads?.length && (
+          <button
+            type="button"
+            className="link"
+            onClick={() => {
+              inline.current?.focus({ preventScroll: true })
+              inline.current?.scrollIntoView({ block: 'start' })
+            }}
+          >
+            Inline reviews ↓
+          </button>
+        )}
       </div>
       {children}
       {pr && (
@@ -123,6 +145,7 @@ function Summary({ item, children }: { item: Detail; children: ReactNode }) {
         </div>
         {pr && <Evidence item={item} />}
       </div>
+      {pr && <InlineReviews ref={inline} item={item} review={reviewThread} />}
     </div>
   )
 }
@@ -225,22 +248,35 @@ function FollowUp({
     open(next)
   }
 
-  const change = useMemo(() => item && watch && observedFollowUp(item, watch), [item, watch])
-  const hasReference = (text: string) =>
-    tasks.some((task) => task.evidence?.kind === 'github' && task.evidence.text === text)
-  const repeated =
-    change &&
-    (hasReference(change.text)
+  // Only the selected source enters the preview. Keep the thread ID through
+  // the explicit refresh so a move off the page cannot select another row.
+  const [review, setReview] = useState<{ version: string; thread?: string }>()
+  const tracked = useMemo(() => item && watch && observedFollowUp(item, watch), [item, watch])
+  function snapshot(thread?: string) {
+    const source = thread === undefined ? tracked : item && threadFollowUp(item, thread)
+    if (!source || !worker) return
+    const hasReference = (text: string) =>
+      tasks.some((task) => task.evidence?.kind === 'github' && task.evidence.text === text)
+    const repeated = hasReference(source.text)
       ? 'A linked task already has this reference.'
-      : change.legacyText && hasReference(change.legacyText)
+      : 'legacyText' in source && source.legacyText && hasReference(source.legacyText)
         ? 'A linked task has matching evidence without a recorded base branch.'
-        : undefined)
+        : undefined
+    const version = JSON.stringify([scope, worker, repeated, source.version])
+    return { text: source.text, repeated, version }
+  }
+  function beginReview(thread?: string) {
+    const selection = snapshot(thread)
+    if (!selection) return
+    setChanged(false)
+    setReview({ thread, version: selection.version })
+  }
+  const change = snapshot(review?.thread)
+  const { version, repeated } = change ?? {}
   // A repair may start and finish during the read, leaving the same unfinished set.
   const completed = tasks.filter((task) => task.status === 'completed')
   const staleChecks =
     !!checkSnapshot && completed.some((task) => !checkSnapshot.completed.has(completion(task)))
-  const version = change && worker && JSON.stringify([scope, repeated, change.version])
-  const [review, setReview] = useState<string>()
   const [changed, setChanged] = useState(false)
   const confirming = useRef(false)
   const finish = useEffectEvent(() => {
@@ -250,7 +286,7 @@ function FollowUp({
   // assignment or stale observation consumes the intent without opening a task.
   useLayoutEffect(() => {
     if (!review || (busy && confirming.current && foreground !== false)) return
-    const matches = foreground !== false && version === review
+    const matches = foreground !== false && version === review.version
     if (matches && !confirming.current) return
     confirming.current = false
     setReview(undefined)
@@ -264,14 +300,19 @@ function FollowUp({
   // substitute another agent if the selected owner goes away.
   const needsOwner = !owner && (!!watch || people.length > 0)
   const links = <RelatedTasks tasks={tasks} workers={p.workers} onOpenTask={onOpenTask} />
-  if (review && review === version && change && owner) {
+  if (review && review.version === version && change && owner) {
     const separate = unfinished.length > 0 || !!repeated
     return (
       <>
         <div className="gh-scroll" key="follow-up">
           <div className="gh-preview">
             <h3>Follow-up for {owner.name}</h3>
-            <p>Refresh to check this snapshot against GitHub. Add your own goal in the task form.</p>
+            <p>
+              {review.thread
+                ? 'Refresh to check the displayed excerpts and PR head against GitHub.'
+                : 'Refresh to check this snapshot against GitHub.'}{' '}
+              Add your own goal in the task form.
+            </p>
             {separate && (
               <div className="gh-partial" role="status">
                 {repeated || 'Unfinished work is linked to this PR.'} Review it before drafting separate work.
@@ -335,21 +376,14 @@ function FollowUp({
             <pre>{contextDraft}</pre>
           </div>
         ) : (
-          <Summary item={item}>
-            {changed && watch?.current && (
+          <Summary item={item} reviewThread={worker ? beginReview : undefined}>
+            {changed && (
               <p className="gh-partial" role="alert">
                 PR changed or linked work was updated. Review the latest details before drafting.
               </p>
             )}
             <TrackingControls
-              review={
-                version
-                  ? () => {
-                      setChanged(false)
-                      setReview(version)
-                    }
-                  : undefined
-              }
+              review={tracked && worker ? () => beginReview() : undefined}
               item={item}
               tracking={tracking}
               people={people}

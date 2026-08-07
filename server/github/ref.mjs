@@ -24,3 +24,14 @@ export function githubRef(value) {
     throw new Error(invalid)
   return { repo, kind, number }
 }
+
+// The caller supplies the already verified PR URL. Keep its canonical
+// spelling, even when the comment uses a different case for the repository.
+/** @param {string} prUrl @param {unknown} value */
+export function discussionUrl(prUrl, value) {
+  if (typeof value !== 'string') return
+  const prefix = prUrl + '#discussion_r'
+  const suffix = value.slice(prefix.length)
+  if (/^[1-9]\d{0,19}$/.test(suffix) && value.slice(0, prefix.length).toLowerCase() === prefix.toLowerCase())
+    return prefix + suffix
+}
