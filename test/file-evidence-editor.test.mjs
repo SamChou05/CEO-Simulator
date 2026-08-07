@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import { mkdirSync, renameSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { chromium } from 'playwright'
+import { filesAction } from '../server/files/index.mjs'
+import { temporaryRepository } from './temporary-repository.mjs'
 
 const one = 'src/one.ts'
 const two = 'src/two.ts'
@@ -47,7 +51,7 @@ function panel(multi, legacy = false) {
   }
 }
 
-async function editor(t, context, script, files, { multi = false, legacy = false } = {}) {
+async function editor(t, context, script, files, { multi = false, legacy = false, cwd } = {}) {
   const page = await context.newPage()
   t.after(() => page.close())
   page.setDefaultTimeout(5000)
@@ -58,18 +62,25 @@ async function editor(t, context, script, files, { multi = false, legacy = false
   await page.goto('https://relay.invalid/')
   const tasks = []
   const reads = []
+  const p = cwd ? { ...project, cwd } : project
+  const source = panel(multi, legacy)
+  if (cwd) {
+    source.fileEvidence.cwd = cwd
+    source.fileEvidence.checkoutId = (await filesAction(p, { type: 'listFiles' })).checkoutId
+  }
   await page.exposeFunction('perform', async (type, data) => {
     if (type === 'task') return tasks.push(data)
+    if (cwd && type === 'listFiles') return filesAction(p, { type, ...data })
     if (type !== 'readFile') throw new Error('Unexpected action ' + type)
     reads.push(data)
+    if (cwd) return filesAction(p, { type, ...data })
     const { path } = data
     const text = files[path]
     if (text === undefined) throw new Error('File unavailable')
     return { path, text, binary: false, size: text.length, truncated: false }
   })
   await page.addScriptTag({ content: script })
-  const source = panel(multi, legacy)
-  await page.evaluate(([p, panel]) => window.mount(p, panel), [project, source])
+  await page.evaluate(([p, panel]) => window.mount(p, panel), [p, source])
   const button = (name) => page.getByRole('button', { name, exact: true })
   const assign = button('Assign task')
   const keep = button(legacy ? 'Keep captured context' : 'Keep current reference')
@@ -178,6 +189,125 @@ test('Files evidence follows the editable assignment through final review', asyn
     await ui.submit()
     await ui.sent(reference(original))
     assert.deepEqual(ui.reads, [{ path: one, worker: '' }])
+  })
+
+  await t.test(
+    'a refreshed reference cannot be kept or assigned across a repository replacement',
+    async (t) => {
+      const cwd = temporaryRepository(t)
+      mkdirSync(join(cwd, 'src'))
+      writeFileSync(join(cwd, one), 'first')
+      const ui = await editor(t, context, script, {}, { cwd })
+      await ui.title.fill(goal)
+      writeFileSync(join(cwd, one), 'updated')
+      await ui.submit()
+      await ui.refresh.click()
+      await ui.refresh.waitFor({ state: 'hidden' })
+      assert.equal(await ui.draft.inputValue(), citation(one, 1, 'updated'))
+
+      // Same path, branch, file and cited text. Only the repository changes.
+      const other = temporaryRepository(t)
+      renameSync(join(cwd, '.git'), join(other, 'saved'))
+      renameSync(join(other, '.git'), join(cwd, '.git'))
+      await ui.submit()
+      await ui.page.getByText(/original project or checkout no longer matches/i).waitFor()
+      assert.equal(ui.reads.length, 2)
+      assert.ok(ui.reads[0].checkoutId)
+      assert.equal(ui.reads[1].checkoutId, ui.reads[0].checkoutId)
+      assert.equal(await ui.keep.count(), 0)
+      assert.equal(await ui.refresh.count(), 0)
+      assert.deepEqual(ui.tasks, [])
+    },
+  )
+
+  async function pendingKeep(t) {
+    const cwd = temporaryRepository(t)
+    mkdirSync(join(cwd, 'src'))
+    writeFileSync(join(cwd, one), 'first')
+    const ui = await editor(t, context, script, {}, { cwd })
+    await ui.title.fill(goal)
+    writeFileSync(join(cwd, one), 'changed')
+    await ui.submit()
+    await ui.keep.waitFor()
+    return { cwd, ui }
+  }
+
+  for (const change of ['branch switch', 'repository replacement']) {
+    await t.test('Keep blocks a ' + change + ' after review opened', async (t) => {
+      const { cwd, ui } = await pendingKeep(t)
+      if (change === 'branch switch') {
+        writeFileSync(join(cwd, '.git/HEAD'), 'ref: refs/heads/other\n')
+      } else {
+        const other = temporaryRepository(t)
+        renameSync(join(cwd, '.git'), join(other, 'saved'))
+        renameSync(join(other, '.git'), join(cwd, '.git'))
+      }
+      await ui.keep.click()
+      await ui.page.getByText(/original project or checkout no longer matches/i).waitFor()
+      assert.equal(ui.reads.length, 2)
+      assert.ok(ui.reads[0].checkoutId)
+      assert.deepEqual(ui.reads[1], ui.reads[0])
+      assert.equal(await ui.keep.count(), 0)
+      assert.equal(await ui.refresh.count(), 0)
+      assert.equal(await ui.draft.inputValue(), original)
+      assert.deepEqual(ui.tasks, [])
+    })
+  }
+
+  await t.test('Keep asks again for a newer edit and submits only the captured reference', async (t) => {
+    const { cwd, ui } = await pendingKeep(t)
+    writeFileSync(join(cwd, one), 'changed again')
+    await ui.keep.click()
+    await ui.page.getByText(/source changed again/i).waitFor()
+    await ui.page.getByText('Preview refreshed reference').click()
+    assert.equal(
+      await ui.page.getByLabel('Updated assignment reference').inputValue(),
+      citation(one, 1, 'changed again'),
+    )
+    assert.deepEqual(ui.tasks, [])
+    assert.equal(await ui.draft.inputValue(), original)
+    writeFileSync(join(cwd, one), 'changed again\nunrelated line')
+    await ui.keep.click()
+    await ui.sent(reference(original))
+    assert.equal(ui.reads.length, 3)
+  })
+
+  await t.test('a missing file requires fresh confirmation and a reachable checkout', async (t) => {
+    const { cwd, ui } = await pendingKeep(t)
+    renameSync(join(cwd, one), join(cwd, 'other.ts'))
+    await ui.keep.click()
+    await ui.page.getByText(/could not verify all source excerpts/i).waitFor()
+    assert.deepEqual(ui.tasks, [])
+    assert.equal(await ui.refresh.count(), 0)
+    await ui.keep.click()
+    await ui.sent(reference(original))
+    assert.equal(ui.reads.length, 3)
+  })
+
+  await t.test('Keep preserves a manually edited draft and cancels a late recheck', async (t) => {
+    const files = { [one]: 'changed' }
+    const ui = await editor(t, context, script, files)
+    const edited = 'My own reference'
+    await ui.title.fill(goal)
+    await ui.draft.fill(edited)
+    await ui.submit()
+    await ui.keep.waitFor()
+    files[one] = 'another edit'
+    await ui.keep.click()
+    await ui.page.getByText(/source changed again/i).waitFor()
+    assert.equal(await ui.refresh.count(), 0)
+    await ui.page.evaluate(() => {
+      window.delay = true
+    })
+    await ui.keep.click()
+    await ui.page.waitForFunction(() => !!window.release)
+    await ui.notes.fill('New instructions')
+    await ui.page.evaluate(() => window.release())
+    await ui.submit()
+    await ui.keep.waitFor()
+    assert.deepEqual(ui.tasks, [])
+    await ui.keep.click()
+    await ui.sent(reference(edited, true), 'New instructions')
   })
 
   await t.test('multi-file refresh preserves edits and requires a second verified submission', async (t) => {
@@ -368,7 +498,7 @@ test('Files evidence follows the editable assignment through final review', asyn
       if (changed) await ui.keep.click()
       await ui.sent(reference(original))
       assert.deepEqual(ui.tasks[0].deps, [])
-      assert.equal(ui.reads.length, 2)
+      assert.equal(ui.reads.length, changed ? 3 : 2)
     })
   }
   for (const pending of [true, false]) {

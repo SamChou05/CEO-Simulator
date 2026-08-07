@@ -39,10 +39,12 @@ export function useFileReview(p: Project, form: Form, act: Action, foreground = 
     }
   }, [form.draft, location, evidence, foreground])
 
-  async function verify(send: () => void) {
-    if (!foreground) return
+  async function verify(send: () => void, keeping = false) {
+    if (!foreground || active.current || (!keeping && review)) return
+    const approved = keeping ? review?.result.reviewId : undefined
+    if (keeping && (!approved || !evidence)) return
     if (!evidence) return send()
-    if (active.current || review) return
+    setReview(undefined)
     const token = Symbol()
     active.current = token
     setReading(true)
@@ -60,21 +62,40 @@ export function useFileReview(p: Project, form: Form, act: Action, foreground = 
     if (active.current !== token) return
     active.current = undefined
     setReading(false)
-    if (result.status === 'current') send()
-    else setReview({ result, send })
+    if (result.status === 'current' || (approved && approved === result.reviewId)) return send()
+    if (keeping && result.status === 'changed')
+      result = { ...result, message: 'The source changed again. Review it before keeping this draft.' }
+    setReview({ result, send })
   }
   const notice = reading ? (
     <p role="status" className="rd-muted">
       Checking cited lines…
     </p>
   ) : (
-    review && <SourceReview review={review} form={form} close={() => setReview(undefined)} />
+    review && (
+      <SourceReview
+        result={review.result}
+        form={form}
+        close={() => setReview(undefined)}
+        keep={() => verify(review.send, true)}
+      />
+    )
   )
   return { verify, notice, blocked: reading || !!review }
 }
 
-function SourceReview({ review, form, close }: { review: Review; form: Form; close: () => void }) {
-  const { refresh, message, status } = review.result
+function SourceReview({
+  result,
+  form,
+  close,
+  keep,
+}: {
+  result: FileEvidenceCheck
+  form: Form
+  close: () => void
+  keep: () => void
+}) {
+  const { refresh, message, reviewId } = result
   const field = form.evidence ? 'reference' : 'context'
   const region = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
@@ -96,8 +117,8 @@ function SourceReview({ review, form, close }: { review: Review; form: Form; clo
           />
         </details>
       )}
-      {status !== 'checkout' && (
-        <span className="rd-muted">Keep submits the draft with the {field} as shown.</span>
+      {reviewId && (
+        <span className="rd-muted">Keep checks the source again and sends the {field} as shown.</span>
       )}
       <div className="rd-inline rd-wrap">
         {refresh && (
@@ -117,15 +138,8 @@ function SourceReview({ review, form, close }: { review: Review; form: Form; clo
             Use refreshed {field}
           </button>
         )}
-        {status !== 'checkout' && (
-          <button
-            type="button"
-            className="rd-btn rd-mini"
-            onClick={() => {
-              close()
-              review.send()
-            }}
-          >
+        {reviewId && (
+          <button type="button" className="rd-btn rd-mini" onClick={keep}>
             {form.evidence ? 'Keep current reference' : 'Keep captured context'}
           </button>
         )}

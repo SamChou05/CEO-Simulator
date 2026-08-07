@@ -192,3 +192,26 @@ test('the source selector is independent of the assignee and cannot follow a mov
   assert.equal((await checkFileEvidence(read, p, 'peer', info)).status, 'checkout')
   assert.deepEqual(calls, [{ type: 'readFile', worker: 'source', path: 'a' }])
 })
+
+test('an unavailable file can be kept only after confirming the checkout is still reachable', async (t) => {
+  const { p, act, reads, evidence } = fixture(t)
+  const { checkoutId } = await filesAction(p, { type: 'listFiles' })
+  const item = { ...evidence(range('missing', 1, 'captured')), checkoutId }
+  const missing = await checkFileEvidence(act, p, 'agent', item)
+  assert.equal(missing.status, 'unavailable')
+  assert.ok(missing.reviewId)
+  assert.deepEqual(reads, [
+    { type: 'readFile', worker: '', checkoutId, path: 'missing' },
+    { type: 'listFiles', worker: '', checkoutId, query: 'missing' },
+  ])
+  const offline = await checkFileEvidence(
+    async () => {
+      throw new Error('offline')
+    },
+    p,
+    'agent',
+    item,
+  )
+  assert.equal(offline.status, 'unavailable')
+  assert.equal(offline.reviewId, undefined)
+})
