@@ -768,6 +768,15 @@
     font-size: 16px;
   }
 }
+@media (max-width: 410px) {
+  .panel-task .rd-head:has(> .rd-mini) {
+    gap: 6px;
+  }
+  .panel-task .rd-head:has(> .rd-mini) .rd-symbol,
+  .panel-task .rd-head > .rd-mini svg {
+    display: none;
+  }
+}
 .rd .rd-issue {
   gap: 13px;
   padding-block: 15px;

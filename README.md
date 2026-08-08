@@ -202,6 +202,8 @@ For an ordinary dependency, task completion and any requested review release the
 
 ## Coordination and recovery
 
+In **Office**, use **All connections** to follow one agent’s messages, handoffs, delegated work and dependencies. Filter by agent, then switch between **Open** and **Acted on**. Choose a connection for its underlying receipt or task. When a mission is selected, **Mission connections** keeps the same controls scoped to that run.
+
 **Project brief** saves each revision of goals, constraints and conventions. When another tab updates the brief, compare your edits before saving. Unpublished edits stay in this tab until reload. **Run history → Project brief at dispatch** shows the brief and up to ten recent decisions included when Relay prepared the turn. Later edits and withdrawals leave that record intact. Required decisions are listed separately.
 
 In **New task**, choose **Attach saved finding** to share a selection or the entire finding with the assignee. Confirm the original text in **Reference**. The assignment keeps that excerpt even if you later edit or delete the finding. To send an outdated excerpt to a different agent, remove it and select the current source. Agents can still request recent project findings through the team tool.
