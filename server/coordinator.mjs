@@ -1,3 +1,4 @@
+import { DispatchWriteError, saveDispatch } from './turn-write.mjs'
 import { questionSource, sameQuestionSource } from './message-source.mjs'
 import { peerKey, recordPeer, requestPeer } from './peer-command.mjs'
 import { requestContext, saveFinding } from './context-tools.mjs'
@@ -45,7 +46,7 @@ import {
   retireStaleReplies,
   sent,
 } from './delivery.mjs'
-import { checkDeferred, deferredFor, dismissDeferred, reserveDeferred } from './deferred-messages.mjs'
+import { checkDeferred, deferredFor, dismissDeferred } from './deferred-messages.mjs'
 import { claimPeerSteer, peerGuardIssues, prunePeerGuards, resolvePeerGuard } from './peer-guard.mjs'
 import { launchMission, declineProposal } from './missions/index.mjs'
 import { isScheduleAction, scheduleAction } from './missions/schedules.mjs'
@@ -261,12 +262,15 @@ export class Coordinator {
       ),
     }
   }
-  save(p, ...events) {
+  persist(p, ...events) {
     prunePeerGuards(p)
     schedule(p)
     for (const e of events) p.events.unshift(e)
     p.events = p.events.slice(0, 200)
     this.store.save(p, events)
+  }
+  save(p, ...events) {
+    this.persist(p, ...events)
     this.changed()
   }
   log(p, worker, kind, text, ref, detail, usage) {
@@ -682,7 +686,6 @@ export class Coordinator {
     const text = m ? deliveryText(p, messages) : t.title
     if (m?.kind === 'question' && m.task) r.reservingQuestion = true
     this.questionTurns.begin(r, messages, text)
-    this.save(p)
     // A late steering failure may open a review on this worker, or a
     // sender may stop while its question is reserved but not yet sent.
     const blocked = () =>
@@ -693,6 +696,7 @@ export class Coordinator {
       open(p, w.id) ||
       messages.some((item) => item.dismissed || heldByStop(p, item))
     try {
+      saveDispatch(this, p, w)
       const proof = t?.codeDeps?.length && (await verifyHandoff(p, t, cwd))
       if (w.run !== r) return
       if (proof?.reason || blocked()) return this.deferStart(p, w, t, messages, proof?.reason)
@@ -745,10 +749,8 @@ export class Coordinator {
       // Validate all channels before reserving deliveries or charging usage.
       const additionalContext = turnEntries(p, w, t, deferred, extra, this.contextVersions.get(w))
       attempt.brief = briefReceipt(p)
-      reserveDeferred(attempt, deferred)
       delete r.reservingQuestion
-      usageStarted(p, w, { fresh })
-      this.save(p)
+      saveDispatch(this, p, w, { fresh, attempt, deferred })
       const pending = []
       this.accepting.set(r, pending)
       const { turn } = await this.client.rpc('turn/start', {
@@ -778,7 +780,17 @@ export class Coordinator {
       const attempt = attemptOf(p, r) || recordAttempt(p, w, r, t || m, { error: err.message })
       if (r.deliveries) attempt.deliveries = r.deliveries
       for (const item of messages) item.attempt = r.key
-      this.fail(p, w, err.message)
+      try {
+        this.fail(p, w, err.message)
+      } catch (failure) {
+        // Storage may still be unavailable when recording the failed start.
+        // Keep the in-memory Inbox hold, never a phantom running worker.
+        if (!(err instanceof DispatchWriteError) || w.run) throw failure
+        const issue = p.issues.find((i) => !i.closed && i.worker === w.id && i.kind === 'failed')
+        if (!issue) throw failure
+        issue.reason += ' This alert could not be saved. Check the queue after restarting.'
+        this.changed()
+      }
     }
   }
   received(p, w, ...messages) {
