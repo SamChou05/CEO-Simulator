@@ -11,30 +11,79 @@ import { scopePreview } from './scopePreview.mjs'
 const alerts = new Set(['budget', 'exchange', 'check', 'decision change'])
 const queuePause = 'Agent queue paused'
 
+// Match runCharge's ancestry for a delegated task, resumed reply or
+// delivery. Current messages carry their root; an older chain may not.
+function bindingRoot(run, parents, messages) {
+  const seen = new Set()
+  let task = run.task
+  let m = messages.get(run.delivery)
+  while (!task && m) {
+    if (m.usageRoot) return m.usageRoot
+    if (m.resume) {
+      task = m.resume
+      break
+    }
+    const source = m.replyTo && messages.get(m.replyTo)
+    if (!source || seen.has(source.id)) {
+      if (!m.task) return 'message:' + m.id
+      task = m.task
+      break
+    }
+    seen.add(m.id)
+    m = source
+  }
+  seen.clear()
+  while (parents.has(task)) {
+    if (seen.has(task)) return 'task:' + [...seen].sort()[0]
+    seen.add(task)
+    task = parents.get(task)
+  }
+  if (task) return 'task:' + task
+}
+
 // A full project can hide another limit. When a trial opens slots, older
 // candidates still share the remaining mission, root and peer allowances.
-function queueBudgets(p, capacity) {
+function queueBudgets(p, capacity, displaced) {
   const result = new Map()
   const usage = p.usage
   const { turns, peer } = usage?.limits || {}
-  if (!capacity.size || !(turns || peer || usage?.missions?.length) || !Array.isArray(usage?.workers))
+  if (
+    (!capacity.size && !displaced.size) ||
+    !(turns || peer || usage?.missions?.length) ||
+    !Array.isArray(usage?.workers)
+  )
     return result
   const waits = [...capacity.values()]
   const needed = new Set(waits.map((w) => w.root))
-  const roots = new Map()
-  for (const row of usage.roots || []) if (needed.has(row.root)) roots.set(row.root, row)
   const missions = new Map((usage.missions || []).map((m) => [m.id, m.turnLimit - m.total]))
   const missionByRoot = new Map()
   for (const m of p.missions || []) {
     if (!missions.has(m.id)) continue
     for (const step of m.steps) missionByRoot.set('task:' + step.task, m.id)
   }
-  const ids = new Set(waits.map((w) => w.message).filter(Boolean))
-  for (const w of p.workers) if (w.run?.delivery) ids.add(w.run.delivery)
   const messages = new Map()
-  if (ids.size) {
-    for (const m of p.messages) if (ids.has(m.id)) messages.set(m.id, m)
+  if (waits.some((w) => w.message) || p.workers.some((w) => w.run?.delivery)) {
+    for (const m of p.messages) messages.set(m.id, m)
   }
+  // A live turn already counted by the ledger must never be reserved again.
+  const reservations = new Map()
+  const pending = new Set(
+    usage.workers
+      .filter((w) => w && (w.active || displaced.has(w.worker)) && w.startedAt == null)
+      .map((w) => w.worker),
+  )
+  if (!p.demo && pending.size) {
+    const parents = new Map(p.tasks.filter((t) => t.parent).map((t) => [t.id, t.parent]))
+    for (const { id, run } of p.workers) {
+      if (!run || run.turn || !pending.has(id)) continue
+      const root = bindingRoot(run, parents, messages)
+      if (!root) continue
+      needed.add(root)
+      reservations.set(id, { root, message: messages.get(run.delivery) })
+    }
+  }
+  const roots = new Map()
+  for (const row of usage.roots || []) if (needed.has(row.root)) roots.set(row.root, row)
   const pools = new Map()
   function limits(root, message) {
     const allowances = []
@@ -52,23 +101,10 @@ function queueBudgets(p, capacity) {
   for (const [worker, wait] of capacity) {
     if (wait.root) result.set(worker, limits(wait.root, messages.get(wait.message)))
   }
-  // A live turn already counted by the ledger must never be reserved again.
-  const pending = new Set(usage.workers.filter((w) => w?.active && w.startedAt == null).map((w) => w.worker))
-  if (!p.demo && pending.size) {
-    const parents = new Map(p.tasks.filter((t) => t.parent).map((t) => [t.id, t.parent]))
-    for (const { id, run } of p.workers) {
-      if (!run || !pending.has(id)) continue
-      const message = messages.get(run.delivery)
-      let task = run.task
-      const seen = new Set()
-      while (parents.has(task) && !seen.has(task)) {
-        seen.add(task)
-        task = parents.get(task)
-      }
-      const root = task ? 'task:' + task : message?.usageRoot
-      if (root && (needed.has(root) || missionByRoot.has(root)))
-        for (const pool of limits(root, message)) pool.left--
-    }
+  for (const [id, { root, message }] of reservations) {
+    const allowances = limits(root, message)
+    if (displaced.has(id)) result.set(id, allowances)
+    else for (const pool of allowances) pool.left--
   }
   return result
 }
@@ -91,7 +127,13 @@ export function launchQueue(p, projects = []) {
       holds.set(wait.worker, 'Earlier work awaits a connecting turn')
     else capacity.set(wait.worker, wait)
   }
-  const budgets = queueBudgets(p, capacity)
+  // When the project is full, a higher trial cap can make another
+  // in-flight bind eligible. A paused queue cannot reclaim a slot.
+  const displaced = new Set()
+  if (!p.demo && cap && busy.size >= cap) {
+    for (const w of p.workers) if (w.run && !w.queuePaused && !busy.has(w.id)) displaced.add(w.id)
+  }
+  const budgets = queueBudgets(p, capacity, displaced)
   const queued = new Map()
   const held = new Set()
   const incoming = new Map()
@@ -155,6 +197,7 @@ export function launchQueue(p, projects = []) {
         ahead,
         hold: holds.get(w.id),
         capacity: capacity.has(w.id),
+        displaced: displaced.has(w.id),
         budgets: budgets.get(w.id) || [],
         task,
         stage: 0,
@@ -247,7 +290,24 @@ export function firstTurns(queue, steps, info, scope, limit = info.limit, turnLi
     !Number.isSafeInteger(turnLimit) ||
     turnLimit < 0 ||
     turnLimit > 1_000_000
-  const free = limit && info.active !== undefined ? Math.max(0, limit - info.active) : undefined
+  // Project the same worker-order reservations as the scheduler before
+  // giving any spare slots to the older queue or the new mission.
+  const spent = new Map()
+  const exhausted = (owner) => owner.budgets.some((pool) => (spent.get(pool) || 0) >= pool.left)
+  function reserve(owner) {
+    for (const pool of owner.budgets) spent.set(pool, (spent.get(pool) || 0) + 1)
+  }
+  let active = info.active
+  if (active !== undefined && limit !== info.limit) {
+    for (const owner of queue) {
+      if (limit && active >= limit) break
+      if (!owner.displaced || exhausted(owner)) continue
+      reserve(owner)
+      active++
+    }
+  }
+  const restored = active !== undefined && info.active !== undefined ? active - info.active : 0
+  const free = limit && active !== undefined ? Math.max(0, limit - active) : undefined
   let slots = limit === 0 ? Infinity : (free ?? 0)
   let possible = 0,
     ahead = 0
@@ -278,7 +338,6 @@ export function firstTurns(queue, steps, info, scope, limit = info.limit, turnLi
   // dispatches at most one turn per idle owner. A queued task may itself
   // be held, so the number of earlier starts is an assumption.
   const reserved = new Set()
-  const spent = new Map()
   // Applying an increased cap pumps the queues before launchMission can
   // append new stages, including for owners late in the project roster.
   const order =
@@ -298,11 +357,11 @@ export function firstTurns(queue, steps, info, scope, limit = info.limit, turnLi
       if (unknown || owner.hold) continue
       if (conflict && !owner.task?.allowOverlap) {
         if (!current.get(stage)?.checking) reserved.add(stage)
-      } else if (owner.budgets.some((pool) => (spent.get(pool) || 0) >= pool.left)) {
+      } else if (exhausted(owner)) {
         if (row) row.reason = 'Earlier work awaits a turn allowance'
       } else if (slots > 0) {
         if (stage) reserved.add(stage)
-        for (const pool of owner.budgets) spent.set(pool, (spent.get(pool) || 0) + 1)
+        reserve(owner)
         ahead++
         slots--
       }
@@ -331,5 +390,5 @@ export function firstTurns(queue, steps, info, scope, limit = info.limit, turnLi
       slots--
     }
   }
-  return { rows, free, ahead, possible: unknown && !stopped ? undefined : possible }
+  return { rows, free, ahead, restored, possible: unknown && !stopped ? undefined : possible }
 }

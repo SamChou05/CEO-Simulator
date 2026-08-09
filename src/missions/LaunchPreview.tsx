@@ -45,17 +45,19 @@ function Owners({ info, jump, open }: { info: Capacity; jump: Jump; open: Props[
           Assign stage {i}
         </button>
       ))}
-      {info.owners.map(({ worker, stages: ids, busy, queued, issue, question }) => (
+      {info.owners.map(({ worker, stages: ids, busy, slot, queued, issue, question }) => (
         <div key={worker.id} className="ms-owner-line">
           <button className="ms-link" onClick={() => open({ kind: 'thread', id: worker.id })}>
             {worker.queuePaused ? 'Open ' + worker.name + ' to resume' : worker.name}
           </button>
           {busy && ' · Busy'}
+          {worker.run && slot === false && ' · No slot held now'}
           {!!queued && ' · ' + queued + ' queued'}
           {ids.length > 1 && ' · One at a time'}
           {worker.queuePaused && (
             <p className="ms-caution">
-              Queue paused. New stages and messages wait.{worker.run && ' The current turn keeps its slot.'}
+              Queue paused. New stages and messages wait.
+              {worker.run && slot && ' The current turn keeps its slot.'}
             </p>
           )}
           <div className="ms-owner-stages">

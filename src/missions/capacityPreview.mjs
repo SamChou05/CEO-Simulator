@@ -1,5 +1,5 @@
 /** @typedef {import('../types').Project & { usage?: import('../usage/Usage').UsageSnapshot }} Project */
-/** @typedef {{ worker: import('../types').Worker, stages: number[], busy: boolean, queued: number, issue?: import('../types').Issue, question?: import('../types').Message }} Owner */
+/** @typedef {{ worker: import('../types').Worker, stages: number[], busy: boolean, slot?: boolean, queued: number, issue?: import('../types').Issue, question?: import('../types').Message }} Owner */
 
 /** @param {number | undefined} value */
 const validLimit = (value) =>
@@ -23,7 +23,17 @@ function activeWorkers(workers, rows) {
   for (const row of rows) {
     const owner = workers.get(row?.worker)
     if (!owner || seen.has(owner.id) || typeof row.active !== 'boolean') return
-    if (owner.run && !row.active) return
+    // A paused or competing bind can reserve its owner without holding
+    // a slot. A submitted start has a ledger timestamp even before the RPC
+    // returns a turn ID. Conflicting or partial snapshots stay unknown.
+    if (!row.active) {
+      const run = owner.run
+      if (
+        row.startedAt != null ||
+        (run && (!run.key || run.turn || run.settings || !(run.task || run.delivery)))
+      )
+        return
+    }
     seen.add(owner.id)
     if (row.active) active.add(owner.id)
   }
@@ -60,8 +70,9 @@ export function capacityPreview(p, steps, snapshot) {
     const owner = owners.get(worker.id)
     if (owner) owner.stages.push(number)
     else {
-      const busy = !!worker.run || !!occupied?.has(worker.id)
-      owners.set(worker.id, { worker, stages: [number], busy, queued: 0 })
+      const slot = occupied?.has(worker.id)
+      const busy = !!worker.run || !!slot
+      owners.set(worker.id, { worker, stages: [number], busy, slot, queued: 0 })
     }
   })
 

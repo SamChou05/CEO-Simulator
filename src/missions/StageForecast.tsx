@@ -54,7 +54,7 @@ export function StageForecast({
     [current, limit, queue, steps, info, scope, turnLimit],
   )
   const owners = new Map(info.owners.map((owner) => [owner.worker.id, owner]))
-  const { rows, possible, free, ahead } = forecast
+  const { rows, possible, free, ahead, restored } = forecast
   const status = !input
     ? 'Preview only. Enter 0 for no cap.'
     : !valid
@@ -155,6 +155,10 @@ export function StageForecast({
         )}
         <p className="ms-muted">
           Estimate in worker order.{' '}
+          {restored > 0 &&
+            (restored === 1
+              ? 'One connecting agent would reserve a slot. '
+              : restored + ' connecting agents would reserve slots. ')}
           {ahead > 0 &&
             'Assumes ' + ahead + ' existing ' + (ahead === 1 ? 'queue uses a slot. ' : 'queues use slots. ')}
           {turnLimit === undefined
