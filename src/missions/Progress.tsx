@@ -4,6 +4,7 @@ import { blocksWorker, by, statuses } from '../model'
 import { gateAction, workGate } from '../attention/workGate.mjs'
 import { Flow, ViewPicker, type Stage, type View } from './Flow'
 import { missionTurns } from './missionUsage.mjs'
+import MissionReport from './MissionReport'
 import ProposalOrigin from './ProposalOrigin'
 import type { Mission } from './plan'
 
@@ -323,6 +324,7 @@ export default function Progress({ p, snapshot, open, missions, run, show, plan,
         <section className="ms-workflow" aria-label="Mission progress">
           <div className="ms-toolbar ms-row ms-wrap">
             <ViewPicker {...display} />
+            <MissionReport p={p} run={mission.id} offline={offline} />
             {mission.steps.length > 1 && (
               <button className="btn" data-reuse-layout onClick={() => reuse(mission.id)}>
                 <CopyPlus size={14} aria-hidden="true" /> Reuse stage layout
