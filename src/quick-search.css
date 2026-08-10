@@ -13,3 +13,38 @@
   color: var(--accent);
   font-weight: 650;
 }
+
+.quick-mission-note {
+  padding: 9px 18px;
+  color: var(--ink);
+  background: var(--tint);
+  font-size: 12px;
+}
+#quick-results [data-mission] .quick-text > :last-child {
+  color: var(--secondary);
+  line-height: 1.35;
+}
+@media (max-width: 500px) {
+  .palette .quick-filters {
+    flex-wrap: wrap;
+    padding-inline: 9px;
+  }
+  .palette .quick-filters button {
+    flex: 1 1 22%;
+    padding: 7px 3px;
+  }
+  .quick-mission-time {
+    display: none;
+  }
+  #quick-results [data-mission] {
+    gap: 8px;
+    padding-inline: 8px;
+  }
+  #quick-results [data-mission] .quick-text > * {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
