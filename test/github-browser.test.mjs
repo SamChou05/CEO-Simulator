@@ -156,7 +156,7 @@ async function offlinePage(t, context) {
   return page
 }
 
-test('two GitHub task forms must reconfirm new or reassigned work before dispatch', async (t) => {
+test('two GitHub task forms must reconfirm new, revised or reassigned work before dispatch', async (t) => {
   const first = await offlinePage(t)
   if (!first) return
   const second = await offlinePage(t, first.context())
@@ -196,7 +196,7 @@ test('two GitHub task forms must reconfirm new or reassigned work before dispatc
     await mount(page)
     await render(page)
     await button(page, 'Draft task').click()
-    await page.locator('[name=title]').fill('Check keyboard focus')
+    await page.locator('[name=title]').fill(page === first ? 'Inspect release notes' : 'Check keyboard focus')
   }
 
   await second.setViewportSize({ width: 360, height: 720 })
@@ -227,7 +227,7 @@ test('two GitHub task forms must reconfirm new or reassigned work before dispatc
   const confirm = button(second, 'Confirm separate task')
   const list = second.getByRole('list', { name: 'Unfinished GitHub tasks' })
   await confirm.waitFor()
-  assert.match(await list.innerText(), /Check keyboard focus\s+Bo · Queued/)
+  assert.match(await list.innerText(), /Inspect release notes\s+Bo · Queued/)
   assert.ok(await assign.isDisabled())
   await second.locator('form.rd-form').evaluate((form) => form.requestSubmit())
   assert.equal(await second.evaluate(() => window.sent.length), 1)
@@ -239,6 +239,19 @@ test('two GitHub task forms must reconfirm new or reassigned work before dispatc
   assert.ok(await assign.isDisabled())
   await confirm.click()
   assert.ok(await assign.isEnabled())
+
+  // Another tab can repurpose the same assignment to cover this exact draft.
+  await act('editTask', {
+    id: saved.id,
+    worker: saved.worker,
+    expectedAssignmentVersion: saved.assignmentVersion,
+    title: 'Check keyboard focus',
+  })
+  await render(second)
+  await confirm.waitFor()
+  assert.match(await list.innerText(), /Check keyboard focus\s+Bo · Queued/)
+  assert.ok(await assign.isDisabled())
+  await confirm.click()
 
   await act('reassign', { id: saved.id, worker: 'first' })
   await render(second)

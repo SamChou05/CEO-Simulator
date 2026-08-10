@@ -108,9 +108,11 @@ function Instructions({ p, check }: { p: Project; check: ReproCheck }) {
           </dd>
           {prior && (
             <dd>
-              {recordedRun(p, check)
-                ? 'This result belongs to an earlier run.'
-                : 'This result has no verified task run.'}
+              {!recordedRun(p, check)
+                ? 'This result has no verified task run.'
+                : check.result.receipt?.review
+                  ? 'This result no longer matches the task or its review.'
+                  : 'This result belongs to an earlier run.'}
             </dd>
           )}
         </>
@@ -328,6 +330,25 @@ function Retest({
   )
 }
 
+export function CheckObservations({
+  p,
+  check,
+  expanded,
+}: {
+  p: Project
+  check: ReproCheck
+  expanded: boolean
+}) {
+  return (
+    <>
+      <Target check={check} />
+      <Instructions p={p} check={check} />
+      <RetestTarget p={p} receipt={recordedRun(p, check)} recorded />
+      {expanded && <Comparison project={p.id} check={check} />}
+    </>
+  )
+}
+
 function CheckDetails({ p, check, open }: Pick<Props, 'p' | 'open'> & { check: ReproCheck }) {
   const [expanded, setExpanded] = useState(false)
   const task = unique(p.tasks, check.taskId)
@@ -340,10 +361,7 @@ function CheckDetails({ p, check, open }: Pick<Props, 'p' | 'open'> & { check: R
         <span>Steps and results</span>
         {images > 0 && <span className="pv-image-count">{images === 1 ? '1 image' : '2 images'}</span>}
       </summary>
-      <Target check={check} />
-      <Instructions p={p} check={check} />
-      <RetestTarget p={p} receipt={run} recorded />
-      {expanded && <Comparison project={p.id} check={check} />}
+      <CheckObservations p={p} check={check} expanded={expanded} />
       {check.taskId && !task && <p>Current task unavailable · {check.taskId}</p>}
       {task && (
         <div className="pv-target">

@@ -1,8 +1,29 @@
-import { useId, useState } from 'react'
+import { lazy, Suspense, useId, useState, type ReactNode } from 'react'
 import { AppWindow, ArrowRight, RotateCw } from 'lucide-react'
-import type { DetailProps, Project, Task } from '../types'
+import type { DetailProps, Issue, Project, Task } from '../types'
 import { type ReproCheck, useReproChecks } from './repro'
-import { captureTaskReceipt, earlierTasks, recordedRun, taskReceiptState, unique } from './taskReceipt'
+import {
+  captureTaskReceipt,
+  earlierTasks,
+  recordedRun,
+  taskReceiptState,
+  unique,
+  type ReviewPreview,
+  type TaskReceipt,
+} from './taskReceipt'
+
+const ReviewChecks = lazy(() => import('./ReviewChecks'))
+
+// Unmount both the disclosure and its consent when the last link goes away.
+function Disclosure({ count, children }: { count: number; children: ReactNode }) {
+  const [expanded, expand] = useState(false)
+  return (
+    <details className="rd-output" onToggle={(event) => expand(event.currentTarget.open)}>
+      <summary>Preview evidence · {count === 1 ? '1 check' : count + ' checks'} · This browser</summary>
+      {expanded && <Suspense fallback={<p>Loading checks…</p>}>{children}</Suspense>}
+    </details>
+  )
+}
 
 function verdict(p: Project, check: ReproCheck, task: Task) {
   const { result } = check
@@ -20,24 +41,48 @@ function verdict(p: Project, check: ReproCheck, task: Task) {
   return 'Prior manual ' + result.status + ' · Awaiting retest'
 }
 
-type Props = Pick<DetailProps, 'p' | 'open'> & { task: Task }
+type Props = Pick<DetailProps, 'p' | 'open' | 'foreground'> & { task: Task; review?: Issue }
 
-export function LinkedChecks({ p, task, open }: Props) {
+export function LinkedChecks({ p, task, open, review, foreground }: Props) {
   const store = useReproChecks(p.id)
   const [stale, setStale] = useState<ReproCheck>()
   const id = useId()
   const links = store.checks.filter(
-    (check) => check.taskId === task.id || earlierTasks(p, check).includes(task.id),
+    (check) => check.taskId === task.id || (!review && earlierTasks(p, check).includes(task.id)),
   )
-  if (!links.length || !unique(p.tasks, task.id)) return null
+  if (!links.length) return null
+  if (!unique(p.tasks, task.id))
+    return review ? (
+      <p className="rd-muted" role="status">
+        Preview evidence unavailable. The task link is ambiguous.
+      </p>
+    ) : null
 
-  function follow(check: ReproCheck) {
+  function follow(check: ReproCheck, reviewTarget?: TaskReceipt | null) {
     // The storage event for an edit in another tab may still be in flight.
     if (!store.current()) return setStale(check)
     setStale(undefined)
-    if (check.taskId === task.id) open({ kind: 'preview', task: task.id, target: check.id })
-    else if (unique(p.tasks, check.taskId)) open({ kind: 'task', id: check.taskId })
+    if (check.taskId === task.id) {
+      const next: ReviewPreview = { kind: 'preview', task: task.id, target: check.id }
+      if (review) next.reviewTarget = reviewTarget
+      open(next)
+    } else if (unique(p.tasks, check.taskId)) open({ kind: 'task', id: check.taskId })
   }
+
+  if (review)
+    return (
+      <Disclosure count={links.length}>
+        <ReviewChecks
+          p={p}
+          issue={review}
+          checks={links}
+          foreground={foreground}
+          temporary={store.temporary}
+          stale={() => (!!stale && links.includes(stale)) || !store.current()}
+          follow={follow}
+        />
+      </Disclosure>
+    )
 
   return (
     <section className="rd-box rd-outline" aria-labelledby={id}>

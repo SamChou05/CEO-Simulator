@@ -7,6 +7,7 @@ import './screenshots.css'
 
 function Thumbnail({ image, title }: { image: Blob; title: string }) {
   const [url, setUrl] = useState('')
+  const [broken, setBroken] = useState(false)
   const dialog = useRef<HTMLDialogElement>(null)
   const [zoom, setZoom] = useState(false)
   useEffect(() => {
@@ -15,6 +16,7 @@ function Thumbnail({ image, title }: { image: Blob; title: string }) {
     return () => URL.revokeObjectURL(src)
   }, [image])
   if (!url) return null
+  if (broken) return <span>Screenshot unavailable</span>
   return (
     <>
       <button
@@ -23,7 +25,7 @@ function Thumbnail({ image, title }: { image: Blob; title: string }) {
         aria-label={'Inspect ' + title}
         onClick={() => dialog.current?.showModal()}
       >
-        <img src={url} alt={title} draggable={false} />
+        <img src={url} alt={title} draggable={false} onError={() => setBroken(true)} />
       </button>
       <dialog
         ref={dialog}
