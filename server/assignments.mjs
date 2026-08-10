@@ -1,5 +1,6 @@
 import { setCheckRequirement } from './checks/requirements.mjs'
 import { decisionRefs } from './decision-gates.mjs'
+import { delegationFields } from './delegation-policy.mjs'
 import { githubRef } from './github/ref.mjs'
 import { githubAssignment } from './github/related.mjs'
 import { codeDependencies } from './handoffs.mjs'
@@ -48,6 +49,8 @@ export function newTask(p, w, a) {
     status: 'queued',
     at: Date.now(),
     parent: a.parent,
+    ...(a.parent && { delegatedByLead: false }),
+    ...delegationFields(p, w, a),
     ...(a.planOnly && { planOnly: true }),
     review: !!(a.planOnly || (a.review ?? p.defaultReview)),
   }
@@ -121,6 +124,7 @@ export function editFields(p, t, next, a) {
     ...(evidence !== undefined && { evidence }),
     ...(a.github === null ? { github: null } : {}),
     waitReason: undefined,
+    ...delegationFields(p, next, a, t),
     worker: next.id,
     context: a.context || '',
     expected: a.expected || '',

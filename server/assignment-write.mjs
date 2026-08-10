@@ -1,0 +1,73 @@
+import { setCheckRequirement } from './checks/requirements.mjs'
+import { prunePeerGuards } from './peer-guard.mjs'
+import { schedule } from './scheduling.mjs'
+import { id } from './store.mjs'
+import { short } from './turn-context.mjs'
+
+function apply(c, p, a, t, fields) {
+  if (!fields) {
+    const next = a.next ? p.tasks.findIndex((x) => x.worker === t.worker && x.status === 'queued') : -1
+    if (next < 0) p.tasks.push(t)
+    else p.tasks.splice(next, 0, t)
+    return
+  }
+  if (t.requireCheck || a.requireCheck !== undefined)
+    setCheckRequirement(p, t, a.requireCheck === undefined ? true : a.requireCheck)
+  if (t.worker !== fields.worker) c.closeTaskIssues(p, t, 'Reassigned')
+  for (const issue of p.issues)
+    if (issue.task === t.id && issue.kind === 'dependency' && !issue.closed)
+      issue.closed = 'Dependencies changed'
+  Object.assign(t, fields)
+}
+
+export function writeAssignment(c, p, a, t, fields) {
+  const text = (fields ? 'Updated “' : 'Assigned “') + short((fields || t).title) + '”'
+  // Mission staging owns a separate batch transaction.
+  if (a.type !== 'task' && a.type !== 'editTask') {
+    apply(c, p, a, t, fields)
+    c.log(p, t.worker, 'task', text, t.id)
+    return
+  }
+
+  // A rejected save cannot grant new authority or leave work ready for
+  // dispatch on reconnect. Stage only rows changed by insertion or edit.
+  const changes = new Map()
+  const copy = (row) => {
+    const next = { ...row }
+    changes.set(row, next)
+    return next
+  }
+  const moving = fields && fields.worker !== t.worker
+  const target = fields ? copy(t) : t
+  const draft = {
+    ...p,
+    tasks: p.tasks.map((row) => (row === t ? target : row)),
+    issues: fields ? p.issues.map((i) => (i.closed ? i : copy(i))) : p.issues,
+    messages: moving
+      ? p.messages.map((m) => (m.task === t.id || m.resume === t.id ? copy(m) : m))
+      : p.messages,
+  }
+  apply(c, draft, a, target, fields)
+  schedule(draft, [target])
+  if (moving && p.peerGuards) {
+    draft.peerGuards = p.peerGuards.map((g) => ({ ...g }))
+    prunePeerGuards(draft)
+  }
+  const event = { id: id(), at: Date.now(), kind: 'task', text, worker: target.worker, ref: t.id }
+  const op = 'action:' + a.key.trim()
+  const receipt = { result: t.id }
+  draft.calls = { ...p.calls, [op]: receipt }
+  draft.events = [event, ...p.events].slice(0, 200)
+  c.store.save(draft, [event])
+
+  // Preserve references held by request, recovery and delivery handlers.
+  for (const [row, next] of changes) {
+    for (const key of Object.keys(row)) if (!Object.hasOwn(next, key)) delete row[key]
+    Object.assign(row, next)
+  }
+  if (!fields) p.tasks = draft.tasks
+  if (moving && p.peerGuards) p.peerGuards = draft.peerGuards
+  p.events = draft.events
+  p.calls[op] = receipt
+  c.changed()
+}

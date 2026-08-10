@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { newTask } from './assignments.mjs'
 import { toolResult } from './codex.mjs'
+import { turnLead } from './delegation-policy.mjs'
 import { schedule } from './scheduling.mjs'
 import { id } from './store.mjs'
 import { locationOf, short } from './turn-context.mjs'
@@ -36,7 +37,8 @@ export async function requestDelegation(c, p, w, q, request) {
   const run = w.run
   const reply = (result) => c.client.answer(request, result)
   const denied = (why) => reply(toolResult(why, false))
-  if (!w.lead || !run.task || !q.callId) return denied('Only the active lead can delegate work.')
+  if (!turnLead(w) || !run.task || !q.callId)
+    return denied('Only a lead authorized for this turn can delegate work.')
   const op = 'delegate:' + JSON.stringify([w.id, run.task, q.callId])
   const key = JSON.stringify([p.id, op])
   const args = q.arguments ?? {}
@@ -83,6 +85,7 @@ export async function requestDelegation(c, p, w, q, request) {
 // Stage the queue before mutating existing worker or task objects.
 export function commitDelegation(c, p, worker, fields, fresh, ticket) {
   const child = newTask(p, worker, fields)
+  child.delegatedByLead = true
   const result = { task: child.id, worker: worker.name, checkout: locationOf(p, worker) }
   const events = []
   const log = (kind, text, ref, detail) =>
