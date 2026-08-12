@@ -174,9 +174,13 @@ Press **Cmd/Ctrl+K** to search projects, agents, tasks, messages, chat, decision
 
 In **Office**, choose **Message**, then select the sender’s desk and the recipient’s desk. Check both names, choose a message, question or handoff, then send when ready. Escape cancels desk selection.
 
+Use **Quick Open → Recent threads** to revisit conversations you opened in this tab. **Cmd/Ctrl+Shift+1** switches to the last other thread. You can change that shortcut in settings. Relay keeps up to 20 recent thread references per tab and keeps demo visits separate.
+
 For a longer conversation, open **Find in chat** or **Find in activity** in an agent’s thread. **Cmd/Ctrl+F** focuses the search unless you assigned the shortcut elsewhere. Enter and Shift+Enter move between matching loaded entries. Escape returns to your previous position. Activity searches the recent event details Relay has loaded, including collapsed command output.
 
 To organize multiple checkouts, set a **Project group** under **Settings → Project**. Enter a name or pick one you already use. Pinned projects stay above groups. Fold a group to see its project count and open issues, or search for its name with **Cmd/Ctrl+K**. Clear the group field to remove a project. Saving only display changes leaves agent defaults untouched. If another tab changed those defaults, **Reload defaults** preserves the unsaved group, label and color.
+
+Filter **Tasks**, **Messages**, **Activity** and **Inbox** to a project group or your pinned projects, then save the view. Membership follows your sidebar changes. Inbox shows a count of open decisions outside the filter. Press **Home** in the project picker to return to all projects.
 
 In **List**, search the roster and filter by status. Counts follow the current search and mission. A worker waiting on a peer can also need a decision for a different task. Choose a waiting badge to see the blocker or open the title to inspect the assignment.
 

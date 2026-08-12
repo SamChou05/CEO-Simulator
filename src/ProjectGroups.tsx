@@ -3,9 +3,13 @@ import { ChevronDown, ChevronRight, Pin } from 'lucide-react'
 import type { ProjectView, WorkspacePrefs } from './preferences'
 import type { Project } from './types'
 
+export function groupName(view?: ProjectView) {
+  return typeof view?.group === 'string' ? view.group.trim() : ''
+}
+
 export function groupId(view?: ProjectView) {
   if (view?.pin) return 'pinned'
-  const name = typeof view?.group === 'string' ? view.group.trim() : ''
+  const name = groupName(view)
   return name ? 'group:' + name : 'other'
 }
 

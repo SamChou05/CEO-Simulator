@@ -1,0 +1,17 @@
+.list-controls > select.project-group-filter[data-active='true'] {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--line));
+  color: var(--active);
+  background-color: var(--tint);
+}
+
+.project-filter-message {
+  overflow-wrap: anywhere;
+}
+
+@container workspace (max-width: 550px) {
+  /* Leave room for both selectors on the same row, including the 9px gap. */
+  .list-controls > select.project-group-filter,
+  .list-controls > select.project-group-filter + select {
+    max-width: calc((100% - 9px) / 2);
+  }
+}

@@ -42,6 +42,7 @@ export const bindings = {
   tasks: ['Go to tasks', ''],
   messages: ['Go to messages', ''],
   activity: ['Go to activity', ''],
+  lastThread: ['Last other thread', 'mod+shift+1'],
 } as const
 export type Command = keyof typeof bindings
 export const commands = Object.keys(bindings) as Command[]
@@ -114,6 +115,13 @@ export function read<T>(key: string, fallback: T): T {
   }
 }
 export function shortcut(prefs: Prefs, id: Command) {
+  // Users could already have assigned this new default to another command.
+  if (
+    id === 'lastThread' &&
+    prefs.keys[id] === undefined &&
+    commands.some((other) => prefs.keys[other] === bindings[id][1])
+  )
+    return ''
   return prefs.keys[id] ?? bindings[id][1]
 }
 export function displayKey(value: string) {
