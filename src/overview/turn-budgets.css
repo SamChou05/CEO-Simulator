@@ -1,0 +1,106 @@
+.ov-budgets button {
+  width: 100%;
+  text-align: left;
+}
+.ov-budgets button:hover {
+  color: var(--active);
+}
+.ov-budget-toggle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 12px var(--ov-gap);
+  border-radius: 11px;
+  font-size: 14px;
+  font-weight: 610;
+}
+.ov-budget-toggle svg:first-child,
+.ov-budget-project button b {
+  color: var(--active);
+}
+.ov-budget-toggle small {
+  margin-left: auto;
+  font-weight: 500;
+  text-align: right;
+}
+.ov-budget-toggle[aria-expanded='true'] svg:last-child {
+  transform: rotate(180deg);
+}
+.ov-budget-project,
+.ov-budgets p {
+  border-top: 1px solid var(--line);
+  padding: 9px var(--ov-gap);
+}
+.ov-budget-project button,
+.ov-budget-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 90px;
+  gap: 4px 14px;
+  align-items: center;
+  padding: 5px 0;
+}
+.ov-budget-project button b {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  justify-self: end;
+  font-weight: 550;
+}
+.ov-budget-project button span,
+.ov-budget-row > span,
+.ov-budget-toggle small,
+.ov-budget-row div span,
+.ov-budgets p {
+  font-size: 12px;
+  color: var(--secondary);
+}
+.ov-budget-row > span {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+}
+.ov-budget-row > div {
+  border-left: 2px solid var(--line);
+  padding-left: 10px;
+  min-width: 0;
+}
+.ov-budget-row strong {
+  font-weight: 510;
+}
+.ov-budget-toggle [data-alert='true'],
+.ov-budget-row b {
+  color: var(--ov-amber);
+}
+.ov-budget-row b {
+  justify-self: end;
+  font-size: 12px;
+  font-weight: 560;
+}
+@container overview (max-width: 580px) {
+  .ov-budget-project button,
+  .ov-budget-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 3px 6px;
+  }
+  .ov-budget-row b,
+  .ov-budget-project button b {
+    grid-row: 1;
+    grid-column: 2;
+  }
+  .ov-budget-project button span,
+  .ov-budget-row > span {
+    grid-column: 1 / -1;
+  }
+  .ov-budget-row > span {
+    padding-left: 12px;
+  }
+}
+@container overview (max-width: 380px) {
+  .ov-budget-toggle {
+    font-size: 13px;
+    gap: 5px;
+  }
+  .ov-budget-toggle svg:first-child {
+    display: none;
+  }
+}

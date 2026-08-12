@@ -182,6 +182,8 @@ In **List**, search the roster and filter by status. Counts follow the current s
 
 In **Messages**, open a question to follow its answer back to the requester. An agent can answer a question before the original sender has received or acted on that answer. Each reply keeps its own delivery status. Search for the answer, files or remaining work to reopen the exchange.
 
+In **Overview**, expand **Turn budgets** to compare occupied slots and upcoming turn limits across projects. Open a project’s **Usage** to inspect the allowance. Work already waiting for a budget decision appears in **Inbox**.
+
 In **Usage**, select **Turns started** for the breakdown by mission, other tasks and independent messages. Sort **Agents** by turns or reported tokens. Missing token reports stay separate from reported zeroes.
 
 A dot on a thread in Office or List means a new agent reply arrived in this browser. Open Chat and scroll to the latest reply to mark it read. Activity and approval indicators are separate.

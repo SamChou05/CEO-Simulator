@@ -266,7 +266,7 @@ test('one failed disconnect write cannot leave another worker steerable on recon
   assert.equal(cold.saved().messages[0].state, 'sent')
 })
 
-test('a terminal notification under a history write fault persists exactly once before the next launch', async (t) => {
+async function pendingCompletion(t) {
   const f = fixture(t)
   await f.act('usageLimits', { turns: 0, concurrent: 1, peer: 0 })
   const first = await f.act('task', { worker: 'A', title: 'First' })
@@ -279,6 +279,14 @@ test('a terminal notification under a history write fault persists exactly once 
   const held = f.heldId()
   assert.equal(f.p.tasks.find((x) => x.id === first).status, 'completed')
   assert.deepEqual(f.starts, ['A'])
+  const completion = f.p.events[0]
+  assert.equal(completion.ref, first)
+  assert.ok(!f.history().some((event) => event.id === completion.id))
+  return { f, first, held, completion }
+}
+
+test('a terminal notification under a history write fault persists exactly once before the next launch', async (t) => {
+  const { f, first, held } = await pendingCompletion(t)
   await assert.rejects(f.act('retryStorage', { id: held }), /could not save/i)
   assert.equal(f.heldId(), held)
   assert.equal(f.saved().storageHold, undefined)
@@ -292,3 +300,71 @@ test('a terminal notification under a history write fault persists exactly once 
   assert.equal(f.history().filter((e) => e.ref === first && e.text.startsWith('Completed')).length, 1)
   assert.equal(f.saved().storageHold, undefined)
 })
+
+test('a strict move wakes the queue only after saving the previous completion', async (t) => {
+  const { f, completion } = await pendingCompletion(t)
+  let historyAtStart
+  f.client.start = () => {
+    historyAtStart = f.history()
+    return { turn: { id: id() } }
+  }
+  f.restore()
+  await f.act('move', { id: 'A', x: 10, y: 20 })
+  await flush()
+  assert.deepEqual(f.starts, ['A', 'B'])
+  assert.equal(historyAtStart.filter((event) => event.id === completion.id).length, 1)
+  assert.equal(f.c.snapshot().projects[0].storageHold, undefined)
+  assert.deepEqual(f.saved().workers[0].pos, { x: 10, y: 20 })
+  assert.deepEqual(f.history(), f.saved().events)
+})
+
+for (const [type, data] of [
+  ['task', { worker: 'B', title: 'Later' }],
+  ['pause', { paused: true }],
+  ['usageLimits', limits],
+]) {
+  test(type + ' commits a held completion before its own event across restart', async (t) => {
+    const { f, held, completion } = await pendingCompletion(t)
+    // Keep B eligible during Pause to catch even a premature thread bind.
+    // Other drafts stay offline so no launch can mask a missing write.
+    if (type !== 'pause') f.offline()
+    const binds = []
+    f.c.bind = async (_, w) => {
+      binds.push(w.id)
+    }
+    // Fail the draft's own insert after SQLite has accepted the pending
+    // completion. Both writes must roll back, leaving the same key usable.
+    const prior = f.history()
+    const savedBefore = f.saved()
+    const request = { ...data, key: id() }
+    f.restore()
+    f.reject("json_extract(NEW.event, '$.id') <> '" + completion.id + "'", 'history')
+    await assert.rejects(f.act(type, request), /write unavailable/)
+    assert.equal(f.heldId(), held)
+    assert.deepEqual(f.history(), prior)
+    assert.deepEqual(f.saved(), savedBefore)
+
+    f.restore()
+    const result = await f.act(type, request)
+    await flush()
+    assert.deepEqual(binds, [])
+    assert.deepEqual(f.starts, ['A'])
+    const warm = f.history()
+    const hold = f.c.snapshot().projects[0].storageHold
+
+    const cold = f.boot()
+    const saved = cold.saved()
+    const history = cold.history()
+    assert.deepEqual(history, warm)
+    assert.deepEqual(history, saved.events)
+    assert.equal(history[1].id, completion.id)
+    assert.deepEqual(history.slice(2), prior)
+    assert.equal(hold, undefined)
+    assert.equal(saved.tasks.find((task) => task.id === completion.ref).status, 'completed')
+    if (type === 'task') assert.equal(history[0].ref, result)
+    if (type === 'pause') assert.equal(saved.paused, true)
+    if (type === 'usageLimits') assert.deepEqual(saved.usage.limits, limits)
+    await cold.ready()
+    assert.deepEqual(cold.starts, type === 'pause' ? ['A'] : ['A', 'B'])
+  })
+}

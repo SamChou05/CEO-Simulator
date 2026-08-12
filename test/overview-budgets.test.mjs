@@ -1,0 +1,129 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { build } from 'esbuild'
+import { usageGate, usageSnapshot, usageStarted } from '../server/usage/index.mjs'
+
+const { outputFiles } = await build({
+  entryPoints: [fileURLToPath(new URL('../src/overview/budgets.ts', import.meta.url))],
+  format: 'esm',
+  bundle: true,
+  write: false,
+})
+const { budgetOverview } = await import(
+  'data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64')
+)
+
+const task = (id, worker, status = 'queued') => ({ id, worker, title: id, status, deps: [] })
+function project() {
+  return {
+    id: 'docs',
+    name: 'Docs',
+    workers: ['Ada', 'Ben'].map((name) => ({ id: name, name })),
+    tasks: [task('docs', 'Ada'), task('tests', 'Ben')],
+    messages: [],
+    issues: [],
+    usage: {
+      limits: { concurrent: 2, turns: 10, peer: 4 },
+      workers: {},
+      waits: {},
+      roots: { 'task:docs': { turns: 8, peer: 3, total: 18 } },
+    },
+  }
+}
+const snapshot = (p) => ({ ...p, usage: usageSnapshot(p) })
+const overview = (p) => budgetOverview([snapshot(p)])[0]
+
+test('reservations, capacity and charged starts follow the server even across pauses', () => {
+  const p = project()
+  const [ada, ben] = p.workers
+  p.usage.limits.concurrent = 1
+  ada.run = { task: 'docs', key: 'connecting' }
+  usageGate(p, ben, p.tasks[1])
+  const reserved = overview(p)
+  assert.deepEqual([reserved.active, reserved.limit, reserved.connecting, reserved.waiting], [1, 1, 1, 1])
+  assert.equal(reserved.rows.length, 1)
+  assert.deepEqual(
+    reserved.rows[0].counters.map((c) => [c.used, c.cap]),
+    [
+      [8, 10],
+      [3, 4],
+    ],
+  )
+  ada.queuePaused = true
+  const displaced = overview(p)
+  assert.equal(displaced.unreserved, 1)
+  assert.deepEqual([displaced.active, displaced.connecting, displaced.waiting], [0, 0, 0])
+  assert.match(displaced.rows[0].source, /Ada .*queue paused/)
+  ada.queuePaused = false
+  usageStarted(p, ada, { now: 100 })
+  ada.queuePaused = p.paused = true
+  const charged = overview(p)
+  assert.deepEqual([charged.active, charged.connecting, charged.rows[0].counters[0].used], [1, 0, 9])
+})
+
+test('a connecting mission stage can reserve the final allowance while a project slot remains', () => {
+  const p = project()
+  p.missions = [{ id: 'ship', goal: 'Ship', steps: [{ task: 'docs' }, { task: 'tests' }], turnLimit: 19 }]
+  p.workers[0].run = { key: 'binding', task: 'docs' }
+  assert.equal(usageGate(p, p.workers[1], p.tasks[1]).kind, 'capacity')
+  const info = overview(p)
+  assert.deepEqual([info.active, info.limit, info.connecting, info.waiting], [1, 2, 1, 1])
+  const mission = info.rows.find((row) => row.key === 'mission:ship')
+  assert.deepEqual(mission.counters, [{ label: 'lifetime turns', used: 18, cap: 19 }])
+  assert.equal(mission.atLimit, false)
+})
+
+test('mission lifetime survives renewal and follows delegated work and immediate replies only', () => {
+  const p = project()
+  p.missions = [{ id: 'ship', goal: 'Ship', steps: [{ task: 'docs' }], turnLimit: 20 }]
+  p.tasks[0].status = 'completed'
+  Object.assign(p.usage.roots['task:docs'], { turns: 0, peer: 0 })
+  assert.deepEqual(overview(p).rows, [])
+  p.tasks[1].parent = 'docs'
+  const [mission] = overview(p).rows
+  assert.equal(mission.key, 'mission:ship')
+  assert.match(mission.source, /Ben/)
+  assert.equal(mission.counters[0].used, 18)
+  p.tasks[1].status = 'cancelled'
+  p.messages = [{ id: 'msg', state: 'sent', to: 'Ben', usageRoot: 'task:docs' }]
+  assert.deepEqual(overview(p).rows, [mission])
+  p.messages[0].defer = true
+  assert.deepEqual(overview(p).rows, [])
+})
+
+test('a real mission hold replaces its root and cumulative advisories even under project pause', () => {
+  const p = project()
+  p.missions = [{ id: 'ship', goal: 'Ship', steps: [{ task: 'docs' }], turnLimit: 18 }]
+  p.paused = true
+  const [at, near] = overview(p).rows
+  assert.ok(at.atLimit && !near.atLimit)
+  assert.equal(usageGate(p, p.workers[0], p.tasks[0]).kind, 'mission')
+  assert.deepEqual(overview(p).rows, [])
+  p.workers[0].queuePaused = true
+  assert.equal(overview(p).rows.length, 2)
+})
+
+test('unlimited, inactive, unknown and demo usage never inflate cross-project totals', () => {
+  const p = project()
+  p.tasks[0].status = 'completed'
+  p.usage.roots['task:unknown'] = { turns: 12, peer: 5, total: 12 }
+  p.usage.roots['message:docs'] = { turns: 7, peer: 4, total: 7 }
+  assert.deepEqual(overview(p).rows, [])
+  p.messages = [{ id: 'docs', to: 'Ada', text: 'Question', state: 'sent' }]
+  const [peer] = overview(p).rows
+  assert.deepEqual([peer.key, peer.counters[0].label, peer.title], ['message:docs', 'peer turns', 'Question'])
+  p.issues.push({ id: 'budget:message:docs', kind: 'budget' })
+  assert.deepEqual(overview(p).rows, [])
+  p.issues = []
+  p.usage.limits = { concurrent: 0, turns: 0, peer: 0 }
+  const live = snapshot(p)
+  live.usage.workers.pop()
+  const demo = { ...live, id: 'demo', demo: true }
+  const before = structuredClone(live)
+  assert.deepEqual(budgetOverview([demo]), [])
+  const [row] = budgetOverview([demo, live])
+  assert.equal(row.active, undefined)
+  assert.deepEqual(row.rows, [])
+  assert.deepEqual(live, before)
+})

@@ -156,6 +156,9 @@ export function sendResult(coordinator, a) {
   const existing = replay(projects, destination, a, hash)
   if (existing) return existing
   check(p !== destination && !p.demo && !destination.demo, 'Choose two different local projects.')
+  // Never let a different project's queue dispatch a result that could
+  // disappear from the source on restart. A prior receipt still replays.
+  check(!coordinator.runtimeWrites?.hold(p), 'Save pending activity in the source project before sharing.')
   const { worker, attempt, evidence } = excerpt(p, source)
   const target = one(destination.workers, a.to, 'Choose an active destination agent by ID.')
   check(!target.archived && !coordinator.archiving.has(target), 'Choose an active destination agent.')
