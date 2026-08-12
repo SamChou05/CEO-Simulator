@@ -163,6 +163,7 @@ export type Issue = {
   message?: string
 }
 export type Message = {
+  updateId?: string
   canWithdraw?: boolean
   withdrawalVersion?: string
   withdrawnAt?: number

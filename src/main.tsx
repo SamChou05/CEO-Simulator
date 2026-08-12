@@ -99,7 +99,7 @@ async function request(type: string, project: string, data: Record<string, unkno
       type,
       project,
       key:
-        ['message', 'task', 'chat', 'worker'].includes(type) && typeof data.key === 'string'
+        ['message', 'sendUpdate', 'task', 'chat', 'worker'].includes(type) && typeof data.key === 'string'
           ? data.key
           : crypto.randomUUID(),
     }),
