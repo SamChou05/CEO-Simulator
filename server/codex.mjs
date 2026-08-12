@@ -142,8 +142,13 @@ export class Codex extends EventEmitter {
         const call = this.#pending.get(packet.id)
         if (!call) return
         this.#pending.delete(packet.id)
-        if (packet.error) call.reject(new Error(packet.error.message))
-        else call.resolve(packet.result)
+        if (packet.error) {
+          const error = new Error(packet.error.message)
+          if (call.steerTurn) error.code = 'CODEX_RPC_REJECTED'
+          call.reject(error)
+        } else if (call.steerTurn && packet.result?.turnId !== call.steerTurn) {
+          call.reject(new Error('Codex did not confirm the requested steering turn.'))
+        } else call.resolve(packet.result)
       }
     })
     this.connecting = this.rpc('initialize', {
@@ -210,7 +215,8 @@ export class Codex extends EventEmitter {
         clearTimeout(timer)
         fn(v)
       }
-      this.#pending.set(id, { resolve: wrap(resolve), reject: wrap(reject) })
+      const steerTurn = method === 'turn/steer' && params.clientUserMessageId && params.expectedTurnId
+      this.#pending.set(id, { resolve: wrap(resolve), reject: wrap(reject), steerTurn })
       try {
         this.send({ method, params, id })
       } catch (err) {

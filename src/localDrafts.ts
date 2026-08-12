@@ -47,6 +47,7 @@ type ChatDraft = {
   text: string
   key: string
   mode: 'queue' | 'assign' | 'steer'
+  runKey?: string
   turn?: string
   submitted?: boolean
 }
@@ -70,7 +71,11 @@ function parseDraft(raw: string): ChatDraft | undefined {
   }
 }
 
-export function useChatDraft(project: string, worker: string, running: boolean, turn?: string) {
+type Target = Pick<ChatDraft, 'mode' | 'runKey' | 'turn'>
+type Run = { key?: string; turn?: string }
+const identified = (value?: string) => typeof value === 'string' && !!value.trim()
+
+export function useChatDraft(project: string, worker: string, run?: Run, demo = false) {
   const storage = draftKey(project, worker)
   const raw = useSyncExternalStore(subscribe, () => read(storage))
   const saved = parseDraft(raw)
@@ -78,41 +83,63 @@ export function useChatDraft(project: string, worker: string, running: boolean, 
   const [queue, setQueue] = useState(() =>
     saved ? saved.mode === 'queue' : read('relay:composeMode:' + project + ':' + worker) === 'queue',
   )
-  const target = (next: boolean): Pick<ChatDraft, 'mode' | 'turn'> =>
-    next ? { mode: 'queue' } : running ? { mode: 'steer', turn } : { mode: 'assign' }
+  const target = (next: boolean): Target =>
+    next ? { mode: 'queue' } : run ? { mode: 'steer', runKey: run.key, turn: run.turn } : { mode: 'assign' }
   const current = target(queue)
-  const retry = saved?.submitted
+  const sameRun = saved?.mode === 'steer' && identified(saved.runKey) && saved.runKey === run?.key
+  // Replays use the original request, including older receipts without a run
+  // key. A real steering request must always carry its original turn.
+  const retry = saved?.submitted === true && (saved.mode !== 'steer' || demo || identified(saved.turn))
+  const differentTurn =
+    saved?.mode === 'steer' && (!sameRun || (saved.turn !== undefined && saved.turn !== run?.turn))
   const changed =
-    !!saved && !retry && (saved.mode !== current.mode || (!!saved.turn && saved.turn !== current.turn))
+    !!text && !retry && (!saved || saved.submitted === true || saved.mode !== current.mode || differentTurn)
 
-  function update(value: string, next = queue) {
-    write(storage, value ? encode({ text: value, key: newIntentKey(), ...target(next) }) : '')
+  function update(value: string, scope: Target) {
+    write(storage, value ? encode({ text: value, key: newIntentKey(), ...scope }) : '')
+  }
+  function edit(value: string) {
+    // Typing, pasting or quoting a reply edits the text, never its target.
+    // Treat legacy plain text like a steer with no known run until chosen.
+    const { mode, runKey, turn }: Target = saved ?? (text ? { mode: 'steer' } : current)
+    update(value, { mode, runKey, turn })
   }
   useLayoutEffect(() => {
-    // Give old text-only drafts a shared identity before either tab can send.
-    if (text && !saved && read(storage) === raw) update(text)
-    if (queue && !running && !text) setQueue(false)
-  }, [raw, storage, running, queue])
+    // The run exists before its first turn ID. Pin only that run's first
+    // observed turn and keep the draft key across the connecting transition.
+    if (
+      sameRun &&
+      !saved.submitted &&
+      saved.turn === undefined &&
+      identified(run?.turn) &&
+      read(storage) === raw
+    )
+      write(storage, encode({ ...saved, turn: run?.turn }))
+    if (queue && !run && !text) setQueue(false)
+  }, [raw, storage, run?.key, run?.turn, queue])
 
   function choose(next: boolean) {
     if (read(storage) !== raw || retry) return
     setQueue(next)
-    if (text && (changed || next !== queue)) update(text, next)
+    if (text && (changed || next !== queue)) update(text, target(next))
   }
   function submit() {
     // A different tab can edit or clear a draft before its storage event arrives.
     if (!saved || changed || read(storage) !== raw) return
     if (retry) return saved
-    const attempt = { ...saved, ...current, submitted: true }
+    if (saved.mode === 'steer' && !demo && !identified(saved.turn)) return
+    const attempt = { ...saved, submitted: true }
     write(storage, encode(attempt))
     return attempt
   }
   return {
     text,
     temporary: temporary.has(storage),
-    setText: update,
+    setText: edit,
     choose,
     submit,
+    missingRun: !!run && !identified(run.key),
+    turnChanged: differentTurn && identified(saved.runKey),
     queueNext: retry ? saved.mode === 'queue' : queue,
     retry: retry ? saved.mode : undefined,
     changed,

@@ -397,3 +397,51 @@ test(
     )
   },
 )
+
+test(
+  'a direct steering receipt identifies one input on the original live Codex turn',
+  { timeout: 20000 },
+  async (t) => {
+    const release = Promise.withResolvers()
+    const { c, root, requests } = await isolated(t, async (_, count) => {
+      if (count === 1) {
+        await release.promise
+        return tool('relay_team', {})
+      }
+      return 'I used the new direction.'
+    })
+    const db = new Store(':memory:')
+    t.after(() => db.close())
+    const relay = new Coordinator(db, c)
+    const p = makeProject('Steering', root, 'main')
+    relay.projects.push(p)
+    const act = (type, data) => relay.action({ type, key: id(), project: p.id, ...data })
+    const worker = await act('worker', { name: 'Iris', role: 'Writer' })
+    await act('task', { worker, title: 'Report progress' })
+    const w = p.workers[0]
+    const key = id()
+    const text = 'Please include the milestone date.'
+    try {
+      await until(() => requests.length && w.run?.turn, 'an active turn')
+      const action = { key, worker, text, expectedTurnId: w.run.turn }
+      await act('chat', action)
+      await act('chat', action)
+      assert.equal(w.chat.filter((item) => item.text === text).length, 1)
+    } finally {
+      release.resolve()
+    }
+    await until(() => p.tasks[0].status === 'completed', 'the updated result')
+    const receipt = p.calls['action:' + key].steer
+    assert.equal(receipt.state, 'accepted')
+    const history = await c.history(w.codex)
+    assert.equal(history.length, 1)
+    assert.equal(history[0].id, receipt.turn)
+    const inputs = history[0].items.filter(
+      (item) => item.type === 'userMessage' && item.clientId === receipt.message,
+    )
+    assert.equal(inputs.length, 1)
+    assert.equal(inputs[0].content[0].text, text)
+    await relay.sync(p, w)
+    assert.equal(w.chat.filter((item) => item.text === text).length, 1)
+  },
+)

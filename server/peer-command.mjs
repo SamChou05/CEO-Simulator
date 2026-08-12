@@ -1,7 +1,7 @@
 import { saveDraft } from './runtime-writes.mjs'
 import { createHash } from 'node:crypto'
 import { toolResult } from './codex.mjs'
-import { prunePeerGuards } from './peer-guard.mjs'
+import { claimPeerSteer, prunePeerGuards } from './peer-guard.mjs'
 import { schedule } from './scheduling.mjs'
 import { id } from './store.mjs'
 
@@ -109,7 +109,46 @@ export function recordPeer(c, p, ticket, { send, source, result, byUser, notice 
   if (source) Object.assign(source, acted)
   if (blocker) blocker.closed = result
   if (send) p.messages.unshift(send)
-  if (!ticket) return c.save(p, event)
+  // A notification (including an overlap warning or automatic answer) is
+  // already observed. Never let it flush a storage hold and start a steer.
+  if (!ticket) return byUser ? c.save(p, event) : c.observe(p, event)
   schedule(p)
   c.changed()
+}
+
+// The live lock, recipient attempt and peer limit belong to one reservation.
+// File-overlap reminders also steer the editing worker, without a message.
+export function reservePeerSteer(c, p, w, m) {
+  if (c.runtimeWrites.hold(p)) return false
+  const r = w.run
+  const draft = { ...p, peerGuards: p.peerGuards?.map((g) => ({ ...g })) }
+  const hold = claimPeerSteer(draft, m)
+  if (hold) {
+    p.peerGuards = draft.peerGuards
+    p.peerGuardSequence = draft.peerGuardSequence
+    c.activity(p, w.id, 'message', hold.title, hold.message, hold.reason)
+    // Allow unrelated senders behind a newly held message.
+    queueMicrotask(() => c.pump(p))
+    return false
+  }
+  draft.workers = p.workers.map((x) => (x === w ? { ...w, run: { ...r, steering: true } } : x))
+  if (m) draft.messages = p.messages.map((x) => (x === m ? { ...m, attempt: r.key } : x))
+  try {
+    saveDraft(c, p, draft)
+  } catch {
+    if (m)
+      c.failedDelivery(
+        p,
+        w,
+        m,
+        'The message was not sent because Relay could not save the delivery. Choose Resume to send it or Dismiss to leave it unsent.',
+      )
+    else c.activity(p, w.id, 'warning', 'Could not send the file overlap reminder to this turn.', r.task)
+    return false
+  }
+  if (draft.peerGuards) p.peerGuards = draft.peerGuards
+  r.steering = true
+  if (m) m.attempt = r.key
+  c.changed()
+  return true
 }
