@@ -1,3 +1,4 @@
+import { saveDraft } from './runtime-writes.mjs'
 import { createHash } from 'node:crypto'
 import { heldByPeerGuard } from './peer-guard.mjs'
 import { id } from './store.mjs'
@@ -115,7 +116,7 @@ export function withdrawMessage(coordinator, p, a, op) {
   const messages = p.messages.map((item) => (item === m ? { ...m, ...fields } : item))
   const receipt = { result: m.id, withdrawal: a.expectedVersion }
   const events = [event, ...p.events].slice(0, 200)
-  coordinator.store.save({ ...p, messages, events, calls: { ...p.calls, [op]: receipt } }, [event])
+  saveDraft(coordinator, p, { ...p, messages, events, calls: { ...p.calls, [op]: receipt } }, [event])
   Object.assign(m, fields)
   p.calls[op] = receipt
   p.events = events

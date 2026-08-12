@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { pruneInboxAnswerDrafts } from './details/useInboxAnswerDraft'
 import { codexStatus } from './codexStatus'
 import { useScheduledReviews, ReviewCount } from './missions/ScheduledInbox'
+import { StorageAlert } from './StorageAlert'
 import { SnapshotOrder } from './snapshotOrder.mjs'
 import '@fontsource-variable/inter/index.css'
 import './style.css'
@@ -382,7 +383,7 @@ function App() {
         }
         return result
       } catch (e) {
-        if (!localReads.has(type)) notify((e as Error).message)
+        if (!localReads.has(type) && type !== 'retryStorage') notify((e as Error).message)
         throw e
       }
     }
@@ -915,6 +916,7 @@ function App() {
             </button>
           )}
         </header>
+        <StorageAlert projects={projects} actionFor={actionFor} />
         {ui.unsaved && (
           <div className="offline" role="alert">
             Browser storage is full or unavailable. Workspace preferences may be lost on reload.

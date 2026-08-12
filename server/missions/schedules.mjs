@@ -1,3 +1,4 @@
+import { saveDraft } from '../runtime-writes.mjs'
 import { randomUUID } from 'node:crypto'
 import { check } from '../validation.mjs'
 import { resolveCalendar } from './calendar.mjs'
@@ -132,7 +133,7 @@ export function scheduleAction(p, a, coordinator, op) {
   const changes = { missionSchedules, calls: calls(result) }
   // Metadata-only writes must not schedule tasks, wake the queue, create
   // worker issues or broadcast template information through history.
-  coordinator.store.save({ ...p, ...changes })
+  saveDraft(coordinator, p, { ...p, ...changes })
   Object.assign(p, changes)
   coordinator.changed()
   return result

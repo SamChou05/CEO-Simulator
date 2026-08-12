@@ -1,3 +1,4 @@
+import { saveDraft } from './runtime-writes.mjs'
 import { setCheckRequirement } from './checks/requirements.mjs'
 import { prunePeerGuards } from './peer-guard.mjs'
 import { schedule } from './scheduling.mjs'
@@ -58,7 +59,7 @@ export function writeAssignment(c, p, a, t, fields) {
   const receipt = { result: t.id }
   draft.calls = { ...p.calls, [op]: receipt }
   draft.events = [event, ...p.events].slice(0, 200)
-  c.store.save(draft, [event])
+  saveDraft(c, p, draft, [event])
 
   // Preserve references held by request, recovery and delivery handlers.
   for (const [row, next] of changes) {

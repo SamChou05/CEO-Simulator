@@ -1,4 +1,5 @@
-import { DispatchWriteError, saveDispatch } from './turn-write.mjs'
+import { saveDispatch } from './turn-write.mjs'
+import { RuntimeWrites } from './runtime-writes.mjs'
 import { questionSource, sameQuestionSource } from './message-source.mjs'
 import { peerKey, recordPeer, requestPeer } from './peer-command.mjs'
 import { requestContext, saveFinding } from './context-tools.mjs'
@@ -191,6 +192,11 @@ export class Coordinator {
     this.requests = new Map()
     this.patches = new WeakMap()
     this.archiving = new WeakSet()
+    this.runtimeWrites = new RuntimeWrites(store, (p) => {
+      if (!this.projects.includes(p) || this.runtimeWrites.hold(p)) return
+      this.changed()
+      this.pump(p)
+    })
     this.projects = store.load()
     for (const p of this.projects) {
       for (const w of p.workers) if (w.run) usageEnded(p, w, null)
@@ -203,6 +209,7 @@ export class Coordinator {
     this.recover('The workspace restarted during this turn. Check the last changes before resuming.')
     client.on('ready', () => {
       this.connectionError = ''
+      for (const p of this.projects) this.runtimeWrites.retry(p)
       this.changed()
       this.projects.forEach((p) => this.pump(p))
     })
@@ -252,7 +259,7 @@ export class Coordinator {
       projects: this.projects.map((p) =>
         presentScheduleVersions(
           presentProject(
-            p,
+            this.runtimeWrites.hold(p) ? { ...p, storageHold: this.runtimeWrites.hold(p) } : p,
             catalog,
             (w) =>
               (p.demo || (this.client.online && this.client.signedIn)) &&
@@ -264,15 +271,22 @@ export class Coordinator {
       ),
     }
   }
-  persist(p, ...events) {
+  persist(p, events = [], observed = false) {
     prunePeerGuards(p)
     schedule(p)
     for (const e of events) p.events.unshift(e)
     p.events = p.events.slice(0, 200)
-    this.store.save(p, events)
+    this.runtimeWrites.commit(p, events, observed)
+  }
+  observe(p, ...events) {
+    this.persist(p, events, true)
+    this.changed()
+  }
+  activity(p, worker, kind, text, ref, detail, usage) {
+    this.observe(p, { id: id(), at: Date.now(), worker, kind, text, ref, detail, ...(usage && { usage }) })
   }
   save(p, ...events) {
-    this.persist(p, ...events)
+    this.persist(p, events)
     this.changed()
   }
   log(p, worker, kind, text, ref, detail, usage) {
@@ -301,9 +315,9 @@ export class Coordinator {
           at: Date.now(),
         }
         p.issues.unshift(review)
-        this.log(p, w.id, 'issue', review.title, review.id, review.reason)
+        this.activity(p, w.id, 'issue', review.title, review.id, review.reason)
       }
-      if (stale.length) this.save(p)
+      if (stale.length) this.observe(p)
       for (const w of p.workers) {
         // If a sender stopped before its question was submitted, keep a
         // single recovery decision on the sender, regardless of worker order.
@@ -316,7 +330,7 @@ export class Coordinator {
           // Both reservations precede turn/start. There is no turn to replay.
           if (reserved) delete reserved.attempt
           w.run = null
-          this.save(p)
+          this.observe(p)
         } else if (w.run) this.fail(p, w, why, 'interrupted')
       }
       this.repairReplies(p)
@@ -379,7 +393,7 @@ export class Coordinator {
     }
     p.issues.unshift(i)
     this.escalateUnanswered(p, w, r)
-    this.log(p, w.id, 'issue', i.title, i.id, review.reason)
+    this.activity(p, w.id, 'issue', i.title, i.id, review.reason)
     if ((releasedDelegation || r.checking || hasUsageLimits(p)) && this.client.online)
       queueMicrotask(() => this.pump(p))
   }
@@ -395,7 +409,7 @@ export class Coordinator {
       ref: m.id,
       detail: m.dismissReason,
     }))
-    this.save(p, ...events)
+    this.observe(p, ...events)
   }
   recoverDeliveries(p) {
     // A turn may finish before its steer acknowledgement. After disconnect
@@ -429,7 +443,7 @@ export class Coordinator {
       at: Date.now(),
     }
     p.issues.unshift(i)
-    this.log(p, w.id, 'issue', i.title, i.id)
+    this.activity(p, w.id, 'issue', i.title, i.id)
   }
   pick(p, key) {
     return pickActive(p, key, this.archiving)
@@ -598,6 +612,7 @@ export class Coordinator {
   pump(p) {
     if (p.paused) return
     for (const w of p.workers) {
+      if (this.runtimeWrites.hold(p)) return
       if (
         w.queuePaused ||
         w.archived ||
@@ -627,13 +642,13 @@ export class Coordinator {
         if (issue.kind === 'overlap') t.status = 'blocked'
         const i = { id: id(), worker: w.id, task: t.id, at: Date.now(), ...issue }
         p.issues.unshift(i)
-        this.log(p, w.id, 'issue', i.title, i.id)
+        this.activity(p, w.id, 'issue', i.title, i.id)
         continue
       }
       const hold = usageGate(p, w, t, delivery)
       if (hold) {
         if (hold.escalate)
-          this.log(
+          this.activity(
             p,
             w.id,
             'warning',
@@ -642,7 +657,7 @@ export class Coordinator {
             hold.reason,
             { action: 'hold', root: hold.root },
           )
-        else if (hold.changed) this.save(p)
+        else if (hold.changed) this.observe(p)
         continue
       }
       if (p.demo) {
@@ -667,8 +682,8 @@ export class Coordinator {
       t.status = 'queued'
       t.waitReason = reason
     }
-    if (reason) this.log(p, w.id, 'task', 'Waiting for code in this checkout', t.id, reason)
-    else this.save(p)
+    if (reason) this.activity(p, w.id, 'task', 'Waiting for code in this checkout', t.id, reason)
+    else this.observe(p)
     this.pump(p)
   }
   async start(p, w, t, m) {
@@ -688,6 +703,7 @@ export class Coordinator {
     // A late steering failure may open a review on this worker, or a
     // sender may stop while its question is reserved but not yet sent.
     const blocked = () =>
+      this.runtimeWrites.hold(p) ||
       p.paused ||
       w.queuePaused ||
       !this.client.online ||
@@ -772,7 +788,7 @@ export class Coordinator {
       this.accepting.delete(r)
       if (!m) addChat(w, 'user', t.continuation ? t.continuation + '\n' + text : text, r.key)
       if (m || deferred.length) this.received(p, w, ...messages, ...deferred)
-      if (!m) this.log(p, w.id, 'task', 'Started “' + short(text) + '”', t.id)
+      if (!m) this.activity(p, w.id, 'task', 'Started “' + short(text) + '”', t.id)
       if (!w.imported) this.client.rpc('thread/name/set', { threadId: w.codex, name: w.name }).catch(() => {})
       if (r.planning) guardPlanning(this, p, w, pending)
       for (const packet of pending) this.route(packet)
@@ -782,17 +798,7 @@ export class Coordinator {
       const attempt = attemptOf(p, r) || recordAttempt(p, w, r, t || m, { error: err.message })
       if (r.deliveries) attempt.deliveries = r.deliveries
       for (const item of messages) item.attempt = r.key
-      try {
-        this.fail(p, w, err.message)
-      } catch (failure) {
-        // Storage may still be unavailable when recording the failed start.
-        // Keep the in-memory Inbox hold, never a phantom running worker.
-        if (!(err instanceof DispatchWriteError) || w.run) throw failure
-        const issue = p.issues.find((i) => !i.closed && i.worker === w.id && i.kind === 'failed')
-        if (!issue) throw failure
-        issue.reason += ' This alert could not be saved. Check the queue after restarting.'
-        this.changed()
-      }
+      this.fail(p, w, err.message)
     }
   }
   received(p, w, ...messages) {
@@ -805,7 +811,7 @@ export class Coordinator {
       const text = 'Received a ' + m.kind + ' from ' + nameOf(p, m.from)
       return { id: id(), at, worker: w.id, kind: 'message', text, ref: m.id }
     })
-    this.save(p, ...receipts)
+    this.observe(p, ...receipts)
   }
   async steer(p, w, text, m) {
     const r = w.run
@@ -836,7 +842,7 @@ export class Coordinator {
         if (w.run !== r) this.escalateUnanswered(p, w, r)
       } else {
         addChat(w, 'user', text)
-        this.log(p, w.id, 'steer', 'Updated direction', null, short(text))
+        this.activity(p, w.id, 'steer', 'Updated direction', null, short(text))
       }
     } catch (err) {
       if (m && m.attempt === r.key && !m.dismissed && m.state === 'sent')
@@ -844,7 +850,7 @@ export class Coordinator {
       throw err
     } finally {
       r.steering = false
-      this.save(p)
+      this.observe(p)
       this.pump(p)
     }
   }
@@ -995,7 +1001,7 @@ export class Coordinator {
     if (i.request != null)
       this.requests.set(i.request, { issue: i, w, run: w.run, turn: w.run.turn, thread: w.codex })
     p.issues.unshift(i)
-    this.log(p, w.id, 'issue', i.title, i.id)
+    this.activity(p, w.id, 'issue', i.title, i.id)
   }
   expireRequests(w) {
     for (const [request, live] of this.requests) {
@@ -1104,7 +1110,7 @@ export class Coordinator {
     const { method, params: q } = packet
     const { p, w } = this.find(q?.threadId)
     if (method === 'thread/tokenUsage/updated') {
-      if (usageEvent(p, w, { method, params: q })) this.save(p)
+      if (usageEvent(p, w, { method, params: q })) this.observe(p)
       return
     }
     // The CLI can keep its source cache after removing the corresponding
@@ -1139,20 +1145,20 @@ export class Coordinator {
       if (replacement) {
         if (i.request === q.requestId) {
           i.request = replacement[0]
-          this.save(p)
+          this.observe(p)
         }
         return
       }
       i.closed = 'Resolved by Codex'
       const t = i.task && task(p, i.task)
       if (t?.status === 'blocked' && !open(p, w.id)) t.status = 'working'
-      this.log(p, w.id, 'decision', 'Codex resolved “' + short(i.title) + '”', i.id)
+      this.activity(p, w.id, 'decision', 'Codex resolved “' + short(i.title) + '”', i.id)
       this.pump(p)
       return
     }
     if (method === 'turn/started') {
       r.turn = q.turn.id
-      this.save(p)
+      this.observe(p)
     }
     if (method === 'item/agentMessage/delta') {
       if (r.planning) r.planningMessage = q.itemId
@@ -1169,7 +1175,7 @@ export class Coordinator {
           r.finalAnswer = it.phase === 'final_answer'
           r.planningMessage = r.finalAnswer ? it.id : undefined
         }
-        this.log(
+        this.activity(
           p,
           w.id,
           'reply',
@@ -1178,9 +1184,9 @@ export class Coordinator {
         )
       }
       if (it.type === 'commandExecution') {
-        if (method === 'item/started') this.log(p, w.id, 'command', 'Running command', it.id, it.command)
+        if (method === 'item/started') this.activity(p, w.id, 'command', 'Running command', it.id, it.command)
         else
-          this.log(
+          this.activity(
             p,
             w.id,
             'command',
@@ -1197,7 +1203,7 @@ export class Coordinator {
             .get(w)
             .set(it.id, it.changes.map((change) => [change.path, change.diff].join('\n')).join('\n'))
         } else this.patches.get(w)?.delete(it.id)
-        this.log(
+        this.activity(
           p,
           w.id,
           'file',
@@ -1219,7 +1225,7 @@ export class Coordinator {
               ' in ' +
               peer.files +
               '. Coordinate before continuing.'
-            this.log(p, w.id, 'warning', warning, t.id)
+            this.activity(p, w.id, 'warning', warning, t.id)
             this.post(
               p,
               {
@@ -1259,7 +1265,7 @@ export class Coordinator {
     waitForChildren(p, t)
     t.status = 'interrupted'
     delete t.peer
-    this.log(p, t.worker, 'task', 'Interrupted after the question was dismissed', t.id)
+    this.activity(p, t.worker, 'task', 'Interrupted after the question was dismissed', t.id)
   }
   async finish(p, w, turn) {
     const r = w.run
@@ -1273,7 +1279,7 @@ export class Coordinator {
     const reviewCompletion = uncertain && turn.status === 'completed' && r.task
     const missedStop = () => {
       clearStop(r)
-      this.log(p, w.id, 'task', 'The turn ended before it could be interrupted', r.task)
+      this.activity(p, w.id, 'task', 'The turn ended before it could be interrupted', r.task)
     }
     if (r.stop && turn.status !== 'interrupted' && !reviewCompletion) missedStop()
     usageEnded(p, w)
@@ -1365,7 +1371,7 @@ export class Coordinator {
         if (r.stop === 'interrupt' && attempt?.dismissedQuestion) waitForChildren(p, t)
         applyTaskStop(p, t, r.stop, r.move)
       }
-      this.log(
+      this.activity(
         p,
         w.id,
         'task',
@@ -1392,7 +1398,7 @@ export class Coordinator {
         // Imported threads can finish by posting a decision request. Save
         // that transition after clearing w.run so restart cannot replay it.
         t.status = 'blocked'
-        this.save(p)
+        this.observe(p)
       } else if (
         waiting(p, w.id).some((m) => m.task === t.id) ||
         sent(p, w.id).some((m) => m.resume === t.id)
@@ -1400,7 +1406,7 @@ export class Coordinator {
         t.status = 'waiting'
         t.peer = true
       } else if (!waitForChildren(p, t)) this.complete(p, w, t, r.output || 'Turn completed.')
-      if (t.status === 'waiting') this.log(p, w.id, 'task', 'Waiting for input', t.id)
+      if (t.status === 'waiting') this.activity(p, w.id, 'task', 'Waiting for input', t.id)
     } else {
       const m = p.messages.find((m) => m.id === r.delivery)
       // Keep ambiguous prose in the specialist's conversation. Explicit
@@ -1419,7 +1425,7 @@ export class Coordinator {
         if (m.from) this.post(p, { kind: 'message', to: m.from, text: r.output, replyTo: m.id }, w.id)
         else this.ack(p, w.id, m.id, r.output)
       }
-      this.log(p, w.id, 'reply', 'Finished reviewing message', r.delivery)
+      this.activity(p, w.id, 'reply', 'Finished reviewing message', r.delivery)
     }
     this.escalateUnanswered(p, w, r)
     this.pump(p)
@@ -1447,7 +1453,7 @@ export class Coordinator {
         at: Date.now(),
       }
       p.issues.unshift(i)
-      this.log(p, i.worker, 'issue', i.title, i.id)
+      this.activity(p, i.worker, 'issue', i.title, i.id)
     }
   }
   complete(p, w, t, result) {
@@ -1469,10 +1475,10 @@ export class Coordinator {
         result,
       }
       p.issues.unshift(i)
-      this.log(p, w.id, 'issue', i.title, i.id)
+      this.activity(p, w.id, 'issue', i.title, i.id)
     } else {
       t.status = 'completed'
-      this.log(p, w.id, 'task', 'Completed “' + short(t.title) + '”', t.id)
+      this.activity(p, w.id, 'task', 'Completed “' + short(t.title) + '”', t.id)
     }
   }
   resolve(p, i, a, batch) {
@@ -2166,6 +2172,18 @@ export class Coordinator {
     )
     const reader = this.readers.get(a.type)
     if (reader) return reader(p, a)
+    if (a.type === 'retryStorage') {
+      const hold = this.runtimeWrites.hold(p)
+      if (!hold) return
+      check(a.id === hold.id, 'The storage warning changed. Refresh and try again.')
+      check(
+        this.runtimeWrites.retry(p),
+        'Could not save the workspace. Check available disk space and access to the Relay database, then retry.',
+      )
+      this.changed()
+      this.pump(p)
+      return
+    }
     if (a.type === 'pause' || a.type === 'pauseWorker') return pauseQueue(this, p, a, key)
     if (a.type !== 'sync' && p.calls['action:' + key]?.pauseRequest)
       throw new Error('This request key already belongs to a queue action.')

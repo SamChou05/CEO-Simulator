@@ -2,8 +2,6 @@ import { reserveDeferred } from './deferred-messages.mjs'
 import { runCharge, workerKey } from './usage/budget.mjs'
 import { usageStarted } from './usage/index.mjs'
 
-export class DispatchWriteError extends Error {}
-
 // Only these entries can change on a start. Keep the prior ledger intact
 // until SQLite has committed the reservation, including the previous meter
 // that may still receive a late token update.
@@ -37,7 +35,7 @@ export function saveDispatch(c, p, w, submission) {
       delete submission.attempt.deferred
       for (const m of submission.deferred) delete m.attempt
     }
-    throw new DispatchWriteError(
+    throw new Error(
       'Relay could not save this turn before sending it to Codex. Check local storage and resume.',
       { cause },
     )

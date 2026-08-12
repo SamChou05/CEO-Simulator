@@ -1,0 +1,81 @@
+.storage-alert {
+  flex: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(255px, 1fr);
+  align-items: start;
+  gap: 8px 26px;
+  max-height: min(240px, 38dvh);
+  padding: 12px 20px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding: 8px;
+  background: light-dark(#fff5e6, #362b22);
+  color: light-dark(#73430e, #ffd9aa);
+  border-bottom: 1px solid light-dark(#f0d3ae, #5f4831);
+  font-size: 12.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.storage-alert > div {
+  display: flex;
+  position: sticky;
+  top: 0;
+  gap: 10px;
+}
+.storage-alert > div > svg {
+  flex: none;
+  margin-top: 1px;
+}
+.storage-alert > div p {
+  margin-top: 3px;
+}
+.storage-alert ul {
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  list-style: none;
+}
+.storage-alert li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 10px;
+  align-items: center;
+  scroll-margin-block: 6px;
+}
+.storage-alert li + li {
+  border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  margin-top: 8px;
+  padding-top: 8px;
+}
+.storage-alert li strong {
+  display: block;
+}
+.storage-alert li time {
+  display: block;
+  color: inherit;
+  margin: 0;
+}
+.storage-alert .btn {
+  color: inherit;
+  border-color: color-mix(in srgb, currentColor 28%, transparent);
+  font-size: 12.5px;
+  padding-inline: 10px;
+}
+.storage-alert .btn[aria-disabled='true'] {
+  cursor: wait;
+  opacity: 0.75;
+}
+.storage-alert li p {
+  grid-column: 1/-1;
+  color: light-dark(#9d2c1b, #ffb5a0);
+}
+@container workspace (max-width:710px) {
+  .storage-alert {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 10px 14px;
+    font-size: 12px;
+  }
+  .storage-alert > div {
+    position: static;
+  }
+}

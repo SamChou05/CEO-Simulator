@@ -1,3 +1,4 @@
+import { saveDraft } from './runtime-writes.mjs'
 import { id } from './store.mjs'
 import { check } from './validation.mjs'
 
@@ -41,7 +42,7 @@ export function pauseQueue(coordinator, p, a, key) {
   const draft = { ...p, calls: { ...p.calls, [op]: receipt } }
   if (a.paused === !!queue[field]) {
     // Replaying a no-op after another tab changes the queue stays a no-op.
-    coordinator.store.save(draft)
+    saveDraft(coordinator, p, draft)
     p.calls[op] = receipt
     return receipt.result
   }
@@ -62,7 +63,7 @@ export function pauseQueue(coordinator, p, a, key) {
   draft.events = [event, ...p.events].slice(0, 200)
   if (worker) draft.workers = p.workers.map((w) => (w === worker ? { ...w, ...fields } : w))
   else Object.assign(draft, fields)
-  coordinator.store.save(draft, [event])
+  saveDraft(coordinator, p, draft, [event])
 
   // Binding and live requests retain references to this worker and run.
   Object.assign(queue, fields)
