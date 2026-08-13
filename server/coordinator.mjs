@@ -1,8 +1,10 @@
+import { handleCodexEvent } from './codex-events.mjs'
+import { handleCodexRequest, reviewDenied } from './codex-requests.mjs'
 import { saveDispatch } from './turn-write.mjs'
 import { RuntimeWrites } from './runtime-writes.mjs'
 import { questionSource, sameQuestionSource } from './message-source.mjs'
-import { peerKey, recordPeer, requestPeer, reservePeerSteer } from './peer-command.mjs'
-import { requestContext, saveFinding } from './context-tools.mjs'
+import { recordPeer, reservePeerSteer } from './peer-command.mjs'
+import { saveFinding } from './context-tools.mjs'
 import { QuestionTurns } from './question-turns.mjs'
 import { directSteer, recoverSteers, replaySteer } from './direct-steer.mjs'
 import { brief, briefReceipt, updateBrief } from './project-brief.mjs'
@@ -58,12 +60,13 @@ import { presentScheduleVersions, reviewMissionSchedule } from './missions/sched
 import { parseProposal } from './missions/proposals.mjs'
 import { Planning } from './missions/planning.mjs'
 import { guardPlanning } from './missions/planning-guard.mjs'
-import { commitDelegation, requestDelegation } from './delegation.mjs'
+import { commitDelegation } from './delegation.mjs'
 import { manualLead } from './manual-delegation.mjs'
 import { checkDelegation, delegationState, revokeLead, turnLead } from './delegation-policy.mjs'
 import {
   isChildReview,
   owner,
+  openIssue,
   revisedDeps,
   schedule,
   task,
@@ -72,7 +75,7 @@ import {
   waitForChildren,
   waiting,
 } from './scheduling.mjs'
-import { delegatedWait, editingPeer, pathList } from './delegation-scope.mjs'
+import { delegatedWait } from './delegation-scope.mjs'
 import { dispatchHead } from './queue-head.mjs'
 import { resolveTurnSettings } from './turn-settings.mjs'
 import {
@@ -103,7 +106,6 @@ import {
   hasUsageLimits,
   tagUsageMessage,
   usageEnded,
-  usageEvent,
   usageGate,
   usageStarted,
 } from './usage/index.mjs'
@@ -126,9 +128,6 @@ import { basename, resolve } from 'node:path'
 import { homedir } from 'node:os'
 
 const active = (p, key) => p.tasks.find((t) => t.worker === key && ['working', 'blocked'].includes(t.status))
-const open = (p, key) => p.issues.find((i) => i.worker === key && !i.closed)
-const reviewDenied = 'Finish reviewing delegated results without delegating more work.'
-const reviewing = (p, w) => isChildReview(p, w.run?.task && p.tasks.find((t) => t.id === w.run.task))
 function checkResume(t, a) {
   checkAssignmentVersion(t, a)
   check(['interrupted', 'failed'].includes(t.status), 'Choose an interrupted or failed assignment')
@@ -350,7 +349,6 @@ export class Coordinator {
     if (r.planningFailure) reason = [r.planningFailure, reason].filter(Boolean).join(' ')
     const review = stopRecovery(p, w, r, reason)
     if (review.stop) bindStopReview(review, w, r)
-    this.patches.delete(w)
     this.loaded.delete(w.codex)
     this.expireRequests(w)
     if (r.task) {
@@ -620,7 +618,7 @@ export class Coordinator {
         w.queuePaused ||
         w.archived ||
         this.archiving.has(w) ||
-        open(p, w.id) ||
+        openIssue(p, w.id) ||
         this.checks.busy(checkout(p, w))
       )
         continue
@@ -711,7 +709,7 @@ export class Coordinator {
       w.queuePaused ||
       !this.client.online ||
       !this.client.signedIn ||
-      open(p, w.id) ||
+      openIssue(p, w.id) ||
       messages.some((item) => item.dismissed || heldByStop(p, item))
     try {
       saveDispatch(this, p, w)
@@ -1020,222 +1018,11 @@ export class Coordinator {
     this.client.answer(i.request, result)
     this.requests.delete(i.request)
   }
-  async onRequest({ method, id: request, params: q }) {
-    const { p, w } = this.find(q?.threadId)
-    const respond = (result) => this.client.answer(request, result)
-    const reject = (message) => this.client.send({ id: request, error: { code: -32601, message } })
-    if (this.requests.has(request)) return
-    if (method === 'mcpServer/elicitation/request')
-      return respond({ action: 'decline', content: null, _meta: null })
-    if (!w?.run?.turn || w.run.finishing || w.run.turn !== q.turnId) return reject('No matching active turn')
-    // A late question could otherwise lose its assignment and wake a cancelled worker.
-    if (w.run.stop || w.run.planningFailure) return reject('This turn is stopping.')
-    if (w.run.planning) {
-      // Check before consulting the tool call cache. An earlier turn may
-      // have been authorized to mutate state or request wider permissions.
-      if (method !== 'item/tool/call')
-        return reject('Planning cannot request input or additional permissions.')
-      if (q.tool !== 'relay_team')
-        return respond(toolResult('Only relay_team is available during planning.', false))
-    }
-    if (method === 'item/tool/call') {
-      if (q.tool === 'relay_team') return requestContext(this, p, w, q, request)
-      if (typeof q.callId !== 'string' || !q.callId.trim())
-        return respond(toolResult('Missing tool call ID.', false))
-      const delegate = 'delegate:' + JSON.stringify([w.id, w.run.task, q.callId])
-      if (
-        q.tool !== 'relay_delegate' &&
-        (p.calls[delegate] || this.pendingTools.has(JSON.stringify([p.id, delegate])))
-      )
-        return respond(toolResult('A delegation already used this call ID.', false))
-      if (q.tool === 'relay_send' || q.tool === 'relay_ack') return requestPeer(this, p, w, q, request)
-      if (p.calls[peerKey(w, q.callId)])
-        return respond(toolResult('Another peer command already used this call ID.', false))
-      if (q.tool === 'relay_delegate') {
-        if (reviewing(p, w)) return respond(toolResult(reviewDenied, false))
-        return requestDelegation(this, p, w, q, request)
-      }
-      return requestContext(this, p, w, q, request)
-    }
-    if (method === 'item/tool/requestUserInput') {
-      if (q.questions.some((x) => x.isSecret)) return reject('Do not enter secrets in Relay.')
-      return this.ask(p, w, {
-        method,
-        request,
-        kind: 'input',
-        title: q.questions[0].question,
-        questions: q.questions,
-      })
-    }
-    if (
-      [
-        'item/commandExecution/requestApproval',
-        'item/fileChange/requestApproval',
-        'item/permissions/requestApproval',
-      ].includes(method)
-    ) {
-      const patch = this.patches.get(w)?.get(q.itemId)
-      const reason = [
-        q.reason,
-        q.command,
-        q.cwd,
-        q.grantRoot && 'Requested root: ' + q.grantRoot,
-        JSON.stringify(q.permissions || q.additionalPermissions || q.networkApprovalContext, null, 2),
-        patch,
-      ]
-        .filter(Boolean)
-        .join('\n')
-      return this.ask(p, w, {
-        method,
-        request,
-        kind: 'permission',
-        title: q.command
-          ? 'Allow this command?'
-          : q.permissions
-            ? 'Grant these permissions for this turn?'
-            : 'Allow these file changes?',
-        reason: reason || 'Codex needs permission to continue.',
-        permissions: q.permissions,
-      })
-    }
-    reject('Request unavailable in Relay')
+  onRequest(packet) {
+    return handleCodexRequest(this, packet)
   }
   onEvent(packet) {
-    const { method, params: q } = packet
-    const { p, w } = this.find(q?.threadId)
-    if (method === 'thread/tokenUsage/updated') {
-      if (usageEvent(p, w, { method, params: q })) this.observe(p)
-      return
-    }
-    // The CLI can keep its source cache after removing the corresponding
-    // history. Republish even unchanged groups on this worker's next turn.
-    if (w && method === 'item/completed' && q.item?.type === 'contextCompaction') {
-      this.contextVersions.set(w, (this.contextVersions.get(w) ?? 0) + 1)
-      return
-    }
-    if (method === 'thread/closed') {
-      this.loaded.delete(q.threadId)
-      if (w?.run) this.fail(p, w, 'The Codex thread closed unexpectedly.', 'interrupted')
-      return
-    }
-    if (
-      w?.run?.planning &&
-      !w.run.planningFailure &&
-      (w.run.turn || this.accepting.has(w.run)) &&
-      (method === 'thread/settings/updated' || method === 'item/completed')
-    )
-      guardPlanning(this, p, w, [packet])
-    if (!w?.run?.turn || w.run.finishing) return
-    const r = w.run
-    if (r.turn && (q.turnId || q.turn?.id) && r.turn !== (q.turnId || q.turn?.id)) return
-    if (method === 'serverRequest/resolved') {
-      for (const ticket of this.pendingTools.values())
-        if (ticket.run === r && ticket.requests.delete(q.requestId)) return
-      const live = this.requests.get(q.requestId)
-      if (!live || live.w !== w || live.run !== r || live.turn !== r.turn) return
-      this.requests.delete(q.requestId)
-      const i = live.issue
-      const replacement = [...this.requests].find(([, value]) => value === live)
-      if (replacement) {
-        if (i.request === q.requestId) {
-          i.request = replacement[0]
-          this.observe(p)
-        }
-        return
-      }
-      i.closed = 'Resolved by Codex'
-      const t = i.task && task(p, i.task)
-      if (t?.status === 'blocked' && !open(p, w.id)) t.status = 'working'
-      this.activity(p, w.id, 'decision', 'Codex resolved “' + short(i.title) + '”', i.id)
-      this.pump(p)
-      return
-    }
-    if (method === 'turn/started') {
-      r.turn = q.turn.id
-      this.observe(p)
-    }
-    if (method === 'item/agentMessage/delta') {
-      if (r.planning) r.planningMessage = q.itemId
-      addReply(w, q.itemId, q.delta, { delta: true, planning: r.planning })
-      this.changed()
-    }
-    if (method === 'item/started' || method === 'item/completed') {
-      const it = q.item
-      this.questionTurns.observe(r, it, method === 'item/completed')
-      if (it.type === 'agentMessage' && method === 'item/completed') {
-        addReply(w, it.id, it.text, { planning: r.planning, phase: it.phase })
-        r.output = it.text
-        if (r.planning) {
-          r.finalAnswer = it.phase === 'final_answer'
-          r.planningMessage = r.finalAnswer ? it.id : undefined
-        }
-        this.activity(
-          p,
-          w.id,
-          'reply',
-          r.finalAnswer ? 'Returned a mission draft for validation' : short(it.text),
-          it.id,
-        )
-      }
-      if (it.type === 'commandExecution') {
-        if (method === 'item/started') this.activity(p, w.id, 'command', 'Running command', it.id, it.command)
-        else
-          this.activity(
-            p,
-            w.id,
-            'command',
-            it.exitCode === 0 ? 'Command finished' : 'Command ' + it.status,
-            it.id,
-            it.command + '\n' + (it.aggregatedOutput || '').slice(-3000),
-          )
-      }
-      if (it.type === 'fileChange') {
-        const files = (it.changes ?? []).map((x) => x.path)
-        if (method === 'item/started') {
-          if (!this.patches.has(w)) this.patches.set(w, new Map())
-          this.patches
-            .get(w)
-            .set(it.id, it.changes.map((change) => [change.path, change.diff].join('\n')).join('\n'))
-        } else this.patches.get(w)?.delete(it.id)
-        this.activity(
-          p,
-          w.id,
-          'file',
-          method === 'item/started' ? 'Editing files' : 'File change ' + it.status,
-          it.id,
-          files.join('\n'),
-        )
-        if (!r.planning && r.task && method === 'item/started') {
-          const t = task(p, r.task)
-          const scopes = new Set(pathList(t.files))
-          files.forEach((f) => scopes.add(f.replace(checkout(p, w) + '/', '')))
-          t.files = [...scopes].join(', ')
-          const peer = editingPeer(p, w, t, [...scopes], this.accepting)
-          if (peer && !t.warned) {
-            t.warned = true
-            const warning =
-              'Shared edits with ' +
-              nameOf(p, peer.worker) +
-              ' in ' +
-              peer.files +
-              '. Coordinate before continuing.'
-            this.activity(p, w.id, 'warning', warning, t.id)
-            this.post(
-              p,
-              {
-                kind: 'message',
-                to: peer.worker,
-                text:
-                  'Potential overlapping edits by ' + w.name + ' in ' + t.files + '. Check before editing.',
-              },
-              w.id,
-            )
-            this.steer(p, w, warning).catch(() => {})
-          }
-        }
-      }
-    }
-    if (method === 'turn/completed') this.finish(p, w, q.turn)
+    return handleCodexEvent(this, packet)
   }
   recordQuestionDismissal(p, m) {
     if (m.kind !== 'question' || !m.task || m.state === 'acted') return
@@ -1277,7 +1064,6 @@ export class Coordinator {
     }
     if (r.stop && turn.status !== 'interrupted' && !reviewCompletion) missedStop()
     usageEnded(p, w)
-    this.patches.delete(w)
     const t = r.task && task(p, r.task)
     const attempt = attemptOf(p, r)
     if (attempt) {
@@ -1412,7 +1198,7 @@ export class Coordinator {
         m.state === 'received' &&
         !m.dismissed &&
         this.questionTurns.allows(r, m) &&
-        !open(p, w.id) &&
+        !openIssue(p, w.id) &&
         r.output?.trim() &&
         !r.output.includes('RELAY_' + r.key)
       ) {
@@ -1479,7 +1265,7 @@ export class Coordinator {
     check(i && !i.closed, 'This item is already resolved')
     const w = owner(p, i.worker)
     const t = i.task && task(p, i.task)
-    const answer = required(a.answer, 'Answer')
+    let answer = required(a.answer, 'Answer')
     if (i.kind === 'stop') return resolveStopReview(this, p, w, i, a)
     if (i.kind === 'exchange') {
       const stopped = resolvePeerGuard(p, { ...i, deliveries: a.deliveries }, answer)
@@ -1531,9 +1317,14 @@ export class Coordinator {
         : { decision: accept ? 'accept' : 'decline' }
       this.answerRequest(w, i, value)
     } else if (i.kind === 'input') {
+      check(a.answers && typeof a.answers === 'object' && !Array.isArray(a.answers), 'Answer each question.')
       const answers = Object.fromEntries(
-        i.questions.map((q) => [q.id, { answers: [required(a.answers[q.id])] }]),
+        i.questions.map((q) => {
+          check(Object.hasOwn(a.answers, q.id), 'Answer each question.')
+          return [q.id, { answers: [required(a.answers[q.id])] }]
+        }),
       )
+      answer = i.questions.map((q) => answers[q.id].answers[0]).join(' · ')
       this.answerRequest(w, i, { answers })
     } else if (i.kind === 'overlap') {
       if (answer === 'Wait') t.deps = revisedDeps(p, t, [...t.deps, i.other])
@@ -1633,7 +1424,7 @@ export class Coordinator {
       const replies = p.messages.filter((m) => m.resume === t.id)
       this.repairReplies(p, replies)
     }
-    if (t?.status === 'blocked' && !open(p, w.id)) t.status = 'working'
+    if (t?.status === 'blocked' && !openIssue(p, w.id)) t.status = 'working'
     this.log(p, w.id, 'decision', 'Resolved “' + short(i.title) + '”', i.id, answer)
     // The primary response is already accepted and persisted. Fan out to
     // exact live duplicates only. A lost duplicate must not reopen consent.
@@ -1958,7 +1749,7 @@ export class Coordinator {
             'Wait for the pending reassignment before archiving this worker.',
           )
           check(
-            !w.run && !open(p, w.id) && !p.tasks.some((t) => t.worker === w.id && !terminal(t)),
+            !w.run && !openIssue(p, w.id) && !p.tasks.some((t) => t.worker === w.id && !terminal(t)),
             'Cancel or reassign open work before archiving this worker.',
           )
           check(
@@ -2069,7 +1860,7 @@ export class Coordinator {
           return
         }
         if (w.run) return this.steer(p, w, text, undefined, a)
-        check(!open(p, w.id), 'Resolve this thread’s inbox item first')
+        check(!openIssue(p, w.id), 'Resolve this thread’s inbox item first')
         return this.createTask(p, { type: 'task', worker: w.id, title: text, key: a.key })
       }
       case 'interrupt': {

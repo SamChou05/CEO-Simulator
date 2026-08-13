@@ -15,6 +15,7 @@ export function task(p, key) {
   return assignment
 }
 
+export const openIssue = (p, key) => p.issues.find((i) => i.worker === key && !i.closed)
 export const terminal = (t) => ['completed', 'cancelled'].includes(t.status)
 export const waiting = (p, key) =>
   p.messages.filter((m) => m.from === key && m.kind === 'question' && m.state !== 'acted' && !m.dismissed)
