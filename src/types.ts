@@ -127,6 +127,7 @@ export type Task = {
   review?: boolean
 }
 export type Issue = {
+  cancelledPrerequisites?: string[]
   requestActor?: { project: string; name: string; role: string; checkout: string }
   turn?: string
   stopRevision?: number

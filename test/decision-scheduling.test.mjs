@@ -8,12 +8,6 @@ import { id, makeProject, Store } from '../server/store.mjs'
 import { temporaryRepository } from './temporary-repository.mjs'
 
 const pin = (id, revision = 1) => ({ id, revision })
-const confirmation = (task, id, revision = 2, previousRevision = 1) => ({
-  task,
-  id,
-  revision,
-  previousRevision,
-})
 const context = (start) =>
   Object.values(start.additionalContext)
     .map((entry) => entry.value)
@@ -87,6 +81,7 @@ function fixture(t) {
     await c.finish(p, w, { id: w.run.turn, status: 'completed' })
     await flush()
   }
+  const version = (key) => c.snapshot().projects[0].tasks.find((task) => task.id === key).assignmentVersion
   return {
     starts,
     answers,
@@ -100,6 +95,13 @@ function fixture(t) {
     assign: (decisionRefs, fields) =>
       act('task', { worker: 'A', title: 'Implement API', decisionRefs, ...fields }),
     task: (key) => p.tasks.find((task) => task.id === key),
+    confirmation: (task, id, revision = 2, previousRevision = 1) => ({
+      task,
+      id,
+      revision,
+      previousRevision,
+      expectedAssignmentVersion: version(task),
+    }),
     issues: () => c.snapshot().projects[0].issues.filter((issue) => !issue.closed),
     tool: (name, args, owner = 'A', request) => c.agent(p, worker(owner), name, args, request),
     get project() {
@@ -127,7 +129,7 @@ for (const phase of ['bind', 'observe']) {
       ['decision change'],
     )
     assert.equal(f.project.issues.length, 0)
-    const request = { key: id(), ...confirmation(task, decision) }
+    const request = { key: id(), ...f.confirmation(task, decision) }
     await Promise.all([f.act('confirmDecision', request), f.act('confirmDecision', request)])
     await f.act('confirmDecision', request)
     assert.equal(f.starts.length, 1)
@@ -155,7 +157,7 @@ test('changes hold only the affected work, preserve task dependencies and reject
   assert.equal(f.project.notes[0].history.length, 2)
   await assert.rejects(f.edit(decision), /changed/)
   await assert.rejects(f.act('deleteNote', { id: decision, expectedRevision: 2 }), /changed/)
-  await assert.rejects(f.act('confirmDecision', confirmation(task, decision)), /changed/)
+  await assert.rejects(f.act('confirmDecision', f.confirmation(task, decision)), /changed/)
   await assert.rejects(f.act('editTask', { ...edit, decisionRefs: [pin(decision, 3)] }), /confirm/)
   await f.act('editTask', edit)
   assert.deepEqual(f.task(task).decisionRefs, [pin(decision)])
@@ -165,11 +167,11 @@ test('changes hold only the affected work, preserve task dependencies and reject
   assert.equal(f.task(task).status, 'waiting')
   await f.finish()
   assert.equal(f.starts.length, 2)
-  const approve = { ...confirmation(task, decision, 3), key: id() }
+  const approve = { ...f.confirmation(task, decision, 3), key: id() }
   await f.act('confirmDecision', approve)
   assert.equal(f.task(task).status, 'waiting')
   assert.equal(f.issues().length, 0)
-  await assert.rejects(f.act('confirmDecision', confirmation(task, decision, 3)), /changed/)
+  await assert.rejects(f.act('confirmDecision', f.confirmation(task, decision, 3)), /changed/)
   await assert.rejects(
     f.act('editTask', { ...edit, expectedDecisionRefs: [pin(decision)], decisionRefs: [] }),
     /changed/,
@@ -193,7 +195,7 @@ test('an active turn can finish but its review must acknowledge the latest decis
     f.issues().map((i) => i.kind),
     ['decision change'],
   )
-  await assert.rejects(f.act('confirmDecision', confirmation(task, decision)), /changed/)
+  await assert.rejects(f.act('confirmDecision', f.confirmation(task, decision)), /changed/)
   await f.finish()
   assert.equal(f.task(task).status, 'blocked')
   assert.equal(f.task(dep).status, 'waiting')
@@ -242,7 +244,7 @@ test('requesting changes to a result does not confirm the decision edited during
   await f.act('resolve', { id: review.id, answer: 'Add coverage', revise: true })
   assert.equal(f.task(task).status, 'waiting')
   assert.equal(f.starts.length, 1)
-  await f.act('confirmDecision', confirmation(task, decision))
+  await f.act('confirmDecision', f.confirmation(task, decision))
   assert.equal(f.starts.length, 2)
   assert.match(context(f.starts[1]), /Add coverage/)
   assert.deepEqual(
@@ -272,7 +274,7 @@ test('withdrawal keeps interruption recovery on hold until explicit replacement,
   assert.equal(f.starts.length, 1)
   assert.equal(f.task(task).status, 'waiting')
   assert.match(f.issues()[0].reason, /withdrawn/)
-  await assert.rejects(f.act('confirmDecision', confirmation(task, decision, 3)), /withdrawn/)
+  await assert.rejects(f.act('confirmDecision', f.confirmation(task, decision, 3)), /withdrawn/)
   await assert.rejects(f.assign([pin(decision, 3)]), /withdrawn/)
   const replacement = await f.decision('Replacement contract')
   assert.equal(f.starts.length, 1)
@@ -332,7 +334,7 @@ test('a peer reply stays attached to its waiting assignment across a revision an
   assert.equal(reply.resume, task)
   assert.equal(reply.state, 'sent')
   assert.equal(f.starts.length, 2)
-  const request = { key: id(), ...confirmation(task, decision) }
+  const request = { key: id(), ...f.confirmation(task, decision) }
   await f.act('confirmDecision', request)
   await f.act('confirmDecision', request)
   assert.equal(f.worker('A').run.task, task)
@@ -367,11 +369,13 @@ test('answering a question creates a separate decision and never accepts a revis
   assert.deepEqual(f.task(task).decisionRefs, [pin(decision), pin(answer.id)])
   assert.equal(f.starts.length, 1)
   await f.edit(answer.id, 1, 'Remove the alias')
-  await f.act('confirmDecision', confirmation(task, decision))
+  const earlierReview = f.confirmation(task, answer.id)
+  await f.act('confirmDecision', f.confirmation(task, decision))
   await f.restart()
+  await assert.rejects(f.act('confirmDecision', earlierReview), /assignment changed/i)
   assert.equal(f.task(task).status, 'waiting')
   assert.equal(f.starts.length, 1)
-  await f.act('confirmDecision', confirmation(task, answer.id))
+  await f.act('confirmDecision', f.confirmation(task, answer.id))
   assert.equal(f.starts.length, 2)
   assert.match(context(f.starts[1]), /Remove the alias/)
   assert.doesNotMatch(context(f.starts[1]), /Keep the alias/)
@@ -433,4 +437,31 @@ test('withdrawing a grouped answer holds each continuation and never repeats the
     assert.doesNotMatch(context(f.starts.at(-1)), /Delete the alias/)
   }
   assert.equal(f.starts.length, 4)
+})
+
+test('a stale decision confirmation cannot release a reassigned task with a different goal', async (t) => {
+  const f = fixture(t)
+  await f.act('pause', { paused: true })
+  const note = await f.decision()
+  const task = await f.assign([pin(note)], { title: 'Review API' })
+  await f.edit(note)
+  await f.act('pause', { paused: false })
+  const approve = f.confirmation(task, note)
+  const { expectedAssignmentVersion, ...legacy } = approve
+  assert.ok(expectedAssignmentVersion)
+
+  // The decision is still v2, but a second tab has changed the work it governs.
+  await f.act('editTask', { id: task, worker: 'B', title: 'Implement API', expectedAssignmentVersion })
+  const fresh = f.confirmation(task, note)
+  assert.notEqual(fresh.expectedAssignmentVersion, expectedAssignmentVersion)
+  assert.equal(f.task(task).status, 'waiting')
+  assert.equal(f.starts.length, 0)
+  await assert.rejects(f.act('confirmDecision', approve), /assignment changed/i)
+  await assert.rejects(f.act('confirmDecision', legacy), /assignment changed/i)
+  assert.equal(f.starts.length, 0)
+  assert.deepEqual(f.task(task).decisionRefs, [pin(note)])
+
+  await f.act('confirmDecision', fresh)
+  assert.equal(f.starts.length, 1)
+  assert.equal(f.starts[0].threadId, f.worker('B').codex)
 })

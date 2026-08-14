@@ -280,6 +280,10 @@ export function Thread({ w }: { w: Worker }) {
         ? { key, worker: w.id, text, expectedTurnId: turn }
         : { key, worker: w.id, title: text, ...(mode === 'queue' && { next: true }) }
     run(mode === 'steer' ? 'chat' : 'task', data, () => {
+      // The user can leave a docked composer while the request is in
+      // flight. The receipt must not intercept their next keystroke.
+      const focused = document.activeElement
+      if (focused && focused !== document.body && !composer.current?.form?.contains(focused)) return
       find.dismiss()
       pinned.current = true
       if (!queueNext) {
@@ -323,7 +327,7 @@ export function Thread({ w }: { w: Worker }) {
             {w.lead && <Crown size={15} color="#d19415" />}
           </span>
         }
-        detail={p.demo ? 'Demo · Simulated agent · ' + w.role : w.role}
+        detail={p.demo ? 'Demo · Simulated agent · ' + w.role : p.name + ' · ' + w.role}
         actions={
           <div className="rd-menu rd-inline" ref={popover}>
             {find.button}

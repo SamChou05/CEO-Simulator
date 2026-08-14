@@ -1,6 +1,7 @@
 import { reviewIntegration } from './integration-review.mjs'
 import { presentMessages } from './withdraw-message.mjs'
 import { assignmentVersion } from './assignment-version.mjs'
+import { dependencyReview } from './dependency-review.mjs'
 import { delegatedWaits } from './delegation-scope.mjs'
 import { checkAlerts } from './checks/requirements.mjs'
 import { decisionWaitReason, proposalReviewReason } from './decision-gates.mjs'
@@ -71,8 +72,15 @@ export function presentProject({ calls, ...project }, modelDefaults, available) 
         ...worker,
         nextSettings: resolveTurnSettings(project, worker, modelDefaults),
       }))
+  let tasksById
   const issues = project.issues.map((issue) => {
-    if (issue.closed || issue.kind !== 'review') return issue
+    if (issue.closed) return issue
+    if (issue.kind === 'dependency') {
+      tasksById ??= new Map(project.tasks.map((t) => [t.id, t]))
+      const task = tasksById.get(issue.task)
+      return task ? { ...issue, ...dependencyReview(task, (id) => tasksById.get(id)) } : issue
+    }
+    if (issue.kind !== 'review') return issue
     const task = project.tasks.find((t) => t.id === issue.task)
     if (!task?.decisionRefs?.length) return issue
     return {

@@ -3,6 +3,7 @@ import { ArrowRight, Check, ChevronRight, Inbox, Lightbulb, Send, ShieldQuestion
 import { DecisionRequirements } from '../decision-gates'
 import { OpenWorker, Checkout } from './AgentRows'
 import { RecoveryOption } from './RecoveryOption'
+import { DependencyReview } from './DependencyReview'
 import { HeldQuestions, holdsQuestion, liveStop, StopOutcome, StopReview } from './StopReview'
 import { AttemptHistory } from '../TaskEvidence'
 import { LinkedChecks } from '../preview/LinkedChecks'
@@ -282,18 +283,11 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
             </div>
           </div>
         ) : i.kind === 'dependency' ? (
-          <div className="rd-inline">
-            <button className="rd-btn" disabled={busy} onClick={() => resolve('Cancel task')}>
-              Cancel task
-            </button>
-            <button
-              className="rd-primary"
-              disabled={busy}
-              onClick={() => resolve('Skip cancelled prerequisites')}
-            >
-              Skip cancelled prerequisites
-            </button>
-          </div>
+          <DependencyReview
+            key={JSON.stringify([t?.assignmentVersion, i.cancelledPrerequisites])}
+            issue={i}
+            task={t}
+          />
         ) : question || input ? (
           <form
             className="rd-stack"

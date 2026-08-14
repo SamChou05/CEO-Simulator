@@ -50,7 +50,15 @@ export function assignmentVersion(task) {
 }
 
 export function checkAssignmentVersion(task, action) {
-  const expected = action.expectedAssignmentVersion
-  if (expected !== undefined && expected !== assignmentVersion(task))
+  if (action.expectedAssignmentVersion !== undefined) requireAssignmentVersion(task, action)
+}
+
+// A reviewed decision must have a version even if the client predates this guard.
+export function requireAssignmentVersion(task, action) {
+  if (action.expectedAssignmentVersion === undefined)
+    throw new Error(
+      'This assignment changed or the review is incomplete. Reload Relay and review the current task.',
+    )
+  if (action.expectedAssignmentVersion !== assignmentVersion(task))
     throw new Error('This assignment changed. Reopen it and review the latest details before continuing.')
 }

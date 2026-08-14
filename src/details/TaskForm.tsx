@@ -289,7 +289,6 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
               <TaskTemplates
                 key={'templates:' + form.assignmentVersion}
                 project={p.id}
-                defaultReview={!!p.defaultReview}
                 content={content}
                 scopePending={scopePending}
                 apply={setContent}

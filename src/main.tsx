@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { pruneInboxAnswerDrafts } from './details/useInboxAnswerDraft'
 import { codexStatus } from './codexStatus'
@@ -238,7 +238,15 @@ function App() {
     if (orphaned) setPanels([])
   }, [orphaned])
   const local = page === 'list' || page === 'office'
-  const docked = prefs.dock && width >= 1120 && ['brief', 'thread'].includes(current?.kind || '')
+  const drawerProject = ['brief', 'thread'].includes(current?.kind || '') ? contextual : undefined
+  const docked = prefs.dock && width >= 1120 && !!drawerProject
+  // Follow the drawer that actually opened, including after agent creation
+  // and Back. A late response to a dismissed form must never switch projects.
+  useLayoutEffect(() => {
+    if (!drawerProject) return
+    if (drawerProject.id !== selected) choose(drawerProject.id)
+    if (drawerProject.demo && !local && real.length) setPage('office')
+  }, [drawerProject?.id, drawerProject?.demo, selected, local, real.length])
   const mobileSidebar = sidebar && !focusMode && width < 1010
   const mobileFeed = local && feed && !focusMode && !docked && width < 1240
   const layer =
@@ -407,7 +415,6 @@ function App() {
     )
       panel = { ...panel, id: scope.mission.id }
     setPanels([frame(panel, project.id)])
-    if (project.id !== p.id && local && ['thread', 'brief'].includes(panel.kind)) choose(project.id)
     if (window.innerWidth < 1240) setFeed(false)
     if (window.innerWidth < 1010) setSidebar(false)
   }
@@ -440,7 +447,7 @@ function App() {
     })
   }
   const close = () => setPanels([])
-  const choose = (id: string) => {
+  function choose(id: string) {
     setSelected(id)
     try {
       localStorage.setItem('relay:project', id)

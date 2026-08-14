@@ -309,6 +309,7 @@ test('a delayed proposal launch cannot inherit a newer confirmed decision across
   })
   await c.action({
     type: 'confirmDecision',
+    expectedAssignmentVersion: version(c),
     key: id(),
     project: p.id,
     task: 'design',

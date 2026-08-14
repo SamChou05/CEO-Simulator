@@ -6,7 +6,7 @@ import { Coordinator } from '../server/coordinator.mjs'
 import { Store, id, makeProject } from '../server/store.mjs'
 import { groupText } from './helpers/context-groups.mjs'
 
-function fixture(t) {
+function fixture(t, saved) {
   const db = new Store(':memory:')
   t.after(() => db.close())
   const project = makeProject('Requests', '/fixture', 'main')
@@ -18,7 +18,7 @@ function fixture(t) {
     lead: name === 'A',
     chat: [],
   }))
-  db.save(project)
+  db.save(saved ?? project)
   const starts = []
   const replies = new Map()
   const client = Object.assign(new EventEmitter(), { online: true, signedIn: true })
@@ -245,8 +245,18 @@ test('editing a review cannot trigger an early or duplicate review by dropping d
   assert.match(groupText(starts[2].additionalContext, 'relayResults'), /Result from B/)
 })
 
+function cancellationReview(project, task) {
+  const issue = project.issues.find((i) => !i.closed && i.task === task && i.kind === 'dependency')
+  return {
+    id: issue.id,
+    answer: 'Skip cancelled prerequisites',
+    expectedAssignmentVersion: project.tasks.find((t) => t.id === task).assignmentVersion,
+    cancelledPrerequisites: issue.cancelledPrerequisites,
+  }
+}
+
 test('editing or skipping other cancelled work cannot silently remove a retained child code gate', async (t) => {
-  const { p, act, starts, assign, finish } = fixture(t)
+  const { c, p, act, starts, assign, finish } = fixture(t)
   const parent = await assign('A')
   const child = await assign('B', { parent })
   const other = await assign('C')
@@ -260,9 +270,9 @@ test('editing or skipping other cancelled work cannot silently remove a retained
   await finish('B', 'interrupted')
   await act('cancel', { id: other })
   await finish('C', 'interrupted')
-  const [issue] = p.issues
-  assert.equal(issue.kind, 'dependency')
-  await act('resolve', { id: issue.id, answer: 'Skip cancelled prerequisites' })
+  const review = cancellationReview(c.snapshot().projects[0], parent)
+  assert.deepEqual(review.cancelledPrerequisites, [other])
+  await act('resolve', review)
   assert.deepEqual(lead.deps, [child])
   assert.deepEqual(lead.codeDeps, [child])
   assert.equal(lead.status, 'waiting')
@@ -440,4 +450,109 @@ test('a connecting lead rejects a stale attempt and a finishing lead rejects eve
   assert.equal(p.tasks[0].status, 'completed')
   assert.equal(p.tasks.length, 1)
   assert.equal(starts.length, 1)
+})
+
+test('a stale skip cannot remove later cancelled code prerequisites', async (t) => {
+  const { c, p, starts, act, assign } = fixture(t)
+  await act('pause', { paused: true })
+  await act('pauseWorker', { worker: 'B', paused: true, expectedRevision: 0 })
+  const notes = await assign('A', { title: 'Publish notes' })
+  const code = []
+  for (let n = 1; n <= 64; n++) code.push(await assign('B', { title: 'Implement module ' + n }))
+  const next = await assign('C', { title: 'Verify API', deps: [notes, ...code], codeDeps: code })
+  await act('cancel', { id: notes })
+  await act('pause', { paused: false })
+  const before = c.snapshot().projects[0]
+  const seen = cancellationReview(before, next)
+  assert.deepEqual(seen.cancelledPrerequisites, [notes])
+  assert.match(before.issues[0].reason, /Publish notes/)
+  assert.doesNotMatch(before.issues[0].reason, /Implement module/)
+
+  // Another tab cancels the code while the first is reviewing only the notes.
+  for (const id of code) await act('cancel', { id })
+  await assert.rejects(act('resolve', seen), /changed/i)
+  const consumer = p.tasks.find((task) => task.id === next)
+  assert.equal(consumer.status, 'waiting')
+  assert.deepEqual(consumer.codeDeps, code)
+  assert.deepEqual(consumer.deps, [notes, ...code])
+  assert.deepEqual(starts, [])
+
+  // Same issue and consumer version, but a different list needs explicit consent.
+  const after = c.snapshot().projects[0]
+  assert.deepEqual(after.usage.roots, [])
+  assert.match(after.issues[0].reason, /Implement module 2.*62 more/)
+  const fresh = cancellationReview(after, next)
+  assert.equal(fresh.id, seen.id)
+  assert.equal(fresh.expectedAssignmentVersion, seen.expectedAssignmentVersion)
+  assert.deepEqual(fresh.cancelledPrerequisites, [notes, ...code])
+  await act('resolve', fresh)
+  await assert.rejects(act('resolve', fresh), /already resolved/)
+  const closed = c.store.load()[0].issues.find((i) => i.id === fresh.id)
+  assert.equal(closed.closed, fresh.answer)
+  assert.equal(closed.reason, after.issues[0].reason)
+  assert.deepEqual(closed.cancelledPrerequisites, [notes, ...code])
+  assert.deepEqual(consumer.deps, [])
+  assert.deepEqual(consumer.codeDeps, [])
+  assert.deepEqual(
+    starts.map((s) => s.threadId),
+    ['C'],
+  )
+  assert.equal(p.usage.roots['task:' + next].total, 1)
+})
+
+test('a saved legacy cancellation requires exact IDs and the current assignment before skipping', async (t) => {
+  const seed = fixture(t)
+  await seed.act('pause', { paused: true })
+  await seed.act('pauseWorker', { worker: 'B', paused: true, expectedRevision: 0 })
+  const first = await seed.assign('B')
+  const second = await seed.assign('B')
+  const live = await seed.assign('B')
+  const deps = [first, second, live]
+  const next = await seed.assign('C', { deps, codeDeps: deps })
+  await seed.act('cancel', { id: first })
+  await seed.act('cancel', { id: second })
+  await seed.act('pause', { paused: false })
+  const [legacy] = seed.p.issues
+  delete legacy.cancelledPrerequisites
+  legacy.reason = 'Outdated list'
+
+  const { c, p, act, starts } = fixture(t, seed.p)
+  const view = c.snapshot().projects[0]
+  const review = cancellationReview(view, next)
+  assert.equal(review.id, legacy.id)
+  assert.match(view.issues[0].reason, /Build B/)
+  assert.deepEqual(review.cancelledPrerequisites, [first, second])
+  const { id, answer } = review
+  await assert.rejects(act('resolve', { id, answer }), /changed/i)
+  await assert.rejects(act('resolve', { ...review, expectedAssignmentVersion: undefined }), /changed/i)
+  const wrongVersion = view.tasks.find((t) => t.id === first).assignmentVersion
+  await assert.rejects(act('resolve', { ...review, expectedAssignmentVersion: wrongVersion }), /changed/i)
+  for (const ids of [undefined, first, [], [first], [first, first], [first, live], deps]) {
+    await assert.rejects(act('resolve', { ...review, cancelledPrerequisites: ids }), /changed/i)
+  }
+  const consumer = p.tasks.find((task) => task.id === next)
+  assert.deepEqual(consumer.deps, deps)
+  assert.deepEqual(consumer.codeDeps, deps)
+  await act('resolve', review)
+  assert.deepEqual(consumer.deps, [live])
+  assert.deepEqual(consumer.codeDeps, [live])
+  assert.equal(consumer.status, 'waiting')
+
+  await act('cancel', { id: live })
+  const latest = cancellationReview(c.snapshot().projects[0], next)
+  assert.notEqual(latest.id, review.id)
+  assert.deepEqual(latest.cancelledPrerequisites, [live])
+  const cancel = { ...latest, answer: 'Cancel task' }
+  await assert.rejects(
+    act('resolve', { ...cancel, expectedAssignmentVersion: review.expectedAssignmentVersion }),
+    /changed/i,
+  )
+  await act('resolve', cancel)
+  assert.equal(consumer.status, 'cancelled')
+  assert.deepEqual(starts, [])
+  const history = c.snapshot().projects[0]
+  assert.deepEqual(history.usage.roots, [])
+  const previous = history.issues.find((i) => i.id === legacy.id)
+  assert.equal(previous.reason, view.issues[0].reason)
+  assert.deepEqual(previous.cancelledPrerequisites, [first, second])
 })

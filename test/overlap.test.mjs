@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import test from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
+import { assignmentVersion } from '../server/assignment-version.mjs'
 import { Coordinator } from '../server/coordinator.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
 
@@ -251,7 +252,12 @@ test('a cancelled overlap prerequisite keeps the reply parked until the user dec
   assert.equal(p.issues[0].kind, 'dependency')
   assert.equal(p.messages[0].state, 'sent')
   assert.equal(runs().length, 1)
-  await act('resolve', { id: p.issues[0].id, answer: 'Skip cancelled prerequisites' })
+  await act('resolve', {
+    id: p.issues[0].id,
+    answer: 'Skip cancelled prerequisites',
+    expectedAssignmentVersion: assignmentVersion(task),
+    cancelledPrerequisites: [other.id],
+  })
   await pump()
   assert.equal(app.run.task, task.id)
   assert.equal(app.run.delivery, p.messages[0].id)

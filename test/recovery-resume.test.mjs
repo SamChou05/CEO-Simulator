@@ -169,7 +169,13 @@ for (const path of ['task', 'inbox']) {
       assert.equal(edited.expectedAttemptId, original.expectedAttemptId)
       await f.reject(path, original, /assignment changed/i)
       await f.act('note', { id: decision, expectedRevision: 1, text: 'Use v2' })
-      await f.act('confirmDecision', { task, id: decision, previousRevision: 1, revision: 2 })
+      await f.act('confirmDecision', {
+        task,
+        expectedAssignmentVersion: f.task().assignmentVersion,
+        id: decision,
+        previousRevision: 1,
+        revision: 2,
+      })
       f.restart()
       const current = target(f.task())
       assert.equal(current.expectedAttemptId, edited.expectedAttemptId)
@@ -197,7 +203,13 @@ for (const path of ['task', 'inbox']) {
       assert.equal(f.task().status, 'waiting')
       assert.ok(f.view().issues.some((i) => i.kind === 'decision change'))
       f.charges(1)
-      await f.act('confirmDecision', { task, id: decision, previousRevision: 1, revision: 2 })
+      await f.act('confirmDecision', {
+        task,
+        expectedAssignmentVersion: f.task().assignmentVersion,
+        id: decision,
+        previousRevision: 1,
+        revision: 2,
+      })
       f.charges(2)
     },
   )

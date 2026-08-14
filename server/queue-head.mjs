@@ -1,7 +1,8 @@
 import { blockedByQuestion } from './delivery.mjs'
 import { cancelledPrerequisite, delegatedWait, overlapOwner } from './delegation-scope.mjs'
 import { task } from './scheduling.mjs'
-import { nameOf, short } from './turn-context.mjs'
+import { nameOf } from './turn-context.mjs'
+import { dependencyReview } from './dependency-review.mjs'
 
 // Both dispatch and Usage start from nextDelivery's selection. An answer
 // resumes its assignment even when another one is first in the task queue.
@@ -23,20 +24,12 @@ export function dispatchHead(p, w, message, connected) {
   if (!message) {
     const stuck = p.tasks.find((x) => x.worker === w.id && cancelledPrerequisite(x, (key) => task(p, key)))
     if (stuck) {
-      const cancelled = stuck.deps
-        .map((k) => task(p, k))
-        .filter((d) => d.status === 'cancelled' && d.parent !== stuck.id)
       return {
         task: stuck,
         issue: {
           kind: 'dependency',
           title: 'A prerequisite was cancelled',
-          reason:
-            '“' +
-            short(stuck.title) +
-            '” requires ' +
-            cancelled.map((x) => '“' + short(x.title) + '”').join(', ') +
-            '. Edit the task to replace the dependency, proceed without it, or cancel this assignment.',
+          ...dependencyReview(stuck, (id) => task(p, id)),
         },
       }
     }

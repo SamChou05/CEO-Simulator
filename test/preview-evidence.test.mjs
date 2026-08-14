@@ -216,6 +216,9 @@ test('Preview separates untrusted reproduction notes from authored task content'
     await page.getByText(/Preview · Untrusted/).waitFor()
     await page.getByLabel('Task template').selectOption('old')
     await button('Use template').click()
+    assert.equal(await field('review').isChecked(), false)
+    await button('Replace fields').click()
+    assert.equal(await field('review').isChecked(), true)
     assert.equal(await field('context').inputValue(), instruction)
     assert.equal(await field('evidence').inputValue(), ref)
     const typed = instruction + ' Include a keyboard regression.'
@@ -240,6 +243,7 @@ test('Preview separates untrusted reproduction notes from authored task content'
     await page.evaluate(() => window.openOrdinary())
     await page.getByLabel('Task template').selectOption(added.id)
     await button('Use template').click()
+    await button('Replace fields').click()
     assert.equal(await field('evidence').count(), 0)
     assert.equal(await field('context').inputValue(), typed)
     assert.equal((await posts()).length, 1)

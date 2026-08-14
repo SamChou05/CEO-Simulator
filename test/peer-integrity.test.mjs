@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import test from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
+import { assignmentVersion } from '../server/assignment-version.mjs'
 import { Coordinator } from '../server/coordinator.mjs'
 import { deliveryBatch, nextDelivery } from '../server/delivery.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
@@ -269,7 +270,13 @@ test('an answer waits behind a revised decision on the original assignment', asy
   await flush()
   assert.equal(f.starts.length, 2)
   assert.equal(f.p.messages[0].state, 'sent')
-  await f.act('confirmDecision', { task, id: 'api', previousRevision: 1, revision: 2 })
+  await f.act('confirmDecision', {
+    task,
+    expectedAssignmentVersion: assignmentVersion(f.p.tasks[0]),
+    id: 'api',
+    previousRevision: 1,
+    revision: 2,
+  })
   assert.equal(f.starts.length, 3)
   assert.equal(f.worker('A').run.task, task)
   assert.equal(f.worker('A').run.delivery, reply.id)

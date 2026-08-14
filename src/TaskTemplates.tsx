@@ -69,13 +69,11 @@ export function TaskTemplates({
   project,
   content,
   apply,
-  defaultReview,
   scopePending = false,
 }: {
   project: string
   content: TaskContent
   apply: (next: TaskContent) => void
-  defaultReview: boolean
   scopePending?: boolean
 }) {
   const store = useLocalText('relay:templates:' + project)
@@ -86,7 +84,9 @@ export function TaskTemplates({
   const [feedback, setFeedback] = useState('')
   const custom = saved.find((t) => t.id === choice)
   const builtIn = starters.find((t) => t.id === choice)
-  const selected = custom || (builtIn ? { ...builtIn, files: '', review: defaultReview } : undefined)
+  const selected = custom || (builtIn ? { ...builtIn, files: '', review: content.review } : undefined)
+  const changesReview = custom && custom.review !== content.review
+  const hasFields = [content.title, content.expected, content.context, content.files].some(Boolean)
   const nameEntry = action === 'save' || action === 'rename'
   const conflict =
     nameEntry &&
@@ -176,11 +176,7 @@ export function TaskTemplates({
           <button
             type="button"
             className="rd-btn rd-mini"
-            onClick={() => {
-              if ([content.title, content.expected, content.context, content.files].some(Boolean))
-                start('replace')
-              else fill()
-            }}
+            onClick={() => (hasFields || changesReview ? start('replace') : fill())}
           >
             Use template
             <ChevronRight size={13} />
@@ -252,11 +248,16 @@ export function TaskTemplates({
               : action === 'update'
                 ? 'Replace “' + custom?.name + '” with the fields in this task?'
                 : action === 'replace'
-                  ? 'Replace the goal, context, expected result, file scope and review preference?'
+                  ? 'Replace the goal, context, expected result and file scope?'
                   : action === 'save'
                     ? 'Saves task fields and review preference for this project in this browser. The assignee and dependencies stay separate.'
                     : 'Only the template name will change.'}
           </span>
+          {action === 'replace' && changesReview && (
+            <span className="rd-muted">
+              This template turns result review {custom.review ? 'on' : 'off'} for this task.
+            </span>
+          )}
           {conflict && <span className="rd-muted rd-warn">This name is already in use.</span>}
           {!hasGoal && writesFields && <span className="rd-muted">Enter a goal below first.</span>}
           <div className="rd-inline">
