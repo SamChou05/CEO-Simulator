@@ -1,8 +1,9 @@
 import { CheckCircle2, ChevronRight, FileDiff, History, TriangleAlert } from 'lucide-react'
-import { by, label } from './model'
+import { label } from './model'
 import { decisionById, textAt } from './details/decisionHistory'
 import { BriefReceipt } from './details/BriefReceipt'
-import type { Attempt, DetailProps, Revision } from './types'
+import { AttemptMeter } from './details/AttemptMeter'
+import type { Attempt, DetailProps, Revision, Worker } from './types'
 
 const short = (hash: string) => hash.slice(0, 8)
 const when = (at: number) =>
@@ -68,6 +69,10 @@ function CompareRun({ attempt: a, open }: { attempt: Attempt; open: DetailProps[
 export function AttemptHistory({ p, open, attempts }: Props) {
   if (!attempts?.length) return null
   const recent = [...attempts].sort((a, b) => b.startedAt - a.startedAt)
+  // The assignment may now belong to someone else. Never fall back to
+  // "You" or to a different worker with a reused name.
+  const owners = new Map<string, Worker | undefined>()
+  for (const w of p.workers) owners.set(w.id, owners.has(w.id) ? undefined : w)
   function checkEvidence(attempt: Attempt) {
     const id = attempt.checkRunId
     if (!id) return null
@@ -125,7 +130,10 @@ export function AttemptHistory({ p, open, attempts }: Props) {
       {recent.map((a) => (
         <article key={a.id} className="rd-stack rd-tight">
           <div className="rd-inline rd-space">
-            <span className="rd-name">{label(p, a.worker)}</span>
+            <span className="rd-name" title={a.worker}>
+              {owners.get(a.worker)?.name || 'Agent unavailable'}
+              {owners.get(a.worker)?.archived && ' · Archived'}
+            </span>
             <span className="rd-pill" data-status={a.status}>
               {a.status}
             </span>
@@ -134,6 +142,7 @@ export function AttemptHistory({ p, open, attempts }: Props) {
             {when(a.startedAt)}
             {a.endedAt && ' – ' + when(a.endedAt)}
           </span>
+          {!p.demo && <AttemptMeter attempt={a} run={owners.get(a.worker)?.run} />}
           {a.settings && (
             <span className="rd-muted">
               {a.settings.model || 'Uses thread settings'}
@@ -150,7 +159,17 @@ export function AttemptHistory({ p, open, attempts }: Props) {
           <code>{a.cwd}</code>
           <GitState title="Before" value={a.before} />
           <GitState title="After" value={a.after} />
-          {a.reason && <p>{a.reason}</p>}
+          {a.recoveredAt && (
+            <p className="rd-muted">
+              Original reply recovered {when(a.recoveredAt)}. No final checkout was observed.
+            </p>
+          )}
+          {a.reason && (
+            <p>
+              {a.recoveredAt ? 'Interruption · ' : ''}
+              {a.reason}
+            </p>
+          )}
           {checkEvidence(a)}
           {a.deferred?.map((id) => {
             const note = p.messages.find((m) => m.id === id && m.to === a.worker)
@@ -205,7 +224,7 @@ export function AttemptHistory({ p, open, attempts }: Props) {
             </button>
           ))}
           {a.turn && <span className="rd-muted">Turn {a.turn}</span>}
-          {!p.demo && by(p, a.worker) && <CompareRun attempt={a} open={open} />}
+          {!p.demo && owners.get(a.worker) && <CompareRun attempt={a} open={open} />}
         </article>
       ))}
     </details>

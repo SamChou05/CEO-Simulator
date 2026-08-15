@@ -10,6 +10,7 @@ import {
   RefreshCw,
 } from 'lucide-react'
 import type { Action, Attempt, Issue } from '../types'
+import { OriginalResult, type OriginalTask } from './OriginalResult'
 import './recovery.css'
 
 type Props = {
@@ -21,6 +22,8 @@ type Props = {
   attempt: Attempt
   task?: string
   message?: string
+  original?: OriginalTask
+  locked?: boolean
 }
 
 const labels = {
@@ -78,7 +81,7 @@ export function PreviousActivity({
   )
 }
 
-function Check({ act, worker, attempt, task, message, onHold, stop, direct }: Props) {
+function Check({ act, worker, attempt, task, message, onHold, stop, direct, original, locked }: Props) {
   const [latest, setLatest] = useState<{ report?: Report; afterActivity: boolean }>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -112,6 +115,43 @@ function Check({ act, worker, attempt, task, message, onHold, stop, direct }: Pr
     }
   }
   const [title, Icon] = report ? labels[report.state] : (['Codex history', History] as const)
+  const history = report && (
+    <>
+      <p>{report.summary}</p>
+      {active && stop && (
+        <p className="rd-name">
+          {report.state !== 'active' && 'The thread was active at this check. '}
+          Use “Check again” once the thread is idle.
+        </p>
+      )}
+      {!stop && report.threadActive && report.state !== 'active' && (
+        <p className="rd-name">This thread is active. Wait for it to stop before retrying.</p>
+      )}
+      {observed && !active && !previous && <p>Relay rechecks the turn and thread before releasing work.</p>}
+      {report.reply && (
+        <div className="recovery-reply" role="region" aria-label="Last Codex reply" tabIndex={0}>
+          {report.reply}
+        </div>
+      )}
+      {!!report.files.length && (
+        <details>
+          <summary>Files changed ({report.files.length})</summary>
+          {report.files.map((file) => (
+            <code key={file}>{file}</code>
+          ))}
+        </details>
+      )}
+      {report.truncated && <span className="rd-muted">Some history details are unavailable or omitted.</span>}
+      <span className="rd-muted">
+        {report.completedAt
+          ? 'Ended ' + date(report.completedAt) + ' · '
+          : report.startedAt
+            ? 'Started ' + date(report.startedAt) + ' · '
+            : ''}
+        Checked {date(report.checkedAt)}
+      </span>
+    </>
+  )
   return (
     <section
       className="rd-box rd-recovery"
@@ -124,7 +164,7 @@ function Check({ act, worker, attempt, task, message, onHold, stop, direct }: Pr
           <Icon aria-hidden size={15} />
           {title}
         </span>
-        <button type="button" className="rd-btn rd-mini" onClick={check} disabled={busy}>
+        <button type="button" className="rd-btn rd-mini" onClick={check} disabled={busy || locked}>
           {busy ? (
             <LoaderCircle className="rd-spin" aria-hidden size={13} />
           ) : (
@@ -139,45 +179,11 @@ function Check({ act, worker, attempt, task, message, onHold, stop, direct }: Pr
           {error}
         </p>
       ) : report ? (
-        <>
-          <p>{report.summary}</p>
-          {active && stop && (
-            <p className="rd-name">
-              {report.state !== 'active' && 'The thread was active at this check. '}
-              Use “Check again” once the thread is idle.
-            </p>
-          )}
-          {!stop && report.threadActive && report.state !== 'active' && (
-            <p className="rd-name">This thread is active. Wait for it to stop before retrying.</p>
-          )}
-          {observed && !active && !previous && (
-            <p>Relay rechecks the turn and thread before releasing work.</p>
-          )}
-          {report.reply && (
-            <div className="recovery-reply" role="region" aria-label="Last Codex reply" tabIndex={0}>
-              {report.reply}
-            </div>
-          )}
-          {!!report.files.length && (
-            <details>
-              <summary>Files changed ({report.files.length})</summary>
-              {report.files.map((file) => (
-                <code key={file}>{file}</code>
-              ))}
-            </details>
-          )}
-          {report.truncated && (
-            <span className="rd-muted">Some history details are unavailable or omitted.</span>
-          )}
-          <span className="rd-muted">
-            {report.completedAt
-              ? 'Ended ' + date(report.completedAt) + ' · '
-              : report.startedAt
-                ? 'Started ' + date(report.startedAt) + ' · '
-                : ''}
-            Checked {date(report.checkedAt)}
-          </span>
-        </>
+        original && report.state === 'completed' && report.threadActive === false ? (
+          <OriginalResult source={original}>{history}</OriginalResult>
+        ) : (
+          history
+        )
       ) : (
         !previous && <p className="rd-muted">Read the last turn’s status without restarting work.</p>
       )}

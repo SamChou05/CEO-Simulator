@@ -1,0 +1,392 @@
+import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
+import test from 'node:test'
+import { setImmediate as flush } from 'node:timers/promises'
+import { Coordinator } from '../server/coordinator.mjs'
+import { handoffProof } from '../server/handoffs.mjs'
+import { id, makeProject, Store } from '../server/store.mjs'
+import { temporaryRepository } from './temporary-repository.mjs'
+
+// Dispatch a real assignment and retain the exact input Codex received.
+// The transport can later report completion even though Relay lost the turn.
+async function interrupted(t, { restart = true, review = false } = {}) {
+  const db = new Store(':memory:')
+  t.after(() => db.close())
+  const seed = makeProject('Recovery', temporaryRepository(t), 'main')
+  seed.workers.push({ id: 'June', name: 'June', role: 'Engineer', skin: 0, chat: [] })
+  db.save(seed)
+  const checkout = { branch: 'main', revision: 'a'.repeat(40), dirty: false }
+  const final = { id: id(), type: 'agentMessage', phase: 'final_answer', text: 'Summary\n\nChecked 🧭.' }
+  const turn = id()
+  const thread = id()
+  const calls = []
+  const hooks = {}
+  let c, input, startedAt
+  async function rpc(method, params) {
+    calls.push(method)
+    if (method === 'thread/start') return { thread: { id: thread } }
+    assert.equal(params.threadId, thread)
+    if (method === 'turn/start') {
+      startedAt = Math.floor(Date.now() / 1000)
+      input = { type: 'userMessage', id: id(), clientId: params.clientUserMessageId, content: params.input }
+      return { turn: { id: turn } }
+    }
+    if (method === 'thread/name/set') return {}
+    if (method === 'thread/read') return { thread: { id: thread, cwd: seed.cwd, status: { type: 'idle' } } }
+    if (method === 'thread/turns/list')
+      return { data: [{ id: turn, startedAt, status: 'completed', error: null }], nextCursor: null }
+    assert.equal(method, 'thread/items/list')
+    assert.equal(params.turnId, turn)
+    await hooks.onItems?.()
+    const data = [final, input].map((item) => ({ turnId: turn, item: structuredClone(item) }))
+    return { data, nextCursor: null }
+  }
+  function connect() {
+    const client = Object.assign(new EventEmitter(), { online: true, signedIn: true, rpc })
+    client.history = async (threadId) => {
+      assert.equal(threadId, thread)
+      return [{ id: turn, startedAt, status: 'completed', items: structuredClone([input, final]) }]
+    }
+    client.answer = () => calls.push('answer')
+    c = new Coordinator(db, client, undefined, { observeCheckout: () => ({ ...checkout }) })
+    client.emit('ready')
+  }
+  connect()
+  const act = (type, fields) => c.action({ type, project: seed.id, key: id(), ...fields })
+  const task = await act('task', { title: 'Review catalog links', worker: 'June', review })
+  await flush()
+  assert.equal(c.projects[0].workers[0].run?.turn, turn)
+  assert.equal(c.projects[0].usage.roots['task:' + task].total, 1)
+  if (restart) connect()
+  else {
+    c.client.online = false
+    c.client.emit('offline', 'Disconnected')
+    c.client.online = true
+    c.client.emit('ready')
+  }
+  const target = () => ({
+    worker: 'June',
+    task,
+    attempt: input.clientId,
+    turn,
+    expectedAssignmentVersion: c.snapshot().projects[0].tasks[0].assignmentVersion,
+  })
+  const scope = target()
+  assert.equal(c.projects[0].tasks[0].status, 'interrupted')
+  assert.equal(c.projects[0].issues[0].kind, 'interrupted')
+  t.after(() => {
+    const writes = calls.filter((m) => !['thread/read', 'thread/turns/list', 'thread/items/list'].includes(m))
+    assert.deepEqual(writes, ['thread/start', 'turn/start', 'thread/name/set'])
+    assert.equal(c.projects[0].usage.roots['task:' + task].total, 1)
+  })
+  return {
+    db,
+    connect,
+    act,
+    calls,
+    checkout,
+    final,
+    hooks,
+    thread,
+    target,
+    scope,
+    preview: () => act('reviewRecovery', scope),
+    commit: (review, extra) => act('recoverResult', { ...scope, review, ...extra }),
+    get coordinator() {
+      return c
+    },
+    get p() {
+      return c.projects[0]
+    },
+  }
+}
+
+test('inspect after restart, recover for review and retry the receipt without accepting or repeating the turn', async (t) => {
+  const f = await interrupted(t)
+  const before = structuredClone(f.p)
+  const persisted = f.db.load()
+  const pump = t.mock.method(f.coordinator, 'pump')
+  // Check turn is informational and can truncate. Only the reviewed full
+  // answer may become the original task's result.
+  f.final.text = 'x'.repeat(2500) + f.final.text
+  const check = await f.act('readRecovery', {
+    task: f.scope.task,
+    worker: f.scope.worker,
+    attempt: f.scope.attempt,
+  })
+  assert.equal(check.state, 'completed')
+  assert.ok(check.truncated && check.reply.length < f.final.text.length)
+  const report = await f.preview()
+  assert.equal(report.eligible, true, report.reason)
+  for (const key of ['worker', 'task', 'attempt', 'turn']) assert.equal(report[key], f.scope[key])
+  assert.equal(report.thread, f.thread)
+  assert.equal(report.item, f.final.id)
+  assert.equal(report.reply, f.final.text)
+  assert.equal(report.expiresAt - report.checkedAt, 300_000)
+  assert.deepEqual(report.checkout, f.checkout)
+  assert.deepEqual(f.p, before)
+  assert.deepEqual(f.db.load(), persisted)
+
+  const key = id()
+  const issue = await f.commit(report.review, { key })
+  assert.ok(issue)
+  await flush()
+  assert.equal(pump.mock.callCount(), 0)
+  assert.deepEqual(f.p.usage, before.usage)
+  assert.equal(f.calls.filter((m) => m === 'thread/items/list').length, 3)
+  const reads = f.calls.length
+  f.connect()
+  assert.equal(await f.commit(report.review, { key }), issue)
+  assert.equal(await f.commit(report.review, { key: id() }), issue)
+  await assert.rejects(f.commit(report.review, { key, task: id() }))
+  await assert.rejects(f.commit(id(), { key }))
+  assert.equal(f.calls.length, reads)
+  const [task] = f.p.tasks
+  const [pending, hold] = f.p.issues
+  assert.ok(hold.closed)
+  assert.equal(hold.recoveredReview, issue)
+  assert.equal(pending.id, issue)
+  assert.equal(pending.kind, 'review')
+  assert.equal(pending.task, task.id)
+  assert.equal(pending.result, f.final.text)
+  assert.ok(!pending.closed && !pending.acceptance)
+  assert.equal(task.review, false)
+  assert.equal(task.status, 'blocked')
+  assert.equal(task.result, f.final.text)
+  assert.equal(task.attempts.length, 1)
+  const [attempt] = task.attempts
+  assert.equal(attempt.id, f.scope.attempt)
+  assert.equal(attempt.turn, f.scope.turn)
+  assert.equal(attempt.status, 'completed')
+  assert.equal(attempt.recoveredItem, report.item)
+  assert.equal(attempt.endedAt, before.tasks[0].attempts[0].endedAt)
+  assert.deepEqual(attempt.after, before.tasks[0].attempts[0].after)
+  const replies = f.p.workers[0].chat.filter((m) => m.id === f.final.id)
+  assert.equal(replies.length, 1)
+  assert.equal(replies[0].completedReply, true)
+  assert.equal(replies[0].text, f.final.text)
+  await assert.rejects(f.act('resume', { id: task.id, expectedAttemptId: attempt.id }))
+
+  await f.act('resolve', { id: issue, answer: 'Accept result' })
+  assert.equal(task.status, 'completed')
+  assert.equal(pending.acceptance.attempt, attempt.id)
+  assert.equal(pending.acceptance.revision, undefined)
+  assert.ok(handoffProof(task).reason)
+})
+
+test('two confirmations after reconnect and chat sync open one review without duplicating the reply', async (t) => {
+  const f = await interrupted(t, { restart: false, review: true })
+  await f.act('sync', { id: f.scope.worker })
+  assert.ok(f.p.workers[0].chat.some((m) => m.id === f.final.id && m.completedReply))
+  assert.equal(f.p.tasks[0].status, 'interrupted')
+  const a = await f.preview()
+  const b = await f.preview()
+  assert.ok(a.eligible && b.eligible)
+  const results = await Promise.allSettled([f.commit(a.review), f.commit(b.review)])
+  assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1)
+  assert.equal(f.p.issues.filter((i) => !i.closed && i.kind === 'review').length, 1)
+  assert.equal(f.p.tasks[0].review, true)
+  assert.equal(f.p.tasks[0].status, 'blocked')
+  assert.equal(f.p.workers[0].chat.filter((m) => m.id === f.final.id).length, 1)
+})
+
+test('an edit during the provider read invalidates recovery even with the new assignment version', async (t) => {
+  const f = await interrupted(t)
+  const { review } = await f.preview()
+  f.hooks.onItems = async () => {
+    delete f.hooks.onItems
+    const { id, worker, title, expected } = f.p.tasks[0]
+    await f.act('editTask', { id, worker, title, expected, context: 'A different scope' })
+  }
+  await assert.rejects(f.commit(review))
+  assert.notEqual(f.target().expectedAssignmentVersion, f.scope.expectedAssignmentVersion)
+  const retry = await f.act('reviewRecovery', f.target())
+  assert.equal(retry.eligible, false)
+  assert.ok(retry.reason)
+  assert.equal(f.p.tasks[0].status, 'interrupted')
+  assert.equal(f.p.tasks[0].result, undefined)
+  assert.ok(!f.p.issues[0].closed)
+})
+
+test('a changed final answer, checkout or caller-supplied result cannot replace reviewed evidence', async (t) => {
+  const f = await interrupted(t)
+  const report = await f.preview()
+  assert.ok(report.eligible)
+  const before = structuredClone(f.p)
+  await assert.rejects(f.commit(report.review, { reply: 'Invented answer' }))
+  f.final.text += ' A later change.'
+  await assert.rejects(f.commit(report.review))
+  f.final.text = report.reply
+  const fresh = await f.preview()
+  assert.ok(fresh.eligible)
+  f.checkout.revision = 'b'.repeat(40)
+  await assert.rejects(f.commit(fresh.review))
+  assert.deepEqual(f.p, before)
+})
+
+test('failed persistence leaves the original interruption and permits a clean retry', async (t) => {
+  const f = await interrupted(t)
+  const report = await f.preview()
+  assert.ok(report.eligible)
+  const before = structuredClone(f.p)
+  const persisted = f.db.load()
+  const events = f.db.history(f.p)
+  const save = f.db.save
+  f.db.save = () => {
+    f.db.save = save
+    throw new Error('Synthetic write failure')
+  }
+  const key = id()
+  await assert.rejects(f.commit(report.review, { key }))
+  assert.equal(f.db.save, save)
+  assert.deepEqual(f.p, before)
+  assert.deepEqual(f.db.load(), persisted)
+  assert.deepEqual(f.db.history(f.p), events)
+  const retry = await f.preview()
+  assert.ok(retry.eligible)
+  assert.ok(await f.commit(retry.review, { key }))
+  assert.equal(f.p.tasks[0].status, 'blocked')
+})
+
+test('legacy interrupted work stays readable without acquiring permission to recover', async (t) => {
+  const f = await interrupted(t)
+  const { worker, task, attempt } = f.scope
+  delete f.p.tasks[0].attempts[0].recovery
+  const before = structuredClone(f.p)
+  const report = await f.act('readRecovery', { worker, task, attempt })
+  assert.equal(report.reply, f.final.text)
+  const reads = f.calls.length
+  const unsupported = await f.preview()
+  assert.deepEqual(Object.keys(unsupported).sort(), ['eligible', 'reason'])
+  assert.equal(unsupported.eligible, false)
+  assert.match(unsupported.reason, /binding/)
+  await assert.rejects(f.act('reviewRecovery', { ...f.scope, thread: f.thread }))
+  await assert.rejects(f.commit(id()))
+  assert.equal(f.calls.length, reads)
+  assert.deepEqual(f.p, before)
+})
+
+test('reject ambiguous identity, stops, requests, delegation and peer work before reading Codex', async (t) => {
+  const f = await interrupted(t)
+  const c = f.coordinator
+  const original = f.p
+  const reads = f.calls.length
+  for (const change of [
+    ({ w }) => (w.codex = id()),
+    ({ p, w }) => p.workers.push({ ...w, id: 'other' }),
+    ({ p, t }) => p.tasks.push({ ...t, id: 'other' }),
+    ({ t, a }) => t.attempts.push({ ...a, id: id() }),
+    ({ a }) => (a.recovery.task = id()),
+    ({ a }) => (a.turn = id()),
+    ({ a }) => (a.before.dirty = true),
+    ({ a }) => (a.after = { revision: 'b'.repeat(40) }),
+    ({ a }) => (a.concurrent = true),
+    ({ p }) => (p.usage.workers['worker:June'].lastTurn = id()),
+    ({ w }) => (w.archived = true),
+    ({ w }) => (w.imported = true),
+    ({ w }) => (w.run = { key: id() }),
+    ({ p, t }) => p.tasks.push({ id: id(), parent: t.id, status: 'queued' }),
+    ({ t }) => (t.parent = id()),
+    ({ t }) => (t.planOnly = true),
+    ({ t }) => (t.peer = true),
+    ({ a }) => (a.deferred = [id()]),
+    ({ a }) => (a.dismissedQuestion = true),
+    ({ p, w }) => p.messages.push({ id: id(), from: w.id, state: 'received', kind: 'question' }),
+    ({ p, t }) => p.messages.push({ id: id(), resume: t.id, state: 'sent' }),
+    ({ p, a }) => (p.calls.steering = { steer: { attempt: a.id, state: 'uncertain' } }),
+    ({ p, w }) =>
+      p.issues.push({ id: id(), worker: w.id, at: Date.now(), kind: 'input', closed: 'Expired', request: 2 }),
+    ({ hold }) => (hold.stop = { kind: 'cancel' }),
+    ({ hold }) => (hold.closed = 'Resumed'),
+    ({ p, hold }) => p.issues.push({ ...hold, id: id() }),
+    ({ p, hold }) => p.issues.push({ ...hold, id: id(), kind: 'permission', request: 0, closed: 'Expired' }),
+    ({ p, hold }) => p.issues.push({ ...hold, id: id(), kind: 'review' }),
+  ]) {
+    const p = structuredClone(original)
+    c.projects[0] = p
+    const [t] = p.tasks
+    change({ p, w: p.workers[0], t, a: t.attempts[0], hold: p.issues[0] })
+    const result = await f.preview()
+    assert.equal(result.eligible, false, String(change))
+    assert.ok(result.reason)
+    assert.equal(f.calls.length, reads, String(change))
+  }
+  c.projects[0] = original
+  assert.ok((await f.preview()).eligible)
+})
+
+test('recheck live requests and the connection after the last asynchronous checkout observation', async (t) => {
+  const f = await interrupted(t)
+  const c = f.coordinator
+  const before = structuredClone(f.p)
+  for (const change of [
+    () => c.connection++,
+    () => c.requests.set(0, { thread: f.thread }),
+    () => c.pendingTools.set('tool', { run: { key: f.scope.attempt } }),
+    () => c.inflight.set(JSON.stringify([f.p.id, 'sync', 'June', id()]), Promise.resolve()),
+    () => c.checks.jobs.set(f.p.cwd, {}),
+    () => c.archiving.add(f.p.workers[0]),
+  ]) {
+    const preview = await f.preview()
+    assert.ok(preview.eligible)
+    const observe = c.observeCheckout
+    c.observeCheckout = async (cwd) => {
+      change()
+      return observe(cwd)
+    }
+    await assert.rejects(f.commit(preview.review))
+    assert.deepEqual(f.p, before)
+    c.observeCheckout = observe
+    c.requests.clear()
+    c.pendingTools.clear()
+    c.inflight.clear()
+    c.checks.jobs.clear()
+    c.archiving.delete(f.p.workers[0])
+  }
+})
+
+test('expired approval, cross-action key reuse and conflicting local replies cannot authorize recovery', async (t) => {
+  const f = await interrupted(t)
+  const approved = await f.preview()
+  const reads = f.calls.length
+  const clock = t.mock.method(Date, 'now', () => approved.expiresAt)
+  await assert.rejects(f.commit(approved.review), /expired/)
+  clock.mock.restore()
+  assert.equal(f.calls.length, reads)
+  const key = id()
+  f.p.calls['action:' + key] = { result: 'unrelated' }
+  const fresh = await f.preview()
+  await assert.rejects(f.commit(fresh.review, { key }))
+  const { chat } = f.p.workers[0]
+  chat.push({ id: f.final.id, role: 'agent', text: 'Different answer', completedReply: true })
+  await assert.rejects(f.commit(fresh.review))
+  assert.equal(chat.at(-1).text, 'Different answer')
+  chat.pop()
+  const next = await f.preview()
+  const op = id()
+  const [first, second] = await Promise.all([
+    f.commit(next.review, { key: op }),
+    f.commit(next.review, { key: op }),
+  ])
+  assert.equal(first, second)
+  assert.equal(f.p.issues.length, 2)
+  await assert.rejects(f.act('task', { key: op, worker: 'June', title: 'Another task' }))
+  assert.equal(f.p.tasks.length, 1)
+})
+
+test('a later request for changes keeps the exact reviewed receipt and original delivery', async (t) => {
+  const f = await interrupted(t)
+  f.p.paused = true
+  const { review, reply } = await f.preview()
+  const key = id()
+  const issue = await f.commit(review, { key })
+  await f.act('resolve', { id: issue, revise: true, answer: 'Please verify this detail' })
+  assert.equal(f.p.tasks[0].status, 'queued')
+  assert.equal(f.p.tasks[0].result, undefined)
+  assert.equal(await f.commit(review, { key }), issue)
+  const [saved] = f.db.load()
+  const interruption = saved.issues.find((i) => i.kind === 'interrupted')
+  assert.equal(interruption.recoveredReview, issue)
+  assert.equal(saved.issues.find((i) => i.id === issue).result, reply)
+  assert.equal(saved.issues.length, 2)
+})

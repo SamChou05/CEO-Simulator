@@ -85,6 +85,7 @@ const localReads = new Set([
   'githubDetail',
   'readQuota',
   'readRecovery',
+  'reviewRecovery',
   'searchFiles',
 ])
 type Frame = Panel & { project: string; frameId: string }
@@ -100,7 +101,8 @@ async function request(type: string, project: string, data: Record<string, unkno
       type,
       project,
       key:
-        ['message', 'sendUpdate', 'task', 'chat', 'worker'].includes(type) && typeof data.key === 'string'
+        ['message', 'sendUpdate', 'task', 'chat', 'worker', 'recoverResult'].includes(type) &&
+        typeof data.key === 'string'
           ? data.key
           : crypto.randomUUID(),
     }),
