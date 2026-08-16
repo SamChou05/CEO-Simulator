@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { recipientKey } from '../server/delegation-target.mjs'
 import { detailsPage } from './helpers/details-page.mjs'
 
 const lead = { id: 'ari', name: 'Ari', lead: true, role: 'Lead', skin: 0, chat: [] }
@@ -298,6 +299,37 @@ test('task delegation keeps authority separate from directions and manual work',
     assert.equal(child.expectedParentAttempt, run.key)
     assert.ok(!Object.hasOwn(child, 'delegation'))
   })
+
+  await t.test(
+    'manual delegation pins the selected agent and preserves the draft when a role changes',
+    async () => {
+      const run = { task: task.id, turn: 'turn', key: 'attempt' }
+      const other = { ...peer, id: 'other' }
+      const p = {
+        ...project,
+        workers: [{ ...lead, run }, peer, other],
+        tasks: [{ ...task, status: 'working' }],
+      }
+      await show(details, p)
+      await button('Delegate task').click()
+      const [manual] = await events()
+      await show(manual, p)
+      await goal.fill('Keep these instructions')
+      const labels = await assignee.locator('option').allTextContents()
+      assert.equal(new Set(labels).size, 2)
+      await assignee.selectOption(other.id)
+      const changed = { ...other, role: 'Writer', cwd: '/fixture/other', branch: 'docs' }
+      await show(manual, { ...p, workers: [p.workers[0], peer, changed] })
+      await blocked('Delegate task')
+      assert.equal(await assignee.inputValue(), '')
+      assert.equal(await goal.inputValue(), 'Keep these instructions')
+      await compact()
+      await assignee.selectOption(changed.id)
+      const sent = await submit('Delegate task')
+      assert.equal(sent.worker, changed.id)
+      assert.equal(sent.expectedRecipient, recipientKey(p, changed))
+    },
+  )
 
   await t.test('a check link on a root task keeps its delegation controls editable', async () => {
     const check = {

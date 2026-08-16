@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import test from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
+import { recipientKey } from '../server/delegation-target.mjs'
 import { Coordinator } from '../server/coordinator.mjs'
 import { Store, id, makeProject } from '../server/store.mjs'
 import { groupText } from './helpers/context-groups.mjs'
@@ -70,7 +71,7 @@ function fixture(t, { restored, paused, prepareWorktree, imported, demo } = {}) 
     await flush()
   }
   const view = () => c.snapshot().projects[0].tasks[0]
-  return { act, c, p: project, lead, builder, starts, db, delegate, team, finish, view }
+  return { act, c, p: project, lead, builder, starts, db, delegate, team, tool, finish, view }
 }
 
 function denied(result, reason) {
@@ -599,4 +600,111 @@ test('a promotion before checkout finishes reaches the same dispatch and prompt'
   assert.equal(JSON.parse(f.starts[0].additionalContext.relayActive.value).delegate, true)
   assert.equal((await f.team()).delegate, true)
   assert.equal((await f.delegate(existing)).success, true)
+})
+
+for (const manual of [true, false]) {
+  test(
+    'promoting a queued ' + (manual ? 'manual' : 'automatic') + ' subtask owner grants no new allowance',
+    async (t) => {
+      const f = fixture(t)
+      const worker = f.builder.id
+      await f.act('pauseWorker', { worker, paused: true, expectedRevision: 0 })
+      const parent = await f.act('task', { ...assignment, delegation: manual ? off : { mode: 'existing' } })
+      if (manual)
+        await f.act('task', { worker, title: 'Verify', parent, expectedParentAttempt: f.lead.run.key })
+      else assert.equal((await f.delegate(existing)).success, true)
+      assert.equal(f.starts.length, 1)
+      await changeLead(f, f.builder, true)
+      await f.act('pauseWorker', { worker, paused: false, expectedRevision: 1 })
+      const active = JSON.parse(f.starts[1].additionalContext.relayActive.value)
+      assert.equal(active.delegate, false)
+      const roster = f.c.agent(f.p, f.builder, 'relay_team', {})
+      assert.equal(roster.delegate, false)
+      assert.equal(roster.newWorkerSlots, 0)
+      denied(await f.delegate(fresh, id(), f.builder), /lead|delegat/i)
+      assert.equal(f.db.load()[0].tasks.length, 2)
+      assert.equal(f.starts.length, 2)
+    },
+  )
+}
+
+test('an old roster cannot silently create a replacement or redirect to a reused name', async (t) => {
+  const f = fixture(t)
+  await f.act('task', { ...assignment, delegation: limited })
+  await f.act('archive', { id: f.builder.id })
+  denied(await f.delegate({ ...existing, role: 'Builder' }), /relay_team/)
+  assert.equal(f.p.workers.length, 2)
+  const replacement = await f.act('worker', { name: 'BUILDER', role: f.builder.role })
+  denied(await f.delegate(existing), /relay_team/)
+  assert.equal(f.starts.length, 1)
+  const answer = f.c.client.answer
+  f.c.client.answer = () => {
+    throw new Error('Codex is offline')
+  }
+  assert.equal(await f.tool('relay_team'), undefined)
+  f.c.client.answer = answer
+  denied(await f.delegate(existing), /relay_team/)
+  assert.equal((await f.team()).delegation.remaining, 1)
+  const receipt = await f.delegate(existing, 'accepted')
+  assert.equal(receipt.success, true)
+  assert.equal(f.p.tasks[1].worker, replacement)
+  await f.act('editWorker', { id: replacement, name: 'BUILDER', role: 'Writer' })
+  assert.deepEqual(await f.delegate(existing, 'accepted'), receipt)
+  assert.equal(f.p.tasks.length, 2)
+})
+
+test('a newly occupied name cannot silently convert worker creation to assignment', async (t) => {
+  const f = fixture(t)
+  await f.act('task', assignment)
+  await f.team()
+  const other = await f.act('worker', { name: fresh.to, role: 'Other work' })
+  denied(await f.delegate(fresh), /relay_team/)
+  assert.equal(f.p.tasks.length, 1)
+  await f.team()
+  assert.equal((await f.delegate({ to: fresh.to, goal: fresh.goal })).success, true)
+  assert.equal(f.p.tasks[1].worker, other)
+})
+
+test('role or checkout changes invalidate a pending delegation for both callers', async (t) => {
+  const f = fixture(t)
+  const parent = await f.act('task', assignment)
+  const manual = { worker: f.builder.id, title: 'Manual', parent, expectedParentAttempt: f.lead.run.key }
+  const key = () => recipientKey(f.p, f.builder)
+  const first = key()
+  await f.act('editWorker', { id: f.builder.id, name: f.builder.name, role: 'Writer' })
+  await assert.rejects(f.act('task', { ...manual, expectedRecipient: first }), /agent changed/)
+  denied(await f.delegate(existing), /relay_team/)
+  await f.team()
+  const second = key()
+  f.builder.cwd = '/fixture/writing'
+  f.builder.branch = 'writer'
+  await assert.rejects(f.act('task', { ...manual, expectedRecipient: second }), /agent changed/)
+  denied(await f.delegate(existing), /relay_team/)
+  assert.equal(f.starts.length, 1)
+  // Direct developer assignments still bypass the automatic opt-out.
+  await f.act('editWorker', {
+    id: f.builder.id,
+    name: f.builder.name,
+    role: 'Writer',
+    receiveDelegation: false,
+  })
+  const child = await f.act('task', { ...manual, expectedRecipient: key() })
+  assert.equal(f.builder.run.task, child)
+})
+
+test('a manual subtask chooses an exact worker ID even with duplicate display names', async (t) => {
+  const f = fixture(t)
+  const other = { ...f.builder, id: 'other', codex: 'other', chat: [] }
+  f.p.workers.push(other)
+  const parent = await f.act('task', assignment)
+  const draft = { title: 'Manual', parent, expectedParentAttempt: f.lead.run.key }
+  denied(await f.delegate(existing), /unambiguous/)
+  await assert.rejects(f.act('task', { ...draft, worker: f.builder.name }), /by ID/)
+  const child = await f.act('task', {
+    ...draft,
+    worker: other.id,
+    expectedRecipient: recipientKey(f.p, other),
+  })
+  assert.equal(other.run.task, child)
+  assert.ok(!f.builder.run)
 })

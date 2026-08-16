@@ -3,6 +3,7 @@ import { ArrowRight, Check, ChevronRight, Link2, ListChecks, Plus } from 'lucide
 import { codexStatus } from '../codexStatus'
 import { Avatar } from '../Avatar'
 import { manualLead } from '../../server/manual-delegation.mjs'
+import { recipientKey } from '../../server/delegation-target.mjs'
 import { delegationContext, LeadPolicy, leadPolicy, useCopiedDirection } from './LeadPolicy'
 import { DecisionChooser } from '../decision-gates'
 import { TaskTemplates } from '../TaskTemplates'
@@ -119,6 +120,11 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
   const staleParent = delegating && (!lead || lead.run?.key !== panel.expectedParentAttempt)
   const locked = !!t && (active(t) || done(t) || t.checkRuns?.at(-1)?.status === 'running')
   const assigned = people.find((w) => w.id === worker)
+  const [expectedRecipient, setExpectedRecipient] = useState(() =>
+    delegating ? recipientKey(p, assigned) : undefined,
+  )
+  const changedRecipient = delegating && assigned && expectedRecipient !== recipientKey(p, assigned)
+  const duplicateNames = delegating && new Set(people.map((w) => w.name.toLowerCase())).size < people.length
   const policy = leadPolicy(p, assigned, form, t, delegating || !!t?.parent)
   const copied = useCopiedDirection(form, !p.demo && !t && !delegating && !!panel.task, assigned)
   const needsLead = form.planOnly && !assigned?.lead
@@ -152,6 +158,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
     blankGoal ||
     stale ||
     staleParent ||
+    changedRecipient ||
     locked ||
     githubAssignment.blocked
   // A live update can invalidate the assignment without a local edit.
@@ -167,6 +174,13 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
     if (foreground !== false && target?.isConnected && document.activeElement === document.body)
       target.focus({ preventScroll: true })
   }, [busy, foreground])
+  function chooseWorker(id: string) {
+    if (delegating) {
+      const next = people.find((w) => w.id === id)
+      setExpectedRecipient(recipientKey(p, next))
+    }
+    setWorker(id)
+  }
   function save(fields: FormData) {
     if (blocked || fileReview.blocked || !value(fields, 'title')) return
     if (form.evidence?.kind === 'preview' && panel.previewCheck && !panel.previewCheck.current()) {
@@ -199,7 +213,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
         ...data,
         id: t?.id,
         parent: parent?.id,
-        ...(delegating && { expectedParentAttempt: panel.expectedParentAttempt }),
+        ...(delegating && { expectedParentAttempt: panel.expectedParentAttempt, expectedRecipient }),
       }
       const request = t ? payload : { ...payload, key: intent.keyFor(payload) }
       submittedFrom.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -317,18 +331,25 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                   <Avatar skin={assigned?.skin} size={30} />
                   <select
                     disabled={!!t?.handoff}
-                    value={assigned?.id || ''}
+                    value={changedRecipient ? '' : assigned?.id || ''}
                     required
-                    onChange={(e) => setWorker(e.target.value)}
+                    onChange={(e) => chooseWorker(e.target.value)}
                   >
-                    {!assigned && (
+                    {(!assigned || changedRecipient) && (
                       <option value="" disabled>
-                        Agent unavailable · Choose another
+                        {changedRecipient
+                          ? 'Agent changed · Choose again'
+                          : 'Agent unavailable · Choose another'}
                       </option>
                     )}
-                    <ThreadList workers={people} showBranch={!reviewCheckout} />
+                    <ThreadList workers={people} showBranch={!reviewCheckout} showIds={duplicateNames} />
                   </select>
                 </span>
+                {changedRecipient && (
+                  <span className="rd-muted" role="alert">
+                    The agent’s name, role or checkout changed. Choose an agent again to confirm.
+                  </span>
+                )}
                 {checkout && (
                   <span className="rd-muted">
                     Showing agents in{' '}

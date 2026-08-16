@@ -239,6 +239,8 @@ For routine findings, choose **Deliver with next assignment** on a message or ha
 
 For a top-level assignment on the project lead, expand **Automatic delegation**. **Project rules** keeps the current team and worker limits. **Existing agents only** prevents the lead from creating new workers for this task. **Off** blocks automatic delegation through Relay. The separate **Ask** checkbox adds a direction to the prompt. Clearing that checkbox alone still allows the lead to delegate under the selected rules.
 
+A delegated subtask cannot acquire automatic delegation by switching its assignee to the lead. Only top-level lead assignments can delegate automatically. If a name, role or checkout changes while the lead is working, it can refresh the roster with `relay_team` and choose again. Manual drafts retain their text while you confirm the changed recipient.
+
 Optionally set **Subtask limit** from 1 to 50. Each automatic assignment counts once, including failed and cancelled work. Retries, reassignment and restarts preserve the count. Manual **Delegate task** actions are exempt. Older subtasks with unknown origin count toward the limit. The limits apply to Relay assignments. Messages and direct commands remain available, and older imported threads may retain other Codex tools.
 
 Turn off **Receive assignments from lead** in agent settings to reserve that agent for work you assign. The lead can see who accepts delegation via `relay_team`. Manual assignments, reviewed missions, messages and current tasks continue. This setting controls future Relay delegation. It does not change shell permissions or isolate files.

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { rememberDelegates } from './delegation-target.mjs'
 import { assignmentVersion } from './assignment-version.mjs'
 import { toolResult } from './codex.mjs'
 import { addChat } from './conversation.mjs'
@@ -55,8 +56,8 @@ function issueResponse(c, p, w, q, request) {
 export function requestContext(c, p, w, q, request) {
   let response
   try {
-    // A roster read has no side effects. Recompute the current roster instead
-    // of persisting a full copy of it and the brief for every request.
+    // Recompute the current roster instead of persisting a full copy of it
+    // and the brief for every request.
     if (q.tool === 'relay_team') response = toolResult(c.agent(p, w, q.tool, q.arguments, request))
     else if (!['relay_note', 'relay_decide'].includes(q.tool))
       response = toolResult('Unsupported Relay tool', false)
@@ -67,6 +68,8 @@ export function requestContext(c, p, w, q, request) {
   if (!response) return
   try {
     c.client.answer(request, response)
+    // An unsent response cannot qualify a replacement for delegation.
+    if (q.tool === 'relay_team' && response.success) rememberDelegates(p, w.run)
   } catch (error) {
     // A closed transport after a successful write cannot undo the receipt.
     if (c.client.online && error.message !== 'Codex is offline') throw error

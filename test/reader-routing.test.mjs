@@ -59,7 +59,11 @@ test('history reads the event log after restart instead of replaying a cached wo
   const history = await reopened.action({ type: 'history', project, key })
   assert.deepEqual(history, store.history(saved()))
   assert.equal(history[0].ref, key)
-  assert.deepEqual(saved().calls, { ['action:' + key]: { result: key } })
+  const receipt = saved().calls['action:' + key]
+  assert.match(receipt.profileRequest, /^[0-9a-f]{64}$/)
+  assert.deepEqual(saved().calls, {
+    ['action:' + key]: { result: key, profileRequest: receipt.profileRequest },
+  })
 })
 
 test('concurrent changes and diff reads remain distinct and retain checkout validation', async (t) => {
@@ -134,7 +138,11 @@ test('GitHub list and detail bypass cached mutations and never persist private r
   assert.equal(list.items[0].title, issue.title)
   assert.equal(detail.item.body, repository.issue.body)
   assert.doesNotMatch(JSON.stringify(saved()), /Private issue|Private body/)
-  assert.deepEqual(saved().calls, { ['action:' + key]: { result: key } })
+  const receipt = saved().calls['action:' + key]
+  assert.match(receipt.profileRequest, /^[0-9a-f]{64}$/)
+  assert.deepEqual(saved().calls, {
+    ['action:' + key]: { result: key, profileRequest: receipt.profileRequest },
+  })
 })
 
 const historyWith = (text) => [
