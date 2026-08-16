@@ -1,0 +1,12 @@
+.rd .rd-cancellations .rd-row .rd-muted {
+  display: block;
+}
+.rd .rd-cancellations > .rd-inline button {
+  flex: 1 0 auto;
+}
+@media (max-width: 540px) {
+  /* Leave room to scroll past a temporary failure message. */
+  .panel-issue:has(~ .toast) .rd-cancellations {
+    padding-bottom: 100px;
+  }
+}
