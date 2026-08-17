@@ -166,6 +166,67 @@ test('Inbox and quick search scope proposal reviews and history', { timeout: 20_
   const fallback = [['Launched', 'Maple', 'atlas', 'task', 'plan']]
   await checkSearch(query, rows, fallback)
 
+  // Only fields available on the historical receipt can produce a match.
+  // The two projects reuse the same issue, task and prerequisite IDs.
+  const cancellation = (project, term) => {
+    const p = structuredClone(project)
+    const ids = Array.from({ length: 5 }, (_, n) => 'prerequisite-decision-000' + n)
+    const entries = ids.map((id, n) => ({ id, title: term + ' stage ' + n, code: n === 4 }))
+    const source = p.tasks[0]
+    source.title = 'Revised assignment scope'
+    p.tasks.push({ ...source, id: ids[4], title: 'Live prerequisite title' })
+    p.issues = [
+      {
+        id: 'review',
+        task: source.id,
+        worker: source.worker,
+        kind: 'dependency',
+        title: 'A prerequisite was cancelled',
+        closed: 'Skip cancelled prerequisites',
+        reason: 'Earlier summary',
+        at: 20,
+        cancelledPrerequisites: ids,
+        cancellationReceipt: { task: source.id, at: 30, title: term + ' archive', entries },
+      },
+    ]
+    return p
+  }
+  const maple = cancellation(atlas, 'Maple')
+  const tide = cancellation(harbor, 'Tidal')
+  await show(false, maple, tide)
+  await query.fill('mAPLE stage 4')
+  await rows.filter({ hasText: 'Require code · Maple stage 4' }).waitFor()
+  await follow(rows, 'atlas', 'issue', 'review')
+  await query.fill('Tidal archive')
+  assert.match(await rows.innerText(), /Recorded assignment · Tidal archive/)
+  await query.fill('decision-0004')
+  assert.equal(await rows.count(), 2)
+  await follow(rows.filter({ hasText: 'Harbor' }), 'harbor', 'issue', 'review')
+  for (const hidden of ['Revised assignment scope', 'Live prerequisite title', 'Earlier summary']) {
+    await query.fill(hidden)
+    assert.equal(await rows.count(), 0)
+  }
+  const valid = structuredClone(maple)
+  const [notice] = maple.issues
+  notice.cancellationReceipt.entries[4].id = 'unseen-id'
+  await show(false, maple)
+  for (const hidden of ['unseen-id', 'Maple stage 4', 'Maple archive', 'Require code']) {
+    await query.fill(hidden)
+    assert.equal(await rows.count(), 0)
+  }
+  const recordedIds = notice.cancelledPrerequisites
+  delete notice.cancelledPrerequisites
+  await show(false, maple)
+  await query.fill('decision-0004')
+  assert.equal(await rows.count(), 0)
+  notice.cancelledPrerequisites = recordedIds
+  delete notice.cancellationReceipt
+  await show(false, maple)
+  await query.fill('Earlier summary')
+  assert.match(await rows.innerText(), /Match in original notice/)
+  await query.fill('decision-0004')
+  assert.match(await rows.innerText(), /Recorded prerequisite ID/)
+
   const stream = structuredClone(atlas)
   stream.issues = []
   Object.assign(stream.tasks[0], { status: 'working', proposal: undefined, result: undefined })
@@ -220,5 +281,53 @@ test('Inbox and quick search scope proposal reviews and history', { timeout: 20_
   unrelated.missions[0].proposal = { task: 'different-plan', id: 'draft' }
   await show(true, unrelated, declined)
   await checkSearch(input, selected, fallback)
+
+  // Quick search and Inbox must agree on verified fields, including a
+  // prerequisite omitted from the original notice, across matching IDs.
+  await show(true, valid, tide)
+  await input.fill('maple stage 4')
+  await selected.filter({ hasText: 'Require code · Maple stage 4' }).waitFor()
+  await input.press('Enter')
+  assert.deepEqual(await page.evaluate(() => window.calls.splice(0)), [
+    ['atlas', { kind: 'issue', id: 'review' }],
+  ])
+  await input.fill('earlier summary')
+  await none.waitFor()
+  await input.fill('decision-0004')
+  const receipts = page.getByRole('option').filter({ hasText: 'Recorded prerequisite ID' })
+  await receipts.nth(1).waitFor()
+  await follow(receipts.filter({ hasText: 'Harbor' }), 'harbor', 'issue', 'review')
+  await show(true, maple)
+  await input.fill('Earlier summary')
+  await selected.filter({ hasText: 'Match in original notice' }).waitFor()
+  await input.fill('maple stage 4')
+  await none.waitFor()
+  await input.fill('unseen-id')
+  await none.waitFor()
+
+  const permissions = structuredClone(valid)
+  const source = permissions.tasks[0]
+  const ask = {
+    id: 'ask',
+    kind: 'permission',
+    worker: source.worker,
+    task: source.id,
+    title: 'Allow this command?',
+    at: 30,
+  }
+  permissions.issues = [
+    ask,
+    { ...ask, id: 'guest', closed: 'Allow once', permissions: { network: { enabled: true } } },
+    { ...ask, id: 'single', closed: 'Allow once' },
+  ]
+  await show(true, permissions)
+  await input.fill('Allow this command')
+  await selected.filter({ hasText: 'Task · Revised assignment scope' }).waitFor()
+  await input.fill('Allow for turn')
+  await selected.filter({ hasText: 'Allowed for this turn' }).waitFor()
+  assert.equal(await page.getByRole('option').count(), 1)
+  await input.fill('Allow once')
+  await selected.filter({ hasText: 'Allowed once' }).waitFor()
+  assert.equal(await page.getByRole('option').count(), 1)
   assert.deepEqual(errors, [])
 })

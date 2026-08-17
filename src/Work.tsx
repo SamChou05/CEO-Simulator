@@ -9,6 +9,7 @@ import { taskContext, type TaskContext } from './work/tasks'
 import { projectFilter } from './work/ProjectFilter'
 import { agentFilter } from './AgentFilter'
 import { SavedViews } from './SavedViews'
+import { downstreamLabel, downstreamSummary, rankedDecisions } from './attention/decisions.mjs'
 import { attentionSignals, isPermission } from './attention/signals.mjs'
 import { otherHold, workerWait } from './attention/workerWait'
 import {
@@ -39,9 +40,10 @@ import { useUnreadReplies } from './office/unread'
 import { EventRow, Face } from './EventRow'
 import { Overview } from './overview/Overview'
 import { proposalSearch } from './proposalSearch'
+import { decisionRecord } from './work/decisionRecord'
 import { matchWorkerGoal, WorkerGoalMatch } from './WorkerGoalMatch'
-import { blocksWorker, currentTask, label, elapsed, status, statuses, live, priorityIssue } from './model'
-import type { Panel, Project, Issue, Log, Worker } from './types'
+import { blocksWorker, currentTask, label, elapsed, status, statuses, priorityIssue } from './model'
+import type { Panel, Project, Log, Worker } from './types'
 import './office/thread-list.css'
 export type Page = 'office' | 'inbox' | 'messages' | 'tasks' | 'overview' | 'activity' | 'list'
 export const titles = {
@@ -76,23 +78,17 @@ function emptyInbox(projects: Project[], { query, selection, agent, filter }: Vi
   )
 }
 
-function impact(p: Project, task?: string) {
-  if (!task) return []
-  const affected = new Set([task])
-  let more = true
-  while (more) {
-    more = false
-    for (const t of p.tasks.filter(live)) {
-      if (!affected.has(t.id) && t.deps.some((d) => affected.has(d))) {
-        affected.add(t.id)
-        more = true
-      }
-    }
-  }
-  return p.tasks.filter((t) => t.id !== task && affected.has(t.id))
+function inboxRows(projects: Project[], resolved: boolean) {
+  if (!resolved) return rankedDecisions(projects)
+  return projects
+    .flatMap((project) =>
+      project.issues.filter((i) => i.closed).map((issue) => ({ project, issue, impact: [] })),
+    )
+    .sort((a, b) => b.issue.at - a.issue.at)
 }
-function Attention({ p, i, go }: { p: Project; i: Issue; go: Go }) {
-  const deps = impact(p, i.task)
+
+function Attention({ decision, go }: { decision: ReturnType<typeof rankedDecisions>[number]; go: Go }) {
+  const { project: p, issue: i, impact } = decision
   return (
     <button className="attention-card" onClick={() => go({ kind: 'issue', id: i.id }, p)}>
       <div className="inline">
@@ -101,16 +97,10 @@ function Attention({ p, i, go }: { p: Project; i: Issue; go: Go }) {
         <time>{elapsed(i.at)}</time>
       </div>
       <p>{i.title}</p>
-      <div className="inline">
-        <span className="review">
-          {isPermission(i) ? 'Review permission' : 'Review'} <ArrowRight size={14} />
-        </span>
-        {deps.length > 0 && (
-          <small>
-            Blocks {deps.length} {deps.length === 1 ? 'task' : 'tasks'}
-          </small>
-        )}
-      </div>
+      {!!impact.length && <small>{downstreamLabel(impact.length)}</small>}
+      <span className="review">
+        {isPermission(i) ? 'Review permission' : 'Review'} <ArrowRight size={14} />
+      </span>
     </button>
   )
 }
@@ -169,8 +159,8 @@ function InboxAttention({
   )
 }
 export function Feed({ p, go, nav }: { p: Project; go: Go; nav: Nav }) {
-  const alerts = p.issues.filter((i) => !i.closed)
-  const first = priorityIssue(alerts)
+  const alerts = rankedDecisions([p])
+  const [first] = alerts
   return (
     <aside className="feed">
       {first && (
@@ -184,7 +174,7 @@ export function Feed({ p, go, nav }: { p: Project; go: Go; nav: Nav }) {
               </button>
             )}
           </h3>
-          <Attention p={p} i={first} go={go} />
+          <Attention decision={first} go={go} />
         </section>
       )}
       <div className="activity-head">
@@ -613,25 +603,21 @@ export function Work({
   const roster = page === 'list' ? rosterRows() : undefined
   const content = () => {
     if (roster) return roster.rows.map((entry) => <ThreadItem key={entry.w.id} entry={entry} p={p} go={go} />)
-    if (page === 'inbox')
-      return set
-        .flatMap((p) => {
-          const proposal = proposalSearch(p, query)
-          return p.issues
-            .filter((i) => matchesAgent(p, i.worker) && !!i.closed === (filter === 'Resolved'))
-            .map((i) => ({ p, i, plan: proposal(i) }))
-        })
-        .filter(({ i, p, plan }) =>
-          matches(i.title, i.reason, i.closed, i.kind, p.name, label(p, i.worker), plan?.source),
+    if (page === 'inbox') {
+      const proposals = new Map(set.map((p) => [p, proposalSearch(p, query)]))
+      return inboxRows(set, filter === 'Resolved')
+        .filter(({ project, issue }) => matchesAgent(project, issue.worker))
+        .map(({ project: p, issue: i, impact }) => ({
+          p,
+          i,
+          impact,
+          plan: proposals.get(p)?.(i),
+          record: decisionRecord(p, i, query),
+        }))
+        .filter(({ i, p, plan, record }) =>
+          matches(i.title, record.source, p.name, label(p, i.worker), plan?.source),
         )
-        .map((row) => ({ ...row, deps: impact(row.p, row.i.task) }))
-        .sort(
-          (a, b) =>
-            Number(!b.i.closed && isPermission(b.i)) - Number(!a.i.closed && isPermission(a.i)) ||
-            b.deps.length - a.deps.length ||
-            b.i.at - a.i.at,
-        )
-        .map(({ i, p, plan, deps }) => (
+        .map(({ i, p, plan, impact, record }) => (
           <button
             key={JSON.stringify([p.id, i.id])}
             className="record decision-row"
@@ -643,10 +629,19 @@ export function Work({
                 {p.name} · {label(p, i.worker)} · {plan && !i.closed ? i.title : (plan?.state ?? i.kind)}
               </small>
               <strong title={plan?.title}>{plan?.title ?? i.title}</strong>
-              <span title={plan?.context}>{plan?.context || i.closed || i.reason}</span>
-              {!i.closed && !!deps.length && (
-                <small className="blocks">
-                  Blocks {deps.map((t) => label(p, t.worker) + ' · ' + t.title).join(', ')}
+              <span title={plan?.context || record.context}>
+                {plan?.context || record.context || i.closed || i.reason}
+              </span>
+              {!i.closed && record.context && i.reason && <small>{i.reason}</small>}
+              {record.match && (
+                <small style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{record.match}</small>
+              )}
+              {!!impact.length && (
+                <small
+                  className="blocks"
+                  title={impact.map((t) => label(p, t.worker) + ' · ' + t.title).join('\n')}
+                >
+                  {downstreamSummary(p, impact)}
                 </small>
               )}
             </div>
@@ -654,6 +649,7 @@ export function Work({
             <ChevronRight size={17} />
           </button>
         ))
+    }
     const projection = { query, filter, matchesAgent, selectedRuns }
     if (page === 'tasks') {
       const { rows, reviews } = taskResults(set, projection)

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { decisionGroups, impactedTasks } from '../src/attention/decisions.mjs'
+import { decisionGroups, impactedTasks, rankedDecisions } from '../src/attention/decisions.mjs'
 
 const task = (id, deps = [], extra) => ({ id, worker: id, title: id, status: 'waiting', deps, ...extra })
 const issue = (id, extra) => ({
@@ -193,4 +193,39 @@ test('budget impact merges matching denied assignments and asking tasks without 
   assert.deepEqual(p, before)
   p.usage.waits = []
   assert.deepEqual(ids(decisionGroups([p])[0].tasks), ['qa'])
+})
+
+test('individual requests rank independently of question groups and include code-only dependents', () => {
+  const p = project({
+    tasks: [
+      task('api', [], { parent: 'lead' }),
+      task('lead'),
+      task('web'),
+      task('client', [], { codeDeps: ['api'] }),
+      task('qa', ['client', 'web']),
+      task('failed'),
+      task('waiting', ['failed']),
+      task('cancelled', ['web'], { status: 'cancelled' }),
+    ],
+    issues: [
+      issue('web', { at: 1 }),
+      issue('api'),
+      issue('closed', { closed: 'Yes' }),
+      issue('failed', { kind: 'failed', at: 0 }),
+      issue('grant', { kind: 'permission', at: 20 }),
+    ],
+  })
+  const group = decisionGroups([p]).find((row) => row.issues.length === 2)
+  assert.deepEqual(ids(group.issues), ['web', 'api'])
+  const order = () => rankedDecisions([p]).map(({ issue, impact }) => [issue.id, ids(impact).sort()])
+  const expected = [
+    ['grant', []],
+    ['api', ['client', 'lead', 'qa']],
+    ['web', ['qa']],
+    ['failed', ['waiting']],
+  ]
+  assert.deepEqual(order(), expected)
+  p.tasks.reverse()
+  p.issues.reverse()
+  assert.deepEqual(order(), expected)
 })

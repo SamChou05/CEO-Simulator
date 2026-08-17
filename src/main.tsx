@@ -38,6 +38,7 @@ import {
 import { MissionFilter } from './missions/MissionFilter'
 import { missionScope } from './missions/scope'
 import { Office } from './Office'
+import { rankedDecisions } from './attention/decisions.mjs'
 import { Feed, Work, titles } from './Work'
 import type { Page, Go, Nav } from './Work'
 const Details = lazy(() => import('./Details').then((module) => ({ default: module.Details })))
@@ -515,9 +516,7 @@ function App() {
         nav(key)
         break
       case 'next': {
-        const next = all
-          .flatMap((project) => project.issues.filter((i) => !i.closed).map((issue) => ({ project, issue })))
-          .sort((a, b) => a.issue.at - b.issue.at)[0]
+        const [next] = rankedDecisions(all)
         if (next) jump(next.project, { kind: 'issue', id: next.issue.id })
         else nav('inbox')
         break

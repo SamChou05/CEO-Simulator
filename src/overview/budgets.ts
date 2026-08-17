@@ -8,7 +8,7 @@ import { budgetProgress, nearLimit } from '../usage/progress.mjs'
 import type { UsageSnapshot } from '../usage/Usage'
 
 type Source = MissionProject & { usage?: UsageSnapshot }
-type Counter = { label: 'turns' | 'peer turns' | 'lifetime turns'; used: number; cap: number }
+export type Counter = { label: 'turns' | 'peer turns' | 'lifetime turns'; used: number; cap: number }
 type Watch = { key: string; title: string; source: string; counters: Counter[]; atLimit: boolean }
 
 function counter(label: Counter['label'], used: number, cap?: number): Counter[] {
@@ -61,22 +61,52 @@ function projectBudget(p: Source) {
   }
   const waits = usage?.waits ?? []
   const waiting = waits.filter((w) => w.kind === 'capacity').length
-  const held = new Set<string>()
+  // Usage groups current waits by allowance, even if several owners are
+  // waiting. Work roots and synthetic issues only suppress advisories.
+  const groups = new Map<string, UsageSnapshot['waits']>()
+  const suppressed = new Set<string>()
   for (const wait of waits) {
     if (wait.kind === 'capacity') continue
-    held.add(wait.root)
-    if (wait.kind === 'mission' && !wait.workRoot && wait.task) held.add('task:' + wait.task)
+    const group = groups.get(wait.root) ?? []
+    group.push(wait)
+    groups.set(wait.root, group)
+    suppressed.add(wait.root)
+    if (wait.workRoot) suppressed.add(wait.workRoot)
+    else if (wait.kind === 'mission' && wait.task) suppressed.add('task:' + wait.task)
   }
   for (const issue of p.issues) {
     if (!issue.closed && issue.kind === 'budget' && issue.id.startsWith('budget:'))
-      held.add(issue.id.slice('budget:'.length))
+      suppressed.add(issue.id.slice('budget:'.length))
   }
+
+  const names = new Map(missionChoices(p.missions ?? []).map(({ mission, name }) => [mission.id, name]))
+  const missions = new Map(uniqueById(usage?.missions ?? []).map((m) => ['mission:' + m.id, m]))
+  const roots = new Map(groups.size ? usage?.roots?.map((r) => [r.root, r]) : [])
+  const holds = [...groups].map(([key, group]) => {
+    const { kind, message } = group[0]
+    const mission = missions.get(key)
+    const root = roots.get(key)
+    const amount =
+      kind === 'mission'
+        ? mission && counter('lifetime turns', mission.total, mission.turnLimit)[0]
+        : root &&
+          (kind === 'peer' ? counter('peer turns', root.peer, peer) : counter('turns', root.turns, turns))[0]
+    return {
+      key,
+      scope: kind === 'mission' ? 'Mission' : message ? 'Message' : 'Task',
+      source: mission
+        ? names.get(mission.id) || mission.goal
+        : [...new Set(group.map((w) => w.worker))].map(owner).join(', '),
+      limit: kind === 'mission' ? 'Mission limit' : kind === 'peer' ? 'Peer limit' : 'Turn limit',
+      counter: amount && amount.used >= amount.cap ? amount : undefined,
+    }
+  })
 
   const rows: Watch[] = []
   if (usage?.roots?.length && (turns || peer)) {
     for (const row of budgetProgress(p, { ...usage, waits })) {
       const { root, task, message } = row
-      if (!row.highlight || held.has(root.root)) continue
+      if (!row.highlight || suppressed.has(root.root)) continue
       const counters = [...counter('turns', root.turns, turns), ...counter('peer turns', root.peer, peer)]
       if (!counters.length) continue
       rows.push({
@@ -90,14 +120,12 @@ function projectBudget(p: Source) {
       })
     }
   }
-  if (usage?.missions?.length) {
+  if (missions.size) {
     const owners = missionOwners(p)
-    const names = new Map(missionChoices(p.missions ?? []).map(({ mission, name }) => [mission.id, name]))
-    for (const m of uniqueById(usage.missions)) {
-      const key = 'mission:' + m.id
+    for (const [key, m] of missions) {
       const ids = owners.get(m.id)
       const counters = counter('lifetime turns', m.total, m.turnLimit)
-      if (!ids || held.has(key) || !counters.length) continue
+      if (!ids || suppressed.has(key) || !counters.length) continue
       rows.push({
         key,
         title: names.get(m.id) || m.goal,
@@ -108,7 +136,7 @@ function projectBudget(p: Source) {
     }
   }
   rows.sort((a, b) => Number(b.atLimit) - Number(a.atLimit))
-  return { project: p, active, limit, connecting, unreserved, waiting, rows }
+  return { project: p, active, limit, connecting, unreserved, waiting, holds, rows }
 }
 
 export function budgetOverview(projects: Project[]) {

@@ -19,6 +19,7 @@ import {
 import { Avatar } from '../Avatar'
 import { EventRow } from '../EventRow'
 import type { Go, Nav } from '../Work'
+import { downstreamLabel } from '../attention/decisions.mjs'
 import { visitTime } from '../attention/signals.mjs'
 import { by, elapsed } from '../model'
 import { ProjectRecap } from '../recap/ProjectRecap'
@@ -56,7 +57,7 @@ function Signal({ row, go, local }: { row: Row; go: Go; local?: boolean }) {
           </span>
           {!!impact?.length && (
             <span className="ov-impact" title={impact.map((t) => t.title).join('\n')}>
-              <Waypoints size={13} /> {impact.length} downstream {impact.length === 1 ? 'task' : 'tasks'}
+              <Waypoints size={13} /> {downstreamLabel(impact.length)}
             </span>
           )}
           {!local && at > 0 && <time title={new Date(at).toLocaleString()}>{elapsed(at)}</time>}

@@ -54,11 +54,23 @@
   font-size: 12px;
   color: var(--secondary);
 }
+.ov-budget-project .ov-budget-hold span {
+  color: var(--ov-amber);
+  font-weight: 560;
+}
+.ov-budget-hold b {
+  white-space: nowrap;
+  font-size: 12px;
+}
+.ov-budget-hold strong {
+  font-weight: 510;
+}
 .ov-budget-row > span {
   display: flex;
   flex-wrap: wrap;
   gap: 2px 12px;
 }
+.ov-budget-usage ~ .ov-budget-hold strong,
 .ov-budget-row > div {
   border-left: 2px solid var(--line);
   padding-left: 10px;
@@ -91,6 +103,7 @@
   .ov-budget-row > span {
     grid-column: 1 / -1;
   }
+  .ov-budget-usage ~ .ov-budget-hold span,
   .ov-budget-row > span {
     padding-left: 12px;
   }
@@ -99,6 +112,9 @@
   .ov-budget-toggle {
     font-size: 13px;
     gap: 5px;
+  }
+  .ov-budget-toggle small {
+    max-width: 56%;
   }
   .ov-budget-toggle svg:first-child {
     display: none;

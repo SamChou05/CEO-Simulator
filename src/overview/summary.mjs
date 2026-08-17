@@ -1,5 +1,5 @@
 import { budgetHolds, isBudgetWarning } from '../attention/catchup.mjs'
-import { decisionGroups, impactedTasks } from '../attention/decisions.mjs'
+import { rankedDecisions } from '../attention/decisions.mjs'
 import { isPermission } from '../attention/signals.mjs'
 
 /** @typedef {import('./waits.mjs').Project} Project */
@@ -66,39 +66,19 @@ const kinds = {
  * @param {Project[]} projects
  */
 export function decisionRows(projects) {
-  const requests = decisionGroups(projects).flatMap(({ project, issues, tasks, blocked }) =>
-    issues.map((issue) => {
-      const affected = issues.length === 1 ? tasks : tasks.filter((t) => t.id === issue.task)
-      const impact =
-        issues.length === 1
-          ? blocked
-          : impactedTasks(
-              project,
-              affected.map((t) => t.id),
-            )
-      return { project, issue, affected, impact }
-    }),
-  )
-  requests.sort(
-    (a, b) =>
-      Number(isPermission(b.issue)) - Number(isPermission(a.issue)) ||
-      b.impact.length - a.impact.length ||
-      a.issue.at - b.issue.at,
-  )
   /** @type {Row[]} */
   const decisions = []
   /** @type {Row[]} */
   const interruptions = []
-  for (const { project, issue, affected, impact } of requests) {
+  for (const { project, issue, affected, impact, recovery, key } of rankedDecisions(projects)) {
     const { id, kind, worker, at, title } = issue
-    const stopped = ['interrupted', 'failed', 'delivery'].includes(kind)
     const hold = kind === 'budget' || kind === 'exchange'
     const [task] = affected
     const detail =
       issue.reason || (issue.recommendation && 'Suggested by the agent · ' + issue.recommendation)
-    const rows = stopped ? interruptions : decisions
+    const rows = recovery ? interruptions : decisions
     rows.push({
-      key: JSON.stringify([project.id, 'issue', id]),
+      key,
       project,
       panel: { kind: kind === 'budget' ? 'usage' : 'issue', id },
       worker,
@@ -112,7 +92,7 @@ export function decisionRows(projects) {
       affected,
       impact,
       secondary:
-        task && (stopped || (hold && affected.length === 1))
+        task && (recovery || (hold && affected.length === 1))
           ? { label: 'Open task · ' + task.title, panel: { kind: 'task', id: task.id } }
           : undefined,
     })
