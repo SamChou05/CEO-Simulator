@@ -855,3 +855,30 @@ test('a direct question accepts simple final prose and preserves explicit acknow
     assert.equal(p.issues.length, 0)
   }
 })
+
+for (const answer of ['Proceed', 'Wait']) {
+  test('overlap response does not change file ownership when SQLite rejects ' + answer, async (t) => {
+    const { app, api, p, act, assign, pump, runs, store } = fixture(t)
+    const first = await assign(api, 'src')
+    const task = await assign(app, 'src/index.ts')
+    const issue = p.issues.find((i) => i.kind === 'overlap')
+    const action = { id: issue.id, answer, key: id() }
+    store.db.exec(
+      "CREATE TEMP TRIGGER reject BEFORE INSERT ON history BEGIN SELECT RAISE(ABORT,'rejected'); END",
+    )
+    await assert.rejects(act('resolve', action), /rejected/)
+    store.db.exec('DROP TRIGGER reject')
+    await pump()
+    assert.equal(issue.closed, undefined)
+    assert.ok(!task.allowOverlap)
+    assert.equal(task.status, 'blocked')
+    assert.deepEqual(task.deps, [])
+    assert.equal(runs().length, 0)
+    await act('resolve', action)
+    await act('resolve', action)
+    await pump()
+    assert.equal(issue.closed, answer)
+    assert.deepEqual(task.deps, answer === 'Wait' ? [first.id] : [])
+    assert.equal(runs().length, answer === 'Proceed' ? 1 : 0)
+  })
+}

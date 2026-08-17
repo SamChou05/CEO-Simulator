@@ -90,6 +90,7 @@ function fixture(t) {
     get client() {
       return client
     },
+    db,
     history: () => db.history(p),
   }
 }
@@ -316,3 +317,40 @@ test('a restart during an active recipient turn keeps recovery and exchange revi
   assert.ok(f.p.messages.find((m) => m.id === question.id).dismissed)
   assert.equal(f.steers.length, 6)
 })
+
+for (const answer of ['Stop exchange', 'Allow 6 more']) {
+  test('a failed save keeps automatic delivery on hold until an explicit retry of ' + answer, async (t) => {
+    const f = fixture(t)
+    await f.restart()
+    await f.start('A', 'B')
+    await f.burst()
+    const held = await f.send('A', 'B', { kind: 'question' })
+    await f.finish('A')
+    const [issue] = f.alerts()
+    const [sender] = f.p.tasks
+    const attempt = sender.attempts.at(-1)
+    const key = id()
+    f.db.db.exec(
+      "CREATE TEMP TRIGGER reject BEFORE INSERT ON history BEGIN SELECT RAISE(ABORT,'rejected'); END",
+    )
+    await assert.rejects(f.resolve(issue, answer, { key }), /rejected/)
+    f.db.db.exec('DROP TRIGGER reject')
+    f.client.emit('ready')
+    await flush()
+    assert.deepEqual(f.alerts(), [issue])
+    assert.equal(sender.status, 'waiting')
+    assert.ok(!held.dismissed)
+    assert.equal(attempt.dismissedQuestion, undefined)
+    assert.equal(f.p.calls['action:' + key], undefined)
+    assert.equal(f.steers.length, 6)
+    await f.resolve(issue, answer, { key })
+    await f.resolve(issue, answer, { key })
+    assert.deepEqual(f.alerts(), [])
+    assert.equal(f.steers.length, answer === 'Stop exchange' ? 6 : 7)
+    assert.equal(attempt, sender.attempts.at(-1))
+    assert.equal(attempt.dismissedQuestion, answer === 'Stop exchange' ? held.id : undefined)
+    const [saved] = f.db.load()
+    assert.ok(saved.calls['action:' + key])
+    assert.equal(saved.tasks[0].attempts.at(-1).dismissedQuestion, attempt.dismissedQuestion)
+  })
+}

@@ -5,9 +5,11 @@ import { saveDispatch } from './turn-write.mjs'
 import { RuntimeWrites } from './runtime-writes.mjs'
 import { questionSource, sameQuestionSource } from './message-source.mjs'
 import { recordPeer, reservePeerSteer } from './peer-command.mjs'
+import { answerPeerQuestion } from './peer-question.mjs'
 import { saveFinding } from './context-tools.mjs'
 import { forkAtReply } from './fork-point.mjs'
 import { QuestionTurns } from './question-turns.mjs'
+import { releaseStoppedQuestion } from './question-reservation.mjs'
 import { directSteer, recoverSteers, replaySteer } from './direct-steer.mjs'
 import { brief, briefReceipt, updateBrief } from './project-brief.mjs'
 import { checkResultUpdate, editFields, newTask } from './assignments.mjs'
@@ -18,7 +20,6 @@ import { moveQueued } from './queue-order.mjs'
 import {
   checkProfileReplay,
   editWorker,
-  isProfileWrite,
   registerWorker,
   saveDefaults,
   saveGoal,
@@ -40,7 +41,7 @@ import {
   turnEntries,
 } from './turn-context.mjs'
 import { confirmDecision, decisionWaitReason, proposalReviewReason } from './decision-gates.mjs'
-import { reviewReceipt, updateNote, migrateDecisionPrompts, decisionContinuation } from './project-notes.mjs'
+import { updateNote, migrateDecisionPrompts } from './project-notes.mjs'
 import {
   availableSlots,
   newWorker,
@@ -49,17 +50,10 @@ import {
   workerFields,
 } from './worker-profiles.mjs'
 import { addChat, addReply, conversation, receiptBatches, reconcileChat } from './conversation.mjs'
-import { resolveGroup } from './decisions.mjs'
-import {
-  deliveryBatch,
-  includesDelivery,
-  nextDelivery,
-  resumeTask,
-  retireStaleReplies,
-  sent,
-} from './delivery.mjs'
+import { resolveGroup, recordAnswer, answerLocally } from './decisions.mjs'
+import { deliveryBatch, includesDelivery, nextDelivery, resumeTask, sent } from './delivery.mjs'
 import { checkDeferred, deferredFor, dismissDeferred } from './deferred-messages.mjs'
-import { peerGuardIssues, prunePeerGuards, resolvePeerGuard } from './peer-guard.mjs'
+import { peerGuardIssues, prunePeerGuards } from './peer-guard.mjs'
 import { checkManualTarget, checkToolTarget, rememberDelegates } from './delegation-target.mjs'
 import { launchMission, declineProposal } from './missions/index.mjs'
 import { isScheduleAction, scheduleAction } from './missions/schedules.mjs'
@@ -74,7 +68,6 @@ import {
   isChildReview,
   owner,
   openIssue,
-  revisedDeps,
   schedule,
   task,
   terminal,
@@ -90,7 +83,6 @@ import {
   beginStop,
   checkStopTarget,
   clearStop,
-  dismissStoppedQuestions,
   heldByStop,
   rollbackStop,
   stopRecovery,
@@ -104,7 +96,8 @@ import {
   releaseStop,
 } from './stop-uncertain.mjs'
 import { checkAssignmentVersion, requireAssignmentVersion } from './assignment-version.mjs'
-import { reviewedCancellations } from './dependency-review.mjs'
+import { writeQueue } from './queue-write.mjs'
+import { resolveQueueIssue, replyEvents, interruptForDismissal, checkResume } from './queue-decisions.mjs'
 import { TaskChecks } from './checks/service.mjs'
 import { checkPending, recoverChecks } from './checks/requirements.mjs'
 import { createReaders, presentProject } from './workspace-tools.mjs'
@@ -136,15 +129,6 @@ import { basename, resolve } from 'node:path'
 import { homedir } from 'node:os'
 
 const active = (p, key) => p.tasks.find((t) => t.worker === key && ['working', 'blocked'].includes(t.status))
-function checkResume(t, a) {
-  checkAssignmentVersion(t, a)
-  check(['interrupted', 'failed'].includes(t.status), 'Choose an interrupted or failed assignment')
-  check(
-    a.expectedAttemptId === undefined || a.expectedAttemptId === (t.attempts?.at(-1)?.id ?? null),
-    'This task has a newer attempt. Review it before resuming.',
-  )
-}
-
 function repository(path) {
   const location = resolve(required(path, 'Repository path').replace(/^~(?=\/|$)/, homedir()))
   const git = (cwd, ...args) =>
@@ -351,6 +335,7 @@ export class Coordinator {
   fail(p, w, reason, status = 'failed') {
     const r = w.run
     if (!r) return
+    if (releaseStoppedQuestion(this, p, w)) return
     let releasedDelegation = false
     const uncertain = closeStopReview(p, r, 'Moved to recovery')
     // A guard interrupt is distinct from a user's cancellation or move.
@@ -408,18 +393,8 @@ export class Coordinator {
       queueMicrotask(() => this.pump(p))
   }
   repairReplies(p, candidates) {
-    const retired = retireStaleReplies(p, candidates)
-    if (!retired.length) return
-    const events = retired.map((m) => ({
-      id: id(),
-      at: Date.now(),
-      worker: m.to,
-      kind: 'message',
-      text: 'Retired a reply to an unavailable assignment',
-      ref: m.id,
-      detail: m.dismissReason,
-    }))
-    this.observe(p, ...events)
+    const events = replyEvents(p, candidates)
+    if (events.length) this.observe(p, ...events)
   }
   recoverDeliveries(p) {
     // A turn may finish before its steer acknowledgement. After disconnect
@@ -809,6 +784,7 @@ export class Coordinator {
       this.pump(p)
     } catch (err) {
       if (w.run !== r) return
+      if (releaseStoppedQuestion(this, p, w)) return
       const attempt = attemptOf(p, r) || recordAttempt(p, w, r, t || m, { error: err.message })
       if (r.deliveries) attempt.deliveries = r.deliveries
       for (const item of messages) item.attempt = r.key
@@ -1038,30 +1014,6 @@ export class Coordinator {
   onEvent(packet) {
     return handleCodexEvent(this, packet)
   }
-  recordQuestionDismissal(p, m) {
-    if (m.kind !== 'question' || !m.task || m.state === 'acted') return
-    const t = p.tasks.find((t) => t.id === m.task && t.worker === m.from)
-    if (!t) return
-    // Never bind an old question to a newer turn. Legacy questions have
-    // no sender attempt and retain only the existing waiting-task behavior.
-    if (!m.senderAttempt) return t.status === 'waiting' ? t : undefined
-    const attempt = t.attempts?.at(-1)
-    if (attempt?.id !== m.senderAttempt || attempt.worker !== m.from) return
-    attempt.dismissedQuestion ??= m.id
-    if (t.status === 'waiting') return t
-    if (t.status === 'interrupted' || t.status === 'failed') {
-      // A disconnect or Stop exchange can already have parked this lead.
-      const status = t.status
-      if (waitForChildren(p, t)) t.status = status
-    }
-  }
-  interruptForDismissal(p, t) {
-    // Keep delegated reports mandatory on explicit Resume.
-    waitForChildren(p, t)
-    t.status = 'interrupted'
-    delete t.peer
-    this.activity(p, t.worker, 'task', 'Interrupted after the question was dismissed', t.id)
-  }
   async finish(p, w, turn) {
     const r = w.run
     if (!r || r.finishing || (turn.id && turn.id !== r.turn)) return
@@ -1178,7 +1130,7 @@ export class Coordinator {
       )
     } else if (t && attempt?.dismissedQuestion) {
       // The provider turn ended successfully, but its assignment did not.
-      this.interruptForDismissal(p, t)
+      interruptForDismissal(p, t, (...args) => this.activity(p, ...args))
     } else if (t?.proposal) {
       const count = t.proposal.steps.length
       this.complete(
@@ -1281,49 +1233,17 @@ export class Coordinator {
     const t = i.task && task(p, i.task)
     let answer = required(a.answer, 'Answer')
     if (i.kind === 'stop') return resolveStopReview(this, p, w, i, a)
-    if (i.kind === 'exchange') {
-      const stopped = resolvePeerGuard(p, { ...i, deliveries: a.deliveries }, answer)
-      for (const m of stopped) this.recordQuestionDismissal(p, m)
-      const pair = nameOf(p, i.peer) + ' and ' + w.name
-      const event = stopped.length
-        ? 'Stopped automatic messages between '
-        : 'Allowed six more automatic messages between '
-      const count = i.deliveries.length
-      const detail =
-        (stopped.length ? 'Dismissed ' : 'Released ') + count + (count === 1 ? ' message.' : ' messages.')
-      this.log(p, w.id, 'message', event + pair, i.message, detail)
+    if (!['permission', 'input', 'question'].includes(i.kind)) {
+      resolveQueueIssue(this, p, w, i, a, answer)
       this.pump(p)
       return
     }
-    let dismissedSender
-    if (i.kind === 'review') {
-      check(!t?.planOnly && !i.proposalId, 'Open the proposal to launch or decline this mission.')
-      check(t?.status === 'blocked', 'Review is no longer pending')
-      if (a.revise) {
-        t.status = 'queued'
-        t.continuation =
-          'Your previous result needs changes. Address this feedback and verify your revision: ' + answer
-        delete t.result
-      } else {
-        check(answer === 'Accept result', 'Choose whether to accept this result')
-        i.acceptance = reviewReceipt(p, t, a.reviewChanges)
-        t.status = 'completed'
-      }
-    } else if (i.kind === 'dependency') {
-      const review = reviewedCancellations(p, t, i, a)
-      if (answer === 'Skip cancelled prerequisites') {
-        const removed = new Set(review.cancelledPrerequisites)
-        t.deps = t.deps.filter((k) => !removed.has(k))
-        t.codeDeps = t.codeDeps?.filter((k) => !removed.has(k))
-        delete t.waitReason
-        t.status = 'queued'
-      } else {
-        check(answer === 'Cancel task', 'Choose whether to skip the prerequisite')
-        this.closeTaskIssues(p, t, answer)
-        t.status = 'cancelled'
-      }
-      Object.assign(i, review)
-    } else if (i.kind === 'permission') {
+    if (i.kind === 'question' && i.request == null && !i.peerQuestion) {
+      answerLocally(this, p, w, i, a, answer, batch)
+      if (!batch) this.pump(p)
+      return
+    }
+    if (i.kind === 'permission') {
       check(['Allow once', 'Decline'].includes(answer), 'Choose whether to grant permission')
       const accept = answer === 'Allow once'
       const value = i.permissions
@@ -1340,107 +1260,22 @@ export class Coordinator {
       )
       answer = i.questions.map((q) => answers[q.id].answers[0]).join(' · ')
       this.answerRequest(w, i, { answers })
-    } else if (i.kind === 'overlap') {
-      if (answer === 'Wait') t.deps = revisedDeps(p, t, [...t.deps, i.other])
-      else {
-        check(answer === 'Proceed', 'Choose whether to wait')
-        t.allowOverlap = true
-      }
-      t.status = 'queued'
     } else if (i.kind === 'question') {
-      if (i.peerQuestion) {
-        const m = check(
-          p.messages.find((m) => m.id === i.message),
-          'Question unavailable',
-        )
-        this.post(p, { kind: 'message', to: m.from, text: answer, replyTo: m.id }, m.to, true)
-      } else if (i.request != null) {
+      if (i.peerQuestion) return answerPeerQuestion(this, p, i, a, answer)
+      if (i.request != null) {
         const output = toolResult(answer)
         this.answerRequest(w, i, output)
         if (i.op) p.calls[i.op].response = output
       }
-      const source = addChat(w, 'user', answer)
-      let note = batch?.note
-      if (!note) {
-        note = {
-          id: id(),
-          at: Date.now(),
-          worker: w.id,
-          source,
-          text: i.title + ' ' + answer,
-          decision: true,
-          issue: i.id,
-        }
-        p.notes.unshift(note)
-        if (batch) {
-          batch.note = note
-          note.sources = []
-        }
-      }
-      if (i.op) Object.assign(p.calls[i.op], { note: note.id, revision: note.revision ?? 1 })
-      batch?.note.sources.push({ worker: w.id, issue: i.id, source })
-      if (t && !p.demo && !i.peerQuestion && i.request == null) {
-        // No live request received this answer. Bind its version to the next
-        // turn so a subsequent correction can hold the task before dispatch.
-        t.decisionRefs ??= []
-        if (!t.decisionRefs.some((ref) => ref.id === note.id))
-          t.decisionRefs.push({ id: note.id, revision: 1 })
-        t.continuation = decisionContinuation
-        // A final-line decision blocked this assignment before finish() could
-        // mark its peer wait. A partial answer must not start a paid turn.
-        if (waiting(p, t.worker).some((m) => m.task === t.id)) t.peer = true
-        // Answering a final-line decision doesn't resolve a separate peer dismissal.
-        if (t.attempts?.at(-1)?.dismissedQuestion) dismissedSender = t
-        else t.status = 'queued'
-      }
-      if (p.demo) addReply(w, id(), 'I’ll use that decision to continue the assignment.')
-    } else {
-      check(['Resume', 'Dismiss'].includes(answer), 'Choose whether to resume')
-      const m = p.messages.find((m) => m.id === i.message)
-      if (answer === 'Dismiss') dismissStoppedQuestions(p, i)
-      if (answer === 'Resume') {
-        if (t) {
-          checkResume(t, a)
-          resumeTask(p, t)
-          t.continuation = 'Continue from the previous attempt. Verify changes before redoing any work.'
-        }
-        if (!t && m && m.to === w.id && m.state !== 'acted' && !m.dismissed) {
-          m.failed = false
-          m.attempt = null
-          m.state = 'sent'
-        }
-      } else if (i.deliveries) {
-        for (const reply of p.messages) {
-          if (
-            reply.to !== w.id ||
-            reply.dismissed ||
-            !includesDelivery(i, reply.id) ||
-            reply.state !== 'sent'
-          )
-            continue
-          reply.dismissed = true
-          reply.failed = false
-        }
-      } else if (
-        m &&
-        m.to === w.id &&
-        !m.dismissed &&
-        (m.state === 'sent' || (m.kind === 'question' && m.state !== 'acted'))
-      ) {
-        m.dismissed = true
-        m.failed = false
-        dismissedSender = this.recordQuestionDismissal(p, m)
-      }
+      recordAnswer(p, w, i, answer, batch)
     }
     i.closed = answer
-    if (dismissedSender) this.interruptForDismissal(p, dismissedSender)
-    if (i.kind === 'review' && t.status === 'completed') {
-      const replies = p.messages.filter((m) => m.resume === t.id)
-      this.repairReplies(p, replies)
-    }
     if (t?.status === 'blocked' && !openIssue(p, w.id)) t.status = 'working'
-    this.log(p, w.id, 'decision', 'Resolved “' + short(i.title) + '”', i.id, answer)
-    // The primary response is already accepted and persisted. Fan out to
+    // Codex has already accepted this answer. Keep the receipt and hold
+    // further dispatch on a write failure, even for a single permission.
+    if (a.key) p.calls['action:' + a.key.trim()] = {}
+    this.activity(p, w.id, 'decision', 'Resolved “' + short(i.title) + '”', i.id, answer)
+    // The primary response is already accepted. Fan out to
     // exact live duplicates only. A lost duplicate must not reopen consent.
     if (i.op) {
       for (const [request, live] of this.requests) {
@@ -1450,7 +1285,7 @@ export class Coordinator {
         try {
           this.client.answer(request, p.calls[i.op].response)
         } catch {
-          this.log(p, w.id, 'issue', 'Could not confirm a repeated decision reply', i.id)
+          this.activity(p, w.id, 'issue', 'Could not confirm a repeated decision reply', i.id)
         }
       }
     }
@@ -1571,7 +1406,15 @@ export class Coordinator {
   }
   async stop(p, w, stop, move) {
     const r = beginStop(w, stop, move)
-    this.save(p)
+    // Save the stop without recomputing unrelated queue state. If the
+    // write fails, Codex has received no interrupt and the run stays live.
+    try {
+      this.runtimeWrites.commit(p, [], false)
+    } catch (err) {
+      rollbackStop(w, r)
+      throw err
+    }
+    this.changed()
     try {
       await this.client.rpc('turn/interrupt', { threadId: w.codex, turnId: r.turn })
     } catch (err) {
@@ -1627,12 +1470,17 @@ export class Coordinator {
     } else if (a.type === 'resume') {
       checkResume(t, a)
       check(!w.archived, 'Restore this thread first')
-      for (const i of p.issues)
-        if (i.task === t.id && !i.closed && ['interrupted', 'failed'].includes(i.kind)) i.closed = 'Resumed'
-      resumeTask(p, t)
-      t.continuation =
-        'Continue work after the interruption. Inspect the previous attempt before repeating any change.'
-      this.log(p, t.worker, 'task', 'Resumed “' + short(t.title) + '”', t.id)
+      writeQueue(this, p, a, (p, log) => {
+        const t = task(p, a.id)
+        for (const i of p.issues)
+          if (i.task === t.id && !i.closed && ['interrupted', 'failed'].includes(i.kind)) i.closed = 'Resumed'
+        resumeTask(p, t)
+        t.continuation =
+          'Continue work after the interruption. Inspect the previous attempt before repeating any change.'
+        log(t.worker, 'task', 'Resumed “' + short(t.title) + '”', t.id)
+
+        return t.id
+      })
     } else if (a.type === 'complete') {
       check(p.demo && t.status === 'working', 'Only an active example assignment can be marked complete')
       if (waitForChildren(p, t)) {
@@ -1649,19 +1497,23 @@ export class Coordinator {
       if (move) check(next && next !== w, 'Choose another worker')
       if (w.run?.task === t.id)
         return this.stop(p, w, move ? 'interrupt' : a.type, move ? next.id : undefined)
-      this.closeTaskIssues(p, t, move ? 'Reassigned' : 'Stopped')
-      applyTaskStop(p, t, a.type, move ? next.id : undefined)
-      this.log(
-        p,
-        w.id,
-        'task',
-        move
-          ? 'Reassigned to ' + next.name
-          : a.type === 'cancel'
-            ? 'Cancelled assignment'
-            : 'Interrupted work',
-        t.id,
-      )
+      writeQueue(this, p, a, (p, log) => {
+        const t = task(p, a.id)
+        this.closeTaskIssues(p, t, move ? 'Reassigned' : 'Stopped')
+        applyTaskStop(p, t, a.type, move ? next.id : undefined)
+        log(
+          w.id,
+          'task',
+          move
+            ? 'Reassigned to ' + next.name
+            : a.type === 'cancel'
+              ? 'Cancelled assignment'
+              : 'Interrupted work',
+          t.id,
+        )
+
+        return t.id
+      })
     }
     this.pump(p)
     return t.id
@@ -1760,14 +1612,13 @@ export class Coordinator {
             w.run?.task !== t.id,
           'This assignment changed. Review its current state before updating decisions.',
         )
-        t.decisionRefs = confirmDecision(p, t, a)
-        this.log(
-          p,
-          t.worker,
-          'task',
-          'Accepted decision v' + a.revision + ' for “' + short(t.title) + '”',
-          t.id,
-        )
+        writeQueue(this, p, a, (p, log) => {
+          const t = task(p, a.task)
+          t.decisionRefs = confirmDecision(p, t, a)
+          log(t.worker, 'task', 'Accepted decision v' + a.revision + ' for “' + short(t.title) + '”', t.id)
+
+          return t.id
+        })
         this.pump(p)
         return t.id
       }
@@ -1848,7 +1699,13 @@ export class Coordinator {
       }
       case 'resolveGroup': {
         const result = resolveGroup(p, a, (issue, reply, batch) => this.resolve(p, issue, reply, batch))
-        if (result.resolved.length) this.pump(p)
+        if (result.resolved.length) {
+          // Already delivered answers cannot be withdrawn if the batch
+          // receipt fails to save. Keep the exact resolved and pending sets.
+          p.calls['action:' + a.key.trim()] = { result }
+          this.observe(p)
+          this.pump(p)
+        }
         return result
       }
       case 'resolve': {
@@ -1964,8 +1821,7 @@ export class Coordinator {
       }
       const result = await this.dispatch(p, a)
       // These actions commit their receipts before notifying listeners.
-      if (isProfileWrite(a.type)) return result
-      if (a.type === 'task' || a.type === 'editTask' || (a.type === 'chat' && p.calls[op])) return result
+      if (p.calls[op]) return result
       p.calls[op] = { result }
       this.save(p)
       return result

@@ -1,3 +1,79 @@
+import { id } from './store.mjs'
+import { addChat, addReply } from './conversation.mjs'
+import { writeQueue } from './queue-write.mjs'
+import { interruptForDismissal } from './queue-decisions.mjs'
+import { decisionContinuation } from './project-notes.mjs'
+import { task, waiting, openIssue } from './scheduling.mjs'
+import { short } from './turn-context.mjs'
+
+export function recordAnswer(p, w, i, answer, batch) {
+  const source = addChat(w, 'user', answer)
+  let note = batch?.note
+  if (!note) {
+    note = {
+      id: id(),
+      at: Date.now(),
+      worker: w.id,
+      source,
+      text: i.title + ' ' + answer,
+      decision: true,
+      issue: i.id,
+    }
+    p.notes.unshift(note)
+    if (batch) {
+      batch.note = note
+      note.sources = []
+    }
+  }
+  if (i.op && i.request != null) Object.assign(p.calls[i.op], { note: note.id, revision: note.revision ?? 1 })
+  batch?.note.sources.push({ worker: w.id, issue: i.id, source })
+  return note
+}
+
+// Stage the chat source and shared note together. A failed second answer
+// must not append to a note already committed by the first recipient.
+export function stageAnswer(live, p, worker, i, answer, batch, onCommit) {
+  const w = { ...worker, chat: [...worker.chat] }
+  p.workers = p.workers.map((row) => (row === worker ? w : row))
+  const prior = batch?.note
+  const staged = batch && { note: prior && { ...prior, sources: [...prior.sources] } }
+  p.notes = prior ? p.notes.map((row) => (row === prior ? staged.note : row)) : [...p.notes]
+  const note = recordAnswer(p, w, i, answer, staged)
+  if (p.demo) addReply(w, id(), 'I’ll use that decision to continue the assignment.')
+  onCommit(() => {
+    worker.chat = w.chat
+    if (prior) prior.sources = staged.note.sources
+    else {
+      live.notes.unshift(note)
+      if (batch) batch.note = staged.note
+    }
+  })
+  return note
+}
+
+// Final-line questions have no provider request. Their answer authorizes
+// a new turn. Commit each source independently, including in a mixed batch
+// where previous answers may already have reached live Codex turns.
+export function answerLocally(c, live, worker, issue, a, answer, batch) {
+  writeQueue(c, live, a, (p, log, onCommit) => {
+    const i = p.issues.find((row) => row.id === issue.id)
+    const t = i.task && task(p, i.task)
+    const note = stageAnswer(live, p, worker, i, answer, batch, onCommit)
+    if (!p.demo && t) {
+      if (!t.decisionRefs?.some((ref) => ref.id === note.id))
+        t.decisionRefs = [...(t.decisionRefs ?? []), { id: note.id, revision: 1 }]
+      t.continuation = decisionContinuation
+      // A partial answer must not run the sender ahead of a pending peer.
+      if (waiting(p, t.worker).some((m) => m.task === t.id)) t.peer = true
+      if (t.attempts?.at(-1)?.dismissedQuestion) interruptForDismissal(p, t, log)
+      else t.status = 'queued'
+    }
+    i.closed = answer
+    if (t?.status === 'blocked' && !openIssue(p, worker.id)) t.status = 'working'
+    log(worker.id, 'decision', 'Resolved “' + short(i.title) + '”', i.id, answer)
+  })
+}
+
 // Only ordinary matching questions in the selected project can share an
 // answer. In particular, never infer permission from a title or recommendation.
 function eligible(project, issue, title) {

@@ -1,0 +1,168 @@
+import { writeQueue } from './queue-write.mjs'
+import { reviewedCancellations } from './dependency-review.mjs'
+import { reviewReceipt } from './project-notes.mjs'
+import { checkAssignmentVersion } from './assignment-version.mjs'
+import { includesDelivery, resumeTask, retireStaleReplies } from './delivery.mjs'
+import { dismissStoppedQuestions } from './stop.mjs'
+import { resolvePeerGuard } from './peer-guard.mjs'
+import { openIssue, revisedDeps, task, waitForChildren } from './scheduling.mjs'
+import { nameOf, short } from './turn-context.mjs'
+import { check } from './validation.mjs'
+import { id } from './store.mjs'
+
+export function checkResume(t, a) {
+  checkAssignmentVersion(t, a)
+  check(['interrupted', 'failed'].includes(t.status), 'Choose an interrupted or failed assignment')
+  check(
+    a.expectedAttemptId === undefined || a.expectedAttemptId === (t.attempts?.at(-1)?.id ?? null),
+    'This task has a newer attempt. Review it before resuming.',
+  )
+}
+
+export function replyEvents(p, candidates) {
+  return retireStaleReplies(p, candidates).map((m) => ({
+    id: id(),
+    at: Date.now(),
+    worker: m.to,
+    kind: 'message',
+    text: 'Retired a reply to an unavailable assignment',
+    ref: m.id,
+    detail: m.dismissReason,
+  }))
+}
+
+function recordQuestionDismissal(p, m, live, onCommit) {
+  if (m.kind !== 'question' || !m.task || m.state === 'acted') return
+  const t = p.tasks.find((t) => t.id === m.task && t.worker === m.from)
+  if (!t) return
+  // Never bind an old question to a newer turn. Legacy questions have
+  // no sender attempt and retain only the existing waiting-task behavior.
+  if (!m.senderAttempt) return t.status === 'waiting' ? t : undefined
+  const attempt = t.attempts?.at(-1)
+  if (attempt?.id !== m.senderAttempt || attempt.worker !== m.from) return
+  if (!attempt.dismissedQuestion) {
+    const original = task(live, t.id)
+    const attempts = original.attempts
+    t.attempts = [...attempts.slice(0, -1), { ...attempt, dismissedQuestion: m.id }]
+    onCommit(() => {
+      attempt.dismissedQuestion = m.id
+      original.attempts = attempts
+    })
+  }
+  if (t.status === 'waiting') return t
+  if (t.status === 'interrupted' || t.status === 'failed') {
+    // A disconnect or Stop exchange can already have parked this lead.
+    const status = t.status
+    if (waitForChildren(p, t)) t.status = status
+  }
+}
+
+export function interruptForDismissal(p, t, log) {
+  // Keep delegated reports mandatory on explicit Resume.
+  waitForChildren(p, t)
+  t.status = 'interrupted'
+  delete t.peer
+  log(t.worker, 'task', 'Interrupted after the question was dismissed', t.id)
+}
+
+export function resolveQueueIssue(c, live, w, issue, a, answer) {
+  writeQueue(c, live, a, (p, log, onCommit) => {
+    const i = issue.kind === 'exchange' ? issue : p.issues.find((row) => row.id === issue.id)
+    const t = i.task && task(p, i.task)
+    let dismissedSender
+    if (i.kind === 'exchange') {
+      const stopped = resolvePeerGuard(p, { ...i, deliveries: a.deliveries }, answer)
+      for (const m of stopped) recordQuestionDismissal(p, m, live, onCommit)
+      const pair = nameOf(p, i.peer) + ' and ' + w.name
+      const event = stopped.length
+        ? 'Stopped automatic messages between '
+        : 'Allowed six more automatic messages between '
+      const count = i.deliveries.length
+      const detail =
+        (stopped.length ? 'Dismissed ' : 'Released ') + count + (count === 1 ? ' message.' : ' messages.')
+      log(w.id, 'message', event + pair, i.message, detail)
+      return
+    }
+    if (i.kind === 'review') {
+      check(!t?.planOnly && !i.proposalId, 'Open the proposal to launch or decline this mission.')
+      check(t?.status === 'blocked', 'Review is no longer pending')
+      if (a.revise) {
+        t.status = 'queued'
+        t.continuation =
+          'Your previous result needs changes. Address this feedback and verify your revision: ' + answer
+        delete t.result
+      } else {
+        check(answer === 'Accept result', 'Choose whether to accept this result')
+        i.acceptance = reviewReceipt(p, t, a.reviewChanges)
+        t.status = 'completed'
+      }
+    } else if (i.kind === 'dependency') {
+      const review = reviewedCancellations(p, t, i, a)
+      if (answer === 'Skip cancelled prerequisites') {
+        const removed = new Set(review.cancelledPrerequisites)
+        t.deps = t.deps.filter((k) => !removed.has(k))
+        t.codeDeps = t.codeDeps?.filter((k) => !removed.has(k))
+        delete t.waitReason
+        t.status = 'queued'
+      } else {
+        check(answer === 'Cancel task', 'Choose whether to skip the prerequisite')
+        c.closeTaskIssues(p, t, answer)
+        t.status = 'cancelled'
+      }
+      Object.assign(i, review)
+    } else if (i.kind === 'overlap') {
+      if (answer === 'Wait') t.deps = revisedDeps(p, t, [...t.deps, i.other])
+      else {
+        check(answer === 'Proceed', 'Choose whether to wait')
+        t.allowOverlap = true
+      }
+      t.status = 'queued'
+    } else {
+      check(['Resume', 'Dismiss'].includes(answer), 'Choose whether to resume')
+      const m = p.messages.find((m) => m.id === i.message)
+      if (answer === 'Dismiss') dismissStoppedQuestions(p, i)
+      if (answer === 'Resume') {
+        if (t) {
+          checkResume(t, a)
+          resumeTask(p, t)
+          t.continuation = 'Continue from the previous attempt. Verify changes before redoing any work.'
+        }
+        if (!t && m && m.to === w.id && m.state !== 'acted' && !m.dismissed) {
+          m.failed = false
+          m.attempt = null
+          m.state = 'sent'
+        }
+      } else if (i.deliveries) {
+        for (const reply of p.messages) {
+          if (
+            reply.to !== w.id ||
+            reply.dismissed ||
+            !includesDelivery(i, reply.id) ||
+            reply.state !== 'sent'
+          )
+            continue
+          reply.dismissed = true
+          reply.failed = false
+        }
+      } else if (
+        m &&
+        m.to === w.id &&
+        !m.dismissed &&
+        (m.state === 'sent' || (m.kind === 'question' && m.state !== 'acted'))
+      ) {
+        m.dismissed = true
+        m.failed = false
+        dismissedSender = recordQuestionDismissal(p, m, live, onCommit)
+      }
+    }
+
+    i.closed = answer
+    if (dismissedSender) interruptForDismissal(p, dismissedSender, log)
+    if (i.kind === 'review' && t.status === 'completed') {
+      const replies = p.messages.filter((m) => m.resume === t.id)
+      for (const e of replyEvents(p, replies)) log(e.worker, e.kind, e.text, e.ref, e.detail)
+    }
+    if (t?.status === 'blocked' && !openIssue(p, w.id)) t.status = 'working'
+    log(w.id, 'decision', 'Resolved “' + short(i.title) + '”', i.id, answer)
+  })
+}

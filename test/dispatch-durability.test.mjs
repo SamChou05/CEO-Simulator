@@ -120,3 +120,53 @@ test('a lost provider acknowledgement retains the committed charge on recovery',
   assert.match(view.issues[0].reason, /Connection lost after submission/)
   assert.deepEqual(starts, ['A'])
 })
+
+for (const gate of ['decision confirmation', 'code prerequisite waiver']) {
+  test('a rejected ' + gate + ' cannot release the waiting task when dispatch resumes', async (t) => {
+    const { c, p, act, starts, abort, pump, saved, restore } = await fixture(t)
+    const decision = gate === 'decision confirmation'
+    const source = decision
+      ? await act('note', { text: 'Contract v1', decision: true })
+      : await act('task', { worker: 'A', title: 'Implement API' })
+    const task = await act('task', {
+      worker: 'B',
+      title: 'Test API',
+      ...(decision
+        ? { decisionRefs: [{ id: source, revision: 1 }] }
+        : { deps: [source], codeDeps: [source] }),
+    })
+    if (decision) await act('note', { id: source, expectedRevision: 1, text: 'Contract v2' })
+    else await act('cancel', { id: source })
+    const [view] = c.snapshot().projects
+    const consumer = view.tasks.find((row) => row.id === task)
+    assert.equal(consumer.status, 'waiting')
+    const issue = view.issues.find((row) => row.task === task && row.kind === 'dependency')
+    const key = id()
+    const request = {
+      key,
+      expectedAssignmentVersion: consumer.assignmentVersion,
+      ...(decision
+        ? { id: source, task, previousRevision: 1, revision: 2 }
+        : {
+            id: issue.id,
+            answer: 'Skip cancelled prerequisites',
+            cancelledPrerequisites: issue.cancelledPrerequisites,
+          }),
+    }
+    const submit = () => act(decision ? 'confirmDecision' : 'resolve', request)
+    const before = saved()
+    abort('1')
+    await assert.rejects(submit(), /write unavailable/)
+    restore()
+    assert.deepEqual(saved(), before)
+    await pump()
+    assert.deepEqual(starts, [])
+    assert.equal(p.usage.roots['task:' + task], undefined)
+    await submit()
+    await flush()
+    await submit()
+    assert.deepEqual(starts, ['B'])
+    assert.ok(saved().calls['action:' + key])
+    assert.equal(saved().usage.roots['task:' + task].total, 1)
+  })
+}

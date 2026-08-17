@@ -74,7 +74,7 @@ export function isChildReview(p, t) {
 export function waitForChildren(p, t) {
   const children = p.tasks.filter((x) => x.parent === t.id && !t.deps.includes(x.id))
   if (!children.length) return false
-  t.deps.push(...children.map((x) => x.id))
+  t.deps = [...t.deps, ...children.map((x) => x.id)]
   t.status = 'waiting'
   t.continuation = 'Review delegated results and finish. Do not re-delegate.'
   return true

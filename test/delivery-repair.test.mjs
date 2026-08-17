@@ -273,3 +273,135 @@ test('dismissing a live unanswered failure still interrupts the waiting original
   await f.restart()
   assert.deepEqual(f.starts, ['A', 'B'])
 })
+
+async function failHistoryWrite(f, type, request, when = '1') {
+  f.db.db.exec(`CREATE TEMP TRIGGER fail BEFORE INSERT ON history WHEN ${when}
+    BEGIN SELECT RAISE(ABORT,'write unavailable'); END`)
+  try {
+    return await f.act(type, request)
+  } finally {
+    f.db.db.exec('DROP TRIGGER fail')
+  }
+}
+
+test('a rejected delivery dismissal leaves the question and its waiting sender intact for retry', async (t) => {
+  const f = fixture(t)
+  await f.restart()
+  await f.assign()
+  const question = await f.ask()
+  await f.finish('A')
+  await f.finish('B', 'failed')
+  const [issue] = f.issues()
+  assert.equal(issue.message, question)
+  assert.equal(f.p.tasks[0].status, 'waiting')
+  const request = { id: issue.id, answer: 'Dismiss', key: id() }
+  const history = f.db.history(f.p)
+  // Reject the decision after any earlier sender-interruption event in this action.
+  await assert.rejects(
+    failHistoryWrite(f, 'resolve', request, "json_extract(new.event, '$.kind') = 'decision'"),
+    /write unavailable/,
+  )
+  for (const p of [f.db.load()[0], f.p]) {
+    assert.equal(p.tasks[0].status, 'waiting')
+    assert.equal(p.tasks[0].attempts[0].dismissedQuestion, undefined)
+    assert.ok(!p.messages[0].dismissed)
+    assert.ok(!p.issues[0].closed)
+    assert.ok(!p.calls['action:' + request.key])
+  }
+  assert.deepEqual(f.db.history(f.p), history)
+  await f.act('resolve', request)
+  await f.restart()
+  await f.act('resolve', request)
+  assert.equal(f.message(question).dismissed, true)
+  assert.equal(f.p.tasks[0].status, 'interrupted')
+  assert.equal(f.db.history(f.p).filter((e) => e.kind === 'decision' && e.ref === issue.id).length, 1)
+  assert.deepEqual(f.starts, ['A', 'B'])
+})
+
+test('a rejected Inbox reply cannot answer a peer question or restart its sender', async (t) => {
+  const f = fixture(t)
+  await f.restart()
+  await f.assign()
+  const question = await f.ask()
+  await f.finish('A')
+  await f.finish('B')
+  const issue = f.p.issues.find((i) => i.peerQuestion && i.message === question)
+  assert.equal(f.p.tasks[0].status, 'waiting')
+  const request = { id: issue.id, key: id(), answer: 'Use the v2 endpoint' }
+  const before = f.db.load()
+  await assert.rejects(failHistoryWrite(f, 'resolve', request), /write unavailable/)
+  assert.deepEqual(f.db.load(), before)
+  // No external request accepted this answer. A later pump must keep waiting.
+  f.c.client.emit('ready')
+  await flush()
+  assert.deepEqual(f.starts, ['A', 'B'])
+  assert.equal(f.message(question).state, 'received')
+  assert.ok(!f.p.issues.find((i) => i.id === issue.id).closed)
+  await f.act('resolve', request)
+  await f.act('resolve', request)
+  assert.deepEqual(f.starts, ['A', 'B', 'A'])
+  assert.equal(f.p.messages.filter((m) => m.replyTo === question).length, 1)
+  assert.equal(f.p.notes.filter((n) => n.issue === issue.id).length, 1)
+})
+
+test('a failed grouped decision cannot commit an answer reported as remaining', async (t) => {
+  const f = fixture(t)
+  await f.restart()
+  const title = 'Use the new API?'
+  for (const worker of ['A', 'B']) {
+    await f.act('task', { worker, title: 'Check API' })
+    f.c.agent(f.p, f.worker(worker), 'relay_decide', { question: title, reason: 'Choose an API' })
+    await f.finish(worker)
+  }
+  const ids = f.issues().map((issue) => issue.id)
+  assert.equal(ids.length, 2)
+  const group = { key: id(), ids, title, answer: 'Use v2' }
+  const result = await failHistoryWrite(f, 'resolveGroup', group)
+  assert.deepEqual(result.resolved, [])
+  assert.deepEqual(result.remaining, ids)
+  await f.restart()
+  assert.deepEqual(f.starts, ['A', 'B'])
+  assert.equal(f.p.notes.length, 0)
+  assert.deepEqual(
+    f.issues().map((issue) => issue.id),
+    ids,
+  )
+  await f.act('resolveGroup', { ...group, key: id() })
+  assert.equal(f.p.notes.length, 1)
+  assert.deepEqual(f.starts.slice(2).sort(), ['A', 'B'])
+})
+
+test('a rejected cancellation of a waiting task cannot retire another worker’s delivery blocker', async (t) => {
+  const f = fixture(t)
+  await f.restart()
+  const task = await f.assign()
+  await f.act('task', { worker: 'B', title: 'Current work' })
+  const rpc = f.c.client.rpc
+  f.c.client.rpc = async (method, args) => {
+    if (method === 'turn/steer') throw new Error('Recipient unavailable')
+    return rpc(method, args)
+  }
+  const question = await f.ask()
+  await f.finish('A')
+  await f.finish('B')
+  const [issue] = f.issues()
+  assert.equal(issue.kind, 'delivery')
+  assert.equal(issue.worker, 'B')
+  assert.equal(issue.message, question)
+  assert.equal(f.p.tasks[0].status, 'waiting')
+  assert.ok(!f.worker('A').run && !f.worker('B').run)
+  await f.act('task', { worker: 'B', title: 'Unrelated work' })
+  assert.deepEqual(f.starts, ['A', 'B'])
+  const request = { key: id(), id: task }
+  const before = f.db.load()
+  await assert.rejects(failHistoryWrite(f, 'cancel', request), /write unavailable/)
+  assert.deepEqual(f.db.load(), before)
+  f.c.client.emit('ready')
+  await flush()
+  assert.deepEqual(f.starts, ['A', 'B'])
+  assert.ok(!f.message(question).dismissed)
+  assert.equal(f.issues()[0].id, issue.id)
+  await f.act('cancel', request)
+  await f.act('cancel', request)
+  assert.deepEqual(f.starts, ['A', 'B', 'B'])
+})
