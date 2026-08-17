@@ -96,7 +96,9 @@ export function observedFollowUp(item: Detail, watch: Watch) {
 
   // Compare the bounded rows themselves on confirmation, including edits that
   // leave the stored metadata unchanged. This key never leaves the open view.
-  const version = [watch, item.url, item.oid, item.base, item.head, item.truncated, checks, reviews]
+  // A personal read marker does not change the evidence being drafted.
+  const source = [watch.worker, baseline, current]
+  const version = [source, item.url, item.oid, item.base, item.head, item.truncated, checks, reviews]
   return { text, legacyText, version }
 }
 

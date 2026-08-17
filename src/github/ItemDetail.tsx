@@ -1,4 +1,4 @@
-import { useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react'
 import { ArrowLeft, ArrowRight, ExternalLink, GitBranch } from 'lucide-react'
 import type { GitHubProps } from './GitHub'
 import type { Task } from '../types'
@@ -6,15 +6,15 @@ import { DraftAction, RelatedTasks } from './RelatedTasks'
 import { linkedTasks, type GitHubDraftPanel } from './taskLinks'
 import { draftContext, label, stateOf, type Detail, type Selection } from './model'
 import { Heading, ItemIcon, Notice, Signal, useRead } from './Shared'
-import { TrackingControls } from './Tracking'
+import { PersonalReview, TrackingControls } from './Tracking'
 import { changes, refreshWatch, type Signals } from './watch'
 import { observedFollowUp, threadFollowUp } from './followUp'
 import { InlineReviews } from './InlineReviews'
 import type { Target, Tracking } from './useWatches'
 
-function Evidence({ item }: { item: Detail }) {
+function Evidence({ item, ref }: { item: Detail; ref: Ref<HTMLElement> }) {
   return (
-    <div className="gh-evidence">
+    <section className="gh-evidence" ref={ref} tabIndex={-1} aria-label="PR checks and reviews">
       <div>
         <h3>
           Checks <Signal state={item.checksState} fallback="No status" />
@@ -59,20 +59,27 @@ function Evidence({ item }: { item: Detail }) {
           <p>No review summaries reported.</p>
         )}
       </div>
-    </div>
+    </section>
   )
 }
 
 function Summary({
   item,
   children,
+  tracked,
   reviewThread,
 }: {
   item: Detail
   children: ReactNode
+  tracked: boolean
   reviewThread?: (id: string) => void
 }) {
+  const evidence = useRef<HTMLElement>(null)
   const inline = useRef<HTMLElement>(null)
+  function jump(target: HTMLElement | null) {
+    target?.focus({ preventScroll: true })
+    target?.scrollIntoView({ block: 'start' })
+  }
   const pr = item.kind === 'pr'
   return (
     <div className="gh-summary">
@@ -88,15 +95,13 @@ function Summary({
         </strong>
         <span>@{item.author}</span>
         <time dateTime={item.updatedAt}>Updated {new Date(item.updatedAt).toLocaleString()}</time>
+        {pr && tracked && (
+          <button type="button" className="link" onClick={() => jump(evidence.current)}>
+            Checks &amp; reviews ↓
+          </button>
+        )}
         {pr && !!item.threads?.length && (
-          <button
-            type="button"
-            className="link"
-            onClick={() => {
-              inline.current?.focus({ preventScroll: true })
-              inline.current?.scrollIntoView({ block: 'start' })
-            }}
-          >
+          <button type="button" className="link" onClick={() => jump(inline.current)}>
             Inline reviews ↓
           </button>
         )}
@@ -143,7 +148,7 @@ function Summary({
           )}
           <p className="gh-prose">{item.body || 'No description provided.'}</p>
         </div>
-        {pr && <Evidence item={item} />}
+        {pr && <Evidence item={item} ref={evidence} />}
       </div>
       {pr && <InlineReviews ref={inline} item={item} review={reviewThread} />}
     </div>
@@ -152,7 +157,7 @@ function Summary({
 
 type ItemProps = GitHubProps & { selected: Target; tracking: Tracking; repo: string }
 
-type Snapshot = { at: Date; previous?: Signals; completed: Set<string> }
+type Snapshot = { at: Date; previous?: Signals; completed: Set<string>; priorMark?: string }
 
 function completion(task: Task) {
   return JSON.stringify([task.id, task.attempts?.at(-1)?.id])
@@ -376,7 +381,7 @@ function FollowUp({
             <pre>{contextDraft}</pre>
           </div>
         ) : (
-          <Summary item={item} reviewThread={worker ? beginReview : undefined}>
+          <Summary item={item} tracked={!!watch} reviewThread={worker ? beginReview : undefined}>
             {changed && (
               <p className="gh-partial" role="alert">
                 PR changed or linked work was updated. Review the latest details before drafting.
@@ -390,6 +395,16 @@ function FollowUp({
               worker={worker}
               choose={setChosen}
             />
+            {watch && item.kind === 'pr' && checkSnapshot && (
+              <PersonalReview
+                item={item}
+                at={checkSnapshot.at}
+                watch={watch}
+                tracking={tracking}
+                stale={staleChecks || foreground === false}
+                priorMark={checkSnapshot.priorMark}
+              />
+            )}
             {links}
             {watch && item.kind === 'pr' && checkSnapshot && completed.length > 0 && (
               <CheckSnapshot item={item} snapshot={checkSnapshot} stale={staleChecks} reload={reload} />
@@ -452,7 +467,7 @@ export function ItemDetail(props: ItemProps & { back: () => void }) {
       item.url !== `https://github.com/${origin}/${kind === 'pr' ? 'pull' : 'issues'}/${number}`
     )
       throw new Error('The item or repository changed. Check the project origin and refresh GitHub.')
-    return { item, before, origin, previous, completed }
+    return { item, before, origin, previous, completed, priorMark: JSON.stringify(watch?.reviewed) }
   })
   const watch = tracking.find(selected)
   const compare = useEffectEvent(() => {
@@ -494,7 +509,10 @@ export function ItemDetail(props: ItemProps & { back: () => void }) {
         error={error}
         repo={value?.origin ?? repo}
         item={stale ? undefined : value?.item}
-        checkSnapshot={value && at && { at, completed: value.completed, previous: value.previous }}
+        checkSnapshot={
+          value &&
+          at && { at, completed: value.completed, previous: value.previous, priorMark: value.priorMark }
+        }
       />
     </>
   )

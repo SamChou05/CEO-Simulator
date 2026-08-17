@@ -119,10 +119,10 @@ function search(
     else rows.push({ ...result, key, score, goal })
   }
 
-  const projectName = (p: Project) => {
-    const duplicate = projects.some((other) => other.id !== p.id && other.name === p.name)
-    return p.name + (p.demo ? ' · Demo' : '') + (duplicate ? ' · ' + p.id : '')
-  }
+  const nameCounts = new Map<string, number>()
+  for (const p of projects) nameCounts.set(p.name, (nameCounts.get(p.name) ?? 0) + 1)
+  const projectName = (p: Project) =>
+    p.name + (p.demo ? ' · Demo' : '') + (nameCounts.get(p.name)! > 1 ? ' · ' + p.id : '')
   if (section === recentGroup) {
     // Keep visit order even while filtering. Resolve names from this snapshot.
     for (const { project: p, worker: w, current } of recent) {
@@ -148,11 +148,9 @@ function search(
   const byScore = (a: { score: number }, b: { score: number }) => b.score - a.score
   if (section === 'Missions' || (section === 'All' && q)) {
     const unique = uniqueById(projects)
-    const names = new Map<string, number>()
-    for (const p of unique) names.set(p.name, (names.get(p.name) ?? 0) + 1)
     const now = Date.now()
     for (const p of unique) {
-      const name = names.get(p.name)! > 1 ? p.name + ' · ' + p.id : p.name
+      const name = nameCounts.get(p.name)! > 1 ? p.name + ' · ' + p.id : p.name
       for (const { panel, ...row } of quickMissions(p, terms, now, name)) {
         collect(
           {
@@ -207,7 +205,7 @@ function search(
   for (const p of projects) {
     const add = (result: Result) => collect(result, p.id)
     const view = prefs.projectViews[p.id]
-    const project = p.name + (p.demo ? ' · Demo' : '')
+    const project = projectName(p)
     add({
       key: p.id,
       group: 'Projects',
@@ -222,6 +220,7 @@ function search(
       add({
         key: w.id,
         group: 'Agents',
+        fixedTarget: true,
         title: w.name,
         detail: project + ' · ' + w.role + ' · ' + (w.archived ? 'Archived' : statuses[status(p, w)]),
         icon: Activity,
@@ -311,6 +310,7 @@ function search(
           add({
             key: JSON.stringify([w.id, c.id]),
             group: 'Messages',
+            fixedTarget: true,
             title: preview(c.text, terms[0]),
             detail: project + ' · ' + w.name + ' · Chat',
             source: c.text,

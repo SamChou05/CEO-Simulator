@@ -25,10 +25,19 @@ const pr = {
   kind: 'pr',
   title: 'Private pull request',
   head: 'private-branch',
+  oid: 'a'.repeat(40),
   base: 'main',
   mergeState: 'CLEAN',
   checksState: 'SUCCESS',
   reviewDecision: 'APPROVED',
+}
+
+const review = {
+  author: 'private-reviewer',
+  state: 'APPROVED',
+  body: 'Private review body',
+  submittedAt: '2026-12-01T10:00:00Z',
+  oid: pr.oid,
 }
 
 // A real browser origin gives localStorage its normal lifetime across remounts.
@@ -80,7 +89,7 @@ async function fixture(t, browser) {
   await page.addStyleTag({ content: output('.css') })
   await page.addScriptTag({ content: output('.js') })
   const calls = []
-  const source = { repo, items: [issue, pr] }
+  const source = { repo, items: [issue, pr], detail: {} }
   await page.exposeFunction('read', (action) => {
     calls.push(action.type)
     const { repo, items } = source
@@ -101,11 +110,10 @@ async function fixture(t, browser) {
     }
     const detail = { ...item, body: 'Private description' }
     if (item.kind === 'pr') {
-      detail.oid = 'a'.repeat(40)
       detail.checks = [{ name: 'Private test name', state: item.checksState }]
-      detail.reviews = [
-        { author: 'private-reviewer', state: item.reviewDecision, body: 'Private review body' },
-      ]
+      detail.reviews = [{ ...review, state: item.reviewDecision }]
+      detail.truncated = false
+      Object.assign(detail, source.detail)
     }
     return { repo, item: detail }
   })
@@ -144,7 +152,9 @@ async function fixture(t, browser) {
     await button(/Private issue title/).waitFor()
   }
   await render()
-  return { page, calls, source, button, press, storage, render, reopen, delayedRefresh }
+  const mark = page.getByRole('button', { name: 'Mark reviewed', exact: true })
+  const personal = page.getByRole('region', { name: 'Personal PR review' })
+  return { page, calls, source, button, press, storage, render, reopen, delayedRefresh, mark, personal }
 }
 
 test('local GitHub tracking in an offline browser', async (t) => {
@@ -335,6 +345,200 @@ test('local GitHub tracking in an offline browser', async (t) => {
       assert.match(await page.evaluate(() => window.drafts.at(-1).contextDraft), /fork\/picker\/issues\/18/)
     },
   )
+
+  await t.test(
+    'a keyboard review is personal, survives acknowledgements and stores no discussion',
+    async (t) => {
+      const { page, calls, source, press, button, mark, personal, storage, reopen } = await fixture(
+        t,
+        browser,
+      )
+      await page.setViewportSize({ width: 390, height: 760 })
+      source.detail.threads = [
+        {
+          id: 'private-thread',
+          path: 'private.ts',
+          outdated: false,
+          resolved: false,
+          partial: false,
+          comments: [{ author: 'private-author', body: 'Private inline comment' }],
+        },
+      ]
+      await press(/Private pull request/)
+      await button('Track locally').waitFor()
+      assert.equal(await mark.count(), 0)
+      await press('Track locally')
+      await page.getByText('Private inline comment').waitFor()
+      await mark.focus()
+      await page.keyboard.press('Shift+Tab')
+      await page.keyboard.press('Tab')
+      assert.ok(await mark.evaluate((el) => el === document.activeElement))
+      await page.keyboard.press('Enter')
+      const since = personal.getByText('Since your review', { exact: true })
+      await since.waitFor()
+      assert.deepEqual(calls, ['githubList', 'githubDetail'])
+      assert.doesNotMatch(await storage(), /private|github\.com/i)
+
+      // Individual checks and reviews move even when both rollups stay green.
+      const update = { ...pr, oid: 'b'.repeat(40) }
+      source.items = [issue, update]
+      source.detail.checks = [{ name: 'Private second test', state: 'SUCCESS' }]
+      source.detail.reviews = [
+        review,
+        {
+          ...review,
+          oid: update.oid,
+          author: 'private-second',
+          submittedAt: '2026-12-01T11:00:00Z',
+        },
+      ]
+      await press('Refresh from GitHub')
+      await personal.getByText(/Head changed/).waitFor()
+      assert.match(await personal.innerText(), /Checks changed/)
+      assert.match(await personal.innerText(), /new review/i)
+      assert.ok(await personal.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+      await button('Checks & reviews').press('Enter')
+      assert.ok(
+        await page
+          .getByRole('region', { name: 'PR checks and reviews' })
+          .evaluate((el) => el === document.activeElement),
+      )
+      await press('Acknowledge')
+      await button('Acknowledge').waitFor({ state: 'hidden' })
+      assert.match(await personal.innerText(), /Head changed/)
+      await reopen()
+      await press(/Private pull request/)
+      await personal.getByText(/new review/i).waitFor()
+      assert.deepEqual(calls, ['githubList', 'githubDetail', 'githubDetail', 'githubList', 'githubDetail'])
+
+      source.items = [issue, { ...update, checksState: 'FAILURE' }]
+      delete source.detail.checks
+      await press('Refresh from GitHub')
+      await button('Acknowledge').waitFor()
+      assert.match(await personal.innerText(), /Checks changed · Passed → Failed/)
+      await mark.press('Space')
+      await personal.getByText(/Head changed/).waitFor({ state: 'hidden' })
+      assert.equal(await button('Acknowledge').count(), 1)
+      assert.equal(calls.length, 6)
+      assert.equal(await page.evaluate(() => window.drafts.length), 0)
+      assert.doesNotMatch(await storage(), /private|github\.com/i)
+      await press('Stop tracking')
+      await button('Track locally').waitFor()
+      assert.equal(await storage(), '{}')
+      await press('Track locally')
+      await mark.waitFor()
+      assert.equal(await since.count(), 0)
+    },
+  )
+
+  await t.test(
+    'review comparisons require the same project, repository and PR and complete evidence',
+    async (t) => {
+      const { source, press, mark, personal, reopen, button } = await fixture(t, browser)
+      await press(/Private pull request/)
+      await press('Track locally')
+      await mark.click()
+      const since = personal.getByText('Since your review', { exact: true })
+      await since.waitFor()
+      for (const [id, origin, number] of [
+        ['second', repo, 42],
+        ['first', 'fork/picker', 42],
+        ['first', repo, 43],
+      ]) {
+        source.repo = origin
+        source.items = [issue, { ...pr, number }]
+        await reopen({ id })
+        await press(/Private pull request/)
+        await press('Track locally')
+        await mark.waitFor()
+        assert.equal(await since.count(), 0)
+      }
+
+      source.items = [issue, { ...pr, oid: 'd'.repeat(40), checksState: 'FAILURE' }]
+      source.detail = {
+        truncated: true,
+        reviews: [review, { ...review, submittedAt: '2026-12-01T11:00:00Z' }],
+      }
+      await reopen()
+      await press(/Private pull request/)
+      await since.waitFor()
+      const lines = await personal.innerText()
+      assert.match(lines, /Head changed/)
+      assert.match(lines, /Limited comparison/)
+      assert.doesNotMatch(lines, /Checks changed|new review/i)
+      await mark.click()
+      await personal.getByText(/Marked reviewed/).waitFor()
+
+      // A complete read cannot retroactively establish the missing baseline.
+      source.detail = {}
+      source.items = [issue, pr]
+      await press('Refresh from GitHub')
+      await personal.getByText(/Head changed/).waitFor()
+      assert.match(await personal.innerText(), /Limited comparison/)
+      assert.doesNotMatch(await personal.innerText(), /Checks changed|new review/i)
+      source.detail = { oid: undefined }
+      await press('Refresh from GitHub')
+      await button('Stop tracking').waitFor()
+      assert.equal(await mark.count(), 0)
+    },
+  )
+
+  await t.test('a stale mark and a late detail cannot overwrite another tab’s newer review', async (t) => {
+    const context = await browser.newContext({ offline: true })
+    const first = await fixture(t, context)
+    await first.press(/Private pull request/)
+    await first.press('Track locally')
+    await first.mark.waitFor()
+    const second = await fixture(t, context)
+    await second.press(/Private pull request/)
+    await second.mark.waitFor()
+    // Only the marker changes while the first request is in flight. A guard
+    // comparing the current checks and head alone would accept the late read.
+    first.source.items = [issue, { ...pr, oid: 'b'.repeat(40) }]
+    const release = await first.delayedRefresh()
+    await second.mark.click()
+    await second.personal.getByText('Since your review', { exact: true }).waitFor()
+    const saved = await second.storage()
+    await release()
+    await first.page.getByText('Refresh this item').waitFor()
+    assert.equal(await first.mark.count(), 0)
+    assert.equal(await first.storage(), saved)
+
+    // A partial response can have identical head, checks and review summaries.
+    // It still must not replace a complete marker saved during the request.
+    first.source.items = [issue, pr]
+    first.source.detail.truncated = true
+    const partial = await first.delayedRefresh()
+    await second.press('Refresh from GitHub')
+    await second.mark.click()
+    await second.personal.getByText(/Marked reviewed/).waitFor()
+    const latest = await second.storage()
+    await partial()
+    await first.personal.getByText(/Refresh this PR/).waitFor()
+    assert.ok(await first.mark.isDisabled())
+    assert.equal(await first.storage(), latest)
+
+    first.source.items = [issue, { ...pr, oid: 'b'.repeat(40) }]
+    first.source.detail.truncated = false
+    await first.press('Refresh from GitHub')
+    await first.personal.getByText(/Head changed/).waitFor()
+    await second.page.getByText('Refresh this item').waitFor()
+    // Simulate Stop tracking in a second tab before React receives its
+    // storage event. A click with the old watch must not restore that row.
+    assert.ok(await first.mark.isEnabled())
+    await first.mark.evaluate((button) => {
+      localStorage.removeItem(localStorage.key(0))
+      button.click()
+    })
+    assert.equal(await first.storage(), '{}')
+    assert.deepEqual(first.calls, [
+      'githubList',
+      'githubDetail',
+      'githubDetail',
+      'githubDetail',
+      'githubDetail',
+    ])
+  })
 
   await t.test(
     'stale tabs cannot mix revisions in drafts or reverse another tab’s acknowledgement',
@@ -528,7 +732,7 @@ test('local GitHub tracking in an offline browser', async (t) => {
   await t.test(
     'a failed local write keeps tracking temporary without losing the pending change',
     async (t) => {
-      const { page, source, button, press, storage, calls } = await fixture(t, browser)
+      const { page, source, button, press, storage, calls, mark, personal } = await fixture(t, browser)
       await page.setViewportSize({ width: 360, height: 700 })
       await page.evaluate(() => {
         document.documentElement.dataset.theme = 'dark'
@@ -539,6 +743,8 @@ test('local GitHub tracking in an offline browser', async (t) => {
       await press(/Private pull request/)
       await press('Track locally')
       await page.getByText(/Browser storage is unavailable/).waitFor()
+      await mark.click()
+      await personal.getByText(/Marked reviewed.*This tab only/).waitFor()
       source.items = [
         issue,
         {
@@ -555,6 +761,7 @@ test('local GitHub tracking in an offline browser', async (t) => {
       await press(/^Tracked.*1 changed/)
       await button(/Private pull request #42.*Passed.*Failed/).click()
       await button('Acknowledge').waitFor()
+      await personal.getByText(/Checks changed/).waitFor()
       assert.equal(await storage(), '{}')
       assert.ok(await page.locator('.gh-scroll:visible').evaluate((el) => el.scrollWidth <= el.clientWidth))
       await press('Back to list')

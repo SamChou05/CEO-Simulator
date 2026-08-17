@@ -4,6 +4,7 @@ import { label, type Detail, type Item } from './model'
 import { Notice } from './Shared'
 import { acknowledgeWatch, changes, startWatch, watchLimit, type Watch } from './watch'
 import type { Target, Tracking } from './useWatches'
+import { reviewMark, sinceReview } from './reviewSince'
 import './tracking.css'
 
 export function TrackingButton({
@@ -199,6 +200,81 @@ export function TrackingControls({
           </button>
         </div>
       )}
+    </section>
+  )
+}
+
+export function PersonalReview({
+  item,
+  at,
+  watch,
+  tracking,
+  stale,
+  priorMark,
+}: {
+  item: Detail
+  at: Date
+  watch: Watch
+  tracking: Tracking
+  stale: boolean
+  priorMark?: string
+}) {
+  const now = reviewMark(item, at)
+  const prior = watch.reviewed
+  if (!now) return <p className="gh-partial">Refresh for a head revision before marking this PR reviewed.</p>
+  const saved = JSON.stringify(prior)
+  const marked = saved === JSON.stringify(now)
+  // A mark made during this read can have the same head and rollup while
+  // referring to a more complete review history in another tab.
+  const outdated = stale || (prior && (prior.at > now.at || (!marked && saved !== priorMark)))
+  const lines = prior && !outdated ? sinceReview(prior, now) : []
+  const limited = !now.checks || !now.submissions || (prior && (!prior.checks || !prior.submissions))
+  return (
+    <section className="gh-personal" aria-label="Personal PR review">
+      <div role="status">
+        <strong>{prior ? 'Since your review' : 'Personal review'}</strong>
+        {' · '}
+        <code title={prior?.oid ?? now.oid}>{(prior?.oid ?? now.oid).slice(0, 8)}</code>
+        {prior && <> · {new Date(prior.at).toLocaleString()}</>}
+        {outdated ? (
+          <div>Refresh this PR to compare a newer read.</div>
+        ) : (
+          <>
+            {lines.length > 0 && (
+              <div className="gh-deltas">
+                {lines.map((line) => (
+                  <span key={line}>{line}</span>
+                ))}
+              </div>
+            )}
+            {limited && (
+              <div>
+                Limited comparison ·{' '}
+                {item.truncated !== false
+                  ? 'This read is partial. Only the head can be marked.'
+                  : 'Check results or review submission details are missing.'}
+              </div>
+            )}
+            {prior && !marked && !lines.length && !limited && (
+              <div>No changes detected in the head, checks or submitted review metadata.</div>
+            )}
+            <div>
+              {marked ? 'Marked reviewed' : 'Read ' + at.toLocaleString()}
+              {' · '}
+              {tracking.temporary ? 'This tab' : 'This browser'} only
+            </div>
+          </>
+        )}
+      </div>
+      <button
+        type="button"
+        className="btn"
+        key={saved}
+        disabled={marked || outdated}
+        onClick={() => tracking.put({ ...watch, reviewed: now })}
+      >
+        <Check size={14} /> Mark reviewed
+      </button>
     </section>
   )
 }

@@ -28,10 +28,10 @@ import { ProjectGroups } from './ProjectGroups'
 import { Avatar } from './Avatar'
 import type { Go, Nav, Page } from './Work'
 import type { Project, Worker } from './types'
-import { arrange, colors, type WorkspacePrefs } from './preferences'
+import { arrange, chord, colors, commands, shortcut, type WorkspacePrefs } from './preferences'
 import { priorityIssue, status } from './model'
 import { draftKey, useLocalText } from './localDrafts'
-import { attentionScope, isPermission } from './attention/signals.mjs'
+import { attentionScope, isPermission, threadKey } from './attention/signals.mjs'
 import { useAttention } from './attention/useAttention'
 import './navigation.css'
 
@@ -55,10 +55,10 @@ type Props = {
   go: Go
   nav: Nav
   ui: WorkspacePrefs
-  active?: string
+  activeThread?: string
 }
 type Menu = { project: string; worker?: string; anchor: HTMLElement }
-export function ProjectTree({ projects, current, page, go, nav, ui, active }: Props) {
+export function ProjectTree({ projects, current, page, go, nav, ui, activeThread }: Props) {
   const { prefs, view } = ui
   const focus = useAttention(projects)
   const hiddenCount = attentionScope(projects, current, focus).quiet.size
@@ -148,8 +148,11 @@ export function ProjectTree({ projects, current, page, go, nav, ui, active }: Pr
         className="side-popup-shade"
         onClick={() => setMenu(undefined)}
         onKeyDown={(e) => {
-          if (e.key === 'Escape') {
-            e.stopPropagation()
+          // Leave the menu before workspace navigation. Quick Open can then
+          // restore focus to this project's trigger if the user cancels.
+          const combo = chord(e.nativeEvent)
+          if (e.key === 'Escape' || (combo && commands.some((id) => shortcut(prefs, id) === combo))) {
+            if (e.key === 'Escape') e.stopPropagation()
             menu?.anchor.focus({ preventScroll: true })
             setMenu(undefined)
           } else if (['ArrowDown', 'ArrowUp', 'Home', 'End', 'Tab'].includes(e.key)) {
@@ -297,14 +300,14 @@ export function ProjectTree({ projects, current, page, go, nav, ui, active }: Pr
               {expanded && (
                 <div className="team">
                   {workers.map((w) => {
+                    const key = threadKey(project, w.id)
+                    const active = activeThread === key
                     const pinned = !!v.pins?.includes(w.id)
                     return (
                       <div
-                        key={w.id}
+                        key={key}
                         className={
-                          'agent-link' +
-                          (w.id === active ? ' active' : '') +
-                          (over === w.id ? ' reorder' : '')
+                          'agent-link' + (active ? ' active' : '') + (over === key ? ' reorder' : '')
                         }
                         draggable
                         onContextMenu={(e) => {
@@ -318,9 +321,12 @@ export function ProjectTree({ projects, current, page, go, nav, ui, active }: Pr
                         }}
                         onDragOver={(e) => {
                           const d = drag.current
-                          if (!d || d.project !== project.id || !!v.pins?.includes(d.id) !== pinned) return
+                          if (!d || d.project !== project.id || !!v.pins?.includes(d.id) !== pinned) {
+                            setOver('')
+                            return
+                          }
                           e.preventDefault()
-                          setOver(w.id)
+                          setOver(key)
                         }}
                         onDragEnd={() => {
                           drag.current = null
@@ -336,6 +342,7 @@ export function ProjectTree({ projects, current, page, go, nav, ui, active }: Pr
                       >
                         <button
                           className="agent-main"
+                          aria-current={active || undefined}
                           onClick={() => go({ kind: 'thread', id: w.id }, project)}
                           title={w.role}
                         >

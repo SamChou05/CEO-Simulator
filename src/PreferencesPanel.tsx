@@ -15,6 +15,7 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react'
+import { useAlertSettings } from './notifications/settings'
 import { codexStatus } from './codexStatus'
 import type { DetailProps, Snapshot } from './types'
 import {
@@ -43,28 +44,81 @@ function Switch({
   detail,
   value,
   change,
+  disabled,
 }: {
+  disabled?: boolean
   title: string
   detail?: string
   value: boolean
   change: (next: boolean) => void
 }) {
+  const description = useId()
   return (
     <label className="pref-row">
       <div>
         {title}
-        {detail && <small>{detail}</small>}
+        {detail && <small id={description}>{detail}</small>}
       </div>
       <input
         type="checkbox"
         role="switch"
+        disabled={disabled}
         aria-label={title}
+        aria-describedby={detail ? description : undefined}
         checked={value}
         onChange={(e) => change(e.target.checked)}
       />
     </label>
   )
 }
+
+function NotificationSettings() {
+  const { permission, enabled, hidden, important, muted, pending, notice, change } = useAlertSettings()
+  const denied = permission === 'denied'
+  return (
+    <>
+      <h4>Notifications</h4>
+      {permission === 'unsupported' ? (
+        <p>Browser notifications are unavailable here. The Inbox still collects decisions.</p>
+      ) : (
+        <>
+          <Switch
+            title="Notify me when a live project needs input"
+            detail={
+              (important ? 'Selected issues' : 'All new issues') +
+              ' while Relay is open. Your Inbox, badges and schedules stay unchanged.'
+            }
+            value={enabled}
+            disabled={pending || (denied && !enabled)}
+            change={(next) => change('enabled', next)}
+          />
+          {muted ? (
+            <p role="alert">
+              Could not save notification settings. This tab is muted. Check your other tabs.
+            </p>
+          ) : denied ? (
+            <p role="status">Notifications are blocked in your browser’s site settings.</p>
+          ) : (
+            notice && <p role="status">{notice}</p>
+          )}
+          <Switch
+            title="Only blockers and decisions"
+            detail="Permissions, questions, plans, changed decisions, limits, checks, conflicts, failures and interruptions. Result reviews alert only if other tasks depend on them."
+            value={important}
+            change={(next) => change('important', next)}
+          />
+          <Switch
+            title="Hide details"
+            detail="Use generic text on the desktop and lock screen."
+            value={hidden}
+            change={(next) => change('hidden', next)}
+          />
+        </>
+      )}
+    </>
+  )
+}
+
 function Swatches({ value, change }: { value?: Hue; change: (next: Hue) => void }) {
   return (
     <div className="swatches">
@@ -334,8 +388,6 @@ export function PreferencesPanel({
   const [review, setReview] = useState(!!p.defaultReview)
   const [pending, setPending] = useState(false)
   const [reset, setReset] = useState(false)
-  const [notice, setNotice] = useState('')
-  const [alerts, setAlerts] = useState(() => localStorage.getItem('relay:alerts') === 'on')
   const runtime = codexStatus(s)
   const [checked, setChecked] = useState(false)
   const selected = s.models?.find((m) => m.id === (model || s.defaultModel))
@@ -449,30 +501,7 @@ export function PreferencesPanel({
             Live agents work in the assigned checkout with write access. Permission requests go to the inbox.
             Model use is billed through your Codex account.
           </p>
-          <h4>Notifications</h4>
-          {'Notification' in window ? (
-            <Switch
-              title="Notify me when a live project needs input"
-              detail="Browser notifications work while Relay is open."
-              value={alerts}
-              change={async (next) => {
-                try {
-                  if (next && (await Notification.requestPermission()) !== 'granted') {
-                    setNotice('Browser notifications are disabled for this site.')
-                    return
-                  }
-                  setAlerts(next)
-                  setNotice('')
-                  localStorage.setItem('relay:alerts', next ? 'on' : 'off')
-                } catch {
-                  setNotice('This browser could not enable notifications.')
-                }
-              }}
-            />
-          ) : (
-            <p>Browser notifications are unavailable here. The inbox still collects decisions.</p>
-          )}
-          {notice && <p>{notice}</p>}
+          <NotificationSettings />
           <h4>Data storage</h4>
           <p>
             Project history, task details and agent instructions stay in your local Relay database.

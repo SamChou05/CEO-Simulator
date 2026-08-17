@@ -66,6 +66,11 @@ test('permission details stay complete, keyboard-scrollable and tied to the orig
     '+ <img src=x> [unchanged](https://example.invalid)',
     '+ end of file',
   ].join('\n')
+  // A native keyboard animation can resume after a synchronous scrollTop = 0.
+  // Check the focused region again after the browser has painted that reset.
+  const afterPaint = () =>
+    page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+  const offset = () => details.evaluate((el) => el.scrollTop)
   const fits = async () => {
     assert.ok(
       await page
@@ -110,15 +115,25 @@ test('permission details stay complete, keyboard-scrollable and tied to the orig
     await button('Expand').focus()
     await page.keyboard.press('Tab')
     assert.ok(await details.evaluate((el) => el === document.activeElement))
-    await details.press('PageDown')
-    await page.waitForFunction(() => document.querySelector('pre').scrollTop > 0)
-    await details.press('End')
-    await page.waitForFunction(() => {
-      const el = document.querySelector('pre')
-      return el.scrollTop + el.clientHeight >= el.scrollHeight - 1
-    })
-    await details.press('Home')
-    await page.waitForFunction(() => document.querySelector('pre').scrollTop === 0)
+    // The focus must stay put without locator.press refocusing the region.
+    for (const [down, up] of [
+      ['PageDown', 'PageUp'],
+      ['Space', 'Shift+Space'],
+      ['ArrowDown', 'ArrowUp'],
+    ]) {
+      await page.keyboard.press(down)
+      assert.ok((await offset()) > 0)
+      await page.keyboard.press(up)
+      assert.equal(await offset(), 0)
+    }
+    await page.keyboard.press('PageDown')
+    await page.keyboard.press('End')
+    assert.ok(await details.evaluate((el) => el.scrollTop + el.clientHeight >= el.scrollHeight - 1))
+    await page.keyboard.press('Home')
+    assert.equal(await offset(), 0)
+    await afterPaint()
+    assert.equal(await offset(), 0)
+    assert.ok(await details.evaluate((el) => el === document.activeElement))
     await button('Expand').press('Enter')
     assert.ok(await details.evaluate((el) => el.scrollHeight <= el.clientHeight + 1))
     await show()
@@ -130,10 +145,21 @@ test('permission details stay complete, keyboard-scrollable and tied to the orig
         return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
       }),
     )
+    await details.press('PageDown')
+    const position = await offset()
+    assert.ok(position > 0)
+    await show()
+    assert.equal(await offset(), position)
+    assert.ok(await details.evaluate((el) => el === document.activeElement))
+    await button('Allow once').focus()
     issue.reason += '\n+ replacement'
     await show()
     assert.ok(!(await button('Allow once').evaluate((el) => el === document.activeElement)))
-    assert.equal(await details.evaluate((el) => el.scrollTop), 0)
+    assert.equal(await offset(), 0)
+    assert.equal(await page.locator('.modal').evaluate((el) => el.scrollTop), 0)
+    await afterPaint()
+    assert.ok(await page.locator('.permission-origin').evaluate((el) => el === document.activeElement))
+    assert.equal(await offset(), 0)
     assert.equal(await page.locator('.modal').evaluate((el) => el.scrollTop), 0)
   }
   issue.requestActor = { name: worker.name, role: worker.role, project: p.name, checkout: worker.cwd }
