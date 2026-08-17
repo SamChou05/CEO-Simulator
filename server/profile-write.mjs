@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { requestDigest as signature } from './request-digest.mjs'
 import { revokeLead } from './delegation-policy.mjs'
 import { matchesDefaults } from './project-defaults.mjs'
 import { saveDraft } from './runtime-writes.mjs'
@@ -21,19 +21,6 @@ export const isProfileWrite = (type) => actions.has(type)
 // especially a different source reply. Hash names and instructions instead
 // of duplicating them in the receipt log.
 const pending = new WeakMap()
-function signature(a) {
-  const data = JSON.stringify(a, (_, value) =>
-    value && typeof value === 'object' && !Array.isArray(value)
-      ? Object.fromEntries(
-          Object.keys(value)
-            .sort()
-            .map((k) => [k, value[k]]),
-        )
-      : value,
-  )
-  return createHash('sha256').update(data).digest('hex')
-}
-
 export function trackProfileWrite(run, a) {
   if (isProfileWrite(a.type)) pending.set(run, signature(a))
 }

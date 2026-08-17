@@ -71,6 +71,7 @@ export function answerLocally(c, live, worker, issue, a, answer, batch) {
     i.closed = answer
     if (t?.status === 'blocked' && !openIssue(p, worker.id)) t.status = 'working'
     log(worker.id, 'decision', 'Resolved “' + short(i.title) + '”', i.id, answer)
+    return batch?.progress
   })
 }
 
@@ -104,7 +105,7 @@ function eligible(project, issue, title) {
   return !!issue.task && !owner.run
 }
 
-export function resolveGroup(project, { ids, title, answer }, resolve) {
+export function resolveGroup(project, { ids, title, answer, key }, resolve) {
   if (
     !Array.isArray(ids) ||
     ids.length < 2 ||
@@ -124,19 +125,24 @@ export function resolveGroup(project, { ids, title, answer }, resolve) {
   // Validate the complete selection before the first reply. The provider
   // cannot atomically commit several responses, so record each success and
   // identify exactly what is left if the connection is lost part way through.
+  const progress = (count) => ({
+    resolved: ids.slice(0, count),
+    remaining: ids.slice(count),
+    ...(count < ids.length && {
+      error: 'Delivery stopped. Check the connection and review unanswered questions before retrying.',
+    }),
+  })
+  // Save each successful prefix under the original key in the very same
+  // write as that decision. A restart between replies can replay the exact
+  // durable subset without sending any of the remaining answers.
   const batch = {}
-  const resolved = []
-  for (const issue of issues) {
+  for (const [index, issue] of issues.entries()) {
+    batch.progress = progress(index + 1)
     try {
-      resolve(issue, { answer }, batch)
-      resolved.push(issue.id)
+      resolve(issue, { answer, key }, batch)
     } catch {
-      return {
-        resolved,
-        remaining: ids.slice(resolved.length),
-        error: 'Delivery stopped. Check the connection and review unanswered questions before retrying.',
-      }
+      return progress(index)
     }
   }
-  return { resolved, remaining: [] }
+  return batch.progress
 }

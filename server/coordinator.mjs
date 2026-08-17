@@ -4,7 +4,7 @@ import { recoverResult, reviewRecovery } from './recovery/reconcile.mjs'
 import { saveDispatch } from './turn-write.mjs'
 import { RuntimeWrites } from './runtime-writes.mjs'
 import { questionSource, sameQuestionSource } from './message-source.mjs'
-import { recordPeer, reservePeerSteer } from './peer-command.mjs'
+import { checkMessageReplay, manualMessage, recordPeer, reservePeerSteer } from './peer-command.mjs'
 import { answerPeerQuestion } from './peer-question.mjs'
 import { saveFinding } from './context-tools.mjs'
 import { forkAtReply } from './fork-point.mjs'
@@ -511,7 +511,7 @@ export class Coordinator {
     }
     // m.attempt belongs to the recipient and can change on delivery retries.
     if (asking?.task && asking.run) m.senderAttempt = asking.run
-    if (ticket && !source && kind !== 'question' && !a.defer) m.peerSent = true
+    if (ticket && !createdByUser && !source && kind !== 'question' && !a.defer) m.peerSent = true
     if (a.defer) m.defer = true
     tagUsageMessage(p, m)
     recordPeer(this, p, ticket, {
@@ -1273,7 +1273,7 @@ export class Coordinator {
     if (t?.status === 'blocked' && !openIssue(p, w.id)) t.status = 'working'
     // Codex has already accepted this answer. Keep the receipt and hold
     // further dispatch on a write failure, even for a single permission.
-    if (a.key) p.calls['action:' + a.key.trim()] = {}
+    if (a.key) p.calls['action:' + a.key.trim()] = { result: batch?.progress }
     this.activity(p, w.id, 'decision', 'Resolved “' + short(i.title) + '”', i.id, answer)
     // The primary response is already accepted. Fan out to
     // exact live duplicates only. A lost duplicate must not reopen consent.
@@ -1623,21 +1623,29 @@ export class Coordinator {
         return t.id
       }
       case 'recheck': {
-        const t = task(p, a.task)
-        check(t.codeDeps?.length && t.status === 'waiting', 'Choose an assignment waiting for code.')
-        delete t.waitReason
-        this.save(p)
+        const result = writeQueue(this, p, a, (draft) => {
+          const t = task(draft, a.task)
+          check(t.codeDeps?.length && t.status === 'waiting', 'Choose an assignment waiting for code.')
+          delete t.waitReason
+          return t.id
+        })
         this.pump(p)
-        return t.id
+        return result
       }
       case 'prioritize':
       case 'moveQueued': {
-        const moved = moveQueued(p, a)
-        if (!moved) return
-        const { selected: t, position } = moved
-        const where = position === 1 ? 'the front of the queue' : 'queue position ' + position
-        this.log(p, t.worker, 'task', 'Moved “' + short(t.title) + '” to ' + where, t.id)
-        this.pump(p)
+        let moved
+        writeQueue(this, p, a, (draft, log, onCommit) => {
+          moved = moveQueued(draft, a)
+          if (!moved) return
+          const { selected: t, position } = moved
+          const where = position === 1 ? 'the front of the queue' : 'queue position ' + position
+          log(t.worker, 'task', 'Moved “' + short(t.title) + '” to ' + where, t.id)
+          onCommit((original) => {
+            p.tasks = draft.tasks.map(original)
+          })
+        })
+        if (moved) this.pump(p)
         return
       }
       case 'chat': {
@@ -1675,11 +1683,13 @@ export class Coordinator {
         return this.updateTask(p, a)
       }
       case 'message':
-        return this.post(p, a, a.from ? this.pick(p, a.from).id : undefined, true)
+        return this.post(p, a, a.from ? this.pick(p, a.from).id : undefined, true, manualMessage(a))
       case 'dismissDeferred': {
-        const m = dismissDeferred(p, a.id)
-        this.log(p, m.to, 'message', 'Dismissed a deferred ' + m.kind, m.id)
-        return m.id
+        return writeQueue(this, p, a, (draft, log) => {
+          const m = dismissDeferred(draft, a.id)
+          log(m.to, 'message', 'Dismissed a deferred ' + m.kind, m.id)
+          return m.id
+        })
       }
       case 'ack': {
         const m = check(
@@ -1692,20 +1702,15 @@ export class Coordinator {
             { kind: 'message', to: m.from, text: a.result, replyTo: a.id, key: a.key },
             m.to,
             true,
+            manualMessage(a),
           )
-        this.ack(p, m.to, m.id, a.result, true)
+        this.ack(p, m.to, m.id, a.result, true, manualMessage(a))
         this.pump(p)
         return m.id
       }
       case 'resolveGroup': {
         const result = resolveGroup(p, a, (issue, reply, batch) => this.resolve(p, issue, reply, batch))
-        if (result.resolved.length) {
-          // Already delivered answers cannot be withdrawn if the batch
-          // receipt fails to save. Keep the exact resolved and pending sets.
-          p.calls['action:' + a.key.trim()] = { result }
-          this.observe(p)
-          this.pump(p)
-        }
+        if (result.resolved.length) this.pump(p)
         return result
       }
       case 'resolve': {
@@ -1789,6 +1794,7 @@ export class Coordinator {
     }
     if (!sync && p.calls[op]) {
       checkProfileReplay(a, p.calls[op])
+      checkMessageReplay(a, p.calls[op])
       check(!p.calls[op].updateRequest, 'This request key already belongs to a team update.')
       check(!p.calls[op].recoveryRequest, 'This request key already belongs to a recovered result.')
       check(!p.calls[op].scheduleRequest, 'This request key already belongs to a scheduled review.')

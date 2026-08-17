@@ -10,7 +10,7 @@ export function writeQueue(c, p, a, change) {
   const rows = new Map()
   const copy = (row) => {
     const next = { ...row }
-    rows.set(row, next)
+    rows.set(next, row)
     return next
   }
   const draft = {
@@ -36,7 +36,7 @@ export function writeQueue(c, p, a, change) {
   saveDraft(c, p, draft, events)
 
   // Preserve identities held by in-flight turns and provider requests.
-  for (const [row, next] of rows) {
+  for (const [next, row] of rows) {
     for (const key of Object.keys(row)) if (!Object.hasOwn(next, key)) delete row[key]
     Object.assign(row, next)
   }
@@ -44,7 +44,8 @@ export function writeQueue(c, p, a, change) {
   else delete p.peerGuards
   p.events = draft.events
   if (op) p.calls[op] = draft.calls[op]
-  for (const commit of publish) commit()
+  // A reordered queue publishes its original rows in the new order.
+  for (const commit of publish) commit((row) => rows.get(row))
   c.changed()
   return result
 }

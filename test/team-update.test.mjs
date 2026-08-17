@@ -248,7 +248,7 @@ test('a returned copy ID cannot masquerade as the receipt for a single send', as
   await assert.rejects(f.send({ key }), /request key/)
 })
 
-test('a single send saved before its receipt keeps its request key across restart', async (t) => {
+test('a rejected send leaves no message, while legacy sends without receipts keep their request key across restart', async (t) => {
   const f = fixture(t)
   const { key } = f.request
   const message = { key, to: 'w1', kind: 'message', text: 'One teammate only', defer: true }
@@ -256,6 +256,14 @@ test('a single send saved before its receipt keeps its request key across restar
    WHEN instr(NEW.data, '"action:${key}"') > 0
    BEGIN SELECT RAISE(ABORT,'receipt unavailable'); END`)
   await assert.rejects(f.act('message', message), /receipt unavailable/)
+  f.reopen()
+  assert.deepEqual(f.p.messages, [])
+  assert.equal(f.p.calls['action:' + key], undefined)
+  // Older releases could save the message before writing the receipt.
+  // Re-create that stored state without relying on a partial commit.
+  assert.equal(await f.act('message', message), key)
+  delete f.p.calls['action:' + key]
+  f.db.save(f.p)
   f.reopen()
   assert.equal(f.p.calls['action:' + key], undefined)
   await assert.rejects(f.send(), /request key/)
