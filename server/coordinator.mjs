@@ -6,6 +6,7 @@ import { RuntimeWrites } from './runtime-writes.mjs'
 import { questionSource, sameQuestionSource } from './message-source.mjs'
 import { recordPeer, reservePeerSteer } from './peer-command.mjs'
 import { saveFinding } from './context-tools.mjs'
+import { forkAtReply } from './fork-point.mjs'
 import { QuestionTurns } from './question-turns.mjs'
 import { directSteer, recoverSteers, replaySteer } from './direct-steer.mjs'
 import { brief, briefReceipt, updateBrief } from './project-brief.mjs'
@@ -1491,6 +1492,7 @@ export class Coordinator {
     const fields = workerFields(p, a, this.modelCatalog())
     check(!this.preparing.get(p)?.has(fields.name.toLowerCase()), 'This worktree is already being prepared')
     check(!a.fork || !a.importId, 'Choose either fork or import')
+    if (a.forkPoint !== undefined) return forkAtReply(this, p, a, fields)
     if (!a.fork && !a.importId && !p.demo && (a.isolated ?? p.isolated))
       return (await this.isolatedWorker(p, a)).id
     let extra = {}
