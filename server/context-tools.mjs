@@ -3,6 +3,7 @@ import { rememberDelegates } from './delegation-target.mjs'
 import { assignmentVersion } from './assignment-version.mjs'
 import { toolResult } from './codex.mjs'
 import { addChat } from './conversation.mjs'
+import { writeQueue } from './queue-write.mjs'
 import { id } from './store.mjs'
 import { required } from './validation.mjs'
 
@@ -79,26 +80,41 @@ export function requestContext(c, p, w, q, request) {
 export function saveFinding(c, p, w, a, ticket) {
   const text = required(a.text)
   const at = Date.now()
+  const worker = { ...w, chat: [...w.chat] }
   const note = {
     id: id(),
     worker: w.id,
     text,
     at,
     revision: 1,
-    source: addChat(w, 'agent', text, id(), at),
+    source: addChat(worker, 'agent', text, id(), at),
     sourceAt: at,
     sourceRole: 'agent',
     sourceDigest: createHash('sha256').update(JSON.stringify(text)).digest('hex'),
   }
-  p.notes.unshift(note)
   const result = { id: note.id }
-  if (ticket)
-    p.calls[ticket.op] = {
-      signature: ticket.signature,
-      response: toolResult(result),
-      note: note.id,
-      revision: 1,
+  // A failed tool call must not leave a finding in a future turn or
+  // convert a retry into a false success. Publish all three rows together.
+  return writeQueue(c, p, {}, (draft, log, onCommit) => {
+    draft.workers = p.workers.map((row) => (row === w ? worker : row))
+    draft.notes = [note, ...p.notes]
+    if (ticket) {
+      const receipt = {
+        signature: ticket.signature,
+        response: toolResult(result),
+        note: note.id,
+        revision: 1,
+      }
+      draft.calls = { ...p.calls, [ticket.op]: receipt }
+      onCommit(() => {
+        p.calls[ticket.op] = receipt
+      })
     }
-  c.log(p, w.id, 'note', 'Saved a finding', note.id, note.text)
-  return result
+    log(w.id, 'note', 'Saved a finding', note.id, note.text)
+    onCommit(() => {
+      p.notes.unshift(note)
+      w.chat = worker.chat
+    })
+    return result
+  })
 }
