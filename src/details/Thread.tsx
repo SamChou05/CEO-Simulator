@@ -4,6 +4,7 @@ import {
   ArchiveRestore,
   ArrowRight,
   ArrowUp,
+  SquareSlash,
   BookmarkPlus,
   Check,
   ChevronRight,
@@ -47,7 +48,8 @@ import type { Worker, Task, Panel, Log, Project, Snapshot } from '../types'
 import type { UsageSnapshot } from '../usage/Usage'
 import { usePanel } from './context'
 import { Rich, Head } from './Panel'
-import { WorkerGoal } from './WorkerGoal'
+import { WorkerGoal, type OpenGoal } from './WorkerGoal'
+import { useThreadCommands } from './ThreadCommands'
 import { date, time, kinds } from './format'
 import { active, done, TaskRow, Delegation } from './TaskRows'
 import { Queue } from './Queue'
@@ -179,6 +181,18 @@ export function Thread({ w }: { w: Worker }) {
         ? 'Agent queue paused.'
         : 'Project queue paused.'
       : offline
+  const goal = useRef<OpenGoal>(null)
+  const commands = useThreadCommands(text, draft.intentKey, !retry && !w.archived, (name, argument) => {
+    if (busy || foreground === false) return
+    draft.localCommand(() => {
+      if (name === 'goal') return goal.current?.(argument) ?? false
+      if (name === 'task' || name === 'message') open({ kind: name, worker: w.id })
+      else if (name === 'profile') open({ kind: 'worker', id: w.id })
+      else if (name === 'queue' || name === 'activity') setTab(name === 'queue' ? 'Tasks' : 'Activity')
+      else open({ kind: name })
+      return true
+    })
+  })
   const retryLabel = retry === 'steer' ? 'steering message' : position ? 'queued task' : 'assignment'
   const inbox = p.messages.filter((m) => m.to === w.id || m.from === w.id)
   const byMessage = new Map(inbox.map((m) => [m.id, m]))
@@ -309,6 +323,7 @@ export function Thread({ w }: { w: Worker }) {
     return 'Give ' + w.name + ' an assignment…'
   }
   const send = () => {
+    if (commands.active) return commands.select()
     if (busy || !text.trim() || unavailable) return
     const intent = draft.submit()
     if (!intent) return
@@ -461,7 +476,7 @@ export function Thread({ w }: { w: Worker }) {
           {warning}
         </div>
       )}
-      <WorkerGoal worker={w} />
+      <WorkerGoal worker={w} opener={goal} />
       <div className="rd-tabs rd-thread-tabs">
         {tabs.map((item) => (
           <button key={item} aria-pressed={tab === item} onClick={() => setTab(item)}>
@@ -916,12 +931,15 @@ export function Thread({ w }: { w: Worker }) {
             </div>
           )}
           <form
+            className="rd-command-host"
             onSubmit={(e) => {
               e.preventDefault()
               send()
             }}
           >
+            {commands.list}
             <textarea
+              {...commands.input}
               ref={composer}
               autoFocus={
                 panel.focusComposer &&
@@ -936,8 +954,12 @@ export function Thread({ w }: { w: Worker }) {
               rows={2}
               placeholder={composerHint()}
               value={text}
-              onChange={(e) => setText(e.target.value)}
+              onChange={(e) => {
+                commands.edited()
+                setText(e.target.value)
+              }}
               onKeyDown={(e) => {
+                if (commands.onKeyDown(e)) return
                 if (
                   e.key === 'Enter' &&
                   !e.shiftKey &&
@@ -962,6 +984,22 @@ export function Thread({ w }: { w: Worker }) {
               <button type="button" className="rd-icon" onClick={compose} title="Send to a teammate">
                 <Network size={17} />
               </button>
+              {!text && (
+                <button
+                  type="button"
+                  title="Thread commands (/)"
+                  aria-label="Thread commands"
+                  className="rd-icon"
+                  disabled={busy}
+                  onClick={() => {
+                    commands.edited()
+                    setText('/')
+                    composer.current?.focus()
+                  }}
+                >
+                  <SquareSlash size={16} />
+                </button>
+              )}
               <span className="rd-fill rd-muted rd-ellipsis">
                 {text
                   ? temporary
@@ -986,19 +1024,37 @@ export function Thread({ w }: { w: Worker }) {
               )}
               <button
                 type="submit"
-                className="rd-primary rd-send"
-                title={sendLabel + (modSend ? ' (⌘ / Ctrl + Enter)' : ' (Enter)')}
-                aria-label="Send"
-                aria-description={
-                  queueHint && !retry
-                    ? sendLabel + '. ' + queueHint
-                    : sendLabel === 'Send'
-                      ? undefined
-                      : sendLabel
+                // A held key must not submit a replacement draft from another tab.
+                key={
+                  commands.active
+                    ? JSON.stringify(['command', commands.selected, draft.intentKey])
+                    : 'send:' + draft.intentKey
                 }
-                disabled={!text.trim() || busy || unavailable}
+                className="rd-primary rd-send"
+                title={
+                  commands.active
+                    ? 'Open command (Enter)'
+                    : sendLabel + (modSend ? ' (⌘ / Ctrl + Enter)' : ' (Enter)')
+                }
+                aria-label={commands.active ? 'Open command' : 'Send'}
+                aria-description={
+                  commands.active
+                    ? 'Opens a local control without sending a message.'
+                    : queueHint && !retry
+                      ? sendLabel + '. ' + queueHint
+                      : sendLabel === 'Send'
+                        ? undefined
+                        : sendLabel
+                }
+                disabled={!text.trim() || busy || (!commands.active && unavailable)}
               >
-                {queueLabel || queueHint ? <ListPlus size={18} /> : <ArrowUp size={18} />}
+                {commands.active ? (
+                  <ChevronRight size={18} />
+                ) : queueLabel || queueHint ? (
+                  <ListPlus size={18} />
+                ) : (
+                  <ArrowUp size={18} />
+                )}
               </button>
             </div>
           </form>
