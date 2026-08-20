@@ -4,6 +4,7 @@ export type TurnSettings = { model?: string; effort?: string }
 export type WorkerGoal = import('../server/worker-goals.mjs').WorkerGoal
 export type Worker = {
   forkPoint?: { worker: string; turn: string; item: string; digest: string; at: number }
+  profileRevision?: number
   scheduleVersion?: string
   receiveDelegation?: boolean
   queuePaused?: boolean

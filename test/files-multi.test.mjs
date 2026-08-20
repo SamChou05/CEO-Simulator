@@ -137,6 +137,11 @@ test('multi-file task excerpts stay in one checkout and validate the reviewed co
   }
 
   const identity = async (worker) => (await filesAction(project, { type: 'listFiles', worker })).checkoutId
+  async function openFirstFile() {
+    await click('src')
+    await click(one)
+  }
+  await openFirstFile()
   await click('Line 1')
   await click('New task')
   assert.deepEqual(await draft(), {
@@ -170,6 +175,7 @@ test('multi-file task excerpts stay in one checkout and validate the reviewed co
   assert.ok(await button('Add excerpt').isDisabled())
 
   await page.getByLabel('Checkout').selectOption('solo')
+  await openFirstFile()
   await page.getByText('alpha', { exact: true }).waitFor()
   assert.equal(await button('Review excerpts').count(), 0)
   // A comma in the path would represent two distinct entries in Relay's file scope.
@@ -241,6 +247,7 @@ test('multi-file task excerpts stay in one checkout and validate the reviewed co
   // Leaving the checkout during a draft check must cancel that handoff.
   await holdRead('New task from excerpts')
   await page.getByLabel('Checkout').selectOption('')
+  await openFirstFile()
   await page.getByText('one', { exact: true }).waitFor()
   await page.evaluate(() => window.release())
   await click('Line 1')

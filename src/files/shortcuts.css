@@ -1,0 +1,87 @@
+.files-intro > svg {
+  color: var(--accent);
+  background: var(--tint);
+  box-sizing: content-box;
+  padding: 12px;
+  border-radius: 14px;
+}
+.files-intro strong {
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 600;
+}
+.files-quick {
+  max-height: 34%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin-inline: 8px;
+}
+.files-quick section {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 5px;
+  margin-bottom: 5px;
+}
+.files-quick h3,
+.files-quick section > div,
+.files-quick .files-jump {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.files-quick h3 {
+  margin: 0;
+  padding: 5px 9px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--secondary);
+}
+.files-quick h3 small {
+  margin-left: auto;
+}
+.files-quick .files-jump {
+  flex: 1;
+  min-width: 0;
+  min-height: 30px;
+  padding: 5px 9px;
+  border-radius: 7px;
+  color: var(--text);
+  font-size: 12.5px;
+  text-align: left;
+}
+.files-quick .files-jump > * {
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.files-quick small {
+  color: var(--secondary);
+  font-size: 11px;
+}
+.files-quick .files-jump small {
+  max-width: 43%;
+}
+.files-quick .files-jump:enabled:hover {
+  background: var(--hover);
+}
+.files-quick .files-jump[aria-current],
+.files-view .files-pin[aria-pressed='true'] {
+  color: var(--active);
+  background: var(--tint);
+}
+.files-view .files-pin,
+.files-quick .icon-btn {
+  flex: none;
+  width: 27px;
+  height: 27px;
+}
+@media (max-width: 740px) {
+  .files-quick .files-jump,
+  .files-quick .icon-btn,
+  .files-view .files-pin {
+    min-height: 34px;
+  }
+  .files-quick .icon-btn,
+  .files-view .files-pin {
+    width: 34px;
+  }
+}

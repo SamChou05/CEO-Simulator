@@ -7,7 +7,6 @@ import {
   ClipboardList,
   Clock3,
   GitBranch,
-  Network,
   Pencil,
   Play,
   RefreshCw,
@@ -25,10 +24,10 @@ import { AttemptHistory } from '../TaskEvidence'
 import { Proposal } from './Proposal'
 import { Reference } from './Reference'
 import { TaskChecks } from '../checks/TaskChecks'
-import { deliveryLabel } from '../messageDelivery'
+import { TaskCorrespondence } from './TaskCorrespondence'
 import { useTaskDraft } from '../useTaskDraft'
 import { delegatedWait } from '../attention/delegatedWait.mjs'
-import { by as byId, label as name } from '../model'
+import { by as byId } from '../model'
 import { gateAction, workGate } from '../attention/workGate.mjs'
 import { usePanel } from './context'
 import { Rich, Head, Block, Missing } from './Panel'
@@ -219,7 +218,7 @@ export function TaskPanel() {
         }
       />
       <div className="rd-body">
-        <div className="rd-inline rd-space">
+        <div className="rd-inline rd-space rd-wrap">
           <OpenWorker id={t.worker} />
           <Status task={t} />
         </div>
@@ -400,17 +399,7 @@ export function TaskPanel() {
             Hand off result
           </button>
         )}
-        {p.messages
-          .filter((m) => m.task === t.id && m.kind === 'handoff')
-          .map((m) => (
-            <button className="rd-row" key={m.id} onClick={() => open({ kind: 'message', id: m.id })}>
-              <Network size={15} />
-              <span className="rd-fill">
-                Handoff to {name(p, m.to)} · {deliveryLabel(m)}
-              </span>
-              <ChevronRight size={14} />
-            </button>
-          ))}
+        <TaskCorrespondence task={t} />
         {stopping && (
           <div className="rd-box" role="status">
             {stopIssue ? (

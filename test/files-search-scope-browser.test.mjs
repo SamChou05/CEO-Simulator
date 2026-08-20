@@ -235,7 +235,11 @@ async function checkout(t, contents) {
       assert.doesNotMatch(await page.locator('.files-view').textContent(), marker)
     }
   }
-  await page.locator('.files-code').waitFor({ state: 'attached' })
+  await button('entry.ts').waitFor()
+  assert.equal(
+    fixture.replies.some((reply) => reply.path),
+    false,
+  )
   await page.locator('.files-heading').getByText('main').waitFor({ state: 'attached' })
   return { ...fixture, button, click, field, branch, blocked, cwd }
 }
@@ -282,6 +286,10 @@ test('an unchanged search hit cannot open another repository at the same path', 
   await blocked(/replacement-only/)
   assert.equal(await button('New task').and(page.locator(':enabled')).count(), 0)
   await click('Refresh files')
+  await click('Files')
+  await button('entry.ts').waitFor()
+  assert.doesNotMatch(JSON.stringify(fixture.replies), /replacement-only/)
+  await click('entry.ts')
   await page.getByText('replacement-only', { exact: true }).waitFor()
   await click('Line 1')
   await click('New task')
@@ -299,6 +307,7 @@ test('changing branches with identical bytes blocks direct drafts, Add and revie
   if (!fixture) return
   const { page, button, click, branch, blocked, errors } = fixture
   await page.setViewportSize({ width: 1200, height: 820 })
+  await click('entry.ts')
   for (const [name, action] of [
     ['other', 'New task'],
     ['third', 'Add excerpt'],
@@ -310,6 +319,7 @@ test('changing branches with identical bytes blocks direct drafts, Add and revie
     await click('Refresh files')
     await page.locator('.files-heading').getByText(name).waitFor()
     assert.equal(await button('Review excerpts').count(), 0)
+    await click('entry.ts')
   }
   // The checkout may also change while the browser computes the line digest.
   await click('Line 1')
@@ -329,6 +339,7 @@ test('changing branches with identical bytes blocks direct drafts, Add and revie
   await page.evaluate(() => window.releaseDigest())
   await blocked()
   await click('Refresh files')
+  await click('entry.ts')
   await click('Line 1')
   await click('Add excerpt')
   await button('Review excerpts').waitFor()
@@ -342,5 +353,66 @@ test('changing branches with identical bytes blocks direct drafts, Add and revie
   await click('Refresh files')
   await page.locator('.files-heading').getByText('final').waitFor()
   assert.equal(await button('Review excerpts').count(), 0)
+  assert.deepEqual(errors, [])
+})
+
+test('a pinned file uses the current checkout and the same evidence and privacy checks', async (t) => {
+  const fixture = await checkout(t, 'original source\n')
+  if (!fixture) return
+  const { page, button, click, cwd, replies, errors } = fixture
+  await page.setViewportSize({ width: 1200, height: 820 })
+  await click('entry.ts')
+  await click('Pin file')
+  const pin = button('Open pinned file entry.ts')
+  await pin.waitFor()
+  assert.equal(replies.filter((reply) => reply.path).length, 1)
+  writeFileSync(join(cwd, 'entry.ts'), 'reviewed excerpt\n')
+  await pin.click()
+  await page.getByText('reviewed excerpt', { exact: true }).waitFor()
+  await click('Line 1')
+  await click('New task')
+  await page.waitForFunction(() => window.drafts.length === 1)
+  const draft = await page.evaluate(() => window.drafts.shift())
+  assert.equal(draft.evidenceKind, 'files')
+  assert.equal(draft.fileEvidence.checkoutId, replies[0].checkoutId)
+  assert.equal(draft.contextDraft, 'Source excerpt from entry.ts#L1\n~~~\nreviewed excerpt\n~~~')
+
+  const secret = 'ghp_' + 'x'.repeat(36)
+  writeFileSync(join(cwd, 'entry.ts'), secret)
+  await click('New task')
+  await page.getByText(/file changed or is unavailable/i).waitFor()
+  assert.deepEqual(await page.evaluate(() => window.drafts), [])
+  await pin.click()
+  await page.getByText(/private files are unavailable/i).waitFor()
+  assert.equal(await button('New task').count(), 0)
+  assert.ok(!JSON.stringify(replies).includes(secret))
+  const stored = await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))
+  assert.doesNotMatch(stored, /reviewed excerpt|original source|ghp_/)
+  assert.ok(!stored.includes(cwd))
+  writeFileSync(join(cwd, '.gitignore'), 'entry.ts\n')
+  await click('Refresh files')
+  await pin.waitFor()
+  assert.ok(await pin.isDisabled())
+  await click('Unpin entry.ts')
+  assert.equal(await pin.count(), 0)
+  assert.deepEqual(errors, [])
+})
+
+test('a checked search discovery can be pinned before refreshing the file tree', async (t) => {
+  const fixture = await checkout(t, 'existing file\n')
+  if (!fixture) return
+  const { page, click, field, cwd, errors } = fixture
+  await page.setViewportSize({ width: 1200, height: 820 })
+  writeFileSync(join(cwd, 'new.ts'), 'discover me\n')
+  await click('Search')
+  await field.fill('discover me')
+  await field.press('Enter')
+  await click('new.ts, line 1')
+  await click('Pin file')
+  await click('Files')
+  await click('entry.ts')
+  await page.getByText('existing file', { exact: true }).waitFor()
+  await click('Open pinned file new.ts')
+  await page.getByRole('region', { name: 'Source code' }).getByText('discover me', { exact: true }).waitFor()
   assert.deepEqual(errors, [])
 })

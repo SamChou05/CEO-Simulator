@@ -1,0 +1,32 @@
+.rd .rd-correspondent .rd-inline {
+  justify-content: space-between;
+  row-gap: 2px;
+}
+
+.rd .rd-correspondent .rd-name {
+  display: inline-flex;
+  gap: 4px;
+  max-width: 100%;
+}
+
+.rd .rd-correspondent bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rd .rd-correspondence .rd-exchange {
+  border-top: 1px solid var(--rd-line);
+  padding-block: 3px;
+}
+
+.rd .rd-correspondence .rd-correspondent {
+  border: 0;
+  background: transparent;
+  padding: 8px 5px;
+}
+
+.rd .rd-correspondent .rd-ellipsis {
+  margin-block: 2px;
+  font-weight: 430;
+}
