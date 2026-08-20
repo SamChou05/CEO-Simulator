@@ -4,6 +4,7 @@ import type { Project } from '../types'
 import { instantiate, type Plan } from './plan'
 import { measureFooter } from './measureFooter'
 import { maxWorkflowBytes, parseWorkflow, serializeWorkflow } from './workflowJson.mjs'
+import { importOwners, reviewOwners, type ImportOwner } from './importOwners.mjs'
 import ImportPreview from './ImportPreview'
 import './workflowEditor.css'
 
@@ -37,6 +38,7 @@ export default function WorkflowEditor({ p, plan, proposal, unavailable, back, a
   const [origin, setOrigin] = useState<Plan | undefined>(plan)
   const [text, setText] = useState(initial)
   const [preview, setPreview] = useState<Preview>()
+  const [choices, setChoices] = useState(() => new Map<string, ImportOwner>())
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [manualCopy, setManualCopy] = useState('')
@@ -44,28 +46,28 @@ export default function WorkflowEditor({ p, plan, proposal, unavailable, back, a
   const [busy, setBusy] = useState(false)
   const editor = useRef<HTMLTextAreaElement>(null)
   const picker = useRef<HTMLInputElement>(null)
+  const reviewButton = useRef<HTMLButtonElement>(null)
   const stale = origin !== plan
+  const active = importOwners(p)
+  const reviewed = reviewOwners(choices, active)
+  const workflow = stale ? undefined : preview?.workflow
+  const issue = workflow?.steps.findIndex((step) => reviewed.get(step.id)?.warning) ?? -1
   useLayoutEffect(() => {
-    if (!stale && !unavailable) return
-    // A removed owner picker or Apply button leaves Escape outside this editor.
-    if (document.activeElement === document.body) editor.current?.focus()
-  }, [stale, plan, unavailable])
+    if (reviewed !== choices) setChoices(reviewed)
+  }, [choices, reviewed])
+  useLayoutEffect(() => {
+    // Removing or disabling the focused picker or Apply button would let
+    // Escape close Missions without offering to keep the JSON edits.
+    if (document.activeElement !== document.body) return
+    if (reviewButton.current) reviewButton.current.focus()
+    else if (stale || unavailable || (workflow && !active.length)) editor.current?.focus()
+  }, [stale, plan, unavailable, workflow, issue, active.length])
   useLayoutEffect(() => {
     if (manualCopy) {
       editor.current?.focus()
       editor.current?.select()
     }
   }, [manualCopy])
-  const active = p.workers.filter((w) => !w.archived)
-  const workflow =
-    preview && !stale
-      ? {
-          goal: preview.workflow.goal,
-          steps: preview.workflow.steps.map((s) =>
-            active.some((w) => w.id === s.worker) ? s : { ...s, worker: '' },
-          ),
-        }
-      : undefined
 
   function change(value: string) {
     setText(value)
@@ -73,6 +75,7 @@ export default function WorkflowEditor({ p, plan, proposal, unavailable, back, a
     setNotice('')
     setDiscard(false)
     setPreview(undefined)
+    setChoices(new Map())
   }
   function leave() {
     if (manualCopy) {
@@ -81,16 +84,15 @@ export default function WorkflowEditor({ p, plan, proposal, unavailable, back, a
       editor.current?.focus()
       return
     }
-    if (text !== initial || preview?.workflow.steps.some((s) => s.worker)) setDiscard(true)
+    if (text !== initial || choices.size) setDiscard(true)
     else back()
   }
   async function read(file?: File) {
     if (!file) return
-    setPreview(undefined)
     setDiscard(false)
     setNotice('')
     if (file.size > maxWorkflowBytes) {
-      setError('File exceeds 1 MiB. Choose a smaller JSON file. The editor is unchanged.')
+      setError('File exceeds 1 MiB. Choose a smaller file. Your JSON and owner choices are unchanged.')
       return
     }
     setBusy(true)
@@ -99,7 +101,7 @@ export default function WorkflowEditor({ p, plan, proposal, unavailable, back, a
       change(contents.replace(/\r\n?/g, '\n'))
       setNotice('File opened. Preview it before replacing your draft.')
     } catch {
-      setError('Could not read this file. Try a UTF-8 JSON file or paste the text instead.')
+      setError('Could not read this file. Use UTF-8 JSON. Your JSON and owner choices are unchanged.')
     } finally {
       setBusy(false)
       editor.current?.focus()
@@ -156,10 +158,27 @@ export default function WorkflowEditor({ p, plan, proposal, unavailable, back, a
     }
   }
 
-  function assign(index: number, worker: string) {
-    if (!preview || !workflow) return
-    const steps = workflow.steps.map((s, i) => (i === index ? { ...s, worker } : s))
-    setPreview({ ...preview, workflow: { ...workflow, steps } })
+  function assign(stage: string, worker: string) {
+    const owner = active.find((w) => w.id === worker)
+    if (!workflow || (worker && !owner)) return
+    const next = new Map(reviewed)
+    if (owner) next.set(stage, owner)
+    else next.delete(stage)
+    setChoices(next)
+  }
+
+  function reviewStage() {
+    const control = editor.current
+      ?.closest('.ms-json')
+      ?.querySelector<HTMLElement>('.ms-json-owner-error :is(select:enabled, button)')
+    control?.focus({ preventScroll: true })
+    control?.scrollIntoView({ block: 'center' })
+  }
+
+  function applyPreview() {
+    if (!workflow || issue >= 0 || busy || discard || unavailable) return
+    const steps = workflow.steps.map((step) => ({ ...step, worker: reviewed.get(step.id)?.id ?? '' }))
+    if (apply(instantiate({ ...workflow, steps })) === false) setOrigin(undefined)
   }
 
   return (
@@ -266,7 +285,13 @@ export default function WorkflowEditor({ p, plan, proposal, unavailable, back, a
           </div>
         </div>
         {workflow && preview ? (
-          <ImportPreview workflow={workflow} owners={preview.owners} workers={active} assign={assign} />
+          <ImportPreview
+            workflow={workflow}
+            owners={preview.owners}
+            workers={active}
+            choices={reviewed}
+            assign={assign}
+          />
         ) : (
           <aside className="ms-side ms-json-guide">
             <h3>Import preview</h3>
@@ -332,22 +357,31 @@ export default function WorkflowEditor({ p, plan, proposal, unavailable, back, a
               <button
                 type="button"
                 className="btn primary"
-                disabled={busy || discard}
-                onClick={() => {
-                  if (apply(instantiate(workflow)) === false) setOrigin(undefined)
-                }}
+                disabled={busy || discard || issue >= 0}
+                onClick={applyPreview}
               >
                 Apply to draft
               </button>
-              <div className="ms-fill">
-                <strong>
-                  {workflow.steps.length} {workflow.steps.length === 1 ? 'stage' : 'stages'} ·{' '}
-                  {workflow.steps.filter((s) => !s.worker).length} unassigned
-                </strong>
-                <p className="ms-muted">
-                  Replaces the draft and clears its turn limit. Tasks start only on launch.
-                </p>
-              </div>
+              {issue >= 0 ? (
+                <div className="ms-fill">
+                  <p role="alert" className="ms-danger">
+                    An owner needs attention.
+                  </p>
+                  <button ref={reviewButton} type="button" className="ms-link" onClick={reviewStage}>
+                    Review stage {issue + 1}
+                  </button>
+                </div>
+              ) : (
+                <div className="ms-fill">
+                  <strong>
+                    {workflow.steps.length} {workflow.steps.length === 1 ? 'stage' : 'stages'} ·{' '}
+                    {workflow.steps.length - reviewed.size} unassigned
+                  </strong>
+                  <p className="ms-muted">
+                    Replaces the draft and clears its turn limit. Tasks start only on launch.
+                  </p>
+                </div>
+              )}
             </>
           ) : (
             <>

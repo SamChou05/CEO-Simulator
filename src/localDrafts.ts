@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState, useSyncExternalStore } from 'react'
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { newIntentKey } from './useIntentKey'
 
 // Keep stacked thread drawers and other tabs in sync. A storage error still
@@ -47,6 +47,7 @@ type ChatDraft = {
   text: string
   key: string
   mode: 'queue' | 'assign' | 'steer'
+  append?: true
   runKey?: string
   turn?: string
   submitted?: boolean
@@ -71,7 +72,14 @@ function parseDraft(raw: string): ChatDraft | undefined {
   }
 }
 
-type Target = Pick<ChatDraft, 'mode' | 'runKey' | 'turn'>
+type Target = Pick<ChatDraft, 'mode' | 'runKey' | 'turn' | 'append'>
+type Position = 'next' | 'last' | undefined
+
+// Appending is a normal assignment on the wire, even for older tabs.
+// Mark an explicit choice so it stays separate when a new turn starts.
+const placement = (target: Target): Position =>
+  target.mode === 'queue' ? 'next' : target.mode === 'assign' && target.append ? 'last' : undefined
+
 type Run = { key?: string; turn?: string }
 const identified = (value?: string) => typeof value === 'string' && !!value.trim()
 
@@ -80,12 +88,17 @@ export function useChatDraft(project: string, worker: string, run?: Run, demo = 
   const raw = useSyncExternalStore(subscribe, () => read(storage))
   const saved = parseDraft(raw)
   const text = saved?.text ?? raw
-  const [queue, setQueue] = useState(() =>
-    saved ? saved.mode === 'queue' : read('relay:composeMode:' + project + ':' + worker) === 'queue',
-  )
-  const target = (next: boolean): Target =>
-    next ? { mode: 'queue' } : run ? { mode: 'steer', runKey: run.key, turn: run.turn } : { mode: 'assign' }
-  const current = target(queue)
+  const [position, setPosition] = useState<Position>(() => {
+    if (saved) return placement(saved)
+    if (read('relay:composeMode:' + project + ':' + worker) === 'queue') return 'next'
+  })
+  const beforeTyping = useRef(false)
+  const target = (order?: Position): Target => {
+    if (order === 'next') return { mode: 'queue' }
+    if (order === 'last') return { mode: 'assign', append: true }
+    return run ? { mode: 'steer', runKey: run.key, turn: run.turn } : { mode: 'assign' }
+  }
+  const current = target(position)
   const sameRun = saved?.mode === 'steer' && identified(saved.runKey) && saved.runKey === run?.key
   // Replays use the original request, including older receipts without a run
   // key. A real steering request must always carry its original turn.
@@ -93,7 +106,13 @@ export function useChatDraft(project: string, worker: string, run?: Run, demo = 
   const differentTurn =
     saved?.mode === 'steer' && (!sameRun || (saved.turn !== undefined && saved.turn !== run?.turn))
   const changed =
-    !!text && !retry && (!saved || saved.submitted === true || saved.mode !== current.mode || differentTurn)
+    !!text &&
+    !retry &&
+    (!saved ||
+      saved.submitted === true ||
+      saved.mode !== current.mode ||
+      saved.append !== current.append ||
+      differentTurn)
 
   function update(value: string, scope: Target) {
     write(storage, value ? encode({ text: value, key: newIntentKey(), ...scope }) : '')
@@ -101,8 +120,8 @@ export function useChatDraft(project: string, worker: string, run?: Run, demo = 
   function edit(value: string) {
     // Typing, pasting or quoting a reply edits the text, never its target.
     // Treat legacy plain text like a steer with no known run until chosen.
-    const { mode, runKey, turn }: Target = saved ?? (text ? { mode: 'steer' } : current)
-    update(value, { mode, runKey, turn })
+    const { mode, runKey, turn, append }: Target = saved ?? (text ? { mode: 'steer' } : current)
+    update(value, { mode, runKey, turn, append })
   }
   useLayoutEffect(() => {
     // The run exists before its first turn ID. Pin only that run's first
@@ -115,13 +134,17 @@ export function useChatDraft(project: string, worker: string, run?: Run, demo = 
       read(storage) === raw
     )
       write(storage, encode({ ...saved, turn: run?.turn }))
-    if (queue && !run && !text) setQueue(false)
-  }, [raw, storage, run?.key, run?.turn, queue])
+    // Reset after work drains, except when a user has just chosen a queue
+    // position and the worker goes idle before the first keystroke.
+    if (text) beforeTyping.current = false
+    else if (!run && !beforeTyping.current) setPosition(undefined)
+  }, [raw, storage, run?.key, run?.turn])
 
-  function choose(next: boolean) {
+  function choose(order?: Position) {
     if (read(storage) !== raw || retry) return
-    setQueue(next)
-    if (text && (changed || next !== queue)) update(text, target(next))
+    beforeTyping.current = !!order && !text
+    setPosition(order)
+    if (text && (changed || order !== position)) update(text, target(order))
   }
   function submit() {
     // A different tab can edit or clear a draft before its storage event arrives.
@@ -140,7 +163,7 @@ export function useChatDraft(project: string, worker: string, run?: Run, demo = 
     submit,
     missingRun: !!run && !identified(run.key),
     turnChanged: differentTurn && identified(saved.runKey),
-    queueNext: retry ? saved.mode === 'queue' : queue,
+    position: retry ? placement(saved) : position,
     retry: retry ? saved.mode : undefined,
     changed,
   }
