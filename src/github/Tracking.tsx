@@ -1,7 +1,8 @@
-import { ArrowLeft, Check, ChevronRight, Eye, EyeOff } from 'lucide-react'
-import type { Worker } from '../types'
+import { ArrowLeft, Check, ChevronRight, Eye, EyeOff, RefreshCw, X } from 'lucide-react'
+import type { Action, Worker } from '../types'
 import { label, type Detail, type Item } from './model'
-import { Notice } from './Shared'
+import { Notice, Signal } from './Shared'
+import { useTrackedRefresh } from './useTrackedRefresh'
 import { acknowledgeWatch, changes, startWatch, watchLimit, type Watch } from './watch'
 import type { Target, Tracking } from './useWatches'
 import { reviewMark, sinceReview } from './reviewSince'
@@ -50,16 +51,23 @@ function StorageHint() {
 }
 
 export function WatchList({
+  act,
+  repo,
+  active,
   tracking,
   workers,
   items,
   choose,
 }: {
+  act: Action
+  repo: string
+  active: boolean
   tracking: Tracking
   workers: Worker[]
   items: Item[]
   choose: (target: Target, button: HTMLButtonElement) => void
 }) {
+  const refresh = useTrackedRefresh(tracking, items, repo, act, active)
   const records = [...tracking.records].sort((a, b) => Number(!!b.current) - Number(!!a.current))
   if (!records.length)
     return (
@@ -69,45 +77,75 @@ export function WatchList({
       />
     )
   return (
-    <div className="gh-scroll">
+    <>
       <div className="gh-tracked-hint">
-        <strong>
-          {records.length} tracked in this {tracking.temporary ? 'tab' : 'browser'}
-        </strong>
-        <p>Refresh compares items on the current results page. Open any item to check its latest details.</p>
+        <div className="gh-tracked-bar">
+          <strong>
+            {records.length} tracked in this {tracking.temporary ? 'tab' : 'browser'}
+          </strong>
+          <button type="button" className="btn" disabled={refresh.stale} onClick={refresh.click}>
+            {refresh.running ? <X size={14} /> : <RefreshCw size={14} />}
+            {refresh.label}
+          </button>
+        </div>
+        <p role="status">
+          {refresh.status ||
+            `Read up to ${refresh.limit} items from GitHub at a time. Items outside the current results come first.`}
+        </p>
         {tracking.temporary && <StorageHint />}
       </div>
-      {records.map((row) => {
-        const owner = workers.find((w) => w.id === row.worker && !w.archived)
-        const item = items.find((i) => i.kind === row.kind && i.number === row.number)
-        const type = row.kind === 'pr' ? 'Pull request' : 'Issue'
-        return (
-          <div key={row.number} className="gh-tracked-row">
-            <button className="gh-tracked-item" onClick={(e) => choose(row, e.currentTarget)}>
-              <span>
-                <strong>
-                  {item?.title || type} #{row.number}
-                </strong>
-                <span className="gh-owner-info">
-                  {label((row.current ?? row.baseline).state)} · {owner?.name || 'Owner unavailable'}
-                  {!item && ' · Outside current results'}
+      <div className="gh-scroll">
+        {records.map((row) => {
+          const owner = workers.find((w) => w.id === row.worker && !w.archived)
+          const item = items.find((i) => i.kind === row.kind && i.number === row.number)
+          const result = refresh.results[row.number]
+          const latest = row.current ?? row.baseline
+          const checksChanged = latest.checksState !== row.baseline.checksState
+          const type = row.kind === 'pr' ? 'Pull request' : 'Issue'
+          return (
+            <div key={row.number} className="gh-tracked-row">
+              <button className="gh-tracked-item" onClick={(e) => choose(row, e.currentTarget)}>
+                <span>
+                  <strong>
+                    {item?.title || type} #{row.number}
+                  </strong>
+                  <span className="gh-owner-info">
+                    {label(latest.state)} · {owner?.name || 'Owner unavailable'}
+                    {!item && ' · Outside current results'}
+                    {result === 'checked' && ' · Refreshed'}
+                  </span>
+                  <span className="gh-tracked-state">
+                    {row.kind === 'pr' && !checksChanged && (
+                      <>
+                        {result === 'failed' ? 'Last known checks' : 'Checks'}
+                        <Signal state={latest.checksState} fallback="No status" />
+                      </>
+                    )}
+                    {result === 'partial' && (
+                      <span className="gh-waiting">Partial read · Open for details</span>
+                    )}
+                    {result === 'failed' && (
+                      <span className="gh-bad">Refresh failed · Last known status</span>
+                    )}
+                    {result === 'skipped' && <span className="gh-waiting">Skipped · Tracking changed</span>}
+                  </span>
+                  {row.current && <Deltas watch={row} />}
                 </span>
-                {row.current && <Deltas watch={row} />}
-              </span>
-              <ChevronRight size={15} />
-            </button>
-            <button
-              className="icon-btn"
-              aria-label={'Stop tracking #' + row.number}
-              title="Stop tracking"
-              onClick={() => tracking.remove(row)}
-            >
-              <EyeOff size={15} />
-            </button>
-          </div>
-        )
-      })}
-    </div>
+                <ChevronRight size={15} />
+              </button>
+              <button
+                className="icon-btn"
+                aria-label={'Stop tracking #' + row.number}
+                title="Stop tracking"
+                onClick={() => tracking.remove(row)}
+              >
+                <EyeOff size={15} />
+              </button>
+            </div>
+          )
+        })}
+      </div>
+    </>
   )
 }
 

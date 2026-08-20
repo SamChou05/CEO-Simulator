@@ -115,7 +115,15 @@ function Tracker(props: GitHubProps) {
           )}
         </Heading>
         {tracked && value && (
-          <WatchList tracking={tracking} workers={p.workers} items={items} choose={choose} />
+          <WatchList
+            act={act}
+            repo={value.repo}
+            active={!selected && props.foreground !== false}
+            tracking={tracking}
+            workers={p.workers}
+            items={items}
+            choose={choose}
+          />
         )}
         <div className="gh-list" hidden={tracked && !!value}>
           <div className="gh-filters">

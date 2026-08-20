@@ -16,17 +16,32 @@ export function useWatches(project: string, repo?: string, items?: Item[], loadi
   const { text, setText, temporary } = useLocalText(key)
   const records = useMemo(() => decodeWatches(text), [text])
 
-  function save(next: Watch[]) {
-    if (!repo) return
-    // A click or read can finish before another tab's storage event reaches React.
-    if (!temporary) {
-      try {
-        if ((localStorage.getItem(key) ?? '') !== text) return
-      } catch {
-        // useLocalText will keep the change in this tab if storage is unavailable.
-      }
+  // A quota failure leaves the new rows in this tab. Remember the last
+  // persisted value to distinguish that fallback from another tab's edit.
+  const persisted = useRef<{ key: string; text: string } | null>(null)
+
+  // A click or read can finish before another tab's storage event reaches React.
+  function synchronized() {
+    try {
+      const expected = temporary && persisted.current?.key === key ? persisted.current.text : text
+      return (localStorage.getItem(key) ?? '') === expected
+    } catch {
+      return true // useLocalText will keep the change in this tab.
     }
+  }
+
+  function save(next: Watch[]) {
+    if (!repo || (!temporary && !synchronized())) return false
+    if (!temporary) persisted.current = { key, text }
     setText(next.length ? JSON.stringify(next) : '')
+    return true
+  }
+
+  // A batch must respect even an acknowledgement or owner change that leaves
+  // the latest GitHub signals identical. Never restore an entry that vanished.
+  function unchanged(expected: Watch) {
+    const row = records.find((row) => row.number === expected.number)
+    return JSON.stringify(row) === JSON.stringify(expected) && synchronized()
   }
 
   function put(record: Watch) {
@@ -47,7 +62,7 @@ export function useWatches(project: string, repo?: string, items?: Item[], loadi
       }
       return refreshWatch(row, item)
     })
-    if (next.some((row, i) => row !== records[i])) save(next)
+    return next.every((row, i) => row === records[i]) || save(next)
   }
 
   // Compare only fresh results. An acknowledgement or an updated detail must
@@ -76,6 +91,7 @@ export function useWatches(project: string, repo?: string, items?: Item[], loadi
     find: (target: Target) => records.find((row) => row.number === target.number && row.kind === target.kind),
     put,
     observe,
+    unchanged,
     remove: (target: Target) => save(records.filter((row) => row.number !== target.number)),
   }
 }
