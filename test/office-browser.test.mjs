@@ -1138,3 +1138,179 @@ test('paused questions, replies and retries stay still through bind and unconfir
   }
   assert.deepEqual(errors, [])
 })
+
+test('Find agent jumps to a stable live desk by name or role and leaves opening chat explicit', async (t) => {
+  const app = await fixture(t, { offline: true, hasTouch: true, reducedMotion: 'reduce' })
+  if (!app) return
+  const { page, render, errors } = app
+  const find = page.getByRole('button', { name: 'Find agent', exact: true })
+  const search = page.getByRole('combobox', { name: 'Find agent by name or role' })
+  const dialog = page.getByRole('dialog', { name: 'Find agent' })
+  const selected = dialog.getByRole('option', { selected: true })
+  const actions = () => page.evaluate(() => window.actions.splice(0))
+  const prefs = () => page.evaluate(() => localStorage.getItem('relay:prefs'))
+  const focus = (el) => el.evaluate((node) => node === document.activeElement)
+  const checkTarget = async (name) => {
+    const desk = page.getByRole('button', { name: new RegExp('^Open ' + name + ' ·') })
+    assert.ok(await focus(desk))
+    assert.ok(
+      await desk.evaluate((el) => {
+        const rect = el.getBoundingClientRect()
+        const area = document.querySelector('.pan').getBoundingClientRect()
+        const zoom = document.querySelector('.zoom').getBoundingClientRect()
+        const tools = document.querySelector('.layers').getBoundingClientRect()
+        return (
+          rect.left >= area.left - 1 &&
+          rect.right <= area.right + 1 &&
+          rect.top >= area.top - 1 &&
+          rect.bottom <= zoom.top &&
+          zoom.right < tools.left &&
+          el.closest('[data-located]') &&
+          el.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))
+        )
+      }),
+    )
+    assert.deepEqual(await actions(), [])
+    return desk
+  }
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: width === 1440 ? 800 : 740 })
+    const p = project('Find' + width, 15)
+    p.workers[0].role = 'Aurora team lead'
+    for (const name of ['Rae', 'Jade', 'Shay', 'Robin', 'Aurora']) {
+      p.workers.push({
+        id: 'w' + p.workers.length,
+        name,
+        role: name === 'Aurora' ? 'Accessibility specialist' : 'Test specialist',
+        skin: 0,
+        chat: [],
+      })
+    }
+    p.workers.push({ ...p.workers[19], id: 'retired', name: 'Archived Aurora', archived: true })
+    await render(p)
+    const before = await prefs()
+    await find.press('Enter')
+    assert.ok(await focus(search))
+    assert.equal(await dialog.getByRole('option').count(), 20)
+    await search.fill('AURORA')
+    assert.equal(await dialog.getByRole('option').count(), 2)
+    assert.match(await selected.innerText(), /^Aurora/)
+    await search.fill('not a match')
+    await search.press('Enter')
+    await dialog.getByText('No matching agents').waitFor()
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'detached' })
+    assert.ok(await focus(find))
+
+    const atlas = page.getByRole('button', { name: /^Open Atlas ·/ })
+    await atlas.press('/')
+    await search.press('Escape')
+    await dialog.waitFor({ state: 'detached' })
+    assert.ok(await focus(atlas))
+    await atlas.press('/')
+    await search.fill('specialist')
+    await search.press('ArrowUp')
+    assert.match(await selected.innerText(), /Aurora/)
+    await search.press('ArrowDown')
+    assert.match(await selected.innerText(), /Rae/)
+    await search.press('ArrowUp')
+    assert.ok(
+      await selected.evaluate(
+        (el) => el.getBoundingClientRect().bottom <= el.parentElement.getBoundingClientRect().bottom + 1,
+      ),
+    )
+    assert.ok(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth))
+    if (width === 1440) {
+      await page.keyboard.down('Enter')
+      await page.keyboard.down('Enter')
+      await page.keyboard.up('Enter')
+    } else await selected.tap()
+    const desk = await checkTarget('Aurora')
+    assert.equal(await prefs(), before)
+    assert.ok((await desk.boundingBox()).width >= 145)
+    if (width < 400) assert.equal(await page.getByTitle('Fit to view').innerText(), 'Fit')
+    if (width === 1440) await desk.press('Enter')
+    else await desk.tap()
+    assert.deepEqual(await actions(), [[p.id, { kind: 'thread', id: 'w19' }]])
+    await page.getByTitle('Fit to view').click()
+    await page.locator('.office[data-fit]').waitFor()
+    assert.equal(await page.locator('[data-located]').count(), 0)
+  }
+  assert.deepEqual(errors, [])
+})
+
+test('Find agent preserves custom layout, zoom and mission scope across live roster changes', async (t) => {
+  const app = await fixture(t, { offline: true })
+  if (!app) return
+  const { page, render, errors } = app
+  await page.setViewportSize({ width: 390, height: 730 })
+  const p = project('Telescope', 12)
+  p.workers[11].pos = { x: 97, y: 100 }
+  p.missions = [{ id: 'schema', goal: 'Build schema', at: 1, steps: [{ task: 't11' }] }]
+  p.focused = 'schema'
+  p.messages.push({
+    id: 'intent',
+    task: 't11',
+    kind: 'handoff',
+    state: 'received',
+    from: 'w0',
+    to: 'w11',
+    text: 'Hidden handoff',
+  })
+  const settings = JSON.stringify({ projectViews: { Telescope: { hiddenLayers: ['handoff'], zoom: 1.3 } } })
+  await page.evaluate((value) => localStorage.setItem('relay:prefs', value), settings)
+  await render(p)
+  const find = page.getByRole('button', { name: 'Find agent' })
+  const search = page.getByRole('combobox', { name: 'Find agent by name or role' })
+  const selected = page.getByRole('option', { selected: true })
+  await find.click()
+  await page.getByRole('option', { name: /River.*Mission stage 1/ }).waitFor()
+  await page.getByRole('option', { name: /Hazel.*Outside this mission/ }).click()
+  const hazel = page.getByRole('button', { name: /^Open Hazel ·/ })
+  assert.ok(await hazel.evaluate((el) => el === document.activeElement))
+  assert.equal(await page.locator('.office').getAttribute('data-mission'), 'schema')
+  assert.equal(await page.locator('.route').count(), 0)
+  await hazel.press('Escape')
+  assert.ok(await find.evaluate((el) => el === document.activeElement))
+  await find.press('Enter')
+  await search.fill('engineer')
+  await search.press('ArrowDown')
+  assert.match(await selected.innerText(), /River/)
+  p.workers.reverse()
+  await render(p)
+  assert.match(await selected.innerText(), /River/)
+  await search.press('Enter')
+  assert.equal(await page.getByTitle('Reset zoom').innerText(), '130%')
+  const river = page.getByRole('button', { name: /^Open River ·/ })
+  assert.ok(
+    await river.evaluate((el) => {
+      const box = el.getBoundingClientRect()
+      return (
+        document.activeElement === el &&
+        box.bottom <= document.querySelector('.zoom').getBoundingClientRect().top &&
+        box.right <= innerWidth + 1
+      )
+    }),
+  )
+  assert.equal(await page.locator('.office').getAttribute('data-mission'), 'schema')
+  assert.equal(await page.locator('.route').count(), 0)
+  assert.equal(await page.evaluate(() => localStorage.getItem('relay:prefs')), settings)
+  await find.click()
+  await search.fill('river')
+  p.workers[0].archived = true
+  await render(p)
+  await search.press('Enter')
+  assert.equal(await selected.count(), 0)
+  assert.ok(await search.isVisible())
+  await search.fill('engineer')
+  const highlighted = await selected.innerText()
+  p.workers.find((w) => highlighted.includes(w.name)).archived = true
+  await render(p)
+  await search.press('Enter')
+  await page.getByText('Agent unavailable. Choose another.').waitFor()
+  await render(project('Other', 12))
+  assert.equal(await search.count(), 0)
+  assert.equal(await page.locator('[data-located]').count(), 0)
+  assert.deepEqual(await page.evaluate(() => window.actions), [])
+  assert.deepEqual(errors, [])
+})

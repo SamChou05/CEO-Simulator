@@ -132,7 +132,15 @@ test('Preview task links require an exact local check and report only manual res
   await page.keyboard.press('Tab')
   assert.ok(await buttons.nth(1).evaluate((button) => button.matches(':focus-visible')))
   await page.keyboard.press('Enter')
-  assert.deepEqual(await opened(), [{ kind: 'preview', task: 'fix', target: 'old' }])
+  assert.deepEqual(await opened(), [
+    {
+      kind: 'preview',
+      task: 'fix',
+      target: 'old',
+      reviewedEdit: 0,
+      reviewTarget: await page.evaluate((item) => window.receipt(item), prior),
+    },
+  ])
 
   await page.evaluate(() => window.paint({ attempts: [] }))
   assert.match(await links.innerText(), /Manual fail · No verified current run/)

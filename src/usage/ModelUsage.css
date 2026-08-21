@@ -1,0 +1,49 @@
+.usage-models {
+  border-block: 1px solid var(--line);
+  padding-block: 6px;
+}
+.usage-models summary {
+  cursor: pointer;
+  font-weight: 580;
+  padding-block: 5px;
+}
+.usage-models table {
+  margin-block: 10px;
+}
+.usage .usage-models th:first-child {
+  width: 52%;
+}
+.usage .usage-models th:nth-child(2) {
+  width: 14%;
+}
+.usage-models button {
+  display: flex;
+  align-items: center;
+  max-width: 100%;
+  gap: 4px;
+  text-align: left;
+  font-weight: 580;
+  min-height: 24px;
+}
+.usage-models button svg {
+  flex: none;
+}
+.usage-models button[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+.usage-models button:hover {
+  color: var(--accent);
+}
+.usage .usage-models .model-effort th,
+.usage-models th small {
+  padding-left: 18px;
+}
+.usage-models .model-effort button {
+  color: var(--active);
+  font-size: 12px;
+}
+.usage-models .model-effort span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}

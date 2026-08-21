@@ -119,7 +119,7 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
       />
       <div className="rd-body rd-issue">
         <div className="rd-inline rd-space">
-          {permission ? (
+          {permission || question ? (
             <div className="rd-inline rd-wrap rd-fill permission-agent">
               <OpenWorker id={i.worker} />
               {agent?.role && <span className="rd-muted">{agent.role}</span>}
@@ -347,6 +347,7 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
               else resolve(input ? Object.values(answers).join(' · ') : draft.text.trim())
             })}
           >
+            {draft.outdated && <OutdatedAnswer text={draft.outdated} discard={draft.discardCopy} />}
             {input ? (
               i.questions?.map((q, n) => (
                 <div className="rd-stack rd-tight" key={q.id}>
@@ -441,5 +442,43 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
         )}
       </div>
     </>
+  )
+}
+
+function OutdatedAnswer({ text, discard }: { text: string; discard: () => void }) {
+  const [notice, setNotice] = useState('')
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text)
+      setNotice('Copied')
+    } catch {
+      setNotice('Select the text to copy it manually.')
+    }
+  }
+  return (
+    <details className="rd-box rd-deps">
+      <summary>
+        Review outdated draft <ChevronRight size={14} />
+      </summary>
+      <div className="rd-stack rd-tight">
+        <p className="rd-muted">
+          The request changed. Review this text before reusing it. This copy expires within five minutes.
+        </p>
+        <p className="rd-copy" tabIndex={0} style={{ maxHeight: 140, overflow: 'auto', userSelect: 'text' }}>
+          {text}
+        </p>
+        <div className="rd-inline rd-wrap">
+          <button type="button" className="rd-btn rd-mini" onClick={copy}>
+            Copy draft
+          </button>
+          <button type="button" className="rd-link" onClick={discard}>
+            Discard draft
+          </button>
+          <span role="status" className="rd-muted">
+            {notice}
+          </span>
+        </div>
+      </div>
+    </details>
   )
 }

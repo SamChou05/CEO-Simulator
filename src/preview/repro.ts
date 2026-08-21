@@ -6,6 +6,8 @@ import { validatePreviewUrl } from './url'
 
 export type ReproCheck = {
   id: string
+  // Browser-local edit sequence. Absence is the original saved version.
+  editVersion?: number
   annotation: Annotation
   // Older checks and unchanged annotations use the note itself as the steps.
   steps?: string
@@ -19,6 +21,7 @@ export type ReproCheck = {
 }
 
 export const checkLimit = 40
+export const checklistChanged = 'The checklist changed in another tab. Review it before continuing.'
 export const viewports: Viewport[] = [
   { name: 'Desktop', width: 1280, height: 800 },
   { name: 'Tablet', width: 768, height: 1024 },
@@ -83,6 +86,7 @@ function parseCheck(value: unknown, relayHref: string): ReproCheck | undefined {
   const annotation = parseAnnotation(value.annotation, relayHref)
   if (!annotation) return
   const check: ReproCheck = { id, worker, expected, actual, annotation }
+  if (integer(value.editVersion, 1)) check.editVersion = value.editVersion
   if (filled(value.taskId, 128)) check.taskId = value.taskId
   if (Array.isArray(value.earlierTaskIds)) {
     const prior = priorIds(value.earlierTaskIds, check.taskId)
@@ -225,8 +229,14 @@ export function useReproChecks(project: string) {
     if (!next || (fallback && backup?.id !== next.id)) return
     const index = checks.findIndex((c) => c.id === next.id)
     if (index < 0 && checks.length >= checkLimit) return
+    // A second tab can edit and restore the same text before this tab even
+    // receives the first storage event. Pin consent to the individual write.
+    const editVersion = (checks[index]?.editVersion ?? 0) + 1
+    if (!Number.isSafeInteger(editVersion)) return
     function updated(item: ReproCheck) {
-      return index < 0 ? [item, ...checks] : checks.map((c, i) => (i === index ? item : c))
+      return index < 0
+        ? [item, ...checks]
+        : checks.map((c, i) => (i === index ? { ...item, editVersion } : c))
     }
     return write(updated(next), backup && updated(backup))
   }

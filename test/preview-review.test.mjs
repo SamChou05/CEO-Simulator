@@ -138,6 +138,11 @@ test('only one pending result and the exact latest completed attempt can receive
   }
   assert.equal(currentTaskReceipt(accepted, check, receipt), false, 'consent expired when review closed')
   assert.equal(taskReceiptState(accepted, saved, receipt), 'current')
+  accepted.issues[0].acceptance.at = saved.result.at
+  assert.equal(taskReceiptState(accepted, saved, receipt), 'current')
+  accepted.issues[0].acceptance.at = saved.result.at - 1
+  assert.equal(taskReceiptState(accepted, saved, receipt), 'historical', 'verdict arrived after acceptance')
+  accepted.issues[0].acceptance.at = saved.result.at + 1
   for (const change of [{ turn: 'other' }, { proposalId: 'proposal' }, { result: 'Different' }]) {
     const changed = { ...accepted, issues: [{ ...accepted.issues[0], ...change }] }
     assert.equal(taskReceiptState(changed, saved, receipt), 'historical')
@@ -175,6 +180,7 @@ async function harness() {
           window.update = update
           function open(child) {
             if (window.replacement) update(window.replacement)
+            if (window.edited) window.save([window.edited])
             show(child)
           }
           const close = () => show(undefined)
@@ -316,6 +322,34 @@ test('manual Preview evidence in a pending result review', async (t) => {
       { type: 'resolve', data: { id: issue.id, answer: 'Accept result', reviewChanges } },
     ])
   })
+  await t.test(
+    'an edit with the same check definition during navigation requires fresh consent',
+    async (t) => {
+      const { page, summary, button, evidence, visits } = await fixture(t, browser, app)
+      await summary.click()
+      await evidence.getByText(/Matches the recorded attempt/).waitFor()
+      await page.evaluate((row) => (window.edited = row), { ...saved, editVersion: 2 })
+      await button('Open check').click()
+      await page.getByText(/checklist changed in another tab/).waitFor()
+      assert.equal(await button('Open preview').count(), 0)
+      assert.deepEqual(visits, [])
+    },
+  )
+  await t.test(
+    'a conflicting shared branch makes review evidence historical without loading the app',
+    async (t) => {
+      const { summary, button, evidence, visits, actions, update } = await fixture(t, browser, app, project)
+      await summary.click()
+      await evidence.getByText(/Matches the recorded attempt/).waitFor()
+      await update({ ...project, branch: 'redesign' })
+      await evidence.getByText(/Unverified for this attempt/).waitFor()
+      await evidence.getByText(/Attempt branch “main”.*“redesign”/).waitFor()
+      await button('Open check').click()
+      await button('Open preview').waitFor()
+      assert.deepEqual(visits, [])
+      assert.deepEqual(await actions(), [])
+    },
+  )
   await t.test('explicit retest updates this review and preserves private feedback on Back', async (t) => {
     const { page, summary, button, visits, evidence, actions, save, update } = await fixture(
       t,

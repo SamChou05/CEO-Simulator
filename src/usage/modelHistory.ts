@@ -1,0 +1,95 @@
+import type { Attempt, Project } from '../types'
+
+export type Totals = { runs: number; tokens?: number | null; partial: boolean }
+type Source = { kind: 'task' | 'message'; id: string; title: string; at: number }
+type Effort = Totals & { name: string; latest: Source }
+export type Model = Totals & { name: string; efforts: Map<string, Effort> }
+
+const text = (value?: string) => (typeof value === 'string' ? value.trim() : '')
+const totals = (): Totals => ({ runs: 0, partial: false })
+
+function add(row: Totals, attempt: Attempt) {
+  row.runs++
+  const meter = attempt.meter
+  const n = meter?.tokens
+  if (n == null || !Number.isSafeInteger(n) || n < 0) {
+    row.partial = true
+    return
+  }
+  // A sum outside the safe integer range stays unknown.
+  if (row.tokens !== null) {
+    const sum = (row.tokens ?? 0) + n
+    row.tokens = Number.isSafeInteger(sum) ? sum : null
+  }
+  if (meter?.partial || meter?.timePartial || attempt.status === 'working') row.partial = true
+}
+
+// Task and message histories own attempts. Delivery IDs, deferred messages and
+// live worker settings can point back to the same run and are never additional runs.
+export function modelHistory({ tasks, messages }: Pick<Project, 'tasks' | 'messages'>) {
+  const models = new Map<string, Model>()
+  const ids = new Map<string, number>()
+  const sources = [
+    ['task', tasks],
+    ['message', messages],
+  ] as const
+  for (const [, records] of sources) {
+    for (const row of records) {
+      for (const a of row.attempts ?? []) ids.set(a.id, (ids.get(a.id) ?? 0) + 1)
+    }
+  }
+
+  let confirmed = 0,
+    named = 0,
+    unconfirmed = 0,
+    ambiguous = 0
+  for (const [kind, records] of sources) {
+    // An ID may be shared by a task and a message, but not by two tasks or two messages.
+    const owners = new Map<string, number>()
+    for (const row of records) owners.set(row.id, (owners.get(row.id) ?? 0) + 1)
+    for (const row of records) {
+      for (const a of row.attempts ?? []) {
+        // Settings can be captured before a dispatch fails. A confirmed turn
+        // distinguishes these records from attempts that may never have started.
+        if (!text(a.turn)) {
+          unconfirmed++
+          continue
+        }
+        if (!text(a.id) || ids.get(a.id) !== 1 || !text(row.id) || owners.get(row.id) !== 1) {
+          ambiguous++
+          continue
+        }
+        confirmed++
+        const name = text(a.settings?.model)
+        const level = text(a.settings?.effort)
+        if (name) named++
+        const key = name ? 'model:' + name : a.settings ? 'omitted' : 'unknown'
+        let model = models.get(key)
+        if (!model) {
+          model = {
+            ...totals(),
+            name: name || (a.settings ? 'Model unspecified' : 'Settings unknown'),
+            efforts: new Map(),
+          }
+          models.set(key, model)
+        }
+        const latest: Source = {
+          kind,
+          id: row.id,
+          title: 'title' in row ? row.title : row.text,
+          at: a.startedAt,
+        }
+        let effort = model.efforts.get(level)
+        if (!effort) {
+          effort = { ...totals(), name: level || (a.settings ? 'Unspecified' : 'Unknown'), latest }
+          model.efforts.set(level, effort)
+        }
+        if (latest.at > effort.latest.at) effort.latest = latest
+        add(model, a)
+        add(effort, a)
+      }
+    }
+  }
+  const rows = [...models].sort(([, a], [, b]) => b.runs - a.runs || a.name.localeCompare(b.name))
+  return { confirmed, named, unconfirmed, ambiguous, rows }
+}

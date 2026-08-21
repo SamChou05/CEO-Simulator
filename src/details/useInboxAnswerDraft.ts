@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Issue, Project } from '../types'
 import { usePanel } from './context'
 
@@ -12,6 +12,7 @@ const fields = new Set(
 const maxLength = 16_384
 const lifetime = 30 * 60 * 1000
 const maxDrafts = 20
+const copyLifetime = 5 * 60 * 1000
 
 function unique<T extends { id: string }>(items: T[], id: string) {
   const matches = items.filter((item) => item.id === id)
@@ -46,51 +47,86 @@ export function inboxAnswerScope(p: Project, i: Question) {
   const scope = JSON.stringify([
     [p.id, !!p.demo, p.cwd, p.branch],
     [i.id, i.at, i.title, i.reason, i.recommendation, i.method, i.request, i.op, i.answerVersion],
-    [w.id, w.name, w.role, !!w.lead, w.codex, w.cwd, w.branch, w.run?.turn],
+    [w.id, w.name, w.role, !!w.lead, w.codex, w.cwd, w.branch, w.run?.key, w.run?.turn],
     [t?.id, t?.attempts?.at(-1)?.id, t?.assignmentVersion],
   ])
   return scope.length <= maxLength ? scope : ''
 }
 
+// A changed role or assignment can invalidate the answer without replacing
+// the question. Keep only a read-only copy, tied to the original request.
+function requestKey(p: Project, i: Question) {
+  const w = p.workers.find((worker) => worker.id === i.worker)
+  const task = p.tasks.find((task) => task.id === i.task)
+  return JSON.stringify([
+    [p.id, !!p.demo, p.cwd, p.branch],
+    [i.id, i.at, i.title, i.method, i.request, i.op],
+    [i.worker, w?.codex, w?.cwd, w?.branch, w?.run?.key, w?.run?.turn],
+    [i.task, task?.attempts?.at(-1)?.id],
+  ])
+}
+
 type Draft = { text: string }
-type Entry = { project: string; issue: string; draft: Draft; expires: number; timer: number }
+type Entry = { project: string; issue: string; request: string; draft: Draft; expires: number; timer: number }
 const drafts = new Map<string, Entry>()
+const copies = new Map<string, Entry>()
 const listeners = new Set<(scope: string, draft: Draft) => void>()
 const resolved = { text: '' }
+const copyListeners = new Set<() => void>()
 
-function forget(scope: string) {
-  const entry = drafts.get(scope)
-  if (entry) {
-    clearTimeout(entry.timer)
-    drafts.delete(scope)
-  }
+function currentCopy(request: string) {
+  const copy = copies.get(request)
+  return copy && copy.expires > Date.now() ? copy : undefined
+}
+
+function forget(cache: Map<string, Entry>, key: string) {
+  const entry = cache.get(key)
+  if (!entry) return
+  clearTimeout(entry.timer)
+  cache.delete(key)
+  if (cache === copies) copyListeners.forEach((notify) => notify())
+}
+
+function keep(cache: Map<string, Entry>, key: string, entry: Omit<Entry, 'timer'>) {
+  forget(cache, key)
+  if (cache.size >= maxDrafts) forget(cache, cache.keys().next().value!)
+  const timer = window.setTimeout(() => forget(cache, key), entry.expires - Date.now())
+  cache.set(key, { ...entry, timer })
+  if (cache === copies) copyListeners.forEach((notify) => notify())
 }
 
 // Expiration and eviction drop the navigation copy without erasing an active editor.
-function remember(scope: string, project: string, issue: string, draft: Draft) {
-  forget(scope)
+function remember(scope: string, project: string, issue: string, request: string, draft: Draft) {
   if (draft.text && draft.text.length <= maxLength) {
-    if (drafts.size >= maxDrafts) forget(drafts.keys().next().value!)
-    drafts.set(scope, {
-      project,
-      issue,
-      draft,
-      expires: Date.now() + lifetime,
-      timer: window.setTimeout(() => forget(scope), lifetime),
-    })
-  }
+    keep(drafts, scope, { project, issue, request, draft, expires: Date.now() + lifetime })
+  } else forget(drafts, scope)
   listeners.forEach((listener) => listener(scope, draft))
 }
 
 // Call for each accepted snapshot, including when the Inbox is not mounted.
 export function pruneInboxAnswerDrafts(projects: Project[]) {
-  for (const [scope, entry] of drafts) {
-    const project = unique(projects, entry.project)
-    const issue = project && unique(project.issues, entry.issue)
-    if (!project || !issue || inboxAnswerScope(project, issue) !== scope) {
-      // Also clear mounted editors if React batches a change and a reversal.
-      remember(scope, entry.project, entry.issue, issue?.closed ? resolved : { text: '' })
-    } else if (entry.expires <= Date.now()) forget(scope)
+  const now = Date.now()
+  for (const cache of [copies, drafts]) {
+    for (const [key, entry] of cache) {
+      const project = unique(projects, entry.project)
+      const issue = project && unique(project.issues, entry.issue)
+      const scope = project && issue && inboxAnswerScope(project, issue)
+      if (cache === drafts && scope === key) {
+        if (entry.expires <= now) forget(drafts, key)
+        continue
+      }
+      const same =
+        project && issue && scope && entry.expires > now && requestKey(project, issue) === entry.request
+      if (cache === copies) {
+        if (!same) forget(copies, key)
+      } else {
+        if (same && entry.draft.text.trim()) {
+          keep(copies, entry.request, { ...entry, expires: Math.min(entry.expires, now + copyLifetime) })
+        }
+        // Also clear mounted editors if React batches a change and a reversal.
+        remember(key, entry.project, entry.issue, entry.request, issue?.closed ? resolved : { text: '' })
+      }
+    }
   }
 }
 
@@ -98,6 +134,8 @@ export function pruneInboxAnswerDrafts(projects: Project[]) {
 // is the unsent text, never a confirmation, a pending operation or a tool answer.
 export function useInboxAnswerDraft(scope: string, i: Issue) {
   const { p, act, close, foreground } = usePanel()
+  const request = useMemo(() => scope && requestKey(p, i), [scope, p, i])
+  const [copy, setCopy] = useState(() => currentCopy(request))
   const [draft, setDraft] = useState<Draft>(() => {
     const entry = drafts.get(scope)
     return entry && entry.expires > Date.now() ? entry.draft : { text: '' }
@@ -121,14 +159,22 @@ export function useInboxAnswerDraft(scope: string, i: Issue) {
       current.current = next
       setDraft(next)
     }
+    const refreshCopy = () => setCopy(currentCopy(request))
+    refreshCopy()
+    copyListeners.add(refreshCopy)
     listeners.add(receive)
     return () => {
+      copyListeners.delete(refreshCopy)
       listeners.delete(receive)
     }
-  }, [scope])
+  }, [scope, request])
+
+  function discardCopy() {
+    if (copy && copies.get(request) === copy) forget(copies, request)
+  }
 
   function edit(text: string) {
-    if (scope) remember(scope, p.id, i.id, { text })
+    if (scope) remember(scope, p.id, i.id, request, { text })
     else setDraft({ text })
   }
 
@@ -145,7 +191,10 @@ export function useInboxAnswerDraft(scope: string, i: Issue) {
         ...(i.answerVersion && { expectedAnswerVersion: i.answerVersion }),
       })
       const unchanged = current.current === draft || current.current === resolved
-      if (drafts.get(scope)?.draft === draft) remember(scope, p.id, i.id, resolved)
+      if (drafts.get(scope)?.draft === draft) remember(scope, p.id, i.id, request, resolved)
+      // A snapshot can invalidate the editor while this request is in flight.
+      if (copies.get(request)?.draft === draft) forget(copies, request)
+      else discardCopy()
       if (active.current && unchanged) close()
     } catch {
       // The app shows the error. Keep this answer available to retry.
@@ -155,5 +204,13 @@ export function useInboxAnswerDraft(scope: string, i: Issue) {
     }
   }
 
-  return { text: draft.text, edit, pending, send, oversized: !!scope && draft.text.length > maxLength }
+  return {
+    text: draft.text,
+    edit,
+    pending,
+    send,
+    outdated: copy?.draft.text,
+    discardCopy,
+    oversized: !!scope && draft.text.length > maxLength,
+  }
 }

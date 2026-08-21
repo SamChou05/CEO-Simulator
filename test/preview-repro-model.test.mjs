@@ -59,7 +59,9 @@ test('preview checklist persists by project, accepts unassigned owners and upser
   assert.ok(!read().checks.some((c) => c.id === 'overflow'))
   const updated = { ...check, worker: 'ari', result: { ...result, status: 'pass', actual: '' } }
   read().save(updated)
-  assert.deepEqual(structuredClone(read().checks.filter((c) => c.id === 'one')), [updated])
+  assert.deepEqual(structuredClone(read().checks.filter((c) => c.id === 'one')), [
+    { ...updated, editVersion: 1 },
+  ])
   read().remove('one')
   assert.equal(read().checks.length, checkLimit - 1)
   read().save({ ...check, id: 'replacement' })
@@ -141,7 +143,7 @@ test('preview checklist recovers from blocked writes and removes the last stored
   localStorage.setItem = setItem
   read().save({ ...check, result })
   assert.equal(read().temporary, false)
-  assert.deepEqual(JSON.parse(storage.get(key)), [{ ...check, result }])
+  assert.deepEqual(JSON.parse(storage.get(key)), [{ ...check, result, editVersion: 1 }])
   read().remove(check.id)
   assert.equal(storage.has(key), false)
 })
@@ -173,6 +175,7 @@ test('preview keeps only validated local attachment references and omits them fr
   assert.equal(saved.taskId, 'saved-task')
   assert.equal(checkContext(saved), checkContext({ ...check, result }))
 
+  let editVersion = 0
   for (const image of [
     null,
     'invalid',
@@ -180,8 +183,24 @@ test('preview keeps only validated local attachment references and omits them fr
     { ...picture, addedAt: Number.MAX_SAFE_INTEGER },
   ]) {
     read().save({ ...check, taskId: ' ', before: image, result: { ...result, image } })
-    assert.deepEqual(JSON.parse(storage.get(key)), [{ ...check, result }])
+    assert.deepEqual(JSON.parse(storage.get(key)), [{ ...check, result, editVersion: ++editVersion }])
   }
+})
+
+test('restoring the same text cannot authorize a stale write even before the first storage event', () => {
+  const { read, checkContext } = fixture()
+  const other = { ...check, id: 'other' }
+  read().save(other)
+  read().save(check)
+  const held = read()
+  read().save({ ...check, actual: 'Different' })
+  read().save(check)
+  assert.equal(held.current(), false)
+  assert.equal(held.save({ ...check, result }), undefined)
+  const [restored, untouched] = read().checks
+  assert.deepEqual(structuredClone(restored), { ...check, editVersion: 2 })
+  assert.deepEqual(structuredClone(untouched), other)
+  assert.equal(checkContext(restored), checkContext(check))
 })
 
 test('preview caps saved checks and detects stale snapshots before storage events arrive', () => {

@@ -5,6 +5,7 @@ import {
   captureTaskReceipt,
   earlierTasks,
   recordedRun,
+  resolveRetest,
   taskReceiptState,
   unique,
   type TaskReceipt,
@@ -16,7 +17,12 @@ import './checks.css'
 
 export type CheckView =
   | { kind: 'checks'; reveal?: string }
-  | { kind: 'create' | 'edit' | 'confirm' | 'retest' | 'changed'; check: ReproCheck; receipt?: TaskReceipt }
+  | {
+      kind: 'create' | 'edit' | 'confirm' | 'retest'
+      check: ReproCheck
+      receipt?: TaskReceipt
+      expired?: string
+    }
 
 type Props = Pick<DetailProps, 'p' | 'open'> & {
   store: ReturnType<typeof useReproChecks>
@@ -66,6 +72,11 @@ function RetestTarget({ p, receipt, recorded }: { p: Project; receipt?: TaskRece
         {worker?.name || receipt.worker} · Turn {receipt.turn}
       </span>
       {receipt.cwd && <bdi>{receipt.cwd}</bdi>}
+      {receipt.branch && (
+        <span>
+          Recorded branch <bdi>{receipt.branch}</bdi>
+        </span>
+      )}
       {receipt.revision && (
         <span>
           Recorded revision {receipt.revision.slice(0, 12)}
@@ -79,6 +90,30 @@ function RetestTarget({ p, receipt, recorded }: { p: Project; receipt?: TaskRece
       </span>
     </div>
   )
+}
+
+function RetestScope({ p, check, receipt }: { p: Project; check: ReproCheck; receipt?: TaskReceipt }) {
+  const conflict = !receipt && check.taskId && resolveRetest(p, check)?.conflict
+  return (
+    <>
+      <RetestTarget p={p} receipt={receipt} />
+      {check.taskId && !receipt && (
+        <p role="status">
+          {conflict || 'This retest has no verified completed turn.'} The manual result will stay with the
+          check only.
+        </p>
+      )}
+    </>
+  )
+}
+
+function priorReason(p: Project, check: ReproCheck) {
+  const run = recordedRun(p, check)
+  if (!run) return 'This result has no verified task run.'
+  if (resolveRetest(p, check, run)?.conflict) return 'Checkout details differ from the recorded run.'
+  return run.review
+    ? 'This result no longer matches the task or its review.'
+    : 'This result belongs to an earlier run.'
 }
 
 function Instructions({ p, check }: { p: Project; check: ReproCheck }) {
@@ -106,15 +141,7 @@ function Instructions({ p, check }: { p: Project; check: ReproCheck }) {
             {check.result.status === 'pass' ? 'Passed' : 'Failed'}
             {check.result.actual && ' · ' + check.result.actual}
           </dd>
-          {prior && (
-            <dd>
-              {!recordedRun(p, check)
-                ? 'This result has no verified task run.'
-                : check.result.receipt?.review
-                  ? 'This result no longer matches the task or its review.'
-                  : 'This result belongs to an earlier run.'}
-            </dd>
-          )}
+          {prior && <dd>{priorReason(p, check)}</dd>}
         </>
       )}
     </dl>
@@ -124,11 +151,43 @@ function Instructions({ p, check }: { p: Project; check: ReproCheck }) {
 type FormProps = {
   check: ReproCheck
   p: Project
+  expired?: string
   cancel: () => void
   save: (check: ReproCheck, image?: Blob) => void
 }
 
-function CheckEditor({ check, cancel, save, agents, p }: FormProps & { agents: Worker[] }) {
+function Expired({
+  reason,
+  cancel,
+  notes,
+  image,
+}: {
+  reason: string
+  cancel: () => void
+  notes?: string
+  image?: Blob
+}) {
+  return (
+    <div className="pv-editor">
+      <p role="status">{reason}</p>
+      {notes && (
+        <>
+          <label>
+            Unsaved notes
+            <textarea readOnly rows={5} value={notes} />
+          </label>
+          <p>Copy this text before going back.</p>
+        </>
+      )}
+      {image && <p>Your screenshot was not saved. Reattach it after reviewing the check.</p>}
+      <button className="btn" onClick={cancel}>
+        Back to checks
+      </button>
+    </div>
+  )
+}
+
+function CheckEditor({ check, cancel, save, agents, p, expired }: FormProps & { agents: Worker[] }) {
   const initialSteps = check.steps ?? check.annotation.note
   const [steps, setSteps] = useState(initialSteps)
   const [keepNote, setKeepNote] = useState(true)
@@ -143,6 +202,15 @@ function CheckEditor({ check, cancel, save, agents, p }: FormProps & { agents: W
     steps.trim() !== initialSteps || expected.trim() !== check.expected || actual.trim() !== check.actual
   const resetLinks = changed || (distinct && !keepNote)
   const before = changed || selection.removed ? undefined : check.before
+  if (expired)
+    return (
+      <Expired
+        reason={expired}
+        cancel={cancel}
+        image={selection.image}
+        notes={`Steps to reproduce\n${steps}\n\nExpected result\n${expected}\n\nActual result\n${actual}`}
+      />
+    )
   return (
     <form
       className="pv-editor"
@@ -280,9 +348,11 @@ function Retest({
   p,
   loaded,
   receipt,
+  expired,
 }: FormProps & { loaded: boolean; receipt?: TaskReceipt }) {
   const [actual, setActual] = useState('')
   const selection = useSelection()
+  if (expired) return <Expired reason={expired} cancel={cancel} notes={actual} image={selection.image} />
   function record(status: 'pass' | 'fail') {
     if (status === 'pass' && !loaded) return
     // Preserve a task recovered from an older receipt before replacing that receipt.
@@ -293,7 +363,7 @@ function Retest({
     <div className="pv-editor">
       <h3>{check.annotation.label}</h3>
       <Target check={check} />
-      <RetestTarget p={p} receipt={receipt} />
+      <RetestScope p={p} check={check} receipt={receipt} />
       <Instructions p={p} check={check} />
       <Comparison project={p.id} check={check} />
       {loaded ? (
@@ -523,39 +593,19 @@ export function CheckPane(props: Props) {
   const { save, warning, pending } = actions
   function content() {
     if (view.kind === 'checks') return <CheckList {...props} actions={actions} reveal={view.reveal} />
-    const { check } = view
-    // Don't reopen or overwrite a different version after a cross-tab storage change.
-    if (staleCheck(view, store.checks))
-      return (
-        <div className="pv-editor">
-          <p role="status">The checklist changed in another tab. Review it before continuing.</p>
-          <button className="btn" onClick={() => show({ kind: 'checks', reveal: check.id })}>
-            Back to checks
-          </button>
-        </div>
-      )
-    if (view.kind === 'changed')
-      return (
-        <div className="pv-editor">
-          <p role="status">The linked assignment changed. Review the current task before retesting.</p>
-          <button className="btn" onClick={() => show({ kind: 'checks', reveal: check.id })}>
-            Back to checks
-          </button>
-        </div>
-      )
-    if (view.kind === 'confirm' || (view.kind === 'create' && check.annotation.url !== props.url))
+    const { check, expired } = view
+    const back = expired ? () => show({ kind: 'checks', reveal: check.id }) : cancel
+    if (view.kind === 'confirm' || (view.kind === 'create' && check.annotation.url !== props.url)) {
+      if (expired) return <Expired reason={expired} cancel={back} />
       return (
         <div className="pv-editor">
           <h3>
             {view.kind === 'create' ? 'Review' : 'Retest'} {check.annotation.label}
           </h3>
           <Target check={check} />
-          {view.kind === 'confirm' && <RetestTarget p={p} receipt={view.receipt} />}
-          {check.taskId && !view.receipt && (
-            <p>This check has no verified completed turn. The manual result will stay with the check only.</p>
-          )}
+          {view.kind === 'confirm' && <RetestScope p={p} check={check} receipt={view.receipt} />}
           <p>
-            Open this URL in the sandbox and restore its viewport? Only continue if you trust the running app.
+            Open this URL in the sandbox and restore its viewport? Only continue if you trust the running app.{' '}
             {view.kind === 'create'
               ? 'This note is from a different page.'
               : 'You’ll repeat the steps manually.'}
@@ -571,12 +621,14 @@ export function CheckPane(props: Props) {
           {view.kind === 'confirm' && <Instructions p={p} check={check} />}
         </div>
       )
+    }
     if (view.kind === 'retest')
       return (
         <Retest
           p={p}
           check={check}
-          cancel={cancel}
+          expired={expired}
+          cancel={back}
           save={save}
           loaded={props.loaded}
           receipt={view.receipt}
@@ -586,7 +638,8 @@ export function CheckPane(props: Props) {
       <CheckEditor
         check={check}
         p={p}
-        cancel={cancel}
+        expired={expired}
+        cancel={back}
         save={save}
         agents={p.workers.filter((w) => !w.archived)}
       />
