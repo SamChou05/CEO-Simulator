@@ -1,4 +1,4 @@
-import { PureComponent, useEffect, useMemo, useRef, useState } from 'react'
+import { PureComponent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import {
   BookOpen,
@@ -6,12 +6,15 @@ import {
   ChevronDown,
   ChevronUp,
   Code2,
+  Hash,
   ListPlus,
   Plus,
   Search,
   TriangleAlert,
   X,
 } from 'lucide-react'
+import { chord, displayKey, read } from '../preferences'
+import GoToLine from './GoToLine'
 import Lines, { type Target } from './Lines'
 import type { SearchHit } from './RepositorySearch'
 import { excerpt } from '../../server/files/excerpt.mjs'
@@ -28,6 +31,7 @@ import {
 
 type Props = {
   source: Preview
+  foreground: boolean
   excerpts: Excerpt[]
   hit?: SearchHit
   archived: boolean
@@ -36,6 +40,11 @@ type Props = {
 }
 
 const hitLimit = 10000
+
+function reserved(key: string) {
+  const prefs = read<{ keys?: Record<string, string> }>('relay:prefs', {})
+  return Object.values(prefs?.keys ?? {}).includes(key)
+}
 
 function search(lines: string[], term: string) {
   const hits: Target[] = []
@@ -95,7 +104,7 @@ function selectionWarning(path: string, archived: boolean, partial: boolean, len
   return ''
 }
 
-export default function Source({ source, excerpts, hit, archived, checking, draft }: Props) {
+export default function Source({ source, foreground, excerpts, hit, archived, checking, draft }: Props) {
   const { path, text, truncated } = source
   const lines = useMemo(() => sourceLines(text), [text])
   const [rendered, setRendered] = useState(false)
@@ -107,6 +116,13 @@ export default function Source({ source, excerpts, hit, archived, checking, draf
   const [cursor, setCursor] = useState(initial?.line || 0)
   const [jump, setJump] = useState<Target | undefined>(initial)
   const input = useRef<HTMLInputElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const [going, setGoing] = useState(false)
+  const goTitle = useMemo(
+    () => (reserved('mod+g') ? 'Go to line' : 'Go to line (' + displayKey('mod+g') + ')'),
+    [foreground],
+  )
+  const restore = useRef<() => void>(null)
   const root = useRef<HTMLDivElement>(null)
   const hits = useMemo(() => search(lines, term), [lines, term])
   const count = Math.min(hits.length, hitLimit)
@@ -147,23 +163,66 @@ export default function Source({ source, excerpts, hit, archived, checking, draf
     setJump({ line: value })
   }
 
-  useEffect(() => {
-    function find(event: KeyboardEvent) {
-      if (
-        !(event.metaKey || event.ctrlKey) ||
-        event.key.toLowerCase() !== 'f' ||
-        event.altKey ||
-        event.shiftKey
-      )
-        return
-      if (!root.current?.getClientRects().length) return
-      event.preventDefault()
-      setRendered(false)
-      requestAnimationFrame(() => input.current?.select())
+  // Leave the mounted preview, selection and Find target untouched until Go.
+  function openLine(origin: Element | null) {
+    const pane = root.current?.querySelector<HTMLElement>('.files-code, .files-markdown')
+    const top = pane?.scrollTop ?? 0
+    const left = pane?.scrollLeft ?? 0
+    restore.current = () => {
+      pane?.scrollTo(left, top)
+      const previous =
+        origin instanceof HTMLElement && origin !== document.body && origin.isConnected
+          ? origin
+          : trigger.current
+      previous?.focus({ preventScroll: true })
     }
-    window.addEventListener('keydown', find)
-    return () => window.removeEventListener('keydown', find)
-  }, [])
+    setGoing(true)
+  }
+  function dismissLine() {
+    restore.current = null
+    setGoing(false)
+  }
+  function go(start: number, end: number) {
+    dismissLine()
+    setRendered(false)
+    changeTerm('')
+    setAnchor(start)
+    setCursor(end)
+    setJump({ line: end, rangeStart: start })
+  }
+
+  useLayoutEffect(() => {
+    if (!going) {
+      restore.current?.()
+      restore.current = null
+    }
+  }, [going])
+
+  useEffect(() => {
+    if (!foreground || checking) return
+    function shortcut(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing || document.hidden) return
+      const escape = going && event.key === 'Escape'
+      const key = chord(event)
+      if (!escape && key !== 'mod+f' && key !== 'mod+g') return
+      const host = root.current
+      if (!host?.getClientRects().length || host.closest('[inert], [hidden], [aria-hidden="true"]')) return
+      if (!escape && reserved(key)) return
+      event.preventDefault()
+      if (escape) setGoing(false)
+      else if (key === 'mod+g') {
+        if (going) host.querySelector<HTMLInputElement>('.files-go input')?.select()
+        else openLine(document.activeElement)
+      } else {
+        dismissLine()
+        setRendered(false)
+        requestAnimationFrame(() => input.current?.select())
+      }
+    }
+    // Escape belongs to the prompt even if a click moved focus to the document.
+    window.addEventListener('keydown', shortcut, going)
+    return () => window.removeEventListener('keydown', shortcut, going)
+  }, [foreground, checking, going])
 
   return (
     <div className="files-source" ref={root} inert={checking} aria-busy={checking}>
@@ -228,12 +287,29 @@ export default function Source({ source, excerpts, hit, archived, checking, draf
           </div>
         )}
         {!term && !rendered && (
-          <small>
+          <small role="status">
+            {jump?.rangeStart && (
+              <span className="files-arrival">
+                {start === end ? 'Line ' + end : 'Lines ' + start + '–' + end} selected ·{' '}
+              </span>
+            )}
             {lines.length.toLocaleString()}
             {truncated ? '+' : ''} {lines.length === 1 ? 'line' : 'lines'}
           </small>
         )}
         {rendered && <small>Markdown preview</small>}
+        <button
+          ref={trigger}
+          className="btn files-go-button"
+          aria-label="Go to line"
+          title={goTitle}
+          onClick={(e) => openLine(e.currentTarget)}
+        >
+          <Hash size={14} /> Go to line
+        </button>
+        {going && (
+          <GoToLine count={lines.length} go={go} cancel={() => setGoing(false)} dismiss={dismissLine} />
+        )}
         {markdown && (
           <button
             className="btn files-mode"
@@ -243,7 +319,10 @@ export default function Source({ source, excerpts, hit, archived, checking, draf
                 ? 'Switch between Markdown and source'
                 : 'Rendering requires a complete document under 64K characters'
             }
-            onClick={() => setRendered(!rendered)}
+            onClick={() => {
+              if (jump?.rangeStart) setJump({ line: jump.line })
+              setRendered(!rendered)
+            }}
           >
             {rendered ? (
               <>
@@ -268,13 +347,20 @@ export default function Source({ source, excerpts, hit, archived, checking, draf
       {truncated && (
         <div role="status" className="files-warning">
           <TriangleAlert size={14} />
-          Partial file. Find and selection cover the first 256 KiB.
+          Partial file. Find, Go to line and selection cover the first 256 KiB.
         </div>
       )}
       {rendered ? (
         <Rendered text={text} />
       ) : (
-        <Lines lines={lines} choose={choose} start={start} end={end} target={hits[index] || jump} />
+        <Lines
+          lines={lines}
+          choose={choose}
+          start={start}
+          end={end}
+          cursor={cursor}
+          target={hits[index] || jump}
+        />
       )}
       {!rendered && (
         <div className="files-footer">

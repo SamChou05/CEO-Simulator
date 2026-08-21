@@ -1,9 +1,11 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 
-export type Target = { line: number; from?: number; to?: number }
+// Only Go requests include a range. Find and manual edits keep their own focus.
+export type Target = { line: number; from?: number; to?: number; rangeStart?: number }
 type Props = {
   lines: string[]
   start: number
+  cursor: number
   end: number
   choose: (line: number, extend: boolean) => void
   target?: Target
@@ -14,14 +16,18 @@ type Props = {
 const height = 23
 const overscan = 16
 
-export default function Lines({ lines, start, end, choose, target }: Props) {
+export default function Lines({ lines, start, end, cursor, choose, target }: Props) {
   const root = useRef<HTMLDivElement>(null)
   const hit = useRef<HTMLElement>(null)
+  const destination = useRef<HTMLButtonElement>(null)
   const scrolled = useRef<Target>(undefined)
   const [first, setFirst] = useState(0)
   const [count, setCount] = useState(40)
   const offset = Math.max(0, first - overscan)
-  const tabLine = start > first && start <= first + count ? start : first + 1
+  // The modal trap needs a tabbable row even before the scroll event from ArrowDown arrives.
+  const [focused, setFocused] = useState(0)
+  const mounted = (line: number) => line > offset && line <= first + count + overscan
+  const tabLine = mounted(focused) ? focused : cursor > first && cursor <= first + count ? cursor : first + 1
 
   useLayoutEffect(() => {
     const el = root.current!
@@ -32,18 +38,21 @@ export default function Lines({ lines, start, end, choose, target }: Props) {
   useLayoutEffect(() => {
     if (!target) return
     const el = root.current!
-    const top = (target.line - 1) * height
-    if (top < el.scrollTop || top + height > el.scrollTop + el.clientHeight) {
-      el.scrollTop = Math.max(0, top - el.clientHeight / 3)
+    if (target.rangeStart) el.scrollLeft = 0
+    const top = ((target.rangeStart ?? target.line) - 1) * height
+    const bottom = target.line * height
+    if (top < el.scrollTop || bottom > el.scrollTop + el.clientHeight) {
+      // Reveal both ends when they fit. For longer ranges prioritize the cursor.
+      el.scrollTop = Math.max(0, top - el.clientHeight / 3, bottom - el.clientHeight)
       setFirst(Math.floor(el.scrollTop / height))
     }
   }, [target])
-  const inView = target && target.line > offset && target.line <= first + count + overscan
+  const inView = target && mounted(target.line)
   useLayoutEffect(() => {
-    if (inView && hit.current && scrolled.current !== target) {
-      hit.current.scrollIntoView({ block: 'nearest', inline: 'center' })
-      scrolled.current = target
-    }
+    if (!inView || scrolled.current === target) return
+    hit.current?.scrollIntoView({ block: 'nearest', inline: 'center' })
+    destination.current?.focus({ preventScroll: true })
+    scrolled.current = target
   }, [target, inView])
 
   return (
@@ -67,10 +76,13 @@ export default function Lines({ lines, start, end, choose, target }: Props) {
               style={{ height }}
             >
               <button
+                ref={target?.rangeStart && target.line === line ? destination : undefined}
                 title="Select line or Shift-click to extend"
                 aria-label={'Line ' + line}
                 aria-pressed={line >= start && line <= end}
                 tabIndex={line === tabLine ? 0 : -1}
+                onFocus={() => setFocused(line)}
+                onBlur={() => setFocused(0)}
                 onClick={(e) => choose(line, e.shiftKey)}
                 onKeyDown={(e) => {
                   if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return

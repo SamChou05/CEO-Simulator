@@ -245,10 +245,43 @@
 .files-path .files-back {
   display: none;
 }
+.files-source {
+  container: files-source / inline-size;
+}
 .files-toolbar {
   padding: 7px 15px;
   background: var(--bg);
   font-size: 12px;
+}
+/* Keep the original virtual rows mounted for Escape, including on wheel or touch. */
+.files-source:has(.files-go) :is(.files-code, .files-markdown) {
+  overflow: hidden;
+}
+.files-toolbar:has(.files-go) > :not(.files-go) {
+  display: none;
+}
+.files-go-button {
+  flex: none;
+}
+.files-go {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 6px;
+}
+.files-go input {
+  min-width: 0;
+  padding: 7px 10px;
+  color: var(--ink);
+}
+.files-go span {
+  grid-column: 1 / -1;
+  color: var(--secondary);
+}
+.files-go [role='alert'] {
+  color: light-dark(#a63b25, #ffab93);
 }
 .files-view .files-find {
   flex: 1;
@@ -283,6 +316,8 @@
   outline-offset: -2px;
 }
 .files-code {
+  /* Replacing buffered rows must not undo a programmatic line jump. */
+  overflow-anchor: none;
   font: 12.5px/23px var(--code-font);
   letter-spacing: normal;
   tab-size: 2;
@@ -472,15 +507,41 @@
   .files-range > span:first-child {
     display: none;
   }
-  .files-view .files-find {
-    gap: 0;
+  .files-head select {
+    font-size: 11px;
   }
-  .files-find:has(small) ~ .files-mode {
+}
+@container files-source (max-width: 640px) {
+  .files-arrival {
+    display: none;
+  }
+}
+@container files-source (max-width: 535px) {
+  .files-view .files-source .files-toolbar,
+  .files-view .files-source .files-find {
+    gap: 3px;
+  }
+  .files-find:has(small) ~ .files-go-button,
+  .files-find ~ .files-mode {
     width: 31px;
     font-size: 0;
     gap: 0;
   }
-  .files-head select {
+}
+@container files-source (max-width: 345px) {
+  .files-toolbar .files-go-button {
+    width: 31px;
+    font-size: 0;
+    gap: 0;
+  }
+  .files-find small {
+    margin: 0;
     font-size: 11px;
+  }
+  .files-find .files-search:has(button) > svg {
+    display: none;
+  }
+  .files-view .files-find .files-search:has(button) input {
+    padding-left: 7px;
   }
 }

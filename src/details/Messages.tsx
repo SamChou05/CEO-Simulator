@@ -27,6 +27,7 @@ import { label as name, status } from '../model'
 import type { Message, Project } from '../types'
 import { holdsQuestion } from './StopReview'
 import { DeliveryReviews, RecipientQueue, ReplyReceipt } from './ReplyReceipt'
+import { HandoffAssignment } from './HandoffAssignment'
 import { Withdrawal } from './Withdrawal'
 import { deliveryState } from '../messageDelivery'
 import { messageLinks } from '../messageExchange'
@@ -253,6 +254,7 @@ export function MessageDetail({ m }: { m: Message }) {
   const { p, run, open, close, busy } = usePanel()
   const question = m.kind === 'question'
   const [respond, setRespond] = useState(false)
+  const [preparing, setPreparing] = useState(false)
   const links = messageLinks(p)(m)
   if (!links)
     return (
@@ -407,7 +409,10 @@ export function MessageDetail({ m }: { m: Message }) {
             <RecoveryOption message={m} />
           </div>
         ) : null}
-        {respond ? (
+        {!respond && (m.kind === 'handoff' || preparing) && (
+          <HandoffAssignment message={m} active={preparing} setActive={setPreparing} />
+        )}
+        {preparing ? null : respond ? (
           <form
             className="rd-stack"
             onSubmit={submit((data) => run('ack', { id: m.id, result: value(data, 'result') }, close))}

@@ -532,6 +532,7 @@ function Checkout({
               ) : (
                 <Source
                   source={preview}
+                  foreground={foreground !== false && !reviewing}
                   excerpts={excerpts}
                   hit={hit}
                   archived={archived}

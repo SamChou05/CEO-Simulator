@@ -6,6 +6,7 @@ import {
   type TaskEvidence,
 } from '../../server/evidence.mjs'
 import { replyDigest } from '../digest'
+import { HandoffCitation } from './HandoffAssignment'
 import { FindingCitation, type FindingStatus } from './FindingReference'
 import { usePanel } from './context'
 
@@ -28,6 +29,7 @@ const sources = {
   reply: 'Reply',
   finding: 'Finding',
   result: 'Project result',
+  handoff: 'Handoff',
 }
 
 function Source({ evidence: { kind, edited } }: { evidence: TaskEvidence }) {
@@ -107,6 +109,7 @@ export function ReferenceEditor({
   if (evidence == null) return null
   const error = referenceError(evidence)
   const reply = evidence.kind === 'reply'
+  const handoff = evidence.kind === 'handoff'
   const result = evidence.kind === 'result'
   const finding = evidence.kind === 'finding'
   return (
@@ -118,7 +121,7 @@ export function ReferenceEditor({
         <span className="rd-fill" id={id + '-source'}>
           <Source evidence={evidence} />
         </span>
-        {!result && (
+        {!result && !handoff && (
           <button
             type="button"
             className="rd-link"
@@ -136,19 +139,21 @@ export function ReferenceEditor({
         rows={4}
         spellCheck={false}
         disabled={disabled}
-        readOnly={reply || finding || result}
+        readOnly={reply || finding || result || handoff}
         aria-describedby={id + '-source ' + id + '-hint' + (error ? ' ' + id + '-error' : '')}
         aria-invalid={!!error}
         value={typeof evidence.text === 'string' ? evidence.text : ''}
         onChange={
-          reply || finding || result
+          reply || finding || result || handoff
             ? undefined
             : (e) => onChange({ kind: evidence.kind, text: e.target.value, edited: true })
         }
       />
       {reply && !error && <ReplyCitation evidence={evidence} />}
+      {handoff && !error && <HandoffCitation evidence={evidence} />}
       {finding && !error && <FindingCitation evidence={evidence} status={findingStatus} />}
       <p className="rd-muted" id={id + '-hint'}>
+        {handoff && 'This handoff and its recipient are fixed. '}
         {result && 'Read-only. To change the excerpt or recipient, assign again from the original task. '}
         {(reply || finding) && 'Read-only. '}Sent separately from Context. Templates omit references.
       </p>
@@ -171,6 +176,8 @@ export function Reference({ evidence }: Props) {
       </summary>
       {error ? (
         <p className="rd-warn">{error}</p>
+      ) : evidence.kind === 'handoff' ? (
+        <HandoffCitation evidence={evidence} showText />
       ) : (
         <code className="rd-copy" style={{ maxHeight: '32vh', overflow: 'auto' }}>
           {evidence.text}

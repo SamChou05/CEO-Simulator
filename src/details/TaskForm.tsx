@@ -330,7 +330,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                 <span className="rd-inline">
                   <Avatar skin={assigned?.skin} size={30} />
                   <select
-                    disabled={!!t?.handoff}
+                    disabled={!!t?.handoff || t?.evidence?.kind === 'handoff'}
                     value={changedRecipient ? '' : assigned?.id || ''}
                     required
                     onChange={(e) => chooseWorker(e.target.value)}
