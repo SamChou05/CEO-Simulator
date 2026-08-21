@@ -2,7 +2,8 @@ import { requestDigest as signature } from './request-digest.mjs'
 import { revokeLead } from './delegation-policy.mjs'
 import { matchesDefaults } from './project-defaults.mjs'
 import { saveDraft } from './runtime-writes.mjs'
-import { owner } from './scheduling.mjs'
+import { sent } from './delivery.mjs'
+import { openIssue, owner, terminal } from './scheduling.mjs'
 import { id } from './store.mjs'
 import { check } from './validation.mjs'
 import { setWorkerGoal } from './worker-goals.mjs'
@@ -11,10 +12,11 @@ import {
   newWorker,
   projectPreferences,
   receivesDelegation,
+  reserveRestoreName,
   workerFields,
 } from './worker-profiles.mjs'
 
-const actions = new Set(['worker', 'editWorker', 'workerGoal', 'limits'])
+const actions = new Set(['worker', 'editWorker', 'workerGoal', 'limits', 'archive', 'restore'])
 export const isProfileWrite = (type) => actions.has(type)
 
 // The same transport key must never confirm a different creation request,
@@ -29,12 +31,17 @@ export function checkProfileReplay(a, receipt, run) {
   const hash = run ? pending.get(run) : receipt.profileRequest
   const conflict = 'This request key belongs to a different action. Review the agent and try again.'
   if (hash) check(isProfileWrite(a.type) && hash === signature(a), conflict)
-  // An unbound receipt cannot confirm a historical fork or a versioned save.
+  // Guard actions where an unbound receipt cannot establish the target.
   else {
-    const guarded = a.type === 'editWorker' && a.expectedProfileRevision !== undefined
+    const guarded =
+      a.type === 'archive' ||
+      a.type === 'restore' ||
+      (a.type === 'editWorker' && a.expectedProfileRevision !== undefined)
     check(!a.forkPoint && !guarded && !(run && isProfileWrite(a.type)), conflict)
   }
 }
+
+const profileReceipt = (a, result) => ({ result, profileRequest: signature(a) })
 
 function event(worker, text, detail) {
   return {
@@ -53,7 +60,7 @@ function event(worker, text, detail) {
 // request receipt together before notifying listeners or granting authority.
 function commit(c, p, a, result, changes, events) {
   const op = 'action:' + a.key.trim()
-  const receipt = { result, profileRequest: signature(a) }
+  const receipt = profileReceipt(a, result)
   const draft = {
     ...p,
     ...changes,
@@ -151,6 +158,7 @@ export function registerWorker(c, p, a, extra, isolated = false) {
 }
 
 function editFields(c, p, a, w) {
+  check(!c.archiving.has(w), 'Wait for the archive or restore to finish.')
   const revision = profileRevision(w)
   if (a.expectedProfileRevision !== undefined) {
     const matches = p.workers.filter((row) => row.id === a.id)
@@ -162,7 +170,7 @@ function editFields(c, p, a, w) {
         matches[0] === w,
       'Choose one active agent by ID.',
     )
-    check(!w.archived && !c.archiving.has(w), 'Restore the agent before editing its profile.')
+    check(!w.archived, 'Restore the agent before editing its profile.')
     check(
       a.expectedProfileRevision === revision,
       'This agent’s profile changed. Review the latest profile before saving.',
@@ -199,6 +207,73 @@ export async function editWorker(c, p, a) {
     // A rollback rename could overwrite another client's choice.
     if (rename) throw new Error(error.message + ' Codex already accepted the thread name.', { cause: error })
     throw error
+  }
+  return w.id
+}
+
+function checkArchive(p, w) {
+  check(
+    !p.workers.some((source) => source.run?.move === w.id),
+    'Wait for the pending reassignment before archiving this worker.',
+  )
+  check(
+    !w.run && !openIssue(p, w.id) && !p.tasks.some((t) => t.worker === w.id && !terminal(t)),
+    'Cancel or reassign open work before archiving this worker.',
+  )
+  check(
+    !sent(p, w.id).length &&
+      !p.messages.some(
+        (m) =>
+          m.kind === 'question' && m.state !== 'acted' && !m.dismissed && (m.from === w.id || m.to === w.id),
+      ),
+    'Resolve outstanding messages first.',
+  )
+}
+
+export async function setArchived(c, p, a) {
+  const w = owner(p, a.id)
+  const archive = a.type === 'archive'
+  // An opposite request during the RPC still sees the old state.
+  check(!c.archiving.has(w), 'Thread is already being updated')
+  if (!!w.archived === archive) {
+    commit(c, p, a, undefined, {}, [])
+    return
+  }
+  if (archive) checkArchive(p, w)
+  else workerFields(p, w, c.modelCatalog(), w)
+
+  // Validate a possible demotion before accepting the remote side effect.
+  // Another lead can take over while the restore is pending.
+  const demotion = !archive && w.lead ? { lead: false, profileRevision: profileRevision(w) + 1 } : undefined
+  const threadId = w.codex
+  if (threadId) {
+    check(!c.runtimeWrites.hold(p), 'Retry saving this project before changing Codex threads.')
+    c.archiving.add(w)
+    const release = archive ? undefined : reserveRestoreName(w)
+    try {
+      await c.client.rpc(archive ? 'thread/archive' : 'thread/unarchive', { threadId })
+    } finally {
+      release?.()
+      c.archiving.delete(w)
+    }
+    c.loaded.delete(threadId)
+  }
+
+  const fields = { archived: archive }
+  if (demotion && w.lead && p.workers.some((x) => x !== w && x.lead && !x.archived))
+    Object.assign(fields, demotion)
+  const change = event(w.id, archive ? 'Archived thread' : 'Restored thread')
+  if (threadId) {
+    // Acknowledged Codex state cannot be rolled back. Retain the receipt
+    // under the project's storage hold until the full observation is saved.
+    Object.assign(w, fields)
+    p.calls['action:' + a.key.trim()] = profileReceipt(a, w.id)
+    c.observe(p, change)
+  } else {
+    const workers = p.workers.map((row) => (row === w ? { ...row, ...fields } : row))
+    commit(c, p, a, w.id, { workers }, [change])
+    Object.assign(w, fields)
+    c.changed()
   }
   return w.id
 }

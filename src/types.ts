@@ -137,6 +137,7 @@ export type Task = {
   review?: boolean
 }
 export type Issue = {
+  answerVersion?: string
   recoveredReview?: string
   cancelledPrerequisites?: string[]
   cancellationReceipt?: {

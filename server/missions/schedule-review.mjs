@@ -3,6 +3,7 @@ import { check } from '../validation.mjs'
 import { projectDefaults } from '../project-defaults.mjs'
 import { resolveTurnSettings } from '../turn-settings.mjs'
 import { limitsOf } from '../usage/budget.mjs'
+import { delegationScope, missionVersion } from './authority.mjs'
 import { resolveCalendar } from './calendar.mjs'
 
 export const hash = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
@@ -68,14 +69,17 @@ function ownerVersion(p, w, catalog) {
     w.model,
     w.effort,
     resolveTurnSettings(p, w, catalog),
+    ...(w.lead ? [delegationScope(p, w, catalog)] : []),
   ])
 }
 
 export function presentScheduleVersions(project, catalog) {
   // presentProject already created detached worker rows for real projects.
-  if (!project.demo && project.missionSchedules?.length) {
-    for (const worker of project.workers)
-      if (!worker.archived) worker.scheduleVersion = ownerVersion(project, worker, catalog)
+  if (project.demo) return project
+  for (const worker of project.workers) {
+    if (worker.archived) continue
+    worker.missionVersion = missionVersion(project, worker, catalog)
+    if (project.missionSchedules?.length) worker.scheduleVersion = ownerVersion(project, worker, catalog)
   }
   return project
 }

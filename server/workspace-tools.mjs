@@ -1,5 +1,6 @@
 import { reviewIntegration } from './integration-review.mjs'
 import { presentMessages } from './withdraw-message.mjs'
+import { answerVersion } from './answer-version.mjs'
 import { assignmentVersion } from './assignment-version.mjs'
 import { dependencyReview } from './dependency-review.mjs'
 import { delegatedWaits } from './delegation-scope.mjs'
@@ -75,6 +76,7 @@ export function presentProject({ calls, ...project }, modelDefaults, available) 
   let tasksById
   const issues = project.issues.map((issue) => {
     if (issue.closed) return issue
+    if (issue.kind === 'question') return { ...issue, answerVersion: answerVersion(project, issue) }
     if (issue.kind === 'dependency') {
       tasksById ??= new Map(project.tasks.map((t) => [t.id, t]))
       const task = tasksById.get(issue.task)

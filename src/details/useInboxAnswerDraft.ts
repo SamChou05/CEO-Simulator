@@ -7,7 +7,7 @@ type Question = Issue & { method?: string; request?: string | number; op?: strin
 // Only ordinary Relay questions opt in. New fields (including any structured
 // prompts, secrets or approval metadata) default to panel-local state.
 const fields = new Set(
-  'id kind worker task title reason recommendation at closed method request op'.split(' '),
+  'id kind worker task title reason recommendation at closed method request op answerVersion'.split(' '),
 )
 const maxLength = 16_384
 const lifetime = 30 * 60 * 1000
@@ -45,7 +45,7 @@ export function inboxAnswerScope(p: Project, i: Question) {
 
   const scope = JSON.stringify([
     [p.id, !!p.demo, p.cwd, p.branch],
-    [i.id, i.at, i.title, i.reason, i.recommendation, i.method, i.request, i.op],
+    [i.id, i.at, i.title, i.reason, i.recommendation, i.method, i.request, i.op, i.answerVersion],
     [w.id, w.name, w.role, !!w.lead, w.codex, w.cwd, w.branch, w.run?.turn],
     [t?.id, t?.attempts?.at(-1)?.id, t?.assignmentVersion],
   ])
@@ -139,7 +139,11 @@ export function useInboxAnswerDraft(scope: string, i: Issue) {
     try {
       // Panel.run skips its success callback after a search jump. A receipt
       // must still retire the submitted revision, even after unmount.
-      await act('resolve', { id: i.id, answer: draft.text.trim() })
+      await act('resolve', {
+        id: i.id,
+        answer: draft.text.trim(),
+        ...(i.answerVersion && { expectedAnswerVersion: i.answerVersion }),
+      })
       const unchanged = current.current === draft || current.current === resolved
       if (drafts.get(scope)?.draft === draft) remember(scope, p.id, i.id, resolved)
       if (active.current && unchanged) close()

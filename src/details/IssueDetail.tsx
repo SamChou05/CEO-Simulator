@@ -37,6 +37,7 @@ export function IssueDetail({ i }: { i: Issue }) {
       i.task,
       i.turn,
       'request' in i ? i.request : null,
+      i.answerVersion,
       i.reviewChanges,
       i.kind === 'input' ? i.questions : undefined,
     ])
@@ -94,6 +95,7 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
       {
         id: i.id,
         answer,
+        ...(question && i.answerVersion && { expectedAnswerVersion: i.answerVersion }),
         ...(answer === 'Resume' && t && resumeTarget(t)),
         ...(input && { answers }),
         reviewChanges: i.reviewChanges,

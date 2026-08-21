@@ -24,6 +24,7 @@ import {
   registerWorker,
   saveDefaults,
   saveGoal,
+  setArchived,
   trackProfileWrite,
 } from './profile-write.mjs'
 import { verifyFinding } from './finding-evidence.mjs'
@@ -51,6 +52,7 @@ import {
   workerFields,
 } from './worker-profiles.mjs'
 import { addChat, addReply, conversation, receiptBatches, reconcileChat } from './conversation.mjs'
+import { answerVersion } from './answer-version.mjs'
 import { resolveGroup, recordAnswer, answerLocally } from './decisions.mjs'
 import { deliveryBatch, includesDelivery, nextDelivery, resumeTask, sent } from './delivery.mjs'
 import { checkDeferred, deferredFor, dismissDeferred } from './deferred-messages.mjs'
@@ -64,7 +66,7 @@ import { Planning } from './missions/planning.mjs'
 import { guardPlanning } from './missions/planning-guard.mjs'
 import { commitDelegation } from './delegation.mjs'
 import { manualLead } from './manual-delegation.mjs'
-import { checkDelegation, delegationState, revokeLead, turnLead } from './delegation-policy.mjs'
+import { checkDelegation, delegationState, turnLead } from './delegation-policy.mjs'
 import {
   isChildReview,
   owner,
@@ -1230,6 +1232,11 @@ export class Coordinator {
   }
   resolve(p, i, a, batch) {
     check(i && !i.closed, 'This item is already resolved')
+    if (a.expectedAnswerVersion !== undefined)
+      check(
+        a.expectedAnswerVersion === answerVersion(p, i),
+        'This question or its recipient changed. Review the current request before answering.',
+      )
     const w = owner(p, i.worker)
     const t = i.task && task(p, i.task)
     let answer = required(a.answer, 'Answer')
@@ -1534,46 +1541,8 @@ export class Coordinator {
       case 'editWorker':
         return editWorker(this, p, a)
       case 'archive':
-      case 'restore': {
-        const w = owner(p, a.id)
-        const archive = a.type === 'archive'
-        if (!!w.archived === archive) return
-        if (archive) {
-          check(
-            !p.workers.some((source) => source.run?.move === w.id),
-            'Wait for the pending reassignment before archiving this worker.',
-          )
-          check(
-            !w.run && !openIssue(p, w.id) && !p.tasks.some((t) => t.worker === w.id && !terminal(t)),
-            'Cancel or reassign open work before archiving this worker.',
-          )
-          check(
-            !sent(p, w.id).length &&
-              !p.messages.some(
-                (m) =>
-                  m.kind === 'question' &&
-                  m.state !== 'acted' &&
-                  !m.dismissed &&
-                  (m.from === w.id || m.to === w.id),
-              ),
-            'Resolve outstanding messages first.',
-          )
-        } else workerFields(p, w, this.modelCatalog(), w)
-        if (w.codex) {
-          check(!this.archiving.has(w), 'Thread is already being updated')
-          this.archiving.add(w)
-          try {
-            await this.client.rpc(archive ? 'thread/archive' : 'thread/unarchive', { threadId: w.codex })
-          } finally {
-            this.archiving.delete(w)
-          }
-          this.loaded.delete(w.codex)
-        }
-        w.archived = archive
-        if (!archive && p.workers.some((x) => x !== w && x.lead && !x.archived)) revokeLead(w)
-        this.log(p, w.id, 'worker', archive ? 'Archived thread' : 'Restored thread', w.id)
-        return w.id
-      }
+      case 'restore':
+        return setArchived(this, p, a)
       case 'sync': {
         const w = owner(p, a.id)
         if (w.codex && !w.run) await this.sync(p, w)
