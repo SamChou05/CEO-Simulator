@@ -280,7 +280,13 @@ export default function Usage({ p, act, open, close, snapshot, panel }: DetailPr
                 showAll={() => setView('Task budgets')}
               />
             )}
-            {!p.demo && <Quota key={`${p.id}:${snapshot?.online}:${snapshot?.signedIn}`} act={act} />}
+            {!p.demo && (
+              <Quota
+                key={`${p.id}:${snapshot?.online}:${snapshot?.signedIn}`}
+                snapshot={snapshot}
+                act={act}
+              />
+            )}
             <div className="usage-switch">
               <div className="seg" role="group" aria-label="Show usage by">
                 {views.map((label) => (

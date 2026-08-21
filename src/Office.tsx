@@ -172,7 +172,7 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope }: Prop
   })
   const pairs = connections(p, saved.hiddenLayers, scope)
   const external = new Set(scope && p.tasks.filter((t) => scope.prerequisites.has(t.id)).map((t) => t.worker))
-  const deferred = new Map(p.messages.filter((m) => m.defer).map((m) => [m.id, m]))
+  const notes = new Map(p.messages.map((m) => [m.id, m]))
   const paths = routeLayout(pairs, coords, w, h, stage)
   function down(e: PointerEvent, id: string) {
     if (e.button !== 0) return
@@ -305,18 +305,21 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope }: Prop
             const waiting = waitHint(p, t, gate)
             const reason = waiting?.text
             const animate =
-              prefs.motion && (!scope || (mark && mark.work !== 'other' && mark.work !== 'idle'))
+              !p.demo && prefs.motion && (!scope || (mark && mark.work !== 'other' && mark.work !== 'idle'))
             const event = animate
               ? p.events.find((e) => {
                   if (e.worker !== worker.id) return false
                   if (['command', 'file', 'reply'].includes(e.kind)) return true
                   if (!['message', 'handoff', 'question'].includes(e.kind)) return false
                   if (scope && (!e.ref || !scope.messages.has(e.ref))) return false
-                  // Saving or dismissing context doesn't start either worker.
-                  const note = e.ref && deferred.get(e.ref)
-                  return !note || (note.to === worker.id && !note.dismissed && note.state !== 'sent')
+                  return e.ref && notes.get(e.ref)?.to === worker.id
                 })
               : undefined
+            // Keep the event cursor on the latest receipt even if it fails or
+            // is dismissed. Falling back to an older one would replay it.
+            const note = event?.ref && notes.get(event.ref)
+            const pulse =
+              note && (note.dismissed || note.failed || note.state === 'sent') ? undefined : event?.id
             return (
               <div
                 key={worker.id}
@@ -374,9 +377,13 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope }: Prop
                 >
                   <div className="desk" style={{ width: compact?.deskWidth }}>
                     <Desk
-                      key={scope && JSON.stringify([scope.mission.id, mark?.work, t?.id])}
+                      key={
+                        scope
+                          ? JSON.stringify([scope.mission.id, mark?.work, t?.id, animate])
+                          : String(animate)
+                      }
                       skin={worker.skin}
-                      pulse={event?.id}
+                      pulse={pulse}
                     />
                   </div>
                   {mark && (

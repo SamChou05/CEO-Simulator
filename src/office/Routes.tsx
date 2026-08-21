@@ -1,34 +1,66 @@
-import { useLayoutEffect, useRef, useState } from 'react'
-import { ArrowRightLeft, Clock3, GitFork, Hourglass, MessageSquare } from 'lucide-react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  ArrowRightLeft,
+  CalendarClock,
+  Check,
+  CheckCheck,
+  CircleAlert,
+  Clock3,
+  GitFork,
+  Hourglass,
+  MessageCircleQuestionMark,
+  MessageSquare,
+  Send,
+} from 'lucide-react'
 import type { Panel, Project } from '../types'
-import { pendingAssignment } from '../messageDelivery'
 import type { Pair } from './connections'
 import type { routeLayout } from './layout'
+import './receipts.css'
 
 const colors = { message: '#8163d6', handoff: '#209e96', dependency: '#ac7944', delegation: '#4977c8' }
 const icons = { message: MessageSquare, handoff: ArrowRightLeft, dependency: Hourglass, delegation: GitFork }
 export { icons, colors }
+const receipts = {
+  sent: Send,
+  received: Check,
+  acted: CheckCheck,
+  failed: CircleAlert,
+  queued: Clock3,
+  deferred: CalendarClock,
+  reply: MessageCircleQuestionMark,
+}
+
 type Paths = ReturnType<typeof routeLayout>
 type Open = (panel: Panel) => void
 
 // Compare snapshots, not mounted icons. Switching layers, projects or focus
 // must not replay old traffic. A CSS motion path starts at insertion time.
-function useTraffic(p: Project, motion: boolean) {
+function useTraffic(p: Project, motion: boolean, paths: Paths) {
   const seen = useRef<Set<string> | null>(null)
   const [traffic, setTraffic] = useState(new Set<string>())
+  const keys = useMemo(
+    () =>
+      new Set([
+        // A send may wait indefinitely, even with an attempt reserved during
+        // bind. Only the coordinator's receipt confirms delivery.
+        ...p.messages
+          .filter((m) => m.state === 'received' && !m.dismissed && !m.failed)
+          .map((m) => 'message:' + m.id),
+        ...p.tasks.map((t) => 'delegation:' + t.id),
+      ]),
+    [p.messages, p.tasks],
+  )
   useLayoutEffect(() => {
-    const keys = new Set([
-      ...p.messages
-        .filter((m) => !m.dismissed && !m.failed && !pendingAssignment(m))
-        .map((m) => 'message:' + m.id),
-      ...p.tasks.map((t) => 'delegation:' + t.id),
-    ])
     const previous = seen.current
     seen.current = keys
-    if (!previous || !motion || matchMedia('(prefers-reduced-motion: reduce)').matches) return
-    const next = new Set([...keys].filter((k) => !previous.has(k)))
+    if (!previous || (previous === keys && !traffic.size)) return
+    const live = motion && !p.demo && !matchMedia('(prefers-reduced-motion: reduce)').matches
+    const visible = new Set(live ? paths.flatMap(({ links }) => links.map((l) => l.key)) : [])
+    const next = new Set([...visible].filter((k) => keys.has(k) && !previous.has(k)))
     if (next.size) setTraffic(next)
-  }, [p.messages, p.tasks, motion])
+    else if (traffic.size && [...traffic].some((k) => !visible.has(k) || !keys.has(k)))
+      setTraffic(new Set([...traffic].filter((k) => visible.has(k) && keys.has(k))))
+  })
   useLayoutEffect(() => {
     if (!traffic.size) return
     const timer = setTimeout(() => setTraffic(new Set()), 950)
@@ -46,7 +78,7 @@ type RouteProps = {
   choose: (key: string) => void
 }
 export function Routes({ paths, p, motion, dark, focus, open, choose }: RouteProps) {
-  const traffic = useTraffic(p, motion)
+  const traffic = useTraffic(p, motion, paths)
   const faded = (pair: Pair) => focus && pair.links[0].a !== focus && pair.links[0].b !== focus
   return (
     <>
@@ -55,7 +87,7 @@ export function Routes({ paths, p, motion, dark, focus, open, choose }: RoutePro
           const { route, badge, links } = pair
           const [first] = links
           const { kind } = first
-          const moving = motion && links.find((l) => !l.pending && traffic.has(l.key))
+          const moving = motion && links.find((l) => traffic.has(l.key))
           const stem = badge && (route.vertical ? badge.x !== route.x : badge.y !== route.y)
           return (
             <g key={pair.key} opacity={faded(pair) ? 0.25 : 1}>
@@ -93,26 +125,34 @@ export function Routes({ paths, p, motion, dark, focus, open, choose }: RoutePro
         })}
       </svg>
       {paths.map((pair) => {
-        const { links, badge } = pair
+        const { links, badge, caption } = pair
         if (!badge) return null
         const [first] = links
-        const pending = links.filter((l) => l.pending).length
-        const Icon = pending === links.length ? Clock3 : icons[first.kind]
+        const pending = links.filter((l) => l.receipt?.state === 'deferred').length
+        const state = first.receipt?.state
+        const Icon = state ? receipts[state] : icons[first.kind]
         const many = links.length > 1
-        const title = many
-          ? links.length +
-            ' connections · ' +
-            first.heading +
-            (pending ? ' · ' + pending + ' for next assignment' : '')
-          : first.heading + ' · ' + first.state + ' · ' + first.detail
+        const title = [
+          many && links.length + ' connections',
+          first.heading,
+          first.state,
+          state === 'reply' && first.receipt?.text,
+          many && pending > 0 && pending + ' for next assignment',
+          !many && first.detail,
+        ]
+          .filter(Boolean)
+          .join(' · ')
         return (
           <button
             className="route"
+            data-receipt={state}
+            data-caption={caption}
+            data-kind={first.kind}
             key={pair.key}
             style={{
               left: badge.x,
               top: badge.y,
-              color: colors[first.kind],
+              color: state ? undefined : colors[first.kind],
               opacity: faded(pair) ? 0.35 : 1,
             }}
             onClick={() => (many ? choose(pair.key) : open(first.target))}
@@ -120,7 +160,7 @@ export function Routes({ paths, p, motion, dark, focus, open, choose }: RoutePro
             title={title}
             aria-label={title}
           >
-            <Icon size={15} />
+            <Icon size={state ? 16 : 15} strokeWidth={state ? 2.35 : 2} />
             {many && <span aria-hidden>{links.length > 99 ? '99+' : links.length}</span>}
           </button>
         )

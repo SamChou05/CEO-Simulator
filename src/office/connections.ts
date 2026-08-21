@@ -3,7 +3,7 @@ import { delegatedWait } from '../attention/delegatedWait.mjs'
 import { isPermission } from '../attention/signals.mjs'
 import { live, statuses } from '../model'
 import { workerWait } from '../attention/workerWait'
-import { deliveryLabel, pendingAssignment } from '../messageDelivery'
+import { deliveryLabel, deliveryState } from '../messageDelivery'
 import type { MissionProject } from '../missions/plan'
 import { messageTaskIds, type MissionScope } from '../missions/scope'
 import { taskMissionNames } from '../missions/taskMissionNames'
@@ -20,11 +20,36 @@ export type Link = {
   detail: string
   state: string
   message?: Message
-  pending?: boolean
+  receipt?: ReturnType<typeof receipt>
   priority?: number
   target: Panel
 }
 export type Pair = { key: string; links: Link[] }
+
+function receipt(m: Message) {
+  const state = deliveryState(m)
+  if (state === 'dismissed' || state === 'withdrawn') return
+  if (state === 'received' && m.kind === 'question') return { state: 'reply', text: 'Reply pending' } as const
+  return { state, text: deliveryLabel(m) } as const
+}
+
+export const acted = (link: Link) => link.receipt?.state === 'acted'
+export const latest = (m?: Message) => m?.actedAt ?? m?.receivedAt ?? m?.at ?? 0
+
+// Keep actionable holds ahead of ordinary traffic. Sorting the flattened
+// rows prevents an old exchange resurfacing just because its pair is busy.
+function rank(link: Link) {
+  if (link.priority !== undefined) return link.priority
+  if (link.receipt?.state === 'failed') return 2
+  if (acted(link)) return 7
+  if (link.receipt?.state === 'deferred') return 6
+  if (link.kind === 'delegation') return 5
+  if (!link.message || link.message.kind === 'question') return 3
+  return 4
+}
+export function connectionOrder(a: Link, b: Link) {
+  return rank(a) - rank(b) || latest(b.message) - latest(a.message)
+}
 
 const join = (...parts: (string | undefined | false)[]) => parts.filter(Boolean).join(' · ')
 
@@ -142,7 +167,7 @@ export function connections(p: Project, hidden: string[] = [], scope?: MissionSc
       heading: agents.get(m.from) + ' → ' + agents.get(m.to),
       detail: m.text,
       message: m,
-      pending: pendingAssignment(m),
+      receipt: receipt(m),
       state: join(
         m.kind === 'handoff' ? 'Handoff' : m.kind === 'question' ? 'Question' : 'Message',
         deliveryLabel(m),
@@ -172,9 +197,11 @@ export function connections(p: Project, hidden: string[] = [], scope?: MissionSc
           mission(wait ? waiter.id : t.id),
         ),
         target: review?.panel || wait?.panel || { kind: 'task', id: t.id },
-        priority: review?.priority,
+        priority: review?.priority ?? (wait ? 3 : undefined),
       })
     }
   }
+  // The route and its picker should feature the same decision or exchange.
+  for (const pair of pairs.values()) pair.links.sort(connectionOrder)
   return Array.from(pairs.values())
 }

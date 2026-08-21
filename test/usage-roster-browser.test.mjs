@@ -21,15 +21,16 @@ async function bundle() {
         window.opened = []
         async function act(type, data) {
           window.actions.push([type, data])
+          if (type === 'readQuota' && window.reply) return window.reply()
           if (type === 'readQuota') return {status:'ok',checkedAt:Date.now(),buckets:[
             {label:'Codex',windows:[{kind:'primary',minutes:300,usedPercent:24,resetsAt:null}]}
           ]}
         }
-        window.refresh = ({p, id}) => root.render(
+        window.refresh = ({p, id, connection}) => root.render(
           <div className="shade panel-usage">
             <div className="modal" role="dialog">
               <Usage p={p} panel={{kind:'usage', id}} act={act} close={()=>{}}
-                snapshot={{online:true,signedIn:true,projects:[p,{...p,id:'other'}]}}
+                snapshot={{online:true,signedIn:true,...connection,projects:[p,{...p,id:'other'}]}}
                 open={panel=>window.opened.push(panel)} />
             </div>
           </div>
@@ -123,22 +124,22 @@ test('Project usage breakdown', async (t) => {
     const p = project()
     const waits = p.usage.waits
     p.usage.waits = []
-    const refresh = (id) =>
+    const refresh = (id, connection) =>
       page.evaluate(
-        ({ p, id }) => {
+        ({ p, id, connection }) => {
           document.documentElement.dataset.theme = innerWidth <= 390 ? 'dark' : 'light'
           document.documentElement.style.setProperty('--accent', innerWidth <= 390 ? '#ae9cff' : '#6755e7')
-          window.refresh({ p, id })
+          window.refresh({ p, id, connection })
           return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
         },
-        { p, id },
+        { p, id, connection },
       )
     const button = (name) => page.getByRole('button', { name, exact: true })
     const fits = async () =>
       assert.deepEqual(
         await page
           .locator(
-            '.usage-body,.usage-monitor,.usage-switch,.usage table,.usage th,.usage td,.usage-stats,.usage-sources',
+            '.usage-body,.usage-monitor,.usage-switch,.usage table,.usage th,.usage td,.usage-stats,.usage-sources,.usage-quota,.usage-quota-label',
           )
           .evaluateAll((els) =>
             els.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.outerHTML.slice(0, 100)),
@@ -148,6 +149,173 @@ test('Project usage breakdown', async (t) => {
     await refresh()
     return { page, p, waits, refresh, button, fits }
   }
+
+  await t.test('shared quota ages each reported window without extra reads or assumed resets', async (t) => {
+    const { page, button, fits } = await setup(t, 320, 640)
+    const now = Date.UTC(2026, 10, 12, 12)
+    await page.clock.install({ time: now })
+    const quota = page.getByRole('region', { name: 'Codex account quota' })
+    const meters = quota.getByRole('meter')
+    const status = quota.getByRole('status')
+    const values = () => meters.evaluateAll((els) => els.map((el) => el.getAttribute('aria-valuenow')))
+    await page.evaluate(() => {
+      window.reply = () => ({
+        status: 'ok',
+        checkedAt: Date.now(),
+        buckets: [
+          {
+            label: 'Codex',
+            windows: [
+              { kind: 'primary', minutes: 300, usedPercent: 100, resetsAt: Date.now() + 60000 },
+              { kind: 'secondary', minutes: 10080, usedPercent: 0, resetsAt: null },
+            ],
+          },
+        ],
+      })
+    })
+    await button('Check quota').press('Enter')
+    await button('Refresh quota').waitFor()
+    assert.match(await quota.innerText(), /Shared across projects/)
+    assert.deepEqual(await values(), ['100', '0'])
+    assert.match(await quota.innerText(), /Reset time unknown/)
+    await fits()
+    await page.clock.fastForward(61000)
+    await quota.getByText(/Reset was due/).waitFor()
+    assert.deepEqual(await values(), ['0'])
+    assert.match(await quota.innerText(), /Was 100% used/)
+    assert.match(await status.innerText(), /reset time has passed/i)
+    await page.clock.fastForward(4 * 60000)
+    await meters.waitFor({ state: 'detached' })
+    assert.match(await status.innerText(), /5 minutes old/)
+    assert.deepEqual(await page.evaluate(() => window.actions), [['readQuota', undefined]])
+    await fits()
+
+    // A response can already contain a past reset even with a brand-new checkedAt.
+    await page.evaluate(() => {
+      window.reply = () => ({
+        status: 'ok',
+        checkedAt: Date.now(),
+        buckets: [
+          {
+            label: 'Codex',
+            windows: [{ kind: 'secondary', minutes: null, usedPercent: 83, resetsAt: Date.now() - 1000 }],
+          },
+        ],
+      })
+    })
+    await button('Refresh quota').press('Enter')
+    await quota.getByText(/Was 83% used/).waitFor()
+    assert.match(await status.innerText(), /Only secondary window reported/)
+    assert.match(await quota.innerText(), /Length unknown/)
+    assert.doesNotMatch(await quota.innerText(), /100%|Primary/)
+    assert.deepEqual(await values(), [])
+    await fits()
+  })
+
+  await t.test('additional limits cannot imply main quota or survive a signed-out response', async (t) => {
+    const { page, button } = await setup(t)
+    const quota = page.getByRole('region', { name: 'Codex account quota' })
+    await page.evaluate(() => {
+      window.reply = () => ({
+        status: 'ok',
+        checkedAt: Date.now(),
+        buckets: [
+          {
+            label: 'Additional limit 1',
+            windows: [{ kind: 'primary', minutes: 60, usedPercent: 9, resetsAt: null }],
+          },
+        ],
+      })
+    })
+    await button('Check quota').press('Enter')
+    await quota.getByRole('meter', { name: /Additional limit 1/ }).waitFor()
+    assert.match(await quota.innerText(), /Main quota unknown/)
+    await page.evaluate(() => {
+      window.reply = () => ({ status: 'signedOut' })
+    })
+    await button('Refresh quota').press('Enter')
+    await quota.getByText(/Sign in/).waitFor()
+    assert.doesNotMatch(await quota.innerText(), /9%|Additional limit|Checked/)
+    assert.equal(await quota.getByRole('meter').count(), 0)
+  })
+
+  await t.test(
+    'refresh failures preserve a dated observation only within the same connected session',
+    async (t) => {
+      const { page, p, refresh, button, fits } = await setup(t, 1250, 810)
+      const quota = page.getByRole('region', { name: 'Codex account quota' })
+      const checked = () => quota.getByRole('status').locator('time').getAttribute('datetime')
+      await refresh(undefined, { online: false })
+      assert.match(await quota.innerText(), /offline/)
+      assert.ok(await button('Check quota').isDisabled())
+      await refresh(undefined, { signedIn: false })
+      assert.match(await quota.innerText(), /Sign in/)
+      assert.ok(await button('Check quota').isDisabled())
+      await refresh()
+      assert.deepEqual(await page.evaluate(() => window.actions), [])
+      await page.evaluate(() => {
+        window.reply = () => ({ status: 'unavailable' })
+      })
+      await button('Check quota').press('Enter')
+      await button('Retry').waitFor()
+      assert.match(await quota.innerText(), /Quota unknown/)
+      assert.equal(await quota.getByRole('meter').count(), 0)
+      await page.evaluate(() => {
+        delete window.reply
+      })
+      await button('Retry').press('Enter')
+      await button('Refresh quota').waitFor()
+      const at = await checked()
+      for (const failure of ['throw', 'unavailable']) {
+        await page.evaluate((kind) => {
+          window.reply = () => {
+            if (kind === 'throw') throw new Error('Private diagnostics')
+            return { status: 'unavailable' }
+          }
+        }, failure)
+        await button('Refresh quota').press('Enter')
+        await quota.getByText(/Showing previous values/).waitFor()
+        assert.equal(await checked(), at)
+        assert.match(await quota.innerText(), /Was 24% used/)
+        assert.doesNotMatch(await quota.innerText(), /Private/)
+        assert.equal(await quota.getByRole('meter').count(), 0)
+      }
+      await fits()
+
+      await page.evaluate(() => {
+        window.reply = () =>
+          new Promise((resolve) => {
+            window.complete = resolve
+          })
+      })
+      await button('Refresh quota').press('Enter')
+      assert.ok(await button('Refresh quota').isDisabled())
+      await refresh(undefined, { online: false })
+      assert.doesNotMatch(await quota.innerText(), /24%/)
+      await refresh()
+      await page.evaluate(() =>
+        window.complete({
+          status: 'ok',
+          checkedAt: Date.now(),
+          buckets: [
+            { label: 'Codex', windows: [{ kind: 'primary', minutes: 60, usedPercent: 97, resetsAt: null }] },
+          ],
+        }),
+      )
+      await refresh()
+      assert.ok(await button('Check quota').isEnabled())
+      assert.doesNotMatch(await quota.innerText(), /97%|24%/)
+      await page.evaluate(() => {
+        delete window.reply
+      })
+      await button('Check quota').press('Enter')
+      await quota.getByRole('meter').waitFor()
+      p.id = 'other'
+      await refresh()
+      assert.equal(await quota.getByRole('meter').count(), 0)
+      assert.equal(await page.evaluate(() => window.actions.length), 6)
+    },
+  )
 
   await t.test('Rank starts and reported tokens, preserving zero, partial and missing values', async (t) => {
     const { page, p, button, fits, refresh } = await setup(t)

@@ -24,13 +24,13 @@ function quotaBuckets(reply) {
   // equivalent when present, without displaying the same limit twice.
   const legacy = reply?.rateLimits
   const primary = windows(indexed.codex)
-  const fallback = !primary.length
-  const main = fallback ? windows(legacy) : primary
+  const alias = !primary.length && typeof legacy?.limitId === 'string' ? legacy.limitId : undefined
+  const selected = alias !== undefined && Object.hasOwn(indexed, alias) ? windows(indexed[alias]) : primary
+  const main = selected.length ? selected : windows(legacy)
   const buckets = main.length ? [{ label: 'Codex', windows: main }] : []
   let extra = 0
   for (const key in indexed) {
-    if (!Object.hasOwn(indexed, key) || key === 'codex') continue
-    if (fallback && main.length && key === legacy.limitId) continue
+    if (!Object.hasOwn(indexed, key) || key === 'codex' || key === alias) continue
     const rows = windows(indexed[key])
     if (!rows.length) continue
     buckets.push({ label: 'Additional limit ' + ++extra, windows: rows })
