@@ -2,9 +2,8 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import test from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
-import { fileURLToPath } from 'node:url'
-import { build } from 'esbuild'
 import { chromium } from 'playwright'
+import { workspaceBundle } from './helpers/workspace-bundle.mjs'
 import { Coordinator } from '../server/coordinator.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
 
@@ -134,16 +133,7 @@ test('chat retries, shared drafts and queue confirmations', async (t) => {
     return t.skip('Install Playwright Chromium for chat replay tests')
   }
   t.after(() => browser.close())
-  const { outputFiles } = await build({
-    absWorkingDir: fileURLToPath(new URL('..', import.meta.url)),
-    entryPoints: ['src/main.tsx'],
-    loader: { '.woff2': 'empty' },
-    jsx: 'automatic',
-    bundle: true,
-    write: false,
-    outdir: 'memory',
-  })
-  const output = (ext) => outputFiles.find((file) => file.path.endsWith(ext)).text
+  const output = await workspaceBundle()
 
   for (const viewport of [
     { width: 320, height: 568 },

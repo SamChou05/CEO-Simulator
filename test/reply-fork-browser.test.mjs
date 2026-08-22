@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import test from 'node:test'
-import { fileURLToPath } from 'node:url'
-import { build } from 'esbuild'
 import { chromium } from 'playwright'
+import { workspaceBundle } from './helpers/workspace-bundle.mjs'
 
 const first = {
   id: 'reply-one',
@@ -170,16 +169,7 @@ test('fork a thread through a completed reply', async (t) => {
     return t.skip('Install Playwright Chromium for reply fork tests')
   }
   t.after(() => browser.close())
-  const { outputFiles } = await build({
-    absWorkingDir: fileURLToPath(new URL('..', import.meta.url)),
-    entryPoints: ['src/main.tsx'],
-    loader: { '.woff2': 'empty' },
-    jsx: 'automatic',
-    bundle: true,
-    write: false,
-    outdir: 'memory',
-  })
-  const output = (ext) => outputFiles.find((file) => file.path.endsWith(ext)).text
+  const output = await workspaceBundle()
 
   await t.test('only unique final replies qualify and full fork stays separate', async (t) => {
     const { show, forks, button, reject } = await workspace(t, browser, output)

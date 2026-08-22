@@ -119,6 +119,8 @@ The host stores timing, a template ID and a fingerprint. Template text and revie
 
 ### Planning and following up
 
+Open **Missions → Progress → Review blockers** to see which decision would free the most stages. Follow the link to the exact request, check, prerequisite or paused queue. Each affected stage counts once, including stages waiting indirectly.
+
 In **Missions → Progress**, choose **Export summary** to preview a Markdown handoff. By default it uses stage numbers and agent aliases. You can include agent names, a verified GitHub link or specific excerpts from completed results. Inspect the exact text before copying or downloading. If progress changes while you review, refresh the summary and select any optional details again.
 
 In a pull request, open **Inline reviews** to see file locations, discussion excerpts and resolved or outdated labels. Relay reads up to eight threads and the first two comments in each. Follow the GitHub link for the full discussion. Choose **Review follow-up**, check the recipient and any related work, then choose **Refresh & draft**. Relay rechecks the PR and opens an editable task with the selected feedback as a reference. You write the instructions and decide whether to assign it.

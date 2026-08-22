@@ -2,9 +2,8 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import test from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
-import { fileURLToPath } from 'node:url'
-import { build } from 'esbuild'
 import { chromium } from 'playwright'
+import { workspaceBundle } from './helpers/workspace-bundle.mjs'
 import { Coordinator } from '../server/coordinator.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
 
@@ -196,16 +195,7 @@ test('task and agent submissions survive lost receipts and navigation', async (t
     return t.skip('Install Playwright Chromium for task replay tests')
   }
   t.after(() => browser.close())
-  const { outputFiles } = await build({
-    absWorkingDir: fileURLToPath(new URL('..', import.meta.url)),
-    entryPoints: ['src/main.tsx'],
-    loader: { '.woff2': 'empty' },
-    jsx: 'automatic',
-    bundle: true,
-    write: false,
-    outdir: 'memory',
-  })
-  const output = (ext) => outputFiles.find((file) => file.path.endsWith(ext)).text
+  const output = await workspaceBundle()
   const setup = (t, status) => fixture(t, browser, output, status)
 
   await t.test('Back and reopen preserves a lost assignment receipt key only for that draft', async (t) => {

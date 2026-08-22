@@ -5,9 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
-import { fileURLToPath } from 'node:url'
-import { build } from 'esbuild'
 import { chromium } from 'playwright'
+import { workspaceBundle } from './helpers/workspace-bundle.mjs'
 import { Coordinator } from '../server/coordinator.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
 
@@ -58,16 +57,7 @@ async function appPage(t, app) {
     return t.skip('Install Playwright Chromium to test schedule flow')
   }
   t.after(() => browser.close())
-  const { outputFiles } = await build({
-    absWorkingDir: fileURLToPath(new URL('..', import.meta.url)),
-    entryPoints: ['src/main.tsx'],
-    jsx: 'automatic',
-    bundle: true,
-    write: false,
-    outdir: 'memory',
-    loader: { '.woff2': 'empty' },
-  })
-  const output = (ext) => outputFiles.find((f) => f.path.endsWith(ext)).text
+  const output = await workspaceBundle()
   const page = await browser.newPage({
     offline: true,
     timezoneId: 'UTC',

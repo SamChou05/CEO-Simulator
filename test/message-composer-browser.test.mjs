@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import test from 'node:test'
-import { fileURLToPath } from 'node:url'
-import { build } from 'esbuild'
 import { chromium } from 'playwright'
+import { workspaceBundle } from './helpers/workspace-bundle.mjs'
 import { Coordinator } from '../server/coordinator.mjs'
 import { makeProject, Store } from '../server/store.mjs'
 
@@ -101,16 +100,7 @@ test('message drafts, receipts and retries stay with the intended assignment', a
     return t.skip('Install Playwright Chromium for the message composer tests')
   }
   t.after(() => browser.close())
-  const { outputFiles } = await build({
-    absWorkingDir: fileURLToPath(new URL('..', import.meta.url)),
-    entryPoints: ['src/main.tsx'],
-    loader: { '.woff2': 'empty' },
-    jsx: 'automatic',
-    bundle: true,
-    write: false,
-    outdir: 'memory',
-  })
-  const output = (ext) => outputFiles.find((file) => file.path.endsWith(ext)).text
+  const output = await workspaceBundle()
 
   await t.test('editing a rejected message starts a new request and preserves delivery timing', async (t) => {
     const { page, dialog, field, button, defer, catalog, actions } = await fixture(t, browser, output, {

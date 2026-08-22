@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { fileURLToPath } from 'node:url'
-import { build } from 'esbuild'
 import { chromium } from 'playwright'
+import { workspaceBundle } from './helpers/workspace-bundle.mjs'
 
 const question = 'Choose release window'
 // Both projects deliberately reuse the same issue, owner and task IDs.
@@ -47,18 +46,7 @@ test('single Inbox answer drafts follow the open question in one tab', async (t)
     return t.skip('Install Playwright Chromium for Inbox drafts')
   }
   t.after(() => browser.close())
-  const { outputFiles } = await build({
-    absWorkingDir: fileURLToPath(new URL('..', import.meta.url)),
-    entryPoints: ['src/main.tsx'],
-    loader: { '.woff2': 'empty' },
-    jsx: 'automatic',
-    bundle: true,
-    minify: true,
-    write: false,
-    outdir: 'memory',
-    define: { 'process.env.NODE_ENV': '"production"' },
-  })
-  const output = (ext) => outputFiles.find((file) => file.path.endsWith(ext)).text
+  const output = await workspaceBundle({ production: true })
   const html = '<link rel="stylesheet" href="/app.css"><div id="root"></div><script src="/app.js"></script>'
 
   async function fixture(t) {
