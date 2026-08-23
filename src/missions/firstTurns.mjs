@@ -119,9 +119,10 @@ export function launchQueue(p, projects = []) {
     if (row?.active) busy.add(row.worker)
   const cap = p.usage?.limits?.concurrent
   for (const wait of Array.isArray(p.usage?.waits) ? p.usage.waits : []) {
-    if (!wait) continue
+    if (!wait || (p.demo && wait.workspace)) continue
     if (wait.kind !== 'capacity') holds.set(wait.worker, 'Earlier work needs a budget decision')
-    // With project capacity left, a capacity denial represents a pending
+    else if (wait.workspace) capacity.set(wait.worker, wait)
+    // With project capacity left, a local capacity denial represents a pending
     // reservation against a root, peer or mission limit.
     else if ((wait.task || wait.message) && (cap === 0 || busy.size < cap))
       holds.set(wait.worker, 'Earlier work awaits a connecting turn')
@@ -197,6 +198,7 @@ export function launchQueue(p, projects = []) {
         ahead,
         hold: holds.get(w.id),
         capacity: capacity.has(w.id),
+        workspaceWait: !!capacity.get(w.id)?.workspace,
         displaced: displaced.has(w.id),
         budgets: budgets.get(w.id) || [],
         task,
@@ -282,6 +284,7 @@ export function firstTurns(queue, steps, info, scope, limit = info.limit, turnLi
         : ''
   const unknown =
     info.connection === 'unknown' ||
+    info.workspace === null ||
     info.active === undefined ||
     limit === undefined ||
     !Number.isSafeInteger(limit) ||
@@ -307,8 +310,17 @@ export function firstTurns(queue, steps, info, scope, limit = info.limit, turnLi
     }
   }
   const restored = active !== undefined && info.active !== undefined ? active - info.active : 0
-  const free = limit && active !== undefined ? Math.max(0, limit - active) : undefined
-  let slots = limit === 0 ? Infinity : (free ?? 0)
+  // Restoring an existing bind uses only a project slot. Each *new*
+  // start (including an older queue) needs a slot under both limits.
+  const projectSlots = limit && active !== undefined ? Math.max(0, limit - active) : Infinity
+  const workspaceSlots = info.workspace?.free ?? Infinity
+  const workspaceLimited = workspaceSlots <= projectSlots
+  const available = Math.min(projectSlots, workspaceSlots)
+  const free =
+    info.workspace === null || limit === undefined || active === undefined || !Number.isFinite(available)
+      ? undefined
+      : available
+  let slots = available
   let possible = 0,
     ahead = 0
   const first = new Map()
@@ -359,6 +371,8 @@ export function firstTurns(queue, steps, info, scope, limit = info.limit, turnLi
         if (!current.get(stage)?.checking) reserved.add(stage)
       } else if (exhausted(owner)) {
         if (row) row.reason = 'Earlier work awaits a turn allowance'
+      } else if (row && owner.workspaceWait && !slots && workspaceLimited) {
+        row.reason = 'Earlier work needs a workspace slot'
       } else if (slots > 0) {
         if (stage) reserved.add(stage)
         reserve(owner)
@@ -381,7 +395,7 @@ export function firstTurns(queue, steps, info, scope, limit = info.limit, turnLi
       row.state = 'unknown'
       row.reason = 'Availability unknown'
     } else if (turnLimit && possible >= turnLimit) row.reason = 'Mission turn limit'
-    else if (!slots) row.reason = 'Needs a free slot'
+    else if (!slots) row.reason = workspaceLimited ? 'Needs a workspace slot' : 'Needs a free slot'
     else {
       row.state = 'possible'
       row.reason = 'Could start'

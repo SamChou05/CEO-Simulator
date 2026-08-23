@@ -995,6 +995,8 @@ function App() {
             />
           ) : (
             <Work
+              capacity={s.workspaceCapacity}
+              act={act}
               due={due}
               ui={ui}
               scope={scope}

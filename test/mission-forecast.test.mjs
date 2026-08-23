@@ -190,3 +190,67 @@ test('incomplete snapshots and invalid limits cannot advertise capacity, pause a
   p.paused = true
   assert.equal(trial(p, steps, 0).possible, 0)
 })
+
+const snapshot = (limit, occupied, connecting = 0) => ({
+  online: true,
+  signedIn: true,
+  workspaceCapacity: { limit, occupied, connecting, revision: 1 },
+})
+
+test('project trials respect the workspace cap and count connecting runs exactly once', () => {
+  const p = project('x', 'y', 'z', 'w')
+  p.usage.limits.concurrent = 1
+  p.usage.workers[0].active = true
+  for (const w of p.workers.slice(0, 2)) w.run = { key: w.id, task: w.id }
+  const steps = [stage('z'), stage('w')]
+  const before = structuredClone(p)
+  for (const limit of [1, 2, 3, 0]) {
+    const current = snapshot(limit, 2, 2)
+    const result = trial(p, steps, 3, 0, current)
+    assert.equal(result.restored, 1)
+    assert.equal(result.possible, limit === 0 ? 1 : Math.max(0, limit - 2))
+    assert.equal(result.free, result.possible)
+    assert.equal(result.rows[1].reason, limit === 0 ? 'Needs a free slot' : 'Needs a workspace slot')
+    assert.equal(trial(p, steps, 0, 0, current).possible, limit === 0 ? 2 : result.possible)
+    assert.equal(trial(p, steps, undefined, 0, current).possible, 0)
+  }
+  assert.deepEqual(p, before)
+})
+
+test('explicit workspace waits never become connecting holds or reserve nonexistent slots', () => {
+  const p = project('first', 'next')
+  p.usage.limits.concurrent = 0
+  const steps = [stage('first'), stage('next')]
+  for (const key of ['task', 'message']) {
+    p.tasks = key === 'task' ? [{ id: 'old', worker: 'first', status: 'queued' }] : []
+    p.messages = key === 'message' ? [{ id: 'old', to: 'first', state: 'sent' }] : []
+    p.usage.waits = [{ kind: 'capacity', worker: 'first', [key]: 'old', workspace: true }]
+    const full = trial(p, steps, 0, 0, snapshot(3, 3, 2))
+    assert.deepEqual(reasons(full), ['Earlier work needs a workspace slot', 'Needs a workspace slot'])
+    assert.equal(full.ahead, 0)
+    assert.equal(full.possible, 0)
+    assert.equal(trial(p, steps, 0).possible, undefined)
+    p.usage.waits = []
+    const available = trial(p, steps, 0, 0, snapshot(3, 2, 1))
+    assert.equal(available.ahead, 1)
+    assert.equal(available.rows[1].reason, 'Needs a workspace slot')
+    assert.equal(available.possible, 0)
+  }
+})
+
+test('missing, unlimited, inconsistent and demo workspace snapshots stay distinct', () => {
+  const p = project('a', 'b')
+  const steps = [stage('a'), stage('b')]
+  assert.equal(trial(p, steps).possible, 2)
+  assert.equal(trial(p, steps, 1, 0, snapshot(0, 20)).possible, 1)
+  assert.equal(trial(p, steps, 0, 1, snapshot(0, 20)).possible, 1)
+  assert.equal(trial({ ...p, demo: true }, steps, 0, 0, snapshot(1, 1)).possible, 2)
+  for (const bad of [snapshot(-1, 1), snapshot(2, 0, 1), snapshot(2, 1.5)]) {
+    const result = trial(p, steps, 0, 0, bad)
+    assert.equal(result.possible, undefined)
+    assert.equal(result.free, undefined)
+    assert.equal(result.rows[0].state, 'unknown')
+  }
+  p.usage.workers[1].active = true
+  assert.equal(trial(p, steps, 0, 0, snapshot(3, 0)).possible, undefined)
+})

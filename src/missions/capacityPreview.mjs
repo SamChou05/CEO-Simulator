@@ -40,11 +40,37 @@ function activeWorkers(workers, rows) {
   return active
 }
 
+// A run occupies a workspace slot even when its connecting agent has
+// released a project slot. The host already includes connecting in occupied.
+// Older hosts omit this snapshot. A partial report is unknown, not unlimited.
+/**
+ * @param {Project} p
+ * @param {import('../types').Snapshot['workspaceCapacity']} value
+ * @param {number | undefined} active
+ */
+function workspaceSlots(p, value, active) {
+  if (p.demo) return
+  if (value === undefined) {
+    if (Array.isArray(p.usage?.waits) && p.usage.waits.some((w) => w?.workspace)) return null
+    return
+  }
+  if (!value) return null
+  const { limit, occupied, connecting, revision } = value
+  if (
+    [limit, occupied, connecting, revision].some((n) => validLimit(n) === undefined) ||
+    connecting > occupied ||
+    occupied < (active ?? 0) ||
+    occupied < p.workers.filter((w) => w.run).length
+  )
+    return null
+  return { limit, occupied, connecting, free: limit ? Math.max(0, limit - occupied) : undefined }
+}
+
 /**
  * Project facts at the last snapshot. Roots describe the graph only.
  * @param {Project} p
  * @param {ReadonlyArray<Pick<import('./plan').Step, 'worker' | 'deps'>>} steps
- * @param {Pick<import('../types').Snapshot, 'online' | 'signedIn'>} [snapshot]
+ * @param {Pick<import('../types').Snapshot, 'online' | 'signedIn' | 'workspaceCapacity'>} [snapshot]
  */
 export function capacityPreview(p, steps, snapshot) {
   const workers = new Map(p.workers.map((w) => [w.id, w]))
@@ -101,6 +127,7 @@ export function capacityPreview(p, steps, snapshot) {
     active,
     limit,
     free,
+    workspace: workspaceSlots(p, snapshot?.workspaceCapacity, active),
     turns: validLimit(limits?.turns),
     peer: validLimit(limits?.peer),
   }

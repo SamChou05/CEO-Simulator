@@ -17,11 +17,11 @@ async function planner() {
       import Missions from './src/missions/Missions'
       const root = createRoot(document.querySelector('#root'))
       window.sent=[]
-      window.update=([p,plan])=>{
+      window.update=([p,plan,workspaceCapacity])=>{
         if(plan)localStorage.setItem('relay:missions:draft:'+p.id,JSON.stringify(plan))
         root.render(<div className="app"><div className="shade panel-missions">
           <div className="modal" role="dialog" data-active-layer="panel" tabIndex={-1}>
-            <Missions panel={{kind:'missions'}} p={p} snapshot={{online:true,signedIn:true}}
+            <Missions panel={{kind:'missions'}} p={p} snapshot={{online:true,signedIn:true,workspaceCapacity}}
               act={async (type,data)=>{window.sent.push({type,data});throw Error('Fixture launch')}}
               open={()=>{}} close={()=>{}}/>
           </div>
@@ -130,7 +130,57 @@ test('local cap changes affect estimates only in a real planner', async (t) => {
       await cap.press('Enter')
       await status.getByText(/Trial · 2 of 5 could start · Current estimate 1/).waitFor()
       assert.match(await list.nth(1).innerText(), /Could start · Needs a free slot at current cap/)
-      assert.match(await page.locator('.ms-preview-summary').innerText(), /1 of 1 slot free/)
+      const summary = page.locator('.ms-preview-summary')
+      assert.match(await summary.innerText(), /1 of 1 slot free/)
+
+      // A trial changes only this project's cap. A full workspace still
+      // holds ready stages, even if the saved project cap is unlimited.
+      const ready = { ...project, tasks: [] }
+      const full = { limit: 3, revision: 1, occupied: 3, connecting: 1 }
+      const unlimited = structuredClone(ready)
+      unlimited.usage.limits.concurrent = 0
+      await render(ready, null, full)
+      await status.getByText(/Trial · 0 of 5 could start · Current estimate 0/).waitFor()
+      assert.match(await summary.innerText(), /0 of 3 workspace slots free/)
+      assert.match(await list.first().innerText(), /Needs a workspace slot/)
+      const details = page.getByRole('region', { name: 'Launch details' })
+      assert.match(await details.innerText(), /3 occupied \(1 connecting\)[\s\S]*Overview/)
+      assert.match(await panel.innerText(), /Projects rotate.*No workspace slot is reserved/)
+      assert.equal(await cap.inputValue(), '2')
+      assert.ok(await button('Launch mission').isEnabled())
+      await cap.fill('0')
+      await render(unlimited, null, full)
+      await panel.getByPlaceholder('No cap', { exact: true }).waitFor()
+      assert.match(await summary.innerText(), /0 of 3 workspace slots free/)
+      assert.match(await status.innerText(), /0 free slots\s+Trial · 0 of 5 could start · Current estimate 0/)
+      assert.ok(
+        await summary.evaluate((el) =>
+          [el, el.closest('.ms-footer'), el.closest('.ms-footer').querySelector('.ms-preview-details')].every(
+            (node) => node.scrollWidth <= node.clientWidth + 1,
+          ),
+        ),
+      )
+
+      await render(unlimited, null, { ...full, limit: 1, revision: 2 })
+      await details.getByText(/Submitted turns keep their slots/).waitFor()
+      assert.match(await summary.innerText(), /0 of 1 workspace slot free/)
+      assert.match(await status.innerText(), /Trial · 0 of 5 could start/)
+
+      // The connecting turn is already included in occupied. A live release
+      // elsewhere frees two slots without resetting the local project trial.
+      const available = { ...full, revision: 3, occupied: 1 }
+      await render(unlimited, null, available)
+      await status.getByText(/Trial · 2 of 5 could start · Current estimate 2/).waitFor()
+      assert.match(await summary.innerText(), /2 of 3 workspace slots free/)
+      assert.match(await list.nth(2).innerText(), /Needs a workspace slot/)
+      await render(ready, null, available)
+      await status.getByText(/Trial · 2 of 5 could start · Current estimate 1/).waitFor()
+      assert.match(await summary.innerText(), /1 of 1 slot free/)
+      assert.match(await details.innerText(), /Workspace · 1 occupied \(1 connecting\)/)
+      await render({ ...ready, demo: true }, null, full)
+      await status.getByText(/Trial · 3 of 5 could start/).waitFor()
+      assert.doesNotMatch(await summary.innerText(), /workspace slots/i)
+      assert.doesNotMatch(await details.innerText(), /Workspace ·|workspace limit in Overview/)
       await cap.fill('1.5')
       assert.equal(await cap.getAttribute('aria-invalid'), 'true')
       await cap.fill('0')

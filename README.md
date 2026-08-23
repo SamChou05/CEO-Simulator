@@ -208,6 +208,8 @@ Open **Correspondence** on a task to see its linked messages, questions, replies
 
 In **Messages**, open a question to follow its answer back to the requester. An agent can answer a question before the original sender has received or acted on that answer. Each reply keeps its own delivery status. Search for the answer, files or remaining work to reopen the exchange.
 
+Use **Overview → Workspace turns → Edit limit** to cap simultaneous Relay turns across repositories. Zero means unlimited. A limit from 1 to 50 includes connecting agents, deliveries that need a new turn and turns waiting for permission. Relay rotates between projects and agents as slots open. Per-project limits still apply. Lowering the limit lets submitted turns finish. Raising it may start queued work immediately. The limit survives restarts and excludes demo agents, terminals, checks and work outside Relay.
+
 In **Overview**, expand **Turn budgets** to compare occupied slots and upcoming turn limits across projects. Open a project’s **Usage** to inspect the allowance. An active hold shows its affected work and limit here, even when its decision is collapsed. Open **Inbox** to review the hold.
 
 In **Usage**, select **Turns started** for the breakdown by mission, other tasks and independent messages. Sort **Agents** by turns or reported tokens. Missing token reports stay separate from reported zeroes.

@@ -17,6 +17,7 @@ import { demoChanges, demoDiff } from './demo.mjs'
 import { changes, diff } from './git.mjs'
 import { owner } from './scheduling.mjs'
 import { usageSnapshot } from './usage/index.mjs'
+import { workspaceWaits } from './usage/workspace.mjs'
 
 function gitReader(p, a) {
   const worker = a.worker ? owner(p, a.worker) : undefined
@@ -45,8 +46,9 @@ export function createReaders(client) {
 
 // A limit is derived from the current queue. Present it in the same inbox as
 // other blockers without adding a second, stale source of truth in p.issues.
-export function presentProject({ calls, ...project }, modelDefaults, available) {
+export function presentProject({ calls, ...project }, modelDefaults, available, capacity) {
   const usage = usageSnapshot(project)
+  workspaceWaits(project, usage, capacity, available)
   const waits = delegatedWaits(project, available)
   const holds = new Map()
   for (const wait of usage.waits) {

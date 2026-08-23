@@ -29,7 +29,7 @@ test('task checks filter both preview and launch, and bind the pass to reviewed 
   const task = { id: 'verify', worker: 'one', status: 'waiting' }
   const project = { id: 'p', cwd, tasks: [task], workers: [{ id: 'one' }] }
   setCheckRequirement(project, task, true)
-  const service = new TaskChecks({ projects: [project], log() {}, pump() {} })
+  const service = new TaskChecks({ projects: [project], log() {}, pumpAll() {} })
   t.after(() => service.close())
 
   const receipt = join(cwd, 'receipt')

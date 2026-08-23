@@ -267,6 +267,22 @@ async function terminal() {
   await press('Close')
 }
 
+async function workspaceLimit() {
+  await button('Overview', page).click()
+  const card = page.getByRole('region', { name: 'Workspace turns' })
+  await button('Edit limit', card).click()
+  await card.getByLabel('Concurrent turns').fill('3')
+  await button('Save limit', card).click()
+  await card.getByText(/0 \/ 3 slots in use/).waitFor()
+  await relay.restart(page)
+  const { workspaceCapacity } = await relay.state()
+  assert.deepEqual(workspaceCapacity, { limit: 3, revision: 1, occupied: 0, connecting: 0 })
+  assert.equal((await project()).usage.limits.concurrent, 1)
+  await tool('Usage')
+  await modal.getByText(/0 \/ 3 slots in use across all projects/).waitFor()
+  await press('Close')
+}
+
 try {
   await start()
   await attention()
@@ -276,6 +292,7 @@ try {
   await files()
   await preview()
   await terminal()
+  await workspaceLimit()
   assert.deepEqual(errors, [])
   console.log(
     'Passed attention, team preview, limits, mission dependencies, source drafts, unavailable assignees, local preview, offline GitHub, shell replay and reviewed actions.',
