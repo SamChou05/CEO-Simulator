@@ -13,6 +13,7 @@ import {
   Folder,
   FolderOpen,
   GitCompare,
+  LocateFixed,
   MessageSquarePlus,
   Moon,
   PenLine,
@@ -186,6 +187,7 @@ export function ProjectTree({ projects, current, page, go, nav, ui, activeThread
           {item(Plus, w ? 'Assign task' : 'Add agent', () =>
             go(w ? { kind: 'task', worker: w.id } : { kind: 'worker' }, p),
           )}
+          {w && item(LocateFixed, 'Show in Office', () => go({ kind: 'desk', id: w.id }, p))}
           {w && item(MessageSquarePlus, 'Send message', () => go({ kind: 'message', source: w.id }, p))}
           {!w && item(Target, 'Missions', () => go({ kind: 'missions' }, p))}
           {item(GitCompare, 'Review changes', () => go({ kind: 'git', worker: w?.id }, p))}

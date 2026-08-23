@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronUp,
   Code2,
+  Eye,
   Hash,
   ListPlus,
   Plus,
@@ -32,6 +33,7 @@ import {
 type Props = {
   source: Preview
   foreground: boolean
+  reviewFirst?: boolean
   excerpts: Excerpt[]
   hit?: SearchHit
   archived: boolean
@@ -104,7 +106,16 @@ function selectionWarning(path: string, archived: boolean, partial: boolean, len
   return ''
 }
 
-export default function Source({ source, foreground, excerpts, hit, archived, checking, draft }: Props) {
+export default function Source({
+  source,
+  foreground,
+  reviewFirst,
+  excerpts,
+  hit,
+  archived,
+  checking,
+  draft,
+}: Props) {
   const { path, text, truncated } = source
   const lines = useMemo(() => sourceLines(text), [text])
   const [rendered, setRendered] = useState(false)
@@ -138,6 +149,7 @@ export default function Source({ source, foreground, excerpts, hit, archived, ch
   const added =
     pick && excerpts.some((item) => item.citation === pick.citation && unchanged(source, item.source))
   const reason = pick && !added ? addWarning(excerpts, pick) : warning
+  const directWarning = reviewFirst ? reason : warning
   const markdown = /\.(md|markdown|mdown|mkd|mdx)$/i.test(path)
   const canRender = markdown && !truncated && text.length <= 65536
 
@@ -421,15 +433,19 @@ export default function Source({ source, foreground, excerpts, hit, archived, ch
             {!excerpts.length && (
               <button
                 className="btn primary"
-                disabled={!pick}
+                disabled={!pick || !!directWarning}
                 title={
-                  warning ||
-                  (start ? 'Use selected lines as task context' : 'Select a line number to include source')
+                  directWarning ||
+                  (!start
+                    ? 'Select a line number to include source'
+                    : reviewFirst
+                      ? 'Preview the goal and selected lines before editing a separate task'
+                      : 'Use selected lines as task context')
                 }
                 onClick={() => pick && draft({ excerpt: pick, add: false })}
               >
-                <Plus size={14} />
-                New task
+                {reviewFirst ? <Eye size={14} /> : <Plus size={14} />}
+                {reviewFirst ? 'Review excerpt' : 'New task'}
               </button>
             )}
           </div>

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { checkAssignmentVersion } from '../assignment-version.mjs'
+import { assignmentVersion, checkAssignmentVersion } from '../assignment-version.mjs'
 import { reviewMissionSource, validateMissionSource } from '../github/mission-source.mjs'
 import { checkReview } from '../project-notes.mjs'
 import { checkMissionOwners } from './authority.mjs'
@@ -142,7 +142,9 @@ function pendingProposal(p, source, coordinator) {
 // Keep createTask's validation and defaults, but isolate its immediate log and pump.
 // Only steps in this batch can be prerequisites, so no existing tasks are needed.
 function stage(p, mission, order, coordinator) {
-  const draft = { ...p, tasks: [] }
+  // The full linked work was reviewed before staging. Existing runs without
+  // their tasks would otherwise look like unavailable stages in this draft.
+  const draft = { ...p, tasks: [], missions: [] }
   const events = []
   const batch = {
     createTask: coordinator.createTask,
@@ -246,7 +248,7 @@ function launch(p, a, coordinator, scheduled) {
   // the full project before stage() creates its isolated task list.
   if (source)
     check(
-      a.expectedGitHub === reviewMissionSource(p, source).scope,
+      a.expectedGitHub === reviewMissionSource(p, source, assignmentVersion).scope,
       'Linked work changed. Review GitHub tasks and missions before launching.',
     )
   const pending = origin.proposal && pendingProposal(p, origin.proposal, coordinator)

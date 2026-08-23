@@ -50,6 +50,8 @@ Review the proposal in **Inbox** or the lead’s conversation. Decline it, or op
 
 From a GitHub issue or pull request, choose **Plan mission** to prepare a saved workflow. Select the one stage that should receive the item URL as a reference. The draft stays separate from your other drafts, with a fresh run ID and no inherited turn limit. Review existing linked work, repair unavailable owners, then launch. No issue body, reviewer discussion or GitHub URL is added to the saved workflow. The resulting mission links back to the original item.
 
+If someone edits a linked task, launches another mission for the item or changes the intended agent, review the updated work and recipient before assigning again. These checks use Relay’s local records. Refresh GitHub separately to see remote changes.
+
 Once a mission launches, use **All missions** in **Office** or **List** to focus on one run. Office keeps everyone visible, highlights participants and shows when an owner is working on something else. List narrows to participants. Select the task or message count to inspect that run. **Fit** temporarily arranges desks in a grid if your saved positions would overlap on this screen.
 
 In **Tasks** and **Messages**, filter by one or more mission runs across repositories, then use **Save view**. The view follows the original assignments, delegated work and linked conversations through renames and reassignments. A missing run stays marked as unavailable. The **Needs action** filter shows assignments with a direct request, including those sharing a turn limit. Open a task to see which prerequisite needs attention. Inbox remains independent of mission selection.
@@ -108,6 +110,8 @@ Open **Tools** in the toolbar or press **Cmd/Ctrl+Shift+P**. Choose a different 
 | Project brief | Edit goals, constraints and conventions. Correct a decision or finding and follow it back to its source. |
 
 When you assign from Files, Relay rereads the cited ranges and compares them with the originals. If they changed, review a proposed refresh or keep the current text. A different checkout requires a new selection. These checks apply to the open draft. They cannot lock the source or refresh an already saved task.
+
+In a chat with unsent instructions, choose **Task with files** to copy the text into a separate assignment. Select lines from the agent’s checkout and review the excerpts before opening the task editor. Your original chat draft stays in place. Assigning the task leaves any active turn running.
 
 Open **Files** and select a path to preview it. Choose **Go to line** or press **Cmd/Ctrl+G** to select a line or range such as `42-57` in the loaded preview. Press Escape to cancel the jump. **Pin file** saves up to eight paths for that checkout and branch in this browser. **Recent** shows up to six other paths opened in this tab. These shortcuts save paths only. Opening one reads the current file, including after a branch is recreated at the same location.
 
@@ -190,7 +194,7 @@ Press **Cmd/Ctrl+K** to search projects, agents, tasks, messages, chat, decision
 
 In **Office**, choose **Message**, then select the sender’s desk and the recipient’s desk. Check both names, choose a message, question or handoff, then send when ready. Escape cancels desk selection.
 
-Choose **Find agent** in the office to search names and roles. Press Enter or tap a result to center the desk. Open the desk for chat, or choose **Fit** to see the whole team.
+Choose **Find agent** in the office to search names and roles. Press Enter or tap a result to center the desk. Open the desk for chat, or choose **Fit** to see the whole team. From a thread menu or the sidebar, choose **Show in Office** to center the agent’s desk.
 
 Use **Quick Open → Recent threads** to revisit conversations you opened in this tab. **Cmd/Ctrl+Shift+1** switches to the last other thread. You can change that shortcut in settings. Relay keeps up to 20 recent thread references per tab and keeps demo visits separate.
 

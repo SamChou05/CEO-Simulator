@@ -201,6 +201,21 @@ test('tracked PR follow-up confirms exactly the reviewed evidence and guards lat
       .waitFor()
     assert.deepEqual(await drafts(), [])
   }
+  // A settings-only update to the same owner also consumes a pending approval.
+  await holdConfirmation()
+  await show(github, {
+    ...project,
+    workers: [project.workers[0], { ...project.workers[1], missionVersion: 'new-settings' }],
+  })
+  await page.evaluate(() => window.release())
+  await page
+    .getByRole('alert')
+    .filter({ hasText: /linked work/ })
+    .waitFor()
+  assert.deepEqual(await drafts(), [])
+  await show(github)
+  await review()
+
   // An assignment can change in another tab while confirmation is pending.
   await changeTasksWhileReading([{ ...task, worker: 'two' }, project.tasks[1]])
 
@@ -257,7 +272,7 @@ test('tracked PR follow-up confirms exactly the reviewed evidence and guards lat
   ])
   const read = { type: 'githubDetail', ...github }
   assert.deepEqual(await page.evaluate(() => window.calls), [
-    ...Array(10).fill(read),
+    ...Array(11).fill(read),
     { type: 'githubDetail', ...fork },
     read,
     read,

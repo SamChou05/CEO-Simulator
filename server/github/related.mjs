@@ -9,11 +9,10 @@ export { assignmentState, relatedTasks } from './links.mjs'
 export function githubAssignment(p, a) {
   const ref = githubRef(a.github)
   if (!ref) return null
-  const { unfinished, scope } = assignmentState(p, ref, assignmentVersion)
-  if (a.expectedGitHub === undefined && !unfinished.length) return ref
+  const { unfinished, activeMissions, staleMissions, scope } = assignmentState(p, ref, assignmentVersion)
+  if (a.expectedGitHub === undefined && !unfinished.length && !activeMissions.length && !staleMissions.length)
+    return ref
   if (a.expectedGitHub !== scope)
-    throw new Error(
-      'Linked GitHub tasks changed. Review the current assignments and confirm before assigning.',
-    )
+    throw new Error('Linked GitHub tasks changed. Review the current tasks and missions before assigning.')
   return ref
 }

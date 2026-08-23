@@ -190,6 +190,7 @@ function App() {
   const ui = useSettings()
   const { prefs, update: setPrefs } = ui
   const [requested, setRequested] = useState<ViewFilters & { page: Page }>()
+  const [desk, setDesk] = useState<{ project: string; worker: string }>()
   const [missionIds, setMissionIds] = useState<Record<string, string>>({})
   const [searching, setSearching] = useState(false)
   const [focusMode, setFocusMode] = useState(false)
@@ -381,6 +382,19 @@ function App() {
   const act = actionFor(p.id)
   const scope = local ? missionScope(p, missionIds[p.id]) : undefined
   const go: Go = (panel, project = p) => {
+    // A desk is a workspace destination. Never push it onto the panel stack.
+    if (panel.kind === 'desk') {
+      const matches = projects.filter((x) => x.id === project.id)
+      const agents = matches.length === 1 ? matches[0].workers.filter((w) => w.id === panel.id) : []
+      if (agents.length !== 1 || agents[0].archived) {
+        notify('This agent no longer has an active desk.')
+        return
+      }
+      nav('office', project)
+      setDesk({ project: project.id, worker: agents[0].id })
+      return
+    }
+    setDesk(undefined)
     if (
       panel.kind === 'missions' &&
       !panel.id &&
@@ -396,6 +410,7 @@ function App() {
     if (window.innerWidth < 1010) setSidebar(false)
   }
   const open = (panel: Panel) => {
+    if (panel.kind === 'desk') return go(panel, contextual)
     const next = frame(panel, contextual.id)
     setPanels((stack) => {
       const top = stack.at(-1)
@@ -441,13 +456,20 @@ function App() {
   }
   const nav: Nav = (next, project) => {
     close()
+    setDesk(undefined)
     setRequested(undefined)
     setPage(next)
     if (project) choose(project.id)
     else if (!['office', 'list'].includes(next) && p.demo && real.length) choose(real[0].id)
     if (window.innerWidth < 1010) setSidebar(false)
     if (window.innerWidth < 1240) setFeed(false)
-    if (next === 'office' || next === 'list') localStorage.setItem('relay:view', next)
+    if (next === 'office' || next === 'list') {
+      try {
+        localStorage.setItem('relay:view', next)
+      } catch {
+        // Navigation and in-memory chat drafts still work at storage quota.
+      }
+    }
   }
   const openSavedView = (view: ViewFilters & { page: Page }) => {
     setSearching(false)
@@ -985,6 +1007,9 @@ function App() {
           {page === 'office' ? (
             <Office
               key={p.id}
+              reveal={
+                desk?.project === p.id ? { worker: desk.worker, done: () => setDesk(undefined) } : undefined
+              }
               p={p}
               open={go}
               act={act}

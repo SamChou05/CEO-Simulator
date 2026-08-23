@@ -44,6 +44,7 @@ import './office/mission-focus.css'
 type Props = {
   p: Project
   scope?: MissionScope
+  reveal?: { worker: string; done: () => void }
   act: Action
   open: (x: Panel) => void
   ui: WorkspacePrefs
@@ -113,7 +114,7 @@ export function Pill({ value, text }: { value: Status; text?: string }) {
     </span>
   )
 }
-export function Office({ p, act, open, ui, focusMode, toggleFocus, scope }: Props) {
+export function Office({ p, act, open, ui, focusMode, toggleFocus, scope, reveal }: Props) {
   const { prefs, theme, view: saveView } = ui
   const unread = useUnreadReplies(p)
   const room = prefs.room === 'auto' ? (theme === 'dark' ? 'night' : 'day') : prefs.room
@@ -144,13 +145,10 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope }: Prop
   const workers = p.workers.filter((w) => !w.archived).sort((a, b) => Number(!!b.lead) - Number(!!a.lead))
   // Desk order can change while choosing. Never fall back to a different
   // worker, even if a project reuses the same local IDs.
-  const available =
-    workers.length > 1 && new Set(p.workers.map((w) => w.id).filter(Boolean)).size === p.workers.length
+  const unique = new Set(p.workers.map((w) => w.id).filter(Boolean)).size === p.workers.length
+  const available = workers.length > 1 && unique
   if (finding && !available) setFinding(false)
-  if (
-    jump &&
-    (!available || jump.mission !== scope?.mission.id || !workers.some((w) => w.id === jump.worker))
-  )
+  if (jump && (!unique || jump.mission !== scope?.mission.id || !workers.some((w) => w.id === jump.worker)))
     setJump(undefined)
   const sender = draft?.from && workers.find((w) => w.id === draft.from)
   if (
@@ -194,6 +192,25 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope }: Prop
     const tiny = compact && (compact.w < 125 || !compact.detail)
     setJump({ worker, mission: scope?.mission.id, zoom: tiny ? Math.round(10 / base) / 10 : jump?.zoom })
   }
+  // A sidebar/menu jump can mount this view or close a docked thread.
+  // Measure in this commit. Waiting for ResizeObserver can steal focus
+  // back after the user has already moved on to another control.
+  const bottom = jump && !fitting ? 68 : 0
+  useLayoutEffect(() => {
+    const el = view.current
+    if (!reveal || !el) return
+    const width = el.clientWidth
+    const height = el.clientHeight - bottom
+    if (Math.abs(width - size.width) > 1 || Math.abs(height - size.height) > 1) {
+      setSize({ width, height })
+      return
+    }
+    reveal.done()
+    if (!unique || !coords.has(reveal.worker)) return
+    setDraft(undefined)
+    setMenu(false)
+    jumpTo(reveal.worker)
+  }, [reveal, size])
   const point = jump && coords.get(jump.worker)
   useLayoutEffect(() => {
     if (jump) located.current?.focus({ preventScroll: true })
@@ -282,7 +299,7 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope }: Prop
       <div
         className="pan"
         ref={view}
-        style={jump && !fitting ? { paddingBottom: 68 } : undefined}
+        style={bottom ? { paddingBottom: bottom } : undefined}
         onClick={() => setMenu(false)}
       >
         <div style={{ ...stage, position: 'relative', overflow: 'hidden' }}>

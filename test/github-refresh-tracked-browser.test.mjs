@@ -264,6 +264,24 @@ test('manual refresh of locally tracked GitHub items', async (t) => {
     assert.equal(rows[1].current.state, 'CLOSED')
   })
 
+  await t.test('removing and re-tracking an identical PR invalidates its in-flight read', async (t) => {
+    const f = await fixture(t, [42], { hold: [42] })
+    const other = await f.other()
+    await other.press(/Pull request #42/)
+    await other.button('Stop tracking').waitFor()
+    const before = await f.stored()
+    await f.press('Refresh tracked')
+    await f.wait(42)
+    await other.press('Stop tracking')
+    await f.page.getByText('No tracked items').waitFor()
+    await other.press('Track locally')
+    await f.button('Stop tracking #42').waitFor()
+    assert.deepEqual(await f.stored(), before)
+    await f.release()
+    await f.button('Refresh tracked').waitFor()
+    assert.deepEqual(await f.stored(), before)
+  })
+
   await t.test('partial PR details keep the last complete review fingerprint', async (t) => {
     const f = await fixture(t, [42], { partial: 42 })
     const [original] = await f.stored()

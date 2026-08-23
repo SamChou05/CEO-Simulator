@@ -883,3 +883,181 @@ test('Overview, Office, Inbox and Next agree on each decision across projects', 
     })
   }
 })
+
+test('Show in Office follows a specific live agent from chat or the sidebar and keeps drafts local', async (t) => {
+  const open = await fixture(t)
+  if (!open) return
+  for (const width of [1440, 390, 320])
+    await t.test(width + 'px', async (t) => {
+      const first = makeProject('Orchard', '/fixture/orchard', 'main')
+      const second = makeProject('Harbor', '/fixture/harbor', 'main')
+      const agent = { id: 'same', name: 'Ari', role: 'Orchard API', skin: 2, chat: [] }
+      first.workers.push(agent)
+      for (let i = 0; i < 17; i++)
+        second.workers.push({ id: 'w' + i, name: 'Agent ' + i, role: 'Reviewer', skin: i % 5, chat: [] })
+      second.workers.push(
+        { ...agent, role: 'Harbor UI' },
+        { ...agent, id: 'old', name: 'Past agent', archived: true },
+      )
+      second.tasks.push({
+        worker: 'w0',
+        id: 'spec',
+        title: 'Define scope',
+        status: 'queued',
+        deps: [],
+        at: Date.now(),
+      })
+      second.missions = [{ id: 'launch', goal: 'Launch', at: Date.now(), steps: [{ task: 'spec' }] }]
+      const { page, sidebar, title, actions, publish } = await open(width, [first, second])
+      t.after(() => page.close())
+      const mobile = width < 700
+      // Even at storage quota, navigation must finish and in-memory drafts must survive it.
+      if (width === 320) {
+        await page.setViewportSize({ width, height: 568 })
+        await page.evaluate(() => {
+          const save = Storage.prototype.setItem
+          Storage.prototype.setItem = function (key, value) {
+            if (key.startsWith('relay:draft:') || key === 'relay:view')
+              throw new DOMException('Full', 'QuotaExceededError')
+            return save.call(this, key, value)
+          }
+        })
+      }
+      const activate = (el) => (mobile ? el.tap() : el.press('Enter'))
+      const chat = page.getByRole('dialog', { name: 'Thread with Ari' })
+      const composer = chat.getByRole('textbox', { name: 'Message Ari' })
+      const show = chat.getByRole('button', { name: 'Show in Office' })
+      const desk = async (project, role) => {
+        await chat.waitFor({ state: 'detached' })
+        const target = page.getByRole('button', { name: 'Open Ari · ' + role, exact: true })
+        await page.waitForFunction(() =>
+          document.activeElement?.matches('.station[data-located] .select-agent'),
+        )
+        assert.ok(
+          await target.evaluate((el) => {
+            const box = el.getBoundingClientRect()
+            const area = document.querySelector('.pan').getBoundingClientRect()
+            const bar = document.querySelector('.zoom').getBoundingClientRect()
+            return (
+              document.activeElement === el &&
+              box.top >= area.top - 1 &&
+              box.bottom < bar.top &&
+              box.left >= area.left - 1 &&
+              box.right <= area.right + 1 &&
+              el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
+            )
+          }),
+        )
+        assert.equal(await page.locator('header h1').textContent(), project.name)
+        assert.equal(await page.evaluate(() => localStorage.getItem('relay:project')), project.id)
+        assert.equal(await page.locator('.office-traffic').count(), 0)
+        return target
+      }
+      const fromSidebar = async (project) => {
+        await sidebar()
+        const row = page
+          .locator('.side-project')
+          .filter({ has: page.locator('.project-name').filter({ hasText: project.name }) })
+        const menu = row.getByRole('button', { name: 'Options for agent Ari' })
+        if (!mobile && project === first) {
+          await menu.focus()
+          await page.waitForFunction(() => !!window.releaseRoom)
+          await page.evaluate(() => window.releaseRoom())
+          // Let React apply the deferred room measurement before pressing Enter.
+          await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+          assert.ok(await menu.evaluate((el) => el === document.activeElement))
+        }
+        await activate(menu)
+        const item = page.getByRole('menuitem', { name: 'Show in Office' })
+        if (mobile) return item.tap()
+        for (let n = 0; n < 6 && !(await item.evaluate((el) => el === document.activeElement)); n++)
+          await page.keyboard.press('ArrowDown')
+        assert.ok(await item.evaluate((el) => el === document.activeElement))
+        await page.keyboard.press('Enter')
+      }
+      const fromChat = async () => {
+        await activate(chat.getByTitle('Thread options'))
+        if (!mobile) {
+          await page.keyboard.press('Tab')
+          assert.ok(await show.evaluate((el) => el === document.activeElement))
+        }
+        await activate(show)
+      }
+      // A single-worker office has no local finder, but is still a destination.
+      await activate(title('List'))
+      await activate(page.locator('.thread-item button.inline').filter({ hasText: 'Ari' }))
+      await composer.fill('Unsent Orchard instructions')
+      if (width === 320) await chat.getByText('Draft in memory', { exact: true }).waitFor()
+      await fromChat()
+      const orchard = await desk(first, 'Orchard API')
+      await activate(orchard)
+      assert.equal(await composer.inputValue(), 'Unsent Orchard instructions')
+      await activate(chat.getByRole('button', { name: 'Close', exact: true }))
+
+      // Identical display name and local thread ID in a different project.
+      await activate(title('List'))
+      await page.getByRole('searchbox').fill('No match')
+      await fromSidebar(second)
+      const harbor = await desk(second, 'Harbor UI')
+      assert.ok((await harbor.boundingBox()).width >= 140)
+      // A fresh snapshot may rearrange desks. Only the original request should move focus.
+      await title('List').focus()
+      second.workers[0].name = 'Anya'
+      await publish()
+      await page.getByRole('button', { name: 'Open Anya · Reviewer', exact: true }).waitFor()
+      assert.ok(await title('List').evaluate((el) => el === document.activeElement))
+      await activate(harbor)
+      assert.equal(await composer.inputValue(), '')
+      await composer.fill('Unsent Harbor instructions')
+      await fromChat()
+      await desk(second, 'Harbor UI')
+
+      // A chat outside the current mission still has its own desk. Revealing it
+      // must not reassign it to the selected mission or change the filter.
+      await activate(title('List'))
+      const mission = page.getByRole('combobox', { name: 'Mission filter' })
+      await mission.selectOption('launch')
+      // Delay only the Office resize caused by closing the docked chat.
+      if (!mobile)
+        await page.evaluate(() => {
+          window.ResizeObserver = class extends ResizeObserver {
+            constructor(callback) {
+              super((entries, observer) => {
+                if (window.deferRoom && entries[0].target.matches('.pan')) {
+                  window.releaseRoom = () => {
+                    window.deferRoom = false
+                    callback(entries, observer)
+                  }
+                } else callback(entries, observer)
+              })
+            }
+          }
+        })
+      await fromSidebar(second)
+      const outside = await desk(second, 'Harbor UI')
+      assert.equal(await mission.inputValue(), 'launch')
+      assert.match(await outside.getAttribute('aria-description'), /Outside this mission/)
+      await activate(outside)
+      assert.equal(await composer.inputValue(), 'Unsent Harbor instructions')
+      if (!mobile)
+        await page.waitForFunction(() => {
+          const pan = document.querySelector('.pan')
+          if (pan.clientWidth !== pan.firstElementChild.clientWidth) return false
+          window.deferRoom = true
+          return true
+        })
+      await fromChat()
+      await desk(second, 'Harbor UI')
+      await fromSidebar(first)
+      await desk(first, 'Orchard API')
+      await activate(orchard)
+      assert.equal(await composer.inputValue(), 'Unsent Orchard instructions')
+
+      agent.archived = true
+      await publish()
+      await activate(chat.getByTitle('Thread options'))
+      assert.equal(await show.count(), 0)
+      await chat.getByRole('button', { name: 'Restore thread' }).waitFor()
+      assert.deepEqual(actions, [])
+    })
+})

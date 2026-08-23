@@ -1,4 +1,4 @@
-import { useEffectEvent, useLayoutEffect, useState } from 'react'
+import { useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import type { Action } from '../types'
 import type { Detail, Item } from './model'
 import { readDetail } from './readDetail'
@@ -52,15 +52,23 @@ export function useTrackedRefresh(
     setBatch((prior) => ({ ...prior, queue: [], notice: 'cancelled' }))
   }
 
+  // A watch can be removed and re-added with identical metadata while gh reads.
+  // Invalidate the old queue entry even after the new watch appears.
+  const retired = useRef(new WeakSet<Watch>())
+  useLayoutEffect(() => {
+    for (const row of queue) if (!tracking.find(row)) retired.current.add(row)
+  }, [queue, tracking.records])
+  const currentWatch = (row: Watch) => !retired.current.has(row) && tracking.unchanged(row)
+
   // Re-read the current watch before both issuing and applying each request.
   // A storage update or a new Relay snapshot must never restart the request.
   const read = useEffectEvent((row: Watch) =>
-    tracking.unchanged(row) ? readDetail(act, { repo, kind: row.kind, number: row.number }) : undefined,
+    currentWatch(row) ? readDetail(act, { repo, kind: row.kind, number: row.number }) : undefined,
   )
   const finish = useEffectEvent((row: Watch, item?: Detail, error?: unknown) => {
     const stop = stopReason(error)
     let result: Outcome = error ? 'failed' : 'skipped'
-    if (item && tracking.unchanged(row)) {
+    if (item && currentWatch(row)) {
       // A clipped list of jobs or reviews cannot replace a complete fingerprint.
       const signals = item.truncated ? { ...item, checks: undefined, reviews: undefined } : item
       if (tracking.observe([signals])) result = item.truncated || item.threadsPartial ? 'partial' : 'checked'
