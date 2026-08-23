@@ -1,3 +1,4 @@
+import { resumeThread, ThreadActivity } from './thread-activity.mjs'
 import { handleCodexEvent } from './codex-events.mjs'
 import { handleCodexRequest, reviewDenied } from './codex-requests.mjs'
 import { recoverResult, reviewRecovery } from './recovery/reconcile.mjs'
@@ -173,6 +174,7 @@ export class Coordinator {
     this.readers.set('checkPreview', (p, a) => this.checks.preview(p, a))
     this.changed = changed
     this.loaded = new Set()
+    this.threadActivity = new ThreadActivity()
     this.contextVersions = new WeakMap()
     this.connection = 0
     this.planning = new Planning()
@@ -215,6 +217,7 @@ export class Coordinator {
       this.connection++
       this.planning.clear()
       this.loaded.clear()
+      this.threadActivity.clear()
       this.recover(reason)
       this.changed()
     })
@@ -568,12 +571,19 @@ export class Coordinator {
       changed = true
     }
     if (changed) this.save(p)
-    if (w.codex && this.loaded.has(w.codex)) return
+    if (w.codex) {
+      check(
+        !this.projects.some((row) => row.workers.some((other) => other !== w && other.codex === w.codex)),
+        'This Codex thread belongs to multiple agents. Choose a different thread before retrying.',
+      )
+      if (this.loaded.has(w.codex)) return this.threadActivity.check(w.codex)
+    }
+    const prior = this.threadActivity.marker(w.codex)
     const { cwd, model } = this.config(p, w)
     const config = { ...options(cwd), model }
     const connection = this.connection
     const response = w.codex
-      ? await this.client.rpc('thread/resume', { ...config, threadId: w.codex, excludeTurns: true })
+      ? await resumeThread(this.client, w.codex, config)
       : await this.client.rpc('thread/start', { ...config, dynamicTools: tools })
     check(connection === this.connection, 'The Codex connection changed while opening this thread.')
     const { thread } = response
@@ -581,18 +591,18 @@ export class Coordinator {
       thread?.id && (!w.codex || thread.id === w.codex),
       'Codex returned a different thread while reconnecting.',
     )
-    check(thread.status?.type !== 'active', 'This thread is busy in another session.')
+    if (!w.codex) check(!this.find(thread.id).w, 'Codex did not return a distinct thread.')
+    this.threadActivity.confirm(thread, prior)
     this.planning.capture(thread.id, response)
     if (!w.codex) w.managedDelegation = true
     w.codex = thread.id
     this.loaded.add(w.codex)
     this.save(p)
   }
-  async conversation(threadId, batches) {
-    return conversation(await this.client.history(threadId), batches)
-  }
   async sync(p, w) {
-    const messages = await this.conversation(w.codex, receiptBatches(p, w))
+    const turns = await this.client.history(w.codex)
+    if (this.loaded.has(w.codex) && !w.run?.turn) this.threadActivity.history(w.codex, turns)
+    const messages = conversation(turns, receiptBatches(p, w))
     if (messages.length && !w.run) {
       w.chat = reconcileChat(p, w, messages)
       this.save(p)
@@ -731,6 +741,8 @@ export class Coordinator {
         t.status = 'working'
         for (const item of messages) item.attempt = r.key
       }
+      // Activity can start during checkout checks, including on a cached thread.
+      this.threadActivity.check(w.codex)
       check(!r.planning || w.lead, 'The project lead changed. Reassign this plan to the current lead.')
       const policy = this.planning.forTurn(w.codex, t)
       const attempt = recordAttempt(p, w, r, t || m, before, proof?.verified)
@@ -1015,6 +1027,7 @@ export class Coordinator {
     return handleCodexRequest(this, packet)
   }
   onEvent(packet) {
+    this.threadActivity.observe(packet)
     return handleCodexEvent(this, packet)
   }
   async finish(p, w, turn) {
@@ -1355,25 +1368,39 @@ export class Coordinator {
         })
         check(connection === this.connection, 'The Codex connection changed while forking this thread.')
         const { thread } = response
+        check(thread?.id && !this.find(thread.id).w, 'Codex did not return a distinct thread.')
+        this.threadActivity.confirm(thread)
         this.planning.capture(thread.id, response)
         extra.codex = thread.id
         if (src.managedDelegation) extra.managedDelegation = true
-        this.loaded.add(thread.id)
         await this.client.rpc('thread/name/set', { threadId: thread.id, name: a.name })
+        check(connection === this.connection, 'The Codex connection changed while forking this thread.')
       }
     }
     if (a.importId) {
       check(!p.demo, 'Open a local repository to import threads')
+      check(!this.find(a.importId).w, 'This Codex thread has already been added')
+      const prior = this.threadActivity.marker(a.importId)
       const { thread } = await this.client.rpc('thread/read', { threadId: a.importId, includeTurns: false })
       check(
         thread.id === a.importId && realpathSync(thread.cwd) === p.cwd,
         'Thread is outside the current project',
       )
-      check(thread.status?.type !== 'active', 'This thread is already busy')
-      extra = { codex: thread.id, imported: true, chat: await this.conversation(thread.id) }
-      check(!this.find(thread.id).w, 'This Codex thread has already been added')
+      this.threadActivity.confirm(thread, prior)
+      const turns = await this.client.history(thread.id)
+      // A notLoaded thread may have stale crash history. The next bind must
+      // still acquire the writer lock and check the actual resumed status.
+      if (thread.status?.type !== 'notLoaded') this.threadActivity.history(thread.id, turns)
+      extra = { codex: thread.id, imported: true, chat: conversation(turns) }
     }
-    return registerWorker(this, p, a, extra).id
+    if (extra.codex) {
+      // Another import may have claimed the thread while awaiting history or naming a fork.
+      check(!this.find(extra.codex).w, 'This Codex thread has already been added')
+      this.threadActivity.check(extra.codex)
+    }
+    const worker = registerWorker(this, p, a, extra)
+    if (a.fork && extra.codex) this.loaded.add(extra.codex)
+    return worker.id
   }
   async listThreads(p) {
     if (p.demo) return []
