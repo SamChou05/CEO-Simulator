@@ -104,7 +104,9 @@ export type ResultSource = {
   start: number
   end: number
 }
-export type Delegation = { mode: 'project' | 'existing' | 'off'; limit?: number }
+export type Delegation =
+  | { mode: 'project' | 'existing' | 'off'; limit?: number }
+  | { mode: 'shortlist'; recipients: string[]; limit?: number }
 export type Task = {
   delegation?: Delegation
   delegatedByLead?: boolean

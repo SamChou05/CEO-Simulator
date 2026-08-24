@@ -47,3 +47,68 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+.usage-models .usage-run-count {
+  justify-content: flex-end;
+  min-width: 24px;
+  margin-left: auto;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.usage-models .usage-inspect-all,
+.usage-model-runs button:not(:disabled) {
+  color: var(--active);
+}
+.usage-models .usage-inspect-all,
+.usage-model-runs button {
+  font-size: 12px;
+}
+.usage-models .usage-inspect-all {
+  margin-top: 6px;
+}
+.model-run-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(120px, 100%), 1fr));
+  gap: 8px;
+  margin: 8px 0;
+}
+.model-run-filters label {
+  min-width: 0;
+  color: var(--secondary);
+  font-size: 12px;
+}
+.model-run-filters select {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  margin-top: 3px;
+  padding: 5px;
+  color: var(--ink);
+}
+.model-run-pages {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin: 7px 0;
+}
+.model-run-pages p {
+  margin-right: auto;
+}
+.usage-model-runs ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.usage-model-runs li {
+  padding: 7px 0;
+  font-size: 12px;
+  border-top: 1px solid var(--line);
+}
+.usage-model-runs li button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.usage-model-runs .rd-attempt-meter {
+  font-weight: 560;
+}

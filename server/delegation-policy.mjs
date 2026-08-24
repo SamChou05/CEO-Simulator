@@ -1,3 +1,4 @@
+import { recipientKey, shortlistAvailable, validShortlist } from './delegation-target.mjs'
 import { isChildReview } from './scheduling.mjs'
 import { check } from './validation.mjs'
 
@@ -14,10 +15,13 @@ export function revokeLead(worker) {
 
 function valid(policy) {
   if (!policy || typeof policy !== 'object' || Array.isArray(policy)) return false
-  const { mode, limit } = policy
+  const { mode, limit, recipients } = policy
+  if (mode === 'shortlist' && !validShortlist(recipients)) return false
   return (
-    Object.keys(policy).every((key) => key === 'mode' || key === 'limit') &&
-    ['off', 'existing', 'project'].includes(mode) &&
+    Object.keys(policy).every(
+      (key) => key === 'mode' || key === 'limit' || (key === 'recipients' && mode === 'shortlist'),
+    ) &&
+    ['off', 'existing', 'project', 'shortlist'].includes(mode) &&
     (limit === undefined || (mode !== 'off' && Number.isInteger(limit) && limit >= 1 && limit <= 50))
   )
 }
@@ -27,6 +31,10 @@ function valid(policy) {
 export function delegationFields(p, worker, action, task = action) {
   check(action.delegatedByLead === undefined, 'Relay records the source of a delegated task.')
   const policy = action.delegation
+  check(
+    action.expectedDelegates === undefined || policy?.mode === 'shortlist',
+    'Review the delegation shortlist before saving.',
+  )
   if (policy === undefined) return {}
   check(
     !p.demo &&
@@ -46,9 +54,28 @@ export function delegationFields(p, worker, action, task = action) {
     action.type !== 'editTask' || action.expectedAssignmentVersion !== undefined,
     'Reopen this assignment before changing its delegation settings.',
   )
-  const { mode, limit } = policy
-  const reset = mode === 'project' && limit === undefined
-  return { delegation: reset ? undefined : { mode, ...(limit !== undefined && { limit }) } }
+  const { mode, limit, recipients } = policy
+  if (mode === 'shortlist') {
+    // Bind the review to the roster the developer saw. Only IDs persist.
+    const keys = action.expectedDelegates
+    check(
+      Array.isArray(keys) &&
+        keys.length === recipients.length &&
+        recipients.every((id, i) => {
+          const target = p.workers.find((w) => w.id === id)
+          return shortlistAvailable(p, worker.id, target) && recipientKey(p, target) === keys[i]
+        }),
+      'An agent on the delegation shortlist changed or is unavailable. Review the selected agents again.',
+    )
+  }
+  if (mode === 'project' && limit === undefined) return { delegation: undefined }
+  return {
+    delegation: {
+      mode,
+      ...(limit !== undefined && { limit }),
+      ...(mode === 'shortlist' && { recipients: [...recipients] }),
+    },
+  }
 }
 
 // Committed children are the durable ledger. Cancellation, failure and
@@ -59,21 +86,37 @@ function allowance(p, task) {
   if (policy === undefined) return { mode: 'project' }
   if (!valid(policy)) return { mode: 'off' }
   const { mode, limit } = policy
-  if (limit === undefined) return { mode }
+  const scope = { mode }
+  if (mode === 'shortlist') {
+    scope.recipients = [...policy.recipients]
+    scope.eligible = scope.recipients.filter((id) =>
+      shortlistAvailable(
+        p,
+        task.worker,
+        p.workers.find((w) => w.id === id),
+      ),
+    )
+  }
+  if (limit === undefined) return scope
   let used = 0
   for (const child of p.tasks) {
     if (child.parent === task.id && child.delegatedByLead !== false) used++
   }
-  return { mode, limit, used, remaining: Math.max(0, limit - used) }
+  return { ...scope, limit, used, remaining: Math.max(0, limit - used) }
 }
 
 // Caller checks the live role, turn and review authority. Recompute before
 // registering an isolated worker, since another call can commit meanwhile.
-export function checkDelegation(p, task, fresh) {
+export function checkDelegation(p, task, target) {
   const scope = allowance(p, task)
   check(scope.mode !== 'off', 'Automatic delegation is disabled for this assignment.')
   check(scope.remaining !== 0, 'This assignment has reached its lifetime delegation limit.')
-  check(!fresh || scope.mode === 'project', 'This assignment can delegate only to existing workers.')
+  check(target || scope.mode === 'project', 'This assignment can delegate only to existing workers.')
+  if (scope.mode === 'shortlist')
+    check(
+      scope.eligible.includes(target.id),
+      'This agent is unavailable or outside the assignment shortlist. Check relay_team for eligible agents.',
+    )
 }
 
 // Match the authority shown in the active marker, turn instructions and
@@ -89,7 +132,10 @@ export function delegationState(p, worker, task, slots) {
   )
     return { delegate: false, newWorkerSlots: 0 }
   const delegation = allowance(p, task)
-  const delegate = delegation.mode !== 'off' && delegation.remaining !== 0
+  const delegate =
+    delegation.mode !== 'off' &&
+    delegation.remaining !== 0 &&
+    (delegation.mode !== 'shortlist' || delegation.eligible.length > 0)
   const newWorkerSlots =
     delegate && delegation.mode === 'project' && slots
       ? Math.min(slots(), delegation.remaining ?? Infinity)

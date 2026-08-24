@@ -1,3 +1,4 @@
+import { receivesDelegation } from './delegation-target.mjs'
 import { id } from './store.mjs'
 import { check, required } from './validation.mjs'
 
@@ -31,9 +32,7 @@ export function checkLead(p, a) {
   )
 }
 
-// Existing profiles predate the per-recipient choice.
-export const receivesDelegation = (worker) =>
-  worker.receiveDelegation === undefined || worker.receiveDelegation === true
+export { receivesDelegation }
 
 export function checkDelegationChoice(worker, expected) {
   check(

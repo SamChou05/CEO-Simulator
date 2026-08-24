@@ -31,20 +31,66 @@ export function readAlerts() {
   }
 }
 
-export function watchAlerts(
-  refresh: (optInChanged?: boolean, restriction?: Partial<ReturnType<typeof readAlerts>>) => void,
-) {
-  const update = () => refresh()
+// A project can only narrow the global selection. Use one key per ID so a
+// change in a different tab or a renamed checkout can't undo another limit.
+const projectPrefix = 'relay:alerts:project:'
+const unsaved = new Set<string>()
+type Restriction = { enabled?: false; important?: true; hidden?: true }
+type AlertChange = { optInChanged?: boolean; project?: string; restriction?: Restriction }
+
+function level(value: string | null) {
+  if (value === null) return 'default'
+  if (value === 'important' || value === 'off') return value
+  return 'unavailable'
+}
+
+export function projectLevel(id: string) {
+  if (unsaved.has(id)) return 'unavailable'
+  try {
+    return level(localStorage.getItem(projectPrefix + id))
+  } catch {
+    return 'unavailable'
+  }
+}
+
+function limit(choice: ReturnType<typeof projectLevel>): Restriction {
+  if (choice === 'default') return {}
+  return choice === 'important' ? { important: true } : { enabled: false }
+}
+
+export function projectAlerts(id: string, defaults = readAlerts()) {
+  if (!defaults.enabled || defaults.permission !== 'granted') return defaults
+  return { ...defaults, ...limit(projectLevel(id)) }
+}
+
+export function setProjectLevel(id: string, choice: string) {
+  try {
+    if (choice === 'default') localStorage.removeItem(projectPrefix + id)
+    else if (choice === 'important' || choice === 'off') localStorage.setItem(projectPrefix + id, choice)
+    else return
+    unsaved.delete(id)
+  } catch {
+    unsaved.add(id)
+  }
+  changes.dispatchEvent(new Event('change'))
+}
+
+export function watchAlerts(refresh: (change: AlertChange) => void) {
+  const update = () => refresh({})
   function external(event: StorageEvent) {
+    // Storage may already contain a newer value when a suspended tab wakes.
+    // Keep each restriction, scoped to the project that changed.
+    if (event.key?.startsWith(projectPrefix)) {
+      refresh({ project: event.key.slice(projectPrefix.length), restriction: limit(level(event.newValue)) })
+      return
+    }
     if (event.key && !Object.values(keys).includes(event.key)) return
-    // A suspended tab may receive several changes after storage already
-    // contains a newer value. Apply every restriction to pending banners.
     const optInChanged = !event.key || event.key === keys.enabled
-    const restriction: Partial<ReturnType<typeof readAlerts>> = {}
+    const restriction: Restriction = {}
     if (optInChanged && event.newValue !== 'on') restriction.enabled = false
     if (event.key === keys.hidden && event.newValue === 'on') restriction.hidden = true
     if (event.key === keys.important && event.newValue === 'on') restriction.important = true
-    refresh(optInChanged, restriction)
+    refresh({ optInChanged, restriction })
   }
   changes.addEventListener('change', update)
   window.addEventListener('storage', external)
@@ -66,7 +112,7 @@ export function useAlertSettings() {
   const [pending, setPending] = useState(false)
   const prompt = useRef<symbol | undefined>(undefined)
   useLayoutEffect(() => {
-    const stop = watchAlerts((optInChanged) => {
+    const stop = watchAlerts(({ optInChanged }) => {
       const latest = readAlerts()
       if (optInChanged || latest.enabled) prompt.current = undefined
       setSettings(latest)

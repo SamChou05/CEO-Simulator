@@ -15,6 +15,7 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react'
+import { ProjectAlerts } from './notifications/ProjectAlerts'
 import { useAlertSettings } from './notifications/settings'
 import { codexStatus } from './codexStatus'
 import type { DetailProps, Snapshot } from './types'
@@ -72,7 +73,7 @@ function Switch({
   )
 }
 
-function NotificationSettings() {
+function NotificationSettings({ projects }: { projects: Snapshot['projects'] }) {
   const { permission, enabled, hidden, important, muted, pending, notice, change } = useAlertSettings()
   const denied = permission === 'denied'
   return (
@@ -86,7 +87,7 @@ function NotificationSettings() {
             title="Notify me when a live project needs input"
             detail={
               (important ? 'Selected issues' : 'All new issues') +
-              ' while Relay is open. Your Inbox, badges and schedules stay unchanged.'
+              ' by default while Relay is open. Your Inbox, badges and schedules stay unchanged.'
             }
             value={enabled}
             disabled={pending || (denied && !enabled)}
@@ -112,6 +113,11 @@ function NotificationSettings() {
             detail="Use generic text on the desktop and lock screen."
             value={hidden}
             change={(next) => change('hidden', next)}
+          />
+          <ProjectAlerts
+            projects={projects}
+            enabled={enabled && permission === 'granted'}
+            important={important}
           />
         </>
       )}
@@ -369,6 +375,7 @@ export function PreferencesPanel({
   ui,
   initial,
   originalName,
+  snapshot,
 }: DetailProps & { s: Snapshot; ui: WorkspacePrefs; initial?: string; originalName: string }) {
   const [section, setSection] = useState<Section>(tabs.find((x) => x[0] === initial)?.[0] || 'project')
   const { prefs, view } = ui
@@ -501,7 +508,7 @@ export function PreferencesPanel({
             Live agents work in the assigned checkout with write access. Permission requests go to the inbox.
             Model use is billed through your Codex account.
           </p>
-          <NotificationSettings />
+          <NotificationSettings projects={snapshot?.projects ?? s.projects} />
           <h4>Data storage</h4>
           <p>
             Project history, task details and agent instructions stay in your local Relay database.

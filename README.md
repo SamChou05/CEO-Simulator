@@ -190,6 +190,8 @@ Relay retains exit status, timing, revision, command fingerprint, byte counts an
 
 Under **Settings → Workspace → Notifications**, opt into desktop alerts for live projects while Relay is open. **Only blockers and decisions** skips routine result reviews unless other work depends on them. **Hide details** replaces names and issue text with a generic prompt. The full Inbox stays available. Delivery depends on browser permissions. Duplicate suppression across tabs is best effort in browsers without Web Locks.
 
+Expand **Project alerts** to limit an individual repository to **Blockers & decisions** or turn off its desktop alerts. **Use default** restores the global preference. These choices apply in this browser and leave the in-app Inbox intact.
+
 Press **Cmd/Ctrl+K** to search projects, agents, tasks, messages, chat, decisions and findings, or run commands. Use the arrow keys and Enter to open a match. **Cmd/Ctrl+Shift+J** opens the highest-priority pending decision across repositories, **Cmd/Ctrl+Shift+D** opens Git changes, and **Cmd/Ctrl+Shift+L** switches office and list. Remap or clear shortcuts in **Settings → Shortcuts**.
 
 In **Office**, choose **Message**, then select the sender’s desk and the recipient’s desk. Check both names, choose a message, question or handoff, then send when ready. Escape cancels desk selection.
@@ -219,6 +221,8 @@ In **Overview**, expand **Turn budgets** to compare occupied slots and upcoming 
 In **Usage**, select **Turns started** for the breakdown by mission, other tasks and independent messages. Sort **Agents** by turns or reported tokens. Missing token reports stay separate from reported zeroes.
 
 Expand **Usage by model** to compare confirmed runs by model and reasoning effort. These are the settings Relay sent at launch. An unspecified model leaves the choice to Codex. Incomplete token totals are marked partial.
+
+Select **Inspect all runs**, or choose a model or effort count. Filter by the last 24 hours or seven days and sort by reported tokens or start time. Follow a run to its task or message.
 
 A dot on a thread in Office or List means a new agent reply arrived in this browser. Open Chat and scroll to the latest reply to mark it read. Activity and approval indicators are separate.
 
@@ -276,6 +280,8 @@ In a repository with two or more agents, open **New message**, set **From** to *
 For routine findings, choose **Deliver with next assignment** on a message or handoff. The recipient gets it as reference material when an assignment starts or resumes. Waiting items consume no turn, and you can dismiss them from the message. Each agent can have eight such items totaling 16 KiB. Questions and replies use immediate delivery. An idle agent can stay idle indefinitely. Review or dismiss pending messages before archiving.
 
 For a top-level assignment on the project lead, expand **Automatic delegation**. **Project rules** keeps the current team and worker limits. **Existing agents only** prevents the lead from creating new workers for this task. **Off** blocks automatic delegation through Relay. The separate **Ask** checkbox adds a direction to the prompt. Clearing that checkbox alone still allows the lead to delegate under the selected rules.
+
+Use **Selected agents only** to restrict automatic delegation to a shortlist of existing agents for this assignment. A renamed worker keeps its identity. Archived agents and those who opt out stop receiving automatic assignments. The lead cannot add new workers under this setting. Messaging and direct assignments are separate.
 
 A delegated subtask cannot acquire automatic delegation by switching its assignee to the lead. Only top-level lead assignments can delegate automatically. If a name, role or checkout changes while the lead is working, it can refresh the roster with `relay_team` and choose again. Manual drafts retain their text while you confirm the changed recipient.
 

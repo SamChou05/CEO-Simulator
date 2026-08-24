@@ -8,7 +8,7 @@ import { Coordinator } from '../server/coordinator.mjs'
 import { Store, id, makeProject } from '../server/store.mjs'
 
 const source = await readFile(new URL('../src/usage/modelHistory.ts', import.meta.url), 'utf8')
-const { modelHistory } = await import(
+const { modelHistory, selectRuns } = await import(
   'data:text/javascript,' + encodeURIComponent(stripTypeScriptTypes(source))
 )
 const primary = { model: 'Alpha', effort: 'high' }
@@ -173,4 +173,106 @@ test('ambiguous source IDs cannot redirect links and unsafe token sums remain un
   const [[, model]] = rows
   assert.equal(model.runs, 3)
   assert.equal(model.tokens, null)
+})
+
+test('run inspection uses the same confirmation rules and preserves source ordinals and workers', () => {
+  const p = {
+    tasks: [
+      {
+        id: 'shared',
+        title: 'Edit',
+        worker: 'B',
+        attempts: [
+          { ...run(1, primary, { tokens: 700 }), turn: undefined },
+          { ...run(2, primary, { tokens: 8 }), worker: 'A', deferred: ['context'] },
+          run(3, primary),
+          run(4, {}, { tokens: 0 }),
+        ],
+      },
+    ],
+    messages: [
+      {
+        id: 'shared',
+        text: 'Check',
+        task: 'shared',
+        to: 'B',
+        attempts: [
+          run(3, primary),
+          { ...run(5, primary, { tokens: 20 }), worker: 'B', deliveries: ['shared', 'other'] },
+        ],
+      },
+      { id: 'other', attempt: 'run-5' },
+    ],
+  }
+  assert.deepEqual(modelHistory(p).runs, [])
+  const { runs, confirmed } = modelHistory(p, true)
+  assert.equal(confirmed, runs.length)
+  assert.deepEqual(
+    runs.map((r) => [r.source.kind, r.source.id, r.number, r.attempt.worker]),
+    [
+      ['task', 'shared', 2, 'A'],
+      ['task', 'shared', 4, 'A'],
+      ['message', 'shared', 2, 'B'],
+    ],
+  )
+  const filter = { days: 0, order: 'tokens', model: 'model:Alpha', effort: 'high' }
+  const results = (params) => selectRuns(runs, { ...filter, ...params }, 100).matches.map((r) => r.attempt.id)
+  assert.deepEqual(results({}), ['run-5', 'run-2'])
+  assert.deepEqual(results({ model: 'omitted', effort: '' }), ['run-4'])
+  assert.deepEqual(results({ model: 'removed' }), [])
+  assert.deepEqual(results({ effort: 'removed' }), [])
+})
+
+test('the latest work link agrees with chronological order when earlier records lack valid dates', () => {
+  const tasks = [undefined, Number.MAX_SAFE_INTEGER, 1000].map((startedAt, i) => ({
+    id: 'task-' + i,
+    title: 'Work ' + i,
+    attempts: [{ ...run(i, primary), startedAt }],
+  }))
+  const { rows, runs } = modelHistory({ tasks, messages: [] }, true)
+  const { matches } = selectRuns(runs, { days: 0, order: 'newest' }, 2000)
+  assert.equal(matches[0].source.id, 'task-2')
+  assert.deepEqual(rows[0][1].efforts.get('high').latest, matches[0].source)
+  assert.equal(selectRuns(runs, { days: 1, order: 'newest' }, 2000).matches.length, 1)
+})
+
+test('rolling windows include exact boundaries, age out and sort missing readings after a reported zero', () => {
+  const day = 86_400_000
+  const now = 10 * day
+  const readings = [
+    [now - day, 0],
+    [now - 7 * day, 99999],
+    [now - 1, undefined],
+    [now - 5, 10],
+    [now - 4, 10],
+    [now, Number.MAX_SAFE_INTEGER + 1],
+    [now - 8 * day, 100000],
+    [now + 100, 400],
+    [NaN, 500],
+    [now - 1, -1],
+  ]
+  const tasks = [
+    {
+      id: 't',
+      title: 'Inspect',
+      attempts: readings.map(([startedAt, tokens], i) => ({
+        ...run(i, primary, { tokens, partial: i === 4 }),
+        startedAt,
+        endedAt: now,
+      })),
+    },
+  ]
+  const { runs } = modelHistory({ tasks, messages: [] }, true)
+  const before = structuredClone(runs)
+  const query = (days, order = 'tokens', at = now) => selectRuns(runs, { days, order }, at)
+  const indices = (result) => result.matches.map((r) => r.number - 1)
+  assert.deepEqual(indices(query(1)), [4, 3, 0, 5, 2, 9])
+  assert.equal(query(1).wakeAt, now + 1)
+  assert.deepEqual(indices(query(7)), [1, 4, 3, 0, 5, 2, 9])
+  assert.deepEqual(indices(query(1, 'newest')), [5, 2, 9, 4, 3, 0])
+  assert.deepEqual(indices(query(1, 'tokens', now + 1)), [4, 3, 5, 2, 9])
+  assert.equal(query(1, 'tokens', now + 1).wakeAt, now + 100)
+  assert.equal(query(0).wakeAt, Infinity)
+  assert.equal(indices(query(0, 'newest')).at(-1), 8)
+  assert.deepEqual(runs, before)
 })

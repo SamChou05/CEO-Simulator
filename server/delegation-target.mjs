@@ -13,6 +13,43 @@ export function recipientKey(p, worker) {
   ])
 }
 
+// Existing profiles predate the per-recipient choice.
+export const receivesDelegation = (worker) =>
+  worker.receiveDelegation === undefined || worker.receiveDelegation === true
+
+function shortlistId(id) {
+  return (
+    typeof id === 'string' &&
+    id.length > 0 &&
+    id.length <= 256 &&
+    id.trim() === id &&
+    !/[\x00-\x1f\x7f]/.test(id)
+  )
+}
+
+export function validShortlist(ids) {
+  return (
+    Array.isArray(ids) &&
+    ids.length >= 1 &&
+    ids.length <= 50 &&
+    new Set(ids).size === ids.length &&
+    Array.from(ids).every(shortlistId)
+  )
+}
+
+// The tool addresses agents by name. Only an unambiguous name and ID can
+// be selected, even though the stored grant follows the ID alone.
+export function shortlistAvailable(p, ownerId, candidate) {
+  if (!candidate || candidate.archived || candidate.id === ownerId || !shortlistId(candidate.id)) return false
+  const name = candidate.name.toLowerCase()
+  return (
+    !!name.trim() &&
+    receivesDelegation(candidate) &&
+    p.workers.filter((w) => w.id === candidate.id).length === 1 &&
+    p.workers.filter((w) => !w.archived && w.name.toLowerCase() === name).length === 1
+  )
+}
+
 export function checkManualTarget(p, target, action) {
   check(
     target.id === action.worker && !p.workers.some((w) => w !== target && w.id === target.id),

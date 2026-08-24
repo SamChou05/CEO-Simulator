@@ -4,7 +4,7 @@ import { uniqueById } from '../missions/missionChoices'
 import type { Issue, Project, Snapshot } from '../types'
 import { newIntentKey } from '../useIntentKey'
 import { moment, noticeChannel } from './noticeChannel'
-import { readAlerts, watchAlerts } from './settings'
+import { projectAlerts, readAlerts, watchAlerts } from './settings'
 
 type Route = (project: Project, issue: Issue) => void
 type Entry = {
@@ -44,7 +44,7 @@ function important({ project, issue }: Entry) {
   return !!task && impactedTasks(project, [task.id]).length > 0
 }
 
-function allowed(entry: Entry, settings = readAlerts()) {
+function allowed(entry: Entry, settings: ReturnType<typeof readAlerts>) {
   return settings.enabled && settings.permission === 'granted' && (!settings.important || important(entry))
 }
 
@@ -122,7 +122,7 @@ async function deliver(
   try {
     entry.tag = tag
     function show() {
-      const settings = readAlerts()
+      const settings = projectAlerts(entry.project.id)
       if (!current() || entry.cancelled || !allowed(entry, settings) || channel.skip(tag, entry.opened))
         return
       const hidden = settings.hidden || entry.hidden
@@ -134,7 +134,7 @@ async function deliver(
       channel.publish(tag, 'shown')
       notice.onclick = () => {
         const route = current()
-        reconcile(entry, readAlerts())
+        reconcile(entry, projectAlerts(entry.project.id))
         if (entry.notice !== notice) return
         dismiss(entry)
         if (!route) return
@@ -181,12 +181,13 @@ export function useDesktopNotifications(snapshot: Snapshot | undefined, open: Ro
         if (entry.tag === tag && (through === undefined || entry.opened <= through)) retire(entry)
       }
     })
-    const stop = watchAlerts((_, restriction) => {
-      const settings = { ...readAlerts(), ...restriction }
+    const stop = watchAlerts(({ project, restriction }) => {
+      const defaults = { ...readAlerts(), ...restriction }
       for (const entry of active.current?.values() ?? []) {
         // Apply stricter choices to both visible and queued banners. Relaxing
         // a setting later must never replay an older request.
-        reconcile(entry, settings)
+        if (project === undefined || entry.project.id === project)
+          reconcile(entry, projectAlerts(entry.project.id, defaults))
       }
     })
     return () => {
@@ -202,17 +203,19 @@ export function useDesktopNotifications(snapshot: Snapshot | undefined, open: Ro
     if (!snapshot || !sync) return
     const previous = active.current
     const next = new Map<string, Entry>()
-    const settings = readAlerts()
+    const defaults = readAlerts()
     const projects = uniqueById(snapshot.projects).filter((p) => !p.demo)
     const queued: [string, Entry][] = []
     const resolved = new Set<string>()
     for (const project of projects) {
+      let settings: ReturnType<typeof projectAlerts> | undefined
       for (const issue of uniqueById(project.issues)) {
         const key = JSON.stringify([project.id, issue.id])
         if (issue.closed) {
           if (previous?.has(key)) resolved.add(key)
           continue
         }
+        settings ??= projectAlerts(project.id, defaults)
         const prior = previous?.get(key)
         const candidate: Entry = { project, issue, hidden: settings.hidden, opened: moment() }
         // A routine result can acquire a dependent or a changed decision
@@ -259,7 +262,7 @@ export function useDesktopNotifications(snapshot: Snapshot | undefined, open: Ro
       const at = moment()
       const state = resolved.has(key) ? 'resolved' : 'removed'
       if (entry.tag) sync.publish(entry.tag, state, at)
-      else if (settings.enabled)
+      else if (defaults.enabled)
         void noticeTag(key)
           .then((tag) => sync.publish(tag, state, at))
           .catch(() => {})

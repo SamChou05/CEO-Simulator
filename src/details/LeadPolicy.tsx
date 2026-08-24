@@ -3,6 +3,7 @@ import { ChevronRight, Network } from 'lucide-react'
 import type { Project, Task, Worker, Delegation } from '../types'
 import type { useTaskDraft } from '../useTaskDraft'
 import { DelegationNotice } from './AgentRows'
+import { DelegateShortlist, savedDelegates, ShortlistReceipt, shortlistState } from './DelegateShortlist'
 import { usePanel } from './context'
 
 type Form = ReturnType<typeof useTaskDraft>
@@ -59,38 +60,73 @@ export function useCopiedDirection(form: Form, copy: boolean, assigned?: Worker)
   return { blocked, notice, contextRef }
 }
 
-const titles = { project: 'Project rules', existing: 'Existing agents only', off: 'Off' }
+const titles = {
+  project: 'Project rules',
+  existing: 'Existing agents only',
+  shortlist: 'Selected agents only',
+  off: 'Off',
+}
 const describe = ({ mode, limit }: Form['policy']) =>
   titles[mode] + (limit && mode !== 'off' ? ' · up to ' + limit : '')
 
-export function policyDraft(t?: Task): Form['policy'] {
-  return { mode: t?.delegation?.mode ?? 'project', limit: String(t?.delegation?.limit ?? '') }
+export function policyDraft(p: Project, t?: Task, copyId?: string): Form['policy'] {
+  const scope = t?.delegation
+  return {
+    mode: scope?.mode ?? 'project',
+    limit: String(scope?.limit ?? ''),
+    selected: savedDelegates(p, t),
+    copy: copyId
+      ? { id: copyId, version: t?.assignmentVersion, shortlist: scope?.mode === 'shortlist' }
+      : undefined,
+  }
 }
 
 export function leadPolicy(p: Project, assigned: Worker | undefined, form: Form, task?: Task, child = false) {
-  const saved = policyDraft(task)
-  const { mode, limit } = form.policy
-  const changed = mode !== saved.mode || limit !== saved.limit
+  const saved = policyDraft(p, task)
+  const { mode, limit, selected, copy } = form.policy
+  const recipients = selected.map((pin) => pin.id)
+  const changed =
+    mode !== saved.mode ||
+    limit !== saved.limit ||
+    (mode === 'shortlist' &&
+      (selected.length !== saved.selected.length ||
+        selected.some((pin, index) => pin.id !== saved.selected[index].id)))
   const enabled = !p.demo && !form.planOnly && !child
   const editable = enabled && !!assigned?.lead
   const conflict = enabled && !editable && changed
+  const original = copy && p.tasks.find((t) => t.id === copy.id)
+  const staleCopy =
+    enabled &&
+    copy &&
+    (copy.shortlist || original?.delegation?.mode === 'shortlist') &&
+    (!original || original.assignmentVersion !== copy.version)
   const invalid = editable && limit !== '' && !/^([1-9]|[1-4][0-9]|50)$/.test(limit)
+  const shortlist = editable && mode === 'shortlist' ? shortlistState(p, form.worker, selected) : undefined
   const available = p.workers.filter(
     (w) => !w.archived && w.id !== assigned?.id && w.receiveDelegation !== false,
   )
   const slots =
     mode === 'project' ? Math.max(0, (p.workerLimit ?? 0) - p.workers.filter((w) => !w.archived).length) : 0
-  const canAsk = editable && mode !== 'off' && (!!available.length || slots > 0)
+  const canAsk =
+    editable && mode !== 'off' && (shortlist ? !shortlist.error : !!available.length || slots > 0)
   return {
     saved,
     editable,
-    conflict,
+    staleCopy,
+    shortlist,
     invalid,
     canAsk,
     slots,
     available: available.length,
-    blocked: invalid || conflict || (enabled && form.delegate && !canAsk),
-    fields: editable && changed ? { delegation: { mode, ...(limit && { limit: Number(limit) }) } } : {},
+    blocked:
+      invalid || conflict || !!staleCopy || !!shortlist?.error || (enabled && form.delegate && !canAsk),
+    fields:
+      editable && (changed || shortlist)
+        ? {
+            delegation: { mode, ...(limit && { limit: Number(limit) }), ...(shortlist && { recipients }) },
+            ...(shortlist && { expectedDelegates: selected.map((pin) => pin.key) }),
+          }
+        : {},
   }
 }
 
@@ -102,13 +138,15 @@ function usage(p: Project, task: Task) {
 
 export function PolicyReceipt({ p, task }: { p: Project; task: Task }) {
   if (!task.delegation) return null
+  const policy = policyDraft(p, task)
   return (
     <div className="rd-inline rd-wrap">
       <Network size={15} />
       <span className="rd-muted">
-        Automatic delegation · {describe(policyDraft(task))}
+        Automatic delegation · {describe(policy)}
         {task.delegation.limit && ' · ' + usage(p, task)}
       </span>
+      {policy.mode === 'shortlist' && <ShortlistReceipt selected={policy.selected} />}
     </div>
   )
 }
@@ -125,16 +163,24 @@ export function LeadPolicy({
   policy: ReturnType<typeof leadPolicy>
 }) {
   const { p, open } = usePanel()
-  const { mode, limit } = form.policy
-  const { slots, canAsk, invalid, available } = policy
-  const reset = () => form.update({ policy: policy.saved, delegate: false })
+  const { mode, limit, selected } = form.policy
+  const { slots, canAsk, invalid, available, shortlist } = policy
+  const reset = () => form.update({ policy: { ...policy.saved, copy: form.policy.copy }, delegate: false })
+  if (policy.staleCopy)
+    return (
+      <span role="alert" className="rd-warn">
+        The original assignment changed. Reopen Reuse task to review the latest delegation rules.
+      </span>
+    )
   if (!policy.editable || !assigned) {
     if (policy.blocked)
       return (
         <div className="rd-box rd-stack rd-tight" role="alert">
           Only the project lead can use these delegation changes. Choose the lead or discard the changes.
           <button type="button" className="rd-link" onClick={reset}>
-            Discard delegation changes
+            {!task && mode === 'shortlist'
+              ? 'Remove shortlist and use project rules'
+              : 'Discard delegation changes'}
           </button>
         </div>
       )
@@ -142,7 +188,7 @@ export function LeadPolicy({
   }
   function change(mode: Delegation['mode']) {
     form.update({
-      policy: { mode, limit: mode === 'off' ? '' : limit },
+      policy: { ...form.policy, mode, limit: mode === 'off' ? '' : limit },
       delegate: form.delegate && mode !== 'off' && (mode !== 'existing' || !!available),
     })
   }
@@ -165,6 +211,9 @@ export function LeadPolicy({
           <Network size={15} />
           <span className="rd-fill">
             Automatic delegation · {invalid ? 'Check limit' : describe(form.policy)}
+            {shortlist && selected.length > 0 && (
+              <span className="rd-muted rd-ellipsis">{selected.map((pin) => pin.name).join(', ')}</span>
+            )}
           </span>
           <ChevronRight size={14} />
         </summary>
@@ -172,13 +221,14 @@ export function LeadPolicy({
           <label className="rd-field">
             Delegation rules
             <select value={mode} onChange={(e) => change(e.target.value as Delegation['mode'])}>
-              {(['project', 'existing', 'off'] as const).map((m) => (
+              {(['project', 'existing', 'shortlist', 'off'] as const).map((m) => (
                 <option key={m} value={m}>
                   {titles[m]}
                 </option>
               ))}
             </select>
           </label>
+          {shortlist && <DelegateShortlist p={p} form={form} state={shortlist} />}
           {mode !== 'off' && (
             <>
               <label className="rd-field">
@@ -190,21 +240,23 @@ export function LeadPolicy({
                   placeholder="No assignment cap"
                   value={limit}
                   aria-invalid={invalid}
-                  onChange={(e) => form.update({ policy: { mode, limit: e.target.value } })}
+                  onChange={(e) => form.update({ policy: { ...form.policy, mode, limit: e.target.value } })}
                 />
               </label>
               {limit && task && <span className="rd-muted">{usage(p, task)}.</span>}
               <span className="rd-muted">
                 The limit counts automatic subtasks across retries, including failed and cancelled work.
               </span>
-              <div className="rd-inline rd-wrap">
-                <span className="rd-fill rd-muted">
-                  {available} eligible now{mode === 'project' && ' · ' + slots + ' new agent slots'}
-                </span>
-                <button className="rd-link" type="button" onClick={() => open({ kind: 'settings' })}>
-                  Agent limits <ChevronRight size={13} />
-                </button>
-              </div>
+              {!shortlist && (
+                <div className="rd-inline rd-wrap">
+                  <span className="rd-fill rd-muted">
+                    {available} eligible now{mode === 'project' && ' · ' + slots + ' new agent slots'}
+                  </span>
+                  <button className="rd-link" type="button" onClick={() => open({ kind: 'settings' })}>
+                    Agent limits <ChevronRight size={13} />
+                  </button>
+                </div>
+              )}
             </>
           )}
           <span className="rd-muted">
@@ -221,7 +273,12 @@ export function LeadPolicy({
           Enter a whole number from 1 to 50 or clear the subtask limit.
         </span>
       )}
-      {!task && !canAsk && mode !== 'off' && (
+      {shortlist?.error && (
+        <span role="alert" className="rd-warn">
+          {shortlist.error}
+        </span>
+      )}
+      {!task && !canAsk && mode !== 'off' && !shortlist && (
         <span className="rd-muted" role="status">
           {mode === 'existing' ? 'No eligible existing agents.' : 'No eligible teammates or new agent slots.'}{' '}
           {form.delegate

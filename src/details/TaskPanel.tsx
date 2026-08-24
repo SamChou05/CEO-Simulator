@@ -96,7 +96,7 @@ export function TaskPanel() {
     linked: !!github,
     requireCheck: !!source?.requireCheck,
     checkGeneration: t?.checkGeneration ?? null,
-    policy: policyDraft(source),
+    policy: policyDraft(p, source, panel.task),
     delegate: false,
     planOnly: !!source?.planOnly,
     content: {

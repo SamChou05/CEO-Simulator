@@ -1,0 +1,37 @@
+.project-alerts {
+  border-top: 1px solid var(--line);
+}
+
+.project-alerts summary {
+  padding: 13px 0;
+  font-weight: 515;
+  cursor: pointer;
+}
+
+.project-alerts summary small {
+  margin-left: 6px;
+  color: var(--muted);
+  font-weight: 450;
+}
+
+.project-alerts .pref-row span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.project-alerts .pref-row select {
+  width: 184px;
+}
+
+@media (max-width: 500px) {
+  .project-alerts .pref-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .project-alerts .pref-row select {
+    width: 100%;
+    max-width: 100%;
+    min-height: 40px;
+  }
+}

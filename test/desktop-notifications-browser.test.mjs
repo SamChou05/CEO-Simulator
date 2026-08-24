@@ -24,6 +24,15 @@ async function settings(page) {
   await page.getByRole('heading', { name: 'Notifications' }).waitFor()
 }
 
+const projectChoice = (page, name) =>
+  page.getByRole('combobox', { name: 'Desktop alerts for ' + name, exact: true })
+async function projectSettings(page) {
+  await settings(page)
+  const summary = page.locator('summary').filter({ hasText: 'Project alerts' })
+  await summary.press('Enter')
+  return summary
+}
+
 async function holdNextClaim(page) {
   await page.evaluate(() => {
     const request = navigator.locks.request.bind(navigator.locks)
@@ -166,6 +175,225 @@ test('desktop notices use only fresh, live, project-scoped issues', async (t) =>
     const click = async ({ tab, i }) => pages[tab].evaluate((index) => window.notices[index].saved(), i)
     return { tab, pages, publish, count, click }
   }
+
+  await t.test('keyboard project limits survive reorder and reload on a narrow screen', async (t) => {
+    const { tab, publish } = await fixture(t, { width: 360, permission: 'default' })
+    const page = await tab()
+    const [a, b, c] = ['client', 'docs', 'api'].map((id) => ({ ...project(id), name: 'Harbor' }))
+    b.cwd = a.cwd
+    c.cwd += '/' + 'long-path'.repeat(8)
+    const demo = { ...project('training'), demo: true }
+    await publish([a, b, c, demo])
+    const summary = await projectSettings(page)
+    const first = projectChoice(page, 'Harbor · client')
+    const other = projectChoice(page, 'Harbor · ' + c.cwd)
+    assert.equal(await page.getByRole('combobox', { name: /Desktop alerts for/ }).count(), 3)
+    await summary.press('Tab')
+    assert.ok(await first.evaluate((el) => el === document.activeElement))
+    await first.press('End')
+    await other.press('ArrowDown')
+    assert.equal(await first.inputValue(), 'off')
+    assert.equal(await other.inputValue(), 'important')
+    assert.match(await summary.innerText(), /2 customized/)
+    assert.ok(await page.locator('.pref-content').evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+    assert.equal(await page.evaluate(() => window.prompts), 0)
+    a.name = 'Client'
+    await publish([b, c, a])
+    assert.equal(await projectChoice(page, 'Client').inputValue(), 'off')
+    await page.evaluate(() =>
+      localStorage.setItem(
+        'relay:prefs',
+        JSON.stringify({
+          theme: 'dark',
+          projectViews: { client: { label: 'Mobile' } },
+        }),
+      ),
+    )
+    await page.reload()
+    await page.waitForFunction(() => !!window.publish)
+    await publish([c, a, b])
+    await projectSettings(page)
+    const renamed = projectChoice(page, 'Mobile')
+    assert.equal(await renamed.inputValue(), 'off')
+    await renamed.press('Home')
+    assert.equal(await renamed.inputValue(), 'default')
+    assert.equal(await page.evaluate(() => localStorage.getItem('relay:alerts:project:client')), null)
+    assert.equal(await other.inputValue(), 'important')
+    assert.equal(await page.evaluate(() => window.prompts), 0)
+  })
+
+  await t.test(
+    'project limits narrow global selection and never alter Inbox, opt-in or privacy',
+    async (t) => {
+      const { tab, publish, count } = await fixture(t, { enabled: true })
+      const page = await tab()
+      const [main, side, quiet] = ['main', 'side', 'quiet'].map(project)
+      const projects = [main, side, quiet]
+      await publish(projects)
+      await projectSettings(page)
+      const blockers = projectChoice(page, side.name)
+      const muted = projectChoice(page, quiet.name)
+      await blockers.selectOption('important')
+      await muted.selectOption('off')
+      for (const p of projects) {
+        p.tasks = [{ id: 'build', title: 'Build', worker: 'owner', status: 'blocked', deps: [], at: 1 }]
+        p.issues = [{ ...issue('review', 'review'), task: 'build' }]
+      }
+      side.issues.push(issue('decision'))
+      quiet.issues.push(issue('permission', 'permission'))
+      await publish(projects)
+      assert.deepEqual(
+        (await count(2)).map((n) => n.title).sort(),
+        [main, side].map((p) => p.name + ' needs your input'),
+      )
+      assert.match(await page.title(), /^\(5\)/)
+      await toggle(page, 'Hide details').check()
+      side.tasks.push({ ...side.tasks[0], id: 'test', status: 'waiting', codeDeps: ['build'] })
+      await publish(projects)
+      assert.equal((await count(3))[2].title, 'Relay')
+      await toggle(page, 'Only blockers and decisions').check()
+      await blockers.selectOption('default')
+      side.issues.push(issue('routine', 'review'), issue('approval', 'permission'))
+      await publish(projects)
+      const last = (await count(4))[3]
+      assert.equal(last.body, 'Open your Inbox to review a new request.')
+      await toggle(page).uncheck()
+      await muted.selectOption('default')
+      quiet.issues.push(issue('off'))
+      await publish(projects)
+      await toggle(page).check()
+      await publish(projects)
+      assert.ok((await count(4)).every((n) => n.closed))
+      assert.match(await page.title(), /^\(8\)/)
+    },
+  )
+
+  await t.test(
+    'another tab can mute one same-name project without replaying queued alerts on reset',
+    async (t) => {
+      const { tab, publish, count, click } = await fixture(t, { enabled: true })
+      const owner = await tab(),
+        editor = await tab()
+      const [a, b] = ['client', 'server'].map((id) => ({ ...project(id), name: 'Harbor' }))
+      await publish([a, b])
+      await projectSettings(owner)
+      await projectSettings(editor)
+      const choice = projectChoice(editor, 'Harbor · ' + a.cwd)
+      a.issues.push({ ...issue('same'), title: 'Client request' })
+      b.issues.push({ ...issue('same'), title: 'Server request' })
+      await publish([a, b], [owner])
+      const notices = await count(2)
+      const client = notices.find((n) => n.body === 'Client request')
+      const server = notices.find((n) => n.body === 'Server request')
+      await holdNextClaim(owner)
+      a.issues.push(issue('queued'))
+      await publish([a, b], [owner])
+      await owner.waitForFunction(() => !!window.release)
+      await choice.selectOption('off')
+      await owner.waitForFunction((i) => window.notices[i].closed, client.i)
+      await owner.getByText('1 customized', { exact: true }).waitFor()
+      assert.equal(await projectChoice(owner, 'Harbor · ' + a.cwd).inputValue(), 'off')
+      await projectChoice(owner, 'Harbor · ' + b.cwd).selectOption('important')
+      await editor.getByText('2 customized', { exact: true }).waitFor()
+      await owner.keyboard.press('Escape')
+      await owner.getByRole('dialog').waitFor({ state: 'hidden' })
+      await click(client)
+      assert.equal(await owner.getByRole('dialog').count(), 0)
+      await publish([a, b], [editor])
+      await choice.selectOption('default')
+      assert.equal(await projectChoice(editor, 'Harbor · ' + b.cwd).inputValue(), 'important')
+      await owner.evaluate(() => window.release())
+      await owner.waitForFunction(() => window.settled)
+      await publish([b, a])
+      await count(2)
+      await click(server)
+      await owner.getByRole('dialog').getByText('Server request', { exact: true }).waitFor()
+      assert.equal(await owner.evaluate(() => localStorage.getItem('relay:project')), b.id)
+      a.issues.push(issue('new'))
+      await publish([a, b])
+      assert.equal((await count(3)).find((n) => !n.closed).body, 'Private /work/new')
+    },
+  )
+
+  await t.test('a delayed project mute applies only to its pending claim even after reset', async (t) => {
+    const { tab, publish, count } = await fixture(t, { enabled: true })
+    const page = await tab()
+    const [a, b] = ['docs', 'docs-v2'].map(project)
+    await publish([a, b])
+    b.issues.push(issue('same'))
+    await publish([a, b])
+    await count(1)
+    await holdNextClaim(page)
+    a.issues.push(issue('same'))
+    await publish([a, b])
+    await page.waitForFunction(() => !!window.release)
+    await page.evaluate(() => {
+      const key = 'relay:alerts:project:docs'
+      for (const newValue of ['off', null])
+        window.dispatchEvent(new StorageEvent('storage', { key, newValue }))
+      window.release()
+    })
+    await page.waitForFunction(() => window.settled)
+    assert.ok(!(await count(1))[0].closed)
+  })
+
+  for (const restriction of ['project mute', 'permission revocation'])
+    await t.test(
+      'pending claims and saved clicks recheck a ' + restriction + ' before any change event',
+      async (t) => {
+        const { tab, publish, count, click } = await fixture(t, { enabled: true })
+        const page = await tab()
+        const p = project('delayed')
+        await publish([p])
+        p.issues.push(issue('visible'))
+        await publish([p])
+        const [old] = await count(1)
+        await holdNextClaim(page)
+        p.issues.push(issue('queued'))
+        await publish([p])
+        await page.waitForFunction(() => !!window.release)
+        await page.evaluate((restriction) => {
+          if (restriction === 'project mute') localStorage.setItem('relay:alerts:project:delayed', 'off')
+          else Notification.permission = 'denied'
+          window.release()
+        }, restriction)
+        await page.waitForFunction(() => window.settled)
+        await click(old)
+        assert.ok((await count(1))[0].closed)
+        assert.equal(await page.getByRole('dialog').count(), 0)
+      },
+    )
+
+  await t.test('a failed project write mutes only that project in this tab until retry', async (t) => {
+    const { tab, publish, count } = await fixture(t, { enabled: true })
+    const page = await tab()
+    const [a, b] = ['limited', 'unaffected'].map(project)
+    await publish([a, b])
+    await projectSettings(page)
+    await page.evaluate(() => {
+      const write = Storage.prototype.setItem
+      Storage.prototype.setItem = function (key, value) {
+        if (key === 'relay:alerts:project:limited') {
+          Storage.prototype.setItem = write
+          throw new Error('Quota exceeded')
+        }
+        return write.call(this, key, value)
+      }
+    })
+    const choice = projectChoice(page, a.name)
+    await choice.selectOption('off')
+    await page.getByRole('alert').filter({ hasText: 'muted in this tab' }).waitFor()
+    a.issues.push(issue('held'))
+    b.issues.push(issue('ok'))
+    await publish([a, b])
+    assert.equal((await count(1))[0].body, 'Private /work/ok')
+    await choice.selectOption('off')
+    assert.equal(await choice.inputValue(), 'off')
+    await choice.selectOption('default')
+    a.issues.push(issue('fresh'))
+    await publish([a, b])
+    assert.equal((await count(2))[1].body, 'Private /work/fresh')
+  })
 
   await t.test('two tabs, colliding IDs, exact clicks, stale closures and silent startup', async (t) => {
     const { tab, pages, publish, count, click } = await fixture(t, { enabled: true })

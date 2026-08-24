@@ -41,7 +41,7 @@ async function panel(page) {
   await page.addScriptTag({ content: code('.js') })
 }
 
-test('model history is optional, keeps settings and latest links separate, and makes no reads', async (t) => {
+async function fixture(t) {
   let browser
   try {
     browser = await chromium.launch()
@@ -72,16 +72,23 @@ test('model history is optional, keeps settings and latest links separate, and m
   const show = () => page.evaluate((p) => window.show(p), p)
   const summary = page.getByText('Usage by model', { exact: true })
   const table = page.getByRole('table', { name: 'Usage by recorded model' })
-  const button = (name) => table.getByRole('button', { name })
+  const button = (name) => table.getByRole('button', { name, exact: typeof name === 'string' })
   const fits = async () =>
     assert.deepEqual(
       await page
-        .locator('.usage-models, .usage-models :is(table,th,td,button)')
+        .locator('.usage-models, .usage-models :is(table,th,td,button,li,.model-run-filters)')
         .evaluateAll((els) =>
           els.filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.outerHTML.slice(0, 80)),
         ),
       [],
     )
+  return { page, p, show, summary, table, button, fits, errors }
+}
+
+test('model history is optional, keeps settings and latest links separate, and makes no reads', async (t) => {
+  const f = await fixture(t)
+  if (!f) return
+  const { page, p, show, summary, table, button, fits, errors } = f
   await show()
   assert.equal(await summary.count(), 0)
 
@@ -140,6 +147,14 @@ test('model history is optional, keeps settings and latest links separate, and m
   assert.match(await table.innerText(), /high × 2 · low × 1/)
   await fits()
 
+  await button('Inspect 1 run for ' + long).press('Enter')
+  const list = page.getByRole('region', { name: 'Confirmed runs' })
+  await list.getByRole('combobox', { name: 'Reasoning' }).selectOption({ label: 'No recorded effort' })
+  assert.match(await list.innerText(), /Unspecified effort/)
+  assert.match(await list.innerText(), /0 tokens · Turn time unknown/)
+  await fits()
+  await list.getByRole('button', { name: 'Model summary' }).press('Enter')
+
   await button('Alpha').press('Space')
   await button(/Latest task/).press('Enter')
   await button(/Latest message/).press('Enter')
@@ -159,6 +174,133 @@ test('model history is optional, keeps settings and latest links separate, and m
   assert.deepEqual(await page.evaluate(() => window.events), [
     { kind: 'task', id: 'id' },
     { kind: 'message', id: 'id' },
+  ])
+  assert.deepEqual(errors, [])
+})
+
+test('model and effort drilldowns rank reported readings, retain the original worker and link exact work', async (t) => {
+  const f = await fixture(t)
+  if (!f) return
+  const { page, p, show, summary, button, fits, errors } = f
+  const hour = 3600_000
+  const now = Date.UTC(2026, 10, 16, 12)
+  await page.clock.install({ time: now })
+  p.workers.push({ id: 'B', name: 'Builder', archived: true, skin: 2 })
+  const run = (n, hours, tokens) => ({
+    id: 'run-' + n,
+    turn: 'turn-' + n,
+    worker: 'A',
+    status: 'completed',
+    startedAt: now - hours * hour,
+    settings: { model: 'Alpha', effort: 'high' },
+    meter: { tokens, elapsedMs: 1400 },
+  })
+  p.tasks = [
+    {
+      id: 'same',
+      title: 'Review release notes',
+      worker: 'A',
+      status: 'working',
+      attempts: [
+        { ...run(0, 50, 100000), turn: undefined },
+        {
+          ...run(1, 6, 3000),
+          worker: 'B',
+          status: 'interrupted',
+          meter: { tokens: 3000, partial: true, elapsedMs: 62000, timePartial: true },
+        },
+        { ...run(2, 1, 0), status: 'working', meter: { tokens: 0 } },
+      ],
+    },
+  ]
+  p.workers[0].run = { key: 'run-2', turn: 'turn-2', task: 'same' }
+  p.messages = [
+    {
+      id: 'same',
+      text: 'Audit packaging',
+      kind: 'message',
+      state: 'acted',
+      task: 'same',
+      to: 'A',
+      attempts: [
+        {
+          ...run(3, 40, 5100),
+          worker: 'missing',
+          settings: { model: 'Beta', effort: 'low' },
+          meter: { tokens: 5100 },
+        },
+        ...Array.from({ length: 8 }, (_, i) => ({
+          ...run(i + 4, 192 + i, 10000 + i),
+          settings: { model: 'Beta', effort: 'low' },
+        })),
+      ],
+    },
+  ]
+  await show()
+  await summary.press('Enter')
+  const list = page.getByRole('region', { name: 'Confirmed runs' })
+  const items = list.getByRole('listitem')
+  const control = (name) => list.getByRole('combobox', { name, exact: true })
+  const back = list.getByRole('button', { name: 'Model summary' })
+  const runCount = button('Inspect 2 runs for Alpha')
+  await runCount.press('Enter')
+  assert.equal(await control('Model').inputValue(), 'model:Alpha')
+  assert.equal(await items.count(), 2)
+  assert.match(await items.first().innerText(), /Builder \(archived\)/)
+  assert.match(await items.first().innerText(), /Run 2 .*interrupted/)
+  assert.match(await items.first().innerText(), /3,000 tokens \(partial\) · 1m 02s turn time \(partial\)/)
+  assert.match(await items.last().innerText(), /0 tokens so far · Turn in progress/)
+  await items.first().getByRole('button').press('Enter')
+  p.workers[1].name = 'Review'
+  await show()
+  assert.match(await items.first().innerText(), /Review \(B\) \(archived\)/)
+  p.workers[1].name = 'Builder'
+  await show()
+  await fits()
+  await back.press('Enter')
+  assert.ok(await runCount.evaluate((el) => el === document.activeElement))
+  await button('Alpha').press('Enter')
+  await button('Inspect 2 runs for Alpha · high effort').press('Enter')
+  assert.equal(await control('Reasoning').inputValue(), ':high')
+  await back.press('Enter')
+  assert.equal(await button('Alpha').getAttribute('aria-expanded'), 'true')
+
+  await page.getByRole('button', { name: 'Inspect all runs' }).press('Enter')
+  assert.equal(await items.count(), 6)
+  assert.match(await items.first().innerText(), /10,007 tokens/)
+  await list.getByRole('button', { name: 'Next' }).click()
+  assert.equal(await items.count(), 5)
+  await control('Started').selectOption({ label: 'Last 24 hours' })
+  assert.equal(await items.count(), 2)
+  assert.match(await items.first().innerText(), /3,000 tokens/)
+  await control('Started').selectOption({ label: 'Last 7 days' })
+  assert.equal(await items.count(), 3)
+  assert.match(await items.first().innerText(), /Agent unavailable · Beta · low effort/)
+  assert.match(await items.first().innerText(), /5,100 tokens · Turn time unknown/)
+  await items.first().getByRole('button').press('Enter')
+  await control('Sort by').selectOption({ label: 'Newest first' })
+  assert.match(await items.first().innerText(), /Run 3 .*working/)
+  await control('Reasoning').selectOption({ label: 'low' })
+  assert.equal(await items.count(), 1)
+  await control('Started').selectOption({ label: 'Last 24 hours' })
+  assert.match(await list.innerText(), /No confirmed runs match/)
+  await control('Model').selectOption({ label: 'Alpha' })
+  assert.equal(await items.count(), 2)
+  await page.clock.fastForward(19 * hour)
+  await list.getByText('1 confirmed run', { exact: true }).waitFor()
+  assert.equal(await items.count(), 1)
+  await page.setViewportSize({ width: 1200, height: 800 })
+  p.tasks[0].attempts[2].meter.tokens = 66
+  await show()
+  assert.match(await items.first().innerText(), /66 tokens so far/)
+  p.tasks = []
+  await show()
+  assert.equal(await items.count(), 0)
+  assert.equal(await control('Model').inputValue(), 'model:Alpha')
+  await fits()
+  assert.deepEqual(await page.evaluate(() => window.events), [
+    { kind: 'task', id: 'same' },
+    { kind: 'message', id: 'same' },
   ])
   assert.deepEqual(errors, [])
 })
