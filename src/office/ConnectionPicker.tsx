@@ -1,15 +1,25 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { ChevronRight, Clock3, MessageSquare, Network, X } from 'lucide-react'
+import { ChevronRight, Clock3, MessageSquare, Network, Waypoints, X } from 'lucide-react'
 import type { Message, Panel, Worker } from '../types'
 import { elapsed } from '../model'
 import { deliveryState } from '../messageDelivery'
-import { acted, connectionOrder, latest, type Pair } from './connections'
+import {
+  acted,
+  connectionOrder,
+  latest,
+  matchesStatus,
+  type ConnectionStatus,
+  type Pair,
+} from './connections'
+import type { Trace } from './ConnectionTrace'
 import { colors, icons } from './Routes'
 
 type Agent = Pick<Worker, 'id' | 'name'>
 type Props = {
   pairs: Pair[]
   workers?: Agent[]
+  initial?: Trace
+  trace?: (value: Trace) => void
   close: () => void
   open: (panel: Panel) => void
 }
@@ -32,12 +42,12 @@ function ExchangeAge({ message }: { message: Message }) {
   )
 }
 
-export function ConnectionPicker({ pairs, workers, close, open }: Props) {
+export function ConnectionPicker({ pairs, workers, close, open, initial, trace }: Props) {
   const ref = useRef<HTMLDialogElement>(null)
   const select = useRef<HTMLSelectElement>(null)
   const list = useRef<HTMLDivElement>(null)
-  const [agent, setAgent] = useState<Agent>()
-  const [filter, setFilter] = useState('All')
+  const [agent, setAgent] = useState<Agent | undefined>(initial?.agent)
+  const [filter, setFilter] = useState<ConnectionStatus>(initial?.filter ?? 'All')
   useLayoutEffect(() => {
     const el = ref.current!
     el.showModal()
@@ -69,7 +79,7 @@ export function ConnectionPicker({ pairs, workers, close, open }: Props) {
     Open: scoped.length - done,
     'Acted on': done,
   }
-  const visible = filter === 'All' ? scoped : scoped.filter((l) => acted(l) === (filter === 'Acted on'))
+  const visible = scoped.filter((l) => matchesStatus(l, filter))
   if (workers) visible.sort(connectionOrder)
 
   function choose(w?: Agent) {
@@ -131,12 +141,24 @@ export function ConnectionPicker({ pairs, workers, close, open }: Props) {
             </div>
             {agent && scoped.length > 0 && (
               <div className="office-links-tabs" role="group" aria-label="Connection status">
-                {Object.entries(totals).map(([key, count]) => (
+                {(Object.keys(totals) as ConnectionStatus[]).map((key) => (
                   <button key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>
-                    {key} <span>{count}</span>
+                    {key} <span>{totals[key]}</span>
                   </button>
                 ))}
               </div>
+            )}
+            {trace && current && visible.length > 0 && (
+              <button
+                className="btn trace-start"
+                onClick={() => {
+                  ref.current?.close()
+                  close()
+                  trace({ agent: { id: current.id, name: current.name }, filter })
+                }}
+              >
+                <Waypoints size={15} /> Trace in Office
+              </button>
             )}
           </div>
         )}

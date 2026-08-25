@@ -8,7 +8,7 @@ import { Coordinator } from '../server/coordinator.mjs'
 import { Store, id, makeProject } from '../server/store.mjs'
 
 const source = await readFile(new URL('../src/usage/modelHistory.ts', import.meta.url), 'utf8')
-const { modelHistory, selectRuns } = await import(
+const { modelHistory, selectRuns, summarizeRuns } = await import(
   'data:text/javascript,' + encodeURIComponent(stripTypeScriptTypes(source))
 )
 const primary = { model: 'Alpha', effort: 'high' }
@@ -275,4 +275,61 @@ test('rolling windows include exact boundaries, age out and sort missing reading
   assert.equal(query(0).wakeAt, Infinity)
   assert.equal(indices(query(0, 'newest')).at(-1), 8)
   assert.deepEqual(runs, before)
+})
+
+test('project comparisons use the drilldown window and whole-run meters, never ledger totals', () => {
+  const day = 86_400_000
+  const now = 10 * day
+  const meter = (n, startedAt, tokens) => ({ ...run(n, primary, { tokens }), startedAt })
+  const tasks = [
+    {
+      id: 't',
+      attempts: [
+        meter(1, now - day, 0),
+        meter(2, now - 7 * day, 30),
+        meter(3, now - 8 * day, 800),
+        meter(4, now - 1, 800),
+        { ...meter(5, now, 777), turn: undefined },
+      ],
+    },
+  ]
+  const messages = [
+    {
+      id: 't',
+      attempts: [
+        meter(4, now - 9 * day, 800), // Ambiguous even though the duplicate is outside this week.
+        meter(6, now - 1, undefined),
+        meter(7, undefined, 60),
+        meter(8, now + 25, 80),
+      ],
+    },
+  ]
+  const { runs, unconfirmed, ambiguous } = modelHistory({ tasks, messages }, true)
+  assert.deepEqual([unconfirmed, ambiguous], [1, 2])
+  for (const [days, count, tokens, undated, wakeAt] of [
+    [1, 2, 0, 1, now + 1],
+    [7, 3, 30, 1, now + 1],
+    [0, 6, 970, 0, Infinity],
+  ]) {
+    const summary = summarizeRuns(runs, days, now)
+    const selected = selectRuns(runs, { days, order: 'tokens' }, now)
+    assert.deepEqual(summary, { runs: count, tokens, partial: true, undated, wakeAt })
+    assert.equal(summary.runs, selected.matches.length)
+    assert.equal(summary.wakeAt, selected.wakeAt)
+  }
+  const missing = summarizeRuns(runs, 1, now + 1)
+  assert.deepEqual([missing.runs, missing.tokens, missing.wakeAt], [1, undefined, now + 25])
+  const single = (a) => summarizeRuns([{ attempt: a, source: { at: now } }], 1, now)
+  const zero = meter(9, now, 0)
+  assert.equal(single(zero).partial, false)
+  assert.equal(single({ ...zero, status: 'working' }).partial, true)
+  assert.equal(single({ ...zero, meter: { tokens: 0, timePartial: true } }).partial, true)
+  const overflow = modelHistory(
+    {
+      tasks: [{ id: 't', attempts: [meter(1, now, Number.MAX_SAFE_INTEGER), meter(2, now, 1)] }],
+      messages: [],
+    },
+    true,
+  )
+  assert.equal(summarizeRuns(overflow.runs, 0, now).tokens, null)
 })

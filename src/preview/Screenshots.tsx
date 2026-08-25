@@ -1,66 +1,64 @@
-import { useEffect, useRef, useState } from 'react'
-import { ImagePlus, X } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { ImagePlus } from 'lucide-react'
 import { readPicture, type Picture, type Slot } from './pictures'
 import type { ReproCheck } from './repro'
 import { prepareScreenshot } from './screenshot'
+import { ScreenshotViewer, type Shot } from './ScreenshotViewer'
 import './screenshots.css'
 
-function Thumbnail({ image, title }: { image: Blob; title: string }) {
+type Ready = { onReady?: (shot?: Shot) => void }
+
+function Thumbnail({ image, title, onReady }: Ready & { image: Blob; title: string }) {
   const [url, setUrl] = useState('')
-  const [broken, setBroken] = useState(false)
-  const dialog = useRef<HTMLDialogElement>(null)
-  const [zoom, setZoom] = useState(false)
-  useEffect(() => {
+  const [shot, setShot] = useState<Shot | null>()
+  const [open, show] = useState(false)
+  useLayoutEffect(() => {
     const src = URL.createObjectURL(image)
     setUrl(src)
+    setShot(undefined)
+    show(false)
     return () => URL.revokeObjectURL(src)
   }, [image])
   if (!url) return null
-  if (broken) return <span>Screenshot unavailable</span>
+  if (shot === null) return <span>Screenshot unavailable</span>
+  function ready(next: Shot | null) {
+    setShot(next)
+    onReady?.(next ?? undefined)
+  }
   return (
     <>
       <button
         type="button"
         className="pv-thumbnail"
         aria-label={'Inspect ' + title}
-        onClick={() => dialog.current?.showModal()}
+        disabled={!shot}
+        onClick={() => show(true)}
       >
-        <img src={url} alt={title} draggable={false} onError={() => setBroken(true)} />
+        <img
+          key={url}
+          src={url}
+          alt={title}
+          draggable={false}
+          onLoad={({ currentTarget }) =>
+            ready({ url, width: currentTarget.naturalWidth, height: currentTarget.naturalHeight })
+          }
+          onError={() => ready(null)}
+        />
       </button>
-      <dialog
-        ref={dialog}
-        className="pv-inspect"
-        aria-label={title}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape') e.stopPropagation()
-        }}
-        onClose={() => setZoom(false)}
-      >
-        <div className="pv-row">
-          <strong>{title}</strong>
-          <button type="button" className="pv-text-button" onClick={() => setZoom(!zoom)}>
-            {zoom ? 'Fit' : 'Actual size'}
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label="Close screenshot"
-            onClick={() => dialog.current?.close()}
-          >
-            <X size={16} />
-          </button>
-        </div>
-        <div className="pv-image-view">
-          <img src={url} alt="" draggable={false} className={zoom ? '' : 'pv-fit'} />
-        </div>
-      </dialog>
+      {open && shot && <ScreenshotViewer title={title} before={shot} close={() => show(false)} />}
     </>
   )
 }
 
 type Source = { project: string; check: ReproCheck }
 
-function SavedImage({ project, check, slot, picture }: Source & { slot: Slot; picture: Picture }) {
+function SavedImage({
+  project,
+  check,
+  slot,
+  picture,
+  onReady,
+}: Source & Ready & { slot: Slot; picture: Picture }) {
   const [image, setImage] = useState<Blob | null>()
   useEffect(() => {
     let active = true
@@ -77,7 +75,7 @@ function SavedImage({ project, check, slot, picture }: Source & { slot: Slot; pi
   return (
     <>
       {image ? (
-        <Thumbnail image={image} title={title} />
+        <Thumbnail image={image} title={title} onReady={onReady} />
       ) : (
         <span>{image === null ? 'Screenshot unavailable' : 'Loading…'}</span>
       )}
@@ -87,15 +85,31 @@ function SavedImage({ project, check, slot, picture }: Source & { slot: Slot; pi
 }
 
 export function Comparison({ project, check }: Source) {
+  if (!check.before && !check.result?.image) return null
+  // Retire both URLs and any open viewer together when the evidence changes.
+  const key = JSON.stringify([
+    project,
+    check.id,
+    check.editVersion,
+    check.before,
+    check.result?.image,
+    check.result?.at,
+  ])
+  return <SavedPair key={key} project={project} check={check} />
+}
+
+function SavedPair({ project, check }: Source) {
+  const [first, setFirst] = useState<Shot>()
+  const [last, setLast] = useState<Shot>()
+  const [open, show] = useState(false)
   const latest = check.result?.image
-  if (!check.before && !latest) return null
   return (
     <div className="pv-comparison">
       <div>
         <strong>Before</strong>
         {check.before ? (
           <SavedImage
-            key={check.before.id}
+            onReady={setFirst}
             project={project}
             check={check}
             slot="before"
@@ -106,13 +120,28 @@ export function Comparison({ project, check }: Source) {
         )}
       </div>
       <div>
-        <strong>Latest retest</strong>
+        <strong>Latest manual retest</strong>
         {latest ? (
-          <SavedImage key={latest.id} project={project} check={check} slot="latest" picture={latest} />
+          <SavedImage onReady={setLast} project={project} check={check} slot="latest" picture={latest} />
         ) : (
           <span>{check.result ? 'No screenshot' : 'No result yet'}</span>
         )}
       </div>
+      {first && last && (
+        <>
+          <button type="button" className="btn pv-compare" onClick={() => show(true)}>
+            Compare screenshots
+          </button>
+          {open && (
+            <ScreenshotViewer
+              title="Compare screenshots"
+              before={first}
+              latest={last}
+              close={() => show(false)}
+            />
+          )}
+        </>
+      )}
     </div>
   )
 }
@@ -199,7 +228,15 @@ export function ScreenshotPicker({
       {image ? (
         <Thumbnail image={image} title="Selected screenshot" />
       ) : (
-        saved && <SavedImage key={saved.id} project={project} check={check} slot="before" picture={saved} />
+        saved && (
+          <SavedImage
+            key={JSON.stringify([project, check.id, saved.id])}
+            project={project}
+            check={check}
+            slot="before"
+            picture={saved}
+          />
+        )
       )}
       {image && <small>Check the image for private information before saving.</small>}
     </div>

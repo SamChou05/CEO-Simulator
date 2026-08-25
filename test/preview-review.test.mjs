@@ -205,13 +205,18 @@ async function harness() {
 }
 
 async function fixture(t, browser, app, p = project, width = 390) {
-  const page = await browser.newPage({ offline: true, viewport: { width, height: 844 } })
+  const context = await browser.newContext({
+    offline: true,
+    hasTouch: width < 700,
+    viewport: { width, height: 844 },
+  })
+  const page = await context.newPage()
   page.setDefaultTimeout(5000)
   const visits = [],
     errors = []
   page.on('pageerror', (e) => errors.push(e.message))
   t.after(async () => {
-    await page.close()
+    await context.close()
     assert.deepEqual(errors, [])
   })
   await page.route('**/*', (route) => {
@@ -245,24 +250,27 @@ async function fixture(t, browser, app, p = project, width = 390) {
   return { page, button, visits, summary, evidence, update, actions, save }
 }
 
-async function pictures(page) {
-  await page.evaluate(async (check) => {
-    for (const [slot, picture, size] of [
-      ['before', check.before, 64],
-      ['latest', check.result.image, 96],
-    ]) {
-      const canvas = document.createElement('canvas')
-      canvas.width = size
-      canvas.height = 48
-      const ctx = canvas.getContext('2d')
-      ctx.fillStyle = slot === 'before' ? '#93463f' : '#335c90'
-      ctx.fillRect(0, 0, size, 48)
-      ctx.fillStyle = 'white'
-      ctx.fillText(slot, 8, 28)
-      const blob = await new Promise((done) => canvas.toBlob(done))
-      await window.storePicture('shop', check.id, slot, picture, blob)
-    }
-  }, saved)
+async function pictures(page, aligned = false) {
+  await page.evaluate(
+    async ({ check, aligned }) => {
+      for (const [slot, picture, size] of [
+        ['before', check.before, 64],
+        ['latest', check.result.image, 96],
+      ]) {
+        const canvas = document.createElement('canvas')
+        canvas.width = aligned ? 1600 : size
+        canvas.height = aligned ? 1200 : 48
+        const ctx = canvas.getContext('2d')
+        ctx.fillStyle = slot === 'before' ? '#93463f' : '#335c90'
+        ctx.fillRect(0, 0, canvas.width, canvas.height)
+        ctx.fillStyle = 'white'
+        ctx.fillText(slot, 8, 28)
+        const blob = await new Promise((done) => canvas.toBlob(done))
+        await window.storePicture('shop', check.id, slot, picture, blob)
+      }
+    },
+    { check: saved, aligned },
+  )
 }
 
 test('manual Preview evidence in a pending result review', async (t) => {
@@ -275,6 +283,112 @@ test('manual Preview evidence in a pending result review', async (t) => {
   }
   t.after(() => browser.close())
   const app = await harness()
+  for (const width of [1366, 320]) {
+    await t.test('compare saved images at ' + width + 'px without changing the review', async (t) => {
+      const { page, button, visits, actions, summary, evidence } = await fixture(
+        t,
+        browser,
+        app,
+        project,
+        width,
+      )
+      if (width === 320) await page.setViewportSize({ width, height: 568 })
+      await pictures(page, true)
+      await page.evaluate(() => {
+        const revoke = URL.revokeObjectURL.bind(URL)
+        window.released = []
+        URL.revokeObjectURL = (url) => {
+          window.released.push(url)
+          revoke(url)
+        }
+        window.outerKeys = []
+        window.addEventListener('keydown', (event) => window.outerKeys.push(event.key))
+      })
+      await summary.click()
+      const compare = button('Compare screenshots')
+      await compare.waitFor()
+      const sources = await evidence.locator('img').evaluateAll((images) => images.map((img) => img.src))
+      assert.equal(sources.length, 2)
+      assert.ok(sources.every((url) => url.startsWith('blob:')))
+      const thumbnails = evidence.locator('img')
+      assert.equal((await thumbnails.first().boundingBox()).y, (await thumbnails.last().boundingBox()).y)
+      await compare.press('Enter')
+      const dialog = page.getByRole('dialog', { name: 'Compare screenshots' })
+      const stage = dialog.getByRole('region', { name: 'Screenshot area' })
+      const slider = dialog.getByRole('slider')
+      const images = stage.locator('img')
+      // Both halves use the same box. Hit testing reflects the actual clip,
+      // including which source is visible on the left and right.
+      const visible = () =>
+        images.evaluateAll(async (pair) => {
+          await Promise.all(pair.map((img) => img.decode()))
+          const [a, b] = pair.map((img) => img.getBoundingClientRect())
+          if (JSON.stringify(a) !== JSON.stringify(b)) return []
+          return [0.25, 0.75].map(
+            (x) => document.elementFromPoint(a.left + a.width * x, a.top + a.height / 2)?.src,
+          )
+        })
+      await dialog.waitFor()
+      assert.deepEqual(await visible(), sources)
+      assert.ok((await button('Split').boundingBox()).width >= 44)
+      assert.ok(
+        await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight),
+      )
+      assert.ok(
+        await stage.evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight),
+      )
+      await slider.press('ArrowRight')
+      assert.equal(await slider.inputValue(), '51')
+      assert.equal(await slider.getAttribute('aria-valuetext'), 'Before 51%, latest manual retest 49%')
+      await slider.press('Home')
+      assert.deepEqual(await visible(), [sources[1], sources[1]])
+      await slider.press('End')
+      assert.deepEqual(await visible(), [sources[0], sources[0]])
+      await slider.press('Tab')
+      assert.ok(await button('Actual size').evaluate((el) => el === document.activeElement))
+      await button('Split').press('Space')
+      await button('Actual size').press('Enter')
+      assert.deepEqual(await images.first().evaluate((el) => [el.clientWidth, el.clientHeight]), [1600, 1200])
+      assert.ok(await stage.evaluate((el) => Math.abs(el.scrollLeft + el.clientWidth / 2 - 800) <= 1))
+      await stage.press('End')
+      await page.waitForFunction(
+        (el) => Math.abs(el.scrollTop + el.clientHeight - el.scrollHeight) <= 1,
+        await stage.elementHandle(),
+      )
+      await stage.evaluate((el) => el.scrollTo(140, 180))
+      if (width === 320) await button('Latest manual retest').tap()
+      else await button('Latest manual retest').press('Enter')
+      await button('Split').press('Space')
+      assert.deepEqual(await stage.evaluate((el) => [el.scrollLeft, el.scrollTop]), [140, 180])
+      await button('Fit').press('Enter')
+      await page.keyboard.press('Escape')
+      await dialog.waitFor({ state: 'detached' })
+      assert.ok(await compare.evaluate((el) => el === document.activeElement))
+      assert.deepEqual(await page.evaluate(() => window.outerKeys), ['Enter'])
+      assert.deepEqual(await page.evaluate((key) => JSON.parse(localStorage.getItem(key)), key), [saved])
+
+      await compare.click()
+      await dialog.waitFor()
+      const peer = await page.context().newPage()
+      await peer.route('**/*', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html>' }))
+      await peer.goto(relay)
+      await peer.evaluate(
+        ([key, check]) => localStorage.setItem(key, JSON.stringify([check])),
+        [key, { ...saved, editVersion: 1, result: { ...saved.result, image: undefined } }],
+      )
+      await peer.close()
+      await dialog.waitFor({ state: 'detached' })
+      assert.equal(await compare.count(), 0)
+      await evidence.getByText('No screenshot', { exact: true }).waitFor()
+      assert.deepEqual(await page.evaluate(() => window.released.sort()), sources.sort())
+      await button('Inspect Before screenshot').click()
+      await button('Close screenshot').click()
+      await summary.click()
+      await page.waitForFunction(() => window.released.length === 3)
+      assert.deepEqual(visits, [])
+      assert.deepEqual(await actions(), [])
+    })
+  }
   await t.test('local observations and screenshots are opt-in and stay out of acceptance', async (t) => {
     const reviewChanges = [{ id: 'note', revision: 2 }]
     const { page, button, summary, evidence, visits, actions } = await fixture(t, browser, app, {
@@ -312,6 +426,19 @@ test('manual Preview evidence in a pending result review', async (t) => {
       assert.equal(await image.evaluate((img) => img.naturalWidth), size)
       await button('Close screenshot').click()
     }
+    await button('Compare screenshots').tap()
+    const comparison = page.getByRole('dialog', { name: 'Compare screenshots' })
+    await comparison.getByText(/Different sizes · Before 64 × 48 px · Latest 96 × 48 px/).waitFor()
+    assert.equal(await comparison.getByRole('slider').count(), 0)
+    const width = () =>
+      comparison.locator('img').evaluate(async (img) => {
+        await img.decode()
+        return img.clientWidth
+      })
+    assert.equal(await width(), 64)
+    await button('Latest manual retest').tap()
+    assert.equal(await width(), 96)
+    await button('Close screenshot').tap()
     await summary.click()
     await evidence.locator('img').first().waitFor({ state: 'detached' })
     assert.deepEqual(visits, [])
@@ -407,6 +534,7 @@ test('manual Preview evidence in a pending result review', async (t) => {
       await summary.click()
       await evidence.getByText('Screenshot unavailable').nth(1).waitFor()
       assert.equal(await button('Inspect Before screenshot').count(), 0)
+      assert.equal(await button('Compare screenshots').count(), 0)
       const changed = { ...project, issues: [{ ...issue, at: 220 }] }
       await page.evaluate((p) => (window.replacement = p), changed)
       await button('Open check').click()

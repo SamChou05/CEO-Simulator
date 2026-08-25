@@ -27,13 +27,14 @@ function project(id) {
   }
 }
 
-test('Overview opens the right Usage panel by keyboard without quota reads or duplicate holds', async (t) => {
+async function fixture(t) {
   let browser
   try {
     browser = await chromium.launch()
   } catch (error) {
     if (!error.message.includes("Executable doesn't exist")) throw error
-    return t.skip('Install Playwright Chromium for Overview checks')
+    t.skip('Install Playwright Chromium for Overview checks')
+    return
   }
   t.after(() => browser.close())
   const { outputFiles } = await build({
@@ -78,6 +79,13 @@ test('Overview opens the right Usage panel by keyboard without quota reads or du
   const calls = () => page.evaluate(() => window.calls.splice(0))
   const budgets = page.getByRole('region', { name: 'Turn budgets' })
   const toggle = budgets.getByRole('button', { name: /Turn budgets/ })
+  return { page, errors, show, calls, budgets, toggle }
+}
+
+test('Overview opens the right Usage panel by keyboard without quota reads or duplicate holds', async (t) => {
+  const ui = await fixture(t)
+  if (!ui) return
+  const { page, errors, show, calls, budgets, toggle } = ui
   const route = async (p) => {
     await budgets.getByRole('button', { name: new RegExp('^Open Usage for .*' + p.cwd) }).press('Enter')
     const target = page.locator('#target')
@@ -220,5 +228,131 @@ test('Overview opens the right Usage panel by keyboard without quota reads or du
   assert.doesNotMatch(await slots.innerText(), /waiting for a connection|waiting for capacity/)
   assert.ok(await fits())
   assert.deepEqual(await calls(), [])
+  assert.deepEqual(errors, [])
+})
+
+test('compare real projects lazily across rolling windows and follow exact Usage links on a phone', async (t) => {
+  const ui = await fixture(t)
+  if (!ui) return
+  const { page, errors, show, calls, budgets, toggle } = ui
+  const now = Date.UTC(2026, 5, 1)
+  const hour = 3_600_000
+  await page.clock.install({ time: now })
+  const run = (id, age, tokens) => ({
+    id,
+    turn: 'turn-' + id,
+    status: 'completed',
+    worker: 'ada',
+    startedAt: now - age * hour,
+    meter: { tokens },
+  })
+  const a = project('alpha'),
+    b = project('beta'),
+    c = project('gamma')
+  b.cwd = a.cwd
+  const demo = { ...project('demo'), demo: true }
+  demo.tasks[0].attempts = [run('demo', 2, 9000)]
+  a.tasks[0].attempts = [
+    run('same', 23, 19),
+    run('older', 40, 25),
+    run('duplicate', 200, 900),
+    { ...run('pending', 1, 800), turn: undefined, status: 'working' },
+  ]
+  a.messages = [
+    {
+      id: 'build',
+      text: 'Inspect',
+      kind: 'message',
+      state: 'acted',
+      to: 'ada',
+      attempts: [
+        run('reply', 2, 2),
+        run('missing', 3),
+        run('duplicate', 5, 900),
+        { ...run('undated', 0, 41), startedAt: undefined },
+      ],
+    },
+  ]
+  b.tasks[0].attempts = [run('same', 2, 0)]
+  c.tasks[0].attempts = [run('same', 2)]
+  const compare = budgets.getByRole('button', { name: 'Compare project usage' })
+  const table = budgets.getByRole('table', { name: 'Project usage' })
+  const range = budgets.getByRole('combobox', { name: 'Started' })
+  const row = (suffix) => table.getByRole('row').filter({ hasText: 'Catalog · ' + suffix })
+  const cells = (suffix) => row(suffix).getByRole('cell').allInnerTexts()
+  await show([a, demo])
+  await toggle.press('Enter')
+  assert.equal(await compare.count(), 0)
+  await page.evaluate(
+    (data) => {
+      window.reads = 0
+      Object.defineProperty(data[0].tasks[0].attempts[0].meter, 'tokens', {
+        get() {
+          window.reads++
+          return 19
+        },
+      })
+      window.show(data)
+    },
+    [a, b, c, demo],
+  )
+  assert.equal(await table.count(), 0)
+  assert.equal(await page.evaluate(() => window.reads), 0)
+  await compare.press('Space')
+  assert.ok(await page.evaluate(() => window.reads > 0))
+  assert.equal(await table.getByRole('rowheader').count(), 3)
+  assert.equal(await range.inputValue(), '1')
+  assert.deepEqual(await cells('alpha'), ['3', '21\nPartial'])
+  assert.deepEqual(await cells('beta'), ['1', '0'])
+  assert.deepEqual(await cells('/repo/gamma'), ['1', 'Unknown'])
+  assert.match(
+    await row('alpha').innerText(),
+    /Excluded \(all dates\) · 1\sunconfirmed · 2\sambiguous · 1\sundated/,
+  )
+  await page.keyboard.press('Tab')
+  assert.ok(await range.evaluate((el) => el.matches(':focus-visible')))
+  // Native typeahead selects the next "Last…" option even when arrows open the OS picker.
+  await page.keyboard.press('l')
+  assert.deepEqual(await cells('alpha'), ['4', '46\nPartial'])
+  await range.selectOption('0')
+  assert.deepEqual(await cells('alpha'), ['5', '87\nPartial'])
+  assert.doesNotMatch(await table.innerText(), /undated/)
+  await page.setViewportSize({ width: 360, height: 740 })
+  await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'))
+  await range.selectOption('1')
+  await page.clock.fastForward(2 * hour)
+  await row('alpha').getByRole('cell', { name: '2', exact: true }).first().waitFor()
+  assert.deepEqual(await cells('alpha'), ['2', '2\nPartial'])
+  await range.focus()
+  await page.keyboard.press('Tab')
+  assert.ok(
+    await row('alpha')
+      .getByRole('button')
+      .evaluate((el) => el.matches(':focus-visible')),
+  )
+  c.cwd = '/a/very-long-workspace-path-containing-very-long-folder-names/gamma'
+  delete c.tasks[0].attempts
+  await show([c, demo, b, a])
+  assert.deepEqual(await cells(c.cwd), ['No records', '—'])
+  assert.ok(
+    await budgets.evaluate(
+      (el) => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth,
+    ),
+  )
+  assert.deepEqual(await calls(), [])
+  for (const [suffix, id] of [
+    [c.cwd, c.id],
+    [a.id, a.id],
+    [b.id, b.id],
+  ]) {
+    await row(suffix).getByRole('button').press('Enter')
+    const target = page.locator('#target')
+    await target.getByRole('heading', { name: 'Usage & limits' }).waitFor()
+    assert.deepEqual(await calls(), [[{ kind: 'usage' }, id]])
+    await target.getByRole('button', { name: 'Close' }).press('Enter')
+  }
+  await compare.press('Enter')
+  assert.equal(await table.count(), 0)
+  assert.equal(await range.count(), 0)
   assert.deepEqual(errors, [])
 })

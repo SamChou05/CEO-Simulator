@@ -35,6 +35,7 @@ import { otherHold } from './attention/workerWait'
 import { connections, kinds, waitHint, waitingForCode } from './office/connections'
 import { type Point, clamp, deskLayout, routeLayout } from './office/layout'
 import { Routes, colors, icons } from './office/Routes'
+import { TraceBar, tracedConnections, type Trace } from './office/ConnectionTrace'
 import { ConnectionPicker } from './office/ConnectionPicker'
 import { DeskFinder } from './office/DeskFinder'
 import { useUnreadReplies } from './office/unread'
@@ -129,6 +130,7 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope, reveal
   const zoom = jump?.zoom ?? saved.zoom ?? 1
   const [menu, setMenu] = useState(false)
   const [fit, setFit] = useState<boolean>()
+  const [trace, setTrace] = useState<Trace>()
   const [picker, setPicker] = useState<string>()
   const menuButton = useRef<HTMLButtonElement>(null)
   const messageButton = useRef<HTMLButtonElement>(null)
@@ -184,12 +186,20 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope, reveal
   const pairs = connections(p, saved.hiddenLayers, scope)
   const external = new Set(scope && p.tasks.filter((t) => scope.prerequisites.has(t.id)).map((t) => t.worker))
   const notes = new Map(p.messages.map((m) => [m.id, m]))
-  const paths = routeLayout(pairs, coords, w, h, stage)
-  function jumpTo(worker: string) {
+  const traced = trace && tracedConnections(trace, unique ? p.workers : [], pairs)
+  const browse = picker === '*' || picker === 'trace'
+  const shown = traced?.visible ?? pairs
+  const paths = routeLayout(shown, coords, w, h, stage)
+  function endTrace() {
+    setTrace(undefined)
+    setMenu(false)
+    menuButton.current?.focus({ preventScroll: true })
+  }
+  function jumpTo(worker: string, keepZoom = false) {
     setFinding(false)
     pointer.current = null
     // A temporary close-up must never overwrite the saved zoom or coordinates.
-    const tiny = compact && (compact.w < 125 || !compact.detail)
+    const tiny = !keepZoom && compact && (compact.w < 125 || !compact.detail)
     setJump({ worker, mission: scope?.mission.id, zoom: tiny ? Math.round(10 / base) / 10 : jump?.zoom })
   }
   // A sidebar/menu jump can mount this view or close a docked thread.
@@ -270,13 +280,19 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope, reveal
       className="office"
       aria-label={scope && 'Mission · ' + scope.mission.goal}
       data-mission={scope?.mission.id}
+      data-tracing={!!trace || undefined}
       data-room={room}
       data-fit={compact ? 'true' : undefined}
       data-narrow={compact?.narrow || undefined}
       data-detail={compact?.detail}
       data-drafting={!!draft || undefined}
       onKeyDown={(e) => {
-        if (e.nativeEvent.isComposing) return
+        if (e.nativeEvent.isComposing || e.defaultPrevented) return
+        if (trace && !draft && e.key === 'Escape') {
+          e.preventDefault()
+          endTrace()
+          return
+        }
         if (e.key === '/' && available && !draft && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) {
           e.preventDefault()
           setMenu(false)
@@ -296,6 +312,17 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope, reveal
         if (draft && (e.target as Element).closest('.thought,.route')) setDraft(undefined)
       }}
     >
+      {traced && (
+        <TraceBar
+          view={traced}
+          filtered={!!saved.hiddenLayers?.length}
+          inspect={() => {
+            setMenu(false)
+            setPicker('trace')
+          }}
+          end={endTrace}
+        />
+      )}
       <div
         className="pan"
         ref={view}
@@ -311,9 +338,10 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope, reveal
             motion={prefs.motion}
             dark={room === 'night' || (room === 'plain' && theme === 'dark')}
             focus={
-              scope && !pairs.some(({ links: [first] }) => first.a === focus || first.b === focus)
+              trace?.agent.id ??
+              (scope && !pairs.some(({ links: [first] }) => first.a === focus || first.b === focus)
                 ? ''
-                : focus
+                : focus)
             }
             open={open}
             choose={setPicker}
@@ -337,6 +365,11 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope, reveal
             const t = currentTask(p, worker)
             const mark = scope && missionDesk(scope, worker, t, external)
             const relation = mark?.description || (scope && 'Outside this mission')
+            const source = !traced?.unavailable && trace?.agent.id === worker.id
+            const peer = traced?.peers.has(worker.id)
+            const tracing = source
+              ? 'Tracing connections'
+              : peer && 'Direct connection to ' + traced?.agent.name
             const title = t?.title || (worker.run ? 'Reviewing message' : '')
             const action = !draft
               ? 'Open'
@@ -384,6 +417,7 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope, reveal
               <div
                 key={worker.id}
                 data-mission-work={mark?.work}
+                data-trace={source ? 'source' : peer ? 'peer' : undefined}
                 data-located={jump?.worker === worker.id || undefined}
                 className={'station' + (drag?.id === worker.id ? ' dragging' : '')}
                 style={{
@@ -404,6 +438,7 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope, reveal
                     if (jump?.worker !== worker.id || draft) return
                     if (e.key === 'Enter' && e.repeat) e.preventDefault()
                     if (e.key === 'Escape') {
+                      if (source) return
                       e.preventDefault()
                       setJump(undefined)
                       if (jump.zoom) view.current?.scrollTo(0, 0)
@@ -413,6 +448,7 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope, reveal
                   aria-label={action + ' ' + worker.name + ' · ' + worker.role}
                   aria-pressed={draft ? sender === worker : undefined}
                   title={[
+                    tracing,
                     relation,
                     reply,
                     worker.role,
@@ -424,6 +460,7 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope, reveal
                     .filter(Boolean)
                     .join(' · ')}
                   aria-description={[
+                    tracing,
                     relation,
                     statuses[s],
                     reply,
@@ -687,8 +724,18 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope, reveal
       {picker && (
         <ConnectionPicker
           key={JSON.stringify([p.id, scope?.mission.id, picker])}
-          workers={picker === '*' ? workers : undefined}
-          pairs={picker === '*' ? pairs : pairs.filter((pair) => pair.key === picker)}
+          workers={browse ? workers : undefined}
+          pairs={browse ? pairs : shown.filter((pair) => pair.key === picker)}
+          initial={picker === 'trace' ? traced : undefined}
+          trace={
+            unique
+              ? (selection) => {
+                  setDraft(undefined)
+                  setTrace(selection)
+                  jumpTo(selection.agent.id, true)
+                }
+              : undefined
+          }
           close={() => setPicker(undefined)}
           open={open}
         />

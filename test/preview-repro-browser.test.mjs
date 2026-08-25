@@ -510,6 +510,14 @@ test('manual preview checks', async (t) => {
         .count(),
       2,
     )
+    const compare = button('Compare screenshots')
+    await compare.click()
+    const pair = page.getByRole('dialog', { name: 'Compare screenshots' })
+    await pair.getByRole('slider').press('ArrowLeft')
+    await assertColor(pair.locator('img').first(), red)
+    await assertColor(pair.locator('img').last(), blue)
+    await page.keyboard.press('Escape')
+    await pair.waitFor({ state: 'hidden' })
     await button('Inspect Latest retest screenshot').click()
     const viewer = page.getByRole('dialog', { name: 'Latest retest screenshot', exact: true })
     await button('Actual size').click()
@@ -533,6 +541,7 @@ test('manual preview checks', async (t) => {
     await details.click()
     await assertColor(before, red)
     assert.equal(await latest.count(), 0)
+    assert.equal(await compare.count(), 0)
     await expectStoredShots(page, 1)
     await button('Delete check ' + label).click()
     await button('Delete').click()

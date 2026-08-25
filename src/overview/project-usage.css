@@ -1,0 +1,83 @@
+.ov-project-usage {
+  border-top: 1px solid var(--line);
+  padding: 0 var(--ov-gap);
+}
+.ov-project-usage > div,
+.ov-project-usage label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ov-project-usage > div {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  row-gap: 0;
+}
+.ov-project-usage button.ov-more {
+  width: auto;
+  padding: 10px 0;
+}
+.ov-project-usage button {
+  color: color-mix(in srgb, var(--active) 65%, var(--ink));
+}
+.ov .ov-project-usage button:focus-visible {
+  outline-offset: 1px;
+}
+.ov-project-usage label,
+.ov-project-usage small,
+.ov-project-usage thead {
+  font-size: 12px;
+  color: var(--secondary);
+}
+.ov-project-usage select {
+  padding: 5px 6px;
+}
+.ov-project-usage table {
+  font: inherit;
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  text-align: right;
+}
+.ov-project-usage :is(th, td) {
+  padding: 6px 0 6px 8px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.ov-project-usage th:first-child {
+  text-align: left;
+  width: 45%;
+  padding-left: 0;
+}
+.ov-project-usage tbody tr {
+  border-top: 1px solid var(--line);
+  vertical-align: top;
+}
+.ov-project-usage td {
+  padding-top: 11px;
+}
+.ov-project-usage tbody button {
+  padding: 5px 0;
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+  text-underline-offset: 2px;
+}
+.ov-project-usage tbody button:hover {
+  text-decoration-color: currentColor;
+}
+.ov-project-usage small {
+  display: block;
+  font-weight: 400;
+}
+.ov-budgets .ov-project-usage p {
+  padding-inline: 0;
+}
+@container overview (max-width: 480px) {
+  .ov-project-usage th:first-child {
+    width: 40%;
+  }
+  .ov-project-usage thead th:last-child {
+    width: 34%;
+  }
+}

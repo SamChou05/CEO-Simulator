@@ -112,17 +112,35 @@ export function modelHistory({ tasks, messages }: Pick<Project, 'tasks' | 'messa
 
 // Filter by the start of the run. Its readings cover the entire recorded
 // attempt, so a window must never prorate its tokens or elapsed time.
-export function selectRuns(runs: ModelRun[], filter: RunFilter, now: number) {
+function matchingRuns(runs: ModelRun[], filter: Omit<RunFilter, 'order'>, now: number) {
   const span = filter.days * 86_400_000
   let wakeAt = Infinity
+  let undated = 0
   const matches = runs.filter(({ model, effort, source: { at } }) => {
     if (filter.model !== undefined && filter.model !== model) return false
     if (filter.effort !== undefined && filter.effort !== effort) return false
     if (!span) return true
-    if (!validStart(at) || at < now - span) return false
+    if (!validStart(at)) {
+      undated++
+      return false
+    }
+    if (at < now - span) return false
     wakeAt = Math.min(wakeAt, at > now ? at : at + span + 1)
     return at <= now
   })
+  return { matches, wakeAt, undated }
+}
+
+// Use the same meters and start boundaries as the drilldown without sorting its rows.
+export function summarizeRuns(runs: ModelRun[], days: RunFilter['days'], now: number) {
+  const { matches, wakeAt, undated } = matchingRuns(runs, { days }, now)
+  const summary = totals()
+  for (const { attempt } of matches) add(summary, attempt)
+  return { ...summary, wakeAt, undated }
+}
+
+export function selectRuns(runs: ModelRun[], filter: RunFilter, now: number) {
+  const { matches, wakeAt } = matchingRuns(runs, filter, now)
   matches.sort((a, b) => {
     if (filter.order === 'tokens') {
       const delta = (tokens(b.attempt.meter?.tokens) ?? -1) - (tokens(a.attempt.meter?.tokens) ?? -1)
