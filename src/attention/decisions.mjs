@@ -1,6 +1,7 @@
 import { plainQuestion } from '../../server/question-title.mjs'
 import { deadline, isPermission } from './signals.mjs'
 import {
+  checkSourceTuple,
   findingSourceTuple,
   handoffSourceTuple,
   replySourceTuple,
@@ -230,6 +231,7 @@ function taskFields(t) {
     [...(t.codeDeps || [])].sort(),
     deadline(t),
     ...(evidence == null ? [] : [evidence.kind, evidence.edited, evidence.text]),
+    ...(evidence?.kind === 'check' ? [checkSourceTuple(evidence.source)] : []),
     ...(evidence?.kind === 'finding' ? [findingSourceTuple(evidence.source)] : []),
     ...(evidence?.kind === 'handoff' ? [handoffSourceTuple(evidence.source)] : []),
     ...(evidence?.kind === 'reply' ? [replySourceTuple(evidence.source)] : []),

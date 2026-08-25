@@ -3,8 +3,10 @@ import {
   resolveReplySource,
   taskEvidence,
   type ReplyEvidence,
+  type CheckEvidence,
   type TaskEvidence,
 } from '../../server/evidence.mjs'
+import { originalCheck } from '../../server/checks/repair.mjs'
 import { replyDigest } from '../digest'
 import { HandoffCitation } from './HandoffAssignment'
 import { FindingCitation, type FindingStatus } from './FindingReference'
@@ -30,6 +32,7 @@ const sources = {
   finding: 'Finding',
   result: 'Project result',
   handoff: 'Handoff',
+  check: 'Check failure',
 }
 
 function Source({ evidence: { kind, edited } }: { evidence: TaskEvidence }) {
@@ -38,6 +41,34 @@ function Source({ evidence: { kind, edited } }: { evidence: TaskEvidence }) {
     <span className="rd-muted">
       {name} · Untrusted{edited === true && ' · Edited'}
     </span>
+  )
+}
+
+function CheckCitation({ evidence }: { evidence: CheckEvidence }) {
+  const panel = usePanel()
+  const origin = panel?.p && originalCheck(panel.p, evidence)
+  if (!origin)
+    return (
+      <p className="rd-muted" role="status">
+        Original check unavailable. The recorded failure is preserved.
+      </p>
+    )
+  const { run, task } = origin
+  return (
+    <div className="rd-stack rd-tight">
+      <button
+        type="button"
+        className="rd-link"
+        style={{ alignSelf: 'flex-start' }}
+        onClick={() => panel.open({ kind: 'task', id: task.id, tab: 'checks', source: run.id })}
+      >
+        Open original check
+      </button>
+      <span className="rd-muted">
+        <bdi>{run.name}</bdi> · {run.revision.slice(0, 8)}
+        {task.checkRuns?.at(-1)?.id !== run.id ? ' · Earlier run' : ''} · <bdi>{task.title}</bdi>
+      </span>
+    </div>
   )
 }
 
@@ -111,7 +142,10 @@ export function ReferenceEditor({
   const reply = evidence.kind === 'reply'
   const handoff = evidence.kind === 'handoff'
   const result = evidence.kind === 'result'
+  const check = evidence.kind === 'check'
   const finding = evidence.kind === 'finding'
+  const fixed = result || handoff || check
+  const readOnly = reply || finding || fixed
   return (
     <div className="rd-output rd-stack rd-tight">
       <div className="rd-inline rd-wrap">
@@ -121,7 +155,7 @@ export function ReferenceEditor({
         <span className="rd-fill" id={id + '-source'}>
           <Source evidence={evidence} />
         </span>
-        {!result && !handoff && (
+        {!fixed && (
           <button
             type="button"
             className="rd-link"
@@ -139,20 +173,20 @@ export function ReferenceEditor({
         rows={4}
         spellCheck={false}
         disabled={disabled}
-        readOnly={reply || finding || result || handoff}
+        readOnly={readOnly}
         aria-describedby={id + '-source ' + id + '-hint' + (error ? ' ' + id + '-error' : '')}
         aria-invalid={!!error}
         value={typeof evidence.text === 'string' ? evidence.text : ''}
         onChange={
-          reply || finding || result || handoff
-            ? undefined
-            : (e) => onChange({ kind: evidence.kind, text: e.target.value, edited: true })
+          readOnly ? undefined : (e) => onChange({ kind: evidence.kind, text: e.target.value, edited: true })
         }
       />
       {reply && !error && <ReplyCitation evidence={evidence} />}
+      {check && !error && <CheckCitation evidence={evidence} />}
       {handoff && !error && <HandoffCitation evidence={evidence} />}
       {finding && !error && <FindingCitation evidence={evidence} status={findingStatus} />}
       <p className="rd-muted" id={id + '-hint'}>
+        {check && 'This failure and its recipient are fixed. '}
         {handoff && 'This handoff and its recipient are fixed. '}
         {result && 'Read-only. To change the excerpt or recipient, assign again from the original task. '}
         {(reply || finding) && 'Read-only. '}Sent separately from Context. Templates omit references.
@@ -170,21 +204,24 @@ export function Reference({ evidence }: Props) {
   if (evidence == null) return null
   const error = referenceError(evidence)
   return (
-    <details className="rd-output">
-      <summary>
-        <span className="rd-name">Reference</span> · <Source evidence={evidence} />
-      </summary>
-      {error ? (
-        <p className="rd-warn">{error}</p>
-      ) : evidence.kind === 'handoff' ? (
-        <HandoffCitation evidence={evidence} showText />
-      ) : (
-        <code className="rd-copy" style={{ maxHeight: '32vh', overflow: 'auto' }}>
-          {evidence.text}
-        </code>
-      )}
-      {evidence.kind === 'reply' && !error && <ReplyCitation evidence={evidence} />}
-      {evidence.kind === 'finding' && !error && <FindingCitation evidence={evidence} />}
-    </details>
+    <>
+      <details className="rd-output">
+        <summary>
+          <span className="rd-name">Reference</span> · <Source evidence={evidence} />
+        </summary>
+        {error ? (
+          <p className="rd-warn">{error}</p>
+        ) : evidence.kind === 'handoff' ? (
+          <HandoffCitation evidence={evidence} showText />
+        ) : (
+          <code className="rd-copy" style={{ maxHeight: '32vh', overflow: 'auto' }}>
+            {evidence.text}
+          </code>
+        )}
+        {evidence.kind === 'reply' && !error && <ReplyCitation evidence={evidence} />}
+        {evidence.kind === 'finding' && !error && <FindingCitation evidence={evidence} />}
+      </details>
+      {evidence.kind === 'check' && !error && <CheckCitation evidence={evidence} />}
+    </>
   )
 }

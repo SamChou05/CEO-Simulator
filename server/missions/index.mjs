@@ -42,6 +42,10 @@ function readStep(step, index) {
     step.handoff === undefined && step.evidence?.kind !== 'result',
     'Share a result from its completed source task.',
   )
+  check(
+    step.evidence?.kind !== 'check' && step.expectedCheckRepair === undefined,
+    'Assign a repair from the failed check on the original task.',
+  )
   const deps = references(step.deps, label + ' dependencies')
   const codeDeps = references(step.codeDeps === undefined ? [] : step.codeDeps, label + ' code dependencies')
   check(

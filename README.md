@@ -179,6 +179,8 @@ Checks require a named branch, a committed revision, no Git-visible changes, and
 
 Relay retains exit status, timing, revision, command fingerprint, byte counts and output digests. It discards the output itself. The exact successful run is linked from the assignment attempt. Editing or reassigning the task requires a new pass. After an unexpected shutdown, inspect the checkout and any remaining processes before trying again.
 
+If the latest check failed or timed out, choose **Prepare repair** to send the original agent a separate assignment. Review its goal and expected result. Relay attaches a summary of that run, leaving out command text, approval and output. Each run can have one repair. It requires your review and disables automatic delegation. The original task still waits for a fresh passing check.
+
 ## Choose defaults and organize the workspace
 
 | Scope | Example |

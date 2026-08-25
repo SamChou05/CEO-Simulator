@@ -1,3 +1,4 @@
+import { checkRepairUpdate } from './checks/repair-write.mjs'
 import { setCheckRequirement } from './checks/requirements.mjs'
 import { decisionRefs } from './decision-gates.mjs'
 import { delegationFields } from './delegation-policy.mjs'
@@ -13,9 +14,15 @@ import { check, required } from './validation.mjs'
 
 // Construct a detached assignment. The caller controls queue placement,
 // logging and whether to schedule work or stage the task in a mission.
-export function newTask(p, w, a) {
+export function newTask(p, w, a, repair) {
   const title = required(a.title, 'Goal')
-  const evidence = verifyReply(p, a.evidence)
+  const evidence = repair ?? verifyReply(p, a.evidence)
+  check(
+    repair
+      ? repair.source.worker === w.id
+      : evidence?.kind !== 'check' && a.expectedCheckRepair === undefined,
+    'Review the failed check on the original task before assigning a repair.',
+  )
   verifyFinding(p, evidence, w, a.worker)
   verifyHandoffEvidence(p, w, a, evidence)
   check(
@@ -52,7 +59,7 @@ export function newTask(p, w, a) {
     at: Date.now(),
     parent: a.parent,
     ...(a.parent && { delegatedByLead: false }),
-    ...delegationFields(p, w, a),
+    ...(repair ? { delegation: { mode: 'off' } } : delegationFields(p, w, a)),
     ...(a.planOnly && { planOnly: true }),
     review: !!(a.planOnly || (a.review ?? p.defaultReview)),
   }
@@ -64,6 +71,7 @@ export function newTask(p, w, a) {
 // A shared result or incoming handoff names a specific recipient. Protect this before
 // initiating an asynchronous stop as well as when editing a queued task.
 export function checkResultUpdate(t, next, a) {
+  checkRepairUpdate(t, next, a)
   checkHandoffUpdate(t, next, a)
   const message = 'This result is bound to its recipient. Share it again from the source for another agent.'
   check(a.handoff === undefined, message)
