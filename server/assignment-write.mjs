@@ -1,4 +1,4 @@
-import { requestDigest } from './request-digest.mjs'
+import { actionReceipt, requestDigest } from './request-digest.mjs'
 import { saveDraft } from './runtime-writes.mjs'
 import { setCheckRequirement } from './checks/requirements.mjs'
 import { prunePeerGuards } from './peer-guard.mjs'
@@ -38,7 +38,7 @@ export function checkShortlistReplay(a, receipt) {
   }
 }
 
-export function writeAssignment(c, p, a, t, fields) {
+export function writeAssignment(c, p, a, t, fields, request = a) {
   const text = (fields ? 'Updated “' : 'Assigned “') + short((fields || t).title) + '”'
   // Mission staging owns a separate batch transaction.
   if (a.type !== 'task' && a.type !== 'editTask') {
@@ -74,7 +74,7 @@ export function writeAssignment(c, p, a, t, fields) {
   const event = { id: id(), at: Date.now(), kind: 'task', text, worker: target.worker, ref: t.id }
   const op = 'action:' + a.key.trim()
   const receipt = {
-    result: t.id,
+    ...actionReceipt(request, t.id),
     ...(a.delegation?.mode === 'shortlist' && { shortlistRequest: requestDigest(a) }),
     ...(t.evidence?.kind === 'check' && { repairRequest: requestDigest(a) }),
   }

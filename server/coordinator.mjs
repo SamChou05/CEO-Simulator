@@ -19,7 +19,7 @@ import { pauseQueue } from './queue-pause.mjs'
 import { sendUpdate } from './team-update.mjs'
 import { checkShortlistReplay, writeAssignment } from './assignment-write.mjs'
 import { checkRepairReplay, createCheckRepair, isCheckRepair } from './checks/repair-write.mjs'
-import { requestDigest } from './request-digest.mjs'
+import { actionDigest, actionReceipt, checkActionReplay } from './request-digest.mjs'
 import { moveQueued } from './queue-order.mjs'
 import {
   checkProfileReplay,
@@ -330,6 +330,9 @@ export class Coordinator {
       }
       this.repairReplies(p)
       this.recoverDeliveries(p)
+      // A completed turn or a late steer receipt can be durable before all
+      // of its inbox alerts. Restore only missing alerts, never the delivery.
+      this.escalateUnanswered(p)
     }
   }
   fail(p, w, reason, status = 'failed') {
@@ -387,7 +390,7 @@ export class Coordinator {
           ' replies was not confirmed. Check the conversation before retrying them together.'
     }
     p.issues.unshift(i)
-    this.escalateUnanswered(p, w, r)
+    this.escalateUnanswered(p, r)
     this.activity(p, w.id, 'issue', i.title, i.id, review.reason)
     if (
       (releasedDelegation || r.checking || hasUsageLimits(p) || this.capacity.settings.limit) &&
@@ -436,7 +439,7 @@ export class Coordinator {
   pick(p, key) {
     return pickActive(p, key, this.archiving)
   }
-  createTask(p, a, repair) {
+  createTask(p, a, repair, request = a) {
     if (a.parent || a.expectedParentAttempt !== undefined) {
       const parent = p.tasks.find((t) => t.id === a.parent)
       const lead = manualLead(p, parent)
@@ -455,7 +458,7 @@ export class Coordinator {
         'The GitHub task recipient changed. Review the agent and checkout before assigning.',
       )
     const t = newTask(p, w, a, repair)
-    writeAssignment(this, p, a, t)
+    writeAssignment(this, p, a, t, undefined, request)
     this.pump(p)
     return t.id
   }
@@ -808,7 +811,7 @@ export class Coordinator {
         this.received(p, w, m)
         // turn/completed can arrive before the steering acknowledgement.
         // In that order the normal end-of-turn check saw only a sent message.
-        if (w.run !== r) this.escalateUnanswered(p, w, r)
+        if (w.run !== r) this.escalateUnanswered(p, r)
       } else {
         addChat(w, 'user', text)
         this.activity(p, w.id, 'steer', 'Updated direction', null, short(text))
@@ -1157,15 +1160,17 @@ export class Coordinator {
       }
       this.activity(p, w.id, 'reply', 'Finished reviewing message', r.delivery)
     }
-    this.escalateUnanswered(p, w, r)
+    this.escalateUnanswered(p, r)
     this.pump(p)
   }
-  escalateUnanswered(p, w, r) {
+  escalateUnanswered(p, r) {
     // A busy thread can accept a question but end before it replies.
     // A failed dedicated delivery already has its own retry/dismiss issue.
     for (const m of p.messages) {
-      if (m.attempt !== r.key || m.kind !== 'question' || !m.from || m.state !== 'received' || m.dismissed)
-        continue
+      if (!m.attempt || (r && m.attempt !== r.key)) continue
+      if (m.kind !== 'question' || !m.from || m.state !== 'received' || m.dismissed) continue
+      const w = p.workers.find((worker) => worker.id === m.to)
+      if (!w || w.run?.key === m.attempt) continue
       if (p.issues.some((i) => !i.closed && i.message === m.id)) continue
       const i = {
         id: id(),
@@ -1262,7 +1267,7 @@ export class Coordinator {
     if (t?.status === 'blocked' && !openIssue(p, w.id)) t.status = 'working'
     // Codex has already accepted this answer. Keep the receipt and hold
     // further dispatch on a write failure, even for a single permission.
-    if (a.key) p.calls['action:' + a.key.trim()] = { result: batch?.progress }
+    if (a.key) p.calls['action:' + a.key.trim()] = actionReceipt(a, batch?.progress)
     this.activity(p, w.id, 'decision', 'Resolved “' + short(i.title) + '”', i.id, answer)
     // The primary response is already accepted. Fan out to
     // exact live duplicates only. A lost duplicate must not reopen consent.
@@ -1511,7 +1516,7 @@ export class Coordinator {
         }
         if (w.run) return this.steer(p, w, text, undefined, a)
         check(!openIssue(p, w.id), 'Resolve this thread’s inbox item first')
-        return this.createTask(p, { type: 'task', worker: w.id, title: text, key: a.key })
+        return this.createTask(p, { type: 'task', worker: w.id, title: text, key: a.key }, undefined, a)
       }
       case 'interrupt': {
         const w = this.pick(p, a.worker)
@@ -1648,6 +1653,7 @@ export class Coordinator {
       checkRepairReplay(a, p.calls[op])
       checkProfileReplay(a, p.calls[op])
       checkMessageReplay(a, p.calls[op])
+      checkActionReplay(a, p.calls[op])
       check(!p.calls[op].updateRequest, 'This request key already belongs to a team update.')
       check(!p.calls[op].recoveryRequest, 'This request key already belongs to a recovered result.')
       check(!p.calls[op].scheduleRequest, 'This request key already belongs to a scheduled review.')
@@ -1668,6 +1674,7 @@ export class Coordinator {
       checkShortlistReplay(a)
       checkRepairReplay(a, run)
       checkProfileReplay(a, undefined, run)
+      if (!sync) checkActionReplay(a, run)
       return run
     }
     const exec = async () => {
@@ -1683,12 +1690,13 @@ export class Coordinator {
       const result = await this.dispatch(p, a)
       // These actions commit their receipts before notifying listeners.
       if (p.calls[op]) return result
-      p.calls[op] = { result }
+      p.calls[op] = actionReceipt(a, result)
       this.save(p)
       return result
     }
     const run = exec()
-    if (isCheckRepair(a)) run.repairRequest = requestDigest(a)
+    if (!sync) run.actionRequest = actionDigest(a)
+    if (isCheckRepair(a)) run.repairRequest = run.actionRequest
     trackProfileWrite(run, a)
     this.inflight.set(flight, run)
     try {

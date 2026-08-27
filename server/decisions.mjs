@@ -96,7 +96,8 @@ function eligible(project, issue, title) {
   return !!issue.task && !owner.run
 }
 
-export function resolveGroup(project, { ids, title, answer, key, expectedAnswerVersions }, resolve) {
+export function resolveGroup(project, request, resolve) {
+  const { ids, title, answer, expectedAnswerVersions } = request
   if (
     !Array.isArray(ids) ||
     ids.length < 2 ||
@@ -143,7 +144,7 @@ export function resolveGroup(project, { ids, title, answer, key, expectedAnswerV
   for (const [index, issue] of issues.entries()) {
     batch.progress = progress(index + 1)
     try {
-      resolve(issue, { answer, key }, batch)
+      resolve(issue, request, batch)
     } catch {
       return progress(index)
     }

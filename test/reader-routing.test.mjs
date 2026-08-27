@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import test from 'node:test'
+import { requestDigest } from '../server/request-digest.mjs'
 import { Coordinator } from '../server/coordinator.mjs'
 import { githubAction } from '../server/github/index.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
@@ -48,7 +49,14 @@ test('an in-flight thread list cannot swallow an assignment sharing its transpor
     saved().tasks.map((task) => task.id),
     [key],
   )
-  assert.deepEqual(saved().calls, { ['action:' + key]: { result: key } })
+  const actionRequest = requestDigest({
+    type: 'task',
+    key,
+    project: saved().id,
+    worker: 'api',
+    title: 'Update the API',
+  })
+  assert.deepEqual(saved().calls, { ['action:' + key]: { result: key, actionRequest } })
 })
 
 test('history reads the event log after restart instead of replaying a cached worker ID', async (t) => {
@@ -185,7 +193,14 @@ test('a pending chat refresh neither swallows a task nor replays its saved ID on
     saved().tasks.map((task) => task.id),
     [key],
   )
-  assert.deepEqual(saved().calls, { ['action:' + key]: { result: key } })
+  const actionRequest = requestDigest({
+    type: 'task',
+    key,
+    project: saved().id,
+    worker: 'api',
+    title: 'Verify response',
+  })
+  assert.deepEqual(saved().calls, { ['action:' + key]: { result: key, actionRequest } })
 })
 
 test('refreshes during a task request coalesce only for the same worker and key', async (t) => {
@@ -205,5 +220,12 @@ test('refreshes during a task request coalesce only for the same worker and key'
     saved().workers.map((w) => w.chat[0].text),
     ['Read existing', 'Read tester'],
   )
-  assert.deepEqual(saved().calls, { ['action:' + key]: { result: key } })
+  const actionRequest = requestDigest({
+    type: 'task',
+    key,
+    project: saved().id,
+    worker: 'api',
+    title: 'Implement response',
+  })
+  assert.deepEqual(saved().calls, { ['action:' + key]: { result: key, actionRequest } })
 })

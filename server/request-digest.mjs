@@ -14,3 +14,25 @@ export function requestDigest(a) {
   )
   return createHash('sha256').update(data).digest('hex')
 }
+
+// A note edit accepts only new text at a pinned revision. Old clients can
+// resend the original source fields, but an edit never replaces that source.
+export function actionDigest(request) {
+  if (request.type === 'note' && request.id !== undefined) {
+    const { type, key, project, id, text, expectedRevision } = request
+    return requestDigest({ type, key, project, id, text, expectedRevision })
+  }
+  return requestDigest(request)
+}
+
+// Bind new mutation results to the whole reviewed request. A successful
+// request may be retried after its target is edited, archived or removed.
+// Legacy records retain their existing action-specific replay rules.
+export function actionReceipt(request, result) {
+  return { result, actionRequest: actionDigest(request) }
+}
+
+export function checkActionReplay(request, receipt) {
+  if (receipt.actionRequest && receipt.actionRequest !== actionDigest(request))
+    throw new Error('This request key belongs to a different action. Review the latest state and try again.')
+}

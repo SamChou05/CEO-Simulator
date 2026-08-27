@@ -6,11 +6,11 @@ import { Coordinator } from '../server/coordinator.mjs'
 import { questionSource } from '../server/message-source.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
 
-async function fixture(t) {
+async function fixture(t, names = ['A', 'B']) {
   const db = new Store(':memory:')
   t.after(() => db.close())
   const seed = makeProject('Messages', '/fixture', 'main')
-  seed.workers = ['A', 'B'].map((name) => ({ id: name, name, codex: name, chat: [] }))
+  seed.workers = names.map((name) => ({ id: name, name, codex: name, chat: [] }))
   db.save(seed)
   const starts = [],
     steers = []
@@ -225,4 +225,116 @@ test('a rejected reservation never invalidates the sole question actually receiv
   assert.equal(f.p.messages.filter((m) => m.replyTo === asking).length, 1)
   assert.deepEqual(f.starts, ['A', 'B', 'B', 'A'])
   assert.deepEqual(f.steers, [])
+})
+
+test('restart restores the missing question when only one of two escalations reached SQLite', async (t) => {
+  const f = await fixture(t)
+  const task = f.worker('A').run.task
+  const ask = (text) => f.act('message', { ...question, text, expectedSource: questionSource(f.p, 'A') })
+  const first = await ask('Which endpoint?')
+  const second = await ask('Which field?')
+  await f.finish('A')
+  // Persist the specialist's completion and the first issue, then lose the
+  // remaining write before the workspace restarts. Both steers were received.
+  f.fault("json_array_length(NEW.data,'$.issues')=2")
+  await f.finish('B')
+  assert.ok(f.hold())
+  const saved = f.saved()
+  assert.equal(saved.issues.length, 1)
+  assert.ok(saved.workers.every((w) => !w.run))
+  assert.ok(saved.messages.every((m) => m.state === 'received'))
+  f.restore()
+  await f.boot()
+  await f.boot()
+  const pending = f.p.issues.filter((i) => !i.closed)
+  assert.deepEqual(pending.map((i) => i.message).sort(), [first, second].sort())
+  assert.ok(pending.some((i) => i.id === saved.issues[0].id))
+  assert.equal(f.history().filter((e) => e.kind === 'issue').length, 2)
+  assert.deepEqual(f.starts, ['A', 'B'])
+  assert.deepEqual(f.steers, ['B', 'B'])
+
+  for (const i of pending) {
+    assert.equal(i.task, task)
+    assert.equal(i.worker, 'A')
+    assert.ok(i.peerQuestion)
+    assert.equal(f.worker('A').run, null)
+    const answer = { id: i.id, key: id(), answer: i.message === first ? '/api' : 'displayName' }
+    await f.act('resolve', answer)
+    await f.act('resolve', answer)
+  }
+  const replies = f.p.messages.filter((m) => m.resume === task).reverse()
+  assert.equal(f.worker('A').run.task, task)
+  assert.deepEqual(
+    f.worker('A').run.deliveries,
+    replies.map((m) => m.id),
+  )
+  assert.deepEqual(replies.map((m) => m.replyTo).sort(), [first, second].sort())
+  await f.finish('A')
+  await f.boot()
+  assert.ok(f.p.issues.every((i) => i.closed))
+  assert.deepEqual(f.starts, ['A', 'B', 'A'])
+  assert.deepEqual(f.steers, ['B', 'B'])
+})
+
+test('a late steer receipt restores only its own unanswered peer after another asker was answered', async (t) => {
+  const f = await fixture(t, ['A', 'B', 'C'])
+  const task = await f.act('task', { worker: 'C', title: 'Use the public field' })
+  const first = await f.act('message', { ...question, expectedSource: questionSource(f.p, 'A') })
+  await f.finish('A')
+  const late = Promise.withResolvers()
+  const rpc = f.client.rpc
+  f.client.rpc = async (method, args) => {
+    const response = await rpc(method, args)
+    if (method === 'turn/steer') await late.promise
+    return response
+  }
+  const second = await f.act('message', { ...question, from: 'C', expectedSource: questionSource(f.p, 'C') })
+  await f.finish('C')
+  await f.finish('B')
+  assert.equal(f.p.issues[0].message, first)
+  await f.act('resolve', { id: f.p.issues[0].id, answer: 'Document both fields.' })
+  await f.finish('A')
+  f.fault("json_extract(NEW.event,'$.kind')='issue'", 'history')
+  late.resolve()
+  await flush()
+  assert.ok(f.hold())
+  assert.equal(f.saved().messages.find((m) => m.id === second).state, 'received')
+  f.restore()
+  await f.boot()
+  const pending = f.p.issues.filter((i) => !i.closed)
+  assert.deepEqual(
+    pending.map((i) => [i.message, i.worker, i.task]),
+    [[second, 'C', task]],
+  )
+  assert.deepEqual(f.starts, ['A', 'B', 'C', 'A'])
+  await f.act('resolve', { id: pending[0].id, answer: 'Use displayName.' })
+  assert.equal(f.worker('C').run.task, task)
+  const reply = f.p.messages.find((m) => m.replyTo === second)
+  assert.equal(f.worker('C').run.delivery, reply.id)
+  assert.equal(reply.resume, task)
+  await f.finish('C')
+  await f.boot()
+  assert.ok(f.p.issues.every((i) => i.closed))
+  assert.deepEqual(f.starts, ['A', 'B', 'C', 'A', 'C'])
+  assert.deepEqual(f.steers, ['B', 'B'])
+})
+
+test('an interrupted dedicated question keeps its own recovery decision across restarts', async (t) => {
+  const f = await fixture(t)
+  await f.finish('B')
+  const message = await f.act('message', { ...question, expectedSource: questionSource(f.p, 'A') })
+  assert.equal(f.worker('B').run.delivery, message)
+  await f.finish('A')
+  await f.boot()
+  await f.boot()
+  assert.deepEqual(
+    f.p.issues.map((i) => [i.kind, i.worker, i.message]),
+    [['interrupted', 'B', message]],
+  )
+  await f.act('resolve', { id: f.p.issues[0].id, answer: 'Dismiss' })
+  await f.boot()
+  assert.equal(f.p.messages[0].dismissed, true)
+  assert.equal(f.p.tasks.find((task) => task.worker === 'A').status, 'interrupted')
+  assert.ok(f.p.issues.every((i) => i.closed))
+  assert.deepEqual(f.starts, ['A', 'B', 'B'])
 })
