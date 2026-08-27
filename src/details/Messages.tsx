@@ -35,6 +35,7 @@ import { usePanel } from './context'
 import { submit, value, Rich, Head, Footer, Block } from './Panel'
 import { date, time, kinds } from './format'
 import { TaskRow } from './TaskRows'
+import { SharedPassage } from './ShareNote'
 import { TeamUpdate, TeamReceipts } from './TeamUpdate'
 
 function sourceLabel(p: Project, source: QuestionSource) {
@@ -298,20 +299,25 @@ export function MessageDetail({ m }: { m: Message }) {
             <MessageSquare size={18} />
           )
         }
-        title={kinds[m.kind] || 'Message'}
-        detail={date(m.at)}
+        title={m.noteSource ? 'Shared passage' : kinds[m.kind] || 'Message'}
+        detail={m.noteSource ? p.name + ' · ' + date(m.at) : date(m.at)}
       />
       <div className="rd-body">
         <div className="rd-inline rd-wrap">
           {m.from ? <OpenWorker id={m.from} /> : <span className="rd-name">You</span>}
           <ArrowRight size={15} />
-          <OpenWorker id={m.to} />
+          {m.noteSource && p.workers.filter((w) => w.id === m.to).length !== 1 ? (
+            <span>Recipient unavailable</span>
+          ) : (
+            <OpenWorker id={m.to} />
+          )}
+          {m.noteSource && <bdi className="rd-muted">{m.to}</bdi>}
         </div>
         {m.from && m.createdByUser && (
           <p className="rd-muted">You sent this on behalf of {name(p, m.from)}.</p>
         )}
         <div className="rd-box">
-          <Rich text={m.text} />
+          {m.noteSource ? <SharedPassage message={m} source={m.noteSource} /> : <Rich text={m.text} />}
         </div>
         {original ? (
           <div className="rd-stack rd-tight">

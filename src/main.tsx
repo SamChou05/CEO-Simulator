@@ -104,7 +104,7 @@ async function request(type: string, project: string, data: Record<string, unkno
       type,
       project,
       key:
-        ['message', 'sendUpdate', 'task', 'chat', 'worker', 'recoverResult'].includes(type) &&
+        ['message', 'sendUpdate', 'shareNote', 'task', 'chat', 'worker', 'recoverResult'].includes(type) &&
         typeof data.key === 'string'
           ? data.key
           : crypto.randomUUID(),
@@ -598,6 +598,13 @@ function App() {
       p: contextual,
       // The panel stack shares a project. Replace it when following a
       // project result so hidden forms cannot change their action target.
+      openNoteLink: (projectId: string, kind: 'brief' | 'message', id: string) => {
+        const matches = projects.filter((project) => project.id === projectId)
+        if (matches.length !== 1 || matches[0].demo || projectId === contextual.id) return
+        const target = matches[0]
+        const rows = kind === 'brief' ? target.notes : target.messages
+        if (rows.filter((row) => row.id === id).length === 1) go({ kind, id }, target)
+      },
       openProjectTask: (projectId: string, taskId: string) => {
         const matches = projects.filter((project) => project.id === projectId)
         if (matches.length === 1 && matches[0].tasks.filter((t) => t.id === taskId).length === 1)

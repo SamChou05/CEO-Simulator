@@ -1,0 +1,45 @@
+.rd .rd-share-note {
+  align-self: flex-start;
+  min-height: 26px;
+}
+.rd .rd-share-receipts summary {
+  font-size: 12px;
+  color: var(--rd-accent);
+}
+.rd .rd-share-receipts .rd-row {
+  width: 100%;
+  margin-top: 8px;
+}
+.rd .rd-share-receipts .rd-fill > span {
+  display: block;
+}
+.rd .rd-share-passage {
+  margin: 0;
+  max-height: min(230px, 30dvh);
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--surface);
+  border: 1px solid var(--rd-line);
+  border-radius: 8px;
+  padding: 10px;
+  font:
+    12px/1.55 ui-monospace,
+    monospace;
+}
+.rd .rd-share-passage:focus-visible {
+  outline: 2px solid var(--rd-accent);
+}
+.rd .rd-share-body {
+  min-width: 0;
+  overflow-y: auto;
+  gap: 12px;
+  outline: none;
+}
+.rd .rd-share-body .rd-field {
+  min-width: 0;
+}
+.panel-shareNote:has(> .modal[data-active-layer='panel']) ~ .toast {
+  top: max(12px, env(safe-area-inset-top));
+  bottom: auto;
+}

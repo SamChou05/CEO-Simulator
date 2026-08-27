@@ -31,6 +31,7 @@ import {
 } from './profile-write.mjs'
 import { verifyFinding } from './finding-evidence.mjs'
 import { withdrawMessage } from './withdraw-message.mjs'
+import { shareNote } from './share-note.mjs'
 import { sendResult } from './send-result.mjs'
 import { check, required } from './validation.mjs'
 import {
@@ -1584,6 +1585,7 @@ export class Coordinator {
           : 'Set automatic delegation when creating or editing a lead assignment.',
       )
     if (a.type === 'workspaceCapacity') return this.capacity.set(this, key, a)
+    if (a.type === 'shareNote') return shareNote(this, a, key)
     if (a.type === 'sendResult') return sendResult(this, a)
     if (a.type === 'open') {
       const spec = repository(a.cwd)
