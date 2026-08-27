@@ -316,6 +316,11 @@ test('manual refresh of locally tracked GitHub items', async (t) => {
         [42, 20],
       )
       assert.ok(saved.every((row) => !row.current))
+      await f.press('Use saved tracking')
+      await f.button('Stop tracking #21').waitFor({ state: 'hidden' })
+      await f.button(/Issue #20.*Status.*Open.*Closed/).waitFor()
+      await f.page.getByText(/Browser storage is unavailable/).waitFor()
+      assert.deepEqual(await f.stored(), saved)
     },
   )
 

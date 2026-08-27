@@ -33,7 +33,13 @@ export const team = (p, includeIds = false, scope) =>
       checkout: locationOf(p, w),
       assignments: p.tasks
         .filter((t) => t.worker === w.id && !terminal(t))
-        .map((t) => ({ id: t.id, goal: short(t.title), status: t.status, files: t.files })),
+        .map((t) => ({
+          id: t.id,
+          goal: short(t.title),
+          status: t.status,
+          files: t.files,
+          ...(scope?.delegate && t.planOnly && { planOnly: true }),
+        })),
     }))
 
 const noteText = (m) =>
@@ -129,7 +135,7 @@ export function turnContext(p, w, t, deferred, availableSlots) {
         (p.isolated ? 'isolated worktrees based on the project’s committed HEAD' : 'the shared checkout') +
         '.',
     canDelegate &&
-      'Use after for a prerequisite task ID. Set requireCode to true when a task must run against that committed code. This does not authorize commits or merges. End your turn after delegating. You will be resumed automatically with their results.',
+      'Use exact task IDs from relay_team assignments or earlier delegation results. Never depend on the current task or work that waits on it. If the tool advertises deps, list 1 to 50 distinct prerequisite IDs there. Use codeDeps only for the subset requiring verified committed code on the destination checkout. For one prerequisite you can instead use after and optional boolean requireCode. Never mix forms or omit a prerequisite. If the tool cannot express the requirements, ask the developer. This does not authorize commits or merges. End your turn after arranging the subtasks. You will resume with their results.',
     t?.parent &&
       'Your final answer returns to your lead automatically. Do not send a separate message to report completion.',
     'Team and file ownership: ' + JSON.stringify(team(p, planning, scope)),
@@ -145,7 +151,7 @@ export function turnContext(p, w, t, deferred, availableSlots) {
         (canDelegate ? ', relay_delegate' : '') +
         ') and arguments (to, kind, text, files, remaining, replyTo and optional boolean defer for send, id and result for ack, question, reason and recommendation for decide' +
         (canDelegate
-          ? ', to, role, goal, context, expected, after and boolean requireCode for delegate'
+          ? ', to, role, goal, context, expected, optional deps and codeDeps arrays or a single after and boolean requireCode for delegate'
           : '') +
         ').'
       : '',

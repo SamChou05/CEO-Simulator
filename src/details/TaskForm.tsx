@@ -8,6 +8,7 @@ import { delegationContext, LeadPolicy, leadPolicy, useCopiedDirection } from '.
 import { DecisionChooser } from '../decision-gates'
 import { TaskTemplates } from '../TaskTemplates'
 import { useGitHubAssignment } from '../github/Assignment'
+import { useWatchReview } from '../github/WatchReview'
 import { linkedOwnerVersion } from '../github/taskLinks'
 import { useFileReview } from '../FileReview'
 import { useIntentKey } from '../useIntentKey'
@@ -114,6 +115,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
   const intent = useIntentKey(form.attempts)
   const github = form.github
   const githubAssignment = useGitHubAssignment(p, panel, form.linked)
+  const watchReview = useWatchReview(p.id, panel, form.linked || form.evidence?.kind === 'github', open)
   const { worker, setWorker, content, setContent } = form
   const stale = !!t && t.assignmentVersion !== form.assignmentVersion
   const delegating = !t && !!panel.source
@@ -170,6 +172,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
     staleParent ||
     changedRecipient ||
     locked ||
+    watchReview.blocked ||
     githubAssignment.blocked
   // A live update can invalidate the assignment without a local edit.
   // Revoke both an outstanding file read and a previously offered override.
@@ -219,6 +222,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
       ...(!t && form.planOnly && { planOnly: true }),
     }
     fileReview.verify(() => {
+      if (!watchReview.current()) return
       const payload = {
         ...data,
         id: t?.id,
@@ -425,6 +429,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                 </label>
               )}
               {githubAssignment.notice}
+              {watchReview.notice}
               {picker.control}
             </fieldset>
             <ReferenceEditor

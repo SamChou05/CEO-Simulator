@@ -7,6 +7,7 @@ import { linkedOwnerVersion, linkedTasks, type GitHubDraftPanel } from './taskLi
 import { draftContext, label, stateOf, type Detail, type Selection } from './model'
 import { Heading, ItemIcon, Notice, Signal, useRead } from './Shared'
 import { PersonalReview, TrackingControls } from './Tracking'
+import { TrackingConflict } from './WatchReview'
 import { changes, refreshWatch, type Signals } from './watch'
 import { observedFollowUp, threadFollowUp } from './followUp'
 import { readDetail } from './readDetail'
@@ -244,6 +245,10 @@ function FollowUp({
   const worker = owner?.id
   const ownerVersion = linkedOwnerVersion(owner)
   function draft(contextDraft: string) {
+    if (!tracking.synchronized()) {
+      setChanged(true)
+      return
+    }
     const next: GitHubDraftPanel = {
       kind: 'task',
       worker,
@@ -251,6 +256,7 @@ function FollowUp({
       evidenceKind: 'github',
       github,
       expectedGitHub: scope,
+      ...(watch?.kind === 'pr' && { watchSignals: watch.current ?? watch.baseline }),
     }
     open(next)
   }
@@ -292,14 +298,14 @@ function FollowUp({
   // Reuse the explicit detail refresh. A failed read, hidden panel, changed
   // assignment or stale observation consumes the intent without opening a task.
   useLayoutEffect(() => {
-    if (!review || (busy && confirming.current && foreground !== false)) return
+    if (!review || (busy && confirming.current && !tracking.conflict && foreground !== false)) return
     const matches = foreground !== false && version === review.version
     if (matches && !confirming.current) return
     confirming.current = false
     setReview(undefined)
     if (matches && !staleChecks) finish()
     else setChanged(!busy && !error && foreground !== false)
-  }, [review, busy, version, error, foreground, staleChecks])
+  }, [review, busy, version, error, foreground, staleChecks, tracking.conflict])
 
   // Hold the user's choices through refreshes, without showing a stale draft.
   if (!item) return null
@@ -469,10 +475,21 @@ export function ItemDetail(props: ItemProps & { back: () => void }) {
   useLayoutEffect(() => {
     compare()
   }, [value])
-  const stale = value && watch && refreshWatch(watch, value.item) !== watch
+  // Recovering tracking never makes an earlier detail fresh, even if the
+  // other tab stopped watching this item altogether.
+  const [needsRead, setNeedsRead] = useState(false)
+  useLayoutEffect(() => {
+    if (tracking.conflict) setNeedsRead(true)
+  }, [tracking.conflict])
+  const refresh = () => {
+    setNeedsRead(tracking.conflict)
+    reload()
+  }
+  const stale =
+    tracking.conflict || needsRead || (value && watch && refreshWatch(watch, value.item) !== watch)
   return (
     <>
-      <Heading repo={repo} close={close} reload={reload} busy={busy} />
+      <Heading repo={repo} close={close} reload={refresh} busy={busy} />
       <div className="gh-actions">
         <button autoFocus onClick={back}>
           <ArrowLeft size={14} />
@@ -486,13 +503,17 @@ export function ItemDetail(props: ItemProps & { back: () => void }) {
       </div>
       {busy ? (
         <Notice title={'Loading #' + number + '…'} loading />
+      ) : tracking.conflict ? (
+        <div className="gh-tracked-hint">
+          <TrackingConflict recovery={tracking.recovery} />
+        </div>
       ) : error ? (
-        <Notice title={'Couldn’t read #' + number} message={error} retry={reload} />
+        <Notice title={'Couldn’t read #' + number} message={error} retry={refresh} />
       ) : stale ? (
         <Notice
           title="Refresh this item"
           message="Tracking changed in another view. Refresh before drafting or acknowledging changes."
-          retry={reload}
+          retry={refresh}
         />
       ) : null}
       <FollowUp

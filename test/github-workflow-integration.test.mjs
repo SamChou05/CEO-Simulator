@@ -176,7 +176,7 @@ async function fixture(t, browser, output, archived = false, allowed = []) {
     }
     return { page, modal, button, click, launch, draft, quick, plan, prepare, publish }
   }
-  return { tab, relay, p, actions, starts, rejected }
+  return { tab, relay, p, actions, starts, rejected, repository }
 }
 
 test('GitHub workflows use the verified item, a single stage and the reviewed scope', async (t) => {
@@ -380,6 +380,124 @@ test('GitHub workflows use the verified item, a single stage and the reviewed sc
       assert.equal(pending().length, 2)
     },
   )
+
+  await t.test('an open follow-up retains its reference but flags a newer tracked PR head', async (t) => {
+    const { tab, p, repository, actions } = await fixture(t, browser, output, false, ['task'])
+    const head = (letter, state) => {
+      const oid = letter.repeat(40)
+      const statusCheckRollup = { state, contexts: { nodes: [{ name: 'Smoke', conclusion: state }] } }
+      repository.pullRequest = {
+        ...pullRequest,
+        headRefOid: oid,
+        commits: { nodes: [{ commit: { oid, statusCheckRollup } }] },
+      }
+      return oid
+    }
+    head('a', 'SUCCESS')
+    const a = await tab()
+    const b = await tab()
+    await a.quick(github)
+    await a.modal.getByText(pullRequest.title, { exact: true }).click()
+    await a.click('Track locally')
+    await a.button('Stop tracking').waitFor()
+    const prior = head('b', 'FAILURE')
+    await a.click('Refresh from GitHub')
+    await a.click('Review follow-up')
+    await a.click('Refresh & draft')
+    const goal = a.modal.locator('[name=title]')
+    await goal.fill('Repair failing smoke test')
+    const evidence = a.modal.locator('[name=evidence]')
+    const reference = (await evidence.inputValue()) + '\nReproduce on mobile'
+    await evidence.fill(reference)
+    const context = a.modal.locator('[name=context]')
+    await context.fill('Keep the developer notes')
+    await a.page.setViewportSize({ width: 390, height: 844 })
+    assert.ok(reference.includes('Head commit ' + prior))
+
+    // The PR drops off the results page. The second tab explicitly checks the saved watch.
+    repository.pullRequests.nodes = []
+    const latest = head('c', 'SUCCESS')
+    const key = 'relay:github-watch:v1:' + p.id + ':' + repo.toLowerCase()
+    await a.page.evaluate((key) => {
+      window.addEventListener('storage', (event) => {
+        if (event.key === key) window.readWatch = JSON.parse(event.newValue)
+      })
+    }, key)
+    await b.quick(github)
+    await b.modal.getByRole('button', { name: /^Tracked/ }).click()
+    await b.click('Refresh tracked')
+    await b.modal.getByText(/1 checked/).waitFor()
+    await a.page.waitForFunction(() => !!window.readWatch)
+    const [watch] = await a.page.evaluate(() => window.readWatch)
+    assert.equal(watch.current.oid, latest)
+    assert.equal(watch.current.checksState, 'SUCCESS')
+    const keep = a.button('Keep my draft')
+    await keep.waitFor()
+    const warning = a.modal.getByRole('alert').filter({ hasText: /Tracking changed/ })
+    assert.match(await warning.innerText(), /Head · bbbbbbbb → cccccccc/)
+    assert.match(await warning.innerText(), /Checks · Failed → Passed/)
+    assert.ok(await a.modal.evaluate((el) => el.scrollWidth <= el.clientWidth))
+    assert.equal(await goal.inputValue(), 'Repair failing smoke test')
+    assert.equal(await evidence.inputValue(), reference)
+    assert.ok(
+      await a.button('Assign task').isDisabled(),
+      'Review the known change before assigning from the earlier failure',
+    )
+
+    // Detaching the link alone retains the old evidence and its warning.
+    const link = a.modal.getByRole('checkbox', { name: /Link to/ })
+    await link.uncheck()
+    assert.ok(await a.button('Assign task').isDisabled())
+    await link.check()
+    const reads = () => actions.filter((a) => a.type.startsWith('github')).length
+    const count = reads()
+    assert.doesNotMatch(JSON.stringify(watch), /Reproduce|Smoke|developer notes/)
+    await keep.press('Enter')
+    await a.page.getByRole('button', { name: 'Assign task', exact: true, disabled: false }).waitFor()
+    assert.equal(reads(), count)
+    assert.equal(p.tasks.length, 0)
+
+    // A new check result can invalidate the choice without changing the SHA.
+    head('c', 'PENDING')
+    await b.click('Refresh tracked')
+    await keep.waitFor()
+    assert.match(await warning.innerText(), /Checks · Failed → Pending/)
+    await a.click('Refresh PR')
+    await a.button('Back to task').waitFor()
+    await a.button('Stop tracking').waitFor()
+    await a.click('Back to task')
+    assert.equal(reads(), count + 2)
+    assert.equal(await goal.inputValue(), 'Repair failing smoke test')
+    assert.equal(await context.inputValue(), 'Keep the developer notes')
+    assert.equal(await evidence.inputValue(), reference)
+    assert.ok(await a.button('Assign task').isDisabled())
+    await keep.click()
+    // A submit can beat a delayed storage event. The synchronous check must
+    // catch a removal before any task reaches the Coordinator.
+    await a.page.evaluate((key) => {
+      window.addEventListener(
+        'storage',
+        (event) => {
+          if (event.key === key) event.stopImmediatePropagation()
+        },
+        true,
+      )
+    }, key)
+    await b.click('Stop tracking #42')
+    await b.modal.getByText('No tracked items').waitFor()
+    await a.modal.locator('form.rd-form').evaluate((form) => form.requestSubmit())
+    await warning.getByText(/no longer tracked/).waitFor()
+    assert.equal(p.tasks.length, 0)
+    await keep.click()
+    assert.ok((await submit(a, 'task')).ok())
+    assert.equal(p.tasks.length, 1)
+    assert.deepEqual(p.tasks[0].github, pr)
+    assert.deepEqual(p.tasks[0].evidence, { kind: 'github', text: reference, edited: true })
+    assert.equal(p.tasks[0].context, 'Keep the developer notes')
+    assert.equal(reads(), count + 2)
+    assert.equal('watchSignals' in actions.at(-1), false)
+    assert.equal(await a.page.evaluate((key) => localStorage.getItem(key), key), null)
+  })
 
   await t.test('an edited linked assignment invalidates a separate mission approval', async (t) => {
     const { tab, relay, p, rejected } = await fixture(t, browser, output, false, ['editTask'])

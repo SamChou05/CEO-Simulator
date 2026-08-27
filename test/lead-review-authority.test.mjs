@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import test from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
@@ -451,6 +452,16 @@ test('a legacy receipt can confirm the original child, never an unrelated assign
   const key = 'tool:' + f.lead.id + ':legacy'
   f.p.calls[key] = first
   assert.deepEqual(await f.tool('relay_delegate', work, 'legacy'), first)
+  const changed = { ...work, deps: [f.p.tasks[1].id] }
+  assert.equal((await f.tool('relay_delegate', changed, 'legacy')).success, false)
+  // Older servers signed all supplied fields, even lists they silently ignored.
+  const op = 'delegate:' + JSON.stringify([f.lead.id, f.lead.run.task, 'ignored-list'])
+  const ordered = Object.keys(changed)
+    .sort()
+    .map((k) => [k, changed[k]])
+  const signature = createHash('sha256').update(JSON.stringify(ordered)).digest('hex')
+  f.p.calls[op] = { signature, response: first }
+  assert.equal((await f.tool('relay_delegate', changed, 'ignored-list')).success, false)
   assert.equal((await f.tool('relay_delegate', extra, 'legacy')).success, false)
   f.p.calls[key] = await f.tool('relay_note', { text: 'Routine finding' })
   assert.equal((await f.tool('relay_delegate', work, 'legacy')).success, false)
@@ -592,4 +603,174 @@ test('a buffered lead request respects an opt-out before turn confirmation', asy
   assert.equal(replies.get(request).success, false)
   assert.match(replies.get(request).contentItems[0].text, /assignments from the lead/)
   assert.equal(p.tasks.length, 1)
+})
+
+async function prerequisites(t, prepare) {
+  const f = fixture(t, prepare)
+  f.p.isolated = true
+  f.builder.queuePaused = true
+  const assign = (title, fields) => f.act('task', { worker: f.builder.id, title, ...fields })
+  const api = await assign('API')
+  const ui = await assign('UI')
+  const parent = await assign('Plan', { worker: f.lead.id })
+  return { ...f, api, ui, parent, assign }
+}
+
+test('bad prerequisite lists cannot even prepare a checkout or fall back to no dependencies', async (t) => {
+  let prepared = 0
+  const { c, p, act, tool, assign, api, ui, parent } = await prerequisites(t, () => {
+    prepared++
+    return checkout
+  })
+  const downstream = await assign('Wait for lead', { deps: [parent] })
+  const cancelled = await assign('Obsolete')
+  await act('cancel', { id: cancelled })
+  const plan = await assign('Draft', { worker: 'Lead', planOnly: true })
+  const other = makeProject('Elsewhere', '/elsewhere', 'main')
+  other.tasks.push({ id: 'foreign', status: 'completed', deps: [] })
+  c.projects.push(other)
+  assert.equal((await tool('relay_team')).success, true)
+  const deps = [api, ui]
+  for (const fields of [
+    { deps: [] },
+    { deps: api },
+    { deps: [api, api] },
+    { deps: [api, null] },
+    { deps: [api, ' '] },
+    { deps: [api, ' ' + ui] },
+    { deps: [api, 'foreign'] },
+    { deps: [api, cancelled] },
+    { deps: [api, parent] },
+    { deps: [api, downstream] },
+    { deps: [plan, api], codeDeps: [plan] },
+    { deps, codeDeps: [api, api] },
+    { deps, codeDeps: [parent] },
+    { deps, codeDeps: true },
+    { deps, codeDep: [api] },
+    { codeDeps: [api] },
+    { deps, after: ui },
+    { deps, requireCode: false },
+    { after: api, codeDeps: [api] },
+    { after: deps },
+  ]) {
+    const result = await tool('relay_delegate', { ...extra, ...fields })
+    assert.equal(result.success, false, JSON.stringify(fields))
+  }
+  p.tasks.push({ ...p.tasks[0] })
+  assert.match((await tool('relay_delegate', { ...extra, deps })).contentItems[0].text, /unambiguous/)
+  assert.equal(prepared, 0)
+  assert.equal(p.workers.length, 2)
+  assert.ok(!p.tasks.some((row) => row.parent === parent))
+})
+
+test('new and revised open tasks require an acknowledged roster refresh before use', async (t) => {
+  const { c, p, act, assign, tool, api } = await prerequisites(t)
+  const late = await assign('Added during the turn')
+  const args = { ...work, deps: [api, late] }
+  const denied = async () => {
+    const reply = await tool('relay_delegate', args)
+    assert.equal(reply.success, false)
+    assert.match(reply.contentItems[0].text, /relay_team/)
+  }
+  await denied()
+  await tool('relay_team')
+  await act('editTask', { id: api, worker: 'Builder', title: 'Different API' })
+  await denied()
+  const answer = c.client.answer
+  c.client.answer = () => {
+    throw new Error('Codex is offline')
+  }
+  await tool('relay_team')
+  c.client.answer = answer
+  await denied()
+  await tool('relay_team')
+  assert.equal((await tool('relay_delegate', args)).success, true)
+  assert.deepEqual(p.tasks.at(-1).deps, args.deps)
+})
+
+test('a newer team response cannot retarget a delegation already preparing an isolated checkout', async (t) => {
+  const gate = Promise.withResolvers()
+  const f = await prerequisites(t, () => gate.promise)
+  const { p, act, request, replies, tool, api, ui } = f
+  const key = request('relay_delegate', { ...extra, deps: [api, ui], codeDeps: [api] })
+  assert.equal(f.c.slots(p), 0)
+  await act('editTask', { id: ui, worker: 'Builder', title: 'Different UI' })
+  await tool('relay_team')
+  gate.resolve(checkout)
+  await flush()
+  assert.equal(replies.get(key).success, false)
+  assert.match(replies.get(key).contentItems[0].text, /prerequisite assignment changed/i)
+  assert.equal(p.workers.length, 2)
+  assert.equal(p.tasks.length, 3)
+  assertLocalWarning(f)
+})
+
+test('completed results remain addressable by exact ID up to the list bound', async (t) => {
+  const { p, tool } = await prerequisites(t)
+  const deps = Array.from({ length: 51 }, () => id())
+  for (const key of deps)
+    p.tasks.push({ id: key, title: 'Result', worker: 'Builder', status: 'completed', deps: [] })
+  const over = await tool('relay_delegate', { ...work, deps })
+  assert.equal(over.success, false)
+  assert.match(over.contentItems[0].text, /50/)
+  deps.pop()
+  assert.equal((await tool('relay_delegate', { ...work, deps, codeDeps: [] })).success, true)
+  assert.deepEqual(p.tasks.at(-1).deps, deps)
+})
+
+test('imported final-line requests enforce the same explicit list and code subset', async (t) => {
+  for (const invalid of [true, false]) {
+    const { p, lead, finish, api, ui, parent } = await prerequisites(t)
+    lead.imported = true
+    const args = { ...work, deps: [api, ui], codeDeps: [invalid ? parent : ui] }
+    lead.run.output =
+      'RELAY_' + lead.run.key + ' ' + JSON.stringify({ tool: 'relay_delegate', arguments: args })
+    await finish(lead)
+    const child = p.tasks.find((row) => row.parent === parent)
+    if (invalid) {
+      assert.equal(child, undefined)
+      assert.equal(p.tasks.find((row) => row.id === parent).status, 'failed')
+    } else {
+      assert.deepEqual(child.deps, args.deps)
+      assert.deepEqual(child.codeDeps, args.codeDeps)
+      assert.equal(child.status, 'waiting')
+    }
+  }
+})
+
+test('a newly circular transitive dependency blocks registration after checkout preparation', async (t) => {
+  const gate = Promise.withResolvers()
+  const f = await prerequisites(t, () => gate.promise)
+  const { p, act, request, replies, tool, api, ui, parent, assign } = f
+  const spec = await assign('Specification', { deps: [api] })
+  await tool('relay_team')
+  const key = request('relay_delegate', { ...extra, deps: [spec, ui] })
+  assert.equal(f.c.slots(p), 0)
+  await act('editTask', { id: api, worker: 'Builder', title: 'API', deps: [parent] })
+  gate.resolve(checkout)
+  await flush()
+  assert.equal(replies.get(key).success, false)
+  assert.match(replies.get(key).contentItems[0].text, /circular dependency/)
+  assert.equal(p.workers.length, 2)
+  assert.equal(p.tasks.length, 4)
+  assertLocalWarning(f)
+})
+
+test('a restart replays the recorded list once and rejects a changed order or code subset', async (t) => {
+  const f = await prerequisites(t)
+  const deps = [f.api, f.ui]
+  const args = { ...work, deps, codeDeps: [f.ui, f.api] }
+  const call = id()
+  const receipt = await f.tool('relay_delegate', args, call)
+  assert.equal(receipt.success, true)
+  const next = fixture(t, undefined, f.db.load()[0])
+  await next.act('resume', { id: f.parent })
+  assert.deepEqual(await next.tool('relay_delegate', args, call), receipt)
+  for (const fields of [{ deps: [f.ui, f.api] }, { codeDeps: [f.api] }]) {
+    const changed = await next.tool('relay_delegate', { ...args, ...fields }, call)
+    assert.equal(changed.success, false)
+    assert.match(changed.contentItems[0].text, /different work/)
+  }
+  assert.equal(next.p.tasks.length, 4)
+  assert.deepEqual(next.p.tasks.at(-1).codeDeps, args.codeDeps)
 })
