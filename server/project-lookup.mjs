@@ -1,0 +1,119 @@
+import { requestDigest } from './request-digest.mjs'
+import { check } from './validation.mjs'
+
+// Search only current, unambiguous brief entries. Never serialize the note
+// itself: it can include edit history, linked chats and other private sources.
+const pageSize = 5
+const maxExcerpt = 384
+const maxRead = 2048
+const invalid = 'Search with a literal query and optional kind or read an exact ID and revision.'
+const unavailable = 'That entry is unavailable or changed. Search the brief again.'
+const identifier = (id) =>
+  typeof id === 'string' && id.length <= 256 && id.trim() && !/[\x00-\x1f\x7f]/.test(id)
+const revision = (n) => (n.revision === undefined ? 1 : n.revision)
+const kind = (n) => (n.decision ? 'decision' : 'finding')
+const positive = (n) => Number.isSafeInteger(n) && n > 0
+
+function current(notes) {
+  const seen = new Set(),
+    duplicates = new Set()
+  for (const n of notes) {
+    if (seen.has(n.id)) duplicates.add(n.id)
+    seen.add(n.id)
+  }
+  return notes.filter(
+    (n) =>
+      identifier(n.id) &&
+      !duplicates.has(n.id) &&
+      !n.withdrawn &&
+      positive(revision(n)) &&
+      Number.isSafeInteger(n.at) &&
+      typeof n.text === 'string' &&
+      n.text.trim() &&
+      n.text.isWellFormed(),
+  )
+}
+
+const boundary = (s, index) =>
+  index > 0 && index < s.length && /[\uDC00-\uDFFF]/.test(s[index]) ? index - 1 : index
+
+function excerpt(n, start, limit) {
+  const end = boundary(n.text, Math.min(n.text.length, start + limit))
+  return {
+    id: n.id,
+    kind: kind(n),
+    revision: revision(n),
+    at: n.at,
+    text: n.text.slice(start, end),
+    truncated: start > 0 || end < n.text.length,
+  }
+}
+
+function read(notes, a) {
+  const { id, revision: version, offset = 0 } = a
+  check(
+    Object.keys(a).every((k) => ['id', 'revision', 'offset'].includes(k)) &&
+      identifier(id) &&
+      positive(version) &&
+      Number.isSafeInteger(offset) &&
+      offset >= 0,
+    invalid,
+  )
+  const note = notes.find((n) => n.id === id && revision(n) === version)
+  check(note && offset < note.text.length && boundary(note.text, offset) === offset, unavailable)
+  const entry = excerpt(note, offset, maxRead)
+  const end = offset + entry.text.length
+  return { entry, ...(end < note.text.length && { nextOffset: end }) }
+}
+
+export function lookupNotes(p, a) {
+  check(a && typeof a === 'object' && !Array.isArray(a), invalid)
+  if (Object.hasOwn(a, 'id')) return read(current(p.notes), a)
+  const { query, kind: filter, cursor } = a
+  check(
+    Object.keys(a).every((k) => ['query', 'kind', 'cursor'].includes(k)) &&
+      typeof query === 'string' &&
+      query.length <= 128 &&
+      query.trim() &&
+      query.isWellFormed() &&
+      (filter === undefined || filter === 'decision' || filter === 'finding'),
+    invalid,
+  )
+  const pattern = new RegExp(query.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'iu')
+  const rows = []
+  for (const n of current(p.notes)) {
+    if (filter && kind(n) !== filter) continue
+    const match = pattern.exec(n.text)
+    if (match) rows.push({ n, start: boundary(n.text, Math.max(0, match.index - 96)) })
+  }
+  // An offset alone could skip results after a revision or removal.
+  const version = requestDigest([
+    p.id,
+    query,
+    filter,
+    rows.map(({ n }) => [n.id, n.at, revision(n), kind(n)]),
+  ])
+  let start = 0
+  if (cursor !== undefined) {
+    const m = typeof cursor === 'string' && /^([a-f0-9]{64})\.([1-9]\d{0,12})$/.exec(cursor)
+    check(
+      m && m[1] === version && Number(m[2]) < rows.length && Number(m[2]) % pageSize === 0,
+      'The search results changed or the cursor is invalid. Start a fresh search.',
+    )
+    start = Number(m[2])
+  }
+  const matches = rows.slice(start, start + pageSize).map(({ n, start }) => excerpt(n, start, maxExcerpt))
+  const end = start + matches.length
+  return { matches, ...(end < rows.length && { next: version + '.' + end }) }
+}
+
+export function recordLookup(c, p, w, result) {
+  const rows = result.entry ? [result.entry] : result.matches
+  const title = result.entry
+    ? 'Read a project brief entry'
+    : 'Searched the project brief · ' + rows.length + (rows.length === 1 ? ' match' : ' matches')
+  const detail = rows
+    .map((n) => (n.kind === 'decision' ? 'Decision' : 'Finding') + ' v' + n.revision + ' · ' + n.id)
+    .join('\n')
+  c.activity(p, w.id, 'lookup', title, rows.length === 1 ? rows[0].id : undefined, detail || undefined)
+}

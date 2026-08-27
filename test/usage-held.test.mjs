@@ -59,7 +59,12 @@ test('a parked reply does not hide the next eligible message or consume its rene
   assert.equal(p.tasks[0].status, 'waiting')
 
   // Web is still answering. QA's unrelated message can run first.
-  await act('usageLimits', { concurrent: 2, turns: 1, peer: 0 })
+  await act('usageLimits', {
+    expectedRevision: snapshot().usage.limitRevision,
+    concurrent: 2,
+    turns: 1,
+    peer: 0,
+  })
   const qaTask = await act('task', { worker: qa.id, title: 'Review the test plan' })
   const { message } = c.agent(p, qa, 'relay_send', { kind: 'message', to: lead.id, text: 'Test plan ready.' })
   await finish(qa)

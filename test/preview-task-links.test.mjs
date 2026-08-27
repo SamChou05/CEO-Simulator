@@ -119,12 +119,15 @@ test('Preview task links require an exact local check and report only manual res
     annotation: { ...check.annotation, label: 'W'.repeat(80) },
     result: { status: 'fail', at: 1000, actual: 'Unchanged' },
   }
-  await save([current, prior, { ...check, id: 'new' }])
+  const reissued = { ...unrelated, id: 'reissued', earlierTaskIds: ['fix'] }
+  await save([current, prior, { ...check, id: 'new' }, reissued])
   assert.equal(await buttons.count(), 3)
   const text = await links.innerText()
   assert.match(text, /Manual pass · Latest run/)
   assert.match(text, /Prior manual fail/)
-  assert.match(text, /Not retested/)
+  assert.match(text, /Manual retest due/)
+  assert.match(text, /Attempt 1 · Manual retests · 2 due · 1 passed/)
+  assert.match(text, /Earlier feedback task/)
   assert.doesNotMatch(text, /token=|private/)
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   assert.deepEqual(await opened(), [])
@@ -144,7 +147,18 @@ test('Preview task links require an exact local check and report only manual res
 
   await page.evaluate(() => window.paint({ attempts: [] }))
   assert.match(await links.innerText(), /Manual fail · No verified current run/)
-  assert.doesNotMatch(await links.innerText(), /Awaiting retest|Latest run/)
+  assert.doesNotMatch(await links.innerText(), /[Rr]etest due|Latest run|Manual retests/)
+
+  await page.evaluate(() =>
+    window.paint({
+      attempts: [
+        { id: 'run', worker: 'two', status: 'completed', turn: 'turn' },
+        { id: 'retry', worker: 'two', status: 'completed', turn: 'next' },
+      ],
+    }),
+  )
+  assert.match(await links.innerText(), /Attempt 2 · Manual retests · 3 due/)
+  assert.match(await links.innerText(), /Retest due · Prior manual pass \(attempt 1\)/)
 
   await page.evaluate(() => window.paint({ assignmentVersion: 'v2' }))
   assert.match(await links.innerText(), /Prior manual pass/)

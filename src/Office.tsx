@@ -723,6 +723,7 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope, reveal
       )}
       {picker && (
         <ConnectionPicker
+          work={{ project: p, scope, hidden: saved.hiddenLayers }}
           key={JSON.stringify([p.id, scope?.mission.id, picker])}
           workers={browse ? workers : undefined}
           pairs={browse ? pairs : shown.filter((pair) => pair.key === picker)}

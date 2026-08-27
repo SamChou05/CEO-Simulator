@@ -174,9 +174,11 @@ function persist(key: string, value: string) {
 
 export function useReproChecks(project: string) {
   const key = 'relay:preview:checks:' + project
-  const snapshot = useSyncExternalStore(subscribe, () => pending.get(key) ?? durable(key))
-  const local = typeof snapshot === 'object' ? snapshot : undefined
-  const text = typeof snapshot === 'string' ? snapshot : (local?.text ?? '')
+  // A temporary edit masks the saved text, but edits in other tabs must
+  // still refresh the UI so they can invalidate a local verdict.
+  const saved = useSyncExternalStore(subscribe, () => durable(key))
+  const local = useSyncExternalStore(subscribe, () => pending.get(key))
+  const text = local?.text ?? saved ?? ''
   const base = local?.base ?? text
   const checks = useMemo(() => readChecks(text, window.location.href), [text])
 

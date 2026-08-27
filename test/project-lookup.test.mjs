@@ -1,0 +1,141 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
+import { lookupNotes } from '../server/project-lookup.mjs'
+import { Coordinator } from '../server/coordinator.mjs'
+import { Store, makeProject, id } from '../server/store.mjs'
+import { handleCodexRequest } from '../server/codex-requests.mjs'
+import { tools } from '../server/codex.mjs'
+
+const note = (text, extra) => ({ id: id(), at: Date.now(), text, ...extra })
+const project = (...notes) => ({ id: id(), notes })
+
+test('literal project lookup returns a bounded current excerpt and detects changed pages', () => {
+  const notes = Array.from({ length: 11 }, (_, i) =>
+    note('🌐'.repeat(200) + ' [a].* + work ' + i, { revision: 2, history: [{ text: 'SECRET' }] }),
+  )
+  const p = project(...notes, note('[a].* + work', { decision: true }), note('something else'))
+  const search = { query: '[a].* + WORK', kind: 'finding' }
+  const first = lookupNotes(p, search)
+  assert.equal(first.matches.length, 5)
+  assert.ok(first.next)
+  assert.doesNotMatch(JSON.stringify(first), /SECRET/)
+  for (const row of first.matches) {
+    assert.equal(row.truncated, true)
+    assert.equal(row.revision, 2)
+    assert.equal(row.kind, 'finding')
+    assert.ok(row.text.isWellFormed())
+    assert.ok(row.text.includes('[a].* + work'))
+    assert.ok(row.text.length <= 384)
+  }
+  const page = (cursor, change = {}) => lookupNotes(p, { ...search, cursor, ...change })
+  const second = page(first.next)
+  const third = page(second.next)
+  assert.equal(third.next, undefined)
+  assert.deepEqual(
+    [...first.matches, ...second.matches, ...third.matches].map((n) => n.id),
+    notes.map((n) => n.id),
+  )
+  assert.throws(() => page(first.next, { kind: undefined }), /cursor/)
+  assert.throws(() => lookupNotes({ ...p, id: id() }, { ...search, cursor: first.next }), /cursor/)
+  p.notes[0].revision++
+  assert.throws(() => page(first.next), /cursor/)
+})
+
+test('exact reads preserve whole Unicode code points and never include history or private source fields', () => {
+  const text = 'x'.repeat(2047) + '🍒' + '🌍'.repeat(1400)
+  const n = note(text, { worker: 'PRIVATE', source: 'PRIVATE', sources: ['PRIVATE'], history: ['PRIVATE'] })
+  const p = project(n)
+  const read = (offset) => lookupNotes(p, { id: n.id, revision: 1, offset })
+  const one = read()
+  assert.equal(one.nextOffset, 2047)
+  assert.throws(() => read(2048), /changed/)
+  const two = read(one.nextOffset)
+  const three = read(two.nextOffset)
+  assert.equal(three.nextOffset, undefined)
+  const parts = [one, two, three]
+  assert.equal(parts.map((item) => item.entry.text).join(''), text)
+  assert.ok(parts.every((item) => item.entry.text.isWellFormed()))
+  assert.doesNotMatch(JSON.stringify(parts), /PRIVATE/)
+  n.revision = 2
+  assert.throws(() => read(one.nextOffset), /changed/)
+})
+
+test('withdrawn decisions, malformed, duplicated and absent notes are not searchable or readable', () => {
+  const a = note('Private duplicate'),
+    b = note('Private removed', { withdrawn: true, decision: true })
+  const d = note('CURRENT', { decision: true }),
+    e = note('Private malformed', { revision: null })
+  const p = project(a, { ...a }, b, e, d)
+  assert.deepEqual(lookupNotes(p, { query: 'private' }), { matches: [] })
+  const { matches } = lookupNotes(p, { query: 'current', kind: 'decision' })
+  assert.deepEqual(matches, [
+    { id: d.id, at: d.at, kind: 'decision', revision: 1, text: d.text, truncated: false },
+  ])
+  for (const id of [a.id, b.id, e.id, 'missing'])
+    assert.throws(() => lookupNotes(p, { id, revision: 1 }), /unavailable/)
+  for (const args of [
+    null,
+    [],
+    {},
+    { query: '' },
+    { query: ' '.repeat(4) },
+    { query: 'e', kind: 'all' },
+    { query: 'q'.repeat(129) },
+    { id: d.id },
+    { id: d.id, revision: 1, offset: -1 },
+    { query: 'current', project: 'elsewhere' },
+    { query: 'current', cursor: 'old' },
+    { query: 'current', id: d.id, revision: 1 },
+  ]) {
+    assert.throws(() => lookupNotes(p, args))
+  }
+})
+
+test('live lookup records the returned revision only in Activity and rejects late or planning calls', async (t) => {
+  const store = new Store(':memory:')
+  t.after(() => store.close())
+  const p = makeProject('Local', '/local', 'main')
+  const saved = note('Private phrase', { decision: true, revision: 3 })
+  p.notes.push(saved)
+  p.workers.push({ id: 'one', codex: 'thread', name: 'One', chat: [] })
+  store.save(p)
+  const client = new EventEmitter()
+  const replies = []
+  client.answer = (_, reply) => replies.push(reply)
+  client.send = (packet) => replies.push(packet.error)
+  const c = new Coordinator(store, client)
+  const live = c.projects[0],
+    w = live.workers[0]
+  w.run = { turn: 'current', key: id() }
+  const lookup = (change = {}) =>
+    handleCodexRequest(c, {
+      method: 'item/tool/call',
+      id: id(),
+      params: {
+        tool: 'relay_lookup',
+        callId: id(),
+        threadId: 'thread',
+        turnId: 'current',
+        arguments: { query: 'Private phrase' },
+        ...change,
+      },
+    })
+  assert.ok(tools.some((x) => x.name === 'relay_lookup'))
+  await lookup()
+  assert.equal(replies[0].success, true)
+  const event = store.load()[0].events[0]
+  assert.equal(event.kind, 'lookup')
+  assert.equal(event.worker, w.id)
+  assert.equal(event.ref, saved.id)
+  assert.match(event.detail, /Decision v3/)
+  assert.doesNotMatch(JSON.stringify(event), /Private phrase/)
+  await lookup({ turnId: 'old' })
+  assert.match(replies[1].message, /active turn/)
+  w.run.planning = true
+  await lookup()
+  assert.equal(replies[2].success, false)
+  assert.equal(live.events.length, 1)
+  assert.deepEqual(live.calls, {})
+  assert.deepEqual(live.messages, [])
+})

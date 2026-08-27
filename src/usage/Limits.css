@@ -1,0 +1,44 @@
+.usage-limits .limit-values {
+  color: var(--ink);
+  font-weight: 560;
+}
+.usage .usage-limits {
+  gap: 12px;
+}
+.usage-limits .limit-impact h4 {
+  margin: 0;
+}
+.usage-limits .limit-actions {
+  flex-wrap: wrap;
+}
+.usage-limits :is(.limit-impact, .limit-conflict) {
+  display: grid;
+  gap: 7px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  font-size: 12px;
+}
+.usage-limits .limit-impact ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.usage-limits .limit-impact li {
+  border-top: 1px solid var(--line);
+  padding-top: 6px;
+  margin-top: 5px;
+}
+.usage-limits .limit-impact strong {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.usage-limits .limit-impact span {
+  display: block;
+}
+.usage-limits .limit-impact summary {
+  cursor: pointer;
+}

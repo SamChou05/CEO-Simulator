@@ -774,3 +774,140 @@ test('a restart replays the recorded list once and rejects a changed order or co
   assert.equal(next.p.tasks.length, 4)
   assert.deepEqual(next.p.tasks.at(-1).codeDeps, args.codeDeps)
 })
+
+async function pinnedLead(t, prepareWorktree) {
+  const f = fixture(t, prepareWorktree)
+  f.p.isolated = true
+  const id = await f.act('note', { decision: true, text: 'Use API v1' })
+  const decisionRefs = [{ id, revision: 1 }]
+  const parent = await f.act('task', { worker: f.lead.id, title: 'Coordinate', decisionRefs })
+  const change = () => f.act('note', { id, expectedRevision: 1, text: 'Use API v2' })
+  const withdraw = () => f.act('deleteNote', { id, expectedRevision: 1 })
+  const team = async () => JSON.parse((await f.tool('relay_team')).contentItems[0].text)
+  return { ...f, parent, decisionRefs, change, withdraw, team }
+}
+
+test('a stale lead sees why delegation is on hold and cannot prepare a new worker', async (t) => {
+  let prepared = 0
+  const f = await pinnedLead(t, () => {
+    prepared++
+    return checkout
+  })
+  const { p, c, lead, act, parent, team, tool, change } = f
+  assert.match(c.context(p, lead, p.tasks[0]), /inherits.*required decision versions/)
+  assert.equal((await team()).newWorkerSlots, 1)
+  await change()
+  const roster = await team()
+  assert.equal(roster.delegate, false)
+  assert.equal(roster.newWorkerSlots, 0)
+  assert.match(roster.delegationHold, /v1 to v2.*review the lead assignment/i)
+  assert.doesNotMatch(
+    c.context(p, lead, p.tasks[0]),
+    /Required project decisions for this assignment|create up to/,
+  )
+  for (const args of [work, extra]) {
+    const reply = await tool('relay_delegate', args)
+    assert.equal(reply.success, false)
+    assert.equal(JSON.parse(reply.contentItems[0].text), roster.delegationHold)
+  }
+  assert.equal(prepared, 0)
+  assert.equal(p.tasks.length, 1)
+  await act('task', {
+    worker: 'Builder',
+    parent,
+    title: 'Manual inspection',
+    expectedParentAttempt: lead.run.key,
+  })
+  assert.deepEqual(p.tasks[1].decisionRefs, [])
+})
+
+test('a checked-out worker cannot register if a required decision changed during preparation', async (t) => {
+  for (const action of ['change', 'withdraw']) {
+    const gate = Promise.withResolvers()
+    const f = await pinnedLead(t, () => gate.promise)
+    const { c, p, request, replies, db } = f
+    const keys = [request('relay_delegate', extra, 'same'), request('relay_delegate', extra, 'same')]
+    assert.equal(c.slots(p), 0)
+    await f[action]()
+    gate.resolve(checkout)
+    await flush()
+    for (const key of keys) {
+      const reply = replies.get(key)
+      assert.equal(reply.success, false)
+      assert.match(reply.contentItems[0].text, action === 'change' ? /v1 to v2/ : /withdrawn/)
+    }
+    assert.equal(c.slots(p), 1)
+    const [saved] = db.load()
+    assert.equal(saved.workers.length, 2)
+    assert.equal(saved.tasks.length, 1)
+    assertLocalWarning(f)
+  }
+})
+
+test('an unrelated decision leaves the pending grant intact and the new child copies the exact pins', async (t) => {
+  const gate = Promise.withResolvers()
+  const { p, act, tool, request, replies, decisionRefs } = await pinnedLead(t, () => gate.promise)
+  assert.equal((await tool('relay_delegate', { ...work, decisionRefs: [] })).success, false)
+  const key = request('relay_delegate', extra)
+  await act('note', { decision: true, text: 'Unrelated decision' })
+  gate.resolve(checkout)
+  await flush()
+  assert.equal(replies.get(key).success, true)
+  assert.deepEqual(p.tasks[1].decisionRefs, decisionRefs)
+  assert.deepEqual(p.tasks[1].attempts[0].decisionRefs, decisionRefs)
+})
+
+test('a roster refresh never upgrades a live lead to a different set of accepted versions', async (t) => {
+  const { p, team, tool, change, decisionRefs } = await pinnedLead(t)
+  await change()
+  const [parent] = p.tasks
+  // Simulate a replaced snapshot. The public confirmation API already
+  // refuses changes to the live task, and the tool must fail closed too.
+  for (const pins of [[], [{ id: decisionRefs[0].id, revision: 2 }]]) {
+    parent.decisionRefs = pins
+    const roster = await team()
+    assert.equal(roster.delegate, false)
+    assert.match(roster.delegationHold, /turn started/)
+    assert.equal((await tool('relay_delegate', work)).success, false)
+  }
+  assert.deepEqual(parent.attempts[0].decisionRefs, decisionRefs)
+  assert.equal(p.tasks.length, 1)
+})
+
+test('an imported command reports how to resolve a withdrawn decision instead of creating a child', async (t) => {
+  const { p, lead, finish, withdraw } = await pinnedLead(t)
+  lead.imported = true
+  await withdraw()
+  lead.run.output =
+    'RELAY_' + lead.run.key + ' ' + JSON.stringify({ tool: 'relay_delegate', arguments: work })
+  await finish(lead)
+  assert.equal(p.tasks.length, 1)
+  assert.equal(p.tasks[0].status, 'failed')
+  const issue = p.issues.find((i) => i.kind === 'failed' && !i.closed)
+  assert.match(issue.reason, /decision is withdrawn.*remove or replace/i)
+})
+
+test('a buffered delegation rechecks decisions after turn acknowledgment', async (t) => {
+  const { c, p, lead, act, replies } = fixture(t)
+  const start = Promise.withResolvers()
+  c.client.rpc = () => start.promise
+  const decision = await act('note', { decision: true, text: 'Use v1' })
+  await act('task', { worker: lead.id, title: 'Start', decisionRefs: [{ id: decision, revision: 1 }] })
+  const turn = { id: id() }
+  const key = id()
+  const params = {
+    threadId: lead.codex,
+    turnId: turn.id,
+    tool: 'relay_delegate',
+    callId: id(),
+    arguments: work,
+  }
+  c.client.emit('request', { id: key, method: 'item/tool/call', params })
+  assert.equal(replies.has(key), false)
+  await act('note', { id: decision, expectedRevision: 1, text: 'Use v2' })
+  start.resolve({ turn })
+  await flush()
+  assert.equal(replies.get(key).success, false)
+  assert.match(replies.get(key).contentItems[0].text, /v1 to v2/i)
+  assert.equal(p.tasks.length, 1)
+})

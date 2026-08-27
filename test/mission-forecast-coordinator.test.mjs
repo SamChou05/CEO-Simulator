@@ -44,7 +44,13 @@ function fixture(t) {
     await drain()
     return result
   }
-  const cap = (concurrent, turns = 0) => act('usageLimits', { concurrent, turns, peer: 0 })
+  const cap = (concurrent, turns = 0) =>
+    act('usageLimits', {
+      concurrent,
+      turns,
+      peer: 0,
+      expectedRevision: c.snapshot().projects[0].usage.limitRevision,
+    })
   const task = (worker, files, parent) => act('task', { worker, title: worker, files, parent })
   async function compare(steps, expected, { trial, turnLimit = 0, proposal } = {}) {
     const snapshot = JSON.parse(JSON.stringify(c.snapshot()))
@@ -59,7 +65,12 @@ function fixture(t) {
     )
     const { rows } = firstTurns(queue, steps, info, scope, trial, turnLimit)
     const forecast = rows.filter((r) => r.state === 'possible').map((r) => steps[r.stage - 1].id)
-    if (trial !== undefined) await act('usageLimits', { ...view.usage.limits, concurrent: trial })
+    if (trial !== undefined)
+      await act('usageLimits', {
+        ...view.usage.limits,
+        concurrent: trial,
+        expectedRevision: view.usage.limitRevision,
+      })
     await act('launchMission', { missionId: 'm', goal: 'Ship', steps, proposal, turnLimit })
     const launched = steps.filter((s) =>
       p.tasks.some((t) => t.mission === 'm' && t.step === s.id && t.status === 'working'),

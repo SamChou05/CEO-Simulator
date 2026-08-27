@@ -38,7 +38,13 @@ async function fixture(t, slots = 1) {
     await flush()
     return result
   }
-  const limit = (concurrent) => act('usageLimits', { concurrent, turns: 0, peer: 0 })
+  const limit = (concurrent) =>
+    act('usageLimits', {
+      concurrent,
+      turns: 0,
+      peer: 0,
+      expectedRevision: c.snapshot().projects[0].usage.limitRevision,
+    })
   await limit(slots)
   const task = await act('chat', { worker: 'A', text: 'Build API' })
   const original = turn('A')

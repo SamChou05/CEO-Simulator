@@ -1,7 +1,7 @@
 import { saveDraft } from '../runtime-writes.mjs'
 import { id } from '../store.mjs'
 import { check } from '../validation.mjs'
-import { usageAction } from './budget.mjs'
+import { ledger, limitsOf, usageAction } from './budget.mjs'
 
 const fields = new Map([
   ['usageLimits', ['concurrent', 'turns', 'peer']],
@@ -14,14 +14,12 @@ export const isBudgetAction = (type) => fields.has(type)
 // retain their identities, even while a turn/start reply is pending.
 function budgetDraft(p, a) {
   const draft = { ...p }
+  if (p.usage) draft.usage = { ...p.usage }
   if (a.type === 'usageMissionIncrease') {
     draft.missions = p.missions?.map((m) => (m.id === a.missionId ? { ...m } : m))
-  } else if (p.usage) {
-    draft.usage = { ...p.usage }
-    if (a.type === 'usageRenew' && Object.hasOwn(p.usage.roots, a.root)) {
-      draft.usage.roots = { ...p.usage.roots, [a.root]: { ...p.usage.roots[a.root] } }
-      draft.usage.waits = { ...p.usage.waits }
-    }
+  } else if (a.type === 'usageRenew' && p.usage && Object.hasOwn(p.usage.roots, a.root)) {
+    draft.usage.roots = { ...p.usage.roots, [a.root]: { ...p.usage.roots[a.root] } }
+    draft.usage.waits = { ...p.usage.waits }
   }
   return draft
 }
@@ -29,20 +27,47 @@ function budgetDraft(p, a) {
 // A retry can arrive after the released turn has consumed its allowance.
 // Match the original decision before checking the current queue or totals.
 export function commitBudget(p, a, coordinator, op) {
-  const usageRequest = JSON.stringify([a.type, ...fields.get(a.type).map((name) => a[name])])
+  const edit = a.type === 'usageLimits'
+  const reviewed = edit && a.expectedRevision !== undefined
+  const names = fields.get(a.type)
+  // Fingerprint only the submitted edits, in canonical order, before merging
+  // with current values. Earlier receipts used a fixed positional tuple.
+  const changes = reviewed && names.filter((name) => Object.hasOwn(a, name))
+  const usageRequest = JSON.stringify(
+    changes
+      ? [a.type, a.expectedRevision, changes.map((name) => [name, a[name]])]
+      : [a.type, ...names.map((name) => a[name])],
+  )
   const prior = p.calls[op]
   if (prior) {
     check(prior.usageRequest === usageRequest, 'This request key already belongs to a different action.')
-    return
+    return prior.result
   }
 
+  // Only explicit decisions advance this revision. A renewal can change the
+  // review even when all three limits are identical. Activity alone cannot.
+  const revision = p.usage?.limitRevision ?? 0
+  check(
+    Number.isSafeInteger(revision) && revision >= 0 && Number.isSafeInteger(revision + 1),
+    'Invalid budget revision.',
+  )
+  if (edit) {
+    // Older clients can initialize an untouched project, never replace a saved policy.
+    const initial = a.expectedRevision === undefined && !p.usage?.limits && revision === 0
+    check(
+      initial || a.expectedRevision === revision,
+      'Project limits or allowances changed. Review the current limits before saving.',
+    )
+  }
   const draft = budgetDraft(p, a)
-  const text = usageAction(draft, a)
+  if (changes) check(changes.length > 0, 'Choose a limit to change.')
+  const text = usageAction(draft, reviewed ? { ...limitsOf(p), ...a } : a)
+  ledger(draft).limitRevision = revision + 1
   const usage = { action: a.type }
   if (a.type === 'usageMissionIncrease') usage.root = 'mission:' + a.missionId
   if (a.type === 'usageRenew') usage.root = a.root
   const event = { id: id(), at: Date.now(), worker: null, kind: 'settings', text, usage }
-  const receipt = { usageRequest }
+  const receipt = { usageRequest, ...(edit && { result: revision + 1 }) }
   draft.calls = { ...p.calls, [op]: receipt }
   draft.events = [event, ...p.events].slice(0, 200)
 
@@ -50,7 +75,7 @@ export function commitBudget(p, a, coordinator, op) {
   // or subsequent queue pump can see a larger allowance.
   saveDraft(coordinator, p, draft, [event])
   if (a.type === 'usageMissionIncrease') p.missions = draft.missions
-  else p.usage = draft.usage
+  p.usage = draft.usage
   p.calls[op] = receipt
   p.events = draft.events
   try {
@@ -64,4 +89,5 @@ export function commitBudget(p, a, coordinator, op) {
   }
   if (coordinator.runtimeWrites?.hold(p))
     throw new Error('Budget saved. Retry saving pending activity before new work can start.')
+  return receipt.result
 }

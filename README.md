@@ -70,6 +70,8 @@ If the check or target changes during a retest, copy any notes before going back
 
 In **Preview → Checkout shortcut**, select a checkout, load a trusted loopback page and choose **Remember server**. The shortcut keeps only the server origin in this browser. **Use URL** fills the address bar without making a request. Confirm which app is running before pressing **Load**. Bookmarks and saved checks may include the full URL.
 
+For completed fixes and pending reviews, **Preview checks** shows whether a linked check still needs a manual retest for that attempt. An earlier pass stays attached to the earlier attempt. Choose **Retest fix** to inspect the URL before loading it.
+
 A check keeps its current task link and up to four earlier task links in this browser. A previous task can lead you to the current fix. Inspect recorded turns and checkout information under **Checks**. Choose **Retest fix** in a linked task to inspect the saved URL and viewport before loading the app. Repeat the steps manually. For a completed Codex turn, Relay associates your observation with its assignment version, owner, turn and available Git details. A later attempt makes it a prior result. Check which build is serving the URL yourself. A page load alone cannot verify the build or prove a fix. A manual pass does not satisfy a required command check.
 
 Check the checkout path above the Git comparison. Use **Back to review** in a new task opened directly from Git to return to your comments and keep the draft. When you draft a task from a Git review, your comments stay in **Context**. Each numbered comment points to the matching code and line in **Reference**. Check the paths before assigning and remove anything the agent should not receive.
@@ -224,6 +226,8 @@ Use **Overview → Workspace turns → Edit limit** to cap simultaneous Relay tu
 
 In **Overview**, expand **Turn budgets** to compare occupied slots and upcoming turn limits across projects. Open a project’s **Usage** to inspect the allowance. Choose **Compare project usage** to see confirmed starts and reported tokens for the past 24 hours, seven days or all recorded history. Partial counts can be low. An active hold shows its affected work and limit here, even when its decision is collapsed. Open **Inbox** to review the hold.
 
+In **Usage → Project limits**, review the estimated effect of a limit change on existing work. If another tab changes the limits or renews a budget, review the current values before saving. Only edited fields are submitted.
+
 In **Usage**, select **Turns started** for the breakdown by mission, other tasks and independent messages. Sort **Agents** by turns or reported tokens. Missing token reports stay separate from reported zeroes.
 
 Expand **Usage by model** to compare confirmed runs by model and reasoning effort. These are the settings Relay sent at launch. An unspecified model leaves the choice to Codex. Incomplete token totals are marked partial.
@@ -260,7 +264,7 @@ If **Retry save** appears, new dispatch in that project is on hold. An active Co
 
 Office connections show the direction and status of each exchange. Pending replies and delivery problems take priority over older completed work. A moving message marks a newly confirmed receipt. Queued and unconfirmed messages stay still. Select a shared route to inspect all its connections.
 
-In **Office**, use **All connections** to follow one agent’s messages, handoffs, delegated work and dependencies. Filter by agent, then switch between **Open** and **Acted on**. Choose a connection for its underlying receipt or task. With an agent selected, **Trace in Office** keeps those connections highlighted on the floor. Reopen the filtered list from the trace bar or press Escape to finish. When a mission is selected, **Mission connections** keeps the same controls scoped to that run.
+In **Office**, use **All connections** to follow one agent’s messages, handoffs, delegated work and dependencies. Filter by agent, then switch between **Open** and **Acted on**. Choose a connection for its underlying receipt or task. With an agent selected, **Trace in Office** keeps those connections highlighted on the floor. Reopen the filtered list from the trace bar or press Escape to finish. Expand **Wait chain** to follow an outstanding prerequisite or child assignment through the team. A separate link opens any associated decision. When a mission is selected, **Mission connections** keeps the same controls scoped to that run.
 
 **Project brief** saves each revision of goals, constraints and conventions. When another tab updates the brief, compare your edits before saving. Unpublished edits stay in this tab until reload. **Run history → Project brief at dispatch** shows the brief and up to ten recent decisions included when Relay prepared the turn. Later edits and withdrawals leave that record intact. Required decisions are listed separately.
 
@@ -289,6 +293,8 @@ In **Project brief**, choose **Share passage** on a decision or finding. Select 
 
 For routine findings, choose **Deliver with next assignment** on a message or handoff. The recipient gets it as reference material when an assignment starts or resumes. Waiting items consume no turn, and you can dismiss them from the message. Each agent can have eight such items totaling 16 KiB. Questions and replies use immediate delivery. An idle agent can stay idle indefinitely. Review or dismiss pending messages before archiving.
 
+An automatic subtask inherits the lead assignment’s required decision versions at creation. A later revision can hold both assignments for review. Manually delegated work uses the requirements you select.
+
 For a top-level assignment on the project lead, expand **Automatic delegation**. **Project rules** keeps the current team and worker limits. **Existing agents only** prevents the lead from creating new workers for this task. **Off** blocks automatic delegation through Relay. The separate **Ask** checkbox adds a direction to the prompt. Clearing that checkbox alone still allows the lead to delegate under the selected rules.
 
 Use **Selected agents only** to restrict automatic delegation to a shortlist of existing agents for this assignment. A renamed worker keeps its identity. Archived agents and those who opt out stop receiving automatic assignments. The lead cannot add new workers under this setting. Messaging and direct assignments are separate.
@@ -307,7 +313,7 @@ When an assignment depends on another result, Relay identifies the prerequisite,
 
 Open **Inspect code prerequisites** on a waiting assignment to check all required commits together. On the producer’s completed task, **Inspect code destinations** shows which receiving checkouts have the work. Look for missing commits, changed files and local edits. Inspection is read-only. After integrating the change yourself, choose **Recheck code** on the waiting task to ask Relay to check again and release eligible work.
 
-Agents can request findings. Peer communication stays within a project. A fork inherits its source conversation.
+Agents with the `relay_lookup` tool can search current project decisions and findings by phrase, including older entries. Each search returns up to five excerpts. A worker can read a longer entry by ID and revision. Activity links back to the brief. Results exclude withdrawn decisions, revision history and linked chat text. Planning turns and older tool definitions may lack this lookup. Peer communication stays within a project. A fork inherits its source conversation.
 
 | Message state | Evidence |
 | --- | --- |

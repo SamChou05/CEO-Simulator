@@ -46,7 +46,13 @@ async function fixture(t) {
     await flush()
     return result
   }
-  const limit = (concurrent) => act('usageLimits', { concurrent, turns: 0, peer: 0 })
+  const limit = (concurrent) =>
+    act('usageLimits', {
+      concurrent,
+      turns: 0,
+      peer: 0,
+      expectedRevision: c.snapshot().projects[0].usage.limitRevision,
+    })
   await limit(1)
   const task = await act('task', { title: 'Coordinate', worker: 'Lead' })
   const view = () => c.snapshot().projects[0]

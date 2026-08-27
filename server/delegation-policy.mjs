@@ -1,3 +1,4 @@
+import { decisionRefs, decisionWaitReason } from './decision-gates.mjs'
 import { recipientKey, shortlistAvailable, validShortlist } from './delegation-target.mjs'
 import { isChildReview } from './scheduling.mjs'
 import { check } from './validation.mjs'
@@ -105,9 +106,26 @@ function allowance(p, task) {
   return { ...scope, limit, used, remaining: Math.max(0, limit - used) }
 }
 
+// A current decision alone is insufficient. This lead must have received
+// that exact version on this attempt. A roster refresh cannot renew it.
+function decisionHold(p, task, run) {
+  const issued = task.attempts?.find((a) => a.id === run.key)?.decisionRefs ?? []
+  const current = task.decisionRefs ?? []
+  const same =
+    Array.isArray(issued) &&
+    Array.isArray(current) &&
+    issued.length === current.length &&
+    current.every((ref, i) => ref && issued[i]?.id === ref.id && issued[i]?.revision === ref.revision)
+  const reason = same ? decisionWaitReason(p, task) : 'Required decisions changed after this turn started.'
+  if (reason)
+    return reason + ' Do not delegate again this turn. Ask the developer to review the lead assignment.'
+}
+
 // Caller checks the live role, turn and review authority. Recompute before
 // registering an isolated worker, since another call can commit meanwhile.
-export function checkDelegation(p, task, target) {
+export function checkDelegation(p, task, target, run) {
+  const hold = decisionHold(p, task, run)
+  check(!hold, hold)
   const scope = allowance(p, task)
   check(scope.mode !== 'off', 'Automatic delegation is disabled for this assignment.')
   check(scope.remaining !== 0, 'This assignment has reached its lifetime delegation limit.')
@@ -117,6 +135,7 @@ export function checkDelegation(p, task, target) {
       scope.eligible.includes(target.id),
       'This agent is unavailable or outside the assignment shortlist. Check relay_team for eligible agents.',
     )
+  return decisionRefs(p, task.decisionRefs)
 }
 
 // Match the authority shown in the active marker, turn instructions and
@@ -132,6 +151,11 @@ export function delegationState(p, worker, task, slots) {
   )
     return { delegate: false, newWorkerSlots: 0 }
   const delegation = allowance(p, task)
+  const delegationHold = decisionHold(p, task, worker.run)
+  if (delegationHold) {
+    if (delegation.mode === 'shortlist') delegation.eligible = []
+    return { delegate: false, newWorkerSlots: 0, delegation, delegationHold }
+  }
   const delegate =
     delegation.mode !== 'off' &&
     delegation.remaining !== 0 &&

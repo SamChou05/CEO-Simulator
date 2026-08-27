@@ -84,6 +84,29 @@ test('manual retest captures the exact completed task, independent of the prefer
   assert.equal(currentTaskReceipt(project, check), false)
 })
 
+test('a timestamp can rule out a manual pass but cannot identify the fix', () => {
+  function state(at, latest = attempt, run = receipt) {
+    const current = { ...project, tasks: [{ ...task, attempts: [latest] }] }
+    return taskReceiptState(
+      current,
+      { ...check, result: { ...check.result, status: 'pass', at, receipt: run } },
+      run,
+    )
+  }
+  assert.equal(state(39, { ...attempt, endedAt: undefined }), 'historical')
+  assert.equal(state(49), 'historical')
+  assert.equal(state(50), 'current')
+  assert.equal(state(60, { ...attempt, recoveredAt: 65 }), 'historical')
+  assert.equal(state(65, { ...attempt, recoveredAt: 65 }), 'current')
+  assert.equal(state(999, { ...attempt, id: 'next', turn: 'other' }), 'historical')
+  assert.equal(state(999, attempt, null), 'historical')
+  // An old observation must not prevent a fresh retest.
+  assert.ok(currentTaskReceipt(project, check, receipt))
+  const conflicting = { ...project, issues: [{ id: 'open', kind: 'review', task: task.id }] }
+  assert.equal(captureTaskReceipt(conflicting, check), undefined)
+  assert.equal(currentTaskReceipt(conflicting, check, receipt), false)
+})
+
 test('an older checklist can recover an earlier task only from its own matching receipt', () => {
   const next = { ...check, taskId: 'next', result: { ...check.result, receipt } }
   assert.deepEqual(earlierTasks(project, next), ['fix'])

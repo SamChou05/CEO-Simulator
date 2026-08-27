@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { rememberDelegationScope } from './delegation-deps.mjs'
 import { assignmentVersion } from './assignment-version.mjs'
+import { lookupNotes, recordLookup } from './project-lookup.mjs'
 import { toolResult } from './codex.mjs'
 import { addChat } from './conversation.mjs'
 import { writeQueue } from './queue-write.mjs'
@@ -55,12 +56,15 @@ function issueResponse(c, p, w, q, request) {
 }
 
 export function requestContext(c, p, w, q, request) {
-  let response
+  let response, lookup
   try {
     // Recompute the current roster instead of persisting a full copy of it
     // and the brief for every request.
     if (q.tool === 'relay_team') response = toolResult(c.agent(p, w, q.tool, q.arguments, request))
-    else if (!['relay_note', 'relay_decide'].includes(q.tool))
+    else if (q.tool === 'relay_lookup') {
+      lookup = lookupNotes(p, q.arguments)
+      response = toolResult(lookup)
+    } else if (!['relay_note', 'relay_decide'].includes(q.tool))
       response = toolResult('Unsupported Relay tool', false)
     else response = issueResponse(c, p, w, q, request)
   } catch (error) {
@@ -69,6 +73,7 @@ export function requestContext(c, p, w, q, request) {
   if (!response) return
   try {
     c.client.answer(request, response)
+    if (lookup) recordLookup(c, p, w, lookup)
     // An unsent response cannot qualify a replacement for delegation.
     if (q.tool === 'relay_team' && response.success) rememberDelegationScope(p, w.run)
   } catch (error) {

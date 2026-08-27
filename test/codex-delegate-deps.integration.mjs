@@ -84,9 +84,12 @@ for (const legacy of [false, true]) {
       await act('pauseWorker', { worker, paused: true, expectedRevision: 0 })
       tasks.push(await act('task', { worker, title: 'Prepare ' + name }))
     }
+    const decision = await act('note', { decision: true, text: 'Keep the event format stable.' })
+    const decisionRefs = [{ id: decision, revision: 1 }]
     await act('task', {
       worker: lead,
       title: 'Review the release',
+      decisionRefs,
       delegation: { mode: 'shortlist', recipients: [qa], limit: 1 },
       expectedDelegates: [recipientKey(p, p.workers[1])],
     })
@@ -117,5 +120,6 @@ for (const legacy of [false, true]) {
     assert.equal(child.status, 'waiting')
     assert.deepEqual(child.deps, legacy ? [tasks[0]] : tasks)
     assert.deepEqual(child.codeDeps, [tasks[0]])
+    assert.deepEqual(child.decisionRefs, decisionRefs)
   })
 }

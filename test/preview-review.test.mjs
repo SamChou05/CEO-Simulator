@@ -88,6 +88,12 @@ test('only one pending result and the exact latest completed attempt can receive
   assert.deepEqual(receipt.review, { id: issue.id, at: issue.at })
   assert.equal(receipt.attempt, attempt.id)
   assert.equal(taskReceiptState(project, saved, receipt), 'current')
+  const recovered = (recoveredAt) => ({
+    ...project,
+    tasks: [{ ...task, attempts: [{ ...attempt, recoveredAt }] }],
+  })
+  assert.deepEqual(captureTaskReceipt(recovered(issue.at), check), receipt)
+  assert.equal(captureTaskReceipt(recovered(issue.at + 1), check), undefined)
   assert.equal(
     taskReceiptState(project, { ...saved, result: { ...saved.result, at: 100 } }, receipt),
     'historical',
@@ -143,6 +149,9 @@ test('only one pending result and the exact latest completed attempt can receive
   accepted.issues[0].acceptance.at = saved.result.at - 1
   assert.equal(taskReceiptState(accepted, saved, receipt), 'historical', 'verdict arrived after acceptance')
   accepted.issues[0].acceptance.at = saved.result.at + 1
+  accepted.issues[0].acceptance.revision = 'b'.repeat(40)
+  assert.equal(taskReceiptState(accepted, saved, receipt), 'historical')
+  delete accepted.issues[0].acceptance.revision
   for (const change of [{ turn: 'other' }, { proposalId: 'proposal' }, { result: 'Different' }]) {
     const changed = { ...accepted, issues: [{ ...accepted.issues[0], ...change }] }
     assert.equal(taskReceiptState(changed, saved, receipt), 'historical')
@@ -250,6 +259,14 @@ async function fixture(t, browser, app, p = project, width = 390) {
   return { page, button, visits, summary, evidence, update, actions, save }
 }
 
+async function changeInAnotherTab(page, checks) {
+  const peer = await page.context().newPage()
+  await peer.route('**/*', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html>' }))
+  await peer.goto(relay)
+  await peer.evaluate(([key, rows]) => localStorage.setItem(key, JSON.stringify(rows)), [key, checks])
+  await peer.close()
+}
+
 async function pictures(page, aligned = false) {
   await page.evaluate(
     async ({ check, aligned }) => {
@@ -283,6 +300,101 @@ test('manual Preview evidence in a pending result review', async (t) => {
   }
   t.after(() => browser.close())
   const app = await harness()
+  await t.test('the outstanding check follows its ID on a phone, through reordering and Back', async (t) => {
+    const next = { ...attempt, id: 'try-2', turn: 'turn-2', startedAt: 280, endedAt: 300 }
+    const current = {
+      ...project,
+      tasks: [{ ...task, attempts: [attempt, next] }],
+      issues: [{ ...issue, at: 301 }],
+    }
+    const { page, summary, evidence, button, visits, save, actions } = await fixture(
+      t,
+      browser,
+      app,
+      current,
+      320,
+    )
+    await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'))
+    // All three checks look alike. Even a later client clock cannot transfer
+    // the old pass to this retry of the same assignment.
+    const prior = { ...saved, result: { ...saved.result, at: 9000, status: 'pass' } }
+    function observed(id, status) {
+      const row = { ...other, id }
+      return {
+        ...row,
+        result: { at: 302, status, actual: status, receipt: captureTaskReceipt(current, row) },
+      }
+    }
+    const passed = observed('fixed', 'pass')
+    const failed = observed('remaining', 'fail')
+    await save([passed, prior, failed])
+    assert.match(await summary.innerText(), /Attempt 2 · Manual retests · 1 due · 1 failed · 1 passed/)
+    assert.doesNotMatch(await evidence.textContent(), /cart|turn-|Local annotation|Still two/i)
+    await summary.press('Enter')
+    const select = evidence.getByRole('combobox', { name: 'Preview check' })
+    assert.equal(await select.inputValue(), prior.id)
+    assert.match(await select.locator('option').nth(1).innerText(), /Retest due/)
+    await evidence.getByText(/Previous manual pass · Unverified for this attempt/).waitFor()
+    assert.match(await evidence.innerText(), /Current attempt · try-2[\s\S]*Recorded attempt · try-1/)
+    assert.ok(await evidence.evaluate((el) => el.scrollWidth <= el.clientWidth))
+
+    const retest = button('Retest fix')
+    await retest.focus()
+    await page.keyboard.down('Space')
+    const edited = { ...prior, editVersion: 1 }
+    await changeInAnotherTab(page, [failed, passed, edited])
+    await page.waitForFunction((el) => el.selectedIndex === 2, await select.elementHandle())
+    await page.keyboard.up('Space')
+    assert.equal(await button('Open preview').count(), 0)
+    assert.equal(await select.inputValue(), prior.id)
+    await retest.press('Enter')
+    await button('Open preview').waitFor()
+    await page.getByText('Ari · Turn turn-2', { exact: true }).waitFor()
+    assert.deepEqual(visits, [])
+    await changeInAnotherTab(page, [failed, passed, { ...edited, editVersion: 2, result: undefined }])
+    await page
+      .getByText(/checklist changed in another tab/)
+      .first()
+      .waitFor()
+    assert.equal(await button('Open preview').count(), 0)
+    await button('Back').click()
+    assert.equal(await select.inputValue(), prior.id)
+    await evidence.getByText('Manual retest due', { exact: true }).waitFor()
+    await changeInAnotherTab(page, [failed, passed])
+    await evidence.getByText(/Check no longer linked/).waitFor({ state: 'attached' })
+    assert.equal(await select.inputValue(), '')
+    assert.equal(await retest.count(), 0)
+    assert.equal(await button('Open check').count(), 0)
+    assert.deepEqual(visits, [])
+    assert.deepEqual(await actions(), [])
+  })
+
+  await t.test('a conflicting tab invalidates a temporary manual pass without a click', async (t) => {
+    const { page, button, summary, evidence, visits, actions } = await fixture(t, browser, app)
+    assert.match(await summary.innerText(), /Attempt 1 · Manual retest failed/)
+    await summary.click()
+    await button('Open check').click()
+    await button('Open preview').click()
+    await page.frameLocator('iframe').frameLocator('iframe').getByText('Simulated cart').waitFor()
+    await page.evaluate((key) => {
+      const set = Storage.prototype.setItem
+      Storage.prototype.setItem = function (name, value) {
+        if (name === key) throw new DOMException('Full', 'QuotaExceededError')
+        set.call(this, name, value)
+      }
+    }, key)
+    await button('Pass').click()
+    await page.getByText(/Checks are in memory only/).waitFor()
+    await button('Back').click()
+    assert.match(await summary.innerText(), /This tab only[\s\S]*Manual retest passed/)
+    await changeInAnotherTab(page, [{ ...saved, editVersion: 1 }])
+    await page.getByText(/temporary copy in this tab conflicts/).waitFor()
+    assert.equal(await evidence.count(), 0)
+    assert.equal(await button('Open check').count(), 0)
+    assert.deepEqual(await actions(), [])
+    assert.deepEqual(visits, [url])
+  })
+
   for (const width of [1366, 320]) {
     await t.test('compare saved images at ' + width + 'px without changing the review', async (t) => {
       const { page, button, visits, actions, summary, evidence } = await fixture(
@@ -374,14 +486,9 @@ test('manual Preview evidence in a pending result review', async (t) => {
 
       await compare.click()
       await dialog.waitFor()
-      const peer = await page.context().newPage()
-      await peer.route('**/*', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html>' }))
-      await peer.goto(relay)
-      await peer.evaluate(
-        ([key, check]) => localStorage.setItem(key, JSON.stringify([check])),
-        [key, { ...saved, editVersion: 1, result: { ...saved.result, image: undefined } }],
-      )
-      await peer.close()
+      await changeInAnotherTab(page, [
+        { ...saved, editVersion: 1, result: { ...saved.result, image: undefined } },
+      ])
       await dialog.waitFor({ state: 'detached' })
       assert.equal(await compare.count(), 0)
       await evidence.getByText('No screenshot', { exact: true }).waitFor()
@@ -475,6 +582,8 @@ test('manual Preview evidence in a pending result review', async (t) => {
       await evidence.getByText(/Matches the recorded attempt/).waitFor()
       await update({ ...project, branch: 'redesign' })
       await evidence.getByText(/Unverified for this attempt/).waitFor()
+      assert.match(await summary.innerText(), /Checkout mismatch/)
+      assert.equal(await button('Retest fix').count(), 0)
       await evidence.getByText(/Attempt branch “main”.*“redesign”/).waitFor()
       await button('Open check').click()
       await button('Open preview').waitFor()
@@ -498,7 +607,7 @@ test('manual Preview evidence in a pending result review', async (t) => {
     const select = evidence.getByRole('combobox', { name: 'Preview check' })
     await select.selectOption(other.id)
     await evidence.getByText(other.actual).waitFor()
-    await button('Open check').click()
+    await button('Retest fix').click()
     await button('Open preview').waitFor()
     assert.deepEqual(visits, [])
     assert.equal(await page.locator('iframe').count(), 0)
@@ -513,11 +622,13 @@ test('manual Preview evidence in a pending result review', async (t) => {
     )
     await button('Back').click()
     await evidence.getByText(/Manual pass · Matches the recorded attempt/).waitFor()
+    assert.match(await summary.innerText(), /1 due · 1 passed/)
     assert.equal(await select.inputValue(), other.id)
     await evidence.getByText(/Correct locally/).waitFor()
     assert.equal(await feedback.inputValue(), 'Adjust the rounding')
     await update({ ...project, tasks: [{ ...task, assignmentVersion: 'v2' }] })
     await evidence.getByText(/Unverified for this attempt/).waitFor()
+    assert.match(await summary.innerText(), /Attempt 1 · Manual retests · 2 due/)
     await button('Send back').click()
     assert.deepEqual(await actions(), [
       { type: 'resolve', data: { id: issue.id, revise: true, answer: 'Adjust the rounding' } },

@@ -1519,3 +1519,97 @@ test('Office tracing follows hidden layers and fresh receipts, including a last-
   assert.deepEqual(await page.evaluate(() => window.actions), [])
   assert.deepEqual(errors, [])
 })
+
+test('Connections inspects the real blocking task, its review, and outstanding delegate without an extra action on messages', async (t) => {
+  const app = await fixture(t, { hasTouch: true, offline: true })
+  if (!app) return
+  const { page, render, errors } = app
+  const dialog = page.getByRole('dialog', { name: 'Office connections' })
+  const select = dialog.getByRole('combobox')
+  const trace = dialog.locator('.office-wait-chain')
+  const toggle = trace.locator('summary')
+  const routes = page.getByTitle('Connection settings')
+  const actions = () => page.evaluate(() => window.actions.splice(0))
+  for (const width of [1440, 390, 320]) {
+    const mobile = width < 700
+    const use = (el) => (mobile ? el.tap() : el.press('Enter'))
+    await page.setViewportSize({ width, height: width === 320 ? 568 : 810 })
+    const p = project('gates' + width, 12)
+    const [a, b, c, d] = p.tasks
+    a.deps = [b.id]
+    a.status = 'waiting'
+    b.deps = [c.id]
+    c.status = 'blocked'
+    d.status = 'completed'
+    p.issues = [
+      { id: 'allow', kind: 'permission', worker: c.worker, task: c.id, title: 'Read schema?', at: 2 },
+    ]
+    p.messages.push({ ...p.messages[0], id: 'unrelated', to: 'w6', state: 'acted' })
+    p.missions = [{ id: 'partial', goal: 'API', steps: [{ task: a.id }] }]
+    await render(p)
+    const choose = async () => {
+      await use(routes)
+      await use(page.getByRole('button', { name: p.focused ? 'Mission connections' : 'All connections' }))
+      assert.equal(await trace.count(), 0)
+      await select.selectOption('w0')
+    }
+    await choose()
+    await use(dialog.getByRole('button', { name: 'Acted on 1' }))
+    assert.equal(await trace.count(), 0)
+    await use(dialog.getByRole('button', { name: /^Open \d+$/ }))
+    assert.match(await toggle.innerText(), /Atlas → Kestrel → Willow/)
+    assert.equal(await trace.getAttribute('open'), null)
+    await use(toggle)
+    const item = (name) => trace.getByRole('button', { name })
+    await item(/Review permission · Read schema/).waitFor()
+    assert.equal(await trace.locator('div').count(), 3)
+    assert.ok(
+      await dialog.evaluate(
+        (el) => el.scrollWidth === el.clientWidth && el.getBoundingClientRect().bottom <= innerHeight,
+      ),
+    )
+    if (mobile) await use(item(/Build Willow/))
+    else {
+      for (let i = 0; i < 3; i++) await page.keyboard.press('Tab')
+      assert.ok(await item(/Build Willow/).evaluate((el) => el === document.activeElement))
+      await page.keyboard.press('Enter')
+    }
+    assert.deepEqual(await actions(), [[p.id, { kind: 'task', id: c.id }]])
+    await choose()
+    await use(toggle)
+    await use(item(/Review permission · Read schema/))
+    assert.deepEqual(await actions(), [[p.id, { kind: 'issue', id: 'allow' }]])
+    await choose()
+    await use(toggle)
+    Object.assign(d, { parent: a.id, deps: [], status: 'working' })
+    await render(p)
+    assert.match(await toggle.innerText(), /4 tasks · Willow needs you/)
+    await item(/Delegated by #1.*Build Nova/).waitFor()
+    p.issues[0].closed = 'Approved'
+    c.status = 'completed'
+    await render(p)
+    assert.equal(await item(/Read schema|Build Willow/).count(), 0)
+    await use(item(/Build Nova/))
+    assert.deepEqual(await actions(), [[p.id, { kind: 'task', id: d.id }]])
+    d.status = 'cancelled'
+    c.status = 'blocked'
+    p.focused = 'partial'
+    await render(p)
+    await choose()
+    await use(toggle)
+    assert.match(await trace.innerText(), /External prerequisite for #1/)
+    assert.equal(await item(/Build Willow/).count(), 0)
+    await page.keyboard.press('Escape')
+    assert.ok(await routes.evaluate((el) => el === document.activeElement))
+    p.focused = undefined
+    await render(p)
+    await use(routes)
+    await use(page.locator('.layer-pop').getByRole('button', { name: 'Dependencies' }))
+    await use(page.getByRole('button', { name: 'All connections' }))
+    await select.selectOption('w0')
+    assert.equal(await trace.count(), 0)
+    await use(dialog.locator('.office-links-list').getByRole('button', { name: /To Kestrel.*note 0$/ }))
+    assert.deepEqual(await actions(), [[p.id, { kind: 'message', id: 'm|0' }]])
+  }
+  assert.deepEqual(errors, [])
+})
