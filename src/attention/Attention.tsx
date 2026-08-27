@@ -2,22 +2,20 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlarmClock,
   BellRing,
-  BookOpen,
   CheckCheck,
   ChevronRight,
-  CircleCheck,
   History,
-  MessageSquare,
   Moon,
   ShieldQuestion,
-  TriangleAlert,
   X,
 } from 'lucide-react'
 import { Avatar } from '../Avatar'
 import { useLocalText } from '../localDrafts'
-import { assignment, by, priorityIssue, status, statuses } from '../model'
+import { assignment, priorityIssue, status, statuses } from '../model'
 import type { DetailProps, Project } from '../types'
 import { catchUp, type Change } from './catchup.mjs'
+import { allUpdates, filterUpdates, reportDirectory } from './catchupFilter'
+import { categories, ReportFilters } from './ReportFilters'
 import { decisionGroups, type DecisionGroup } from './decisions.mjs'
 import { Age, permission, projectLabel, Review, stamp, type Jump } from './Review'
 import { ProjectSnooze, useProjectSnoozes, type ProjectSnoozes } from './ProjectSnooze'
@@ -26,73 +24,100 @@ import { attentionScope, threadKey, visitTime } from './signals.mjs'
 import { useAttention, type AttentionState } from './useAttention'
 import './attention.css'
 
-const categories = {
-  decision: ['Decision', BellRing],
-  risk: ['Risk', TriangleAlert],
-  result: ['Result', CircleCheck],
-  message: ['Message', MessageSquare],
-  finding: ['Finding', BookOpen],
-} as const
+function emptyReport(unavailable: string, filtering: boolean, earlier: boolean) {
+  if (unavailable === 'Project unavailable') return 'Choose another project or clear filters.'
+  if (unavailable === 'Agent archived')
+    return 'Choose All agents to include available history for archived agents.'
+  if (unavailable) return 'Choose another agent or clear filters.'
+  if (earlier)
+    return filtering
+      ? 'Clear filters or choose All recent to include earlier updates.'
+      : 'Choose All recent to see earlier updates.'
+  return filtering
+    ? 'Try a different search or clear filters.'
+    : 'New results, decisions and messages will appear here.'
+}
 
 function Report({
+  projects,
   rows,
   since,
   jump,
   snooze,
   manage,
 }: {
+  projects: Project[]
   rows: Change[]
   since: number
   jump: Jump
   snooze: ProjectSnoozes
-  manage: () => void
+  manage: (project: Project) => void
 }) {
   const [recent, setRecent] = useState(false)
-  const [filter, setFilter] = useState('')
+  const [filters, setFilters] = useState(allUpdates)
+  const scroll = useRef<HTMLDivElement>(null)
+  const directory = useMemo(() => reportDirectory(projects), [projects])
+  const { matching, unavailable, target, scope, filtering } = filterUpdates(
+    rows,
+    recent ? 0 : since,
+    filters,
+    directory,
+  )
   const [limit, setLimit] = useState(20)
   const [revealed, setRevealed] = useState<string>()
-  const include = revealed === snooze.revision
-  const matching = rows.filter((row) => (recent || row.at > since) && (!filter || row.kind === filter))
-  const visible = matching.filter((row) => !snooze.hidden(row))
+  const hiddenProjects = new Set<string>()
+  const visible = !snooze.active.length
+    ? matching
+    : matching.filter((row) => {
+        if (!snooze.hidden(row)) return true
+        hiddenProjects.add(row.project.id)
+        return false
+      })
   const hidden = matching.length - visible.length
+  // A search can isolate one project's timer without a project selection.
+  const active = snooze.active.filter((p) => {
+    if (unavailable) return false
+    if (target) return p.id === target
+    return !filtering || hiddenProjects.has(p.id)
+  })
+  const revealKey = filtering
+    ? JSON.stringify([snooze.revision, ...active.map((p) => p.id)])
+    : snooze.revision
+  const include = revealed === revealKey
   const filtered = include ? matching : visible
-  const { active } = snooze
+  function change(next: Partial<typeof allUpdates>) {
+    setFilters({ ...filters, ...next })
+    setLimit(20)
+    setRevealed(undefined)
+    if (scroll.current) scroll.current.scrollTop = 0
+  }
+  useEffect(() => {
+    if (unavailable) {
+      setLimit(20)
+      setRevealed(undefined)
+    }
+  }, [unavailable])
   return (
-    <div className="ac-scroll">
-      <div className="ac-toolbar ac-line">
-        <strong>{!since || recent ? 'Recent activity' : 'Since ' + stamp(since)}</strong>
-        {!!since && (
-          <button
-            className="ac-text"
-            onClick={() => {
-              setRecent(!recent)
-              setLimit(20)
-            }}
-          >
-            {recent ? 'Since last visit' : 'All recent'}
-          </button>
-        )}
-        <select
-          aria-label="Filter updates"
-          value={filter}
-          onChange={(e) => {
-            setFilter(e.target.value)
-            setLimit(20)
-          }}
-        >
-          <option value="">All updates</option>
-          {Object.entries(categories).map(([key, [label]]) => (
-            <option key={key} value={key}>
-              {label}s
-            </option>
-          ))}
-        </select>
-      </div>
+    <div className={'ac-scroll' + (filters.query.trim() ? ' ac-searching' : '')} ref={scroll}>
+      <ReportFilters
+        directory={directory}
+        filters={filters}
+        change={change}
+        since={since}
+        recent={recent}
+        toggle={() => {
+          setRecent(!recent)
+          change({})
+        }}
+        count={filtering ? matching.length : undefined}
+      />
       {!!active.length && (
         <div className="ac-line ac-snooze-status">
           <span className="ac-muted ac-grow">
             {active.length === 1
-              ? snooze.label(active[0]) + ' · Progress snoozed until ' + stamp(snooze.until(active[0])!)
+              ? (directory.labels.get(active[0].id) ?? snooze.label(active[0])) +
+                ' · Progress snoozed until ' +
+                stamp(snooze.until(active[0])!)
               : active.length + ' projects snoozed · Next expiry ' + stamp(snooze.until(active[0])!)}
           </span>
           {hidden > 0 && (
@@ -100,19 +125,18 @@ function Report({
               type="button"
               className="ac-text"
               aria-pressed={include}
-              onClick={() => setRevealed(include ? undefined : snooze.revision)}
+              onClick={() => setRevealed(include ? undefined : revealKey)}
             >
               {include ? 'Hide again' : 'Show ' + hidden + ' snoozed'}
             </button>
           )}
-          <button type="button" className="ac-text" onClick={manage}>
+          <button type="button" className="ac-text" onClick={() => manage(active[0])}>
             Manage snoozes
           </button>
         </div>
       )}
       {filtered.slice(0, limit).map((row) => {
         const [label, Icon] = categories[row.kind]
-        const worker = by(row.project, row.worker)
         return (
           <button className="ac-report ac-line" key={row.key} onClick={() => jump(row.project, row.panel)}>
             <span className="ac-symbol" data-kind={row.kind}>
@@ -121,10 +145,7 @@ function Report({
             <span className="ac-grow">
               <span className="ac-line ac-meta">
                 <span>{label}</span>
-                <span className="ac-clip">
-                  {projectLabel(row.project)}
-                  {worker && ' · ' + worker.name}
-                </span>
+                <span className="ac-origin">{directory.origin(row)}</span>
                 <Age at={row.at} />
               </span>
               <strong className="ac-clamp">{row.title}</strong>
@@ -143,20 +164,15 @@ function Report({
         <div className="ac-empty">
           <Moon size={23} />
           <h3>Routine updates are snoozed</h3>
-          <p>Messages and alerts still appear here.</p>
+          <p>Show snoozed updates above without changing any timers.</p>
         </div>
       )}
       {!matching.length && (
         <div className="ac-empty">
           <History size={23} />
-          <h3>{filter ? 'No matching updates' : 'You’re caught up'}</h3>
-          <p>
-            {filter
-              ? 'Select all updates to see other activity.'
-              : since && !recent
-                ? 'Choose All recent to see earlier updates, including snoozed progress.'
-                : 'New results, decisions and messages will appear here.'}
-          </p>
+          <h3>{unavailable || (filtering ? 'No matching updates' : 'You’re caught up')}</h3>
+          {scope && <small>{scope}</small>}
+          <p>{emptyReport(unavailable, filtering, !!since && !recent)}</p>
         </div>
       )}
     </div>
@@ -310,6 +326,7 @@ type InboxProps = Props & { projects: Project[]; focus: AttentionState; visitKey
 function Inbox({ p, projects, visitKey, focus, panel, close, jump, actFor }: InboxProps) {
   const snooze = useProjectSnoozes(projects, focus)
   const threadsTab = useRef<HTMLButtonElement>(null)
+  const [manageProject, setManageProject] = useState<string>()
   const groups = useMemo(() => decisionGroups(projects), [projects])
   const permissions = groups.filter(permission)
   const needs = groups.reduce((n, group) => n + group.issues.length, focus.urgent.length)
@@ -381,7 +398,10 @@ function Inbox({ p, projects, visitKey, focus, panel, close, jump, actFor }: Inb
               ref={key === 'threads' ? threadsTab : undefined}
               aria-pressed={view === key}
               className="ac-line"
-              onClick={() => setView(key)}
+              onClick={() => {
+                setManageProject(undefined)
+                setView(key)
+              }}
             >
               {label}
               {count > 0 && <span>{count}</span>}
@@ -419,11 +439,13 @@ function Inbox({ p, projects, visitKey, focus, panel, close, jump, actFor }: Inb
         />
       ) : view === 'catchup' ? (
         <Report
+          projects={projects}
           rows={rows}
           since={since}
           jump={jump}
           snooze={snooze}
-          manage={() => {
+          manage={(project) => {
+            setManageProject(project.id)
             threadsTab.current?.focus()
             setView('threads')
           }}
@@ -435,7 +457,7 @@ function Inbox({ p, projects, visitKey, focus, panel, close, jump, actFor }: Inb
           focus={focus}
           jump={jump}
           snooze={snooze}
-          initial={snooze.active[0] ?? p}
+          initial={snooze.active.find((project) => project.id === manageProject) ?? snooze.active[0] ?? p}
         />
       )}
     </div>

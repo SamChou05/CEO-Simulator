@@ -3,6 +3,7 @@ import { ArrowRight, CheckCircle2, ExternalLink, Send } from 'lucide-react'
 import { taskEvidence } from '../../server/evidence.mjs'
 import { digest, replyDigest } from '../digest'
 import { statuses } from '../model'
+import { OwnerSettings } from '../missions/OwnerReview'
 import type { Project, Worker } from '../types'
 import { Head } from './Panel'
 import { originalOffset } from './ReplyReference'
@@ -21,6 +22,7 @@ type Address = {
 }
 type Review = {
   binding: string
+  expectedOwner: string
   from: Address
   target: Address
   task: string
@@ -58,7 +60,8 @@ function forget({ hash, payload }: Request) {
 }
 
 async function prepare(reviewed: Review) {
-  const { from, target, task, attempt, version, excerpt, title, expected, review, prior } = reviewed
+  const { from, target, task, attempt, version, excerpt, title, expected, review, prior, expectedOwner } =
+    reviewed
   const { start, end } = excerpt
   const source = {
     task,
@@ -73,10 +76,19 @@ async function prepare(reviewed: Review) {
   const to = target.worker
   // Match the server's ordered receipt hash even if the transport key changes.
   const hash = await digest(
-    JSON.stringify([{ project: from.project, ...source }, destination, to, title, expected, review, prior]),
+    JSON.stringify([
+      { project: from.project, ...source },
+      destination,
+      to,
+      title,
+      expected,
+      review,
+      prior,
+      expectedOwner,
+    ]),
   )
   const intent = pendingIntent(hash) ?? crypto.randomUUID()
-  return { hash, payload: { intent, source, destination, to, title, expected, review, prior } }
+  return { hash, payload: { intent, source, destination, to, title, expected, review, prior, expectedOwner } }
 }
 
 function address(project: Project, agent: Worker, cwd?: string): Address {
@@ -160,7 +172,9 @@ export function SendResult() {
         uniqueBinding(w) &&
         target.workers.filter((agent) => agent.id === w.id).length === 1,
     ) ?? []
-  const agent = agents.find((w) => w.id === to)
+  const agent: (Worker & { missionVersion?: string }) | undefined = agents.find((w) => w.id === to)
+  const ownerVersion = agent?.missionVersion
+  const expectedOwner = ownerVersion && /^[0-9a-f]{64}$/.test(ownerVersion) ? ownerVersion : undefined
   const recipient = target && agent ? address(target, agent) : undefined
   const prior = t && target && agent && attempt ? priorResults(p, t, target, agent.id) : []
   const ids = new Set(prior)
@@ -179,12 +193,14 @@ export function SendResult() {
   const [error, setError] = useState('')
   const [sending, setSending] = useState(false)
   const [uncertain, setUncertain] = useState(false)
+  const [rejectedOwner, rejectOwner] = useState<string>()
   const lock = useRef(false)
   const live = useRef(true)
   const staleSource = excerpt && (!source || excerpt.original !== original || excerpt.identity !== identity)
   const binding = JSON.stringify([
     recipient,
     agent?.codex,
+    expectedOwner,
     !!target?.paused,
     prior,
     previous.map((item) => [item.id, item.status, item.title]),
@@ -195,6 +211,8 @@ export function SendResult() {
     !staleSource &&
     excerpt &&
     recipient &&
+    expectedOwner &&
+    expectedOwner !== rejectedOwner &&
     goal.trim() &&
     expected.trim() &&
     goal.length <= 500 &&
@@ -244,6 +262,7 @@ export function SendResult() {
   // same assignment version. A receipt may arrive over SSE before HTTP settles.
   useLayoutEffect(() => {
     if (receipt) return
+    if (rejectedOwner && expectedOwner !== rejectedOwner) rejectOwner(undefined)
     if ((uncertain || sending) && confirmation && request) {
       const matches = projects.flatMap((project) =>
         project.tasks
@@ -273,7 +292,9 @@ export function SendResult() {
       back(
         staleSource
           ? 'The source result changed. Select an excerpt again.'
-          : 'The destination or its prior assignments changed. Review the assignment again.',
+          : confirmation && agent && confirmation.expectedOwner !== expectedOwner
+            ? 'Destination agent settings changed. Review the assignment again.'
+            : 'The destination or its prior assignments changed. Review the assignment again.',
       )
     }
   })
@@ -313,11 +334,13 @@ export function SendResult() {
   }
 
   function showReview() {
-    if (!complete || !source || !recipient || !t?.assignmentVersion || !attempt || !excerpt) return
+    if (!complete || !source || !recipient || !expectedOwner || !t?.assignmentVersion || !attempt || !excerpt)
+      return
     setError('')
     confirm({
       from: source,
       target: recipient,
+      expectedOwner,
       task: t.id,
       attempt: attempt.id,
       version: t.assignmentVersion,
@@ -350,8 +373,16 @@ export function SendResult() {
       finish(confirmation, request, result.task)
     } catch (e) {
       if (live.current && lock.current) {
-        setUncertain(true)
-        setError(e instanceof Error ? e.message : 'Could not confirm the assignment.')
+        const message = e instanceof Error ? e.message : 'Could not confirm the assignment.'
+        if (message.startsWith('Destination agent settings changed.')) {
+          // A stale review was definitively rejected, even if SSE is late.
+          forget(request)
+          rejectOwner(confirmation.expectedOwner)
+          back(message)
+        } else {
+          setUncertain(true)
+          setError(message)
+        }
       }
     } finally {
       lock.current = false
@@ -428,11 +459,18 @@ export function SendResult() {
                 <strong>Expected result</strong>
                 <span className="rd-copy">{confirmation.expected}</span>
               </div>
+              {target && agent && !changed && (
+                <section className="rd-box rd-outline rd-copy" aria-label="Destination agent settings">
+                  <strong>Destination agent settings</strong>
+                  <OwnerSettings p={target} worker={agent} snapshot={snapshot} />
+                  <p className="rd-muted">Queued tasks use the settings in effect when they start.</p>
+                </section>
+              )}
               <Passage value={confirmation.excerpt} />
               <p className="rd-muted">
-                The destination thread keeps this excerpt as an untrusted reference. Its instructions are the
-                new goal and expected result. Relay records the source IDs locally. No files or conversation
-                history are copied.
+                The destination thread receives this excerpt as an untrusted reference alongside your goal and
+                expected result. Relay records the source IDs locally. No files or conversation history are
+                copied.
               </p>
               <div className="rd-stack rd-tight">
                 <strong>
@@ -441,7 +479,11 @@ export function SendResult() {
                     : 'No completion review required'}
                 </strong>
                 <p className="rd-muted">
-                  {confirmation.paused ? 'The destination is paused.' : 'The task may start immediately.'}{' '}
+                  {confirmation.paused
+                    ? 'The destination is paused.'
+                    : agent?.queuePaused
+                      ? 'The agent’s queue is paused.'
+                      : 'The task may start immediately.'}{' '}
                   Destination permissions and queue limits apply.
                 </p>
               </div>
@@ -552,6 +594,11 @@ export function SendResult() {
                   ))}
                 </select>
               </label>
+              {agent && !expectedOwner && (
+                <p role="alert" className="rd-muted">
+                  Destination settings are unavailable. Refresh Relay before assigning this task.
+                </p>
+              )}
               {agent?.queuePaused && (
                 <p role="status" className="rd-muted">
                   This task will wait until {agent.name}’s queue resumes.

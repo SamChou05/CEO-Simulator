@@ -87,7 +87,7 @@ const button = (page, name) => page.getByRole('button', { name })
 const report = (page) => page.locator('.ac-report strong').allTextContents()
 async function fits(page) {
   const containers = page.locator(
-    '.attention-center, .ac-scroll, .ac-tabs, .ac-project-snooze, .ac-snooze-status',
+    '.attention-center, .ac-scroll, .ac-tabs, .ac-project-snooze, .ac-snooze-status, .ac-filter-fields, .ac-catchup',
   )
   assert.deepEqual(
     await containers.evaluateAll((els) =>
@@ -140,8 +140,220 @@ test('Attention project snooze', async (t) => {
       await page.locator('.ac-project-snooze').waitFor()
       return page
     }
-    return { p, tab, render, page: await tab() }
+    return { p, projects, tab, render, page: await tab() }
   }
+
+  const controls = (page) => ({
+    choose: page.getByLabel('Filter by project'),
+    agent: page.getByLabel('Filter by agent'),
+    kind: page.getByLabel('Filter updates'),
+    query: page.getByRole('searchbox', { name: 'Search updates' }),
+    clear: button(page, 'Clear filters'),
+  })
+  const storage = (page) =>
+    page.evaluate(() => [Object.entries(localStorage), Object.entries(sessionStorage)])
+
+  await t.test('search covers all available excerpts and keeps each exact evidence route', async (t) => {
+    const { p, projects, page, render } = await setup(t)
+    const second = projects[1]
+    p.name = second.name
+    p.cwd = '/work/client/harbor'
+    second.cwd = '/work/server/harbor'
+    p.workers[0].name = p.workers[1].name = second.workers[0].name = 'Rowan'
+    p.tasks[0].result = 'Found an evidence excerpt ' + 'x'.repeat(165) + ' tailSecret'
+    p.tasks[0].context = 'rawSecret'
+    p.messages.push({
+      id: 'handoff',
+      at,
+      from: 'Ari',
+      to: 'shared',
+      kind: 'handoff',
+      text: 'Migration plan',
+      remaining: 'Confirm rollout',
+      state: 'sent',
+    })
+    second.issues.push({ id: 'permission', worker: 'shared', kind: 'permission', title: 'Allow deploy?', at })
+    const third = project('third', 'Atlas')
+    third.notes.push(
+      ...Array.from({ length: 25 }, (_, i) => ({
+        id: 'doc' + i,
+        at: at + i + 1,
+        text: 'Release note ' + i,
+        worker: 'shared',
+      })),
+    )
+    projects.push(third)
+    await render(page)
+    await button(page, /^Catch up/).click()
+    const { choose, agent, kind, query, clear } = controls(page)
+    await page.waitForFunction(() => !!localStorage.getItem('relay:attention:visit:v1'))
+    const before = await storage(page)
+    assert.equal((await report(page)).length, 20)
+    assert.ok(!(await report(page)).includes('Garden result'))
+    await button(page, /Show \d+ more/).click()
+    assert.ok((await report(page)).length > 20)
+    await query.fill('  EVIDENCE   Rowan  ')
+    assert.deepEqual(await report(page), ['Garden result'])
+    await button(page, /Garden result/).press('Enter')
+    for (const text of ['tailSecret', 'rawSecret', 'Example result']) {
+      await query.fill(text)
+      await page.getByRole('heading', { name: 'No matching updates' }).waitFor()
+    }
+    assert.deepEqual(await storage(page), before)
+    await page.evaluate(() =>
+      window.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && !e.defaultPrevented) window.calls.push('close')
+      }),
+    )
+    await query.press('Escape')
+    assert.equal(await query.inputValue(), '')
+    assert.equal((await report(page)).length, 20)
+    await agent.selectOption({ label: 'Rowan · shared · Harbor · /work/client/harbor' })
+    assert.deepEqual((await report(page)).sort(), ['Garden finding', 'Garden result', 'Handoff from Ari'])
+    projects.reverse()
+    await render(page)
+    await choose.selectOption({ label: 'Harbor · /work/client/harbor' })
+    assert.equal(await agent.inputValue(), JSON.stringify(['a', 'shared']))
+    await kind.selectOption('message')
+    await query.fill('Ari rollout')
+    assert.deepEqual(await report(page), ['Handoff from Ari'])
+    await button(page, /Handoff from Ari/).click()
+    await button(page, '1 permission').click()
+    await choose.selectOption('b')
+    assert.equal(await agent.inputValue(), '')
+    await clear.press('Enter')
+    assert.ok(await query.evaluate((el) => document.activeElement === el))
+    assert.equal(await choose.inputValue(), '')
+    assert.equal(await kind.inputValue(), '')
+    assert.deepEqual(await storage(page), before)
+    assert.deepEqual(await page.evaluate(() => window.jumps), [
+      ['a', { kind: 'task', id: 'task' }],
+      ['a', { kind: 'message', id: 'handoff' }],
+      ['b', { kind: 'issue', id: 'permission' }],
+    ])
+    assert.deepEqual(await page.evaluate(() => window.calls), [])
+    await fits(page)
+  })
+
+  await t.test(
+    '320px dark keyboard filters never substitute an archived, missing or renamed target',
+    async (t) => {
+      const { p, projects, page, render } = await setup(t, 320)
+      const second = projects[1]
+      second.name = p.name = 'Harbor'
+      p.cwd = second.cwd = '/work/same'
+      p.workers[0].name = second.workers[0].name = 'Lee'
+      await render(page)
+      await button(page, /^Catch up/).press('Enter')
+      const { choose, agent, query, clear } = controls(page)
+      await query.press('Tab')
+      await page.keyboard.press('Tab')
+      assert.ok(await choose.evaluate((el) => document.activeElement === el))
+      await choose.selectOption({ label: 'Harbor · b' })
+      assert.equal(await choose.inputValue(), 'b')
+      await choose.press('Tab')
+      assert.ok(await agent.evaluate((el) => document.activeElement === el))
+      await agent.selectOption({ label: 'Lee' })
+      await query.fill('finding')
+      assert.deepEqual(await report(page), ['Harbor finding'])
+      await fits(page)
+      second.workers[0].name = 'New name'
+      await render(page)
+      await button(page, /New name/).waitFor()
+      second.workers[0].archived = true
+      await render(page)
+      await page.getByRole('heading', { name: 'Agent archived' }).waitFor()
+      assert.deepEqual(await report(page), [])
+      await agent.selectOption('')
+      await button(page, /New name · Archived/).click()
+      assert.deepEqual(await page.evaluate(() => window.jumps), [['b', { kind: 'brief', id: 'note' }]])
+      second.workers[0].archived = false
+      await render(page)
+      await agent.selectOption({ label: 'New name' })
+      second.workers[0].id = 'replacement'
+      await render(page)
+      await page.getByRole('heading', { name: 'Agent unavailable' }).waitFor()
+      assert.deepEqual(await report(page), [])
+      projects.splice(1, 1)
+      await render(page)
+      await page.getByRole('heading', { name: 'Project unavailable' }).waitFor()
+      assert.equal(await choose.inputValue(), 'b')
+      assert.deepEqual(await report(page), [])
+      await fits(page)
+      await clear.press('Space')
+      await button(page, /Garden finding/).waitFor()
+      assert.equal(await query.inputValue(), '')
+      await fits(page)
+    },
+  )
+
+  await t.test(
+    'filters never advance visit or review markers, widen the window or carry a snooze reveal',
+    async (t) => {
+      const { p, page, render } = await setup(t, 390)
+      const since = at - 1
+      p.notes.push(
+        { id: 'earlier', at: since, worker: 'shared', text: 'Earlier summary' },
+        { id: 'hidden', at, worker: 'Sam', text: 'Private manual finding' },
+      )
+      await page.evaluate((since) => {
+        localStorage.setItem('relay:attention:visit:v1', String(since))
+        localStorage.setItem('relay:recap:review:v1:[false,"a"]', String(since - 1))
+      }, since)
+      await page.reload()
+      await render(page)
+      const b = (name) => button(page, name)
+      await b('Snooze Sam').click()
+      const projectTimer = page.getByLabel('Project for snooze')
+      for (const id of ['a', 'b']) {
+        await projectTimer.selectOption(id)
+        await b('Snooze progress').click()
+      }
+      const badge = await b(/^Catch up/).textContent()
+      await b(/^Catch up/).click()
+      await b('Show 4 snoozed').waitFor()
+      await page.waitForFunction(
+        (since) => Number(localStorage.getItem('relay:attention:visit:v1')) > since,
+        since,
+      )
+      const before = await storage(page)
+      await page.clock.fastForward(10000)
+      const { choose, query, kind, clear } = controls(page)
+      await choose.selectOption('a')
+      await kind.selectOption('finding')
+      await query.fill('finding')
+      await b('Show 1 snoozed').click()
+      assert.deepEqual(await report(page), ['Garden finding'])
+      await choose.selectOption('b')
+      await page.getByText('Routine updates are snoozed').waitFor()
+      assert.deepEqual(await report(page), [])
+      await b('Show 1 snoozed').press('Enter')
+      assert.deepEqual(await report(page), ['Harbor finding'])
+      await query.fill('earlier')
+      await choose.selectOption('a')
+      await page.getByText('No matching updates').waitFor()
+      await b('All recent').click()
+      await b('Show 1 snoozed').click()
+      assert.deepEqual(await report(page), ['Earlier summary'])
+      await clear.click()
+      await b('Since last visit').waitFor()
+      await b('Show 5 snoozed').waitFor()
+      await choose.selectOption('b')
+      await b('Manage snoozes').click()
+      assert.equal(await projectTimer.inputValue(), 'b')
+      await b(/^Catch up/).click()
+      assert.equal(await query.inputValue(), '')
+      // A query alone can isolate a project other than the first timer.
+      await query.fill('Harbor')
+      await b('Show 2 snoozed').waitFor()
+      await b('Manage snoozes').click()
+      assert.equal(await projectTimer.inputValue(), 'b')
+      assert.equal(await b(/^Catch up/).textContent(), badge)
+      assert.deepEqual(await storage(page), before)
+      assert.deepEqual(await page.evaluate(() => window.calls), [])
+      await fits(page)
+    },
+  )
 
   await t.test(
     '390px keyboard controls preserve badges, manual timers, active conversations and other projects',

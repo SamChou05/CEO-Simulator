@@ -13,6 +13,7 @@ import {
 import type { Action, DetailProps } from '../types'
 import { checkoutChanged, validCheckoutId } from '../../server/files/scope.mjs'
 import Navigator, { type FileEntry } from './Navigator'
+import type { FileLocation } from './location'
 import RepositorySearch, { type SearchHit, type SearchOptions } from './RepositorySearch'
 import Source from './Source'
 import { threadTarget } from './threadTask'
@@ -171,7 +172,12 @@ function Checkout({
   const [revision, setRevision] = useState(0)
   const [filter, setFilter] = useState('')
   const request = useRef(initial)
-  const [selection, setSelection] = useState<{ path: string; checkoutId: string; revision: number }>()
+  const [selection, setSelection] = useState<{
+    path: string
+    checkoutId: string
+    revision: number
+    location?: FileLocation
+  }>()
   const [searching, setSearching] = useState(false)
   const [search, setSearch] = useState<SearchOptions>({ query: '', scope: '', caseSensitive: false })
   const [hit, setHit] = useState<SearchHit>()
@@ -254,6 +260,12 @@ function Checkout({
     missing ? undefined : path,
   )
   const preview = read?.value?.path === path ? read?.value : undefined
+  const location = selection?.revision === revision ? selection.location : undefined
+  // A late preview must not move the cursor after the user leaves the filter.
+  const browsing = foreground !== false && !searching && !reviewing
+  useLayoutEffect(() => {
+    if (location && !read && (!browsing || !showFile)) clearPreview()
+  }, [location, read, browsing, showFile])
   const available = (item: string) => listed(item) || discovered.includes(item)
   const remembered = useRef<typeof selection>(undefined)
   useEffect(() => {
@@ -348,13 +360,13 @@ function Checkout({
     // A direct task draft, however, should never open after leaving its file.
     if (!pending?.add || !checking) setPending(undefined)
   }
-  function select(path: string, match?: SearchHit) {
+  function select(path: string, match?: SearchHit, location?: FileLocation) {
     if (!list) return
     leaveFile()
     // Recheck permissions and line contents even for a match in the open file.
     setReadVersion((n) => n + 1)
     setHit(match)
-    setSelection({ path, checkoutId: list.checkoutId, revision })
+    setSelection({ path, checkoutId: list.checkoutId, revision, location })
     setShowFile(true)
   }
   function openSearch() {
@@ -517,9 +529,22 @@ function Checkout({
               truncated={filtered?.truncated}
               error={matches?.error}
               filter={filter}
-              setFilter={setFilter}
+              setFilter={(value) => {
+                if (location && !read) clearPreview()
+                setFilter(value)
+              }}
               path={path}
-              select={select}
+              version={readVersion}
+              lookup={
+                browsing
+                  ? async (query) => {
+                      const found: Listing = await readHere('listFiles', { worker, query })
+                      if (found.checkoutId !== list.checkoutId) throw new Error(checkoutChanged)
+                      return found
+                    }
+                  : undefined
+              }
+              select={(path, target) => select(path, undefined, target)}
               searchHere={(folder) => {
                 setSearch({ ...search, scope: folder + '/' })
                 openSearch()
@@ -590,6 +615,7 @@ function Checkout({
                   foreground={foreground !== false && !reviewing}
                   excerpts={excerpts}
                   hit={hit}
+                  location={browsing && showFile ? location : undefined}
                   archived={archived}
                   checking={checking}
                   draft={setPending}

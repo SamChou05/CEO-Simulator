@@ -50,6 +50,11 @@ function project(key) {
   return p
 }
 
+function owner(c, destination = 'target', worker = 'same-worker') {
+  const project = c.snapshot().projects.find((p) => p.id === destination)
+  return project.workers.find((w) => w.id === worker).missionVersion
+}
+
 function fixture(t, disk = false) {
   const dir = disk && mkdtempSync(join(tmpdir(), 'relay-send-result-'))
   const path = dir ? join(dir, 'test.db') : ':memory:'
@@ -88,6 +93,7 @@ function fixture(t, disk = false) {
     key: id(),
     intent: id(),
     destination: 'target',
+    expectedOwner: owner(c),
     to: task.worker,
     title: 'Update the client',
     expected: 'Verify the contract tests',
@@ -152,6 +158,7 @@ test('one reviewed assignment survives key collisions, concurrent retries, a que
       a.expected,
       a.review,
       a.prior,
+      a.expectedOwner,
     ]),
   )
   assert.deepEqual(task.deps, [])
@@ -281,6 +288,7 @@ test('retries bind every reviewed field and a deliberate repeat confirms the exa
     { title: 'Changed' },
     { expected: 'Changed' },
     { review: false },
+    { expectedOwner: owner(c, 'third') },
     { prior: [first.task] },
     { source: { ...a.source, start: 0 } },
   ])
@@ -301,8 +309,8 @@ test('retries bind every reviewed field and a deliberate repeat confirms the exa
   assert.throws(() => sendResult(c, { ...a, intent: id(), prior: [first.task] }))
   sendResult(c, { ...a, intent: id(), prior })
   get('target').workers.push(agent('new-thread', 'other'))
-  sendResult(c, { ...a, intent: id(), to: 'other' })
-  sendResult(c, { ...a, intent: id(), destination: 'third' })
+  sendResult(c, { ...a, intent: id(), to: 'other', expectedOwner: owner(c, 'target', 'other') })
+  sendResult(c, { ...a, intent: id(), destination: 'third', expectedOwner: owner(c, 'third') })
   assert.equal(get('target').tasks.length, 5)
   assert.equal(get('third').tasks.length, 2)
   get('third').tasks.push(structuredClone(earlier))
@@ -457,7 +465,7 @@ test('checkout aliases use directory identity under the local volume’s case ru
     assert.throws(() => sendResult(c, a), /different project and checkout/)
   } else {
     mkdirSync(upper)
-    assert.equal(sendResult(c, a).project, target.id)
+    assert.equal(sendResult(c, { ...a, expectedOwner: owner(c) }).project, target.id)
   }
 })
 
@@ -486,7 +494,13 @@ async function holdCompletion(f, project) {
 
 test('a source with unsaved work can replay receipts but cannot send a new result', async (t) => {
   const f = fixture(t, true)
-  const previous = { ...f.a, destination: 'third', intent: id(), key: id() }
+  const previous = {
+    ...f.a,
+    destination: 'third',
+    expectedOwner: owner(f.c, 'third'),
+    intent: id(),
+    key: id(),
+  }
   const receipt = await f.c.action(previous)
   await f.c.action({ type: 'pause', project: 'target', key: id(), paused: false })
   const { task, hold, restore } = await holdCompletion(f, 'source')
@@ -543,4 +557,119 @@ test('a destination commits its pending completion before accepting a result', a
   assert.equal(history[index - 1].ref, receipt.task)
   assert.deepEqual(await f.c.action({ ...f.a, key: id() }), receipt)
   assert.equal(f.starts.length, 2)
+})
+
+test('an owner must match the reviewed effective settings before any new handoff can commit', async (t) => {
+  const { c, a, get, starts } = fixture(t)
+  const state = structuredClone(c.projects)
+  for (const change of [
+    (p, w) => {
+      w.name = 'Renamed'
+    },
+    (p, w) => {
+      w.role = 'Auditor'
+    },
+    (p, w) => {
+      w.cwd = '/fixture/isolated'
+    },
+    (p, w) => {
+      w.instructions = 'Prioritize migrations'
+    },
+    (p, w) => {
+      w.goal = { revision: 1, text: 'Review specs' }
+    },
+    (p, w) => {
+      w.effort = 'high'
+    },
+    (p, w) => {
+      w.model = 'Alpha'
+    },
+    (p) => {
+      p.model = 'Beta'
+    },
+    (p) => {
+      p.effort = 'low'
+    },
+    (p) => {
+      p.branch = 'other'
+    },
+    (p, w) => {
+      w.lead = true
+    },
+    () => {
+      c.client.accountDefault = 'Gamma'
+    },
+  ]) {
+    c.projects = structuredClone(state)
+    const target = get('target')
+    change(target, target.workers[0])
+    const before = structuredClone(target)
+    await assert.rejects(c.action(a), /Destination agent settings changed/)
+    assert.deepEqual(target, before)
+    assert.deepEqual(starts, [])
+    assert.deepEqual(c.store.history(target), [])
+  }
+  c.client.accountDefault = undefined
+  c.projects = structuredClone(state)
+  const target = get('target')
+  const worker = target.workers[0]
+  worker.lead = true
+  worker.model = 'Pinned'
+  const reviewed = { ...a, expectedOwner: owner(c) }
+  target.workerLimit = 3
+  await assert.rejects(c.action(reviewed), /settings changed/)
+  target.workerLimit = 1
+  target.workers.push(agent('recipient', 'reviewer'))
+  await assert.rejects(c.action(reviewed), /settings changed/)
+  target.workers.at(-1).receiveDelegation = false
+  worker.skin = 3
+  worker.queuePaused = true
+  target.model = 'Unused'
+  assert.equal(owner(c), reviewed.expectedOwner)
+  assert.equal((await c.action(reviewed)).project, target.id)
+  assert.equal(target.tasks.length, 2)
+})
+
+test('owner drift after a saved receipt permits exact replay only, including after restart', async (t) => {
+  const f = fixture(t, true)
+  const receipt = await f.c.action(f.a)
+  const target = f.get('target')
+  target.workers[0].instructions = 'Changed after confirmation'
+  f.c.store.save(target)
+  f.restart()
+  const payload = { ...f.a, key: id() }
+  assert.deepEqual(await f.c.action(payload), receipt)
+  const next = owner(f.c)
+  assert.notEqual(next, payload.expectedOwner)
+  await assert.rejects(f.c.action({ ...payload, expectedOwner: next }), /original assignment/)
+  const again = { ...payload, intent: id(), prior: [receipt.task] }
+  await assert.rejects(f.c.action(again), /settings changed/)
+  assert.equal(f.get('target').tasks.length, 2)
+  assert.equal((await f.c.action({ ...again, expectedOwner: next })).project, 'target')
+  assert.equal(f.get('target').tasks.length, 3)
+})
+
+test('older tabs can replay a saved unversioned receipt but cannot queue work', async (t) => {
+  const f = fixture(t, true)
+  const { expectedOwner, ...legacy } = f.a
+  for (const value of [undefined, null, 0, '', 'a'.repeat(63), 'A'.repeat(64), {}, ['b'.repeat(64)]]) {
+    await assert.rejects(f.c.action({ ...legacy, expectedOwner: value }), /Invalid result handoff/)
+  }
+  await assert.rejects(f.c.action(legacy), /settings changed/)
+  const p = f.get('target')
+  assert.equal(p.tasks.length, 1)
+  const { project, title, expected, review, prior, intent, to, destination } = legacy
+  const source = { project, ...legacy.source }
+  const hash = digest([source, destination, to, title, expected, review, prior])
+  const task = newTask(p, p.workers[0], { worker: to, title, expected, review })
+  task.handoff = { source, to, intent, hash, at: task.at }
+  task.evidence = { kind: 'result', text: excerpt, edited: false }
+  p.tasks.push(task)
+  f.c.store.save(p)
+  f.restart()
+  assert.deepEqual(await f.c.action({ ...legacy, key: id() }), { project: p.id, task: task.id })
+  await assert.rejects(f.c.action({ ...legacy, expectedOwner }), /original assignment/)
+  await assert.rejects(f.c.action({ ...legacy, title: 'Edited' }), /original assignment/)
+  await assert.rejects(f.c.action({ ...legacy, intent: id(), prior: [task.id] }), /settings changed/)
+  assert.equal(f.get('target').tasks.length, 2)
 })

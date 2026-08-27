@@ -78,7 +78,7 @@ In a conversation, use **New task from reply** on a completed answer. Select tex
 
 To pass a finished result between local projects, open a completed task and choose **Send to another project**. Select the passage to share, choose an existing agent in another checkout, write the goal and expected result, then review the destination and exact text. The destination gets a queued assignment under its own permissions, limits and review settings. Relay sends only the selected text as an untrusted reference alongside your new instructions. The receiving thread can retain or repeat that text. Check it for sensitive information.
 
-Follow the links on either task to check progress. The excerpt and recipient stay fixed. To send a different excerpt or choose a different agent, start again from the original task. A second assignment for the same result and recipient requires explicit review, even after cancellation. This action shares no files, grants no access to the other checkout and creates no dependency. It requires a recorded completed Codex turn. Demo tasks and planning proposals are excluded.
+Changes to the destination agent’s settings before you submit require a new review. At dispatch the assigned agent uses its current settings. Follow the links on either task to check progress. The excerpt and recipient stay fixed. To send a different excerpt or choose a different agent, start again from the original task. A second assignment for the same result and recipient requires explicit review, even after cancellation. This action shares no files, grants no access to the other checkout and creates no dependency. It requires a recorded completed Codex turn. Demo tasks and planning proposals are excluded.
 
 When a response is lost, retry an unchanged submission from the same form. Relay reuses its request ID. A chat retry keeps the original target turn and action, including across tabs. Editing the draft starts a new request.
 
@@ -113,7 +113,7 @@ When you assign from Files, Relay rereads the cited ranges and compares them wit
 
 In a chat with unsent instructions, choose **Task with files** to copy the text into a separate assignment. Select lines from the agent’s checkout and review the excerpts before opening the task editor. Your original chat draft stays in place. Assigning the task leaves any active turn running.
 
-Open **Files** and select a path to preview it. Choose **Go to line** or press **Cmd/Ctrl+G** to select a line or range such as `42-57` in the loaded preview. Press Escape to cancel the jump. **Pin file** saves up to eight paths for that checkout and branch in this browser. **Recent** shows up to six other paths opened in this tab. These shortcuts save paths only. Opening one reads the current file, including after a branch is recreated at the same location.
+Open **Files** and select a path to preview it. You can paste a checkout-relative location such as `src/main.tsx:42:7` or `src/main.tsx#L42-L54` in **Filter files**. Relay checks for literal filenames first and offers a choice for ambiguous locations. Choose **Go to line** or press **Cmd/Ctrl+G** to select a line or range such as `42-57` in the loaded preview. Press Escape to cancel the jump. **Pin file** saves up to eight paths for that checkout and branch in this browser. **Recent** shows up to six other paths opened in this tab. These shortcuts save paths only. Opening one reads the current file, including after a branch is recreated at the same location.
 
 ### Schedule a workflow review
 
@@ -278,6 +278,8 @@ Each assignment includes the brief, recent decisions, team scopes and relevant p
 Older Codex threads can retain the tool definitions from when they were created. If an agent does not see deferred delivery in its tools, the message form still offers it.
 
 For a message or handoff still waiting for its first dispatch, open the receipt and choose **Withdraw** when available. Confirm the recipient. Withdrawing can release the next queued work. Questions, replies, uncertain attempts and older agent sends without proof of origin stay ineligible. The withdrawn message remains in the history.
+
+In **Attention → Catch up**, filter the report by project, agent, category and words in visible summaries. Filters apply across all pages. They leave the review window and snooze settings in place.
 
 Under **Attention → Threads → Project progress**, snooze routine results and findings in **Catch up** for 15 minutes to 24 hours. This timer runs in your browser and does not pause work. Decisions, risks and new messages stay visible.
 
