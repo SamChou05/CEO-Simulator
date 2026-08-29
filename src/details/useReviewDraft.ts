@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { unique } from '../preview/taskReceipt'
+import { unique } from '../records'
 import type { Issue, Project } from '../types'
 import { usePanel } from './context'
 

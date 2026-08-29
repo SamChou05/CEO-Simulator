@@ -3,7 +3,7 @@ import { ChevronDown, ChevronRight, CornerDownRight, FolderOutput } from 'lucide
 import type { Go } from '../Work'
 import { useResultSource } from '../details/useResultSource'
 import { live, statuses } from '../model'
-import { uniqueById } from '../missions/missionChoices'
+import { uniqueById } from '../records'
 import type { Project, Task } from '../types'
 import type { Row } from './summary.mjs'
 import './result-handoffs.css'

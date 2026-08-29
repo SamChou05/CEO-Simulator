@@ -250,3 +250,29 @@ test('the lead must finish a stale turn and receive a reviewed revision before a
   assert.deepEqual(p.tasks[1].decisionRefs, pins(2))
   assert.equal(team().delegation.remaining, 0)
 })
+
+test('a manual copy submitted after a decision or lead turn changes cannot start stale work', async (t) => {
+  const { act, view, revise, finish } = fixture(t)
+  const parent = await act('task', goal)
+  const project = view()
+  const [lead, , docs] = project.workers
+  const copy = {
+    parent,
+    worker: docs.id,
+    title: 'Check examples',
+    expectedParentAttempt: lead.run.key,
+    expectedRecipient: recipientKey(project, docs),
+    decisionRefs: project.tasks[0].decisionRefs,
+  }
+  await revise()
+  await assert.rejects(act('task', copy), /decision changed/)
+  await act('deleteNote', { id: 'api', expectedRevision: 2 })
+  await assert.rejects(act('task', copy), /withdrawn/)
+  assert.equal(view().tasks.length, 1)
+  const partial = { ...copy, decisionRefs: [pin('policy', 3)] }
+  await act('task', partial)
+  assert.deepEqual(view().tasks[1].decisionRefs, partial.decisionRefs)
+  await finish('Lead')
+  await assert.rejects(act('task', partial), /turn changed/)
+  assert.equal(view().tasks.length, 2)
+})

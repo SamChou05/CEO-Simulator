@@ -12,7 +12,7 @@ export function linkedTasks(project: Project, github: GitHubRef) {
 
 // The host already publishes the effective agent and checkout version for
 // mission review. Older snapshots and the demo omit it.
-export function linkedOwnerVersion(worker?: Worker & { missionVersion?: string }) {
+export function linkedOwnerVersion(worker?: Worker) {
   return worker?.missionVersion
 }
 

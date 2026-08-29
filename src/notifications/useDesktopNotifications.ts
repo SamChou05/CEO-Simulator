@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from 'react'
 import { impactedTasks, rankedDecisions } from '../attention/decisions.mjs'
-import { uniqueById } from '../missions/missionChoices'
+import { uniqueById } from '../records'
 import type { Issue, Project, Snapshot } from '../types'
 import { newIntentKey } from '../useIntentKey'
 import { moment, noticeChannel } from './noticeChannel'

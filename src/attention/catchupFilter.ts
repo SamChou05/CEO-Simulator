@@ -1,4 +1,4 @@
-import { uniqueById } from '../missions/missionChoices'
+import { uniqueById } from '../records'
 import type { Project } from '../types'
 import { projectLabel } from './Review'
 import { threadKey } from './signals.mjs'

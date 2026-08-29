@@ -2,9 +2,14 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { ArrowRight, Check, ChevronRight, Link2, ListChecks, Plus } from 'lucide-react'
 import { codexStatus } from '../codexStatus'
 import { Avatar } from '../Avatar'
-import { manualLead } from '../../server/manual-delegation.mjs'
 import { recipientKey } from '../../server/delegation-target.mjs'
-import { delegationContext, LeadPolicy, leadPolicy, useCopiedDirection } from './LeadPolicy'
+import {
+  delegationContext,
+  LeadPolicy,
+  leadPolicy,
+  useCopiedDirection,
+  useManualDelegation,
+} from './LeadPolicy'
 import { DecisionChooser } from '../decision-gates'
 import { TaskTemplates } from '../TaskTemplates'
 import { useGitHubAssignment } from '../github/Assignment'
@@ -120,8 +125,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
   const { worker, setWorker, content, setContent } = form
   const stale = !!t && t.assignmentVersion !== form.assignmentVersion
   const delegating = !t && !!panel.source
-  const lead = delegating && manualLead(p, parent)
-  const staleParent = delegating && (!lead || lead.run?.key !== panel.expectedParentAttempt)
+  const manual = useManualDelegation(form, parent, delegating)
   const locked = !!t && (active(t) || done(t) || t.checkRuns?.at(-1)?.status === 'running')
   const assigned = people.find((w) => w.id === worker)
   const [expectedRecipient, setExpectedRecipient] = useState(() =>
@@ -171,7 +175,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
     unavailable.length > 0 ||
     blankGoal ||
     stale ||
-    staleParent ||
+    manual.blocked ||
     changedRecipient ||
     locked ||
     watchReview.blocked ||
@@ -296,10 +300,10 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                   to create an unlinked task.
                 </p>
               )}
-              {staleParent && !busy && (
+              {manual.staleParent && !busy && (
                 <p role="alert" className="rd-box rd-callout">
-                  The lead’s turn changed or is ending. Copy any text you want to keep, then reopen Delegate
-                  task on the active assignment.
+                  The lead’s turn is ending or the assignment changed. Copy any text you want to keep, then
+                  reopen Delegate task on the active assignment.
                 </p>
               )}
               {stale && !busy && (
@@ -531,6 +535,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                   )}
                 </>
               )}
+              {manual.preview}
               <DecisionChooser
                 key={'decisions:' + form.assignmentVersion}
                 p={p}

@@ -1,6 +1,10 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { ChevronRight, Network } from 'lucide-react'
-import type { Project, Task, Worker, Delegation } from '../types'
+import { manualLead } from '../../server/manual-delegation.mjs'
+import { decisionBlocks } from '../../server/decision-gates.mjs'
+import { LeadDecisions } from '../decision-gates'
+import { live } from '../model'
+import type { Project, Task, Worker, Delegation, DecisionRef } from '../types'
 import type { useTaskDraft } from '../useTaskDraft'
 import { DelegationNotice } from './AgentRows'
 import { DelegateShortlist, savedDelegates, ShortlistReceipt, shortlistState } from './DelegateShortlist'
@@ -130,13 +134,56 @@ export function leadPolicy(p: Project, assigned: Worker | undefined, form: Form,
   }
 }
 
+// Sibling work can change assignmentVersion without changing this review.
+// Keep the draft tied to the original lead, attempt and exact requirements.
+export function useManualDelegation(form: Form, parent: Task | undefined, delegating: boolean) {
+  const { p, panel } = usePanel()
+  const lead = delegating && manualLead(p, parent)
+  const scope =
+    delegating &&
+    JSON.stringify([
+      parent?.id,
+      parent?.worker,
+      panel.expectedParentAttempt,
+      parent?.decisionRefs?.map(({ id, revision }) => [id, revision]) ?? [],
+    ])
+  const [original] = useState(scope)
+  const staleParent =
+    delegating && (!lead || lead.run?.key !== panel.expectedParentAttempt || original !== scope)
+  const stalePin = delegating && decisionBlocks(p, { decisionRefs: form.decisionRefs }).length > 0
+  return {
+    staleParent,
+    blocked: staleParent || stalePin,
+    preview: lead && parent && !staleParent && (
+      <>
+        <LeadDecisions
+          p={p}
+          parent={parent}
+          selected={form.decisionRefs}
+          onChange={(decisionRefs) => form.update({ decisionRefs })}
+        />
+        {stalePin && (
+          <span className="rd-warn" role="alert">
+            Remove outdated selections in Require decisions before delegating.
+          </span>
+        )}
+      </>
+    ),
+  }
+}
+
 function usage(p: Project, task: Task) {
   const children = p.tasks.filter((t) => t.parent === task.id && t.delegatedByLead !== false)
   const legacy = children.some((t) => t.delegatedByLead === undefined)
   return children.length + ' used' + (legacy ? ' including older subtasks with unknown origin' : '')
 }
 
-export function PolicyReceipt({ p, task }: { p: Project; task: Task }) {
+export function PolicyReceipt({ p, task, selected }: { p: Project; task: Task; selected?: DecisionRef[] }) {
+  if (task.parent && live(task)) {
+    const parent = p.tasks.find((t) => t.id === task.parent)
+    if (parent && live(parent))
+      return <LeadDecisions p={p} parent={parent} selected={selected ?? task.decisionRefs ?? []} />
+  }
   if (!task.delegation) return null
   const policy = policyDraft(p, task)
   return (
@@ -184,7 +231,7 @@ export function LeadPolicy({
           </button>
         </div>
       )
-    return task ? <PolicyReceipt p={p} task={task} /> : null
+    return task ? <PolicyReceipt p={p} task={task} selected={form.decisionRefs} /> : null
   }
   function change(mode: Delegation['mode']) {
     form.update({

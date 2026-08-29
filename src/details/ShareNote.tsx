@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { ArrowRight, CheckCircle2, ExternalLink, Share2 } from 'lucide-react'
 import { deliveryLabel, pendingAssignment } from '../messageDelivery'
-import { uniqueById } from '../missions/missionChoices'
+import { uniqueById } from '../records'
 import type { Message, Note, Project, Worker } from '../types'
 import { useIntentKey } from '../useIntentKey'
 import { usePanel } from './context'
@@ -13,7 +13,6 @@ import './share-note.css'
 
 type Source = NonNullable<Message['noteSource']>
 type Receipt = { project: Project; message: Message; source: Source; historical: boolean }
-type Recipient = Worker & { missionVersion?: string }
 type Selection = Pick<Source, 'start' | 'end'>
 const kind = (n: Note | Source) => (n.decision ? 'Decision' : 'Finding')
 
@@ -233,7 +232,7 @@ export function ShareNote() {
   const others = destinations(p, snapshot?.projects)
   const projects = others.filter((row) => distinctCheckout(p, row))
   const dest = projects.find((item) => item.id === destination)
-  const agents: Recipient[] = uniqueById(dest?.workers ?? []).filter((w) => !w.archived && w.cwd !== p.cwd)
+  const agents: Worker[] = uniqueById(dest?.workers ?? []).filter((w) => !w.archived && w.cwd !== p.cwd)
   const owner = agents.find((w) => w.id === to)
   const note = uniqueById(p.notes).find((n) => n.id === panel.id && !n.withdrawn)
   const identity = note && JSON.stringify([note.id, note.at, note.revision ?? 1, !!note.decision, note.text])

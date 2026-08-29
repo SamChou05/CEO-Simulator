@@ -3,15 +3,14 @@ import { resolveTurnSettings } from '../../server/turn-settings.mjs'
 import type { DetailProps, Project, TurnSettings, Worker } from '../types'
 import type { Step } from './plan'
 
-type Owner = Worker & { missionVersion?: string }
-type Change = { worker: Owner; previousName: string }
+type Change = { worker: Worker; previousName: string }
 export type OwnerChanges = { changed: Change[]; stamp: string; accept: () => void }
 
 // The review belongs to the open editor. Keep each owner's first version
 // across typing and new snapshots, until explicitly accepted or deselected.
 // Never write settings or approvals into drafts, templates or workflow JSON.
 export function useMissionOwners(p: Project, steps: Step[]) {
-  const workers: Owner[] = p.workers
+  const workers: Worker[] = p.workers
   const ids = new Set(steps.map((s) => s.worker).filter(Boolean))
   const selected = workers.filter((w) => !w.archived && ids.has(w.id))
   const current = new Map(selected.map((w) => [w.id, { name: w.name, version: w.missionVersion }]))
