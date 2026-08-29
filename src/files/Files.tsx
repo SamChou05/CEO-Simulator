@@ -17,6 +17,7 @@ import type { FileLocation } from './location'
 import RepositorySearch, { type SearchHit, type SearchOptions } from './RepositorySearch'
 import Source from './Source'
 import { threadTarget } from './threadTask'
+import { terminalTarget } from '../terminal/location'
 import { FileIntroduction, PinFile, QuickFiles } from './QuickFiles'
 import { relativeFile, useFileShortcuts } from './shortcuts'
 import { ExcerptBar, ExcerptReview } from './ExcerptReview'
@@ -116,20 +117,29 @@ export default function Files(props: DetailProps) {
   // A direct file request belongs only to the initially requested checkout.
   const [initial, setInitial] = useState(panel.file)
   useEffect(() => setInitial(undefined), [])
-  // Never fall back to a different agent. Once the thread is lost, even a
-  // later snapshot with the same path must not reopen this copy automatically.
-  const mismatch = !!panel.threadTask && panel.threadTask.target !== threadTarget(p, panel.worker)
+  // A lost thread or terminal target must never fall back to another agent,
+  // even if a later snapshot brings back an identical path.
+  const terminal = panel.terminalLocation
+  const mismatch =
+    (!!panel.threadTask && panel.threadTask.target !== threadTarget(p, panel.worker)) ||
+    (!!terminal &&
+      (terminal.target !== terminalTarget(p, panel.worker) ||
+        terminal.location.path !== panel.file ||
+        !validCheckoutId(terminal.checkoutId) ||
+        (props.snapshot && props.snapshot.projects.filter((item) => item.id === p.id).length !== 1)))
   const [lost, setLost] = useState(false)
   useLayoutEffect(() => {
     if (mismatch) setLost(true)
   }, [mismatch])
-  if (mismatch || (panel.threadTask && lost))
+  if (mismatch || ((panel.threadTask || terminal) && lost))
     return (
       <section className="files-view">
         <div className="files-notice" role="alert">
-          This thread’s checkout changed or the agent is unavailable. Reopen Files from the thread.
+          {terminal
+            ? 'The terminal checkout changed or is unavailable. Select the location again.'
+            : 'This thread’s checkout changed or the agent is unavailable. Reopen Files from the thread.'}
           <button className="btn" aria-label="Close project files" onClick={props.close}>
-            Back to thread
+            {terminal ? 'Back to terminal' : 'Back to thread'}
           </button>
         </div>
       </section>
@@ -191,6 +201,8 @@ function Checkout({
   const searchField = useRef<HTMLInputElement>(null)
   const [showFile, setShowFile] = useState(false)
   const thread = panel.threadTask
+  const terminal = panel.terminalLocation
+  const locked = !!thread || !!terminal
   const selected = p.workers.find((w) => w.id === worker)
   const agents = p.workers.filter((w) => !w.archived && (w.cwd || p.cwd) === (selected?.cwd || p.cwd))
   // For a shared checkout without an explicit owner, the task form chooses a
@@ -212,17 +224,28 @@ function Checkout({
     setRevision((n) => n + 1)
   }
   const unavailable = !!worker && !selected?.cwd
-  const result = useRead<Listing>(act, 'listFiles', worker, revision, unavailable ? undefined : '')
   // A late failure from an earlier request cannot expire a refreshed list.
   const [expired, setExpired] = useState(-1)
-  // Refresh may replace a normal Files selection. A chat assignment must
-  // stay with its first verified checkout, even at an identical path.
-  const [origin, setOrigin] = useState<string>()
-  const replaced = !!(origin && result?.value && origin !== result.value.checkoutId)
+  const expire = () => setExpired((n) => Math.max(n, revision))
+  // Terminal already verified the path and checkout. Bind even the first
+  // file listing and every refresh to that identity.
+  const result = useRead<Listing>(
+    terminal ? checkedRead(act, terminal.checkoutId, expire) : act,
+    'listFiles',
+    worker,
+    revision,
+    unavailable ? undefined : '',
+  )
+  const [origin, setOrigin] = useState<string | undefined>(terminal?.checkoutId)
+  const replaced = !!(
+    origin &&
+    result?.value &&
+    (origin !== result.value.checkoutId || (terminal && terminal.branch !== result.value.branch))
+  )
   const stale =
     replaced || expired === revision || (!!result?.value && !validCheckoutId(result.value.checkoutId))
   const list = stale ? undefined : result?.value
-  const readHere = checkedRead(act, list?.checkoutId, () => setExpired((n) => Math.max(n, revision)))
+  const readHere = checkedRead(act, list?.checkoutId, expire)
   const previousCheckout = useRef<string>(undefined)
   useLayoutEffect(() => {
     if (!list) return
@@ -234,11 +257,16 @@ function Checkout({
     }
     previousCheckout.current = list.checkoutId
     if (relativeFile(request.current)) {
-      setSelection({ path: request.current, checkoutId: list.checkoutId, revision })
+      setSelection({
+        path: request.current,
+        checkoutId: list.checkoutId,
+        revision,
+        location: terminal?.location,
+      })
       request.current = undefined
       setShowFile(true)
     }
-  }, [list, revision, thread, origin])
+  }, [list, revision, thread, terminal, origin])
   const query = filter.trim()
   const remote = !searching && !reviewing && list?.truncated && query ? query : undefined
   const matches = useRead<Listing>(readHere, 'listFiles', worker, revision, remote, 160)
@@ -410,10 +438,10 @@ function Checkout({
         </div>
         <select
           aria-label="Checkout"
-          disabled={!!thread}
+          disabled={locked}
           title={unavailable ? undefined : selected?.cwd || p.cwd}
           value={worker}
-          onChange={thread ? undefined : (e) => choose(e.target.value)}
+          onChange={locked ? undefined : (e) => choose(e.target.value)}
         >
           <option value="">{p.demo ? 'Example checkout' : 'Shared checkout'}</option>
           {unavailable && <option value={worker}>Unavailable checkout</option>}
@@ -431,7 +459,7 @@ function Checkout({
           title="Refresh files"
           aria-label="Refresh files"
           onClick={refresh}
-          disabled={busy || unavailable || replaced}
+          disabled={busy || unavailable || replaced || (!!terminal && stale)}
         >
           <RefreshCw size={16} className={busy ? 'files-busy' : ''} />
         </button>
@@ -465,7 +493,7 @@ function Checkout({
         <ExcerptBar
           excerpts={excerpts}
           reviewing={reviewing}
-          canSwitch={!thread && p.workers.some((w) => w.cwd)}
+          canSwitch={!locked && p.workers.some((w) => w.cwd)}
           busy={checking}
           toggle={() => setReviewing(!reviewing)}
         />
@@ -489,6 +517,12 @@ function Checkout({
       )}
       {unavailable ? (
         <Notice message="This checkout is unavailable. Choose an agent in this project or select the shared checkout." />
+      ) : terminal && stale ? (
+        <Notice
+          message="The terminal checkout changed. Select the location again."
+          retry={close}
+          retryLabel="Back to terminal"
+        />
       ) : replaced ? (
         <Notice
           message="This thread’s checkout changed. Reopen Files from the thread."

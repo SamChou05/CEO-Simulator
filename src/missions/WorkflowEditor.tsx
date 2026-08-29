@@ -32,7 +32,7 @@ function download(text: string) {
 
 // Only Apply can change the draft. This view has no action/dispatch prop.
 export default function WorkflowEditor({ p, plan, proposal, unavailable, back, apply }: Props) {
-  const [initial] = useState(() => serializeWorkflow(plan, p.workers))
+  const [initial] = useState(() => (plan.decisionRefs ? '' : serializeWorkflow(plan, p.workers)))
   // The source is based on the plan that opened the editor. Typing, opening
   // a file or using Ctrl+Enter must never silently accept another tab's edit.
   const [origin, setOrigin] = useState<Plan | undefined>(plan)

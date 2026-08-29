@@ -11,6 +11,7 @@ import './preflight.css'
 
 type Props = Pick<DetailProps, 'p' | 'snapshot' | 'open'> & {
   steps: Step[]
+  decisions?: 'required' | 'stale'
   turnLimit?: Plan['turnLimit']
   proposal?: DetailProps['panel']['proposal']
   edit: (id: string, field: string) => void
@@ -168,6 +169,7 @@ export default function LaunchPreview({
   snapshot,
   steps,
   turnLimit,
+  decisions,
   proposal,
   edit,
   open,
@@ -256,17 +258,21 @@ export default function LaunchPreview({
       {reviewing && <OwnerReview id={id} p={p} snapshot={snapshot} changes={ownerChanges} />}
       {expanded && (
         <section id={id} className="ms-preview-details" aria-label="Launch details" tabIndex={0}>
-          <StageForecast
-            key={p.id}
-            p={p}
-            steps={steps}
-            info={info}
-            scope={scope}
-            projects={snapshot?.projects}
-            proposal={proposal}
-            turnLimit={turnLimit}
-            select={(stage) => jump(stage, 'title')}
-          />
+          {decisions === 'stale' ? (
+            <p className="ms-caution">Review required decisions to see the first turn estimate.</p>
+          ) : (
+            <StageForecast
+              key={p.id}
+              p={p}
+              steps={steps}
+              info={info}
+              scope={scope}
+              projects={snapshot?.projects}
+              proposal={proposal}
+              turnLimit={turnLimit}
+              select={(stage) => jump(stage, 'title')}
+            />
+          )}
           <div>
             <h3>Project capacity</h3>
             <p>
@@ -302,7 +308,10 @@ export default function LaunchPreview({
           </div>
           <div>
             <h3>Prerequisites &amp; review</h3>
-            <p>{stages(info.roots)} · No prerequisites</p>
+            <p>
+              {stages(info.roots)} · {decisions ? 'No earlier stages' : 'No prerequisites'}
+            </p>
+            {decisions && <p>Every stage requires the selected decision versions.</p>}
             {info.roots.length < steps.length && <p>Other stages wait for results and required reviews.</p>}
             {!!reviews.length && <p>{stages(reviews)} · Your review is required before completion.</p>}
             {!!code.length && <p>{stages(code)} · Requires a verified commit in the receiving checkout.</p>}

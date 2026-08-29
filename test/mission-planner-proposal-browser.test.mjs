@@ -204,15 +204,15 @@ test('mission planner proposal copies, explicit launch and recovery', async (t) 
   )
 
   await t.test(
-    'a resumed layout sends only visible settings, without the panel or stored sources',
+    'a layout blocks hidden decision requirements and sends only visible settings after correction',
     async (t) => {
       const { page, show, launch, sent } = await setup(t)
       const p = history()
       const key = 'relay:missions:layout:' + JSON.stringify([p.id, 'prior'])
       const plan = { missionId: 'separate', goal: 'Independent plan', steps }
       const github = { repo: 'org/forms', kind: 'issue', number: 7 }
-      // A browser template or stored draft can contain extra fields that
-      // pass workflow validation. Never submit them as part of this layout.
+      // Existing layout drafts can contain extra fields. Never silently
+      // strip decision requirements or send hidden sources to the host.
       const draft = {
         ...plan,
         proposal: source,
@@ -228,7 +228,24 @@ test('mission planner proposal copies, explicit launch and recovery', async (t) 
       await page.evaluate(([key, draft]) => localStorage.setItem(key, JSON.stringify(draft)), [key, draft])
       await show(p, { proposal: source }, true)
       await page.getByRole('button', { name: 'Reuse stage layout' }).click()
-      await page.getByRole('button', { name: 'Resume draft' }).click()
+      const resume = page.getByRole('button', { name: 'Resume draft' })
+      const saved = page.getByLabel('Saved draft')
+      await saved.waitFor()
+      assert.equal(await resume.count(), 0)
+      assert.deepEqual(JSON.parse(await saved.inputValue()), draft)
+      assert.deepEqual(await sent(), [])
+
+      // Correct only the unsupported pins. All other extra fields still
+      // have to be excluded from the request on resume.
+      for (const step of draft.steps) delete step.decisionRefs
+      await page.evaluate(
+        ([key, draft]) => {
+          localStorage.setItem(key, JSON.stringify(draft))
+          window.dispatchEvent(new StorageEvent('storage', { key }))
+        },
+        [key, draft],
+      )
+      await resume.click()
       await launch.click()
       await page.getByText('Retry fixture').waitFor()
       assert.deepEqual(await sent(), [{ type: 'launchMission', data: plan }])

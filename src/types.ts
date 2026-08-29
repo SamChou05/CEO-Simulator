@@ -307,6 +307,12 @@ export type Panel = {
   proposal?: { task: string; id: string }
   previewCheck?: { key: string; current: () => boolean; created: (id: string) => void }
   terminalCheckout?: { root: string; cwd: string }
+  terminalLocation?: {
+    target: string
+    branch: string
+    checkoutId: string
+    location: import('./files/location').FileLocation
+  }
   threadTask?: { goal: string; key: string; target: string }
   fileEvidence?: import('./files/provenance').FileEvidence
   github?: GitHubRef

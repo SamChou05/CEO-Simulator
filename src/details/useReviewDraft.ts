@@ -1,0 +1,221 @@
+import { useLayoutEffect, useRef, useState } from 'react'
+import { unique } from '../preview/taskReceipt'
+import type { Issue, Project } from '../types'
+import { usePanel } from './context'
+
+const fields = new Set('id kind worker task title reason at closed result turn reviewChanges'.split(' '))
+const maxLength = 16_384
+const lifetime = 30 * 60 * 1000
+const maxDrafts = 20
+const maxIdentity = 80_000
+
+// Secret fields never qualify. Keep recognizable pasted credentials local to the editor too.
+const credentials = [
+  /-----BEGIN [A-Z0-9 ]{0,64}PRIVATE KEY|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/,
+  /\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}|\bBearer\s+\S+/i,
+  /(?:\b|_)(?:api[_-]?key|token|password|secret)["']?\s*[:=]\s*\S/i,
+  /\b(?:gh[pousr]_|github_pat_|glpat-|sk-|sk_live_|xox[baprs]-|AIza)[\w-]{16,}/i,
+]
+
+function sensitive(text?: string) {
+  return !!text && credentials.some((pattern) => pattern.test(text))
+}
+
+// Key even the panel-only feedback and checkboxes by the actual result.
+// An identical reply from another attempt must be reviewed separately.
+export function reviewContext(p: Project, i: Issue, projects?: Project[]) {
+  const t = unique(p.tasks, i.task)
+  const w = unique(p.workers, i.worker)
+  const attempts = t?.attempts ?? []
+  const a = attempts.at(-1)
+  const recovered = p.issues.some(
+    (source) =>
+      source.kind === 'interrupted' &&
+      source.recoveredReview === i.id &&
+      source.task === i.task &&
+      source.worker === i.worker,
+  )
+  const identity = JSON.stringify([
+    [p.id, !!p.demo, p.cwd, p.branch],
+    [i.id, i.at, i.title, i.reason, i.turn, i.result, i.reviewChanges, recovered],
+    [i.worker, w?.name, w?.role, !!w?.lead, w?.profileRevision, w?.codex, w?.cwd, w?.branch],
+    [i.task, t?.worker, t?.assignmentVersion, t?.at, t?.status],
+    [
+      a?.id,
+      a?.worker,
+      a?.turn,
+      a?.startedAt,
+      a?.endedAt,
+      a?.cwd,
+      a?.status,
+      a?.after?.branch,
+      a?.after?.revision,
+      a?.recoveredAt,
+    ],
+  ])
+
+  // Only an ordinary, verifiable review opts in. A recovered attempt can
+  // also look completed, even after the original hold has been trimmed.
+  const ordinary =
+    i.kind === 'review' &&
+    !i.closed &&
+    !!p.id &&
+    (!projects || unique(projects, p.id) === p) &&
+    unique(p.issues, i.id) === i &&
+    Object.keys(i).every((field) => fields.has(field)) &&
+    (i.reviewChanges == null || (Array.isArray(i.reviewChanges) && !i.reviewChanges.length)) &&
+    !p.issues.some(
+      (other) =>
+        other.recoveredReview === i.id ||
+        (other !== i &&
+          !other.closed &&
+          other.task === i.task &&
+          ['review', 'interrupted', 'stop'].includes(other.kind)),
+    )
+  const assignment =
+    w &&
+    !w.archived &&
+    !w.run &&
+    t &&
+    !t.planOnly &&
+    !t.proposal &&
+    t.worker === w.id &&
+    t.status === 'blocked' &&
+    t.assignmentVersion
+  const completed =
+    a &&
+    unique(attempts, a.id) === a &&
+    a.worker === i.worker &&
+    a.status === 'completed' &&
+    a.recoveredAt == null &&
+    a.recoveredItem == null &&
+    (i.turn == null || i.turn === a.turn) &&
+    a.endedAt &&
+    a.endedAt >= a.startedAt &&
+    a.endedAt <= i.at
+  const eligible =
+    ordinary &&
+    assignment &&
+    completed &&
+    identity.length <= maxIdentity &&
+    typeof i.result === 'string' &&
+    i.result.trim() &&
+    t.result === i.result &&
+    ![i.title, i.reason, i.result].some(sensitive)
+  return { key: eligible ? identity : 'local:' + identity, scope: eligible ? identity : '', recovered }
+}
+
+type Draft = { text: string }
+type Entry = { project: string; issue: string; draft: Draft; expires: number; timer: number }
+const drafts = new Map<string, Entry>()
+const pending = new Set<string>()
+const listeners = new Set<(scope: string, next?: Draft) => void>()
+const resolved = { text: '' }
+
+function notify(scope: string, next?: Draft) {
+  listeners.forEach((receive) => receive(scope, next))
+}
+
+function forget(scope: string) {
+  const entry = drafts.get(scope)
+  if (entry) clearTimeout(entry.timer)
+  drafts.delete(scope)
+}
+
+// Keep the expiry callback independent of the component and its snapshot.
+function keep(scope: string, project: string, issue: string, draft: Draft) {
+  if (drafts.size >= maxDrafts) forget(drafts.keys().next().value!)
+  const timer = window.setTimeout(() => forget(scope), lifetime)
+  drafts.set(scope, { project, issue, draft, expires: Date.now() + lifetime, timer })
+}
+
+// Prune even while the panel is closed, before React can batch a change and
+// a reversal. Unlike ordinary questions, no outdated copy is offered.
+export function pruneReviewDrafts(projects: Project[]) {
+  for (const [scope, entry] of drafts) {
+    const p = unique(projects, entry.project)
+    const i = p && unique(p.issues, entry.issue)
+    if (!p || !i || reviewContext(p, i).scope !== scope) {
+      forget(scope)
+      notify(scope, i?.closed ? resolved : { text: '' })
+    } else if (entry.expires <= Date.now()) forget(scope)
+  }
+}
+
+export function useReviewDraft(scope: string, i: Issue) {
+  const { p, run, close, foreground, retire } = usePanel()
+  const request = JSON.stringify([p.id, !!p.demo, i.id])
+  const [draft, setDraft] = useState<Draft>(() => {
+    const entry = drafts.get(scope)
+    return entry && entry.expires > Date.now() ? entry.draft : { text: '' }
+  })
+  const [sending, setSending] = useState(() => pending.has(request))
+  const current = useRef(draft)
+  const visible = useRef(false)
+
+  function show(next: Draft) {
+    current.current = next
+    setDraft(next)
+  }
+
+  useLayoutEffect(() => {
+    visible.current = foreground !== false
+    const receive = (key: string, next?: Draft) => {
+      if (key === scope && next) show(next)
+      setSending(pending.has(request))
+    }
+    receive(scope)
+    listeners.add(receive)
+    return () => {
+      visible.current = false
+      listeners.delete(receive)
+    }
+  }, [scope, request, foreground])
+
+  function edit(text: string) {
+    const next = { text }
+    if (!scope) return show(next)
+    forget(scope)
+    if (text.length > maxLength || sensitive(text)) {
+      notify(scope, { text: '' })
+      return show(next)
+    }
+    if (text) keep(scope, p.id, i.id, next)
+    notify(scope, next)
+  }
+
+  async function submit(choice: 'revise' | 'accept') {
+    const revise = choice === 'revise'
+    if (pending.has(request) || current.current !== draft || (revise && !draft.text.trim())) return
+    pending.add(request)
+    notify(scope)
+    try {
+      const data = revise
+        ? { id: i.id, revise: true, answer: draft.text }
+        : { id: i.id, answer: 'Accept result', reviewChanges: i.reviewChanges }
+      if (!(await run('resolve', data))) return
+      // A receipt can arrive after a search jump or after another edit
+      // (even to identical text). Retire only the submitted revision.
+      const settled = current.current === resolved
+      const unchanged = current.current === draft || settled
+      if (drafts.get(scope)?.draft === draft) {
+        forget(scope)
+        notify(scope, resolved)
+      } else if (current.current === draft) show(resolved)
+      if (visible.current && unchanged) close()
+      // The live snapshot can replace this editor with its receipt first.
+      // Retire just that frame, never a newer panel or another project.
+      else if (settled) retire?.()
+    } finally {
+      if (pending.delete(request)) notify(scope)
+    }
+  }
+
+  return {
+    text: draft.text,
+    edit,
+    submit,
+    sending,
+    localOnly: !scope || draft.text.length > maxLength || sensitive(draft.text),
+  }
+}

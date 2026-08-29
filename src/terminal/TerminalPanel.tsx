@@ -1,5 +1,5 @@
 import { ActionCommands, ActionOptions, ActionPurpose } from '../ProjectActions'
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   ArrowUpRight,
   ChevronDown,
@@ -15,18 +15,20 @@ import {
 import type { DetailProps } from '../types'
 import ProjectShells from './ProjectShells'
 import { useTerminal } from './useTerminal'
+import { terminalFile, terminalTarget } from './location'
 import './terminal.css'
 
 type Checkout = { worker: string; initialSession?: string | null }
-type ShellProps = Pick<DetailProps, 'p' | 'open' | 'foreground'> &
+type ShellProps = Pick<DetailProps, 'p' | 'open' | 'foreground' | 'act' | 'snapshot'> &
   Checkout & { navigate(checkout: Checkout): void }
 
-function Shell({ p, worker, initialSession, open, navigate, foreground }: ShellProps) {
+function Shell({ p, worker, initialSession, open, navigate, foreground, act, snapshot }: ShellProps) {
   const {
     host,
     active,
     session,
     liveDevelopment,
+    locationSelection,
     sessions,
     running,
     catalog,
@@ -57,6 +59,55 @@ function Shell({ p, worker, initialSession, open, navigate, foreground }: ShellP
     !!cwd &&
     catalog?.root === root &&
     catalog.cwd === cwd
+  // Attach selection remains available for arbitrary excerpts. Navigation
+  // additionally requires an acknowledged, unambiguous local attachment.
+  const live = running.filter((item) => item.id === active)
+  const eligible =
+    foreground !== false &&
+    !overview &&
+    !chosen &&
+    connected &&
+    !pending &&
+    !error &&
+    (!snapshot || snapshot.projects.filter((item) => item.id === p.id).length === 1) &&
+    !!catalog &&
+    !!terminalTarget(p, worker, catalog) &&
+    !!session &&
+    !!active &&
+    Number.isSafeInteger(session.openedAt) &&
+    session.stopping === false &&
+    sessions.filter((item) => item.id === active).length === 1 &&
+    (session.exit
+      ? live.length === 0
+      : live.length === 1 &&
+        live[0].stopping === false &&
+        live[0].cwd === cwd &&
+        live[0].openedAt === session.openedAt)
+  const [opening, setOpening] = useState(false)
+  const request = useRef(0)
+  useLayoutEffect(() => {
+    setOpening(false)
+    return () => {
+      request.current++
+    }
+  }, [eligible, locationSelection, active, session?.openedAt, catalog])
+  async function openFile() {
+    if (opening || !eligible || !catalog || !locationSelection?.current()) return
+    const token = ++request.current
+    setOpening(true)
+    const current = () => request.current === token && locationSelection.current()
+    try {
+      const panel = await terminalFile(p, worker, catalog, locationSelection.text, act)
+      if (current()) {
+        setTip('')
+        open(panel)
+      }
+    } catch (reason) {
+      if (current()) setTip(reason instanceof Error ? reason.message : 'Could not check the selected file.')
+    } finally {
+      if (request.current === token) setOpening(false)
+    }
+  }
   const attach = () => {
     const data = selection()
     if (!data) {
@@ -228,7 +279,7 @@ function Shell({ p, worker, initialSession, open, navigate, foreground }: ShellP
         )}
       </div>
       {tip && (
-        <div className="term-info">
+        <div className="term-info" role="status">
           {tip}
           <button className="icon-btn" aria-label="Dismiss tip" onClick={() => setTip('')}>
             <X size={13} />
@@ -259,6 +310,16 @@ function Shell({ p, worker, initialSession, open, navigate, foreground }: ShellP
                 Open Preview
               </button>
             )}
+            <button
+              className="btn term-files"
+              title="Select one checkout-relative location, like src/app.ts:42:3"
+              aria-description="Open a selected path and line relative to the configured terminal checkout"
+              disabled={!eligible || !locationSelection || opening}
+              aria-busy={opening}
+              onClick={openFile}
+            >
+              Open in Files
+            </button>
             <button
               className="btn"
               onClick={attach}
@@ -300,7 +361,7 @@ function Shell({ p, worker, initialSession, open, navigate, foreground }: ShellP
   )
 }
 
-export default function TerminalPanel({ p, panel, open, close, foreground }: DetailProps) {
+export default function TerminalPanel({ p, panel, open, close, foreground, act, snapshot }: DetailProps) {
   const [checkout, navigate] = useState<Checkout>({ worker: panel.worker || '' })
   const { worker } = checkout
   const owner = p.workers.find((w) => w.id === worker && !w.archived)
@@ -347,6 +408,8 @@ export default function TerminalPanel({ p, panel, open, close, foreground }: Det
           p={p}
           {...checkout}
           foreground={foreground}
+          act={act}
+          snapshot={snapshot}
           navigate={navigate}
           open={open}
         />

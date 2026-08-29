@@ -1,7 +1,9 @@
-import type { Panel, Project, Worker } from '../types'
+import type { DecisionRef, Panel, Project, Worker } from '../types'
+import { hasDecisionFields } from './workflowJson.mjs'
 
 export type MissionSource = { github: import('../types').GitHubRef; stepId: string }
 export type Mission = {
+  decisionRefs?: DecisionRef[]
   schedule?: import('../../server/missions/schedules.mjs').ScheduleOrigin
   source?: MissionSource
   id: string
@@ -27,9 +29,26 @@ export type Step = Vertex & {
 export type Workflow = { goal: string; steps: Step[] }
 // Only a draft can retain invalid input. Reloading it must not silently turn
 // a mistyped cap into an unlimited launch.
-export type Plan = Workflow & { source?: MissionSource; missionId: string; turnLimit?: number | string }
+export type Plan = Workflow & {
+  decisionRefs?: DecisionRef[]
+  source?: MissionSource
+  missionId: string
+  turnLimit?: number | string
+}
 export type Template = Workflow & { id: string; name: string }
 export const stageLimit = 50
+
+// Launch requirements are historical. After launch each task can be
+// reconfirmed or edited independently. Never export decision IDs or text.
+export function decisionNotice(run: Mission) {
+  if (!Array.isArray(run.decisionRefs) || !run.decisionRefs.length) return
+  const count = run.decisionRefs.length
+  return (
+    count +
+    (count === 1 ? ' decision' : ' decisions') +
+    ' required on every stage at launch. See each task in Relay for current versions.'
+  )
+}
 
 export function validTurnLimit(value: unknown): value is number | undefined {
   return (
@@ -63,7 +82,9 @@ export function newPlan(p: Project, owner?: string): Plan {
   return { missionId: crypto.randomUUID(), goal: '', steps: [blankStep(p, owner)] }
 }
 
-export function instantiate({ goal, steps }: Workflow): Plan {
+export function instantiate(workflow: Workflow): Plan {
+  const { goal, steps } = workflow
+  if (hasDecisionFields(workflow)) throw new Error('Required decisions cannot be copied into another plan.')
   const ids = new Map(steps.map((s) => [s.id, crypto.randomUUID()]))
   const map = (id: string) => ids.get(id)!
   return {
@@ -134,6 +155,7 @@ export function validWorkflow(v: Workflow) {
     Array.isArray(v.steps) &&
     v.steps.length > 0 &&
     v.steps.length <= stageLimit &&
+    !hasDecisionFields(v) &&
     v.steps.every(
       (s) =>
         validId(s?.id) &&
@@ -147,11 +169,33 @@ export function validWorkflow(v: Workflow) {
   )
 }
 
-export function readPlan(text: string): Plan | undefined {
+// Portable workflows and source-specific drafts cannot carry project pins.
+// Only the ordinary mission editor opts into restoring reviewed references.
+function validPins(refs: DecisionRef[]) {
+  return (
+    Array.isArray(refs) &&
+    refs.every(
+      (ref) =>
+        typeof ref?.id === 'string' &&
+        ref.id.trim() &&
+        Number.isSafeInteger(ref.revision) &&
+        ref.revision > 0 &&
+        Object.keys(ref).length === 2,
+    ) &&
+    new Set(refs.map((ref) => ref.id)).size === refs.length
+  )
+}
+
+export function readPlan(text: string, allowDecisions = false): Plan | undefined {
   if (!text) return
   try {
     const v = JSON.parse(text)
-    if (validId(v?.missionId) && validWorkflow(v)) return v
+    if (!validId(v?.missionId)) return
+    if (v.decisionRefs !== undefined) {
+      if (!allowDecisions || v.source || !validPins(v.decisionRefs)) return
+      if (!v.decisionRefs.length) delete v.decisionRefs
+    }
+    if (validWorkflow({ goal: v.goal, steps: v.steps })) return v
   } catch {
     /* Ignore incomplete browser data. */
   }

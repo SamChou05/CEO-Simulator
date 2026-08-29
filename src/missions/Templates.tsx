@@ -1,9 +1,10 @@
-import { useId, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
 import { BookmarkPlus, FileJson, LayoutTemplate, Trash2 } from 'lucide-react'
 import { useMissionText } from './useMissionText'
 import { draftLimit, instantiate, readTemplates, validTurnLimit, type Plan, type Template } from './plan'
 
 type Props = {
+  decisions?: ReactNode
   schedule?: (templateId?: string) => void
   project: string
   proposal: boolean
@@ -35,6 +36,7 @@ function promptFor(mode: Mode, selected?: Template) {
 }
 
 export default function Templates({
+  decisions,
   schedule,
   project,
   proposal,
@@ -47,7 +49,11 @@ export default function Templates({
   const store = useMissionText('relay:missions:templates:' + project)
   const templates = useMemo(() => readTemplates(store.text), [store.text])
   const [panel, setPanel] = useState<{ mode: Mode; plan: Plan; template?: Template }>()
-  const mode = panel?.mode
+  const pinned = !!plan.decisionRefs?.length
+  const mode = pinned ? undefined : panel?.mode
+  useEffect(() => {
+    if (pinned) setPanel(undefined)
+  }, [pinned])
   const [id, setId] = useState('')
   const [name, setName] = useState('')
   const [message, setMessage] = useState('')
@@ -74,7 +80,7 @@ export default function Templates({
     setMessage(text)
   }
   function confirm() {
-    if (stale) return
+    if (pinned || stale) return
     if ((mode !== 'delete' && !current()) || (mode !== 'clear' && !store.current())) {
       setMessage('The draft or template list changed. Check it before trying again.')
       return
@@ -136,15 +142,27 @@ export default function Templates({
           type="button"
           className="btn"
           data-workflow-json
+          disabled={pinned}
           title="Edit, import or export workflow JSON"
           onClick={editJson}
         >
           <FileJson size={15} /> JSON
         </button>
-        <button className="btn" aria-expanded={!!mode} onClick={() => show(mode ? undefined : 'browse')}>
+        <button
+          disabled={pinned}
+          className="btn"
+          aria-expanded={!!mode}
+          onClick={() => show(mode ? undefined : 'browse')}
+        >
           <LayoutTemplate size={15} /> Templates{templates.length ? ' (' + templates.length + ')' : ''}
         </button>
+        {decisions}
       </div>
+      {pinned && (
+        <p className="ms-muted ms-limit-hint">
+          Remove required decisions before using workflow JSON, templates or scheduled reviews.
+        </p>
+      )}
       <p id={limitHint} className="ms-muted ms-limit-hint" hidden={turnLimit === undefined}>
         {limitHelp}
       </p>

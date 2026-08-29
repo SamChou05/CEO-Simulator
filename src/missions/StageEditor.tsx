@@ -65,7 +65,7 @@ function Prerequisites({ steps, step, change, p }: Omit<Props, 'remove' | 'open'
       </div>
       <p className="ms-muted">
         {!step.deps.length
-          ? 'No prerequisites. This stage queues at launch.'
+          ? 'No earlier stages. This stage queues at launch.'
           : step.codeDeps.length
             ? 'Code prerequisites wait for a verified commit in the receiving checkout. Relay won’t merge changes.'
             : 'Wait for all selected results and requested reviews. Files stay in their checkout.'}

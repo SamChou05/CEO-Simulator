@@ -4,7 +4,7 @@ import { eligibleResult } from '../details/resultHandoff'
 import type { Task } from '../types'
 import { uniqueById } from './missionChoices'
 import { stageHistory, stageStatus, stageWait } from './missionReportDetails'
-import { stageLimit, type Mission, type MissionProject } from './plan'
+import { decisionNotice, stageLimit, type Mission, type MissionProject } from './plan'
 
 type Assignment = Task & { mission?: string; step?: string }
 type Stage = {
@@ -18,6 +18,7 @@ type Stage = {
 }
 export type MissionReportData = {
   started?: string
+  decisions?: string
   demo: boolean
   github?: string
   stages: Stage[]
@@ -144,11 +145,12 @@ export function buildMissionReport(
   })
   const github = !p.demo ? sourceLink(run, assignments) : undefined
   const started = timestamp(run.at)
+  const decisions = decisionNotice(run)
   // Compare potentially long responses by immutable string value. Neither the
   // internal identities nor unselected result text are part of the Markdown.
   const summary = stages.map(({ result, ...row }) => row)
-  const signature = JSON.stringify([p.id, run.id, run.at, !!p.demo, identities, github, summary])
-  return { started, demo: !!p.demo, github, stages, signature }
+  const signature = JSON.stringify([p.id, run.id, run.at, !!p.demo, identities, github, decisions, summary])
+  return { started, demo: !!p.demo, github, decisions, stages, signature }
 }
 
 export const sameReport = (a: MissionReportData, b: MissionReportData) =>
@@ -212,9 +214,10 @@ export function reportMarkdown(report: MissionReportData, options: ReportOptions
     totals.filter(Boolean).join(' · '),
   ]
   const captured = timestamp(options.captured)
-  if (started || captured || (options.github && github)) lines.push('')
+  if (started || captured || report.decisions || (options.github && github)) lines.push('')
   if (started) lines.push('- Started ' + started)
   if (captured) lines.push('- Snapshot ' + captured)
+  if (report.decisions) lines.push('- ' + report.decisions)
   if (options.github && github) lines.push('- ' + github)
   const excerpts = options.excerpts ?? []
   if (excerpts.length > excerptLimit || new Set(excerpts.map((e) => e.stage)).size !== excerpts.length)

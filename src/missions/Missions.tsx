@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { GitFork, Play, Plus, Target, X } from 'lucide-react'
 import type { DetailProps } from '../types'
+import { decisionBlocks, readableDecision } from '../../server/decision-gates.mjs'
+import { MissionDecisions } from './MissionDecisions'
 import { useMissionDraft } from './useMissionDraft'
 import { GitHubDraft, githubDraftKey } from './GitHubDraft'
 import { GitHubSource, useGitHubSource } from './GitHubSource'
@@ -82,13 +84,19 @@ function Planner({
     setReviewed(text)
     draft.setText(text)
   }, [])
+  const manual = !p.demo && !scheduled && !layoutSlot && !panel.github && !panel.proposal
   const savedPlan = useMemo(() => {
-    const saved = readPlan(draft.text)
+    const saved = readPlan(draft.text, manual)
     return saved && (layoutSlot || scheduled) ? standalonePlan(saved) : saved
-  }, [draft.text, layoutSlot, !!scheduled])
+  }, [draft.text, layoutSlot, !!scheduled, manual])
   const plan = savedPlan || empty
-  const unavailable =
-    scheduled && (!savedPlan || !savedPlan.missionId.startsWith('scheduled_'))
+  const count = plan.decisionRefs?.length ?? 0
+  const pinned = count > 0
+  const decisionChanges = pinned ? decisionBlocks({ notes: p.notes ?? [] }, plan).length : 0
+  const unreadable = !!draft.text && !savedPlan && !scheduled && !layoutSlot && !panel.github
+  const unavailable = unreadable
+    ? 'This draft cannot be read here. Check the stages and decision requirements.'
+    : scheduled && (!savedPlan || !savedPlan.missionId.startsWith('scheduled_'))
       ? 'This scheduled draft changed. Return to the review before editing.'
       : layoutSlot && !savedPlan
         ? 'This separate draft was cleared or cannot be read. Return to progress and reopen the layout.'
@@ -101,6 +109,12 @@ function Planner({
             : undefined
   const githubSource = useGitHubSource(p, panel.github, plan)
   const [selection, select] = useState('')
+  const [reviewDecisions, showDecisions] = useState(false)
+  const [discard, confirmDiscard] = useState<string>()
+  useEffect(() => {
+    if (unreadable) showDecisions(false)
+    confirmDiscard(undefined)
+  }, [draft.text, unreadable])
   const [error, setError] = useState('')
   const [unsaved, setUnsaved] = useState<string>()
   const caret = useRef<number | null>(null)
@@ -125,7 +139,7 @@ function Planner({
 
   function update(next: Plan, input?: string) {
     if (unavailable || (panel.proposal && !proposal)) return false
-    if (!draft.current()) {
+    function conflict() {
       // Keep a paste or keystroke that raced a storage event available for
       // copying. Its destination may no longer exist in the updated plan.
       if (input !== undefined) {
@@ -139,6 +153,7 @@ function Planner({
       setError('The draft changed while you were editing. Check the latest plan and try again.')
       return false
     }
+    if (!draft.current()) return conflict()
     setError('')
     // Keep the operation ID across retries. Editing an in-flight plan in
     // another tab must produce a different revision before the reply arrives.
@@ -152,8 +167,8 @@ function Planner({
         ? { ...next, missionId: crypto.randomUUID() }
         : next
     const text = JSON.stringify(revision)
+    if (!draft.setText(text)) return conflict()
     if (!changedElsewhere) setReviewed(text)
-    draft.setText(text)
     return true
   }
   function change(data: Partial<Step>) {
@@ -213,6 +228,8 @@ function Planner({
     const { missionId, goal, steps, turnLimit } = plan
     if (
       invalid ||
+      decisionChanges ||
+      reviewDecisions ||
       owners.missing ||
       owners.changed.length ||
       unavailable ||
@@ -239,6 +256,7 @@ function Planner({
         goal,
         steps,
         ...(turnLimit && { turnLimit }),
+        ...(pinned && { decisionRefs: plan.decisionRefs }),
         ...githubSource.fields,
         ...(owners.expectedOwners && { expectedOwners: owners.expectedOwners }),
         ...(proposal && { proposal: { task: proposal.task.id, id: proposal.original.id } }),
@@ -261,13 +279,15 @@ function Planner({
         p={p}
         plan={plan}
         proposal={!!panel.proposal}
-        unavailable={unavailable}
+        unavailable={
+          pinned ? 'This draft now requires decisions. Return to the plan to review them.' : unavailable
+        }
         back={() => {
           setEditingJson(false)
-          focus.current = '[data-workflow-json]'
+          focus.current = pinned ? '[data-mission-decisions]' : '[data-workflow-json]'
         }}
         apply={(next) => {
-          if (!update(next)) return false
+          if (pinned || !update(next)) return false
           setEditingJson(false)
           const missing = next.steps.find((step) => !step.worker)
           edit(missing?.id || next.steps[0].id, missing ? 'worker' : 'goal')
@@ -276,6 +296,39 @@ function Planner({
       />
     )
   }
+  if (unreadable)
+    return (
+      <div className="ms-empty">
+        <p role="alert">{unavailable}</p>
+        <label className="ms-field">
+          Copy the saved text before discarding this draft
+          <textarea readOnly value={draft.text} />
+        </label>
+        {discard === draft.text ? (
+          <div className="ms-row ms-wrap">
+            <span role="alert">Discard this draft and its decision requirements?</span>
+            <button autoFocus className="btn" onClick={() => confirmDiscard(undefined)}>
+              Keep draft
+            </button>
+            <button
+              className="btn ms-danger"
+              onClick={() => {
+                if (draft.setText('')) {
+                  confirmDiscard(undefined)
+                  setReviewed('')
+                }
+              }}
+            >
+              Confirm discard
+            </button>
+          </div>
+        ) : (
+          <button className="btn" onClick={() => confirmDiscard(draft.text)}>
+            Discard unreadable draft
+          </button>
+        )}
+      </div>
+    )
   if (unavailable && layoutSlot)
     return (
       <div className="ms-empty" ref={root}>
@@ -303,8 +356,20 @@ function Planner({
         {proposal && <ProposalOrigin p={p} open={open} task={proposal.task} draft />}
         <Templates
           project={p.id}
+          decisions={
+            manual ? (
+              <MissionDecisions
+                p={p}
+                plan={plan}
+                changes={decisionChanges}
+                update={update}
+                open={reviewDecisions}
+                show={showDecisions}
+              />
+            ) : undefined
+          }
           schedule={
-            p.demo || scheduled || panel.github || panel.proposal || layoutSlot
+            !manual || pinned
               ? undefined
               : (templateId) => open({ kind: 'missions', tab: 'schedules', source: templateId })
           }
@@ -312,7 +377,9 @@ function Planner({
           proposal={!!proposal}
           update={update}
           current={draft.current}
-          editJson={() => setEditingJson(true)}
+          editJson={() => {
+            if (!pinned && draft.current()) setEditingJson(true)
+          }}
           reset={() => {
             if (scheduled) return update(scheduled.reset())
             if (!panel.github && !layoutSlot) return update(freshPlan())
@@ -398,6 +465,7 @@ function Planner({
       <LaunchPreview
         p={p}
         proposal={panel.proposal}
+        decisions={decisionChanges ? 'stale' : pinned ? 'required' : undefined}
         turnLimit={plan.turnLimit ?? 0}
         steps={steps}
         snapshot={snapshot}
@@ -426,7 +494,9 @@ function Planner({
             <button
               className="btn primary"
               key="launch"
-              disabled={!!invalid || owners.missing || githubSource.blocked || busy || submitted}
+              disabled={
+                !!invalid || !!decisionChanges || owners.missing || githubSource.blocked || busy || submitted
+              }
               onClick={launch}
             >
               <Play size={15} /> {busy ? 'Launching…' : scheduled ? 'Review launch' : 'Launch mission'}
@@ -434,6 +504,29 @@ function Planner({
           )
         }
       >
+        {!manual && !p.demo && p.notes?.some((n) => readableDecision(n) && !n.withdrawn) && (
+          <span>To require decisions on every stage, start a regular manual plan.</span>
+        )}
+        {pinned && (
+          <>
+            {!!decisionChanges && (
+              <span className="ms-danger" role="alert">
+                A required decision changed or is unavailable.
+              </span>
+            )}
+            <button
+              type="button"
+              className="ms-link"
+              disabled={busy}
+              aria-haspopup="dialog"
+              onClick={() => showDecisions(true)}
+            >
+              {decisionChanges
+                ? 'Review required decisions'
+                : count + (count === 1 ? ' decision' : ' decisions') + ' required on every stage'}
+            </button>
+          </>
+        )}
         {proposal && submitted && (
           <p className="ms-danger" role="alert">
             This run ID is already in use. Edit the proposal draft to get a new ID.
@@ -441,7 +534,7 @@ function Planner({
         )}
         {changedElsewhere ? (
           <p className="ms-caution" role="alert">
-            The draft changed while this plan was open. Check the goal and required reviews.
+            The draft changed while this plan was open. Check the goal, decisions and required reviews.
           </p>
         ) : (
           error && (

@@ -32,6 +32,11 @@ export function reuseStageLayout(p: MissionProject, ref: RunRef): Layout {
   if (!run || !validId(run.id) || typeof p.id !== 'string' || !p.id.trim() || ref.project !== p.id)
     return unavailable('Choose a single available mission in this project.')
 
+  if (run.decisionRefs !== undefined && (!Array.isArray(run.decisionRefs) || run.decisionRefs.length))
+    return unavailable(
+      'This mission required decisions at launch. Start a new manual plan to choose current decisions.',
+    )
+
   const stages = run.steps
   if (!Array.isArray(stages) || !stages.length || stages.length > stageLimit)
     return unavailable('The saved stage list is incomplete or too large.')

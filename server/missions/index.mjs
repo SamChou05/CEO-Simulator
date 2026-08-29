@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { assignmentVersion, checkAssignmentVersion } from '../assignment-version.mjs'
+import { decisionRefs } from '../decision-gates.mjs'
 import { reviewMissionSource, validateMissionSource } from '../github/mission-source.mjs'
 import { checkReview } from '../project-notes.mjs'
 import { checkMissionOwners } from './authority.mjs'
@@ -34,6 +35,10 @@ function references(values, label) {
 function readStep(step, index) {
   const label = 'Step ' + (index + 1)
   check(step && typeof step === 'object' && !Array.isArray(step), label + ' must be an object')
+  check(
+    step.decisionRefs === undefined && step.expectedDecisionRefs === undefined,
+    label + ' cannot require decisions separately. Choose decisions for the entire mission.',
+  )
   check(
     step.delegation === undefined && step.expectedDelegates === undefined,
     label + ' cannot set automatic delegation. Use a standalone lead assignment.',
@@ -182,6 +187,7 @@ function stage(p, mission, order, coordinator) {
         },
       }),
       key: taskId(step.id),
+      decisionRefs: mission.decisionRefs,
       context: ['Mission: ' + mission.goal, step.context].filter(Boolean).join('\n\n'),
       deps: step.deps.map(taskId),
       codeDeps: step.codeDeps.map(taskId),
@@ -218,6 +224,35 @@ export function launchScheduledMission(p, a, coordinator, calls = p.calls) {
   return launch(p, a, coordinator, { review, calls })
 }
 
+// Canonicalize the reviewed IDs for the receipt without consulting mutable
+// notes. A retry must still find its original run after a decision changes.
+function missionDecisions(p, a, origin) {
+  if (a.decisionRefs === undefined) return {}
+  check(Array.isArray(a.decisionRefs), 'Decision prerequisites must be a list.')
+  if (!a.decisionRefs.length) return {}
+  check(
+    !p.demo &&
+      !origin.source &&
+      !origin.proposal &&
+      !origin.schedule &&
+      (a.project === undefined || a.project === p.id),
+    'Choose required decisions only for an ordinary manual mission in this project.',
+  )
+  const refs = Array.from(a.decisionRefs, (pin) => {
+    check(
+      pin &&
+        typeof pin === 'object' &&
+        !Array.isArray(pin) &&
+        Object.keys(pin).length === 2 &&
+        Object.hasOwn(pin, 'id') &&
+        Object.hasOwn(pin, 'revision'),
+      'Supply only a decision ID and its exact revision.',
+    )
+    return { id: pin.id, revision: pin.revision }
+  })
+  return { decisionRefs: refs }
+}
+
 function launch(p, a, coordinator, scheduled) {
   const id = identifier(a?.missionId, 'mission')
   const { goal, steps, order } = normalizePlan(a)
@@ -241,11 +276,11 @@ function launch(p, a, coordinator, scheduled) {
     origin.schedule = { id, revision, first, through }
   }
 
-  // Omit unlimited caps to keep pre-limit digests valid. Retries compare the
-  // original launch plan even if Usage has since increased the live limit.
-  const limit = turnLimit ? { turnLimit } : {}
+  // Omit unset options to preserve legacy receipts. Compare the original
+  // launch plan even if Usage has since increased the live limit.
+  const options = { ...(turnLimit && { turnLimit }), ...missionDecisions(p, a, origin) }
   const digest = createHash('sha256')
-    .update(JSON.stringify({ goal, steps, ...limit, ...origin, review: scheduled?.review }))
+    .update(JSON.stringify({ goal, steps, ...options, ...origin, review: scheduled?.review }))
     .digest('hex')
   const prior = p.missions?.find((m) => m.id === id)
   if (prior) {
@@ -266,11 +301,12 @@ function launch(p, a, coordinator, scheduled) {
     checkAssignmentVersion(pending.task, a)
     checkReview(p, pending.task)
   }
+  if (options.decisionRefs) decisionRefs(p, options.decisionRefs)
   if (!scheduled) checkMissionOwners(p, steps, a.expectedOwners, coordinator)
   const mission = {
     id,
     goal,
-    ...limit,
+    ...options,
     ...origin,
     digest,
     at: Date.now(),
