@@ -166,6 +166,66 @@ test('local GitHub tracking in an offline browser', async (t) => {
     return t.skip('Install Playwright Chromium for browser tests')
   }
   t.after(() => browser.close())
+  await t.test(
+    'an entire linked mission can finish during confirmation without a direct task link',
+    async (t) => {
+      const { page, render, button, press, mark, source, delayedRefresh } = await fixture(t, browser)
+      await press(/Private pull request/)
+      await press('Track locally')
+      await button('Stop tracking').waitFor()
+      source.items = [issue, { ...pr, checksState: 'FAILURE' }]
+      await press('Refresh from GitHub')
+      await mark.waitFor()
+      const run = (id, repo) => ({
+        id,
+        at: 1,
+        goal: 'Verify the fix',
+        source: { github: { repo, kind: 'pr', number: 42 }, stepId: 'check' },
+        steps: [{ id: 'check', task: id + '-check' }],
+      })
+      const stage = (mission, status) => ({
+        id: mission + '-check',
+        title: 'Verify',
+        worker: 'one',
+        mission,
+        step: 'check',
+        status,
+        github: null,
+        at: 1,
+      })
+      const foreign = run('other', 'fork/picker')
+      const fork = stage('other', 'completed')
+      await render({ missions: [foreign], tasks: [fork] })
+      await page.evaluate(() => new Promise(requestAnimationFrame))
+      assert.ok(await mark.isEnabled())
+      await press('Review follow-up')
+      const release = await delayedRefresh('Refresh & draft')
+      const missions = [run('linked', repo), foreign]
+      // The source link on the stage was removed. The immutable mission
+      // source still identifies the run, including after its last stage finishes.
+      await render({ missions, tasks: [stage('linked', 'working'), fork] })
+      await render({ missions, tasks: [stage('linked', 'completed'), fork] })
+      await release()
+      await button('Stop tracking').waitFor()
+      assert.equal(
+        await page.evaluate(() => window.drafts.length),
+        0,
+        'A stale confirmation must not open a draft',
+      )
+      assert.ok(await mark.isDisabled())
+      assert.equal(await page.getByRole('region', { name: 'Related tasks' }).count(), 0)
+      const runs = page.getByRole('region', { name: 'Related missions' })
+      assert.equal(await runs.getByRole('button').count(), 1)
+      assert.match(await runs.innerText(), /Run 2/)
+      await press('Refresh checks')
+      await mark.waitFor()
+      assert.ok(await mark.isEnabled())
+      await press('Review follow-up')
+      await press('Refresh & draft')
+      await page.waitForFunction(() => window.drafts.length === 1)
+    },
+  )
+
   await t.test('returning to the list restores focus before the next search edit', async (t) => {
     const { page, button, press } = await fixture(t, browser)
     const search = page.getByLabel('Search GitHub items')

@@ -2,7 +2,6 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { Check, ClipboardList, Pencil, RotateCw, Trash2, X } from 'lucide-react'
 import type { DetailProps, Project, Worker } from '../types'
 import {
-  captureTaskReceipt,
   earlierTasks,
   recordedRun,
   resolveRetest,
@@ -12,6 +11,8 @@ import {
 } from './taskReceipt'
 import { checkLimit, taskLinks, type ReproCheck, type useReproChecks } from './repro'
 import { Comparison, ScreenshotPicker, useSelection } from './Screenshots'
+import { actionKey } from './linkedRetests'
+import { ShelfFilters, ShelfFix, shelfRows, type ShelfFilter, type ShelfRow } from './RetestShelf'
 import { sameCheck, useCheckActions } from './useCheckActions'
 import './checks.css'
 
@@ -419,9 +420,9 @@ export function CheckObservations({
   )
 }
 
-function CheckDetails({ p, check, open }: Pick<Props, 'p' | 'open'> & { check: ReproCheck }) {
+function CheckDetails({ p, row, open }: Pick<Props, 'p' | 'open'> & { row: ShelfRow }) {
   const [expanded, setExpanded] = useState(false)
-  const task = unique(p.tasks, check.taskId)
+  const { check, task, link } = row
   const earlier = earlierTasks(p, check)
   const run = recordedRun(p, check)
   const images = Number(!!check.before) + Number(!!check.result?.image)
@@ -433,10 +434,12 @@ function CheckDetails({ p, check, open }: Pick<Props, 'p' | 'open'> & { check: R
       </summary>
       <CheckObservations p={p} check={check} expanded={expanded} />
       {check.taskId && !task && <p>Current task unavailable · {check.taskId}</p>}
-      {task && (
+      {expanded && link?.status === 'due' && link.target && <RetestTarget p={p} receipt={link.target} />}
+      {task && link && (
         <div className="pv-target">
           <strong>Current feedback task</strong>
           <button
+            key={task.id}
             className="pv-text-button"
             title={'Task ' + task.id}
             onClick={() => open({ kind: 'task', id: task.id })}
@@ -445,6 +448,12 @@ function CheckDetails({ p, check, open }: Pick<Props, 'p' | 'open'> & { check: R
           </button>
           <span>Created {new Date(task.at).toLocaleString()}</span>
           <span>Assigned to {unique(p.workers, task.worker)?.name || 'unavailable agent'}</span>
+          {link.target && (
+            <span>
+              Latest attempt · <bdi>{link.target.attempt}</bdi>
+            </span>
+          )}
+          {link.conflict && <span>{link.conflict}</span>}
         </div>
       )}
       {earlier.length > 0 && (
@@ -478,40 +487,76 @@ function CheckList({
   open,
   actions,
   reveal,
+  filter,
+  setFilter,
 }: Pick<Props, 'store' | 'show' | 'p' | 'open'> & {
   actions: ReturnType<typeof useCheckActions>
   reveal?: string
+  filter: ShelfFilter
+  setFilter: (value: ShelfFilter) => void
 }) {
   const [deleting, setDeleting] = useState<ReproCheck>()
-  // The list remounts after a retest. Labels and URLs need not be unique.
+  const list = useRef<HTMLDivElement>(null)
+  const stale = !store.current()
+  const rows = shelfRows(p, store.checks, stale)
+  const linked = !stale && rows.all.some(({ check }) => check.taskId)
+  const active = linked ? filter : 'all'
+  const follow: Props['open'] = (panel) => {
+    if (actions.canOpen()) open(panel)
+  }
+  // A saved verdict can move a row out of the active filter. Reveal it
+  // once by ID without overriding any later filter choices.
+  const [returning, setReturning] = useState(reveal)
   const returned = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
+    // Saving makes the pane inert until its write lock has released.
+    if (!returning || actions.pending) return
+    if (!returned.current && active !== 'all') return setFilter('all')
+    returned.current?.focus({ preventScroll: true })
     returned.current?.scrollIntoView({ block: 'center' })
-  }, [reveal])
+    setReturning(undefined)
+  }, [returning, active, setFilter, actions.pending])
   return (
-    <div className="pv-notes">
+    <div className="pv-notes" ref={list}>
       <h3>Reproduction checks</h3>
-      <p>
-        {store.checks.length
-          ? 'Manual results stay in this browser.'
-          : 'Save a check from an annotation to retest it later.'}
-      </p>
-      {store.checks.map((check) => {
+      {stale ? (
+        <p role="status">Saved checks changed. Copy your local notes before reloading.</p>
+      ) : store.checks.length ? (
+        <p>
+          {store.temporary ? 'Manual results in this tab only.' : 'Manual results stay in this browser.'}
+          {linked && ' Due and Failed show checks for the latest linked attempt.'}
+        </p>
+      ) : (
+        <p>Save a check from an annotation to retest it later.</p>
+      )}
+      {linked && (
+        <ShelfFilters
+          rows={rows}
+          active={active}
+          choose={(value) => {
+            setDeleting(undefined)
+            setFilter(value)
+            list.current?.scrollTo(0, 0)
+          }}
+        />
+      )}
+      {rows[active].map((row) => {
+        const { check, task, link, historical, verdict } = row
         const { id, annotation, result } = check
-        const historical = !!result && taskReceiptState(p, check, result.receipt) === 'historical'
         // A check remembers the original selection. A submitted or moved
         // assignment follows its actual owner, including after a restart.
-        const recipient = check.taskId ? unique(p.tasks, check.taskId)?.worker : check.worker
+        const recipient = check.taskId ? task?.worker : check.worker
         const agent = unique(p.workers, recipient)
         const owner = agent?.archived ? undefined : agent
         const replace = !owner && !!check.taskId && p.workers.some((agent) => !agent.archived)
         return (
-          <div key={id} className="pv-check" ref={id === reveal ? returned : undefined}>
+          <div key={id} className="pv-check">
             <div className="pv-row">
               <strong>{annotation.label}</strong>
               <button
                 className="icon-btn"
                 title="Edit check"
+                disabled={stale}
                 aria-label={'Edit check ' + annotation.label}
                 onClick={() => show({ kind: 'edit', check })}
               >
@@ -520,6 +565,7 @@ function CheckList({
               <button
                 className="icon-btn"
                 title="Delete check"
+                disabled={stale}
                 aria-label={'Delete check ' + annotation.label}
                 onClick={() => setDeleting(check)}
               >
@@ -538,18 +584,16 @@ function CheckList({
               </div>
             ) : (
               <>
-                <div className="pv-check-meta">
-                  <span data-result={historical ? undefined : result?.status}>
-                    {historical && 'Previous · '}
-                    {result ? (result.status === 'pass' ? 'Passed' : 'Failed') : 'Not retested'}
-                  </span>
+                <div className="pv-check-meta" tabIndex={-1} ref={id === returning ? returned : undefined}>
+                  <span data-result={historical ? undefined : result?.status}>{verdict}</span>
                   <span>
                     {annotation.viewport.name} · {historical && owner && 'Draft for '}
                     {owner?.name || 'Unassigned'}
                   </span>
                 </div>
-                <CheckDetails p={p} check={check} open={open} />
-                {owner && check.taskId && <p>New feedback creates a separate assignment for {owner.name}.</p>}
+                {task && link && <ShelfFix p={p} task={task} link={link} open={follow} />}
+                {check.taskId && !task && <p>Linked task unavailable.</p>}
+                <CheckDetails p={p} row={row} open={follow} />
                 {!owner && (
                   <p>
                     {replace
@@ -561,9 +605,14 @@ function CheckList({
                 )}
                 <div className="pv-row">
                   <button
+                    key={link && actionKey(link)}
+                    disabled={stale}
                     className="btn"
                     aria-label={'Retest ' + annotation.label}
-                    onClick={() => show({ kind: 'confirm', check, receipt: captureTaskReceipt(p, check) })}
+                    onClick={() =>
+                      actions.canOpen() &&
+                      show({ kind: 'confirm', check, receipt: link?.target ?? undefined })
+                    }
                   >
                     <RotateCw size={14} />
                     Retest
@@ -571,13 +620,14 @@ function CheckList({
                   <button
                     className="pv-text-button"
                     aria-label={'Draft feedback for ' + annotation.label}
-                    disabled={!owner && !replace}
-                    onClick={() => open(actions.draft(check, owner?.id || ''))}
+                    disabled={stale || (!owner && !replace)}
+                    onClick={() => follow(actions.draft(check, owner?.id || ''))}
                   >
                     <ClipboardList size={14} />
                     Draft feedback
                   </button>
                 </div>
+                {owner && check.taskId && <p>New feedback creates a separate assignment for {owner.name}.</p>}
               </>
             )}
           </div>
@@ -589,10 +639,14 @@ function CheckList({
 
 export function CheckPane(props: Props) {
   const { store, view, cancel, show, start, p } = props
+  const [filter, setFilter] = useState<ShelfFilter>('all')
   const actions = useCheckActions(p, store, view, show)
   const { save, warning, pending } = actions
   function content() {
-    if (view.kind === 'checks') return <CheckList {...props} actions={actions} reveal={view.reveal} />
+    if (view.kind === 'checks')
+      return (
+        <CheckList {...props} actions={actions} reveal={view.reveal} filter={filter} setFilter={setFilter} />
+      )
     const { check, expired } = view
     const back = expired ? () => show({ kind: 'checks', reveal: check.id }) : cancel
     if (view.kind === 'confirm' || (view.kind === 'create' && check.annotation.url !== props.url)) {

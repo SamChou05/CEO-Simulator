@@ -256,6 +256,7 @@ test('GitHub workflows use the verified item, a single stage and the reviewed sc
     assert.deepEqual(check.evidence, { kind: 'github', text: url, edited: false })
     assert.ok(!JSON.stringify([first, second, launches, p.tasks]).includes(remoteText))
     await a.click('Open GitHub item')
+    await a.button('Back to mission').waitFor()
     assert.equal(await a.modal.getByRole('link', { name: 'Open on GitHub' }).getAttribute('href'), url)
     assert.deepEqual(
       actions.filter((a) => a.type === 'githubDetail').map((a) => a.number),
@@ -380,6 +381,92 @@ test('GitHub workflows use the verified item, a single stage and the reviewed sc
       assert.equal(pending().length, 2)
     },
   )
+
+  await t.test('a tracked PR accounts for the later stages of each repeated workflow', async (t) => {
+    const { tab, p, relay, repository, actions, starts } = await fixture(t, browser, output)
+    const oid = 'e'.repeat(40)
+    repository.pullRequest = {
+      ...pullRequest,
+      headRefOid: oid,
+      commits: { nodes: [{ commit: { oid, statusCheckRollup: { state: 'FAILURE' } } }] },
+    }
+    async function complete(worker) {
+      const agent = p.workers.find((w) => w.id === worker)
+      await relay.finish(p, agent, { id: agent.run.turn, status: 'completed' })
+      await flush()
+    }
+    // Two real launches from the same saved template. Both source stages
+    // finish, but the second verification stage still has work in flight.
+    for (let i = 0; i < 2; i++) {
+      p.paused = true
+      const author = await tab()
+      await author.quick(github)
+      await author.plan(pullRequest)
+      await author.prepare(1)
+      await author.launch.click()
+      await author.button('Open GitHub item').waitFor()
+      p.paused = false
+      relay.pump(p)
+      await flush()
+      await complete('ari')
+      if (!i) await complete('bea')
+      await author.page.close()
+    }
+    assert.equal(p.missions.length, 2)
+    const [newer, older] = p.missions
+    assert.deepEqual(
+      p.tasks.filter((task) => task.github).map((task) => task.status),
+      ['completed', 'completed'],
+    )
+    const viewer = await tab()
+    await viewer.quick(github)
+    await viewer.modal.getByText(pullRequest.title, { exact: true }).click()
+    await viewer.click('Track locally')
+    const mark = viewer.button('Mark reviewed')
+    await mark.waitFor()
+    assert.ok(await mark.isEnabled())
+    const before = await viewer.modal.innerText()
+    const count = actions.length
+    await viewer.click('Draft task')
+    const pending = viewer.modal.getByRole('list', { name: 'Linked GitHub work' })
+    assert.match(await pending.innerText(), /Run 2 · Verify keyboard navigation/)
+    assert.match(await pending.innerText(), /Verify the shortcut/)
+    await viewer.click('Back')
+    await mark.waitFor()
+    await complete('bea')
+    await viewer.publish()
+    const stale = viewer.modal.getByRole('status').filter({ hasText: /linked mission stage completed/i })
+    await stale.waitFor()
+    assert.match(await stale.innerText(), /Run 2 · Verify keyboard navigation/)
+    assert.ok(await mark.isDisabled(), 'The read predates completion of the second run’s verification')
+    assert.equal(actions.length, count)
+    assert.match(before, /Run 2 · Verify keyboard navigation/)
+    assert.match(before, /1 unfinished/)
+    await viewer.click('Refresh checks')
+    await viewer.button('Stop tracking').waitFor()
+    assert.ok(await mark.isEnabled())
+    const runs = viewer.modal.getByRole('region', { name: 'Related missions' })
+    const tasks = viewer.modal.getByRole('region', { name: 'Related tasks' })
+    assert.equal(await runs.getByRole('button').count(), 2)
+    assert.equal(await tasks.getByRole('button').count(), 2)
+    assert.doesNotMatch(await tasks.innerText(), /Verify the shortcut/)
+    assert.doesNotMatch(await runs.innerText(), /unfinished/)
+    assert.equal(actions.length, count + 1)
+    assert.equal(actions.at(-1).type, 'githubDetail')
+    await viewer.page.setViewportSize({ width: 390, height: 844 })
+    for (const [i, run] of [older, newer].entries()) {
+      const name = new RegExp('Run ' + (i + 1) + ' · Verify keyboard navigation')
+      assert.equal(await tasks.getByRole('button', { name }).count(), 1)
+      assert.ok(await runs.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+      await runs.getByRole('button', { name }).press('Enter')
+      const selected = viewer.modal.getByRole('combobox', { name: 'Mission', exact: true })
+      assert.equal(await selected.inputValue(), run.id)
+      await viewer.page.keyboard.press('Escape')
+      await mark.waitFor()
+    }
+    assert.equal(actions.length, count + 1)
+    assert.equal(starts.length, 4)
+  })
 
   await t.test('an open follow-up retains its reference but flags a newer tracked PR head', async (t) => {
     const { tab, p, repository, actions } = await fixture(t, browser, output, false, ['task'])

@@ -88,11 +88,32 @@ export function waitForChildren(p, t) {
 
 // A successful lead turn can end waiting on a question before it links
 // its children. When all reports are ready the answer can resume review.
-// Never delay an answer for pending work or repurpose an explicit retry.
-export function includeReadyReports(p, t) {
-  if (!t.peer || t.attempts?.at(-1)?.status !== 'completed') return
+export function includeReadyReports(p, t, answer) {
+  if (!t?.peer || answer?.resume !== t.id || answer.to !== t.worker) return
   const children = unlinkedChildren(p, t)
-  if (children.length && children.every(terminal)) linkReports(t, children)
+  if (!children.length || !children.every(terminal)) return
+
+  // A failed bind or interrupted reservation can be newer than the
+  // successful turn that asked. Only that exact question can establish
+  // review authority across retries. A failed asking turn stays resumable.
+  if (t.attempts?.at(-1)?.status !== 'completed') {
+    const question = p.messages.find(
+      (m) =>
+        m.id === answer.replyTo &&
+        m.kind === 'question' &&
+        m.task === t.id &&
+        m.from === t.worker &&
+        m.to === answer.from &&
+        m.state === 'acted',
+    )
+    const attempt = question?.senderAttempt
+    if (
+      !attempt ||
+      !t.attempts?.some((a) => a.id === attempt && a.worker === t.worker && a.status === 'completed')
+    )
+      return
+  }
+  linkReports(t, children)
 }
 
 export function schedule(p, tasks = p.tasks) {

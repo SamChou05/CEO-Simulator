@@ -67,12 +67,17 @@ export function assignmentState(p, ref, versionOf = (task) => task.assignmentVer
       return revision ? [task.id, task.worker, revision] : [task.id, task.worker]
     })
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-  const { activeMissions, staleMissions, stages, runs } = linkedMissions(p, ref, tasks, versionOf)
+  const { activeMissions, staleMissions, stages, runs, relatedRuns } = linkedMissions(
+    p,
+    ref,
+    tasks,
+    versionOf,
+  )
   // Preserve the existing task token for items with no outstanding missions.
   const key = [p.id, repo, ref.kind, ref.number, assignments]
   const directScope = JSON.stringify(key)
   const scope = runs.length ? JSON.stringify([...key, runs]) : directScope
-  return { tasks, unfinished, activeMissions, staleMissions, stages, scope, directScope, runs }
+  return { tasks, unfinished, activeMissions, staleMissions, stages, scope, directScope, runs, relatedRuns }
 }
 
 /** @typedef {{ id: string, goal: string, unfinished: number, unavailable: number }} MissionSummary */
@@ -101,7 +106,11 @@ function linkedMissions(project, github, linked, versionOf) {
   /** @type {Map<string, StageTask>} */
   const stages = new Map()
 
-  if (!project.missions?.length) return { activeMissions, staleMissions, stages, runs }
+  // Preserve the same stage validation for historical comparisons without
+  // putting completed stages in the duplicate-assignment token.
+  /** @type {Map<string, { assignments: StageTask[], unavailable: number }>} */
+  const relatedRuns = new Map()
+  if (!project.missions?.length) return { activeMissions, staleMissions, stages, runs, relatedRuns }
   const linkedIds = new Set(linked.map((t) => t.id))
   const tasks = new Map(project.tasks.map((t) => [t.id, t]))
   for (const mission of project.missions) {
@@ -122,6 +131,8 @@ function linkedMissions(project, github, linked, versionOf) {
 
     let matches = saved !== undefined
     let unavailable = 0
+    /** @type {StageTask[]} */
+    const assignments = []
     /** @type {PendingTask[]} */
     const pending = []
     // A partial snapshot may have lost the entire source stage, including its task ID.
@@ -140,13 +151,16 @@ function linkedMissions(project, github, linked, versionOf) {
         pending.push([step?.task ?? '', null])
         continue
       }
+      assignments.push(task)
       if (linkedIds.has(task.id)) matches = true
       if (task.status !== 'completed' && task.status !== 'cancelled') {
         const version = versionOf(task)
         pending.push(version ? [task.id, task.worker, version] : [task.id, task.worker])
       }
     }
-    if (!matches || !pending.length) continue
+    if (!matches) continue
+    relatedRuns.set(id, { assignments, unavailable })
+    if (!pending.length) continue
     for (const [key, worker] of pending) {
       const stage = worker && tasks.get(key)
       if (stage && !linkedIds.has(key)) stages.set(key, stage)
@@ -156,5 +170,5 @@ function linkedMissions(project, github, linked, versionOf) {
     else staleMissions.push(summary)
     runs.push([id, pending.sort(byId)])
   }
-  return { activeMissions, staleMissions, stages, runs: runs.sort(byId) }
+  return { activeMissions, staleMissions, stages, runs: runs.sort(byId), relatedRuns }
 }

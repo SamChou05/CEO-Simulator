@@ -100,6 +100,7 @@ async function harness() {
       import { flushSync } from 'react-dom'
       import { Details } from './src/Details'
       import Preview from './src/preview/Preview'
+      import { captureTaskReceipt } from './src/preview/taskReceipt'
       import './src/style.css'
       import './src/workspace.css'
       import './src/themes.css'
@@ -120,6 +121,11 @@ async function harness() {
         p = project
         if (id) panel = { kind: 'task', id }
         flushSync(render)
+      }
+      window.receipt = captureTaskReceipt
+      window.preview = project => {
+        panel = {kind:'preview'}
+        window.snapshot(project)
       }
     `,
     },
@@ -149,8 +155,12 @@ test('task details → manual Preview retest', async (t) => {
   t.after(() => browser.close())
   const html = await harness()
 
-  async function setup(t) {
-    const context = await browser.newContext({ offline: true, viewport: { width: 1366, height: 850 } })
+  async function setup(t, phone = false) {
+    const context = await browser.newContext({
+      offline: true,
+      hasTouch: phone,
+      viewport: phone ? { width: 320, height: 568 } : { width: 1366, height: 850 },
+    })
     context.setDefaultTimeout(5000)
     const errors = []
     const visits = []
@@ -225,8 +235,193 @@ test('task details → manual Preview retest', async (t) => {
       })
       await page.getByAltText('Selected screenshot', { exact: true }).waitFor()
     }
-    return { page, button, snapshot, read, consent, load, attach, visits }
+    async function shelf(p, rows) {
+      await page.evaluate(
+        ([p, key, rows, phone]) => {
+          if (phone) document.documentElement.dataset.theme = 'dark'
+          localStorage.setItem(key, JSON.stringify(rows))
+          window.preview(p)
+        },
+        [p, key, rows, phone],
+      )
+      await button('Checks').click()
+    }
+    async function observed(p, row, status) {
+      const receipt = await page.evaluate(([p, row]) => window.receipt(p, row), [p, row])
+      assert.ok(receipt)
+      return { ...row, result: { status, actual: 'Observed ' + status, at: 8000, receipt } }
+    }
+    return { page, button, snapshot, read, consent, load, attach, visits, shelf, observed }
   }
+
+  await t.test(
+    'phone shelf separates current linked verdicts and reveals the saved row after retesting',
+    async (t) => {
+      const { page, button, read, visits, load, shelf, observed } = await setup(t, true)
+      const current = withTask(retry)
+      const prior = await observed(withTask(task), check, 'pass')
+      const failed = await observed(current, { ...check, id: 'same-label' }, 'fail')
+      const passed = await observed(current, { ...check, id: 'finished' }, 'pass')
+      const manual = {
+        ...decoy,
+        id: 'local',
+        result: { status: 'fail', at: 7000, actual: 'Unlinked' },
+      }
+      delete manual.taskId
+      const rows = [manual, passed, decoy, failed, prior]
+      await shelf(current, rows)
+      const list = page.getByRole('region', { name: 'Saved checks' })
+      const items = list.locator('.pv-check')
+      assert.equal(await button('All 5').getAttribute('aria-pressed'), 'true')
+      await button('Failed 1').tap()
+      assert.equal(await items.count(), 1)
+      await button('Due 1').tap()
+      assert.equal(await items.count(), 1)
+      assert.match(await items.innerText(), /Attempt 2 · blue · \/fixture\/blue/)
+      assert.match(await items.innerText(), /Previous · Passed · Attempt 1/)
+      assert.equal(await list.locator('[data-result]').count(), 0)
+      assert.ok(await list.evaluate((el) => el.scrollWidth <= el.clientWidth))
+      const onScreen = (element) =>
+        element.evaluate((el) => {
+          const r = el.getBoundingClientRect()
+          return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+        })
+      assert.ok(await onScreen(button('Retest Total')))
+      await button('Retest Total').tap()
+      await page.getByText('Bo · Turn next-turn').waitFor()
+      await button('Cancel').tap()
+      assert.equal(await button('Due 1').getAttribute('aria-pressed'), 'true')
+      await button('Retest Total').tap()
+      assert.deepEqual(visits, [])
+      assert.deepEqual(await read(), rows)
+      await load()
+      await button('Fail').tap()
+      await button('Failed 2').waitFor()
+      assert.equal(await button('All 5').getAttribute('aria-pressed'), 'true')
+      const meta = items.last().locator('.pv-check-meta')
+      await meta.locator('[data-result=fail]').waitFor()
+      assert.ok(await onScreen(meta))
+      assert.ok(await meta.evaluate((el) => el === document.activeElement))
+      const stored = await read()
+      assert.deepEqual(stored.slice(0, -1), rows.slice(0, -1))
+      assert.equal(stored.at(-1).result.receipt.attempt, 'next-attempt')
+      await button('Due 0').tap()
+      await list.getByText(/No due checks match/).waitFor()
+      await button('Failed 2').tap()
+      assert.equal(await items.count(), 2)
+      await page.evaluate((p) => window.snapshot(p), {
+        ...current,
+        workers: project.workers.map((w) => ({ ...w, branch: 'changed' })),
+      })
+      await list.getByText(/No failed retests for current attempts/).waitFor()
+      await button('All 5').tap()
+      await items.last().getByText('Checkout mismatch').waitFor()
+      await items.last().locator('summary').tap()
+      assert.match(await items.last().innerText(), /Attempt branch “blue”.*“changed”/)
+      assert.equal(await items.last().locator('[data-result]').count(), 0)
+      assert.deepEqual(visits, [url])
+    },
+  )
+
+  await t.test(
+    'a temporary pass stays inspectable but loses its actions on a conflicting tab edit',
+    async (t) => {
+      const { page, button, visits, shelf, load } = await setup(t)
+      await shelf(withTask(task), [check])
+      await button('Retest Total').click()
+      await load()
+      await page.getByLabel('Retest notes').fill('Local only observation')
+      await page.evaluate((key) => {
+        const set = Storage.prototype.setItem
+        Storage.prototype.setItem = function (name, value) {
+          if (name === key) throw new DOMException('Full', 'QuotaExceededError')
+          set.call(this, name, value)
+        }
+      }, key)
+      await button('Pass').click()
+      await page.getByText(/Manual results in this tab only/).waitFor()
+      await page.locator('[data-result=pass]').waitFor()
+      const peer = await page.context().newPage()
+      await peer.goto(relay)
+      await peer.evaluate(([key, row]) => localStorage.setItem(key, JSON.stringify([row])), [key, decoy])
+      await peer.close()
+      await page.getByText(/Saved checks changed/).waitFor()
+      assert.equal(await page.locator('[data-result]').count(), 0)
+      assert.equal(await page.getByRole('group', { name: 'Filter saved checks' }).count(), 0)
+      assert.equal(await button('Open task · ' + task.title).count(), 0)
+      assert.equal(await button('Retest Total').isDisabled(), true)
+      await page.getByText('Steps and results').click()
+      await page.getByText(/Local only observation/).waitFor()
+      assert.deepEqual(visits, [url])
+    },
+  )
+
+  await t.test(
+    'the shelf routes the selected check to its live review, then to the accepted task',
+    async (t) => {
+      const { page, button, visits, shelf, observed } = await setup(t)
+      const issue = {
+        id: 'review',
+        task: task.id,
+        worker: task.worker,
+        result: task.result,
+        kind: 'review',
+        title: 'Review',
+        at: 4000,
+      }
+      const pending = { ...withTask({ ...task, status: 'blocked' }), issues: [issue] }
+      const failed = await observed(pending, check, 'fail')
+      const rows = [{ ...check, id: 'due' }, failed]
+      await shelf(pending, rows)
+      await button('Failed 1').press('Enter')
+      const review = button('Open review · ' + task.title)
+      await review.focus()
+      await page.keyboard.down('Space')
+      await page.evaluate((p) => window.snapshot(p), { ...pending, issues: [{ ...issue, id: 'other' }] })
+      await button('Failed 0').waitFor()
+      await page.keyboard.up('Space')
+      assert.equal(await page.evaluate(() => window.opened), undefined)
+      await page.evaluate((p) => window.snapshot(p), pending)
+      await review.press('Enter')
+      assert.deepEqual(await page.evaluate(() => window.opened), {
+        kind: 'issue',
+        id: issue.id,
+        task: task.id,
+        target: check.id,
+      })
+      await page.locator('summary').filter({ hasText: 'Preview evidence' }).click()
+      assert.equal(await page.getByRole('combobox', { name: 'Preview check' }).inputValue(), check.id)
+      await page.getByText('Manual fail · Matches the recorded attempt').waitFor()
+
+      const accepted = {
+        ...withTask(task),
+        issues: [{ ...issue, closed: 'Accept result', acceptance: { attempt: attempt.id, at: 9000 } }],
+      }
+      await shelf(accepted, rows)
+      await button('Failed 1').press('Enter')
+      assert.equal(await review.count(), 0)
+      await button('Open task · ' + task.title).press('Enter')
+      assert.deepEqual(await page.evaluate(() => window.opened), { kind: 'task', id: task.id })
+      assert.deepEqual(visits, [])
+    },
+  )
+
+  await t.test('a relink before the storage event cannot open the obsolete task', async (t) => {
+    const { page, button, visits, shelf } = await setup(t)
+    await shelf(withTask(task), [check])
+    await page.evaluate(
+      ([key, row]) => {
+        window.addEventListener('click', () => localStorage.setItem(key, JSON.stringify([row])), {
+          once: true,
+          capture: true,
+        })
+      },
+      [key, { ...check, taskId: 'reassigned' }],
+    )
+    await button('Open task · ' + task.title).click()
+    assert.equal(await page.evaluate(() => window.opened), undefined)
+    assert.deepEqual(visits, [])
+  })
 
   await t.test(
     'only the linked check receives the receipt and image, which survive a later run',
