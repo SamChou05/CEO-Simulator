@@ -1,0 +1,13 @@
+.rd .rd-unsent summary,
+.rd .rd-unsent .rd-link {
+  min-height: 28px;
+}
+.rd .rd-unsent .rd-unsent-goal {
+  max-height: 6em;
+  overflow: auto;
+  user-select: text;
+}
+.rd .rd-unsent .rd-callout {
+  padding: 8px 10px;
+  font-size: 12px;
+}

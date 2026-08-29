@@ -64,7 +64,7 @@ export function TaskPanel() {
   const excerpt = !!(panel.file && panel.contextDraft && !draft && parentPanel?.kind !== 'git')
   // Keep one draft for both the assignee selector and the form. Edit
   // reloads the current assignment once, then live updates leave it intact.
-  const form = useTaskDraft(parentPanel, panel, {
+  const form = useTaskDraft(parentPanel, panel, p, {
     worker: panel.previewCheck
       ? panel.worker || ''
       : t?.worker || panel.worker || copy?.worker || people[0]?.id || '',

@@ -24,6 +24,7 @@ import { OpenWorker, ThreadList, DelegationNotice } from './AgentRows'
 import { ReferenceEditor, referenceError } from './Reference'
 import { useFindingPicker, useFindingStatus } from './FindingReference'
 import { prerequisiteChoices } from './prerequisites'
+import { UnsentTasks } from './UnsentTasks'
 import { useIncomingLink } from './IncomingContext'
 import { usePanel } from './context'
 import { submit, value, Head, Footer } from './Panel'
@@ -258,6 +259,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
         </div>
       ) : !people.length ? (
         <div className="rd-body">
+          <UnsentTasks recovery={form.recovery} />
           <p>
             {checkout
               ? 'Add an agent in the shared checkout to work on this file.'
@@ -320,6 +322,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                   This assignment is no longer available to edit. Your draft is still here.
                 </p>
               )}
+              <UnsentTasks recovery={form.recovery} />
               <TaskTemplates
                 key={'templates:' + form.assignmentVersion}
                 project={p.id}

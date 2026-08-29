@@ -1613,3 +1613,154 @@ test('Connections inspects the real blocking task, its review, and outstanding d
   }
   assert.deepEqual(errors, [])
 })
+
+test('Office previews reported turns separately from safe thread history and opens only the chosen activity', async (t) => {
+  const app = await fixture(t, { offline: true, hasTouch: true, reducedMotion: 'reduce' })
+  if (!app) return
+  const { page, render, errors } = app
+  const button = (name) => page.getByRole('button', { name, exact: true })
+  const dialog = page.getByRole('dialog', { name: 'Agent activity' })
+  const select = dialog.getByRole('combobox')
+  const phase = dialog.getByRole('status')
+  const focused = (el) => el.evaluate((node) => node === document.activeElement)
+  const actions = () => page.evaluate(() => window.actions.splice(0))
+  const worker = button('Open Atlas · Engineer')
+  const preview = button('Activity for Atlas')
+  const toolbar = button('Agent activity')
+  const open = button('Open thread activity')
+  const old = Date.UTC(2024, 0, 1)
+  for (const width of [1440, 390, 320]) {
+    const p = project('Room' + width, 15)
+    await page.setViewportSize({ width, height: width === 320 ? 568 : 844 })
+    const w = p.workers[0]
+    const run = { turn: 'turn', task: 't0' }
+    w.run = run
+    p.workers[10].run = { turn: 'other', task: 't10' }
+    Object.assign(p.issues[0], { kind: 'permission', task: 't10' })
+    const log = (kind, text, n) => ({
+      worker: w.id,
+      id: 'event' + n,
+      kind,
+      text,
+      at: old + n,
+      ref: 'secret-id',
+      detail: 'secret payload',
+    })
+    p.events = [
+      log('command', 'Running command', 1),
+      log('file', 'File change completed', 2),
+      log('command', 'secret command', 3),
+      log('reply', 'secret reply', 4),
+      log('task', 'secret prompt', 5),
+      log('tool', 'secret tool', 6),
+      { ...log('command', 'Command failed', 7), worker: 'w1' },
+      log('command', 'Command declined', 1e19),
+    ]
+    await render(p)
+    assert.ok(
+      await page.evaluate(
+        () =>
+          document.querySelector('.zoom').getBoundingClientRect().right <
+          document.querySelector('.layers').getBoundingClientRect().left,
+      ),
+    )
+    assert.equal(await page.locator('.desk-pulse').count(), 1)
+    assert.equal(await worker.getAttribute('aria-keyshortcuts'), 'A')
+    await worker.focus()
+    await page.keyboard.press('a')
+    assert.ok(await focused(select))
+    assert.equal(await select.inputValue(), w.id)
+    assert.equal(await phase.innerText(), 'Assignment turn active')
+    assert.equal(await dialog.locator('time').count(), 4)
+    assert.equal(
+      await dialog.locator('time').last().getAttribute('datetime'),
+      new Date(old + 1).toISOString(),
+    )
+    assert.match(await dialog.innerText(), /Command event/)
+    assert.match(await dialog.innerText(), /File edit completed/)
+    assert.doesNotMatch(await dialog.innerHTML(), /secret|Command failed|Command declined/)
+    assert.ok(
+      await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight),
+    )
+    await page.keyboard.press('Escape')
+    assert.ok(await focused(worker))
+    await preview.tap()
+    assert.equal(await select.inputValue(), w.id)
+    p.events.unshift(log('note', 'Saved a finding', 8), log('command', 'Command finished', 9))
+    w.run = { ...run, finishing: true }
+    await render(p)
+    assert.equal(await phase.innerText(), 'Recording results')
+    assert.equal(await dialog.locator('time').count(), 5)
+    assert.match(await dialog.locator('li').first().innerText(), /Command finished/)
+    delete w.run
+    p.events = [log('command', 'Running command', 1)]
+    await render(p)
+    assert.equal(await phase.innerText(), 'No active turn reported')
+    assert.match(await dialog.innerText(), /Command started/)
+    await page.keyboard.press('Escape')
+    assert.equal(await preview.count(), 0)
+    assert.ok(await focused(toolbar))
+    await toolbar.tap()
+    assert.equal(await select.inputValue(), 'w10')
+    assert.equal(await phase.innerText(), 'Awaiting permission')
+    await select.selectOption('w2')
+    p.workers[2].archived = true
+    await render(p)
+    assert.equal(await select.inputValue(), '')
+    assert.equal(await open.count(), 0)
+    await select.selectOption('w0')
+    assert.deepEqual(await actions(), [])
+    await open.tap()
+    assert.deepEqual(await actions(), [[p.id, { kind: 'thread', id: w.id, tab: 'activity' }]])
+    await worker.press('Enter')
+    assert.deepEqual(await actions(), [[p.id, { kind: 'thread', id: w.id }]])
+  }
+  assert.deepEqual(errors, [])
+})
+
+test('Desk activity handles reservations, receipt evidence, demo and project switches', async (t) => {
+  const app = await fixture(t, { offline: true })
+  if (!app) return
+  const { page, render, errors } = app
+  const p = project('Solo', 12)
+  const w = p.workers[0]
+  p.workers = [w]
+  p.tasks = []
+  const m = p.messages[1]
+  p.messages = [m]
+  p.events = [{ id: 'm', kind: 'message', worker: w.id, ref: m.id, at: 12345, text: 'Private payload' }]
+  w.run = { delivery: m.id }
+  await render(p)
+  const dialog = page.getByRole('dialog', { name: 'Agent activity' })
+  const phase = dialog.getByRole('status')
+  await page.getByRole('button', { name: 'Agent activity' }).press('Enter')
+  assert.equal(await phase.innerText(), 'Preparing turn')
+  assert.equal(await dialog.locator('li').count(), 0)
+  m.receivedAt = 12345
+  w.run.turn = 'accepted'
+  await render(p)
+  assert.equal(await phase.innerText(), 'Message turn active')
+  assert.match(await dialog.innerText(), /Handoff received/)
+  assert.doesNotMatch(await dialog.innerText(), /Private payload/)
+  p.events.unshift({
+    id: 'r',
+    kind: 'reply',
+    worker: w.id,
+    ref: m.id,
+    at: 12346,
+    text: 'Finished reviewing message',
+  })
+  await render(p)
+  assert.match(await dialog.innerText(), /Message review ended/)
+  assert.doesNotMatch(await dialog.innerText(), /Reply recorded/)
+  w.run.stopIssue = 'uncertain'
+  await render(p)
+  assert.equal(await phase.innerText(), 'Stop unconfirmed')
+  await render({ ...p, id: 'Demo', demo: true })
+  assert.equal(await dialog.count(), 0)
+  assert.equal(await page.locator('.desk-pulse').count(), 0)
+  await page.getByRole('button', { name: 'Agent activity' }).press('Enter')
+  assert.equal(await phase.innerText(), 'Simulated agent')
+  assert.deepEqual(await page.evaluate(() => window.actions), [])
+  assert.deepEqual(errors, [])
+})

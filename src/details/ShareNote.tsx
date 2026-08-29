@@ -152,7 +152,7 @@ export function SharedPassage({ message, source }: { message: Message; source: S
             <p role="alert">
               Opening <bdi>{project.name}</bdi> closes this composer.{' '}
               {parentPanel?.tab === 'plan' || parentPanel?.tab === 'task'
-                ? 'Unsaved task edits will be lost.'
+                ? 'Copy any edits you need before switching. Only ordinary new tasks are recoverable in this tab.'
                 : 'Copy any unsaved prompt first.'}
             </p>
             <div className="rd-inline rd-wrap">
