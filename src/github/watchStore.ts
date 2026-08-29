@@ -1,9 +1,12 @@
-import { useMemo, useSyncExternalStore } from 'react'
+import { useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { githubRef } from '../../server/github/ref.mjs'
 import { decodeWatches, watchLimit, type Watch } from './watch'
 
 // Keep a failed edit and the saved version it came from together, even when
 // the GitHub panel unmounts. Another tab can change storage under the fallback.
 type Temporary = { base?: string; text: string }
+const namespace = 'relay:github-watch:v1:'
+const prefixFor = (project: string) => namespace + encodeURIComponent(project) + ':'
 const pending = new Map<string, Temporary>()
 const listeners = new Set<() => void>()
 const notify = () => listeners.forEach((listener) => listener())
@@ -11,11 +14,11 @@ const inactive = () => () => {}
 
 function subscribe(listener: () => void) {
   listeners.add(listener)
-  window.addEventListener('storage', listener)
+  window.addEventListener('storage', syncTracking)
   window.addEventListener('focus', listener)
   return () => {
     listeners.delete(listener)
-    window.removeEventListener('storage', listener)
+    if (!listeners.size && !origins.size) window.removeEventListener('storage', syncTracking)
     window.removeEventListener('focus', listener)
   }
 }
@@ -65,7 +68,7 @@ function reconcile(local: Temporary, saved: string) {
 }
 
 export function useWatchStore(project: string, repo?: string) {
-  const prefix = 'relay:github-watch:v1:' + encodeURIComponent(project) + ':'
+  const prefix = prefixFor(project)
   const key = repo ? prefix + repo.toLowerCase() : ''
   const listen = key ? subscribe : inactive
   const saved = useSyncExternalStore(listen, () => read(key))
@@ -111,4 +114,103 @@ export function useWatchStore(project: string, repo?: string) {
     conflict,
     recovery: recovery && { replaced: recovery.replaced, apply: recover },
   }
+}
+
+// Project snapshots don't contain an origin. A successful manual read in this
+// tab can rule out another repo, but only the detail reader can authorize it.
+const origins = new Map<string, string | null>()
+const keyPrefix = (key: string) => key.slice(0, key.indexOf(':', namespace.length) + 1)
+
+// An observation from another tab may follow a remote change. Invalidate
+// the hint even while Overview is closed, before storage subscribers run.
+function syncTracking({ key, newValue }: StorageEvent) {
+  if (key && !key.startsWith(namespace)) return
+  if (!key) origins.clear()
+  else if (newValue) {
+    const prefix = keyPrefix(key)
+    if (key !== prefix + origins.get(prefix)) origins.delete(prefix)
+  }
+  notify()
+}
+
+export function noteOrigin(project: string, repo: string | null) {
+  const prefix = prefixFor(project)
+  const origin = repo?.toLowerCase() ?? null
+  if (origins.get(prefix) !== origin) {
+    origins.set(prefix, origin)
+    notify()
+  }
+}
+
+type Change = {
+  repo: string
+  watch: Watch
+  temporary: boolean
+  originFailed: boolean
+  current: () => boolean
+}
+
+function collect(projects: string[]) {
+  const prefixes = new Map(projects.map((id) => [prefixFor(id), id]))
+  const keys = new Set(pending.keys())
+  const groups = new Map<string, Change[]>()
+  let unavailable = false
+  const conflicts: { project: string; repo: string }[] = []
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i)
+      if (key?.startsWith(namespace)) keys.add(key)
+    }
+  } catch {
+    unavailable = true
+  }
+
+  for (const key of keys) {
+    const prefix = keyPrefix(key)
+    const project = prefixes.get(prefix)
+    const repo = key.slice(prefix.length)
+    if (!project || repo !== repo.toLowerCase()) continue
+    try {
+      githubRef({ repo, kind: 'issue', number: 1 })
+    } catch {
+      continue
+    }
+    const origin = origins.get(prefix)
+    if (origin && origin !== repo) continue
+    const local = pending.get(key)
+    const saved = read(key)
+    if (saved === undefined) unavailable = true
+    if (local && local.base !== saved) {
+      conflicts.push({ project, repo })
+      continue
+    }
+    // The source may have changed before the browser delivers a storage event.
+    const current = () => {
+      if (origins.get(prefix) === origin && pending.get(key) === local && read(key) === saved) return true
+      notify()
+      return false
+    }
+    for (const watch of decodeWatches(local?.text ?? saved ?? '')) {
+      if (!watch.current) continue
+      const group = groups.get(project) ?? []
+      group.push({ repo, watch, temporary: !!local, originFailed: origin === null, current })
+      groups.set(project, group)
+    }
+  }
+  return { groups, unavailable, conflicts }
+}
+
+// Re-scan only on tracking writes, tab changes or changes of project identity.
+// A clock tick or a streaming worker update must not scan browser storage.
+export function useWatchChanges(projects: string[]) {
+  const ids = JSON.stringify(projects)
+  const [snapshot, setSnapshot] = useState<ReturnType<typeof collect>>()
+  useLayoutEffect(() => {
+    const scope: string[] = JSON.parse(ids)
+    const update = () => setSnapshot(collect(scope))
+    const unsubscribe = subscribe(update)
+    update()
+    return unsubscribe
+  }, [ids])
+  return snapshot
 }

@@ -28,6 +28,7 @@ export type Watch = {
   worker: string
   baseline: Signals
   current?: Signals
+  observedAt?: number
 }
 
 const allowed = {
@@ -151,6 +152,27 @@ export function refreshWatch(watch: Watch, item: Item | Detail): Watch {
   return { ...watch, current }
 }
 
+// Only date an accepted read. Pure comparisons in a detail panel must never
+// look like new observations or change the identity of an unchanged watch.
+export function observeWatch(watch: Watch, item: Item | Detail, observedAt: number): Watch {
+  if (watch.kind !== item.kind || watch.number !== item.number) return watch
+  const next = refreshWatch(watch, item)
+  const { current, baseline } = next
+  if (!current) return next
+  // List and partial reads can retain an older check/review fingerprint.
+  // Don't refresh its age. A mix of old detail and new status has no single time.
+  if (item.kind === 'pr' && (!('checks' in item) || !item.checks || !item.reviews || item.truncated)) {
+    const detail = (['checksHash', 'reviewsHash'] as const).some(
+      (key) => current[key] && baseline[key] && current[key] !== baseline[key],
+    )
+    if (detail) return next === watch ? watch : { ...next, observedAt: undefined }
+  }
+  // Coalesce identical confirmations within the displayed minute.
+  const age = observedAt - (watch.observedAt ?? 0)
+  if (next === watch && watch.observedAt && age >= 0 && age < 60_000) return watch
+  return { ...next, observedAt }
+}
+
 export function changes(watch: Watch): string[] {
   if (!watch.current) return []
   const lines = differences(watch.baseline, watch.current)
@@ -158,7 +180,7 @@ export function changes(watch: Watch): string[] {
 }
 
 export function acknowledgeWatch(watch: Watch): Watch {
-  const { current, ...rest } = watch
+  const { current, observedAt, ...rest } = watch
   return current ? { ...rest, baseline: current } : watch
 }
 
@@ -236,6 +258,10 @@ export function decodeWatches(raw: string | null): Watch[] {
       worker,
       baseline,
       ...(current && { current }),
+      ...(current &&
+        Number.isSafeInteger(row.observedAt) &&
+        row.observedAt > 0 &&
+        Number.isFinite(new Date(row.observedAt).getTime()) && { observedAt: row.observedAt }),
       ...(reviewed && { reviewed }),
     })
     if (result.length === watchLimit) break

@@ -591,6 +591,9 @@ function App() {
       panel = { ...panel, kind: 'task', id: panel.id.slice('decision-change:'.length) }
     const drawer = ['thread', 'brief'].includes(panel.kind)
     const depth = index + 1
+    // A receipt reached from a composer should close back to the unsent draft.
+    const inspecting = index > 0 && (panel.kind === 'incoming' || panels[index - 1].kind === 'incoming')
+    const dismiss = inspecting ? back : close
     const detail = {
       // A late success should retire its own form without closing a newer one.
       retire: () => setPanels((stack) => stack.filter((entry) => entry.frameId !== panel.frameId)),
@@ -624,7 +627,7 @@ function App() {
         className={'shade ' + (drawer ? 'drawer ' : '') + (dock ? 'docked ' : '') + 'panel-' + panel.kind}
         style={{ display: depth === panels.length ? 'flex' : 'none' }}
         onMouseDown={(e) => {
-          if (e.target === e.currentTarget) close()
+          if (e.target === e.currentTarget) dismiss()
         }}
       >
         <div
@@ -719,7 +722,7 @@ function App() {
                   }
                 </div>
               ) : (
-                <Details {...detail} close={panel.onWorkerCreated ? back : close} />
+                <Details {...detail} close={panel.onWorkerCreated ? back : dismiss} />
               )}
               {detail.foreground && threads.visit && <ThreadVisit visit={threads.visit} />}
             </Suspense>

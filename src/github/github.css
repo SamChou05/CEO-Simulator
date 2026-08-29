@@ -260,6 +260,10 @@
   border-bottom: 1px solid var(--line);
   background: var(--bg);
 }
+.gh-checkout {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
 .gh-actions button {
   color: var(--secondary);
 }

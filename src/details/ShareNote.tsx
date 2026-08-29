@@ -111,15 +111,21 @@ function Passage({ text }: { text: string }) {
   )
 }
 
-export function SharedPassage({ message, source }: { message: Message; source: Source }) {
-  const { p, snapshot, openNoteLink } = usePanel()
-  const project = destinations(p, snapshot?.projects).find((row) => row.id === source.project)
+export function passageOrigin(p: Project, projects: Project[] | undefined, source: Source, text: string) {
+  const project = destinations(p, projects).find((row) => row.id === source.project)
   const note = original(
     uniqueById(project?.notes ?? []).find((n) => n.id === source.note),
     source,
   )
   const changed = note && (note.revision ?? 1) > source.revision
-  const current = matches(note, source, message.text)
+  const current = matches(note, source, text)
+  return { project, note, changed, current }
+}
+
+export function SharedPassage({ message, source }: { message: Message; source: Source }) {
+  const { p, snapshot, openNoteLink, parentPanel } = usePanel()
+  const [leaving, setLeaving] = useState(false)
+  const { project, note, changed, current } = passageOrigin(p, snapshot?.projects, source, message.text)
   const label = kind(source).toLowerCase()
   return (
     <>
@@ -134,16 +140,46 @@ export function SharedPassage({ message, source }: { message: Message; source: S
           : 'Historical excerpt · ' +
             (note?.withdrawn
               ? 'Decision withdrawn.'
-              : changed
+              : changed && note
                 ? 'Source is now v' + note.revision + '.'
                 : 'Original unavailable.')}
       </div>
-      {project && note && (current || changed) && openNoteLink && (
-        <button className="rd-link rd-share-note" onClick={() => openNoteLink(project.id, 'brief', note.id)}>
-          Open {current ? 'original' : note.withdrawn ? 'withdrawn' : 'current'} {label}
-          <ExternalLink size={13} />
-        </button>
-      )}
+      {project &&
+        note &&
+        (current || changed) &&
+        openNoteLink &&
+        (leaving ? (
+          <div className="rd-box rd-callout">
+            <p role="alert">
+              Opening <bdi>{project.name}</bdi> closes this composer.{' '}
+              {parentPanel?.tab === 'plan' || parentPanel?.tab === 'task'
+                ? 'Unsaved task edits will be lost.'
+                : 'Copy any unsaved prompt first.'}
+            </p>
+            <div className="rd-inline rd-wrap">
+              <button className="rd-btn rd-mini" onClick={() => setLeaving(false)}>
+                Stay here
+              </button>
+              <button
+                className="rd-danger rd-mini"
+                onClick={() => openNoteLink(project.id, 'brief', note.id)}
+              >
+                Leave draft and open
+              </button>
+            </div>
+          </div>
+        ) : (
+          <button
+            className="rd-link rd-share-note"
+            onClick={() => {
+              if (parentPanel?.kind === 'incoming') setLeaving(true)
+              else openNoteLink(project.id, 'brief', note.id)
+            }}
+          >
+            Open {current ? 'original' : note.withdrawn ? 'withdrawn' : 'current'} {label}
+            <ExternalLink size={13} />
+          </button>
+        ))}
     </>
   )
 }

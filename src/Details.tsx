@@ -6,6 +6,7 @@ import { taskReceipt } from './useTaskDraft'
 import { type Scope, Context, usePanel } from './details/context'
 import { Missing } from './details/Panel'
 import { CodeReview } from './details/CodeReview'
+import { IncomingContext } from './details/IncomingContext'
 import { ShareNote } from './details/ShareNote'
 import { SendResult } from './details/SendResult'
 import { TaskPanel } from './details/TaskPanel'
@@ -26,6 +27,8 @@ function Content() {
       return w ? <Thread w={w} /> : <Missing />
     case 'codeReview':
       return <CodeReview />
+    case 'incoming':
+      return <IncomingContext />
     case 'shareNote':
       return <ShareNote />
     case 'sendResult':

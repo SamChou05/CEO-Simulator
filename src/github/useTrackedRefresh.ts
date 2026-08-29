@@ -1,7 +1,7 @@
 import { useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import type { Action } from '../types'
 import type { Detail, Item } from './model'
-import { readDetail } from './readDetail'
+import { originFailure, readDetail } from './readDetail'
 import type { Tracking } from './useWatches'
 import type { Watch } from './watch'
 
@@ -21,9 +21,7 @@ type Batch = {
 
 function stopReason(error: unknown): Batch['notice'] {
   const message = error instanceof Error ? error.message : ''
-  const stale =
-    /origin changed|repository changed|different repository|github\.com origin|local git checkout/i
-  if (stale.test(message)) return 'origin'
+  if (originFailure(message)) return 'origin'
   if (/rate limit/i.test(message)) return 'limited'
 }
 
@@ -67,6 +65,7 @@ export function useTrackedRefresh(
   )
   const finish = useEffectEvent((row: Watch, item?: Detail, error?: unknown) => {
     const stop = stopReason(error)
+    if (stop === 'origin') tracking.originUnavailable()
     let result: Outcome = error ? 'failed' : 'skipped'
     if (item && currentWatch(row)) {
       // A clipped list of jobs or reviews cannot replace a complete fingerprint.

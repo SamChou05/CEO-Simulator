@@ -19,6 +19,7 @@ import { OpenWorker, ThreadList, DelegationNotice } from './AgentRows'
 import { ReferenceEditor, referenceError } from './Reference'
 import { useFindingPicker, useFindingStatus } from './FindingReference'
 import { prerequisiteChoices } from './prerequisites'
+import { useIncomingLink } from './IncomingContext'
 import { usePanel } from './context'
 import { submit, value, Head, Footer } from './Panel'
 import { active, done, Status } from './TaskRows'
@@ -132,6 +133,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
     assigned &&
     ((delegating && expectedRecipient !== recipientKey(p, assigned)) ||
       (linkedDraft && githubOwner !== linkedOwnerVersion(assigned)))
+  const incoming = useIncomingLink(changedRecipient ? undefined : assigned, form.planOnly ? 'plan' : 'task')
   const repair = t?.evidence?.kind === 'check'
   const duplicateNames =
     (delegating || repair) && new Set(people.map((w) => w.name.toLowerCase())).size < people.length
@@ -412,6 +414,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                   )}
                 </div>
               )}
+              {incoming}
               <LeadPolicy form={form} task={t} assigned={assigned} policy={policy} />
               {github && (
                 <label className="rd-check">
