@@ -1,4 +1,5 @@
 .office .desk-pulse {
+  transition: none;
   position: absolute;
   right: 24px;
   top: 0;
@@ -21,6 +22,31 @@
 }
 :root[data-theme='dark'] .desk-pulse:hover {
   background: #294f45;
+}
+.office .station .desk-pulse[data-operation] {
+  color: white;
+  border-color: #0c584c;
+  background: #15705d;
+}
+.office .station .desk-pulse[data-operation]:hover {
+  background: #175648;
+}
+.desk-pulse span {
+  position: absolute;
+  right: -5px;
+  bottom: -3px;
+  display: grid;
+  place-items: center;
+  background: #f5fff9;
+  color: #0c584c;
+  border: 1px solid #0c584c;
+  border-radius: 8px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 2px;
+  font-size: 10px;
+  line-height: 1;
+  font-weight: 700;
 }
 .office[data-fit] .desk-pulse {
   right: 4px;
@@ -56,8 +82,22 @@
   background: #27253d42;
 }
 .desk-activity > div {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 44px);
   padding: 12px 16px 16px;
   font-size: 13px;
+}
+.desk-activity > div > :not(.desk-activity-scroll) {
+  flex-shrink: 0;
+}
+.desk-activity-scroll {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.desk-activity-scroll:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
 }
 .desk-activity-heading,
 .desk-activity-open,
@@ -106,6 +146,30 @@
 .desk-activity h3 {
   margin: 0 0 4px;
   font-size: 13px;
+}
+.desk-live-summary {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+}
+.desk-live-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.desk-live-heading small {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--secondary);
+}
+.desk-activity ul {
+  margin: 0 0 16px;
+  padding: 0;
+}
+.desk-activity ul li svg {
+  color: light-dark(#13715e, #8be3ca);
 }
 .desk-activity ol {
   padding: 0;

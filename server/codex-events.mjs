@@ -1,3 +1,4 @@
+import { observeItem } from './live-items.mjs'
 import { updatePatch } from './codex-approvals.mjs'
 import { addReply } from './conversation.mjs'
 import { editingPeer, pathList } from './delegation-scope.mjs'
@@ -74,7 +75,11 @@ export function handleCodexEvent(c, packet) {
   if (method === 'item/started' || method === 'item/completed') {
     const it = q.item
     if (!it?.type) return
-    c.questionTurns.observe(r, it, method === 'item/completed')
+    const completed = method === 'item/completed'
+    c.questionTurns.observe(r, it, completed)
+    // Commands and file changes already publish their activity below.
+    if (observeItem(r, q.turnId, it, completed) && !['commandExecution', 'fileChange'].includes(it.type))
+      c.changed()
     if (it.type === 'agentMessage' && method === 'item/completed') {
       if (typeof it.text !== 'string') return
       addReply(w, it.id, it.text, { planning: r.planning, phase: it.phase })

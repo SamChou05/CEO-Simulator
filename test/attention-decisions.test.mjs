@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { decisionGroups, impactedTasks, rankedDecisions } from '../src/attention/decisions.mjs'
+import { decisionGroups, impactedTasks, nextDecision, rankedDecisions } from '../src/attention/decisions.mjs'
 
 const task = (id, deps = [], extra) => ({ id, worker: id, title: id, status: 'waiting', deps, ...extra })
 const issue = (id, extra) => ({
@@ -228,4 +228,55 @@ test('individual requests rank independently of question groups and include code
   p.tasks.reverse()
   p.issues.reverse()
   assert.deepEqual(order(), expected)
+})
+
+test('automatic navigation waits for live turn controls but never discards evidence', () => {
+  const run = { task: 'api', turn: 'turn', stop: 'cancel', stopIssue: 'hold' }
+  const request = issue('api', { kind: 'input', request: 0 })
+  const hold = issue('hold', { worker: 'api', task: 'api', turn: 'turn', kind: 'stop' })
+  const recovery = issue('recover', { kind: 'interrupted', closed: 'Dismiss' })
+  const p = project({
+    workers: [{ id: 'api', run }],
+    tasks: [task('api', [], { status: 'blocked' }), task('client', ['api'])],
+    issues: [request, hold, recovery],
+  })
+  const next = () => nextDecision(rankedDecisions([p]))?.issue
+  assert.equal(next(), hold)
+  delete recovery.closed
+  run.checkingStop = true
+  assert.equal(next(), recovery)
+  delete run.checkingStop
+  hold.turn = 'replaced'
+  assert.equal(next(), recovery)
+  hold.closed = 'Interrupted'
+  delete run.stop
+  run.finishing = true
+  assert.equal(next(), recovery)
+  recovery.closed = 'Dismiss'
+  // With no ready alternative, retain the original inspection path.
+  assert.equal(next(), request)
+  request.closed = 'Expired'
+  assert.equal(next(), undefined)
+})
+
+test('Next returns to a changed decision when its assignment can confirm again', () => {
+  const api = task('api', [], { status: 'working' })
+  const changed = issue('decision-change:api', { worker: 'api', task: 'api', kind: 'decision change' })
+  const other = issue('other')
+  const agent = { id: 'api', queuePaused: true, run: { task: 'api' } }
+  const p = project({
+    paused: true,
+    workers: [agent, { id: 'other' }],
+    tasks: [api, task('release', ['api']), task('other')],
+    issues: [changed, other],
+  })
+  const next = () => nextDecision(rankedDecisions([p])).issue
+  assert.equal(rankedDecisions([p])[0].issue, changed)
+  assert.equal(next(), other)
+  assert.equal(nextDecision(decisionGroups([p])).issues[0], other)
+  api.status = 'waiting'
+  assert.equal(next(), other)
+  delete agent.run
+  assert.equal(next(), changed)
+  assert.equal(nextDecision(decisionGroups([p])).issues[0], changed)
 })

@@ -1,3 +1,15 @@
+import {
+  Activity,
+  ClipboardList,
+  FilePenLine,
+  MessagesSquare,
+  Notebook,
+  SquareTerminal,
+  TriangleAlert,
+  Users,
+  type LucideIcon,
+} from 'lucide-react'
+import { observation } from './office/observations'
 import { Avatar } from './Avatar'
 import { by, destination, elapsed, label } from './model'
 import type { Log, Project } from './types'
@@ -14,7 +26,55 @@ export function Face({ p, id, size = 28 }: { p: Project; id?: string; size?: num
   )
 }
 
-export function EventRow({ p, e, go, full = false }: { p: Project; e: Log; go: Go; full?: boolean }) {
+// Only fixed labels and valid timestamps may reach the private sidebar.
+const categories = new Map<string, [string, LucideIcon]>([
+  ['command', ['Command event', SquareTerminal]],
+  ['file', ['File change event', FilePenLine]],
+  ['message', ['Message update', MessagesSquare]],
+  ['handoff', ['Handoff update', MessagesSquare]],
+  ['question', ['Question', MessagesSquare]],
+  ['reply', ['Reply recorded', MessagesSquare]],
+  ['steer', ['Direction update', MessagesSquare]],
+  ['task', ['Task update', ClipboardList]],
+  ['mission', ['Mission update', ClipboardList]],
+  ['decision', ['Decision update', Notebook]],
+  ['note', ['Note update', Notebook]],
+  ['brief', ['Project brief', Notebook]],
+  ['worker', ['Agent update', Users]],
+  ['issue', ['Inbox update', TriangleAlert]],
+  ['warning', ['Warning', TriangleAlert]],
+])
+
+export function FeedTime({ at }: { at: number }) {
+  if (!Number.isSafeInteger(at) || at <= 0 || !Number.isFinite(new Date(at).valueOf())) return null
+  return <time title={new Date(at).toLocaleString()}>{elapsed(at)}</time>
+}
+
+export function EventRow({
+  p,
+  e,
+  go,
+  full = false,
+  hideDetails = false,
+}: {
+  p: Project
+  e: Log
+  go: Go
+  full?: boolean
+  hideDetails?: boolean
+}) {
+  if (hideDetails) {
+    const [category, Icon] = categories.get(e.kind) ?? ['Project activity', Activity]
+    return (
+      <button className="event-row feed-summary" onClick={() => go(destination(p, e), p)}>
+        <span className="user-badge">
+          <Icon size={14} aria-hidden="true" />
+        </span>
+        <div>{observation(p, e) ?? category}</div>
+        <FeedTime at={e.at} />
+      </button>
+    )
+  }
   return (
     <button className="event-row" onClick={() => go(destination(p, e), p)}>
       <Face p={p} id={e.worker} size={25} />

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { rememberDelegationScope } from './delegation-deps.mjs'
 import { assignmentVersion } from './assignment-version.mjs'
+import { messageReceipt } from './message-receipt.mjs'
 import { lookupNotes, recordLookup } from './project-lookup.mjs'
 import { toolResult } from './codex.mjs'
 import { addChat } from './conversation.mjs'
@@ -64,12 +65,15 @@ function issueResponse(c, p, w, q, request) {
 }
 
 export function requestContext(c, p, w, q, request) {
-  let response, lookup
+  let response, lookup, receipt
   try {
     // Recompute the current roster instead of persisting a full copy of it
     // and the brief for every request.
     if (q.tool === 'relay_team') response = toolResult(c.agent(p, w, q.tool, q.arguments, request))
-    else if (q.tool === 'relay_lookup') {
+    else if (q.tool === 'relay_receipt') {
+      receipt = messageReceipt(p, w, q.arguments)
+      response = toolResult(receipt)
+    } else if (q.tool === 'relay_lookup') {
       lookup = lookupNotes(p, q.arguments)
       response = toolResult(lookup)
     } else if (!['relay_note', 'relay_decide'].includes(q.tool))
@@ -82,6 +86,20 @@ export function requestContext(c, p, w, q, request) {
   try {
     c.client.answer(request, response)
     if (lookup) recordLookup(c, p, w, lookup)
+    if (receipt)
+      c.activity(
+        p,
+        w.id,
+        'receipt',
+        'Checked message status · ' +
+          (receipt.issue ??
+            (receipt.retryPending
+              ? 'retry pending'
+              : receipt.state === 'acted'
+                ? 'acted on'
+                : receipt.state)),
+        receipt.id,
+      )
     // An unsent response cannot qualify a replacement for delegation.
     if (q.tool === 'relay_team' && response.success) rememberDelegationScope(p, w.run)
   } catch (error) {

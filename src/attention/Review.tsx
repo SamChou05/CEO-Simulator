@@ -16,7 +16,7 @@ import {
 import { Avatar } from '../Avatar'
 import { by, elapsed, statuses } from '../model'
 import type { Issue, Panel, Project, Task } from '../types'
-import { answerScope, impactedTasks, type DecisionGroup } from './decisions.mjs'
+import { answerScope, impactedTasks, nextDecision, type DecisionGroup } from './decisions.mjs'
 import { deadline, isPermission, type Urgent } from './signals.mjs'
 
 export type Jump = (project: Project, panel?: Panel) => void
@@ -303,7 +303,7 @@ type Props = {
 
 export function Review({ groups, urgent, jump, selected, select, start }: Props) {
   const current = [...groups, ...urgent].find((item) => item.key === selected)
-  const item = current || groups[0] || urgent[0]
+  const item = current || nextDecision(groups) || urgent[0]
   if (!item)
     return (
       <div className="ac-empty">

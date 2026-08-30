@@ -57,6 +57,8 @@ GitHub item details group related mission runs and show outstanding stages. Open
 
 Once a mission launches, use **All missions** in **Office** or **List** to focus on one run. Office keeps everyone visible, highlights participants and shows when an owner is working on something else. List narrows to participants. Select the task or message count to inspect that run. **Fit** temporarily arranges desks in a grid if your saved positions would overlap on this screen.
 
+In **Progress → Decision status**, inspect which stages require a decision, compare their accepted versions and open the exact task to review a change. Counts separate unfinished stages that need a decision from downstream waits and past work.
+
 In **Tasks** and **Messages**, filter by one or more mission runs across repositories, then use **Save view**. The view follows the original assignments, delegated work and linked conversations through renames and reassignments. A missing run stays marked as unavailable. The **Needs action** filter shows assignments with a direct request, including those sharing a turn limit. Open a task to see which prerequisite needs attention. Inbox remains independent of mission selection.
 
 For a multi-stage mission, open **Progress → Reuse stage layout** to review the current dependency graph, code gates and review requirements. **Create separate draft** gives you fresh stage IDs and blank goals, assignments and turn cap. Reopen the same shortcut to continue that draft. Relay keeps the original run and any unrelated drafts intact. Some layouts with external prerequisites cannot be reused.
@@ -219,6 +221,10 @@ Choose **Find agent** in the office to search names and roles. Press Enter or ta
 
 With a desk focused, press **A** to check the current turn and five recent events. Use **Activity** for the full thread history. The timestamps describe observed activity. An earlier command start by itself does not establish that the command is still running.
 
+Choose **Hide activity sidebar details** to replace names, questions and event text in that sidebar with categories and timestamps. Other views, including the office, full Activity and items you open, still show their details. This browser remembers the preference.
+
+While a turn runs, a desk badge shows the latest reported operation and the total number still open. Open **Agent activity** to see commands, edits, searches, tool calls, message actions and context lookups grouped by category. Times come from observed starts. The display clears when the turn ends or the host loses contact.
+
 Use **Quick Open → Recent threads** to revisit conversations you opened in this tab. **Cmd/Ctrl+Shift+1** switches to the last other thread. You can change that shortcut in settings. Relay keeps up to 20 recent thread references per tab and keeps demo visits separate.
 
 For a longer conversation, open **Find in chat** or **Find in activity** in an agent’s thread. **Cmd/Ctrl+F** focuses the search unless you assigned the shortcut elsewhere. Enter and Shift+Enter move between matching loaded entries. Escape returns to your previous position. Activity searches the recent event details Relay has loaded, including collapsed command output.
@@ -309,6 +315,8 @@ In **Project brief**, choose **Share passage** on a decision or finding. Select 
 In chat and the task composer, open **Incoming context** to inspect deferred messages in delivery order, their source and the remaining space. You can open or dismiss one without abandoning the draft. Planning turns and direct steering skip these references.
 
 For routine findings, choose **Deliver with next assignment** on a message or handoff. The recipient gets it as reference material when an assignment starts or resumes. Waiting items consume no turn, and you can dismiss them from the message. Each agent can have eight such items totaling 16 KiB. Questions and replies use immediate delivery. An idle agent can stay idle indefinitely. Review or dismiss pending messages before archiving.
+
+When available, agents can use `relay_receipt` with an exact message ID from `relay_send` to check delivery. Relay reports the last confirmed stage and any delivery problem without waking the recipient or disclosing a private result. An acted-on question means the answer was written. Its delivery is tracked separately. Open the status check in **Activity** to inspect the exchange. Older or imported threads may lack the tool.
 
 An automatic subtask inherits the lead assignment’s required decision versions at creation. A later revision can hold both assignments for review. Manually delegated work uses the requirements you select. Choose **Copy lead decisions** to include the same versions.
 

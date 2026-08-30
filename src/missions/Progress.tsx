@@ -6,6 +6,7 @@ import { delegatedWait } from '../attention/delegatedWait.mjs'
 import { pausedRecipient } from '../attention/pausedRecipient.mjs'
 import { missionStalls } from './ProgressStalls.mjs'
 import ProgressBlockers from './ProgressBlockers'
+import ProgressPins from './ProgressPins'
 import ProgressCompare from './ProgressCompare'
 import { missionChoices } from './missionChoices'
 import { Flow, ViewPicker, type Stage, type View } from './Flow'
@@ -372,6 +373,7 @@ export default function Progress({ p, snapshot, open, missions, run, show, plan,
               </>
             }
           >
+            <ProgressPins p={p} run={mission.id} open={open} />
             <ProgressBlockers summary={summary} open={open} />
             <Flow stages={stages} choose={task} view={display.view} />
             <p className="ms-caption ms-muted">

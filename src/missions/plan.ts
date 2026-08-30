@@ -41,7 +41,7 @@ export const stageLimit = 50
 // Launch requirements are historical. After launch each task can be
 // reconfirmed or edited independently. Never export decision IDs or text.
 export function decisionNotice(run: Mission) {
-  if (!Array.isArray(run.decisionRefs) || !run.decisionRefs.length) return
+  if (!run.decisionRefs?.length || !validPins(run.decisionRefs)) return
   const count = run.decisionRefs.length
   return (
     count +
@@ -171,7 +171,7 @@ export function validWorkflow(v: Workflow) {
 
 // Portable workflows and source-specific drafts cannot carry project pins.
 // Only the ordinary mission editor opts into restoring reviewed references.
-function validPins(refs: DecisionRef[]) {
+export function validPins(refs: DecisionRef[]) {
   return (
     Array.isArray(refs) &&
     refs.every(

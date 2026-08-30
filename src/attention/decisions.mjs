@@ -171,6 +171,56 @@ export function rankedDecisions(projects) {
     )
 }
 
+// Keep automatic routing and the stop controls tied to the same turn.
+/** @param {Project} p @param {Issue} issue */
+export function liveStop(p, issue) {
+  if (issue.kind !== 'stop' || issue.closed || !issue.turn) return
+  const run = p.workers.find((w) => w.id === issue.worker)?.run
+  if (
+    run?.turn === issue.turn &&
+    run.task === issue.task &&
+    run.stopIssue === issue.id &&
+    run.stop &&
+    !run.finishing
+  )
+    return run
+}
+
+/** @param {Project} project @param {Request} issue */
+function awaitingTurn(project, issue) {
+  if (issue.kind === 'stop') {
+    const run = liveStop(project, issue)
+    return !run || !!run.checkingStop
+  }
+  if (issue.kind === 'decision change' && issue.task) {
+    // A changed pin cannot be confirmed while its assignment is running.
+    return (
+      project.tasks.some((t) => t.id === issue.task && t.status === 'working') ||
+      project.workers.some((w) => w.run?.task === issue.task)
+    )
+  }
+  if (issue.request == null) return false
+  const run = project.workers.find((w) => w.id === issue.worker)?.run
+  // A paused queue still allows a response on the current turn.
+  return !!(run?.stop || run?.finishing)
+}
+
+// Only automatic navigation prefers actionable requests. Preserve every row,
+// its rank and its evidence for direct inspection, even if all are waiting.
+/**
+ * @template {{project: Project, issue: Issue} | DecisionGroup} T
+ * @param {T[]} rows
+ */
+export function nextDecision(rows) {
+  return (
+    rows.find((row) =>
+      'issue' in row
+        ? !awaitingTurn(row.project, row.issue)
+        : row.issues.some((i) => !awaitingTurn(row.project, i)),
+    ) ?? rows[0]
+  )
+}
+
 /** @param {number} count */
 export function downstreamLabel(count) {
   return count + (count === 1 ? ' downstream task' : ' downstream tasks')

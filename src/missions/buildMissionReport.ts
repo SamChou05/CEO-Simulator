@@ -3,10 +3,10 @@ import { githubRef } from '../../server/github/ref.mjs'
 import { eligibleResult } from '../details/resultHandoff'
 import type { Task } from '../types'
 import { uniqueById } from './missionChoices'
+import { stageAssignments, type Assignment } from './stageAssignments'
 import { stageHistory, stageStatus, stageWait } from './missionReportDetails'
 import { decisionNotice, stageLimit, type Mission, type MissionProject } from './plan'
 
-type Assignment = Task & { mission?: string; step?: string }
 type Stage = {
   number: number
   status: string
@@ -55,30 +55,6 @@ function sourceLink(run: Mission, assignments: (Assignment | undefined)[]) {
     // Only matching validated references can supply a URL. Never extract one from a prompt.
     return
   }
-}
-
-function stageAssignments(p: MissionProject, run: Mission) {
-  const tasks = new Map(uniqueById<Assignment>(p.tasks).map((t) => [t.id, t]))
-  const steps = new Set(uniqueById(run.steps))
-  const claims = new Map<string, number>()
-  for (const m of p.missions ?? []) {
-    if (!Array.isArray(m?.steps)) continue
-    for (const s of m.steps) if (s?.task) claims.set(s.task, (claims.get(s.task) ?? 0) + 1)
-  }
-  return run.steps.map((step) => {
-    const t = tasks.get(step?.task)
-    if (
-      t &&
-      steps.has(step) &&
-      claims.get(t.id) === 1 &&
-      t.mission === run.id &&
-      t.step === step.id &&
-      t.parent == null &&
-      !t.planOnly &&
-      !t.proposal
-    )
-      return t
-  })
 }
 
 function displayName(value?: string) {
