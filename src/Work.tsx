@@ -38,6 +38,7 @@ import { Pill } from './Office'
 import { deliveryLabel, deliveryState } from './messageDelivery'
 import './message-exchange.css'
 import './work/task-reviews.css'
+import { ThreadOperations, turnActivity } from './office/TurnActivity'
 import { useUnreadReplies } from './office/unread'
 import { EventRow, Face, FeedTime } from './EventRow'
 import { useLocalText } from './localDrafts'
@@ -359,6 +360,12 @@ function threadSummary(
   const other = otherHold(p, t, blocker, gate)
   const wait = workerWait(p, t, gate)
   const why = wait?.text || (!other && blocker?.title) || (t && waitingOn(t, gate))
+  // The reason this assignment is held takes precedence over activity.
+  const signal = !w.archived && !why && !wait && w.run?.activity?.length ? turnActivity(p, w) : undefined
+  // A matching category may otherwise be hidden behind the phone's +N.
+  if (query && signal?.summary) {
+    signal.groups.sort((a, b) => Number(b.label.includes(query)) - Number(a.label.includes(query)))
+  }
   const state = status(p, w)
   const work = scope && missionWork(scope, w, t)
   const prefix = work === 'other' ? 'Other work · ' : work === 'input' ? 'Prerequisite · ' : ''
@@ -381,6 +388,7 @@ function threadSummary(
           blocker?.title,
           reply,
           queue,
+          signal?.summary,
         ]
   )
     .join(' ')
@@ -404,13 +412,14 @@ function threadSummary(
     wait,
     unread,
     queue,
+    signal,
     goal,
     reason,
     matches: direct || !!goal || !!reason,
   }
 }
 function ThreadItem({ p, entry, go }: { p: Project; entry: ReturnType<typeof threadSummary>; go: Go }) {
-  const { w, t, why, title, state, blocker, other, wait, unread, queue, goal, reason } = entry
+  const { w, t, why, title, state, blocker, other, wait, unread, queue, goal, reason, signal } = entry
   const reply = unread ? 'New reply' : undefined
   const marker = unread && <Mail className="reply-marker" size={13} strokeWidth={2.5} aria-hidden />
   if (w.archived)
@@ -446,7 +455,7 @@ function ThreadItem({ p, entry, go }: { p: Project; entry: ReturnType<typeof thr
     <div className="record thread-item">
       <button
         className="inline"
-        title={[reply, queue].filter(Boolean).join(' · ') || undefined}
+        title={[reply, queue, signal?.summary].filter(Boolean).join(' · ') || undefined}
         aria-description={[
           statuses[state],
           reply,
@@ -457,6 +466,7 @@ function ThreadItem({ p, entry, go }: { p: Project; entry: ReturnType<typeof thr
           reason,
           goal?.label,
           queue,
+          signal?.summary,
         ]
           .filter(Boolean)
           .join(' · ')}
@@ -485,7 +495,8 @@ function ThreadItem({ p, entry, go }: { p: Project; entry: ReturnType<typeof thr
       <button
         className="grow"
         aria-label={[title, w.name, why].filter(Boolean).join(' · ')}
-        title={[title, why].filter(Boolean).join(' · ')}
+        aria-description={signal?.summary}
+        title={[title, why, signal?.summary].filter(Boolean).join(' · ')}
         onClick={() =>
           go(
             t
@@ -498,9 +509,13 @@ function ThreadItem({ p, entry, go }: { p: Project; entry: ReturnType<typeof thr
         }
       >
         <strong>{title}</strong>
-        <small className={why ? 'thread-reason' : undefined}>
-          {wait?.compact || why || t?.files || p.name}
-        </small>
+        {signal?.summary ? (
+          <ThreadOperations signal={signal} files={t?.files} />
+        ) : (
+          <small className={why ? 'thread-reason' : undefined}>
+            {wait?.compact || why || t?.files || p.name}
+          </small>
+        )}
       </button>
       {blocker ? (
         <button

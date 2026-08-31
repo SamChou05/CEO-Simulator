@@ -1,0 +1,26 @@
+.git-view button.git-after {
+  align-self: start;
+  height: 22px;
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+.git-view button.git-after:is(:hover, :focus-visible) {
+  background: var(--tint);
+  color: var(--accent);
+  text-decoration: underline;
+}
+.git-view .git-jump-alert {
+  padding: 8px 14px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 850px) {
+  .git-tools .git-open-source {
+    width: 32px;
+    padding-inline: 0;
+  }
+  .git-open-source span {
+    display: none;
+  }
+}

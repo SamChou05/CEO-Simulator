@@ -22,7 +22,7 @@ const tool = (name, description, fields, required = Object.keys(fields)) => ({
 export const tools = [
   tool(
     'relay_team',
-    'Get current thread names, receiveDelegation settings, scopes, open task IDs and shared brief.',
+    'Get current thread names, receiveDelegation settings, scopes, open task IDs and shared brief. Check coordination for active or held threads, unanswered peer questions and pending task prerequisites. These partial observations do not grant permission or guarantee availability.',
     {},
   ),
   tool(

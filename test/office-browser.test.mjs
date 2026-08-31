@@ -1928,3 +1928,105 @@ test('Reported activity yields to current input, approval, held tasks and ending
   await checkHeld('No active turn reported')
   assert.deepEqual(errors, [])
 })
+
+test('List shows searchable live operations without replacing waits, permissions or worker actions', async (t) => {
+  const app = await fixture(t, { offline: true, hasTouch: true, reducedMotion: 'reduce' })
+  if (!app) return
+  const { page, render, errors } = app
+  await page.addStyleTag({ content: '#root{container:workspace / inline-size}' })
+  const list = page.locator('.thread-item')
+  const row = (name) => list.filter({ has: page.locator('button.inline strong', { hasText: name }) })
+  const live = (name) => row(name).locator('.thread-live')
+  const search = page.getByRole('searchbox')
+  const actions = () => page.evaluate(() => window.actions.splice(0))
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: width === 320 ? 568 : 844 })
+    const p = project('Studio' + width, 15)
+    p.name = 'Studio'
+    const item = (kind, count = 1) => ({ kind, count, since: 1000, details: 'synthetic-private-argument' })
+    const run = (i, ...activity) => (p.workers[i].run = { turn: 'turn' + i, task: 't' + i, activity })
+    const atlas = run(0, item('command', 2), item('tool'))
+    run(1, item('command'))
+    run(2, item('file'))
+    p.workers[2].queuePaused = true
+    p.tasks[2].files = 'src/widgets.ts'
+    p.workers[6].run = { turn: 'delivery', delivery: 'peer', activity: [item('message')] }
+    run(7, item('lookup')).stop = 'cancel'
+    run(9, item('lookup')).finishing = true
+    run(10, item('tool'))
+    Object.assign(p.issues[0], { kind: 'permission', task: 't10' })
+    run(11, item('search')).turn = undefined
+    run(12, item('command'))
+    p.workers[12].archived = true
+    await render(p, 'list')
+    assert.equal(await list.locator('.thread-live').count(), 3)
+    assert.ok(await live('Atlas').locator('svg').isVisible())
+    assert.match(
+      await live('Atlas').innerText(),
+      width === 320 ? /2 commands\s*\+1/ : /2 commands · 1 tool call/,
+    )
+    const thread = row('Atlas').locator('button.inline')
+    const task = row('Atlas').locator('button.grow')
+    for (const el of [thread, task]) {
+      assert.match(await el.getAttribute('aria-description'), /Open now · 2 commands, 1 tool call/)
+      assert.doesNotMatch(await el.getAttribute('title'), /synthetic-private/)
+    }
+    assert.match(await row('Willow').innerText(), /Queue paused/)
+    assert.match(await live('Willow').innerText(), /1 file change/)
+    assert.equal(await row('Willow').locator('.thread-files').innerText(), 'src/widgets.ts')
+    assert.match(await live('Orion').innerText(), /1 message action/)
+    assert.doesNotMatch(await page.locator('.records').innerHTML(), /synthetic-private/)
+    assert.ok(
+      await list.evaluateAll((rows) =>
+        rows.every((row) => {
+          const rect = row.getBoundingClientRect()
+          return (
+            row.scrollWidth <= row.clientWidth &&
+            [...row.querySelectorAll('button,.thread-live')].every((el) => {
+              const b = el.getBoundingClientRect()
+              return (
+                !b.width ||
+                (b.left >= rect.left - 1 && b.right <= rect.right + 1 && b.bottom <= rect.bottom + 1)
+              )
+            })
+          )
+        }),
+      ),
+    )
+    await thread.press('Enter')
+    await task.tap()
+    await row('Kestrel').locator('.thread-review').tap()
+    await row('Sage').locator('.thread-review').press('Enter')
+    await row('Orion').locator('button.grow').tap()
+    assert.deepEqual(await actions(), [
+      [p.id, { kind: 'thread', id: 'w0' }],
+      [p.id, { kind: 'task', id: 't0' }],
+      [p.id, { kind: 'task', id: 't0' }],
+      [p.id, { kind: 'issue', id: 'question' }],
+      [p.id, { kind: 'thread', id: 'w6', tab: 'messages' }],
+    ])
+    await search.fill('tool call')
+    assert.equal(await list.count(), 1)
+    assert.match(await live('Atlas').innerText(), /1 tool call/)
+    atlas.activity = []
+    await render(p, 'list')
+    assert.equal(await list.count(), 0)
+    await search.fill('')
+    assert.equal(await live('Atlas').count(), 0)
+    assert.match(await row('Atlas').innerText(), /Studio/)
+    await render({ ...p, demo: true }, 'list')
+    assert.equal(await list.locator('.thread-live').count(), 0)
+    p.focused = 'ship'
+    p.missions = [{ id: 'ship', goal: 'Release', steps: [{ task: 't0' }] }]
+    p.tasks[0].status = 'queued'
+    p.tasks.push({ id: 'side', worker: 'w0', title: 'Onboarding', status: 'working', deps: [] })
+    atlas.task = 'side'
+    atlas.activity = [item('command', 2), item('lookup', 3), item('search')]
+    await render(p, 'list')
+    assert.match(await task.getAttribute('aria-label'), /Other work · Onboarding/)
+    assert.match(await task.getAttribute('aria-description'), /2 commands, 3 context lookups, 1 web search/)
+    if (width < 400) assert.match(await live('Atlas').innerText(), /2 commands\s*\+4/)
+    assert.equal(await live('Willow').count(), 0)
+  }
+  assert.deepEqual(errors, [])
+})

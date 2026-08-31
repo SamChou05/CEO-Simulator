@@ -61,3 +61,55 @@
   line-height: 1.35;
   white-space: normal;
 }
+
+.thread-item .thread-operations {
+  container: operations / inline-size;
+  display: flex;
+  align-items: center;
+  gap: 3px 8px;
+  flex-wrap: wrap;
+}
+.thread-live {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  color: light-dark(#106d59, #84debf);
+  font-weight: 550;
+  font-size: 12px;
+  line-height: 1.3;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.thread-rest {
+  display: none;
+  white-space: nowrap;
+}
+.thread-files {
+  flex: 1 1 88px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@container operations (max-width:220px) {
+  .thread-live[data-many] .thread-extra {
+    display: none;
+  }
+  .thread-live[data-many] .thread-rest {
+    display: inline;
+  }
+}
+@container operations (max-width:135px) {
+  .thread-extra {
+    display: none;
+  }
+  .thread-rest {
+    display: inline;
+  }
+}
+@container operations (max-width:175px) {
+  .thread-live {
+    gap: 2px;
+    font-size: 11px;
+  }
+}

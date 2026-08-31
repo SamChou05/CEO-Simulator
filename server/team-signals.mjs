@@ -1,0 +1,88 @@
+import { confirmedStage } from './message-receipt.mjs'
+import { passingCheck } from './checks/requirements.mjs'
+import { decisionBlocks } from './decision-gates.mjs'
+import { cancelledPrerequisite } from './delegation-scope.mjs'
+import { usageWaits } from './usage/budget.mjs'
+
+const stableId = (id) => typeof id === 'string' && !!id.trim() && id.length <= 256
+
+function turnState(run) {
+  if (run.finishing) return 'finishing'
+  if (run.stop || run.stopIssue || run.checkingStop) return 'stopping'
+  return run.turn ? 'active' : 'preparing'
+}
+
+// Supplement relay_team on demand. Do not copy the graph into every turn,
+// or include permission prompts, peer IDs, file contents or decision text.
+// The scheduler remains authoritative. These are observations, not grants.
+export function teamSignals(p) {
+  const workers = new Map()
+  const names = new Set()
+  const ambiguous = new Set()
+  for (const w of p.workers) {
+    if (w.archived || !stableId(w.id) || typeof w.name !== 'string' || !w.name.trim()) continue
+    const key = w.name.toLowerCase()
+    if (names.has(key)) ambiguous.add(key)
+    names.add(key)
+    workers.set(w.id, workers.has(w.id) ? null : w)
+  }
+  const name = (id) => {
+    const w = workers.get(id)
+    if (w && !ambiguous.has(w.name.toLowerCase()) && w.name.length <= 128) return w.name
+  }
+  const out = { projectPaused: !!p.paused, threads: [], questions: [], gates: [] }
+  const add = (rows, item) => {
+    if (rows.length < 32) rows.push(item)
+    else out.truncated = true
+  }
+  const issues = new Set(p.issues.filter((i) => !i.closed).map((i) => i.worker))
+  const limits = new Map(usageWaits(p).map((wait) => [wait.worker, wait.kind]))
+  for (const [id, w] of workers) {
+    const thread = name(id)
+    if (!thread || !(w.run || w.queuePaused || issues.has(id) || limits.has(id))) continue
+    const r = w.run
+    add(out.threads, {
+      thread,
+      ...(r && { turn: turnState(r) }),
+      ...(w.queuePaused && { queuePaused: true }),
+      ...(issues.has(id) && { openIssue: true }),
+      ...(limits.has(id) && { waitingFor: limits.get(id) }),
+    })
+  }
+  for (const m of p.messages) {
+    if (m.kind !== 'question' || m.dismissed || !['sent', 'received'].includes(m.state)) continue
+    const from = name(m.from)
+    const to = name(m.to)
+    if (!from || !to || from === to) continue
+    const state = confirmedStage(m)
+    add(out.questions, {
+      from,
+      to,
+      state,
+      ...(m.failed ? { failed: true } : state !== m.state ? { retryPending: true } : {}),
+    })
+  }
+  const tasks = new Map()
+  for (const t of p.tasks) if (stableId(t.id)) tasks.set(t.id, tasks.has(t.id) ? null : t)
+  for (const t of p.tasks) {
+    if (t.status !== 'waiting' || tasks.get(t.id) !== t || !name(t.worker)) continue
+    if (out.gates.length === 32) {
+      out.truncated = true
+      break
+    }
+    const pending = (t.deps ?? []).filter((id) => {
+      const dep = tasks.get(id)
+      return dep && !['completed', 'cancelled'].includes(dep.status) && name(dep.worker)
+    })
+    const gates = {
+      ...(pending.length && { pendingResults: pending.slice(0, 8) }),
+      ...(pending.length > 8 && { moreResults: pending.length - 8 }),
+      ...(cancelledPrerequisite(t, (id) => tasks.get(id)) && { cancelledPrerequisite: true }),
+      ...(t.waitReason && { checkout: true }),
+      ...(t.requireCheck && !passingCheck(p, t) && { check: true }),
+      ...(t.decisionRefs?.length && decisionBlocks(p, t).length && { decisionReview: true }),
+    }
+    if (Object.keys(gates).length) add(out.gates, { task: t.id, ...gates })
+  }
+  return out
+}

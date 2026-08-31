@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   Check,
   ChevronDown,
@@ -11,6 +11,7 @@ import {
   FileMinus2,
   FilePlus2,
   FileQuestion,
+  FileSymlink,
   FileWarning,
   FolderGit2,
   GitBranch,
@@ -28,7 +29,9 @@ import type { Action, DetailProps, ChangedFile } from './types'
 import { Avatar } from './Avatar'
 import { InlineReview, ReviewBoard, useReview } from './GitReview'
 import { quote, safeReviewPath } from './gitReviewDraft'
+import { canJump, jumpPanel, type CurrentLine } from './GitJump'
 import './git.css'
+import './GitJump.css'
 
 const groups = {
   conflict: ['Conflicts', FileWarning],
@@ -39,7 +42,7 @@ const groups = {
   untracked: ['Untracked', FileQuestion],
 } as const
 type Base = { value: string; name: string; kind: 'local' | 'remote' | 'commit' }
-type Changes = {
+export type Changes = {
   branch: string
   cwd: string
   files: ChangedFile[]
@@ -48,7 +51,7 @@ type Changes = {
   bases?: Base[]
   comparison?: { kind: 'branch' | 'commit'; name: string; revision: string; target?: string }
 }
-type Diff = { diff: string; binary?: boolean; truncated?: boolean }
+export type Diff = { diff: string; binary?: boolean; truncated?: boolean }
 type Result<T> = { key: string; value?: T; error?: string }
 
 // Refresh on explicit user actions only. A late response for one file should
@@ -200,7 +203,9 @@ function Patch({
   file,
   wrap,
   review,
+  jump,
 }: {
+  jump?: (line: CurrentLine) => void
   value: Diff
   file: ChangedFile
   wrap: boolean
@@ -222,9 +227,20 @@ function Patch({
                 <span className="git-before" aria-hidden="true">
                   {line.before}
                 </span>
-                <span className="git-after" aria-hidden="true">
-                  {line.after}
-                </span>
+                {jump && line.after ? (
+                  <button
+                    className="git-after"
+                    aria-label={'Open line ' + line.after + ' in Files'}
+                    title={'Open line ' + line.after + ' in Files'}
+                    onClick={() => jump({ after: line.after!, text: line.text })}
+                  >
+                    {line.after}
+                  </button>
+                ) : (
+                  <span className="git-after" aria-hidden="true">
+                    {line.after}
+                  </span>
+                )}
                 <span className="git-sign" aria-hidden="true">
                   {line.kind === 'add' ? '+' : line.kind === 'remove' ? '−' : ''}
                 </span>
@@ -270,7 +286,7 @@ function stage(file: ChangedFile, comparing = false) {
   return file.staged ? (file.unstaged ? 'Staged & unstaged' : 'Staged') : 'Unstaged'
 }
 
-export function Git({ p, panel, act, close, open }: DetailProps) {
+export function Git({ p, panel, act, close, open, snapshot, foreground }: DetailProps) {
   const initial = p.workers.find((w) => w.id === panel.worker)
   const [worker, setWorker] = useState(initial?.cwd ? initial.id : '')
   const [path, setPath] = useState(panel.file || '')
@@ -347,6 +363,56 @@ export function Git({ p, panel, act, close, open }: DetailProps) {
     target,
     file?.binary ? undefined : file?.path,
   )
+  const diff = patch?.value
+  const eligible = useMemo(
+    () => !!(changes && file && diff && canJump(p, worker, changes, file, diff, base, target)),
+    [p, worker, changes, file, diff, base, target],
+  )
+  const available =
+    eligible && (!snapshot || snapshot.projects.filter((item) => item.id === p.id).length === 1)
+  const [jumpStatus, setJumpStatus] = useState<{ pending?: number | 'file'; error?: string }>()
+  const request = useRef(0)
+  // A project update may recreate act. Only a real change of destination
+  // or leaving the review should retire a pending navigation.
+  useLayoutEffect(() => {
+    setJumpStatus(undefined)
+    return () => {
+      request.current++
+    }
+  }, [available, foreground, p.id, p.cwd, worker, changes, diff, file, base, target, review.board])
+  async function jump(line?: CurrentLine) {
+    const pending = line?.after ?? 'file'
+    if (!available || !changes || !file || !diff || foreground === false || jumpStatus?.pending === pending)
+      return
+    // A second destination wins even if the first lookup is still pending.
+    const token = ++request.current
+    const focus = document.activeElement
+    const current = () => request.current === token && !document.hidden && document.activeElement === focus
+    setJumpStatus({ pending })
+    let error: string | undefined
+    try {
+      const next = await jumpPanel(
+        p,
+        worker,
+        changes,
+        file,
+        diff,
+        (type, data) => {
+          if (!current()) throw new Error()
+          return act(type, data)
+        },
+        line,
+        base,
+      )
+      if (current()) open(next)
+    } catch (reason) {
+      if (current())
+        error =
+          (reason instanceof Error && reason.message) || 'Could not verify the current file. Refresh Changes.'
+    } finally {
+      if (request.current === token) setJumpStatus(error ? { error } : undefined)
+    }
+  }
   const totals = files.reduce(
     (sum, f) => ({
       additions: sum.additions + f.additions,
@@ -642,6 +708,18 @@ export function Git({ p, panel, act, close, open }: DetailProps) {
                     {!file.binary && <Counts {...file} />}
                   </div>
                 </div>
+                {available && (
+                  <button
+                    className="btn git-open-source"
+                    aria-label="Open in Files"
+                    aria-busy={!!jumpStatus?.pending}
+                    title="Open the current file. Select a line number on the right to jump to that line."
+                    onClick={() => jump()}
+                  >
+                    <FileSymlink size={15} />
+                    <span>Open in Files</span>
+                  </button>
+                )}
                 <button
                   className="icon-btn git-wrap-btn"
                   title="Wrap lines"
@@ -666,6 +744,11 @@ export function Git({ p, panel, act, close, open }: DetailProps) {
                   New task
                 </button>
               </div>
+              {jumpStatus?.error && (
+                <div className="git-limit git-jump-alert" role="alert">
+                  {jumpStatus.error}
+                </div>
+              )}
               {file.binary || patch?.value?.binary ? (
                 <Notice title="Binary file" hint="Git can’t display a text diff for this file." />
               ) : !patch ? (
@@ -674,20 +757,31 @@ export function Git({ p, panel, act, close, open }: DetailProps) {
                 <Notice title="Couldn’t read this file" hint={patch.error} retry={refresh} />
               ) : (
                 patch.value && (
-                  <Patch key={file.path} value={patch.value} file={file} wrap={wrap} review={review} />
+                  <Patch
+                    key={file.path}
+                    value={patch.value}
+                    file={file}
+                    wrap={wrap}
+                    review={review}
+                    jump={available ? jump : undefined}
+                  />
                 )
               )}
               <div className="git-footer">
                 <span>
-                  {needsRestore
-                    ? 'Archived agent'
-                    : review.temporary
-                      ? 'Review can’t be saved locally'
-                      : target
-                        ? 'Whole checkout · Committed only'
-                        : base
-                          ? 'Committed + local changes'
-                          : 'Comment beside a line to review'}
+                  {jumpStatus?.pending
+                    ? 'Checking current file…'
+                    : needsRestore
+                      ? 'Archived agent'
+                      : review.temporary
+                        ? 'Review can’t be saved locally'
+                        : target
+                          ? 'Whole checkout · Committed only'
+                          : base
+                            ? 'Committed + local changes'
+                            : available
+                              ? 'Underlined numbers open in Files'
+                              : 'Comment beside a line to review'}
                 </span>
                 {changes?.truncated && (
                   <span role="status" className="git-mobile-limit">

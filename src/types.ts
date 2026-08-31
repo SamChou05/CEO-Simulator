@@ -319,6 +319,14 @@ export type Panel = {
     checkoutId: string
     location: import('./files/location').FileLocation
   }
+  diffLocation?: {
+    target: string
+    branch: string
+    checkoutId: string
+    path: string
+    location?: import('./files/location').FileLocation
+    matches?: (source: import('./files/excerpts').Preview) => boolean
+  }
   threadTask?: { goal: string; key: string; target: string }
   fileEvidence?: import('./files/provenance').FileEvidence
   github?: GitHubRef

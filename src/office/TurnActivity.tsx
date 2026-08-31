@@ -63,3 +63,40 @@ export function DeskSignal({
     </button>
   )
 }
+
+// Compact the same ordered groups as the desk. The overflow count is the
+// number of other open operations, not the number of categories.
+export function ThreadOperations({
+  signal,
+  files,
+}: {
+  signal: ReturnType<typeof turnActivity>
+  files?: string
+}) {
+  const [first, second] = signal.groups
+  const more = signal.total - first.count
+  return (
+    <small className="thread-operations">
+      <span className="thread-live" aria-hidden="true" data-many={signal.groups.length > 2 || undefined}>
+        <first.Icon size={13} />
+        <span>
+          {first.label}
+          {second && (
+            <>
+              <span className="thread-extra">
+                {' · ' + second.label}
+                {more > second.count && ' +' + (more - second.count)}
+              </span>
+              <span className="thread-rest">{' +' + more}</span>
+            </>
+          )}
+        </span>
+      </span>
+      {files && (
+        <span className="thread-files" title="Assignment files">
+          {files}
+        </span>
+      )}
+    </small>
+  )
+}
