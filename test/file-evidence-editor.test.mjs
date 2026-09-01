@@ -340,6 +340,7 @@ test('Files evidence follows the editable assignment through final review', asyn
     await ui.refresh.click()
     await ui.refresh.waitFor({ state: 'hidden' })
     assert.equal(await ui.draft.inputValue(), refreshed)
+    await ui.page.getByText('Files · Untrusted', { exact: true }).waitFor()
     assert.equal(await ui.notes.inputValue(), note)
     assert.deepEqual(ui.tasks, [])
     // Reopen from the same Files panel. The restored draft must retain its
@@ -355,6 +356,21 @@ test('Files evidence follows the editable assignment through final review', asyn
       ui.reads.map((r) => r.path),
       [one, two, one, two, one, two],
     )
+  })
+
+  await t.test('refreshing one source keeps manual edits to another excerpt marked as edited', async (t) => {
+    const ui = await editor(t, context, script, { [one]: 'first', [two]: 'updated' }, { multi: true })
+    const manual = citation(one, 1, 'edited by hand')
+    await ui.title.fill(goal)
+    await ui.draft.fill(manual + '\n\n' + citation(two, 1, 'second'))
+    await ui.submit()
+    await ui.refresh.click()
+    const refreshed = manual + '\n\n' + citation(two, 1, 'updated')
+    assert.equal(await ui.draft.inputValue(), refreshed)
+    assert.equal(await ui.page.getByText('Files · Untrusted · Edited', { exact: true }).count(), 1)
+    assert.deepEqual(ui.tasks, [])
+    await ui.submit()
+    await ui.sent(reference(refreshed, true))
   })
 
   await t.test('edits and owner changes invalidate review before an explicit override', async (t) => {

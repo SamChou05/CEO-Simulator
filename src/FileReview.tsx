@@ -127,8 +127,8 @@ function SourceReview({
             className="rd-btn rd-mini"
             onClick={() => {
               form.update({
-                ...(form.evidence
-                  ? { evidence: { ...form.evidence, text: refresh.context, edited: false } }
+                ...(form.evidence?.kind === 'files'
+                  ? { evidence: { ...form.evidence, text: refresh.context, edited: refresh.edited } }
                   : { content: { ...form.content, context: refresh.context } }),
                 fileEvidence: refresh.fileEvidence,
               })

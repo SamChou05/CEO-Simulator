@@ -85,6 +85,22 @@ test(
     async function open(name) {
       const cwd = join(root, name)
       execFileSync('git', ['init', '--quiet', '-b', 'main', cwd])
+      execFileSync('git', [
+        '-C',
+        cwd,
+        '-c',
+        'core.hooksPath=/dev/null',
+        '-c',
+        'user.name=Relay trial',
+        '-c',
+        'user.email=trial@example.invalid',
+        'commit',
+        '--no-gpg-sign',
+        '--quiet',
+        '--allow-empty',
+        '-m',
+        'Initial checkout',
+      ])
       return relay.action({ type: 'open', key: id(), cwd })
     }
     const apiId = await open('API')
@@ -188,6 +204,8 @@ test(
     await approveFromOverview(t, relay, accept)
     await until(() => web.tasks[1].status === 'completed', 'downstream QA')
     assert.equal(web.tasks[1].result, 'Verified.')
+    const revision = execFileSync('git', ['-C', web.cwd, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+    assert.equal(web.tasks[1].attempts[0].before.revision, revision)
     assert.equal(web.issues.filter((i) => !i.closed).length, 0)
     assert.equal(turns.length, 5)
     assert.equal(new Set(turns).size, 4)

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { chromium } from 'playwright'
 import { workspaceBundle } from './workspace-bundle.mjs'
 
@@ -27,9 +28,13 @@ export async function approveFromOverview(t, relay, expected) {
     if (pathname === '/')
       return route.fulfill({
         contentType: 'text/html',
-        body: '<!doctype html><div id="root"></div>',
+        body: '<!doctype html><body style="margin:0"><div id="root"></div>',
       })
-    if (pathname === '/relay.svg') return route.fulfill({ status: 204 })
+    if (pathname === '/relay.svg')
+      return route.fulfill({
+        contentType: 'image/svg+xml',
+        body: readFileSync(new URL('../../public/relay.svg', import.meta.url)),
+      })
     if (pathname === '/api/state') return route.fulfill({ json: relay.snapshot() })
     if (pathname === '/api/action') {
       const action = request.postDataJSON()
