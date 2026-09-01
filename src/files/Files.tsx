@@ -22,7 +22,7 @@ import { FileIntroduction, PinFile, QuickFiles } from './QuickFiles'
 import { relativeFile, useFileShortcuts } from './shortcuts'
 import { ExcerptBar, ExcerptReview } from './ExcerptReview'
 import { checkedRead, combine, unchanged, type Preview, type Selection } from './excerpts'
-import { captureRange, type CapturedExcerpt, type FileEvidence } from './provenance'
+import { captureRange, checkoutLifetime, type CapturedExcerpt, type FileEvidence } from './provenance'
 import './files.css'
 
 type Listing = { files: FileEntry[]; total: number; truncated: boolean; branch: string; checkoutId: string }
@@ -210,6 +210,15 @@ function Checkout({
   const destination = panel.diffLocation || panel.terminalLocation
   const locked = !!thread || !!destination
   const selected = p.workers.find((w) => w.id === worker)
+  const expectedBranch = selected?.cwd ? selected.branch : p.branch
+  // The task editor can be waiting on a successful read when this checkout
+  // changes or the original Files panel loses its locked source.
+  const lifetime = useRef<AbortController>(null)
+  useLayoutEffect(() => {
+    const controller = new AbortController()
+    lifetime.current = controller
+    return () => controller.abort()
+  }, [expectedBranch])
   const agents = p.workers.filter((w) => !w.archived && (w.cwd || p.cwd) === (selected?.cwd || p.cwd))
   // For a shared checkout without an explicit owner, the task form chooses a
   // shared agent. Keep the draft key stable when it creates the first one.
@@ -243,10 +252,10 @@ function Checkout({
     unavailable ? undefined : '',
   )
   const [origin, setOrigin] = useState<string | undefined>(destination?.checkoutId)
+  const expected = destination?.branch || (thread && !p.demo && expectedBranch)
   const replaced = !!(
-    origin &&
     result?.value &&
-    (origin !== result.value.checkoutId || (destination && destination.branch !== result.value.branch))
+    ((origin && origin !== result.value.checkoutId) || (expected && expected !== result.value.branch))
   )
   const stale =
     replaced || expired === revision || (!!result?.value && !validCheckoutId(result.value.checkoutId))
@@ -343,6 +352,7 @@ function Checkout({
     const file = paths.join(', ')
     const fileEvidence: FileEvidence = {
       project: p.id,
+      [checkoutLifetime]: lifetime.current?.signal,
       checkoutId: list.checkoutId,
       worker,
       cwd: p.demo ? '' : selected?.cwd || p.cwd || '',

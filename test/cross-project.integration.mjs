@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { Coordinator } from '../server/coordinator.mjs'
 import { Store, id } from '../server/store.mjs'
+import { approveFromOverview } from './helpers/overview-approval.mjs'
 import { activeMarker, providerGroup } from './helpers/context-groups.mjs'
 import { isolated, tool, until } from './helpers/codex-loopback.mjs'
 
@@ -184,7 +185,7 @@ test(
       id: openIssues[0].id,
       answer: 'Accept result',
     }
-    await Promise.all([relay.action(accept), relay.action(accept)])
+    await approveFromOverview(t, relay, accept)
     await until(() => web.tasks[1].status === 'completed', 'downstream QA')
     assert.equal(web.tasks[1].result, 'Verified.')
     assert.equal(web.issues.filter((i) => !i.closed).length, 0)

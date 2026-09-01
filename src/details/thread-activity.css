@@ -1,0 +1,16 @@
+.rd .rd-turn-link {
+  align-self: flex-start;
+  max-width: 100%;
+  min-height: 28px;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.rd .rd-turn-state {
+  border-radius: 8px;
+  padding: 10px;
+  color: var(--rd-accent);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  background: var(--tint);
+}

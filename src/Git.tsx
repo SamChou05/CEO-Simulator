@@ -289,6 +289,9 @@ function stage(file: ChangedFile, comparing = false) {
 export function Git({ p, panel, act, close, open, snapshot, foreground }: DetailProps) {
   const initial = p.workers.find((w) => w.id === panel.worker)
   const [worker, setWorker] = useState(initial?.cwd ? initial.id : '')
+  // Shared Git reads use '', but a jump from an agent's review still belongs to that agent.
+  const [sharedOwner] = useState(initial?.cwd ? '' : panel.worker || '')
+  const jumpOwner = worker || sharedOwner
   const [path, setPath] = useState(panel.file || '')
   const [filter, setFilter] = useState('')
   const [revision, setRevision] = useState(0)
@@ -365,8 +368,15 @@ export function Git({ p, panel, act, close, open, snapshot, foreground }: Detail
   )
   const diff = patch?.value
   const eligible = useMemo(
-    () => !!(changes && file && diff && canJump(p, worker, changes, file, diff, base, target)),
-    [p, worker, changes, file, diff, base, target],
+    () =>
+      !!(
+        changes &&
+        file &&
+        diff &&
+        !!worker === !!p.workers.find((w) => w.id === jumpOwner)?.cwd &&
+        canJump(p, jumpOwner, changes, file, diff, base, target)
+      ),
+    [p, worker, jumpOwner, changes, file, diff, base, target],
   )
   const available =
     eligible && (!snapshot || snapshot.projects.filter((item) => item.id === p.id).length === 1)
@@ -393,7 +403,7 @@ export function Git({ p, panel, act, close, open, snapshot, foreground }: Detail
     try {
       const next = await jumpPanel(
         p,
-        worker,
+        jumpOwner,
         changes,
         file,
         diff,

@@ -25,6 +25,13 @@ const project = {
   issues: [],
   brief: {},
 }
+const sharedProject = {
+  ...project,
+  workers: [
+    { id: 'bob', name: 'Bob', role: 'Reviewer', skin: 2, chat: [] },
+    { ...worker, cwd: undefined, branch: undefined },
+  ],
+}
 const file = 'src/dialog.ts'
 const checkoutId = 'q'.repeat(43)
 const revision = 'a'.repeat(40)
@@ -39,12 +46,12 @@ const diff =
     ...rows.map((row, i) => (i === 41 ? '-loseFocus()\n+' : ' ') + row),
   ].join('\n') + '\n'
 
-function response(action, preview) {
+function response(action, preview, shared) {
   if (action.project !== project.id) return
-  if (action.type === 'changes' && action.worker === '')
+  if (!shared && action.type === 'changes' && action.worker === '')
     return { cwd: project.cwd, branch: project.branch, revision, files: [] }
-  if (action.worker !== worker.id) return
-  const { branch, cwd } = worker
+  if (action.worker !== (shared ? '' : worker.id)) return
+  const { branch, cwd } = shared ? project : worker
   if (action.type === 'changes')
     return {
       branch,
@@ -59,7 +66,7 @@ function response(action, preview) {
     return { path: file, text: preview, size: preview.length, truncated: false, binary: false }
 }
 
-async function workspace(t, browser, output, width, { preview = text, intercept } = {}) {
+async function workspace(t, browser, output, width, { preview = text, intercept, shared = false } = {}) {
   const page = await browser.newPage({
     offline: true,
     viewport: { width, height: 844 },
@@ -86,7 +93,7 @@ async function workspace(t, browser, output, width, { preview = text, intercept 
     if (url === origin + 'api/action') {
       const action = request.postDataJSON()
       calls.push(action)
-      const result = response(action, preview)
+      const result = response(action, preview, shared)
       if (result) {
         await intercept?.(action, result)
         return route.fulfill({ json: { result } })
@@ -96,6 +103,7 @@ async function workspace(t, browser, output, width, { preview = text, intercept 
     return route.abort()
   })
   await page.goto(origin)
+  const state = shared ? sharedProject : project
   await page.evaluate((project) => {
     localStorage.setItem('relay:view', 'list')
     window.EventSource = class {
@@ -104,14 +112,21 @@ async function workspace(t, browser, output, width, { preview = text, intercept 
       }
       close() {}
     }
-  }, project)
+  }, state)
   await page.addStyleTag({ content: output('.css') })
   await page.addScriptTag({ content: output('.js') })
   await page.locator('header h1').waitFor()
-  await page.keyboard.press('Control+Shift+d')
+  if (shared) {
+    await page.keyboard.press('Control+k')
+    await page.getByRole('button', { name: 'Agents', exact: true }).click()
+    await page.getByRole('option', { name: /Ari/ }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Git changes', exact: true }).click()
+  } else await page.keyboard.press('Control+Shift+d')
   const git = page.getByRole('dialog', { name: 'Git changes' })
-  await git.getByText('No changes', { exact: true }).waitFor()
-  await git.getByLabel('Checkout', { exact: true }).selectOption(worker.id)
+  if (!shared) {
+    await git.getByText('No changes', { exact: true }).waitFor()
+    await git.getByLabel('Checkout', { exact: true }).selectOption(worker.id)
+  }
   return { page, git, calls }
 }
 
@@ -206,6 +221,22 @@ test('working-tree line jumps keep the original Changes review mounted', async (
         assert.equal(await editor.inputValue(), comment)
       }
     })
+
+  await t.test('a shared checkout keeps the agent whose review opened Files', async (t) => {
+    const { page, git, calls } = await workspace(t, browser, output, 390, { shared: true })
+    await git.getByRole('button', { name: 'Open line 42 in Files' }).press('Enter')
+    const files = page.getByRole('dialog', { name: 'Project files' })
+    await files.getByRole('button', { name: 'Line 42', exact: true, pressed: true }).waitFor()
+    await files.getByRole('button', { name: 'New task', exact: true }).click()
+    const task = page.getByRole('dialog')
+    assert.equal(await task.getByLabel('Assign to').inputValue(), worker.id)
+    assert.equal(await task.locator('[name=files]').inputValue(), file)
+    assert.match(
+      await task.locator('[name=evidence]').inputValue(),
+      /src\/dialog\.ts#L42\n~~~\nrestoreFocus\(\)/,
+    )
+    assert.ok(calls.every((action) => action.worker === ''))
+  })
 
   await t.test('a newer HEAD requires refreshing without losing the draft', async (t) => {
     let lists = 0

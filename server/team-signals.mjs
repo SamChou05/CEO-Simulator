@@ -1,3 +1,4 @@
+import { heldByPeerGuard } from './peer-guard.mjs'
 import { confirmedStage } from './message-receipt.mjs'
 import { passingCheck } from './checks/requirements.mjs'
 import { decisionBlocks } from './decision-gates.mjs'
@@ -67,26 +68,26 @@ export function teamSignals(p, capacity, available = () => true) {
       from,
       to,
       state,
+      ...(m.createdByUser === true && { createdByUser: true }),
+      ...(heldByPeerGuard(p, m) && { onHold: true }),
       ...(m.failed ? { failed: true } : state !== m.state ? { retryPending: true } : {}),
     })
   }
+  // A gate names exact task IDs. A long or repeated display name
+  // must not hide a dependency visible on the active roster.
   const tasks = new Map()
   for (const t of p.tasks) if (stableId(t.id)) tasks.set(t.id, tasks.has(t.id) ? null : t)
   for (const t of p.tasks) {
     const overlap = shared.get(t)
-    if ((!overlap && t.status !== 'waiting') || tasks.get(t.id) !== t || !name(t.worker)) continue
-    if (out.gates.length === 32) {
-      out.truncated = true
-      break
-    }
+    if ((!overlap && t.status !== 'waiting') || tasks.get(t.id) !== t || !workers.get(t.worker)) continue
     const pending = (t.deps ?? []).filter((id) => {
       const dep = tasks.get(id)
-      return dep && !['completed', 'cancelled'].includes(dep.status) && name(dep.worker)
+      return dep && !['completed', 'cancelled'].includes(dep.status) && workers.get(dep.worker)
     })
     const gates = {
       ...(overlap &&
         tasks.get(overlap.task) &&
-        name(overlap.worker) && { sharedFilesWithTask: overlap.task }),
+        workers.get(overlap.worker) && { sharedFilesWithTask: overlap.task }),
       ...(pending.length && { pendingResults: pending.slice(0, 8) }),
       ...(pending.length > 8 && { moreResults: pending.length - 8 }),
       ...(cancelledPrerequisite(t, (id) => tasks.get(id)) && { cancelledPrerequisite: true }),
@@ -94,7 +95,12 @@ export function teamSignals(p, capacity, available = () => true) {
       ...(t.requireCheck && !passingCheck(p, t) && { check: true }),
       ...(t.decisionRefs?.length && decisionBlocks(p, t).length && { decisionReview: true }),
     }
-    if (Object.keys(gates).length) add(out.gates, { task: t.id, ...gates })
+    if (!Object.keys(gates).length) continue
+    if (out.gates.length >= 32) {
+      out.truncated = true
+      break
+    }
+    out.gates.push({ task: t.id, ...gates })
   }
   return out
 }

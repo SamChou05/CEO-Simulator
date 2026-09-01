@@ -20,6 +20,8 @@ Open [Relay on port 4321](http://127.0.0.1:4321). To serve the production build,
 
 **Orbit** uses editable example data and makes no model calls.
 
+For a repeatable trial with four Codex threads in two temporary repositories, see the [automated coordination trial](PRODUCT.md#automated-coordination-trial). It uses scripted model responses.
+
 1. Click Bolt’s question in the office. Send the recommended answer or your own decision. Check **Project brief** for the saved decision.
 2. Open **Tasks → Implement session API → Complete demo task**. Answering the question let Bolt continue. Completing the API releases Pip’s dependent tests.
 3. Choose **Hand off result** on the completed task. Include files and remaining work. Open **Messages** to inspect delivery and record an action.
@@ -237,6 +239,8 @@ On narrow phones without a header toggle, open **Workspace navigation → Sideba
 While a turn runs, a desk badge shows the latest reported operation and the total number still open. Open **Agent activity** to see commands, edits, searches, tool calls, message actions and context lookups grouped by category. Times come from observed starts. The display clears when the turn ends or contact is lost. While reconnecting, the workspace shows the last known state and hides live counts until a fresh update arrives.
 
 Switch to **List** for the same counts alongside the assignment. Search for an operation such as “command” or “web search” to find active work. When attention is required, the reason takes priority.
+
+Open a thread to compare its current turn with recorded events under **Activity**. Chat shows the same current operation counts. A command that finished earlier never serves as the live status of a different operation.
 
 Use **Quick Open → Recent threads** to revisit conversations you opened in this tab. **Cmd/Ctrl+Shift+1** switches to the last other thread. You can change that shortcut in settings. Relay keeps up to 20 recent thread references per tab and keeps demo visits separate.
 

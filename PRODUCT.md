@@ -34,3 +34,17 @@ Use a disposable project with a feature spanning an interface, implementation an
 4. Review changes in each checkout, integrate the intended branches and run the project’s tests.
 
 Count manual relays, missed blockers, unnecessary escalations and duplicate starts. Target zero manual relays and duplicate starts. Use the results to prioritize better integration evidence, grouped decisions or a concise summary of changes since the last visit.
+
+## Automated coordination trial
+
+Run `node --test test/cross-project.integration.mjs` to repeat the [two-repository scenario](test/cross-project.integration.mjs). It uses a temporary Codex home, the installed Codex CLI, local Git repositories, SQLite and scripted responses from a loopback server. With Chromium installed, it also opens the real Overview interface in an offline browser and connects the review action directly to the coordinator.
+
+| What happens | What the test verifies |
+| --- | --- |
+| Backend defines the session contract in API. The developer sends one excerpt and one expiry rule to Client in Web. | Private migration notes and adjacent decision text stay out of the receiving project’s model inputs. |
+| The host restarts and earlier submissions are retried. | Web has one implementation task, one QA task and one shared passage. |
+| Client asks Design about expired sessions. Design answers and Client resumes. | Both messages and the original passage reach the acted-on state without a developer forwarding the conversation. |
+| The developer returns to Overview. | One review shows Client’s result and identifies downstream QA. The QA assignment remains waiting. |
+| The developer accepts once. The test sends that request twice. | QA starts exactly once. The full exercise uses four distinct threads and five turns. |
+
+Without Chromium, the test reports that it approved through the coordinator directly. The trial checks routing, recovery and approval behavior. It does not measure a model’s engineering judgment or how quickly a person can find the decision. Use the substantial trial above for those questions.
