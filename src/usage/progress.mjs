@@ -66,10 +66,16 @@ export function budgetProgress(p, usage) {
     const message = messages.get(root.message)
     const running = active.has(root.root)
     const heldNow = held.has(root.root)
-    const close = nearLimit(root.turns, limits.turns) || nearLimit(root.peer, limits.peer)
-    const atLimit = reached(root.turns, limits.turns) || reached(root.peer, limits.peer)
+    const ceiling = usage.ceilings?.[root.root]
+    const close =
+      nearLimit(root.turns, limits.turns) ||
+      nearLimit(root.peer, limits.peer) ||
+      nearLimit(root.total, ceiling)
+    const atLimit =
+      reached(root.turns, limits.turns) || reached(root.peer, limits.peer) || reached(root.total, ceiling)
     return {
       root,
+      ceiling,
       task,
       message,
       owner: workers.get(task?.worker ?? message?.to),

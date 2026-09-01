@@ -3,7 +3,7 @@ import { delegatedWait } from '../attention/delegatedWait.mjs'
 import { isPermission } from '../attention/signals.mjs'
 import { live, statuses } from '../model'
 import { workerWait } from '../attention/workerWait'
-import { deliveryLabel, deliveryState } from '../messageDelivery'
+import { deliveryLabel, deliveryState, priorReceipt } from '../messageDelivery'
 import type { MissionProject } from '../missions/plan'
 import { messageTaskIds, type MissionScope } from '../missions/scope'
 import { taskMissionNames } from '../missions/taskMissionNames'
@@ -43,7 +43,11 @@ export const acted = (link: Link) => link.receipt?.state === 'acted'
 export type ConnectionStatus = 'All' | 'Open' | 'Acted on'
 export const matchesStatus = (link: Link, filter: ConnectionStatus) =>
   filter === 'All' || acted(link) === (filter === 'Acted on')
-export const latest = (m?: Message) => m?.actedAt ?? m?.receivedAt ?? m?.at ?? 0
+export function latest(m?: Message) {
+  if (!m) return 0
+  if (m.state === 'sent') return priorReceipt(m) ?? m.at ?? 0
+  return m.actedAt ?? m.receivedAt ?? m.at ?? 0
+}
 
 // Keep actionable holds ahead of ordinary traffic. Sorting the flattened
 // rows prevents an old exchange resurfacing just because its pair is busy.

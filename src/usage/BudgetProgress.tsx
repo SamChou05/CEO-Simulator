@@ -99,6 +99,7 @@ export function ProgressItem({ row, limits, open }: Shared & { row: ProgressRow 
         <Counter label="Turns" used={root.turns} limit={limits.turns} />
         <Counter label="Peer turns" used={root.peer} limit={limits.peer} />
       </div>
+      {row.ceiling && <Counter label="Lifetime starts" used={root.total} limit={row.ceiling} />}
     </div>
   )
 }

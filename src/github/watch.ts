@@ -10,6 +10,9 @@ export type Signals = {
   oid?: string
   baseHash?: string
   checksHash?: string
+  checkRunsHash?: string
+  failingHash?: string
+  limitedRuns?: true
   reviewsHash?: string
 }
 // Independent of follow-up acknowledgement. Only PR detail can set this marker.
@@ -17,6 +20,7 @@ export type ReviewMark = {
   oid: string
   at: number
   checks?: string
+  checkRunsHash?: string
   checksState?: string
   reviews?: string
   submissions?: string[]
@@ -68,6 +72,25 @@ export function observedBase(item: Item | Detail) {
     return base
 }
 
+export const failedCheck = (check: { state: string }) =>
+  ['FAILURE', 'ERROR', 'TIMED_OUT', 'STARTUP_FAILURE'].includes(check.state)
+
+function identifiedChecks(item: Detail) {
+  const rows = item.checks
+  return (
+    !!rows?.length &&
+    !item.truncated &&
+    rows.length <= 20 &&
+    rows.every((row) => !!row.id) &&
+    new Set(rows.map((row) => row.id)).size === rows.length
+  )
+}
+
+export function ambiguousChecks(item: Detail) {
+  const names = item.checks?.map((row) => row.name) ?? []
+  return new Set(names).size !== names.length && !identifiedChecks(item)
+}
+
 export function signals(item: Item | Detail, last?: Signals) {
   if (!isState(item.state, item.kind)) throw new Error('Invalid GitHub status.')
   const next: Signals = {
@@ -91,14 +114,24 @@ export function signals(item: Item | Detail, last?: Signals) {
   if (base) next.baseHash = fingerprint([[base]])
   // List reads omit individual results. Never move their fingerprints to a different head.
   const sameRevision = next.oid === last?.oid && next.baseHash === last?.baseHash
-  if ('checks' in item && item.checks) {
-    next.checksHash = fingerprint(item.checks.map((check) => [check.name, check.state]))
-  } else if (sameRevision && last?.checksHash && next.checksState === last.checksState)
-    next.checksHash = last.checksHash
+  const keep = sameRevision && last?.checksHash && next.checksState === last.checksState
+  const detail = 'checks' in item && item.checks ? item : undefined
+  if (detail?.checks) next.checksHash = fingerprint(detail.checks.map((check) => [check.name, check.state]))
+  else if (keep) next.checksHash = last.checksHash
   if ('reviews' in item && item.reviews) {
     next.reviewsHash = fingerprint(item.reviews.map((r) => [r.author, r.state, r.oid, r.submittedAt]))
   } else if (sameRevision && last?.reviewsHash && next.reviewDecision === last.reviewDecision)
     next.reviewsHash = last.reviewsHash
+  // Preserve the original hash for older watches. A new ID alone does not
+  // prove a change unless both observations had complete identities.
+  if (detail?.checks && identifiedChecks(detail)) {
+    next.checkRunsHash = fingerprint(detail.checks.map((c) => [c.id, c.name, c.state]))
+    next.failingHash = fingerprint(detail.checks.filter(failedCheck).map((c) => [c.id]))
+  } else if (keep && last.checkRunsHash && next.checksHash === last.checksHash) {
+    next.checkRunsHash = last.checkRunsHash
+    if (last.failingHash) next.failingHash = last.failingHash
+    if (detail || last.limitedRuns) next.limitedRuns = true
+  }
   return next
 }
 
@@ -129,6 +162,17 @@ export function differences(from: Signals, to: Signals) {
     from.checksHash !== to.checksHash
   )
     lines.push('Checks · Results changed')
+  else if (
+    from.checksState === to.checksState &&
+    from.checkRunsHash &&
+    to.checkRunsHash &&
+    from.checkRunsHash !== to.checkRunsHash
+  )
+    lines.push(
+      to.limitedRuns
+        ? 'Checks · Earlier run change, current identities unavailable'
+        : 'Checks · Runs changed',
+    )
   if (
     from.reviewDecision === to.reviewDecision &&
     from.reviewsHash &&
@@ -161,8 +205,11 @@ export function observeWatch(watch: Watch, item: Item | Detail, observedAt: numb
   if (!current) return next
   // List and partial reads can retain an older check/review fingerprint.
   // Don't refresh its age. A mix of old detail and new status has no single time.
-  if (item.kind === 'pr' && (!('checks' in item) || !item.checks || !item.reviews || item.truncated)) {
-    const detail = (['checksHash', 'reviewsHash'] as const).some(
+  if (
+    item.kind === 'pr' &&
+    (!('checks' in item) || !item.checks || !item.reviews || item.truncated || current.limitedRuns)
+  ) {
+    const detail = (['checksHash', 'checkRunsHash', 'reviewsHash'] as const).some(
       (key) => current[key] && baseline[key] && current[key] !== baseline[key],
     )
     if (detail) return next === watch ? watch : { ...next, observedAt: undefined }
@@ -176,12 +223,20 @@ export function observeWatch(watch: Watch, item: Item | Detail, observedAt: numb
 export function changes(watch: Watch): string[] {
   if (!watch.current) return []
   const lines = differences(watch.baseline, watch.current)
-  return lines.length ? lines : ['Returned to acknowledged state']
+  if (lines.length) return lines
+  // A rollup can cycle back on a list read without confirming the same jobs.
+  if (watch.current.limitedRuns || !!watch.current.checkRunsHash !== !!watch.baseline.checkRunsHash)
+    return ['Check run comparison unavailable']
+  return ['Returned to acknowledged state']
 }
 
 export function acknowledgeWatch(watch: Watch): Watch {
   const { current, observedAt, ...rest } = watch
-  return current ? { ...rest, baseline: current } : watch
+  if (!current) return watch
+  if (!current.limitedRuns) return { ...rest, baseline: current }
+  // An acknowledgement covers only what the latest detail could verify.
+  const { limitedRuns, checkRunsHash, failingHash, ...baseline } = current
+  return { ...rest, baseline }
 }
 
 function readSignals(value: unknown, kind: Watch['kind']): Signals | undefined {
@@ -202,6 +257,12 @@ function readSignals(value: unknown, kind: Watch['kind']): Signals | undefined {
     if (typeof field !== 'string' || !(key === 'oid' ? oidPattern : hashPattern).test(field)) return
     result[key] = field
   }
+  if (result.checksHash && typeof raw.checkRunsHash === 'string' && hashPattern.test(raw.checkRunsHash)) {
+    result.checkRunsHash = raw.checkRunsHash
+    if (typeof raw.failingHash === 'string' && hashPattern.test(raw.failingHash))
+      result.failingHash = raw.failingHash
+    if (raw.limitedRuns === true) result.limitedRuns = true
+  }
   return result
 }
 
@@ -217,6 +278,8 @@ function readMark(value: ReviewMark | undefined): ReviewMark | undefined {
     if (!checks || typeof checksState !== 'string' || !allowed.checksState.includes(checksState)) return
     clean.checks = checks
     clean.checksState = checksState
+    if (typeof value.checkRunsHash === 'string' && hashPattern.test(value.checkRunsHash))
+      clean.checkRunsHash = value.checkRunsHash
   }
   if (reviews) clean.reviews = reviews
   if (submissions !== undefined) {

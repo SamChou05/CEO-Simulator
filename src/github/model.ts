@@ -35,7 +35,7 @@ export type Detail = Item & {
   threadCount?: number
   threadsPartial?: boolean
   body: string
-  checks?: { name: string; state: string }[]
+  checks?: { name: string; state: string; id?: string }[]
   reviews?: { author: string; state: string; body: string; oid?: string; submittedAt?: string }[]
   truncated?: boolean
 }

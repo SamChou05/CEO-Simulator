@@ -278,7 +278,9 @@ export function PersonalReview({
   // referring to a more complete review history in another tab.
   const outdated = stale || (prior && (prior.at > now.at || (!marked && saved !== priorMark)))
   const lines = prior && !outdated ? sinceReview(prior, now) : []
-  const limited = !now.checks || !now.submissions || (prior && (!prior.checks || !prior.submissions))
+  const missingIds = !now.checkRunsHash || (prior && !prior.checkRunsHash)
+  const limited =
+    missingIds || !now.checks || !now.submissions || (prior && (!prior.checks || !prior.submissions))
   return (
     <section className="gh-personal" aria-label="Personal PR review">
       <div role="status">
@@ -302,7 +304,9 @@ export function PersonalReview({
                 Limited comparison ·{' '}
                 {item.truncated !== false
                   ? 'This read is partial. Only the head can be marked.'
-                  : 'Check results or review submission details are missing.'}
+                  : missingIds && now.checks && (!prior || prior.checks)
+                    ? 'At least one read lacks complete check IDs. Checks are compared by name and result only.'
+                    : 'Check results or review submission details are missing.'}
               </div>
             )}
             {prior && !marked && !lines.length && !limited && (

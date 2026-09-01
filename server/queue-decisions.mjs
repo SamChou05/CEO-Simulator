@@ -1,4 +1,5 @@
 import { writeQueue } from './queue-write.mjs'
+import { usageWaits } from './usage/budget.mjs'
 import { reviewedCancellations } from './dependency-review.mjs'
 import { reviewReceipt } from './project-notes.mjs'
 import { checkAssignmentVersion } from './assignment-version.mjs'
@@ -63,6 +64,27 @@ export function interruptForDismissal(p, t, log) {
   t.status = 'interrupted'
   delete t.peer
   log(t.worker, 'task', 'Interrupted after the question was dismissed', t.id)
+}
+
+export function dismissRetry(c, live, a) {
+  check(
+    a.expectedIssue && usageWaits(live).some((w) => w.message === a.id && w.retryIssue === a.expectedIssue),
+    'This delivery retry changed or is no longer on hold. Review the latest receipt.',
+  )
+  const result = writeQueue(c, live, a, (p, log, onCommit) => {
+    const m = p.messages.find((m) => m.id === a.id)
+    m.dismissed = true
+    m.dismissReason = 'Dismissed a retry held by a turn limit.'
+    // Resume re-queues the message as sent. Preserve an earlier confirmed
+    // receipt even if the latest attempt never reached the recipient.
+    if (m.receivedAt) m.state = 'received'
+    const sender = recordQuestionDismissal(p, m, live, onCommit)
+    if (sender) interruptForDismissal(p, sender, log)
+    log(m.to, 'message', 'Dismissed a ' + m.kind + ' retry', m.id, m.dismissReason)
+    return m.id
+  })
+  c.pump(live)
+  return result
 }
 
 export function resolveQueueIssue(c, live, w, issue, a, answer) {

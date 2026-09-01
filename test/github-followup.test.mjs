@@ -6,16 +6,24 @@ import { taskEvidence } from '../server/evidence.mjs'
 
 const { outputFiles } = await build({
   stdin: {
-    contents: `export * from './followUp'; export * from './watch'`,
+    contents: `export * from './followUp'; export * from './watch'; export * from './reviewSince'`,
     resolveDir: fileURLToPath(new URL('../src/github/', import.meta.url)),
   },
   bundle: true,
   write: false,
   format: 'esm',
 })
-const { observedFollowUp, startWatch, refreshWatch, acknowledgeWatch } = await import(
-  'data:text/javascript,' + encodeURIComponent(outputFiles[0].text)
-)
+const {
+  observedFollowUp,
+  startWatch,
+  refreshWatch,
+  acknowledgeWatch,
+  decodeWatches,
+  observeWatch,
+  changes,
+  reviewMark,
+  sinceReview,
+} = await import('data:text/javascript,' + encodeURIComponent(outputFiles[0].text))
 
 const oid = 'a'.repeat(40)
 const review = { oid, author: 'owner', state: 'COMMENTED', body: 'Previous feedback' }
@@ -164,4 +172,73 @@ test('a repair reference identifies its base and can be reviewed again for a dif
   assert.match(next.text, /Head · aaaaaaaa → bbbbbbbb/)
   assert.doesNotMatch(next.text, /Lint|Passed → Failed/)
   assert.equal(observedFollowUp(retry, acknowledged), undefined)
+})
+
+test('a failure moving between namesakes survives reads, marks and acknowledgement', () => {
+  const jobs = (first, second) => ({
+    ...failed,
+    base: 'main',
+    truncated: false,
+    checks: [
+      { name: 'test', state: 'FAILURE', id: first },
+      { name: 'test', state: 'SUCCESS', id: second },
+    ],
+  })
+  const before = jobs('CR_a', 'CR_b')
+  const after = jobs('CR_b', 'CR_a')
+  const saved = { ...startWatch(before, 'agent'), reviewed: reviewMark(before, new Date(100)) }
+  const [clean] = decodeWatches(JSON.stringify([saved]))
+  assert.deepEqual(clean, saved)
+  assert.equal(refreshWatch(clean, { ...before, checks: before.checks.toReversed() }), clean)
+  const changed = observeWatch(clean, after, 200)
+  assert.equal(changed.current.checksHash, clean.baseline.checksHash)
+  assert.deepEqual(changes(changed), ['Checks · Runs changed'])
+  assert.deepEqual(sinceReview(clean.reviewed, reviewMark(after, new Date(200))), [
+    'Check runs changed · Failed',
+  ])
+  const draft = observedFollowUp(after, changed)
+  assert.match(draft.text, /CR_b/)
+  assert.doesNotMatch(draft.text, /CR_a/)
+  assert.doesNotMatch(JSON.stringify(changed), /CR_[ab]/)
+  const { checks, reviews, ...list } = after
+  assert.equal(observeWatch(changed, list, 99000), changed)
+  const pending = refreshWatch(changed, { ...list, checksState: 'PENDING' })
+  const rollupOnly = refreshWatch(pending, list)
+  assert.deepEqual(changes(rollupOnly), ['Check run comparison unavailable'])
+  assert.deepEqual(changes(refreshWatch(rollupOnly, after)), changes(changed))
+  const missing = { ...after, checks: checks.map(({ name, state }) => ({ name, state })) }
+  const partial = observeWatch(changed, missing, 99000)
+  assert.match(changes(partial)[0], /identities unavailable/)
+  assert.equal(observedFollowUp(missing, partial), undefined)
+  assert.deepEqual(changes(refreshWatch(partial, after)), changes(changed))
+  const limited = acknowledgeWatch(partial)
+  assert.equal(refreshWatch(limited, before).current, undefined)
+  const both = { ...before, checks: before.checks.map((c) => ({ ...c, state: 'FAILURE' })) }
+  assert.equal(observedFollowUp(after, refreshWatch(startWatch(both, 'agent'), after)), undefined)
+  const accepted = acknowledgeWatch(changed)
+  assert.deepEqual(accepted.reviewed, clean.reviewed)
+  const passedAgain = jobs('CR_b', 'CR_new')
+  assert.equal(observedFollowUp(passedAgain, refreshWatch(accepted, passedAgain)), undefined)
+})
+
+test('old marks and warnings survive adding check IDs without announcing synthetic run changes', () => {
+  const item = { ...failed, base: 'main', truncated: false }
+  const known = { ...item, checks: item.checks.map((c, i) => ({ ...c, id: 'CR_' + i })) }
+  const legacy = { ...startWatch(item, 'agent'), reviewed: reviewMark(item, new Date(100)) }
+  const [restored] = decodeWatches(JSON.stringify([legacy]))
+  assert.deepEqual(restored, legacy)
+  const updated = refreshWatch(restored, known)
+  assert.equal(updated.current, undefined)
+  assert.ok(updated.baseline.checkRunsHash)
+  assert.deepEqual(sinceReview(updated.reviewed, reviewMark(known, new Date(200))), [])
+  const old = changed(item)
+  assert.ok(changed(known).legacyChecks.includes(old.text))
+  assert.ok(changed(known).legacyChecks.includes(old.legacyText))
+  const job = { name: 'test', state: 'FAILURE', id: 'CR_1' }
+  for (const ambiguous of [
+    { checks: [job, { ...job, id: undefined }] },
+    { checks: [job, job] },
+    { checks: [job, { ...job, id: 'CR_2' }], truncated: true },
+  ])
+    assert.equal(changed({ ...item, ...ambiguous }), undefined)
 })

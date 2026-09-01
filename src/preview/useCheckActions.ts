@@ -151,7 +151,14 @@ export function useCheckActions(p: Project, store: Store, view: CheckView, show:
       evidenceKind: 'preview',
       contextDraft: checkContext(check),
       previewCheck: {
-        key: JSON.stringify([project, check.id, check.before?.id, check.result?.image?.id]),
+        key: JSON.stringify([
+          project,
+          check.id,
+          check.taskId,
+          check.editVersion,
+          check.before?.id,
+          check.result?.image?.id,
+        ]),
         current: () => current(check),
         created(id) {
           if (typeof id !== 'string' || !id.trim() || id.length > 128) return

@@ -264,6 +264,49 @@ test('local GitHub tracking in an offline browser', async (t) => {
     assert.deepEqual(calls, ['githubList', 'githubDetail'])
   })
 
+  await t.test('legacy marks gain run comparisons only after an explicit review with IDs', async (t) => {
+    const { page, source, button, press, storage, mark, personal } = await fixture(t, browser)
+    await page.setViewportSize({ width: 390, height: 844 })
+    const rows = [
+      { name: 'test', state: 'FAILURE' },
+      { name: 'test', state: 'SUCCESS' },
+    ]
+    source.items = [issue, { ...pr, checksState: 'FAILURE' }]
+    source.detail.checks = rows
+    await press(/Private pull request/)
+    await press('Track locally')
+    await mark.press('Enter')
+    await personal.getByText(/Marked reviewed/).waitFor()
+    const id = 'CR_' + 'a'.repeat(125)
+    source.detail.checks = [
+      { ...rows[0], id },
+      { ...rows[1], id: 'CR_b' },
+    ]
+    await press('Refresh from GitHub')
+    await page.getByText('CR_b', { exact: true }).waitFor()
+    assert.match(await personal.innerText(), /Limited comparison/)
+    assert.doesNotMatch(await personal.innerText(), /No changes detected|Check runs changed/)
+    assert.equal(await button('Acknowledge').count(), 0)
+    assert.equal(await page.locator('a[href*="CR_"]').count(), 0)
+    assert.ok(await page.getByText(id, { exact: true }).evaluate((e) => e.scrollWidth <= e.clientWidth + 1))
+    await mark.press('Enter')
+    await personal.getByText(/Marked reviewed/).waitFor()
+    source.detail.checks = [
+      { ...rows[0], id: 'CR_b' },
+      { ...rows[1], id },
+    ]
+    await press('Refresh from GitHub')
+    await personal.getByText(/Check runs changed/).waitFor()
+    await button('Review follow-up').waitFor()
+    assert.doesNotMatch(await storage(), /CR_/)
+    source.detail.checks = rows
+    await press('Refresh from GitHub')
+    await page.getByText(/Some checks share a name/).waitFor()
+    assert.equal(await button('Review follow-up').count(), 0)
+    assert.match(await personal.innerText(), /Limited comparison/)
+    assert.doesNotMatch(await page.locator('.gh-changed').innerText(), /Returned to acknowledged/)
+  })
+
   await t.test('returning to the list restores focus before the next search edit', async (t) => {
     const { page, button, press } = await fixture(t, browser)
     const search = page.getByLabel('Search GitHub items')

@@ -10,7 +10,9 @@ import {
   ArrowRight,
   Check,
   ChevronRight,
+  CircleAlert,
   CircleHelp,
+  CircleX,
   Clock3,
   MessageSquare,
   Network,
@@ -25,11 +27,12 @@ import { AttemptHistory } from '../TaskEvidence'
 import { DeferredReceipt, DeliveryTiming } from '../DeferredDelivery'
 import { label as name, status } from '../model'
 import type { Message, Project } from '../types'
+import type { UsageSnapshot } from '../usage/Usage'
 import { holdsQuestion } from './StopReview'
 import { DeliveryReviews, RecipientQueue, ReplyReceipt } from './ReplyReceipt'
 import { HandoffAssignment } from './HandoffAssignment'
 import { Withdrawal } from './Withdrawal'
-import { deliveryState } from '../messageDelivery'
+import { deliveryLabel, deliveryState, priorReceipt } from '../messageDelivery'
 import { messageLinks } from '../messageExchange'
 import { usePanel } from './context'
 import { submit, value, Rich, Head, Footer, Block } from './Panel'
@@ -251,10 +254,28 @@ export function ComposeMessage() {
   )
 }
 
+function RetryWait({ message }: { message: Message }) {
+  const { p, open } = usePanel()
+  if (message.attempt) return null
+  if (p.paused) return <p className="rd-muted">The project queue is paused.</p>
+  const project: Project & { usage?: UsageSnapshot } = p
+  const wait = project.usage?.waits?.find((w) => w.worker === message.to && w.message === message.id)
+  if (!wait) return null
+  const id = wait.kind === 'capacity' ? undefined : 'budget:' + wait.root
+  return (
+    <div className="rd-inline rd-wrap rd-muted">
+      {wait.reason}
+      <button className="rd-link" onClick={() => open({ kind: 'usage', id })}>
+        Usage &amp; limits <ChevronRight size={13} />
+      </button>
+    </div>
+  )
+}
+
 export function MessageDetail({ m }: { m: Message }) {
   const { p, run, open, close, busy } = usePanel()
   const question = m.kind === 'question'
-  const [respond, setRespond] = useState(false)
+  const [respond, setRespond] = useState<string>()
   const [preparing, setPreparing] = useState(false)
   const links = messageLinks(p)(m)
   if (!links)
@@ -284,9 +305,19 @@ export function MessageDetail({ m }: { m: Message }) {
   const delivery = deliveryState(m)
   const queued = delivery === 'queued'
   const withdrawn = delivery === 'withdrawn'
-  const names = [held ? 'On hold' : queued ? 'Queued' : 'Sent', 'Received', 'Acted on']
-  const times = [m.at, m.receivedAt, m.actedAt]
+  const prior = priorReceipt(m)
+  const names = prior
+    ? ['Sent', 'Prior receipt', deliveryLabel(m)]
+    : [held ? 'On hold' : queued ? 'Queued' : 'Sent', 'Received', 'Acted on']
+  const times = [m.at, m.state === 'sent' ? prior : m.receivedAt, m.state === 'acted' ? m.actedAt : undefined]
   const current = ['sent', 'received', 'acted'].indexOf(m.state)
+  const progress = prior ? 1 : held ? -1 : current
+  const RetryIcon = m.dismissed ? CircleX : m.failed ? CircleAlert : Clock3
+  // A different tab can resume this delivery while an action is being drafted.
+  const receipt =
+    delivery === 'received'
+      ? JSON.stringify([p.id, m.id, m.from, m.to, m.kind, m.attempt, m.receivedAt])
+      : undefined
   return (
     <>
       <Head
@@ -342,12 +373,18 @@ export function MessageDetail({ m }: { m: Message }) {
         ) : (
           <div className="rd-track">
             {names.map((label, index) => (
-              <div key={label} data-reached={!held && index <= current}>
+              <div key={label} data-reached={index <= progress}>
                 <span>
-                  {!held && !queued && index <= current ? <Check size={13} /> : <Clock3 size={13} />}
+                  {prior && index === 2 ? (
+                    <RetryIcon size={13} />
+                  ) : !queued && index <= progress ? (
+                    <Check size={13} />
+                  ) : (
+                    <Clock3 size={13} />
+                  )}
                 </span>
                 {label}
-                <small>{time(times[index])}</small>
+                <small title={prior && index === 1 ? date(prior) : undefined}>{time(times[index])}</small>
               </div>
             ))}
           </div>
@@ -358,14 +395,17 @@ export function MessageDetail({ m }: { m: Message }) {
           </p>
         )}
         {!held && m !== links.question && links.paused && <RecipientQueue worker={links.paused} />}
+        {delivery === 'retry' && !held && !links.paused && <RetryWait message={m} />}
         {queued && <Withdrawal message={m} origin={origin} />}
-        <DeferredReceipt
-          p={p}
-          message={m}
-          open={open}
-          busy={busy}
-          dismiss={() => run('dismissDeferred', { id: m.id })}
-        />
+        {!prior && (
+          <DeferredReceipt
+            p={p}
+            message={m}
+            open={open}
+            busy={busy}
+            dismiss={() => run('dismissDeferred', { id: m.id })}
+          />
+        )}
         {m.updateId && <TeamReceipts current={m} />}
         <DeliveryReviews message={m} />
         {withdrawn ? null : m.dismissed ? (
@@ -421,24 +461,31 @@ export function MessageDetail({ m }: { m: Message }) {
         {preparing ? null : respond ? (
           <form
             className="rd-stack"
-            onSubmit={submit((data) => run('ack', { id: m.id, result: value(data, 'result') }, close))}
+            onSubmit={submit((data) => {
+              if (respond === receipt) run('ack', { id: m.id, result: value(data, 'result') }, close)
+            })}
           >
+            {respond !== receipt && (
+              <p role="alert" className="rd-muted">
+                The receipt changed. Copy your draft before cancelling.
+              </p>
+            )}
             <label className="rd-field">
               {question ? 'Answer for ' + name(p, m.to) : 'What action did ' + name(p, m.to) + ' take?'}
-              <textarea autoFocus rows={3} required name="result" />
+              <textarea autoFocus rows={3} required name="result" readOnly={respond !== receipt} />
             </label>
             <div className="rd-inline rd-wrap">
-              <button className="rd-btn" type="button" onClick={() => setRespond(false)}>
+              <button className="rd-btn" type="button" onClick={() => setRespond(undefined)}>
                 Cancel
               </button>
-              <button className="rd-primary" type="submit" disabled={busy}>
+              <button className="rd-primary" type="submit" disabled={busy || respond !== receipt}>
                 {question ? 'Submit answer' : 'Record action'}
               </button>
             </div>
           </form>
         ) : (
           <div className="rd-inline rd-wrap">
-            {!held && !withdrawn && m.from && (!question || current !== 1) && (
+            {!held && !withdrawn && m.from && (!question || (current !== 1 && !prior)) && (
               <button
                 className="rd-btn"
                 onClick={() => open({ kind: 'message', worker: m.to, source: m.from })}
@@ -448,8 +495,8 @@ export function MessageDetail({ m }: { m: Message }) {
               </button>
             )}
             <span className="rd-fill" />
-            {current === 1 && !m.dismissed && (
-              <button className="rd-primary" onClick={() => setRespond(true)}>
+            {receipt && (
+              <button className="rd-primary" onClick={() => setRespond(receipt)}>
                 {question ? <Reply size={14} /> : <Check size={14} />}
                 {question ? 'Answer question' : 'Record action'}
               </button>

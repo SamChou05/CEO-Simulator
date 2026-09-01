@@ -255,6 +255,8 @@ export type Log = {
   detail?: string
 }
 export type Project = {
+  /** Local to the browser when its update stream is interrupted. */
+  activityStale?: boolean
   storageHold?: { id: string; since: number }
   missionSchedules?: import('../server/missions/schedules.mjs').MissionSchedule[]
   id: string

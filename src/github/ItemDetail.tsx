@@ -7,7 +7,7 @@ import { draftContext, label, stateOf, type Detail, type Selection } from './mod
 import { Heading, ItemIcon, Notice, Signal, useRead } from './Shared'
 import { PersonalReview, TrackingControls } from './Tracking'
 import { TrackingConflict } from './WatchReview'
-import { changes, refreshWatch, type Signals } from './watch'
+import { ambiguousChecks, changes, refreshWatch, type Signals } from './watch'
 import { observedFollowUp, threadFollowUp } from './followUp'
 import { originFailure, readDetail } from './readDetail'
 import { InlineReviews } from './InlineReviews'
@@ -20,10 +20,21 @@ function Evidence({ item, ref }: { item: Detail; ref: Ref<HTMLElement> }) {
         <h3>
           Checks <Signal state={item.checksState} fallback="No status" />
         </h3>
+        {ambiguousChecks(item) && (
+          <p className="gh-partial">
+            Some checks share a name. A complete set of check IDs is needed to compare these runs. Verify
+            failures on GitHub.
+          </p>
+        )}
         {item.checks?.length ? (
           item.checks.map((check, index) => (
             <div key={index} className="gh-fact">
-              <span>{check.name}</span>
+              <span>
+                {check.name}
+                {check.id && item.checks?.some((other) => other !== check && other.name === check.name) && (
+                  <code className="gh-check-id">{check.id}</code>
+                )}
+              </span>
               <Signal state={check.state} />
             </div>
           ))
@@ -273,7 +284,9 @@ function FollowUp({
       ? 'A linked task already has this reference.'
       : 'legacyText' in source && source.legacyText && hasReference(source.legacyText)
         ? 'A linked task has matching evidence without a recorded base branch.'
-        : undefined
+        : 'legacyChecks' in source && source.legacyChecks.some(hasReference)
+          ? 'A linked task has similar check results without recorded job IDs.'
+          : undefined
     const version = JSON.stringify([scope, worker, ownerVersion, repeated, source.version])
     return { text: source.text, repeated, version }
   }

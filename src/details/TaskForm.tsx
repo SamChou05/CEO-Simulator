@@ -17,6 +17,7 @@ import { useWatchReview } from '../github/WatchReview'
 import { linkedOwnerVersion } from '../github/taskLinks'
 import { useFileReview } from '../FileReview'
 import { useIntentKey } from '../useIntentKey'
+import { parseTurnCeiling, TaskCeiling } from '../usage/TaskCeiling'
 import type { useTaskDraft } from '../useTaskDraft'
 import { by as byId, label as name } from '../model'
 import type { Worker, Task } from '../types'
@@ -126,6 +127,8 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
   const { worker, setWorker, content, setContent } = form
   const stale = !!t && t.assignmentVersion !== form.assignmentVersion
   const delegating = !t && !!panel.source
+  const canSetCeiling = !p.demo && !t && !parent && !delegating && !form.planOnly
+  const turnCeiling = canSetCeiling ? parseTurnCeiling(form.turnCeiling) : undefined
   const manual = useManualDelegation(form, parent, delegating)
   const locked = !!t && (active(t) || done(t) || t.checkRuns?.at(-1)?.status === 'running')
   const assigned = people.find((w) => w.id === worker)
@@ -140,8 +143,6 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
       (linkedDraft && githubOwner !== linkedOwnerVersion(assigned)))
   const incoming = useIncomingLink(changedRecipient ? undefined : assigned, form.planOnly ? 'plan' : 'task')
   const repair = t?.evidence?.kind === 'check'
-  const duplicateNames =
-    (delegating || repair) && new Set(people.map((w) => w.name.toLowerCase())).size < people.length
   const fixedReview = form.planOnly || repair
   const policy = leadPolicy(p, assigned, form, t, delegating || !!t?.parent || repair)
   const copied = useCopiedDirection(form, !p.demo && !t && !delegating && !!panel.task, assigned)
@@ -163,6 +164,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
   const { dependencies, unavailable } = prerequisiteChoices(p.tasks, form.deps, t?.id, parent?.id)
   const blocked =
     busy ||
+    turnCeiling === null ||
     !assigned ||
     (repair && (assigned.id !== t.worker || !content.expected.trim())) ||
     needsLead ||
@@ -226,6 +228,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
       ...(linkedDraft && githubOwner !== undefined && { expectedGitHubOwner: githubOwner }),
       ...policy.fields,
       review: fixedReview || fields.has('review'),
+      ...(turnCeiling != null && { turnCeiling }),
       ...(!t && form.planOnly && { planOnly: true }),
     }
     fileReview.verify(() => {
@@ -367,7 +370,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                             : 'Agent unavailable · Choose another'}
                       </option>
                     )}
-                    <ThreadList workers={people} showBranch={!reviewCheckout} showIds={duplicateNames} />
+                    <ThreadList workers={people} showBranch={!reviewCheckout} />
                   </select>
                 </span>
                 {changedRecipient && (
@@ -423,6 +426,9 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
               )}
               {incoming}
               <LeadPolicy form={form} task={t} assigned={assigned} policy={policy} />
+              {canSetCeiling && (
+                <TaskCeiling text={form.turnCeiling} change={(turnCeiling) => form.update({ turnCeiling })} />
+              )}
               {github && (
                 <label className="rd-check">
                   <input

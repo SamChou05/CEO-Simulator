@@ -1,8 +1,10 @@
+import { HeldRetries } from './HeldRetries'
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { CheckCircle2, Clock3, PauseCircle } from 'lucide-react'
 import type { DetailProps } from '../types'
 import { ProgressItem } from './BudgetProgress'
 import { MissionHold } from './MissionBudgets'
+import { AssignmentCeilings } from './AssignmentCeilings'
 import type { ProgressRow, UsageSnapshot } from './Usage'
 
 type Wait = UsageSnapshot['waits'][number]
@@ -14,6 +16,7 @@ type Props = Pick<DetailProps, 'p' | 'open' | 'act'> & {
 
 export default function Waits({ p, open, usage, act, rows, target }: Props) {
   const [renewing, setRenewing] = useState<string>()
+  const [editing, edit] = useState<string>()
   const [error, setError] = useState('')
   const help = useId()
   const holds = new Map<string, Wait[]>()
@@ -28,6 +31,12 @@ export default function Waits({ p, open, usage, act, rows, target }: Props) {
       .join(', ')
   const reasons = (waits: Wait[]) => [...new Set(waits.map((wait) => wait.reason))].join(' ')
   const missions = new Map(usage.missions?.map((mission) => ['mission:' + mission.id, mission]))
+  const holdReason = (waits: Wait[]) => {
+    if (waits[0].kind === 'ceiling') return 'Assignment ceiling reached. Renewal cannot clear this hold.'
+    if (waits[0].kind === 'peer') return 'Peer turn limit reached'
+    if (waits[0].kind === 'turns') return 'Turn limit reached'
+    return reasons(waits)
+  }
   const hasRootHold = usage.waits.some((wait) => wait.kind === 'turns' || wait.kind === 'peer')
 
   // Direct links can outlive a decision. Follow its replacement only when
@@ -83,7 +92,7 @@ export default function Waits({ p, open, usage, act, rows, target }: Props) {
           </h3>
           <p id={help}>
             {hasRootHold &&
-              'For task and message holds, raise a project limit or renew the affected budget. Renewal resets both turn counts. '}
+              'Raise a project limit or renew one budget. Renewal resets only that budget’s turn and peer counts. '}
             {p.paused ? 'Work stays queued until you resume.' : 'Queued work can start immediately.'}
           </p>
           {[...holds].map(([key, waits]) => {
@@ -91,6 +100,7 @@ export default function Waits({ p, open, usage, act, rows, target }: Props) {
             const row = waits[0].kind === 'mission' ? undefined : rows.find((x) => x.root.root === key)
             const title = mission?.goal ?? row?.task?.title ?? row?.message?.text ?? names(waits)
             const selected = target === key
+            const ceiling = waits[0].kind === 'ceiling'
             return (
               <div
                 className="usage-hold"
@@ -101,31 +111,42 @@ export default function Waits({ p, open, usage, act, rows, target }: Props) {
                 tabIndex={selected ? -1 : undefined}
                 data-selected={selected}
               >
-                {mission ? (
-                  <MissionHold mission={mission} waits={waits} p={p} open={open} act={act} />
-                ) : (
-                  <div>
-                    {row && <ProgressItem row={row} limits={usage.limits} open={open} />}
-                    <p>
-                      {names(waits)} ·{' '}
-                      {row
-                        ? waits[0].kind === 'peer'
-                          ? 'Peer turn limit reached'
-                          : 'Turn limit reached'
-                        : reasons(waits)}
-                    </p>
-                  </div>
-                )}
-                {row && (
+                <div>
+                  {mission ? (
+                    <MissionHold mission={mission} waits={waits} p={p} open={open} act={act} />
+                  ) : (
+                    <>
+                      {row && <ProgressItem row={row} limits={usage.limits} open={open} />}
+                      <p>
+                        {names(waits)} · {holdReason(waits)}
+                      </p>
+                    </>
+                  )}
+                  <HeldRetries waits={waits} p={p} open={open} act={act} />
+                </div>
+                {ceiling ? (
                   <button
+                    key="ceiling"
                     type="button"
                     className="btn"
                     aria-describedby={help}
-                    disabled={!!renewing}
-                    onClick={() => renew(row.root)}
+                    disabled={!!editing}
+                    onClick={() => edit(key)}
                   >
-                    {renewing === key ? 'Renewing…' : 'Renew budget'}
+                    Change ceiling
                   </button>
+                ) : (
+                  row && (
+                    <button
+                      type="button"
+                      className="btn"
+                      aria-describedby={help}
+                      disabled={!!renewing}
+                      onClick={() => renew(row.root)}
+                    >
+                      {renewing === key ? 'Renewing…' : 'Renew budget'}
+                    </button>
+                  )
                 )}
               </div>
             )
@@ -142,6 +163,7 @@ export default function Waits({ p, open, usage, act, rows, target }: Props) {
           </p>
         </div>
       )}
+      <AssignmentCeilings p={p} usage={usage} act={act} editing={editing} edit={edit} />
     </>
   )
 }

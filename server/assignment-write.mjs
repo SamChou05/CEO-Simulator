@@ -5,6 +5,7 @@ import { prunePeerGuards } from './peer-guard.mjs'
 import { schedule } from './scheduling.mjs'
 import { id } from './store.mjs'
 import { short } from './turn-context.mjs'
+import { stageTaskCeiling } from './usage/ceiling.mjs'
 
 function apply(c, p, a, t, fields) {
   if (!fields) {
@@ -22,9 +23,19 @@ function apply(c, p, a, t, fields) {
   Object.assign(t, fields)
 }
 
-// An older, unbound receipt cannot confirm a reviewed shortlist. Never
-// return another assignment's result for a different selection or mode.
-export function checkShortlistReplay(a, receipt) {
+// Coordinator uses this guard for saved assignments and in-flight retries.
+// An older writer could hash an unknown ceiling field without applying it.
+// Only a committed, bound receipt can attest that the ceiling was installed.
+export function checkAssignmentReplay(a, receipt) {
+  if (receipt && (a.turnCeiling !== undefined || receipt.creationCeiling !== undefined)) {
+    if (
+      a.type !== 'task' ||
+      !receipt.actionRequest ||
+      receipt.creationCeiling !== a.turnCeiling ||
+      receipt.result !== a.key
+    )
+      throw new Error('This request key cannot confirm the assignment ceiling. Review the task in Usage.')
+  }
   if (
     receipt?.shortlistRequest ||
     a.delegation?.mode === 'shortlist' ||
@@ -39,7 +50,7 @@ export function checkShortlistReplay(a, receipt) {
 }
 
 export function writeAssignment(c, p, a, t, fields, request = a) {
-  const text = (fields ? 'Updated “' : 'Assigned “') + short((fields || t).title) + '”'
+  let text = (fields ? 'Updated “' : 'Assigned “') + short((fields || t).title) + '”'
   // Mission staging owns a separate batch transaction.
   if (a.type !== 'task' && a.type !== 'editTask') {
     apply(c, p, a, t, fields)
@@ -65,6 +76,11 @@ export function writeAssignment(c, p, a, t, fields, request = a) {
       ? p.messages.map((m) => (m.task === t.id || m.resume === t.id ? copy(m) : m))
       : p.messages,
   }
+  const { turnCeiling } = request
+  if (turnCeiling !== undefined) {
+    stageTaskCeiling(draft, target, request)
+    text += ' · Lifetime ceiling of ' + turnCeiling + (turnCeiling === 1 ? ' start' : ' starts')
+  }
   apply(c, draft, a, target, fields)
   schedule(draft, [target])
   if (moving && p.peerGuards) {
@@ -75,6 +91,7 @@ export function writeAssignment(c, p, a, t, fields, request = a) {
   const op = 'action:' + a.key.trim()
   const receipt = {
     ...actionReceipt(request, t.id),
+    ...(turnCeiling !== undefined && { creationCeiling: turnCeiling }),
     ...(a.delegation?.mode === 'shortlist' && { shortlistRequest: requestDigest(a) }),
     ...(t.evidence?.kind === 'check' && { repairRequest: requestDigest(a) }),
   }
@@ -88,6 +105,7 @@ export function writeAssignment(c, p, a, t, fields, request = a) {
     Object.assign(row, next)
   }
   if (!fields) p.tasks = draft.tasks
+  if (turnCeiling !== undefined) p.usage = draft.usage
   if (moving && p.peerGuards) p.peerGuards = draft.peerGuards
   p.events = draft.events
   p.calls[op] = receipt

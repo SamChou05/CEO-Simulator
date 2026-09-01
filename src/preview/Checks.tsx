@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { Check, ClipboardList, Pencil, RotateCw, Trash2, X } from 'lucide-react'
 import type { DetailProps, Project, Worker } from '../types'
 import {
@@ -12,6 +12,7 @@ import {
 import { checkLimit, taskLinks, type ReproCheck, type useReproChecks } from './repro'
 import { Comparison, ScreenshotPicker, useSelection } from './Screenshots'
 import { actionKey } from './linkedRetests'
+import { agentLabel } from './agentLabel'
 import { ShelfFilters, ShelfFix, shelfRows, type ShelfFilter, type ShelfRow } from './RetestShelf'
 import { sameCheck, useCheckActions } from './useCheckActions'
 import './checks.css'
@@ -70,7 +71,7 @@ function RetestTarget({ p, receipt, recorded }: { p: Project; receipt?: TaskRece
         {recorded ? 'Recorded run' : 'Retest target'} · {title}
       </strong>
       <span>
-        {worker?.name || receipt.worker} · Turn {receipt.turn}
+        {agentLabel(p.workers, worker) || receipt.worker} · Turn {receipt.turn}
       </span>
       {receipt.cwd && <bdi>{receipt.cwd}</bdi>}
       {receipt.branch && (
@@ -168,20 +169,28 @@ function Expired({
   notes?: string
   image?: Blob
 }) {
+  const reasonId = useId()
   return (
     <div className="pv-editor">
-      <p role="status">{reason}</p>
+      <p role="status" id={reasonId}>
+        {reason}
+      </p>
       {notes && (
         <>
           <label>
             Unsaved notes
-            <textarea readOnly rows={5} value={notes} />
+            <textarea autoFocus aria-describedby={reasonId} readOnly rows={5} value={notes} />
           </label>
           <p>Copy this text before going back.</p>
         </>
       )}
       {image && <p>Your screenshot was not saved. Reattach it after reviewing the check.</p>}
-      <button className="btn" onClick={cancel}>
+      <button
+        className="btn"
+        autoFocus={!notes}
+        aria-describedby={notes ? undefined : reasonId}
+        onClick={cancel}
+      >
         Back to checks
       </button>
     </div>
@@ -197,7 +206,9 @@ function CheckEditor({ check, cancel, save, agents, p, expired }: FormProps & { 
   const [removeLatest, setRemoveLatest] = useState(false)
   const [expected, setExpected] = useState(check.expected)
   const [actual, setActual] = useState(check.actual)
-  const [initialWorker] = useState(() => unique(p.tasks, check.taskId)?.worker ?? check.worker)
+  const [initialWorker] = useState(() =>
+    check.taskId ? (unique(p.tasks, check.taskId)?.worker ?? '') : check.worker,
+  )
   const [worker, setWorker] = useState(initialWorker)
   const changed =
     steps.trim() !== initialSteps || expected.trim() !== check.expected || actual.trim() !== check.actual
@@ -296,7 +307,7 @@ function CheckEditor({ check, cancel, save, agents, p, expired }: FormProps & { 
           <option value="">Unassigned</option>
           {agents.map((a) => (
             <option key={a.id} value={a.id}>
-              {a.name}
+              {agentLabel(p.workers, a)}
               {a.branch && ' · ' + a.branch}
             </option>
           ))}
@@ -447,7 +458,9 @@ function CheckDetails({ p, row, open }: Pick<Props, 'p' | 'open'> & { row: Shelf
             Open linked task · {task.title}
           </button>
           <span>Created {new Date(task.at).toLocaleString()}</span>
-          <span>Assigned to {unique(p.workers, task.worker)?.name || 'unavailable agent'}</span>
+          <span>
+            Assigned to {agentLabel(p.workers, unique(p.workers, task.worker)) || 'unavailable agent'}
+          </span>
           {link.target && (
             <span>
               Latest attempt · <bdi>{link.target.attempt}</bdi>
@@ -548,6 +561,7 @@ function CheckList({
         const recipient = check.taskId ? task?.worker : check.worker
         const agent = unique(p.workers, recipient)
         const owner = agent?.archived ? undefined : agent
+        const name = agentLabel(p.workers, owner)
         const replace = !owner && !!check.taskId && p.workers.some((agent) => !agent.archived)
         return (
           <div key={id} className="pv-check">
@@ -588,7 +602,7 @@ function CheckList({
                   <span data-result={historical ? undefined : result?.status}>{verdict}</span>
                   <span>
                     {annotation.viewport.name} · {historical && owner && 'Draft for '}
-                    {owner?.name || 'Unassigned'}
+                    {name || 'Unassigned'}
                   </span>
                 </div>
                 {task && link && <ShelfFix p={p} task={task} link={link} open={follow} />}
@@ -603,7 +617,7 @@ function CheckList({
                         : 'Add or restore an agent before drafting feedback.'}
                   </p>
                 )}
-                <div className="pv-row">
+                <div className="pv-row" key={JSON.stringify([check.taskId, check.editVersion, owner?.id])}>
                   <button
                     key={link && actionKey(link)}
                     disabled={stale}
@@ -627,7 +641,7 @@ function CheckList({
                     Draft feedback
                   </button>
                 </div>
-                {owner && check.taskId && <p>New feedback creates a separate assignment for {owner.name}.</p>}
+                {owner && check.taskId && <p>New feedback creates a separate assignment for {name}.</p>}
               </>
             )}
           </div>

@@ -175,6 +175,9 @@ test('an unanswered question identifies its recipient during an exchange hold an
   p.issues = []
   assert.equal(hint().text, 'Waiting for Dai · Awaiting delivery · Keep expiration?')
   assert.deepEqual(hint().target, { kind: 'message', id: 'ask' })
+  question.receivedAt = 100
+  assert.equal(hint().text, 'Waiting for Dai · Retry pending · Keep expiration?')
+  assert.equal(links(p)[0].state, 'Question · Retry pending')
   question.failed = true
   assert.match(hint().text, /Delivery failed/)
   question.dismissed = true

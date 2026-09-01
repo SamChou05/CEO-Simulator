@@ -1,0 +1,39 @@
+.usage-ceiling {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+.usage-ceiling label,
+.usage-ceiling .ceiling-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.usage-ceiling label {
+  justify-content: space-between;
+  font-weight: 550;
+}
+.usage-ceiling input[type='text'] {
+  width: 118px;
+  max-width: 100%;
+  padding: 7px 9px;
+}
+.usage-ceiling .btn {
+  font-size: 12px;
+  padding: 0 10px;
+  min-height: 33px;
+}
+.usage .usage-ceiling .ceiling-review {
+  font-weight: 570;
+  color: var(--ink);
+}
+.usage-ceiling p:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

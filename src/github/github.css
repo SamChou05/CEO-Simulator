@@ -352,6 +352,12 @@
   padding: 7px 0;
   border-top: 1px solid var(--line);
 }
+.gh-check-id {
+  display: block;
+  color: var(--secondary);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
 .gh-fact .gh-signal {
   flex-shrink: 0;
 }

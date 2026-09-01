@@ -123,3 +123,12 @@
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
+.sidebar .mobile-activity button:last-child {
+  flex: none;
+  width: auto;
+  gap: 6px;
+  padding-inline: 9px;
+  border: 1px solid var(--line);
+  color: var(--secondary);
+  font-size: 12px;
+}

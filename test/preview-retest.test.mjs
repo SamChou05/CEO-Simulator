@@ -323,6 +323,27 @@ test('task details → manual Preview retest', async (t) => {
     },
   )
 
+  await t.test('a held draft action cannot cross a same-name reassignment', async (t) => {
+    const { page, button, shelf, visits } = await setup(t, true)
+    const workers = project.workers.map((w) => ({ ...w, name: 'Ari', branch: 'blue' }))
+    await shelf({ ...withTask(task), workers }, [check])
+    const draft = button('Draft feedback for Total')
+    await draft.focus()
+    await page.keyboard.down('Space')
+    await page.evaluate((p) => window.snapshot(p), { ...withTask(replacements[1]), workers })
+    await page.keyboard.up('Space')
+    assert.equal(await page.evaluate(() => window.opened?.worker), undefined)
+    await button('Edit check Total').press('Enter')
+    const owner = page.getByRole('combobox', { name: 'Assign to' })
+    assert.equal(await owner.inputValue(), 'ada')
+    const options = await owner.locator('option').allTextContents()
+    assert.equal(new Set(options).size, 3)
+    await button('Cancel').press('Enter')
+    await draft.press('Enter')
+    assert.equal(await page.evaluate(() => window.opened.worker), 'ada')
+    assert.deepEqual(visits, [])
+  })
+
   await t.test(
     'a temporary pass stays inspectable but loses its actions on a conflicting tab edit',
     async (t) => {
@@ -341,10 +362,17 @@ test('task details → manual Preview retest', async (t) => {
       await button('Pass').click()
       await page.getByText(/Manual results in this tab only/).waitFor()
       await page.locator('[data-result=pass]').waitFor()
+      await button('Retest Total').click()
+      await load()
+      await page.getByLabel('Retest notes').fill('Second observation')
       const peer = await page.context().newPage()
       await peer.goto(relay)
       await peer.evaluate(([key, row]) => localStorage.setItem(key, JSON.stringify([row])), [key, decoy])
       await peer.close()
+      await page.getByText(/checklist changed in another tab/).waitFor()
+      assert.equal(await button('Pass').count(), 0)
+      assert.equal(await page.getByLabel('Unsaved notes').inputValue(), 'Second observation')
+      await button('Back to checks').press('Enter')
       await page.getByText(/Saved checks changed/).waitFor()
       assert.equal(await page.locator('[data-result]').count(), 0)
       assert.equal(await page.getByRole('group', { name: 'Filter saved checks' }).count(), 0)
@@ -352,7 +380,7 @@ test('task details → manual Preview retest', async (t) => {
       assert.equal(await button('Retest Total').isDisabled(), true)
       await page.getByText('Steps and results').click()
       await page.getByText(/Local only observation/).waitFor()
-      assert.deepEqual(visits, [url])
+      assert.deepEqual(visits, [url, url])
     },
   )
 

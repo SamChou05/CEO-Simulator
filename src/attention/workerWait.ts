@@ -1,5 +1,5 @@
 import type { Issue, Panel, Project, Task } from '../types'
-import { pendingAssignment } from '../messageDelivery'
+import { deliveryLabel, pendingAssignment, priorReceipt } from '../messageDelivery'
 import { delegatedWait } from './delegatedWait.mjs'
 import { gateAction, type workGate } from './workGate.mjs'
 
@@ -70,8 +70,8 @@ export function workerWait(p: Project, t: Task | undefined, gate: Gate): Wait | 
     question &&
     (question.failed
       ? 'Delivery failed'
-      : pendingAssignment(question)
-        ? 'Next assignment'
+      : priorReceipt(question) || pendingAssignment(question)
+        ? deliveryLabel(question)
         : question.state === 'sent'
           ? 'Awaiting delivery'
           : 'Reply pending')

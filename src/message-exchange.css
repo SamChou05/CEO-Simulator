@@ -1,4 +1,5 @@
 .record .grow > .message-match,
+.quick-text .message-meta,
 .quick-text .message-match {
   white-space: normal;
   overflow-wrap: anywhere;
@@ -8,6 +9,7 @@
   line-height: 1.4;
 }
 @media (max-width: 560px) {
+  .record .grow:has(+ .receipt.retry),
   .record .grow:has(> .message-match) {
     min-width: calc(100% - 56px);
   }

@@ -1,11 +1,19 @@
 import type { Message } from './types'
 
+// Resume resets the state to sent. A confirmed timestamp still belongs to
+// the earlier delivery until the recipient confirms this attempt.
+export function priorReceipt(m: Message) {
+  const at = m.receivedAt
+  if (m.state === 'sent' && at != null && Number.isSafeInteger(at) && at > 0) return at
+}
+
 // A deferred message keeps the original delivery preference after dispatch.
 export function pendingAssignment(m: Message) {
-  return !!m.defer && m.state === 'sent' && !m.attempt && !m.failed && !m.dismissed
+  return !!m.defer && m.state === 'sent' && !priorReceipt(m) && !m.attempt && !m.failed && !m.dismissed
 }
 
 const labels = {
+  retry: 'Retry pending',
   queued: 'Queued',
   withdrawn: 'Withdrawn',
   dismissed: 'Dismissed',
@@ -19,6 +27,7 @@ const labels = {
 export function deliveryState(m: Message) {
   if (m.dismissed) return m.state === 'sent' && m.withdrawnAt != null ? 'withdrawn' : 'dismissed'
   if (m.failed) return 'failed'
+  if (priorReceipt(m)) return 'retry'
   if (pendingAssignment(m)) return 'deferred'
   // A retry can look like a fresh send. Only the server can verify the
   // complete delivery history and issue a first-dispatch version.

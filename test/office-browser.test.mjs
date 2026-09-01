@@ -1117,13 +1117,28 @@ test('paused questions, replies and retries stay still through bind and unconfir
     p.paused = true
     delete p.workers[1].run
     await render(p)
-    assert.equal(await page.locator('.route').getAttribute('data-receipt'), 'sent')
+    const receipt = input.id === 'retry' ? 'retry' : 'sent'
+    const route = page.locator('.route')
+    assert.equal(await route.getAttribute('data-receipt'), receipt)
+    if (receipt === 'retry') {
+      assert.match(await route.getAttribute('aria-label'), /Handoff · Retry pending/)
+      await page.getByTitle('Connection settings').press('Enter')
+      await page.getByRole('button', { name: 'All connections' }).press('Enter')
+      const row = page.locator('.office-links-list button')
+      assert.match(await row.innerText(), /Retry pending/)
+      assert.match(await row.locator('time').getAttribute('aria-label'), /^Previously received /)
+      await row.press('Enter')
+      assert.deepEqual(await page.evaluate(() => window.actions.splice(0)), [
+        [p.id, { kind: 'message', id: m.id }],
+      ])
+    }
     assert.equal(await traffic.count(), 0)
     assert.deepEqual(await desks(), rest)
     p.paused = false
     m.attempt = 'binding'
     p.workers[1].run = { key: m.attempt, delivery: m.id }
     await render(p)
+    assert.equal(await route.getAttribute('data-receipt'), receipt)
     assert.equal(await traffic.count(), 0)
     p.workers[1].run.settings = {}
     await render(p)

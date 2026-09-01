@@ -350,7 +350,7 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope, reveal
             key={scope?.mission.id}
             paths={paths}
             p={p}
-            motion={prefs.motion}
+            motion={prefs.motion && !p.activityStale}
             dark={room === 'night' || (room === 'plain' && theme === 'dark')}
             focus={
               trace?.agent.id ??
@@ -416,7 +416,10 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope, reveal
             const waiting = waitHint(p, t, gate)
             const reason = waiting?.text
             const animate =
-              !p.demo && prefs.motion && (!scope || (mark && mark.work !== 'other' && mark.work !== 'idle'))
+              !p.demo &&
+              !p.activityStale &&
+              prefs.motion &&
+              (!scope || (mark && mark.work !== 'other' && mark.work !== 'idle'))
             const event = animate
               ? p.events.find((e) => {
                   if (e.worker !== worker.id) return false

@@ -1,7 +1,8 @@
 import { confirmedStage } from './message-receipt.mjs'
 import { passingCheck } from './checks/requirements.mjs'
 import { decisionBlocks } from './decision-gates.mjs'
-import { cancelledPrerequisite } from './delegation-scope.mjs'
+import { workspaceWaits } from './usage/workspace.mjs'
+import { cancelledPrerequisite, delegatedWaits } from './delegation-scope.mjs'
 import { usageWaits } from './usage/budget.mjs'
 
 const stableId = (id) => typeof id === 'string' && !!id.trim() && id.length <= 256
@@ -15,7 +16,7 @@ function turnState(run) {
 // Supplement relay_team on demand. Do not copy the graph into every turn,
 // or include permission prompts, peer IDs, file contents or decision text.
 // The scheduler remains authoritative. These are observations, not grants.
-export function teamSignals(p) {
+export function teamSignals(p, capacity, available = () => true) {
   const workers = new Map()
   const names = new Set()
   const ambiguous = new Set()
@@ -36,7 +37,14 @@ export function teamSignals(p) {
     else out.truncated = true
   }
   const issues = new Set(p.issues.filter((i) => !i.closed).map((i) => i.worker))
-  const limits = new Map(usageWaits(p).map((wait) => [wait.worker, wait.kind]))
+  // Match the workspace's current queue head, including shared capacity
+  // and delegated file ownership. Never expose the other projects.
+  const usage = { waits: usageWaits(p) }
+  workspaceWaits(p, usage, capacity, available)
+  const shared = delegatedWaits(p, available)
+  const limits = new Map(
+    usage.waits.map((wait) => [wait.worker, wait.workspace ? 'workspaceCapacity' : wait.kind]),
+  )
   for (const [id, w] of workers) {
     const thread = name(id)
     if (!thread || !(w.run || w.queuePaused || issues.has(id) || limits.has(id))) continue
@@ -65,7 +73,8 @@ export function teamSignals(p) {
   const tasks = new Map()
   for (const t of p.tasks) if (stableId(t.id)) tasks.set(t.id, tasks.has(t.id) ? null : t)
   for (const t of p.tasks) {
-    if (t.status !== 'waiting' || tasks.get(t.id) !== t || !name(t.worker)) continue
+    const overlap = shared.get(t)
+    if ((!overlap && t.status !== 'waiting') || tasks.get(t.id) !== t || !name(t.worker)) continue
     if (out.gates.length === 32) {
       out.truncated = true
       break
@@ -75,6 +84,9 @@ export function teamSignals(p) {
       return dep && !['completed', 'cancelled'].includes(dep.status) && name(dep.worker)
     })
     const gates = {
+      ...(overlap &&
+        tasks.get(overlap.task) &&
+        name(overlap.worker) && { sharedFilesWithTask: overlap.task }),
       ...(pending.length && { pendingResults: pending.slice(0, 8) }),
       ...(pending.length > 8 && { moreResults: pending.length - 8 }),
       ...(cancelledPrerequisite(t, (id) => tasks.get(id)) && { cancelledPrerequisite: true }),

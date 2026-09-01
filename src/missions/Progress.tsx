@@ -65,7 +65,9 @@ function describe(
   if (requests)
     return {
       priority: 0,
-      hint: 'The owner has an open inbox item.',
+      hint: requests.some((i) => i.task)
+        ? 'Another stage needs review before this agent can start queued work.'
+        : 'The owner has an open inbox item.',
       links: requests.map((i) => action(i.title, { kind: 'issue', id: i.id })),
     }
   if (status === 'failed' || status === 'interrupted' || status === 'blocked')

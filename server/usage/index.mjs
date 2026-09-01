@@ -68,6 +68,7 @@ export function usageSnapshot(p) {
     since: p.usage?.since,
     limits: { ...limitsOf(p) },
     limitRevision: p.usage?.limitRevision ?? 0,
+    ...(p.usage?.ceilings && { ceilings: { ...p.usage.ceilings } }),
     missions: missionSnapshot(p),
     workers: p.workers.map((w) => {
       const worker = p.usage?.workers[workerKey(w)]

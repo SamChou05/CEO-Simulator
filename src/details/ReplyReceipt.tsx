@@ -1,5 +1,5 @@
 import { ChevronRight } from 'lucide-react'
-import { deliveryLabel } from '../messageDelivery'
+import { deliveryLabel, priorReceipt } from '../messageDelivery'
 import { label } from '../model'
 import type { Issue, Message, Project, Worker } from '../types'
 import { usePanel } from './context'
@@ -45,7 +45,14 @@ export function DeliveryReviews({ message }: { message: Message }) {
   return (
     <>
       {message.failed && !message.dismissed && (
-        <p className="rd-muted">Delivery was not confirmed. Check the conversation before resending.</p>
+        <p className="rd-muted">
+          {priorReceipt(message)
+            ? 'The retry was not confirmed.'
+            : message.state === 'sent'
+              ? 'Delivery was not confirmed.'
+              : 'The turn failed after receipt.'}{' '}
+          Check the conversation before resending.
+        </p>
       )}
       {active.map((i) => (
         <button
@@ -107,6 +114,7 @@ export function RecipientQueue({ worker, draft }: { worker: Worker; draft?: bool
 export function ReplyReceipt({ reply, paused }: { reply: Message; paused?: Worker }) {
   const { p, open } = usePanel()
   const recipient = label(p, reply.to)
+  const prior = priorReceipt(reply)
   const at =
     reply.state === 'acted' ? reply.actedAt : reply.state === 'received' ? reply.receivedAt : undefined
   return (
@@ -119,6 +127,7 @@ export function ReplyReceipt({ reply, paused }: { reply: Message; paused?: Worke
           View reply <ChevronRight size={13} />
         </button>
       </div>
+      {prior && <span className="rd-muted">Previously received · {date(prior)}</span>}
       {reply.dismissed ? (
         <p className="rd-muted">{reply.dismissReason || 'Delivery was dismissed.'}</p>
       ) : paused ? (

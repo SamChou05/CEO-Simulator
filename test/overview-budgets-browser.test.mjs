@@ -226,6 +226,14 @@ test('Overview opens the right Usage panel by keyboard without quota reads or du
   await show(portfolio)
   assert.match(await slots.innerText(), /1 waiting for a workspace slot/)
   assert.doesNotMatch(await slots.innerText(), /waiting for a connection|waiting for capacity/)
+  // The task also reached the renewable 10-turn limit. Its lifetime
+  // decision must win and keep its precise project and assignment link.
+  a.usage.ceilings = { 'task:build': 19 }
+  Object.assign(a.usage.waits[0], { kind: 'ceiling', turnLimit: 19, reason: 'Assignment ceiling reached' })
+  await show(portfolio)
+  const ceiling = /Review hold for Catalog · \/repo\/alpha · Assignment ceiling/
+  assert.match(await hold(ceiling).innerText(), /19 \/ 19 lifetime turns/)
+  await review(a, ceiling)
   assert.ok(await fits())
   assert.deepEqual(await calls(), [])
   assert.deepEqual(errors, [])
