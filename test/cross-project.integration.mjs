@@ -51,9 +51,10 @@ test(
         return 'Waiting for design.'
       }
       if (latest.includes('Relay question from Client')) {
-        await until(() => web.tasks[0].status === 'waiting', 'client to wait for the answer')
         assert.match(latest, /expired session/)
+        // Sending the reply can resume Client before Design receives its tool output.
         if (input.at(-1).type === 'function_call_output') return 'Answered.'
+        await until(() => web.tasks[0].status === 'waiting', 'client to wait for the answer')
         const question = web.messages.find((row) => row.kind === 'question')
         return tool('relay_send', { kind: 'message', to: 'Client', text: answer, replyTo: question.id })
       }
@@ -184,6 +185,7 @@ test(
     assert.equal(web.messages.length, 1)
     await act(webId, 'pause', { paused: false, expectedRevision: 1 })
     await until(() => web.issues.some((i) => !i.closed), 'review')
+    await until(() => web.workers.every((worker) => !worker.run), 'all peer turns to finish before review')
     const openIssues = web.issues.filter((i) => !i.closed)
     assert.deepEqual(
       openIssues.map((i) => i.kind),
