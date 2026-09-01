@@ -41,7 +41,7 @@ import './work/task-reviews.css'
 import { ThreadOperations, turnActivity } from './office/TurnActivity'
 import { useUnreadReplies } from './office/unread'
 import { EventRow, Face, FeedTime } from './EventRow'
-import { useLocalText } from './localDrafts'
+import type { useFeedPrivacy } from './work/useFeedPrivacy'
 import './work/feed.css'
 import { PanelBoundary } from './PanelBoundary'
 import { proposalSearch } from './proposalSearch'
@@ -189,18 +189,18 @@ function InboxAttention({
     </button>
   )
 }
-// Another tab can mask a visible sidebar, but cannot reveal it during
-// screen sharing. Keep this tab's choice even if the sidebar is remounted.
-let maskedHere = false
-export function Feed({ p, go, nav }: { p: Project; go: Go; nav: Nav }) {
-  const privacy = useLocalText('relay:feed:hidden')
-  const [localMask, setLocalMask] = useState(maskedHere)
-  const hidden = localMask || privacy.text === 'on'
-  const externalMask = hidden && !localMask
-  useLayoutEffect(() => {
-    maskedHere = hidden
-    if (externalMask) setLocalMask(true)
-  }, [hidden, externalMask])
+export function Feed({
+  p,
+  go,
+  nav,
+  privacy,
+}: {
+  p: Project
+  go: Go
+  nav: Nav
+  privacy: ReturnType<typeof useFeedPrivacy>
+}) {
+  const { hidden } = privacy
   const toggle = hidden ? 'Show activity sidebar details' : 'Hide activity sidebar details'
   const alerts = rankedDecisions([p])
   const [first] = alerts
@@ -217,7 +217,12 @@ export function Feed({ p, go, nav }: { p: Project; go: Go; nav: Nav }) {
               </button>
             )}
           </h3>
-          <Attention decision={first} go={go} hideDetails={hidden} />
+          <Attention
+            key={JSON.stringify([p.id, first.issue.id, first.issue.at, first.issue.worker, hidden])}
+            decision={first}
+            go={go}
+            hideDetails={hidden}
+          />
         </section>
       )}
       <div className="activity-head">
@@ -226,17 +231,14 @@ export function Feed({ p, go, nav }: { p: Project; go: Go; nav: Nav }) {
           Activity
           {/* A held Space on Hide must not activate Show after a remote change. */}
           <button
-            key={externalMask ? 'external' : 'local'}
+            key={privacy.generation}
             className="icon-btn feed-privacy"
             title={toggle}
             aria-label={toggle}
             onKeyDown={(event) => {
               if (event.repeat && event.key === 'Enter') event.preventDefault()
             }}
-            onClick={() => {
-              setLocalMask(!hidden)
-              privacy.setText(hidden ? '' : 'on')
-            }}
+            onClick={privacy.toggle}
           >
             {hidden ? <EyeOff size={16} /> : <Eye size={16} />}
           </button>
@@ -252,14 +254,14 @@ export function Feed({ p, go, nav }: { p: Project; go: Go; nav: Nav }) {
         {(hidden || privacy.temporary) && (
           <p role="status">
             {hidden &&
-              (privacy.text === 'on'
+              (privacy.saved
                 ? 'Only sidebar previews are hidden. Open an item to see its details.'
                 : 'This tab hides sidebar details until reload. Other views show them.')}
             {privacy.temporary && ' This setting could not be saved. It applies only until reload.'}
           </p>
         )}
       </div>
-      <div className="events" key={hidden ? 'summary' : 'events'}>
+      <div className="events" key={JSON.stringify([p.id, hidden])}>
         {p.events.slice(0, 24).map((e) => (
           <EventRow key={e.id} e={e} p={p} go={go} hideDetails={hidden} />
         ))}

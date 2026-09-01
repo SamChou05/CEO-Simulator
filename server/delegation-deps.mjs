@@ -24,7 +24,7 @@ export function rememberChild(run, child) {
 
 const fields = tools.find((t) => t.name === 'relay_delegate').inputSchema.properties
 
-function exactId(id) {
+export function exactId(id) {
   return typeof id === 'string' && id.length > 0 && id.trim() === id && !/[\x00-\x1f\x7f]/.test(id)
 }
 

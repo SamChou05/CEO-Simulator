@@ -91,6 +91,7 @@ async function fixture(t, options = {}) {
       import './src/workspace.css'
       import './src/themes.css'
       import {Office} from './src/Office'
+      import {useFeedPrivacy} from './src/work/useFeedPrivacy'
       import {Feed, Work} from './src/Work'
       import {useSettings} from './src/preferences'
       import {missionScope} from './src/missions/scope'
@@ -98,9 +99,10 @@ async function fixture(t, options = {}) {
       window.actions=[]
       function App({p,view}) {
         const ui=useSettings()
+        const privacy=useFeedPrivacy()
         const scope=missionScope(p,p.focused)
         const go=(target,project=p)=>window.actions.push([project.id,target])
-        if(view==='feed')return <Feed p={p} go={go} nav={()=>{}}/>
+        if(view==='feed')return <Feed p={p} go={go} nav={()=>{}} privacy={privacy}/>
         if(view==='list'||view==='messages')return <Work key={view} scope={scope} p={p} projects={[p]} ui={ui} go={go} nav={()=>{}} page={view} history={{}}/>
         return <Office key={p.id} scope={scope} p={p} ui={ui} open={go}
           act={async (type,data)=>window.actions.push([type,data])} toggleFocus={()=>{}} focusMode={false}/>

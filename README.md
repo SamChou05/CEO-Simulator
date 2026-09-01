@@ -349,7 +349,7 @@ Optionally set **Subtask limit** from 1 to 50. Each automatic assignment counts 
 
 Turn off **Receive assignments from lead** in agent settings to reserve that agent for work you assign. The lead can see who accepts delegation via `relay_team`. Manual assignments, reviewed missions, messages and current tasks continue. This setting controls future Relay delegation. It does not change shell permissions or isolate files.
 
-On demand, `relay_team` returns a coordination summary alongside the roster. It shows observed turns, project and workspace capacity waits, unanswered peer questions, pending prerequisites and file conflicts between related assignments. It omits question text, private chats and permission prompts. Each list is capped at 32 entries. A missing entry does not guarantee availability.
+On demand, `relay_team` returns a coordination summary alongside the roster. It shows observed turns, project and workspace capacity waits, unanswered peer questions, pending prerequisites and file conflicts between related assignments. It omits question text, private chats and permission prompts. Each list is capped at 32 entries and the coordination summary at 16 KiB. A missing entry does not guarantee availability.
 
 A lead can use `relay_delegate` with up to 50 task IDs in `deps`. A subset in `codeDeps` also needs the prerequisite commits in the receiving checkout. The lead can refresh open task IDs with `relay_team`. Older Codex conversations may still expose only the single-prerequisite form.
 

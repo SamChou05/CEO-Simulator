@@ -195,5 +195,70 @@ test('sidebar privacy keeps raw activity out of the DOM and leaves detail views 
   await hide.click()
   await checkSummary()
   await feed.getByText(/could not be saved/).waitFor()
+
+  // Reset the tabs between stale activation and storage failure cases.
+  const card = feed.locator('.attention-card')
+  async function resetTabs(masked) {
+    await other.evaluate((masked) => {
+      if (masked) localStorage.setItem('relay:feed:hidden', 'on')
+      else localStorage.removeItem('relay:feed:hidden')
+    }, masked)
+    await mount()
+    await mount(other)
+  }
+  await page.setViewportSize({ width: 1440, height: 850 })
+  await t.test('a held decision key cannot reveal details after another tab masks them', async () => {
+    await resetTabs(false)
+    await hide.waitFor()
+    await card.focus()
+    await page.keyboard.down('Space')
+    await otherHide.click()
+    await checkSummary()
+    await page.keyboard.up('Space')
+    assert.equal(await page.getByRole('dialog').count(), 0)
+  })
+
+  await t.test('a held masked decision cannot open a replacement issue', async () => {
+    await resetTabs(true)
+    await checkSummary()
+    await card.focus()
+    await page.keyboard.down('Space')
+    const next = structuredClone(snapshot)
+    Object.assign(next.projects[0].issues[0], {
+      id: 'private-next',
+      title: 'private-replacement',
+      at: Date.now(),
+    })
+    await page.evaluate((value) => window.publish(value), next)
+    await card.getByText('now', { exact: true }).waitFor()
+    await page.keyboard.up('Space')
+    assert.equal(await page.getByRole('dialog').count(), 0)
+    await card.press('Enter')
+    await page.getByRole('dialog').getByText('private-replacement', { exact: true }).first().waitFor()
+  })
+
+  await t.test('a temporary reveal cannot override a newer mask from another tab', async () => {
+    await resetTabs(true)
+    await checkSummary()
+    await page.evaluate(() => {
+      window.addEventListener('storage', (e) => {
+        if (e.key === 'relay:feed:hidden' && e.newValue === 'on') window.peerMasked = true
+      })
+      const remove = Storage.prototype.removeItem
+      Storage.prototype.removeItem = function (key) {
+        if (key === 'relay:feed:hidden') {
+          Storage.prototype.removeItem = remove
+          throw new DOMException('Unavailable', 'SecurityError')
+        }
+        remove.call(this, key)
+      }
+    })
+    await show.click()
+    await otherShow.click()
+    await otherHide.click()
+    await page.waitForFunction(() => window.peerMasked)
+    assert.doesNotMatch(await feed.innerText(), /private-/)
+    await checkSummary()
+  })
   assert.deepEqual(errors, [])
 })
