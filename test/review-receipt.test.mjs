@@ -152,6 +152,32 @@ test('requesting a revision closes the first review without accepting it or borr
   assert.equal(f.starts.length, 2)
 })
 
+test('feedback matching an approval label stays a request for changes after replay and restart', async (t) => {
+  const f = fixture(t)
+  await f.assign()
+  await f.finish('Initial result')
+  const request = { ...accept(f.review()), key: id(), revise: true }
+  await f.act('resolve', request)
+  assert.equal(f.starts.length, 2)
+  assert.match(JSON.stringify(f.starts[1].additionalContext), /verify your revision: Accept result/)
+  await f.finish('Updated result')
+  const next = f.review()
+  await f.act('resolve', accept(next))
+  f.restart()
+  await f.act('resolve', request)
+
+  const { issues, events } = f.snapshot()
+  const sentBack = issues.find((i) => i.id === request.id)
+  assert.equal(sentBack.closed, 'Changes requested · Accept result')
+  assert.equal(sentBack.acceptance, undefined)
+  assert.equal(events.find((e) => e.kind === 'decision' && e.ref === request.id).detail, sentBack.closed)
+  assert.deepEqual(
+    issues.filter((i) => i.closed === 'Accept result').map((i) => i.id),
+    [next.id],
+  )
+  assert.equal(f.starts.length, 2)
+})
+
 test('a missing decision needs explicit confirmation without recording v0 as real evidence', () => {
   const p = { notes: [] }
   const t = { decisionRefs: [pin('legacy', 3)] }

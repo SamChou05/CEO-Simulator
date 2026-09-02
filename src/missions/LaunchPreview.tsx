@@ -3,6 +3,7 @@ import { ChevronDown, ChevronUp, Gauge, TriangleAlert } from 'lucide-react'
 import type { DetailProps } from '../types'
 import type { Plan, Step } from './plan'
 import { OwnerReview, OwnerSettings, type OwnerChanges } from './OwnerReview'
+import { firstTurns, forecastInputs, launchProject } from './firstTurns.mjs'
 import { StageForecast } from './StageForecast'
 import { capacityPreview } from './capacityPreview.mjs'
 import { scopePreview } from './scopePreview.mjs'
@@ -15,6 +16,7 @@ type Props = Pick<DetailProps, 'p' | 'snapshot' | 'open'> & {
   turnLimit?: Plan['turnLimit']
   proposal?: DetailProps['panel']['proposal']
   edit: (id: string, field: string) => void
+  ready: boolean
   busy: boolean
   ownerChanges?: OwnerChanges
   launchButton: ReactNode
@@ -173,6 +175,7 @@ export default function LaunchPreview({
   proposal,
   edit,
   open,
+  ready,
   busy,
   ownerChanges,
   launchButton,
@@ -189,8 +192,17 @@ export default function LaunchPreview({
     }
   }, [review, reviewing])
   const id = useId()
-  const info = useMemo(() => capacityPreview(p, steps, snapshot), [p, steps, snapshot])
-  const scope = useMemo(() => scopePreview(p, steps), [p, steps])
+  const project = useMemo(() => launchProject(p, proposal), [p, proposal])
+  const info = useMemo(() => capacityPreview(project, steps, snapshot), [project, steps, snapshot])
+  const scope = useMemo(() => scopePreview(project, steps), [project, steps])
+  const summarize = !expanded && steps.length > 1 && ready && !ownerChanges && !busy
+  const estimate = useMemo(() => {
+    if (decisions === 'stale' || (!expanded && !summarize)) return
+    const inputs = forecastInputs(project, steps, scope, snapshot?.projects)
+    return { ...inputs, current: firstTurns(inputs.queue, steps, info, inputs.scope, info.limit, turnLimit) }
+  }, [project, steps, scope, snapshot, info, turnLimit, expanded, summarize, decisions])
+  const current = summarize ? estimate?.current : undefined
+  const held = current?.rows.find((row) => row.state === 'wait' && !steps[row.stage - 1].deps.length)
   const reviews = steps.flatMap((s, i) => (s.review ? [i + 1] : []))
   const code = steps.flatMap((s, i) => (s.codeDeps.length ? [i + 1] : []))
   const busyOwners = info.owners.filter((o) => o.busy).length
@@ -204,7 +216,7 @@ export default function LaunchPreview({
     paused && paused + (paused === 1 ? ' agent queue paused' : ' agent queues paused'),
     count && count + (count === 1 ? ' overlap' : ' overlaps'),
     busyOwners && busyOwners + ' busy',
-    waiting && waiting + ' waiting',
+    !current && waiting && waiting + ' waiting',
     shared && shared + ' shared',
     reviews.length && reviews.length + (reviews.length === 1 ? ' review' : ' reviews'),
   ]
@@ -248,6 +260,19 @@ export default function LaunchPreview({
           {steps.length === 1 ? '1 stage' : info.roots.length + ' independent'} · {slots(info)}
           {!p.demo && info.owners.some(({ worker }) => worker.lead) && ' · Team lead assigned'}
         </strong>
+        {current && (
+          <span>
+            {current.possible === undefined
+              ? 'First turn estimate unknown'
+              : current.possible + ' of ' + steps.length + ' could start'}
+            {held && !info.paused && ['demo', 'online'].includes(info.connection) && (
+              <span className="ms-caution">
+                {' '}
+                · Stage {held.stage} · {held.reason}
+              </span>
+            )}
+          </span>
+        )}
         {!!warnings && (
           <span className="ms-row ms-caution">
             <TriangleAlert size={13} />
@@ -258,17 +283,14 @@ export default function LaunchPreview({
       {reviewing && <OwnerReview id={id} p={p} snapshot={snapshot} changes={ownerChanges} />}
       {expanded && (
         <section id={id} className="ms-preview-details" aria-label="Launch details" tabIndex={0}>
-          {decisions === 'stale' ? (
+          {!estimate ? (
             <p className="ms-caution">Review required decisions to see the first turn estimate.</p>
           ) : (
             <StageForecast
               key={p.id}
-              p={p}
+              estimate={estimate}
               steps={steps}
               info={info}
-              scope={scope}
-              projects={snapshot?.projects}
-              proposal={proposal}
               turnLimit={turnLimit}
               select={(stage) => jump(stage, 'title')}
             />

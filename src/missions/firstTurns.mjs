@@ -1,3 +1,4 @@
+import { queueBlockers } from './capacityPreview.mjs'
 import { scopePreview } from './scopePreview.mjs'
 
 /** @typedef {import('./plan').Step} Step */
@@ -6,9 +7,6 @@ import { scopePreview } from './scopePreview.mjs'
 /** @typedef {ReturnType<typeof import('./scopePreview.mjs').scopePreview>} Scopes */
 /** @typedef {{stage: number, state: 'possible' | 'wait' | 'unknown', reason: string}} Row */
 
-// Projected inbox alerts are not stored worker-wide stops. An exchange
-// awaiting intervention parks its messages, not an unrelated assignment.
-const alerts = new Set(['budget', 'exchange', 'check', 'decision change'])
 const queuePause = 'Agent queue paused'
 
 // Match runCharge's ancestry for a delegated task, resumed reply or
@@ -138,10 +136,9 @@ export function launchQueue(p, projects = []) {
   }
   const budgets = queueBudgets(p, capacity, displaced)
   const queued = new Map()
-  const held = new Set()
+  const { issues, held } = queueBlockers(p.issues)
   const incoming = new Map()
   const questions = new Set()
-  const issues = new Map()
   const checking = new Set()
   const resumable = new Map()
   const workers = new Map(p.workers.map((w) => [w.id, w]))
@@ -163,14 +160,6 @@ export function launchQueue(p, projects = []) {
       if (run?.status === 'running' && run.cwd) checking.add(run.cwd)
     }
   }
-  for (const i of p.issues) {
-    if (i.closed) continue
-    if (!alerts.has(i.kind)) issues.set(i.worker, i.kind)
-    if (i.kind === 'exchange') {
-      if (i.message) held.add(i.message)
-      for (const id of i.deliveries || []) held.add(id)
-    }
-  }
   for (const m of p.messages) {
     if (m.dismissed || held.has(m.id)) continue
     if (m.kind === 'question' && m.state !== 'acted') questions.add(m.from)
@@ -182,7 +171,7 @@ export function launchQueue(p, projects = []) {
   return p.workers
     .filter((w) => !w.archived)
     .map((w) => {
-      const issue = issues.get(w.id)
+      const issue = issues.get(w.id)?.kind
       const mail = incoming.get(w.id)
       // Keep a running turn in the slot count and checkout conflicts. Only
       // new assignments and deliveries are held by the queue pause.
@@ -209,16 +198,10 @@ export function launchQueue(p, projects = []) {
     })
 }
 
-/**
- * Keep tentative queue ownership out of current overlap warnings. Only
- * the forecast uses the temporary stage numbers for existing assignments.
- * @param {Project} p
- * @param {Step[]} steps
- * @param {Scopes} scope
- * @param {Project[]} [projects]
- * @param {import('../types').Panel['proposal']} [proposal]
- */
-export function forecastInputs(p, steps, scope, projects, proposal) {
+// Launch consumes this specific proposal review in the same transaction.
+/** @param {Project} p
+ * @param {import('../types').Panel['proposal']} [proposal] */
+export function launchProject(p, proposal) {
   const release =
     proposal &&
     p.tasks.find(
@@ -232,6 +215,20 @@ export function forecastInputs(p, steps, scope, projects, proposal) {
         (i) => i.kind !== 'review' || i.task !== release.id || i.proposalId !== proposal.id,
       ),
     }
+  return p
+}
+
+/**
+ * Keep tentative queue ownership out of current overlap warnings. Only
+ * the forecast uses the temporary stage numbers for existing assignments.
+ * @param {Project} project
+ * @param {Step[]} steps
+ * @param {Scopes} scope
+ * @param {Project[]} [projects]
+ * @param {import('../types').Panel['proposal']} [proposal]
+ */
+export function forecastInputs(project, steps, scope, projects, proposal) {
+  const p = launchProject(project, proposal)
   const queue = launchQueue(p, projects)
   const candidates = []
   for (const owner of queue) {
@@ -239,7 +236,7 @@ export function forecastInputs(p, steps, scope, projects, proposal) {
     owner.stage = steps.length + candidates.length + 1
     candidates.push({ id: 'queue:' + owner.stage, worker: owner.id, files: owner.task.files, deps: [] })
   }
-  const projected = candidates.length || release ? scopePreview(p, [...steps, ...candidates]) : scope
+  const projected = candidates.length || p !== project ? scopePreview(p, [...steps, ...candidates]) : scope
   return { queue, scope: { ...projected, index: indexConflicts(projected) } }
 }
 

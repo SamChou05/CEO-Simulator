@@ -133,7 +133,7 @@ export function Flow({ stages, view, choose, selected }: Props) {
             ? 'After stage' + (stage.deps.length > 1 ? 's ' : ' ') + after
             : stage.status || stage.unavailable || queuePaused
               ? ''
-              : 'At launch'}
+              : 'No earlier stages'}
           {code && ' · Code required from ' + code}
           {queuePaused && <span className="ms-warning">{after && ' · '}Agent queue paused</span>}
         </span>

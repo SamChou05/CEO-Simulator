@@ -53,6 +53,7 @@ import { addChat, addReply } from './conversation.mjs'
 import { answerVersion } from './answer-version.mjs'
 import { resolveGroup, recordAnswer, answerLocally } from './decisions.mjs'
 import { deliveryBatch, includesDelivery, nextDelivery, resumeTask, sent } from './delivery.mjs'
+import { waitActivity } from './wait-activity.mjs'
 import { checkDeferred, deferredFor, dismissDeferred } from './deferred-messages.mjs'
 import { peerGuardIssues, prunePeerGuards } from './peer-guard.mjs'
 import { checkManualTarget, checkToolTarget } from './delegation-target.mjs'
@@ -1157,7 +1158,7 @@ export class Coordinator {
         t.status = 'waiting'
         t.peer = true
       } else if (!waitForChildren(p, t)) this.complete(p, w, t, r.output || 'Turn completed.')
-      if (t.status === 'waiting') this.activity(p, w.id, 'task', 'Waiting for input', t.id)
+      if (t.status === 'waiting') this.activity(p, w.id, 'task', waitActivity(p, t), t.id)
     } else {
       const m = p.messages.find((m) => m.id === r.delivery)
       // Keep ambiguous prose in the specialist's conversation. Explicit

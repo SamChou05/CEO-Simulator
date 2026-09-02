@@ -10,6 +10,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { observation } from './office/observations'
+import { commandPreview } from './work/sidebarEvents'
 import { Avatar } from './Avatar'
 import { by, destination, elapsed, label } from './model'
 import type { Log, Project } from './types'
@@ -85,7 +86,9 @@ export function EventRow({
           <time title={new Date(e.at).toLocaleString()}>{elapsed(e.at)}</time>
         </div>
         <span>{e.text}</span>
-        {e.detail && <code title={e.detail}>{e.detail}</code>}
+        {e.detail && (
+          <code title={e.detail}>{!full && e.kind === 'command' ? commandPreview(e.detail) : e.detail}</code>
+        )}
       </div>
     </button>
   )
