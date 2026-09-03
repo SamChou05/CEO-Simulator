@@ -38,7 +38,7 @@ export const tools = [
       defer: {
         type: 'boolean',
         description:
-          'Send a routine message or handoff with the next assignment without interrupting the recipient or starting work. Never defer a question or a reply.',
+          'True sends with the next assignment without starting work. Never defer a question or reply. A waiting lead receives subtask results automatically. For a separate handoff to that lead, choose true or explicitly set false for immediate delivery.',
       },
     },
     ['to', 'kind', 'text'],

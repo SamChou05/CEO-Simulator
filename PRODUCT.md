@@ -48,3 +48,9 @@ Run `node --test test/cross-project.integration.mjs` to repeat the [two-reposito
 | The developer accepts once. The test sends that request twice. | QA starts exactly once. The full exercise uses four distinct threads and five turns. |
 
 Without Chromium, the test reports that it approved through the coordinator directly. The trial checks routing, recovery and approval behavior. It does not measure a model’s engineering judgment or how quickly a person can find the decision. Use the substantial trial above for those questions.
+
+## First supervised trial with live Codex
+
+On December 12, 2026, three Codex threads worked on Relay in an isolated clone. A lead delegated task attribution for pending peer questions. The builder consulted an auditor, resumed from the answer and returned its changes. No one needed to forward the exchange. The first review missed invalid and duplicate attempt IDs and unknown task states. The operator reproduced these cases and used **Send back**. The lead corrected the implementation. The revised review survived a host restart, and the operator checked the change and accepted it from Overview.
+
+The trial used seven turns including the revision. A separate completion handoff woke the lead in addition to its scheduled review. This prompted the explicit delivery choice for live handoffs to a waiting lead. Future trials should measure redundant starts, missed defects and time spent reviewing across several simultaneous features. A single small change cannot establish unattended reliability.
