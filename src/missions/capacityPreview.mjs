@@ -94,7 +94,10 @@ function workspaceSlots(p, value, active) {
  */
 export function capacityPreview(p, steps, snapshot) {
   const workers = new Map(p.workers.map((w) => [w.id, w]))
-  const occupied = activeWorkers(workers, p.usage?.workers)
+  // A disconnected tab retains its last signed-in snapshot. A storage
+  // hold also prevents new dispatch even when that snapshot has free slots.
+  const unavailable = !p.demo && (p.activityStale || p.storageHold)
+  const occupied = unavailable ? undefined : activeWorkers(workers, p.usage?.workers)
   const active = occupied?.size
   const limits = p.usage?.limits
   const limit = validLimit(limits?.concurrent)
@@ -146,7 +149,7 @@ export function capacityPreview(p, steps, snapshot) {
     active,
     limit,
     free,
-    workspace: workspaceSlots(p, snapshot?.workspaceCapacity, active),
+    workspace: unavailable ? null : workspaceSlots(p, snapshot?.workspaceCapacity, active),
     turns: validLimit(limits?.turns),
     peer: validLimit(limits?.peer),
   }

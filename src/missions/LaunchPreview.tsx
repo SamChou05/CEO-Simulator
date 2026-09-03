@@ -353,7 +353,11 @@ export default function LaunchPreview({
         {children}
         <span>
           {p.paused && <strong className="ms-caution">Project paused. Tasks wait for resume. </strong>}
-          {connection[info.connection]}
+          {!p.demo && p.activityStale
+            ? 'Reconnecting to Relay. Current capacity is unknown.'
+            : !p.demo && p.storageHold
+              ? 'Waiting for project changes to be saved. New work is on hold.'
+              : connection[info.connection]}
         </span>
       </div>
       {ownerChanges ? (

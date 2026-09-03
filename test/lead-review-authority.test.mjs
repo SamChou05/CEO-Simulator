@@ -180,6 +180,31 @@ test('a cancelled child is still reviewed without a replacement delegation', asy
   assert.equal(p.tasks.length, 2)
 })
 
+test('a fast peer reply resumes the lead before an unlinked child reports', async (t) => {
+  const { p, lead, builder, act, finish, tool, starts } = fixture(t)
+  await act('worker', { name: 'Advisor', role: 'Design' })
+  const advisor = p.workers.at(-1)
+  const parent = await act('task', { worker: lead.id, title: 'Review the API' })
+  assert.equal((await tool('relay_delegate', work)).success, true)
+  const ask = { to: advisor.name, kind: 'question', text: 'Which field?' }
+  assert.equal((await tool('relay_send', ask)).success, true)
+  advisor.run.output = 'Use displayName.'
+  await finish(advisor)
+  const [answer] = p.messages
+  assert.equal(answer.resume, parent)
+  assert.equal(answer.state, 'sent')
+  await finish(lead)
+
+  const [task, child] = p.tasks
+  assert.equal(builder.run.task, child.id)
+  assert.equal(lead.run.task, parent)
+  assert.equal(lead.run.delivery, answer.id)
+  assert.deepEqual(task.deps, [])
+  assert.deepEqual(starts, ['Lead', 'Builder', 'Advisor', 'Lead'])
+  const event = p.events.find((e) => e.kind === 'task' && e.ref === parent)
+  assert.equal(event.text, 'Reply queued for this assignment')
+})
+
 for (const cancelled of [false, true]) {
   test(
     'one slot combines a peer answer and a ' + (cancelled ? 'cancelled' : 'completed') + ' child report',
