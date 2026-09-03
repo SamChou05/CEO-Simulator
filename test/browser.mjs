@@ -412,7 +412,7 @@ try {
   await modal.getByPlaceholder('~/Projects/my-app').fill(repo)
   await press('Open repository')
   await idle()
-  await page.locator('.empty-office button').click()
+  await page.locator('.empty-office').getByRole('button', { name: 'Add agent', exact: true }).click()
   await modal.getByLabel('Agent name').fill('Lead')
   await modal.getByLabel('Role or purpose').fill('Engineering')
   await modal.getByLabel('Team lead').check()

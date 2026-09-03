@@ -605,6 +605,7 @@ function rosterFilter(
 }
 
 export function Work({
+  starter,
   capacity,
   act,
   due = [],
@@ -618,6 +619,7 @@ export function Work({
   nav,
   history,
 }: {
+  starter?: React.ReactNode
   capacity?: WorkspaceCapacity
   act?: Action
   ui: WorkspacePrefs
@@ -691,6 +693,7 @@ export function Work({
       : rosterFilter(entries, rosterStatus, setRosterStatus, statusMenu)
   }
   const roster = page === 'list' ? rosterRows() : undefined
+  const first = roster && filter === 'Active' && !query && !rosterStatus && starter
   const content = () => {
     if (roster) return roster.rows.map((entry) => <ThreadItem key={entry.w.id} entry={entry} p={p} go={go} />)
     if (page === 'inbox') {
@@ -893,19 +896,20 @@ export function Work({
               </div>
               {page !== 'list' && <SavedViews page={page} ui={ui} apply={apply} current={filters} />}
             </div>
-            {(!showScheduled || rows.length > 0) && (
-              <div className="records">
-                {rows.length ? (
-                  rows
-                ) : (
-                  <div className="blank" role={page === 'inbox' ? 'status' : undefined}>
-                    {empty()}
-                  </div>
-                )}
-              </div>
-            )}
+            {first ||
+              ((!showScheduled || rows.length > 0) && (
+                <div className="records">
+                  {rows.length ? (
+                    rows
+                  ) : (
+                    <div className="blank" role={page === 'inbox' ? 'status' : undefined}>
+                      {empty()}
+                    </div>
+                  )}
+                </div>
+              ))}
             {showScheduled && <ScheduledInbox projects={project.members} go={go} due={due} query={query} />}
-            {page === 'list' && (
+            {page === 'list' && !first && (
               <button className="btn add-under" onClick={() => go({ kind: 'worker' })}>
                 <UserRoundPlus size={16} />
                 Add agent

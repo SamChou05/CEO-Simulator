@@ -29,7 +29,13 @@ For a repeatable trial with four Codex threads in two temporary repositories, se
 
 ## Work in a repository
 
-Choose **Open repository**, enter a local Git checkout, and select **Add agent**. Name the agent and give it a purpose, or import a Codex thread from that checkout. A new agent connects to a persistent Codex thread on its first assignment. To reuse one member of a team, select **Use a role preset**, review the instructions and model, then **Apply role**. Check the name, lead permissions and checkout before creating the agent.
+Choose **Open repository** and paste a local Git folder path or a local file URL. You can also pick one of the five most recently active repositories. Relay checks that the folder still belongs to the selected project.
+
+In an empty shared checkout, type a goal in **Office** or **List** and choose **Start task** or press **Cmd/Ctrl+Enter**. Relay creates one Codex developer with the project defaults, saves the assignment and opens the conversation. **Queue task** saves the same work for later if Codex is unavailable or the queue is paused. To inspect the result, open **Git changes** in the thread.
+
+Your first prompt stays in memory as you switch views or projects. Once submitted, the request also stays in this tab’s session storage until Relay confirms it or you discard it. If the connection drops, **Retry** reuses the original request. Discarding a draft cannot cancel work already accepted. Check **Tasks** before replacing an unconfirmed request.
+
+Choose **Add agent** to name an agent, set a purpose, use an isolated checkout or resume an existing conversation. A new agent connects to a persistent Codex thread on its first assignment. To reuse one member of a team, select **Use a role preset**, review the instructions and model, then **Apply role**. Check the name, lead permissions and checkout before creating the agent.
 
 Before dispatch, Relay checks for a known active turn on the destination thread. If another Codex session is using it, wait for that work to finish. A separate app server may keep its writer lock until you close that session. Inspect the conversation before choosing **Resume** in Relay. Activity checks rely on the Codex notifications and thread state available to this connection.
 
@@ -45,7 +51,7 @@ Before dispatch, Relay checks for a known active turn on the destination thread.
 - **Team lead** enables delegation. Ask the lead to plan and delegate a task, or assign subtasks yourself. The lead resumes to review its children’s results. That review cannot launch another round of delegation. Assign a new goal to request more work. A team size limit above the current roster permits automatic agent creation. Zero disables that permission. Manual additions remain available.
 - If a new lead has nobody to delegate to, choose **Add teammate** or **Agent limits** from the empty chat or new task form. You can keep the current draft and still ask the lead to work alone.
 - In a result review, compare **Expected outcome** with **Worker report**. **Verification** shows the recorded checkout and any linked check. A passing check before the turn only covers the starting revision. Inspect the diff and test the finished change before accepting. Use **Send back** to request a revision.
-- Open the lead assignment to check **Subtasks**. Review outstanding decisions, file scopes, who assigned each task and which workers have reported. A cancelled subtask counts as a report for the lead. It cannot satisfy a code requirement.
+- Open the lead assignment to check **Subtasks**. With multiple subtasks, the collapsed view links to the next blocker. Permission requests come first. A question between agents stays visible without counting as a request for you. Review outstanding decisions, file scopes, who assigned each task and which workers have reported. A cancelled subtask counts as a report for the lead. It cannot satisfy a code requirement.
 - **Overview** ranks decisions and work to check across repositories. Expand a project to see its missions, queued assignments and dependencies. Open a specific prerequisite, thread or decision directly. **Inbox** collects questions, approvals, reviews and failures. Enable browser notifications under **Settings → Connection** while a tab is open. The local server continues when the tab closes. Pause a project to hold new assignments and deliveries. Active turns continue.
 
 To review a plan before any delegation, choose your lead in **New task**, check **Draft a mission for my review** and select **Request plan**. Relay requests one read-only Codex turn with network access and approvals disabled. The lead can inspect the team. Relay holds peer deliveries and blocks delegation, messaging, notes and permission requests during planning. A proposal can contain up to 12 stages assigned to existing agents.
@@ -244,7 +250,7 @@ Switch to **List** for the same counts alongside the assignment. Search for an o
 
 Open a thread to compare its current turn with recorded events under **Activity**. Chat shows the same current operation counts. A command that finished earlier never serves as the live status of a different operation.
 
-Use **Quick Open → Recent threads** to revisit conversations you opened in this tab. **Cmd/Ctrl+Shift+1** switches to the last other thread. You can change that shortcut in settings. Relay keeps up to 20 recent thread references per tab and keeps demo visits separate.
+Press **Cmd/Ctrl+K** without typing a search to see up to three recent or active conversations with their current status. Use **Quick Open → Recent threads** to revisit conversations you opened in this tab. **Cmd/Ctrl+Shift+1** switches to the last other thread. You can change that shortcut in settings. Relay keeps up to 20 recent thread references per tab and keeps demo visits separate.
 
 For a longer conversation, open **Find in chat** or **Find in activity** in an agent’s thread. **Cmd/Ctrl+F** focuses the search unless you assigned the shortcut elsewhere. Enter and Shift+Enter move between matching loaded entries. Escape returns to your previous position. Activity searches the recent event details Relay has loaded, including collapsed command output.
 

@@ -18,7 +18,7 @@ import { writeContext } from './context-write.mjs'
 import { checkResultUpdate, editFields, newTask } from './assignments.mjs'
 import { pauseQueue } from './queue-pause.mjs'
 import { sendUpdate } from './team-update.mjs'
-import { checkAssignmentReplay, writeAssignment } from './assignment-write.mjs'
+import { checkAssignmentReplay, startFirstTask, writeAssignment } from './assignment-write.mjs'
 import { checkRepairReplay, createCheckRepair, isCheckRepair } from './checks/repair-write.mjs'
 import { actionDigest, actionReceipt, checkActionReplay } from './request-digest.mjs'
 import { moveQueued } from './queue-order.mjs'
@@ -1468,6 +1468,8 @@ export class Coordinator {
         return this.checks.stop(p, a)
       case 'task':
         return isCheckRepair(a) ? createCheckRepair(this, p, a) : this.createTask(p, a)
+      case 'startFirstTask':
+        return startFirstTask(this, p, a)
       case 'confirmDecision': {
         const t = task(p, a.task)
         requireAssignmentVersion(t, a)
@@ -1620,6 +1622,10 @@ export class Coordinator {
     if (a.type === 'open') {
       const spec = repository(a.cwd)
       const existing = this.projects.find((x) => x.cwd === spec.cwd)
+      check(
+        a.expectedProject === undefined || existing?.id === a.expectedProject,
+        'This recent repository no longer matches the folder. Check the path before opening it.',
+      )
       if (existing) {
         existing.branch = spec.branch
         this.save(existing)

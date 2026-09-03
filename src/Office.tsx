@@ -46,6 +46,7 @@ import type { WorkspacePrefs } from './preferences'
 import './office.css'
 import './office/mission-focus.css'
 type Props = {
+  starter?: React.ReactNode
   p: Project
   scope?: MissionScope
   reveal?: { worker: string; done: () => void }
@@ -118,7 +119,7 @@ export function Pill({ value, text }: { value: Status; text?: string }) {
     </span>
   )
 }
-export function Office({ p, act, open, ui, focusMode, toggleFocus, scope, reveal }: Props) {
+export function Office({ starter, p, act, open, ui, focusMode, toggleFocus, scope, reveal }: Props) {
   const { prefs, theme, view: saveView } = ui
   const unread = useUnreadReplies(p)
   const room = prefs.room === 'auto' ? (theme === 'dark' ? 'night' : 'day') : prefs.room
@@ -361,7 +362,7 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope, reveal
             open={open}
             choose={setPicker}
           />
-          {!workers.length && (
+          {!workers.length && !starter && (
             <div className="empty-office">
               <UserRoundPlus size={32} />
               <h2>Start with one agent</h2>
@@ -601,6 +602,7 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope, reveal
           })}
         </div>
       </div>
+      {starter && <div className="first-office">{starter}</div>}
       <div className="zoom tools" data-tight={size.width < 360 || undefined}>
         <button title="Zoom out" onClick={() => changeZoom(zoom - 0.1)} disabled={!!compact || zoom <= 0.7}>
           <Minus size={16} />

@@ -16,7 +16,6 @@ import {
   Search,
   Blocks,
   Folder,
-  FolderOpen,
   FolderPlus,
   GitBranch,
   Inbox,
@@ -38,6 +37,9 @@ import {
 import { MissionFilter } from './missions/MissionFilter'
 import { missionScope } from './missions/scope'
 import { Office } from './Office'
+import { FirstAssignment } from './FirstAssignment'
+import { useFirstAssignment } from './useFirstAssignment'
+import { Repo } from './Repo'
 import { nextDecision, rankedDecisions } from './attention/decisions.mjs'
 import { useFeedPrivacy } from './work/useFeedPrivacy'
 import { Feed, Work, titles } from './Work'
@@ -111,6 +113,7 @@ async function request(type: string, project: string, data: Record<string, unkno
           'shareNote',
           'task',
           'chat',
+          'startFirstTask',
           'worker',
           'recoverResult',
           'dismissRetry',
@@ -120,80 +123,11 @@ async function request(type: string, project: string, data: Record<string, unkno
     }),
   })
   const json = await response.json()
-  if (!response.ok) throw new Error(json.error || 'Request failed')
+  if (!response.ok)
+    throw Object.assign(new Error(json.error || 'Request failed'), {
+      rejected: response.status >= 400 && response.status < 500,
+    })
   return json.result
-}
-function Repo({
-  close,
-  openProject,
-  act,
-}: {
-  close: () => void
-  openProject: (id: string) => void
-  act: Action
-}) {
-  const [cwd, setCwd] = useState(''),
-    [base, setBase] = useState(''),
-    [busy, setBusy] = useState(false)
-  useEffect(() => {
-    fetch('/api/cwd')
-      .then((r) => r.json())
-      .then((x) => setBase(x.cwd))
-      .catch(() => {})
-  }, [])
-  return (
-    <form
-      className="utility"
-      onSubmit={async (e) => {
-        e.preventDefault()
-        if (busy) return
-        const picker = e.currentTarget
-        setBusy(true)
-        try {
-          const key = await act('open', { cwd })
-          // Dismissing this picker leaves the server request in flight.
-          if (picker.isConnected) openProject(key)
-        } catch {
-        } finally {
-          if (picker.isConnected) setBusy(false)
-        }
-      }}
-    >
-      <h2>
-        <FolderOpen size={20} />
-        Open repository
-        <button type="button" className="icon-btn" aria-label="Close repository picker" onClick={close}>
-          <X size={18} />
-        </button>
-      </h2>
-      <p>Open a local Git repository. You can import existing Codex threads or start with a new agent.</p>
-      <label>
-        Repository path
-        <input
-          autoFocus
-          placeholder="~/Projects/my-app"
-          value={cwd}
-          readOnly={busy}
-          onChange={(e) => setCwd(e.target.value)}
-          required
-        />
-      </label>
-      {base && (
-        <button className="quick-path" type="button" disabled={busy} onClick={() => setCwd(base)}>
-          <Folder size={17} />
-          Use current folder<small>{base}</small>
-        </button>
-      )}
-      <div className="ends">
-        <button className="btn" type="button" onClick={close}>
-          {busy ? 'Dismiss' : 'Cancel'}
-        </button>
-        <button disabled={!cwd.trim() || busy} className="btn primary">
-          {busy ? 'Opening…' : 'Open repository'}
-        </button>
-      </div>
-    </form>
-  )
 }
 function App() {
   const ui = useSettings()
@@ -273,6 +207,7 @@ function App() {
     (docked && 'dock') ||
     null
   const focus = useModalFocus(layer, current)
+  const first = useFirstAssignment(p, local && !layer, (id) => go({ kind: 'thread', id }))
   const threads = useRecentThreads(
     s && projects,
     contextual,
@@ -495,6 +430,7 @@ function App() {
     setRequested({ ...view })
   }
   const openProject = (id: string) => {
+    if (window.matchMedia('(pointer: fine)').matches) first.focusProject.current = id
     choose(id)
     nav('office')
   }
@@ -699,7 +635,7 @@ function App() {
                   ))}
                 </div>
               ) : panel.kind === 'repo' ? (
-                <Repo openProject={openProject} act={act} close={close} />
+                <Repo projects={projects} openProject={openProject} act={act} close={close} />
               ) : panel.kind === 'settings' ? (
                 <PreferencesPanel
                   {...detail}
@@ -752,6 +688,17 @@ function App() {
     )
   }
   const runtime = codexStatus(s)
+  const assignment = local && (
+    <FirstAssignment
+      key={p.id}
+      p={p}
+      state={first}
+      act={act}
+      queue={runtime.queue}
+      add={() => go({ kind: 'worker' })}
+    />
+  )
+  const starter = !scope && first.eligible && assignment
   return (
     <div className="app" {...focus}>
       {sidebar && !focusMode && (
@@ -1045,9 +992,11 @@ function App() {
             }
           />
         )}
+        {!first.eligible && first.draft && assignment}
         <div className="desk-space">
           {page === 'office' ? (
             <Office
+              starter={starter}
               key={p.id}
               reveal={
                 desk?.project === p.id ? { worker: desk.worker, done: () => setDesk(undefined) } : undefined
@@ -1062,6 +1011,7 @@ function App() {
             />
           ) : (
             <Work
+              starter={starter}
               capacity={s.workspaceCapacity}
               act={act}
               due={due}

@@ -1,3 +1,4 @@
+import { isPermission } from '../attention/signals.mjs'
 import { gateAction, workGate } from '../attention/workGate.mjs'
 import { workerWait } from '../attention/workerWait'
 import { live } from '../model'
@@ -129,11 +130,55 @@ function childState(p: Project, parent: Task, task: Task, owner: Worker | undefi
           label: 'Inspect code prerequisites',
           panel: { kind: 'codeReview', tab: 'consumer', id },
         })
+      if (wait?.target.kind === 'message' && owner && !owner.archived) {
+        // workerWait matched this exact unanswered question to its sender
+        // and assignment. Only link to an unambiguous teammate.
+        const question = p.messages.find((m) => m.id === wait.target.id)
+        if (question && question.to !== worker && p.workers.some((w) => w.id === question.to && !w.archived))
+          links.push({ label: 'View question', panel: wait.target })
+      }
       if (owner?.queuePaused && !owner.archived && owner.run?.task !== id)
         links.push({ label: 'Open paused queue', panel: { kind: 'thread', id: worker } })
     }
   }
   return { panel, links, actions, outcome }
+}
+
+type ChildRow = ReturnType<typeof childState> & { task: Task; owner: string }
+
+// A teammate may still reply without human intervention.
+const needsAttention = ({ actions, links }: ChildRow) =>
+  actions.length > 0 || links.some(({ panel }) => panel.kind !== 'message')
+
+// Use only targets retained after deduplication against the parent.
+// Permissions precede other requests, task recovery, queue or prerequisite
+// repairs and finally passive questions. Ties keep display order.
+function nextBlocker(rows: ChildRow[], p: Project) {
+  if (rows.length < 2) return
+  const permissions = new Set(p.issues.filter(isPermission).map((i) => i.id))
+  let best: (Link & { task: Task; owner: string }) | undefined
+  let priority = Infinity
+  for (const { task, owner, links, actions, panel } of rows) {
+    function offer(link: Link, rank: number) {
+      if (rank >= priority) return
+      best = { task, owner, label: link.label, panel: link.panel }
+      priority = rank
+    }
+    for (const link of links) {
+      const { kind, id } = link.panel
+      if (kind === 'issue') {
+        // The app redirects these reserved IDs to other panel types.
+        if (!id || /^(budget:|task-check:|decision-change:)/.test(id)) continue
+        offer(link, permissions.has(id) ? 0 : 1)
+      } else if (kind === 'message') offer(link, 4)
+      else offer(link, kind === 'usage' ? 1 : 3)
+    }
+    if (actions.length) {
+      const label = panel.tab === 'checks' ? 'Review check' : labels[task.status] || actions[0]
+      offer({ label, panel }, 2)
+    }
+  }
+  return best
 }
 
 export function leadReports(project: Project, parent: Task) {
@@ -164,12 +209,11 @@ export function leadReports(project: Project, parent: Task) {
     return { task, owner: name, ...childState(p, parent, task, owner, gates) }
   })
   // Keep unresolved requests at the top and preserve assignment order within each group.
-  const priority = (row: (typeof rows)[number]) =>
-    row.actions.length || row.links.length ? 0 : live(row.task) ? 1 : 2
+  const priority = (row: ChildRow) => (needsAttention(row) ? 0 : live(row.task) ? 1 : 2)
   rows.sort((a, b) => priority(a) - priority(b))
   const completed = rows.filter(({ task }) => task.status === 'completed').length
   const cancelled = rows.filter(({ task }) => task.status === 'cancelled').length
-  const held = rows.filter(({ actions, links }) => actions.length || links.length).length
+  const held = rows.filter(needsAttention).length
   const seen = external
   for (const row of rows) {
     row.links = row.links.filter(({ panel }) => {
@@ -189,5 +233,5 @@ export function leadReports(project: Project, parent: Task) {
   const phase = exact
     ? reportPhase(parent, children, p.demo ? undefined : owners.get(parent.worker))
     : 'Some task links are unavailable'
-  return { rows, completed, cancelled, held, phase }
+  return { rows, completed, cancelled, held, phase, next: nextBlocker(rows, p) }
 }
