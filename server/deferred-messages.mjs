@@ -1,3 +1,5 @@
+import { handoffClaim } from './handoff-evidence.mjs'
+
 // Bound the queue on send. Every eligible finding can then fit in a single
 // assignment without truncation or a background turn to drain the backlog.
 const maxItems = 8
@@ -31,15 +33,27 @@ export function checkDeferred(project, to, input) {
 
 const pendingFor = (project, to) => project.messages.filter((m) => m.to === to && pending(m))
 const totalBytes = (messages) => messages.reduce((total, m) => total + bytes(m), 0)
-const ordered = (messages) => messages.filter(available).reverse()
+
+// A queued task's immutable handoff reference owns the delivery until it
+// starts or is cancelled. Queue order alone cannot identify that assignment.
+function ordered(project, rows, task) {
+  return rows
+    .filter((m) => {
+      if (!available(m)) return false
+      const { task: bound, ambiguous } = handoffClaim(project, m)
+      return !ambiguous && (!bound || bound === task)
+    })
+    .reverse()
+}
 
 // Failed and reserved deliveries still use queue capacity, but must never
 // appear in the ordered list for another assignment.
 export function deferredQueue(project, to) {
   const rows = pendingFor(project, to)
+  const ready = ordered(project, rows)
   return {
-    ready: ordered(rows),
-    held: rows.filter((m) => !available(m)),
+    ready,
+    held: rows.filter((m) => !ready.includes(m)),
     bytes: totalBytes(rows),
     maxBytes,
     maxItems,
@@ -48,8 +62,8 @@ export function deferredQueue(project, to) {
 
 // These are context for an assignment, never the reason it started. Keep
 // them separate from the initiating delivery and its peer turn allowance.
-export function deferredFor(project, to) {
-  return ordered(pendingFor(project, to))
+export function deferredFor(project, to, task) {
+  return ordered(project, pendingFor(project, to), task)
 }
 
 export function reserveDeferred(attempt, messages) {
@@ -61,6 +75,10 @@ export function reserveDeferred(attempt, messages) {
 export function dismissDeferred(project, id) {
   const m = project.messages.find((item) => item.id === id)
   if (!m || !available(m)) throw new Error('This message is no longer waiting for a future assignment.')
+  const { task, ambiguous } = handoffClaim(project, m)
+  if (ambiguous)
+    throw new Error('This handoff has ambiguous task links. Check the project before dismissing it.')
+  if (task && task.status !== 'cancelled') throw new Error('This handoff is reserved for its assigned task.')
   m.dismissed = true
   return m
 }

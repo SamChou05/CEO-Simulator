@@ -1,8 +1,9 @@
 import { useId, useMemo } from 'react'
 import { ChevronRight, Inbox } from 'lucide-react'
 import { deferredQueue } from '../../server/deferred-messages.mjs'
-import { uniqueById } from '../records'
-import type { Message, Worker } from '../types'
+import { handoffClaim } from '../../server/handoff-evidence.mjs'
+import { unique } from '../records'
+import type { Message, Project, Worker } from '../types'
 import { usePanel } from './context'
 import { date, kinds } from './format'
 import { Head } from './Panel'
@@ -11,13 +12,31 @@ import './incoming-context.css'
 
 type Mode = 'steer' | 'thread' | 'plan' | 'task'
 
+function incomingQueue(p: Project, recipient?: string) {
+  const queue = deferredQueue(p, recipient)
+  const rows: Message[] = queue.held
+  const held = rows.map((message) => ({ message, claim: handoffClaim(p, message) }))
+  const onHold = held.filter(({ claim }) => claim.ambiguous || claim.task?.status === 'cancelled').length
+  return { ...queue, held, onHold }
+}
+
 export function useIncomingLink(worker: Worker | undefined, mode: Mode) {
   const { p, open, busy } = usePanel()
-  const queue = useMemo(() => worker && deferredQueue(p, worker.id), [p.messages, worker?.id])
-  if (!worker || worker.archived || !queue || p.workers.filter((w) => w.id === worker.id).length !== 1)
-    return null
-  const { ready, held } = queue
+  const queue = useMemo(
+    () => worker && incomingQueue(p, worker.id),
+    [p.id, p.messages, p.tasks, p.workers, worker?.id],
+  )
+  if (!worker || worker.archived || !queue || !unique(p.workers, worker.id)) return null
+  const { ready, held, onHold } = queue
   if (!ready.length && !held.length) return null
+  const reserved = held.filter(
+    ({ message, claim }) =>
+      claim.task &&
+      !claim.ambiguous &&
+      claim.task.status !== 'cancelled' &&
+      !message.failed &&
+      !message.attempt,
+  ).length
   const hint =
     mode === 'plan'
       ? 'Planning skips these'
@@ -33,23 +52,45 @@ export function useIncomingLink(worker: Worker | undefined, mode: Mode) {
       onClick={() => open({ kind: 'incoming', worker: worker.id, tab: mode })}
     >
       <Inbox size={14} />
-      {ready.length
-        ? ready.length + (ready.length === 1 ? ' deferred message · ' : ' deferred messages · ') + hint
-        : 'Deferred delivery status · ' + held.length}
+      {onHold || reserved
+        ? [
+            ready.length && ready.length + ' deferred',
+            onHold && onHold + (onHold === 1 ? ' handoff on hold' : ' handoffs on hold'),
+            reserved &&
+              reserved + (reserved === 1 ? ' handoff reserved for a task' : ' handoffs reserved for tasks'),
+          ]
+            .filter(Boolean)
+            .join(' · ')
+        : ready.length
+          ? ready.length + (ready.length === 1 ? ' deferred message · ' : ' deferred messages · ') + hint
+          : 'Deferred delivery status · ' + held.length}
       <ChevronRight size={13} />
     </button>
   )
 }
 
-function Delivery({ message: m, number }: { message: Message; number?: number }) {
+function Delivery({
+  message: m,
+  number,
+  claim,
+}: {
+  message: Message
+  number?: number
+  claim?: ReturnType<typeof handoffClaim>
+}) {
   const { p, open, snapshot } = usePanel()
   const description = useId()
-  const sender = m.from && uniqueById(p.workers).find((w) => w.id === m.from)
+  const sender = unique(p.workers, m.from)
   const recipient = p.workers.find((w) => w.id === m.to)
   const separate = sender && (sender.cwd || p.cwd) !== (recipient?.cwd || p.cwd)
   const source = m.noteSource
   const origin = source && passageOrigin(p, snapshot?.projects, source, m.text)
-  const task = m.task && uniqueById(p.tasks).find((t) => t.id === m.task)
+  // m.task is the sender's source task. Only matching evidence identifies
+  // the recipient's assignment, even when the two titles are identical.
+  const task = unique(p.tasks, m.task)
+  const bound = claim?.ambiguous ? undefined : claim?.task
+  const cancelled = bound?.status === 'cancelled'
+  const onHold = cancelled || claim?.ambiguous
   const author = sender
     ? sender.name +
       (p.workers.some((w) => w.id !== sender.id && w.name === sender.name) ? ' · ' + sender.id : '')
@@ -59,11 +100,17 @@ function Delivery({ message: m, number }: { message: Message; number?: number })
     : m.updateId
       ? 'Team update'
       : kinds[m.kind] || 'Message'
-  const unique = !!m.id && p.messages.filter((item) => item.id === m.id).length === 1
+  const status = m.failed
+    ? 'Failed'
+    : onHold
+      ? 'On hold'
+      : m.attempt && m.kind === 'handoff'
+        ? 'In flight'
+        : 'Reserved'
   return (
     <div className="rd-box rd-outline rd-incoming-item">
       <strong id={description}>
-        {number ? number + '. ' : m.failed ? 'Failed · ' : 'Reserved · '}
+        {number ? number + '. ' : status + ' · '}
         {label} ·{' '}
         <bdi>
           {source
@@ -76,12 +123,50 @@ function Delivery({ message: m, number }: { message: Message; number?: number })
         {task && (
           <>
             {' '}
-            · <bdi>{task.title}</bdi>
+            · {(bound || claim?.ambiguous) && 'Source task · '}
+            <bdi>{task.title}</bdi>
           </>
         )}
         {origin && !origin.current && ' · Historical excerpt'}
         {separate && ' · Different checkout'}
+        {m.attempt && !m.failed && !onHold && ' · Awaiting delivery confirmation'}
       </span>
+      {m.failed && (bound || claim?.ambiguous) && (
+        <p className="rd-muted">Review the delivery alert first. Delivery wasn’t confirmed.</p>
+      )}
+      {claim?.ambiguous && <p className="rd-warn">The task link is ambiguous. This handoff is on hold.</p>}
+      {bound && (
+        <div className="rd-stack rd-tight">
+          <span>
+            {cancelled
+              ? 'Cancelled task'
+              : m.failed
+                ? 'Assigned task'
+                : m.attempt
+                  ? 'Delivering with task'
+                  : 'Reserved for task'}{' '}
+            · <bdi className="rd-copy">{bound.title}</bdi>
+          </span>
+          {cancelled && !m.failed && (
+            <p className="rd-muted">
+              Delivery wasn’t confirmed. This handoff won’t be sent automatically. Check the recipient’s
+              thread, then create a new assignment or dismiss the handoff.
+            </p>
+          )}
+          {unique(p.tasks, bound.id) === bound ? (
+            <button
+              type="button"
+              className="rd-link"
+              aria-label={'Open task ' + bound.title}
+              onClick={() => open({ kind: 'task', id: bound.id })}
+            >
+              Open task <ChevronRight size={13} />
+            </button>
+          ) : (
+            <span className="rd-muted">Task ID unavailable or ambiguous.</span>
+          )}
+        </div>
+      )}
       <div className="rd-incoming-text" tabIndex={0}>
         <p dir="auto">{m.text}</p>
         {m.files && (
@@ -97,14 +182,15 @@ function Delivery({ message: m, number }: { message: Message; number?: number })
           </>
         )}
       </div>
-      {unique ? (
+      {unique(p.messages, m.id) ? (
         <button
           className="rd-link"
           type="button"
           aria-describedby={description}
           onClick={() => open({ kind: 'message', id: m.id })}
         >
-          {number ? 'Inspect or dismiss' : 'Inspect delivery'} <ChevronRight size={13} />
+          {number ? 'Inspect or dismiss' : cancelled && !m.failed ? 'Review handoff' : 'Inspect delivery'}{' '}
+          <ChevronRight size={13} />
         </button>
       ) : (
         <span className="rd-muted">Message ID unavailable or ambiguous.</span>
@@ -115,8 +201,9 @@ function Delivery({ message: m, number }: { message: Message; number?: number })
 
 export function IncomingContext() {
   const { panel, p } = usePanel()
-  const recipient = uniqueById(p.workers).find((w) => w.id === panel.worker)
-  const { ready, held, bytes, maxBytes, maxItems } = deferredQueue(p, panel.worker)
+  const recipient = unique(p.workers, panel.worker)
+  const { ready, held, onHold, bytes, maxBytes, maxItems } = incomingQueue(p, panel.worker)
+  const heldTitle = onHold ? 'Held deliveries' : 'Reserved or failed'
   const count = ready.length + held.length
   return (
     <>
@@ -154,8 +241,8 @@ export function IncomingContext() {
                 <p className="rd-muted">
                   {panel.tab === 'plan' && <strong>This planning turn skips deferred messages. </strong>}
                   {panel.tab === 'steer' && <strong>Steering the active turn skips these messages. </strong>}
-                  The next non-planning task to start or resume receives these untrusted references. The queue
-                  can change and another task may run first.
+                  The next non-planning task to start or resume receives the untrusted references in delivery
+                  order below. The queue can change and another task may run first.
                 </p>
                 <section className="rd-stack rd-tight" aria-label="Delivery order">
                   <strong>Delivery order · {ready.length}</strong>
@@ -166,11 +253,15 @@ export function IncomingContext() {
               </>
             )}
             {held.length > 0 && (
-              <section className="rd-stack rd-tight" aria-label="Reserved or failed">
-                <strong>Reserved or failed · {held.length}</strong>
-                <p className="rd-muted">These still use queue space. They won’t join the next assignment.</p>
-                {held.map((m: Message, i: number) => (
-                  <Delivery key={m.id + ':' + i} message={m} />
+              <section className="rd-stack rd-tight" aria-label={heldTitle}>
+                <strong>
+                  {heldTitle} · {held.length}
+                </strong>
+                <p className="rd-muted">
+                  These messages still use queue space. Other tasks won’t receive them.
+                </p>
+                {held.map(({ message, claim }, i) => (
+                  <Delivery key={message.id + ':' + i} message={message} claim={claim} />
                 ))}
               </section>
             )}

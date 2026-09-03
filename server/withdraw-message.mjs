@@ -1,5 +1,6 @@
 import { saveDraft } from './runtime-writes.mjs'
 import { createHash } from 'node:crypto'
+import { handoffClaim } from './handoff-evidence.mjs'
 import { heldByPeerGuard } from './peer-guard.mjs'
 import { id } from './store.mjs'
 import { check } from './validation.mjs'
@@ -81,10 +82,22 @@ function version(p, m) {
 
 export function presentMessages(p) {
   const available = eligible(p)
-  if (!available.size) return p.messages
-  return p.messages.map((m) =>
-    available.has(m.id) ? { ...m, canWithdraw: true, withdrawalVersion: version(p, m) } : m,
-  )
+  // Assignment evidence owns the reservation. Project it onto receipts only
+  // for display so a cancellation or delivery cannot leave a stored flag.
+  const candidates = new Set()
+  for (const { evidence } of p.tasks)
+    if (evidence?.kind === 'handoff' && evidence.source?.message) candidates.add(evidence.source.message)
+  if (!available.size && !candidates.size) return p.messages
+  return p.messages.map((m) => {
+    if (available.has(m.id)) return { ...m, canWithdraw: true, withdrawalVersion: version(p, m) }
+    if (candidates.has(m.id)) {
+      const { task, ambiguous } = handoffClaim(p, m)
+      if (ambiguous) return { ...m, deliveryHold: 'ambiguous' }
+      if (task?.status === 'cancelled') return { ...m, deliveryHold: 'cancelled' }
+      if (task) return { ...m, reservedFor: task.id }
+    }
+    return m
+  })
 }
 
 // Commit the dismissal, history event and idempotency receipt together.

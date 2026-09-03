@@ -46,5 +46,10 @@ export function deliveryState(m: Message) {
 }
 
 export function deliveryLabel(m: Message): string {
+  if (pendingAssignment(m)) {
+    if (m.deliveryHold === 'ambiguous') return 'Check task links'
+    if (m.deliveryHold === 'cancelled') return 'Needs assignment'
+    if (m.reservedFor) return 'Reserved for task'
+  }
   return labels[deliveryState(m)]
 }

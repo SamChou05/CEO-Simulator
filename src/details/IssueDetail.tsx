@@ -1,5 +1,7 @@
 import { useId, useMemo, useState } from 'react'
 import { ArrowRight, Check, ChevronRight, Inbox, Lightbulb, Send, ShieldQuestion } from 'lucide-react'
+import { boundHandoffTask } from '../../server/handoff-evidence.mjs'
+import { unique } from '../records'
 import { DecisionRequirements } from '../decision-gates'
 import { OpenWorker, Checkout } from './AgentRows'
 import { RecoveredReview, RecoveryOption } from './RecoveryOption'
@@ -71,7 +73,15 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
   const stop = stopping && p.issues.find((v) => v.worker === i.worker && v.task === i.task && liveStop(p, v))
   const onHold = i.stop ? setCheckingOrActive : undefined
   const outcome = recordedOutcome(i)
-  const dismissal = dismissalNotice(p, i)
+  const delivery = i.kind === 'delivery' && !i.closed ? unique(p.messages, i.message) : undefined
+  const assigned =
+    delivery && delivery.to === i.worker && delivery.failed ? boundHandoffTask(p, delivery) : undefined
+  const dismissal =
+    assigned?.status === 'cancelled'
+      ? 'The assigned task was cancelled. Resume holds this handoff for a new assignment. Dismiss closes delivery without retrying.'
+      : assigned
+        ? 'Dismiss skips the delivery retry. The assigned task still has a saved copy of this handoff and may start when you resolve this request.'
+        : dismissalNotice(p, i)
   const title = i.closed
     ? (outcome?.state ?? (closedDependency ? 'Prerequisite review' : 'Resolved'))
     : permission
@@ -185,6 +195,12 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
             <ChevronRight size={14} />
           </button>
         ))}
+        {assigned && unique(p.tasks, assigned.id) === assigned && (
+          <div className="rd-stack rd-tight">
+            <span className="rd-name">Assigned handoff</span>
+            <TaskRow task={assigned} />
+          </div>
+        )}
         <HeldQuestions issue={i} />
         {i.recommendation && (
           <div className="rd-box rd-suggest">
