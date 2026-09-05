@@ -2,12 +2,13 @@ import { writeQueue } from './queue-write.mjs'
 import { usageWaits } from './usage/budget.mjs'
 import { reviewedCancellations } from './dependency-review.mjs'
 import { reviewReceipt } from './project-notes.mjs'
+import { revisionReceipt } from './attempt-evidence.mjs'
 import { checkAssignmentVersion } from './assignment-version.mjs'
 import { includesDelivery, resumeTask, retireStaleReplies } from './delivery.mjs'
 import { dismissStoppedQuestions } from './stop.mjs'
 import { resolvePeerGuard } from './peer-guard.mjs'
 import { openIssue, revisedDeps, task, waitForChildren } from './scheduling.mjs'
-import { nameOf, short } from './turn-context.mjs'
+import { nameOf, revisionContinuation, short } from './turn-context.mjs'
 import { check } from './validation.mjs'
 import { id } from './store.mjs'
 
@@ -108,10 +109,14 @@ export function resolveQueueIssue(c, live, w, issue, a, answer) {
     if (i.kind === 'review') {
       check(!t?.planOnly && !i.proposalId, 'Open the proposal to launch or decline this mission.')
       check(t?.status === 'blocked', 'Review is no longer pending')
+      check(
+        !Object.hasOwn(a, 'revise') || typeof a.revise === 'boolean',
+        'Choose whether to request changes.',
+      )
       if (a.revise) {
+        if (!p.demo && !t.proposal) i.revisionReceipt = revisionReceipt(p, t, i)
         t.status = 'queued'
-        t.continuation =
-          'Your previous result needs changes. Address this feedback and verify your revision: ' + answer
+        t.continuation = revisionContinuation(answer)
         delete t.result
       } else {
         check(answer === 'Accept result', 'Choose whether to accept this result')

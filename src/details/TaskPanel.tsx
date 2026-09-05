@@ -20,6 +20,7 @@ import { RecoveryOption } from './RecoveryOption'
 import { liveStop } from './StopReview'
 import { LinkedChecks } from '../preview/LinkedChecks'
 import { ResultLinks } from './ResultLinks'
+import { ReviewHistory } from './ReviewHistory'
 import { AttemptHistory } from '../TaskEvidence'
 import { Proposal } from './Proposal'
 import { Reference } from './Reference'
@@ -404,6 +405,7 @@ export function TaskPanel() {
         ) : null}
         <LinkedChecks p={p} task={t} open={open} />
         <ResultLinks task={t} />
+        <ReviewHistory task={t} />
         <AttemptHistory p={p} open={open} attempts={t.attempts} commandTask={t.id} />
         <RecoveryOption task={t} onHold={setStopHeld} held={stopHeld} />
         {t.status === 'completed' && t.result && !byId(p, t.worker)?.archived && (

@@ -159,7 +159,8 @@ test('feedback matching an approval label stays a request for changes after repl
   const request = { ...accept(f.review()), key: id(), revise: true }
   await f.act('resolve', request)
   assert.equal(f.starts.length, 2)
-  assert.match(JSON.stringify(f.starts[1].additionalContext), /verify your revision: Accept result/)
+  assert.match(f.starts[1].input[0].text, /reviewed the result and requested changes.*\n\nAccept result$/)
+  assert.doesNotMatch(JSON.stringify(f.starts[1].additionalContext), /verify your revision: Accept result/)
   await f.finish('Updated result')
   const next = f.review()
   await f.act('resolve', accept(next))

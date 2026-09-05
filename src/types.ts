@@ -170,6 +170,12 @@ export type Issue = {
   closed?: string
   result?: string
   reviewChanges?: DecisionRef[]
+  revisionReceipt?: {
+    at: number
+    expected: string
+    attempt?: string
+    turn?: string
+  }
   acceptance?: {
     at: number
     attempt?: string

@@ -246,7 +246,9 @@ test('requesting changes to a result does not confirm the decision edited during
   assert.equal(f.starts.length, 1)
   await f.act('confirmDecision', f.confirmation(task, decision))
   assert.equal(f.starts.length, 2)
-  assert.match(context(f.starts[1]), /Add coverage/)
+  assert.ok(f.starts[1].input[0].text.endsWith('Add coverage'))
+  assert.equal(f.worker('A').chat.find((m) => m.id === f.worker('A').run.key).text, f.starts[1].input[0].text)
+  assert.doesNotMatch(context(f.starts[1]), /Add coverage/)
   assert.deepEqual(
     f.task(task).attempts.map((a) => a.decisionRefs),
     [[pin(decision)], [pin(decision, 2)]],

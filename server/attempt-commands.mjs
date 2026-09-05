@@ -1,17 +1,11 @@
 import { randomUUID } from 'node:crypto'
+import { completedAttempt, identifier, timestamp } from './attempt-evidence.mjs'
 import { check } from './validation.mjs'
 
 const limit = 50
 const outputLimit = 3000
 const fields = new Set(['type', 'project', 'key', 'task', 'attempt', 'worker', 'turn'])
 const stale = 'This completed attempt is unavailable or ambiguous. Review the task history again.'
-const identifier = (id) =>
-  typeof id === 'string' &&
-  id.length > 0 &&
-  id.length <= 512 &&
-  !/[\s\x00-\x1f\x7f]/.test(id) &&
-  id.isWellFormed()
-const timestamp = (at) => Number.isSafeInteger(at) && at > 0 && at <= 8640000000000000
 
 export function commandCompleted(c, p, w, { item, threadId, turnId }) {
   const { command, aggregatedOutput, exitCode, id, status } = item
@@ -48,12 +42,6 @@ export function commandCompleted(c, p, w, { item, threadId, turnId }) {
   })
 }
 
-function one(rows, id) {
-  const matches = Array.isArray(rows) && rows.filter((row) => row?.id === id)
-  check(matches && matches.length === 1, stale)
-  return matches[0]
-}
-
 function recordedAttempt(p, a) {
   check(
     p &&
@@ -67,29 +55,9 @@ function recordedAttempt(p, a) {
       [p.id, a.task, a.attempt, a.worker, a.turn].every(identifier),
     'Choose one completed task attempt in a local project.',
   )
-  const task = one(p.tasks, a.task)
-  const attempt = one(task.attempts, a.attempt)
-  one(p.workers, a.worker)
-  // Reassignments can change the current owner. Use the original attempt,
-  // including earlier turns, and never infer a binding from timestamps.
-  check(
-    attempt.status === 'completed' &&
-      attempt.worker === a.worker &&
-      attempt.turn === a.turn &&
-      attempt.recoveredAt == null &&
-      attempt.recoveredItem == null &&
-      timestamp(attempt.startedAt) &&
-      timestamp(attempt.endedAt) &&
-      attempt.endedAt >= attempt.startedAt,
-    stale,
-  )
-  for (const record of [...p.tasks, ...(p.messages || [])]) {
-    for (const other of record.attempts || []) {
-      if (record === task && other === attempt) continue
-      check(other.id !== a.attempt && other.turn !== a.turn, stale)
-    }
-  }
-  return attempt
+  const match = completedAttempt(p, a)
+  check(match, stale)
+  return match.attempt
 }
 
 function receipt(event, scope, attempt) {
