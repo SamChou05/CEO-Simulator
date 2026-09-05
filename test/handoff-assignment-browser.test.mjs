@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { newTask } from '../server/assignments.mjs'
 import { detailsPage } from './helpers/details-page.mjs'
 
 const sender = { id: 'w1', name: 'Ada', role: 'Engineer', skin: 0, chat: [] }
@@ -49,6 +50,8 @@ test('handoff assignments preserve the exact source and intended recipient', asy
   const events = () => page.evaluate(() => window.receipts.splice(0))
   const button = (name) => page.getByRole('button', { name, exact: true })
   const goal = page.getByRole('textbox', { name: 'Goal', exact: true })
+  const expected = page.getByRole('textbox', { name: 'Expected result', exact: true })
+  const addExpected = button('Add expected result')
   const assign = button('Assign task')
   const useRemaining = button('Use remaining work')
   const deferred = { ...message, id: 'deferred', state: 'sent', receivedAt: undefined, defer: true }
@@ -65,11 +68,17 @@ test('handoff assignments preserve the exact source and intended recipient', asy
       return event.data?.key
     }
   })
-  async function review(m) {
+  async function review(m, outcome) {
     await incoming(m)
     await button('Prepare assignment').press('Enter')
     assert.equal(await goal.inputValue(), '')
     await goal.fill(title)
+    if (outcome) {
+      assert.equal(await expected.count(), 0)
+      await addExpected.press('Enter')
+      assert.ok(await expected.evaluate((el) => document.activeElement === el))
+      await expected.fill(outcome)
+    }
     await button('Review assignment').press('Enter')
     await assign.waitFor()
   }
@@ -78,13 +87,15 @@ test('handoff assignments preserve the exact source and intended recipient', asy
     'phone keyboard review sends only the chosen handoff and retries the same request',
     async () => {
       await page.setViewportSize({ width: 320, height: 680 })
-      await review(message)
+      const outcome = 'Report all five test outcomes.\nInclude the date and timezone.'
+      await review(message, '   ' + outcome + '  ')
       const body = page.locator('.rd-body')
       const reference = page.getByRole('group', { name: 'Handoff reference' })
       assert.deepEqual(await reference.locator('.rd-copy').allTextContents(), [text, remaining, files])
       assert.match(await body.innerText(), /You for Ada/)
       assert.match(await body.innerText(), /Rae/)
       const form = page.getByRole('region', { name: 'Task from handoff' })
+      await form.getByText('Expected result · ' + outcome, { exact: true }).waitFor()
       assert.match(await form.innerText(), /Reviewer · w2/)
       assert.doesNotMatch(await form.innerText(), /Ada · w1/)
       assert.ok(await body.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
@@ -97,7 +108,10 @@ test('handoff assignments preserve the exact source and intended recipient', asy
       const { key, expectedHandoff, ...data } = first.data
       assert.ok(key && key !== id)
       assert.ok(expectedHandoff)
-      assert.deepEqual(data, { title, review: false, worker: to, evidence })
+      assert.deepEqual(data, { title, expected: outcome, review: false, worker: to, evidence })
+      await button('Edit goal').click()
+      assert.equal(await expected.inputValue(), '   ' + outcome + '  ')
+      await button('Review assignment').click()
       await assign.press('Enter')
       assert.deepEqual(
         (await events()).filter((event) => event.type),
@@ -122,11 +136,14 @@ test('handoff assignments preserve the exact source and intended recipient', asy
     assert.equal(await assign.count(), 0)
     const revised = remaining + ' Run only the focused test.'
     await goal.fill(revised)
+    await addExpected.click()
+    await expected.fill('   ')
     await button('Review assignment').press('Enter')
     const form = page.getByRole('region', { name: 'Task from handoff' })
     assert.match(await form.innerText(), /Other queued tasks won’t receive it/)
     assert.match(await form.innerText(), /sends the handoff when this task starts/)
     assert.doesNotMatch(await form.innerText(), /receipt stays unchanged/)
+    assert.doesNotMatch(await form.innerText(), /Expected result/)
     assert.ok(await form.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
     assert.deepEqual(await events(), [])
     await assign.press('Enter')
@@ -135,6 +152,7 @@ test('handoff assignments preserve the exact source and intended recipient', asy
     assert.equal(create.type, 'task')
     assert.equal(create.data.worker, to)
     assert.equal(create.data.title, revised)
+    assert.ok(!Object.hasOwn(create.data, 'expected'))
     assert.equal(create.data.evidence.source.message, deferred.id)
     assert.equal(create.data.evidence.text, evidence.text)
     assert.ok(create.data.expectedHandoff)
@@ -154,6 +172,55 @@ test('handoff assignments preserve the exact source and intended recipient', asy
     assert.equal(await button('Prepare assignment').count(), 0)
     assert.deepEqual(await events(), [])
   })
+
+  await t.test(
+    'the reviewed handoff supplies the Inbox comparison without changing its reference',
+    async () => {
+      const m = { ...deferred, id: 'audit' }
+      const panel = { kind: 'message', id: m.id }
+      const p = { ...project, messages: [m] }
+      const outcome = 'Report the exact UTC offset and test count.'
+      await show(panel, p)
+      await button('Prepare assignment').click()
+      await useRemaining.click()
+      await page.getByRole('checkbox', { name: /Ask me to review/ }).check()
+      assert.equal(await expected.inputValue(), '')
+      await expected.fill('  ' + outcome + ' ')
+      await button('Review assignment').click()
+      await assign.click()
+      const [action] = await events()
+      const task = newTask(p, owner, { type: action.type, ...action.data })
+      assert.ok(task.review)
+      assert.equal(task.expected, outcome)
+      assert.equal(task.evidence.text, evidence.text)
+
+      const issue = {
+        id: 'review',
+        kind: 'review',
+        title: 'Review the date fix',
+        task: task.id,
+        worker: task.worker,
+        at: 160,
+        reason: task.expected,
+        result: 'UTC-7. Five tests passed.',
+      }
+      const result = {
+        ...p,
+        messages: [{ ...m, state: 'received', receivedAt: 121 }],
+        tasks: [{ ...task, status: 'blocked', result: issue.result }],
+        issues: [issue],
+      }
+      await show(panel, result)
+      await button('Prepare assignment').click()
+      await addExpected.click()
+      assert.equal(await expected.inputValue(), '')
+      await show({ kind: 'issue', id: issue.id }, result)
+      const comparison = page.getByRole('region', { name: 'Result comparison' })
+      await comparison.getByText(outcome, { exact: true }).waitFor()
+      await comparison.getByText(issue.result, { exact: true }).waitFor()
+      assert.deepEqual(await events(), [])
+    },
+  )
 
   await t.test('a live change cannot replace a pending copy or reuse an approved goal', async () => {
     const m = { ...deferred, id: 'revise' }
@@ -251,15 +318,21 @@ test('handoff assignments preserve the exact source and intended recipient', asy
     await button('Prepare assignment').click()
     const reviewResult = page.getByRole('checkbox', { name: /Ask me to review/ })
     assert.ok(await reviewResult.isChecked())
+    assert.equal(await expected.inputValue(), '')
+    const outcome = 'Confirm the duplicate hour is handled correctly.'
+    await expected.fill(outcome)
     await reviewResult.uncheck()
+    assert.equal(await expected.inputValue(), outcome)
     await goal.fill(title)
     await button('Review assignment').click()
     await button('Edit goal').click()
     assert.equal(await goal.inputValue(), title)
+    assert.equal(await expected.inputValue(), outcome)
     assert.ok(!(await reviewResult.isChecked()))
     await incoming({ ...m, to: other.id })
     assert.ok(await button('Review updated handoff').isDisabled())
     assert.equal(await goal.inputValue(), title)
+    assert.equal(await expected.inputValue(), outcome)
     await incoming(m)
     await button('Review updated handoff').click()
     assert.ok(await assign.isVisible())
@@ -267,6 +340,12 @@ test('handoff assignments preserve the exact source and intended recipient', asy
     await incoming(m)
     assert.equal(await assign.count(), 0)
     assert.ok(await button('Review updated handoff').isVisible())
+    assert.equal(await expected.inputValue(), outcome)
+    await button('Cancel').click()
+    await button('Prepare assignment').click()
+    assert.equal(await expected.count(), 0)
+    await addExpected.click()
+    assert.equal(await expected.inputValue(), '')
     await button('Cancel').click()
     await incoming({ ...message, id: 'oversized', text: '<'.repeat(17000) })
     await button('Prepare assignment').click()

@@ -59,16 +59,18 @@ export function checkAssignmentReplay(a, receipt) {
   }
 }
 
-const firstTaskFields = new Set(['type', 'project', 'key', 'text', 'expectedDefaults'])
+const firstTaskFields = new Set(['type', 'project', 'key', 'text', 'expectedDefaults', 'expected', 'review'])
 
 // Starting from an empty project must not publish an agent without its
 // assignment. There is no asynchronous work between validation and commit.
 export function startFirstTask(c, p, a) {
   check(
     Object.keys(a).every((key) => firstTaskFields.has(key)),
-    'Only a first message is supported here.',
+    'Only a first message, expected result and review choice are supported here.',
   )
   const title = required(a.text, 'Message')
+  const expected = a.expected === undefined ? undefined : required(a.expected, 'Expected result')
+  check(a.review === undefined || typeof a.review === 'boolean', 'Review must be a boolean.')
   check(!p.demo && !p.isolated, 'Choose Add agent to start work in this project.')
   check(!p.workers.length, 'An agent already exists. Review the project before sending another message.')
   check(!p.tasks.length, 'This project already has tasks. Review them before starting work.')
@@ -80,7 +82,14 @@ export function startFirstTask(c, p, a) {
   const result = writeQueue(c, p, a, (draft, log, onCommit) => {
     const worker = newWorker(draft, { name: 'Codex', role: 'Developer' }, c.modelCatalog())
     draft.workers = [worker]
-    const task = newTask(draft, worker, { type: 'task', key: a.key, worker: worker.id, title })
+    const task = newTask(draft, worker, {
+      type: 'task',
+      key: a.key,
+      worker: worker.id,
+      title,
+      expected,
+      review: a.review,
+    })
     draft.tasks.push(task)
     log(worker.id, 'worker', 'Joined the project', worker.id)
     log(worker.id, 'task', 'Assigned “' + short(task.title) + '”', task.id)

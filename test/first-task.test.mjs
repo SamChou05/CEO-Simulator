@@ -5,6 +5,7 @@ import { setImmediate as flush } from 'node:timers/promises'
 import { Coordinator } from '../server/coordinator.mjs'
 import { projectDefaults } from '../server/project-defaults.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
+import { groupText } from './helpers/context-groups.mjs'
 import { temporaryRepository } from './temporary-repository.mjs'
 
 function fixture(t, settings = {}) {
@@ -82,6 +83,7 @@ test('two tabs get one agent, assignment and dispatch with both records committe
   assert.equal(job.id, task)
   assert.equal(job.worker, worker)
   assert.equal(job.title, request.text.trim())
+  assert.equal(job.expected, 'Complete the goal, verify the result and summarize changes.')
   assert.equal(job.review, true)
   assert.equal(job.delegation, undefined)
   const starts = calls.filter((call) => call.method === 'turn/start')
@@ -96,6 +98,47 @@ test('two tabs get one agent, assignment and dispatch with both records committe
   assert.equal(p.issues[0].kind, 'review')
   assert.equal(p.issues[0].task, task)
 })
+
+for (const review of [true, false]) {
+  test(
+    'a first assignment can override review to ' + review + ' without changing project defaults',
+    async (t) => {
+      const { request, boot, db, calls } = fixture(t, { defaultReview: !review })
+      const expected = '  Include a diagram.\nList the security assumptions.  '
+      const action = { ...request, review, expected }
+      const result = await boot().action(action)
+      const [saved] = db.load()
+      const [task] = saved.tasks
+      assert.equal(saved.defaultReview, !review)
+      assert.equal(task.review, review)
+      assert.equal(task.expected, expected.trim())
+      assert.equal(task.status, 'queued')
+      assert.deepEqual(calls, [])
+
+      const c = boot(true)
+      assert.deepEqual(await c.action(action), result)
+      for (const change of [{ expected: 'Report only the risks' }, { review: !review }])
+        await assert.rejects(c.action({ ...action, ...change }), /different action/)
+      c.client.emit('ready')
+      await flush()
+      const starts = calls.filter((call) => call.method === 'turn/start')
+      assert.equal(starts.length, 1)
+      const [{ args }] = starts
+      assert.equal(args.input[0].text, request.text.trim())
+      assert.ok(groupText(args.additionalContext).includes('Expected result: ' + expected.trim()))
+      const [p] = c.projects
+      await c.finish(p, p.workers[0], { status: 'completed' })
+      assert.equal(p.tasks[0].status, review ? 'blocked' : 'completed')
+      assert.deepEqual(
+        p.issues.map((issue) => [issue.kind, issue.task]),
+        review ? [['review', result.task]] : [],
+      )
+      assert.deepEqual(await c.action(action), result)
+      assert.equal(p.tasks.length, 1)
+      assert.equal(p.tasks[0].attempts.length, 1)
+    },
+  )
+}
 
 for (const mode of ['paused', 'offline']) {
   test('first prompt queues while ' + mode + ' and starts once after restart and release', async (t) => {
@@ -180,9 +223,21 @@ test('only a current empty shared project accepts a first prompt with its exact 
     { text: 3 },
     { expectedDefaults: undefined },
     { expectedDefaults: { ...request.expectedDefaults, defaultReview: false } },
+    {
+      expectedDefaults: { ...request.expectedDefaults, defaultReview: false },
+      review: true,
+      expected: 'Plan',
+    },
     { expectedDefaults: { ...request.expectedDefaults, lead: true } },
     { worker: id() },
-    { review: false },
+    { expected: '' },
+    { expected: ' \n\t ' },
+    { expected: null },
+    { expected: 1 },
+    { expected: ['Plan'] },
+    { review: 'false' },
+    { review: 0 },
+    { review: null },
     { lead: true },
     { importId: 'existing' },
     { delegation: { mode: 'project' } },

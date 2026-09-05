@@ -33,6 +33,8 @@ Choose **Open repository** and paste a local Git folder path or a local file URL
 
 In an empty shared checkout, type a goal in **Office** or **List** and choose **Start task** or press **Cmd/Ctrl+Enter**. Relay creates one Codex developer with the project defaults, saves the assignment and opens the conversation. **Queue task** saves the same work for later if Codex is unavailable or the queue is paused. To inspect the result, open **Git changes** in the thread.
 
+For the first task or a handoff, use **Add expected result** to describe the checks or evidence you want. Request a review to see the expected result alongside the worker’s report in **Inbox** before marking the task complete. Changing the review choice for one assignment keeps the project default intact.
+
 Your first prompt stays in memory as you switch views or projects. Once submitted, the request also stays in this tab’s session storage until Relay confirms it or you discard it. If the connection drops, **Retry** reuses the original request. Discarding a draft cannot cancel work already accepted. Check **Tasks** before replacing an unconfirmed request.
 
 Choose **Add agent** to name an agent, set a purpose, use an isolated checkout or resume an existing conversation. A new agent connects to a persistent Codex thread on its first assignment. To reuse one member of a team, select **Use a role preset**, review the instructions and model, then **Apply role**. Check the name, lead permissions and checkout before creating the agent.

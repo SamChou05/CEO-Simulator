@@ -250,8 +250,73 @@ test('first assignment drafts stay attached to their project and submission', as
   const open = await fixture(t)
   if (!open) return
   const assignment = (page) => page.getByRole('textbox', { name: 'First assignment', exact: true })
+  const review = (page) => page.getByRole('checkbox', { name: 'Review result', exact: true })
+  const expected = (page) => page.getByRole('textbox', { name: 'Expected result', exact: true })
   const button = (page, name) => page.getByRole('button', { name, exact: true })
   const goal = 'Check how the mobile sign-in flow handles expired sessions.'
+  const criteria = 'Explain the expiry message.\nInclude the next step for the user.'
+
+  async function submit(page, repo, fields) {
+    const [request] = await Promise.all([
+      page.waitForRequest(
+        (r) => r.url().endsWith('/api/action') && r.postDataJSON().type === 'startFirstTask',
+      ),
+      button(page, 'Start task').click(),
+    ])
+    await page.getByRole('textbox', { name: 'Message Codex', exact: true }).waitFor()
+    assert.deepEqual(request.postDataJSON(), {
+      type: 'startFirstTask',
+      project: repo.id,
+      key: repo.tasks[0].id,
+      text: goal,
+      expectedDefaults: projectDefaults(repo),
+      ...fields,
+    })
+  }
+
+  await t.test('review and criteria follow the first assignment between List and Office', async (t) => {
+    const repo = makeProject('Orchard', '/fixture/orchard', 'main')
+    const { page, actions } = await open(390, [repo])
+    t.after(() => page.close())
+    assert.equal(await review(page).isChecked(), false)
+    assert.equal(await expected(page).count(), 0)
+    await review(page).tap()
+    const draft = '  ' + criteria + '  '
+    await expected(page).fill(draft)
+    assert.ok(await button(page, 'Start task').isDisabled())
+    await assignment(page).fill(goal)
+    for (const view of ['Office', 'List']) {
+      await button(page, view).tap()
+      assert.equal(await button(page, view).getAttribute('aria-pressed'), 'true')
+      assert.ok(await review(page).isChecked())
+      assert.equal(await expected(page).inputValue(), draft)
+      assert.equal(await assignment(page).inputValue(), goal)
+    }
+    assert.deepEqual(actions, [])
+    await submit(page, repo, { review: true, expected: criteria })
+    assert.deepEqual(actions, ['startFirstTask'])
+  })
+
+  await t.test('adopting changed defaults resets a review override and keeps the outcome', async (t) => {
+    const repo = makeProject('Orchard', '/fixture/orchard', 'main')
+    const { page, publish, actions } = await open(1366, [repo])
+    t.after(() => page.close())
+    await assignment(page).fill(goal)
+    await review(page).check()
+    await expected(page).fill(criteria)
+    // A model change still requires adopting the project's review policy.
+    repo.model = 'beta'
+    await publish()
+    const accept = button(page, 'Use current settings')
+    await accept.waitFor()
+    assert.ok(await button(page, 'Start task').isDisabled())
+    await expected(page).press('ControlOrMeta+Enter')
+    assert.deepEqual(actions, [])
+    await accept.click()
+    assert.equal(await review(page).isChecked(), false)
+    assert.equal(await expected(page).inputValue(), criteria)
+    await submit(page, repo, { expected: criteria })
+  })
 
   await t.test(
     'a new roster keeps an unsent prompt available for copying without assigning it',
@@ -342,9 +407,15 @@ test('first assignment drafts stay attached to their project and submission', as
     assert.equal(requests.length, 0)
     await accept.click()
     assert.equal(await prompt.inputValue(), goal)
+    assert.ok(await review(page).isChecked())
+    await review(page).uncheck()
+    await review(page).check()
+    await expected(page).fill('  \n  ')
     await start.click()
     await status.filter({ hasText: 'Specify the target devices.' }).waitFor()
     assert.deepEqual(requests[0].expectedDefaults, projectDefaults(repo))
+    assert.equal(Object.hasOwn(requests[0], 'review'), false)
+    assert.equal(Object.hasOwn(requests[0], 'expected'), false)
     assert.ok(await prompt.isEditable())
     const revised = goal + ' Include Android and iOS.'
     await prompt.fill(revised)
@@ -388,7 +459,11 @@ test('first assignment drafts stay attached to their project and submission', as
     })
     const prompt = assignment(page)
     const retry = button(page, 'Retry')
+    assert.ok(await review(page).isChecked())
     await prompt.fill(goal)
+    await expected(page).fill('  ' + criteria + '  ')
+    await review(page).uncheck()
+    assert.equal(await expected(page).inputValue(), '  ' + criteria + '  ')
     await button(page, 'Start task').click()
     await retry.waitFor()
     assert.equal(requests.length, 1)
@@ -399,11 +474,17 @@ test('first assignment drafts stay attached to their project and submission', as
       text: goal,
       key: requests[0].key,
       expectedDefaults: projectDefaults(repo),
+      review: false,
+      expected: criteria,
     })
     await page.reload()
     await publish()
     await retry.waitFor()
     assert.equal(await prompt.inputValue(), goal)
+    assert.equal(await review(page).isChecked(), false)
+    assert.ok(await review(page).isDisabled())
+    assert.equal(await expected(page).inputValue(), criteria)
+    assert.equal(await expected(page).isEditable(), false)
     assert.equal(requests.length, 1)
     await retry.click()
     await page.getByRole('textbox', { name: 'Message Codex', exact: true }).waitFor()

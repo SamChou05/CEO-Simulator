@@ -3,7 +3,12 @@ import { matchesDefaults, projectDefaults } from '../server/project-defaults.mjs
 import { newIntentKey } from './useIntentKey'
 import type { Action, Project } from './types'
 
-type Input = { text: string; expectedDefaults: ReturnType<typeof projectDefaults> }
+type Input = {
+  text: string
+  expectedDefaults: ReturnType<typeof projectDefaults>
+  review?: boolean
+  expected?: string
+}
 type Draft = Input & {
   key?: string
   status?: 'sending' | 'retry' | 'saved'
@@ -24,6 +29,8 @@ function recover(id: string): Draft | undefined {
     if (typeof d?.key !== 'string' || !d.key || typeof d.text !== 'string' || !d.text.trim()) return
     const settings = d.expectedDefaults
     if (
+      (d.review !== undefined && typeof d.review !== 'boolean') ||
+      (d.expected !== undefined && (typeof d.expected !== 'string' || !d.expected.trim())) ||
       !settings ||
       typeof settings.model !== 'string' ||
       typeof settings.effort !== 'string' ||
@@ -35,6 +42,8 @@ function recover(id: string): Draft | undefined {
     return {
       key: d.key,
       text: d.text,
+      review: d.review,
+      expected: d.expected,
       expectedDefaults: projectDefaults(settings),
       status: 'retry',
       error: uncertain,
@@ -67,8 +76,8 @@ export function useFirstAssignment(p: Project | undefined, foreground: boolean, 
     if (next?.key !== cache.get(id)?.key || next?.status === 'saved') {
       try {
         if (next?.key && next.status !== 'saved') {
-          const { key, text, expectedDefaults } = next
-          sessionStorage.setItem(id, JSON.stringify({ key, text, expectedDefaults }))
+          const { key, text, expectedDefaults, review, expected } = next
+          sessionStorage.setItem(id, JSON.stringify({ key, text, expectedDefaults, review, expected }))
         } else sessionStorage.removeItem(id)
       } catch {
         if (next?.key) next.temporary = true
@@ -111,6 +120,8 @@ export function useFirstAssignment(p: Project | undefined, foreground: boolean, 
       key: draft.key || newIntentKey(),
       text: draft.text,
       expectedDefaults: draft.expectedDefaults,
+      ...(draft.review !== undefined && { review: draft.review }),
+      ...(draft.expected?.trim() && { expected: draft.expected.trim() }),
     }
     const pending: Draft = { ...request, status: 'sending', temporary: draft.temporary }
     follow.current = request.key
@@ -126,6 +137,8 @@ export function useFirstAssignment(p: Project | undefined, foreground: boolean, 
         update({
           text: request.text,
           expectedDefaults: request.expectedDefaults,
+          review: request.review,
+          expected: request.expected,
           error: (error as Error).message,
         })
       } else update({ ...pending, status: 'retry', error: uncertain })

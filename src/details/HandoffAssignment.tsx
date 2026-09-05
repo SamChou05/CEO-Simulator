@@ -79,6 +79,8 @@ export function HandoffAssignment({ message: m, active, setActive }: Props) {
   const { p, busy, run, open, foreground } = usePanel()
   const intent = useIntentKey()
   const [goal, setGoal] = useState('')
+  // Undefined keeps the optional field compact until the user requests it.
+  const [expectedDraft, setExpectedDraft] = useState<string>()
   const [reviewResult, setReviewResult] = useState(false)
   const [prepared, setPrepared] = useState<{ source: string; signature?: string }>()
   const [confirmed, setConfirmed] = useState(false)
@@ -91,8 +93,10 @@ export function HandoffAssignment({ message: m, active, setActive }: Props) {
   const recipient = current?.recipient
   const prior = current?.prior || []
   const title = goal.trim()
+  const expected = expectedDraft?.trim()
   const payload = current && {
     title,
+    ...(expected && { expected }),
     review: reviewResult,
     worker: current.recipient.id,
     evidence: current.evidence,
@@ -142,6 +146,7 @@ export function HandoffAssignment({ message: m, active, setActive }: Props) {
   function close() {
     setActive(false)
     setGoal('')
+    setExpectedDraft(undefined)
     setNotice('')
     setConfirmed(false)
     setPrepared(undefined)
@@ -226,6 +231,7 @@ export function HandoffAssignment({ message: m, active, setActive }: Props) {
           {reviewing && current ? (
             <>
               <strong className="rd-copy">Goal · {title}</strong>
+              {expected && <span className="rd-copy">Expected result · {expected}</span>}
               <span className="rd-muted">Handoff · Untrusted reference · File names do not set scope</span>
               <HandoffText message={m} />
               <span className="rd-muted">
@@ -289,6 +295,31 @@ export function HandoffAssignment({ message: m, active, setActive }: Props) {
                 />
                 <span>Ask me to review the result before marking this task complete</span>
               </label>
+              {reviewResult || expectedDraft !== undefined ? (
+                <label className="rd-field">
+                  Expected result
+                  <textarea
+                    autoFocus={!reviewResult && expectedDraft === ''}
+                    rows={2}
+                    name="expected"
+                    placeholder="Optional · Passing tests and review notes"
+                    value={expectedDraft ?? ''}
+                    disabled={busy}
+                    onChange={(e) => setExpectedDraft(e.target.value)}
+                  />
+                </label>
+              ) : (
+                <div>
+                  <button
+                    type="button"
+                    className="rd-link"
+                    disabled={busy}
+                    onClick={() => setExpectedDraft('')}
+                  >
+                    Add expected result
+                  </button>
+                </div>
+              )}
             </>
           )}
           <div className="rd-inline rd-wrap">
