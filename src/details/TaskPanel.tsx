@@ -404,7 +404,7 @@ export function TaskPanel() {
         ) : null}
         <LinkedChecks p={p} task={t} open={open} />
         <ResultLinks task={t} />
-        <AttemptHistory p={p} open={open} attempts={t.attempts} />
+        <AttemptHistory p={p} open={open} attempts={t.attempts} commandTask={t.id} />
         <RecoveryOption task={t} onHold={setStopHeld} held={stopHeld} />
         {t.status === 'completed' && t.result && !byId(p, t.worker)?.archived && (
           <button

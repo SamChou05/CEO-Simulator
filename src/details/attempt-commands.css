@@ -1,0 +1,39 @@
+.rd .rd-attempt-commands .rd-link {
+  align-self: flex-start;
+  min-height: 28px;
+}
+.rd .rd-attempt-commands .rd-output summary {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  gap: 7px;
+  align-items: center;
+  margin: 0;
+  list-style: none;
+}
+.rd .rd-attempt-commands summary::-webkit-details-marker {
+  display: none;
+}
+.rd .rd-attempt-commands details[open] summary svg {
+  transform: rotate(90deg);
+}
+.rd .rd-attempt-commands .rd-ellipsis {
+  font:
+    12px/1.6 ui-monospace,
+    monospace;
+}
+.rd .rd-attempt-commands code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  direction: ltr;
+  unicode-bidi: isolate;
+  user-select: text;
+}
+.rd .rd-attempt-commands .rd-output .rd-muted {
+  margin-top: 8px;
+  border-top: 1px solid var(--rd-line);
+  padding-top: 8px;
+}
+.rd .rd-attempt-commands code:last-child {
+  max-height: min(16rem, 45vh);
+  overflow: auto;
+}

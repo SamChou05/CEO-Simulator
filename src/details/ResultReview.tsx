@@ -5,6 +5,7 @@ import { LinkedChecks } from '../preview/LinkedChecks'
 import { unique } from '../records'
 import type { Issue, Project, Task } from '../types'
 import { usePanel } from './context'
+import { AttemptCommands } from './AttemptCommands'
 import { Block, Rich } from './Panel'
 
 // Reviews do not carry an attempt ID. Only the final recorded turn can
@@ -101,7 +102,7 @@ function Verification({ task, issue }: { task: Task; issue: Issue }) {
           ) : attempt?.checkRunId || task.requireCheck ? (
             <span className="rd-warn">Starting check stale or unavailable</span>
           ) : (
-            <span className="rd-muted">No check linked to this attempt.</span>
+            <span className="rd-muted">No project check linked before work began.</span>
           )}
           {linked && inspect(linked)}
         </div>
@@ -119,6 +120,7 @@ function Verification({ task, issue }: { task: Task; issue: Issue }) {
           Project checks run before work starts. They do not verify the finished result.
         </p>
       )}
+      {attempt && <AttemptCommands task={task.id} attempt={attempt} />}
     </div>
   )
 }

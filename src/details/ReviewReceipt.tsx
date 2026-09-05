@@ -102,7 +102,7 @@ export function ReviewReceipt({ issue }: { issue: Issue }) {
           {revision ? <code>{revision}</code> : 'not recorded'}
         </span>
         {run ? (
-          <AttemptHistory p={p} open={open} attempts={[run]} />
+          <AttemptHistory p={p} open={open} attempts={[run]} commandTask={issue.task} />
         ) : (
           attempt && <span className="rd-muted">Run details unavailable.</span>
         )}

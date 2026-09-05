@@ -1,6 +1,7 @@
 import { teamSignals } from './team-signals.mjs'
 import { ThreadActivity } from './thread-activity.mjs'
 import { handleCodexEvent } from './codex-events.mjs'
+import { attemptCommands } from './attempt-commands.mjs'
 import { handleCodexRequest, reviewDenied } from './codex-requests.mjs'
 import { recoverResult, reviewRecovery } from './recovery/reconcile.mjs'
 import { saveDispatch } from './turn-write.mjs'
@@ -169,6 +170,7 @@ export class Coordinator {
     this.readers.set('reviewRecovery', (p, a) => reviewRecovery(this, p, a))
     this.readers.set('readRecovery', (p, a) => inspectRecovery(this, p, a))
     this.readers.set('history', (p) => this.store.history(p))
+    this.readers.set('attemptCommands', (p, a) => attemptCommands(this.store, p, a))
     this.readers.set('listThreads', (p) => listThreads(this, p))
     this.readers.set('reviewMissionSchedule', (p, a) => reviewMissionSchedule(p, a, this))
     this.readers.set('checkPreview', (p, a) => this.checks.preview(p, a))

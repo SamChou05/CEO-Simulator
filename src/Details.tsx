@@ -16,6 +16,7 @@ import { IssueDetail } from './details/IssueDetail'
 import { Brief } from './details/Brief'
 import { Thread } from './details/Thread'
 import './details.css'
+import './details/attempt-commands.css'
 
 function Content() {
   const { p, panel } = usePanel()
