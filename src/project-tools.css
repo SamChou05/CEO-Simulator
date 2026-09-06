@@ -108,11 +108,6 @@
     padding-block: 9px;
   }
 }
-@container workspace (max-width:1000px) {
-  header .brief-btn:not(.tools-entry) span {
-    display: none;
-  }
-}
 @container workspace (max-width:455px) {
   header .brief-btn:not(.git-entry, .tools-entry) {
     display: none;
@@ -126,8 +121,5 @@
 @container workspace (max-width:355px) {
   header .brief-btn.tools-entry {
     display: flex;
-  }
-  header .toggle-feed {
-    display: none;
   }
 }

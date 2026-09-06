@@ -265,39 +265,36 @@ main {
     display: none;
   }
 }
-@container workspace (max-width:925px) {
-  header {
-    padding: 0 15px;
-    gap: 11px;
-  }
-  .vr {
-    display: none;
-  }
-  .brief-btn {
-    padding: 4px;
-  }
+.workspace-actions {
+  display: contents;
 }
-@container workspace (min-width:801px) and (max-width:925px) {
+@container workspace (max-width:1120px) {
   header {
+    padding: 0 12px;
     gap: 8px;
+  }
+  .vr,
+  .brief-btn span {
+    display: none;
   }
   .brief-btn {
     padding: 2px;
   }
 }
-@container workspace (max-width:800px) {
-  .brief-btn span {
+@container workspace (max-width:925px) {
+  .branch {
     display: none;
   }
 }
-@container workspace (max-width:730px) {
-  .branch,
+@container workspace (max-width:860px) {
   .seg.view span {
     display: none;
   }
   .seg.view button {
     padding: 7px 8px;
   }
+}
+@container workspace (max-width:730px) {
   .record {
     flex-wrap: wrap;
   }
@@ -311,7 +308,7 @@ main {
     display: none;
   }
 }
-@container workspace (max-width:555px) {
+@container workspace (max-width:715px) {
   header {
     padding: 0 9px;
     gap: 5px;
@@ -323,14 +320,43 @@ main {
     width: 32px;
     min-height: 32px;
   }
-  header h1 {
-    font-size: 16px;
-  }
   .toggle-feed {
     margin-left: 0;
   }
-  .view button {
+}
+@container workspace (max-width:580px) {
+  header:has(.view) {
+    flex-wrap: wrap;
+    height: auto;
+    row-gap: 4px;
+    padding-block: 5px;
+  }
+  header:has(.view) .workspace-heading {
+    flex: 1;
+  }
+  header:has(.view) .spacer {
+    display: none;
+  }
+  .workspace-actions:has(.view) {
+    display: flex;
+    align-items: center;
+    flex-basis: 100%;
+    gap: 5px;
+  }
+  .seg.view,
+  .seg.view button {
+    flex: 1;
+  }
+  .seg.view button {
     padding: 6px;
+  }
+  .seg.view span {
+    display: inline;
+  }
+}
+@container workspace (max-width:555px) {
+  header h1 {
+    font-size: 16px;
   }
   .tools {
     bottom: 14px;

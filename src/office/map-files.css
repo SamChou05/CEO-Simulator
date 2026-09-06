@@ -1,0 +1,81 @@
+.map-files {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 14px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--secondary);
+}
+.map-files-hint {
+  margin: 0 2px 12px;
+  text-wrap: pretty;
+}
+.map-files-groups,
+.map-files-cards {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+}
+.map-files-group {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--control);
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--panel) 86%, transparent);
+}
+.map-files-heading,
+.map-files-heading h3,
+.map-files-heading span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.map-files-heading {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.map-files-heading h3 {
+  font-size: 13px;
+  letter-spacing: -0.2px;
+  color: var(--ink);
+}
+.map-files-heading span {
+  padding: 2px 7px;
+  font-size: 11px;
+  font-weight: 570;
+  border-radius: 7px;
+  background: var(--surface);
+}
+.map-files-heading span:has(svg) {
+  background: var(--tint);
+  color: var(--active);
+}
+.map-files-group > code {
+  display: block;
+  margin-top: 5px;
+  font-size: 11.5px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.map-files-peers {
+  margin-top: 7px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.map-files-cards {
+  margin-top: auto;
+  padding-top: 12px;
+}
+.map-files-cards > div {
+  flex: 1 1 192px;
+  min-width: 0;
+  max-width: 226px;
+  height: 150px;
+  scroll-margin: 8px;
+}

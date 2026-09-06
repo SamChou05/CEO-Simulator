@@ -27,7 +27,7 @@ import {
 } from 'lucide-react'
 import { ProjectGroups } from './ProjectGroups'
 import { Avatar } from './Avatar'
-import type { Go, Nav, Page } from './Work'
+import { isProjectPage, type Go, type Nav, type Page } from './Work'
 import type { Project, Worker } from './types'
 import { arrange, chord, colors, commands, shortcut, type WorkspacePrefs } from './preferences'
 import { priorityIssue, status } from './model'
@@ -260,7 +260,7 @@ export function ProjectTree({ projects, current, page, go, nav, ui, activeThread
           const workers = visible(project)
           const needs = project.issues.filter((i) => !i.closed).length
           const Icon = expanded ? FolderOpen : Folder
-          const local = page === 'list' || page === 'office'
+          const local = isProjectPage(page)
           const showProject = () => nav(local ? page : 'office', project)
           return (
             <div key={project.id} className="side-project">

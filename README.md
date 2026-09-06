@@ -1,6 +1,6 @@
 # Relay
 
-Relay is a local workspace for a solo developer managing Codex threads across Git repositories. Each agent represents a persistent conversation. Assign work, open a thread from the office or list, and use one inbox for decisions across projects.
+Relay is a local workspace for a solo developer managing Codex threads across Git repositories. Each agent represents a persistent conversation. Assign work, open a thread from the office, map or list, and use one inbox for decisions across projects.
 
 For proposed features and the next end-to-end trial, see the [Relay roadmap](ROADMAP.md).
 
@@ -27,11 +27,22 @@ For a repeatable trial with four Codex threads in two temporary repositories, se
 3. Choose **Hand off result** on the completed task. Include files and remaining work. Open **Messages** to inspect delivery and record an action.
 4. Inspect an example patch under **Changes**. Restore the original scenario with **Settings → Project → Reset demo**.
 
+## See how agents work together
+
+Choose **Map** beside **Office** and **List**. Start with **Orbit** to see a simulated team. Real projects show the workers and exchanges managed through Relay. Separate Codex chats on the same machine do not appear automatically.
+
+- **All** shows each agent’s assignment and status. Select a card to trace its connections, review a blocker or draft a message. The chat icon opens the thread directly. Press Escape to clear the selection.
+- **Work** shows active delegation from lead to worker and dependencies from prerequisite to dependent. In Orbit, Bolt’s session API blocks Pip’s tests. Select their connection to find the question holding them up.
+- **Messages** shows questions, replies and handoffs. The arrow follows the featured exchange. Select the line to see every exchange between that pair in this layer, including replies in the opposite direction. Open a record to check what was sent, when it arrived and whether the recipient reported acting on it. A past exchange can remain visible after both workers go idle.
+- **Files** groups agents by checkout. Workers in the same group see each other’s uncommitted edits. A fork may share a worktree with its source. A handoff between different worktrees carries context and file references. Integrate the changes before running tests that need both branches.
+
+Use the mission filter to focus on one run. On narrow screens, select a worker or open the connections panel below the map. When labels would overlap, the panel still lists every connection.
+
 ## Work in a repository
 
 Choose **Open repository** and paste a local Git folder path or a local file URL. You can also pick one of the five most recently active repositories. Relay checks that the folder still belongs to the selected project.
 
-In an empty shared checkout, type a goal in **Office** or **List** and choose **Start task** or press **Cmd/Ctrl+Enter**. Relay creates one Codex developer with the project defaults, saves the assignment and opens the conversation. **Queue task** saves the same work for later if Codex is unavailable or the queue is paused. To inspect the result, open **Git changes** in the thread.
+In an empty shared checkout, type a goal in **Office**, **Map** or **List** and choose **Start task** or press **Cmd/Ctrl+Enter**. Relay creates one Codex developer with the project defaults, saves the assignment and opens the conversation. **Queue task** saves the same work for later if Codex is unavailable or the queue is paused. To inspect the result, open **Git changes** in the thread.
 
 For the first task or a handoff, use **Add expected result** to describe the checks or evidence you want. Request a review to see the expected result alongside the worker’s report in **Inbox** before marking the task complete. Changing the review choice for one assignment keeps the project default intact.
 
@@ -71,7 +82,7 @@ GitHub item details group related mission runs and show outstanding stages. Open
 
 For checks with identical names, Relay uses the check IDs returned by GitHub to distinguish runs. If those IDs are missing or ambiguous, inspect GitHub before relying on the comparison. A change in which run failed can invalidate a repair draft even when the overall result stayed the same.
 
-Once a mission launches, use **All missions** in **Office** or **List** to focus on one run. Office keeps everyone visible, highlights participants and shows when an owner is working on something else. List narrows to participants. Select the task or message count to inspect that run. **Fit** temporarily arranges desks in a grid if your saved positions would overlap on this screen.
+Once a mission launches, use **All missions** in **Office**, **Map** or **List** to focus on one run. Office keeps everyone visible, highlights participants and shows when an owner is working on something else. List narrows to participants. Select the task or message count to inspect that run. **Fit** temporarily arranges desks in a grid if your saved positions would overlap on this screen.
 
 In **Progress → Decision status**, inspect which stages require a decision, compare their accepted versions and open the exact task to review a change. Counts separate unfinished stages that need a decision from downstream waits and past work.
 

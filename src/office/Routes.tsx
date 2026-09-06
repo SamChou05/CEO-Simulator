@@ -36,7 +36,7 @@ type Open = (panel: Panel) => void
 
 // Compare snapshots, not mounted icons. Switching layers, projects or focus
 // must not replay old traffic. A CSS motion path starts at insertion time.
-function useTraffic(p: Project, motion: boolean, paths: Paths) {
+export function useTraffic(p: Project, motion: boolean, paths: Pair[]) {
   const seen = useRef<Set<string> | null>(null)
   const [traffic, setTraffic] = useState(new Set<string>())
   const keys = useMemo(

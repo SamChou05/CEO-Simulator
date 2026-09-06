@@ -1,0 +1,193 @@
+.map-card {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border: 1px solid var(--control);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow:
+    0 2px 3px light-dark(#2221390c, #05051040),
+    0 5px 14px light-dark(#22213908, #05051030);
+}
+.map-card[data-attention='true'] {
+  border-color: light-dark(#eeac59, #ae7f44);
+}
+.map-card:has(.map-card-focus:hover) {
+  border-color: var(--accent);
+}
+.map-card[data-selected='true'] {
+  border-color: var(--accent);
+  box-shadow:
+    0 0 0 1px var(--accent),
+    0 0 0 5px color-mix(in srgb, var(--accent) 13%, transparent),
+    0 5px 14px light-dark(#28205716, #05051055);
+}
+.map-card-focus {
+  display: grid;
+  grid-template-rows: 44px 1fr 36px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+  width: 100%;
+  height: 100%;
+  padding-top: 11px;
+  text-align: left;
+  border-radius: inherit;
+}
+.map-card-focus:focus-visible {
+  outline-offset: 4px;
+}
+.map-card-head,
+.map-card-name,
+.map-card-state,
+.map-card-checkout {
+  display: flex;
+  align-items: center;
+}
+.map-card-head {
+  gap: 9px;
+  padding: 0 12px;
+}
+.map-card-identity {
+  min-width: 0;
+}
+.map-card-name {
+  gap: 5px;
+}
+.map-card-name strong {
+  font-size: 14.5px;
+  line-height: 20px;
+  font-weight: 665;
+  letter-spacing: -0.35px;
+}
+.map-card-name strong,
+.map-card-checkout span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.map-card-name svg {
+  fill: light-dark(#ffdd8b, #855518);
+  color: light-dark(#a45905, #ffd784);
+}
+.map-card-state {
+  gap: 6px;
+  margin-top: 3px;
+  font-size: 11.5px;
+  font-weight: 560;
+  line-height: 16px;
+  white-space: nowrap;
+  color: var(--secondary);
+}
+.map-card-state i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.7;
+}
+.map-card[data-status='working'] .map-card-state {
+  color: light-dark(#087456, #71dfb9);
+}
+.map-card[data-status='working'] .map-card-state i {
+  background: light-dark(#19ac78, #56d0a3);
+  opacity: 1;
+  box-shadow: 0 0 0 3px light-dark(#19ac7818, #56d0a321);
+}
+.map-card[data-status='queued'] .map-card-state {
+  color: var(--active);
+}
+.map-card[data-attention='true'] .map-card-state {
+  color: light-dark(#a15406, #ffc076);
+}
+.map-card[data-status='failed'] .map-card-state {
+  color: light-dark(#b32d45, #ff9fac);
+}
+.map-card-task {
+  align-self: center;
+  max-height: 2lh;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  margin: 0 13px;
+  font-size: 13px;
+  font-weight: 490;
+  line-height: 17px;
+  letter-spacing: -0.1px;
+  color: var(--text);
+}
+.map-card-task b {
+  color: var(--active);
+  font-weight: 620;
+}
+.map-card-checkout {
+  gap: 5px;
+  white-space: nowrap;
+  padding: 0 40px 0 13px;
+  border-radius: 0 0 13px 13px;
+  border-top: 1px solid var(--line);
+  background: var(--subtle);
+  color: var(--secondary);
+  font-size: 11.5px;
+  font-weight: 480;
+}
+.map-card[data-selected='true'] .map-card-checkout {
+  background: var(--tint);
+  color: var(--active);
+}
+.map-card-chat {
+  position: absolute;
+  inset: auto 5px 3px auto;
+  width: 29px;
+  height: 29px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  color: var(--secondary);
+}
+.map-card-chat:is(:hover, :focus-visible) {
+  background: var(--hover);
+  color: var(--active);
+}
+.map-card[data-compact='true'] {
+  .map-card-focus {
+    grid-template-rows: 37px 1fr 32px;
+    gap: 7px;
+    padding-top: 8px;
+  }
+  .map-card-head {
+    gap: 5px;
+    padding: 0 8px;
+  }
+  .map-card-name {
+    gap: 3px;
+  }
+  .map-card-name strong {
+    font-size: 13px;
+    line-height: 17px;
+  }
+  .map-card-state {
+    margin-top: 1px;
+    gap: 4px;
+    font-size: 11px;
+  }
+  .map-card-task {
+    margin: 0 9px;
+    font-size: 12px;
+    line-height: 16px;
+  }
+  .map-card-checkout {
+    font-size: 11px;
+    padding: 0 34px 0 8px;
+    gap: 4px;
+  }
+  .map-card-checkout span {
+    margin-right: auto;
+  }
+  .map-card-chat {
+    right: 3px;
+    bottom: 1px;
+  }
+}

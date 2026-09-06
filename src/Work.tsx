@@ -53,9 +53,13 @@ import type { Action, Issue, Panel, Project, Log, Worker, WorkspaceCapacity } fr
 import './office/thread-list.css'
 const Overview = lazy(() => import('./overview/Overview').then((module) => ({ default: module.Overview })))
 
-export type Page = 'office' | 'inbox' | 'messages' | 'tasks' | 'overview' | 'activity' | 'list'
+export const projectPages = ['office', 'map', 'list'] as const
+export function isProjectPage(page: string | null): page is (typeof projectPages)[number] {
+  return projectPages.some((id) => id === page)
+}
 export const titles = {
   office: 'Office',
+  map: 'Map',
   list: 'List',
   inbox: 'Inbox',
   tasks: 'Tasks',
@@ -63,6 +67,7 @@ export const titles = {
   overview: 'Overview',
   messages: 'Messages',
 }
+export type Page = keyof typeof titles
 export type Go = (panel: Panel, project?: Project) => void
 export type Nav = (page: Page, project?: Project) => void
 

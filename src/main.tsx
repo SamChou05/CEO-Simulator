@@ -30,6 +30,7 @@ import {
   Settings,
   SquareTerminal,
   WifiOff,
+  Workflow,
   X,
   Armchair,
   TriangleAlert,
@@ -37,12 +38,13 @@ import {
 import { MissionFilter } from './missions/MissionFilter'
 import { missionScope } from './missions/scope'
 import { Office } from './Office'
+import { TeamMap } from './office/TeamMap'
 import { FirstAssignment } from './FirstAssignment'
 import { useFirstAssignment } from './useFirstAssignment'
 import { Repo } from './Repo'
 import { nextDecision, rankedDecisions } from './attention/decisions.mjs'
 import { useFeedPrivacy } from './work/useFeedPrivacy'
-import { Feed, Work, titles } from './Work'
+import { Feed, Work, isProjectPage, projectPages, titles } from './Work'
 import type { Page, Go, Nav } from './Work'
 const Details = lazy(() => import('./Details').then((module) => ({ default: module.Details })))
 import type { Snapshot, Panel, Action, Log, Project } from './types'
@@ -72,6 +74,7 @@ import { useReplyTracking } from './office/unread'
 import './workspace.css'
 import './themes.css'
 
+const projectIcons = { office: Armchair, map: Workflow, list: List }
 const pages = [
   ['overview', LayoutGrid],
   ['inbox', Inbox],
@@ -143,15 +146,13 @@ function App() {
   const [s, setSnapshot] = useState<Snapshot>()
   const [disconnected, setDisconnected] = useState(false)
   const [selected, setSelected] = useState(() => localStorage.getItem('relay:project') || '')
-  const [page, setPage] = useState<Page>(() =>
-    prefs.start !== 'last'
-      ? prefs.start
-      : (localStorage.getItem('relay:view') || (window.innerWidth < 700 ? 'list' : 'office')) === 'list'
-        ? 'list'
-        : 'office',
-  )
+  const [page, setPage] = useState<Page>(() => {
+    if (prefs.start !== 'last') return prefs.start
+    const saved = localStorage.getItem('relay:view')
+    return isProjectPage(saved) ? saved : window.innerWidth < 700 ? 'list' : 'office'
+  })
   const [sidebar, setSidebar] = useState(() => window.innerWidth >= 1010 && prefs.sidebar !== false)
-  const [feed, setFeed] = useState(() => window.innerWidth >= 1240 && prefs.feed !== false)
+  const [feedOverlay, setFeedOverlay] = useState(false)
   const [panels, setPanels] = useState<Frame[]>([])
   const [toast, setToast] = useState('')
   const [history, setHistory] = useState<Record<string, Log[]>>({})
@@ -174,7 +175,8 @@ function App() {
   const real = projects.filter((x) => !x.demo)
   const all = real.length ? real : projects
   const due = useScheduledReviews(all)
-  const available = page === 'office' || page === 'list' ? projects : all
+  const local = isProjectPage(page)
+  const available = local ? projects : all
   const p = available.find((v) => v.id === selected) || all[0]
   // Keep the initial project selected if a later snapshot reorders the list.
   useEffect(() => {
@@ -188,7 +190,6 @@ function App() {
   useEffect(() => {
     if (orphaned) setPanels([])
   }, [orphaned])
-  const local = page === 'list' || page === 'office'
   const drawerProject = ['brief', 'thread'].includes(current?.kind || '') ? contextual : undefined
   const docked = prefs.dock && width >= 1120 && !!drawerProject
   // Follow the drawer that actually opened, including after agent creation
@@ -199,12 +200,15 @@ function App() {
     if (drawerProject.demo && !local && real.length) setPage('office')
   }, [drawerProject?.id, drawerProject?.demo, selected, local, real.length])
   const mobileSidebar = sidebar && !focusMode && width < 1010
-  const mobileFeed = local && feed && !focusMode && !docked && width < 1240
+  // Map has its own inspector. A temporary activity overlay never changes
+  // the desktop sidebar preference used by Office and List.
+  const overlayOnly = page === 'map' || width < 1240
+  const showFeed = local && !focusMode && !docked && (overlayOnly ? feedOverlay : prefs.feed !== false)
   const layer =
     (searching && 'search') ||
     (current && !docked && 'panel') ||
     (mobileSidebar && 'sidebar') ||
-    (mobileFeed && 'feed') ||
+    (showFeed && overlayOnly && 'feed') ||
     (docked && 'dock') ||
     null
   const focus = useModalFocus(layer, current)
@@ -243,7 +247,7 @@ function App() {
     const resize = () => {
       setWidth(window.innerWidth)
       if (window.innerWidth < 1010) setSidebar(false)
-      if (window.innerWidth < 1240) setFeed(false)
+      setFeedOverlay(false)
     }
     window.addEventListener('resize', resize)
     return () => {
@@ -276,7 +280,7 @@ function App() {
       if (e.key === 'Escape') {
         if (searching) setSearching(false)
         else if (layer === 'sidebar') setSidebar(false)
-        else if (layer === 'feed') setFeed(false)
+        else if (layer === 'feed') setFeedOverlay(false)
         else if (current) setPanels((stack) => stack.slice(0, -1))
         else if (focusMode) setFocusMode(false)
         return
@@ -360,7 +364,7 @@ function App() {
     )
       panel = { ...panel, id: scope.mission.id }
     setPanels([frame(panel, project.id)])
-    if (window.innerWidth < 1240) setFeed(false)
+    setFeedOverlay(false)
     if (window.innerWidth < 1010) setSidebar(false)
   }
   const open = (panel: Panel) => {
@@ -414,10 +418,10 @@ function App() {
     setRequested(undefined)
     setPage(next)
     if (project) choose(project.id)
-    else if (!['office', 'list'].includes(next) && p.demo && real.length) choose(real[0].id)
+    else if (!isProjectPage(next) && p.demo && real.length) choose(real[0].id)
     if (window.innerWidth < 1010) setSidebar(false)
-    if (window.innerWidth < 1240) setFeed(false)
-    if (next === 'office' || next === 'list') {
+    setFeedOverlay(false)
+    if (isProjectPage(next)) {
       try {
         localStorage.setItem('relay:view', next)
       } catch {
@@ -433,7 +437,7 @@ function App() {
   const openProject = (id: string) => {
     if (window.matchMedia('(pointer: fine)').matches) first.focusProject.current = id
     choose(id)
-    nav('office')
+    nav(page === 'map' ? 'map' : 'office')
   }
   const newKind = page === 'overview' ? 'repo' : page === 'messages' ? 'message' : 'task'
   const newItem = () => {
@@ -443,17 +447,17 @@ function App() {
   const toggleSidebar = () => {
     setFocusMode(false)
     const value = focusMode || !sidebar
-    if (value && width < 1010) setFeed(false)
+    if (value && width < 1010) setFeedOverlay(false)
     setSidebar(value)
     if (width >= 1010) setPrefs({ sidebar: value })
   }
   const toggleFeed = () => {
     setFocusMode(false)
     if (docked) close()
-    const value = focusMode || docked || !feed
+    const value = !showFeed
     if (value && width < 1010) setSidebar(false)
-    setFeed(value)
-    if (width >= 1240) setPrefs({ feed: value })
+    if (overlayOnly) setFeedOverlay(value)
+    else setPrefs({ feed: value })
   }
   const jump = (project: Project, panel?: Panel) => {
     setSearching(false)
@@ -487,6 +491,7 @@ function App() {
       case 'workspace':
         go({ kind: 'settings', tab: 'workspace' }, contextual)
         break
+      case 'map':
       case 'overview':
       case 'messages':
       case 'activity':
@@ -501,7 +506,7 @@ function App() {
         break
       }
       case 'list':
-        nav(page === 'office' ? 'list' : 'office')
+        nav(local && page !== 'list' ? 'list' : 'office')
         break
       case 'theme':
         setPrefs({ theme: ui.theme === 'dark' ? 'light' : 'dark' })
@@ -739,7 +744,7 @@ function App() {
                     {id === 'inbox' && <ReviewCount count={due.length} />}
                   </button>
                 )
-                // At phone widths the header may not have space for the feed toggle.
+                // Keep sidebar activity within reach from compact navigation.
                 if (id !== 'activity' || !local || !mobileSidebar || width > 355) return link
                 return (
                   <div className="inline mobile-activity" key={id}>
@@ -861,73 +866,73 @@ function App() {
               <Minimize2 size={16} />
             </button>
           )}
-          {local && (
-            <div className="seg view">
+          <div className="workspace-actions">
+            {local && (
+              <div className="seg view">
+                {projectPages.map((id) => {
+                  const Icon = projectIcons[id]
+                  return (
+                    <button
+                      key={id}
+                      title={titles[id]}
+                      aria-label={titles[id]}
+                      aria-pressed={page === id}
+                      className={page === id ? 'chosen' : ''}
+                      onClick={() => nav(id)}
+                    >
+                      <Icon size={16} />
+                      <span>{titles[id]}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+            {local && !p.demo && (
               <button
-                title="Office"
-                aria-pressed={page === 'office'}
-                className={page === 'office' ? 'chosen' : ''}
-                onClick={() => nav('office')}
+                className="icon-btn"
+                title={p.paused ? 'Resume project queue' : 'Pause new assignments and deliveries'}
+                onClick={() =>
+                  act('pause', { paused: !p.paused, expectedRevision: p.queueRevision ?? 0 }).catch(() => {})
+                }
               >
-                <Armchair size={16} />
-                <span>Office</span>
+                {p.paused ? <Play size={17} /> : <Pause size={17} />}
               </button>
-              <button
-                title="List"
-                aria-pressed={page === 'list'}
-                className={page === 'list' ? 'chosen' : ''}
-                onClick={() => nav('list')}
-              >
-                <List size={16} />
-                <span>List</span>
-              </button>
-            </div>
-          )}
-          {local && !p.demo && (
+            )}
             <button
-              className="icon-btn"
-              title={p.paused ? 'Resume project queue' : 'Pause new assignments and deliveries'}
-              onClick={() =>
-                act('pause', { paused: !p.paused, expectedRevision: p.queueRevision ?? 0 }).catch(() => {})
+              className="btn primary new"
+              title={
+                page === 'overview'
+                  ? 'Open repository'
+                  : (local || real.length <= 1) && !p.workers.some((w) => !w.archived)
+                    ? 'Add agent'
+                    : page === 'messages'
+                      ? 'New message'
+                      : 'New task'
               }
+              onClick={newItem}
             >
-              {p.paused ? <Play size={17} /> : <Pause size={17} />}
+              <Plus size={17} />
+              <span>
+                {page === 'overview'
+                  ? 'Open repository'
+                  : (local || real.length <= 1) && !p.workers.some((w) => !w.archived)
+                    ? 'Add agent'
+                    : page === 'messages'
+                      ? 'New message'
+                      : 'New task'}
+              </span>
             </button>
-          )}
-          <button
-            className="btn primary new"
-            title={
-              page === 'overview'
-                ? 'Open repository'
-                : (local || real.length <= 1) && !p.workers.some((w) => !w.archived)
-                  ? 'Add agent'
-                  : page === 'messages'
-                    ? 'New message'
-                    : 'New task'
-            }
-            onClick={newItem}
-          >
-            <Plus size={17} />
-            <span>
-              {page === 'overview'
-                ? 'Open repository'
-                : (local || real.length <= 1) && !p.workers.some((w) => !w.archived)
-                  ? 'Add agent'
-                  : page === 'messages'
-                    ? 'New message'
-                    : 'New task'}
-            </span>
-          </button>
-          {local && (
-            <button
-              className={'icon-btn toggle-feed ' + (feed && !focusMode && !docked ? 'on' : '')}
-              onClick={toggleFeed}
-              title="Toggle activity"
-              aria-pressed={feed && !focusMode && !docked}
-            >
-              <PanelRight size={18} />
-            </button>
-          )}
+            {local && (
+              <button
+                className={'icon-btn toggle-feed ' + (showFeed ? 'on' : '')}
+                onClick={toggleFeed}
+                title="Toggle activity"
+                aria-pressed={showFeed}
+              >
+                <PanelRight size={18} />
+              </button>
+            )}
+          </div>
         </header>
         <StorageAlert projects={projects} actionFor={actionFor} />
         {ui.unsaved && (
@@ -1010,6 +1015,15 @@ function App() {
               focusMode={focusMode}
               toggleFocus={() => setFocusMode(!focusMode)}
             />
+          ) : page === 'map' ? (
+            <TeamMap
+              key={JSON.stringify([p.id, scope?.mission.id])}
+              p={p}
+              open={go}
+              scope={scope}
+              starter={starter}
+              motion={prefs.motion}
+            />
           ) : (
             <Work
               starter={starter}
@@ -1028,7 +1042,7 @@ function App() {
               history={history}
             />
           )}
-          {mobileFeed ? (
+          {showFeed && overlayOnly ? (
             <div
               className="feed-shade"
               role="dialog"
@@ -1037,16 +1051,16 @@ function App() {
               tabIndex={-1}
               data-active-layer="feed"
               onClick={(e) => {
-                if (e.target === e.currentTarget) setFeed(false)
+                if (e.target === e.currentTarget) setFeedOverlay(false)
               }}
             >
-              <button className="icon-btn" aria-label="Close activity" onClick={() => setFeed(false)}>
+              <button className="icon-btn" aria-label="Close activity" onClick={() => setFeedOverlay(false)}>
                 <X size={18} />
               </button>
               <Feed p={p} go={go} nav={nav} privacy={privacy} />
             </div>
           ) : (
-            local && feed && !focusMode && !docked && <Feed p={p} go={go} nav={nav} privacy={privacy} />
+            showFeed && <Feed p={p} go={go} nav={nav} privacy={privacy} />
           )}
         </div>
       </main>
