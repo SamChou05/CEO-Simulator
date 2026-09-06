@@ -308,6 +308,7 @@ export type Snapshot = {
   projects: Project[]
 }
 export type Panel = {
+  importThread?: { id: string; cwd: string }
   replyFork?: {
     project: string
     worker: string

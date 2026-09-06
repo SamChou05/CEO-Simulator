@@ -30,6 +30,9 @@
   box-shadow: none;
   margin: clamp(8px, 8vh, 100px) auto 0;
 }
+.first-options {
+  flex-wrap: wrap;
+}
 .first-heading,
 .first-options,
 .first-composer > div,

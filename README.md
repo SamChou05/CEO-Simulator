@@ -48,6 +48,10 @@ For the first task or a handoff, use **Add expected result** to describe the che
 
 Your first prompt stays in memory as you switch views or projects. Once submitted, the request also stays in this tab’s session storage until Relay confirms it or you discard it. If the connection drops, **Retry** reuses the original request. Discarding a draft cannot cancel work already accepted. Check **Tasks** before replacing an unconfirmed request.
 
+**Find Codex threads** is available beside the first prompt, on the team map and in **Project tools**. Search by name, ID or snippet. Selecting a conversation reads up to three recent turns and their recorded file names. This is a snapshot of history. Another Codex session can still be working even when the latest recorded turn has ended. A preview leaves the original conversation alone and starts no model turn.
+
+Choose **Set up import** to review the agent name, role and thread ID, then confirm **Import thread**. Relay rechecks the checkout and excludes conversations that another worker already owns. Only conversations for this exact folder are listed. Open the appropriate checkout if the thread belongs to another worktree.
+
 Choose **Add agent** to name an agent, set a purpose, use an isolated checkout or resume an existing conversation. A new agent connects to a persistent Codex thread on its first assignment. To reuse one member of a team, select **Use a role preset**, review the instructions and model, then **Apply role**. Check the name, lead permissions and checkout before creating the agent.
 
 Before dispatch, Relay checks for a known active turn on the destination thread. If another Codex session is using it, wait for that work to finish. A separate app server may keep its writer lock until you close that session. Inspect the conversation before choosing **Resume** in Relay. Activity checks rely on the Codex notifications and thread state available to this connection.

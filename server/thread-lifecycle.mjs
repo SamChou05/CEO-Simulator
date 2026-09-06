@@ -178,25 +178,60 @@ export async function syncThread(c, p, w) {
   c.changed()
 }
 
+// The app-server reports thread and turn timestamps in Unix seconds.
+export function codexTime(seconds) {
+  if (Number.isSafeInteger(seconds) && seconds > 0 && seconds <= 8640000000000) return seconds * 1000
+}
+
+export const codexId = (id) => typeof id === 'string' && /^[a-zA-Z0-9_.:-]{1,256}$/.test(id)
+
+export function previewText(text, limit) {
+  if (typeof text !== 'string') return ''
+  return text
+    .slice(0, limit)
+    .toWellFormed()
+    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '')
+    .trim()
+}
+
 export async function listThreads(c, p) {
   if (p.demo) return []
-  const connection = c.connection
+  const { connection, client } = c
+  const { cwd } = p
+  check(typeof cwd === 'string' && cwd.trim(), 'Open a repository to discover Codex threads.')
   const choices = new Map()
-  const pages = codexPages((cursor) =>
-    c.client.rpc('thread/list', {
-      cwd: p.cwd,
-      limit: 100,
-      cursor,
-      sourceKinds: ['cli', 'vscode', 'appServer', 'exec'],
-      sortKey: 'updated_at',
-      useStateDbOnly: true,
-    }),
-  )
+  const pages = codexPages(async (cursor) => {
+    try {
+      return await client.rpc('thread/list', {
+        cwd,
+        limit: 100,
+        cursor,
+        sourceKinds: ['cli', 'vscode', 'appServer', 'exec'],
+        sortKey: 'updated_at',
+        useStateDbOnly: true,
+      })
+    } catch {
+      throw new Error('Could not read Codex threads. Check the connection and refresh.')
+    }
+  })
   for await (const rows of pages) {
-    check(connection === c.connection, 'Codex reconnected. Review available threads again.')
+    check(
+      connection === c.connection &&
+        client === c.client &&
+        p.cwd === cwd &&
+        !p.demo &&
+        c.projects.includes(p),
+      'The checkout or connection changed. Review available threads again.',
+    )
     for (const row of rows) {
-      if (row.cwd === p.cwd && row.id && !choices.has(row.id))
-        choices.set(row.id, { id: row.id, name: row.name || '', preview: row.preview || '' })
+      if (row?.cwd !== cwd || !codexId(row.id) || choices.has(row.id)) continue
+      const updatedAt = codexTime(row.updatedAt)
+      choices.set(row.id, {
+        id: row.id,
+        name: previewText(row.name, 160).replace(/\s+/g, ' '),
+        preview: previewText(row.preview, 320),
+        ...(updatedAt && { updatedAt }),
+      })
     }
   }
   // A concurrent import may finish while a later page is still loading.

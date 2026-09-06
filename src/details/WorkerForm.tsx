@@ -19,6 +19,7 @@ import {
 } from 'lucide-react'
 import { Avatar } from '../Avatar'
 import { by as byId } from '../model'
+import { uniqueById } from '../records'
 import type { Panel, Worker } from '../types'
 import { usePanel } from './context'
 import { submit, value, Head, Footer, Missing } from './Panel'
@@ -160,7 +161,8 @@ function AgentSettings({
   )
 }
 
-type ImportThread = { id: string; name: string; preview: string }
+type ImportThread = { id: string; name?: string; preview?: string; cwd?: string }
+type ThreadListing = { cwd?: string; items?: ImportThread[]; expired?: boolean }
 
 // If a response is lost, Back and reselect must retain the submitted fields
 // (including the automatically chosen skin) and key for that exact source.
@@ -176,8 +178,11 @@ export function WorkerForm() {
   const forking = !!panel.worker
   const keyboardSubmit = useRef(false)
   const delegationHint = useId()
-  const [importing, setImporting] = useState(false)
-  const [listing, setListing] = useState<{ cwd?: string; items?: ImportThread[] }>()
+  const [discovery] = useState(() => panel.importThread && { ...panel.importThread })
+  const requested = useRef(false)
+  const prefillName = useRef(false)
+  const [importing, setImporting] = useState(!!discovery)
+  const [listing, setListing] = useState<ThreadListing>()
   const [importId, setImportId] = useState<string | null>('')
   const [picking, setPicking] = useState(false)
   const [confirmArchive, setConfirmArchive] = useState(false)
@@ -266,25 +271,70 @@ export function WorkerForm() {
       for (const worker of project.workers) if (worker.codex) owned.add(worker.codex)
     }
   }
+  const offline = !!p.activityStale || snapshot?.online === false || snapshot?.signedIn === false
   const sameCheckout = listing && listing.cwd === p.cwd && !p.demo
-  const items = sameCheckout ? listing.items?.filter((row) => row.id && !owned.has(row.id)) : undefined
+  const items =
+    sameCheckout && !offline && listing.items
+      ? uniqueById(listing.items).filter(
+          (row) => !owned.has(row.id) && (row.cwd === undefined || row.cwd === p.cwd),
+        )
+      : undefined
   const selected = items?.find((row) => row.id === importId)
   const canImport = !!selected && !busy && foreground !== false
-  const lostSelection = !!importId && (!sameCheckout || owned.has(importId) || (!busy && !selected))
+  const lostSelection =
+    !!importId && (offline || !sameCheckout || owned.has(importId) || (!busy && !selected))
   useLayoutEffect(() => {
+    if (listing && !listing.expired && (offline || !sameCheckout))
+      setListing({ cwd: listing.cwd, expired: true })
     // A later refresh must not silently reselect a thread that disappeared.
-    if (lostSelection) setImportId(null)
-  }, [lostSelection])
+    if (lostSelection) {
+      prefillName.current = false
+      setImportId(null)
+    } else if (selected && prefillName.current) {
+      prefillName.current = false
+      // A preview can contain private prompt text. Only offer an actual name
+      // from this read, and never overwrite typing while the list was loading.
+      const name = selected.name?.trim().slice(0, 28)
+      if (
+        name &&
+        !p.workers.some((x) => !x.archived && (x.id === name || x.name.toLowerCase() === name.toLowerCase()))
+      )
+        setImportDraft((draft) => (draft.nameEdited === undefined ? { ...draft, name } : draft))
+    }
+  }, [listing, offline, sameCheckout, lostSelection, selected, p.workers])
 
   function getItems() {
-    const { cwd } = p
+    const request = { cwd: p.cwd, expired: offline }
     setImporting(true)
-    setListing({ cwd })
-    run('listThreads', {}, (items) => setListing({ cwd, items }))
+    setListing(request)
+    if (offline) return
+    run('listThreads', {}, (items) => {
+      // A disconnect or checkout change invalidates even an in-flight list.
+      setListing((current) => (current === request ? { ...request, items } : current))
+    })
   }
+  const invalidDiscovery =
+    discovery?.id !== panel.importThread?.id ||
+    discovery?.cwd !== panel.importThread?.cwd ||
+    (!!discovery && !!(panel.id || panel.worker || panel.replyFork || p.demo))
+  useLayoutEffect(() => {
+    if (!discovery || invalidDiscovery || requested.current || foreground === false || busy) return
+    requested.current = true
+    if (!discovery.cwd || discovery.cwd !== p.cwd || !discovery.id?.trim()) {
+      setImportId(null)
+      return
+    }
+    prefillName.current = !offline
+    setImportId(offline ? null : discovery.id)
+    getItems()
+  })
   function save(fields: FormData) {
-    if (busy || blocked) return
-    if (importing && (!canImport || fields.get('importId') !== selected.id)) return
+    if (busy || blocked || invalidDiscovery) return
+    if (
+      importing &&
+      (!canImport || fields.get('importId') !== selected.id || !workerName.trim() || !value(fields, 'role'))
+    )
+      return
     // The demo hides model settings. Editing other fields must preserve
     // values from the reviewed draft even when no select is rendered.
     const data = {
@@ -339,6 +389,7 @@ export function WorkerForm() {
       })
     }
   }
+  if (invalidDiscovery) return <Missing />
   if (('replyFork' in panel || selection) && (!selection || !panel.worker || panel.id)) return <Missing />
   if ((panel.id && !w) || (panel.worker && !fork && !selection)) return <Missing />
   if (creating && picking)
@@ -420,7 +471,7 @@ export function WorkerForm() {
                 <button
                   type="button"
                   className="rd-icon"
-                  disabled={busy}
+                  disabled={busy || offline}
                   onClick={getItems}
                   title="Refresh threads"
                 >
@@ -431,13 +482,21 @@ export function WorkerForm() {
                 {p.cwd}
               </span>
               <DelegationNotice />
-              {busy && !items ? (
+              {offline ? (
+                <div className="rd-muted" role="status">
+                  Reconnect to Codex, then refresh the thread list.
+                </div>
+              ) : busy && !items ? (
                 <div className="rd-muted" role="status">
                   Reading Codex threads…
                 </div>
               ) : !sameCheckout ? (
                 <div className="rd-muted" role="status">
                   Checkout changed. Refresh to load its threads.
+                </div>
+              ) : listing.expired ? (
+                <div className="rd-muted" role="status">
+                  Refresh the thread list and choose a thread again.
                 </div>
               ) : items?.length ? (
                 <>

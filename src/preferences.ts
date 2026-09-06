@@ -22,6 +22,7 @@ export const bindings = {
   tools: ['Project tools', 'mod+shift+p'],
   missions: ['Missions', 'mod+shift+m'],
   teams: ['Team templates', ''],
+  discover: ['Find Codex threads', ''],
   attention: ['Attention center', ''],
   usage: ['Usage and turn limits', ''],
   files: ['Browse files', 'mod+shift+e'],

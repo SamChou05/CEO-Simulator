@@ -26,17 +26,21 @@ test('Codex thread imports', async (t) => {
         import './src/themes.css'
         const root = createRoot(document.querySelector('.modal'))
         window.imports = []
+        window.reads = 0
         window.threads = [{id:'one',name:'Release'}, {id:'two',name:'Release'}, {id:'three',name:'New work'}]
         window.read = () => window.threads
-        window.show = (projects, foreground = true) => {
+        window.show = (projects, foreground = true, importThread, connection) => {
           const p = projects[0]
           async function act(type, data) {
-            if (type === 'listThreads') return window.read()
+            if (type === 'listThreads') {
+              window.reads++
+              return window.read()
+            }
             window.imports.push({type, project:p.id, ...data})
             return 'created'
           }
-          flushSync(() => root.render(<Details p={p} foreground={foreground} panel={{kind:'worker'}}
-            snapshot={{projects, online:true, signedIn:true}} act={act}
+          flushSync(() => root.render(<Details p={p} foreground={foreground} panel={{kind:'worker', importThread}}
+            snapshot={{projects, online:true, signedIn:true, ...connection}} act={act}
             open={panel => window.opened=panel} close={()=>{}}/>))
         }
       `,
@@ -74,7 +78,7 @@ test('Codex thread imports', async (t) => {
       messages: [],
       tasks: [],
     }))
-  async function tab(projects) {
+  async function tab(projects, requested, prepare) {
     const page = await context.newPage()
     page.setDefaultTimeout(4000)
     page.on('pageerror', (error) => errors.push(error.message))
@@ -82,16 +86,19 @@ test('Codex thread imports', async (t) => {
     const output = (ext) => outputFiles.find((f) => f.path.endsWith(ext)).text
     await page.addStyleTag({ content: output('.css') })
     await page.addScriptTag({ content: output('.js') })
-    const publish = (foreground = true) =>
-      page.evaluate(([projects, foreground]) => window.show(projects, foreground), [projects, foreground])
+    if (prepare) await page.evaluate(prepare)
+    const publish = (foreground = true, connection) =>
+      page.evaluate((args) => window.show(...args), [projects, foreground, requested, connection])
     await publish()
-    await page.getByRole('button', { name: 'Import from Codex' }).tap()
     const picker = page.getByLabel('Codex thread')
-    await picker.selectOption('one')
     const role = page.getByLabel('Role or purpose')
-    await role.fill('Review release notes')
     const submit = page.getByRole('button', { name: 'Import thread', exact: true })
-    assert.ok(await submit.isEnabled())
+    if (!requested) {
+      await page.getByRole('button', { name: 'Import from Codex' }).tap()
+      await picker.selectOption('one')
+      await role.fill('Review release notes')
+      assert.ok(await submit.isEnabled())
+    }
     return { page, publish, role, picker, submit }
   }
 
@@ -233,6 +240,130 @@ test('Codex thread imports', async (t) => {
     await page.evaluate(() => window.finish(window.threads))
     await page.getByText(/Checkout changed/).waitFor()
     assert.equal(await picker.count(), 0)
+    await blocked(form)
+  })
+  await t.test('discovery checks the precise thread once and waits for explicit import', async () => {
+    const projects = gardens()
+    const request = { id: 'two', cwd: projects[0].cwd }
+    const { page, publish, role, picker, submit } = await tab(projects, request)
+    assert.equal(await picker.inputValue(), 'two')
+    await page.getByText('Thread ID · two', { exact: true }).waitFor()
+    const name = page.getByLabel('Agent name')
+    assert.equal(await name.inputValue(), 'Release')
+    await role.fill('Verify calendar releases')
+    await publish()
+    assert.equal(await page.evaluate(() => window.reads), 1)
+    assert.deepEqual(await page.evaluate(() => window.imports), [])
+    await submit.tap()
+    const calls = await page.evaluate(() => window.imports)
+    assert.deepEqual(
+      calls.map((c) => [c.type, c.importId, c.name, c.role]),
+      [['worker', 'two', 'Release', 'Verify calendar releases']],
+    )
+    assert.deepEqual(await page.evaluate(() => window.opened), { kind: 'thread', id: 'created' })
+  })
+
+  await t.test('a stale or ambiguous discovery choice never falls back to another thread', async () => {
+    for (const reason of ['owned', 'missing', 'ambiguous', 'checkout']) {
+      const projects = gardens()
+      const request = { id: 'two', cwd: projects[0].cwd }
+      if (reason === 'owned') projects[1].workers.push({ id: 'claimed', codex: 'two', archived: true })
+      if (reason === 'missing') request.id = 'gone'
+      if (reason === 'checkout') request.cwd = projects[1].cwd
+      const form = await tab(
+        projects,
+        request,
+        reason === 'ambiguous'
+          ? () => {
+              window.threads.push({ id: 'two', name: 'Duplicate' })
+            }
+          : undefined,
+      )
+      const { page, picker, role } = form
+      if (reason === 'checkout') {
+        await page.getByText(/Checkout changed/).waitFor()
+        assert.equal(await page.evaluate(() => window.reads), 0)
+      } else {
+        assert.equal(await picker.inputValue(), '')
+        assert.equal(await picker.locator('option[value="two"]').count(), reason === 'missing' ? 1 : 0)
+      }
+      assert.equal(await page.getByLabel('Agent name').inputValue(), '')
+      await role.fill('Local reviewer')
+      await blocked(form)
+      await page.close()
+    }
+  })
+
+  const slowRead = () => {
+    window.read = () => new Promise((resolve) => (window.finish = resolve))
+  }
+
+  await t.test('switching discoveries retires pending results and starts a separate draft', async () => {
+    const projects = gardens()
+    const request = { id: 'one', cwd: projects[0].cwd }
+    const { page, picker, publish, role } = await tab(projects, request, slowRead)
+    await role.fill('For the original choice only')
+    await page.evaluate(() => {
+      window.read = () => [window.threads[2]]
+    })
+    request.id = 'three'
+    await publish()
+    assert.equal(await picker.inputValue(), 'three')
+    await page.evaluate(() => window.finish(window.threads.slice(0, 2)))
+    assert.equal(await picker.inputValue(), 'three')
+    assert.equal(await role.inputValue(), '')
+    assert.equal(await page.getByLabel('Agent name').inputValue(), 'New work')
+    assert.deepEqual(await page.evaluate(() => window.imports), [])
+  })
+
+  await t.test('a late read preserves edits without leaking them to another discovery choice', async () => {
+    const projects = gardens()
+    const request = { id: 'two', cwd: projects[0].cwd }
+    const form = await tab(projects, request, slowRead)
+    const { page, picker, publish, role } = form
+    const name = page.getByLabel('Agent name')
+    await page.getByText('Reading Codex threads…').waitFor()
+    await name.fill('Keep this name')
+    await role.fill('Keep this role')
+    await blocked(form)
+    await page.evaluate(() => window.finish(window.threads))
+    assert.equal(await picker.inputValue(), 'two')
+    assert.equal(await name.inputValue(), 'Keep this name')
+    await picker.selectOption('one')
+    await publish()
+    assert.equal(await picker.inputValue(), 'one')
+    await page.evaluate(() => {
+      window.read = () => [{ id: 'three', name: '', preview: 'Private prompt' }]
+    })
+    request.id = 'three'
+    await publish()
+    assert.equal(await picker.inputValue(), 'three')
+    assert.equal(await name.inputValue(), '')
+    assert.equal(await role.inputValue(), '')
+    assert.equal(await page.evaluate(() => window.reads), 2)
+    await blocked(form)
+  })
+
+  await t.test('a reconnect invalidates an in-flight discovery read and keeps the draft', async () => {
+    const projects = gardens()
+    const form = await tab(projects, { id: 'one', cwd: projects[0].cwd }, slowRead)
+    const { page, picker, publish, role } = form
+    await role.fill('Check the release')
+    await publish(true, { online: false })
+    await blocked(form)
+    await publish()
+    await page.evaluate(() => window.finish(window.threads))
+    await page.getByText(/Refresh the thread list and choose/).waitFor()
+    assert.equal(await picker.count(), 0)
+    await blocked(form)
+    await page.evaluate(() => {
+      window.read = () => window.threads
+    })
+    await page.getByTitle('Refresh threads').tap()
+    assert.equal(await picker.inputValue(), '')
+    assert.equal(await role.inputValue(), 'Check the release')
+    await picker.selectOption('two')
+    await publish(true, { signedIn: false })
     await blocked(form)
   })
   assert.deepEqual(errors, [])

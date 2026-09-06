@@ -6,6 +6,7 @@ import {
   MessagesSquare,
   Network,
   PanelBottom,
+  Search,
   Plus,
   UserRoundPlus,
 } from 'lucide-react'
@@ -220,6 +221,18 @@ export function TeamMap({ p, open, scope, starter, motion }: Props) {
     if (selection.pair) focus()
   }
 
+  const discover = !p.demo && !scope && (
+    <button
+      type="button"
+      aria-label="Find Codex threads"
+      className="btn map-discover"
+      title="Find Codex threads"
+      onClick={() => open({ kind: 'discover' })}
+    >
+      <Search size={15} aria-hidden />
+      <span>Find threads</span>
+    </button>
+  )
   if (starter || !workers.length)
     return (
       <section className="team-map" aria-label="Team map">
@@ -234,6 +247,7 @@ export function TeamMap({ p, open, scope, starter, motion }: Props) {
                 <Plus size={16} /> Add agent
               </button>
             )}
+            {discover}
           </div>
         )}
       </section>
@@ -268,6 +282,7 @@ export function TeamMap({ p, open, scope, starter, motion }: Props) {
               )
             })}
           </div>
+          {discover}
           <button
             type="button"
             className="team-map-more"

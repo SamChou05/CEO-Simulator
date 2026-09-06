@@ -38,7 +38,6 @@ import {
 import { MissionFilter } from './missions/MissionFilter'
 import { missionScope } from './missions/scope'
 import { Office } from './Office'
-import { TeamMap } from './office/TeamMap'
 import { FirstAssignment } from './FirstAssignment'
 import { useFirstAssignment } from './useFirstAssignment'
 import { Repo } from './Repo'
@@ -47,6 +46,7 @@ import { useFeedPrivacy } from './work/useFeedPrivacy'
 import { Feed, Work, isProjectPage, projectPages, titles } from './Work'
 import type { Page, Go, Nav } from './Work'
 const Details = lazy(() => import('./Details').then((module) => ({ default: module.Details })))
+const TeamMap = lazy(() => import('./office/TeamMap').then((module) => ({ default: module.TeamMap })))
 import type { Snapshot, Panel, Action, Log, Project } from './types'
 const Git = lazy(() => import('./Git').then((module) => ({ default: module.Git })))
 import { PanelBoundary } from './PanelBoundary'
@@ -83,6 +83,7 @@ const pages = [
   ['activity', Activity],
 ] as const
 const localReads = new Set([
+  'previewThread',
   'attemptCommands',
   'reviewMissionSchedule',
   'checkPreview',
@@ -702,6 +703,7 @@ function App() {
       act={act}
       queue={runtime.queue}
       add={() => go({ kind: 'worker' })}
+      discover={() => go({ kind: 'discover' })}
     />
   )
   const starter = !scope && first.eligible && assignment
@@ -1016,14 +1018,22 @@ function App() {
               toggleFocus={() => setFocusMode(!focusMode)}
             />
           ) : page === 'map' ? (
-            <TeamMap
-              key={JSON.stringify([p.id, scope?.mission.id])}
-              p={p}
-              open={go}
-              scope={scope}
-              starter={starter}
-              motion={prefs.motion}
-            />
+            <Suspense
+              fallback={
+                <div className="blank" role="status">
+                  Opening map…
+                </div>
+              }
+            >
+              <TeamMap
+                key={JSON.stringify([p.id, scope?.mission.id])}
+                p={p}
+                open={go}
+                scope={scope}
+                starter={starter}
+                motion={prefs.motion}
+              />
+            </Suspense>
           ) : (
             <Work
               starter={starter}
