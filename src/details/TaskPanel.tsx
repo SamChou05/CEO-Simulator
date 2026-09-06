@@ -21,6 +21,8 @@ import { liveStop } from './StopReview'
 import { LinkedChecks } from '../preview/LinkedChecks'
 import { ResultLinks } from './ResultLinks'
 import { ReviewHistory } from './ReviewHistory'
+import { PendingRevision } from './PendingRevision'
+import { pendingRevision } from '../../server/revision-input.mjs'
 import { AttemptHistory } from '../TaskEvidence'
 import { Proposal } from './Proposal'
 import { Reference } from './Reference'
@@ -62,6 +64,7 @@ export function TaskPanel() {
   const source = t || copy
   const github = t?.github || panel.github
   const draft = panel.reviewDraft
+  const feedback = t && pendingRevision(p, t)
   const excerpt = !!(panel.file && panel.contextDraft && !draft && parentPanel?.kind !== 'git')
   // Keep one draft for both the assignee selector and the form. Edit
   // reloads the current assignment once, then live updates leave it intact.
@@ -74,6 +77,7 @@ export function TaskPanel() {
     decisionRefs: t?.decisionRefs || [],
     acceptedRefs: t?.decisionRefs || [],
     assignmentVersion: t?.assignmentVersion,
+    revision: feedback ? { original: feedback, text: feedback, goalOnly: false } : undefined,
     github,
     fileEvidence: panel.fileEvidence,
     evidence: source
@@ -368,6 +372,7 @@ export function TaskPanel() {
         {t.evidence?.kind !== 'result' && <Reference evidence={t.evidence} />}
         {t.context && <Block label="Context" text={t.context} />}
         {t.expected && <Block label="Expected result" text={t.expected} />}
+        <PendingRevision task={t} />
         {t.review && <span className="rd-muted">Requires your review before dependent tasks can start.</span>}
         {t.files && <Block label="File scope" text={t.files} />}
         {parent && (

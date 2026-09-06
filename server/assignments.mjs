@@ -1,3 +1,4 @@
+import { requireAssignmentVersion } from './assignment-version.mjs'
 import { checkRepairUpdate } from './checks/repair-write.mjs'
 import { setCheckRequirement } from './checks/requirements.mjs'
 import { decisionRefs } from './decision-gates.mjs'
@@ -8,6 +9,7 @@ import { codeDependencies } from './handoffs.mjs'
 import { checkHandoffUpdate, verifyHandoffEvidence } from './handoff-evidence.mjs'
 import { verifyFinding } from './finding-evidence.mjs'
 import { verifyReply } from './reply-evidence.mjs'
+import { revisionContinuation, revisionFeedback } from './revision-input.mjs'
 import { owner, revisedDeps, task, validateDeps } from './scheduling.mjs'
 import { id } from './store.mjs'
 import { check, required } from './validation.mjs'
@@ -93,6 +95,25 @@ export function checkResultUpdate(t, next, a) {
   }
 }
 
+// Only change the pending instruction. The closed review keeps its original
+// feedback and evidence, even if this edit withdraws the instruction entirely.
+function revisionEdit(p, t, a) {
+  if (!Object.hasOwn(a, 'revisionFeedback')) return
+  requireAssignmentVersion(t, a)
+  check(
+    !p.demo &&
+      !t.planOnly &&
+      !t.proposal &&
+      revisionFeedback(t) &&
+      !p.workers.some((w) => w.run?.task === t.id),
+    'Only pending revision feedback can be edited. Review the current assignment.',
+  )
+  if (a.revisionFeedback === null) return { continuation: undefined }
+  const feedback = required(a.revisionFeedback, 'Revision feedback')
+  check(feedback.isWellFormed(), 'Revision feedback contains invalid text.')
+  return { continuation: revisionContinuation(feedback) }
+}
+
 // Validate an edit without changing the current owner, issues or check state.
 export function editFields(p, t, next, a) {
   check(
@@ -129,6 +150,7 @@ export function editFields(p, t, next, a) {
     )
   return {
     title,
+    ...revisionEdit(p, t, a),
     deps,
     codeDeps,
     decisionRefs: refs,

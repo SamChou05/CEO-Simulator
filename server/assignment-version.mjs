@@ -6,6 +6,7 @@ import {
   replySourceTuple,
   resultSourceTuple,
 } from './evidence.mjs'
+import { revisionFeedback } from './revision-input.mjs'
 
 // One entry per live task. Rebuild the small fields on every read because
 // prerequisites and decision references can change in place.
@@ -40,8 +41,17 @@ export function assignmentVersion(task) {
   // instructions on each snapshot. Never cache a mutable text value by identity.
   const text = [task.title ?? '', task.expected ?? '', task.files ?? '', task.context ?? '']
   if (evidence != null) text.push(evidence.text)
+  // Include only editable review instructions. Other continuations are
+  // runtime state and must leave existing assignment versions unchanged.
+  const feedback = revisionFeedback(task)
+  if (feedback !== undefined) text.push(feedback)
   const saved = versions.get(task)
-  if (saved?.fields === fields && text.every((value, i) => value === saved.text[i])) return saved.version
+  if (
+    saved?.fields === fields &&
+    saved.text.length === text.length &&
+    text.every((value, i) => value === saved.text[i])
+  )
+    return saved.version
 
   const hash = createHash('sha256').update(fields)
   const strings = text.every((value) => typeof value === 'string')

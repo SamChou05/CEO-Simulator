@@ -8,7 +8,8 @@ import { includesDelivery, resumeTask, retireStaleReplies } from './delivery.mjs
 import { dismissStoppedQuestions } from './stop.mjs'
 import { resolvePeerGuard } from './peer-guard.mjs'
 import { openIssue, revisedDeps, task, waitForChildren } from './scheduling.mjs'
-import { nameOf, revisionContinuation, short } from './turn-context.mjs'
+import { nameOf, short } from './turn-context.mjs'
+import { revisionContinuation } from './revision-input.mjs'
 import { check } from './validation.mjs'
 import { id } from './store.mjs'
 
@@ -152,7 +153,6 @@ export function resolveQueueIssue(c, live, w, issue, a, answer) {
         if (t) {
           checkResume(t, a)
           resumeTask(p, t)
-          t.continuation = 'Continue from the previous attempt. Verify changes before redoing any work.'
         }
         if (!t && m && m.to === w.id && m.state !== 'acted' && !m.dismissed) {
           m.failed = false

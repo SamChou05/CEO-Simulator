@@ -114,6 +114,7 @@ export type Delegation =
   | { mode: 'project' | 'existing' | 'off'; limit?: number }
   | { mode: 'shortlist'; recipients: string[]; limit?: number }
 export type Task = {
+  continuation?: string
   delegation?: Delegation
   delegatedByLead?: boolean
   handoff?: { source: ResultSource; to: string; at: number; intent: string; hash: string }

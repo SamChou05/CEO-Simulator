@@ -35,6 +35,7 @@ import { verifyFinding } from './finding-evidence.mjs'
 import { withdrawMessage } from './withdraw-message.mjs'
 import { shareNote } from './share-note.mjs'
 import { sendResult } from './send-result.mjs'
+import { assignmentInput } from './revision-input.mjs'
 import { check, required } from './validation.mjs'
 import {
   nameOf,
@@ -44,7 +45,6 @@ import {
   team,
   messageText,
   deliveryText,
-  assignmentInput,
   turnContext,
   turnEntries,
 } from './turn-context.mjs'
@@ -1388,8 +1388,6 @@ export class Coordinator {
         for (const i of p.issues)
           if (i.task === t.id && !i.closed && ['interrupted', 'failed'].includes(i.kind)) i.closed = 'Resumed'
         resumeTask(p, t)
-        t.continuation =
-          'Continue work after the interruption. Inspect the previous attempt before repeating any change.'
         log(t.worker, 'task', 'Resumed “' + short(t.title) + '”', t.id)
 
         return t.id
@@ -1608,6 +1606,10 @@ export class Coordinator {
   }
   async action(a) {
     const key = required(a.key, 'Request key')
+    check(
+      a.type === 'editTask' || !Object.hasOwn(a, 'revisionFeedback'),
+      'Edit the pending revision on its task.',
+    )
     check(
       a.turnCeiling === undefined || a.type === 'task',
       'Set a ceiling only on a new top-level task. Manage existing ceilings in Usage.',
