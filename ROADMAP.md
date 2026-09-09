@@ -13,6 +13,8 @@ A solo developer should still be able to start with one prompt. See the [README]
 - **Installed CLI with simulated inference.** Two Codex processes ran simultaneous turns against a scripted local endpoint. Interrupting one left the other running. After restart, each process could read only its own history. In [one shared project](test/account-project.integration.mjs), one worker sent a message and another acknowledged acting on it. A second test imported an existing conversation and continued it on the original connection.
 - **Simulated accounts with identical IDs.** Steering, approvals and usage stayed on the correct account. Disconnecting one preserved the other’s work. An event from an old turn could not dismiss a pending approval.
 - **Simulated scale trial.** [Ten connections shared four slots](test/account-scale.test.mjs). One dropped during an approval. Another assignment filled its slot. Ten assignments completed in eleven attempts, including the interrupted attempt and its explicit retry. The usage totals matched the saved history.
+- **Host restart.** The [browser and server test](test/account-host.mjs) uses two installed CLI clients with scripted responses. It renames one profile, restarts the server and opens the saved conversation from the map without another turn.
+- **Mixed team setup.** In [Team templates → Preview](test/teams-accounts-browser.test.mjs), select a connection for each role. Stop partway through creation when a connection drops. Verify that reconnecting creates only the remaining agents and the exported template contains no local account IDs.
 - **Live verification pending.** The next test uses two signed-in Codex accounts in one project. Verify routing, disconnect recovery, approval expiry and usage after restart. Claude Code and Antigravity have no live integration yet.
 
 | Parallel work | What must pass |
@@ -23,7 +25,24 @@ A solo developer should still be able to start with one prompt. See the [README]
 | Claude Code and Antigravity | Verify each supported client independently. Detect missing or incompatible clients promptly and explain which actions are unavailable. |
 | Combined Usage | Count turns once, reconcile totals after reconnect and show which account can take the next assignment. Preserve each provider’s own limits. |
 
-Record fixture results and live account checks separately for each provider.
+The [Claude Code](server/providers/claude/INTEGRATION.md) and [Antigravity](server/providers/antigravity/README.md) prototypes run in tests only. Verify native authentication, session ownership, cancellation and permission handling before offering either as a live connection. Record fixture results and live account checks separately for each provider.
+
+### P0 — Project memory and continuity across accounts
+
+**A project should remember the work when an agent changes.** Today Relay stores the project brief, decisions, findings, task history and check results locally. An agent receives the relevant brief, pinned decisions, assignment and prerequisite results. The remaining work is to make these records a reliable, reviewable starting point on another account.
+
+1. **Keep one task record.** Record completed steps, accepted results and source links, the decision revisions used, check results, checkout and Git revision, uncertain side effects and remaining steps. Keep the original evidence accessible after a restart. Let the developer inspect and correct the shared summary. Leave private conversation history and unrelated notes on the original thread.
+2. **Route new work within project permissions.** Let the developer approve a set of accounts for each project and restrict particular tasks. The captain may propose a new assignment on an eligible account, explain the choice and hold work when no suitable account is available. Keep the current explicit choice as the default. Respect each provider’s quota and authority.
+3. **Review before continuing an interrupted task.** Reconcile the original attempt first. Show completed and uncertain actions, the original revision and what the proposed recipient can see in its checkout. Require a decision on unresolved side effects. Continue in a linked conversation on the approved account with the same task ID and a new attempt ID. Verify the destination checkout, repeat any required checks and obtain fresh permissions. Never replay a command or transfer a prior approval automatically.
+4. **Reconcile usage.** Group all attempts under the task. Show the source account, destination account and evidence for each attempt separately. Keep per-account quotas distinct and flag missing measurements.
+
+**Acceptance test.** Agent A records a decision, finishes a step and passes its required check, then goes offline. Restart Relay. From Inbox, inspect the prior attempt and continue on eligible agent B without retyping the goal. B receives the decision, accepted result and remaining step, confirms the checkout and completes the task once. Usage shows both attempts under that task. Repeat with a stale commit, a pending permission and a missing account. Each must stop for the correct reason without repeating a side effect, sharing a private transcript or carrying an approval across accounts.
+
+### Next verification steps
+
+1. **Prove identity on two signed-in profiles.** Check both profiles in their native clients. Run a single shared-project handoff. Confirm each conversation, approval and quota belongs to its intended profile after reconnect. Two local labels alone cannot establish separate billing identities.
+2. **Make routing visible before launch.** In the mission preview, show the chosen account, any unavailable capability and the earliest dependency for each stage. Keep account choices explicit. Never retry a turn on a different account after a limit or disconnect.
+3. **Measure how much the developer has to relay.** Repeat the trial below. From the map, follow one delegated assignment through the message, reply, changed files and final review. Count every point where the developer must copy a result or open an unrelated thread.
 
 ### See who is doing the work
 
@@ -47,11 +66,22 @@ Show the settings used for the current turn separately from changes queued for t
 
 ## Next priorities alongside P0
 
+### Read the team at a glance
+
+**Ten-second trial.** Starting in a busy project, identify the assignment, the two agents exchanging a message and the agent using high reasoning effort without opening a conversation. Open the delivery receipt, then visit Overview and return to the same project view in one click.
+
+1. **Return from Overview.** Keep “Back to [project] · Map / Office / List” visible with the sidebar collapsed. Remember the actual project and view. If the project was removed, offer a valid destination.
+2. **Lead with the assignment.** Use the current task as the main label on desks and map cards, or the role when idle. Keep the short name visible for identity across assignments and provide a way to read long titles.
+3. **Show real exchanges.** Trace a verified exchange from sender to receiver and open its receipt on click. Keep idle, queued, blocked and historical connections still. Suppress motion on stale data and respect reduced motion. Changing views must never replay traffic.
+4. **Recognize the model.** Give each model family a consistent avatar accent. Show the model and reasoning effort separately from work status, using the running turn when active. Show next-turn changes separately. Display Fast only when the provider confirms it. Never infer settings or capability from response time.
+
+### Project trials
+
 | Priority | Available today | Next proof |
 | --- | --- | --- |
 | Real project onboarding | Start with one prompt or find existing Codex conversations for this checkout. Previewing starts no turn. Relay rechecks ownership and thread identity when you confirm an import. | Take an imported conversation through its first reviewed assignment in a working repository. Check that unrelated conversations stay untouched. |
 | Visual coordination | Office and List show live activity. Team Map traces managed agents, assignments, delegation, message receipts and shared files. Search by agent or account to inspect its connections. | With ten agents across three projects, identify the critical wait, the responsible agent, who has capacity and which agents share files in under a minute. Open the supporting receipt directly. |
-| Mission capacity preview | **What if?** estimates first turns under a proposed concurrency limit. Mission previews surface account availability, owner contention, dependencies and overlapping file scopes. | Factor in outstanding reviews and remaining budgets. Explain why a stage waits and compare predictions with actual starts. Changing a preview must consume no turns or change settings. |
+| Mission capacity preview | **What if?** estimates first turns under a proposed concurrency limit. Mission previews use current worker rotation and surface account availability, owner contention, dependencies and overlapping file scopes. | Factor in outstanding reviews and remaining budgets. Explain why a stage waits and compare predictions with actual starts. Changing a preview must consume no turns or change settings. |
 | Checkout boundaries | New worktrees start at committed HEAD. Forks share their source checkout. Verified commits and named checks can gate dependent work. | Before a handoff, show which files the recipient can already see, what context will travel and what still needs integration. Let the developer verify the target revision before QA starts. Flag uncertain attribution in shared checkouts. |
 
 ### A trial that exercises all four priorities

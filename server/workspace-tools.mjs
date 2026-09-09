@@ -47,7 +47,7 @@ export function createReaders(client) {
 
 // A limit is derived from the current queue. Present it in the same inbox as
 // other blockers without adding a second, stale source of truth in p.issues.
-export function presentProject({ calls, ...project }, modelDefaults, available, capacity) {
+export function presentProject({ calls, ...project }, modelDefaults, available, capacity, dispatchAfter) {
   const usage = usageSnapshot(project)
   workspaceWaits(project, usage, capacity, available)
   const waits = delegatedWaits(project, available)
@@ -101,6 +101,7 @@ export function presentProject({ calls, ...project }, modelDefaults, available, 
   const { peerGuards, peerGuardSequence, ...visible } = project
   return {
     ...visible,
+    ...(dispatchAfter && { dispatchAfter }),
     messages: presentMessages(project),
     tasks: project.tasks.map((task) => {
       const { delegatedWait, ...row } = task

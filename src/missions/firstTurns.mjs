@@ -1,3 +1,4 @@
+import { after } from '../../server/usage/rotation.mjs'
 import { queueBlockers } from './capacityPreview.mjs'
 import { scopePreview } from './scopePreview.mjs'
 
@@ -168,7 +169,7 @@ export function launchQueue(p, projects = []) {
     if (!p.demo && m.state === 'sent' && !m.attempt && !m.failed && !m.defer) incoming.set(m.to, m)
   }
   // Keep the potentially long assignment and message scans out of keystrokes.
-  return p.workers
+  return after(p.workers, p.dispatchAfter)
     .filter((w) => !w.archived)
     .map((w) => {
       const issue = issues.get(w.id)?.kind
@@ -261,7 +262,7 @@ function indexConflicts(scope) {
 }
 
 /**
- * One possible first scheduler pass, in project worker order. Stage numbers
+ * One possible first scheduler pass, in current dispatch order. Stage numbers
  * always match the editor. Never simulate durations, retries or later rounds.
  * @param {ReturnType<typeof launchQueue>} queue
  * @param {Step[]} steps

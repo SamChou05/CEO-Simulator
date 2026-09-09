@@ -1,5 +1,5 @@
 /**
- * @typedef {import('./presets.mjs').Role} Role
+ * @typedef {import('./presets.mjs').DraftRole} DraftRole
  * @typedef {import('../types').Project} Project
  * @typedef {import('../types').Action} Action
  * @typedef {{status:'pending'|'creating'|'created'|'failed', id?:string, error?:string}} Creation
@@ -7,7 +7,7 @@
 
 /**
  * Send only new-agent fields, even when the preset came from an existing worker.
- * @param {Role} member
+ * @param {DraftRole} member
  * @param {Project} p
  */
 export function workerPayload(member, p) {
@@ -23,6 +23,7 @@ export function workerPayload(member, p) {
   if (p.demo) return fields
   return {
     ...fields,
+    ...(member.accountId !== undefined && { accountId: member.accountId }),
     model: member.model.trim(),
     effort: member.effort.trim(),
     isolated: member.isolated ?? p.isolated ?? false,
@@ -33,7 +34,7 @@ export function workerPayload(member, p) {
  * Accept only the validated, still outstanding members from the preview.
  * Creating a lead demotes the existing one, so make that the last request.
  * Progress and results use the original preview order.
- * @param {Role[]} members
+ * @param {DraftRole[]} members
  * @param {Project} p
  * @param {Action} act
  * @param {(index:number, state:Creation) => void} [onChange]

@@ -1,4 +1,4 @@
-import { readPresets, starters, validatePreset } from './presets.mjs'
+import { portablePreset, readPresets, starters, validatePreset } from './presets.mjs'
 
 /** @typedef {import('./presets.mjs').Preset} Preset */
 
@@ -48,7 +48,7 @@ export async function commitLibrary(key, store, expected, next) {
     if (next) {
       const issue = validatePreset(next, [...remaining, ...starters])
       if (issue) throw new Error(issue)
-      remaining.unshift(next)
+      remaining.unshift(portablePreset(next))
     }
     const text = JSON.stringify(remaining)
     store.setText(text)

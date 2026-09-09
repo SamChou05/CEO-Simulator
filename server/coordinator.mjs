@@ -288,6 +288,7 @@ export class Coordinator {
             catalog,
             (w) => this.workerAvailable(p, w),
             workspaceCapacity,
+            this.capacity.lastWorker(p),
           ),
           catalog,
         ),

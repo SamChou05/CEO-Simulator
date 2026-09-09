@@ -47,6 +47,13 @@ const settings = (turn?: TurnSettings) =>
     ' · ',
   )
 
+function accountLabel(w: Worker, snapshot: Context['snapshot']) {
+  const id = w.accountId ?? 'default'
+  if (id === 'default' && !snapshot?.accounts?.length) return ''
+  const account = snapshot?.accounts?.find((a) => a.id === id)
+  return account ? ' · Account ' + (account.name || id) : ' · Account unavailable (' + id + ')'
+}
+
 function Delegation({ p, worker, snapshot }: Context & { worker: Worker }) {
   const active = p.workers.filter((w) => !w.archived)
   const recipients = active.filter(
@@ -58,7 +65,9 @@ function Delegation({ p, worker, snapshot }: Context & { worker: Worker }) {
       <p>
         {recipients.length
           ? 'Can delegate to ' +
-            recipients.map((w) => w.name + ' (' + w.role + ', ' + location(p, w) + ')').join(', ') +
+            recipients
+              .map((w) => w.name + ' (' + w.role + ', ' + location(p, w) + accountLabel(w, snapshot) + ')')
+              .join(', ') +
             '.'
           : 'No teammates currently accept delegation.'}
       </p>
@@ -70,7 +79,8 @@ function Delegation({ p, worker, snapshot }: Context & { worker: Worker }) {
             (p.isolated ? 'isolated ' : '') +
             (slots === 1 ? 'agent' : 'agents') +
             ' · ' +
-            settings(resolveTurnSettings(p, {}, snapshot))
+            settings(resolveTurnSettings(p, { accountId: worker.accountId }, snapshot)) +
+            accountLabel(worker, snapshot)
           : 'No new agent slots.'}
       </p>
       {(!!slots || !!recipients.length) && (
@@ -90,7 +100,10 @@ export function OwnerSettings({ p, worker: w, snapshot }: Context & { worker: Wo
       <p>
         {w.role} · {w.lead ? 'Team lead' : 'No automatic delegation'}
       </p>
-      <p>{settings(w.nextSettings)}</p>
+      <p>
+        {settings(w.nextSettings)}
+        {accountLabel(w, snapshot)}
+      </p>
       <p>{location(p, w)}</p>
       {w.lead && <Delegation p={p} worker={w} snapshot={snapshot} />}
       <p className="ms-setting-copy">

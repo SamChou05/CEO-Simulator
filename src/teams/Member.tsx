@@ -2,18 +2,23 @@ import type { ReactNode } from 'react'
 import { Crown, GitBranch } from 'lucide-react'
 import { Avatar } from '../Avatar'
 import type { DetailProps } from '../types'
-import type { Role } from './presets.mjs'
+import { hasAccountPool, roleAccount, roleSettings, type DraftRole } from './presets.mjs'
 
 export type Destination = Pick<DetailProps, 'p' | 'snapshot'>
 
-function defaults({ p, snapshot }: Destination, member: Role) {
-  const models = snapshot?.models ?? []
-  const projectModel = p.model || snapshot?.defaultModel
-  const model = models.find((m) => m.id === (member.model || projectModel))
+function defaults({ p, snapshot }: Destination, member: DraftRole, preview: boolean) {
+  // The library and template editor are portable. Only the creation preview
+  // can select a destination account or resolve overrides against its catalog.
+  const catalog = !preview && snapshot?.accounts ? { ...snapshot, accounts: undefined } : snapshot
+  const scoped = hasAccountPool(catalog) || member.accountId !== undefined
+  const source = scoped ? roleAccount(member, p, catalog) : catalog
+  const models = source?.models ?? []
+  const inherited = roleSettings({ ...member, model: '', effort: '' }, p, catalog)
+  const accountDefault = scoped && member.accountId !== 'default' && (!p.model || inherited.model !== p.model)
+  const selected = member.model ? roleSettings({ ...member, effort: '' }, p, catalog) : inherited
+  const model = models.find((m) => m.id === selected.model)
   const efforts = model?.efforts ?? []
-  const inherited = !efforts.length || efforts.includes(p.effort || '')
-  const effort = (inherited && p.effort) || model?.defaultEffort
-  return { models, projectModel, model, efforts, effort }
+  return { models, projectModel: inherited.model, model, efforts, effort: selected.effort, accountDefault }
 }
 
 export function MemberSummary({
@@ -22,9 +27,16 @@ export function MemberSummary({
   snapshot,
   portable,
   actions,
+  account,
   children,
-}: Destination & { member: Role; portable?: boolean; actions?: ReactNode; children?: ReactNode }) {
-  const { model, projectModel, effort } = defaults({ p, snapshot }, member)
+}: Destination & {
+  member: DraftRole
+  portable?: boolean
+  actions?: ReactNode
+  account?: ReactNode
+  children?: ReactNode
+}) {
+  const { model, projectModel, effort } = defaults({ p, snapshot }, member, !!account)
   const reasoning = member.effort || effort
   return (
     <div className="rt-member">
@@ -57,6 +69,7 @@ export function MemberSummary({
         ) : (
           !p.demo && (
             <div className="rd-inline rd-muted rd-wrap rt-runtime">
+              {account}
               <GitBranch size={13} />
               <span>{(member.isolated ?? p.isolated) ? 'New worktree' : 'Shared checkout'}</span>
               <span>·</span>
@@ -76,14 +89,20 @@ export function MemberFields({
   p,
   snapshot,
   onChange,
+  account,
   otherLead,
 }: Destination & {
-  member: Role
-  onChange: (member: Role) => void
+  member: DraftRole
+  onChange: (member: DraftRole) => void
+  account?: ReactNode
   otherLead?: string
 }) {
-  const { models, model, projectModel, efforts, effort } = defaults({ p, snapshot }, member)
-  const patch = (change: Partial<Role>) => onChange({ ...member, ...change })
+  const { models, model, projectModel, efforts, effort, accountDefault } = defaults(
+    { p, snapshot },
+    member,
+    !!account,
+  )
+  const patch = (change: Partial<DraftRole>) => onChange({ ...member, ...change })
   return (
     <div className="rd-stack rt-fields">
       <div className="rd-inline rt-identity">
@@ -145,6 +164,7 @@ export function MemberFields({
       </div>
       {!p.demo && (
         <>
+          {account}
           <div className="rd-pair">
             <label className="rd-field">
               Model
@@ -153,7 +173,10 @@ export function MemberFields({
                 value={member.model}
                 onChange={(e) => patch({ model: e.target.value, effort: '' })}
               >
-                <option value="">Project default{projectModel && ' · ' + projectModel}</option>
+                <option value="">
+                  {accountDefault ? 'Account default' : 'Project default'}
+                  {projectModel && ' · ' + projectModel}
+                </option>
                 {member.model && !model && <option value={member.model}>{member.model} · unavailable</option>}
                 {models.map((m) => (
                   <option key={m.id} value={m.id}>
