@@ -168,7 +168,13 @@ function AgentSettings({
 }
 
 type ImportThread = { id: string; name?: string; preview?: string; cwd?: string }
-type ThreadListing = { cwd?: string; items?: ImportThread[]; expired?: boolean }
+type ThreadListing = {
+  cwd?: string
+  accountId: string
+  loading?: boolean
+  items?: ImportThread[]
+  expired?: boolean
+}
 
 // If a response is lost, Back and reselect must retain the submitted fields
 // (including the automatically chosen skin) and key for that exact source.
@@ -180,16 +186,22 @@ export function WorkerForm() {
   const { p, panel, snapshot } = scope
   const w = byId(p, panel.id),
     fork = byId(p, panel.worker)
-  const [choice, choose] = useState('default')
+  const [choice, chooseCreate] = useState('default')
+  const [importChoice, chooseImport] = useState(panel.importThread?.accountId ?? 'default')
   const [importing, setImporting] = useState(!!panel.importThread)
-  const account = workerAccount(scope, importing ? 'default' : ((w || fork)?.accountId ?? choice))
-  // Import always reads from the primary connection, including the first
-  // click while the Create tab is showing a different account.
-  const primary = snapshot?.accounts?.find((a) => a.id === 'default') ?? snapshot
-  const offline = !!p.activityStale || primary?.online === false || primary?.signedIn === false
+  const account = workerAccount(scope, importing ? importChoice : ((w || fork)?.accountId ?? choice))
+  const choose = importing ? chooseImport : chooseCreate
+  // Check the import source even while its draft is hidden behind Create.
+  function importOffline(id: string) {
+    if (p.activityStale) return true
+    const source = importing && id === importChoice ? account : workerAccount(scope, id)
+    if (source) return !!source.problem
+    const primary = snapshot?.accounts?.find((a) => a.id === 'default') ?? snapshot
+    return primary?.online === false || primary?.signedIn === false
+  }
   return (
     <Context.Provider value={account?.context ?? scope}>
-      <WorkerFields {...{ w, fork, account, choose, importing, setImporting, offline }} />
+      <WorkerFields {...{ w, fork, account, choose, importing, setImporting, importChoice, importOffline }} />
     </Context.Provider>
   )
 }
@@ -201,11 +213,21 @@ type WorkerFieldsProps = {
   choose: (id: string) => void
   importing: boolean
   setImporting: (value: boolean) => void
-  offline: boolean
+  importChoice: string
+  importOffline: (id: string) => boolean
 }
 
-function WorkerFields({ w, fork, account, choose, importing, setImporting, offline }: WorkerFieldsProps) {
-  const { p, panel, parentPanel, run, open, close, busy, snapshot, foreground } = usePanel()
+function WorkerFields({
+  w,
+  fork,
+  account,
+  choose,
+  importing,
+  setImporting,
+  importChoice,
+  importOffline,
+}: WorkerFieldsProps) {
+  const { p, panel, parentPanel, act, run, open, close, busy, snapshot, foreground } = usePanel()
   const reply = useReplyFork(fork)
   const { selection } = reply
   const forking = !!panel.worker
@@ -287,9 +309,13 @@ function WorkerFields({ w, fork, account, choose, importing, setImporting, offli
     update((prev) => ({ ...prev, ...patch }))
   }
   const creating = !panel.id && !panel.worker && !importing
+  const choosingAccount = creating || importing
   const settings = roleSettings(draft, p, snapshot, account?.useAccountDefault)
   const unavailable =
-    creating && !account?.problem && !!settings.warning && !!(draft.fromPreset || draft.model || draft.effort)
+    choosingAccount &&
+    !account?.problem &&
+    !!settings.warning &&
+    !!(draft.fromPreset || draft.model || draft.effort)
   const changingLead = lead || !!w?.lead
   const leadChanged = changingLead && (currentLead?.id ?? null) !== expectedLeadId
   const blocked =
@@ -309,7 +335,8 @@ function WorkerFields({ w, fork, account, choose, importing, setImporting, offli
       for (const worker of project.workers) if (worker.codex) owned.add(worker.codex)
     }
   }
-  const sameCheckout = listing && listing.cwd === p.cwd && !p.demo
+  const offline = importOffline(importChoice)
+  const sameCheckout = listing && listing.cwd === p.cwd && listing.accountId === importChoice && !p.demo
   const items =
     sameCheckout && !offline && listing.items
       ? uniqueById(listing.items).filter(
@@ -319,14 +346,15 @@ function WorkerFields({ w, fork, account, choose, importing, setImporting, offli
   const selected = items?.find((row) => row.id === importId)
   const canImport = !!selected && !busy && foreground !== false
   const lostSelection =
-    !!importId && (offline || !sameCheckout || owned.has(importId) || (!busy && !selected))
+    !!importId && (offline || !sameCheckout || owned.has(importId) || (!listing.loading && !selected))
   useLayoutEffect(() => {
     if (listing && !listing.expired && (offline || !sameCheckout))
-      setListing({ cwd: listing.cwd, expired: true })
+      setListing({ cwd: listing.cwd, accountId: listing.accountId, expired: true })
     // A later refresh must not silently reselect a thread that disappeared.
     if (lostSelection) {
       prefillName.current = false
       setImportId(null)
+      setImportDraft((draft) => (draft.nameEdited ? draft : { ...draft, name: '' }))
     } else if (selected && prefillName.current) {
       prefillName.current = false
       // A preview can contain private prompt text. Only offer an actual name
@@ -340,19 +368,37 @@ function WorkerFields({ w, fork, account, choose, importing, setImporting, offli
     }
   }, [listing, offline, sameCheckout, lostSelection, selected, p.workers])
 
-  function getItems() {
-    const request = { cwd: p.cwd, expired: offline }
+  function getItems(accountId = importChoice) {
+    const expired = importOffline(accountId)
+    const request = { cwd: p.cwd, accountId, expired, loading: !expired }
     setImporting(true)
     setListing(request)
-    if (offline) return
-    run('listThreads', {}, (items) => {
-      // A disconnect or checkout change invalidates even an in-flight list.
-      setListing((current) => (current === request ? { ...request, items } : current))
-    })
+    if (expired) return
+    // Allow switching accounts during a slow read. Only the latest live
+    // request can populate the picker, even after a switch back to its source.
+    function finish(items?: ImportThread[]) {
+      setListing((current) => (current === request ? { ...request, items, loading: false } : current))
+    }
+    act('listThreads', accountId === 'default' ? {} : { accountId }).then(
+      (items) => finish(Array.isArray(items) ? items : undefined),
+      () => finish(),
+    )
+  }
+  function changeAccount(id: string) {
+    if (busy || id === account?.id) return
+    choose(id)
+    change({ model: '', effort: '', ...(importing && !draft.nameEdited && { name: '' }) })
+    if (importing) {
+      requested.current = true
+      prefillName.current = false
+      setImportId('')
+      getItems(id)
+    }
   }
   const invalidDiscovery =
     discovery?.id !== panel.importThread?.id ||
     discovery?.cwd !== panel.importThread?.cwd ||
+    (discovery?.accountId ?? 'default') !== (panel.importThread?.accountId ?? 'default') ||
     (!!discovery && !!(panel.id || panel.worker || panel.replyFork || p.demo))
   useLayoutEffect(() => {
     if (!discovery || invalidDiscovery || requested.current || foreground === false || busy) return
@@ -367,7 +413,7 @@ function WorkerFields({ w, fork, account, choose, importing, setImporting, offli
   })
   function save(fields: FormData) {
     if (busy || blocked || invalidDiscovery) return
-    if (creating && account && fields.get('accountId') !== account.id) return
+    if (choosingAccount && account && fields.get('accountId') !== account.id) return
     if (
       importing &&
       (!canImport || fields.get('importId') !== selected.id || !workerName.trim() || !value(fields, 'role'))
@@ -396,7 +442,7 @@ function WorkerFields({ w, fork, account, choose, importing, setImporting, offli
     else {
       const payload = {
         ...data,
-        ...(creating && account && account.id !== 'default' && { accountId: account.id }),
+        ...(choosingAccount && account && account.id !== 'default' && { accountId: account.id }),
         fork: fork?.id,
         ...(reply.point && { forkPoint: reply.point }),
         importId: importing ? selected?.id : undefined,
@@ -499,7 +545,7 @@ function WorkerFields({ w, fork, account, choose, importing, setImporting, offli
               <button type="button" aria-pressed={!importing} onClick={() => setImporting(false)}>
                 Create
               </button>
-              <button type="button" aria-pressed={importing} disabled={busy} onClick={getItems}>
+              <button type="button" aria-pressed={importing} disabled={busy} onClick={() => getItems()}>
                 Import from Codex
               </button>
             </div>
@@ -508,10 +554,7 @@ function WorkerFields({ w, fork, account, choose, importing, setImporting, offli
             <AccountSelect
               account={account}
               mode={w ? 'edit' : forking ? 'fork' : importing ? 'import' : 'create'}
-              choose={(id) => {
-                choose(id)
-                change({ model: '', effort: '' })
-              }}
+              choose={changeAccount}
             />
           )}
           {importing && (
@@ -521,8 +564,8 @@ function WorkerFields({ w, fork, account, choose, importing, setImporting, offli
                 <button
                   type="button"
                   className="rd-icon"
-                  disabled={busy || offline}
-                  onClick={getItems}
+                  disabled={busy || offline || listing?.loading}
+                  onClick={() => getItems()}
                   title="Refresh threads"
                 >
                   <RefreshCw size={14} />
@@ -536,7 +579,7 @@ function WorkerFields({ w, fork, account, choose, importing, setImporting, offli
                 <div className="rd-muted" role="status">
                   Reconnect to Codex, then refresh the thread list.
                 </div>
-              ) : busy && !items ? (
+              ) : listing?.loading ? (
                 <div className="rd-muted" role="status">
                   Reading Codex threads…
                 </div>

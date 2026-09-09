@@ -92,6 +92,8 @@ test('Team map looks up Codex accounts independently of checkout sharing', { tim
 
   const [, nova, bolt, fern, pip] = p.workers
   nova.accountId = work.id
+  nova.run = { ...nova.run, turn: 'current', settings: { model: 'Alpha', effort: 'high' } }
+  nova.nextSettings = { model: 'Beta', effort: 'medium' }
   bolt.accountId = other.id
   fern.accountId = 'removed-id'
   Object.assign(pip, { accountId: work.id, cwd: '/fixture/separate', branch: p.branch })
@@ -111,6 +113,9 @@ test('Team map looks up Codex accounts independently of checkout sharing', { tim
   await query.press('Enter')
   assert.equal(await button('Focus Nova').getAttribute('aria-pressed'), 'true')
   assert.match(await inspector.innerText(), /Studio West · Offline/)
+  const settings = inspector.getByLabel('Turn settings')
+  assert.match(await settings.innerText(), /Current turn\s+Alpha · high reasoning/)
+  assert.match(await settings.innerText(), /Next turn\s+Beta · medium reasoning/)
   assert.match(await inspector.innerText(), /different accounts share files/)
   assert.deepEqual(await page.evaluate(() => window.opened), [])
 
@@ -132,7 +137,19 @@ test('Team map looks up Codex accounts independently of checkout sharing', { tim
   await button('All').click()
   await finder.click()
   await query.fill('engineering')
-  assert.equal(await page.getByRole('dialog').getByRole('button', { name: /Lab-/ }).count(), 1)
+  const result = page.getByRole('dialog').getByRole('button', { name: /Bolt.*Lab-.*Signed out/ })
+  assert.equal(await result.getAttribute('title'), 'Bolt · ' + other.name + ' · Signed out')
+  const bounds = await result.evaluate((el) => {
+    const name = el.querySelector('strong')
+    return {
+      height: el.offsetHeight,
+      nameHeight: name.offsetHeight,
+      nameFits: name.scrollWidth <= name.clientWidth,
+      rowFits: el.scrollWidth <= el.clientWidth,
+    }
+  })
+  assert.ok(bounds.height <= 60 && bounds.nameHeight <= 20, JSON.stringify(bounds))
+  assert.ok(bounds.nameFits && bounds.rowFits)
   await query.press('Enter')
   assert.ok((await inspector.innerText()).includes(other.name))
   const clipped = await page
@@ -153,7 +170,14 @@ test('Team map looks up Codex accounts independently of checkout sharing', { tim
   await page.getByText('No matching agents on this map.').waitFor()
   await query.press('Enter')
   assert.ok(await query.isVisible())
-  await button('Close account search').click()
+  await query.press('Escape')
+  assert.ok(await finder.evaluate((el) => document.activeElement === el))
   assert.match(await card('Nova').innerText(), /Unavailable/)
   assert.equal(await button('Focus Bolt').getAttribute('aria-pressed'), 'true')
+
+  // A project can outlive its account configuration.
+  await show(p)
+  assert.match(await card('Atlas').innerText(), /Default/)
+  assert.match(await card('Nova').innerText(), /Unavailable/)
+  assert.doesNotMatch(await inspector.innerText(), /Default|Engineering/)
 })

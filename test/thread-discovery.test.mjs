@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import test from 'node:test'
+import { CodexPool } from '../server/accounts/pool.mjs'
 import { Coordinator } from '../server/coordinator.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
 
@@ -290,4 +291,59 @@ test('malformed or mixed-identity history and RPC errors cannot expose another t
     await assert.rejects(preview(), unavailable)
   }
   await assert.rejects(list(), /^Error: Could not read Codex threads\. Check the connection and refresh\.$/)
+})
+
+test('one project can preview colliding native IDs only on the selected connection', async (t) => {
+  const store = new Store(':memory:')
+  t.after(() => store.close())
+  const p = makeProject('Shared', cwd, 'main')
+  store.save(p)
+  const native = (name) =>
+    Object.assign(new EventEmitter(), {
+      online: true,
+      signedIn: true,
+      calls: [],
+      async rpc(method, params) {
+        this.calls.push(method)
+        if (method === 'thread/list') return { data: [{ ...candidate, name }] }
+        assert.equal(params.threadId, threadId)
+        if (method === 'thread/read') return { thread: candidate }
+        assert.equal(method, 'thread/turns/list')
+        this.duringHistory?.()
+        return { data: [{ ...turn('shared-turn', [answer(name)]), threadId }] }
+      },
+    })
+  const primary = native('Personal')
+  const work = native('Studio')
+  const pool = new CodexPool([
+    { id: 'default', name: 'Default', client: primary },
+    { id: 'work', name: 'Work', client: work },
+  ])
+  const c = new Coordinator(store, pool)
+  store.db.exec('PRAGMA query_only = ON')
+  const read = (type, data) => c.action({ project: p.id, key: id(), type, ...data })
+  const list = (accountId) => read('listThreads', { accountId })
+  const preview = (threadId, fields) => read('previewThread', { threadId, ...fields })
+  const [row] = await list('work')
+  assert.equal(row.name, 'Studio')
+  assert.notEqual(row.id, threadId)
+  assert.equal(primary.calls.length, 0)
+  assert.equal((await preview(row.id, { accountId: 'work' })).turns[0].reply, 'Studio')
+  assert.equal((await preview(threadId)).turns[0].reply, 'Personal')
+  const before = [primary.calls.length, work.calls.length]
+  await assert.rejects(preview(row.id), unavailable)
+  await assert.rejects(preview(threadId, { accountId: 'work' }), unavailable)
+  await assert.rejects(preview(row.id, { accountId: 'missing' }), unavailable)
+  for (const invalid of ['default', 'missing', ['work'], '', null, false])
+    await assert.rejects(list(invalid), /account/)
+  assert.deepEqual([primary.calls.length, work.calls.length], before)
+  const reconnect = (client) => {
+    client.emit('offline', 'connection lost')
+    client.emit('ready')
+  }
+  work.duringHistory = () => reconnect(primary)
+  assert.equal((await preview(row.id, { accountId: 'work' })).turns[0].reply, 'Studio')
+  work.duringHistory = () => reconnect(work)
+  await assert.rejects(preview(row.id, { accountId: 'work' }), unavailable)
+  assert.equal(c.projects[0].workers.length, 0)
 })

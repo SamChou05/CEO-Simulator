@@ -43,6 +43,23 @@
   row-gap: 3px;
   justify-content: space-between;
 }
+.td-location:has(.td-account) {
+  display: grid;
+  grid-template-columns: minmax(0, 35%) minmax(0, 1fr);
+  row-gap: 1px;
+}
+.td-account {
+  grid-row: span 2;
+}
+.rd .td-account .rd-field {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: center;
+}
+.rd .td-account .rd-field select {
+  padding: 7px 9px;
+  font-size: 13px;
+}
 .td-location code,
 .td-id {
   white-space: nowrap;
@@ -52,6 +69,7 @@
   max-width: 100%;
 }
 .td-location code {
+  justify-self: start;
   color: var(--ink);
 }
 .td-id {
@@ -79,7 +97,7 @@
   left: 11px;
   pointer-events: none;
 }
-.rd .td-search input {
+.rd .td-search input[type='search'] {
   width: 100%;
   padding: 9px 10px 9px 34px;
   border-radius: 9px;
@@ -216,6 +234,13 @@
   .td-location {
     padding: 7px 14px;
   }
+  .td-location:has(.td-account) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .td-account {
+    grid-row: auto;
+    margin-bottom: 4px;
+  }
   .td-setup {
     padding: 10px 12px;
     gap: 8px;
@@ -234,7 +259,8 @@
   .td-scroll {
     padding: 0 12px 12px;
   }
-  .rd .td-search input {
+  .rd .td-search input[type='search'],
+  .rd .td-account .rd-field select {
     font-size: 16px;
   }
 }

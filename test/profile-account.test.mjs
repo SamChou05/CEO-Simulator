@@ -39,12 +39,14 @@ function fixture(t, prepareWorktree) {
       online: true,
       signedIn: true,
       calls,
+      turns: structuredClone(history),
       accountDefault: model,
       models: [{ id: model, efforts: [effort], defaultEffort: effort }],
       async rpc(method, params) {
         calls.push({ method, params })
         if (method === 'thread/start' || method === 'thread/resume') return { thread: source }
         if (method === 'thread/list') return { data: [source] }
+        if (method === 'thread/turns/list') return { data: this.turns }
         if (method === 'thread/read') return { thread: params.threadId === 'same' ? source : child }
         if (method === 'thread/fork') return { thread: { ...child, turns: history }, cwd }
         if (['thread/name/set', 'thread/archive', 'thread/unarchive'].includes(method)) return {}
@@ -52,7 +54,7 @@ function fixture(t, prepareWorktree) {
       },
       async history(threadId) {
         calls.push({ method: 'history', params: { threadId } })
-        return structuredClone(history)
+        return structuredClone(this.turns)
       },
     })
   }
@@ -109,7 +111,7 @@ test('selected account supplies the catalog, initial thread and resumed thread a
   assert.equal(primary.calls.length, 1)
 })
 
-test('only a new worker can choose an account, and imports stay on the default connection', async (t) => {
+test('selecting an account cannot rebind edits, forks or default imports', async (t) => {
   const { create, p, other, primary, act, secondary } = fixture(t)
   for (const accountId of [null, false, 4, [], {}, '', ' ', 'other', 'second ', 'default '])
     await assert.rejects(create({ accountId }), /account/)
@@ -158,7 +160,7 @@ test('worker identity survives pending retries, cold replay and temporary accoun
   await assert.rejects(cold.action(action), /different action/)
 })
 
-test('only primary threads are discoverable even when the secondary account is connected', async (t) => {
+test('omitting the account selects primary discovery even when the secondary account reconnects', async (t) => {
   const { act, primary, other, create, secondary } = fixture(t)
   await secondary()
   const listing = act('listThreads')
@@ -172,6 +174,124 @@ test('only primary threads are discoverable even when the secondary account is c
   await create({ name: 'Offline' })
   assert.equal(primary.calls.length, 1)
   assert.equal(other.calls.length, 1)
+})
+
+test('identical native IDs stay separate through discovery, preview, import and cold replay', async (t) => {
+  const { act, create, db, p, client, primary, other } = fixture(t)
+  p.isolated = true
+  other.turns[0].items[0].text = 'Only on secondary'
+  const selected = { accountId: 'second' }
+  const listing = act('listThreads', selected)
+  primary.emit('offline', 'Offline')
+  const [row] = await listing
+  assert.equal(client.accountOf(row.id), 'second')
+  const preview = await act('previewThread', { ...selected, threadId: row.id })
+  assert.equal(preview.turns[0].reply, 'Only on secondary')
+  const request = { ...selected, key: id(), importId: row.id, effort: 'high' }
+  const pending = Promise.all([create(request), create(request)])
+  await assert.rejects(create({ ...request, accountId: 'default', importId: 'same' }), /different action/)
+  assert.deepEqual(await pending, [request.key, request.key])
+  assert.deepEqual(await act('listThreads', selected), [])
+  assert.deepEqual(primary.calls, [])
+  const [worker] = p.workers
+  assert.equal(worker.accountId, 'second')
+  assert.equal(worker.codex, row.id)
+  assert.equal(worker.imported, true)
+  assert.equal(worker.cwd, undefined)
+  assert.equal(worker.chat[0].text, 'Only on secondary')
+  assert.deepEqual(
+    other.calls.filter((r) => r.method === 'history').map((r) => r.params.threadId),
+    ['same'],
+  )
+
+  primary.emit('ready')
+  assert.deepEqual(await act('listThreads'), [{ id: 'same', name: '', preview: '' }])
+  await create({ name: 'Default', importId: 'same' })
+  assert.equal(p.workers[1].chat[0].text, text)
+  assert.equal(p.workers[1].codex, 'same')
+  assert.deepEqual(await act('listThreads'), [])
+  other.emit('offline', 'Offline')
+  const cold = new Coordinator(db, client)
+  const action = { type: 'worker', project: p.id, name: 'Reviewer', role: 'Review', ...request }
+  assert.equal(await cold.action(action), request.key)
+  await assert.rejects(cold.action({ ...action, accountId: 'default', importId: 'same' }), /different action/)
+  assert.deepEqual(
+    cold.projects[0].workers.map((w) => w.accountId ?? 'default'),
+    ['second', 'default'],
+  )
+})
+
+test('a missing, forged or mismatched account cannot trigger a provider read', async (t) => {
+  const { act, create, p, primary, other } = fixture(t)
+  const [{ id: foreign }] = await act('listThreads', { accountId: 'second' })
+  other.calls.length = 0
+  for (const accountId of ['default', 'missing', null, ['second'], '', 'second '])
+    await assert.rejects(act('listThreads', { accountId }), /account/)
+  for (const fields of [
+    { importId: foreign },
+    { importId: foreign, accountId: 'missing' },
+    { importId: foreign, accountId: 'default' },
+    { importId: 'same', accountId: 'second' },
+    { importId: [foreign], accountId: 'second' },
+    { importId: null, accountId: 'second' },
+    { importId: foreign, accountId: 'second', fork: 'other' },
+    { importId: foreign, accountId: 'second', forkPoint },
+  ])
+    await assert.rejects(create(fields), /account/)
+  await assert.rejects(act('previewThread', { threadId: foreign }), /preview/)
+  await assert.rejects(act('previewThread', { accountId: 'second', threadId: 'same' }), /preview/)
+  assert.deepEqual(p.workers, [])
+  assert.deepEqual(primary.calls, [])
+  assert.deepEqual(other.calls, [])
+})
+
+test('connection, checkout and readiness changes invalidate pending scoped reads without fallback', async (t) => {
+  const { act, create, db, p, primary, other } = fixture(t)
+  const selected = { accountId: 'second' }
+  const [{ id: importId }] = await act('listThreads', selected)
+  const reconnect = () => {
+    other.emit('offline', 'Offline')
+    other.emit('ready')
+  }
+  const listing = act('listThreads', selected)
+  reconnect()
+  await assert.rejects(listing, /connection/)
+  const importing = create({ ...selected, importId })
+  reconnect()
+  await assert.rejects(importing, /account|reconnected/)
+  assert.ok(!other.calls.some((r) => r.method === 'history'))
+  const cwd = p.cwd
+  for (const change of [reconnect, () => (p.cwd = '/moved'), () => (other.signedIn = false)]) {
+    other.history = async () => {
+      change()
+      return structuredClone(history)
+    }
+    await assert.rejects(create({ ...selected, importId }), /account|reconnected|checkout/)
+    p.cwd = cwd
+    other.signedIn = true
+  }
+  assert.deepEqual(db.load()[0].workers, [])
+  assert.deepEqual(p.calls, {})
+  assert.deepEqual(primary.calls, [])
+})
+
+test('scoped import rejects a mismatched checkout, thread or transcript before saving', async (t) => {
+  const { act, create, p, primary, other } = fixture(t)
+  const selected = { accountId: 'second' }
+  const [{ id: importId }] = await act('listThreads', selected)
+  const rpc = other.rpc
+  for (const wrong of [{ id: 'other' }, { cwd: '/unrelated' }, { archived: true }]) {
+    other.rpc = async () => ({ thread: { id: 'same', cwd: p.cwd, ...wrong } })
+    await assert.rejects(create({ ...selected, importId }), /outside/)
+  }
+  assert.ok(!other.calls.some((r) => r.method === 'history'))
+  other.rpc = rpc
+  for (const wrong of [{ threadId: 'other' }, { cwd: '/unrelated' }, { items: [{ threadId: 'other' }] }]) {
+    other.turns = [{ ...history[0], ...wrong }]
+    await assert.rejects(create({ ...selected, importId }), /conversation/)
+  }
+  assert.deepEqual(p.workers, [])
+  assert.deepEqual(primary.calls, [])
 })
 
 test('local forks inherit the account before first dispatch and roles can be edited offline', async (t) => {

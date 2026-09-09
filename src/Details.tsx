@@ -144,7 +144,12 @@ export function Details(props: DetailProps) {
         panel.file,
         panel.contextDraft,
         panel.evidenceKind,
-        panel.importThread && JSON.stringify([panel.importThread.id, panel.importThread.cwd]),
+        panel.importThread &&
+          JSON.stringify([
+            panel.importThread.id,
+            panel.importThread.cwd,
+            panel.importThread.accountId ?? 'default',
+          ]),
         panel.replySource && JSON.stringify(panel.replySource),
         panel.github?.repo,
         panel.github?.kind,

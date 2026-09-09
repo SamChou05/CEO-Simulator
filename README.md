@@ -29,7 +29,7 @@ npm run dev
 ```
 
 - **Connect.** The JSON array lists extra accounts. Give each a unique display name and an existing absolute home path. Keep credentials with the CLI. Check **Settings → Connection** after restarting Relay. The names identify local profiles. Relay cannot verify that they belong to different people, subscriptions or billing plans.
-- **Assign.** Choose **Add agent** to select an account and its available model and reasoning effort. The first quick assignment, team presets and existing thread imports use Default. An agent keeps its account. Forks and newly delegated workers inherit the source account. Sending work to an existing agent uses that agent’s own connection.
+- **Assign.** Choose **Add agent** to select an account and its available model and reasoning effort. The first quick assignment and team presets use Default. When importing an existing thread, choose the account that owns it. An agent keeps its account. Forks and newly delegated workers inherit the source account. Sending work to an existing agent uses that agent’s own connection.
 - **Inspect.** Search **Map** by account or agent name. Open a thread for its settings and conversation. **Usage** groups project activity by account and lets you check each quota separately. Shared allowances may appear on more than one connection.
 - **Recover.** Keep each profile signed into the same account. An extra profile’s canonical folder determines its ID, so renaming the label is safe. Changing folders creates a different binding. Restore a missing profile at its original path and restart Relay. Its queued work waits for it. Review interrupted turns in **Inbox** before retrying.
 
@@ -69,7 +69,7 @@ For the first task or a handoff, use **Add expected result** to describe the che
 
 Your first prompt stays in memory as you switch views or projects. Once submitted, the request also stays in this tab’s session storage until Relay confirms it or you discard it. If the connection drops, **Retry** reuses the original request. Discarding a draft cannot cancel work already accepted. Check **Tasks** before replacing an unconfirmed request.
 
-**Find Codex threads** is available beside the first prompt, on the team map and in **Project tools**. Search by name, ID or snippet. Selecting a conversation reads up to three recent turns and their recorded file names. This is a snapshot of history. Another Codex session can still be working even when the latest recorded turn has ended. A preview leaves the original conversation alone and starts no model turn.
+**Find Codex threads** is available beside the first prompt, on the team map and in **Project tools**. If you have multiple accounts, select one before searching by name, ID or snippet. Switching accounts clears the previous results and preview. Selecting a conversation reads up to three recent turns and their recorded file names. This is a snapshot of history. Another Codex session can still be working even when the latest recorded turn has ended. A preview leaves the original conversation alone and starts no model turn.
 
 Choose **Set up import** to review the agent name, role and thread ID, then confirm **Import thread**. Relay rechecks the checkout and excludes conversations that another worker already owns. Only conversations for this exact folder are listed. Open the appropriate checkout if the thread belongs to another worktree.
 

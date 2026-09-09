@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react'
 import { Avatar } from '../Avatar'
+import { TurnSettings } from '../TurnSettings'
 import { gateAction, workGate } from '../attention/workGate.mjs'
 import { workerWait } from '../attention/workerWait'
 import { missionWork, type MissionScope } from '../missions/scope'
@@ -128,6 +129,9 @@ function CurrentWork({ p, worker, scope, open }: Pick<Props, 'p' | 'scope' | 'op
         <div className="mi-account" data-warning={!!account.problem}>
           Codex account · <bdi>{accountText(account)}</bdi>
         </div>
+      )}
+      {!p.demo && !p.activityStale && (worker.run?.settings || worker.nextSettings) && (
+        <TurnSettings worker={worker} />
       )}
       <div className="mi-actions">
         <button type="button" className="mi-thread" onClick={() => open({ kind: 'thread', id: worker.id })}>

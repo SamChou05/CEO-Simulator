@@ -114,7 +114,7 @@ function AccountRoster({ accounts }: { accounts: Account[] }) {
         {accounts.some((account) => account.online && !account.signedIn) &&
           ' Sign in to Codex for each signed-out account, then refresh again.'}
       </p>
-      <p>Thread imports use the default Codex account only.</p>
+      <p>Choose an account in Find Codex threads. Each imported thread stays on its original account.</p>
     </>
   )
 }
@@ -560,7 +560,6 @@ export function PreferencesPanel({
               Set <code>RELAY_CODEX_ACCOUNTS</code> to a JSON array such as{' '}
               <code>{'[{"name":"Work","home":"/absolute/path"}]'}</code>. Give each account a unique name and
               a separate, existing Codex home. Leave out credentials. Restart Relay to apply changes.
-              {!multiple && ' Thread imports use the default Codex account only.'}
             </p>
           </details>
           <p>

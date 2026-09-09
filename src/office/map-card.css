@@ -171,7 +171,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.map-card-account span {
+.map-card-account bdi + span {
   margin-left: auto;
 }
 .map-card-account[data-warning='true'] {

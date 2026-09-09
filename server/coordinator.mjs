@@ -174,7 +174,7 @@ export class Coordinator {
     this.readers.set('readRecovery', (p, a) => inspectRecovery(this, p, a))
     this.readers.set('history', (p) => this.store.history(p))
     this.readers.set('attemptCommands', (p, a) => attemptCommands(this.store, p, a))
-    this.readers.set('listThreads', (p) => listThreads(this, p))
+    this.readers.set('listThreads', (p, a) => listThreads(this, p, a.accountId))
     this.readers.set('previewThread', (p, a) => previewThread(this, p, a))
     this.readers.set('reviewMissionSchedule', (p, a) => reviewMissionSchedule(p, a, this))
     this.readers.set('checkPreview', (p, a) => this.checks.preview(p, a))
@@ -1644,10 +1644,14 @@ export class Coordinator {
           ? 'Reassignment preserves delegation settings. Edit the assignment separately.'
           : 'Set automatic delegation when creating or editing a lead assignment.',
       )
-    check(
-      !Object.hasOwn(a, 'accountId') || a.type === 'worker' || a.type === 'readQuota',
-      'Choose an account when creating a new agent or checking quota.',
-    )
+    if (Object.hasOwn(a, 'accountId') && a.type !== 'worker' && a.type !== 'readQuota')
+      check(
+        (a.type === 'listThreads' || a.type === 'previewThread') &&
+          typeof a.accountId === 'string' &&
+          a.accountId &&
+          a.accountId !== 'default',
+        'Choose an available account when adding an agent, browsing threads or checking quota.',
+      )
     if (a.type === 'workspaceCapacity') return this.capacity.set(this, key, a)
     if (a.type === 'shareNote') return shareNote(this, a, key)
     if (a.type === 'sendResult') return sendResult(this, a)
