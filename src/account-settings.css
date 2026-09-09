@@ -1,0 +1,28 @@
+.preferences .pref-accounts {
+  list-style: none;
+  padding: 0 12px;
+  margin: 0 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  overflow-wrap: anywhere;
+}
+.preferences .pref-account-status {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--secondary);
+}
+.preferences .pref-account-setup {
+  margin-top: 10px;
+  font-size: 12.5px;
+}
+.preferences .pref-account-setup summary {
+  color: var(--active);
+  font-weight: 550;
+}
+.preferences .pref-account-setup p {
+  margin-top: 6px;
+}

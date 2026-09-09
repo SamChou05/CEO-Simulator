@@ -44,8 +44,8 @@ function validSandbox(sandbox, profile) {
 export class Planning {
   #threads = new Map()
 
-  clear() {
-    this.#threads.clear()
+  clear(matches = () => true) {
+    for (const id of this.#threads.keys()) if (matches(id)) this.#threads.delete(id)
   }
 
   capture(codexId, response) {

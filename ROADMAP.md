@@ -2,23 +2,62 @@
 
 **Can one developer direct ten agents across three projects and still make a good decision in under a minute?**
 
-This roadmap tracks both delivered capabilities and remaining goals. See the [README](README.md) for what works today. A solo thread should still take one prompt to start. The additional controls appear when the work requires them.
+A solo developer should still be able to start with one prompt. See the [README](README.md) for the current product and the [project trial](PRODUCT.md#first-substantial-trial) for how we test it.
 
-## Current milestones
+## P0 — Multiple accounts and providers
 
-| Area | Shipped | Still to verify or build |
+**Goal.** Bring your own Codex, Claude Code and Google Antigravity accounts to one office, queue, inbox and Usage view. Connect several accounts from one provider or mix providers on the same team.
+
+**First milestone — two Codex connections, fixture-tested.** Relay uses one local Codex connection by default, with a separate conversation for each agent. The opt-in `RELAY_CODEX_ACCOUNTS` setting adds named connections with separate Codex home directories. Finding, previewing and importing existing threads is limited to the default account.
+
+- **Installed CLI with simulated inference.** Two Codex processes ran simultaneous turns against a scripted local endpoint. Interrupting one left the other running. After restart, each process could read only its own history.
+- **Simulated accounts with identical IDs.** Steering, approvals and usage stayed on the correct account. Disconnecting one preserved the other’s work. An event from an old turn could not dismiss a pending approval.
+- **Live verification pending.** The next test uses two signed-in Codex accounts in one project. Verify routing, disconnect recovery, approval expiry and usage after restart. Claude Code and Antigravity have no live integration yet.
+
+| Parallel work | What must pass |
+| --- | --- |
+| Local accounts and connections | Name two accounts, open both connections and keep their sign-ins separate. Identical thread, turn and request IDs on different connections must never mix messages or approvals. |
+| Scheduling and recovery | Run independent work on available accounts. Hold affected work on disconnect. Reconcile uncertain turns before retrying. Never silently switch accounts. |
+| Agent profiles and picker | Choose an account when assigning work. Keep the binding through forks, restarts and edits to project defaults. Show the actual settings on each attempt. |
+| Claude Code and Antigravity | Verify each supported client independently. Detect missing or incompatible clients promptly and explain which actions are unavailable. |
+| Combined Usage | Count turns once, reconcile totals after reconnect and show which account can take the next assignment. Preserve each provider’s own limits. |
+
+Record fixture results and live account checks separately for each provider.
+
+### See who is doing the work
+
+Keep the agent’s name, role and avatar stable. In Office, Team Map, List and the thread header, show the provider, account nickname, model, reasoning level and speed. Pair a small provider symbol with text and a lightning bolt with **Fast**. Reserve status colors for work state. Show only supported controls and label unknown settings when a provider cannot confirm them.
+
+Show the settings used for the current turn separately from changes queued for the next one. Preserve the actual settings on completed attempts. Start with Codex and extend the same controls as each provider is verified.
+
+### Connect accounts and keep work moving
+
+1. Let a developer connect, name, reconnect and remove multiple accounts from the same provider. Use each provider’s own sign-in flow. Keep credentials out of Relay projects, templates, logs and exports. Verify that concurrent sessions stay isolated before enabling them for a provider.
+2. Set a project default, pin an agent to one account or let the captain choose among accounts approved for that project and task. Match new work to the required model, tools, permissions and available capacity. Show the selected account and the reason for the choice.
+3. Keep conversations tied to their provider and account across restarts. If an account goes offline, continue independent work. For a permitted transfer, start a linked thread with the goal, accepted decisions, checkout revision and remaining steps. Preserve the original history, check uncertain actions before retrying and request fresh permissions at the destination.
+4. Give the whole team one Usage view. Lead with how many agents can take work now and which tasks are waiting. Count each task and turn once. Sum reported tokens and costs where units match, label partial totals and let the developer inspect usage by provider, account, model and agent.
+5. Show each account’s reported quota, reset time and last refresh. Count shared allowances once and keep unrelated quota windows separate. Mark missing data as unknown. Respect provider limits and billing boundaries. When a limit is reached, show when affected work can resume and any supported options for continuing.
+
+**Provider checks** — Validate sign-in, simultaneous sessions, resume, interruption, approval routing and usage reporting with the [Codex app server](https://developers.openai.com/codex/app-server/), [unmodified Claude Code CLI](https://code.claude.com/docs/en/legal-and-compliance) and [Antigravity’s Agent Client Protocol](https://antigravity.google/docs/ide/extensions/acp/). Check [OpenAI’s usage terms](https://openai.com/policies/terms-of-use/) and [Google’s integration guidance](https://antigravity.google/docs/faq/) before enabling automated routing. Surface any unsupported combination before launch.
+
+**Preview a handoff.** Before work crosses an account or provider boundary, show the recipient, destination account and exact context that would travel. Allow individual files or notes to be omitted. Keep a receipt linking the original assignment and the new thread.
+
+**Scale test** — Run the same mission with different account combinations. Try ten Codex accounts, then a mix of five Codex accounts, two Antigravity accounts and one Claude Code account. Support other combinations as well. Identify a fast agent and its account without opening a chat. Disconnect one account and verify independent work continues. Restart Relay and reconnect the account. Each thread resumes under its original account, usage reconciles and no assignment or approval is duplicated.
+
+## Next priorities alongside P0
+
+| Priority | Available today | Next proof |
 | --- | --- | --- |
-| Coordination | Atomic mission launch, delegation, reviewed results, verified commit prerequisites and run evidence | Versioned decision prerequisites and successful checks bound to the reviewed revision |
-| Attention | Grouped questions, downstream impact, catch-up, thread snoozing, editable queue and steering | One reviewed answer for several workers and exact turn reconciliation after interruption |
-| Reuse | Local role and team presets, workflow templates, reviewed project scripts, persistent shell sessions while the host runs | Scheduled and issue-triggered workflows, portable templates and checkout-specific service lifecycles |
-| Development | File excerpts, branch and run comparisons, line review drafts, GitHub reads and annotated local preview | Review change tracking, reproducible checks and user-controlled repair cycles |
-| Limits | Project capacity, root and peer turns, elapsed time and observed tokens | Provider quota windows and warning before a budget is exhausted |
+| Real project onboarding | Start with one prompt or find existing Codex conversations for this checkout. Previewing starts no turn. Relay rechecks ownership and thread identity when you confirm an import. | Take an imported conversation through its first reviewed assignment in a working repository. Check that unrelated conversations stay untouched. |
+| Visual coordination | Office and List show live activity. Team Map traces managed agents, assignments, delegation, message receipts and shared files. | With ten agents across three projects, identify the critical wait, the responsible agent, who has capacity and which agents share files in under a minute. Open the supporting receipt directly. |
+| Mission capacity preview | **What if?** estimates first turns under a proposed concurrency limit. Mission previews surface owner contention, dependencies and overlapping file scopes. | Factor in each eligible account’s availability, outstanding reviews and remaining budgets. Explain why a stage waits and compare predictions with actual starts. Changing a preview must consume no turns or change settings. |
+| Checkout boundaries | New worktrees start at committed HEAD. Forks share their source checkout. Verified commits and named checks can gate dependent work. | Before a handoff, show which files the recipient can already see, what context will travel and what still needs integration. Let the developer verify the target revision before QA starts. Flag uncertain attribution in shared checkouts. |
 
-## What the next version should feel like
+### A trial that exercises all four priorities
 
-Give a lead the goal “Add passwordless sign-in to the web and mobile apps.” Set a limit of four concurrent agents and ask to approve changes to the public API. Close the tab.
+Open an existing repository and import the lead’s conversation after checking the preview. Give the lead the goal “Add passwordless sign-in to the web and mobile apps.” Preview the plan with four concurrent agents and require approval for changes to the public API. Launch the mission and close the tab.
 
-When you return, the first thing you see is one decision.
+When you return, the team map shows which agents are waiting on one decision.
 
 > **Should existing login links expire after 15 minutes?**
 >
@@ -28,90 +67,58 @@ When you return, the first thing you see is one decision.
 
 You inspect the relevant test, answer once, and both clients receive the same versioned contract. QA starts integration tests only when its checkout contains both implementations. The lead returns a working preview, test results, a reviewable diff and any remaining risks. Each claim links to its source.
 
-## 1. Make every handoff verifiable
+## What has shipped
 
-The [scheduler](server/coordinator.mjs) already distinguishes a completed result from [code verified in the target checkout](server/handoffs.mjs). The [restart test](test/handoffs.test.mjs) covers a frontend agent using an accepted result while QA waits for the commit. Extend that distinction to decisions and checks.
-
-| Prerequisite | What releases the dependent task |
+| Area | Current capabilities |
 | --- | --- |
-| Result available | The producer completes the task and any requested review. Existing tasks keep this behavior. |
-| Decision accepted | A specific version of a decision is accepted. A revision flags affected work for review. |
-| Code present | The clean target checkout contains the required commit and its affected paths still match. Support for equivalent patches is a future extension. |
-| Check passed | The configured command succeeds against the exact revision and working tree being reviewed. |
+| Coordination | Atomic mission launch, delegation, versioned decisions, reviewed results, verified commit prerequisites and successful checks tied to a revision. |
+| Attention and recovery | Catch-up, snoozing, downstream impact, steering, editable queues, one reviewed answer for matching questions and exact Codex turn lookup for uncertain dispatches. |
+| Review evidence | Expected outcomes, attempt history, pending revision feedback across restarts, command output, observed Git revision and accepted decision versions. |
+| Reuse | Role and team presets, visual workflows, team and workflow JSON import and export, scheduled workflow reviews, and manual mission preparation from a GitHub issue or pull request. |
+| Development | Reviewed project actions, shell sessions while the host runs, file excerpts, branch and run comparisons, line comments, manually refreshed GitHub tracking, preview annotations and manual retests. |
+| Capacity and usage | Concurrency limits, assignment and mission turn budgets, near-limit warnings, elapsed time, reported tokens and on-demand Codex quota windows. |
+| Handoffs | Peer exchanges, Markdown mission summaries and selected results shared with another local project. Integration of separate branches remains a developer action. |
 
-Keep the assignment, attempt, worker, checkout, base revision, result revision or patch, and supporting evidence together. Show the reason for a wait on the task card. When a shared checkout has unrelated edits, mark attribution as uncertain. Never silently merge or overwrite changes to satisfy a dependency.
+## Regression coverage
 
-Keep the current whole-checkout viewer for context. On reconnect, compare stored attempt IDs, Codex turn history and checkout state before retrying an interrupted operation.
+Repeat these scenarios when changes touch the corresponding behavior. Extend them to each supported account and provider where applicable.
 
-**Acceptance test** — A backend change is committed in an isolated checkout. The frontend can read the contract immediately. QA stays waiting until the fix is present in its checkout. Restart Relay between those steps. QA starts exactly once and its result links to the tested revision.
+| Area | What to test | Passing result |
+| --- | --- | --- |
+| Protect unsent work | Launch a mission in one tab, then edit the same draft in another before confirmation arrives. | The submitted version runs once. The newer draft survives reload and can be launched separately. |
+| Show accurate settings | Change the project model during a turn. Choose a model that lacks the agent’s saved reasoning level. | The current turn and its history keep the settings sent at launch. The next turn shows the supported fallback and explains the change. |
+| Check GitHub from the workspace | Request the issue list and open an issue through the coordinator with Codex offline. Repeat without a GitHub origin. | The configured project shows the issue details. The second project explains how to set up the missing origin. |
+| Preserve review evidence | Return an attempt for revision, edit the feedback, restart and accept the revised result. | The latest feedback survives. Each attempt keeps its own result and evidence. The acceptance receipt points to the reviewed attempt, observed revision and decision versions. |
+| Verify a handoff | Accept a backend contract, restart, then integrate the backend change into QA’s checkout and run the required check. | Frontend can use the accepted contract immediately. QA waits for the required commit and successful check in its checkout, then starts once. A stale check cannot release it. |
+| Recheck a decision | Revise an accepted decision required by a lead, its automatic delegate and a mission stage. | Affected work flags the changed version for review. The old approval cannot authorize the new version. |
+| Group questions safely | Snooze routine updates, answer two matching questions together and inspect a separate permission request and review. | The developer confirms recipients. Both agents receive the answer once. The permission request and review remain visible and require separate action. |
+| Recover uncertain work | Disconnect during dispatch, reconnect and inspect the recorded turn. | A known turn reconciles once. Unresolved work stays visible for inspection without an automatic duplicate. |
+| Preview and launch | Change a proposed limit, then occupy a slot before launch. | Preview leaves settings and the queue alone. Dispatch rechecks actual capacity, owners and prerequisites. |
+| Reuse a workflow | Import a template, schedule a review, restart and approve a run with a turn limit. | The scheduled review waits for approval. The run starts once, pauses at its limit and identifies the unfinished steps. |
 
-## 2. Make interruption a deliberate choice
+See the [scheduler](server/coordinator.mjs), [checkout verification](server/handoffs.mjs) and [handoff restart tests](test/handoffs.test.mjs) for the distinction between a reported result and code present in the receiving checkout.
 
-- Give a running agent two chat actions, **Steer now** and **Queue next**. A queued prompt can be edited, cancelled or promoted. Acknowledgment shows whether Codex received it.
-- Attach a file range, a diff comment, a screenshot, a terminal excerpt or a specific thread reply. Preview exactly what the recipient will see.
-- Group related work under one goal. Let the developer snooze routine progress. Surface approvals, failures and time-sensitive decisions immediately.
-- Group duplicate questions by the underlying decision and show every affected assignment before applying one answer. Keep permission requests separate when their commands or scope differ.
-- Show a return summary with completed work, unresolved risks, decisions and evidence since the last visit.
+## Further goals
 
-**Acceptance test** — Two agents ask about the same API policy. One answer releases both. A separate permission request still requires its own response. Snoozing the project never hides that request.
+- **Richer context and fewer interruptions.** Preview file ranges, diff comments, screenshots, terminal excerpts and specific replies together before sending. Bundle routine findings for the next turn. Escalate repeated exchanges that make no progress with one clear decision.
+- **Repeatable project setup.** Coordinate setup, development, checks and cleanup per checkout. Keep ports and logs separate, show commands before approval and support private local overrides.
+- **Workflow automation.** Support opt-in unattended schedules and issue or webhook triggers under explicit project policy. Deduplicate events and resume at the first unfinished step after a restart. Show cost estimates separately from measured usage.
+- **Verified repairs.** Route a failed check, review comment, conflict or base-branch change to its owner once. Bound repair attempts, rerun the same reproduction and compare screenshots, patches and check results. Keep publishing and merging under explicit control.
+- **Integration evidence.** Explore verification of equivalent patches after a rebase or cherry-pick. Preserve the original evidence and require a fresh check in the receiving checkout. Never overwrite edits or merge to satisfy a dependency automatically.
+- **Multi-repository goals and remote workers.** Coordinate one mission across repositories and hosts with explicit permissions at each destination. Give a remote reviewer only the selected contract, patch and source links. Support phone notifications, evidence review, decisions and pause controls with an audit trail.
 
-## 3. Give each project a reusable way of working
+## T3 Code design references
 
-Add a versioned repository configuration for setup, development, checks and cleanup. Show the exact commands for approval before enabling repository-defined actions. Use separate ports and logs per checkout. Allow local overrides without committing credentials.
+These examples inform both existing features and future work.
 
-Create reusable role presets with instructions, model, tools, file scope and authority. Let a developer save a team and a sequence of tasks as a workflow. Provide a visual editor and an inspectable text representation. A workflow can start manually, on a schedule or from a linked issue. Store every completed step so a restart resumes at the first unfinished step.
-
-Track concurrent workers, turns, elapsed time, tokens and available quota. Enforce limits on the whole goal, including children and work triggered by messages. Treat cost estimates as estimates. A routine finding can wait for the recipient’s next turn. Repeated exchanges without progress should pause and produce one escalation.
-
-**Acceptance test** — Run a saved bug-fix workflow twice against different issues. Retry one trigger and restart during verification. No duplicate assignment starts. The run stops at its configured limit and explains what remains.
-
-## 4. Close the loop from issue to reviewed change
-
-Link an issue to a goal and its pull requests. Watch for failed checks, review feedback, conflicts and changes to the base branch. Route each new event to the responsible agent once. Give it a bounded repair attempt and show the developer the before-and-after evidence. Keep publishing and merging under explicit project policy.
-
-Provide a live app preview for each checkout. Selecting a broken element should attach its source, screenshot and reproduction steps to a task. A completed fix should include the same reproduction run again.
-
-**Acceptance test** — A reviewer reports a broken dialog. The owner reproduces the bug, fixes it and reruns the check. The developer can inspect both screenshots, the exact patch and the latest test result without reading the full conversation.
-
-## 5. Run one team across providers and accounts
-
-**Planned.** Today each live agent has its own persistent Codex conversation, and all agents use the [same local Codex connection](server/index.mjs). Users bring their own inference. The goal is to connect any mix of **Codex, Claude Code and Google Antigravity** accounts to one office, queue, inbox and usage view. A developer with one account should still be able to start with a single prompt.
-
-### See who is doing the work
-
-Keep the agent’s name, role and avatar stable. In Office, List and the thread header, show the provider, account nickname, model, reasoning level and speed. Pair a small provider symbol with text and a lightning bolt with **Fast**. Reserve status colors for work state. Show only supported controls and label unknown settings when a provider cannot confirm them.
-
-Show the settings used for the current turn separately from changes queued for the next one. Preserve the actual settings on completed attempts. Start with Codex so this works before the other integrations arrive.
-
-### Connect accounts and keep work moving
-
-1. Let a developer connect, name, reconnect and remove multiple accounts from the same provider. Use each provider’s own sign-in flow. Keep credentials out of Relay projects, templates, logs and exports. Verify that concurrent sessions stay isolated before enabling them for a provider.
-2. Set a project default, pin an agent to one account or let the captain choose among accounts approved for that project and task. Match new work to the required model, tools, permissions and available capacity. Show the selected account and the reason for the choice.
-3. Keep conversations tied to their provider and account across restarts. If an account goes offline, continue independent work. For a permitted transfer, start a linked thread with the goal, accepted decisions, checkout revision and remaining steps. Preserve the original history, check uncertain actions before retrying and request fresh permissions at the destination.
-4. Give the whole team one Usage view. Total tasks and turns once, with drill-down by provider, account, model and agent. Show each account’s reported quota, reset time and last refresh separately. Mark missing data as unknown. Respect provider limits and billing boundaries. When a limit is reached, show when affected work can resume and any supported options for continuing.
-
-**Provider checks** — Validate sign-in, simultaneous sessions, resume, interruption, approval routing and usage reporting with the [Codex app server](https://developers.openai.com/codex/app-server/), [unmodified Claude Code CLI](https://code.claude.com/docs/en/legal-and-compliance) and [Antigravity’s Agent Client Protocol](https://antigravity.google/docs/ide/extensions/acp/). Check [OpenAI’s usage terms](https://openai.com/policies/terms-of-use/) and [Google’s integration guidance](https://antigravity.google/docs/faq/) before enabling automated routing. Surface any unsupported combination before launch.
-
-**Acceptance test** — Try a mixed team with five Codex accounts, two Antigravity accounts and one Claude Code account. Repeat with ten Codex accounts. These are example workloads. Vary the mix without changing the workflow. Identify a fast agent and its account without opening a chat. Disconnect one account, restart Relay and reconnect it. Other accounts keep working, each thread resumes under its original account, usage reconciles and no assignment or approval is duplicated.
-
-## 6. Expand beyond one host
-
-Support goals spanning several repositories. Transfer a bounded handoff with the original goal, accepted decisions, recent results and source links. Make permissions explicit at every destination. Add remote workers and a phone inbox for reviewing evidence, answering decisions and pausing a goal.
-
-**Acceptance test** — A web client and an API live in separate repositories. A remote reviewer receives only the relevant contract and patch. The developer answers one question from a phone and can later audit who received and acted on it.
-
-## T3 Code features worth adapting
-
-The middle column describes capabilities in the linked T3 Code user guide. The right column is the proposal for Relay.
-
-| Area | T3 Code reference | Relay opportunity |
+| Area | T3 Code reference | Design goal for Relay |
 | --- | --- | --- |
 | Review | [Turn and branch diffs, file editor and inline comments](https://t3.codes/docs/diffs) | Connect each review thread to the owning task, revision and evidence. |
 | Chat | [Queue or steer, attachments, thread references and persistent goals](https://t3.codes/docs/composer) | Choose when a worker receives input and which context travels with it. |
 | Organization | [Snooze, settle, side chats and beta thread groups](https://t3.codes/docs/thread-sidebar) | Let an entire goal return to attention when a decision matters. |
 | Execution | [Project actions](https://t3.codes/docs/t3-json) and [persistent terminals](https://t3.codes/docs/terminal) | Run checks in the right checkout and preserve results as evidence. |
 | Automation | [Scheduled tasks and webhooks](https://t3.codes/docs/project-settings) and [multi-stage workflows in Labs](https://t3.codes/docs/workflows) | Let a lead propose an editable workflow with explicit approval points. |
-| Supervision | [Permissions](https://t3.codes/docs/permission-modes) and [usage reporting](https://t3.codes/docs/usage) | Give the whole team a shared allowance and explain why it paused. |
+| Supervision | [Permissions](https://t3.codes/docs/permission-modes) and [usage reporting](https://t3.codes/docs/usage) | Explain which project budget or account limit paused the work. |
 | Delivery | [Issue tracking and pull request watching](https://t3.codes/docs/source-control) | Assign regressions to the right agent and verify the repair. |
 | Visual tools | [Preview browser and annotations](https://t3.codes/docs/browser) and [interactive replies](https://t3.codes/docs/html-renders) | Turn a defect the user can point at into a reproducible test. |
 | Scale | [Multi-repo projects](https://t3.codes/docs/multi-repo-projects), [delegation](https://t3.codes/docs/subagents) and [portable handoffs](https://t3.codes/docs/portable-handoffs) | Keep one auditable goal across repositories, providers and machines. |
@@ -119,4 +126,6 @@ The middle column describes capabilities in the linked T3 Code user guide. The r
 
 ## How to measure progress
 
-Repeat the [substantial project trial](PRODUCT.md#first-substantial-trial) after each milestone. Record how long it takes to identify the most consequential blocker, how many messages the developer has to relay, how many interruptions could have been handled within the team, and how often a reported result can be reproduced. Treat duplicate dispatches, missed approvals and checks run on the wrong revision as release blockers.
+Repeat the [substantial project trial](PRODUCT.md#first-substantial-trial) after each milestone. Time how long it takes to identify the most consequential blocker and make a decision. Count manual relays, unnecessary interruptions, idle agents with eligible work and discrepancies between predicted and actual starts. Check how often a reported result can be reproduced. Target zero manual relays and duplicate starts.
+
+Treat lost work, cross-account disclosure, misrouted or missed approvals, duplicate dispatches and checks run on the wrong revision as release blockers.

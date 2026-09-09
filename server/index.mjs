@@ -4,12 +4,25 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { Store } from './store.mjs'
 import { Codex } from './codex.mjs'
+import { configuredAccounts } from './accounts/config.mjs'
 import { Coordinator } from './coordinator.mjs'
 import { createEventStream, snapshotCursor } from './events.mjs'
 import { mountTerminals } from './terminal/socket.mjs'
 
 const port = Number(process.env.PORT || 4321)
-const codex = new Codex()
+const accounts = configuredAccounts()
+// This is startup configuration for Relay alone. Don't pass the list of
+// private home paths to Git, package scripts or any other child process.
+delete process.env.RELAY_CODEX_ACCOUNTS
+async function createClient() {
+  if (!accounts.length) return new Codex()
+  const { CodexPool } = await import('./accounts/pool.mjs')
+  return new CodexPool([
+    { id: 'default', name: 'Default', client: new Codex({ pinDefault: true }) },
+    ...accounts.map(({ id, name, home }) => ({ id, name, client: new Codex({ home }) })),
+  ])
+}
+const codex = await createClient()
 let workspace, store, vite
 const cursor = snapshotCursor()
 const events = createEventStream(() => workspace.snapshot(), cursor)
@@ -104,7 +117,14 @@ const terminals = mountTerminals(
 )
 server.listen(port, '127.0.0.1', () => {
   console.log('Relay available at http://127.0.0.1:' + port)
-  codex.connect().catch((err) => console.warn('Codex unavailable:', err.message))
+  codex
+    .connect()
+    .catch((err) =>
+      console.warn(
+        'Codex unavailable:',
+        accounts.length ? 'Check the configured Codex clients.' : err.message,
+      ),
+    )
 })
 async function close() {
   server.close()

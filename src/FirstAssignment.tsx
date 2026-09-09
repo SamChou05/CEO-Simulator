@@ -11,11 +11,12 @@ type Props = {
   act: Action
   state: ReturnType<typeof useFirstAssignment>
   queue?: string
+  account?: string
   add: () => void
   discover?: () => void
 }
 
-export function FirstAssignment({ p, act, state, queue, add, discover }: Props) {
+export function FirstAssignment({ p, act, state, queue, account, add, discover }: Props) {
   const { eligible, draft, update, submit, input } = state
   const [copied, setCopied] = useState(false)
   const [showCriteria, setShowCriteria] = useState(false)
@@ -136,7 +137,11 @@ export function FirstAssignment({ p, act, state, queue, add, discover }: Props) 
         <Avatar size={40} />
         <div>
           <h2>What should Codex work on?</h2>
-          <p>{['New thread in this checkout', p.model, p.effort].filter(Boolean).join(' · ')}</p>
+          <p>
+            {['New thread in this checkout', account && account + ' account', p.model, p.effort]
+              .filter(Boolean)
+              .join(' · ')}
+          </p>
         </div>
       </div>
       <div className="first-composer">

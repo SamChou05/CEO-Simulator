@@ -151,6 +151,32 @@
   background: var(--hover);
   color: var(--active);
 }
+/* Keep the card footprint and its two task lines, including in Files. */
+.map-card-focus:has(.map-card-account) {
+  grid-template-rows: 44px 15px minmax(0, 1fr) 34px;
+  gap: 4px;
+  padding-top: 8px;
+}
+.map-card-account {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline: 13px;
+  font-size: 11.5px;
+  font-weight: 550;
+  color: var(--active);
+  white-space: nowrap;
+}
+.map-card-account bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.map-card-account span {
+  margin-left: auto;
+}
+.map-card-account[data-warning='true'] {
+  color: light-dark(#935013, #ffc780);
+}
 .map-card[data-compact='true'] {
   .map-card-focus {
     grid-template-rows: 37px 1fr 32px;
@@ -160,6 +186,15 @@
   .map-card-head {
     gap: 5px;
     padding: 0 8px;
+  }
+  .map-card-focus:has(.map-card-account) {
+    grid-template-rows: 34px 14px minmax(0, 1fr) 32px;
+    padding-top: 6px;
+    gap: 3px;
+  }
+  .map-card-account {
+    margin-inline: 9px;
+    font-size: 11px;
   }
   .map-card-name {
     gap: 3px;

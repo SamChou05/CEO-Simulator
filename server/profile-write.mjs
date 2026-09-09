@@ -13,6 +13,8 @@ import {
   projectPreferences,
   receivesDelegation,
   reserveRestoreName,
+  validateWorkerAccount,
+  workerAccount,
   workerFields,
 } from './worker-profiles.mjs'
 
@@ -30,6 +32,16 @@ export function trackProfileWrite(run, a) {
 export function checkProfileReplay(a, receipt, run) {
   const hash = run ? pending.get(run) : receipt.profileRequest
   const conflict = 'This request key belongs to a different action. Review the agent and try again.'
+  // Earlier versions ignored unknown accountId fields even when hashing
+  // the whole action. Only a new, account-aware receipt proves selection.
+  if (Object.hasOwn(a, 'accountId'))
+    check(
+      a.type === 'worker' &&
+        typeof a.accountId === 'string' &&
+        hash &&
+        (run || receipt.profileAccount === a.accountId),
+      conflict,
+    )
   if (hash) check(isProfileWrite(a.type) && hash === signature(a), conflict)
   // Guard actions where an unbound receipt cannot establish the target.
   else {
@@ -41,7 +53,11 @@ export function checkProfileReplay(a, receipt, run) {
   }
 }
 
-const profileReceipt = (a, result) => ({ result, profileRequest: signature(a) })
+const profileReceipt = (a, result) => ({
+  result,
+  profileRequest: signature(a),
+  ...(a.type === 'worker' && a.accountId && { profileAccount: a.accountId }),
+})
 
 function event(worker, text, detail) {
   return {
@@ -146,7 +162,12 @@ function writeWorker(c, p, a, worker, fields, events) {
 }
 
 export function registerWorker(c, p, a, extra, isolated = false) {
-  const worker = newWorker(p, a, c.modelCatalog(), extra)
+  const accountId = validateWorkerAccount(c, p, a)
+  const worker = newWorker(p, a, c.modelCatalog({ accountId }), {
+    ...extra,
+    ...((a.accountId || accountId !== 'default') && { accountId }),
+  })
+  workerAccount(c, worker)
   const text = a.fork
     ? 'Forked from ' + owner(p, a.fork).name
     : a.importId
@@ -177,27 +198,37 @@ function editFields(c, p, a, w) {
     )
   }
   // Legacy saves still invalidate every open versioned editor.
-  return { ...workerFields(p, a, c.modelCatalog(), w), profileRevision: revision + 1 }
+  return { ...workerFields(p, a, c.modelCatalog(w), w), profileRevision: revision + 1 }
 }
 
 const renaming = new WeakSet()
 
 export async function editWorker(c, p, a) {
   const w = owner(p, a.id)
+  const accountId = validateWorkerAccount(c, p, a)
   let fields = editFields(c, p, a, w)
   const rename = w.codex && w.name !== fields.name
+  const threadId = w.codex
+  const connection = c.connectionFor(w)
   const previous = receivesDelegation(w)
   if (rename) {
     check(!renaming.has(w), 'Another rename is in progress. Review the agent when it finishes.')
     renaming.add(w)
     try {
-      await c.client.rpc('thread/name/set', { threadId: w.codex, name: fields.name })
+      await c.client.rpc('thread/name/set', { threadId, name: fields.name })
     } finally {
       renaming.delete(w)
     }
   }
   try {
     if (rename) {
+      check(
+        p.workers.includes(w) &&
+          w.codex === threadId &&
+          connection === c.connectionFor(w) &&
+          validateWorkerAccount(c, p, a) === accountId,
+        'The Codex connection or agent changed. Review the profile before saving.',
+      )
       if (fields.receiveDelegation !== undefined) checkDelegationChoice(w, previous)
       // Recheck the profile, name, lead transfer and model after the RPC.
       fields = editFields(c, p, a, w)
@@ -240,13 +271,14 @@ export async function setArchived(c, p, a) {
     return
   }
   if (archive) checkArchive(p, w)
-  else workerFields(p, w, c.modelCatalog(), w)
+  else workerFields(p, w, c.modelCatalog(w), w)
 
   // Validate a possible demotion before accepting the remote side effect.
   // Another lead can take over while the restore is pending.
   const demotion = !archive && w.lead ? { lead: false, profileRevision: profileRevision(w) + 1 } : undefined
   const threadId = w.codex
   if (threadId) {
+    workerAccount(c, w)
     check(!c.runtimeWrites.hold(p), 'Retry saving this project before changing Codex threads.')
     c.archiving.add(w)
     const release = archive ? undefined : reserveRestoreName(w)

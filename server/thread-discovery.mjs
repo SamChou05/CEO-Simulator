@@ -106,13 +106,14 @@ function previewTurn(threadId, cwd, turn) {
 export async function previewThread(c, p, a) {
   const { threadId } = a
   const { client, connection } = c
+  const scoped = client.forAccount?.('default') ?? client
   const { cwd } = p
   function current() {
     check(
       c.client === client &&
         c.connection === connection &&
-        client.online &&
-        client.signedIn !== false &&
+        scoped.online &&
+        scoped.signedIn !== false &&
         c.projects.includes(p) &&
         !p.demo &&
         p.id === a.project &&
@@ -123,7 +124,7 @@ export async function previewThread(c, p, a) {
   }
   async function read(method, options) {
     current()
-    const response = await client.rpc(method, { threadId, ...options })
+    const response = await scoped.rpc(method, { threadId, ...options })
     current()
     check(response.threadId === undefined || response.threadId === threadId, unavailable)
     return response

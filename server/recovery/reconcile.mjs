@@ -61,7 +61,7 @@ async function inspect(c, p, a) {
   const scope = recoveryScope(c, p, a)
   const original = version(scope)
   const { thread, cwd, t } = scope
-  const answer = await readOriginalAnswer(c.client, {
+  const answer = await readOriginalAnswer(c.transport(scope.w), {
     thread,
     cwd,
     attempt: a.attempt,

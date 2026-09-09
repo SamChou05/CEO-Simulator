@@ -246,3 +246,76 @@
     padding-inline: 5px;
   }
 }
+.team-map-top .map-find-account {
+  color: var(--ink);
+}
+@container board (width < 800px) {
+  .team-map-top .map-find-account span {
+    display: none;
+  }
+  .team-map-top .map-find-account {
+    width: 30px;
+    padding: 0;
+  }
+}
+@container board (width < 690px) {
+  .team-map-top:has(.map-find-account) small {
+    display: none;
+  }
+}
+@container board (width < 488px) {
+  .team-map-top:has(.map-find-account) .team-map-tabs button svg {
+    display: none;
+  }
+}
+.map-account-dialog {
+  width: min(380px, 92vw);
+  padding: 0;
+  border: 1px solid var(--control);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--popup);
+}
+.map-account-dialog::backdrop {
+  background: #17172750;
+}
+.map-account-query {
+  display: flex;
+  align-items: center;
+  padding: 10px;
+  border-bottom: 1px solid var(--line);
+  gap: 6px;
+}
+.map-account-query input {
+  flex: 1;
+  min-width: 0;
+}
+.map-account-results {
+  max-height: min(52dvh, 370px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 6px;
+}
+.map-account-results button {
+  width: 100%;
+  height: auto;
+  padding: 10px;
+  justify-content: space-between;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.map-account-results strong {
+  color: var(--ink);
+}
+.map-account-results span {
+  text-align: end;
+}
+.map-account-results span[data-warning='true'] {
+  color: light-dark(#935013, #ffc780);
+}
+.map-account-results p {
+  color: var(--secondary);
+  font-size: 13px;
+  padding: 12px;
+}

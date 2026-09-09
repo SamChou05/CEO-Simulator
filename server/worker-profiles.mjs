@@ -1,14 +1,69 @@
+import { accountId as storedAccount, belongsTo } from './accounts/routing.mjs'
 import { receivesDelegation } from './delegation-target.mjs'
 import { id } from './store.mjs'
 import { check, required } from './validation.mjs'
 
+// A thread ID can route an RPC to a different connection. Never trust that
+// routing alone for a stored worker, an import or a newly returned thread.
+export function checkThreadAccount(c, accountId, threadId) {
+  check(
+    typeof threadId === 'string' && belongsTo(c.client, threadId, accountId),
+    'This thread does not belong to the selected Codex account.',
+  )
+}
+
+const unavailable = 'This Codex account is unavailable. Check the connection and try again.'
+
+export function workerAccount(c, w) {
+  const accountId = storedAccount(w)
+  check(typeof accountId === 'string' && accountId && accountId === accountId.trim(), unavailable)
+  if (accountId !== 'default') check(c.client.forAccount?.(accountId), unavailable)
+  if (w.codex) checkThreadAccount(c, accountId, w.codex)
+  return accountId
+}
+
+// Resolve fork identity from the saved source, never a value echoed by a form.
+// Legacy implicit-default profiles can still be prepared while disconnected.
+export function validateWorkerAccount(c, p, a) {
+  const explicit = Object.hasOwn(a, 'accountId')
+  const editing = a.type === 'editWorker'
+  if (explicit) {
+    check(
+      a.type === 'worker' &&
+        !p.demo &&
+        a.fork === undefined &&
+        a.forkPoint === undefined &&
+        a.importId === undefined,
+      'Choose a Codex account only when creating a new agent.',
+    )
+    check(typeof a.accountId === 'string', unavailable)
+  }
+  let target = { accountId: a.accountId }
+  if (editing || a.fork) {
+    const matches = p.workers.filter((w) => w.id === (editing ? a.id : a.fork))
+    check(matches.length === 1, 'Choose one active agent by ID.')
+    target = matches[0]
+  }
+  if (a.importId) checkThreadAccount(c, 'default', a.importId)
+  const accountId = workerAccount(c, target)
+  if (!editing && (explicit || accountId !== 'default' || (a.importId && c.client.forAccount))) {
+    const client = c.transport({ accountId })
+    check(client?.online && client.signedIn, unavailable)
+  }
+  return accountId
+}
+
 // Resolve an inherited model for validation only. A blank saved model must
 // still follow future defaults. Preserve unchanged choices on older workers.
-function preferences(a, existing = {}, { models, defaultModel }, inheritedModel) {
+function preferences(a, existing = {}, { models, defaultModel, accountId }, inheritedModel) {
   const model = a.model ?? existing.model ?? ''
   const effort = a.effort ?? existing.effort ?? ''
   check(typeof model === 'string' && typeof effort === 'string', 'Model and effort must be text')
-  const selected = models?.find((x) => x.id === (model || inheritedModel || defaultModel))
+  const inherited =
+    !accountId || accountId === 'default' || models?.some((x) => x.id === inheritedModel)
+      ? inheritedModel
+      : undefined
+  const selected = models?.find((x) => x.id === (model || inherited || defaultModel))
   check(!model || selected || existing.model === model, 'Choose a model from the current Codex account')
   check(
     !effort ||

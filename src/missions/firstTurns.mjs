@@ -303,7 +303,7 @@ export function firstTurns(queue, steps, info, scope, limit = info.limit, turnLi
   if (active !== undefined && limit !== info.limit) {
     for (const owner of queue) {
       if (limit && active >= limit) break
-      if (!owner.displaced || exhausted(owner)) continue
+      if (!owner.displaced || info.accountHolds.has(owner.id) || exhausted(owner)) continue
       reserve(owner)
       active++
     }
@@ -355,7 +355,7 @@ export function firstTurns(queue, steps, info, scope, limit = info.limit, turnLi
     limit === info.limit ? queue : [...queue.filter((o) => o.capacity), ...queue.filter((o) => !o.capacity)]
   for (const owner of order) {
     const row = first.get(owner.id)
-    const reason = stopped || owner.wait
+    const reason = stopped || info.accountHolds.get(owner.id) || owner.wait
     if (reason) {
       if (row && !row.reason) row.reason = reason
       continue

@@ -1,4 +1,5 @@
 import { realpathSync } from 'node:fs'
+import { belongsTo } from './accounts/routing.mjs'
 import { options, tools } from './codex.mjs'
 import { codexPages } from './codex-pages.mjs'
 import { conversation, receiptBatches, reconcileChat } from './conversation.mjs'
@@ -10,9 +11,10 @@ import { owner } from './scheduling.mjs'
 import { resumeThread } from './thread-activity.mjs'
 import { checkout } from './turn-context.mjs'
 import { check } from './validation.mjs'
-import { workerFields } from './worker-profiles.mjs'
+import { checkThreadAccount, validateWorkerAccount, workerAccount, workerFields } from './worker-profiles.mjs'
 
 export async function bindThread(c, p, w) {
+  const accountId = workerAccount(c, w)
   // A loaded Codex thread can outlive a branch switch or a removed checkout.
   const branches = dispatchBranches(p.cwd, checkout(p, w))
   let changed = false
@@ -33,16 +35,24 @@ export async function bindThread(c, p, w) {
   const prior = c.threadActivity.marker(w.codex)
   const { cwd, model } = c.config(p, w)
   const config = { ...options(cwd), model }
-  const connection = c.connection
-  const response = w.codex
-    ? await resumeThread(c.client, w.codex, config)
-    : await c.client.rpc('thread/start', { ...config, dynamicTools: tools })
-  check(connection === c.connection, 'The Codex connection changed while opening this thread.')
+  const connection = c.connectionFor(w)
+  const { codex } = w
+  const response = codex
+    ? await resumeThread(c.client, codex, config)
+    : await c.transport(w).rpc('thread/start', { ...config, dynamicTools: tools })
+  check(
+    connection === c.connectionFor(w) &&
+      accountId === workerAccount(c, w) &&
+      codex === w.codex &&
+      p.workers.includes(w),
+    'The Codex connection changed while opening this thread.',
+  )
   const { thread } = response
   check(
     thread?.id && (!w.codex || thread.id === w.codex),
     'Codex returned a different thread while reconnecting.',
   )
+  checkThreadAccount(c, accountId, thread.id)
   if (!w.codex) check(!c.find(thread.id).w, 'Codex did not return a distinct thread.')
   c.threadActivity.confirm(thread, prior)
   c.planning.capture(thread.id, response)
@@ -53,7 +63,8 @@ export async function bindThread(c, p, w) {
 }
 
 export async function isolatedWorker(c, p, a, register) {
-  const fields = workerFields(p, a, c.modelCatalog())
+  const fields = workerFields(p, a, c.modelCatalog(a))
+  const connection = c.connectionFor(a)
   const pending = c.preparing.get(p) || new Set()
   c.preparing.set(p, pending)
   const name = fields.name.toLowerCase()
@@ -64,6 +75,11 @@ export async function isolatedWorker(c, p, a, register) {
     // Recheck before registering or logging a worker. Keep registration and
     // delegation synchronous so another turn cannot intervene.
     try {
+      if (!register && a.accountId)
+        check(
+          connection === c.connectionFor(a),
+          'The Codex connection changed while preparing this checkout.',
+        )
       return register ? register(worktree) : registerWorker(c, p, a, worktree, true)
     } catch (error) {
       if (p.workers.some((w) => w.cwd === worktree.cwd)) throw error
@@ -86,7 +102,8 @@ export async function isolatedWorker(c, p, a, register) {
 }
 
 export async function addWorker(c, p, a) {
-  const fields = workerFields(p, a, c.modelCatalog())
+  const accountId = validateWorkerAccount(c, p, a)
+  const fields = { ...workerFields(p, a, c.modelCatalog({ accountId })), accountId }
   check(!c.preparing.get(p)?.has(fields.name.toLowerCase()), 'This worktree is already being prepared')
   check(!a.fork || !a.importId, 'Choose either fork or import')
   if (a.forkPoint !== undefined) return forkAtReply(c, p, a, fields)
@@ -96,42 +113,56 @@ export async function addWorker(c, p, a) {
   if (a.fork) {
     const src = owner(p, a.fork)
     check(!src.archived, 'Restore the source thread first')
+    const connection = c.connectionFor(src)
+    const threadId = src.codex
+    const current = () =>
+      check(
+        connection === c.connectionFor(src) &&
+          p.workers.includes(src) &&
+          src.codex === threadId &&
+          !src.archived &&
+          !c.archiving.has(src) &&
+          validateWorkerAccount(c, p, a) === accountId,
+        'The Codex connection changed while forking this thread.',
+      )
     extra = { chat: structuredClone(src.chat), imported: src.imported, cwd: src.cwd, branch: src.branch }
     if (src.cwd) await verifyCheckout(src.cwd)
-    if (src.codex) {
-      const connection = c.connection
+    current()
+    if (threadId) {
       const response = await c.client.rpc('thread/fork', {
-        threadId: src.codex,
+        threadId,
         ...options(checkout(p, src)),
         model: c.config(p, fields).model,
         excludeTurns: true,
         deferGoalContinuation: true,
       })
-      check(connection === c.connection, 'The Codex connection changed while forking this thread.')
+      current()
       const { thread } = response
       check(thread?.id && !c.find(thread.id).w, 'Codex did not return a distinct thread.')
+      checkThreadAccount(c, accountId, thread.id)
       c.threadActivity.confirm(thread)
       c.planning.capture(thread.id, response)
       extra.codex = thread.id
       if (src.managedDelegation) extra.managedDelegation = true
       await c.client.rpc('thread/name/set', { threadId: thread.id, name: a.name })
-      check(connection === c.connection, 'The Codex connection changed while forking this thread.')
+      current()
     }
   }
   if (a.importId) {
     check(!p.demo, 'Open a local repository to import threads')
     check(!c.find(a.importId).w, 'This Codex thread has already been added')
-    const connection = c.connection
+    const connection = c.connectionFor(fields)
+    const scoped = c.transport()
     const prior = c.threadActivity.marker(a.importId)
-    const { thread } = await c.client.rpc('thread/read', { threadId: a.importId, includeTurns: false })
+    const { thread } = await scoped.rpc('thread/read', { threadId: a.importId, includeTurns: false })
     check(
       thread.id === a.importId && realpathSync(thread.cwd) === p.cwd,
       'Thread is outside the current project',
     )
-    check(connection === c.connection, 'Codex reconnected. Review available threads again.')
+    check(connection === c.connectionFor(fields), 'Codex reconnected. Review available threads again.')
     c.threadActivity.confirm(thread, prior)
-    const turns = await c.client.history(thread.id)
-    check(connection === c.connection, 'Codex reconnected. Review available threads again.')
+    const turns = await scoped.history(thread.id)
+    check(connection === c.connectionFor(fields), 'Codex reconnected. Review available threads again.')
     // A notLoaded thread may have stale crash history. The next bind must
     // still acquire the writer lock and check the actual resumed status.
     if (thread.status?.type !== 'notLoaded') c.threadActivity.history(thread.id, turns)
@@ -151,7 +182,8 @@ export async function addWorker(c, p, a) {
 // which both started and finished before history arrived.
 const refreshes = new WeakMap()
 export async function syncThread(c, p, w) {
-  const { connection } = c
+  const accountId = workerAccount(c, w)
+  const connection = c.connectionFor(w)
   const { chat, codex, archived } = w
   const length = chat.length
   const token = Symbol()
@@ -159,7 +191,8 @@ export async function syncThread(c, p, w) {
   const turns = await c.client.history(codex)
   if (
     refreshes.get(w) !== token ||
-    c.connection !== connection ||
+    c.connectionFor(w) !== connection ||
+    (w.accountId ?? 'default') !== accountId ||
     w.codex !== codex ||
     w.archived !== archived ||
     w.run ||
@@ -196,13 +229,17 @@ export function previewText(text, limit) {
 
 export async function listThreads(c, p) {
   if (p.demo) return []
-  const { connection, client } = c
+  const { client } = c
+  const connection = c.connectionFor()
+  const scoped = c.transport()
   const { cwd } = p
   check(typeof cwd === 'string' && cwd.trim(), 'Open a repository to discover Codex threads.')
+  const ready = () => scoped.online !== false && scoped.signedIn !== false
+  check(ready(), 'Connect the default Codex account to discover threads.')
   const choices = new Map()
   const pages = codexPages(async (cursor) => {
     try {
-      return await client.rpc('thread/list', {
+      return await scoped.rpc('thread/list', {
         cwd,
         limit: 100,
         cursor,
@@ -216,15 +253,22 @@ export async function listThreads(c, p) {
   })
   for await (const rows of pages) {
     check(
-      connection === c.connection &&
+      connection === c.connectionFor() &&
         client === c.client &&
+        ready() &&
         p.cwd === cwd &&
         !p.demo &&
         c.projects.includes(p),
       'The checkout or connection changed. Review available threads again.',
     )
     for (const row of rows) {
-      if (row?.cwd !== cwd || !codexId(row.id) || choices.has(row.id)) continue
+      if (
+        row?.cwd !== cwd ||
+        !codexId(row.id) ||
+        choices.has(row.id) ||
+        !belongsTo(client, row.id, 'default')
+      )
+        continue
       const updatedAt = codexTime(row.updatedAt)
       choices.set(row.id, {
         id: row.id,

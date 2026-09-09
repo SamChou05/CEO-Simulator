@@ -80,13 +80,10 @@ function noPendingWork(c, p, w, t, attempt, cwd) {
 // No historical run, checkout or current assignment is inferred from text.
 export function recoveryScope(c, p, a) {
   requireRecovery(!p.demo && c.projects.includes(p) && one(c.projects, a.project) === p, changed)
-  requireRecovery(
-    c.client.online && c.client.signedIn,
-    'Reconnect and sign in to Codex before checking the original result.',
-  )
   requireRecovery(!c.runtimeWrites.hold(p), 'Save pending workspace activity before checking this result.')
   const t = one(p.tasks, a.task)
   const w = one(p.workers, a.worker)
+  requireRecovery(c.connected(w), 'Reconnect and sign in to Codex before checking the original result.')
   const attempt = one(t.attempts || [], a.attempt)
   const binding = attempt.recovery
   const cwd = w.cwd || p.cwd
@@ -171,7 +168,7 @@ export function recoveryScope(c, p, a) {
   )
   noPendingWork(c, p, w, t, attempt, cwd)
   const before = cleanCheckout(attempt.before)
-  return { t, w, attempt, hold, cwd, before, thread: binding.thread, connection: c.connection }
+  return { t, w, attempt, hold, cwd, before, thread: binding.thread, connection: c.connectionFor(w) }
 }
 
 // Sync can already have inserted the final reply. Only its exact provider ID

@@ -21,7 +21,8 @@ import { Avatar } from '../Avatar'
 import { by as byId } from '../model'
 import { uniqueById } from '../records'
 import type { Panel, Worker } from '../types'
-import { usePanel } from './context'
+import { Context, usePanel } from './context'
+import { AccountSelect, workerAccount } from './AccountSelect'
 import { submit, value, Head, Footer, Missing } from './Panel'
 import { RolePicker, roleSettings } from './RolePicker'
 import { ProfileChanges, type Profile } from './ProfileChanges'
@@ -38,11 +39,13 @@ type Draft = Profile & {
 function AgentSettings({
   source,
   allowCheckout,
+  accountDefault,
   draft,
   change,
 }: {
   source?: Pick<Worker, 'cwd' | 'branch'>
   allowCheckout: boolean
+  accountDefault?: boolean
   draft: Draft
   change: (patch: Partial<Draft>) => void
 }) {
@@ -108,7 +111,10 @@ function AgentSettings({
                   value={model}
                   onChange={(e) => change({ model: e.target.value, effort: '' })}
                 >
-                  <option value="">Project default{defaultId ? ' · ' + defaultId : ''}</option>
+                  <option value="">
+                    {accountDefault ? 'Account default' : 'Project default'}
+                    {defaultId ? ' · ' + defaultId : ''}
+                  </option>
                   {model && !models.some((m) => m.id === model) && (
                     <option value={model}>{model} · saved</option>
                   )}
@@ -170,9 +176,36 @@ type ForkRetry = { selection: NonNullable<Panel['replyFork']>; draft: Draft; att
 const retries = new WeakMap<Panel, ForkRetry>()
 
 export function WorkerForm() {
-  const { p, panel, parentPanel, run, open, close, busy, snapshot, foreground } = usePanel()
+  const scope = usePanel()
+  const { p, panel, snapshot } = scope
   const w = byId(p, panel.id),
     fork = byId(p, panel.worker)
+  const [choice, choose] = useState('default')
+  const [importing, setImporting] = useState(!!panel.importThread)
+  const account = workerAccount(scope, importing ? 'default' : ((w || fork)?.accountId ?? choice))
+  // Import always reads from the primary connection, including the first
+  // click while the Create tab is showing a different account.
+  const primary = snapshot?.accounts?.find((a) => a.id === 'default') ?? snapshot
+  const offline = !!p.activityStale || primary?.online === false || primary?.signedIn === false
+  return (
+    <Context.Provider value={account?.context ?? scope}>
+      <WorkerFields {...{ w, fork, account, choose, importing, setImporting, offline }} />
+    </Context.Provider>
+  )
+}
+
+type WorkerFieldsProps = {
+  w?: Worker
+  fork?: Worker
+  account: ReturnType<typeof workerAccount>
+  choose: (id: string) => void
+  importing: boolean
+  setImporting: (value: boolean) => void
+  offline: boolean
+}
+
+function WorkerFields({ w, fork, account, choose, importing, setImporting, offline }: WorkerFieldsProps) {
+  const { p, panel, parentPanel, run, open, close, busy, snapshot, foreground } = usePanel()
   const reply = useReplyFork(fork)
   const { selection } = reply
   const forking = !!panel.worker
@@ -181,7 +214,6 @@ export function WorkerForm() {
   const [discovery] = useState(() => panel.importThread && { ...panel.importThread })
   const requested = useRef(false)
   const prefillName = useRef(false)
-  const [importing, setImporting] = useState(!!discovery)
   const [listing, setListing] = useState<ThreadListing>()
   const [importId, setImportId] = useState<string | null>('')
   const [picking, setPicking] = useState(false)
@@ -255,12 +287,18 @@ export function WorkerForm() {
     update((prev) => ({ ...prev, ...patch }))
   }
   const creating = !panel.id && !panel.worker && !importing
-  const settings = roleSettings(draft, p, snapshot)
-  const unavailable = creating && !!settings.warning && !!(draft.fromPreset || draft.model || draft.effort)
+  const settings = roleSettings(draft, p, snapshot, account?.useAccountDefault)
+  const unavailable =
+    creating && !account?.problem && !!settings.warning && !!(draft.fromPreset || draft.model || draft.effort)
   const changingLead = lead || !!w?.lead
   const leadChanged = changingLead && (currentLead?.id ?? null) !== expectedLeadId
   const blocked =
-    profileBlocked || leadChanged || delegationChanged || unavailable || (!!selection && !reply.point)
+    profileBlocked ||
+    leadChanged ||
+    delegationChanged ||
+    unavailable ||
+    (!!selection && !reply.point) ||
+    (!w && !!account?.problem)
   const currentCount = p.workers.filter((x) => !x.archived).length + (w ? 0 : 1)
   const extra = Math.max((p.workerLimit || 0) - currentCount, 0)
 
@@ -271,7 +309,6 @@ export function WorkerForm() {
       for (const worker of project.workers) if (worker.codex) owned.add(worker.codex)
     }
   }
-  const offline = !!p.activityStale || snapshot?.online === false || snapshot?.signedIn === false
   const sameCheckout = listing && listing.cwd === p.cwd && !p.demo
   const items =
     sameCheckout && !offline && listing.items
@@ -330,6 +367,7 @@ export function WorkerForm() {
   })
   function save(fields: FormData) {
     if (busy || blocked || invalidDiscovery) return
+    if (creating && account && fields.get('accountId') !== account.id) return
     if (
       importing &&
       (!canImport || fields.get('importId') !== selected.id || !workerName.trim() || !value(fields, 'role'))
@@ -358,6 +396,7 @@ export function WorkerForm() {
     else {
       const payload = {
         ...data,
+        ...(creating && account && account.id !== 'default' && { accountId: account.id }),
         fork: fork?.id,
         ...(reply.point && { forkPoint: reply.point }),
         importId: importing ? selected?.id : undefined,
@@ -396,6 +435,7 @@ export function WorkerForm() {
     return (
       <RolePicker
         draft={draft}
+        accountDefault={account?.useAccountDefault}
         back={() => setPicking(false)}
         apply={(values) => {
           change({ ...values, fromPreset: true })
@@ -463,6 +503,16 @@ export function WorkerForm() {
                 Import from Codex
               </button>
             </div>
+          )}
+          {account && (
+            <AccountSelect
+              account={account}
+              mode={w ? 'edit' : forking ? 'fork' : importing ? 'import' : 'create'}
+              choose={(id) => {
+                choose(id)
+                change({ model: '', effort: '' })
+              }}
+            />
           )}
           {importing && (
             <div className="rd-stack rd-tight">
@@ -665,6 +715,7 @@ export function WorkerForm() {
           </div>
           <AgentSettings
             source={selection || source}
+            accountDefault={account?.useAccountDefault}
             draft={draft}
             change={change}
             allowCheckout={creating && !panel.file && panel.evidenceKind !== 'review'}

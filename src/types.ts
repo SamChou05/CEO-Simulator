@@ -3,6 +3,7 @@ export type Status =
 export type TurnSettings = { model?: string; effort?: string }
 export type WorkerGoal = import('../server/worker-goals.mjs').WorkerGoal
 export type Worker = {
+  accountId?: string
   forkPoint?: { worker: string; turn: string; item: string; digest: string; at: number }
   profileRevision?: number
   missionVersion?: string
@@ -59,6 +60,7 @@ export type Revision = {
 export type GitHubRef = { repo: string; kind: 'issue' | 'pr'; number: number }
 export type DecisionRef = { id: string; revision: number }
 export type Attempt = {
+  accountId?: string
   recoveredAt?: number
   recoveredItem?: string
   meter?: {
@@ -298,7 +300,17 @@ export type WorkspaceCapacity = {
   occupied: number
   connecting: number
 }
+export type Account = {
+  id: string
+  name: string
+  provider: 'codex'
+  online: boolean
+  signedIn: boolean
+  models?: Snapshot['models']
+  defaultModel?: string
+}
 export type Snapshot = {
+  accounts?: Account[]
   workspaceCapacity?: WorkspaceCapacity
   online: boolean
   signedIn?: boolean

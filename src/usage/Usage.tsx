@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, ArrowUpDown, ChartNoAxesColumn, ChevronRight, X } from 'lucide-react'
 import { Avatar } from '../Avatar'
+import { accountUsage } from '../../server/accounts/usage.mjs'
 import type { MissionProject } from '../missions/plan'
 import type { DetailProps, Project } from '../types'
 import { LimitForm, type Limits } from './Limits'
@@ -9,7 +10,7 @@ import Waits from './Waits'
 import { MissionBudgets } from './MissionBudgets'
 import { projectRuns, TurnSources } from './TurnSources'
 import { budgetProgress } from './progress.mjs'
-import Quota from './Quota'
+import AccountUsage from './AccountUsage'
 import ModelUsage from './ModelUsage'
 import './usage.css'
 
@@ -78,7 +79,7 @@ function duration(ms: number) {
     : Math.floor(minutes / 60) + 'h ' + (minutes % 60) + 'm'
 }
 
-function Agents({ p, open, usage }: TableProps) {
+function Agents({ p, open, usage, labels }: TableProps & { labels?: Map<string, string> }) {
   const [now, setNow] = useState(Date.now)
   type Column = 'turns' | 'tokens'
   const [sort, setSort] = useState<{ by: Column; ascending: boolean }>({ by: 'turns', ascending: false })
@@ -140,6 +141,11 @@ function Agents({ p, open, usage }: TableProps) {
                     <Avatar skin={w?.skin} size={23} />
                     <span title={w?.name}>
                       {w?.name ?? 'Unknown agent'}
+                      {labels && (
+                        <small className="usage-account-label" title={labels.get(worker)}>
+                          {labels.get(worker)}
+                        </small>
+                      )}
                       {active && <small className="usage-live">Active</small>}
                       {w?.archived && <small>Archived</small>}
                     </span>
@@ -204,8 +210,13 @@ export default function Usage({ p, act, open, close, snapshot, panel }: DetailPr
   const budgets = view === 'Task budgets'
   const { missions, usage: ledger } = p as MissionProject & { usage?: UsageSnapshot }
   const runs = useMemo(() => projectRuns(missions), [missions])
+  const accounts = useMemo(
+    () => (!p.demo && ledger ? accountUsage(p.workers, ledger.workers, snapshot?.accounts) : undefined),
+    [p.demo, p.workers, ledger, snapshot?.accounts],
+  )
   const usage = ledger && {
     ...ledger,
+    workers: accounts?.meters ?? ledger.workers,
     missions: ledger.missions?.map((m) => ({ ...m, goal: runs.byId.get(m.id)?.name ?? m.goal })),
   }
   const rows = usage ? budgetProgress(p, usage) : []
@@ -302,11 +313,7 @@ export default function Usage({ p, act, open, close, snapshot, panel }: DetailPr
               />
             )}
             {!p.demo && (
-              <Quota
-                key={`${p.id}:${snapshot?.online}:${snapshot?.signedIn}`}
-                snapshot={snapshot}
-                act={act}
-              />
+              <AccountUsage key={'accounts:' + p.id} data={accounts} snapshot={snapshot} act={act} />
             )}
             <ModelUsage key={p.id} p={p} open={open} />
             <div className="usage-switch">
@@ -331,7 +338,7 @@ export default function Usage({ p, act, open, close, snapshot, panel }: DetailPr
             ) : view === 'Turn sources' ? (
               <TurnSources runs={runs} roots={usage.roots} turns={turns} open={open} />
             ) : (
-              <Agents p={p} open={open} usage={usage} />
+              <Agents p={p} open={open} usage={usage} labels={accounts?.labels} />
             )}
           </section>
           <LimitForm key={p.id} p={p} usage={usage} rows={rows} act={act} />

@@ -83,6 +83,7 @@ import {
   waiting,
 } from './scheduling.mjs'
 import { delegatedWait } from './delegation-scope.mjs'
+import { accountId, belongsTo, transport, catalogFor } from './accounts/routing.mjs'
 import { dispatchHead } from './queue-head.mjs'
 import { resolveTurnSettings } from './turn-settings.mjs'
 import {
@@ -182,6 +183,7 @@ export class Coordinator {
     this.threadActivity = new ThreadActivity()
     this.contextVersions = new WeakMap()
     this.connection = 0
+    this.accountConnections = new Map()
     this.planning = new Planning()
     this.inflight = new Map()
     this.worktreeRoot = worktreeRoot
@@ -217,13 +219,15 @@ export class Coordinator {
       this.changed()
       this.pumpAll()
     })
-    client.on('offline', (reason) => {
-      this.connectionError = reason
-      this.connection++
-      this.planning.clear()
-      this.loaded.clear()
-      this.threadActivity.clear()
-      this.recover(reason)
+    client.on('offline', (reason, id) => {
+      this.connectionError = client.online && id ? '' : reason
+      if (!id || id === 'default') this.connection++
+      else this.accountConnections.set(id, this.connectionFor({ accountId: id }) + 1)
+      const affected = (thread) => !id || belongsTo(client, thread, id)
+      this.planning.clear(affected)
+      for (const thread of this.loaded) if (affected(thread)) this.loaded.delete(thread)
+      this.threadActivity.clear(affected)
+      this.recover(reason, id)
       this.changed()
     })
     client.on('event', (pkt) => this.route(pkt))
@@ -251,15 +255,22 @@ export class Coordinator {
     this.changed()
     return p.id
   }
-  modelCatalog() {
-    return { models: this.client.models, defaultModel: this.client.accountDefault }
+  transport(worker) {
+    return transport(this.client, worker)
+  }
+  connectionFor(worker) {
+    const id = accountId(worker)
+    return id === 'default' ? this.connection : (this.accountConnections.get(id) ?? 0)
+  }
+  modelCatalog(worker) {
+    return catalogFor(this.client, worker)
+  }
+  connected(worker) {
+    const client = this.transport(worker)
+    return client.online && client.signedIn
   }
   workerAvailable(p, w) {
-    return (
-      (p.demo || (this.client.online && this.client.signedIn)) &&
-      !this.archiving.has(w) &&
-      !this.checks.busy(checkout(p, w))
-    )
+    return (p.demo || this.connected(w)) && !this.archiving.has(w) && !this.checks.busy(checkout(p, w))
   }
   snapshot() {
     const catalog = this.modelCatalog()
@@ -304,11 +315,15 @@ export class Coordinator {
   log(p, worker, kind, text, ref, detail, usage) {
     this.save(p, { id: id(), at: Date.now(), worker, kind, text, ref, detail, ...(usage && { usage }) })
   }
-  recover(why) {
-    this.requests.clear()
+  recover(why, account) {
+    const affected = (w) => !account || accountId(w) === account
+    for (const [key, live] of this.requests) if (affected(live.w)) this.requests.delete(key)
     for (const p of this.projects.filter((p) => !p.demo)) {
-      recoverSteers(this, p)
-      const stale = p.issues.filter((i) => !i.closed && i.request != null)
+      const workers = p.workers.filter(affected)
+      if (account && !workers.length) continue
+      const matches = (id) => !account || workers.some((w) => w.id === id)
+      recoverSteers(this, p, matches)
+      const stale = p.issues.filter((i) => !i.closed && i.request != null && matches(i.worker))
       for (const i of stale) i.closed = 'Expired'
       // Older records can have a finished turn with an unanswered provider
       // request. Prompt for review instead of rerunning or leaving it blocked.
@@ -331,7 +346,7 @@ export class Coordinator {
         this.activity(p, w.id, 'issue', review.title, review.id, review.reason)
       }
       if (stale.length) this.observe(p)
-      for (const w of p.workers) {
+      for (const w of workers) {
         // If a sender stopped before its question was submitted, keep a
         // single recovery decision on the sender, regardless of worker order.
         const reserved =
@@ -347,7 +362,7 @@ export class Coordinator {
         } else if (w.run) this.fail(p, w, why, 'interrupted')
       }
       this.repairReplies(p)
-      this.recoverDeliveries(p)
+      this.recoverDeliveries(p, matches)
       // A completed turn or a late steer receipt can be durable before all
       // of its inbox alerts. Restore only missing alerts, never the delivery.
       this.escalateUnanswered(p)
@@ -420,11 +435,11 @@ export class Coordinator {
     const events = replyEvents(p, candidates)
     if (events.length) this.observe(p, ...events)
   }
-  recoverDeliveries(p) {
+  recoverDeliveries(p, matches) {
     // A turn may finish before its steer acknowledgement. After disconnect
     // there is no live run left to fail, and retrying could deliver twice.
     for (const m of p.messages) {
-      if (m.state !== 'sent' || !m.attempt || m.dismissed) continue
+      if (m.state !== 'sent' || !m.attempt || m.dismissed || !matches(m.to)) continue
       const recipient = p.workers.find((w) => w.id === m.to)
       if (!recipient || recipient.run?.key === m.attempt) continue
       this.failedDelivery(
@@ -627,7 +642,7 @@ export class Coordinator {
         for (const note of sent(p, w.id).reverse()) if (!note.defer) this.received(p, w, note)
       }
       if (active(p, w.id)) continue
-      const head = dispatchHead(p, w, m, this.client.online && this.client.signedIn)
+      const head = dispatchHead(p, w, m, this.connected(w))
       if (!head) continue
       const { task: t, delivery, issue } = head
       if (issue) {
@@ -698,8 +713,7 @@ export class Coordinator {
       this.runtimeWrites.hold(p) ||
       p.paused ||
       w.queuePaused ||
-      !this.client.online ||
-      !this.client.signedIn ||
+      !this.connected(w) ||
       openIssue(p, w.id) ||
       messages.some((item) => item.dismissed || heldByStop(p, item))
     try {
@@ -749,6 +763,7 @@ export class Coordinator {
       // must agree even if preferences change before Codex confirms the turn.
       const { cwd: turnCwd, ...settings } = this.config(p, w)
       if (t?.decisionRefs?.length) attempt.decisionRefs = t.decisionRefs.map((ref) => ({ ...ref }))
+      if (w.accountId) attempt.accountId = w.accountId
       attempt.settings = Object.freeze(settings)
       r.settings = attempt.settings
       if (w.goal?.text) {
@@ -771,7 +786,7 @@ export class Coordinator {
       saveDispatch(this, p, w, { fresh, attempt, deferred })
       const pending = []
       this.accepting.set(r, pending)
-      const { turn } = await this.client.rpc('turn/start', {
+      const { turn } = await this.transport(w).rpc('turn/start', {
         threadId: w.codex,
         input: input(text),
         clientUserMessageId: r.key,
@@ -849,7 +864,7 @@ export class Coordinator {
   find(remote) {
     for (const p of this.projects) {
       const w = p.workers.find((w) => remote && w.codex === remote)
-      if (w) return { p, w }
+      if (w && belongsTo(this.client, remote, accountId(w))) return { p, w }
     }
     return {}
   }
@@ -976,7 +991,13 @@ export class Coordinator {
         // This request reserved a slot. Recheck the latest capacity, name
         // and prerequisite graph before committing either object.
         check(p.workers.filter((x) => !x.archived).length < p.workerLimit, 'No worker slot remains.')
-        return delegate(newWorker(p, fields, this.modelCatalog(), worktree), true)
+        return delegate(
+          newWorker(p, fields, this.modelCatalog(w), {
+            ...worktree,
+            ...(w.accountId && { accountId: w.accountId }),
+          }),
+          true,
+        )
       }
       return p.isolated && !p.demo ? isolatedWorker(this, p, fields, register) : register()
     }
@@ -1012,7 +1033,7 @@ export class Coordinator {
         live.turn === w.run?.turn &&
         !w.run.stop &&
         !w.run.finishing &&
-        this.client.online,
+        this.transport(w).online,
       'This request is no longer active. Review the current turn.',
     )
     this.client.answer(i.request, result)
@@ -1299,7 +1320,7 @@ export class Coordinator {
       for (const [request, live] of this.requests) {
         if (live.issue !== i) continue
         this.requests.delete(request)
-        if (w.run !== live.run || w.run.stop || w.run.finishing || !this.client.online) continue
+        if (w.run !== live.run || w.run.stop || w.run.finishing || !this.transport(w).online) continue
         try {
           this.client.answer(request, p.calls[i.op].response)
         } catch {
@@ -1623,6 +1644,10 @@ export class Coordinator {
           ? 'Reassignment preserves delegation settings. Edit the assignment separately.'
           : 'Set automatic delegation when creating or editing a lead assignment.',
       )
+    check(
+      !Object.hasOwn(a, 'accountId') || a.type === 'worker' || a.type === 'readQuota',
+      'Choose an account when creating a new agent or checking quota.',
+    )
     if (a.type === 'workspaceCapacity') return this.capacity.set(this, key, a)
     if (a.type === 'shareNote') return shareNote(this, a, key)
     if (a.type === 'sendResult') return sendResult(this, a)

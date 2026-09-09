@@ -1,0 +1,14 @@
+.rd .rd-checkout:has(> .rd-checkout-account) {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.rd .rd-checkout-account {
+  flex: 0 0 100%;
+}
+.rd .rd-checkout-account .rd-warn {
+  flex: none;
+}
+.rd .rd-checkout:has(details[open]) .rd-checkout-account .rd-ellipsis {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

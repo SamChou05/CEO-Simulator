@@ -1,9 +1,11 @@
-import { CircleAlert, Crown, GitBranch, MessageSquare, UsersRound } from 'lucide-react'
+import { createContext, useContext } from 'react'
+import { CircleAlert, Crown, GitBranch, MessageSquare, UserRound, UsersRound } from 'lucide-react'
 import { Avatar } from '../Avatar'
 import { workGate } from '../attention/workGate.mjs'
 import { missionWork, type MissionScope } from '../missions/scope'
 import { currentTask, priorityIssue, status, statuses } from '../model'
-import type { Panel, Project, Task, Worker } from '../types'
+import { uniqueById } from '../records'
+import type { Account, Panel, Project, Task, Worker } from '../types'
 import './map-card.css'
 
 type Props = {
@@ -14,6 +16,35 @@ type Props = {
   compact?: boolean
   onSelect: () => void
   open: (x: Panel) => void
+}
+
+// The graph, Files layer and inspector share the same account lookup. A
+// removed secondary account must never inherit the default connection.
+type AccountLabel = { name?: string; problem?: string }
+export const MapAccounts = createContext<((w: Worker) => AccountLabel) | undefined>(undefined)
+
+export function mapAccounts(p: Project, accounts: Account[] = []) {
+  if (
+    p.demo ||
+    (!accounts.some((a) => a.id !== 'default') &&
+      !p.workers.some((w) => !w.archived && w.accountId && w.accountId !== 'default'))
+  )
+    return
+  const records = new Map(uniqueById(accounts).map((a) => [a.id, a]))
+  return (w: Worker): AccountLabel => {
+    const id = w.accountId ?? 'default'
+    const account = records.get(id)
+    if (id === 'default' && !accounts.length) return { name: 'Default' }
+    if (!account) return { problem: 'Unavailable' }
+    return {
+      name: account.name,
+      problem: !account.online ? 'Offline' : !account.signedIn ? 'Signed out' : undefined,
+    }
+  }
+}
+
+export function accountText({ name, problem }: AccountLabel) {
+  return [name, problem].filter(Boolean).join(' · ')
 }
 
 // Forks can share the same worktree. A matching branch name alone says
@@ -39,6 +70,8 @@ function missionLabel(scope: MissionScope, w: Worker, task?: Task) {
 }
 
 export function MapCard({ p, w, scope, selected, compact, onSelect, open }: Props) {
+  const account = useContext(MapAccounts)?.(w)
+  const identity = account && 'Codex account · ' + accountText(account)
   const task = currentTask(p, w)
   const mission = scope && missionLabel(scope, w, task)
   const state = status(p, w)
@@ -56,7 +89,7 @@ export function MapCard({ p, w, scope, selected, compact, onSelect, open }: Prop
   const branch = (isolated ? w.branch : p.branch) || 'No branch'
   const sharing = group.length > 1 ? 'shared ×' + group.length : isolated ? 'isolated' : 'solo'
   const checkout = [branch, sharing, ...group.slice(1).map((peer) => peer.name)].join(' · ')
-  const details = [w.lead && 'Team lead', phase, issue?.title, mission, title, checkout]
+  const details = [w.lead && 'Team lead', phase, identity, issue?.title, mission, title, checkout]
     .filter(Boolean)
     .join(' · ')
   const conversation = 'Open ' + w.name + ' conversation'
@@ -91,6 +124,13 @@ export function MapCard({ p, w, scope, selected, compact, onSelect, open }: Prop
             </span>
           </span>
         </span>
+        {account && (
+          <span className="map-card-account" title={identity} data-warning={!!account.problem}>
+            <UserRound size={12} aria-hidden />
+            {account.name && <bdi>{account.name}</bdi>}
+            {account.problem && <span>{account.problem}</span>}
+          </span>
+        )}
         <span className="map-card-task" dir="auto">
           {mission && !compact && <b>{mission} · </b>}
           {title}

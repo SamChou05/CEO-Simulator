@@ -21,8 +21,8 @@ export async function resumeThread(client, threadId, config) {
 export class ThreadActivity {
   #active = new Map()
 
-  clear() {
-    this.#active.clear()
+  clear(matches = () => true) {
+    for (const id of this.#active.keys()) if (matches(id)) this.#active.delete(id)
   }
 
   observe({ method, params }) {

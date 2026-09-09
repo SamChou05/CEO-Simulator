@@ -6,6 +6,7 @@ import { dispatchBranches } from './git.mjs'
 import { registerWorker } from './profile-write.mjs'
 import { checkout } from './turn-context.mjs'
 import { check } from './validation.mjs'
+import { checkThreadAccount, workerAccount } from './worker-profiles.mjs'
 
 const stale =
   'The original reply changed or is unavailable. Sync the source thread and choose a completed reply again.'
@@ -121,10 +122,13 @@ export async function forkAtReply(c, p, a, fields) {
   const text = sourceReply(p, source, item)
   check(createHash('sha256').update(JSON.stringify(text)).digest('hex') === digest, stale)
   const cwd = checkout(p, source)
-  const connection = c.connection
+  const connection = c.connectionFor(source)
+  const account = c.transport(source)
   const current = () => {
     check(
-      c.client.online && connection === c.connection,
+      account.online &&
+        connection === c.connectionFor(source) &&
+        workerAccount(c, source) === fields.accountId,
       'The Codex connection changed. Reconnect and review the source thread.',
     )
     check(!c.runtimeWrites.hold(p), 'Resolve the storage warning before forking a thread.')
@@ -170,6 +174,7 @@ export async function forkAtReply(c, p, a, fields) {
       identifier(child?.id) && child.id !== threadId && !c.find(child.id).w && response.cwd === cwd,
       mismatch,
     )
+    checkThreadAccount(c, fields.accountId, child.id)
     metadata(child, child.id, cwd, threadId)
     check(isDeepStrictEqual(child.turns, expected), mismatch)
     await c.client.rpc('thread/name/set', { threadId: child.id, name: fields.name })
