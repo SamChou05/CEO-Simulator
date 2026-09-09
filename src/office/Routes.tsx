@@ -1,4 +1,3 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowRightLeft,
   CalendarClock,
@@ -15,6 +14,7 @@ import {
 import type { Panel, Project } from '../types'
 import type { Pair } from './connections'
 import type { routeLayout } from './layout'
+import { flightMs, useTraffic } from './traffic'
 import './receipts.css'
 
 const colors = { message: '#8163d6', handoff: '#209e96', dependency: '#ac7944', delegation: '#4977c8' }
@@ -34,41 +34,37 @@ const receipts = {
 type Paths = ReturnType<typeof routeLayout>
 type Open = (panel: Panel) => void
 
-// Compare snapshots, not mounted icons. Switching layers, projects or focus
-// must not replay old traffic. A CSS motion path starts at insertion time.
-export function useTraffic(p: Project, motion: boolean, paths: Pair[]) {
-  const seen = useRef<Set<string> | null>(null)
-  const [traffic, setTraffic] = useState(new Set<string>())
-  const keys = useMemo(
-    () =>
-      new Set([
-        // A send may wait indefinitely, even with an attempt reserved during
-        // bind. Only the coordinator's receipt confirms delivery.
-        ...p.messages
-          .filter((m) => m.state === 'received' && !m.dismissed && !m.failed)
-          .map((m) => 'message:' + m.id),
-        ...p.tasks.map((t) => 'delegation:' + t.id),
-      ]),
-    [p.messages, p.tasks],
+// A single path can represent messages travelling in both directions.
+// Reverse both the motion and the arrow when the leading link points back.
+export function TrafficMarker({
+  links,
+  path,
+  traffic,
+}: {
+  links: Pair['links']
+  path: string
+  traffic: ReturnType<typeof useTraffic>
+}) {
+  if (!traffic.size) return null
+  const link = links.find((l) => traffic.has(l.key))
+  if (!link) return null
+  const forward = link.a === links[0].a
+  return (
+    <circle
+      key={traffic.get(link.key)?.event}
+      className="office-traffic"
+      r={10}
+      fill={colors[link.kind]}
+      style={{
+        offsetPath: 'path("' + path + '")',
+        offsetRotate: forward ? 'auto' : 'reverse',
+        animationDirection: forward ? 'normal' : 'reverse',
+        animationDuration: flightMs + 'ms',
+      }}
+    />
   )
-  useLayoutEffect(() => {
-    const previous = seen.current
-    seen.current = keys
-    if (!previous || (previous === keys && !traffic.size)) return
-    const live = motion && !p.demo && !matchMedia('(prefers-reduced-motion: reduce)').matches
-    const visible = new Set(live ? paths.flatMap(({ links }) => links.map((l) => l.key)) : [])
-    const next = new Set([...visible].filter((k) => keys.has(k) && !previous.has(k)))
-    if (next.size) setTraffic(next)
-    else if (traffic.size && [...traffic].some((k) => !visible.has(k) || !keys.has(k)))
-      setTraffic(new Set([...traffic].filter((k) => visible.has(k) && keys.has(k))))
-  })
-  useLayoutEffect(() => {
-    if (!traffic.size) return
-    const timer = setTimeout(() => setTraffic(new Set()), 950)
-    return () => clearTimeout(timer)
-  }, [traffic])
-  return traffic
 }
+
 type RouteProps = {
   paths: Paths
   p: Project
@@ -88,7 +84,6 @@ export function Routes({ paths, p, motion, dark, focus, open, choose }: RoutePro
           const { route, badge, links } = pair
           const [first] = links
           const { kind } = first
-          const moving = motion && links.find((l) => traffic.has(l.key))
           const stem = badge && (route.vertical ? badge.x !== route.x : badge.y !== route.y)
           return (
             <g key={pair.key} opacity={faded(pair) ? 0.25 : 1}>
@@ -109,18 +104,7 @@ export function Routes({ paths, p, motion, dark, focus, open, choose }: RoutePro
                   strokeWidth={1.5}
                 />
               )}
-              {moving && (
-                <circle
-                  key={moving.key}
-                  className="office-traffic"
-                  r={5}
-                  fill={colors[moving.kind]}
-                  style={{
-                    offsetPath: 'path("' + route.d + '")',
-                    animationDirection: moving.a === first.a ? 'normal' : 'reverse',
-                  }}
-                />
-              )}
+              {motion && <TrafficMarker links={links} path={route.d} traffic={traffic} />}
             </g>
           )
         })}

@@ -1,0 +1,41 @@
+.rd .rd-move-review {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+  padding: 11px 12px;
+  border: 1px solid var(--rd-line);
+  border-radius: 9px;
+  background: var(--surface);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.rd .rd-move-review h4 {
+  margin: 0;
+  color: var(--active);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.rd .rd-move-review dl {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+  padding-block: 2px 8px;
+  border-bottom: 1px solid var(--rd-line);
+}
+.rd .rd-move-review dl > div {
+  display: grid;
+  grid-template-columns: 37px minmax(0, 1fr);
+  gap: 6px;
+}
+.rd .rd-move-review dt {
+  color: var(--rd-muted);
+}
+.rd .rd-move-review dd {
+  margin: 0;
+}
+.rd .rd-move-review code {
+  font-size: 11.5px;
+}
+.rd .rd-move-review button {
+  justify-self: start;
+}

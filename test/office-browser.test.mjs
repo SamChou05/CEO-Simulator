@@ -145,6 +145,105 @@ async function fixture(t, options = {}) {
   return { page, render, errors }
 }
 
+// Match Coordinator.received, including the live recipient turn. The stored
+// state alone is also present on old receipts.
+function confirmDelivery(p, m) {
+  const at = Date.now()
+  const key = m.attempt || 'turn-' + m.id
+  p.workers.find((w) => w.id === m.to).run = { key, turn: 'confirmed', delivery: m.id }
+  Object.assign(m, { state: 'received', receivedAt: at, attempt: key })
+  p.events.unshift({ id: 'received-' + m.id + key, at, kind: 'message', worker: m.to, ref: m.id })
+}
+
+test('Office desks lead with current work and keep the agent visible across preferences and Fit', async (t) => {
+  const app = await fixture(t, { offline: true, viewport: { width: 940, height: 760 } })
+  if (!app) return
+  const { page, render, errors } = app
+  const p = project('labels', 15)
+  const lead = p.workers[0]
+  const desk = page.getByRole('button', { name: 'Open Atlas · Engineer', exact: true })
+  const headline = desk.locator('.desk-headline')
+  const name = desk.locator('.desk-owner > span')
+  async function labels(mode) {
+    await page.evaluate((labels) => {
+      localStorage.setItem('relay:prefs', JSON.stringify({ labels, theme: 'dark' }))
+      window.dispatchEvent(new StorageEvent('storage', { key: 'relay:prefs' }))
+    }, mode)
+    await render(p)
+  }
+
+  p.tasks.push({ id: 'now', worker: lead.id, title: 'Fix pricing', status: 'working', deps: [] })
+  p.tasks[0].status = 'queued'
+  lead.run = { task: 'now', turn: 'active' }
+  await render(p)
+  assert.equal(await headline.innerText(), 'Fix pricing')
+  assert.equal(await name.innerText(), 'Atlas')
+  assert.equal(await page.locator('.desk-headline').nth(5).innerText(), 'Engineer')
+  await labels('role')
+  assert.equal(await headline.innerText(), 'Engineer')
+  assert.match(await desk.getAttribute('aria-description'), /Fix pricing/)
+  await labels('both')
+  assert.equal(await headline.innerText(), 'Fix pricing')
+  assert.equal(await desk.locator('small').innerText(), 'Engineer')
+  assert.equal(await name.innerText(), 'Atlas')
+  lead.run = { delivery: 'note', turn: 'standalone' }
+  await render(p)
+  assert.equal(await headline.innerText(), 'Reviewing message')
+  delete lead.run
+  p.tasks.pop()
+  const title = 'Review the checkout and coordinate all pending changes'
+  p.tasks[0].title = title
+  p.tasks[0].status = 'interrupted'
+  lead.queuePaused = true
+  // The pause, unread, and team lead icons can all share a narrow name row.
+  await page.evaluate(
+    ([project, worker]) => {
+      const key = 'relay:reply:v1:' + JSON.stringify([project, worker])
+      localStorage.setItem(key, JSON.stringify({ ref: 'last', at: 10, unread: true }))
+    },
+    [p.id, lead.id],
+  )
+  await labels('task')
+  assert.equal(await desk.locator('.reply-marker').count(), 1)
+  for (const [width, height] of [
+    [320, 597],
+    [390, 783],
+    [600, 597],
+    [924, 833],
+  ]) {
+    await page.setViewportSize({ width, height })
+    await render(p)
+    assert.equal(await headline.innerText(), title)
+    assert.ok((await desk.getAttribute('title')).includes(title))
+    assert.equal(await name.innerText(), 'Atlas')
+    assert.ok(await name.evaluate((el) => el.scrollWidth <= el.clientWidth), 'Name clipped at ' + width)
+    const valid = await page.locator('.worker-tag').evaluateAll((tags) =>
+      tags.every((tag) => {
+        const label = tag.querySelector('.desk-headline')
+        const identity = tag.querySelector('.desk-owner > span')
+        const pill = tag.querySelector('.pill')
+        const box = tag.getBoundingClientRect()
+        const a = label.getBoundingClientRect()
+        const b = identity.getBoundingClientRect()
+        return (
+          a.top >= box.top &&
+          a.height >= 13 &&
+          a.bottom <= b.top &&
+          b.width > 0 &&
+          b.bottom <= box.bottom &&
+          pill.getBoundingClientRect().bottom <= box.bottom &&
+          Number(getComputedStyle(label).fontWeight) > Number(getComputedStyle(identity).fontWeight) &&
+          getComputedStyle(label).textOverflow === 'ellipsis'
+        )
+      }),
+    )
+    assert.ok(valid, 'Desk labels at ' + width + 'px')
+  }
+  await desk.press('Enter')
+  assert.deepEqual(await page.evaluate(() => window.actions), [[p.id, { kind: 'thread', id: lead.id }]])
+  assert.deepEqual(errors, [])
+})
+
 test(
   'dense Office keeps connection targets, waiting reasons and desk labels accessible at both viewport sizes',
   { timeout: 30000 },
@@ -268,14 +367,15 @@ test(
     await render(p)
     const marker = page.locator('.office-traffic')
     assert.equal(await marker.count(), 0)
-    p.messages[0].state = 'received'
+    confirmDelivery(p, p.messages[0])
     await render(p)
     const distance = await marker.evaluate((el) => {
       const animation = el.getAnimations()[0]
+      const duration = animation.effect.getTiming().duration
       animation.pause()
-      animation.currentTime = 50
+      animation.currentTime = duration * 0.1
       const a = el.getBoundingClientRect()
-      animation.currentTime = 650
+      animation.currentTime = duration * 0.9
       const b = el.getBoundingClientRect()
       return Math.hypot(a.x - b.x, a.y - b.y)
     })
@@ -292,6 +392,7 @@ test(
       state: 'received',
       text: 'New build',
     })
+    confirmDelivery(p, p.messages[0])
     await render(p)
     assert.equal(await marker.count(), 0)
     const box = await page.locator('.select-agent').first().boundingBox()
@@ -357,8 +458,7 @@ test(
     await render(p)
     await button(/Message · Sent · Check schema/).waitFor()
     assert.equal(await traffic.count(), 0)
-    saved.state = 'received'
-    p.events.unshift({ id: 'received', worker: saved.to, kind: 'message', ref: saved.id })
+    confirmDelivery(p, saved)
     await render(p)
     await button(/Message · Received · Check schema/).waitFor()
     assert.equal(await traffic.count(), 1)
@@ -373,7 +473,7 @@ test(
 
     // Reservations, failures and already delivered notes retain the original defer flag.
     p.messages.push(
-      { ...saved, id: 'reserved', text: 'Reserved', state: 'sent' },
+      { ...saved, id: 'reserved', text: 'Reserved', state: 'sent', receivedAt: undefined },
       { ...saved, id: 'read', text: 'Read', state: 'received' },
       { ...saved, id: 'failed', text: 'Stopped', state: 'sent', attempt: undefined, failed: true },
     )
@@ -408,7 +508,7 @@ test(
       iris = p.workers[4],
       willow = p.workers[2]
     atlas.run = { task: 't0', turn: 'active' }
-    iris.run = { turn: 'standalone' }
+    iris.run = { turn: 'standalone', delivery: 'incoming' }
     willow.run = { task: 't2', turn: 'awaiting' }
     p.tasks[2].status = 'blocked'
     p.workers[5].archived = true
@@ -974,7 +1074,7 @@ test('Office receipts update without animating a queued, failed or hidden send',
   m.attempt = 'turn'
   await read('sent', 'Sent')
   assert.equal(await traffic.count(), 0)
-  m.state = 'received'
+  confirmDelivery(p, m)
   await read('received', 'Received')
   assert.equal(await traffic.count(), 1)
   m.failed = true
@@ -993,7 +1093,7 @@ test('Office receipts update without animating a queued, failed or hidden send',
   m.state = 'sent'
   m.attempt = 'retry'
   await render(p)
-  m.state = 'received'
+  confirmDelivery(p, m)
   await render(p)
   assert.equal(await route.count(), 0)
   await layer.click()
@@ -1145,8 +1245,7 @@ test('paused questions, replies and retries stay still through bind and unconfir
     p.workers[1].run.settings = {}
     await render(p)
     assert.equal(await traffic.count(), 0)
-    m.state = 'received'
-    m.receivedAt = Date.now()
+    confirmDelivery(p, m)
     await render(p)
     assert.equal(await traffic.count(), 1)
     m.state = 'acted'
@@ -1486,7 +1585,7 @@ test('Office tracing follows hidden layers and fresh receipts, including a last-
   assert.equal(await routes.count(), 0)
   assert.match(await bar.innerText(), /0 open shown/)
   await bar.getByRole('button', { name: /connection layers hidden/ }).waitFor()
-  note.state = 'received'
+  confirmDelivery(p, note)
   await render(p)
   assert.equal(await traffic.count(), 0)
   await handoffs.tap()
@@ -1499,9 +1598,11 @@ test('Office tracing follows hidden layers and fresh receipts, including a last-
   assert.match(await bar.innerText(), /0 open shown/)
   const other = { ...note, id: 'other', from: 'w4', state: 'received' }
   p.messages.push(other)
+  confirmDelivery(p, other)
   await render(p)
   assert.equal(await traffic.count(), 0)
   p.messages.push({ ...note, id: 'new', to: 'w12', state: 'received', text: 'Completed patch' })
+  confirmDelivery(p, p.messages.at(-1))
   await render(p)
   assert.equal(await traffic.count(), 1)
   assert.equal(await routes.count(), 1)

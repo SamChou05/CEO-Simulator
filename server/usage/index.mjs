@@ -1,7 +1,7 @@
 import { charge, ledger, limitsOf, runCharge, turnSlots, usageWaits, workerKey } from './budget.mjs'
 import { missionSnapshot } from './missions.mjs'
 import { recordTokens, tokenSummary } from './telemetry.mjs'
-import { ambiguousTurn, attemptEnded, attemptTokens, bindAttempt } from './attempt.mjs'
+import { ambiguousTurn, attemptEnded, attemptTokens, bindAttempt, interruptedWorkers } from './attempt.mjs'
 
 export { canStartTurn, tagUsageMessage, usageAction, usageGate } from './budget.mjs'
 export { hasUsageLimits } from './missions.mjs'
@@ -64,6 +64,7 @@ export function usageEnded(p, w, now = Date.now()) {
 
 export function usageSnapshot(p) {
   const slots = turnSlots(p)
+  const interrupted = interruptedWorkers(p)
   return {
     since: p.usage?.since,
     limits: { ...limitsOf(p) },
@@ -78,7 +79,7 @@ export function usageSnapshot(p) {
         turns: worker?.turns ?? 0,
         elapsedMs: worker?.elapsedMs ?? 0,
         startedAt: worker?.startedAt,
-        ...(!p.demo && tokenSummary(worker?.meter, worker?.turns)),
+        ...(!p.demo && tokenSummary(worker?.meter, worker?.turns, interrupted.has(w.id))),
       }
     }),
     roots: Object.entries(p.usage?.roots ?? {})

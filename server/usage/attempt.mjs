@@ -56,12 +56,14 @@ export function attemptTokens(p, w, worker, packet) {
 }
 
 export function attemptEnded(p, w, worker, now) {
+  // A crash or loss of contact provides no reliable terminal observation.
+  // A late cumulative reading can add tokens but cannot prove it was final.
+  // Keep the gap even if the attempt is unavailable or later pruned.
+  const partial = now == null || !w.run.finishing
+  if (partial && worker.meter) worker.meter.timePartial = true
   const attempt = target(p, w, worker, w.run.turn)
   if (!attempt) return
   const meter = (attempt.meter ??= {})
-  // A crash or loss of contact provides no reliable terminal observation.
-  // Never substitute the checkout time or include downtime on restart.
-  const partial = now == null || !w.run.finishing
   const end = partial ? worker.observedAt : now
   const ms = end - worker.startedAt
   if (Number.isSafeInteger(ms) && ms >= 0 && (!partial || ms > 0)) meter.elapsedMs = ms
@@ -69,4 +71,19 @@ export function attemptEnded(p, w, worker, now) {
     meter.timePartial = true
     if (meter.tokens !== undefined) meter.partial = true
   }
+}
+
+// Earlier ledgers recorded a lost terminal observation on the attempt only.
+// Reconcile by original worker, never by the assignment's current owner.
+export function interruptedWorkers(p) {
+  const ids = new Set()
+  if (!p.usage || p.demo) return ids
+  for (const records of [p.tasks, p.messages]) {
+    for (const record of records) {
+      for (const attempt of record.attempts ?? []) {
+        if (attempt.turn && attempt.meter?.timePartial) ids.add(attempt.worker)
+      }
+    }
+  }
+  return ids
 }

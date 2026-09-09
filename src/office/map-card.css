@@ -25,17 +25,34 @@
 }
 .map-card-focus {
   display: grid;
-  grid-template-rows: 44px 1fr 36px;
+  /* Optional account and model rows take their own height. Split the
+     remaining space between a two-line assignment and its owner. */
+  grid-template-rows: minmax(38px, 1.1fr) 1fr;
   grid-template-columns: minmax(0, 1fr);
-  gap: 9px;
+  align-items: center;
+  gap: 1px;
   width: 100%;
   height: 100%;
-  padding-top: 11px;
+  padding-top: 5px;
   text-align: left;
   border-radius: inherit;
 }
 .map-card-focus:focus-visible {
   outline-offset: 4px;
+}
+.map-card-task {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  max-height: 2lh;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  margin: 0 13px;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 670;
+  line-height: 19px;
+  letter-spacing: -0.32px;
 }
 .map-card-head,
 .map-card-name,
@@ -45,22 +62,25 @@
   align-items: center;
 }
 .map-card-head {
-  gap: 9px;
+  gap: 8px;
   padding: 0 12px;
 }
 .map-card-identity {
+  flex: 1;
   min-width: 0;
 }
 .map-card-name {
   gap: 5px;
 }
 .map-card-name strong {
-  font-size: 14.5px;
-  line-height: 20px;
-  font-weight: 665;
-  letter-spacing: -0.35px;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  letter-spacing: -0.16px;
 }
 .map-card-name strong,
+.map-card-name b,
 .map-card-checkout span {
   white-space: nowrap;
   overflow: hidden;
@@ -70,9 +90,16 @@
   fill: light-dark(#ffdd8b, #855518);
   color: light-dark(#a45905, #ffd784);
 }
+.map-card-name b {
+  flex: none;
+  max-width: calc(100% - 54px);
+  margin-left: auto;
+  color: var(--active);
+  font-size: 11px;
+  font-weight: 600;
+}
 .map-card-state {
   gap: 6px;
-  margin-top: 3px;
   font-size: 11.5px;
   font-weight: 560;
   line-height: 16px;
@@ -80,6 +107,7 @@
   color: var(--secondary);
 }
 .map-card-state i {
+  flex: none;
   width: 7px;
   height: 7px;
   border-radius: 50%;
@@ -103,26 +131,8 @@
 .map-card[data-status='failed'] .map-card-state {
   color: light-dark(#b32d45, #ff9fac);
 }
-.map-card-task {
-  align-self: center;
-  max-height: 2lh;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-  margin: 0 13px;
-  font-size: 13px;
-  font-weight: 490;
-  line-height: 17px;
-  letter-spacing: -0.1px;
-  color: var(--text);
-}
-.map-card-task b {
-  color: var(--active);
-  font-weight: 620;
-}
 .map-card-checkout {
+  height: 34px;
   gap: 5px;
   white-space: nowrap;
   padding: 0 40px 0 13px;
@@ -151,15 +161,10 @@
   background: var(--hover);
   color: var(--active);
 }
-/* Keep the card footprint and its two task lines, including in Files. */
-.map-card-focus:has(.map-card-account) {
-  grid-template-rows: 44px 15px minmax(0, 1fr) 34px;
-  gap: 4px;
-  padding-top: 8px;
-}
 .map-card-account {
   display: flex;
   align-items: center;
+  height: 15px;
   gap: 4px;
   margin-inline: 13px;
   font-size: 11.5px;
@@ -179,20 +184,15 @@
 }
 .map-card[data-compact='true'] {
   .map-card-focus {
-    grid-template-rows: 37px 1fr 32px;
-    gap: 7px;
-    padding-top: 8px;
+    grid-template-rows: minmax(32px, 1.1fr) 1fr;
+    padding-top: 3px;
   }
   .map-card-head {
     gap: 5px;
     padding: 0 8px;
   }
-  .map-card-focus:has(.map-card-account) {
-    grid-template-rows: 34px 14px minmax(0, 1fr) 32px;
-    padding-top: 6px;
-    gap: 3px;
-  }
   .map-card-account {
+    height: 14px;
     margin-inline: 9px;
     font-size: 11px;
   }
@@ -200,20 +200,22 @@
     gap: 3px;
   }
   .map-card-name strong {
-    font-size: 13px;
-    line-height: 17px;
+    font-size: 11.5px;
+    line-height: 15px;
   }
   .map-card-state {
-    margin-top: 1px;
     gap: 4px;
     font-size: 11px;
+    line-height: 14px;
   }
   .map-card-task {
     margin: 0 9px;
-    font-size: 12px;
+    font-size: 13px;
     line-height: 16px;
+    letter-spacing: -0.2px;
   }
   .map-card-checkout {
+    height: 30px;
     font-size: 11px;
     padding: 0 34px 0 8px;
     gap: 4px;

@@ -89,9 +89,12 @@ export async function requestDelegation(c, p, w, q, request) {
 
 // Registration, child assignment, activity and retry receipt form one write.
 // Stage the queue before mutating existing worker or task objects.
-export function commitDelegation(c, p, worker, fields, { run, fresh, ticket }) {
+export function commitDelegation(c, p, worker, fields, { run, fresh, ticket, from }) {
   const child = newTask(p, worker, { ...fields, parent: run.task })
   child.delegatedByLead = true
+  // A queued child and its parent may both change owners before dispatch.
+  // Preserve the actual pair even after the assignment event rolls off.
+  child.delegationOrigin = { from, to: worker.id }
   const result = { task: child.id, worker: worker.name, checkout: locationOf(p, worker) }
   const events = []
   const log = (kind, text, ref, detail) =>

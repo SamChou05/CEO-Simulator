@@ -7,7 +7,16 @@ const colors = [
   ['#753667', '#c45083', '#fa83aa', '#ffafc7', '#ffe1e8'],
   ['#593b1f', '#c68b21', '#efbf29', '#ffda59', '#fff8b6'],
 ]
-function draw(c: CanvasRenderingContext2D, skin: number, desk: boolean, frame: number) {
+// A pin on the shell identifies the reported model family. Keep the agent's
+// original silhouette and palette when it changes models or loses telemetry.
+function pin(model: string) {
+  if (/\bcodex\b/i.test(model)) return ['#76eff4', 'XX...', '.XX..', '..XX.', '.XX..', 'XX...']
+  if (/^gpt-6\b/i.test(model)) return ['#98cfff', 'X...X', 'XXXXX', 'XXXXX', '.XXX.', '..X..']
+  if (/^gpt-5\b/i.test(model)) return ['#d3afff', '..X..', '.XXX.', 'XXXXX', '.XXX.', '..X..']
+  if (/^gpt-/i.test(model)) return ['#ffaee0', '.XXX.', 'X...X', 'X.X.X', 'X...X', '.XXX.']
+  if (/^o\d/i.test(model)) return ['#fff8ad', '.XXX.', 'XX.XX', 'X...X', 'XX.XX', '.XXX.']
+}
+function draw(c: CanvasRenderingContext2D, skin: number, desk: boolean, frame: number, model?: string) {
   const [edge, shade, main, hi, glint] = colors[skin % 6]
   const ink = '#27243e',
     white = '#fffdf5'
@@ -153,6 +162,11 @@ function draw(c: CanvasRenderingContext2D, skin: number, desk: boolean, frame: n
   }
   rect(8, 19, 2, 1, shade)
   rect(22, 19, 2, 1, shade)
+  const badge = model && pin(model)
+  if (badge) {
+    box(23, 5, 7, 7, ink)
+    sprite(24, 6, badge.slice(1), { X: badge[0] })
+  }
   if (!desk) return
   c.restore()
   // Small silver notebook
@@ -222,13 +236,21 @@ function draw(c: CanvasRenderingContext2D, skin: number, desk: boolean, frame: n
   else if (skin === 4 || skin === 0 || skin === 2) cup(55)
   else books(52)
 }
-export const Avatar = memo(function Avatar({ skin = 0, size = 32 }: { skin?: number; size?: number }) {
+export const Avatar = memo(function Avatar({
+  skin = 0,
+  size = 32,
+  model,
+}: {
+  skin?: number
+  size?: number
+  model?: string
+}) {
   const ref = useRef<HTMLCanvasElement>(null)
   useLayoutEffect(() => {
     const c = ref.current!.getContext('2d')!
     c.clearRect(0, 0, 32, 27)
-    draw(c, skin, false, 0)
-  }, [skin])
+    draw(c, skin, false, 0, model)
+  }, [skin, model])
   return (
     <canvas
       ref={ref}
@@ -239,21 +261,29 @@ export const Avatar = memo(function Avatar({ skin = 0, size = 32 }: { skin?: num
     />
   )
 })
-export const Desk = memo(function Desk({ skin, pulse }: { skin: number; pulse?: string }) {
+export const Desk = memo(function Desk({
+  skin,
+  pulse,
+  model,
+}: {
+  skin: number
+  pulse?: string
+  model?: string
+}) {
   const ref = useRef<HTMLCanvasElement>(null)
   const prev = useRef(pulse)
   useLayoutEffect(() => {
     const c = ref.current!.getContext('2d')!
     const paint = (n: number) => {
       c.clearRect(0, 0, 72, 52)
-      draw(c, skin, true, n)
+      draw(c, skin, true, n, model)
     }
     paint(0)
     if (!pulse || prev.current === pulse || matchMedia('(prefers-reduced-motion: reduce)').matches) return
     prev.current = pulse
     const timers = [1, 2, 1, 0].map((n, i) => setTimeout(() => paint(n), i * 130))
     return () => timers.forEach(clearTimeout)
-  }, [skin, pulse])
+  }, [skin, pulse, model])
   return (
     <canvas
       aria-hidden

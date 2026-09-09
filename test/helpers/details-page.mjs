@@ -28,8 +28,8 @@ export async function detailsPage(t) {
         window.events=[]
         const open=panel=>window.events.push(panel)
         const act=async(type,data)=>window.events.push({type,data})
-        window.show=([p,panel])=>flushSync(()=>root.render(
-          <Details p={p} panel={panel} open={open} act={act} close={()=>{}}/>
+        window.show=([p,panel,snapshot])=>flushSync(()=>root.render(
+          <Details p={p} panel={panel} snapshot={snapshot} open={open} act={act} close={()=>{}}/>
         ))
       `,
     },

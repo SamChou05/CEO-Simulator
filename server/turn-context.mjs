@@ -99,6 +99,29 @@ function turnEvidence(p, t, deferred) {
   return t?.evidence
 }
 
+// The current attempt is appended before turn/start. Describe only the
+// checkout observations, never a private reply, command or approval.
+function reassignmentContext(w, t) {
+  const current = t?.attempts?.at(-1)
+  if (!current || current.id !== w.run?.key || current.worker !== w.id) return
+  const prior = t.attempts.at(-2)
+  if (!prior?.worker || prior.worker === w.id || !['interrupted', 'failed'].includes(prior.status)) return
+  const revision = (s) => (typeof s === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(s) ? s : 'unknown')
+  const shared = prior.cwd && prior.cwd === current.cwd
+  return [
+    'Another worker’s previous attempt ' + (prior.status === 'failed' ? 'failed.' : 'was interrupted.'),
+    shared
+      ? 'You share a checkout. Existing edits may belong to other workers.'
+      : 'Checkout continuity is unverified. Previous local edits may be absent.',
+    'Last observed revision at the end of that attempt: ' + revision(prior.after?.revision) + '.',
+    'Your starting revision: ' + revision(current.before?.revision) + '.',
+    current.before?.dirty && 'Your checkout already had uncommitted changes.',
+    'Inspect the current state before repeating work. If a side effect is uncertain, ask for review before retrying it. Prior permissions do not transfer.',
+  ]
+    .filter(Boolean)
+    .join(' ')
+}
+
 export function turnContext(p, w, t, deferred, availableSlots) {
   const planning = t?.planOnly
   const scope = delegationState(p, w, t, availableSlots)
@@ -119,6 +142,7 @@ export function turnContext(p, w, t, deferred, availableSlots) {
       : 'Your workspace is the ' +
         locationOf(p, w) +
         '. Edit only this workspace. Work on other checkouts is separate. Report cross-checkout dependencies and do not merge, remove or overwrite another checkout.',
+    !planning && reassignmentContext(w, t),
     scope.delegationHold,
     canDelegate &&
       t.decisionRefs?.length > 0 &&

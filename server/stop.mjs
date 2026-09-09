@@ -1,5 +1,6 @@
 import { unsentQuestion } from './message-source.mjs'
 import { setCheckRequirement } from './checks/requirements.mjs'
+import { missionVersion } from './missions/authority.mjs'
 
 // A queued assignment can share its worker with a different active turn.
 // A null expected turn means this specific assignment was idle at review.
@@ -15,19 +16,38 @@ export function checkStopTarget(worker, task, action) {
     throw new Error('This assignment changed. Review its current owner and status before continuing.')
 }
 
-export function beginStop(worker, kind, move) {
+// A reviewed move is addressed by exact worker ID. A matching display name
+// cannot stand in for a vanished agent, even if it has the same settings.
+export function moveIssue(c, p, id, expectedOwner) {
+  const matches = p.workers.filter((w) => w.id === id)
+  const [target] = matches
+  if (matches.length !== 1 || target.archived || c.archiving.has(target))
+    return 'The destination is unavailable. Choose an active thread to reassign.'
+  if (expectedOwner !== undefined && expectedOwner !== missionVersion(p, target, c.modelCatalog()))
+    return 'The destination agent changed. Review its account and checkout before reassigning.'
+}
+
+export function checkReviewedMove(c, p, action) {
+  if (action.type !== 'reassign' || action.expectedOwner === undefined) return
+  const reason = moveIssue(c, p, action.worker, action.expectedOwner)
+  if (reason) throw new Error(reason)
+}
+
+export function beginStop(worker, kind, move, expectedOwner) {
   const run = worker.run
   if (!run) throw new Error('No active turn')
   if (!run.turn || run.stop || run.finishing)
     throw new Error('Wait for the current request to finish connecting')
   run.stop = kind
   run.move = move
+  if (move && expectedOwner !== undefined) run.moveOwner = expectedOwner
   return run
 }
 
 export function clearStop(run) {
   delete run.stop
   delete run.move
+  delete run.moveOwner
 }
 
 // A matched interrupted event can precede the RPC response. Once finishing
@@ -48,6 +68,7 @@ export function applyTaskStop(project, task, kind, move) {
   }
   if (task.requireCheck) setCheckRequirement(project, task, true)
   task.worker = move
+  if (task.delegationOrigin) task.delegationOrigin = { ...task.delegationOrigin, reassigned: true }
   task.status = 'queued'
   task.allowOverlap = false
   delete task.waitReason

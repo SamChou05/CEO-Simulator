@@ -4,6 +4,7 @@ import { checkout } from './turn-context.mjs'
 import { task, waitForChildren } from './scheduling.mjs'
 import { readRecovery, readStopState, stopBinding } from './recovery/index.mjs'
 import { assignmentVersion } from './assignment-version.mjs'
+import { checkReviewedMove } from './stop.mjs'
 
 function notice(run, update = '') {
   return (
@@ -210,6 +211,9 @@ export async function releaseStop(c, p, issue, action, commit) {
         'Codex history is unavailable. Verify the turn has stopped, then choose Resume or Dismiss in the inbox. Either can start queued work.',
       )
     }
+    // The destination can change during the read. Preserve the original
+    // review until the newly selected recipient has also been checked.
+    checkReviewedMove(c, p, action)
     if (terminal(state)) delete stop.active
     return commit()
   } finally {

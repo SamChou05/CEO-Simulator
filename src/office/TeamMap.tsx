@@ -24,7 +24,8 @@ import {
 import type { MissionScope } from '../missions/scope'
 import type { Account, Project, Panel, Worker } from '../types'
 import { connections, connectionOrder, type Link, type Pair } from './connections'
-import { colors, icons, useTraffic } from './Routes'
+import { colors, icons, TrafficMarker } from './Routes'
+import { useTraffic } from './traffic'
 import { accountText, mapAccounts, MapAccounts, MapCard } from './MapCard'
 import { MapFiles } from './MapFiles'
 import { MapInspector } from './MapInspector'
@@ -45,6 +46,7 @@ type Layer = keyof typeof layers
 const labels = { delegation: 'Delegated', dependency: 'Blocks', handoff: 'Handoff', message: 'Message' }
 
 function label(link: Link) {
+  if (link.reassigned) return 'Reassigned'
   if (link.kind === 'dependency' && link.state.startsWith('Prerequisite cancelled')) return 'Cancelled'
   if (link.waits?.some((edge) => edge.relation === 'Shared files')) return 'Shared files'
   if (link.message?.kind === 'question') return 'Question'
@@ -82,7 +84,6 @@ function Edges({ routes, selected, inspect, p, motion }: EdgesProps) {
         {routes.map(({ key, links, route, badge }) => {
           const [first] = links
           const color = colors[first.kind]
-          const moving = motion && links.find((l) => traffic.has(l.key))
           return (
             <g key={key}>
               <path
@@ -99,18 +100,7 @@ function Edges({ routes, selected, inspect, p, motion }: EdgesProps) {
                 <line x1={badge.x} x2={route.x} y1={badge.y} y2={route.y} stroke={color} />
               )}
               <path d={route.d} className="team-map-hit" onClick={() => inspect(key)} />
-              {moving && (
-                <circle
-                  key={moving.key}
-                  className="office-traffic"
-                  r={5}
-                  fill={colors[moving.kind]}
-                  style={{
-                    offsetPath: 'path("' + route.d + '")',
-                    animationDirection: moving.a === first.a ? 'normal' : 'reverse',
-                  }}
-                />
-              )}
+              {motion && <TrafficMarker links={links} path={route.d} traffic={traffic} />}
             </g>
           )
         })}

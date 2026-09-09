@@ -111,6 +111,25 @@ header .shortcut-inbox em {
   }
 }
 
+.office .worker-tag .desk-headline {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 670;
+  line-height: 1.3;
+  letter-spacing: -0.3px;
+}
+.office .worker-tag .desk-owner {
+  min-width: 0;
+  max-width: 100%;
+  gap: 4px;
+  font-size: 12.5px;
+  font-weight: 560;
+  color: var(--secondary);
+  letter-spacing: -0.15px;
+}
+.office .worker-tag small {
+  color: var(--secondary);
+}
 .office[data-fit] .select-agent {
   gap: 4px;
 }
@@ -120,11 +139,16 @@ header .shortcut-inbox em {
   border-radius: 9px;
   justify-content: center;
 }
-.office[data-fit] .worker-tag strong {
+.office[data-fit] .desk-headline {
   font-size: 13px;
 }
-.office[data-fit] .worker-tag > span {
+.office[data-fit] .desk-owner {
+  gap: 2px;
   font-size: 12px;
+}
+.office[data-fit] .desk-owner svg {
+  width: 12px;
+  height: 12px;
 }
 .office[data-fit] .worker-tag small {
   font-size: 11px;
@@ -141,13 +165,13 @@ header .shortcut-inbox em {
   flex-direction: column;
   gap: 2px;
 }
-.office[data-narrow] .worker-tag strong {
+.office[data-narrow] .desk-headline {
   font-size: 12px;
-  max-width: 100%;
-  gap: 2px;
+  line-height: 15px;
 }
-.office[data-narrow] .worker-tag > span {
+.office[data-narrow] .desk-owner {
   font-size: 11px;
+  line-height: 14px;
 }
 .office[data-narrow] .pill {
   font-size: 10px;
@@ -162,8 +186,42 @@ header .shortcut-inbox em {
   font-size: 13px;
   line-height: 18px;
 }
-.office[data-detail='false'] .worker-tag > span {
+.office .worker-tag[data-tight] .pill i {
   display: none;
+}
+.office .worker-tag[data-tight] .pill {
+  padding-inline: 2px;
+  letter-spacing: -0.2px;
+}
+.office .worker-tag[data-tight] .desk-owner {
+  gap: 1px;
+}
+.office .worker-tag[data-tight] .desk-owner svg {
+  width: 11px;
+  height: 11px;
+}
+.office[data-narrow] .worker-tag[data-tight] > div {
+  margin-inline: -2px;
+}
+/* The shortest fitted labels have 44px for all three lines. Keep both
+   the assignment and the worker visible without moving the desk or routes. */
+.office[data-detail='false'] .worker-tag {
+  padding: 1px 3px;
+}
+.office[data-detail='false'] .worker-tag,
+.office[data-detail='false'] .worker-tag > div {
+  gap: 0;
+}
+.office[data-detail='false'] .desk-headline {
+  font-size: 11.5px;
+  line-height: 14px;
+}
+.office[data-detail='false'] .desk-owner {
+  line-height: 13px;
+}
+.office[data-detail='false'] .pill {
+  padding-block: 0;
+  line-height: 13px;
 }
 
 .office-links {
@@ -305,28 +363,6 @@ header .shortcut-inbox em {
 }
 .office-links-list button > svg:last-child {
   color: var(--muted);
-}
-.office-traffic {
-  opacity: 0;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .office-traffic {
-    animation: office-delivery 0.85s linear both;
-  }
-}
-@keyframes office-delivery {
-  0% {
-    offset-distance: 0%;
-    opacity: 0;
-  }
-  8%,
-  92% {
-    opacity: 1;
-  }
-  100% {
-    offset-distance: 100%;
-    opacity: 0;
-  }
 }
 .office .worker-tag strong > span {
   overflow: hidden;

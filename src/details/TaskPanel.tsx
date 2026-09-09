@@ -1,4 +1,4 @@
-import { Activity, useState } from 'react'
+import { Activity, useRef, useState } from 'react'
 import {
   ArrowUp,
   Check,
@@ -31,12 +31,15 @@ import { TaskCorrespondence } from './TaskCorrespondence'
 import { useTaskDraft } from '../useTaskDraft'
 import { delegatedWait } from '../attention/delegatedWait.mjs'
 import { by as byId } from '../model'
+import { unique } from '../records'
+import type { Worker } from '../types'
 import { gateAction, workGate } from '../attention/workGate.mjs'
 import { usePanel } from './context'
 import { Rich, Head, Block, Missing } from './Panel'
 import { TaskPath } from './TaskPath'
 import { TaskForm } from './TaskForm'
 import { moveRequest } from './moveRequest'
+import { MoveReview } from './MoveReview'
 import { active, done, Status, TaskRow, Delegation, resumeTarget } from './TaskRows'
 
 export function TaskPanel() {
@@ -46,7 +49,12 @@ export function TaskPanel() {
   const [edit, setEdit] = useState<{ checkedStop?: string } | null>(
     !panel.id || panel.tab === 'edit' ? {} : null,
   )
-  const [review, setReview] = useState<{ intent: 'move' | 'cancel'; target: string }>()
+  const [review, setReview] = useState<{
+    intent: 'move' | 'cancel'
+    target: string
+    destination?: Pick<Worker, 'id' | 'missionVersion'> | null
+  }>()
+  const history = useRef<HTMLDivElement>(null)
   const [stopHeld, setStopHeld] = useState(false)
   const actionsBlocked = busy || stopHeld
   // A diff can describe uncommitted files found in this checkout only.
@@ -66,8 +74,8 @@ export function TaskPanel() {
   const draft = panel.reviewDraft
   const feedback = t && pendingRevision(p, t)
   const excerpt = !!(panel.file && panel.contextDraft && !draft && parentPanel?.kind !== 'git')
-  // Keep one draft for both the assignee selector and the form. Edit
-  // reloads the current assignment once, then live updates leave it intact.
+  // Editing and reassignment are independent. A cancelled move must
+  // never preselect a different assignee in the editor or on a later move.
   const form = useTaskDraft(parentPanel, panel, p, {
     worker: panel.previewCheck
       ? panel.worker || ''
@@ -151,9 +159,6 @@ export function TaskPanel() {
   }
   if (!t) return <Missing />
 
-  const { worker, setWorker } = form
-  const assigned = people.find((w) => w.id === worker)
-  const needsLead = form.planOnly && !assigned?.lead
   const gate = workGate(p, t)
   const shared = !gate?.direct && delegatedWait(p, t)
   // These requests have dedicated controls below. Avoid linking back to
@@ -178,13 +183,16 @@ export function TaskPanel() {
   }
   const reviewed = JSON.stringify(target)
   const changed = !!review && review.target !== reviewed
+  const destinations = t.planOnly ? people.filter((w) => w.lead) : people
+  const pin = review?.destination
+  const assigned = unique(destinations, pin === null ? undefined : (pin?.id ?? t.worker))
   // Do not revive an earlier cancellation or agent selection when the
   // stop check finishes. Other assignment changes still need a notice.
   if (review && (stopping || stopHeld)) {
-    if (review.intent === 'move') setWorker(t.worker)
     setReview(undefined)
   } else if (changed && review.target) setReview({ ...review, target: '' })
-  const destinations = t.planOnly ? people.filter((w) => w.lead) : people
+  else if (pin && (!assigned || pin.missionVersion !== assigned.missionVersion))
+    setReview({ ...review, destination: null })
   const repair = t.evidence?.kind === 'check'
   const boundRecipient = !!t.handoff || t.evidence?.kind === 'handoff' || repair
   const moving = review?.intent === 'move' && !changed && !boundRecipient
@@ -411,7 +419,11 @@ export function TaskPanel() {
         <LinkedChecks p={p} task={t} open={open} />
         <ResultLinks task={t} />
         <ReviewHistory task={t} />
-        <AttemptHistory p={p} open={open} attempts={t.attempts} commandTask={t.id} />
+        {!!t.attempts?.length && (
+          <div ref={history}>
+            <AttemptHistory p={p} open={open} attempts={t.attempts} commandTask={t.id} />
+          </div>
+        )}
         <RecoveryOption task={t} onHold={setStopHeld} held={stopHeld} />
         {t.status === 'completed' && t.result && !byId(p, t.worker)?.archived && (
           <button
@@ -449,10 +461,17 @@ export function TaskPanel() {
                 <label className="rd-field">
                   Reassign to
                   <select
-                    value={!needsLead ? assigned?.id || '' : ''}
-                    onChange={(e) => setWorker(e.target.value)}
+                    value={assigned?.id || ''}
+                    onChange={(event) => {
+                      const next = unique(destinations, event.target.value)
+                      setReview({
+                        intent: 'move',
+                        target: reviewed,
+                        destination: next ? { id: next.id, missionVersion: next.missionVersion } : null,
+                      })
+                    }}
                   >
-                    {(!assigned || needsLead) && (
+                    {!assigned && (
                       <option value="" disabled>
                         Choose an active agent
                       </option>
@@ -460,13 +479,25 @@ export function TaskPanel() {
                     <ThreadList workers={destinations} />
                   </select>
                 </label>
+                {pin === null && (
+                  <p className="rd-warn" role="status">
+                    The destination changed. Choose an agent again.
+                  </p>
+                )}
+                {owner && assigned && owner.id !== assigned.id && (
+                  <MoveReview task={t} from={owner} to={assigned} history={history} />
+                )}
                 {active(t) && (
                   <p className="rd-muted">This interrupts the current assignment before it moves.</p>
                 )}
                 <button
                   className="rd-primary"
-                  disabled={actionsBlocked || !assigned || needsLead || t.worker === worker}
-                  onClick={() => run('reassign', { ...target, worker }, close)}
+                  disabled={actionsBlocked || !assigned || !pin || t.worker === assigned.id}
+                  onClick={() => {
+                    if (!pin || !assigned || assigned.id === t.worker) return
+                    const expected = pin.missionVersion ? { expectedOwner: pin.missionVersion } : {}
+                    run('reassign', { ...target, worker: pin.id, ...expected }, close)
+                  }}
                 >
                   Reassign task
                 </button>

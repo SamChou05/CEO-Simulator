@@ -29,6 +29,7 @@ import type { Action, Panel, Project, Status, Task, Worker } from './types'
 import { missionWork, type MissionScope } from './missions/scope'
 import { OfficeArt } from './OfficeArt'
 import { Desk } from './Avatar'
+import { modelHint, ModelHint } from './office/ModelHint'
 import { status, currentTask, statuses, priorityIssue } from './model'
 import { isPermission } from './attention/signals.mjs'
 import { workGate } from './attention/workGate.mjs'
@@ -197,6 +198,8 @@ export function Office({ starter, p, act, open, ui, focusMode, toggleFocus, scop
     drag,
   })
   const pairs = connections(p, saved.hiddenLayers, scope)
+  // Wide desks share the name row with the status badge.
+  const tightLabel = compact && compact.w < (compact.narrow ? 86 : 176)
   const external = new Set(scope && p.tasks.filter((t) => scope.prerequisites.has(t.id)).map((t) => t.worker))
   const missionRelation = (worker: Worker) =>
     scope &&
@@ -377,7 +380,9 @@ export function Office({ starter, p, act, open, ui, focusMode, toggleFocus, scop
             const reply = unread.has(worker.id) && 'New reply'
             const queue = worker.queuePaused && 'Queue paused'
             // Reserve the desk corners for the mission mark and review button.
-            const queueIconOnly = compact && (compact.narrow || compact.deskWidth < 64)
+            const hint = modelHint(p, worker)
+            const showHint = hint && (!compact || compact.deskWidth >= 88)
+            const queueIconOnly = showHint || (compact && (compact.narrow || compact.deskWidth < 64))
             const t = currentTask(p, worker)
             const mark = scope && missionDesk(scope, worker, t, external)
             const relation = mark?.description || (scope && 'Outside this mission')
@@ -386,7 +391,9 @@ export function Office({ starter, p, act, open, ui, focusMode, toggleFocus, scop
             const tracing = source
               ? 'Tracing connections'
               : peer && 'Direct connection to ' + traced?.agent.name
-            const title = t?.title || (worker.run ? 'Reviewing message' : '')
+            const title =
+              t?.title || (worker.run ? (worker.run.delivery ? 'Reviewing message' : 'Active turn') : '')
+            const headline = prefs.labels === 'role' ? worker.role : title || worker.role
             const action = !draft
               ? 'Open'
               : !sender
@@ -484,11 +491,13 @@ export function Office({ starter, p, act, open, ui, focusMode, toggleFocus, scop
                   aria-keyshortcuts={inspectable ? 'A' : undefined}
                   aria-pressed={draft ? sender === worker : undefined}
                   title={[
+                    worker.name,
                     tracing,
                     relation,
                     reply,
                     worker.role,
                     title || 'No active task',
+                    hint?.label,
                     reason,
                     other && review,
                     queue,
@@ -501,6 +510,7 @@ export function Office({ starter, p, act, open, ui, focusMode, toggleFocus, scop
                     tracing,
                     relation,
                     statuses[s],
+                    hint?.label,
                     reply,
                     title,
                     reason,
@@ -532,8 +542,10 @@ export function Office({ starter, p, act, open, ui, focusMode, toggleFocus, scop
                           : String(animate)
                       }
                       skin={worker.skin}
+                      model={hint?.model}
                       pulse={pulse}
                     />
+                    {showHint && <ModelHint hint={hint} />}
                   </div>
                   {mark && (
                     <span className="mission-mark" aria-hidden>
@@ -545,20 +557,24 @@ export function Office({ starter, p, act, open, ui, focusMode, toggleFocus, scop
                   )}
                   <div
                     style={{ height: compact?.tag }}
+                    data-tight={tightLabel || undefined}
                     className={'worker-tag ' + (issue ? 'attention' : '')}
                   >
+                    <span className="desk-headline" dir="auto">
+                      {headline}
+                    </span>
                     {queue && !queueIconOnly && (
                       <b className="queue-label" aria-hidden>
                         {queue}
                       </b>
                     )}
                     <div>
-                      <strong>
+                      <strong className="desk-owner">
                         {queue && queueIconOnly && (
                           <CirclePause className="queue-marker" size={13} strokeWidth={2.5} aria-hidden />
                         )}
                         {reply && <Mail className="reply-marker" size={13} strokeWidth={2.5} aria-hidden />}
-                        <span>{worker.name}</span>
+                        <span dir="auto">{worker.name}</span>
                         {worker.lead && <Crown size={14} strokeWidth={2.2} />}
                       </strong>
                       <Pill
@@ -566,12 +582,9 @@ export function Office({ starter, p, act, open, ui, focusMode, toggleFocus, scop
                         text={s === 'waiting' && waitingForCode(p, t) ? 'Needs code' : undefined}
                       />
                     </div>
-                    {prefs.labels === 'both' && !compact?.narrow && <small>{worker.role}</small>}
-                    <span>
-                      {prefs.labels === 'role'
-                        ? worker.role
-                        : title || (prefs.labels === 'both' ? 'No active task' : worker.role)}
-                    </span>
+                    {prefs.labels === 'both' && !compact?.narrow && (
+                      <small dir="auto">{title ? worker.role : 'No active task'}</small>
+                    )}
                   </div>
                 </button>
                 {issue && (

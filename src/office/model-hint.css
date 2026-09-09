@@ -1,0 +1,49 @@
+.model-hint {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  gap: 4px;
+  color: var(--secondary);
+  font-size: 11px;
+  font-weight: 530;
+  line-height: 15px;
+  white-space: nowrap;
+}
+.model-hint bdi,
+.model-hint b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.model-hint b {
+  flex-shrink: 0;
+  max-width: 45%;
+  color: var(--ink);
+  font-weight: 660;
+}
+.map-card .model-hint {
+  margin-inline: 13px;
+}
+.map-card[data-compact='true'] .model-hint {
+  margin-inline: 9px;
+  line-height: 14px;
+}
+/* The badge sits over the desk drawers. It must never move a route endpoint. */
+.office .desk:has(.model-hint) {
+  position: relative;
+}
+.office .desk .model-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  translate: -50%;
+  width: max-content;
+  padding: 1px 7px;
+  border-radius: 5px;
+  color: #e2e5fc;
+  background: #302f49;
+  box-shadow: 0 1px 2px #23173a38;
+}
+.office .desk .model-hint b {
+  color: white;
+}

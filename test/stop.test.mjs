@@ -49,6 +49,108 @@ function fixture(t) {
   return { p, a, b, c, client, starts, interrupts, act, assign, finish, restart }
 }
 
+function reviewedMove(f, taskId) {
+  const [view] = f.c.snapshot().projects
+  const task = view.tasks.find((row) => row.id === taskId)
+  const [source, destination] = view.workers
+  return {
+    key: id(),
+    id: taskId,
+    worker: destination.id,
+    expectedOwner: destination.missionVersion,
+    expectedWorker: task.worker,
+    expectedStatus: task.status,
+    expectedAssignmentVersion: task.assignmentVersion,
+    expectedTurnId: source.run?.task === taskId ? source.run.turn : null,
+  }
+}
+
+test('a reviewed reassignment requires the exact unchanged destination before touching either queue', async (t) => {
+  const f = fixture(t)
+  f.b.name = 'Builder'
+  const active = reviewedMove(f, await f.assign())
+  const queued = reviewedMove(f, await f.assign())
+  await assert.rejects(f.act('reassign', { ...active, worker: 'Builder' }), /destination/)
+  await assert.rejects(f.act('reassign', { ...active, expectedOwner: null }), /destination/)
+  f.p.workers.push({ ...f.b })
+  await assert.rejects(f.act('reassign', active), /destination/)
+  f.p.workers.pop()
+  f.b.accountId = 'work'
+  await assert.rejects(f.act('reassign', active), /destination agent changed/)
+  await assert.rejects(f.act('reassign', queued), /destination agent changed/)
+  assert.deepEqual(f.interrupts, [])
+  assert.deepEqual(f.starts, ['A'])
+  assert.deepEqual(
+    f.p.tasks.map((task) => [task.worker, task.status]),
+    [
+      ['A', 'working'],
+      ['A', 'queued'],
+    ],
+  )
+  assert.equal(f.a.run.stop, undefined)
+})
+
+test('the move receipt pins the reviewed destination and replays without another interruption', async (t) => {
+  const f = fixture(t)
+  const request = reviewedMove(f, await f.assign())
+  const gate = (f.client.stop = Promise.withResolvers())
+  const first = f.act('reassign', request)
+  const retry = f.act('reassign', request)
+  const changed = { ...request, expectedOwner: '0'.repeat(64) }
+  await assert.rejects(f.act('reassign', changed), /different action/)
+  gate.resolve()
+  await Promise.all([first, retry])
+  await f.finish('interrupted')
+  f.b.instructions = 'Changed since the move'
+  await f.act('reassign', request)
+  await assert.rejects(f.act('reassign', changed), /different action/)
+  assert.deepEqual(f.starts, ['A', 'B'])
+  assert.deepEqual(f.interrupts, [request.expectedTurnId])
+})
+
+test('a changed destination during interruption or stop recovery needs a fresh review', async (t) => {
+  const f = fixture(t)
+  const task = await f.assign()
+  const original = reviewedMove(f, task)
+  const after = Promise.withResolvers()
+  f.c.observeCheckout = () => after.promise
+  await f.act('reassign', original)
+  await f.finish('interrupted')
+  f.b.role = 'Review only'
+  after.resolve({ branch: 'main', dirty: false })
+  await flush()
+  const [issue] = f.p.issues
+  assert.match(issue.reason, /destination agent changed/)
+  assert.equal(issue.stop.move, 'B')
+  assert.equal(f.p.tasks[0].status, 'interrupted')
+  assert.equal(f.p.tasks[0].worker, 'A')
+  assert.deepEqual(f.starts, ['A'])
+
+  // A second change during the original thread lookup must leave the
+  // review and its positive activity observation in place.
+  issue.stop.active = true
+  const lookup = Promise.withResolvers()
+  const rpc = f.client.rpc
+  f.client.rpc = async (method, params) => {
+    if (method === 'thread/read') return lookup.promise
+    if (method === 'thread/turns/list')
+      return { data: [{ id: original.expectedTurnId, status: 'interrupted' }] }
+    return rpc(method, params)
+  }
+  const checking = f.act('reassign', reviewedMove(f, task))
+  f.b.instructions = 'Run the release checklist'
+  lookup.resolve({ thread: { id: 'A', cwd: f.p.cwd, status: { type: 'idle' } } })
+  await assert.rejects(checking, /destination agent changed/)
+  assert.ok(issue.stop.active && !issue.closed)
+  assert.equal(f.p.tasks[0].worker, 'A')
+  assert.deepEqual(f.starts, ['A'])
+  await f.act('reassign', reviewedMove(f, task))
+  assert.equal(issue.closed, 'Reassigned')
+  assert.equal(f.p.tasks[0].worker, 'B')
+  assert.deepEqual(f.starts, ['A', 'B'])
+  assert.deepEqual(f.interrupts, [original.expectedTurnId])
+})
+
 test('a stale interrupt cannot stop the next task or the retry of the same task', async (t) => {
   const { act, assign, finish, a, interrupts } = fixture(t)
   const first = await assign()
