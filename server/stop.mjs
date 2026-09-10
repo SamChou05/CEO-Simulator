@@ -1,6 +1,8 @@
 import { unsentQuestion } from './message-source.mjs'
 import { setCheckRequirement } from './checks/requirements.mjs'
 import { missionVersion } from './missions/authority.mjs'
+import { reviewedMoveNote } from './move-note.mjs'
+import { requireAssignmentVersion } from './assignment-version.mjs'
 
 // A queued assignment can share its worker with a different active turn.
 // A null expected turn means this specific assignment was idle at review.
@@ -32,6 +34,12 @@ export function isReviewedMove(action) {
 }
 
 export function checkReviewedMove(c, p, action) {
+  // Reject stale notes before a recovery probe can release an uncertain stop.
+  if (action.moveNote !== undefined) {
+    const task = p.tasks.find((t) => t.id === action.id)
+    reviewedMoveNote(p, task, action)
+    requireAssignmentVersion(task, action)
+  }
   if (!isReviewedMove(action)) return
   const reason = moveIssue(c, p, action.worker, action.expectedOwner)
   if (reason) throw new Error(reason)
@@ -66,6 +74,7 @@ export function rollbackStop(worker, run) {
 // Called immediately for inactive work, or after confirmed interruption.
 // A new owner must satisfy the check in its own checkout.
 export function applyTaskStop(project, task, kind, move) {
+  if (move || kind === 'cancel') delete task.moveNote
   if (!move) {
     task.status = kind === 'cancel' ? 'cancelled' : 'interrupted'
     return

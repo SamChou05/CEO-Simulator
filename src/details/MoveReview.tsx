@@ -5,6 +5,7 @@ import { unique } from '../records'
 import type { Project, Snapshot, Task, Worker } from '../types'
 import type { SavedDraft } from '../useTaskDraft'
 import { usePanel } from './context'
+import { MoveContents } from './MoveContents'
 import './move-review.css'
 
 function endpoint(p: Project, snapshot: Snapshot | undefined, worker: Worker) {
@@ -98,9 +99,11 @@ type Props = { task: Task; from: Worker; to: Worker } & (
 export function MoveReview({ task, from, to, history, draft }: Props) {
   const { p, snapshot } = usePanel()
   const review = useRef<HTMLElement>(null)
+  const pending = !!draft && !!task.moveNote
   useLayoutEffect(() => {
-    review.current?.scrollIntoView({ block: 'nearest' })
-  }, [to.id])
+    // In Edit the pending note warning sits between the selector and this card.
+    if (!pending) review.current?.scrollIntoView({ block: 'nearest' })
+  }, [to.id, pending])
   const crossAccount = (from.accountId ?? 'default') !== (to.accountId ?? 'default')
   const shared = (from.cwd || p.cwd) === (to.cwd || p.cwd)
   if (p.demo || (!crossAccount && shared)) return null
@@ -144,6 +147,7 @@ export function MoveReview({ task, from, to, history, draft }: Props) {
       <p>
         <strong>Moves with the task</strong> · {movingFields(task, draft)}.
       </p>
+      <MoveContents task={task} draft={draft} />
       <p className="rd-muted">
         The new agent uses the shared project brief and its own instructions. Private conversation and prior
         permissions stay with the original thread.

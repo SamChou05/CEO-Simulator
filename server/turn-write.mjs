@@ -22,6 +22,7 @@ function chargeLedger(p, w) {
 // Once committed, even a transport exception must retain the charge.
 export function saveDispatch(c, p, w, submission) {
   const previous = p.usage
+  let noted
   try {
     if (submission) {
       const { attempt, deferred, fresh } = submission
@@ -31,6 +32,14 @@ export function saveDispatch(c, p, w, submission) {
       // After interruption the same task can be edited in place. Only a
       // dispatch-time binding can prove which assignment Codex received.
       const task = w.run.task && !w.run.delivery && p.tasks.find((t) => t.id === w.run.task)
+      // Commit consumption with the attempt. A failed bind leaves the note
+      // pending. A lost turn/start reply must never cause automatic replay.
+      if (task?.moveNote) {
+        if (task.moveNote.worker !== w.id) throw new Error('The continuation note targets a different agent.')
+        noted = task
+        attempt.moveNote = task.moveNote
+        delete task.moveNote
+      }
       if (task && w.codex && !attempt.planning && !attempt.deferred)
         attempt.recovery = { thread: w.codex, task: task.id, version: assignmentVersion(task) }
     }
@@ -38,6 +47,10 @@ export function saveDispatch(c, p, w, submission) {
   } catch (cause) {
     if (submission) {
       p.usage = previous
+      if (noted) {
+        noted.moveNote = submission.attempt.moveNote
+        delete submission.attempt.moveNote
+      }
       delete submission.attempt.recovery
       delete submission.attempt.deferred
       for (const m of submission.deferred) delete m.attempt

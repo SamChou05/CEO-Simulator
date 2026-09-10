@@ -1,0 +1,27 @@
+.rd .rd-move-contents {
+  min-width: 0;
+}
+.rd .rd-move-contents > summary {
+  padding-block: 5px;
+  color: var(--active);
+  font-weight: 580;
+}
+.rd .rd-move-contents > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  max-height: min(40dvh, 300px);
+  overflow: auto;
+  padding: 9px 10px;
+  border-radius: 7px;
+  background: var(--rd-soft);
+  user-select: text;
+}
+.rd .rd-move-contents > div:focus-visible {
+  outline: 2px solid var(--rd-accent);
+  outline-offset: 1px;
+}
+.rd .rd-move-contents p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

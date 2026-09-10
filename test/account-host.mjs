@@ -8,6 +8,7 @@ import { basename, join } from 'node:path'
 import test from 'node:test'
 import { setTimeout as wait } from 'node:timers/promises'
 import { chromium } from 'playwright'
+import { withMoveNote } from '../server/move-note.mjs'
 import { isolated } from './helpers/codex-loopback.mjs'
 import { relayServer } from './helpers/relay-server.mjs'
 import { temporaryRepository } from './temporary-repository.mjs'
@@ -126,7 +127,7 @@ test(
     const pending = Promise.withResolvers()
     const release = () => pending.resolve('Late answer')
     t.after(release)
-    const { relay, accountId, boot, act, current, requests } = await fixture(t, (_, index) =>
+    const { relay, cwd, accountId, boot, act, current, requests } = await fixture(t, (_, index) =>
       index === 1 ? pending.promise : 'Accepted on second profile',
     )
     const reader = await act('worker', {
@@ -147,14 +148,54 @@ test(
     assert.match(JSON.stringify(requests[0].input), /Private source instruction/)
     await relay.stop()
     release()
-    await boot('Studio')
+    const { url } = await boot('Studio')
     const after = await current()
     const [task] = after.tasks
     assert.equal(task.status, 'interrupted')
     const dest = after.workers.find((w) => w.id === writer)
     assert.ok(dest.missionVersion)
-    const move = {
-      key: randomUUID(),
+    const moveNote = {
+      attempt: task.attempts.at(-1).id,
+      completed: 'Reviewed the public API.',
+      remaining: 'Check keyboard navigation.',
+      caution: 'Inspect the existing diff before editing.',
+    }
+    const browser = await chromium.launch()
+    t.after(() => browser.close())
+    const page = await browser.newPage({ viewport: { width: 1300, height: 812 } })
+    const errors = []
+    page.on('pageerror', (e) => errors.push(e.message))
+    page.setDefaultTimeout(5000)
+    await page.goto(url)
+    const button = (name) => page.getByRole('button', { name, exact: true })
+    await button('Office').waitFor()
+    if (!(await page.getByRole('heading', { name: basename(cwd) }).count())) {
+      await page.locator('aside').getByText(basename(cwd), { exact: true }).first().click()
+    }
+    await button('Tasks').click()
+    await page.locator('.task-item').getByText(task.title, { exact: true }).click()
+    await button('Reassign').click()
+    await page.getByRole('combobox', { name: 'Reassign to' }).selectOption(writer)
+    await page.getByText('Add continuation note', { exact: true }).click()
+    await page.getByRole('textbox', { name: 'Completed work' }).fill(moveNote.completed)
+    await page.getByRole('textbox', { name: 'Remaining work' }).fill(moveNote.remaining)
+    await page.getByRole('textbox', { name: 'Cautions' }).fill(moveNote.caution)
+    const [request] = await Promise.all([
+      page.waitForRequest(
+        (req) =>
+          req.url().endsWith('/api/action') &&
+          req.method() === 'POST' &&
+          req.postDataJSON().type === 'reassign',
+      ),
+      button('Reassign task').click(),
+    ])
+    const move = request.postDataJSON()
+    const { key, ...fields } = move
+    assert.ok(typeof key === 'string' && key.trim())
+    assert.deepEqual(fields, {
+      type: 'reassign',
+      project: after.id,
+      moveNote,
       id: assignment,
       worker: writer,
       expectedWorker: reader,
@@ -162,11 +203,17 @@ test(
       expectedTurnId: null,
       expectedAssignmentVersion: task.assignmentVersion,
       expectedOwner: dest.missionVersion,
-    }
-    await act('reassign', move)
+    })
+    assert.equal((await request.response())?.status(), 200)
+    // Replay the browser request unchanged, including its idempotency key.
     await act('reassign', move)
     await poll(async () => (await current()).tasks[0].status === 'completed')
+    assert.deepEqual(errors, [])
+    await page.close()
     const notes = JSON.stringify(requests[1].input)
+    const prompt = requests[1].input.filter((item) => item.role === 'user').at(-1)
+    assert.equal(prompt.content[0].text, withMoveNote(task.title, moveNote))
+    assert.equal(notes.split(moveNote.completed).length, 2)
     assert.match(notes, /Another worker’s previous attempt was interrupted\./)
     assert.match(notes, /Shared acceptance criterion/)
     assert.doesNotMatch(notes, /Private source instruction|Late answer/)
@@ -178,6 +225,8 @@ test(
     const [end] = saved.tasks
     assert.equal(end.id, assignment)
     assert.equal(end.worker, writer)
+    assert.equal(end.moveNote, undefined)
+    assert.deepEqual(end.attempts[1].moveNote, { ...moveNote, worker: writer })
     assert.deepEqual(
       end.attempts.map((a) => [a.worker, a.status]),
       [

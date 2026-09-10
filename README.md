@@ -349,7 +349,11 @@ For an ordinary dependency, task completion and any requested review release the
 
 Open a task and choose **Reassign**. When the account or checkout changes, review the source and destination before choosing **Reassign task**. Inspect earlier attempts for commands that may have completed. If a destination is offline, its queue waits. Relay never silently picks a different account.
 
-Changing the owner through **Edit → Assign to** also shows the review. If the selected agent’s settings change, choose the destination again. Relay checks the selected account, checkout and agent settings before moving the work, including after the original turn stops.
+Changing the owner through **Edit → Assign to** also shows the review. Expand **Preview assignment text** to see the goal, context, expected result, file scope and pinned decisions. In Edit, this preview uses your draft. If the selected agent’s settings change, choose the destination again. Relay checks the selected account, checkout and agent settings before moving the work, including after the original turn stops.
+
+For an interrupted or failed assignment, choose **Reassign → Add continuation note** when the current agent made the last attempt. Describe any completed steps, remaining work or possible side effects. Review the exact note before submitting. Leave any field blank to omit it. Relay adds the note to the new agent’s first task prompt. The project brief and other shared context are assembled separately when work starts.
+
+If the agent is offline, the note stays on the task. Cancelling or changing the owner again removes it. After submission, expand **Run history → Continuation note** to check the original attempt and delivery status. **Delivery unconfirmed** means Relay could not confirm that Codex started the turn. Check the recipient’s conversation before retrying. Relay won’t resend that note automatically.
 
 The new owner gets the assignment, relevant project context and prerequisite results. The original thread retains its private conversation. An interrupted or failed attempt can leave changes behind. The recipient gets a reminder to inspect the checkout and verify uncertain actions. Each turn requires its own permissions. Both agents can see edits in a shared checkout. A move between worktrees does not copy uncommitted files.
 

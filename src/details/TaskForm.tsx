@@ -24,6 +24,7 @@ import { unique } from '../records'
 import type { Worker, Task } from '../types'
 import { OpenWorker, ThreadList, DelegationNotice } from './AgentRows'
 import { currentDestination, type Destination, moveDestination, MoveReview } from './MoveReview'
+import { PendingContinuationNote } from './ContinuationNote'
 import { ReferenceEditor, referenceError } from './Reference'
 import { useFindingPicker, useFindingStatus } from './FindingReference'
 import { prerequisiteChoices } from './prerequisites'
@@ -447,6 +448,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                   The destination changed. Choose an agent again.
                 </p>
               )}
+              {t && <PendingContinuationNote task={t} moving={moving && !!assigned} />}
               {owner && assigned && <MoveReview task={t} from={owner} to={assigned} draft={form.draft} />}
               {queueNotice && (
                 <div className="rd-inline rd-wrap rd-muted" role="status">

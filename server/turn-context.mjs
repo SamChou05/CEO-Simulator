@@ -104,7 +104,9 @@ function turnEvidence(p, t, deferred) {
 function reassignmentContext(w, t) {
   const current = t?.attempts?.at(-1)
   if (!current || current.id !== w.run?.key || current.worker !== w.id) return
-  const prior = t.attempts.at(-2)
+  // A failed bind can leave an intervening local attempt before the first
+  // submission. Keep the checkout warning tied to the reviewed source.
+  const prior = t.moveNote ? t.attempts.find((a) => a.id === t.moveNote.attempt) : t.attempts.at(-2)
   if (!prior?.worker || prior.worker === w.id || !['interrupted', 'failed'].includes(prior.status)) return
   const revision = (s) => (typeof s === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(s) ? s : 'unknown')
   const shared = prior.cwd && prior.cwd === current.cwd

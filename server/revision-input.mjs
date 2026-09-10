@@ -1,3 +1,5 @@
+import { withMoveNote } from './move-note.mjs'
+
 // Existing queues persist this prefix. Only an outstanding Send back can
 // supply feedback. A later decision or delegated report takes its place.
 const revisionPrefix = 'Your previous result needs changes. Address this feedback and verify your revision: '
@@ -18,6 +20,12 @@ export const resumeInstruction =
   'Continue work after the interruption. Inspect the previous attempt before repeating any change.'
 
 export function assignmentInput(t) {
+  const { text, chat } = assignmentPrompt(t)
+  const note = t.moveNote?.worker === t.worker ? t.moveNote : undefined
+  return { text: withMoveNote(text, note), chat: withMoveNote(chat, note) }
+}
+
+function assignmentPrompt(t) {
   const feedback = revisionFeedback(t)
   if (!feedback) return { text: t.title, chat: t.continuation ? t.continuation + '\n' + t.title : t.title }
   const retry = ['interrupted', 'failed'].includes(t.attempts?.at(-1)?.status)

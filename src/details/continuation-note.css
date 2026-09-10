@@ -1,0 +1,21 @@
+.rd .rd-continuation {
+  padding-block: 4px;
+  scroll-margin-block: 84px 56px;
+}
+.rd .rd-continuation summary {
+  cursor: pointer;
+  padding-block: 3px;
+}
+.rd .rd-continuation .rd-muted {
+  font-variant-numeric: tabular-nums;
+}
+.rd .rd-continuation-preview {
+  font-size: 12px;
+  line-height: 1.5;
+  scroll-margin-top: 160px;
+}
+.rd .rd-continuation-preview .rd-copy {
+  max-height: 28dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}

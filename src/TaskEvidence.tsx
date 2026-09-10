@@ -1,5 +1,8 @@
-import { CheckCircle2, ChevronRight, FileDiff, History, TriangleAlert } from 'lucide-react'
+import { CheckCircle2, ChevronRight, FileDiff, History, NotebookPen, TriangleAlert } from 'lucide-react'
+import { timestamp } from '../server/attempt-evidence.mjs'
+import { formatMoveNote } from '../server/move-note.mjs'
 import { label } from './model'
+import { unique } from './records'
 import { attemptCheck } from './checks/attemptCheck'
 import { decisionById, textAt } from './details/decisionHistory'
 import { BriefReceipt } from './details/BriefReceipt'
@@ -49,6 +52,72 @@ function GitState({ title, value }: { title: string; value?: Revision }) {
 }
 
 type Props = Pick<DetailProps, 'p' | 'open'> & { attempts?: Attempt[]; commandTask?: string }
+
+// A review can show only the receiving attempt. Resolve the recorded source
+// in that same task, never by the current owner or the nearest timestamp.
+function moveSource(p: Props['p'], attempt: Attempt) {
+  const note = attempt.moveNote
+  if (!note?.attempt || !note.worker || note.worker !== attempt.worker) return
+  const history = p.tasks.find((task) => task.attempts?.includes(attempt))?.attempts
+  if (!history) return
+  const runs = [...p.tasks, ...(p.messages ?? [])].flatMap((row) => row.attempts ?? [])
+  const source = unique(runs, note.attempt)
+  if (
+    !source ||
+    unique(runs, attempt.id) !== attempt ||
+    !history.slice(0, history.indexOf(attempt)).includes(source) ||
+    !['failed', 'interrupted'].includes(source.status) ||
+    !source.worker ||
+    source.worker === attempt.worker ||
+    !timestamp(attempt.startedAt) ||
+    !timestamp(source.startedAt) ||
+    source.startedAt > attempt.startedAt ||
+    (source.endedAt != null && (source.endedAt < source.startedAt || source.endedAt > attempt.startedAt))
+  )
+    return
+  return source
+}
+
+function MoveReceipt({ p, attempt }: Pick<Props, 'p'> & { attempt: Attempt }) {
+  const note = attempt.moveNote
+  if (!note) return null
+  const source = moveSource(p, attempt)
+  const owner = source && unique(p.workers, source.worker)
+  const destination = note.worker && note.worker === attempt.worker
+  const confirmed = destination && typeof attempt.turn === 'string' && attempt.turn.trim()
+  const fields = [note.completed, note.remaining, note.caution].filter((value) => value !== undefined)
+  const readable = fields.length && fields.every((value) => typeof value === 'string')
+  return (
+    <details className="rd-continuation-preview">
+      <summary className="rd-wrap">
+        <NotebookPen size={14} aria-hidden />
+        <span>Continuation note</span>
+        <span className="rd-muted">{confirmed ? 'Delivery confirmed' : 'Delivery unconfirmed'}</span>
+      </summary>
+      <div className="rd-box">
+        <span className="rd-muted">
+          {source ? (
+            <>
+              Source attempt · <bdi title={source.worker}>{owner?.name || 'Agent unavailable'}</bdi>
+              {owner?.archived && ' · Archived'} ·{' '}
+              <time dateTime={new Date(source.startedAt).toISOString()}>{when(source.startedAt)}</time>
+            </>
+          ) : (
+            'Source attempt unavailable'
+          )}
+        </span>
+        <p className="rd-copy" tabIndex={0}>
+          {!destination
+            ? 'The recorded destination does not match this attempt.'
+            : readable
+              ? formatMoveNote(note)
+              : 'Note text unavailable'}
+        </p>
+      </div>
+    </details>
+  )
+}
+
 function CompareRun({ attempt: a, open }: { attempt: Attempt; open: DetailProps['open'] }) {
   const source = a.before?.revision
   const target = a.after?.revision === source ? undefined : a.after?.revision
@@ -137,6 +206,7 @@ export function AttemptHistory({ p, open, attempts, commandTask }: Props) {
               {a.settings.effort && ' · ' + a.settings.effort + ' reasoning'}
             </span>
           )}
+          {a.moveNote && <MoveReceipt p={p} attempt={a} />}
           {a.goal?.text && (
             <details>
               <summary>Worker goal at dispatch · v{a.goal.revision}</summary>
