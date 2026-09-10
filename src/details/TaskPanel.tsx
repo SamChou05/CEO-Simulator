@@ -23,7 +23,7 @@ import { ResultLinks } from './ResultLinks'
 import { ReviewHistory } from './ReviewHistory'
 import { PendingRevision } from './PendingRevision'
 import { pendingRevision } from '../../server/revision-input.mjs'
-import { moveNoteAttempt } from '../../server/move-note.mjs'
+import { moveSourceAttempt } from '../../server/move-source.mjs'
 import { AttemptHistory } from '../TaskEvidence'
 import { Proposal } from './Proposal'
 import { Reference } from './Reference'
@@ -198,7 +198,7 @@ export function TaskPanel() {
   const moving = review?.intent === 'move' && !changed && !boundRecipient
   const noteAttempt =
     moving && pin?.missionVersion && owner && pin.id !== owner.id && t.assignmentVersion
-      ? moveNoteAttempt(p, t)
+      ? moveSourceAttempt(p, t)
       : undefined
   const cancel = review?.intent === 'cancel' && !changed
 

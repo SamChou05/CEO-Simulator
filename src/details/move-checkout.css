@@ -1,0 +1,37 @@
+.rd .rd-move-checkout {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+}
+.rd .rd-move-checkout button {
+  min-height: 28px;
+  color: var(--active);
+}
+.rd .rd-move-checkout > div {
+  padding: 9px 10px;
+  border-radius: 7px;
+  background: var(--rd-soft);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.rd .rd-move-checkout code {
+  display: block;
+  line-height: 1.35;
+  margin-block: 2px;
+}
+.rd .rd-ancestry {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}
+.rd .rd-ancestry svg {
+  flex-shrink: 0;
+}
+.rd .rd-ancestry[data-state='included'] {
+  color: light-dark(#147152, #72e4b8);
+}
+.rd .rd-ancestry[data-state='missing'] {
+  color: light-dark(#a14a0a, #ffbe74);
+  font-weight: 580;
+}

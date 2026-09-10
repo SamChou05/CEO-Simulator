@@ -89,6 +89,7 @@ const localReads = new Set([
   'reviewMissionSchedule',
   'checkPreview',
   'reviewIntegration',
+  'readMoveCheckout',
   'changes',
   'diff',
   'listFiles',

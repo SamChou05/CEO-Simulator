@@ -161,12 +161,12 @@ async function verifyIndex(cwd) {
 // Evidence covers Git-visible changes, including nonignored untracked files.
 // Ignored inputs (e.g. node_modules) and symlink targets are outside this check.
 // Callers must compare all four fields again at each execution boundary.
-export async function checkCheckout(root, cwd) {
+async function inspectState(root, cwd, requireClean) {
   try {
     const before = await binding(root, cwd)
     const index = await verifyIndex(cwd)
     const state = await inspect(cwd, { evidence: true })
-    if (state.rows.size)
+    if (requireClean && state.rows.size)
       throw new CheckoutIssue(
         'This checkout has staged, unstaged or untracked changes. Review them before checking.',
       )
@@ -183,10 +183,21 @@ export async function checkCheckout(root, cwd) {
       (await verifyIndex(cwd)) !== index
     )
       throw new CheckoutIssue(changed)
-    return after
+    return { checkout: after, dirty: state.rows.size > 0 }
   } catch (error) {
     if (error instanceof CheckoutIssue) throw error
     if (['ENOENT', 'ENOTDIR', 'ELOOP'].includes(error?.code)) throw new Error(moved)
     throw new Error('Could not verify the checkout. Check Git configuration and repository access.')
   }
+}
+
+export async function checkCheckout(root, cwd) {
+  return (await inspectState(root, cwd, true)).checkout
+}
+
+// Read-only comparisons can report local edits. Only checkCheckout above
+// may authorize a task check or verify a clean checkout for dispatch.
+export async function inspectCheckout(root, cwd) {
+  const { checkout, dirty } = await inspectState(root, cwd, false)
+  return { ...checkout, dirty }
 }

@@ -357,6 +357,10 @@ If the agent is offline, the note stays on the task. Cancelling or changing the 
 
 The new owner gets the assignment, relevant project context and prerequisite results. The original thread retains its private conversation. An interrupted or failed attempt can leave changes behind. The recipient gets a reminder to inspect the checkout and verify uncertain actions. Each turn requires its own permissions. Both agents can see edits in a shared checkout. A move between worktrees does not copy uncommitted files.
 
+For interrupted or failed work moving between different checkouts, choose **Compare checkouts** while both agents are idle. Relay shows each branch, commit and local edit status. It checks whether the destination history includes the current source commit and, when recorded, the commit at the end of the last attempt. A missing final observation stays unknown. **Refresh comparison** after integrating changes.
+
+This comparison is advisory. A later commit can revert an earlier change, and local edits stay in their original checkout. Comparing never merges files, starts a turn or satisfies a required check. If the task requires a check, run it again in the destination checkout.
+
 When an account disconnects, **Usage** counts the tokens Relay observed and marks incomplete totals as partial. A retry keeps the task ID and creates a separate attempt.
 
 ### Decisions and messages

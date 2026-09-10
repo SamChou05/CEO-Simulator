@@ -27,7 +27,7 @@ async function until(condition, description) {
 
 // Only synthetic inputs belong to the worktree. Keep the database, fake home and
 // execution trace outside it so a normal check leaves the checkout clean.
-function fixture(t) {
+function fixture(t, { isolated = false } = {}) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'relay-check-coordinator-')))
   const cwd = join(dir, 'repo')
   mkdirSync(cwd)
@@ -93,6 +93,12 @@ function fixture(t) {
   const revision = version('initial')
   const initial = makeProject('Checks', cwd, 'main')
   initial.workers = ['A', 'B'].map((name) => ({ id: name, name, role: 'Developer', chat: [] }))
+  if (isolated) {
+    const target = join(dir, 'receiving checkout')
+    const branch = 'codex/receiver'
+    git(['worktree', 'add', '-q', '-b', branch, target])
+    Object.assign(initial.workers[1], { cwd: target, branch })
+  }
   const starts = []
   function connect(seed) {
     store = new Store(file)
@@ -176,9 +182,10 @@ function fixture(t) {
     assign: (worker = 'A') => act('task', { worker, title: 'Check the layout', requireCheck: true }),
     dirty: () => writeFileSync(join(cwd, 'untracked'), 'changed'),
     release: () => writeFileSync(release, 'done'),
-    finish(worker) {
+    snapshot: () => c.snapshot().projects[0],
+    finish(worker, status = 'completed') {
       const w = p.workers.find((w) => w.id === worker)
-      return c.finish(p, w, { id: w.run.turn, status: 'completed' })
+      return c.finish(p, w, { id: w.run.turn, status })
     },
     get project() {
       return p
@@ -226,6 +233,66 @@ test('preview is read-only and duplicate approval releases exactly one task and 
   )
   assert.deepEqual(f.commands(), ['pass'])
   assert.equal(f.task(other).status, 'waiting')
+})
+
+test('a shared commit never carries check approval to a reassigned task in another worktree', async (t) => {
+  const f = fixture(t, { isolated: true })
+  const key = await f.assign()
+  const approval = f.request(key, await f.preview(key))
+  const original = await f.act('runCheck', approval)
+  await f.released(key, original)
+  await f.finish('A', 'interrupted')
+
+  const {
+    tasks: [task],
+    workers: [from, to],
+  } = f.snapshot()
+  const attempt = task.attempts.at(-1).id
+  const selection = {
+    worker: to.id,
+    expectedOwner: to.missionVersion,
+    expectedWorker: from.id,
+    expectedAssignmentVersion: task.assignmentVersion,
+  }
+  const checkout = await f.act('readMoveCheckout', { ...selection, task: key, attempt })
+  assert.equal(checkout.recorded.revision, f.revision)
+  assert.equal(checkout.recordedInTarget, 'included')
+  assert.equal(checkout.target.revision, f.revision)
+  const moveNote = { attempt, remaining: 'Confirm the mobile toolbar layout.' }
+  await f.act('reassign', {
+    ...selection,
+    id: key,
+    expectedStatus: 'interrupted',
+    expectedTurnId: null,
+    moveNote,
+  })
+  await assert.rejects(f.act('runCheck', approval))
+  const preview = await f.preview(key)
+  assert.notEqual(preview.cwd, f.cwd)
+  assert.equal(preview.cwd, to.cwd)
+  assert.equal(f.task(key).status, 'waiting')
+  assert.equal(f.task(key).moveNote.remaining, moveNote.remaining)
+  assert.equal(f.starts.length, 1)
+  assert.deepEqual(f.commands(), ['pass'])
+
+  const next = await f.act('runCheck', f.request(key, preview))
+  assert.notEqual(next, original)
+  await f.checkEnded(key, 'passed')
+  await until(() => f.task(key).attempts?.[1]?.turn, 'receiver turn')
+  assert.deepEqual(f.commands(), ['pass', 'pass'])
+  assert.equal(f.starts.length, 2)
+  assert.equal(f.starts[1].cwd, to.cwd)
+  assert.equal(f.starts[1].threadId, f.project.workers[1].codex)
+  assert.equal(f.starts[1].input[0].text.split(moveNote.remaining).length, 2)
+  assert.deepEqual(
+    f.task(key).attempts.map((a) => [a.worker, a.checkRunId]),
+    [
+      ['A', original],
+      ['B', next],
+    ],
+  )
+  assert.deepEqual(f.task(key).attempts[1].moveNote, { ...moveNote, worker: to.id })
+  assert.equal(f.task(key).moveNote, undefined)
 })
 
 test('changed commands, old fingerprints and a clean new HEAD cannot authorize a check', async (t) => {

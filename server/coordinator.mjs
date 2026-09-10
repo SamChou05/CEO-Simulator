@@ -38,6 +38,7 @@ import { shareNote } from './share-note.mjs'
 import { sendResult } from './send-result.mjs'
 import { assignmentInput } from './revision-input.mjs'
 import { reviewedMoveNote } from './move-note.mjs'
+import { readMoveCheckout } from './move-checkout.mjs'
 import { check, required } from './validation.mjs'
 import {
   nameOf,
@@ -174,6 +175,7 @@ export class Coordinator {
     this.client = client
     this.checks = new TaskChecks(this, { terminalBusy })
     this.readers = createReaders(client)
+    this.readers.set('readMoveCheckout', (p, a) => readMoveCheckout(this, p, a))
     this.readers.set('reviewRecovery', (p, a) => reviewRecovery(this, p, a))
     this.readers.set('readRecovery', (p, a) => inspectRecovery(this, p, a))
     this.readers.set('history', (p) => this.store.history(p))

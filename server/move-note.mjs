@@ -1,3 +1,5 @@
+import { moveSourceAttempt } from './move-source.mjs'
+
 // Only text the developer explicitly adds to a reassignment belongs here.
 // Keep this module safe to import in the browser for the exact preview.
 const parts = [
@@ -18,28 +20,10 @@ export function withMoveNote(text, note) {
   return note ? text + '\n\n' + formatMoveNote(note) : text
 }
 
-export function moveNoteAttempt(p, task) {
-  const prior = task?.attempts?.at(-1)
-  if (
-    p.demo ||
-    !task ||
-    task.planOnly ||
-    !['interrupted', 'failed'].includes(task.status) ||
-    typeof prior?.id !== 'string' ||
-    !prior.id ||
-    !['interrupted', 'failed'].includes(prior.status) ||
-    prior.worker !== task.worker ||
-    task.attempts.filter((a) => a.id === prior.id).length !== 1 ||
-    p.workers.some((w) => w.run?.task === task.id)
-  )
-    return
-  return prior.id
-}
-
 export function reviewedMoveNote(p, task, action) {
   const note = action.moveNote
   if (note === undefined) return
-  const attempt = moveNoteAttempt(p, task)
+  const attempt = moveSourceAttempt(p, task)
   if (
     !attempt ||
     !action.expectedOwner ||
