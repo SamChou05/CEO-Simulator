@@ -5,6 +5,7 @@ import type { Plan, Step } from './plan'
 import { OwnerReview, OwnerSettings, type OwnerChanges } from './OwnerReview'
 import { firstTurns, forecastInputs, launchProject } from './firstTurns.mjs'
 import { StageForecast } from './StageForecast'
+import { AccountReadiness } from './AccountReadiness'
 import { capacityPreview } from './capacityPreview.mjs'
 import { scopePreview } from './scopePreview.mjs'
 import { measureFooter } from './measureFooter'
@@ -288,6 +289,7 @@ export default function LaunchPreview({
       {reviewing && <OwnerReview id={id} p={p} snapshot={snapshot} changes={ownerChanges} />}
       {expanded && (
         <section id={id} className="ms-preview-details" aria-label="Launch details" tabIndex={0}>
+          <AccountReadiness p={p} snapshot={snapshot} info={info} />
           {!estimate ? (
             <p className="ms-caution">Review required decisions to see the first turn estimate.</p>
           ) : (
@@ -342,7 +344,7 @@ export default function LaunchPreview({
             {info.roots.length < steps.length && <p>Other stages wait for results and required reviews.</p>}
             {!!reviews.length && <p>{stages(reviews)} · Your review is required before completion.</p>}
             {!!code.length && <p>{stages(code)} · Requires a verified commit in the receiving checkout.</p>}
-            {!p.demo && <p className="ms-muted">Codex may request approval. Quota is unknown here.</p>}
+            {!p.demo && <p className="ms-muted">Codex may request approval.</p>}
             <p className="ms-muted">Start times are unknown.</p>
           </div>
           <Owners p={p} snapshot={snapshot} info={info} jump={jump} open={open} />
