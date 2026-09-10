@@ -4,6 +4,8 @@
 
 A solo developer should still be able to start with one prompt. See the [README](README.md) for the current product and the [project trial](PRODUCT.md#first-substantial-trial) for how we test it.
 
+The [agent management checklist](AGENT-MANAGEMENT.md) translates the Turnstone and Grok Bot research into build steps and acceptance tests. Start with two signed-in Codex accounts and a preview of exactly what the next agent receives. Then test the [full repair workflow](AGENT-MANAGEMENT.md#end-to-end-trial) from delegation through QA and review.
+
 ## P0 — Multiple accounts and providers
 
 **Goal.** Bring your own Codex, Claude Code and Google Antigravity accounts to one office, queue, inbox and Usage view. Connect several accounts from one provider or mix providers on the same team.
@@ -13,8 +15,8 @@ A solo developer should still be able to start with one prompt. See the [README]
 - **Installed CLI with simulated inference.** Two Codex processes ran simultaneous turns against a scripted local endpoint. Interrupting one left the other running. After restart, each process could read only its own history. In [one shared project](test/account-project.integration.mjs), one worker sent a message and another acknowledged acting on it. A second test imported an existing conversation and continued it on the original connection.
 - **Simulated accounts with identical IDs.** Steering, approvals and usage stayed on the correct account. Disconnecting one preserved the other’s work. An event from an old turn could not dismiss a pending approval.
 - **Simulated scale trial.** [Ten connections shared four slots](test/account-scale.test.mjs). One dropped during an approval. Another assignment filled its slot. Ten assignments completed in eleven attempts, including the interrupted attempt and its explicit retry. The usage totals matched the saved history.
-- **Host restart.** The [browser and server test](test/account-host.mjs) uses two installed CLI clients with scripted responses. It renames one profile, restarts the server and opens the saved conversation from the map without another turn.
-- **Mixed team setup.** In [Team templates → Preview](test/teams-accounts-browser.test.mjs), select a connection for each role. Stop partway through creation when a connection drops. Verify that reconnecting creates only the remaining agents and the exported template contains no local account IDs.
+- **Host restart.** The [browser and server tests](test/account-host.mjs) use two installed CLI clients with scripted responses. One test renames a profile, restarts the server and opens the saved conversation from the map without another turn. A second stops the server mid-turn, restarts it, submits the same reassignment twice and restarts again. It verifies one assignment, two attempts and two inference requests. Only the shared context reaches the second client.
+- **Mixed team setup verified offline.** [Team templates → Preview](test/teams-accounts-browser.test.mjs) supports a connection per role. After a simulated disconnect, setup created only the remaining agents. [Template tests](test/teams-accounts.test.mjs) confirmed that local account choices stay out of exports.
 - **Live verification pending.** The next test uses two signed-in Codex accounts in one project. Verify routing, disconnect recovery, approval expiry and usage after restart. Claude Code and Antigravity have no live integration yet.
 
 | Parallel work | What must pass |
@@ -42,7 +44,7 @@ The [Claude Code](server/providers/claude/INTEGRATION.md) and [Antigravity](serv
 
 ### Next verification steps
 
-1. **Prove identity on two signed-in profiles.** Check both profiles in their native clients. Run a single shared-project handoff. Confirm each conversation, approval and quota belongs to its intended profile after reconnect. Two local labels alone cannot establish separate billing identities.
+1. **Prove identity on two signed-in profiles.** Use a disposable repository and a fresh Relay database. Privately confirm both identities in their native clients. Assign each profile a different reply-only task in the same project. Verify one attempt per profile in Usage and reopen both conversations after a restart without starting another turn. Then test a single shared-project handoff, approval expiry and quota attribution after reconnect. Record the result without saving account details. Two local labels alone cannot establish separate billing identities.
 2. **Make routing visible before launch.** In the mission preview, show the chosen account, any unavailable capability and the earliest dependency for each stage. Keep account choices explicit. Never retry a turn on a different account after a limit or disconnect.
 3. **Measure how much the developer has to relay.** Repeat the trial below. From the map, follow one delegated assignment through the message, reply, changed files and final review. Count every point where the developer must copy a result or open an unrelated thread.
 
@@ -79,13 +81,15 @@ The following behaviors have offline browser coverage. Codex CLI 0.151.0 did not
 3. **Show real exchanges.** Trace a verified exchange from sender to receiver and open its receipt on click. Keep idle, queued, blocked and historical connections still. Suppress motion on stale data and respect reduced motion. Changing views must never replay traffic.
 4. **Recognize the model.** Give each model family a consistent avatar accent. Show the model and reasoning effort separately from work status, using the running turn when active. Show next-turn changes separately. Display Fast only when the provider confirms it. Never infer settings or capability from response time.
 
+**Next demo trial.** Offer an explicit “Play sample handoff” in Orbit using the existing Fern → Nova handoff. Label all sample settings. Show the receipt without starting a turn or changing saved history. Keep the blocked connection between Bolt and Pip still. Respect reduced motion and never replay on navigation.
+
 ### Project trials
 
 | Priority | Available today | Next proof |
 | --- | --- | --- |
 | Real project onboarding | Start with one prompt or find existing Codex conversations for this checkout. Previewing starts no turn. Relay rechecks ownership and thread identity when you confirm an import. | Take an imported conversation through its first reviewed assignment in a working repository. Check that unrelated conversations stay untouched. |
 | Visual coordination | Office and List show live activity. Team Map traces managed agents, assignments, delegation, message receipts and shared files. Search by agent or account to inspect its connections. | With ten agents across three projects, identify the critical wait, the responsible agent, who has capacity and which agents share files in under a minute. Open the supporting receipt directly. |
-| Mission capacity preview | **What if?** estimates first turns under a proposed concurrency limit. Mission previews use current worker rotation and surface account availability, owner contention, dependencies and overlapping file scopes. | Factor in outstanding reviews and remaining budgets. Explain why a stage waits and compare predictions with actual starts. Changing a preview must consume no turns or change settings. |
+| Mission capacity preview | **What if?** estimates first turns using worker rotation, account availability, dependencies and file scopes. It accounts for [pending reviews and shared turn limits](test/mission-forecast-coordinator.test.mjs) on earlier work. | Compare predicted and actual starts on a busy project. Change a review or budget between preview and launch and verify that the scheduler explains any difference. The preview itself must consume no turns or change settings. |
 | Checkout boundaries | New worktrees start at committed HEAD. Forks share their source checkout. Verified commits and named checks can gate dependent work. | Before a handoff, show which files the recipient can already see, what context will travel and what still needs integration. Let the developer verify the target revision before QA starts. Flag uncertain attribution in shared checkouts. |
 
 ### A trial that exercises all four priorities
@@ -106,6 +110,10 @@ You inspect the relevant test, answer once, and both clients receive the same ve
 
 | Area | Current capabilities |
 | --- | --- |
+| Codex connections | [Select a profile per team role](test/teams-accounts-browser.test.mjs), import a conversation on its original profile and inspect usage by account. Simulated profiles passed [disconnect and recovery testing](test/account-scale.test.mjs). Verification with two live subscriptions remains open. |
+| Mission preview | [Check account availability per stage](test/mission-account-capacity.test.mjs) and [estimate first turns](test/mission-forecast-coordinator.test.mjs) with current queue order, active work and turn limits. The preview leaves the queue unchanged. |
+| Team Map | [Trace assignments, delegation, messages and shared checkouts](README.md#see-how-agents-work-together). Inspect [confirmed exchanges](test/team-map-browser.test.mjs), distinguish [active and next-turn settings](test/map-account-browser.test.mjs) and [return from Overview](test/overview-return-browser.test.mjs) to the last project view. |
+| Manual reassignment | [Review the source and destination](test/move-review-browser.test.mjs) before moving an assignment across accounts or checkouts. [Simulated restart coverage](test/account-continuity.test.mjs) verifies separate approvals and usage in a shared checkout. Moving work leaves files in place. |
 | Coordination | Atomic mission launch, delegation, versioned decisions, reviewed results, verified commit prerequisites and successful checks tied to a revision. |
 | Attention and recovery | Catch-up, snoozing, downstream impact, steering, editable queues, one reviewed answer for matching questions and exact Codex turn lookup for uncertain dispatches. |
 | Review evidence | Expected outcomes, attempt history, pending revision feedback across restarts, command output, observed Git revision and accepted decision versions. |

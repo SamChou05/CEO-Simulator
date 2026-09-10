@@ -1,4 +1,4 @@
-// Boot the shipping server twice with real CLI processes and a loopback model.
+// Restart the shipping server with real CLI processes and a loopback model.
 // Keep this after the UI build so the browser exercises the release assets.
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -22,52 +22,58 @@ async function poll(read) {
   assert.fail('Timed out waiting for the account host')
 }
 
+async function fixture(t, respond) {
+  const relay = relayServer('account-host', { built: true })
+  t.after(() => relay.cleanup())
+  const { root, c, requests } = await isolated(t, respond)
+  const stopped = once(c.proc, 'exit')
+  c.close()
+  await stopped
+  const home = join(relay.home, 'studio')
+  mkdirSync(home)
+  copyFileSync(join(root, 'config.toml'), join(home, 'config.toml'))
+  Object.assign(relay.env, { CODEX_BIN: 'codex', CODEX_HOME: root })
+  const cwd = temporaryRepository(t)
+  async function boot(name) {
+    relay.env.RELAY_CODEX_ACCOUNTS = JSON.stringify([{ name, home }])
+    const url = await relay.start()
+    const ready = await poll(async () => {
+      const s = await relay.state()
+      if (s.accounts?.length === 2 && s.accounts.every((a) => a.online && a.signedIn)) return s.accounts
+    })
+    assert.equal(ready[1].name, name)
+    assert.ok(!JSON.stringify(ready).includes(root))
+    assert.ok(!JSON.stringify(ready).includes(home))
+    return { url, accountId: ready[1].id }
+  }
+  const { url, accountId } = await boot('Studio')
+  async function call(type, fields) {
+    const result = await fetch(url + '/api/action', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: url },
+      body: JSON.stringify({ key: randomUUID(), type, ...fields }),
+    })
+    const body = await result.json()
+    assert.equal(result.status, 200, body.error)
+    return body.result
+  }
+  const project = await call('open', { cwd })
+  const act = (type, data) => call(type, { project, ...data })
+  const current = async () => (await relay.state()).projects.find((p) => p.id === project)
+  return { relay, url, cwd, accountId, boot, act, current, requests }
+}
+
 test(
   'a renamed profile retains its conversation after a full server restart',
   { timeout: 35_000 },
   async (t) => {
     const browser = await chromium.launch()
-    const relay = relayServer('account-host', { built: true })
-    t.after(() => relay.cleanup(browser))
-    const { root, c, requests } = await isolated(t, ({ input }) => {
+    t.after(() => browser.close())
+    const { relay, url, cwd, accountId, boot, act, current, requests } = await fixture(t, ({ input }) => {
       const prompt = input.findLast((x) => x.role === 'user').content[0].text
       assert.ok(['Check interface', 'Update docs'].includes(prompt))
       return 'Done · ' + prompt
     })
-    const stopped = once(c.proc, 'exit')
-    c.close()
-    await stopped
-    const home = join(relay.home, 'studio')
-    mkdirSync(home)
-    copyFileSync(join(root, 'config.toml'), join(home, 'config.toml'))
-    Object.assign(relay.env, { CODEX_BIN: 'codex', CODEX_HOME: root })
-    const cwd = temporaryRepository(t)
-    async function boot(name) {
-      relay.env.RELAY_CODEX_ACCOUNTS = JSON.stringify([{ name, home }])
-      const url = await relay.start()
-      const ready = await poll(async () => {
-        const s = await relay.state()
-        if (s.accounts?.length === 2 && s.accounts.every((a) => a.online && a.signedIn)) return s.accounts
-      })
-      assert.equal(ready[1].name, name)
-      assert.ok(!JSON.stringify(ready).includes(root))
-      assert.ok(!JSON.stringify(ready).includes(home))
-      return { url, accountId: ready[1].id }
-    }
-    const { url, accountId } = await boot('Studio')
-    async function call(type, fields) {
-      const result = await fetch(url + '/api/action', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Origin: url },
-        body: JSON.stringify({ key: randomUUID(), type, ...fields }),
-      })
-      const body = await result.json()
-      assert.equal(result.status, 200, body.error)
-      return body.result
-    }
-    const project = await call('open', { cwd })
-    const act = (type, data) => call(type, { project, ...data })
-    const current = async () => (await relay.state()).projects.find((p) => p.id === project)
     const reader = await act('worker', { name: 'Reviewer', role: 'QA' })
     const writer = await act('worker', { name: 'Writer', role: 'Docs', accountId })
     await Promise.all([
@@ -108,5 +114,79 @@ test(
     await page.getByText('Done · Update docs', { exact: true }).first().waitFor()
     assert.equal(requests.length, 2)
     assert.deepEqual(errors, [])
+  },
+)
+
+test(
+  'an interrupted assignment changes accounts once, keeping the previous conversation private',
+  { timeout: 35000 },
+  async (t) => {
+    // Hold the first response until its client has shut down. The next
+    // connection receives a new attempt of the same assignment after restart.
+    const pending = Promise.withResolvers()
+    const release = () => pending.resolve('Late answer')
+    t.after(release)
+    const { relay, accountId, boot, act, current, requests } = await fixture(t, (_, index) =>
+      index === 1 ? pending.promise : 'Accepted on second profile',
+    )
+    const reader = await act('worker', {
+      name: 'Reviewer',
+      role: 'QA',
+      instructions: 'Private source instruction',
+    })
+    const writer = await act('worker', { name: 'Writer', role: 'Docs', accountId })
+    const assignment = await act('task', {
+      worker: reader,
+      title: 'Check interface',
+      context: 'Shared acceptance criterion',
+    })
+    const live = await poll(async () => {
+      const p = await current()
+      if (requests.length && p.workers[0].run?.turn) return p
+    })
+    assert.match(JSON.stringify(requests[0].input), /Private source instruction/)
+    await relay.stop()
+    release()
+    await boot('Studio')
+    const after = await current()
+    const [task] = after.tasks
+    assert.equal(task.status, 'interrupted')
+    const dest = after.workers.find((w) => w.id === writer)
+    assert.ok(dest.missionVersion)
+    const move = {
+      key: randomUUID(),
+      id: assignment,
+      worker: writer,
+      expectedWorker: reader,
+      expectedStatus: 'interrupted',
+      expectedTurnId: null,
+      expectedAssignmentVersion: task.assignmentVersion,
+      expectedOwner: dest.missionVersion,
+    }
+    await act('reassign', move)
+    await act('reassign', move)
+    await poll(async () => (await current()).tasks[0].status === 'completed')
+    const notes = JSON.stringify(requests[1].input)
+    assert.match(notes, /Another worker’s previous attempt was interrupted\./)
+    assert.match(notes, /Shared acceptance criterion/)
+    assert.doesNotMatch(notes, /Private source instruction|Late answer/)
+    await relay.stop()
+    await boot('Studio')
+    const saved = await current()
+    assert.equal(requests.length, 2)
+    assert.equal(saved.tasks.length, 1)
+    const [end] = saved.tasks
+    assert.equal(end.id, assignment)
+    assert.equal(end.worker, writer)
+    assert.deepEqual(
+      end.attempts.map((a) => [a.worker, a.status]),
+      [
+        [reader, 'interrupted'],
+        [writer, 'completed'],
+      ],
+    )
+    assert.equal(saved.workers[0].codex, live.workers[0].codex)
+    assert.ok(saved.workers[1].codex)
+    assert.notEqual(saved.workers[1].codex, live.workers[0].codex)
   },
 )

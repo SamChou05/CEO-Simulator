@@ -50,11 +50,12 @@ const project = {
   messages: [],
 }
 
-test('reassignment previews just the changed boundaries and submits only the selected, reviewed destination', async (t) => {
+async function setup(t) {
   const ui = await detailsPage(t)
   if (!ui) return
   const { page, errors } = ui
-  await page.setViewportSize({ width: 320, height: 740 })
+  await page.setViewportSize({ width: 320, height: 568 })
+  await page.locator('.shade').evaluate((el) => (el.className = 'shade panel-task'))
   const show = (p = project, accounts = [personal, studio]) =>
     page.evaluate(
       (args) => window.show(args),
@@ -62,11 +63,32 @@ test('reassignment previews just the changed boundaries and submits only the sel
     )
   const events = () => page.evaluate(() => window.events.splice(0))
   const button = (name) => page.getByRole('button', { name, exact: true })
-  const select = page.getByRole('combobox', { name: 'Reassign to' })
   const review = page.getByRole('region', { name: 'Reassignment review' })
+  t.after(() => assert.deepEqual(errors, []))
+  return { page, show, events, button, review }
+}
+
+const updated = { ...target, missionVersion: 'c'.repeat(64), branch: 'codex/docs-v2' }
+const changed = { ...project, workers: project.workers.map((w) => (w.id === target.id ? updated : w)) }
+
+test('reassignment previews just the changed boundaries and submits only the selected, reviewed destination', async (t) => {
+  const ui = await setup(t)
+  if (!ui) return
+  const { page, show, events, button, review } = ui
+  const select = page.getByRole('combobox', { name: 'Reassign to' })
   const submit = button('Reassign task')
   await show()
-  await button('Reassign').click()
+  await button('Reassign').press('Enter')
+  await select.waitFor()
+  assert.equal(await select.evaluate((el) => el === document.activeElement), true)
+  assert.equal(
+    await select.evaluate((el) => {
+      const rect = el.getBoundingClientRect()
+      const body = el.closest('.rd-body').getBoundingClientRect()
+      return rect.top >= Math.max(0, body.top) && rect.bottom <= Math.min(window.innerHeight, body.bottom)
+    }),
+    true,
+  )
   assert.equal(await submit.isDisabled(), true)
   await select.selectOption(peer.id)
   assert.equal(await review.count(), 0)
@@ -118,8 +140,6 @@ test('reassignment previews just the changed boundaries and submits only the sel
   }
 
   // Unlike availability, a change to the reviewed worker invalidates its pin.
-  const updated = { ...target, missionVersion: 'c'.repeat(64), branch: 'codex/docs-v2' }
-  const changed = { ...project, workers: project.workers.map((w) => (w.id === target.id ? updated : w)) }
   await show(changed)
   assert.equal(await select.inputValue(), '')
   assert.equal(await submit.isDisabled(), true)
@@ -146,5 +166,65 @@ test('reassignment previews just the changed boundaries and submits only the sel
       },
     },
   ])
-  assert.deepEqual(errors, [])
+})
+
+test('Edit keeps entered changes but requires a fresh choice when the destination changes', async (t) => {
+  const ui = await setup(t)
+  if (!ui) return
+  const { page, show, events, button, review } = ui
+  const select = page.getByRole('combobox', { name: /^Assign to/ })
+  const goal = page.locator('[name=title]')
+  const expected = page.locator('[name=expected]')
+  const save = button('Save changes')
+  const stopped = {
+    ...task,
+    status: 'interrupted',
+    attempts: [{ ...task.attempts[0], status: 'interrupted', endedAt: 5 }],
+    requireCheck: false,
+  }
+  const edit = (p) =>
+    show({
+      ...p,
+      workers: p.workers.map((w) => ({ ...w, run: undefined })),
+      tasks: [stopped],
+    })
+  await edit(project)
+  await button('Edit').click()
+  assert.equal(await select.inputValue(), task.worker)
+  await goal.fill('Include the SDK example')
+  await select.selectOption(peer.id)
+  assert.equal(await review.count(), 0)
+  await select.selectOption(target.id)
+  assert.match(await review.innerText(), /Different accounts.*Different checkouts/)
+  assert.match(await review.innerText(), /Bea.*Studio.*codex\/docs/s)
+  assert.match(await review.innerText(), /Choose Resume/)
+  assert.match(await review.innerText(), /expected result.*1 required decision \(v2\)/)
+  await expected.fill('')
+  assert.doesNotMatch(await review.innerText(), /expected result/)
+  assert.equal(await button('Review run history').count(), 0)
+  assert.equal(await save.isEnabled(), true)
+  await edit(changed)
+  assert.equal(await select.inputValue(), '')
+  assert.equal(await save.isDisabled(), true)
+  assert.equal(await review.count(), 0)
+  assert.equal(await page.getByText('The destination changed. Choose an agent again.').count(), 1)
+  assert.equal(await goal.inputValue(), 'Include the SDK example')
+  await edit(project)
+  assert.equal(await save.isDisabled(), true)
+  await edit(changed)
+  await select.selectOption(target.id)
+  assert.ok((await review.innerText()).includes(updated.branch))
+  assert.deepEqual(await events(), [])
+  await save.press('Enter')
+  const calls = await events()
+  assert.equal(calls.length, 1)
+  const [{ type, data }] = calls
+  assert.equal(type, 'editTask')
+  assert.equal(data.id, task.id)
+  assert.equal(data.title, 'Include the SDK example')
+  assert.equal(data.expected, '')
+  assert.equal(data.worker, target.id)
+  assert.equal(data.expectedOwner, updated.missionVersion)
+  assert.equal(data.expectedAssignmentVersion, task.assignmentVersion)
+  assert.deepEqual(data.expectedDecisionRefs, task.decisionRefs)
 })

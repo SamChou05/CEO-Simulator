@@ -90,7 +90,18 @@ function binding(p: Project, d: SavedDraft) {
     const n = unique(p.notes, ref.id)
     if (!n?.decision || n.withdrawn || (n.revision ?? 1) !== ref.revision) return ''
   }
-  return JSON.stringify([p.branch, w.id, w.name, w.role, w.cwd, w.branch, w.lead, w.missionVersion, tasks])
+  return JSON.stringify([
+    p.branch,
+    w.id,
+    w.accountId ?? 'default',
+    w.name,
+    w.role,
+    w.cwd,
+    w.branch,
+    w.lead,
+    w.missionVersion,
+    tasks,
+  ])
 }
 
 export function useTaskRecovery(
