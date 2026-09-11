@@ -46,15 +46,17 @@ export function AccountReadiness({ p, snapshot, info }: Props) {
     return { worker, stages, name, status, connected, model, support, effort, reasoning }
   })
   const unavailable = rows.filter((r) => !r.connected).length
+  const held = rows.filter(({ worker }) => worker.effortHold).length
   const missing = rows.filter((r) => r.support === 'Not listed' || r.reasoning === 'Not listed').length
   return (
     <details className="ms-accounts">
       <summary>
         Accounts &amp; models
-        <span className={unavailable || missing ? 'ms-caution' : 'ms-muted'}>
+        <span className={unavailable || missing || held ? 'ms-caution' : 'ms-muted'}>
           {' · '}
           {rows.length} {rows.length === 1 ? 'owner' : 'owners'}
           {stale ? ' · Status unconfirmed' : unavailable > 0 && ' · ' + unavailable + ' unconfirmed'}
+          {!stale && held > 0 && ' · ' + held + ' held by effort policy'}
           {missing > 0 && ' · ' + missing + ' with unlisted settings'}
         </span>
       </summary>
@@ -76,9 +78,16 @@ export function AccountReadiness({ p, snapshot, info }: Props) {
                 )}
                 {support}
               </span>
-              {effort && (
+              {effort ? (
                 <div className={reasoning === 'Not listed' ? 'ms-caution' : 'ms-muted'}>
                   <bdi>{effort}</bdi> reasoning · {reasoning}
+                </div>
+              ) : (
+                <div className="ms-muted">Reasoning unknown</div>
+              )}
+              {worker.effortHold && (
+                <div className="ms-caution">
+                  {stale ? 'Last reported effort hold' : 'Effort policy hold'} · {worker.effortHold}
                 </div>
               )}
             </div>

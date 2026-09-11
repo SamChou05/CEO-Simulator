@@ -30,9 +30,10 @@ test('a mixed-account team waits for the selected connection and resumes without
         window.calls = []
         function render() {
           const work = { id:'work', name:'Work', provider:'codex', online, signedIn:online,
-            models:online ? [{ id:'studio', name:'Studio' }, { id:'work-only', name:'Work only' }] : [],
+            models:online ? [{ id:'studio', name:'Studio', efforts:['xhigh'] },
+              { id:'work-only', name:'Work only', efforts:['medium','high','xhigh'] }] : [],
             defaultModel:online ? 'studio' : undefined }
-          const p = { id:'p', name:'Garden', workers }
+          const p = { id:'p', name:'Garden', workers, effortPolicy:window.policy }
           const snapshot = { ...primary, accounts:[primary, work], projects:[p] }
           root.render(<Teams p={p} panel={{kind:'teams'}} snapshot={snapshot} act={act}/>)
         }
@@ -46,6 +47,7 @@ test('a mixed-account team waits for the selected connection and resumes without
           return id
         }
         window.reconnect = () => { online = true; render() }
+        window.previewPolicy = value => { window.policy = value; render() }
         render()
       `,
     },
@@ -95,7 +97,20 @@ test('a mixed-account team waits for the selected connection and resumes without
   const model = page.getByLabel('Model', { exact: true })
   assert.equal(await model.getByRole('option', { name: 'Standard' }).count(), 0)
   await model.selectOption('work-only')
+  await page.getByLabel('Reasoning effort').selectOption('xhigh')
   await button('Done editing').click()
+  await page.evaluate(() => window.previewPolicy('medium'))
+  const row = (name) => page.locator('.rt-member').filter({ has: account(name) })
+  await row('Rio')
+    .getByText(/medium reasoning · Role effort policy/)
+    .waitFor()
+  await row('Echo')
+    .getByText(/Next turn on hold/)
+    .waitFor()
+  await page.evaluate(() => window.previewPolicy('off'))
+  await row('Rio')
+    .getByText(/xhigh reasoning/)
+    .waitFor()
   assert.deepEqual(await calls(), [])
 
   await button('Create 4 agents').click()

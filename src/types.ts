@@ -13,6 +13,7 @@ export type Worker = {
   queueRevision?: number
   goal?: WorkerGoal
   nextSettings?: TurnSettings
+  effortHold?: string
   id: string
   name: string
   role: string
@@ -302,6 +303,7 @@ export type Project = {
   paused?: boolean
   queueRevision?: number
   workerLimit?: number
+  effortPolicy?: 'off' | 'medium' | 'high'
   model?: string
   effort?: string
   isolated?: boolean

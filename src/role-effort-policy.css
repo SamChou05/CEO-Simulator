@@ -1,0 +1,39 @@
+.preferences .pref-effort-policy {
+  border-block: 1px solid var(--line);
+  padding-bottom: 12px;
+}
+.preferences .pref-effort-preview {
+  margin-top: 10px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.preferences .pref-effort-preview summary {
+  cursor: pointer;
+  color: var(--active);
+  font-weight: 550;
+}
+.preferences .pref-effort-preview ul {
+  margin: 8px 0 0;
+  padding: 0 12px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.preferences .pref-effort-preview li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 8px 0;
+}
+.preferences .pref-effort-preview li + li {
+  border-top: 1px solid var(--line);
+}
+.preferences .pref-effort-preview small {
+  display: block;
+  line-height: 1.45;
+}
+.preferences .pref-effort-preview .pref-effort-hold {
+  grid-column: 1 / -1;
+  color: var(--secondary);
+}

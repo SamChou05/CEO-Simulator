@@ -87,7 +87,7 @@ import {
 import { delegatedWait } from './delegation-scope.mjs'
 import { accountId, belongsTo, transport, catalogFor } from './accounts/routing.mjs'
 import { dispatchHead } from './queue-head.mjs'
-import { resolveTurnSettings } from './turn-settings.mjs'
+import { resolveTurnPlan, resolveTurnSettings } from './turn-settings.mjs'
 import {
   applyTaskStop,
   beginStop,
@@ -275,8 +275,14 @@ export class Coordinator {
     const client = this.transport(worker)
     return client.online && client.signedIn
   }
+  readyForTurn(p, w) {
+    return (
+      this.connected(w) &&
+      (!p.effortPolicy || p.effortPolicy === 'off' || !resolveTurnPlan(p, w, this.modelCatalog()).hold)
+    )
+  }
   workerAvailable(p, w) {
-    return (p.demo || this.connected(w)) && !this.archiving.has(w) && !this.checks.busy(checkout(p, w))
+    return (p.demo || this.readyForTurn(p, w)) && !this.archiving.has(w) && !this.checks.busy(checkout(p, w))
   }
   snapshot() {
     const catalog = this.modelCatalog()
@@ -649,7 +655,7 @@ export class Coordinator {
         for (const note of sent(p, w.id).reverse()) if (!note.defer) this.received(p, w, note)
       }
       if (active(p, w.id)) continue
-      const head = dispatchHead(p, w, m, this.connected(w))
+      const head = dispatchHead(p, w, m, this.readyForTurn(p, w))
       if (!head) continue
       const { task: t, delivery, issue } = head
       if (issue) {
@@ -720,7 +726,7 @@ export class Coordinator {
       this.runtimeWrites.hold(p) ||
       p.paused ||
       w.queuePaused ||
-      !this.connected(w) ||
+      !this.readyForTurn(p, w) ||
       openIssue(p, w.id) ||
       messages.some((item) => item.dismissed || heldByStop(p, item))
     try {
@@ -760,15 +766,17 @@ export class Coordinator {
       this.threadActivity.check(w.codex)
       check(!r.planning || w.lead, 'The project lead changed. Reassign this plan to the current lead.')
       const policy = this.planning.forTurn(w.codex, t)
+      // A profile or its capabilities may have changed during checkout
+      // inspection. Bind the final policy result to this attempt and RPC.
+      const { settings, hold } = resolveTurnPlan(p, w, this.modelCatalog())
+      if (hold) return this.deferStart(p, w, t, messages)
+      const turnCwd = checkout(p, w)
       // The last child may have finished during checkout verification.
       if (m?.resume) includeReadyReports(p, t, m)
       const attempt = recordAttempt(p, w, r, t || m, before, proof?.verified)
       if (r.planning) attempt.planning = true
       if (checked) attempt.checkRunId = checked.id
       if (r.deliveries) attempt.deliveries = r.deliveries
-      // Resolve once after binding. The durable attempt, live run and RPC
-      // must agree even if preferences change before Codex confirms the turn.
-      const { cwd: turnCwd, ...settings } = this.config(p, w)
       if (t?.decisionRefs?.length) attempt.decisionRefs = t.decisionRefs.map((ref) => ({ ...ref }))
       if (w.accountId) attempt.accountId = w.accountId
       attempt.settings = Object.freeze(settings)
@@ -1473,8 +1481,14 @@ export class Coordinator {
         return declineProposal(p, a, this)
       case 'launchMission':
         return launchMission(p, a, this)
-      case 'limits':
-        return saveDefaults(this, p, a)
+      case 'limits': {
+        const managed = p.effortPolicy && p.effortPolicy !== 'off'
+        const result = saveDefaults(this, p, a)
+        // A new model, allowed level or disabling the policy can unblock
+        // queued work without a reconnect or an unrelated task action.
+        if (managed || (p.effortPolicy && p.effortPolicy !== 'off')) this.pump(p)
+        return result
+      }
       case 'worker':
         return addWorker(this, p, a)
       case 'workerGoal':
@@ -1645,6 +1659,7 @@ export class Coordinator {
   }
   async action(a) {
     const key = required(a.key, 'Request key')
+    check(a.type === 'limits' || !Object.hasOwn(a, 'effortPolicy'), 'Set role effort in project settings.')
     check(
       a.type === 'reassign' || !Object.hasOwn(a, 'moveNote'),
       'Only a reviewed reassignment can include a continuation note.',

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { check } from '../validation.mjs'
 import { projectDefaults } from '../project-defaults.mjs'
-import { resolveTurnSettings } from '../turn-settings.mjs'
+import { turnAuthority } from '../turn-settings.mjs'
 import { limitsOf } from '../usage/budget.mjs'
 import { delegationScope, missionVersion } from './authority.mjs'
 import { resolveCalendar } from './calendar.mjs'
@@ -68,7 +68,7 @@ function ownerVersion(p, w, catalog) {
     !!w.queuePaused,
     w.model,
     w.effort,
-    resolveTurnSettings(p, w, catalog),
+    turnAuthority(p, w, catalog),
     ...(w.lead ? [delegationScope(p, w, catalog)] : []),
   ])
 }

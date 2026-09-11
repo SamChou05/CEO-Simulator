@@ -18,6 +18,7 @@ import {
 import { ProjectAlerts } from './notifications/ProjectAlerts'
 import { useAlertSettings } from './notifications/settings'
 import { codexStatus } from './codexStatus'
+import { RoleEffortPolicy } from './RoleEffortPolicy'
 import type { Account, DetailProps, Snapshot } from './types'
 import './account-settings.css'
 import {
@@ -438,6 +439,7 @@ export function PreferencesPanel({
   const [limit, setLimit] = useState(String(p.workerLimit ?? 0))
   const [model, setModel] = useState(p.model || '')
   const [effort, setEffort] = useState(p.effort || '')
+  const [effortPolicy, setEffortPolicy] = useState(p.effortPolicy ?? 'off')
   const [isolated, setIsolated] = useState(!!p.isolated)
   const [review, setReview] = useState(!!p.defaultReview)
   const [pending, setPending] = useState(false)
@@ -455,9 +457,10 @@ export function PreferencesPanel({
   const lead = workers.find((w) => w.lead)
   const slots = Math.max(0, Number(limit) - workers.length)
   const current = { workerLimit: Number(limit), model, effort, isolated, defaultReview: review }
-  const changedDefaults = Object.entries(current).some(
-    ([key, value]) => baseline[key as keyof typeof baseline] !== value,
-  )
+  const changedPolicy = !p.demo && effortPolicy !== (baseline.effortPolicy ?? 'off')
+  const changedDefaults =
+    changedPolicy ||
+    Object.entries(current).some(([key, value]) => baseline[key as keyof typeof baseline] !== value)
   const stale = !matchesDefaults(p, baseline)
   const missingCatalog = (model !== baseline.model || effort !== baseline.effort) && !s.models?.length
   const projectContent = useRef<HTMLDivElement>(null)
@@ -480,6 +483,7 @@ export function PreferencesPanel({
     setLimit(String(saved.workerLimit))
     setModel(saved.model)
     setEffort(saved.effort)
+    setEffortPolicy(saved.effortPolicy ?? 'off')
     setIsolated(saved.isolated)
     setReview(saved.defaultReview)
     setBaseline(saved)
@@ -590,6 +594,7 @@ export function PreferencesPanel({
               workerLimit: Number(limit),
               model: p.demo || !s.models?.length ? undefined : model,
               effort: p.demo || !s.models?.length ? undefined : effort,
+              ...(changedPolicy && { effortPolicy }),
               isolated: p.demo ? false : isolated,
               defaultReview: review,
             })
@@ -666,7 +671,7 @@ export function PreferencesPanel({
                     ))}
                   </select>
                 </label>
-                {!!selected?.efforts?.length && (
+                {effortPolicy === 'off' && !!selected?.efforts?.length && (
                   <label className="pref-row">
                     <div>Reasoning effort</div>
                     <select value={effort} onChange={(e) => setEffort(e.target.value)}>
@@ -685,6 +690,14 @@ export function PreferencesPanel({
                   </label>
                 )}
               </>
+            )}
+            {!p.demo && (
+              <RoleEffortPolicy
+                project={{ ...p, model, effort, effortPolicy }}
+                snapshot={s}
+                disabling={changedPolicy && effortPolicy === 'off'}
+                change={setEffortPolicy}
+              />
             )}
             {!p.demo && (
               <Switch

@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { ArrowLeft, Check, Library } from 'lucide-react'
-import { resolveTurnSettings } from '../../server/turn-settings.mjs'
+import { resolveTurnPlan } from '../../server/turn-settings.mjs'
 import { useLocalText } from '../localDrafts'
 import { readPresets, resolveNames, starters, type Role } from '../teams/presets.mjs'
 import type { Project, Snapshot } from '../types'
@@ -60,11 +60,15 @@ export function roleSettings(
 
 export function RolePicker({
   draft,
+  accountId,
+  lead,
   accountDefault,
   apply,
   back,
 }: {
   draft: RoleDraft
+  accountId?: string
+  lead?: boolean
   accountDefault?: boolean
   apply: (values: RoleDraft) => void
   back: () => void
@@ -89,7 +93,8 @@ export function RolePicker({
   const stale = JSON.stringify(current) !== JSON.stringify(selected)
   const { member } = selected
   const { model, effort, warning, chooseModel } = roleSettings(member, p, snapshot, accountDefault)
-  const effective = resolveTurnSettings(p, { model, effort }, snapshot)
+  const { settings: effective, hold } = resolveTurnPlan(p, { model, effort, accountId, lead }, snapshot)
+  const managed = p.effortPolicy && p.effortPolicy !== 'off'
   const values: RoleDraft = {
     name: draft.name.trim()
       ? draft.name
@@ -192,10 +197,14 @@ export function RolePicker({
                             defaultLabel(accountDefault) + (effective.model ? ' · ' + effective.model : '')}
                       </dd>
                       <dt>Reasoning</dt>
-                      <dd>
+                      <dd className={hold ? 'rd-warn' : undefined}>
                         {chooseModel
                           ? 'Default for selected model'
-                          : effort || 'Default' + (effective.effort ? ' · ' + effective.effort : '')}
+                          : hold
+                            ? 'Next turn on hold. ' + hold
+                            : managed
+                              ? 'Role effort policy · ' + effective.effort
+                              : effort || 'Default' + (effective.effort ? ' · ' + effective.effort : '')}
                       </dd>
                     </>
                   )}

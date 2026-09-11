@@ -9,7 +9,7 @@ import { checkAlerts } from './checks/requirements.mjs'
 import { decisionWaitReason, proposalReviewReason } from './decision-gates.mjs'
 import { peerGuardIssues } from './peer-guard.mjs'
 import { decisionAlerts, reviewChanges } from './project-notes.mjs'
-import { resolveTurnSettings } from './turn-settings.mjs'
+import { resolveTurnPlan } from './turn-settings.mjs'
 import { readRecovery } from './recovery/index.mjs'
 import { readQuota } from './usage/quota.mjs'
 import { filesAction } from './files/index.mjs'
@@ -72,11 +72,15 @@ export function presentProject({ calls, ...project }, modelDefaults, available, 
   }
   const workers = project.demo
     ? project.workers
-    : project.workers.map((worker) => ({
-        ...worker,
-        ...(worker.run && { run: { ...worker.run, activity: liveActivity(worker.run) } }),
-        nextSettings: resolveTurnSettings(project, worker, modelDefaults),
-      }))
+    : project.workers.map((worker) => {
+        const { settings: nextSettings, hold } = resolveTurnPlan(project, worker, modelDefaults)
+        return {
+          ...worker,
+          ...(worker.run && { run: { ...worker.run, activity: liveActivity(worker.run) } }),
+          nextSettings,
+          ...(hold && { effortHold: hold }),
+        }
+      })
   let tasksById
   const issues = project.issues.map((issue) => {
     if (issue.closed) return issue

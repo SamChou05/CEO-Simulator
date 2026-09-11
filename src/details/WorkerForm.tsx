@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react'
-import { resolveTurnSettings } from '../../server/turn-settings.mjs'
+import { resolveTurnPlan, resolveTurnSettings } from '../../server/turn-settings.mjs'
 import { useIntentKey } from '../useIntentKey'
 import { DelegationNotice } from './AgentRows'
 import {
@@ -39,12 +39,14 @@ type Draft = Profile & {
 function AgentSettings({
   source,
   allowCheckout,
+  accountId,
   accountDefault,
   draft,
   change,
 }: {
   source?: Pick<Worker, 'cwd' | 'branch'>
   allowCheckout: boolean
+  accountId?: string
   accountDefault?: boolean
   draft: Draft
   change: (patch: Partial<Draft>) => void
@@ -55,7 +57,10 @@ function AgentSettings({
   const defaultId = p.model || snapshot?.defaultModel
   const selected = models.find((m) => m.id === (model || defaultId))
   const choices = selected?.efforts || []
-  const defaultEffort = resolveTurnSettings(p, { model }, snapshot).effort
+  const owner = { model, accountId, lead: draft.lead }
+  const defaultEffort = resolveTurnSettings(p, owner, snapshot).effort
+  const plan =
+    p.effortPolicy && p.effortPolicy !== 'off' && resolveTurnPlan(p, { ...owner, effort }, snapshot)
   return (
     <>
       {!p.demo && allowCheckout && (
@@ -163,6 +168,20 @@ function AgentSettings({
           </label>
         </div>
       </details>
+      {plan && (
+        <span className={plan.hold ? 'rd-warn' : 'rd-muted'} role="status">
+          {plan.hold
+            ? 'Next turn on hold. ' + plan.hold
+            : 'Project policy · ' +
+              (draft.lead ? 'Lead' : 'Worker') +
+              ' · ' +
+              plan.settings.effort +
+              ' reasoning'}
+          {effort &&
+            effort !== plan.settings.effort &&
+            ' Your saved preference stays available if the policy changes.'}
+        </span>
+      )}
     </>
   )
 }
@@ -481,6 +500,8 @@ function WorkerFields({
     return (
       <RolePicker
         draft={draft}
+        accountId={account?.id}
+        lead={lead}
         accountDefault={account?.useAccountDefault}
         back={() => setPicking(false)}
         apply={(values) => {
@@ -757,6 +778,7 @@ function WorkerFields({
             )}
           </div>
           <AgentSettings
+            accountId={account?.id}
             source={selection || source}
             accountDefault={account?.useAccountDefault}
             draft={draft}

@@ -2,7 +2,7 @@ import { ChevronRight, FileDiff, GitBranch, Pencil } from 'lucide-react'
 import { Avatar } from '../Avatar'
 import { TurnSettings } from '../TurnSettings'
 import { by as byId } from '../model'
-import type { Worker } from '../types'
+import type { Project, Worker } from '../types'
 import { workerAccount } from './AccountSelect'
 import { usePanel } from './context'
 import './checkout-account.css'
@@ -67,10 +67,30 @@ export function DelegationNotice() {
   )
 }
 
+// The coordinator projects the account-specific plan. Never infer a level
+// from the project default or reuse the settings of an active turn.
+export function policyEffort(p: Project, worker: Worker) {
+  if (p.demo || worker.archived || !p.effortPolicy || p.effortPolicy === 'off') return
+  return { hold: worker.effortHold, effort: worker.nextSettings?.effort }
+}
+
+export function EffortHold({ reason }: { reason: string }) {
+  const { p, open } = usePanel()
+  return (
+    <div className="rd-callout rd-effort-hold" role="status">
+      <strong>{p.activityStale ? 'Last known hold' : 'Next turn on hold'}</strong> · {reason}{' '}
+      <button type="button" className="rd-link" onClick={() => open({ kind: 'settings', tab: 'project' })}>
+        Project settings <ChevronRight size={13} aria-hidden />
+      </button>
+    </div>
+  )
+}
+
 export function Checkout({ worker, withModel = false }: { worker: Worker; withModel?: boolean }) {
   const scope = usePanel()
   const { p, snapshot, open } = scope
   const account = workerAccount(scope, worker.accountId ?? 'default')
+  const policy = withModel && !p.activityStale ? policyEffort(p, worker) : undefined
   const branch = worker.branch || p.branch || 'No branch'
   const cwd = worker.cwd || p.cwd
   const id = worker.run ? worker.run.settings?.model : worker.nextSettings?.model
@@ -122,6 +142,11 @@ export function Checkout({ worker, withModel = false }: { worker: Worker; withMo
         <FileDiff size={14} />
         Git changes
       </button>
+      {policy?.effort && !policy.hold && (
+        <span className="rd-checkout-policy">
+          Next turn · <strong>{policy.effort} reasoning</strong> · Role effort policy
+        </span>
+      )}
     </div>
   )
 }
