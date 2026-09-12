@@ -3,6 +3,7 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { chromium } from 'playwright'
+import { resolveTurnPlan } from '../server/turn-settings.mjs'
 
 const origin = 'https://relay.invalid/'
 const now = new Date('2030-01-03T12:00:00Z')
@@ -63,8 +64,8 @@ async function harness() {
         }
         const root = createRoot(document.querySelector('.modal'))
         window.opened = []
-        window.mount = ([p,panel]) => {
-          flushSync(()=>root.render(<Missions p={p} panel={panel} act={window.transport}
+        window.mount = ([p,panel,snapshot]) => {
+          flushSync(()=>root.render(<Missions p={p} panel={panel} snapshot={snapshot} act={window.transport}
             open={next=>window.opened.push(next)} close={()=>root.render(null)} />))
           return scheduledSlot(p.id,panel.id,panel.scheduleRevision)
         }
@@ -172,7 +173,7 @@ test('Scheduled mission review', { timeout: 60_000 }, async (t) => {
       }
       throw new Error('Unexpected ' + type)
     })
-    const mount = (tab = page) => tab.evaluate((data) => window.mount(data), [p, panel])
+    const mount = (tab = page) => tab.evaluate((data) => window.mount(data), [p, panel, host.snapshot])
     const slot = await mount()
     const stored = (key = slot) => page.evaluate((key) => JSON.parse(localStorage.getItem(key)), key)
     const button = (name, tab = page) => tab.getByRole('button', { name, exact: true })
@@ -203,6 +204,104 @@ test('Scheduled mission review', { timeout: 60_000 }, async (t) => {
     })
     return { page, p, schedule, calls, host, stored, mount, button, click, read, opened }
   }
+
+  await t.test(
+    'Approval shows each next turn and its exact hold while still allowing an explicit launch',
+    async (t) => {
+      const { page, p, host, calls, mount, button, click, read, stored } = await setup(t, 390)
+      const primary = {
+        id: 'default',
+        name: 'Personal',
+        online: true,
+        signedIn: true,
+        models: [{ id: 'alpha', efforts: ['high', 'xhigh'] }],
+      }
+      const studio = { ...primary, id: 'work', name: 'Studio', models: [{ id: 'beta', efforts: ['medium'] }] }
+      host.snapshot = { ...primary, accounts: [primary, studio], projects: [p] }
+      Object.assign(p, { effortPolicy: 'medium', workerModel: 'alpha', leadModel: 'alpha' })
+      const [worker, lead] = p.workers
+      worker.accountId = 'work'
+      lead.lead = true
+      lead.effort = 'low'
+      lead.run = { settings: { model: 'prior', effort: 'low' } }
+      for (const w of [worker, lead]) {
+        const { settings, hold } = resolveTurnPlan(p, w, host.snapshot)
+        Object.assign(w, { nextSettings: settings, effortHold: hold })
+      }
+      assert.ok(worker.effortHold)
+      await mount()
+      await click('Review plan')
+      await click('Review launch')
+      const launch = button('Launch once')
+      await launch.waitFor()
+      const rows = page.locator('.ms-scheduled-review li')
+      for (const i of [0, 2]) {
+        const text = await rows.nth(i).innerText()
+        assert.match(text, /Account Studio · Signed in · alpha · Reasoning unknown/)
+        assert.ok(text.includes('Effort policy hold · ' + worker.effortHold))
+      }
+      const ready = await rows.nth(1).innerText()
+      assert.match(ready, /Account Personal · Signed in · alpha · xhigh reasoning/)
+      assert.doesNotMatch(ready, /prior|low reasoning|hold/)
+      assert.ok(
+        await page.locator('.ms-scheduled-review').evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+      )
+      assert.deepEqual(calls, [read('ari', 'bea')])
+      const plan = await stored()
+      await launch.press('Enter')
+      await button('Open mission').waitFor()
+      assert.deepEqual(calls, [
+        read('ari', 'bea'),
+        { type: 'launchScheduledMission', data: { ...plan, schedule: host.review } },
+      ])
+    },
+  )
+
+  await t.test(
+    'Stale and missing account data cannot imply current readiness or borrow another account',
+    async (t) => {
+      const { page, p, host, mount, click, button, calls, read } = await setup(t)
+      const [a, b] = p.workers
+      Object.assign(a, {
+        accountId: 'work',
+        effortHold: 'Refresh the selected account.',
+        nextSettings: { model: 'beta' },
+      })
+      b.model = 'profile-only'
+      await mount()
+      await click('Review plan')
+      await click('Review launch')
+      await button('Launch once').waitFor()
+      const rows = page.locator('.ms-scheduled-review li')
+      assert.match(
+        await rows.nth(1).innerText(),
+        /Account Default · Connection unknown · Model unknown · Reasoning unknown/,
+      )
+      const studio = { id: 'work', name: 'Studio', online: true, signedIn: true }
+      host.snapshot = { online: true, signedIn: true, accounts: [studio], projects: [p] }
+      p.activityStale = true
+      await mount()
+      const stale = await rows.first().innerText()
+      assert.match(stale, /Account Studio · Stale snapshot · beta/)
+      assert.match(stale, /Last reported effort hold · Refresh the selected account/)
+      assert.doesNotMatch(stale, /Signed in|Effort policy hold/)
+      p.activityStale = false
+      studio.signedIn = false
+      await mount()
+      assert.match(await rows.first().innerText(), /Account Studio · Signed out/)
+      studio.online = false
+      await mount()
+      assert.match(await rows.first().innerText(), /Account Studio · Offline/)
+      host.snapshot.accounts = []
+      await mount()
+      assert.match(await rows.first().innerText(), /Account work · Account unavailable/)
+      assert.match(await rows.nth(1).innerText(), /Account Default · Signed in · Model unknown/)
+      host.snapshot.accounts = [studio, { ...studio, name: 'Other' }]
+      await mount()
+      assert.match(await rows.first().innerText(), /Account work · Account unavailable/)
+      assert.deepEqual(calls, [read('ari', 'bea')])
+    },
+  )
 
   await t.test('Deleting an unreadable review draft requires a separate confirmation', async (t) => {
     const { page, mount, calls, click, button } = await setup(t, 390)

@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { resolveTurnSettings } from '../../server/turn-settings.mjs'
-import type { DetailProps, Project, TurnSettings, Worker } from '../types'
+import { resolveTurnPlan } from '../../server/turn-settings.mjs'
+import { unique } from '../records'
+import type { DetailProps, Project, Worker } from '../types'
 import type { Step } from './plan'
 
 type Change = { worker: Worker; previousName: string }
@@ -42,16 +43,37 @@ export function useMissionOwners(p: Project, steps: Step[]) {
 type Context = Pick<DetailProps, 'p' | 'snapshot'>
 const location = (p: Project, w: Worker) =>
   [w.cwd || p.cwd, (w.cwd ? w.branch : p.branch) || 'Branch unknown'].filter(Boolean).join(' · ')
-const settings = (turn?: TurnSettings) =>
-  [turn?.model || 'Model unknown', turn?.effort ? turn.effort + ' reasoning' : 'Reasoning unknown'].join(
-    ' · ',
-  )
 
 function accountLabel(w: Worker, snapshot: Context['snapshot']) {
   const id = w.accountId ?? 'default'
-  if (id === 'default' && !snapshot?.accounts?.length) return ''
-  const account = snapshot?.accounts?.find((a) => a.id === id)
-  return account ? ' · Account ' + (account.name || id) : ' · Account unavailable (' + id + ')'
+  const accounts = snapshot?.accounts ?? []
+  if (id === 'default' && !accounts.length) return 'Account Default'
+  const account = unique(accounts, id)
+  if (!account) return 'Account unavailable (' + id + ')'
+  const duplicate = accounts.some((other) => other !== account && other.name === account.name)
+  return 'Account ' + (account.name || id) + (duplicate ? ' (' + id + ')' : '')
+}
+
+function NextTurn({ p, worker, snapshot, proposed }: Context & { worker: Worker; proposed?: boolean }) {
+  // A proposed agent inherits only the lead's account. Existing agents already
+  // have a server projection, independent of any turn currently in progress.
+  const { settings, hold } = proposed
+    ? resolveTurnPlan(p, { accountId: worker.accountId }, snapshot)
+    : { settings: worker.nextSettings, hold: worker.effortHold }
+  return (
+    <>
+      <bdi>{settings?.model || 'Model unknown'}</bdi>
+      {!hold && ' · ' + (settings?.effort ? settings.effort + ' reasoning' : 'Reasoning unknown')}
+      {' · '}
+      <bdi>{accountLabel(worker, snapshot)}</bdi>
+      {hold && (
+        <span className="ms-caution">
+          {' · '}
+          {p.activityStale || p.storageHold ? 'Last reported effort hold' : 'Next turn on hold'} · {hold}
+        </span>
+      )}
+    </>
+  )
 }
 
 function Delegation({ p, worker, snapshot }: Context & { worker: Worker }) {
@@ -62,26 +84,29 @@ function Delegation({ p, worker, snapshot }: Context & { worker: Worker }) {
   const slots = Math.max(0, (p.workerLimit ?? 0) - active.length)
   return (
     <>
+      {recipients.length ? (
+        <div>
+          Can delegate to
+          {recipients.map((w) => (
+            <p key={w.id}>
+              <bdi>{w.name}</bdi> ({w.role}, {location(p, w)}) ·{' '}
+              <NextTurn p={p} worker={w} snapshot={snapshot} />
+            </p>
+          ))}
+        </div>
+      ) : (
+        <p>No teammates currently accept delegation.</p>
+      )}
       <p>
-        {recipients.length
-          ? 'Can delegate to ' +
-            recipients
-              .map((w) => w.name + ' (' + w.role + ', ' + location(p, w) + accountLabel(w, snapshot) + ')')
-              .join(', ') +
-            '.'
-          : 'No teammates currently accept delegation.'}
-      </p>
-      <p>
-        {slots
-          ? 'Up to ' +
-            slots +
-            ' new ' +
-            (p.isolated ? 'isolated ' : '') +
-            (slots === 1 ? 'agent' : 'agents') +
-            ' · ' +
-            settings(resolveTurnSettings(p, { accountId: worker.accountId }, snapshot)) +
-            accountLabel(worker, snapshot)
-          : 'No new agent slots.'}
+        {slots ? (
+          <>
+            Up to {slots} new {p.isolated && 'isolated '}
+            {slots === 1 ? 'agent' : 'agents'} ·{' '}
+            <NextTurn p={p} worker={worker} snapshot={snapshot} proposed />
+          </>
+        ) : (
+          'No new agent slots.'
+        )}
       </p>
       {(!!slots || !!recipients.length) && (
         <p>
@@ -101,8 +126,7 @@ export function OwnerSettings({ p, worker: w, snapshot }: Context & { worker: Wo
         {w.role} · {w.lead ? 'Team lead' : 'No automatic delegation'}
       </p>
       <p>
-        {settings(w.nextSettings)}
-        {accountLabel(w, snapshot)}
+        <NextTurn p={p} worker={w} snapshot={snapshot} />
       </p>
       <p>{location(p, w)}</p>
       {w.lead && <Delegation p={p} worker={w} snapshot={snapshot} />}

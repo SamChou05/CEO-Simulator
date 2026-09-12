@@ -28,6 +28,9 @@
   padding-block: 9px;
   border-bottom: 1px solid var(--line);
 }
+.ms-scheduled-review .ms-caution {
+  color: var(--ms-warn);
+}
 .ms-scheduled-review details,
 .ms-scheduled-review textarea {
   width: 100%;
