@@ -6,6 +6,7 @@ import { usePanel } from './context'
 import { correspondence, isOpen, type CorrespondenceRow } from './correspondence'
 import { date, kinds } from './format'
 import { holdsQuestion } from './StopReview'
+import { effortHoldsDelivery } from '../messageDelivery'
 import './correspondence.css'
 
 function onHold(p: Project, m: Message) {
@@ -15,7 +16,9 @@ function onHold(p: Project, m: Message) {
     if (!duplicate && sender?.run?.stop && sender.run.task === m.task) return true
     if (p.issues.some((issue) => holdsQuestion(p, issue, m))) return true
   }
-  return p.issues.some((i) => !i.closed && i.kind === 'exchange' && i.deliveries?.includes(m.id))
+  return p.issues.some(
+    (i) => effortHoldsDelivery(i, m) || (!i.closed && i.kind === 'exchange' && i.deliveries?.includes(m.id)),
+  )
 }
 
 function MessageRow({ row, reply, direct }: { row: CorrespondenceRow; reply: boolean; direct?: boolean }) {

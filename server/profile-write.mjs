@@ -5,6 +5,7 @@ import { saveDraft } from './runtime-writes.mjs'
 import { sent } from './delivery.mjs'
 import { openIssue, owner, terminal } from './scheduling.mjs'
 import { id } from './store.mjs'
+import { roleModelChoices } from './turn-settings.mjs'
 import { check } from './validation.mjs'
 import { setWorkerGoal } from './worker-goals.mjs'
 import {
@@ -22,6 +23,10 @@ const actions = new Set(['worker', 'editWorker', 'workerGoal', 'limits', 'archiv
 export const isProfileWrite = (type) => actions.has(type)
 const reviewsPolicy = (a) =>
   a.type === 'limits' && (Object.hasOwn(a, 'effortPolicy') || a.expectedDefaults?.effortPolicy !== undefined)
+const roleFields = ['leadModel', 'workerModel']
+const reviewsRoleModels = (a) =>
+  a.type === 'limits' &&
+  roleFields.some((key) => Object.hasOwn(a, key) || a.expectedDefaults?.[key] !== undefined)
 
 // The same transport key must never confirm a different creation request,
 // especially a different source reply. Hash names and instructions instead
@@ -39,6 +44,11 @@ export function checkProfileReplay(a, receipt, run) {
     check(
       hash && (run || receipt.profilePolicy === true),
       'This request key cannot confirm the effort policy. Review the current project defaults.',
+    )
+  if (reviewsRoleModels(a))
+    check(
+      hash && (run || receipt.profileRoleModels === true),
+      'This request key cannot confirm the role models. Review the current project defaults.',
     )
   // Earlier versions ignored unknown accountId fields even when hashing
   // the whole action. Only a new, account-aware receipt proves selection.
@@ -66,6 +76,7 @@ const profileReceipt = (a, result) => ({
   profileRequest: signature(a),
   ...(a.type === 'worker' && a.accountId && { profileAccount: a.accountId }),
   ...(reviewsPolicy(a) && { profilePolicy: true }),
+  ...(reviewsRoleModels(a) && { profileRoleModels: true }),
 })
 
 function event(worker, text, detail) {
@@ -99,24 +110,49 @@ function commit(c, p, a, result, changes, events) {
 
 export function saveDefaults(c, p, a) {
   const policy = Object.hasOwn(a, 'effortPolicy')
-  if (policy) check(!p.demo, 'Choose a real project to set a role effort policy.')
+  const models = roleFields.some((key) => Object.hasOwn(a, key))
+  if (policy || models) check(!p.demo, 'Choose a real project to set a role effort policy.')
   if (policy)
     check(
       ['off', 'medium', 'high'].includes(a.effortPolicy),
       'Choose Off, Medium or High for the project effort policy.',
     )
   check(
-    (!policy && a.expectedDefaults === undefined) || matchesDefaults(p, a.expectedDefaults),
+    (!policy && !models && a.expectedDefaults === undefined) || matchesDefaults(p, a.expectedDefaults),
     'Project defaults changed. Reload the current defaults before saving.',
   )
   check(Number.isSafeInteger(a.workerLimit) && a.workerLimit >= 0, 'Enter a nonnegative worker limit')
-  const next = { ...projectPreferences(p, a, c.modelCatalog()), workerLimit: a.workerLimit }
+  const catalog = c.modelCatalog()
+  const next = { ...projectPreferences(p, a, catalog), workerLimit: a.workerLimit }
   if (policy) next.effortPolicy = a.effortPolicy
+  if (models) {
+    check(
+      ['medium', 'high'].includes(next.effortPolicy ?? p.effortPolicy),
+      'Enable the role effort policy to set role models.',
+    )
+    const choices = roleModelChoices({ ...catalog, online: c.client.online, signedIn: c.client.signedIn })
+    for (const field of roleFields) {
+      if (!Object.hasOwn(a, field)) continue
+      const value = a[field]
+      check(
+        typeof value === 'string' && (!value || value === p[field] || choices.includes(value)),
+        'Choose a role model available on a connected account or inherit the default.',
+      )
+      next[field] = value
+    }
+  }
+  // Turning off the policy must also clear overrides, even while disconnected.
+  if (next.effortPolicy === 'off') {
+    for (const field of roleFields) if (p[field]) next[field] = ''
+  }
   if (a.isolated !== undefined) next.isolated = !p.demo && !!a.isolated
   if (a.defaultReview !== undefined) next.defaultReview = !!a.defaultReview
-  const text = a.workerLimit
-    ? 'Set lead worker limit to ' + a.workerLimit
-    : 'Disabled worker creation by the lead'
+  const text =
+    models && (p.workerLimit ?? 0) === a.workerLimit
+      ? 'Updated project role models'
+      : a.workerLimit
+        ? 'Set lead worker limit to ' + a.workerLimit
+        : 'Disabled worker creation by the lead'
   const detail =
     policy && (p.effortPolicy ?? 'off') !== a.effortPolicy
       ? a.effortPolicy === 'off'

@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { ArrowLeft, Check, Library } from 'lucide-react'
-import { resolveTurnPlan } from '../../server/turn-settings.mjs'
+import { resolveTurnPlan, roleModel } from '../../server/turn-settings.mjs'
 import { useLocalText } from '../localDrafts'
 import { readPresets, resolveNames, starters, type Role } from '../teams/presets.mjs'
 import type { Project, Snapshot } from '../types'
@@ -9,7 +9,8 @@ import './role-picker.css'
 
 export type RoleDraft = Pick<Role, 'name' | 'role' | 'model' | 'effort' | 'instructions'>
 
-const defaultLabel = (accountDefault?: boolean) => (accountDefault ? 'Account default' : 'Project default')
+const defaultLabel = (accountDefault?: boolean, role?: string) =>
+  role ? 'Role default' : accountDefault ? 'Account default' : 'Project default'
 
 // An effort belongs to the selected model. Don't transfer it to a different
 // model when an account no longer offers the one in the template.
@@ -18,10 +19,12 @@ export function roleSettings(
   p: Project,
   snapshot?: Snapshot,
   accountDefault?: boolean,
+  lead?: boolean,
 ) {
   if (p.demo) return { model: '', effort: '', warning: '' }
   const models = snapshot?.models ?? []
-  const defaultId = p.model || snapshot?.defaultModel
+  const role = roleModel(p, { lead })
+  const defaultId = role || p.model || snapshot?.defaultModel
   const selected = models.find((m) => m.id === (model || defaultId))
   // An empty catalog can mean offline. Only require a replacement when
   // the catalog actually lists alternatives and excludes the default.
@@ -32,7 +35,7 @@ export function roleSettings(
       chooseModel: true,
       warning:
         (model && model !== defaultId ? 'Model “' + model + '” is unavailable. ' : '') +
-        defaultLabel(accountDefault) +
+        defaultLabel(accountDefault, role) +
         ' “' +
         defaultId +
         '” is unavailable. Choose a model in the draft.',
@@ -45,7 +48,11 @@ export function roleSettings(
         (models.length
           ? 'Model “' + model + '” is unavailable.'
           : 'Relay can’t verify the “' + model + '” model override.') +
-        (accountDefault ? ' Use the account defaults instead.' : ' Use the project defaults instead.'),
+        (role
+          ? ' Use the role default instead.'
+          : accountDefault
+            ? ' Use the account defaults instead.'
+            : ' Use the project defaults instead.'),
     }
   if (effort && !selected?.efforts?.includes(effort))
     return {
@@ -92,7 +99,7 @@ export function RolePicker({
   const current = choices.find((c) => c.id === selected.id)
   const stale = JSON.stringify(current) !== JSON.stringify(selected)
   const { member } = selected
-  const { model, effort, warning, chooseModel } = roleSettings(member, p, snapshot, accountDefault)
+  const { model, effort, warning, chooseModel } = roleSettings(member, p, snapshot, accountDefault, lead)
   const { settings: effective, hold } = resolveTurnPlan(p, { model, effort, accountId, lead }, snapshot)
   const managed = p.effortPolicy && p.effortPolicy !== 'off'
   const values: RoleDraft = {
@@ -194,7 +201,8 @@ export function RolePicker({
                         {chooseModel
                           ? 'Choose in draft'
                           : model ||
-                            defaultLabel(accountDefault) + (effective.model ? ' · ' + effective.model : '')}
+                            defaultLabel(accountDefault, roleModel(p, { lead })) +
+                              (effective.model ? ' · ' + effective.model : '')}
                       </dd>
                       <dt>Reasoning</dt>
                       <dd className={hold ? 'rd-warn' : undefined}>

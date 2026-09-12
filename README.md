@@ -281,9 +281,10 @@ Open **Settings → Project → Role effort policy** in a local project. Choose 
 
 - The designated lead uses the highest reasoning level Relay recognizes for that account and model. Calling an agent “Captain” in its role description does not make it the lead.
 - Other agents keep a supported Medium or High preference. Otherwise they use the worker default, then the other allowed level when necessary. An Extra High preset cannot raise a worker above High.
-- If Relay cannot confirm a compatible level, queued work waits. Inspect the reason on the task, thread or mission preview. Reconnect the account, choose a compatible model or change the policy. Resolving a hold can start queued work.
+- You can set a **Lead model** and a **Worker model**. An agent’s own model takes precedence. Choose **Inherit** to use the project model or the account’s default. The preview shows the source of each choice. A role model unavailable on the assigned account holds the next turn there.
+- If Relay cannot confirm a compatible model and effort, queued work waits. **Inbox** shows one reasoning hold per affected agent, linked to the next assignment or message. Open **Connection** to refresh the account, **Edit agent** to set an override, or **Project settings** to review the policy. Resolving a hold can start queued work automatically.
 
-Running turns keep their original settings. Switching the policy off restores the usual project and agent preferences for future turns. The policy leaves account bindings and Fast mode unchanged.
+Running turns keep their original settings. Switching the policy off clears the two role model defaults and restores the usual project and agent preferences for future turns. The policy leaves account bindings and Fast mode unchanged.
 
 ### Notifications and shortcuts
 

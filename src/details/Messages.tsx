@@ -32,7 +32,7 @@ import { holdsQuestion } from './StopReview'
 import { DeliveryReviews, RecipientQueue, ReplyReceipt } from './ReplyReceipt'
 import { HandoffAssignment } from './HandoffAssignment'
 import { Withdrawal } from './Withdrawal'
-import { deliveryLabel, deliveryState, priorReceipt } from '../messageDelivery'
+import { deliveryLabel, deliveryState, effortHoldsDelivery, priorReceipt } from '../messageDelivery'
 import { messageLinks } from '../messageExchange'
 import { Context, usePanel } from './context'
 import { submit, value, Rich, Head, Footer, Block } from './Panel'
@@ -319,7 +319,8 @@ export function MessageDetail({ m }: { m: Message }) {
   const result = m.result || (question && links.reply?.text)
   const sender = p.workers.find((w) => w.id === m.from)?.run
   const stopping = unsentQuestion(p, m) && sender?.task === m.task && !!sender?.stop
-  const held = question && (stopping || p.issues.some((issue) => holdsQuestion(p, issue, m)))
+  const effortHold = p.issues.some((issue) => effortHoldsDelivery(issue, m))
+  const held = effortHold || (question && (stopping || p.issues.some((issue) => holdsQuestion(p, issue, m))))
   const delivery = deliveryState(m)
   const queued = delivery === 'queued'
   const withdrawn = delivery === 'withdrawn'
@@ -412,7 +413,9 @@ export function MessageDetail({ m }: { m: Message }) {
         )}
         {held && (
           <p className="rd-muted" role="status">
-            Delivery is on hold while the sender’s stop is under review.
+            {effortHold
+              ? 'Delivery is waiting for compatible reasoning settings.'
+              : 'Delivery is on hold while the sender’s stop is under review.'}
           </p>
         )}
         {!held && m !== links.question && links.paused && <RecipientQueue worker={links.paused} />}

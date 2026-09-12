@@ -168,6 +168,7 @@ function childEnvironment(directory, primary) {
 export class Codex extends EventEmitter {
   #pending = new Map()
   #seq = 0
+  #accountRevision = 0
   #directory
   #primary
   online = false
@@ -194,6 +195,7 @@ export class Codex extends EventEmitter {
       this.proc = null
       this.connecting = null
       this.online = false
+      this.#invalidateAccount()
       for (const { reject } of this.#pending.values()) reject(err)
       this.#pending.clear()
       this.emit('offline', err.message)
@@ -225,14 +227,19 @@ export class Codex extends EventEmitter {
         } else call.resolve(packet.result)
       }
     })
+    const checkProcess = () => {
+      if (this.proc !== proc || proc.killed) throw new Error('Codex disconnected during startup.')
+    }
     this.connecting = this.rpc('initialize', {
       clientInfo: { name: 'relay_workspace', title: 'Relay', version: '0.1.0' },
       capabilities: { experimentalApi: true, requestAttestation: false },
     })
       .then(async (info) => {
+        checkProcess()
         this.send({ method: 'initialized' })
         this.version = info.userAgent?.split(' ')[0]
         await this.refreshAccount()
+        checkProcess()
         this.online = true
         this.emit('ready')
       })
@@ -243,20 +250,39 @@ export class Codex extends EventEmitter {
       })
     return this.connecting
   }
-  async refreshAccount() {
-    verifyHome(this.#directory)
-    const { account, requiresOpenaiAuth } = await this.rpc('account/read', { refreshToken: false })
-    this.signedIn = Boolean(account || !requiresOpenaiAuth)
+  // A refresh can overlap checkout verification, another refresh or a
+  // disconnect. Keep the transport alive for approvals and current turns,
+  // but withdraw the previous identity and catalog before the first await.
+  #invalidateAccount() {
+    this.signedIn = false
     this.models = []
     this.accountDefault = undefined
+    return ++this.#accountRevision
+  }
+  async refreshAccount() {
+    const revision = this.#invalidateAccount()
+    verifyHome(this.#directory)
+    const { account, requiresOpenaiAuth } = await this.rpc('account/read', { refreshToken: false })
+    if (revision !== this.#accountRevision) return
+    if (account?.type === 'chatgpt') {
+      const catalog = await this.#readCatalog(revision)
+      if (revision !== this.#accountRevision) return
+      if (catalog) {
+        this.models = catalog.models
+        this.accountDefault = catalog.accountDefault
+      }
+    }
+    this.signedIn = Boolean(account || requiresOpenaiAuth === false)
+  }
+  async #readCatalog(revision) {
     // A globally pinned CLI model may be unavailable after a login change.
     // Use the account's advertised default without changing the user's CLI.
-    if (!this.signedIn || account?.type !== 'chatgpt') return
     try {
       const { config } = await this.rpc('config/read', {})
-      if (config.model_provider && config.model_provider !== 'openai') return
+      if (revision !== this.#accountRevision || (config.model_provider && config.model_provider !== 'openai'))
+        return
       const { data } = await this.rpc('model/list', { limit: 100 })
-      this.models = data
+      const models = data
         .filter((m) => !m.hidden)
         .map((m) => ({
           id: m.model,
@@ -264,9 +290,9 @@ export class Codex extends EventEmitter {
           defaultEffort: m.defaultReasoningEffort,
           efforts: m.supportedReasoningEfforts?.map((option) => option.reasoningEffort) || [],
         }))
-      this.accountDefault =
-        this.models.find((m) => m.id === config.model)?.id ??
-        data.find((m) => m.isDefault && !m.hidden)?.model
+      const accountDefault =
+        models.find((m) => m.id === config.model)?.id ?? data.find((m) => m.isDefault && !m.hidden)?.model
+      return { models, accountDefault }
     } catch {
       /* Older CLIs can still use their configured defaults. */
     }
@@ -334,6 +360,7 @@ export class Codex extends EventEmitter {
     return turns.reverse()
   }
   close() {
+    this.#invalidateAccount()
     this.proc?.kill()
   }
 }

@@ -7,9 +7,40 @@ const workerEfforts = ['medium', 'high']
  * @typedef {{model?: string, effort?: string}} TurnSettings
  * @typedef {{defaultModel?: string, online?: boolean, signedIn?: boolean, models?: {id: string, efforts?: string[], defaultEffort?: string}[]}} Catalog
  * @typedef {Catalog & {accounts?: (Catalog & {id: string})[]}} Catalogs
- * @typedef {TurnSettings & {effortPolicy?:string}} Defaults
+ * @typedef {TurnSettings & {effortPolicy?:string, leadModel?:string, workerModel?:string}} Defaults
  * @typedef {TurnSettings & {accountId?: string, lead?: boolean}} Owner
  */
+
+/** @param {Defaults} project @param {{lead?:boolean}} worker */
+export function roleModel(project, worker) {
+  if (project.effortPolicy && project.effortPolicy !== 'off')
+    return worker.lead === true ? project.leadModel : project.workerModel
+}
+
+// The catalog here already belongs to this agent. Only the generic project
+// model can fall back to a secondary account's default.
+/** @param {Defaults} project @param {Owner} worker @param {Catalog} [catalog] */
+export function modelForAccount(project, worker, catalog) {
+  const selected = worker.model || roleModel(project, worker)
+  if (selected) return selected
+  const other = worker.accountId && worker.accountId !== 'default'
+  if (project.model && (!other || catalog?.models?.some((m) => m.id === project.model))) return project.model
+  return catalog?.defaultModel
+}
+
+// Offer models from any connected account. A choice never changes the
+// account used to validate or dispatch a particular agent.
+/** @param {Catalogs} snapshot */
+export function roleModelChoices(snapshot) {
+  const catalogs = snapshot.accounts?.length ? snapshot.accounts : [snapshot]
+  return [
+    ...new Set(
+      catalogs
+        .filter((c) => c.online !== false && c.signedIn !== false)
+        .flatMap((c) => c.models?.map((m) => m.id) ?? []),
+    ),
+  ]
+}
 
 /**
  * Resolve both the next-turn projection and the final dispatch. An enabled
@@ -34,9 +65,7 @@ export function resolveTurnPlan(project, worker, snapshot) {
     ? snapshot?.accounts?.filter((a) => a.id === (worker.accountId || 'default'))
     : undefined
   const catalog = scoped ? profiles?.[0] : snapshot
-  // Only inherit a project choice across accounts when that account offers it.
-  const inherited = !other || catalog?.models?.some((m) => m.id === project.model) ? project.model : undefined
-  const model = worker.model || inherited || catalog?.defaultModel
+  const model = modelForAccount(project, worker, catalog)
   const settings = model ? { model } : {}
   const selected = catalog?.models?.find((m) => m.id === model)
   if (!managed) {
@@ -56,6 +85,11 @@ export function resolveTurnPlan(project, worker, snapshot) {
     catalog.signedIn === false
   )
     return { settings, hold: 'Reconnect this account to confirm its reasoning levels.' }
+  if (!selected && !worker.model && roleModel(project, worker))
+    return {
+      settings,
+      hold: 'This account can’t confirm the role model. Refresh the account, change the role default or set an agent model.',
+    }
   const levels = selected?.efforts
   if (
     !model ||

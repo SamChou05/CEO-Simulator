@@ -156,7 +156,8 @@ function changes(p, since) {
     )
   }
   for (const i of p.issues) {
-    if (i.kind === 'budget' && !i.closed) continue
+    // Projected holds carry the source date, not the time the hold began.
+    if ((i.kind === 'budget' || i.kind === 'effort') && !i.closed) continue
     const panel = { kind: 'issue', id: i.id }
     if (!i.closed) {
       if (i.message) relatedMessages.add(i.message)

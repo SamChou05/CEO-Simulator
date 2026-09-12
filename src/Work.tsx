@@ -103,6 +103,7 @@ function inboxRows(projects: Project[], resolved: boolean) {
 function attentionSummary(issue: Issue) {
   if (isPermission(issue)) return 'Permission request'
   if (issue.kind === 'review') return 'Review requested'
+  if (issue.kind === 'effort') return 'Reasoning hold'
   if (issue.kind === 'question') return 'Question'
   return 'Decision needed'
 }

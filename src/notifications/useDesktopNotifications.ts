@@ -28,6 +28,7 @@ const blockers = new Set([
   'overlap',
   'dependency',
   'budget',
+  'effort',
   'exchange',
   'check',
   'decision change',

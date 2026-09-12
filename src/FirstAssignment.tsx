@@ -1,6 +1,7 @@
 import { useState, type KeyboardEvent } from 'react'
 import { ArrowUp, Copy, ListChecks, MessagesSquare, Plus } from 'lucide-react'
 import { matchesDefaults, projectDefaults } from '../server/project-defaults.mjs'
+import { roleModel } from '../server/turn-settings.mjs'
 import type { Action, Project } from './types'
 import type { useFirstAssignment } from './useFirstAssignment'
 import { Avatar } from './Avatar'
@@ -138,7 +139,12 @@ export function FirstAssignment({ p, act, state, queue, account, add, discover }
         <div>
           <h2>What should Codex work on?</h2>
           <p>
-            {['New thread in this checkout', account && account + ' account', p.model, p.effort]
+            {[
+              'New thread in this checkout',
+              account && account + ' account',
+              roleModel(p, {}) || p.model,
+              p.effortPolicy && p.effortPolicy !== 'off' ? 'Role effort policy' : p.effort,
+            ]
               .filter(Boolean)
               .join(' · ')}
           </p>

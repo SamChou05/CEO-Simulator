@@ -101,10 +101,19 @@ export function Block({ label, text }: { label: string; text: string }) {
 }
 
 export function Missing() {
+  const { panel } = usePanel()
+  const cleared = panel.kind === 'issue' && panel.id?.startsWith('effort:')
   return (
     <>
-      <Head icon={<CircleAlert size={18} />} title="Item unavailable" />
-      <div className="rd-body">This item is no longer part of the project.</div>
+      <Head
+        icon={<CircleAlert size={18} />}
+        title={cleared ? 'Reasoning hold no longer listed' : 'Item unavailable'}
+      />
+      <div className="rd-body">
+        {cleared
+          ? 'Check the current queue for the latest status. No answer is needed here.'
+          : 'This item is no longer part of the project.'}
+      </div>
     </>
   )
 }

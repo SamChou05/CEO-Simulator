@@ -1,4 +1,4 @@
-import { resolveTurnSettings } from '../../server/turn-settings.mjs'
+import { resolveTurnSettings, roleModel } from '../../server/turn-settings.mjs'
 
 /**
  * @typedef {import('../types').Account} Account
@@ -243,6 +243,7 @@ export function validateMembers(members, p, snapshot) {
     const settings = roleSettings(member, p, snapshot)
     const selected = (account || snapshot)?.models?.find((m) => m.id === settings.model)
     if (model && !selected) {
+      if (roleModel(p, member)) return 'Choose an available model or review the role default.'
       const accountDefault =
         account && account.id !== 'default' && !account.models?.some((m) => m.id === p.model)
       return accountDefault

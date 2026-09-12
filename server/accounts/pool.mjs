@@ -82,7 +82,7 @@ async function connected(entry, call) {
 
 const unknownProfile = Object.freeze({ signedIn: false, models: Object.freeze([]) })
 function profile(entry) {
-  return entry.online && !entry.refreshFailed ? entry.client : unknownProfile
+  return entry.online && !entry.refresh && !entry.refreshFailed ? entry.client : unknownProfile
 }
 
 // A failed account read does not close the transport. Hide cached credentials

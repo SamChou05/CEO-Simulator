@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { Crown, GitBranch } from 'lucide-react'
 import { Avatar } from '../Avatar'
-import { resolveTurnPlan } from '../../server/turn-settings.mjs'
+import { resolveTurnPlan, roleModel } from '../../server/turn-settings.mjs'
 import type { DetailProps } from '../types'
 import { hasAccountPool, roleAccount, roleSettings, type DraftRole } from './presets.mjs'
 
@@ -184,7 +184,11 @@ export function MemberFields({
                 onChange={(e) => patch({ model: e.target.value, effort: '' })}
               >
                 <option value="">
-                  {accountDefault ? 'Account default' : 'Project default'}
+                  {roleModel(p, member)
+                    ? 'Role default'
+                    : accountDefault
+                      ? 'Account default'
+                      : 'Project default'}
                   {projectModel && ' · ' + projectModel}
                 </option>
                 {member.model && !model && <option value={member.model}>{member.model} · unavailable</option>}

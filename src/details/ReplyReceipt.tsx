@@ -1,5 +1,5 @@
 import { ChevronRight } from 'lucide-react'
-import { deliveryLabel, priorReceipt } from '../messageDelivery'
+import { deliveryLabel, effortHoldsDelivery, priorReceipt } from '../messageDelivery'
 import { label } from '../model'
 import type { Issue, Message, Project, Worker } from '../types'
 import { usePanel } from './context'
@@ -17,6 +17,7 @@ function reviews(p: Project, m: Message) {
   return p.issues.filter((i) => {
     if (!i.id || duplicate.has(i.id)) return false
     if (holdsQuestion(p, i, m)) return true
+    if (i.kind === 'effort') return effortHoldsDelivery(i, m)
     // A failed group has a representative message plus a full delivery list.
     if (i.message !== m.id && !i.deliveries?.includes(m.id)) return false
     if (i.task && 'resume' in m && m.resume && i.task !== m.resume) return false
@@ -33,7 +34,9 @@ const reviewTitle = (i: Issue, message: Message) =>
       ? 'Review question'
       : i.kind === 'exchange'
         ? 'Review exchange'
-        : 'Review delivery'
+        : i.kind === 'effort'
+          ? 'View reasoning hold'
+          : 'Review delivery'
 
 // Keep the review scoped to this exact delivery, not the latest failure of
 // either worker. A resolved review records a choice, not a delivery receipt.

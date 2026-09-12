@@ -2,7 +2,7 @@ import { unsentQuestion } from '../../server/message-source.mjs'
 import { correspondence } from '../details/correspondence'
 import { leadReports } from '../details/leadReports'
 import { holdsQuestion } from '../details/StopReview'
-import { deliveryLabel } from '../messageDelivery'
+import { deliveryLabel, effortHoldsDelivery } from '../messageDelivery'
 import { messageLinks } from '../messageExchange'
 import { unique, uniqueById } from '../records'
 import type { Message, Task } from '../types'
@@ -109,7 +109,9 @@ export function missionConversation(p: MissionProject, run: string) {
         held ||
         p.issues.some(
           (i) =>
-            holdsQuestion(p, i, m) || (!i.closed && i.kind === 'exchange' && i.deliveries?.includes(m.id)),
+            holdsQuestion(p, i, m) ||
+            effortHoldsDelivery(i, m) ||
+            (!i.closed && i.kind === 'exchange' && i.deliveries?.includes(m.id)),
         )
       )
         entry.receipt = 'On hold'

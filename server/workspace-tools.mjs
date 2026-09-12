@@ -10,6 +10,7 @@ import { decisionWaitReason, proposalReviewReason } from './decision-gates.mjs'
 import { peerGuardIssues } from './peer-guard.mjs'
 import { decisionAlerts, reviewChanges } from './project-notes.mjs'
 import { resolveTurnPlan } from './turn-settings.mjs'
+import { effortAlerts } from './effort-alerts.mjs'
 import { readRecovery } from './recovery/index.mjs'
 import { readQuota } from './usage/quota.mjs'
 import { filesAction } from './files/index.mjs'
@@ -117,6 +118,7 @@ export function presentProject({ calls, ...project }, modelDefaults, available, 
     usage,
     issues: [
       ...holds.values(),
+      ...effortAlerts(project, workers, usage),
       ...decisionAlerts(project),
       ...peerGuardIssues(project),
       ...checkAlerts(project),

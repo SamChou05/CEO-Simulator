@@ -1,5 +1,4 @@
 import { UserRound } from 'lucide-react'
-import { resolveTurnSettings } from '../../server/turn-settings.mjs'
 import { uniqueById } from '../records'
 import type { Account } from '../types'
 import type { Scope } from './context'
@@ -31,8 +30,7 @@ export function workerAccount(scope: Scope, id: string) {
     })
   const selected = choices.find((a) => a.id === id)
   const models = selected?.models ?? []
-  const inherited = resolveTurnSettings(p, { accountId: id }, snapshot).model
-  const useAccountDefault = id !== 'default' && (!p.model || inherited !== p.model)
+  const useAccountDefault = id !== 'default' && (!p.model || !models.some((m) => m.id === p.model))
   const context: Scope = {
     ...scope,
     p: useAccountDefault ? { ...p, model: undefined } : p,

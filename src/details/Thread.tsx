@@ -269,7 +269,8 @@ export function Thread({ w }: { w: Worker }) {
       : undefined
   const compact = signal && signal.groups.length > 2
   const activityHint = compact ? 'Open thread activity · ' + signal.summary : 'Open thread activity'
-  const muted = !running && !!issue && blocksWorker(issue)
+  // The policy blocks dispatch, but the composer can still add a task.
+  const muted = !running && !!issue && issue.kind !== 'effort' && blocksWorker(issue)
   const front = !running && !w.archived && !(current && active(current)) ? queued[0] : undefined
   const wait =
     front && !muted && teammate?.task !== front.id ? queueWait(p, front, offline, issue?.id) : undefined
@@ -600,7 +601,7 @@ export function Thread({ w }: { w: Worker }) {
           </button>
         </div>
       )}
-      {issue && (
+      {issue && issue.kind !== 'effort' && (
         <div className="rd-strip">
           <button className="rd-row rd-callout" onClick={() => open({ kind: 'issue', id: issue.id })}>
             <CircleAlert size={16} />
