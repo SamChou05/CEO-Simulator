@@ -7,7 +7,7 @@ export class QuestionTurns {
   begin(run, messages, text) {
     const [question] = messages
     if (!run.task && messages.length === 1 && question.kind === 'question')
-      this.#pending.set(run, { question, text, final: true })
+      this.#pending.set(run, { question, text, final: !question.missionQuestion })
   }
 
   steer(run) {
@@ -20,7 +20,9 @@ export class QuestionTurns {
     const pending = this.#pending.get(run)
     if (!pending) return
     if (item.type === 'agentMessage') {
-      pending.final = completed && (item.phase == null || item.phase === 'final_answer')
+      // A malformed final item must not promote earlier commentary left in run.output.
+      pending.final =
+        completed && typeof item.text === 'string' && (item.phase == null || item.phase === 'final_answer')
     } else if (item.type === 'userMessage') {
       // Older clients omit clientId. Accept the exact original text, and
       // count started/completed notifications for one input only once.

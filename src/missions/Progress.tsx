@@ -233,7 +233,7 @@ function stagesFor(p: Project, mission: Mission, snapshot: DetailProps['snapshot
   })
 }
 
-type Props = Pick<DetailProps, 'p' | 'open' | 'snapshot'> & {
+type Props = Pick<DetailProps, 'p' | 'open' | 'snapshot' | 'act'> & {
   missions: Mission[]
   run?: string
   show: (id: string) => void
@@ -242,7 +242,18 @@ type Props = Pick<DetailProps, 'p' | 'open' | 'snapshot'> & {
   display: { view: View; change: (v: View) => void }
 }
 
-export default function Progress({ p, snapshot, open, missions, run, show, plan, reuse, display }: Props) {
+export default function Progress({
+  p,
+  act,
+  snapshot,
+  open,
+  missions,
+  run,
+  show,
+  plan,
+  reuse,
+  display,
+}: Props) {
   const choices = missionChoices(missions)
   const mission = (run ? choices.find((c) => c.mission.id === run) : choices[0])?.mission
   if (!mission)
@@ -382,7 +393,7 @@ export default function Progress({ p, snapshot, open, missions, run, show, plan,
               </>
             }
           >
-            <MissionConversation p={p} run={mission.id} stages={stages} open={open} />
+            <MissionConversation act={act} p={p} run={mission.id} stages={stages} open={open} />
             <ProgressPins p={p} run={mission.id} open={open} />
             <ProgressBlockers summary={summary} open={open} />
             <Flow stages={stages} choose={task} view={display.view} />

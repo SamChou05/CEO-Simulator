@@ -28,6 +28,7 @@ import {
   checkProfileReplay,
   editWorker,
   saveDefaults,
+  saveRecommendations,
   saveGoal,
   setArchived,
   trackProfileWrite,
@@ -63,6 +64,7 @@ import { checkDeferred, deferredFor, dismissDeferred } from './deferred-messages
 import { peerGuardIssues, prunePeerGuards } from './peer-guard.mjs'
 import { checkManualTarget, checkToolTarget } from './delegation-target.mjs'
 import { delegationPrerequisites, rememberDelegationScope } from './delegation-deps.mjs'
+import { askMission } from './missions/question.mjs'
 import { missionVersion } from './missions/authority.mjs'
 import { launchMission, declineProposal } from './missions/index.mjs'
 import { isScheduleAction, scheduleAction } from './missions/schedules.mjs'
@@ -641,6 +643,10 @@ export class Coordinator {
         this.checks.busy(checkout(p, w))
       )
         continue
+      // Keep mission questions single-input until their dedicated turn ends.
+      // Direct user steering remains explicit and invalidates prose attribution.
+      const activeDelivery = w.run?.delivery
+      if (activeDelivery && p.messages.some((m) => m.id === activeDelivery && m.missionQuestion)) continue
       const m = nextDelivery(p, w.id, { steerOnly: !!w.run })
       if (w.run) {
         // A reply resumes its own assignment. Never steer it into another
@@ -1224,7 +1230,14 @@ export class Coordinator {
         if (m.from) this.post(p, { kind: 'message', to: m.from, text: r.output, replyTo: m.id }, w.id)
         else this.ack(p, w.id, m.id, r.output)
       }
-      this.activity(p, w.id, 'reply', 'Finished reviewing message', r.delivery)
+      const unanswered = m?.missionQuestion && m.state === 'received' && !m.dismissed
+      this.activity(
+        p,
+        w.id,
+        'reply',
+        unanswered ? 'Mission question ended without a linked answer' : 'Finished reviewing message',
+        r.delivery,
+      )
     }
     this.escalateUnanswered(p, r)
     this.pump(p)
@@ -1481,6 +1494,8 @@ export class Coordinator {
         return declineProposal(p, a, this)
       case 'launchMission':
         return launchMission(p, a, this)
+      case 'accountRecommendations':
+        return saveRecommendations(this, p, a)
       case 'limits': {
         const managed = p.effortPolicy && p.effortPolicy !== 'off'
         const result = saveDefaults(this, p, a)
@@ -1616,6 +1631,7 @@ export class Coordinator {
         return this.updateTask(p, a)
       }
       case 'message':
+        if (a.kind === 'missionQuestion') return askMission(this, p, a)
         return this.post(p, a, a.from ? this.pick(p, a.from).id : undefined, true, manualMessage(a))
       case 'dismissRetry':
         return dismissRetry(this, p, a)
@@ -1767,6 +1783,8 @@ export class Coordinator {
       checkRepairReplay(a, p.calls[op])
       checkProfileReplay(a, p.calls[op])
       checkMessageReplay(a, p.calls[op])
+      if (a.type === 'message' && a.kind === 'missionQuestion')
+        check(p.calls[op].messageRequest, 'This request key cannot confirm the mission question.')
       if (isReviewedMove(a) || a.moveNote !== undefined)
         check(
           p.calls[op].actionRequest,

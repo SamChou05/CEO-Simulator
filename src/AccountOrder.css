@@ -1,0 +1,22 @@
+.account-order fieldset {
+  border: 0;
+  padding: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.account-order legend {
+  font-weight: 600;
+}
+.account-order .pref-row,
+.account-order-buttons {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.account-order .account-order-buttons:last-child {
+  justify-content: flex-end;
+}
+.account-order fieldset > .account-order-buttons {
+  margin-top: 16px;
+}

@@ -33,3 +33,29 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+.ms-account-advice {
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.ms-account-advice summary {
+  padding: 4px 0;
+  color: var(--active);
+}
+.ms-account-pins {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.ms-account-pins label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding-block: 4px;
+  cursor: pointer;
+}
+.ms-account-pins input[type='checkbox'] {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent);
+}

@@ -45,7 +45,7 @@
 .ms-conversation p {
   padding: 3px var(--ms-pad) 9px;
 }
-.ms-conversation button:hover {
+.ms-conversation button:not(.primary):hover {
   background: var(--tint);
 }
 .ms-conversation button:focus-visible {
@@ -53,10 +53,34 @@
   outline-offset: -3px;
 }
 @media (min-width: 761px) and (min-height: 571px) {
-  .ms-workflow:has(.ms-conversation section) {
+  .ms-workflow:has(.ms-conversation section:not([hidden])) {
     overflow-y: auto;
   }
-  .ms-workflow:has(.ms-conversation section) > :is(.ms-list, .ms-graph) {
+  .ms-workflow:has(.ms-conversation section:not([hidden])) > :is(.ms-list, .ms-graph) {
     min-height: 150px;
   }
+}
+.ms-conversation .ms-ask {
+  padding: 0 var(--ms-pad);
+  border-bottom: 1px solid var(--line);
+}
+.ms-ask summary {
+  padding: 9px 0;
+  cursor: pointer;
+  color: var(--active);
+  font-weight: 600;
+}
+.ms-ask > div,
+.ms-ask label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+}
+.ms-ask > div {
+  gap: 8px;
+  padding-bottom: 9px;
+}
+.ms-conversation .ms-ask button {
+  width: fit-content;
+  padding: 7px 10px;
 }

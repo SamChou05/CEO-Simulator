@@ -29,7 +29,10 @@ function eligible(p) {
       m.id &&
       recipients.has(m.to) &&
       (m.createdByUser === true || m.peerSent === true) &&
-      (m.kind === 'message' || m.kind === 'handoff') &&
+      (m.kind === 'message' ||
+        m.kind === 'handoff' ||
+        // A direct mission question has no asking thread or blocked assignment.
+        (m.kind === 'question' && m.missionQuestion && m.createdByUser === true && !m.from && !m.task)) &&
       m.state === 'sent' &&
       !m.defer &&
       !m.resume &&
@@ -75,6 +78,7 @@ function version(p, m) {
         m.remaining,
         m.createdByUser,
         m.peerSent,
+        ...(m.missionQuestion ? [m.missionQuestion, m.usageRoot] : []),
       ]),
     )
     .digest('hex')

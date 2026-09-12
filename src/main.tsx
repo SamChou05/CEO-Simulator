@@ -48,6 +48,7 @@ import type { Page, Go, Nav } from './Work'
 import { OverviewReturn } from './overview/OverviewReturn'
 const Details = lazy(() => import('./Details').then((module) => ({ default: module.Details })))
 const TeamMap = lazy(() => import('./office/TeamMap').then((module) => ({ default: module.TeamMap })))
+import { pruneQuota } from './usage/quotaObservation'
 import type { Snapshot, Panel, Action, Log, Project } from './types'
 const Git = lazy(() => import('./Git').then((module) => ({ default: module.Git })))
 import { PanelBoundary } from './PanelBoundary'
@@ -148,6 +149,7 @@ function App() {
   const [width, setWidth] = useState(window.innerWidth)
   const [s, setSnapshot] = useState<Snapshot>()
   const [disconnected, setDisconnected] = useState(false)
+  useLayoutEffect(() => pruneQuota(disconnected ? undefined : s?.accounts), [s, disconnected])
   const [selected, setSelected] = useState(() => localStorage.getItem('relay:project') || '')
   const [page, setPage] = useState<Page>(() => {
     if (prefs.start !== 'last') return prefs.start

@@ -178,7 +178,11 @@ Open **Tools** in the toolbar or press **Cmd/Ctrl+Shift+P**. Choose a different 
 
 Before launching a mission, open **Preview → Accounts & models**. Check each owner’s stages, connection and next model and reasoning level against that account’s catalog. Unknown support means Relay lacks current information. Check quota in **Usage & limits**. This preview leaves assignments and account choices unchanged.
 
+With multiple accounts, open **Settings → Project → Account recommendations → Review accounts** to rank which profiles Relay may suggest. In **Accounts & models**, expand the approved order to see why a profile matched or was skipped. A pin hides alternatives for that stage while this preview is open. To switch accounts, choose a different agent yourself. Recommendations leave every agent on its existing profile. Provider permissions remain unverified. Manual quota checks stay in this tab for up to five minutes or until the reported reset. An unchecked quota gives no assurance of remaining capacity.
+
 During a mission, open **Progress → Mission conversation** to see who owns each stage, what is holding it up and which handoff was most recent. Open an exchange for its receipt or a report for its source task. Reading the conversation starts no turns. Approvals stay in **Inbox**.
+
+Choose **Ask an agent**, select the stage and the exact recipient, then choose **Send question**. Check the agent ID when names match. The question queues a separate turn against that stage’s budget. Include any necessary details in your question. Relay does not append the stage result. An unsent draft stays in this browser when storage is available. Open the same receipt from the mission or the recipient’s **Mission questions** in Team Map.
 
 When you assign from Files, Relay rereads the cited ranges and compares them with the originals. If they changed, review a proposed refresh or keep the current text. A different checkout requires a new selection. These checks apply to the open draft. They cannot lock the source or refresh an already saved task.
 

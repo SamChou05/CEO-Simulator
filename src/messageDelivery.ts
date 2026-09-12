@@ -47,7 +47,7 @@ export function deliveryState(m: Message) {
     m.state === 'sent' &&
     m.canWithdraw === true &&
     m.withdrawalVersion &&
-    (m.kind === 'message' || m.kind === 'handoff') &&
+    (m.kind === 'message' || m.kind === 'handoff' || (m.kind === 'question' && m.missionQuestion)) &&
     !m.defer &&
     !m.attempt &&
     !m.replyTo &&
@@ -57,7 +57,28 @@ export function deliveryState(m: Message) {
   return m.state
 }
 
+// A receipt is still real after the turn ends. Check the exact current
+// delivery attempt, never another turn on the same agent or a prior retry.
+export function unansweredMissionQuestion(m: Message) {
+  if (
+    !m.missionQuestion ||
+    m.kind !== 'question' ||
+    m.state !== 'received' ||
+    m.dismissed ||
+    m.failed ||
+    !m.attempt
+  )
+    return
+  const attempt = m.attempts?.at(-1)
+  if (attempt?.id !== m.attempt || attempt.worker !== m.to) return
+  if (attempt.status === 'completed') return 'Turn ended · No linked answer'
+  if (attempt.status === 'interrupted') return 'Interrupted · No linked answer'
+  if (attempt.status === 'failed') return 'Turn failed · No linked answer'
+}
+
 export function deliveryLabel(m: Message): string {
+  const unanswered = unansweredMissionQuestion(m)
+  if (unanswered) return unanswered
   if (pendingAssignment(m)) {
     if (m.deliveryHold === 'ambiguous') return 'Check task links'
     if (m.deliveryHold === 'cancelled') return 'Needs assignment'

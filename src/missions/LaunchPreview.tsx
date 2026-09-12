@@ -186,6 +186,9 @@ export default function LaunchPreview({
   children,
 }: Props) {
   const [expanded, expand] = useState(false)
+  // Pins affect suggestions in this open review only. Never include them
+  // in workflow JSON, templates, approval fingerprints or the launch body.
+  const [pinned, pin] = useState<string[]>([])
   const toggle = useRef<HTMLButtonElement>(null)
   const [review, setReview] = useState<string>()
   const reviewing = ownerChanges && ownerChanges.stamp === review
@@ -289,7 +292,16 @@ export default function LaunchPreview({
       {reviewing && <OwnerReview id={id} p={p} snapshot={snapshot} changes={ownerChanges} />}
       {expanded && (
         <section id={id} className="ms-preview-details" aria-label="Launch details" tabIndex={0}>
-          <AccountReadiness p={p} snapshot={snapshot} info={info} />
+          <AccountReadiness
+            p={p}
+            snapshot={snapshot}
+            info={info}
+            steps={steps}
+            pinned={pinned}
+            toggle={(key) =>
+              pin((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]))
+            }
+          />
           {!estimate ? (
             <p className="ms-caution">Review required decisions to see the first turn estimate.</p>
           ) : (

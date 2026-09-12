@@ -5,13 +5,14 @@ import { statuses } from '../model'
 import type { DetailProps } from '../types'
 import type { Stage } from './Flow'
 import { missionConversation } from './MissionConversationData'
+import MissionQuestion from './MissionQuestion'
 import './MissionConversation.css'
 
-type Props = Pick<DetailProps, 'p' | 'open'> & { run: string; stages: Stage[] }
+type Props = Pick<DetailProps, 'p' | 'open' | 'act'> & { run: string; stages: Stage[] }
 const excerpt = (text: string) => (text.length > 160 ? text.slice(0, 160).trimEnd() + '…' : text)
 
-export default function MissionConversation({ p, run, stages, open }: Props) {
-  const [expanded, setExpanded] = useState(false)
+export default function MissionConversation({ p, run, stages, open, act }: Props) {
+  const [expanded, setExpanded] = useState<boolean>()
   const button = useRef<HTMLButtonElement>(null)
   const groups = useMemo(() => (expanded ? missionConversation(p, run) : undefined), [p, run, expanded])
   return (
@@ -28,16 +29,26 @@ export default function MissionConversation({ p, run, stages, open }: Props) {
         type="button"
         className="ms-row"
         ref={button}
-        aria-expanded={expanded}
+        aria-expanded={!!expanded}
         onClick={() => setExpanded(!expanded)}
       >
         <MessagesSquare size={15} aria-hidden />
         <strong className="ms-fill">Mission conversation</strong>
         <ChevronDown size={15} aria-hidden />
       </button>
-      {groups && (
-        <section aria-label="Mission conversation">
-          {stages.map((stage, i) => {
+      <section hidden={!expanded} aria-label="Mission conversation">
+        {expanded !== undefined && !p.demo && (
+          <MissionQuestion
+            p={p}
+            run={run}
+            act={act}
+            open={open}
+            stages={stages}
+            available={(id) => !!groups?.has(id)}
+          />
+        )}
+        {groups &&
+          stages.map((stage, i) => {
             const group = groups.get(stage.id)
             if (!group)
               return (
@@ -103,6 +114,12 @@ export default function MissionConversation({ p, run, stages, open }: Props) {
                       <span>
                         <b>{entry === latest ? 'Latest handoff' : kind}</b> · {excerpt(message.text)}
                       </span>
+                      {message.missionQuestion === run && message.state === 'acted' && message.result && (
+                        <span>
+                          <b>{message.actedByUser ? 'Answer recorded by you' : 'Reply'}</b> ·{' '}
+                          {excerpt(message.result)}
+                        </span>
+                      )}
                       {message.kind === 'handoff' && message.remaining && (
                         <span className="ms-muted">Remaining · {excerpt(message.remaining)}</span>
                       )}
@@ -113,8 +130,7 @@ export default function MissionConversation({ p, run, stages, open }: Props) {
               </article>
             )
           })}
-        </section>
-      )}
+      </section>
     </div>
   )
 }
