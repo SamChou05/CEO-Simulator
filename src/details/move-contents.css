@@ -1,12 +1,12 @@
-.rd .rd-move-contents {
+.rd :is(.rd-move-contents, .rd-move-reports) {
   min-width: 0;
 }
-.rd .rd-move-contents > summary {
+.rd :is(.rd-move-contents, .rd-move-reports) > summary {
   padding-block: 5px;
   color: var(--active);
   font-weight: 580;
 }
-.rd .rd-move-contents > div {
+.rd :is(.rd-move-contents, .rd-move-reports) > div {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 8px;
@@ -17,11 +17,35 @@
   background: var(--rd-soft);
   user-select: text;
 }
-.rd .rd-move-contents > div:focus-visible {
+.rd :is(.rd-move-contents, .rd-move-reports) > div:focus-visible {
   outline: 2px solid var(--rd-accent);
   outline-offset: 1px;
 }
-.rd .rd-move-contents p {
+.rd :is(.rd-move-contents, .rd-move-reports) p {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.rd .rd-move-reports {
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.rd .rd-move-reports article {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--rd-line);
+}
+.rd .rd-move-reports .rd-link {
+  display: block;
+  min-height: 24px;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.rd .rd-move-excerpt {
+  background: var(--surface);
+  border-left: 2px solid var(--rd-line);
+  padding: 6px 8px;
 }

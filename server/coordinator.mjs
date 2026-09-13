@@ -1,6 +1,7 @@
 import { teamSignals } from './team-signals.mjs'
 import { ThreadActivity } from './thread-activity.mjs'
 import { handleCodexEvent } from './codex-events.mjs'
+import { actionDecision, actionFinished } from './action-observations.mjs'
 import { attemptCommands } from './attempt-commands.mjs'
 import { handleCodexRequest, reviewDenied } from './codex-requests.mjs'
 import { recoverResult, reviewRecovery } from './recovery/reconcile.mjs'
@@ -39,7 +40,8 @@ import { shareNote } from './share-note.mjs'
 import { sendResult } from './send-result.mjs'
 import { assignmentInput } from './revision-input.mjs'
 import { reviewedMoveNote } from './move-note.mjs'
-import { readMoveCheckout } from './move-checkout.mjs'
+import { requiredCheckout } from './move-checkout-git.mjs'
+import { readMoveCheckout, reviewedMoveCommit } from './move-checkout.mjs'
 import { check, required } from './validation.mjs'
 import {
   nameOf,
@@ -718,7 +720,8 @@ export class Coordinator {
     if (t?.planOnly) r.planning = true
     if (messages.length > 1) r.deliveries = Object.freeze(messages.map((item) => item.id))
     const cwd = checkout(p, w)
-    if (t?.codeDeps?.length || t?.requireCheck) r.checking = true
+    const needsCode = t?.codeDeps?.length || t?.moveCommit
+    if (needsCode || t?.requireCheck) r.checking = true
     else {
       if (t) t.status = 'working'
       for (const item of messages) item.attempt = r.key
@@ -737,7 +740,7 @@ export class Coordinator {
       messages.some((item) => item.dismissed || heldByStop(p, item))
     try {
       saveDispatch(this, p, w)
-      const proof = t?.codeDeps?.length && (await verifyHandoff(p, t, cwd))
+      const proof = needsCode && (await verifyHandoff(p, t, cwd))
       if (w.run !== r) return
       if (proof?.reason || blocked()) return this.deferStart(p, w, t, messages, proof?.reason)
       const fresh = !w.codex
@@ -746,6 +749,19 @@ export class Coordinator {
       if (blocked()) return this.deferStart(p, w, t, messages)
       const before = await this.observeCheckout(cwd)
       if (w.run !== r) return
+      if (proof?.moveCommit) {
+        // Thread binding may yield. A replacement checkout can have the
+        // same HEAD and branch while no longer being the reviewed worktree.
+        let issue
+        try {
+          const target = await requiredCheckout(p.cwd, cwd, proof.moveCommit)
+          issue = targetIssue(target, proof.target)
+        } catch (error) {
+          issue = error.message || 'Cannot verify the reviewed checkout history. Restore it and recheck.'
+        }
+        if (w.run !== r) return
+        if (issue) return this.deferStart(p, w, t, messages, issue)
+      }
       const checked = t?.requireCheck ? await this.checks.verify(p, t, cwd) : undefined
       if (w.run !== r) return
       if (checked && (checked.reason || before.dirty !== false || before.revision !== checked.revision)) {
@@ -762,6 +778,14 @@ export class Coordinator {
       )
         return this.deferStart(p, w, t, messages)
       if (r.checking) {
+        if (proof?.moveCommit && (checkout(p, w) !== cwd || proof.moveCommit !== t.moveCommit))
+          return this.deferStart(
+            p,
+            w,
+            t,
+            messages,
+            'The destination checkout changed. Review the commit requirement.',
+          )
         const reason = proof && targetIssue(before, proof.target)
         if (reason) return this.deferStart(p, w, t, messages, reason)
         delete r.checking
@@ -782,6 +806,10 @@ export class Coordinator {
       const attempt = recordAttempt(p, w, r, t || m, before, proof?.verified)
       if (r.planning) attempt.planning = true
       if (checked) attempt.checkRunId = checked.id
+      if (proof?.moveCommit) {
+        const { attempt: source, revision, base, branch } = proof.moveCommit
+        attempt.moveCommit = { attempt: source, revision, base, branch }
+      }
       if (r.deliveries) attempt.deliveries = r.deliveries
       if (t?.decisionRefs?.length) attempt.decisionRefs = t.decisionRefs.map((ref) => ({ ...ref }))
       if (w.accountId) attempt.accountId = w.accountId
@@ -821,6 +849,8 @@ export class Coordinator {
       this.planning.accepted(w.codex, t, policy)
       r.turn = turn.id
       attempt.turn = turn.id
+      // A lost turn/start acknowledgement keeps the requirement on Resume.
+      if (proof?.moveCommit) delete t.moveCommit
       this.accepting.delete(r)
       if (!m) addChat(w, 'user', chat, r.key)
       if (m || deferred.length) this.received(p, w, ...messages, ...deferred)
@@ -1080,6 +1110,8 @@ export class Coordinator {
     const r = w.run
     if (!r || r.finishing || (turn.id && turn.id !== r.turn)) return
     r.finishing = true
+    if (turn.id === r.turn && Array.isArray(turn.items))
+      for (const item of turn.items) actionFinished(p, w, item)
     this.expireRequests(w)
     // A request to interrupt is only intent. A successful completion can
     // overtake that RPC. Moving finished work would run it a second time.
@@ -1160,6 +1192,17 @@ export class Coordinator {
         }
     }
     if (r.move) {
+      // The interrupt is confirmed, but an action may still lack a result.
+      // Keep the assignment here for a fresh review before changing owners.
+      if (attempt?.unconfirmed?.length) {
+        clearStop(r)
+        return this.fail(
+          p,
+          w,
+          'Reassignment paused. Review unconfirmed actions before moving this task.',
+          'interrupted',
+        )
+      }
       const reason = moveIssue(this, p, r.move, r.moveOwner)
       if (reason) return this.fail(p, w, reason, 'interrupted')
     }
@@ -1322,7 +1365,9 @@ export class Coordinator {
       const value = i.permissions
         ? { permissions: accept ? i.permissions : {}, scope: 'turn' }
         : { decision: accept ? 'accept' : 'decline' }
+      const live = this.requests.get(i.request)
       this.answerRequest(w, i, value)
+      if (w.run === live.run) actionDecision(p, w, live, accept)
     } else if (i.kind === 'input') {
       check(a.answers && typeof a.answers === 'object' && !Array.isArray(a.answers), 'Answer each question.')
       const answers = Object.fromEntries(
@@ -1409,13 +1454,16 @@ export class Coordinator {
       'The turn ended before interruption was confirmed. Review the result before assigning more work.',
     )
   }
-  async updateTask(p, a) {
+  async updateTask(p, a, commit) {
+    check(a.moveCommit === undefined || commit, 'Review the required commit in Reassign.')
     const t = task(p, a.id)
     const w = owner(p, t.worker)
     const next = a.worker && this.pick(p, a.worker)
     if (next && t.evidence?.kind === 'reply') check(next.id === a.worker, 'Choose an active recipient by ID.')
     checkAssignmentVersion(t, a)
     checkResultUpdate(t, next, a)
+    if (a.type === 'reassign')
+      check(!t.moveCommit, 'Review the pending commit requirement in Edit before changing agents.')
     if (a.type === 'reassign') verifyFinding(p, t.evidence, next, a.worker)
     check(!terminal(t), 'This assignment has already ended.')
     check(!t.proposal, 'Open the proposal to launch or decline this mission.')
@@ -1436,6 +1484,7 @@ export class Coordinator {
       check(next.id !== task(p, t.parent).worker, 'Choose a different worker than the delegating lead')
     if (a.type === 'editTask') {
       const fields = editFields(p, t, next, a)
+      if (a.moveNote !== undefined) fields.moveNote = reviewedMoveNote(p, t, a)
       writeAssignment(this, p, a, t, fields)
     } else if (a.type === 'resume') {
       checkResume(t, a)
@@ -1471,6 +1520,12 @@ export class Coordinator {
         this.closeTaskIssues(p, t, move ? 'Reassigned' : 'Stopped')
         applyTaskStop(p, t, a.type, move ? next.id : undefined)
         if (note) t.moveNote = note
+        if (commit) {
+          t.moveCommit = commit
+          // A required check already holds the task and triggers verification
+          // on success. Otherwise wait for the developer to request a recheck.
+          if (!t.requireCheck) t.waitReason = 'Integrate the required commit and recheck this checkout.'
+        }
         log(
           w.id,
           'task',
@@ -1572,7 +1627,12 @@ export class Coordinator {
       case 'recheck': {
         const result = writeQueue(this, p, a, (draft) => {
           const t = task(draft, a.task)
-          check(t.codeDeps?.length && t.status === 'waiting', 'Choose an assignment waiting for code.')
+          if (t.moveCommit) requireAssignmentVersion(t, a)
+          else checkAssignmentVersion(t, a)
+          check(
+            (t.moveCommit ? !checkPending(t) : t.codeDeps?.length) && t.status === 'waiting',
+            'Choose an assignment waiting for code.',
+          )
           delete t.waitReason
           return t.id
         })
@@ -1627,8 +1687,14 @@ export class Coordinator {
       case 'complete': {
         checkReviewedMove(this, p, a)
         const recovery = p.issues.find((i) => !i.closed && i.stop && i.task && i.task === a.id)
-        if (recovery) return releaseStop(this, p, recovery, a, () => this.updateTask(p, a))
-        return this.updateTask(p, a)
+        const prepare = a.moveCommit === undefined ? undefined : () => reviewedMoveCommit(this, p, a)
+        const update = (commit) => this.updateTask(p, a, commit)
+        if (recovery) return releaseStop(this, p, recovery, a, update, prepare)
+        if (!prepare) return update()
+        const commit = await prepare()
+        // A Git comparison can outlive the reviewed destination or evidence.
+        checkReviewedMove(this, p, a)
+        return update(commit)
       }
       case 'message':
         if (a.kind === 'missionQuestion') return askMission(this, p, a)
@@ -1680,12 +1746,17 @@ export class Coordinator {
   }
   async action(a) {
     const key = required(a.key, 'Request key')
+    check(a.type === 'reassign' || !Object.hasOwn(a, 'moveCommit'), 'Choose a missing commit in Reassign.')
+    check(
+      a.type === 'editTask' || !Object.hasOwn(a, 'removeMoveCommit'),
+      'Review the commit requirement in Edit.',
+    )
     check(
       a.type === 'limits' || !['effortPolicy', 'leadModel', 'workerModel'].some((k) => Object.hasOwn(a, k)),
       'Set role defaults in project settings.',
     )
     check(
-      a.type === 'reassign' || !Object.hasOwn(a, 'moveNote'),
+      a.type === 'reassign' || a.type === 'editTask' || !Object.hasOwn(a, 'moveNote'),
       'Only a reviewed reassignment can include a continuation note.',
     )
     check(
@@ -1785,7 +1856,12 @@ export class Coordinator {
       checkMessageReplay(a, p.calls[op])
       if (a.type === 'message' && a.kind === 'missionQuestion')
         check(p.calls[op].messageRequest, 'This request key cannot confirm the mission question.')
-      if (isReviewedMove(a) || a.moveNote !== undefined)
+      if (
+        isReviewedMove(a) ||
+        a.moveNote !== undefined ||
+        a.moveCommit !== undefined ||
+        a.removeMoveCommit !== undefined
+      )
         check(
           p.calls[op].actionRequest,
           'This request key cannot confirm the reviewed destination. Review the current assignment.',

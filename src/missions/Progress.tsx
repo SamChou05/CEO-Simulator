@@ -38,6 +38,9 @@ function describe(
   const action = (label: string, panel: Panel = { kind: 'task', id }): Link => ({ label, panel })
   const thread = action('Open thread', { kind: 'thread', id: worker })
   const gate = summary.gates.get(task.id)
+  // The blockers list owns the single action, even through a dependency diamond.
+  if (gate && summary.stalled?.has(gate.issue.id))
+    return { priority: gate.direct ? 0 : 1, hint: 'Waiting for an answer. See mission blockers.', links: [] }
   if (gate) {
     const { label, hint, panel } = gateAction(p, gate)
     const links = [action(label, panel)]
@@ -191,10 +194,13 @@ function describe(
   }
 }
 
-function stagesFor(p: Project, mission: Mission, snapshot: DetailProps['snapshot'], summary: Summary): Row[] {
+function stagesFor(
+  p: Project,
+  mission: Mission,
+  connection: DetailProps['snapshot'],
+  summary: Summary,
+): Row[] {
   const ids = new Set(mission.steps.map((s) => s.task))
-  // On single-account hosts, missing or empty rosters describe Default only.
-  const connection = snapshot?.accounts?.length === 0 ? { ...snapshot, accounts: undefined } : snapshot
   return mission.steps.map(({ task: id }, i) => {
     const task = summary.tasks.get(id)
     if (!task)
@@ -280,8 +286,13 @@ export default function Progress({
     )
   const offline = !!(!p.demo && snapshot && (!snapshot.online || !snapshot.signedIn))
   const requests = p.issues.filter((i) => !i.task && i.kind !== 'budget' && blocksWorker(i))
-  const summary = missionStalls(p, mission, requests)
-  const stages = stagesFor(p, mission, snapshot, summary)
+  // On single-account hosts, missing or empty rosters describe Default only.
+  const connection = snapshot?.accounts?.length === 0 ? { ...snapshot, accounts: undefined } : snapshot
+  const summary = missionStalls(p, mission, requests, {
+    capacity: snapshot?.workspaceCapacity,
+    offline: (worker) => !!connection && !!codexStatus(connection, worker).queue,
+  })
+  const stages = stagesFor(p, mission, connection, summary)
   const completed = stages.filter((s) => s.status === 'completed').length
   const cancelled = stages.filter((s) => s.status === 'cancelled').length
   const attention = stages.filter((s) => s.priority === 0).length

@@ -38,6 +38,7 @@ import { usePanel } from './context'
 import { Rich, Head, Block, Missing } from './Panel'
 import { TaskPath } from './TaskPath'
 import { TaskForm } from './TaskForm'
+import { CommitFiles, type CommitChoice } from './MoveCheckout'
 import { moveRequest } from './moveRequest'
 import { currentDestination, type Destination, moveDestination, MoveReview } from './MoveReview'
 import { PendingContinuationNote, ReassignAction } from './ContinuationNote'
@@ -54,7 +55,13 @@ export function TaskPanel() {
     intent: 'move' | 'cancel'
     target: string
     destination?: Destination
+    refreshId?: string
+    commitCleared?: boolean
+    commit?: CommitChoice
   }>()
+  const [visibleCommits, setVisibleCommits] = useState<string[]>([])
+  const choice = review?.commit
+  const staleCommit = !!choice && !visibleCommits.includes(choice.binding)
   const history = useRef<HTMLDivElement>(null)
   const [stopHeld, setStopHeld] = useState(false)
   const actionsBlocked = busy || stopHeld
@@ -200,14 +207,24 @@ export function TaskPanel() {
   if (review && (stopping || stopHeld)) {
     setReview(undefined)
   } else if (changed && review.target) setReview({ ...review, target: '' })
-  else if (pin && !currentDestination(pin, assigned)) setReview({ ...review, destination: null })
+  else if (pin && !currentDestination(pin, assigned)) {
+    // Keep only the ID across a profile refresh. A missing or ambiguous
+    // recipient cannot reclaim a draft, even if the same ID reappears.
+    setReview({
+      ...review,
+      destination: null,
+      refreshId: assigned?.id,
+      commit: undefined,
+      commitCleared: !!choice || review.commitCleared,
+    })
+  } else if (review?.refreshId && !unique(destinations, review.refreshId)) {
+    setReview({ ...review, refreshId: undefined })
+  }
   const repair = t.evidence?.kind === 'check'
-  const boundRecipient = !!t.handoff || t.evidence?.kind === 'handoff' || repair
+  const boundRecipient = !!t.moveCommit || !!t.handoff || t.evidence?.kind === 'handoff' || repair
   const moving = review?.intent === 'move' && !changed && !boundRecipient
-  const noteAttempt =
-    moving && pin?.missionVersion && owner && pin.id !== owner.id && t.assignmentVersion
-      ? moveSourceAttempt(p, t)
-      : undefined
+  const sourceAttempt = moving && t.assignmentVersion && owner ? moveSourceAttempt(p, t) : undefined
+  const noteAttempt = pin?.missionVersion && pin.id !== t.worker ? sourceAttempt : undefined
   const cancel = review?.intent === 'cancel' && !changed
 
   const editable = !checking && !active(t) && !done(t)
@@ -355,7 +372,20 @@ export function TaskPanel() {
             }
           />
         )}
-        {!p.demo && t.status === 'waiting' && !!t.codeDeps?.length && (
+        {t.moveCommit && !done(t) && (
+          <section className="rd-box rd-stack rd-tight" aria-label="Required commit">
+            <strong>
+              Required before the next attempt · <bdi>{t.moveCommit.branch}</bdi>
+            </strong>
+            <code className="rd-copy">{t.moveCommit.revision}</code>
+            <CommitFiles changes={t.moveCommit} />
+            <p>
+              Integrate this commit in the receiving checkout and keep it clean. Relay verifies the commit and
+              its files before starting. Use Edit to remove this requirement or change agents.
+            </p>
+          </section>
+        )}
+        {!p.demo && t.status === 'waiting' && (!!t.codeDeps?.length || !!t.moveCommit) && (
           <button
             type="button"
             className="rd-btn"
@@ -375,13 +405,18 @@ export function TaskPanel() {
               {t.waitReason ||
                 'Relay will check for the required commits when all prerequisite tasks finish.'}
             </span>
-            {t.status === 'waiting' && !!t.codeDeps?.length && (
+            {t.status === 'waiting' && (!!t.codeDeps?.length || !!t.moveCommit) && (
               <>
                 <p>Once the required commits are in this checkout, recheck to start eligible work.</p>
                 <button
                   className="rd-btn rd-mini"
-                  disabled={busy}
-                  onClick={() => run('recheck', { task: t.id })}
+                  disabled={busy || checking || !!turn?.checking}
+                  onClick={() =>
+                    run('recheck', {
+                      task: t.id,
+                      ...(t.moveCommit && { expectedAssignmentVersion: t.assignmentVersion }),
+                    })
+                  }
                 >
                   <RefreshCw size={14} />
                   Recheck code
@@ -484,6 +519,8 @@ export function TaskPanel() {
                         intent: 'move',
                         target: reviewed,
                         destination: moveDestination(next),
+                        commit: choice,
+                        commitCleared: review.commitCleared,
                       })
                     }}
                   >
@@ -501,7 +538,18 @@ export function TaskPanel() {
                   </p>
                 )}
                 {owner && assigned && owner.id !== assigned.id && (
-                  <MoveReview task={t} from={owner} to={assigned} history={history} />
+                  <MoveReview
+                    task={t}
+                    from={owner}
+                    to={assigned}
+                    history={history}
+                    picker={{
+                      choice,
+                      visible: setVisibleCommits,
+                      choose: (commit) =>
+                        setReview((current) => current && { ...current, commit, commitCleared: false }),
+                    }}
+                  />
                 )}
                 {active(t) && (
                   <p className="rd-muted">This interrupts the current assignment before it moves.</p>
@@ -509,16 +557,60 @@ export function TaskPanel() {
                 {t.moveNote && pin && pin.id !== t.worker && (
                   <p className="rd-warn">Reassigning will remove the pending continuation note.</p>
                 )}
+                {review.commitCleared && pin && assigned && assigned.id !== t.worker && (
+                  <div className="rd-stack rd-tight" role="status">
+                    <p className="rd-warn">
+                      The agent changed. The commit requirement was cleared. Compare again to choose a commit.
+                    </p>
+                    <button
+                      type="button"
+                      className="rd-link"
+                      disabled={actionsBlocked}
+                      onClick={() => setReview({ ...review, commitCleared: false })}
+                    >
+                      Continue without a required commit
+                    </button>
+                  </div>
+                )}
+                {choice && (
+                  <div className="rd-stack rd-tight" role="status">
+                    <p className={staleCommit ? 'rd-warn' : 'rd-muted'}>
+                      {staleCommit
+                        ? 'Commit selection unavailable. Compare again or remove it to continue.'
+                        : 'Required commit'}{' '}
+                      · <code>{choice.revision.slice(0, 12)}</code>
+                    </p>
+                    <button
+                      type="button"
+                      className="rd-link"
+                      disabled={actionsBlocked}
+                      onClick={() => setReview((current) => current && { ...current, commit: undefined })}
+                    >
+                      Remove commit selection
+                    </button>
+                  </div>
+                )}
                 <ReassignAction
-                  key={JSON.stringify([p.id, reviewed, pin, noteAttempt])}
+                  key={JSON.stringify([p.id, reviewed, pin?.id ?? review.refreshId, sourceAttempt])}
+                  commitCleared={review.commitCleared}
+                  task={t}
+                  to={assigned}
                   attempt={noteAttempt}
-                  disabled={actionsBlocked || !assigned || !pin || t.worker === assigned.id}
-                  submit={(moveNote) => {
-                    if (!pin || !assigned || assigned.id === t.worker) return
+                  disabled={actionsBlocked || staleCommit || !assigned || !pin || t.worker === assigned.id}
+                  submit={(moveNote, outcomes) => {
+                    if (review.commitCleared || staleCommit || !pin || !assigned || assigned.id === t.worker)
+                      return
                     const expected = pin.missionVersion ? { expectedOwner: pin.missionVersion } : {}
                     run(
                       'reassign',
-                      { ...target, worker: pin.id, ...expected, ...(moveNote && { moveNote }) },
+                      {
+                        ...target,
+                        worker: pin.id,
+                        ...expected,
+                        ...outcomes,
+                        ...(moveNote && { moveNote }),
+                        ...(choice && { moveCommit: choice }),
+                      },
                       close,
                     )
                   }}

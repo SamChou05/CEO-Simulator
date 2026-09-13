@@ -143,6 +143,12 @@ export function editFields(p, t, next, a) {
     )
   }
   check(next, 'Choose a worker')
+  if (a.removeMoveCommit !== undefined) {
+    requireAssignmentVersion(t, a)
+    check(a.removeMoveCommit === true && t.moveCommit, 'Review the current commit requirement.')
+  } else if (t.moveCommit) {
+    check(next.id === t.worker, 'Review the required commit before changing the receiving agent.')
+  }
   if (a.expectedCheckGeneration !== undefined || (t.requireCheck && a.requireCheck === false))
     check(
       a.expectedCheckGeneration === (t.checkGeneration ?? null),
@@ -156,7 +162,8 @@ export function editFields(p, t, next, a) {
     decisionRefs: refs,
     ...(evidence !== undefined && { evidence }),
     ...(a.github === null ? { github: null } : {}),
-    waitReason: undefined,
+    ...(a.removeMoveCommit && { moveCommit: undefined }),
+    waitReason: t.moveCommit && !a.removeMoveCommit ? t.waitReason : undefined,
     ...delegationFields(p, next, a, t),
     worker: next.id,
     context: a.context || '',

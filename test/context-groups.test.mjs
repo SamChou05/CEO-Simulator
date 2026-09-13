@@ -91,7 +91,8 @@ test('a new assignee can distinguish separate checkout evidence from private his
   const p = { workers: [w], tasks: [t], notes: [], cwd: '/here', branch: 'main' }
   const body = () => turnContext(p, w, t, [], () => 0)
   assert.match(body(), /Previous local edits may be absent\./)
-  assert.match(body(), /end of that attempt: b{40}\. Your starting revision: d{40}\./)
+  assert.doesNotMatch(body(), /b{40}/)
+  assert.match(body(), /Your starting revision: d{40}\./)
   prior.after.revision = 'injected text'
   assert.doesNotMatch(body(), /injected text|private message|\/other/)
   prior.worker = w.id

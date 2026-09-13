@@ -81,7 +81,7 @@ test('approve an order explicitly and compare accounts without changing the sele
    async function act(type,data){
       window.sent.push({type,...data})
       if(type==='readQuota' && window.delay) await new Promise(resolve=>window.complete=resolve)
-      if(type==='readQuota') return {status:'ok',checkedAt:Date.now(),buckets:[{label:'Codex',windows:[{kind:'primary',usedPercent:100,resetsAt:null,minutes:300}]}]}
+      if(type==='readQuota') return {status:'ok',checkedAt:Date.now(),buckets:window.buckets ?? [{label:'Codex',windows:[{kind:'primary',usedPercent:100,resetsAt:null,minutes:300}]}]}
    }
    window.show=({view,p,snapshot})=>{
       document.querySelector('.shade').className='shade panel-'+view
@@ -264,7 +264,9 @@ test('approve an order explicitly and compare accounts without changing the sele
   assert.match(await text(), /Studio .*Quota check expired/)
   await show('missions', p, { ...studio, online: false })
   await show('missions', p)
-  assert.match(await text(), /Consider Studio.*Quota unchecked/)
+  assert.match(await text(), /Keep Default/)
+  assert.match(await text(), /Studio .*Quota needs a new check/)
+  assert.doesNotMatch(await text(), /Consider Studio|100%/)
   assert.deepEqual((await sent()).slice(1), [{ type: 'readQuota', accountId: 'work' }])
   // A late read cannot restore a report after this connection went away.
   await show('usage', p)
@@ -275,7 +277,49 @@ test('approve an order explicitly and compare accounts without changing the sele
   await show('missions', p)
   await preview()
   await page.evaluate(() => window.complete())
-  assert.match(await text(), /Consider Studio.*Quota unchecked/)
+  assert.match(await text(), /Keep Default/)
+  assert.match(await text(), /Studio .*Quota needs a new check/)
+  assert.doesNotMatch(await text(), /Consider Studio|100%/)
+  // An anonymous additional bucket may constrain the model even when
+  // the main window looks healthy. Recheck explicitly after reconnect.
+  await page.evaluate(() => {
+    window.delay = false
+    window.buckets = ['Codex', 'Additional limit 1'].map((label, i) => ({
+      label,
+      windows: [{ kind: 'primary', usedPercent: i ? 100 : 2, minutes: 300, resetsAt: null }],
+    }))
+  })
+  await show('usage', p)
+  await page.getByLabel('Quota for').selectOption('work')
+  await enter('Check quota')
+  await show('missions', p)
+  await preview()
+  assert.match(await text(), /Keep Default/)
+  assert.match(await text(), /Additional limit reported 100%.*applicability unknown/)
+  await show('usage', p)
+  await page.getByLabel('Quota for').selectOption('work')
+  await page.evaluate(() => (window.buckets[1].windows[0].usedPercent = 12))
+  await enter('Check quota')
+  assert.equal(await page.getByRole('meter').count(), 2)
+  await show('usage', { ...p, activityStale: true })
+  assert.equal(await page.getByRole('meter').count(), 0)
+  await show('usage', p)
+  assert.equal(await page.getByLabel('Quota for').inputValue(), 'work')
+  assert.equal(await page.getByRole('meter').count(), 0)
+  await show('missions', p)
+  await preview()
+  assert.match(await text(), /Keep Default/)
+  assert.match(await text(), /Studio .*Quota needs a new check/)
+  await show('usage', p)
+  await page.getByLabel('Quota for').selectOption('work')
+  await enter('Check quota')
+  await show('missions', p)
+  await preview()
+  assert.match(await text(), /Consider Studio.*Quota checked/)
+  assert.deepEqual(
+    (await sent()).slice(1),
+    Array.from({ length: 5 }, () => ({ type: 'readQuota', accountId: 'work' })),
+  )
   await page.getByLabel('Pin stage 1 to Default').press('Space')
   await enter('Launch mission')
   assert.deepEqual((await sent()).at(-1), { type: 'launchMission', ...plan })

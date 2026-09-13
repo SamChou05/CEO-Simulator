@@ -6,7 +6,8 @@ import type { Project, Snapshot, Task, Worker } from '../types'
 import type { SavedDraft } from '../useTaskDraft'
 import { usePanel } from './context'
 import { MoveContents } from './MoveContents'
-import { MoveCheckout } from './MoveCheckout'
+import { MoveReports } from './MoveReports'
+import { MoveCheckout, type CommitPicker } from './MoveCheckout'
 import './move-review.css'
 
 function endpoint(p: Project, snapshot: Snapshot | undefined, worker: Worker) {
@@ -93,11 +94,11 @@ export function currentDestination(pin: Destination, worker?: Worker) {
   return !!pin && pin.id === worker?.id && pin.missionVersion === worker.missionVersion
 }
 
-type Props = { task: Task; from: Worker; to: Worker } & (
+type Props = { task: Task; from: Worker; to: Worker; picker?: CommitPicker } & (
   { history: RefObject<HTMLDivElement | null>; draft?: never } | { draft: SavedDraft; history?: never }
 )
 
-export function MoveReview({ task, from, to, history, draft }: Props) {
+export function MoveReview({ task, from, to, history, draft, picker }: Props) {
   const { p, snapshot } = usePanel()
   const review = useRef<HTMLElement>(null)
   const pending = !!draft && !!task.moveNote
@@ -107,7 +108,11 @@ export function MoveReview({ task, from, to, history, draft }: Props) {
   }, [to.id, pending])
   const crossAccount = (from.accountId ?? 'default') !== (to.accountId ?? 'default')
   const shared = (from.cwd || p.cwd) === (to.cwd || p.cwd)
-  if (p.demo || (!crossAccount && shared)) return null
+  if (p.demo) return null
+  const deps = (draft ?? task).deps ?? []
+  const reports = deps.length ? <MoveReports key={to.id} task={task} deps={deps} /> : null
+  if (!crossAccount && shared)
+    return task.status === 'failed' || task.status === 'interrupted' ? reports : null
 
   const source = endpoint(p, snapshot, from)
   const destination = endpoint(p, snapshot, to)
@@ -145,11 +150,12 @@ export function MoveReview({ task, from, to, history, draft }: Props) {
           ? 'Existing edits stay in place. Both agents can see uncommitted changes.'
           : 'Existing edits stay in the original checkout. Relay won’t copy or merge files.'}
       </p>
-      {!shared && <MoveCheckout task={task} from={from} to={to} />}
+      {!shared && <MoveCheckout task={task} from={from} to={to} picker={picker} />}
       <p>
         <strong>Moves with the task</strong> · {movingFields(task, draft)}.
       </p>
       <MoveContents task={task} draft={draft} />
+      {reports}
       <p className="rd-muted">
         The new agent uses the shared project brief and its own instructions. Private conversation and prior
         permissions stay with the original thread.
@@ -157,13 +163,15 @@ export function MoveReview({ task, from, to, history, draft }: Props) {
       {closes && <p>Reassignment closes open task requests and dismisses outstanding task questions.</p>}
       {(draft ?? task).requireCheck && <p>Check required again in the destination checkout.</p>}
       <p className={destination.status || to.queuePaused ? 'rd-warn' : 'rd-muted'}>
-        {needsResume
-          ? 'Saving won’t restart this task. Choose Resume when you’re ready.'
-          : destination.status
-            ? 'The task queues until this account is available.'
-            : to.queuePaused || p.paused
-              ? 'The task waits for the queue to resume.'
-              : 'The task queues and can start a new turn as soon as it’s ready.'}
+        {picker?.choice
+          ? 'The task will wait for commit verification before starting.'
+          : needsResume
+            ? 'Saving won’t restart this task. Choose Resume when you’re ready.'
+            : destination.status
+              ? 'The task queues until this account is available.'
+              : to.queuePaused || p.paused
+                ? 'The task waits for the queue to resume.'
+                : 'The task queues and can start a new turn as soon as it’s ready.'}
       </p>
       {history && !!task.attempts?.length && (
         <button type="button" className="rd-link" onClick={reviewHistory}>

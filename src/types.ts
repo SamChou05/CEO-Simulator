@@ -61,6 +61,7 @@ export type Revision = {
 export type GitHubRef = { repo: string; kind: 'issue' | 'pr'; number: number }
 export type DecisionRef = { id: string; revision: number }
 export type MoveNote = {
+  evidence?: import('../server/move-evidence.mjs').MoveEvidence[]
   attempt: string
   worker: string
   completed?: string
@@ -97,6 +98,7 @@ export type Attempt = {
   shared: boolean
   concurrent?: boolean
   reason?: string
+  moveCommit?: { attempt: string; revision: string; base: string; branch: string }
   verified?: { task: string; revision: string }[]
 }
 export type MissionProposal = {
@@ -125,6 +127,7 @@ export type Delegation =
   | { mode: 'project' | 'existing' | 'off'; limit?: number }
   | { mode: 'shortlist'; recipients: string[]; limit?: number }
 export type Task = {
+  moveCommit?: NonNullable<Attempt['moveCommit']> & { worker: string; files: string[]; count: number }
   moveNote?: MoveNote
   continuation?: string
   delegation?: Delegation

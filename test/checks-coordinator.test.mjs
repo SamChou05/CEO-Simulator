@@ -173,6 +173,7 @@ function fixture(t, { isolated = false } = {}) {
     released,
     checkEnded,
     commands,
+    git,
     checkout,
     starts,
     version,
@@ -463,4 +464,154 @@ test('code and check evidence must match the receiving checkout together across 
   assert.equal(f.starts.length, 2)
   assert.equal(f.project.usage.roots['task:' + task].total, 1)
   assert.deepEqual(f.commands(), ['pass', 'pass'])
+})
+
+async function reviewedCommit(f, requireCheck = true) {
+  const key = await f.act('task', { worker: 'A', title: 'Verify checkout', requireCheck })
+  if (requireCheck) await f.released(key, await f.run(key, 'pass'))
+  else await until(() => f.task(key).attempts?.[0]?.turn, 'first turn')
+  const revision = f.version('interrupted changes', f.actions, 'new code')
+  await f.finish('A', 'interrupted')
+  const {
+    tasks: [task],
+    workers: [from, to],
+  } = f.snapshot()
+  const attempt = task.attempts.at(-1).id
+  const selection = {
+    worker: to.id,
+    expectedOwner: to.missionVersion,
+    expectedWorker: from.id,
+    expectedAssignmentVersion: task.assignmentVersion,
+  }
+  const read = () => f.act('readMoveCheckout', { ...selection, task: key, attempt })
+  const review = await read()
+  assert.equal(review.recordedInTarget, 'missing')
+  assert.equal(review.requirements.length, 1)
+  const [choice] = review.requirements
+  assert.equal(choice.revision, revision)
+  assert.equal(choice.base, f.revision)
+  assert.deepEqual(choice.files, ['feature.js'])
+  const moveCommit = { attempt, revision, binding: choice.binding }
+  const move = {
+    ...selection,
+    key: id(),
+    id: key,
+    expectedStatus: task.status,
+    expectedTurnId: null,
+    moveCommit,
+  }
+  const recheck = () =>
+    f.act('recheck', { task: key, expectedAssignmentVersion: f.snapshot().tasks[0].assignmentVersion })
+  const target = (...args) => f.git(['-C', to.cwd, ...args])
+  return { key, revision, move, recheck, target, read }
+}
+
+test('an opted-in reassignment needs the reviewed commit and a fresh receiver check across restart', async (t) => {
+  const f = fixture(t, { isolated: true })
+  const { key, revision, move, recheck, target } = await reviewedCommit(f)
+  await f.act('reassign', move)
+  assert.equal(f.task(key).status, 'waiting')
+  assert.equal(f.task(key).moveCommit.revision, revision)
+  assert.equal(target('rev-parse', 'HEAD'), f.revision)
+  await f.run(key, 'pass')
+  await f.checkEnded(key, 'passed')
+  await until(() => f.task(key).waitReason && !f.project.workers[1].run, 'missing revision')
+  assert.match(f.task(key).waitReason, /needs commit/)
+  assert.equal(f.starts.length, 1)
+  await f.restart()
+  assert.equal(await f.act('reassign', move), key)
+  assert.equal(f.task(key).moveCommit.revision, revision)
+  await assert.rejects(
+    f.act('recheck', { task: key, expectedAssignmentVersion: move.expectedAssignmentVersion }),
+    /changed/,
+  )
+  assert.equal(target('rev-parse', 'HEAD'), f.revision)
+  target('merge', '--ff-only', revision)
+  await recheck()
+  await until(() => f.task(key).checkReason && !f.project.workers[1].run, 'stale passing check')
+  assert.equal(f.starts.length, 1)
+  const checked = await f.run(key, 'pass')
+  await until(() => f.task(key).attempts?.[1]?.turn, 'verified continuation')
+  const attempt = f.task(key).attempts[1]
+  assert.equal(attempt.worker, 'B')
+  assert.equal(attempt.checkRunId, checked)
+  assert.equal(attempt.moveCommit.revision, revision)
+  assert.equal(attempt.before.revision, revision)
+  assert.equal(f.task(key).moveCommit, undefined)
+  assert.equal(f.starts.length, 2)
+  assert.equal(f.starts[1].cwd, f.project.workers[1].cwd)
+  assert.deepEqual(f.commands(), ['pass', 'pass', 'pass'])
+  await f.act('reassign', move)
+  assert.equal(f.starts.length, 2)
+  assert.equal(target('status', '--porcelain'), '')
+  await f.finish('B')
+  await f.restart()
+  assert.equal(f.task(key).status, 'completed')
+  assert.equal(f.task(key).attempts[1].moveCommit.revision, revision)
+  assert.equal(f.starts.length, 2)
+})
+
+test('only an unchanged comparison can pin a missing commit and superseded files keep the task waiting', async (t) => {
+  const f = fixture(t, { isolated: true })
+  const { key, revision, move, recheck, target, read } = await reviewedCommit(f, false)
+  const choice = move.moveCommit
+  for (const patch of [
+    { attempt: 'other' },
+    { revision: f.revision },
+    { binding: 'stale' },
+    { cwd: '/elsewhere' },
+  ]) {
+    await assert.rejects(f.act('reassign', { ...move, moveCommit: { ...choice, ...patch } }))
+  }
+  const later = f.version('more changes', f.actions, 'changed again')
+  await assert.rejects(f.act('reassign', move), /changed/)
+  assert.equal(f.task(key).worker, 'A')
+  const updated = await read()
+  assert.deepEqual(
+    updated.requirements.map((x) => x.revision),
+    [revision, later],
+  )
+  move.moveCommit = { ...choice, binding: updated.requirements[0].binding }
+  target('switch', '-q', '-c', 'codex/other')
+  await assert.rejects(f.act('reassign', move), /changed/)
+  target('switch', '-q', 'codex/receiver')
+  await f.act('reassign', move)
+  await assert.rejects(f.act('reassign', { id: key, worker: 'A' }), /commit/)
+  assert.equal(f.task(key).status, 'waiting')
+  target('merge', '--ff-only', later)
+  await recheck()
+  await until(() => f.task(key).waitReason && !f.project.workers[1].run, 'superseded file')
+  assert.match(f.task(key).waitReason, /feature.js differs/)
+  assert.equal(f.starts.length, 1)
+  assert.equal(target('rev-parse', 'HEAD'), later)
+  await assert.rejects(
+    f.act('editTask', { id: key, title: 'change', worker: 'B', removeMoveCommit: true }),
+    /review/i,
+  )
+  await f.act('editTask', {
+    id: key,
+    title: 'change',
+    worker: 'B',
+    expectedAssignmentVersion: f.snapshot().tasks[0].assignmentVersion,
+    removeMoveCommit: true,
+  })
+  await until(() => f.task(key).attempts?.[1]?.turn, 'explicit waiver')
+  assert.equal(f.task(key).moveCommit, undefined)
+})
+
+test('a replacement worktree with the same path, branch and commit cannot satisfy a reviewed move', async (t) => {
+  const f = fixture(t, { isolated: true })
+  const { key, revision, move, recheck, target } = await reviewedCommit(f, false)
+  await f.act('reassign', move)
+  const cwd = f.project.workers[1].cwd
+  target('merge', '--ff-only', revision)
+  target('switch', '-q', '-c', 'codex/saved')
+  f.git(['worktree', 'move', cwd, cwd + '-saved'])
+  f.git(['worktree', 'add', '-q', cwd, 'codex/receiver'])
+  assert.equal(target('rev-parse', 'HEAD'), revision)
+  await recheck()
+  await until(() => f.task(key).waitReason && !f.project.workers[1].run, 'replacement checkout rejected')
+  assert.match(f.task(key).waitReason, /reviewed destination/)
+  assert.equal(f.starts.length, 1)
+  assert.equal(f.task(key).status, 'waiting')
 })

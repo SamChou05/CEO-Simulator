@@ -44,7 +44,7 @@ function Run({ p, run, target }: { p: Project; run: CheckRun; target?: Ref<HTMLE
   ]
   return (
     <details className="tc-run">
-      <summary ref={target} className="rd-inline">
+      <summary ref={target} className="rd-inline" data-check-run={run.id}>
         <ChevronRight size={14} aria-hidden="true" />
         <span className="rd-fill">
           <span className="rd-inline">

@@ -24,7 +24,8 @@ import { unique } from '../records'
 import type { Worker, Task } from '../types'
 import { OpenWorker, ThreadList, DelegationNotice } from './AgentRows'
 import { currentDestination, type Destination, moveDestination, MoveReview } from './MoveReview'
-import { PendingContinuationNote } from './ContinuationNote'
+import { PendingContinuationNote, useEditContinuation } from './ContinuationNote'
+import { CommitFiles } from './MoveCheckout'
 import { ReferenceEditor, referenceError } from './Reference'
 import { useFindingPicker, useFindingStatus } from './FindingReference'
 import { prerequisiteChoices } from './prerequisites'
@@ -146,7 +147,23 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
   if (destination && !currentDestination(destination, selected)) setDestination(null)
   const changedDestination = moving && !destination
   const assigned = changedDestination ? undefined : selected
+  // Removing the gate may immediately start work, even on the original owner.
+  // Forget consent on any change so returning to an earlier target cannot revive it.
+  const [waiver, setWaiver] = useState<string>()
+  const waiverScope =
+    t?.moveCommit &&
+    t.assignmentVersion &&
+    assigned?.missionVersion &&
+    !stale &&
+    !locked &&
+    !p.activityStale &&
+    !p.storageHold
+      ? JSON.stringify([p.id, t.id, t.assignmentVersion, assigned.id, assigned.missionVersion])
+      : undefined
+  if (waiver && waiver !== waiverScope) setWaiver(undefined)
+  const removeCommit = !!waiver && waiver === waiverScope
   const owner = moving && byId(p, t.worker)
+  const continuation = useEditContinuation(t, moving ? assigned : undefined)
   const queueNotice =
     !t &&
     !p.demo &&
@@ -186,6 +203,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
     busy ||
     turnCeiling === null ||
     !assigned ||
+    (moving && !!t.moveCommit && !removeCommit) ||
     (repair && (assigned.id !== t.worker || !content.expected.trim())) ||
     needsLead ||
     policy.blocked ||
@@ -198,6 +216,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
     unavailable.length > 0 ||
     blankGoal ||
     blankFeedback ||
+    continuation.blocked ||
     stale ||
     manual.blocked ||
     changedRecipient ||
@@ -244,7 +263,9 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
       decisionRefs: form.decisionRefs,
       expectedDecisionRefs: t && form.acceptedRefs,
       expectedAssignmentVersion: t && form.assignmentVersion,
-      ...(moving && destination?.missionVersion && { expectedOwner: destination.missionVersion }),
+      ...(removeCommit && { removeMoveCommit: true }),
+      ...((moving || removeCommit) && assigned?.missionVersion && { expectedOwner: assigned.missionVersion }),
+      ...continuation.fields,
       ...(revision && feedback !== revision.original.trim() && { revisionFeedback: feedback }),
       ...(!p.demo && { requireCheck: form.requireCheck, expectedCheckGeneration: t && form.checkGeneration }),
       ...(github ? { github: form.linked ? github : null } : {}),
@@ -448,8 +469,34 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                   The destination changed. Choose an agent again.
                 </p>
               )}
+              {t?.moveCommit && (
+                <div className="rd-box rd-stack rd-tight">
+                  <strong>
+                    Required commit · <bdi>{t.moveCommit.branch}</bdi>
+                  </strong>
+                  <code className="rd-copy">{t.moveCommit.revision}</code>
+                  <CommitFiles changes={t.moveCommit} />
+                  <label className="rd-check">
+                    <input
+                      type="checkbox"
+                      checked={removeCommit}
+                      disabled={!waiverScope || fileReview.blocked}
+                      onChange={(e) => setWaiver(e.target.checked ? waiverScope : undefined)}
+                    />
+                    Remove commit requirement
+                  </label>
+                  <span className="rd-muted">
+                    {!waiverScope
+                      ? 'Review the current assignment and agent before removing this requirement.'
+                      : removeCommit
+                        ? 'Saving may start the assignment without this commit.'
+                        : 'This requirement is tied to the receiving checkout. Remove it to change agents.'}
+                  </span>
+                </div>
+              )}
               {t && <PendingContinuationNote task={t} moving={moving && !!assigned} />}
               {owner && assigned && <MoveReview task={t} from={owner} to={assigned} draft={form.draft} />}
+              {continuation.panel}
               {queueNotice && (
                 <div className="rd-inline rd-wrap rd-muted" role="status">
                   {queueNotice}

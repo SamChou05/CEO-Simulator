@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { copyFileSync, mkdirSync } from 'node:fs'
+import { appendFileSync, copyFileSync, mkdirSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import test from 'node:test'
 import { setTimeout as wait } from 'node:timers/promises'
@@ -33,6 +33,8 @@ async function fixture(t, respond) {
   await stopped
   const home = join(relay.home, 'studio')
   mkdirSync(home)
+  // Keep background plugin sync out of both disposable CLI homes.
+  appendFileSync(join(root, 'config.toml'), '\n[features]\nplugins = false\n')
   copyFileSync(join(root, 'config.toml'), join(home, 'config.toml'))
   Object.assign(relay.env, { CODEX_BIN: 'codex', CODEX_HOME: root })
   const cwd = temporaryRepository(t)
@@ -295,5 +297,131 @@ test(
     assert.equal(saved.workers[0].codex, live.workers[0].codex)
     assert.ok(saved.workers[1].codex)
     assert.notEqual(saved.workers[1].codex, live.workers[0].codex)
+  },
+)
+
+test(
+  'a mission question reaches only the selected profile and reopens from Map after reload',
+  { timeout: 35000 },
+  async (t) => {
+    const browser = await chromium.launch()
+    t.after(() => browser.close())
+    const question = 'Is the release checklist ready?'
+    const answer = 'QA confirmed the checklist.'
+    const stageResult = 'Private-stage-output'
+    const { url, cwd, accountId, act, current, requests } = await fixture(t, (_, n) =>
+      n === 1 ? stageResult : answer,
+    )
+    const owner = await act('worker', {
+      name: 'Builder',
+      role: 'Developer',
+      instructions: 'Private-builder-instruction',
+    })
+    const recipient = await act('worker', {
+      name: 'Reviewer',
+      role: 'QA',
+      instructions: 'Studio-only-instruction',
+      accountId,
+    })
+    const page = await browser.newPage({ viewport: { width: 1366, height: 860 } })
+    const errors = [],
+      sends = []
+    page.on('pageerror', (e) => errors.push(e.message))
+    page.on('request', (r) => {
+      if (r.url() === url + '/api/action' && r.method() === 'POST') {
+        const a = r.postDataJSON()
+        if (a.type === 'message') sends.push(a)
+      }
+    })
+    await page.route(
+      (u) => u.protocol.startsWith('http') && u.origin !== url,
+      (r) => r.abort(),
+    )
+    page.setDefaultTimeout(5500)
+    const dialog = page.getByRole('dialog')
+    const button = (name, scope = page) => scope.getByRole('button', { name, exact: true })
+    await page.goto(url)
+    await button('Office').waitFor()
+    if (!(await page.getByRole('heading', { name: basename(cwd) }).count()))
+      await page.locator('aside').getByText(basename(cwd), { exact: true }).first().click()
+    await button('Project tools').click()
+    await button('Missions', dialog).click()
+    await dialog.getByLabel('Mission goal').fill('Private-mission-goal')
+    await dialog.getByLabel('Stage goal').fill('Private-builder-task')
+    await dialog.locator('select[name=worker]').selectOption(owner)
+    await dialog.locator('textarea[name=context]').fill('Private-stage-context')
+    await button('Launch mission', dialog).click()
+    await dialog.getByRole('heading', { name: 'Stage updates' }).waitFor()
+    const completed = await poll(async () => {
+      const p = await current()
+      if (p.tasks[0]?.status === 'completed') return p
+    })
+    assert.equal(completed.tasks[0].result, stageResult)
+    const [stage] = completed.tasks
+    assert.equal(stage.worker, owner)
+    assert.equal(stage.attempts.length, 1)
+    assert.equal(stage.attempts[0].worker, owner)
+    assert.equal(stage.attempts[0].accountId ?? 'default', 'default')
+    assert.equal(requests.length, 1)
+    const first = JSON.stringify(requests[0])
+    for (const marker of [
+      'Private-builder-task',
+      'Private-builder-instruction',
+      'Private-stage-context',
+      'Private-mission-goal',
+    ])
+      assert.ok(first.includes(marker), marker)
+    assert.ok(!first.includes('Studio-only-instruction'))
+    await button('Mission conversation', dialog).click()
+    await dialog.getByText('Ask an agent', { exact: true }).click()
+    const to = dialog.getByRole('combobox', { name: 'Recipient', exact: true })
+    assert.equal(await to.inputValue(), '')
+    await to.selectOption(recipient)
+    await dialog.getByRole('textbox', { name: 'Question', exact: true }).fill(question)
+    assert.equal(requests.length, 1)
+    assert.equal(sends.length, 0)
+    await button('Send question', dialog).click()
+    await button('Open last question receipt', dialog).waitFor()
+    const saved = await poll(async () => {
+      const p = await current()
+      if (p.messages[0]?.state === 'acted') return p
+    })
+    const [m] = saved.messages
+    assert.equal(saved.messages.length, 1)
+    assert.equal(sends.length, 1)
+    assert.equal(m.id, sends[0].key)
+    assert.equal(m.to, recipient)
+    assert.equal(m.missionQuestion, saved.missions[0].id)
+    assert.equal(m.usageRoot, 'task:' + saved.tasks[0].id)
+    assert.equal(m.result, answer)
+    assert.equal(m.attempts.length, 1)
+    assert.equal(m.attempts[0].worker, recipient)
+    assert.equal(m.attempts[0].accountId, accountId)
+    assert.notEqual(m.attempts[0].turn, stage.attempts[0].turn)
+    assert.equal(m.attempts[0].status, 'completed')
+    assert.equal(requests.length, 2)
+    const second = JSON.stringify(requests[1])
+    assert.ok(second.includes('Studio-only-instruction'))
+    assert.ok(!second.includes('Private-'), 'private stage context reached second profile')
+    const prompt = requests[1].input.findLast((item) => item.role === 'user').content[0].text
+    assert.ok(prompt.includes(question) && prompt.includes(m.id))
+    await dialog.getByRole('button', { name: /QA confirmed the checklist/ }).waitFor()
+    await page.reload()
+    await button('Map').click()
+    await button('Focus Reviewer').click()
+    const inspector = page.getByRole('complementary', { name: 'Map inspector' })
+    await inspector.getByText('Studio', { exact: true }).waitFor()
+    await inspector.getByText('Mission questions (1)').click()
+    await inspector.getByRole('button', { name: /QA confirmed the checklist/ }).click()
+    await dialog.getByText(question, { exact: true }).first().waitFor()
+    await dialog.getByText(answer, { exact: true }).first().waitFor()
+    await button('Reviewer', dialog).waitFor()
+    const reopened = await current()
+    assert.equal(reopened.messages[0].id, m.id)
+    assert.equal(reopened.messages[0].attempts.length, 1)
+    assert.equal(reopened.tasks[0].attempts.length, 1)
+    assert.equal(requests.length, 2)
+    assert.equal(sends.length, 1)
+    assert.deepEqual(errors, [])
   },
 )

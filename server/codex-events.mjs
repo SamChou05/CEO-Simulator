@@ -1,3 +1,4 @@
+import { actionStarted, actionFinished } from './action-observations.mjs'
 import { commandCompleted } from './attempt-commands.mjs'
 import { observeItem } from './live-items.mjs'
 import { updatePatch } from './codex-approvals.mjs'
@@ -79,8 +80,9 @@ export function handleCodexEvent(c, packet) {
     const completed = method === 'item/completed'
     c.questionTurns.observe(r, it, completed)
     // Commands and file changes already publish their activity below.
-    if (observeItem(r, q.turnId, it, completed) && !['commandExecution', 'fileChange'].includes(it.type))
-      c.changed()
+    const observed = observeItem(r, q.turnId, it, completed)
+    if (completed && q.turnId === r.turn) actionFinished(p, w, it)
+    if (observed && !['commandExecution', 'fileChange'].includes(it.type)) c.changed()
     if (it.type === 'agentMessage' && method === 'item/completed') {
       if (typeof it.text !== 'string') return
       addReply(w, it.id, it.text, { planning: r.planning, phase: it.phase })
@@ -98,7 +100,7 @@ export function handleCodexEvent(c, packet) {
       )
     }
     if (it.type === 'commandExecution') {
-      if (method === 'item/started') c.activity(p, w.id, 'command', 'Running command', it.id, it.command)
+      if (!completed) actionStarted(c, p, w, it, q.turnId, 'command', 'Running command', it.command)
       else commandCompleted(c, p, w, q)
     }
     if (it.type === 'fileChange') {
@@ -107,14 +109,8 @@ export function handleCodexEvent(c, packet) {
         : []
       if (method === 'item/started') updatePatch(c, p, w, it.id, it.changes)
       else c.patches.get(r)?.delete(it.id)
-      c.activity(
-        p,
-        w.id,
-        'file',
-        method === 'item/started' ? 'Editing files' : 'File change ' + it.status,
-        it.id,
-        files.join('\n'),
-      )
+      if (!completed) actionStarted(c, p, w, it, q.turnId, 'file', 'Editing files', files.join('\n'))
+      else c.activity(p, w.id, 'file', 'File change ' + it.status, it.id, files.join('\n'))
       if (!r.planning && r.task && method === 'item/started') {
         const t = task(p, r.task)
         const scopes = new Set(pathList(t.files))

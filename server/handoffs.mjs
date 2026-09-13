@@ -1,3 +1,4 @@
+import { requiredCheckout } from './move-checkout-git.mjs'
 import { dispatchBranches, git, inspect } from './git.mjs'
 import { addFootprint, changedPaths, checkoutIssue } from './handoff-files.mjs'
 
@@ -213,14 +214,21 @@ export async function checkRequiredRevision(cwd, { dep, base, revision, interval
 export async function verifyHandoff(p, t, cwd) {
   try {
     const refs = []
-    for (const key of t.codeDeps) {
+    for (const key of t.codeDeps ?? []) {
       const dep = p.tasks.find((x) => x.id === key)
       const proof = handoffProof(dep)
       if (proof.reason) return { reason: proof.reason }
       refs.push({ dep, ...proof })
     }
+    const pin = t.moveCommit
+    if (pin) {
+      const { base, revision, worker } = pin
+      if (worker !== t.worker || !sha(base) || !sha(revision) || base === revision)
+        return { reason: 'The reassignment prerequisite is invalid. Review the task before continuing.' }
+      refs.push({ dep: t, base, revision, intervals: [[base, revision]] })
+    }
     dispatchBranches(p.cwd, cwd)
-    const target = await observe(cwd)
+    const target = pin ? await requiredCheckout(p.cwd, cwd, pin) : await observe(cwd)
     const reason = targetIssue(target)
     if (reason) return { reason }
     const verified = []
@@ -228,14 +236,14 @@ export async function verifyHandoff(p, t, cwd) {
     for (const ref of refs) {
       const issue = await checkRequiredRevision(cwd, ref, target, files)
       if (issue) return { reason: issue.reason }
-      verified.push({ task: ref.dep.id, revision: ref.revision })
+      if (ref.dep !== t) verified.push({ task: ref.dep.id, revision: ref.revision })
     }
     const issue = checkoutIssue(files)
     if (issue) return { reason: issue }
     // Keep the physical checks local to this dispatch. targetIssue repeats
     // them after binding, without serializing paths into an agent's context.
     target.files = files
-    return { verified, target }
+    return { verified, target, ...(pin && { moveCommit: pin }) }
   } catch (err) {
     return {
       reason:

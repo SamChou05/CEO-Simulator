@@ -1,0 +1,132 @@
+import assert from 'node:assert/strict'
+import { fileURLToPath } from 'node:url'
+import test from 'node:test'
+import { build } from 'esbuild'
+import { readQuota } from '../server/usage/quota.mjs'
+
+// Bundle the same tab-local store used by Usage and the mission preview.
+const {
+  outputFiles: [bundle],
+} = await build({
+  stdin: {
+    resolveDir: fileURLToPath(new URL('..', import.meta.url)),
+    contents: `
+    export * from './src/usage/quotaObservation'
+    export {accountAdvice} from './src/missions/compareAccounts'
+  `,
+  },
+  bundle: true,
+  write: false,
+  format: 'esm',
+  minify: true,
+})
+const { pruneQuota, observeQuota, observedQuota, accountAdvice } = await import(
+  'data:text/javascript;base64,' + Buffer.from(bundle.contents).toString('base64')
+)
+
+const candidate = (id) => ({
+  id,
+  name: 'Studio',
+  online: true,
+  signedIn: true,
+  models: [{ id: 'A', efforts: ['medium'] }],
+})
+const worker = { model: 'A', effort: 'medium', nextSettings: { model: 'A', effort: 'medium' } }
+function match(account) {
+  return accountAdvice(
+    { accountRecommendations: { order: [account] } },
+    worker,
+    { ...account, accounts: [account] },
+    Date.now(),
+  ).first?.id
+}
+const bucket = (usedPercent) => ({ primary: { usedPercent } })
+const read = (account, map) =>
+  observeQuota(account, () =>
+    readQuota({ ...account, rpc: async () => ({ rateLimitsByLimitId: map }) }, {}, { type: 'readQuota' }),
+  )
+
+test('failed, blocked and successful checks all require a new observation after disconnect', async () => {
+  const a = candidate('original')
+  const replacement = candidate('replacement')
+  assert.equal(match(a), a.id)
+  assert.equal(observedQuota(a, Date.now()).text, 'Quota unchecked')
+  for (const load of [
+    () => read(a, { codex: bucket(100) }),
+    () => observeQuota(a, async () => ({ status: 'failed' })),
+    () => read(a, {}),
+    () =>
+      assert.rejects(
+        observeQuota(a, async () => {
+          throw Error('offline')
+        }),
+        /offline/,
+      ),
+  ]) {
+    await load()
+    assert.equal(match(a), undefined)
+    pruneQuota(undefined)
+    pruneQuota([a])
+    assert.equal(match(a), undefined)
+    assert.match(observedQuota(a, Date.now()).text, /needs a new check/)
+    await read(a, { codex: bucket(3) })
+    assert.equal(match(a), a.id)
+  }
+  for (const accounts of [
+    [{ ...a, online: false }],
+    [{ ...a, signedIn: false }],
+    [{ ...a, name: 'Renamed' }],
+    [a, a],
+    [replacement],
+  ]) {
+    pruneQuota(accounts)
+    pruneQuota([a])
+    assert.equal(match(a), undefined)
+    assert.doesNotMatch(observedQuota(a, Date.now()).text, /checked at/)
+    await read(a, { codex: bucket(2) })
+  }
+  assert.equal(observedQuota(replacement, Date.now()).text, 'Quota unchecked')
+})
+
+test('pending reads cannot outlive connection changes or override newer evidence', async () => {
+  const a = candidate('pending')
+  for (const reconnect of [true, false]) {
+    let resolve
+    const pending = observeQuota(a, () => new Promise((done) => (resolve = done)))
+    assert.equal(match(a), undefined)
+    if (reconnect) {
+      pruneQuota([])
+      pruneQuota([a])
+    } else await read(a, { codex: bucket(100) })
+    resolve({
+      status: 'ok',
+      checkedAt: Date.now(),
+      buckets: [{ label: 'Codex', windows: [{ usedPercent: 1 }] }],
+    })
+    assert.equal((await pending).status, 'unavailable')
+    assert.equal(match(a), undefined)
+    assert.match(observedQuota(a, Date.now()).text, reconnect ? /needs a new check/ : /100%/)
+  }
+})
+
+test('additional exhaustion blocks even without a main reading and a reset never restores eligibility', async () => {
+  const a = candidate('additional')
+  const full = { secondary: { usedPercent: 100 } }
+  for (const map of [
+    { private: full },
+    { codex: bucket(2), private: full },
+    { codex: bucket(100), private: full },
+  ]) {
+    await read(a, map)
+    assert.equal(match(a), undefined)
+    const { text } = observedQuota(a, Date.now())
+    assert.match(text, /Additional limit reported 100%.*applicability unknown/)
+    assert.doesNotMatch(text, /private/)
+  }
+  const reset = Math.floor(Date.now() / 1000) + 60
+  await read(a, { codex: bucket(2), other: { primary: { usedPercent: 10, resetsAt: reset } } })
+  assert.equal(match(a), a.id)
+  const expired = observedQuota(a, reset * 1000)
+  assert.equal(expired.skip, true)
+  assert.match(expired.text, /expired/)
+})

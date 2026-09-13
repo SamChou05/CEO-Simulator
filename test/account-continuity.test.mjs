@@ -6,6 +6,7 @@ import test from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
 import { CodexPool } from '../server/accounts/pool.mjs'
 import { accountUsage } from '../server/accounts/usage.mjs'
+import { moveOutcomes } from '../server/move-outcomes.mjs'
 import { Coordinator } from '../server/coordinator.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
 import { groupText } from './helpers/context-groups.mjs'
@@ -154,7 +155,8 @@ function checkDestination(p, b, decision) {
   assert.equal(turn.input[0].text, 'Check the API')
   const body = groupText(turn.additionalContext)
   assert.match(body, /previous attempt was interrupted\. You share a checkout/)
-  assert.match(body, /end of that attempt: unknown\./)
+  assert.match(body, /Your starting revision: unknown\./)
+  assert.doesNotMatch(body, /end of that attempt|Selected history/)
   assert.match(body, /checkout already had uncommitted changes/)
   assert.match(body, /Prior permissions do not transfer/)
   const label = 'Required project decisions for this assignment: '
@@ -218,7 +220,7 @@ function checkHistory(cold, { assignment, source, target, attempt, decision }, t
 test('reassignment after a disconnect keeps decision checks, approvals and per-account usage intact', async (t) => {
   const original = await interrupted(t)
   const { source, target, decision, assignment, stale, restart } = original
-  const { a, b, p, act, task, permission } = restart()
+  const { a, b, c, p, act, task, permission } = restart()
   assert.equal(task(assignment).status, 'interrupted')
   const originalThreads = p.workers.map((w) => w.codex)
   assert.notEqual(originalThreads[0], originalThreads[1])
@@ -232,6 +234,16 @@ test('reassignment after a disconnect keeps decision checks, approvals and per-a
     expectedTurnId: null,
     expectedAssignmentVersion: task(assignment).assignmentVersion,
   }
+  // Only the allowed command lacks a result. The expired request cannot
+  // supply an approval or imply that the second command ran.
+  await assert.rejects(act('reassign', move), /unconfirmed actions/)
+  move.expectedOwner = c.snapshot().projects[0].workers.find((w) => w.id === target).missionVersion
+  const outcomes = moveOutcomes(p, task(assignment), target, move.expectedOwner, 'reassign')
+  assert.equal(outcomes.rows.length, 1)
+  const [row] = outcomes.rows
+  assert.equal(row.action.approval, p.issues.find((i) => i.closed === 'Allow once').id)
+  assert.doesNotMatch(outcomes.review, /approved-command|pending-command/)
+  move.reviewedOutcomes = outcomes.review
   await act('reassign', move)
   assert.equal(task(assignment).status, 'waiting')
   assert.deepEqual(b.calls, [])

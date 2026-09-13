@@ -54,10 +54,57 @@ export async function readMoveCheckout(c, p, action) {
   const { root, source, target, recorded } = before
   active++
   try {
-    const result = await compareCheckouts(root, source, target, recorded)
+    const result = await compareCheckouts(root, source, target, recorded, [request, before])
     check(JSON.stringify(scope(c, p, request)) === JSON.stringify(before), stale)
     return { ...selected, observedAt: Date.now(), ...(recorded && { recorded }), ...result }
   } finally {
     active--
+  }
+}
+
+// Rebuild the options using live worker paths. The caller selects a digest,
+// never a path, base, file list or arbitrary revision for Git to inspect.
+export async function reviewedMoveCommit(c, p, action) {
+  const {
+    moveCommit: choice,
+    project,
+    id: task,
+    worker,
+    expectedWorker,
+    expectedOwner,
+    expectedAssignmentVersion,
+  } = action
+  check(
+    choice &&
+      Object.keys(choice).length === 3 &&
+      identifier(choice.attempt) &&
+      identifier(choice.revision) &&
+      identifier(choice.binding) &&
+      action.expectedTurnId === null &&
+      ['interrupted', 'failed'].includes(action.expectedStatus),
+    'Choose a missing commit from the checkout comparison.',
+  )
+  const { attempt, revision, binding } = choice
+  const review = await readMoveCheckout(c, p, {
+    type: 'readMoveCheckout',
+    project,
+    task,
+    attempt,
+    worker,
+    expectedWorker,
+    expectedOwner,
+    expectedAssignmentVersion,
+  })
+  const option = review.requirements?.find((row) => row.revision === revision && row.binding === binding)
+  check(option, 'The reviewed commit or checkout changed. Compare checkouts again.')
+  return {
+    worker,
+    attempt,
+    revision,
+    branch: review.target.branch,
+    identity: review.targetIdentity,
+    base: option.base,
+    files: option.files,
+    count: option.count,
   }
 }

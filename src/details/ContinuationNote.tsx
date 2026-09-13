@@ -1,9 +1,12 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { ChevronRight, NotebookPen } from 'lucide-react'
+import { moveSourceAttempt } from '../../server/move-source.mjs'
 import { formatMoveNote } from '../../server/move-note.mjs'
 import { unique } from '../records'
-import type { MoveNote, Task } from '../types'
+import { useMoveOutcomes } from './MoveOutcomes'
+import type { MoveNote, Task, Worker } from '../types'
 import { usePanel } from './context'
+import { useMoveEvidence } from './MoveEvidence'
 import './continuation-note.css'
 
 const fields = [
@@ -47,33 +50,131 @@ export function PendingContinuationNote({ task, moving }: { task: Task; moving?:
   )
 }
 
+function Preview({ note, disabled, remove }: { note: Note; disabled: boolean; remove: () => void }) {
+  return (
+    <section className="rd-box rd-outline rd-continuation-preview" aria-label="Continuation note preview">
+      <div className="rd-inline rd-wrap rd-space">
+        <strong>Note preview</strong>
+        <button type="button" className="rd-link" disabled={disabled} onClick={remove}>
+          Remove note
+        </button>
+      </div>
+      <div className="rd-copy" tabIndex={0}>
+        {formatMoveNote(note)}
+      </div>
+    </section>
+  )
+}
+
+// An owner edit can attach selected history but never carries text written
+// for an earlier recipient. The task still requires an explicit Resume.
+export function useEditContinuation(task: Task | undefined, to: Worker | undefined) {
+  const { p, busy } = usePanel()
+  const attempt = task?.assignmentVersion && to?.missionVersion ? moveSourceAttempt(p, task) : undefined
+  const evidence = useMoveEvidence(task, attempt, to, busy, 'editTask')
+  const outcomes = useMoveOutcomes(task, to, 'editTask', evidence)
+  const note = attempt && evidence.selected.length ? { attempt, evidence: evidence.selected } : undefined
+  return {
+    blocked: evidence.stale || outcomes.blocked,
+    fields: {
+      ...outcomes.fields,
+      ...(note &&
+        task && {
+          moveNote: note,
+          expectedWorker: task.worker,
+          expectedStatus: task.status,
+          expectedTurnId: null,
+        }),
+    },
+    panel: (
+      <>
+        {evidence.picker}
+        {note && <Preview note={note} disabled={busy} remove={evidence.clear} />}
+        {outcomes.panel}
+      </>
+    ),
+  }
+}
+
 type Props = {
+  task: Task
+  to?: Worker
+  commitCleared?: boolean
   attempt?: string
   disabled: boolean
-  submit: (note?: Note) => void
+  submit: (note?: Note, fields?: { reviewedOutcomes: string }) => void
 }
 
 // The parent keys this action to the reviewed assignment, destination and
 // attempt. The draft never enters task templates or other assignment forms.
-export function ReassignAction({ attempt, disabled, submit }: Props) {
+export function ReassignAction({ task, to, attempt, commitCleared, disabled, submit }: Props) {
+  const evidence = useMoveEvidence(task, attempt, to, disabled, 'reassign')
+  const outcomes = useMoveOutcomes(task, to, 'reassign', evidence)
   const [draft, setDraft] = useState(empty)
+  const [saved, setSaved] = useState<typeof empty>()
+  // An invalidated destination unmounts the editor and resets both reviews.
+  // Retain only typed text in this recipient-scoped component.
+  if (!to && draft !== empty) {
+    if (Object.values(draft).some((text) => text.trim())) setSaved(draft)
+    setDraft(empty)
+  }
   const details = useRef<HTMLDetailsElement>(null)
   const note: Note | undefined = attempt ? { attempt } : undefined
   if (note) {
+    if (evidence.selected.length) note.evidence = evidence.selected
     for (const [key] of fields) {
       const text = draft[key].trim()
       if (text) note[key] = text
     }
   }
-  const included = note && (note.completed || note.remaining || note.caution) ? note : undefined
+  const included =
+    note && (note.completed || note.remaining || note.caution || note.evidence) ? note : undefined
   function remove() {
     setDraft(empty)
+    evidence.clear()
     if (!details.current) return
     details.current.open = false
     details.current.querySelector('summary')?.focus()
   }
   return (
     <>
+      {saved && !to && (
+        <p role="status">Choose the same agent to review your draft. Choosing another clears it.</p>
+      )}
+      {saved && to && !attempt && (
+        <p role="status">Agent details unavailable. Refresh before reviewing your draft.</p>
+      )}
+      {attempt && saved && to && (
+        <section className="rd-box rd-outline rd-continuation-preview" aria-label="Saved draft">
+          <strong>
+            Review draft for <bdi>{to.name}</bdi> · <bdi>{to.role}</bdi>
+          </strong>
+          <p>The agent’s profile changed. Only the text was kept. Select any history again.</p>
+          <div className="rd-copy" tabIndex={0}>
+            {formatMoveNote(saved)}
+          </div>
+          <div className="rd-inline rd-wrap">
+            <button
+              type="button"
+              className="rd-btn rd-mini"
+              disabled={disabled}
+              onClick={() => {
+                setDraft(saved)
+                setSaved(undefined)
+                if (details.current) {
+                  details.current.open = true
+                  details.current.querySelector('summary')?.focus()
+                }
+              }}
+            >
+              {Object.values(draft).some(Boolean) ? 'Replace edits with draft' : 'Restore draft'}
+            </button>
+            <button type="button" className="rd-link" disabled={disabled} onClick={() => setSaved(undefined)}>
+              Discard draft
+            </button>
+          </div>
+        </section>
+      )}
       {attempt && (
         <details
           className="rd-deps rd-continuation"
@@ -114,20 +215,15 @@ export function ReassignAction({ attempt, disabled, submit }: Props) {
           </div>
         </details>
       )}
-      {included && (
-        <section className="rd-box rd-outline rd-continuation-preview" aria-label="Continuation note preview">
-          <div className="rd-inline rd-wrap rd-space">
-            <strong>Note preview</strong>
-            <button type="button" className="rd-link" disabled={disabled} onClick={remove}>
-              Remove note
-            </button>
-          </div>
-          <div className="rd-copy" tabIndex={0}>
-            {formatMoveNote(included)}
-          </div>
-        </section>
-      )}
-      <button type="button" className="rd-primary" disabled={disabled} onClick={() => submit(included)}>
+      {evidence.picker}
+      {included && <Preview note={included} disabled={disabled} remove={remove} />}
+      {outcomes.panel}
+      <button
+        type="button"
+        className="rd-primary"
+        disabled={disabled || commitCleared || !!saved || evidence.stale || outcomes.blocked}
+        onClick={() => submit(included, outcomes.fields)}
+      >
         Reassign task
       </button>
     </>

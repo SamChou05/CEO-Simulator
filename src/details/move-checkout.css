@@ -35,3 +35,21 @@
   color: light-dark(#a14a0a, #ffbe74);
   font-weight: 580;
 }
+
+.rd .rd-commit-files {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.rd .rd-commit-files summary {
+  color: var(--rd-accent);
+  cursor: pointer;
+  padding-block: 4px;
+}
+.rd .rd-commit-files code {
+  display: block;
+  unicode-bidi: isolate;
+}
+.rd .rd-move-checkout .rd-check {
+  align-items: start;
+  padding-top: 6px;
+}

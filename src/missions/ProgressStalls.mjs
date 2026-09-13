@@ -1,4 +1,5 @@
 import { gateAction, workGate } from '../attention/workGate.mjs'
+import { stalledHandoffs } from './stalledHandoffs.mjs'
 import { pausedRecipient } from '../attention/pausedRecipient.mjs'
 
 /** @typedef {import('../overview/waits.mjs').Project} Project */
@@ -77,8 +78,9 @@ const recovery = new Map([
  * @param {Project} project
  * @param {import('./plan').Mission} mission
  * @param {Issue[]} [threadRequests] Blocking requests without an assignment.
+ * @param {{capacity?:import('../types').WorkspaceCapacity, offline:(worker:import('../types').Worker)=>boolean}} [environment]
  */
-export function missionStalls(project, mission, threadRequests = []) {
+export function missionStalls(project, mission, threadRequests = [], environment) {
   const tasks = unique(project.tasks)
   const workers = unique(project.workers)
   const issues = unique(project.issues)
@@ -235,8 +237,24 @@ export function missionStalls(project, mission, threadRequests = []) {
   items.sort(
     (a, b) => b.stages.length - a.stages.length || a.stages[0] - b.stages[0] || a.key.localeCompare(b.key),
   )
+  const stalled = stalledHandoffs(project, { tasks, workers, issues, stages, affected, items }, environment)
+  if (stalled) {
+    const name = (id) => {
+      const label = workers.get(id).name
+      return project.workers.some((w) => w.id !== id && w.name.toLowerCase() === label.toLowerCase())
+        ? label + ' (' + id + ')'
+        : label
+    }
+    for (const item of items) {
+      const m = stalled.get(item.panel.id)
+      item.cause = 'Stalled handoff'
+      item.label = 'Review unanswered question'
+      item.owner = name(m.from)
+      item.title = 'Received by ' + name(m.to) + ' · No linked reply · ' + item.title
+    }
+  }
   const counts = new Map()
   for (const { cause } of items) counts.set(cause, (counts.get(cause) ?? 0) + 1)
   const breakdown = [...counts].map(([cause, n]) => (n === 1 ? cause : cause + ' ×' + n)).join(' · ')
-  return { items, affected: total.size, gates, tasks, breakdown, first, threads }
+  return { items, stalled, affected: total.size, gates, tasks, breakdown, first, threads }
 }

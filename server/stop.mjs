@@ -1,6 +1,7 @@
 import { unsentQuestion } from './message-source.mjs'
 import { setCheckRequirement } from './checks/requirements.mjs'
 import { missionVersion } from './missions/authority.mjs'
+import { moveOutcomes } from './move-outcomes.mjs'
 import { reviewedMoveNote } from './move-note.mjs'
 import { requireAssignmentVersion } from './assignment-version.mjs'
 
@@ -34,9 +35,23 @@ export function isReviewedMove(action) {
 }
 
 export function checkReviewedMove(c, p, action) {
-  // Reject stale notes before a recovery probe can release an uncertain stop.
+  // The stop recovery path runs this again after its asynchronous probe.
+  if (action.type !== 'reassign' && action.type !== 'editTask') return
+  const task = p.tasks.find((t) => t.id === action.id)
+  const outcomes = moveOutcomes(
+    p,
+    task,
+    action.worker,
+    action.expectedOwner,
+    action.type,
+    action.moveNote?.evidence,
+  )
+  if (outcomes || action.reviewedOutcomes !== undefined) {
+    if (!outcomes || !action.expectedOwner || action.reviewedOutcomes !== outcomes.review)
+      throw new Error('Review unconfirmed actions on the current assignment before moving it.')
+    requireAssignmentVersion(task, action)
+  }
   if (action.moveNote !== undefined) {
-    const task = p.tasks.find((t) => t.id === action.id)
     reviewedMoveNote(p, task, action)
     requireAssignmentVersion(task, action)
   }

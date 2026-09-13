@@ -108,6 +108,8 @@ export function recoveryScope(c, p, a) {
       !attempt.planning &&
       !t.requireCheck &&
       !t.codeDeps?.length &&
+      !t.moveCommit &&
+      !attempt.moveCommit &&
       !attempt.checkRunId &&
       !attempt.verified?.length &&
       !attempt.after?.revision &&
