@@ -142,7 +142,12 @@ test('reviewed actions and selected history survive restart behind a required co
   rmSync(local)
   assert.equal(view().tasks[0].worker, 'A')
   await act('reassign', move)
-  const retry = () => ({ key: id(), task: key, expectedAssignmentVersion: view().tasks[0].assignmentVersion })
+  const retry = () => ({
+    key: id(),
+    task: key,
+    expectedAssignmentVersion: view().tasks[0].assignmentVersion,
+    expectedOwner: view().workers[1].missionVersion,
+  })
   assert.equal(view().tasks[0].status, 'waiting')
   await act('recheck', retry())
   await until(() => p.tasks[0].waitReason?.includes('needs commit') && !p.workers[1].run, 'commit hold')
@@ -162,6 +167,13 @@ test('reviewed actions and selected history survive restart behind a required co
   )
   assert.equal(turns.length, 1)
   git(target, 'merge', '--ff-only', '-q', revision)
+  const stale = retry()
+  relay.projects[0].workers[1].role = 'Release reviewer'
+  assert.equal(stale.expectedAssignmentVersion, retry().expectedAssignmentVersion)
+  await assert.rejects(act('recheck', stale), /receiving agent changed/)
+  await assert.rejects(act('recheck', { ...retry(), expectedOwner: undefined }), /receiving agent changed/)
+  assert.equal(view().tasks[0].status, 'waiting')
+  assert.equal(turns.length, 1)
   const request = retry()
   await Promise.all([act('recheck', request), act('recheck', request)])
   const [restored] = relay.projects

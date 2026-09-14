@@ -27,6 +27,7 @@ const receipts = {
   failed: CircleAlert,
   retry: Clock3,
   queued: Clock3,
+  held: Clock3,
   deferred: CalendarClock,
   reply: MessageCircleQuestionMark,
 }
@@ -117,7 +118,9 @@ export function Routes({ paths, p, motion, dark, focus, open, choose }: RoutePro
           (l) => l.receipt?.state === 'deferred' && !l.message?.reservedFor && !l.message?.deliveryHold,
         ).length
         const reserved = links.filter((l) => l.receipt?.state === 'deferred' && l.message?.reservedFor).length
-        const held = links.filter((l) => l.receipt?.state === 'deferred' && l.message?.deliveryHold).length
+        const held = links.filter(
+          (l) => l.receipt?.state === 'held' || (l.receipt?.state === 'deferred' && l.message?.deliveryHold),
+        ).length
         const state = first.receipt?.state
         const Icon = state ? receipts[state] : icons[first.kind]
         const many = links.length > 1

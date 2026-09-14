@@ -1,4 +1,4 @@
-import { deliveryLabel } from './messageDelivery'
+import { deliveryHolds, deliveryLabel, type DeliveryHold } from './messageDelivery'
 import { pausedRecipient } from './attention/pausedRecipient.mjs'
 import type { Message, Project, Task, Worker } from './types'
 
@@ -17,12 +17,15 @@ export type MessageLinks = {
   reply?: Message
   request?: Task
   paused?: Worker
+  hold?: DeliveryHold
+  replyHold?: DeliveryHold
 }
 
 // The question is acted on when the answer is authored. The answer has
 // its own delivery, receipt and action. Never infer a pair by text, names
 // or time, or use a recipient's unrelated active task as the request.
 export function messageLinks(p: Project) {
+  const hold = deliveryHolds(p)
   const messages = index(p.messages, (m) => m.id)
   const replies = index(p.messages, (m) => m.replyTo)
   const tasks = index(p.tasks, (t) => t.id)
@@ -49,11 +52,13 @@ export function messageLinks(p: Project) {
       (question.result !== undefined && question.result !== reply.text) ||
       ('resume' in reply && reply.resume !== undefined && reply.resume !== question.task)
     )
-      return { origin, paused: pausedRecipient(p, m) }
+      return { origin, hold: hold(m), paused: pausedRecipient(p, m) }
     return {
       origin,
       question,
       reply,
+      hold: hold(m),
+      replyHold: hold(reply),
       paused: pausedRecipient(p, reply),
       request: question.task ? tasks.get(question.task) : undefined,
     }
@@ -64,7 +69,7 @@ export function messageCaption(m: Message, links: MessageLinks) {
   if (m === links.question && links.reply)
     return links.paused
       ? 'Question · Reply queue paused'
-      : 'Question · Reply ' + deliveryLabel(links.reply).toLowerCase()
+      : 'Question · Reply ' + deliveryLabel(links.reply, links.replyHold).toLowerCase()
   const caption = m === links.reply ? (m.kind === 'handoff' ? 'Handoff · Reply' : 'Reply') : m.kind
   return links.paused ? caption + ' · Queue paused' : caption
 }

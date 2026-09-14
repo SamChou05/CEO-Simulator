@@ -1478,3 +1478,93 @@ test('Show in Office follows a specific live agent from chat or the sidebar and 
       assert.deepEqual(actions, [])
     })
 })
+
+test('Orbit plays only the selected sample and inspects its saved receipt without sending', async (t) => {
+  const open = await fixture(t)
+  if (!open) return
+  const p = demo()
+  const original = p.messages.find((m) => m.from === 'Fern' && m.to === 'Nova')
+  // Neither a newer handoff nor the opposite route direction should override
+  // the history reference for the sample.
+  p.messages.unshift(
+    { ...original, id: 'back', from: 'Nova', to: 'Fern', text: 'Reverse path', at: Date.now() + 1 },
+    { ...original, id: 'later', text: 'A newer handoff', at: Date.now() },
+  )
+  const { page, actions, title, publish } = await open(1280, [p])
+  const play = page.getByRole('button', { name: 'Play sample handoff' })
+  const flight = page.locator('.orbit-flight')
+  const dialog = page.getByRole('dialog')
+  const still = async () => {
+    assert.equal(await flight.count(), 0)
+    assert.equal(await page.locator('.office-traffic').count(), 0)
+  }
+  const receipt = async () => {
+    await dialog.getByText(original.text, { exact: true }).waitFor()
+    await dialog.getByText(original.files, { exact: true }).waitFor()
+    await dialog.getByText(original.remaining, { exact: true }).waitFor()
+    await dialog.getByText(/Nova received this handoff/).waitFor()
+    await still()
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'hidden' })
+  }
+  await title('Office').click()
+  await play.waitFor()
+  await still()
+  const blocked = page.getByRole('button', { name: /Pip is waiting on Bolt/ })
+  await blocked.waitFor()
+  await play.press('Enter')
+  const arrow = flight.locator('circle')
+  await arrow.waitFor()
+  assert.equal(await arrow.evaluate((el) => getComputedStyle(el).animationDirection), 'reverse')
+  assert.equal(await page.locator('.office-traffic').count(), 0)
+  assert.equal(
+    await page.locator('.routes *').evaluateAll((els) => els.flatMap((el) => el.getAnimations()).length),
+    0,
+  )
+  await blocked.waitFor()
+  await publish()
+  await receipt()
+
+  await play.click()
+  await flight.waitFor()
+  await title('List').click()
+  await title('Office').click()
+  await play.waitFor()
+  await still()
+  await play.click()
+  await flight.waitFor()
+  await page.keyboard.press('Escape')
+  await still()
+  await play.click()
+  await flight.waitFor()
+  const events = p.events
+  p.events = []
+  await publish()
+  await page.locator('.orbit-handoff').waitFor({ state: 'detached' })
+  await still()
+  p.events = events
+  await publish()
+  await play.waitFor()
+  await still()
+  assert.equal(await dialog.count(), 0)
+
+  await page.setViewportSize({ width: 320, height: 568 })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await play.click()
+  await still()
+  await receipt()
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.evaluate(() => {
+    localStorage.setItem('relay:prefs', JSON.stringify({ motion: false }))
+    window.dispatchEvent(new StorageEvent('storage', { key: 'relay:prefs' }))
+  })
+  await page.locator('html[data-motion=off]').waitFor()
+  await play.press('Enter')
+  await still()
+  await receipt()
+  p.demo = false
+  await publish()
+  await page.locator('.orbit-handoff').waitFor({ state: 'detached' })
+  await still()
+  assert.deepEqual(actions, [])
+})

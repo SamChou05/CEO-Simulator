@@ -5,12 +5,14 @@ import type { Account, DetailProps } from './types'
 import './AccountOrder.css'
 
 type Props = Pick<DetailProps, 'p' | 'act'> & { accounts: Account[]; back: () => void }
+const roles = ['lead', 'worker'] as const
 
 export function AccountOrder({ p, act, accounts, back }: Props) {
   const title = useRef<HTMLHeadingElement>(null)
   useLayoutEffect(() => title.current?.focus(), [])
   const current = p.accountRecommendations ?? { revision: 0, order: [] }
   const [draft, set] = useState(current)
+  const preferences = draft.rolePreferences ?? {}
   const focus = useRef<string>(undefined)
   const rows = useRef<HTMLFieldSetElement>(null)
   useLayoutEffect(() => {
@@ -23,7 +25,17 @@ export function AccountOrder({ p, act, accounts, back }: Props) {
   }, [draft])
   function update(id: string, order: typeof draft.order) {
     focus.current = id
-    set({ ...draft, order })
+    const rolePreferences = { ...preferences }
+    for (const role of roles) {
+      if (!order.some((a) => a.id === rolePreferences[role])) delete rolePreferences[role]
+    }
+    set({ ...draft, order, rolePreferences })
+  }
+  function prefer(role: (typeof roles)[number], id: string) {
+    const rolePreferences = { ...preferences }
+    if (id) rolePreferences[role] = id
+    else delete rolePreferences[role]
+    set({ ...draft, rolePreferences })
   }
   const [saving, save] = useState(false)
   const [error, fail] = useState('')
@@ -36,6 +48,7 @@ export function AccountOrder({ p, act, accounts, back }: Props) {
   }
   const missing = approved.some((a) => !match(a))
   const dirty =
+    roles.some((role) => preferences[role] !== current.rolePreferences?.[role]) ||
     approved.length !== current.order.length ||
     approved.some((a, i) => a.id !== current.order[i].id || a.name !== current.order[i].name)
   function status(account?: Account) {
@@ -57,8 +70,9 @@ export function AccountOrder({ p, act, accounts, back }: Props) {
         Account recommendations
       </h2>
       <p>
-        Approve accounts for {p.name} in preference order. Mission previews suggest the first match. This
-        never changes an agent’s account or starts work. Remove all approvals to turn suggestions off.
+        Approve accounts for {p.name} in preference order. Mission previews suggest the first match.
+        Suggestions never change an agent’s account or start work. Remove all approvals to turn suggestions
+        off.
       </p>
       <fieldset ref={rows} disabled={saving}>
         <legend>{approved.length ? 'Approved in order' : 'No accounts approved'}</legend>
@@ -103,6 +117,36 @@ export function AccountOrder({ p, act, accounts, back }: Props) {
             </div>
           )
         })}
+        {approved.length > 0 && (
+          <>
+            <h4>Role preferences</h4>
+            <p>
+              For unpinned stages, the preview suggests the preferred account if it qualifies. Otherwise it
+              follows the approved order. Removing an account clears its preferences.
+            </p>
+            {roles.map((role) => (
+              <label className="pref-row" key={role}>
+                <span>{role === 'lead' ? 'Lead' : 'Worker'}</span>
+                <select
+                  aria-label={role === 'lead' ? 'Preferred lead account' : 'Preferred worker account'}
+                  value={preferences[role] ?? ''}
+                  onChange={(e) => prefer(role, e.target.value)}
+                >
+                  <option value="">Approved order</option>
+                  {approved.map((entry) => {
+                    const unavailable = !match(entry)
+                    return (
+                      <option key={entry.id} value={entry.id} disabled={unavailable}>
+                        {entry.name}
+                        {unavailable && ' · unavailable'}
+                      </option>
+                    )
+                  })}
+                </select>
+              </label>
+            ))}
+          </>
+        )}
         {options.length > 0 && <h4>Available to approve</h4>}
         {options.map((account) => {
           const { id, name } = account
@@ -124,7 +168,7 @@ export function AccountOrder({ p, act, accounts, back }: Props) {
         })}
         {stale && (
           <p role="status">
-            The saved order changed.{' '}
+            The saved order or role preferences changed.{' '}
             <button
               className="btn"
               onClick={() => {
@@ -150,10 +194,16 @@ export function AccountOrder({ p, act, accounts, back }: Props) {
             onClick={async () => {
               save(true)
               try {
-                await act('accountRecommendations', { expectedRevision: draft.revision, order: approved })
+                await act('accountRecommendations', {
+                  expectedRevision: draft.revision,
+                  order: approved,
+                  ...((current.rolePreferences || Object.keys(preferences).length) && {
+                    rolePreferences: preferences,
+                  }),
+                })
                 back()
               } catch {
-                fail('Could not confirm the order. Review the latest settings and retry.')
+                fail('Could not confirm the recommendations. Review the latest settings and retry.')
                 save(false)
               }
             }}

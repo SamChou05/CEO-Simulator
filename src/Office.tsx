@@ -36,6 +36,7 @@ import { workGate } from './attention/workGate.mjs'
 import { otherHold } from './attention/workerWait'
 import { connections, kinds, waitHint, waitingForCode } from './office/connections'
 import { type Point, clamp, deskLayout, routeLayout } from './office/layout'
+import { useOrbitHandoff } from './office/OrbitHandoff'
 import { Routes, colors, icons } from './office/Routes'
 import { TraceBar, tracedConnections, type Trace } from './office/ConnectionTrace'
 import { ConnectionPicker } from './office/ConnectionPicker'
@@ -209,6 +210,7 @@ export function Office({ starter, p, act, open, ui, focusMode, toggleFocus, scop
   const browse = picker === '*' || picker === 'trace'
   const shown = traced?.visible ?? pairs
   const paths = routeLayout(shown, coords, w, h, stage)
+  const sample = useOrbitHandoff(p, unique && !scope && !trace && !draft ? paths : [], prefs.motion, open)
   function endTrace() {
     setTrace(undefined)
     setMenu(false)
@@ -342,6 +344,7 @@ export function Office({ starter, p, act, open, ui, focusMode, toggleFocus, scop
           end={endTrace}
         />
       )}
+      {sample.control}
       <div
         className="pan"
         ref={view}
@@ -365,6 +368,7 @@ export function Office({ starter, p, act, open, ui, focusMode, toggleFocus, scop
             open={open}
             choose={setPicker}
           />
+          {sample.flight}
           {!workers.length && !starter && (
             <div className="empty-office">
               <UserRoundPlus size={32} />

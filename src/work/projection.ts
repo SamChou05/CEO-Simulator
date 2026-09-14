@@ -1,6 +1,6 @@
 import { workGate, gateAction } from '../attention/workGate.mjs'
 import { isPermission } from '../attention/signals.mjs'
-import { deliveryLabel } from '../messageDelivery'
+import { deliveryLabel, type DeliveryHold } from '../messageDelivery'
 import { messageLinks, messageCaption, messageSearch } from '../messageExchange'
 import type { runSelection } from '../missions/runSelection'
 import { messageTaskIds } from '../missions/scope'
@@ -109,7 +109,14 @@ export function taskResults(projects: Project[], { query, filter, matchesAgent, 
 export function messageRows(projects: Project[], { query, filter, matchesAgent, selectedRuns }: Filters) {
   const matches = matchQuery(query)
   const kind = ['All', 'Awaiting action'].includes(filter) ? undefined : filter.toLowerCase()
-  const rows: { p: Project; m: Message; mission?: string; caption: string; preview?: string }[] = []
+  const rows: {
+    p: Project
+    m: Message
+    hold?: DeliveryHold
+    mission?: string
+    caption: string
+    preview?: string
+  }[] = []
   const term = query.trim().toLowerCase()
   for (const p of projects) {
     const selected = selectedRuns?.get(p.id)
@@ -130,10 +137,17 @@ export function messageRows(projects: Project[], { query, filter, matchesAgent, 
       if (
         match &&
         !match.preview &&
-        !matches(label(p, m.from), label(p, m.to), ...match.source, mission, deliveryLabel(m), caption)
+        !matches(
+          label(p, m.from),
+          label(p, m.to),
+          ...match.source,
+          mission,
+          deliveryLabel(m, links.hold),
+          caption,
+        )
       )
         continue
-      rows.push({ p, m, mission, caption, preview: match?.preview })
+      rows.push({ p, m, hold: links.hold, mission, caption, preview: match?.preview })
     }
   }
   return rows.sort((a, b) => b.m.at - a.m.at)

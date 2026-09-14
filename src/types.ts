@@ -307,7 +307,11 @@ export type Project = {
   paused?: boolean
   queueRevision?: number
   workerLimit?: number
-  accountRecommendations?: { revision: number; order: Pick<Account, 'id' | 'name'>[] }
+  accountRecommendations?: {
+    revision: number
+    order: Pick<Account, 'id' | 'name'>[]
+    rolePreferences?: { lead?: string; worker?: string }
+  }
   effortPolicy?: 'off' | 'medium' | 'high'
   leadModel?: string
   workerModel?: string

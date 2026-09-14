@@ -3,7 +3,13 @@ import { delegatedWait } from '../attention/delegatedWait.mjs'
 import { isPermission } from '../attention/signals.mjs'
 import { live, statuses } from '../model'
 import { workerWait } from '../attention/workerWait'
-import { deliveryLabel, deliveryState, priorReceipt } from '../messageDelivery'
+import {
+  deliveryHolds,
+  deliveryLabel,
+  type DeliveryHold,
+  deliveryState,
+  priorReceipt,
+} from '../messageDelivery'
 import type { MissionProject } from '../missions/plan'
 import { messageTaskIds, type MissionScope } from '../missions/scope'
 import { taskMissionNames } from '../missions/taskMissionNames'
@@ -33,7 +39,8 @@ export type Link = {
 }
 export type Pair = { key: string; links: Link[] }
 
-function receipt(m: Message) {
+function receipt(m: Message, hold?: DeliveryHold) {
+  if (hold) return { state: 'held', text: deliveryLabel(m, hold) } as const
   const state = deliveryState(m)
   if (state === 'dismissed' || state === 'withdrawn') return
   if (state === 'received' && m.kind === 'question') return { state: 'reply', text: 'Reply pending' } as const
@@ -180,8 +187,10 @@ export function connections(p: Project, hidden: string[] = [], scope?: MissionSc
       })
     }
   }
+  const holds = deliveryHolds(p)
   for (const m of p.messages) {
     if (!m.from || m.dismissed || (scope && !scope.messages.has(m.id))) continue
+    const hold = holds(m)
     add({
       a: m.from,
       b: m.to,
@@ -190,10 +199,11 @@ export function connections(p: Project, hidden: string[] = [], scope?: MissionSc
       heading: agents.get(m.from) + ' → ' + agents.get(m.to),
       detail: m.text,
       message: m,
-      receipt: receipt(m),
+      receipt: receipt(m, hold),
+      priority: hold ? 1 : undefined,
       state: join(
         m.kind === 'handoff' ? 'Handoff' : m.kind === 'question' ? 'Question' : 'Message',
-        deliveryLabel(m),
+        deliveryLabel(m, hold),
         mission(origins.get(m.id)),
       ),
       target: { kind: 'message', id: m.id },

@@ -19,7 +19,7 @@ import { workerWait } from '../attention/workerWait'
 import { missionWork, type MissionScope } from '../missions/scope'
 import { uniqueById } from '../records'
 import { date } from '../details/format'
-import { deliveryLabel, effortHoldsDelivery } from '../messageDelivery'
+import { deliveryLabel, deliveryHolds, type DeliveryHold } from '../messageDelivery'
 import { currentTask, priorityIssue, statuses } from '../model'
 import type { Message, Panel, Project, Worker } from '../types'
 import type { Link, Pair } from './connections'
@@ -107,15 +107,16 @@ function ConnectionRows({ pair, pairs, open, inspect }: Pick<Props, 'pair' | 'pa
   })
 }
 
-function questionStatus(p: Project, m: Message) {
-  if (m.state === 'acted') return m.actedByUser ? 'Answer recorded by you' : 'Answered'
-  if (m.state === 'sent' && p.issues.some((issue) => effortHoldsDelivery(issue, m))) return 'On hold'
-  return deliveryLabel(m)
+function questionStatus(m: Message, hold?: DeliveryHold) {
+  if (m.state === 'acted' && !m.dismissed && !m.failed)
+    return m.actedByUser ? 'Answer recorded by you' : 'Answered'
+  return deliveryLabel(m, hold)
 }
 
 function CurrentWork({ p, worker, scope, open }: Pick<Props, 'p' | 'scope' | 'open'> & { worker: Worker }) {
   const account = useContext(MapAccounts)?.(worker)
   // Questions from the developer have one recipient and no agent-to-agent edge.
+  const hold = deliveryHolds(p)
   const questions = uniqueById(p.messages).filter(
     (m) =>
       m.missionQuestion &&
@@ -173,7 +174,7 @@ function CurrentWork({ p, worker, scope, open }: Pick<Props, 'p' | 'scope' | 'op
             >
               <span className="mi-copy">
                 <span className="mi-state">
-                  {questionStatus(p, m)} · {date(m.at)}
+                  {questionStatus(m, hold(m))} · {date(m.at)}
                 </span>
                 <strong>{m.text.slice(0, 160)}</strong>
                 {m.state === 'acted' && m.result && (

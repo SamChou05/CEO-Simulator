@@ -1,4 +1,10 @@
-import type { Issue, Message } from './types'
+import { unsentQuestion } from '../server/message-source.mjs'
+import { uniqueById } from './records'
+import type { Issue, Message, Project } from './types'
+
+function pendingDelivery(m: Message) {
+  return m.state === 'sent' && !m.attempt && !m.defer && !m.failed && !m.dismissed
+}
 
 export function effortHoldsDelivery(issue: Issue, m: Message) {
   return (
@@ -6,10 +12,51 @@ export function effortHoldsDelivery(issue: Issue, m: Message) {
     !issue.closed &&
     issue.worker === m.to &&
     issue.message === m.id &&
-    m.state === 'sent' &&
-    !m.failed &&
-    !m.dismissed
+    pendingDelivery(m)
   )
+}
+
+// The exchange list can include both directions of a single pair.
+export function pendingExchangeMember(issue: Issue, m: Message) {
+  return (
+    !!m.from &&
+    (issue.worker === m.from || issue.worker === m.to) &&
+    !m.createdByUser &&
+    !m.replyTo &&
+    pendingDelivery(m)
+  )
+}
+
+export type DeliveryHold = 'effort' | 'exchange' | 'stop'
+
+// Index one project snapshot per list. A hold describes a pending delivery,
+// never the recipient's whole queue or the history of a previous attempt.
+export function deliveryHolds(p: Project) {
+  const effort = new Map<string, Issue>()
+  const exchanges = new Map<string, Issue>()
+  const stopped = new Map<string, Issue>()
+  for (const issue of p.issues ?? []) {
+    if (issue.closed) continue
+    if (issue.kind === 'effort' && issue.message) effort.set(issue.message, issue)
+    if (issue.kind === 'exchange') for (const id of issue.deliveries ?? []) exchanges.set(id, issue)
+    for (const id of issue.stop?.questions ?? []) stopped.set(id, issue)
+  }
+  const stopping = new Map<string, string>()
+  for (const w of uniqueById(p.workers)) if (w.run?.stop && w.run.task) stopping.set(w.id, w.run.task)
+  return (m: Message): DeliveryHold | undefined => {
+    if (m.state !== 'sent' || m.dismissed || m.failed) return
+    const alert = effort.get(m.id)
+    if (alert && effortHoldsDelivery(alert, m)) return 'effort'
+    const exchange = exchanges.get(m.id)
+    if (exchange && pendingExchangeMember(exchange, m)) return 'exchange'
+    if (!m.from || !m.task || m.kind !== 'question') return
+    const review = stopped.get(m.id)
+    if (
+      (stopping.get(m.from) === m.task || (review?.worker === m.from && review.task === m.task)) &&
+      unsentQuestion(p, m)
+    )
+      return 'stop'
+  }
 }
 
 // Resume resets the state to sent. A confirmed timestamp still belongs to
@@ -76,7 +123,8 @@ export function unansweredMissionQuestion(m: Message) {
   if (attempt.status === 'failed') return 'Turn failed · No linked answer'
 }
 
-export function deliveryLabel(m: Message): string {
+export function deliveryLabel(m: Message, hold?: DeliveryHold): string {
+  if (hold) return 'On hold'
   const unanswered = unansweredMissionQuestion(m)
   if (unanswered) return unanswered
   if (pendingAssignment(m)) {

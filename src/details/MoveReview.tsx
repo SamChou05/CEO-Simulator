@@ -5,6 +5,7 @@ import { unique } from '../records'
 import type { Project, Snapshot, Task, Worker } from '../types'
 import type { SavedDraft } from '../useTaskDraft'
 import { usePanel } from './context'
+import { MoveBrief } from './MoveBrief'
 import { MoveContents } from './MoveContents'
 import { MoveReports } from './MoveReports'
 import { MoveCheckout, type CommitPicker } from './MoveCheckout'
@@ -109,10 +110,21 @@ export function MoveReview({ task, from, to, history, draft, picker }: Props) {
   const crossAccount = (from.accountId ?? 'default') !== (to.accountId ?? 'default')
   const shared = (from.cwd || p.cwd) === (to.cwd || p.cwd)
   if (p.demo) return null
+  const sharedBrief = from.id !== to.id && (
+    <MoveBrief
+      key={JSON.stringify([p.id, task.id, from.id, to.id])}
+      required={(draft ?? task).decisionRefs ?? []}
+    />
+  )
   const deps = (draft ?? task).deps ?? []
   const reports = deps.length ? <MoveReports key={to.id} task={task} deps={deps} /> : null
   if (!crossAccount && shared)
-    return task.status === 'failed' || task.status === 'interrupted' ? reports : null
+    return (
+      <>
+        {sharedBrief}
+        {(task.status === 'failed' || task.status === 'interrupted') && reports}
+      </>
+    )
 
   const source = endpoint(p, snapshot, from)
   const destination = endpoint(p, snapshot, to)
@@ -155,6 +167,7 @@ export function MoveReview({ task, from, to, history, draft, picker }: Props) {
         <strong>Moves with the task</strong> · {movingFields(task, draft)}.
       </p>
       <MoveContents task={task} draft={draft} />
+      {sharedBrief}
       {reports}
       <p className="rd-muted">
         The new agent uses the shared project brief and its own instructions. Private conversation and prior

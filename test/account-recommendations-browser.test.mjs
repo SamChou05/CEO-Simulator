@@ -52,7 +52,7 @@ const plan = {
   })),
 }
 
-test('approve an order explicitly and compare accounts without changing the selected mission owner', async (t) => {
+async function setup(t) {
   let browser
   try {
     browser = await chromium.launch()
@@ -129,6 +129,13 @@ test('approve an order explicitly and compare accounts without changing the sele
   const enter = (name) => button(name).press('Enter')
   const sent = () => page.evaluate(() => window.sent)
   const fits = (selector) => page.locator(selector).evaluate((el) => el.scrollWidth <= el.clientWidth)
+  return { page, errors, show, enter, button, sent, fits, draft }
+}
+
+test('approve an order explicitly and compare accounts without changing the selected mission owner', async (t) => {
+  const ui = await setup(t)
+  if (!ui) return
+  const { page, errors, show, enter, button, sent, fits, draft } = ui
   await show('settings')
   await enter('Review accounts')
   await enter('Approve Default')
@@ -347,5 +354,93 @@ test('approve an order explicitly and compare accounts without changing the sele
   await enter('Back to project')
   assert.ok(await button('Save settings').isDisabled())
   assert.equal(await workerModel.inputValue(), 'B')
+  assert.deepEqual(errors, [])
+})
+
+test('role preferences follow explicit approvals and respect stage pins, agent binding and eligibility', async (t) => {
+  const ui = await setup(t)
+  if (!ui) return
+  const { page, errors, show, enter, button, sent, fits } = ui
+  const lead = page.getByLabel('Preferred lead account')
+  const developer = page.getByLabel('Preferred worker account')
+  const p = { ...base, effortPolicy: 'medium', accountRecommendations: { revision: 1, order } }
+  await show('settings', p)
+  await enter('Review accounts')
+  assert.equal(await developer.inputValue(), '')
+  await lead.selectOption('work')
+  await developer.selectOption('default')
+  assert.ok(await fits('.account-order'))
+  await enter('Save order')
+  const rolePreferences = { lead: 'work', worker: 'default' }
+  assert.deepEqual(await sent(), [
+    { type: 'accountRecommendations', expectedRevision: 1, order, rolePreferences },
+  ])
+  const saved = { ...p, accountRecommendations: { revision: 2, order, rolePreferences } }
+  await show('settings', saved)
+  await enter('Review accounts')
+  assert.equal(await lead.inputValue(), 'work')
+  await lead.selectOption('')
+  await enter('Remove Default')
+  assert.equal(await developer.inputValue(), '')
+  assert.deepEqual(await developer.locator('option').allTextContents(), ['Approved order', 'Studio'])
+  await enter('Approve Default')
+  assert.equal(await developer.inputValue(), '')
+  const newer = {
+    ...saved,
+    accountRecommendations: {
+      ...saved.accountRecommendations,
+      revision: 3,
+      rolePreferences: { worker: 'work' },
+    },
+  }
+  await show('settings', newer)
+  assert.ok(await button('Save order').isDisabled())
+  await enter('Reload order')
+  assert.equal(await developer.inputValue(), 'work')
+  const renamed = { ...studio, name: 'Renamed' }
+  await show('settings', newer, renamed)
+  assert.match(await developer.locator('option:checked').innerText(), /unavailable/)
+  await lead.selectOption('default')
+  assert.ok(await button('Save order').isDisabled())
+  await enter('Remove Studio')
+  assert.equal(await developer.inputValue(), '')
+  await enter('Save order')
+  assert.deepEqual((await sent())[1], {
+    type: 'accountRecommendations',
+    expectedRevision: 3,
+    order: [order[1]],
+    rolePreferences: { lead: 'default' },
+  })
+
+  await show('missions', saved)
+  await enter('Launch preview')
+  await page.locator('.ms-accounts > summary').press('Space')
+  const advice = page.locator('.ms-account-advice')
+  const text = () => advice.innerText()
+  assert.match(await text(), /Keep Default · Worker preference/)
+  await advice.locator('summary').press('Enter')
+  assert.match(await text(), /1\. Default · Worker preference/)
+  await show('missions', {
+    ...saved,
+    workers: [{ ...worker, lead: true, nextSettings: { model: 'A', effort: 'high' } }],
+  })
+  assert.match(await text(), /Consider Studio · Lead preference.*xhigh reasoning/)
+  await show('missions', newer, { ...studio, online: false })
+  assert.match(await text(), /Keep Default · First approved match/)
+  assert.match(await text(), /Skipped Studio · Worker preference · Offline/)
+  await show('missions', newer, renamed)
+  assert.match(await text(), /Skipped Studio · Worker preference · Missing or renamed/)
+  await show('missions', newer)
+  for (const i of [1, 2]) await page.getByLabel('Pin stage ' + i + ' to Default').press('Space')
+  await show('missions', saved)
+  assert.match(await text(), /Pinned for this preview/)
+  assert.doesNotMatch(await text(), /Consider |Keep |preference/)
+  await page.getByLabel('Pin stage 2 to Default').press('Space')
+  await show('missions', newer)
+  assert.match(await text(), /Unpinned stages only · Consider Studio · Worker preference/)
+  assert.ok(await fits('.ms-preview-details'))
+  await enter('Launch mission')
+  assert.equal((await sent()).length, 3)
+  assert.deepEqual((await sent())[2], { type: 'launchMission', ...plan })
   assert.deepEqual(errors, [])
 })

@@ -15,6 +15,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Coordinator } from '../server/coordinator.mjs'
+import { observe } from '../server/handoffs.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
 
 async function until(condition, description) {
@@ -501,7 +502,11 @@ async function reviewedCommit(f, requireCheck = true) {
     moveCommit,
   }
   const recheck = () =>
-    f.act('recheck', { task: key, expectedAssignmentVersion: f.snapshot().tasks[0].assignmentVersion })
+    f.act('recheck', {
+      task: key,
+      expectedAssignmentVersion: f.snapshot().tasks[0].assignmentVersion,
+      expectedOwner: f.snapshot().workers[1].missionVersion,
+    })
   const target = (...args) => f.git(['-C', to.cwd, ...args])
   return { key, revision, move, recheck, target, read }
 }
@@ -614,4 +619,46 @@ test('a replacement worktree with the same path, branch and commit cannot satisf
   assert.match(f.task(key).waitReason, /reviewed destination/)
   assert.equal(f.starts.length, 1)
   assert.equal(f.task(key).status, 'waiting')
+})
+
+test('a reviewed move distinguishes a literal (detached) branch from detached HEAD at the same commit', async (t) => {
+  const f = fixture(t, { isolated: true })
+  const receiver = f.project.workers[1]
+  const branch = '(detached)'
+  f.git(['-C', receiver.cwd, 'branch', '-m', branch])
+  receiver.branch = branch
+  const { key, revision, move, recheck, target } = await reviewedCommit(f, false)
+  await f.act('reassign', move)
+  target('merge', '--ff-only', revision)
+  const inspect = async () => {
+    const review = await f.act('reviewIntegration', { view: 'requirements', task: key })
+    return review.targets[0].items[0].status
+  }
+
+  target('switch', '-q', '--detach', revision)
+  assert.equal((await observe(receiver.cwd)).branch, revision.slice(0, 8))
+  assert.equal(await inspect(), 'unverifiable')
+  await recheck()
+  await until(() => f.task(key).waitReason && !receiver.run, 'detached HEAD hold')
+  assert.equal(f.starts.length, 1)
+  assert.equal(f.task(key).moveCommit.branch, branch)
+
+  target('switch', '-q', branch)
+  assert.equal(target('symbolic-ref', 'HEAD'), 'refs/heads/(detached)')
+  const local = join(receiver.cwd, 'unsaved.txt')
+  writeFileSync(local, 'draft')
+  await recheck()
+  await until(() => f.task(key).waitReason && !receiver.run, 'dirty worktree hold')
+  assert.match(f.task(key).waitReason, /uncommitted changes/)
+  assert.equal(f.starts.length, 1)
+  rmSync(local)
+  assert.equal(await inspect(), 'present')
+  await recheck()
+  await until(() => receiver.run?.turn || f.task(key).waitReason, 'verified branch recheck')
+  assert.equal(f.starts.length, 2, f.task(key).waitReason)
+  await f.finish('B')
+  const attempt = f.task(key).attempts[1]
+  assert.equal(attempt.moveCommit.branch, branch)
+  assert.deepEqual(attempt.before, { branch, revision, dirty: false })
+  assert.deepEqual(attempt.after, attempt.before)
 })

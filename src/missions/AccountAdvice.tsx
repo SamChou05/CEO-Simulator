@@ -1,8 +1,21 @@
 import { useQuotaUpdates } from '../usage/quotaObservation'
 import { useWakeAt } from '../attention/useAttention'
-import type { DetailProps, Worker } from '../types'
+import type { DetailProps, Worker, Project, Snapshot } from '../types'
 import type { Step } from './plan'
 import { accountAdvice } from './compareAccounts'
+import { agentAvailability, agentRoster } from './agentAvailability'
+
+// All preview owners share one immutable project snapshot. Index its
+// queues once, even when many stages are open or the draft changes.
+const rosters = new WeakMap<Project, { snapshot: Snapshot; roster: ReturnType<typeof agentRoster> }>()
+function roster(p: Project, snapshot: Snapshot) {
+  let entry = rosters.get(p)
+  if (entry?.snapshot !== snapshot) {
+    entry = { snapshot, roster: agentRoster(p, snapshot) }
+    rosters.set(p, entry)
+  }
+  return entry.roster
+}
 
 export type AdviceControls = {
   steps: Step[]
@@ -25,7 +38,14 @@ export function AccountAdvice({ p, snapshot, worker, stages, name, steps, pinned
     return { key, stage, pin: pinned.includes(key) }
   })
   const comparing = rows.filter((row) => !row.pin)
-  const { first, checks, wait } = accountAdvice(p, worker, snapshot, Date.now())
+  const { first, checks, wait, preferred } = accountAdvice(p, worker, snapshot, Date.now())
+  const preference = worker.lead === true ? 'Lead preference' : 'Worker preference'
+  const skipped = preferred ?? checks?.[0]
+  const availability =
+    first && checks && snapshot && comparing.length
+      ? agentAvailability(p, snapshot, worker, checks, roster(p, snapshot))
+      : undefined
+  const { primary, alternative } = availability ?? {}
   useWakeAt(Math.min(...(checks ?? []).map((c) => c.until ?? Infinity)))
   return (
     <div className="ms-account-advice">
@@ -52,23 +72,49 @@ export function AccountAdvice({ p, snapshot, worker, stages, name, steps, pinned
                     {first.id === bound ? 'Keep ' : 'Consider '}
                     <bdi>{first.name}</bdi>
                   </strong>{' '}
-                  · First approved match · {first.reason}
-                  {first.id !== bound &&
-                    ' · To change accounts, manually choose or add an agent with these settings.'}
+                  · {first === preferred ? preference : 'First approved match'} · {first.reason}
+                  <div className="ms-muted">
+                    {primary ? (
+                      <>
+                        <bdi>{primary.name}</bdi> · {primary.reason || 'Idle queue'}
+                      </>
+                    ) : worker.lead ? (
+                      'No matching lead here. Review lead assignment.'
+                    ) : (
+                      'No matching worker here. Choose or add one with these settings.'
+                    )}
+                    {alternative && (
+                      <>
+                        {' '}
+                        · Idle alternative · <bdi>{alternative.agent}</bdi> on{' '}
+                        <bdi>{alternative.account}</bdi>
+                      </>
+                    )}
+                  </div>
                 </>
               ))}
           </div>
-          {!!checks?.length && !checks[0].match && (
+          {skipped && !skipped.match && (
             <div className="ms-muted">
-              Skipped <bdi>{checks[0].name}</bdi> · {checks[0].reason}
+              Skipped <bdi>{skipped.name}</bdi> · {preferred && preference + ' · '}
+              {skipped.reason}
             </div>
           )}
           {!!checks?.length && (
             <details>
-              <summary>Review approved order</summary>
+              <summary>{preferred ? 'Review comparison order' : 'Review approved order'}</summary>
+              <div className="ms-muted">
+                Matches use lead or worker status, model and effort. An idle queue doesn’t guarantee a start.
+              </div>
               {checks.map((c, i) => (
                 <div key={c.id}>
-                  {i + 1}. <bdi>{c.name}</bdi> · {c.reason}
+                  {i + 1}. <bdi>{c.name}</bdi> · {c === preferred && preference + ' · '}
+                  {c.reason}
+                  {availability?.matches.get(c.id)?.map((agent, index) => (
+                    <div key={index} className="ms-muted">
+                      <bdi>{agent.name}</bdi> · {agent.reason || 'Idle queue'}
+                    </div>
+                  ))}
                 </div>
               ))}
             </details>

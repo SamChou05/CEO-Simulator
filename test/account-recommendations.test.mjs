@@ -3,7 +3,10 @@ import { EventEmitter } from 'node:events'
 import test from 'node:test'
 import { projectDefaults } from '../server/project-defaults.mjs'
 import { Coordinator } from '../server/coordinator.mjs'
+import { requestDigest } from '../server/request-digest.mjs'
 import { Store, makeProject, id } from '../server/store.mjs'
+import { captureTeam } from '../src/teams/presets.mjs'
+import { exportPreset } from '../src/teams/transfer.mjs'
 
 const studio = { id: 'studio', name: 'Studio' }
 const primary = { id: 'default', name: 'Default' }
@@ -141,4 +144,67 @@ test('concurrent approvals and role model writes preserve each other, with indep
   await restored.action(policy)
   assert.deepEqual(db.load(), [saved])
   assert.equal(db.history(p).length, 4)
+})
+
+test('role preferences only affect advice, survive restart and require the current approval revision', async (t) => {
+  const { db, boot, action } = fixture(t)
+  const c = boot()
+  const before = c.snapshot().projects[0]
+  const order = [primary, studio]
+  await c.action(action(order))
+  const rolePreferences = { lead: 'studio', worker: 'default' }
+  const save = { ...action(order, 1), rolePreferences }
+  await c.action(save)
+  const restarted = boot()
+  const p = restarted.snapshot().projects[0]
+  assert.deepEqual(p.accountRecommendations, { revision: 2, order, rolePreferences })
+  assert.deepEqual(p.workers, before.workers)
+  assert.deepEqual(projectDefaults(p), projectDefaults(before))
+  const portable = exportPreset({ id: 'local', kind: 'team', name: 'Test', members: captureTeam(p) })
+  assert.doesNotMatch(portable, /studio|default|accountId|rolePreferences/i)
+  await assert.rejects(restarted.action({ ...action(order, 1), rolePreferences: {} }), /order changed/)
+  await assert.rejects(
+    restarted.action({ ...save, rolePreferences: { worker: 'studio' } }),
+    /different action/,
+  )
+  await restarted.action({ ...action(order, 2), rolePreferences: {} })
+  await restarted.action(save)
+  assert.deepEqual(db.load()[0].accountRecommendations, { revision: 3, order })
+  assert.equal(db.history(p).length, 3)
+})
+
+test('only approved IDs can be preferred and old clients cannot revive removed or renamed preferences', async (t) => {
+  const { db, boot, action } = fixture(t)
+  const c = boot()
+  for (const rolePreferences of [
+    null,
+    [],
+    1,
+    'studio',
+    { other: 'studio' },
+    { lead: {} },
+    { worker: 'default' },
+    { worker: 'Studio' },
+    { lead: '' },
+  ]) {
+    await assert.rejects(c.action({ ...action([studio]), rolePreferences }), /role preference/)
+  }
+  const [p] = c.projects
+  assert.equal(p.accountRecommendations, undefined)
+  assert.equal(db.history(p).length, 0)
+  const order = [studio, primary]
+  const rolePreferences = { lead: 'studio', worker: 'default' }
+  const save = { ...action(order), rolePreferences }
+  p.calls['action:' + save.key] = { profileRequest: requestDigest(save) }
+  await assert.rejects(c.action(save), /different action/)
+  await c.action({ ...save, key: id() })
+  await c.action(action([primary, studio], 1))
+  assert.deepEqual(p.accountRecommendations.rolePreferences, rolePreferences)
+  const renamed = { ...studio, name: 'Other' }
+  c.client.accounts = () => [primary, renamed]
+  await assert.rejects(c.action({ ...action(order, 2), rolePreferences }), /renamed/)
+  await c.action(action([primary, renamed], 2))
+  assert.deepEqual(p.accountRecommendations.rolePreferences, { worker: 'default' })
+  await c.action(action([renamed], 3))
+  assert.deepEqual(p.accountRecommendations, { revision: 4, order: [renamed] })
 })

@@ -107,6 +107,7 @@ test(
       key: id(),
       task: key,
       expectedAssignmentVersion: view().tasks[0].assignmentVersion,
+      expectedOwner: view().workers[1].missionVersion,
     })
     assert.equal(p.tasks[0].status, 'waiting')
     await act('recheck', recheck())

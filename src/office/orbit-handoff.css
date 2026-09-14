@@ -1,0 +1,64 @@
+.office .orbit-handoff {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 38px;
+  gap: 10px;
+  padding: 0 6px;
+  font-size: 12px;
+  font-weight: 550;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  container: orbit / inline-size;
+}
+.office .orbit-handoff + .pan {
+  top: 38px;
+}
+.orbit-handoff button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px;
+  min-height: 30px;
+  color: var(--active);
+  background: var(--tint);
+  border-radius: 7px;
+  white-space: nowrap;
+}
+.orbit-handoff button:hover {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.orbit-handoff span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.orbit-handoff small {
+  color: var(--secondary);
+  font-size: 11px;
+  white-space: nowrap;
+}
+@container orbit (max-width: 460px) {
+  .orbit-handoff small {
+    display: none;
+  }
+}
+.office .orbit-flight {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  color: #16877e;
+}
+.orbit-flight circle {
+  fill: currentColor;
+  filter: drop-shadow(0 0 2px white);
+  clip-path: polygon(14% 16%, 98% 50%, 14% 84%, 29% 50%) fill-box;
+  animation: office-delivery linear both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .office .orbit-flight {
+    display: none;
+  }
+}

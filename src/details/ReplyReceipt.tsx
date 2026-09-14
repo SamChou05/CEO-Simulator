@@ -1,5 +1,11 @@
 import { ChevronRight } from 'lucide-react'
-import { deliveryLabel, effortHoldsDelivery, priorReceipt } from '../messageDelivery'
+import {
+  deliveryLabel,
+  effortHoldsDelivery,
+  pendingExchangeMember,
+  priorReceipt,
+  type DeliveryHold,
+} from '../messageDelivery'
 import { label } from '../model'
 import type { Issue, Message, Project, Worker } from '../types'
 import { usePanel } from './context'
@@ -18,6 +24,7 @@ function reviews(p: Project, m: Message) {
     if (!i.id || duplicate.has(i.id)) return false
     if (holdsQuestion(p, i, m)) return true
     if (i.kind === 'effort') return effortHoldsDelivery(i, m)
+    if (i.kind === 'exchange' && !i.closed) return i.deliveries?.includes(m.id) && pendingExchangeMember(i, m)
     // A failed group has a representative message plus a full delivery list.
     if (i.message !== m.id && !i.deliveries?.includes(m.id)) return false
     if (i.task && 'resume' in m && m.resume && i.task !== m.resume) return false
@@ -114,7 +121,15 @@ export function RecipientQueue({ worker, draft }: { worker: Worker; draft?: bool
   )
 }
 
-export function ReplyReceipt({ reply, paused }: { reply: Message; paused?: Worker }) {
+export function ReplyReceipt({
+  reply,
+  paused,
+  hold,
+}: {
+  reply: Message
+  paused?: Worker
+  hold?: DeliveryHold
+}) {
   const { p, open } = usePanel()
   const recipient = label(p, reply.to)
   const prior = priorReceipt(reply)
@@ -124,7 +139,7 @@ export function ReplyReceipt({ reply, paused }: { reply: Message; paused?: Worke
     <div className="rd-box rd-stack rd-tight">
       <div className="rd-inline rd-space rd-wrap">
         <strong>
-          Reply to {recipient} · {deliveryLabel(reply)}
+          Reply to {recipient} · {deliveryLabel(reply, hold)}
         </strong>
         <button className="rd-link" type="button" onClick={() => open({ kind: 'message', id: reply.id })}>
           View reply <ChevronRight size={13} />
@@ -135,7 +150,7 @@ export function ReplyReceipt({ reply, paused }: { reply: Message; paused?: Worke
         <p className="rd-muted">{reply.dismissReason || 'Delivery was dismissed.'}</p>
       ) : paused ? (
         <RecipientQueue worker={paused} />
-      ) : reply.state === 'sent' && !reply.failed ? (
+      ) : !hold && reply.state === 'sent' && !reply.failed ? (
         <p className="rd-muted">Waiting for delivery confirmation.</p>
       ) : (
         at != null && <span className="rd-muted">{date(at)}</span>

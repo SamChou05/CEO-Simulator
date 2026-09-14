@@ -72,11 +72,17 @@ export function accountAdvice(p: Project, worker: Worker, snapshot: Snapshot | u
     (!selected.hold && selected.settings.effort !== worker.nextSettings?.effort)
   )
     return { wait: 'Next settings changed. Refresh the selected agent before comparing accounts.' }
-  const checks = (p.accountRecommendations?.order ?? []).map((choice) => ({
+  const { order = [], rolePreferences } = p.accountRecommendations ?? {}
+  const checks = order.map((choice) => ({
     ...choice,
     ...compare(p, worker, model, snapshot.accounts ?? [], choice, now),
   }))
-  return { checks, first: checks.find((c) => c.match) }
+  // Only promote an approved, eligible profile. Keep every other comparison
+  // in project order and retain a failed preference to explain the fallback.
+  const preferredId = rolePreferences?.[worker.lead === true ? 'lead' : 'worker']
+  const preferred = checks.find((c) => c.id === preferredId)
+  const ranked = preferred?.match ? [preferred, ...checks.filter((c) => c !== preferred)] : checks
+  return { checks: ranked, preferred, first: ranked.find((c) => c.match) }
 }
 
 export function capacityEvidence(info: Info) {

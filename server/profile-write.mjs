@@ -35,6 +35,8 @@ const roleFields = ['leadModel', 'workerModel']
 const reviewsRoleModels = (a) =>
   a.type === 'limits' &&
   roleFields.some((key) => Object.hasOwn(a, key) || a.expectedDefaults?.[key] !== undefined)
+const reviewsRolePreferences = (a) =>
+  a.type === 'accountRecommendations' && Object.hasOwn(a, 'rolePreferences')
 
 // The same transport key must never confirm a different creation request,
 // especially a different source reply. Hash names and instructions instead
@@ -58,6 +60,7 @@ export function checkProfileReplay(a, receipt, run) {
       hash && (run || receipt.profileRoleModels === true),
       'This request key cannot confirm the role models. Review the current project defaults.',
     )
+  if (reviewsRolePreferences(a)) check(hash && (run || receipt.profileRolePreferences === true), conflict)
   // Earlier versions ignored unknown accountId fields even when hashing
   // the whole action. Only a new, account-aware receipt proves selection.
   if (Object.hasOwn(a, 'accountId'))
@@ -86,6 +89,7 @@ const profileReceipt = (a, result) => ({
   ...(a.type === 'worker' && a.accountId && { profileAccount: a.accountId }),
   ...(reviewsPolicy(a) && { profilePolicy: true }),
   ...(reviewsRoleModels(a) && { profileRoleModels: true }),
+  ...(reviewsRolePreferences(a) && { profileRolePreferences: true }),
 })
 
 function event(worker, text, detail) {
@@ -132,7 +136,7 @@ export function saveRecommendations(c, p, a) {
   )
   const accounts = c.modelCatalog().accounts ?? []
   check(Array.isArray(a.order) && a.order.length <= accounts.length, 'Review the approved account list.')
-  const approved = new Set()
+  const approved = new Map()
   const order = []
   for (const entry of a.order) {
     const account = accounts.filter((row) => row.id === entry?.id)
@@ -144,10 +148,29 @@ export function saveRecommendations(c, p, a) {
         !approved.has(entry.id),
       'Approve each configured account once. Review missing or renamed accounts.',
     )
-    approved.add(entry.id)
+    approved.set(entry.id, entry.name)
     order.push({ id: entry.id, name: entry.name })
   }
-  const accountRecommendations = { revision: revision + 1, order }
+  // A full replacement can clear both preferences with {}. An older editor
+  // only sends the order, so keep preferences for unchanged approvals.
+  const previous = p.accountRecommendations
+  const explicit = reviewsRolePreferences(a)
+  const choices = explicit ? a.rolePreferences : (previous?.rolePreferences ?? {})
+  check(choices && typeof choices === 'object' && !Array.isArray(choices), 'Review the role preferences.')
+  const rolePreferences = {}
+  for (const [role, id] of Object.entries(choices)) {
+    if (!explicit && !previous.order.some((row) => row.id === id && row.name === approved.get(id))) continue
+    check(
+      (role === 'lead' || role === 'worker') && typeof id === 'string' && approved.has(id),
+      'Choose an approved account for each role preference.',
+    )
+    rolePreferences[role] = id
+  }
+  const accountRecommendations = {
+    revision: revision + 1,
+    order,
+    ...(Object.keys(rolePreferences).length && { rolePreferences }),
+  }
   const text = order.length
     ? 'Updated mission account recommendations'
     : 'Disabled mission account recommendations'
