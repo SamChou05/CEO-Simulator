@@ -46,9 +46,21 @@ export function trackProfileWrite(run, a) {
   if (isProfileWrite(a.type)) pending.set(run, signature(a))
 }
 
+// A second tab may use a different transport key for the same approval.
+export const specialistRequest = ({ key, ...fields }) => signature(fields)
+
 export function checkProfileReplay(a, receipt, run) {
   const hash = run ? pending.get(run) : receipt.profileRequest
   const conflict = 'This request key belongs to a different action. Review the agent and try again.'
+  // Legacy worker receipts may have hashed a suggestion they never applied.
+  if (Object.hasOwn(a, 'specialistFor'))
+    check(
+      a.type === 'worker' &&
+        hash &&
+        hash === signature(a) &&
+        (run || receipt.specialistRequest === specialistRequest(a)),
+      'This request cannot confirm the proposed specialist. Check the existing agent and review the proposal.',
+    )
   // A legacy server could hash policy fields without applying or checking them.
   if (reviewsPolicy(a))
     check(
@@ -86,6 +98,7 @@ export function checkProfileReplay(a, receipt, run) {
 const profileReceipt = (a, result) => ({
   result,
   profileRequest: signature(a),
+  ...(a.specialistFor && { specialistRequest: specialistRequest(a) }),
   ...(a.type === 'worker' && a.accountId && { profileAccount: a.accountId }),
   ...(reviewsPolicy(a) && { profilePolicy: true }),
   ...(reviewsRoleModels(a) && { profileRoleModels: true }),
@@ -119,6 +132,12 @@ function commit(c, p, a, result, changes, events) {
   saveDraft(c, p, draft, events)
   p.calls[op] = receipt
   p.events = draft.events
+}
+
+// Persist the alias without creating another agent or another activity entry.
+export function replaySpecialist(c, p, a, workerId) {
+  commit(c, p, a, workerId, {}, [])
+  return workerId
 }
 
 // This list authorizes suggestions only. It is independent of defaults,

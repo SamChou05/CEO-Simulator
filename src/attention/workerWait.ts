@@ -1,3 +1,4 @@
+import { prerequisiteReview } from './codeWait.mjs'
 import type { Issue, Panel, Project, Task } from '../types'
 import { deliveryLabel, pendingAssignment, priorReceipt } from '../messageDelivery'
 import { delegatedWait } from './delegatedWait.mjs'
@@ -63,7 +64,17 @@ export function workerWait(p: Project, t: Task | undefined, gate: Gate): Wait | 
   }
   if (repair)
     return { text: join(repair, 'Edit prerequisites'), target: { kind: 'task', id: t.id, tab: 'edit' } }
-  if (!pending.length && t.waitReason) return { text: t.waitReason, target: { kind: 'task', id: t.id } }
+  const review = prerequisiteReview(p, t)
+  if (review?.panel) return { text: join(review.hint, review.action), target: review.panel }
+  if (!pending.length && t.waitReason) {
+    if (t.moveCommit && t.checkRuns?.at(-1)?.status === 'running')
+      return { text: 'Project check running', target: { kind: 'task', id: t.id, tab: 'checks' } }
+    return {
+      text: review?.label ? join(review.label, review.action, t.waitReason) : t.waitReason,
+      compact: review?.label && join('Needs code', review.label),
+      target: { kind: 'task', id: t.id },
+    }
+  }
   const question = questions[0]
   if (!pending.length && !question) return
   const receipt =

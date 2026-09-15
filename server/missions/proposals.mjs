@@ -29,9 +29,21 @@ const step = object({
   codeDeps: references('Subset of deps requiring verified committed code in this checkout.'),
 })
 
+// Only advisory text belongs here. Account, checkout and approval come from
+// the developer. The suggested stage must already have a real owner.
+const specialistLimits = { name: 80, role: 500, instructions: 4000, reason: 500 }
+const specialist = object({
+  stage: string('Exact ID of the proposed step that would benefit from this specialist.'),
+  name: string(`Suggested agent name on one line, at most ${specialistLimits.name} characters.`),
+  role: string(`Responsibility on one line, at most ${specialistLimits.role} characters.`),
+  instructions: string(`Reusable instructions of at most ${specialistLimits.instructions} characters.`),
+  reason: string(`Why this expertise is missing, at most ${specialistLimits.reason} characters.`),
+})
+
 export const proposalSchema = object({
   goal: string('Mission goal of at most 4000 characters.'),
   steps: { type: 'array', minItems: 1, maxItems: maxSteps, items: step },
+  specialist: { anyOf: [specialist, { type: 'null' }] },
 })
 
 function fields(value, schema, label) {
@@ -43,6 +55,27 @@ function fields(value, schema, label) {
     !schema.required.every((key) => Object.hasOwn(value, key))
   )
     throw new Error(label + ' has missing or unapproved fields.')
+}
+
+function readSpecialist(value, steps) {
+  fields(value, specialist, 'Specialist suggestion')
+  if (!steps.some((step) => step.id === value.stage))
+    throw new Error('The specialist must reference an exact proposal step ID.')
+  for (const [key, limit] of Object.entries(specialistLimits)) {
+    const text = value[key]
+    if (typeof text !== 'string' || text.length > limit || (key !== 'instructions' && !text.trim()))
+      throw new Error('Specialist ' + key + ' must be text within ' + limit + ' characters.')
+    if ((key === 'name' || key === 'role') && /[\p{Cc}\p{Bidi_Control}\u2028\u2029]/u.test(text))
+      throw new Error('Specialist ' + key + ' must be a single line without control characters.')
+  }
+  const { stage, name, role, instructions, reason } = value
+  return {
+    stage,
+    name: name.trim(),
+    role: role.trim(),
+    instructions: instructions.trim(),
+    reason: reason.trim(),
+  }
 }
 
 function owner(p, id) {
@@ -62,6 +95,8 @@ export function parseProposal(p, t, attemptId, text) {
   } catch {
     throw new Error('The lead did not return a valid JSON proposal.')
   }
+  // A turn started under the earlier strict schema omits the advisory field.
+  if (data && typeof data === 'object' && !Object.hasOwn(data, 'specialist')) data.specialist = null
   fields(data, proposalSchema, 'Proposal')
   if (typeof data.goal !== 'string' || data.goal.length > 4000)
     throw new Error('The proposal goal must be text within 4000 characters.')
@@ -77,5 +112,7 @@ export function parseProposal(p, t, attemptId, text) {
     if (!item.expected.trim()) throw new Error(label + ' must describe the expected result.')
   }
   const { goal, steps } = normalizePlan(data)
-  return { id: randomUUID(), at: Date.now(), attempt: attemptId, worker: t.worker, goal, steps }
+  const proposal = { id: randomUUID(), at: Date.now(), attempt: attemptId, worker: t.worker, goal, steps }
+  if (data.specialist !== null) proposal.specialist = readSpecialist(data.specialist, steps)
+  return proposal
 }

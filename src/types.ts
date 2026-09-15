@@ -3,6 +3,7 @@ export type Status =
 export type TurnSettings = { model?: string; effort?: string }
 export type WorkerGoal = import('../server/worker-goals.mjs').WorkerGoal
 export type Worker = {
+  specialistFor?: { task: string; proposal: string; stage: string }
   accountId?: string
   forkPoint?: { worker: string; turn: string; item: string; digest: string; at: number }
   profileRevision?: number
@@ -102,6 +103,7 @@ export type Attempt = {
   verified?: { task: string; revision: string }[]
 }
 export type MissionProposal = {
+  specialist?: { stage: string; name: string; role: string; instructions: string; reason: string }
   message?: string
   id: string
   at: number

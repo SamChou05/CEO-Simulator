@@ -3,6 +3,8 @@ import { GitFork, Play, Plus, Target, X } from 'lucide-react'
 import type { DetailProps } from '../types'
 import { decisionBlocks, readableDecision } from '../../server/decision-gates.mjs'
 import { MissionDecisions } from './MissionDecisions'
+import { SpecialistReview } from './SpecialistReview'
+import { useSpecialistSelection } from './useSpecialistSelection'
 import { useMissionDraft } from './useMissionDraft'
 import { GitHubDraft, githubDraftKey } from './GitHubDraft'
 import { GitHubSource, useGitHubSource } from './GitHubSource'
@@ -203,6 +205,23 @@ function Planner({
     else focus.current = selector
     select(id)
   }
+  const specialist = useSpecialistSelection({
+    p,
+    act,
+    proposal,
+    plan,
+    current: draft.current,
+    disabled:
+      busy || !!submitted || !!unavailable || changedElsewhere || editingJson || unsaved !== undefined,
+    error: setError,
+    assign(stage, worker) {
+      if (stage.worker !== worker) {
+        const next = steps.map((s) => (s === stage ? { ...s, worker } : s))
+        if (!update({ ...plan, steps: next })) return
+      }
+      edit(stage.id, 'worker')
+    },
+  })
   function add(parallel: boolean) {
     if (full) return
     const next = blankStep(p)
@@ -239,6 +258,7 @@ function Planner({
       (panel.proposal && !proposal) ||
       !validTurnLimit(turnLimit) ||
       submitted ||
+      specialist.pending ||
       sending.current ||
       editingJson ||
       changedElsewhere ||
@@ -356,6 +376,31 @@ function Planner({
     <>
       <div ref={root} className="ms-plan" inert={busy}>
         {proposal && <ProposalOrigin p={p} open={open} task={proposal.task} draft />}
+        {proposal &&
+          specialist.offer &&
+          (specialist.stage ? (
+            <>
+              <SpecialistReview
+                key={specialist.key}
+                draftStage={specialist.stage}
+                p={p}
+                snapshot={snapshot}
+                original={proposal.original}
+                taskId={proposal.task.id}
+                {...specialist.props}
+              />
+              {specialist.waiting && (
+                <div className="ms-row ms-wrap" role="status">
+                  Waiting for the new agent to appear in this project.
+                  <button type="button" className="ms-link" onClick={specialist.cancel}>
+                    Keep current owner
+                  </button>
+                </div>
+              )}
+            </>
+          ) : (
+            <p className="ms-muted">The suggested specialist’s stage is no longer in this draft.</p>
+          ))}
         <Templates
           project={p.id}
           decisions={
@@ -505,7 +550,13 @@ function Planner({
               className="btn primary"
               key="launch"
               disabled={
-                !!invalid || !!decisionChanges || owners.missing || githubSource.blocked || busy || submitted
+                !!invalid ||
+                !!decisionChanges ||
+                owners.missing ||
+                githubSource.blocked ||
+                specialist.pending ||
+                busy ||
+                submitted
               }
               onClick={launch}
             >

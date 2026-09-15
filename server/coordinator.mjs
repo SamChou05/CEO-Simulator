@@ -932,6 +932,7 @@ export class Coordinator {
     return availableSlots(p, this.preparing.get(p)?.size || 0)
   }
   agent(p, w, tool, a, request, ticket) {
+    check(!Object.hasOwn(a ?? {}, 'specialistFor'), 'Only a developer can approve a proposed specialist.')
     check(!w.run?.stop, 'This turn is stopping.')
     const planning = w.run?.planning
     check(!planning || tool === 'relay_team', 'Only relay_team is available while drafting a mission.')
@@ -1753,6 +1754,10 @@ export class Coordinator {
   }
   async action(a) {
     const key = required(a.key, 'Request key')
+    check(
+      a.type === 'worker' || !Object.hasOwn(a, 'specialistFor'),
+      'Approve a specialist from the pending proposal.',
+    )
     check(a.type === 'reassign' || !Object.hasOwn(a, 'moveCommit'), 'Choose a missing commit in Reassign.')
     check(
       a.type === 'editTask' || !Object.hasOwn(a, 'removeMoveCommit'),

@@ -338,7 +338,9 @@ function App() {
         }
         return result
       } catch (e) {
-        if (!localReads.has(type) && type !== 'retryStorage') notify((e as Error).message)
+        // The specialist review handles rejections inline without showing checkout paths.
+        const inline = type === 'worker' && !!data?.specialistFor
+        if (!inline && !localReads.has(type) && type !== 'retryStorage') notify((e as Error).message)
         throw e
       }
     }

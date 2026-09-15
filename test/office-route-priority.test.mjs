@@ -130,7 +130,11 @@ test('cancelled or missing prerequisites lead to repair and never signal a check
   assert.doesNotMatch(route().heading, /waiting on|needs code/)
   pre.parent = dependent.id
   assert.equal(route(), undefined)
+  // A cancelled delegate can report an outcome, but can't supply required code.
+  assert.deepEqual(waitHint(p, dependent).target, repair)
+  dependent.codeDeps = []
   assert.deepEqual(waitHint(p, dependent).target, { kind: 'task', id: 'other' })
+  dependent.codeDeps = ['pre']
   delete pre.parent
   pre.status = 'working'
   assert.equal(waitingForCode(p, dependent), false)

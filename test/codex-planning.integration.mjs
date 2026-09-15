@@ -271,3 +271,69 @@ for (const [description, overrides] of [
     assert.ok(!p.issues.some((i) => !i.closed && i.task === task.id && i.proposalId))
   })
 }
+
+test(
+  'a suggested specialist stays out of the team and runs only the approved stage after explicit launch',
+  { timeout: 20000 },
+  async (t) => {
+    const fixture = await isolated(t, (_, n) => {
+      if (n === 1) return JSON.stringify(draft)
+      if (n === 2) return 'Keyboard navigation verified.'
+      throw new Error('Unexpected specialist turn')
+    })
+    const { act, assign, draft, lead, p } = await project(t, fixture)
+    const { requests } = fixture
+    draft.specialist = {
+      stage: 'one',
+      name: 'Lina',
+      role: 'Accessibility specialist',
+      instructions: 'Suggested instruction, not approved.',
+      reason: 'An independent keyboard audit is needed.',
+    }
+    const task = await assign('Plan a keyboard audit', true)
+    assert.equal(task.status, 'blocked', p.issues[0]?.reason)
+    const original = task.proposal
+    assert.deepEqual(original.specialist, draft.specialist)
+    assert.equal(requests.length, 1)
+    assert.deepEqual(requests[0].text.format.schema, proposalSchema)
+    assert.equal(activeMarker(requests[0].input).mode, 'plan')
+    assert.equal(p.workers.length, 1)
+    assert.equal(p.tasks.length, 1)
+
+    const review = {
+      name: 'Lin',
+      role: draft.specialist.role,
+      instructions: 'Report the tab order.',
+      specialistFor: { task: task.id, proposal: original.id, stage: 'one' },
+    }
+    const approved = await act('worker', review)
+    assert.equal(await act('worker', review), approved)
+    assert.equal(p.workers.length, 2)
+    assert.equal(p.tasks.length, 1)
+    assert.equal(original.steps[0].worker, lead.id)
+    const specialist = p.workers.find((w) => w.id === approved)
+    assert.ok(lead.lead && !specialist.lead)
+    assert.ok(!specialist.codex)
+    assert.equal(requests.length, 1)
+    const missionId = id()
+    const title = 'Audit keyboard navigation'
+    await act('launchMission', {
+      missionId,
+      proposal: { task: task.id, id: original.id },
+      goal: original.goal,
+      steps: [{ ...original.steps[0], title, worker: approved }],
+    })
+    const stage = p.tasks.find((row) => row.mission === missionId)
+    await until(() => stage.status === 'completed' || p.issues.some((i) => !i.closed), title)
+    assert.equal(stage.status, 'completed', p.issues.find((i) => !i.closed)?.reason)
+    assert.equal(stage.worker, approved)
+    assert.equal(stage.attempts.length, 1)
+    assert.notEqual(specialist.codex, lead.codex)
+    assert.equal(requests.length, 2)
+    const { input } = requests[1]
+    assert.equal(activeMarker(input).task, stage.id)
+    assert.equal(input.findLast((x) => x.role === 'user').content[0].text, title)
+    assert.match(JSON.stringify(input), /Report the tab order/)
+    assert.doesNotMatch(JSON.stringify(input), /Suggested instruction, not approved/)
+  },
+)

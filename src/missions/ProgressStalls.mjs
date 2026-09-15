@@ -1,3 +1,4 @@
+import { prerequisiteReview } from '../attention/codeWait.mjs'
 import { gateAction, workGate } from '../attention/workGate.mjs'
 import { stalledHandoffs } from './stalledHandoffs.mjs'
 import { pausedRecipient } from '../attention/pausedRecipient.mjs'
@@ -198,19 +199,17 @@ export function missionStalls(project, mission, threadRequests = [], environment
         const other = tasks.get(dep)
         return !other || (other.status === 'cancelled' && other.parent !== id)
       })
-    const label =
-      recovery.get(task.status) ||
-      (repair && 'Edit prerequisites') ||
-      (task.status === 'waiting' && task.waitReason && 'Review prerequisites')
+    const review = prerequisiteReview(project, task, tasks)
+    const label = recovery.get(task.status) || (repair && 'Edit prerequisites') || review?.action
     if (label) {
       add(
         {
           key: 'task:' + id,
           label,
-          cause: recovery.get(task.status) || 'Prerequisites',
+          cause: review?.label || recovery.get(task.status) || 'Prerequisites',
           title: (stages.has(id) ? 'Stage ' + stages.get(id) : 'Prerequisite') + ' · ' + task.title,
-          owner: worker?.name,
-          panel: { kind: 'task', id, ...(repair && { tab: 'edit' }) },
+          owner: review?.owner ?? worker?.name,
+          panel: review?.panel ?? { kind: 'task', id, ...(repair && { tab: 'edit' }) },
         },
         id,
       )
