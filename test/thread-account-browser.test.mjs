@@ -107,7 +107,7 @@ test('thread checkout and queue follow the assigned Codex account across connect
   worker.accountId = 'side'
   await show([primary, side])
   assert.match(await identity.innerText(), /Codex · Studio\s*Offline/)
-  assert.match(await summary.innerText(), /Studio model/)
+  assert.match(await summary.innerText(), /Model unknown/)
   assert.ok(await page.getByText('Queue an assignment', { exact: true }).isVisible())
   assert.ok(await fits())
 
@@ -115,12 +115,13 @@ test('thread checkout and queue follow the assigned Codex account across connect
   project.tasks = [{ id: 'queued', title: 'Test checkout', worker: 'qa', status: 'queued', at: 1, deps: [] }]
   await show([primary, side])
   assert.match(await identity.innerText(), /Signed out/)
+  assert.match(await summary.innerText(), /Model unknown/)
   assert.ok(await page.getByText('Sign in to Codex to run queued work.').isVisible())
 
   side.signedIn = true
   await show([primary, { ...side, models: undefined }])
   assert.equal(await identity.innerText(), 'Codex · Studio')
-  assert.match(await summary.innerText(), /shared/)
+  assert.match(await summary.innerText(), /Model unknown/)
   assert.equal(await page.getByText('Sign in to Codex to run queued work.').count(), 0)
 
   side.name = 'Studio'.repeat(14)
@@ -137,7 +138,7 @@ test('thread checkout and queue follow the assigned Codex account across connect
   delete worker.run
   await show([primary])
   assert.match(await identity.innerText(), /Account unavailable/)
-  assert.match(await summary.innerText(), /shared/)
+  assert.match(await summary.innerText(), /Model unknown/)
   assert.doesNotMatch(await summary.innerText(), /Primary model/)
   assert.ok(await page.getByText(/Codex account to be restored/).isVisible())
   await show([primary, side])

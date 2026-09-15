@@ -5,6 +5,7 @@ import { decisionBlocks, readableDecision } from '../../server/decision-gates.mj
 import { MissionDecisions } from './MissionDecisions'
 import { SpecialistReview } from './SpecialistReview'
 import { useSpecialistSelection } from './useSpecialistSelection'
+import { useDraftAccountPins } from './useDraftAccountPins'
 import { useMissionDraft } from './useMissionDraft'
 import { GitHubDraft, githubDraftKey } from './GitHubDraft'
 import { GitHubSource, useGitHubSource } from './GitHubSource'
@@ -62,15 +63,15 @@ function Planner({
   layoutSlot?: string
   scheduled?: PlannerSession
 }) {
-  const draft = useMissionDraft(
+  const slot =
     scheduled?.slot ??
-      layoutSlot ??
-      (panel.github
-        ? githubDraftKey(p.id, panel.github)
-        : panel.proposal
-          ? proposalKey(p.id, panel.proposal)
-          : 'relay:missions:draft:' + p.id),
-  )
+    layoutSlot ??
+    (panel.github
+      ? githubDraftKey(p.id, panel.github)
+      : panel.proposal
+        ? proposalKey(p.id, panel.proposal)
+        : 'relay:missions:draft:' + p.id)
+  const draft = useMissionDraft(slot)
   // The current storage value can be newer than the plan the user saw when
   // they focused Launch. Local typing must not acknowledge a foreign change.
   const [reviewed, setReviewed] = useState(draft.text)
@@ -133,10 +134,32 @@ function Planner({
   const full = steps.length >= stageLimit
   const submitted = p.missions?.some((m) => m.id === plan.missionId)
 
+  const pinsDisabled = !!(unavailable || changedElsewhere || submitted || busy)
+  const accountPins = useDraftAccountPins(p, slot, plan, draft, pinsDisabled)
+  function clearDraft() {
+    if (!draft.setText('')) return false
+    accountPins.carry()
+    return true
+  }
+  function toggleAccountPin(key: string) {
+    if (pinsDisabled) return
+    if (!draft.current() || !accountPins.current()) {
+      setError('The draft or its account pins changed. Check the latest preview and try again.')
+      return
+    }
+    // An otherwise untouched plan needs a stable identity before its first pin.
+    if (!draft.text) {
+      const text = JSON.stringify(plan)
+      if (!draft.setText(text)) return
+      setReviewed(text)
+    }
+    if (!accountPins.toggle(key)) setError('Account pins changed. Check the latest preview and try again.')
+  }
+
   // Recover from a lost response only for the exact revision that launched.
   useEffect(() => {
     if (!panel.proposal && !scheduled && submitted && !busy && !editingJson && draft.current()) {
-      draft.setText('')
+      clearDraft()
       launched(plan.missionId)
     }
   }, [submitted, busy, plan.missionId, editingJson])
@@ -157,7 +180,7 @@ function Planner({
       setError('The draft changed while you were editing. Check the latest plan and try again.')
       return false
     }
-    if (!draft.current()) return conflict()
+    if (!draft.current() || !accountPins.current()) return conflict()
     setError('')
     // Keep the operation ID across retries. Editing an in-flight plan in
     // another tab must produce a different revision before the reply arrives.
@@ -172,6 +195,7 @@ function Planner({
         : next
     const text = JSON.stringify(revision)
     if (!draft.setText(text)) return conflict()
+    accountPins.carry(revision, next.missionId !== plan.missionId)
     if (!changedElsewhere) setReviewed(text)
     return true
   }
@@ -286,7 +310,7 @@ function Planner({
           expectedAssignmentVersion: proposal.task.assignmentVersion,
         }),
       })
-      draft.setText('')
+      clearDraft()
       if (root.current) launched(missionId)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Unable to launch the mission. Retry this plan.')
@@ -431,7 +455,7 @@ function Planner({
             if (scheduled) return update(scheduled.reset())
             if (!panel.github && !layoutSlot) return update(freshPlan())
             if (!draft.current() || changedElsewhere) return false
-            if (!draft.setText('')) return false
+            if (!clearDraft()) return false
             exitDraft?.()
             return true
           }}
@@ -510,6 +534,13 @@ function Planner({
         </div>
       </div>
       <LaunchPreview
+        accountPins={{
+          pinned: accountPins.pinned,
+          toggle: toggleAccountPin,
+          temporary: accountPins.temporary,
+          conflict: accountPins.conflict,
+          disabled: pinsDisabled || accountPins.conflict,
+        }}
         p={p}
         proposal={panel.proposal}
         ready={

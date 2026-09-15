@@ -1,10 +1,10 @@
-import { turnSettings } from '../TurnSettings'
-import type { Project, Worker } from '../types'
+import { confirmedNext, turnSettings } from '../TurnSettings'
+import type { Account, Project, Worker } from '../types'
 import './model-hint.css'
 
-export function modelHint(p: Project, worker: Worker) {
+export function modelHint(p: Project, worker: Worker, accounts?: Account[]) {
   if (p.demo || p.activityStale) return
-  const { active, current, next } = turnSettings(worker)
+  const { active, current, next } = turnSettings(worker, confirmedNext(p, worker, accounts))
   const settings = active ? current : next
   const model = settings?.model?.trim()
   const effort = settings?.effort?.trim()

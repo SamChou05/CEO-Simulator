@@ -66,7 +66,20 @@ export function AccountReadiness({ p, snapshot, info, ...controls }: Props) {
       </summary>
       {suggest && (
         <p className="ms-muted">
-          Suggestions only. Launch keeps the selected agents. Pins hide alternatives for this preview.{' '}
+          Suggestions only. Launch keeps the selected agents.{' '}
+          {controls.temporary === undefined
+            ? 'Pins hide alternatives for this preview.'
+            : 'Pins hide alternatives for this draft in this browser. They never switch accounts and are excluded from templates, JSON and launch requests.'}{' '}
+          {controls.temporary && (
+            <span role="status" className="ms-caution">
+              Pin storage unavailable. Changes stay in this tab until reload. Earlier pins may return.{' '}
+            </span>
+          )}
+          {controls.conflict && (
+            <span role="status" className="ms-caution">
+              A pin is for a different owner or account. Refresh before changing pins.{' '}
+            </span>
+          )}
           {capacityEvidence(info)}. Slots are shared across accounts.
         </p>
       )}

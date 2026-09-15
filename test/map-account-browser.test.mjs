@@ -115,6 +115,11 @@ test('Team map looks up Codex accounts independently of checkout sharing', { tim
   assert.match(await inspector.innerText(), /Studio West · Offline/)
   const settings = inspector.getByLabel('Turn settings')
   assert.match(await settings.innerText(), /Current turn\s+Alpha · high reasoning/)
+  assert.match(await settings.innerText(), /Next turn\s+Settings unknown/)
+  assert.doesNotMatch(await settings.innerText(), /Beta|medium reasoning/)
+  work.online = true
+  work.models = [{ id: 'Beta', efforts: ['medium'] }]
+  await show(p, accounts)
   assert.match(await settings.innerText(), /Next turn\s+Beta · medium reasoning/)
   assert.match(await inspector.innerText(), /different accounts share files/)
   assert.deepEqual(await page.evaluate(() => window.opened), [])
@@ -264,6 +269,16 @@ test('card labels and avatar pins follow this turn, including an unknown or stal
   assert.notEqual(plain, original)
   delete worker.run
   await show(p)
+  assert.equal(await row.count(), 0, 'no profile available to confirm the projection')
+  const primary = {
+    id: 'default',
+    name: 'Default',
+    provider: 'codex',
+    online: true,
+    signedIn: true,
+    models: [{ id: 'gpt-6', efforts: ['medium'] }],
+  }
+  await show(p, [primary])
   assert.equal(await row.getAttribute('title'), 'Next turn · gpt-6 · medium reasoning')
   const next = await pin()
   assert.notEqual(next, original)
@@ -272,6 +287,9 @@ test('card labels and avatar pins follow this turn, including an unknown or stal
   await page.setViewportSize({ width: 320, height: 580 })
   worker.nextSettings.model = 'long-id-'.repeat(40)
   await show(p, [{ id: 'secondary', name: 'Studio', online: true, signedIn: true }])
+  assert.equal(await row.count(), 0, 'a different profile cannot confirm the default model')
+  primary.models[0].id = worker.nextSettings.model
+  await show(p, [primary, { ...primary, id: 'secondary', name: 'Studio' }])
   assert.equal(
     await card.evaluate(
       (el) => el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth + 1,
@@ -280,7 +298,7 @@ test('card labels and avatar pins follow this turn, including an unknown or stal
   )
   assert.equal(await row.locator('b').innerText(), 'medium')
   p.activityStale = true
-  await show(p)
+  await show(p, [primary])
   assert.equal(await pin(), plain)
   assert.equal(await row.count(), 0)
 })

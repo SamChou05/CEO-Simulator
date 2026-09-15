@@ -13,7 +13,7 @@ import {
   X,
 } from 'lucide-react'
 import { Avatar } from '../Avatar'
-import { TurnSettings } from '../TurnSettings'
+import { confirmedNext, TurnSettings } from '../TurnSettings'
 import { gateAction, workGate } from '../attention/workGate.mjs'
 import { workerWait } from '../attention/workerWait'
 import { missionWork, type MissionScope } from '../missions/scope'
@@ -114,7 +114,8 @@ function questionStatus(m: Message, hold?: DeliveryHold) {
 }
 
 function CurrentWork({ p, worker, scope, open }: Pick<Props, 'p' | 'scope' | 'open'> & { worker: Worker }) {
-  const account = useContext(MapAccounts)?.(worker)
+  const { accounts, lookup } = useContext(MapAccounts)
+  const account = lookup?.(worker)
   // Questions from the developer have one recipient and no agent-to-agent edge.
   const hold = deliveryHolds(p)
   const questions = uniqueById(p.messages).filter(
@@ -148,7 +149,7 @@ function CurrentWork({ p, worker, scope, open }: Pick<Props, 'p' | 'scope' | 'op
         </div>
       )}
       {!p.demo && !p.activityStale && (worker.run?.settings || worker.nextSettings) && (
-        <TurnSettings worker={worker} />
+        <TurnSettings worker={worker} next={confirmedNext(p, worker, accounts)} />
       )}
       <div className="mi-actions">
         <button type="button" className="mi-thread" onClick={() => open({ kind: 'thread', id: worker.id })}>
@@ -230,7 +231,7 @@ function CurrentWork({ p, worker, scope, open }: Pick<Props, 'p' | 'scope' | 'op
 }
 
 export function MapInspector({ p, workers, pairs, worker, pair, open, focus, inspect, scope }: Props) {
-  const lookup = useContext(MapAccounts)
+  const { lookup } = useContext(MapAccounts)
   const heading = useRef<HTMLHeadingElement>(null)
   // Keep keyboard focus inside the inspector when its triggering row disappears.
   function select(id?: string) {

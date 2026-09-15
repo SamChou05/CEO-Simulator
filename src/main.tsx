@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 're
 import { createRoot } from 'react-dom/client'
 import { pruneInboxAnswerDrafts } from './details/useInboxAnswerDraft'
 import { codexStatus } from './codexStatus'
+import { unique } from './records'
 import { useScheduledReviews, ReviewCount } from './missions/ScheduledInbox'
 import { StorageAlert } from './StorageAlert'
 import { SnapshotOrder } from './snapshotOrder.mjs'
@@ -38,6 +39,7 @@ import {
 import { MissionFilter } from './missions/MissionFilter'
 import { missionScope } from './missions/scope'
 import { Office } from './Office'
+import { turnAccounts } from './TurnSettings'
 import { FirstAssignment } from './FirstAssignment'
 import { useFirstAssignment } from './useFirstAssignment'
 import { Repo } from './Repo'
@@ -655,6 +657,11 @@ function App() {
                   ui={ui}
                   s={s}
                   initial={panel.tab}
+                  openProjectThread={(projectId, workerId) => {
+                    const target = unique(projects, projectId)
+                    if (target && !target.demo && unique(target.workers, workerId))
+                      go({ kind: 'thread', id: workerId }, target)
+                  }}
                   originalName={s.projects.find((x) => x.id === contextual.id)!.name}
                   close={index ? back : close}
                 />
@@ -1012,6 +1019,7 @@ function App() {
         <div className="desk-space">
           {page === 'office' ? (
             <Office
+              accounts={turnAccounts(s)}
               starter={starter}
               key={p.id}
               reveal={
@@ -1034,7 +1042,7 @@ function App() {
               }
             >
               <TeamMap
-                accounts={s.accounts}
+                accounts={turnAccounts(s)}
                 key={JSON.stringify([p.id, scope?.mission.id])}
                 p={p}
                 open={go}
@@ -1045,6 +1053,7 @@ function App() {
             </Suspense>
           ) : (
             <Work
+              snapshot={s}
               starter={starter}
               capacity={s.workspaceCapacity}
               act={act}

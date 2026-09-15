@@ -616,6 +616,7 @@ function rosterFilter(
 }
 
 export function Work({
+  snapshot,
   starter,
   capacity,
   act,
@@ -631,6 +632,7 @@ export function Work({
   history,
 }: {
   starter?: React.ReactNode
+  snapshot?: import('./overview/accountWaits.mjs').Connections
   capacity?: WorkspaceCapacity
   act?: Action
   ui: WorkspacePrefs
@@ -865,7 +867,14 @@ export function Work({
                 </div>
               }
             >
-              <Overview projects={projects} go={go} nav={nav} capacity={capacity} act={act} />
+              <Overview
+                snapshot={snapshot}
+                projects={projects}
+                go={go}
+                nav={nav}
+                capacity={capacity}
+                act={act}
+              />
             </Suspense>
           </PanelBoundary>
         ) : (

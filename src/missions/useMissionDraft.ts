@@ -79,5 +79,13 @@ export function useMissionDraft(slot: string) {
     changes.dispatchEvent(new Event('change'))
     return true
   }
-  return { text, setText, current, temporary: memory.has(slot) }
+  // A dependent preference write needs the outcome of setText before the next render.
+  return {
+    text,
+    setText,
+    current,
+    get temporary() {
+      return memory.has(slot)
+    },
+  }
 }

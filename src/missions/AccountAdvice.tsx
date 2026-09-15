@@ -1,6 +1,7 @@
 import { useQuotaUpdates } from '../usage/quotaObservation'
 import { useWakeAt } from '../attention/useAttention'
 import type { DetailProps, Worker, Project, Snapshot } from '../types'
+import { accountPinKey } from './useDraftAccountPins'
 import type { Step } from './plan'
 import { accountAdvice } from './compareAccounts'
 import { agentAvailability, agentRoster } from './agentAvailability'
@@ -19,6 +20,9 @@ function roster(p: Project, snapshot: Snapshot) {
 
 export type AdviceControls = {
   steps: Step[]
+  temporary?: boolean
+  conflict?: boolean
+  disabled?: boolean
   pinned: string[]
   toggle: (key: string) => void
 }
@@ -30,11 +34,11 @@ type Props = Pick<DetailProps, 'p' | 'snapshot'> &
     name: string
   }
 
-export function AccountAdvice({ p, snapshot, worker, stages, name, steps, pinned, toggle }: Props) {
+export function AccountAdvice({ p, snapshot, worker, stages, name, steps, pinned, toggle, disabled }: Props) {
   useQuotaUpdates()
   const bound = worker.accountId ?? 'default'
   const rows = stages.map((stage) => {
-    const key = JSON.stringify([p.id, steps[stage - 1].id, worker.id, bound])
+    const key = accountPinKey(p.id, steps[stage - 1].id, worker)
     return { key, stage, pin: pinned.includes(key) }
   })
   const comparing = rows.filter((row) => !row.pin)
@@ -52,13 +56,13 @@ export function AccountAdvice({ p, snapshot, worker, stages, name, steps, pinned
       <div className="ms-account-pins">
         {rows.map(({ key, stage, pin }) => (
           <label key={key}>
-            <input type="checkbox" checked={pin} onChange={() => toggle(key)} />
+            <input type="checkbox" disabled={disabled} checked={pin} onChange={() => toggle(key)} />
             Pin stage {stage} to <bdi>{name}</bdi>
           </label>
         ))}
       </div>
       {!comparing.length ? (
-        <span>Pinned for this preview. No alternatives.</span>
+        <span>Pinned for this preview. Alternatives hidden.</span>
       ) : (
         <>
           <div role="status">

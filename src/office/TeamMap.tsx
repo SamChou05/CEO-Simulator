@@ -166,14 +166,14 @@ const touches = (pair: Pair, id: string) => pair.links[0].a === id || pair.links
 
 export function TeamMap({ accounts, ...props }: Props) {
   return (
-    <MapAccounts.Provider value={mapAccounts(props.p, accounts)}>
+    <MapAccounts.Provider value={{ accounts, lookup: mapAccounts(props.p, accounts) }}>
       <Board {...props} />
     </MapAccounts.Provider>
   )
 }
 
 function AccountFinder({ workers, focus }: { workers: Worker[]; focus: (id: string) => void }) {
-  const lookup = useContext(MapAccounts)
+  const { lookup } = useContext(MapAccounts)
   const dialog = useRef<HTMLDialogElement>(null)
   const [query, setQuery] = useState('')
   if (!lookup) return null
