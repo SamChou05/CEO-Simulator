@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { appendFileSync, copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import test from 'node:test'
 import { setTimeout as wait } from 'node:timers/promises'
@@ -34,8 +34,6 @@ async function fixture(t, respond) {
   await stopped
   const home = join(relay.home, 'studio')
   mkdirSync(home)
-  // Keep background plugin sync out of both disposable CLI homes.
-  appendFileSync(join(root, 'config.toml'), '\n[features]\nplugins = false\n')
   copyFileSync(join(root, 'config.toml'), join(home, 'config.toml'))
   Object.assign(relay.env, { CODEX_BIN: 'codex', CODEX_HOME: root })
   const cwd = temporaryRepository(t)

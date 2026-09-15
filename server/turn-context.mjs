@@ -193,7 +193,7 @@ export function turnContext(p, w, t, deferred, availableSlots) {
         w.run.key +
         ' " followed by a JSON object with keys tool (relay_send, relay_note, relay_ack, relay_decide' +
         (canDelegate ? ', relay_delegate' : '') +
-        ') and arguments (to, kind, text, files, remaining, replyTo and optional boolean defer for send, id and result for ack, question, reason and recommendation for decide' +
+        ') and arguments (to, kind, text, files, remaining, replyTo and optional boolean defer for send, only shared finding text for note, id and result for ack, question, reason and recommendation for decide' +
         (canDelegate
           ? ', to, role, goal, context, expected, optional deps and codeDeps arrays or a single after and boolean requireCode for delegate'
           : '') +

@@ -256,7 +256,10 @@ export type Message = {
   actedByUser?: boolean
   attempts?: Attempt[]
 }
+export type GuidanceSource = { id: string; revision: number; at: number }
 export type Note = {
+  suggestedGuidance?: string
+  guidanceSource?: GuidanceSource
   sourceAt?: number
   sourceRole?: string
   sourceDigest?: string
@@ -269,7 +272,7 @@ export type Note = {
   revision?: number
   withdrawn?: boolean
   updatedAt?: number
-  history?: { revision: number; text: string; at: number }[]
+  history?: { revision: number; text: string; at: number; guidanceSource?: GuidanceSource }[]
   issue?: string
   sources?: { worker: string; issue: string; source: string }[]
 }

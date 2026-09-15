@@ -948,7 +948,16 @@ export class Coordinator {
         findings: p.notes
           .filter((n) => !n.withdrawn)
           .slice(0, 10)
-          .map(({ history, ...current }) => current),
+          // Unreviewed guidance, source metadata and history stay in the developer's workspace.
+          .map(({ id, worker, text, at, decision, revision, updatedAt }) => ({
+            id,
+            worker,
+            text,
+            at,
+            decision,
+            revision,
+            updatedAt,
+          })),
       }
     }
     if (tool === 'relay_note') return saveFinding(this, p, w, a, ticket)

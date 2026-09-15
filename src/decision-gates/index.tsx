@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { BookOpenCheck, ChevronRight, ExternalLink, History } from 'lucide-react'
+import { GuidanceLink } from '../details/GuidanceLink'
 import { statuses } from '../model'
 import type { DecisionRef, DetailProps, Note, Project, Task } from '../types'
 import './decisions.css'
@@ -366,7 +367,7 @@ export function DecisionHistory({ p, note, open }: Source & { note: Note }) {
             <ChevronRight size={13} />
           </button>
         ))}
-        {older.map(({ revision, text, at }) => (
+        {older.map(({ revision, text, at, guidanceSource }) => (
           <div key={revision} className="dg-previous">
             <div className="rd-inline rd-wrap">
               <strong>v{revision}</strong>
@@ -375,6 +376,7 @@ export function DecisionHistory({ p, note, open }: Source & { note: Note }) {
               </span>
             </div>
             <p className="rd-copy">{text}</p>
+            {guidanceSource && <GuidanceLink p={p} open={open} source={guidanceSource} />}
           </div>
         ))}
       </div>
