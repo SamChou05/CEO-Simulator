@@ -104,6 +104,9 @@ function Path({ hold, task, path, expanded, toggle }: PathProps) {
         ? 'Waiting for ' + [...waitingFor].map(owner).join(' + ')
         : statuses[t.status]
     const wait = t.delegatedWait || t.waitReason ? workerWait(p, t, undefined) : undefined
+    const hint =
+      wait?.text ||
+      (t.checkWaitingForReports ? 'Check available after delegated work finishes.' : t.checkReason)
     return (
       <div key={t.id}>
         <button type="button" onClick={() => open({ kind: 'task', id: t.id })}>
@@ -113,7 +116,7 @@ function Path({ hold, task, path, expanded, toggle }: PathProps) {
               {owner(t.worker)} · {state}
               {reason && ' · ' + reason}
             </span>
-            {(wait || t.checkReason) && <span>{wait?.text || t.checkReason}</span>}
+            {hint && <span>{hint}</span>}
           </span>
           <ChevronRight size={14} />
         </button>

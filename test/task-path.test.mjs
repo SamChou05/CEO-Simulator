@@ -215,6 +215,20 @@ test('task details open exact decisions, questions, paused agents and affected t
   const producer = p.tasks.find((t) => t.id === 'API')
   producer.status = 'completed'
   const receiver = p.tasks.find((t) => t.id === 'Build')
+  receiver.deps.push('Migrate')
+  Object.assign(receiver, {
+    requireCheck: true,
+    checkAfterDelegation: true,
+    checkWaitingForReports: true,
+    checkReason: 'Review and run a check in the assigned checkout.',
+  })
+  await show()
+  assert.doesNotMatch(await button(/^Build/).innerText(), /Review and run a check/)
+  assert.match(await button(/^Build/).innerText(), /Check available after delegated work finishes/)
+  p.tasks.find((t) => t.id === 'Migrate').status = 'completed'
+  delete receiver.checkWaitingForReports
+  await show()
+  assert.match(await button(/^Build/).innerText(), /Review and run a check/)
   receiver.waitReason = 'Commit missing in this checkout'
   await show()
   assert.ok(await region.getByText(/project queue is paused/).isVisible())
