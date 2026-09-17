@@ -7,6 +7,7 @@ import { useMoveOutcomes } from './MoveOutcomes'
 import type { MoveNote, Task, Worker } from '../types'
 import { usePanel } from './context'
 import { useMoveEvidence } from './MoveEvidence'
+import type { ReportPicker } from './MoveReports'
 import './continuation-note.css'
 
 const fields = [
@@ -17,6 +18,23 @@ const fields = [
 const empty = { completed: '', remaining: '', caution: '' }
 const limit = 2000
 type Note = Omit<MoveNote, 'worker'>
+
+export function ResumeSharing({ task }: { task: Task }) {
+  const omitted = task.attempts?.at(-1)?.moveNote?.omitResults
+  if (
+    task.moveNote ||
+    !['failed', 'interrupted'].includes(task.status) ||
+    !Array.isArray(omitted) ||
+    !omitted.some((id) => task.deps.includes(id))
+  )
+    return null
+  return (
+    <p className="rd-warn" style={{ flexBasis: '100%' }}>
+      Resume includes prerequisite excerpts omitted on the previous attempt. Check Run history before
+      retrying.
+    </p>
+  )
+}
 
 export function PendingContinuationNote({ task, moving }: { task: Task; moving?: boolean }) {
   const { p } = usePanel()
@@ -35,9 +53,20 @@ export function PendingContinuationNote({ task, moving }: { task: Task; moving?:
     >
       <strong>Pending continuation note</strong>
       {moving && <p className="rd-warn">Saving this change will remove this note.</p>}
-      <div className="rd-copy" tabIndex={0}>
-        {formatMoveNote(note)}
-      </div>
+      {(!note.omitResults?.length ||
+        note.completed ||
+        note.remaining ||
+        note.caution ||
+        note.evidence?.length) && (
+        <div className="rd-copy" tabIndex={0}>
+          {formatMoveNote(note)}
+        </div>
+      )}
+      {!!note.omitResults?.length && (
+        <p className="rd-wrap">
+          Prerequisite excerpts omitted on the next attempt · <bdi>{note.omitResults.join(', ')}</bdi>
+        </p>
+      )}
       {owner && note.worker === task.worker ? (
         <p className="rd-muted">
           For <bdi>{owner.name}</bdi>’s next attempt only. It won’t follow a new owner. See Run history for
@@ -101,13 +130,14 @@ type Props = {
   to?: Worker
   commitCleared?: boolean
   attempt?: string
+  results?: ReportPicker
   disabled: boolean
   submit: (note?: Note, fields?: { reviewedOutcomes: string }) => void
 }
 
 // The parent keys this action to the reviewed assignment, destination and
 // attempt. The draft never enters task templates or other assignment forms.
-export function ReassignAction({ task, to, attempt, commitCleared, disabled, submit }: Props) {
+export function ReassignAction({ task, to, attempt, commitCleared, disabled, submit, results }: Props) {
   const evidence = useMoveEvidence(task, attempt, to, disabled, 'reassign')
   const outcomes = useMoveOutcomes(task, to, 'reassign', evidence)
   const [draft, setDraft] = useState(empty)
@@ -129,6 +159,8 @@ export function ReassignAction({ task, to, attempt, commitCleared, disabled, sub
   }
   const included =
     note && (note.completed || note.remaining || note.caution || note.evidence) ? note : undefined
+  const omissions = results?.omitted.length ? results : undefined
+  const blocked = !!omissions && (!attempt || omissions.stale || omissions.disabled)
   function remove() {
     setDraft(empty)
     evidence.clear()
@@ -217,12 +249,40 @@ export function ReassignAction({ task, to, attempt, commitCleared, disabled, sub
       )}
       {evidence.picker}
       {included && <Preview note={included} disabled={disabled} remove={remove} />}
+      {omissions && to && (
+        <div className="rd-stack rd-tight" role="status">
+          {omissions.stale ? (
+            <p className="rd-warn">
+              The move or its prerequisites changed. Reset result sharing and review the excerpts again.
+            </p>
+          ) : (
+            <p className="rd-wrap">
+              First attempt only · Omit prerequisite excerpts from <bdi>{omissions.omitted.join(', ')}</bdi>.
+              Prerequisites and code checks still apply.
+            </p>
+          )}
+          <button
+            type="button"
+            className="rd-link"
+            disabled={omissions.disabled}
+            onClick={() => omissions.change([])}
+          >
+            Include all results
+          </button>
+        </div>
+      )}
       {outcomes.panel}
       <button
         type="button"
         className="rd-primary"
-        disabled={disabled || commitCleared || !!saved || evidence.stale || outcomes.blocked}
-        onClick={() => submit(included, outcomes.fields)}
+        disabled={disabled || commitCleared || !!saved || evidence.stale || outcomes.blocked || blocked}
+        onClick={() => {
+          if (blocked) return
+          submit(
+            omissions && attempt ? { ...included, attempt, omitResults: omissions.omitted } : included,
+            outcomes.fields,
+          )
+        }}
       >
         Reassign task
       </button>

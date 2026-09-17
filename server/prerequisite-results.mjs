@@ -25,8 +25,12 @@ export function prerequisiteInfo(p, keys, locationOf) {
     .join('\n')
 }
 
-export function resultEntries(p, keys, version) {
+export function resultEntries(p, keys, version, omitResults) {
   if (!keys?.length) return {}
-  const reports = prerequisiteReports(keys.map((key) => task(p, key)))
+  const reports = prerequisiteReports(
+    keys.map((key) => task(p, key)),
+    omitResults,
+  )
+  if (!reports.length) return {}
   return contextEntries(wire(reports), 'untrusted', 'relayResults', version)
 }

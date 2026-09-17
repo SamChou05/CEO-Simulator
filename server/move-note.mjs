@@ -1,3 +1,4 @@
+import { identifier } from './attempt-evidence.mjs'
 import { reviewedMoveEvidence } from './move-evidence.mjs'
 import { moveSourceAttempt } from './move-source.mjs'
 
@@ -9,10 +10,13 @@ const parts = [
   ['caution', 'Possible side effects'],
 ]
 
-/** @param {{completed?:string, remaining?:string, caution?:string, evidence?:import('./move-evidence.mjs').MoveEvidence[]}} note */
+/** @param {{completed?:string, remaining?:string, caution?:string, omitResults?:string[], evidence?:import('./move-evidence.mjs').MoveEvidence[]}} note */
 export function formatMoveNote(note) {
-  return [
-    'Continuation note from the developer',
+  const count = note.omitResults?.length
+  const selection = count
+    ? count + ' prerequisite result' + (count === 1 ? '' : 's') + ' omitted for this attempt only.'
+    : ''
+  const content = [
     ...parts.flatMap(([field, label]) => (note[field]?.trim() ? [label + '\n' + note[field].trim()] : [])),
     ...(note.evidence?.length
       ? [
@@ -20,11 +24,45 @@ export function formatMoveNote(note) {
             note.evidence.map((row) => row.summary).join('\n'),
         ]
       : []),
-  ].join('\n\n')
+  ]
+  if (!content.length && selection) return selection
+  return ['Continuation note from the developer', ...content, selection].filter(Boolean).join('\n\n')
 }
 
 export function withMoveNote(text, note) {
   return note ? text + '\n\n' + formatMoveNote(note) : text
+}
+
+// Select by exact task ID, never a report number, title, or client-supplied
+// excerpt. Canonical order follows the reviewed assignment's prerequisites.
+function reviewedOmissions(p, task, ids) {
+  const stale = () => new Error('Review the completed prerequisite results again before reassigning.')
+  if (!Array.isArray(ids) || !ids.length || !Array.isArray(task.deps) || ids.length > task.deps.length)
+    throw stale()
+  const selected = new Set(ids)
+  if (selected.size !== ids.length || !ids.every(identifier)) throw stale()
+  const ordered = task.deps.filter((id) => selected.has(id))
+  if (ordered.length !== ids.length || new Set(ordered).size !== ids.length) throw stale()
+  const found = new Set()
+  for (const row of p.tasks) {
+    if (!selected.has(row.id)) continue
+    if (row.id === task.id || row.status !== 'completed' || found.has(row.id)) throw stale()
+    found.add(row.id)
+  }
+  if (found.size !== selected.size) throw stale()
+  return ordered
+}
+
+// An explicit edit can remove or reorder prerequisites before dispatch.
+// Retire just the missing selections, never transfer them to new report slots.
+export function retainMoveSelections(task) {
+  if (!task.moveNote?.omitResults) return
+  const { omitResults, ...note } = task.moveNote
+  const omitted = new Set(omitResults)
+  const retained = task.deps.filter((id) => omitted.has(id))
+  if (retained.length) task.moveNote = { ...note, omitResults: retained }
+  else if (note.evidence?.length || parts.some(([key]) => note[key])) task.moveNote = note
+  else delete task.moveNote
 }
 
 export function reviewedMoveNote(p, task, action) {
@@ -49,6 +87,7 @@ export function reviewedMoveNote(p, task, action) {
   const allowed = new Set([
     'attempt',
     'evidence',
+    ...(action.type === 'reassign' ? ['omitResults'] : []),
     ...(action.type === 'editTask' ? [] : parts.map(([key]) => key)),
   ])
   if (Object.keys(note).some((key) => !allowed.has(key)))
@@ -62,6 +101,7 @@ export function reviewedMoveNote(p, task, action) {
     if (value.trim()) fields[key] = value.trim()
   }
   if (Object.hasOwn(note, 'evidence')) fields.evidence = reviewedMoveEvidence(task, note.evidence)
+  if (Object.hasOwn(note, 'omitResults')) fields.omitResults = reviewedOmissions(p, task, note.omitResults)
   if (!Object.keys(fields).length) throw new Error('Add text or remove the empty continuation note.')
   return { attempt, worker: action.worker, ...fields }
 }

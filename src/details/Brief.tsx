@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { BookOpenText, CirclePlus, ExternalLink, Pencil, Share2 } from 'lucide-react'
 import { eligibleEntry } from '../../server/finding-guidance.mjs'
 import { GuidanceLink } from './GuidanceLink'
@@ -6,6 +6,7 @@ import { FindingGuidance } from './FindingGuidance'
 import { Avatar } from '../Avatar'
 import { DecisionHistory } from '../decision-gates'
 import { by as byId, label as name } from '../model'
+import { uniqueById } from '../records'
 import { usePanel } from './context'
 import { Head } from './Panel'
 import { BriefEditor } from './BriefEditor'
@@ -19,46 +20,103 @@ export function Brief() {
   const shares = noteShares(p, snapshot?.projects)
   const [note, setNote] = useState<Note | 'new'>()
   const [finding, setFinding] = useState<Note>()
-  const origin = useRef<HTMLButtonElement>(null)
+  const origin = useRef<{ button: HTMLButtonElement; source: Note } | null>(null)
   const locked = !!note || !!finding
+  const notes = uniqueById(p.notes)
+  const pending = new Set(
+    notes.filter(
+      (n) => typeof n.suggestedGuidance === 'string' && n.suggestedGuidance.trim() && eligibleEntry(n, false),
+    ),
+  )
+  const prefix = useId()
+  const cursor = useRef(panel.id)
+  const jump = useRef<HTMLButtonElement>(null)
+  const add = useRef<HTMLButtonElement>(null)
+
+  function nextRule(after = cursor.current) {
+    // Start after the last source even if its suggestion has since been resolved.
+    const index = notes.findIndex((n) => n.id === after)
+    const next = notes.find((n, i) => i > index && pending.has(n)) ?? notes.find((n) => pending.has(n))
+    if (locked || !next) return
+    const id = prefix + notes.indexOf(next)
+    const details = document.getElementById(id + '-suggestion')
+    if (details instanceof HTMLDetailsElement) details.open = true
+    const review = document.getElementById(id + '-review')
+    review?.focus({ preventScroll: true })
+    review?.scrollIntoView({ block: 'center' })
+  }
+
   useLayoutEffect(() => {
     if (!finding && origin.current) {
-      origin.current.focus()
+      const { button, source } = origin.current
+      const resolved = source.suggestedGuidance && !notes.some((n) => n.id === source.id && pending.has(n))
+      if (button.isConnected && !(resolved && jump.current)) button.focus()
+      else (jump.current ?? add.current)?.focus()
       origin.current = null
     }
   }, [finding])
   // Keep the same editor mounted when a second tab removes the note.
   // The stale form stays readable so the author can recover their draft.
   const editing = note && note !== 'new' ? note : undefined
-  const rows = editing && !p.notes.some((n) => n.id === editing.id) ? [editing, ...p.notes] : p.notes
+  const rows = editing && !notes.some((n) => n.id === editing.id) ? [editing, ...notes] : notes
   const anchor = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     anchor.current?.scrollIntoView({ block: 'center' })
   }, [panel.id])
   return (
     <>
-      <Head icon={<BookOpenText size={19} />} title="Project brief" detail={p.name} />
+      <Head
+        icon={<BookOpenText size={19} />}
+        title="Project brief"
+        detail={p.name}
+        actions={
+          pending.size > 0 && (
+            <button
+              type="button"
+              className="rd-btn rd-mini"
+              ref={jump}
+              onClick={() => nextRule()}
+              disabled={locked}
+              aria-label={`Next rule (${pending.size}) · Pending suggestions`}
+            >
+              Next rule ({pending.size})
+            </button>
+          )
+        }
+      />
       <div className="rd-body">
         <BriefEditor key={p.id} />
         <div className="rd-divider" />
         <div className="rd-inline rd-space">
           <h3 className="rd-title">Decisions &amp; findings</h3>
-          <button className="rd-icon" title="Add finding" disabled={locked} onClick={() => setNote('new')}>
+          <button
+            className="rd-icon"
+            ref={add}
+            title="Add finding"
+            disabled={locked}
+            onClick={() => setNote('new')}
+          >
             <CirclePlus size={18} />
           </button>
         </div>
         {finding && <FindingGuidance finding={finding} exit={() => setFinding(undefined)} />}
         {note === 'new' && <NoteEditor text="" exit={() => setNote(undefined)} />}
-        {!rows.length && note !== 'new' && (
+        {notes.length !== p.notes.length && (
+          <p className="rd-muted">Entries with missing or duplicate IDs are unavailable.</p>
+        )}
+        {!p.notes.length && !rows.length && note !== 'new' && (
           <p className="rd-muted">Bookmark a thread response or add a finding here.</p>
         )}
-        {rows.map((n) =>
+        {rows.map((n, index) =>
           editing?.id === n.id ? (
             <NoteEditor note={editing} key={n.id} text={editing.text} exit={() => setNote(undefined)} />
           ) : (
             <div
               key={n.id}
               ref={n.id === panel.id ? anchor : null}
+              onFocusCapture={() => {
+                cursor.current = n.id
+              }}
               className={'rd-box ' + (n.id === panel.id ? 'rd-suggest' : 'rd-outline')}
             >
               <div className="rd-inline">
@@ -79,7 +137,9 @@ export function Brief() {
                   Removed from the shared brief. Earlier versions remain available for review.
                 </p>
               ) : (
-                <p className="rd-copy">{n.text}</p>
+                <p id={prefix + index} className="rd-copy">
+                  {n.text}
+                </p>
               )}
               {n.decision && n.guidanceSource && <GuidanceLink p={p} open={open} source={n.guidanceSource} />}
               {n.decision && <DecisionHistory p={p} note={n} open={open} />}
@@ -114,8 +174,8 @@ export function Brief() {
                       </button>
                     </NoteSourceGuard>
                   )}
-              {!n.decision && !n.withdrawn && n.suggestedGuidance && (
-                <details className="rd-output">
+              {pending.has(n) && (
+                <details className="rd-output" id={prefix + index + '-suggestion'}>
                   <summary>Suggested rule · Pending review</summary>
                   <p className="rd-copy" dir="auto">
                     {n.suggestedGuidance}
@@ -123,17 +183,31 @@ export function Brief() {
                 </details>
               )}
               {eligibleEntry(n, false) && (
-                <button
-                  type="button"
-                  className="rd-link"
-                  disabled={locked}
-                  onClick={(e) => {
-                    origin.current = e.currentTarget
-                    setFinding(n)
-                  }}
-                >
-                  {n.suggestedGuidance ? 'Review suggestion' : 'Propose guidance'}
-                </button>
+                <div className="rd-inline rd-space">
+                  <button
+                    type="button"
+                    className="rd-link"
+                    disabled={locked}
+                    id={prefix + index + '-review'}
+                    aria-describedby={prefix + index}
+                    onClick={(e) => {
+                      origin.current = { button: e.currentTarget, source: n }
+                      setFinding(n)
+                    }}
+                  >
+                    {pending.has(n) ? 'Review suggestion' : 'Propose guidance'}
+                  </button>
+                  {pending.has(n) && pending.size > 1 && (
+                    <button
+                      type="button"
+                      className="rd-link"
+                      disabled={locked}
+                      onClick={() => nextRule(n.id)}
+                    >
+                      Next rule
+                    </button>
+                  )}
+                </div>
               )}
               {shares.available.has(n) && (
                 <button

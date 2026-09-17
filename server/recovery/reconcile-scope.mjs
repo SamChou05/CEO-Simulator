@@ -1,6 +1,7 @@
 import { isAbsolute } from 'node:path'
 import { withMoveNote } from '../move-note.mjs'
 import { assignmentVersion } from '../assignment-version.mjs'
+import { requestDigest } from '../request-digest.mjs'
 import { decisionWaitReason } from '../decision-gates.mjs'
 import { workerKey } from '../usage/budget.mjs'
 
@@ -127,6 +128,8 @@ export function recoveryScope(c, p, a) {
   )
   requireRecovery(
     binding.version === a.expectedAssignmentVersion &&
+      binding.omissions ===
+        (attempt.moveNote?.omitResults ? requestDigest(attempt.moveNote.omitResults) : undefined) &&
       assignmentVersion(t) === binding.version &&
       !decisionWaitReason(p, t) &&
       t.deps.every((key) => one(p.tasks, key).status === 'completed'),

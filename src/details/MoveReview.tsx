@@ -7,7 +7,7 @@ import type { SavedDraft } from '../useTaskDraft'
 import { usePanel } from './context'
 import { MoveBrief } from './MoveBrief'
 import { MoveContents } from './MoveContents'
-import { MoveReports } from './MoveReports'
+import { MoveReports, type ReportPicker } from './MoveReports'
 import { MoveCheckout, type CommitPicker } from './MoveCheckout'
 import './move-review.css'
 
@@ -67,7 +67,7 @@ function Side({ label, value }: { label: string; value: ReturnType<typeof endpoi
   )
 }
 
-function movingFields(task: Task, draft?: SavedDraft) {
+function movingFields(task: Task, draft?: SavedDraft, results?: ReportPicker) {
   const { decisionRefs = [], evidence, deps } = draft ?? task
   const { context, expected, files } = draft?.content ?? task
   const feedback = draft ? !draft.revision?.goalOnly && draft.revision?.text.trim() : revisionFeedback(task)
@@ -78,7 +78,10 @@ function movingFields(task: Task, draft?: SavedDraft) {
     files?.trim() && 'file scope',
     evidence && 'attached reference',
     feedback && 'revision feedback',
-    !!deps.length && 'prerequisites and their results',
+    !!deps.length &&
+      (results?.omitted.length
+        ? 'prerequisites (see result sharing below)'
+        : 'prerequisites and their results'),
     decisionRefs.length === 1
       ? '1 required decision (v' + decisionRefs[0].revision + ')'
       : decisionRefs.length && decisionRefs.length + ' required decisions at their pinned versions',
@@ -96,10 +99,11 @@ export function currentDestination(pin: Destination, worker?: Worker) {
 }
 
 type Props = { task: Task; from: Worker; to: Worker; picker?: CommitPicker } & (
-  { history: RefObject<HTMLDivElement | null>; draft?: never } | { draft: SavedDraft; history?: never }
+  | { history: RefObject<HTMLDivElement | null>; draft?: never; results?: ReportPicker }
+  | { draft: SavedDraft; history?: never; results?: never }
 )
 
-export function MoveReview({ task, from, to, history, draft, picker }: Props) {
+export function MoveReview({ task, from, to, history, draft, picker, results }: Props) {
   const { p, snapshot } = usePanel()
   const review = useRef<HTMLElement>(null)
   const pending = !!draft && !!task.moveNote
@@ -117,7 +121,7 @@ export function MoveReview({ task, from, to, history, draft, picker }: Props) {
     />
   )
   const deps = (draft ?? task).deps ?? []
-  const reports = deps.length ? <MoveReports key={to.id} task={task} deps={deps} /> : null
+  const reports = deps.length ? <MoveReports key={to.id} task={task} deps={deps} picker={results} /> : null
   if (!crossAccount && shared)
     return (
       <>
@@ -164,7 +168,7 @@ export function MoveReview({ task, from, to, history, draft, picker }: Props) {
       </p>
       {!shared && <MoveCheckout task={task} from={from} to={to} picker={picker} />}
       <p>
-        <strong>Moves with the task</strong> · {movingFields(task, draft)}.
+        <strong>Moves with the task</strong> · {movingFields(task, draft, results)}.
       </p>
       <MoveContents task={task} draft={draft} />
       {sharedBrief}

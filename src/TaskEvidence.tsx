@@ -1,5 +1,5 @@
 import { CheckCircle2, ChevronRight, FileDiff, History, NotebookPen, TriangleAlert } from 'lucide-react'
-import { timestamp } from '../server/attempt-evidence.mjs'
+import { identifier, timestamp } from '../server/attempt-evidence.mjs'
 import { formatMoveNote } from '../server/move-note.mjs'
 import { label } from './model'
 import { unique } from './records'
@@ -78,6 +78,18 @@ function moveSource(p: Props['p'], attempt: Attempt) {
   return source
 }
 
+// The task's dependencies and their reports may have changed since dispatch.
+// Only the receiving attempt records which excerpts were omitted.
+function omittedIds(ids?: string[]) {
+  if (!Array.isArray(ids) || !ids.length) return
+  const seen = new Set<string>()
+  for (const id of ids) {
+    if (!identifier(id) || seen.has(id)) return
+    seen.add(id)
+  }
+  return ids
+}
+
 function MoveReceipt({ p, attempt }: Pick<Props, 'p'> & { attempt: Attempt }) {
   const note = attempt.moveNote
   if (!note) return null
@@ -85,9 +97,13 @@ function MoveReceipt({ p, attempt }: Pick<Props, 'p'> & { attempt: Attempt }) {
   const owner = source && unique(p.workers, source.worker)
   const destination = note.worker && note.worker === attempt.worker
   const confirmed = destination && typeof attempt.turn === 'string' && attempt.turn.trim()
+  const omitted = omittedIds(note.omitResults)
   const fields = [note.completed, note.remaining, note.caution].filter((value) => value !== undefined)
   const readable =
-    (fields.length || note.evidence?.length) && fields.every((value) => typeof value === 'string')
+    (fields.length || note.evidence?.length || omitted) &&
+    fields.every((value) => typeof value === 'string') &&
+    (note.evidence === undefined ||
+      (Array.isArray(note.evidence) && note.evidence.every((item) => typeof item?.summary === 'string')))
   return (
     <details className="rd-continuation-preview">
       <summary className="rd-wrap">
@@ -111,9 +127,32 @@ function MoveReceipt({ p, attempt }: Pick<Props, 'p'> & { attempt: Attempt }) {
           {!destination
             ? 'The recorded destination does not match this attempt.'
             : readable
-              ? formatMoveNote(note)
+              ? formatMoveNote({ ...note, omitResults: omitted })
               : 'Note text unavailable'}
         </p>
+        {destination &&
+          note.omitResults !== undefined &&
+          (omitted ? (
+            <>
+              <span className="rd-muted">
+                Omitted prerequisite task IDs · Only the count appears in the note.
+              </span>
+              <div
+                role="list"
+                aria-label="Omitted prerequisite task IDs"
+                tabIndex={0}
+                style={{ overflowWrap: 'anywhere', maxHeight: '20dvh', overflow: 'auto' }}
+              >
+                {omitted.map((id) => (
+                  <div key={id} role="listitem">
+                    <code dir="auto">{id}</code>
+                  </div>
+                ))}
+              </div>
+            </>
+          ) : (
+            <span className="rd-warn">Omitted prerequisite task IDs unavailable.</span>
+          ))}
       </div>
     </details>
   )
