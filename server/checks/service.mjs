@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { actionCatalog } from '../terminal/actions.mjs'
 import { checkCheckout } from './checkout.mjs'
 import { runCheck } from './runner.mjs'
-import { checkPending, latestCheck, passingCheck } from './requirements.mjs'
+import { checkPending, latestCheck, passingCheck, pendingReportChecks } from './requirements.mjs'
 
 const invalid = 'This review is out of date. Review the task and commands again.'
 const same = (a, b) => ['identity', 'cwd', 'branch', 'revision'].every((k) => a[k] && a[k] === b[k])
@@ -45,6 +45,8 @@ export class TaskChecks {
       checkPending(t)
     )
       throw new Error('Choose a task waiting for a project check.')
+    if (t.checkAfterDelegation && pendingReportChecks(p).has(t.id))
+      throw new Error('Wait for delegated results before reviewing the project check.')
     const w = p.workers.find((x) => x.id === t.worker && !x.archived)
     if (!w) throw new Error('The check needs an active agent.')
     const cwd = w.cwd || p.cwd

@@ -1,5 +1,12 @@
 import type { Task } from '../types'
 
+export function hasDelegatedReview(tasks: Task[], task?: Task) {
+  return (
+    !!task?.checkAfterDelegation &&
+    tasks.some((child) => child.parent === task.id && task.deps.includes(child.id))
+  )
+}
+
 // Propagate a cancelled, missing or circular prerequisite to all the tasks
 // downstream of it, including a lead that will wait for its delegated work.
 export function prerequisiteChoices(tasks: Task[], selected: string[], self?: string, parent?: string) {

@@ -211,8 +211,11 @@ test('brief, pin, finding, bookmark and worker goal at dispatch', async (t) => {
     const active = JSON.parse(payload.relayActive.value)
     assert.equal(active.attempt, attempt.id)
     assert.equal(active.goal.revision, revision)
-    assert.equal(brief.decisions.length, 10)
-    assert.equal(brief.decisions[0], i ? 'Rule 0 NEW' : 'Rule 0 OLD')
+    assert.deepEqual(
+      brief.decisions,
+      Array.from({ length: 9 }, (_, j) => 'Rule ' + (j + 1) + ' OLD'),
+    )
+    assert.equal(pins[0].text, i ? 'Rule 0 NEW' : 'Rule 0 OLD')
     assert.ok(!brief.decisions.some((text) => text.includes('Rule 10')))
     assert.deepEqual(
       pins.map(({ id, revision }) => ({ id, revision })),

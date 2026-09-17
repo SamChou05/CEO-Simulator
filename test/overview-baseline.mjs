@@ -83,20 +83,19 @@ test('offline Overview coordination and interaction baseline', async (t) => {
   await dialog.getByRole('button', { name: /Implement expiry checks.*Mira.*waiting/i }).waitFor()
   const approve = button('Accept result')
   const offscreen = await approve.evaluate(
-    (el) => el.getBoundingClientRect().bottom > el.closest('.rd-body').getBoundingClientRect().bottom,
+    (el) =>
+      el.getBoundingClientRect().bottom >
+      Math.min(window.innerHeight, el.closest('.modal').getBoundingClientRect().bottom),
   )
   const saved = page.waitForResponse((r) => r.url().endsWith('/api/state'))
   const acted = await time(page, approve, '.ov-actions[aria-label="Needs you"] h2 span', '2')
   assert.ok((await saved).ok())
   // The snapshot can replace the review editor before the POST returns.
-  // Record extra navigation if a receipt still covers the workspace.
+  // The local acceptance must return to the queue without an extra dismissal.
+  await dialog.waitFor({ state: 'hidden' })
   await page.waitForFunction((n) => window.framesReceived >= n, (await clock()).frames + 2)
   const receiptStillOpen = await dialog.isVisible()
-  if (receiptStillOpen) {
-    assert.equal(await dialog.locator('.rd-head h2').innerText(), 'Review receipt')
-    await page.keyboard.press('Escape')
-    await dialog.waitFor({ state: 'hidden' })
-  }
+  assert.equal(receiptStillOpen, false)
   const after = await counts(page)
   assert.equal(after.needsYou, 2)
   assert.equal(issue.closed, 'Accept result')
@@ -196,5 +195,6 @@ test('offline Overview coordination and interaction baseline', async (t) => {
     alerts: { before, after },
     humanDecisionTimeMeasured: false,
   }
+  assert.equal(metrics.historyRequests, 0)
   t.diagnostic('relay-overview ' + JSON.stringify(metrics))
 })

@@ -135,9 +135,15 @@ test('Reassign shows current shared context with exact dispatch text, versions a
   const body = groupText(starts[0].additionalContext)
   const sent = JSON.parse(body.split('Shared brief: ')[1].split('\n')[0])
   const pins = JSON.parse(body.split('Required project decisions for this assignment: ')[1].split('\n')[0])
-  assert.equal(sent.decisions.length, 10)
-  assert.deepEqual(visible, [sent.goals, sent.constraints, sent.conventions, ...sent.decisions, pins[1].text])
-  assert.equal(sent.decisions[1], pins[0].text)
+  assert.deepEqual(sent.decisions, [
+    'Updated rule',
+    ...Array.from({ length: 8 }, (_, i) => 'Docs rule ' + (i + 2)),
+  ])
+  assert.equal(pins[0].text, 'Docs rule 1')
+  // The preview marks the overlapping rule in place. The prompt carries its
+  // text once, in the required section, alongside the older pin.
+  const recent = sent.decisions.toSpliced(1, 0, pins[0].text)
+  assert.deepEqual(visible, [sent.goals, sent.constraints, sent.conventions, ...recent, pins[1].text])
   const receipt = current().tasks[0].attempts.at(-1).brief
   assert.equal(receipt.revision, 2)
   assert.deepEqual(receipt.decisions[0], { id: 'd0', revision: 2 })

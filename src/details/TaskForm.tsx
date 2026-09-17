@@ -8,6 +8,7 @@ import {
   LeadPolicy,
   leadPolicy,
   useCopiedDirection,
+  useDelegationCheck,
   useManualDelegation,
 } from './LeadPolicy'
 import { DecisionChooser } from '../decision-gates'
@@ -28,7 +29,7 @@ import { PendingContinuationNote, useEditContinuation } from './ContinuationNote
 import { CommitFiles } from './MoveCheckout'
 import { ReferenceEditor, referenceError } from './Reference'
 import { useFindingPicker, useFindingStatus } from './FindingReference'
-import { prerequisiteChoices } from './prerequisites'
+import { hasDelegatedReview, prerequisiteChoices } from './prerequisites'
 import { UnsentTasks } from './UnsentTasks'
 import { useIncomingLink } from './IncomingContext'
 import { usePanel } from './context'
@@ -182,6 +183,8 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
   const repair = t?.evidence?.kind === 'check'
   const fixedReview = form.planOnly || repair
   const policy = leadPolicy(p, assigned, form, t, delegating || !!t?.parent || repair)
+  const delegatedReview = hasDelegatedReview(p.tasks, t)
+  const check = useDelegationCheck(form, policy, !t && !parent)
   const copied = useCopiedDirection(form, !p.demo && !t && !delegating && !!panel.task, assigned)
   const needsLead = form.planOnly && !assigned?.lead
   const blankGoal = !!content.title && !content.title.trim()
@@ -272,6 +275,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
       ...githubAssignment.fields,
       ...(linkedDraft && githubOwner !== undefined && { expectedGitHubOwner: githubOwner }),
       ...policy.fields,
+      ...(check?.checked && { checkAfterDelegation: true }),
       review: fixedReview || fields.has('review'),
       ...(turnCeiling != null && { turnCeiling }),
       ...(!t && form.planOnly && { planOnly: true }),
@@ -364,7 +368,10 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                 project={p.id}
                 content={content}
                 scopePending={scopePending}
-                apply={setContent}
+                apply={(next) => {
+                  if (check?.checked) check.change(false)
+                  setContent(next)
+                }}
               />
               <label className="rd-field">
                 Goal
@@ -540,7 +547,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                 </div>
               )}
               {incoming}
-              <LeadPolicy form={form} task={t} assigned={assigned} policy={policy} />
+              <LeadPolicy form={form} task={t} assigned={assigned} policy={policy} check={check} />
               {canSetCeiling && (
                 <TaskCeiling text={form.turnCeiling} change={(turnCeiling) => form.update({ turnCeiling })} />
               )}
@@ -649,14 +656,23 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                       checked={form.requireCheck}
                       onChange={(e) => form.update({ requireCheck: e.target.checked })}
                     />
-                    <span>Require a passing check before starting</span>
-                  </label>
-                  {form.requireCheck && (
-                    <span className="rd-muted">
-                      After saving, open the task or Inbox to review and run a command in the assigned agent’s
-                      clean Git checkout. Editing this task requires a fresh check.
+                    <span>
+                      {delegatedReview
+                        ? 'Require a passing check for this delegated review'
+                        : 'Require a passing check before starting'}
                     </span>
-                  )}
+                  </label>
+                  {form.requireCheck ? (
+                    <span className="rd-muted">
+                      {t?.checkWaitingForReports
+                        ? 'Once delegated work finishes, open the task or Inbox to review and run a fresh check.'
+                        : 'After saving, open the task or Inbox to review and run a command in the assigned agent’s clean Git checkout. Editing this task requires a fresh check.'}
+                    </span>
+                  ) : delegatedReview && t?.requireCheck ? (
+                    <span className="rd-warn">
+                      Saving removes the check for this review. New delegated work will still require a check.
+                    </span>
+                  ) : null}
                 </>
               )}
               {manual.preview}

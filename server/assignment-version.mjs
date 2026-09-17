@@ -30,6 +30,7 @@ export function assignmentVersion(task) {
     replySource: evidence?.kind === 'reply' ? replySourceTuple(evidence.source) : undefined,
     resultSource: task.handoff ? resultSourceTuple(task.handoff) : undefined,
     review: task.review ?? false,
+    checkAfterDelegation: task.checkAfterDelegation,
     requireCheck: task.requireCheck ?? false,
     checkGeneration: task.checkGeneration ?? null,
     parent: task.parent ?? null,

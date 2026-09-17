@@ -223,6 +223,21 @@ test('task check review, ownership races and run history', { timeout: 20_000 }, 
     },
   )
 
+  await scenario('waiting for delegated work retires an open check preview and keeps history', async () => {
+    const lead = { checkAfterDelegation: true, checkRuns: [earlier] }
+    await render(lead)
+    await request()
+    await select('before-another-delegate')
+    await render({ ...lead, checkWaitingForReports: true })
+    await page.getByText(/Waiting for delegated work to finish/).waitFor()
+    assert.equal(await run.count(), 0)
+    assert.equal(await review.count(), 0)
+    assert.match(await page.locator('.rd-body').innerText(), /lint/)
+    await render(lead)
+    await review.waitFor()
+    assert.equal(await run.count(), 0)
+  })
+
   await scenario('exact command review expires on assignment, project or generation changes', async () => {
     await request()
     await select('old-review')

@@ -7,7 +7,7 @@ import { actionReceipt, requestDigest } from './request-digest.mjs'
 import { saveDraft } from './runtime-writes.mjs'
 import { setCheckRequirement } from './checks/requirements.mjs'
 import { prunePeerGuards } from './peer-guard.mjs'
-import { schedule } from './scheduling.mjs'
+import { revisedDeps, schedule } from './scheduling.mjs'
 import { id } from './store.mjs'
 import { short } from './turn-context.mjs'
 import { stageTaskCeiling } from './usage/ceiling.mjs'
@@ -23,10 +23,23 @@ function apply(c, p, a, t, fields) {
   }
   if (t.requireCheck || a.requireCheck !== undefined)
     setCheckRequirement(p, t, a.requireCheck === undefined ? true : a.requireCheck)
+  // An interrupted lead can explicitly link child results before the
+  // normal end-of-turn path. The edit above already renews enabled checks.
+  if (
+    t.checkAfterDelegation &&
+    !t.requireCheck &&
+    p.tasks.some(
+      (child) => child.parent === t.id && !t.deps.includes(child.id) && fields.deps.includes(child.id),
+    )
+  )
+    setCheckRequirement(p, t, true)
   if (t.worker !== fields.worker) {
     delete t.moveNote
     if (t.delegationOrigin) t.delegationOrigin = { ...t.delegationOrigin, reassigned: true }
+    const prior = t.deps
     c.closeTaskIssues(p, t, 'Reassigned')
+    // Retiring a peer question may have just linked mandatory reports.
+    if (t.deps !== prior) fields.deps = revisedDeps(p, t, fields.deps)
   }
   for (const issue of p.issues)
     if (issue.task === t.id && issue.kind === 'dependency' && !issue.closed)
@@ -42,6 +55,15 @@ export function checkAssignmentReplay(a, receipt) {
   if (receipt && a.type === 'startFirstTask' && !receipt.actionRequest)
     throw new Error(
       'This request key cannot confirm the first assignment. Review the project before retrying.',
+    )
+  if (receipt && (a.checkAfterDelegation || receipt.checkAfterDelegation))
+    check(
+      a.type === 'task' &&
+        receipt.actionRequest &&
+        receipt.checkAfterDelegation === true &&
+        a.checkAfterDelegation === true &&
+        receipt.result === a.key,
+      'This request key cannot confirm the check after delegation. Review the assignment.',
     )
   if (receipt && (a.turnCeiling !== undefined || receipt.creationCeiling !== undefined)) {
     if (
@@ -151,6 +173,7 @@ export function writeAssignment(c, p, a, t, fields, request = a) {
   const op = 'action:' + a.key.trim()
   const receipt = {
     ...actionReceipt(request, t.id),
+    ...(request.checkAfterDelegation && { checkAfterDelegation: true }),
     ...(turnCeiling !== undefined && { creationCeiling: turnCeiling }),
     ...(a.delegation?.mode === 'shortlist' && { shortlistRequest: requestDigest(a) }),
     ...(t.evidence?.kind === 'check' && { repairRequest: requestDigest(a) }),

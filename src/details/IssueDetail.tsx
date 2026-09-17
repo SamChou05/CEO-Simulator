@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from 'react'
+import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight, Check, ChevronRight, Inbox, Lightbulb, Send, ShieldQuestion } from 'lucide-react'
 import { boundHandoffTask } from '../../server/handoff-evidence.mjs'
 import { unique } from '../records'
@@ -28,7 +28,23 @@ import { inboxAnswerScope, useInboxAnswerDraft } from './useInboxAnswerDraft'
 import { reviewContext, useReviewDraft } from './useReviewDraft'
 
 export function IssueDetail({ i }: { i: Issue }) {
-  const { p } = usePanel()
+  const { p, foreground } = usePanel()
+  // The issue frame survives an incoming receipt, but the keyed feedback
+  // editor does not. Never borrow a receipt from a covered or reopened frame.
+  const accepted = useRef<Issue | undefined>(undefined)
+  useLayoutEffect(() => {
+    accepted.current =
+      foreground !== false &&
+      i.kind === 'review' &&
+      i.closed === 'Accept result' &&
+      i.acceptance &&
+      unique(p.issues, i.id) === i
+        ? i
+        : undefined
+    return () => {
+      accepted.current = undefined
+    }
+  }, [foreground, i, p])
   const scope = useMemo(() => inboxAnswerScope(p, i), [p, i])
   // This hold is derived from the queue. It has no answer or resume action.
   if (i.kind === 'effort') return <EffortIssue issue={i} />
@@ -50,10 +66,12 @@ export function IssueDetail({ i }: { i: Issue }) {
       i.reviewChanges,
       i.kind === 'input' ? i.questions : undefined,
     ])
-  return <IssueBody key={key} i={i} scope={scope} />
+  return <IssueBody key={key} i={i} scope={scope} accepted={accepted} />
 }
 
-function IssueBody({ i, scope }: { i: Issue; scope: string }) {
+type IssueProps = { i: Issue; scope: string; accepted: React.RefObject<Issue | undefined> }
+
+function IssueBody({ i, scope, accepted }: IssueProps) {
   const { p, run, open, close, busy, snapshot } = usePanel()
   const draft = useInboxAnswerDraft(scope, i)
   const [checkingOrActive, setCheckingOrActive] = useState(false)
@@ -302,7 +320,13 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
               <DecisionRequirements p={p} task={t} open={open} busy={busy} />
             )}
             {review && (
-              <ReviewFeedback key={review.key} i={i} scope={review.scope} recovered={review.recovered} />
+              <ReviewFeedback
+                key={review.key}
+                i={i}
+                scope={review.scope}
+                accepted={accepted}
+                recovered={review.recovered}
+              />
             )}
           </div>
         ) : i.kind === 'dependency' ? (
@@ -420,9 +444,9 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
 
 // Reset just this editor on replacement. Keep the linked evidence and
 // decision warnings mounted so they can explain what changed.
-function ReviewFeedback({ i, scope, recovered }: { i: Issue; scope: string; recovered: boolean }) {
+function ReviewFeedback({ i, scope, accepted, recovered }: IssueProps & { recovered: boolean }) {
   const { p, busy } = usePanel()
-  const feedback = useReviewDraft(scope, i)
+  const feedback = useReviewDraft(scope, i, accepted)
   const hint = useId()
   const [reviewedReply, setReviewedReply] = useState<string>()
   const [acknowledged, setAcknowledged] = useState('')

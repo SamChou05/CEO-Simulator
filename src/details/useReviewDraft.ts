@@ -142,7 +142,24 @@ export function pruneReviewDrafts(projects: Project[]) {
   }
 }
 
-export function useReviewDraft(scope: string, i: Issue) {
+function sameAcceptance(p: Project, i: Issue, receipt?: Issue) {
+  const attempt = unique(p.tasks, i.task)?.attempts?.at(-1)
+  return (
+    !!receipt &&
+    receipt.id === i.id &&
+    receipt.at === i.at &&
+    receipt.worker === i.worker &&
+    receipt.task === i.task &&
+    receipt.turn === i.turn &&
+    receipt.result === i.result &&
+    !!attempt?.id &&
+    attempt.worker === i.worker &&
+    attempt.status === 'completed' &&
+    receipt.acceptance?.attempt === attempt.id
+  )
+}
+
+export function useReviewDraft(scope: string, i: Issue, accepted: React.RefObject<Issue | undefined>) {
   const { p, run, close, foreground, retire } = usePanel()
   const request = JSON.stringify([p.id, !!p.demo, i.id])
   const [draft, setDraft] = useState<Draft>(() => {
@@ -152,8 +169,12 @@ export function useReviewDraft(scope: string, i: Issue) {
   const [sending, setSending] = useState(() => pending.has(request))
   const current = useRef(draft)
   const visible = useRef(false)
+  const edited = useRef(false)
 
   function show(next: Draft) {
+    // Pruning a closed review clears its text, even if a newer edit
+    // arrived during the request. Keep that edit distinct from settlement.
+    if (next !== resolved) edited.current = true
     current.current = next
     setDraft(next)
   }
@@ -187,6 +208,7 @@ export function useReviewDraft(scope: string, i: Issue) {
   async function submit(choice: 'revise' | 'accept') {
     const revise = choice === 'revise'
     if (pending.has(request) || current.current !== draft || (revise && !draft.text.trim())) return
+    edited.current = false
     pending.add(request)
     notify(scope)
     try {
@@ -197,15 +219,15 @@ export function useReviewDraft(scope: string, i: Issue) {
       // A receipt can arrive after a search jump or after another edit
       // (even to identical text). Retire only the submitted revision.
       const settled = current.current === resolved
-      const unchanged = current.current === draft || settled
+      const unchanged = !edited.current
       if (drafts.get(scope)?.draft === draft) {
         forget(scope)
         notify(scope, resolved)
       } else if (current.current === draft) show(resolved)
       if (visible.current && unchanged) close()
-      // The live snapshot can replace this editor with its receipt first.
-      // Retire just that frame, never a newer panel or another project.
-      else if (settled) retire?.()
+      // Empty feedback has no cached draft for pruning to mark resolved.
+      // Match its acceptance on the original foreground frame instead.
+      else if (unchanged && (revise ? settled : sameAcceptance(p, i, accepted.current))) retire?.()
     } finally {
       if (pending.delete(request)) notify(scope)
     }

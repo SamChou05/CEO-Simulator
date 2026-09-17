@@ -1,4 +1,4 @@
-import { passingCheck } from './checks/requirements.mjs'
+import { passingCheck, setCheckRequirement } from './checks/requirements.mjs'
 import { decisionWaitReason } from './decision-gates.mjs'
 
 // Task graph rules operate on project state alone. The coordinator persists
@@ -73,15 +73,44 @@ export function isChildReview(p, t) {
 
 const unlinkedChildren = (p, t) => p.tasks.filter((x) => x.parent === t.id && !t.deps.includes(x.id))
 
-function linkReports(t, children) {
+// Each genuinely new batch needs fresh approval, including manual work
+// added during review. Replaying the same link must preserve the generation.
+function linkReports(p, t, children) {
+  if (t.checkAfterDelegation) setCheckRequirement(p, t, true)
   t.deps = [...t.deps, ...children.map((x) => x.id)]
   t.continuation = 'Review delegated results and finish. Do not re-delegate.'
+  return t.checkAfterDelegation
+}
+
+// A transfer can retire a pending question or its undelivered answer.
+// Preserve review only for a confirmed successful asking attempt. A
+// failed asking turn must retain its ordinary recovery authority.
+export function retainPeerReports(p, t) {
+  if (!t.checkAfterDelegation || !t.peer) return
+  const children = unlinkedChildren(p, t)
+  if (!children.length) return
+  const replies = new Set(
+    p.messages
+      .filter((m) => m.resume === t.id && m.to === t.worker && m.state === 'sent' && !m.dismissed)
+      .map((m) => m.replyTo),
+  )
+  const asked = p.messages.some(
+    (q) =>
+      q.kind === 'question' &&
+      q.task === t.id &&
+      q.from === t.worker &&
+      !q.dismissed &&
+      (q.state !== 'acted' || replies.has(q.id)) &&
+      q.senderAttempt &&
+      t.attempts?.some((a) => a.worker === t.worker && a.id === q.senderAttempt && a.status === 'completed'),
+  )
+  if (asked) linkReports(p, t, children)
 }
 
 export function waitForChildren(p, t) {
   const children = unlinkedChildren(p, t)
   if (!children.length) return false
-  linkReports(t, children)
+  linkReports(p, t, children)
   t.status = 'waiting'
   return true
 }
@@ -113,7 +142,7 @@ export function includeReadyReports(p, t, answer) {
     )
       return
   }
-  linkReports(t, children)
+  return linkReports(p, t, children)
 }
 
 export function schedule(p, tasks = p.tasks) {

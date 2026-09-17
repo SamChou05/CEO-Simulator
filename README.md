@@ -262,9 +262,15 @@ Review the command and any npm pre/post steps, then choose **Run**. A change to 
 
 ### Require a check before work starts
 
+For a new lead task, open **Automatic delegation** and select **Require a check before reviewing delegated work**. The lead can start immediately. If the lead delegates, Relay waits for the reports and then puts one check request in Inbox. No delegation means no extra check. This checks the lead’s checkout, so integrate any work from separate branches before running it. Relay never runs the command automatically.
+
+You can also require a check before the first turn. If you select both options, the initial check won’t count toward the review.
+
 1. Select **Require a passing check before starting** on a local assignment. Open the waiting task from Tasks or Inbox.
 2. Select **Review checks**, then choose a command from `relay.json` or an npm script in `package.json`. Inspect the checkout, revision, command and lifecycle steps. Only **Run check** starts the command. An approval expires after five minutes.
 3. The command must exit successfully in the same clean Git checkout. Other prerequisites, pauses and turn limits still apply. Open the task to inspect its check history or stop a running check. A failed, interrupted or stale check needs a fresh review.
+
+To waive the check for an existing review, edit the task and clear **Require a passing check for this delegated review**. Outstanding work still needs to finish. A new batch of delegated work will require another check.
 
 Checks require a named branch, a committed revision, no Git-visible changes, and no active Relay turns or terminals in that checkout. They run on macOS or Linux with closed input, a temporary home and a two-minute command limit. Review only commands you trust. They run with your local account’s file and network access. Ignored files, external inputs and changes made and reverted between observations fall outside the evidence. Submodules and sparse or hidden index entries are unsupported.
 
@@ -414,7 +420,7 @@ Office and Map connections show the direction and status of each exchange. Pendi
 
 In **Office**, use **All connections** to follow one agent’s messages, handoffs, delegated work and dependencies. Filter by agent, then switch between **Open** and **Acted on**. Choose a connection for its underlying receipt or task. With an agent selected, **Trace in Office** keeps those connections highlighted on the floor. Reopen the filtered list from the trace bar or press Escape to finish. Expand **Wait chain** to follow an outstanding prerequisite or child assignment through the team. A separate link opens any associated decision. When a mission is selected, **Mission connections** keeps the same controls scoped to that run.
 
-**Project brief** saves each revision of goals, constraints and conventions. When another tab updates the brief, compare your edits before saving. Unpublished edits stay in this tab until reload. **Run history → Project brief at dispatch** shows the brief and up to ten recent decisions included when Relay prepared the turn. Later edits and withdrawals leave that record intact. Required decisions are listed separately.
+**Project brief** saves each revision of goals, constraints and conventions. When another tab updates the brief, compare your edits before saving. Unpublished edits stay in this tab until reload. **Run history → Project brief at dispatch** shows the brief and up to ten recent decisions included when Relay prepared the turn. Later edits and withdrawals leave that record intact. Required decisions are listed separately. When a recent decision is also required, Relay sends its text once with the exact required version. Both records stay visible in history.
 
 A worker can save a finding with a suggested rule using `relay_note`. The finding is shared immediately. Relay keeps the proposed wording out of other agents’ instructions, team summaries and searches. Codex retains the original tool arguments even after a suggestion is declined. Relay blocks forks that would copy those arguments. Choose a reply before the suggestion or start a new agent.
 

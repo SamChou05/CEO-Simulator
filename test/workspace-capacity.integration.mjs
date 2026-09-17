@@ -15,10 +15,14 @@ test(
   async (t) => {
     const first = Promise.withResolvers()
     const second = Promise.withResolvers()
-    const { c, root, requests } = await isolated(t, async (_, n) => {
+    // Matched threads need identical answers in their follow-up histories.
+    const answers = new Map()
+    const { c, root, requests } = await isolated(t, async (body, n) => {
       if (n === 1) await first.promise
       if (n === 2) await second.promise
-      return 'Complete ' + n
+      const title = body.input.findLast((item) => item.role === 'user').content.at(-1).text
+      if (!answers.has(title)) answers.set(title, 'Complete ' + n)
+      return answers.get(title)
     })
     const db = new Store(':memory:')
     t.after(() => db.close())
@@ -80,5 +84,21 @@ test(
     assert.equal(metrics.unnecessaryRequests, 0)
     assert.ok(metrics.contextBytes > 0)
     assert.equal(metrics.comparison.direct.contextBytes, 0)
+    assert.equal(metrics.requests, assignments.length)
+    assert.equal(requests.length, metrics.requests + 3)
+    const { followUp } = metrics.comparison
+    assert.equal(followUp.direct.contextBytes, 0)
+    assert.ok(followUp.relay.history.contextBytes > 0)
+    assert.ok(followUp.relay.added.contextBytes > 0)
+    assert.equal(followUp.relay.history.contextBytes, metrics.comparison.relay.contextBytes)
+    assert.ok(followUp.repeatedBodyLineBytes <= followUp.bodyLineBytes)
+    for (const delta of [
+      metrics.comparison.delta,
+      followUp.delta,
+      followUp.delta.history,
+      followUp.delta.added,
+    ])
+      assert.equal(delta.inputBytes, delta.wrappedJsonBytes + delta.remainingInputBytes)
+    assert.equal(relay.snapshot().workspaceCapacity.occupied, 0)
   },
 )
