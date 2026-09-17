@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { Coordinator } from '../server/coordinator.mjs'
 import { Store, id } from '../server/store.mjs'
+import { capacityBaseline } from './helpers/capacity-baseline.mjs'
 import { isolated, until } from './helpers/codex-loopback.mjs'
 
 test(
@@ -21,7 +22,8 @@ test(
     })
     const db = new Store(':memory:')
     t.after(() => db.close())
-    const relay = new Coordinator(db, c)
+    let baseline
+    const relay = new Coordinator(db, c, () => baseline?.observe())
     const act = (type, data) => relay.action({ type, key: id(), ...data })
     const assignments = []
     for (const [name, count] of [
@@ -43,6 +45,7 @@ test(
     const cap = (limit, expectedRevision) => act('workspaceCapacity', { limit, expectedRevision })
     try {
       await cap(1, 0)
+      baseline = capacityBaseline(relay, c, assignments, requests)
       for (const a of assignments) await act('task', a)
       await until(() => requests.length === 1, 'first reserved turn')
       assert.equal(ready().length, 9)
@@ -69,5 +72,13 @@ test(
     assert.ok(tasks().every((t) => t.attempts.length === 1 && t.attempts[0].turn))
     assert.equal(ready().length, 0)
     assert.equal(relay.snapshot().workspaceCapacity.occupied, 0)
+
+    const metrics = await baseline.report()
+    t.diagnostic('relay-capacity ' + JSON.stringify(metrics))
+    assert.equal(metrics.turns, assignments.length)
+    assert.equal(metrics.duplicateStarts, 0)
+    assert.equal(metrics.unnecessaryRequests, 0)
+    assert.ok(metrics.contextBytes > 0)
+    assert.equal(metrics.comparison.direct.contextBytes, 0)
   },
 )

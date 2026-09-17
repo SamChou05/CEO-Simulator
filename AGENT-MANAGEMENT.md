@@ -4,6 +4,13 @@
 
 This checklist turns the [roadmap](ROADMAP.md) and the Turnstone and Grok Bot research into proposed work. Prioritize the [end-to-end trial](#end-to-end-trial), direct peer communication, reuse of saved context after restart and a responsive ten-agent workspace. Continue **1 and 2** alongside those trials. When closing an item, link the test or trial that demonstrates the pass condition. Label simulated and live results separately.
 
+## P0 · Core coordination
+
+- [x] **Run one goal through review.** The [scripted CLI trial](test/goal-review.integration.mjs) checks parallel delegation, a single blocker, restart at the check gate, the verified revision and one accepted result. The check currently requires editing the waiting assignment.
+- [x] **Use saved context and ask the right peer.** The [installed CLI with scripted responses](test/context-reuse.integration.mjs) computes the result from a saved decision after restart and a fresh peer answer. A deferred finding starts no extra turn.
+- [x] **Repeat the ten-agent baseline.** Run `npm run trial:core` to measure [dispatch and context overhead](test/workspace-capacity.integration.mjs) alongside [offline browser interactions](test/overview-baseline.mjs). The [Overview regression](test/overview-return-browser.test.mjs) covers event rollover and unnecessary history reads.
+- [ ] **Validate with a human operator.** Repeat the [substantial project trial](PRODUCT.md#first-substantial-trial) against the same work in plain Codex. Record time to the key decision, defects, extra interruptions and inference usage. The [scripted baseline](PRODUCT.md#coordination-and-responsiveness-baseline) cannot measure these.
+
 ## P0 · Keep work moving across accounts
 
 [Turnstone’s provider preferences](https://myturnstone.ai/changelog/0.8.7) and [account continuity](https://www.ycombinator.com/companies/turnstone) are useful benchmarks.

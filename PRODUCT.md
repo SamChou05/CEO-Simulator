@@ -39,6 +39,26 @@ Use a disposable project with a feature spanning an interface, implementation an
 
 Count manual relays, missed blockers, unnecessary escalations and duplicate starts. Target zero manual relays and duplicate starts. Use the results to prioritize better integration evidence, grouped decisions or a concise summary of changes since the last visit.
 
+## Coordination and responsiveness baseline
+
+Run `npm run trial:core` with Codex, Git and Playwright Chromium installed. It runs four scenarios sequentially and prints JSON diagnostics. The CLI trials use disposable projects and scripted responses over loopback. The browser trial runs the production frontend against a local coordinator with simulated turns. No live model credits are needed.
+
+One local run on December 12, 2026 recorded the following observations. Timing varies with machine load. The tests assert correct routing and outcomes without imposing timing cutoffs.
+
+| Scenario | Observation |
+| --- | --- |
+| [One goal through acceptance](test/goal-review.integration.mjs) | Two delegates overlapped for 172 ms. One developer answer, zero relays, four starts and four usage charges. The lead waited for a reviewed check. The check, final attempt and acceptance referenced the same Git revision after a restart. |
+| [Use prior decisions after restart](test/context-reuse.integration.mjs) | A fresh thread computed the correct export layout from a saved decision and a direct peer answer. One deferred finding, zero repeated questions, zero manual forwards and zero extra starts. Four turns made ten scripted model requests. |
+| [Ten workers across three repositories](test/workspace-capacity.integration.mjs) | Ten assignments used ten starts and ten requests. While runnable work waited, the configured capacity was full for 1,379 ms and spare capacity went unused for 1.75 ms. These are elapsed intervals across the workspace. |
+| [Overview under load](test/overview-baseline.mjs) | Chromium received 20 updates per second with six active agents. Overview displayed the highest-impact blocker in 53 ms. Programmatic acceptance updated the queue in 231 ms from opening Overview. Three requests for attention became two, and exactly one downstream task started. |
+| [Interaction latency](test/overview-baseline.mjs) | At 1440 × 940, 30 project switches measured 14.6 ms median and 15.3 ms at the 95th percentile. Across 30 Quick Open inputs those values were 11.5 and 12.6 ms. Timing ends at the first matching animation frame. |
+
+The capacity trial also ran the same first assignment in a fresh direct Codex thread with the same checkout, model, reasoning and CLI policies. Serialized input took 14,928 UTF-8 bytes with Relay and 11,052 directly. Tool definitions took an additional 11,858 and 5,710 bytes respectively. Across all ten Relay turns, the developer context accounted for 27,832 of 146,322 input bytes. Scripted usage counters cannot estimate real tokens, prompt caching or cost.
+
+The first run exposed an unnecessary assignment edit before checking delegated results and an occasional extra dismissal after accepting a review. Opening Overview also fetched all three project archives. [Overview now reads the snapshot](test/overview-return-browser.test.mjs), reducing those archive requests to zero in the same scenario. An open event stays readable as the window advances.
+
+For the human comparison, give the same developer equivalent tasks and checkouts with and without Relay. Record the first correct blocker selection and decision time, manual forwards, avoidable interruptions, revisions requested, defects found after acceptance and actual usage. The under-one-minute target applies to this human trial. The scripted run measures UI response, message delivery and evidence handling.
+
 ## Automated coordination trial
 
 Run `node --test test/cross-project.integration.mjs` to repeat the [two-repository scenario](test/cross-project.integration.mjs). It uses a temporary Codex home, the installed Codex CLI, local Git repositories, SQLite and scripted responses from a loopback server. With Chromium installed, it also opens the real Overview interface in an offline browser and connects the review action directly to the coordinator.
