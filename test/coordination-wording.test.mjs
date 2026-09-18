@@ -21,19 +21,20 @@ test('keep the coordination tools available within the shared schema budget', ()
   ])
 })
 
-test('solo follow-ups repeat concise coordination rules and keep current ownership', () => {
+test('file-scoped follow-ups repeat concise coordination rules and keep current ownership', () => {
   const p = makeProject('API', '/fixture', 'main')
   const w = { id: 'a', name: 'API1', role: 'Engineer' }
   p.workers.push(w)
   const dispatch = (id, title) => {
-    const task = { id, worker: w.id, title, status: 'working', expected: 'Verified' }
+    const task = { id, worker: w.id, title, status: 'working', expected: 'Verified', files: 'api.ts' }
     p.tasks = [task]
-    w.run = { key: 'attempt-' + id }
+    w.run = { key: 'attempt-' + id, task: id }
     return groupText(turnEntries(p, w, task, [], turnContext(p, w, task, [])))
   }
   const initial = dispatch('first', 'Assignment API1')
   const next = dispatch('second', 'Verify the API1 result.')
   assert.match(next, /Team and file ownership: .*Verify the API1 result/)
+  assert.match(next, /Team and file ownership: .*"files":"api.ts"/)
   assert.doesNotMatch(next, /Assignment API1/)
   // Match capacityBaseline's repeatedBodyLineBytes, excluding line separators.
   const prior = new Set(initial.split('\n'))

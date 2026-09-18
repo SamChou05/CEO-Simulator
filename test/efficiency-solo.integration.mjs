@@ -9,7 +9,7 @@ import { input, options } from '../server/codex.mjs'
 import { Coordinator } from '../server/coordinator.mjs'
 import { Store, id } from '../server/store.mjs'
 import { isolated, tool, until } from './helpers/codex-loopback.mjs'
-import { activeMarker } from './helpers/context-groups.mjs'
+import { activeMarker, providerGroup } from './helpers/context-groups.mjs'
 import { coordinationUsage, perVerified } from './helpers/coordination-usage.mjs'
 
 const days = 8
@@ -46,6 +46,32 @@ function accept(text, day) {
   assert.deepEqual(JSON.parse(text), { café: series + 6 * day, tea: 3 * series })
 }
 
+// A native request can include earlier context again as conversation history.
+// Count the bytes actually carried each time, including those earlier copies.
+function contextBytes(requests) {
+  let markers = 0
+  let bodies = 0
+  let firstBody
+  for (const { input } of requests) {
+    const parts = input
+      .filter((item) => item.role === 'developer')
+      .flatMap((item) => item.content.map((part) => part.text))
+    for (const part of parts) {
+      if (part.startsWith('<relayActive>')) markers += Buffer.byteLength(part)
+      if (part.startsWith('<relayBody')) bodies += Buffer.byteLength(part)
+    }
+    if (!markers) continue
+    const current = activeMarker(input).groups.relayBody
+    // This fixture changes the user task, never the worker's scope or authority.
+    firstBody ??= current
+    assert.deepEqual(current, firstBody)
+    const body = providerGroup(parts, 'relayBody', current)
+    assert.match(body, /Inventory analyst/)
+    assert.doesNotMatch(body, /Reconcile batch-/)
+  }
+  return { markers, bodies }
+}
+
 function report(rows, events) {
   const { turns, reportedTurns, invalidEvents, complete, tokens, byTurn } = coordinationUsage(events, {
     provenance: 'scripted',
@@ -78,6 +104,7 @@ function report(rows, events) {
     providerRequests: requests.length,
     inputBytes,
     toolBytes,
+    contextTextBytes: contextBytes(requests),
     perVerified: perVerified(rows.length, requests.length, inputBytes, toolBytes, tokens),
     reportedTurns,
     tokens,

@@ -231,6 +231,9 @@ test('mission summary is opt-in, keyboard accessible and exports only the exact 
   await render(changed)
   assert.ok(await button('Refresh preview').isDisabled())
   await page.evaluate(() => window.rejectCopy())
+  // React enables Refresh after the clipboard promise settles. Until then
+  // Tab correctly cycles through the single enabled Close button.
+  await dialog.getByRole('button', { name: 'Refresh preview', exact: true, disabled: false }).waitFor()
   await press(button('Refresh preview'))
   assert.doesNotMatch(await preview.inputValue(), /Ada|Ben|private/i)
   await press(button('Close summary'))

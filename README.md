@@ -517,7 +517,7 @@ Relay uses the [Codex App Server](https://developers.openai.com/codex/app-server
 
 ## Verify
 
-`npm run trial:efficiency` compares [completed tasks and request sizes](PRODUCT.md#efficiency-per-correct-result) against direct Codex. Run it with the installed CLI. The trials use a local scripted endpoint. They count helper work and native tool calls. Actual tokens and cost remain unknown. For small tasks, start with one agent. Under **Automatic delegation**, choose **Off** to keep a lead working solo.
+`npm run trial:efficiency` compares [completed tasks and request sizes](PRODUCT.md#efficiency-per-correct-result) against direct Codex. Run it with the installed CLI. The trials use a local scripted endpoint. They count helper work and native tool calls. The same subtotal task runs in direct Codex, solo Relay and Relay with two helpers. Actual tokens and cost remain unknown. For small tasks, start with one agent. On simple solo assignments, Relay keeps the exact goal in the message and lets Codex reuse unchanged instructions. File scopes and team assignments keep the full ownership list. Under **Automatic delegation**, choose **Off** to keep a lead working solo.
 
 `npm run trial:core` repeats the [coordination and responsiveness baseline](PRODUCT.md#coordination-and-responsiveness-baseline). It uses the installed Codex CLI with scripted responses, disposable Git repositories and local Chromium. The payment repair scenario uses simulated accounts, real Git checkouts and a local test command. It records the original failure, a reviewed transfer and the final revision. Each of the five scenarios prints JSON alongside its test results. Run this separately from busy test suites for comparable timing.
 
