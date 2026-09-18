@@ -26,3 +26,38 @@
 .rd .rd-result-preview > p:last-child:not(:only-child) {
   display: none;
 }
+
+/* Keep the evidence and the single feedback editor together. Expanding
+   downstream work needn't displace either when both columns fit. */
+@media (min-width: 880px) {
+  .panel-issue .modal:has(.rd-result-layout > :nth-child(2)) {
+    width: min(880px, 94vw);
+  }
+  .rd .rd-result-layout:has(> :nth-child(2)) {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    gap: 20px;
+    align-items: start;
+  }
+  .rd .rd-result-jump {
+    display: none;
+  }
+}
+.rd .rd-result-main {
+  scroll-margin-top: 86px;
+}
+.rd .rd-result-main:focus-visible {
+  outline: 2px solid var(--rd-accent);
+  outline-offset: 4px;
+  border-radius: 10px;
+}
+@media (max-width: 879px) {
+  .rd .rd-result-jump {
+    min-height: 36px;
+  }
+}
+@media (max-width: 410px) {
+  .rd .rd-head:has(.rd-result-jump) .rd-symbol {
+    display: none;
+  }
+}

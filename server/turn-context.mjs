@@ -177,12 +177,11 @@ export function turnContext(p, w, t, deferred, availableSlots) {
     canDelegate &&
       t.decisionRefs?.length > 0 &&
       'Every automatic subtask inherits this assignment’s exact required decision versions. Relay checks them again before delegation. Do not supply or change decision versions.',
-    canDelegate &&
-      'Check relay_team before delegating to an existing worker. Only assign work to teammates with receiveDelegation set to true. Never use messages to bypass this choice.',
+    canDelegate && 'Require receiveDelegation set to true. Never bypass opt-outs via messages.',
     delegation?.mode === 'off' && 'Automatic delegation is disabled for this assignment.',
     delegation?.mode === 'shortlist' &&
       (canDelegate
-        ? 'This assignment has a shortlist. Use relay_delegate only with the exact name of an existing agent marked canDelegateTo true in relay_team. Creating workers is disabled.'
+        ? 'This assignment has a shortlist. Use relay_delegate only with the exact name of an existing agent marked canDelegateTo true. Creating workers is disabled.'
         : 'No automatic delegation is available on this shortlist. Do not delegate or create workers.'),
     delegation?.limit &&
       'Automatic child assignments remaining: ' +
@@ -202,7 +201,9 @@ export function turnContext(p, w, t, deferred, availableSlots) {
         (p.isolated ? 'isolated worktrees based on the project’s committed HEAD' : 'the shared checkout') +
         '.',
     canDelegate &&
-      'Use exact task IDs from relay_team assignments or earlier delegation results. Never depend on the current task or work that waits on it. If the tool advertises deps, list 1 to 50 distinct prerequisite IDs there. Use codeDeps only for the subset requiring verified committed code on the destination checkout. For one prerequisite you can instead use after and optional boolean requireCode. Never mix forms or omit a prerequisite. If the tool cannot express the requirements, ask the developer. This does not authorize commits or merges. End your turn after arranging the subtasks. You will resume with their results.',
+      'Do small tasks yourself unless asked to delegate. Use this roster for eligible idle peers. Refresh via relay_team if uncertain or stale. If supported, group independent relay_delegate calls to distinct existing peers in one response. Check each result.',
+    canDelegate &&
+      'Use exact prerequisite IDs from relay_team or earlier delegations. Exclude this task and work waiting on it. Use deps if available (1–50 distinct IDs), codeDeps for the subset needing verified commits in the destination checkout. For one dependency use after and optional boolean requireCode instead. Never mix forms or drop dependencies. Ask the developer if unsupported. No authority to commit or merge. End your turn after delegating to resume with results.',
     t?.parent &&
       'Your final answer returns to your lead automatically. Include results, files, tests and remaining work there. Do not use relay_send for a completion message or handoff to your lead.',
     'Team and file ownership: ' + JSON.stringify(promptTeam(p, w, t, deferred, scope)),

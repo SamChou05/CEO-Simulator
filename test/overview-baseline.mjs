@@ -44,6 +44,20 @@ async function time(page, control, selector, expected = '', input) {
   return page.evaluate(() => window.sample)
 }
 
+// Check the visible part of the dialog before Playwright can scroll a target into view.
+function inReview(el) {
+  const rect = el.getBoundingClientRect()
+  const modal = el.closest('.modal')
+  const bounds = modal.getBoundingClientRect()
+  return (
+    rect.height > 0 &&
+    rect.top >= modal.querySelector('.rd-head').getBoundingClientRect().bottom &&
+    rect.bottom <= Math.min(bounds.bottom, window.innerHeight) &&
+    rect.left >= bounds.left &&
+    rect.right <= bounds.right
+  )
+}
+
 async function counts(page) {
   return page.evaluate(() => {
     const total = (label) =>
@@ -87,6 +101,10 @@ test('offline Overview coordination and interaction baseline', async (t) => {
       el.getBoundingClientRect().bottom >
       Math.min(window.innerHeight, el.closest('.modal').getBoundingClientRect().bottom),
   )
+  assert.equal(offscreen, false)
+  assert.ok(await approve.evaluate(inReview))
+  assert.ok(await dialog.getByRole('region', { name: 'Result comparison' }).evaluate(inReview))
+  assert.equal(await dialog.evaluate((el) => el.scrollTop), 0)
   const saved = page.waitForResponse((r) => r.url().endsWith('/api/state'))
   const acted = await time(page, approve, '.ov-actions[aria-label="Needs you"] h2 span', '2')
   assert.ok((await saved).ok())
@@ -197,4 +215,57 @@ test('offline Overview coordination and interaction baseline', async (t) => {
   }
   assert.equal(metrics.historyRequests, 0)
   t.diagnostic('relay-overview ' + JSON.stringify(metrics))
+})
+
+test('phone review reaches evidence before controls without accepting or losing focus', async (t) => {
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const page = await browser.newPage({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    offline: true,
+    serviceWorkers: 'block',
+  })
+  const { api, actions, errors } = await workspace(t, page, period)
+  await page.getByTitle('Show sidebar').tap()
+  await page.getByRole('button', { name: 'Overview', exact: true }).tap()
+  await page.getByRole('region', { name: 'Needs you' }).locator('.ov-main').first().tap()
+  const dialog = page.getByRole('dialog')
+  const jump = dialog.getByRole('button', { name: 'Go to result evidence' })
+  const comparison = dialog.getByRole('region', { name: 'Result comparison' })
+  const accept = dialog.getByRole('button', { name: 'Accept result' })
+  await dialog.getByText(/3 downstream tasks/).tap()
+  await dialog.getByRole('button', { name: /Implement expiry checks/ }).waitFor()
+  assert.equal(await dialog.evaluate((el) => el.scrollTop), 0)
+  await jump.press('Enter')
+  assert.ok(await comparison.evaluate(inReview))
+  assert.ok(await accept.evaluate(inReview))
+  await page.waitForFunction(
+    (n) => window.framesReceived > n + 1,
+    await page.evaluate(() => window.framesReceived),
+  )
+  assert.ok(
+    await dialog
+      .getByRole('group', { name: 'Result evidence and feedback' })
+      .evaluate((el) => el === document.activeElement),
+  )
+  await page.keyboard.press('Tab')
+  assert.ok(
+    await dialog.getByRole('button', { name: 'Open task' }).evaluate((el) => el === document.activeElement),
+  )
+  // A long report must start at its evidence, even when acceptance cannot fit.
+  await page.setViewportSize({ width: 320, height: 667 })
+  await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'))
+  const issue = api.issues[0]
+  issue.result += '\n\n' + 'Inspect the observed timestamps. '.repeat(48)
+  api.tasks.find((task) => task.id === issue.task).result = issue.result
+  await comparison.getByText(/Inspect the observed timestamps/).waitFor()
+  await jump.tap()
+  assert.ok(await comparison.getByText('Expected outcome').evaluate(inReview))
+  assert.ok(await comparison.getByText('Worker report').evaluate(inReview))
+  assert.equal(await accept.evaluate(inReview), false)
+  assert.ok(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+  assert.equal(await accept.count(), 1)
+  assert.deepEqual(actions, [])
+  assert.deepEqual(errors, [])
 })

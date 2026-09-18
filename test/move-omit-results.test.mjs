@@ -179,7 +179,12 @@ test('omissions survive a queued restart and bind to one submission, with all sc
   const req = f.request(['beta', 'zeta'])
   await f.act('reassign', req)
   f = f.restart()
-  const note = { attempt: 'source', worker: 'B', omitResults: ['zeta', 'beta'] }
+  const note = {
+    attempt: 'source',
+    worker: 'B',
+    omitResults: ['zeta', 'beta'],
+    atMove: { revision: 1, decisions: [] },
+  }
   assert.deepEqual(f.task.moveNote, note)
   assert.equal(await f.act('reassign', req), f.task.id)
   await assert.rejects(
@@ -309,14 +314,23 @@ test('same-owner edits retire removed IDs and an owner change never transfers a 
 
 for (const text of [true, false]) {
   test(
-    'removing the last selected prerequisite keeps only authored fields (note text ' + text + ')',
+    'removing the last selected prerequisite keeps a receipt only with remaining content (note text ' +
+      text +
+      ')',
     async (t) => {
       const f = fixture(t)
       const request = f.request(['alpha'])
       if (text) request.moveNote.caution = 'Check the logs'
       await f.act('reassign', request)
       await f.act('editTask', { id: f.task.id, title: f.task.title, worker: 'B', deps: ['beta'] })
-      const expected = text ? { worker: 'B', attempt: 'source', caution: 'Check the logs' } : undefined
+      const expected = text
+        ? {
+            worker: 'B',
+            attempt: 'source',
+            caution: 'Check the logs',
+            atMove: { revision: 1, decisions: [] },
+          }
+        : undefined
       assert.deepEqual(f.restart().task.moveNote, expected)
     },
   )

@@ -35,16 +35,21 @@ export function handleCodexEvent(c, packet) {
     (method === 'thread/settings/updated' || method === 'item/completed')
   )
     guardPlanning(c, p, w, [packet])
-  if (!w?.run?.turn || w.run.finishing) return
+  if (!w?.run?.turn) return
   const r = w.run
   if ((q.turnId && r.turn !== q.turnId) || (q.turn?.id && r.turn !== q.turn.id)) return
+  // Checkout preparation can settle while finish() awaits its own checkout
+  // observation. The pool has already retired this individual request ID.
+  if (method === 'serverRequest/resolved') {
+    for (const ticket of c.pendingTools.values())
+      if (ticket.run === r && ticket.requests.delete(q.requestId)) return
+  }
+  if (r.finishing) return
   if (method === 'item/fileChange/patchUpdated') {
     if (q.turnId === r.turn) updatePatch(c, p, w, q.itemId, q.changes)
     return
   }
   if (method === 'serverRequest/resolved') {
-    for (const ticket of c.pendingTools.values())
-      if (ticket.run === r && ticket.requests.delete(q.requestId)) return
     const live = c.requests.get(q.requestId)
     if (!live || live.w !== w || live.run !== r || live.turn !== r.turn) return
     c.requests.delete(q.requestId)

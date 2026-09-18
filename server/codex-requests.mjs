@@ -32,8 +32,17 @@ function validQuestions(questions) {
 
 export async function handleCodexRequest(c, { method, id: request, params: q }) {
   const { p, w } = c.find(q?.threadId)
-  const respond = (result) => c.client.answer(request, result)
-  const reject = (message) => c.client.send({ id: request, error: { code: -32601, message } })
+  // The pipe can close before the offline notification. Losing a delegation
+  // reply doesn't roll back its durable child or authorize another dispatch.
+  const deliver = (write) => {
+    try {
+      return write()
+    } catch (error) {
+      if (method !== 'item/tool/call' || error?.message !== 'Codex is offline') throw error
+    }
+  }
+  const respond = (result, id = request) => deliver(() => c.client.answer(id, result))
+  const reject = (message) => deliver(() => c.client.send({ id: request, error: { code: -32601, message } }))
   if (c.requests.has(request)) return
   if (method === 'mcpServer/elicitation/request')
     return respond({ action: 'decline', content: null, _meta: null })
@@ -62,7 +71,7 @@ export async function handleCodexRequest(c, { method, id: request, params: q }) 
       return respond(toolResult('Another peer command already used this call ID.', false))
     if (q.tool === 'relay_delegate') {
       if (reviewing(p, w)) return respond(toolResult(reviewDenied, false))
-      return requestDelegation(c, p, w, q, request)
+      return requestDelegation(c, p, w, q, request, respond)
     }
     return requestContext(c, p, w, q, request)
   }

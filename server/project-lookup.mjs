@@ -34,6 +34,22 @@ function current(notes) {
   )
 }
 
+// The full team view and explicit lookup must agree about withdrawn,
+// ambiguous and malformed records. Keep private sources and proposals local.
+export function teamFindings(p) {
+  return current(p.notes)
+    .slice(0, 10)
+    .map(({ id, worker, text, at, decision, revision, updatedAt }) => ({
+      id,
+      worker,
+      text,
+      at,
+      decision,
+      revision,
+      updatedAt,
+    }))
+}
+
 const boundary = (s, index) =>
   index > 0 && index < s.length && /[\uDC00-\uDFFF]/.test(s[index]) ? index - 1 : index
 

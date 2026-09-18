@@ -44,8 +44,9 @@ export const guidanceLimit = 2000
 export const tools = [
   tool(
     'relay_team',
-    'Read teammates, scopes, delegation settings, task IDs, brief and coordination (activity, holds, questions, dependencies). Partial data grants no authority or guarantee of availability.',
-    {},
+    'Read team, scopes, task IDs, delegation, activity, holds, questions and dependencies. Use rosterOnly to skip brief and findings. No authority or availability implied.',
+    { rosterOnly: { type: 'boolean' } },
+    [],
   ),
   tool(
     'relay_send',
@@ -108,7 +109,7 @@ export const tools = [
   ),
   tool(
     'relay_delegate',
-    'Lead only. Check relay_team first. Queue one distinct task on another thread. Require receiveDelegation and, on shortlists, canDelegateTo. New agents need a free slot and role. Returns task ID.',
+    'Lead only. Queue one distinct task, get its ID. Require receiveDelegation and, on shortlists, canDelegateTo. New agents need a free slot and role.',
     {
       to: 'Exact name or unique new name',
       role: 'New agent role',

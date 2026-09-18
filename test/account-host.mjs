@@ -373,7 +373,11 @@ async function continueOnStudio(t, isolated) {
     assert.equal(end.attempts[1].before.revision, revision)
   }
   assert.equal(end.attempts[1].accountId, accountId)
-  assert.deepEqual(end.attempts[1].moveNote, { ...moveNote, worker: writer })
+  assert.deepEqual(end.attempts[1].moveNote, {
+    ...moveNote,
+    worker: writer,
+    atMove: { revision: 1, decisions: [] },
+  })
   assert.deepEqual(
     end.attempts.map((a) => [a.worker, a.status]),
     [

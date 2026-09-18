@@ -35,9 +35,8 @@ function priorChild(p, parent, response, args) {
 
 // Only isolated delegation can outlive the request that began it. A retry
 // shares preparation only with the same operation on the same active run.
-export async function requestDelegation(c, p, w, q, request) {
+export async function requestDelegation(c, p, w, q, request, reply) {
   const run = w.run
-  const reply = (result) => c.client.answer(request, result)
   const denied = (why) => reply(toolResult(why, false))
   if (!turnLead(w) || !run.task || !q.callId)
     return denied('Only a lead authorized for this turn can delegate work.')
@@ -84,7 +83,7 @@ export async function requestDelegation(c, p, w, q, request) {
   // Prefer a committed receipt if notification failed after the write.
   if (w.run !== run) return
   const response = p.calls[op]?.response ?? failure
-  for (const recipient of ticket.requests) c.client.answer(recipient, response)
+  for (const recipient of ticket.requests) reply(response, recipient)
 }
 
 // Registration, child assignment, activity and retry receipt form one write.

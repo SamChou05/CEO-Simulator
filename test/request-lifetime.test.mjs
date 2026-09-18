@@ -122,6 +122,41 @@ test('resolution without turnId is ordered behind the request while turn/start i
   assert.deepEqual(f.errors, [])
 })
 
+test('retired tool calls buffered before the start reply do not publish notes, forward messages or wake peers', async (t) => {
+  const f = fixture(t)
+  const gate = Promise.withResolvers()
+  const rpc = f.client.rpc
+  f.client.rpc = (method, params) => {
+    if (method !== 'turn/start') return rpc(method, params)
+    f.starts.push(params)
+    return gate.promise
+  }
+  const { p, w, task } = await f.worker('A')
+  await f.act(p, 'worker', { name: 'B', role: 'Reviewer' })
+  const calls = [
+    { tool: 'relay_note', arguments: { text: 'Superseded guidance' } },
+    { tool: 'relay_send', arguments: { to: 'B', kind: 'question', text: 'Please investigate' } },
+    { tool: 'relay_team', arguments: { rosterOnly: true } },
+    decision,
+  ]
+  for (const [key, call] of calls.entries()) {
+    f.request(w, key, 'item/tool/call', { turnId: 'soon', callId: id(), ...call })
+    f.resolved(w, key)
+  }
+  f.request(w, 0, 'item/tool/call', { turnId: 'soon', callId: id(), tool: 'relay_team', arguments: {} })
+  gate.resolve({ turn: { id: 'soon' } })
+  await flush()
+  assert.equal(task.status, 'working')
+  assert.equal(p.notes.length + p.messages.length + p.issues.length, 0)
+  assert.equal(f.starts.length, 1)
+  assert.deepEqual(
+    f.answers.map((row) => row.key),
+    [0],
+  )
+  assert.equal(JSON.parse(f.answers[0].result.contentItems[0].text).team.length, 2)
+  assert.deepEqual(f.errors, [])
+})
+
 test('turn completion expires every outstanding request before asynchronous checkout observation', async (t) => {
   const f = fixture(t)
   const { p, w, task } = await f.worker('A')

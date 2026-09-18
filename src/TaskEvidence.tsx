@@ -6,6 +6,7 @@ import { unique } from './records'
 import { attemptCheck } from './checks/attemptCheck'
 import { decisionById, textAt } from './details/decisionHistory'
 import { BriefReceipt } from './details/BriefReceipt'
+import { compareBrief, MoveBriefAudit } from './details/MoveBriefAudit'
 import { AttemptMeter } from './details/AttemptMeter'
 import { AttemptCommands } from './details/AttemptCommands'
 import type { Attempt, DetailProps, Revision, Worker } from './types'
@@ -58,12 +59,16 @@ type Props = Pick<DetailProps, 'p' | 'open'> & { attempts?: Attempt[]; commandTa
 function moveSource(p: Props['p'], attempt: Attempt) {
   const note = attempt.moveNote
   if (!note?.attempt || !note.worker || note.worker !== attempt.worker) return
-  const history = p.tasks.find((task) => task.attempts?.includes(attempt))?.attempts
-  if (!history) return
+  const task = p.tasks.find((task) => task.attempts?.includes(attempt))
+  const history = task?.attempts
+  if (!task || !history) return
   const runs = [...p.tasks, ...(p.messages ?? [])].flatMap((row) => row.attempts ?? [])
+  // Native turn IDs can repeat across profiles. Both ends of this link
+  // are Relay attempt IDs, so only those IDs must be unique here.
   const source = unique(runs, note.attempt)
   if (
     !source ||
+    unique(p.tasks, task.id) !== task ||
     unique(runs, attempt.id) !== attempt ||
     !history.slice(0, history.indexOf(attempt)).includes(source) ||
     !['failed', 'interrupted'].includes(source.status) ||
@@ -72,7 +77,8 @@ function moveSource(p: Props['p'], attempt: Attempt) {
     !timestamp(attempt.startedAt) ||
     !timestamp(source.startedAt) ||
     source.startedAt > attempt.startedAt ||
-    (source.endedAt != null && (source.endedAt < source.startedAt || source.endedAt > attempt.startedAt))
+    (source.endedAt !== undefined &&
+      (!timestamp(source.endedAt) || source.endedAt < source.startedAt || source.endedAt > attempt.startedAt))
   )
     return
   return source
@@ -90,13 +96,22 @@ function omittedIds(ids?: string[]) {
   return ids
 }
 
-function MoveReceipt({ p, attempt }: Pick<Props, 'p'> & { attempt: Attempt }) {
+function MoveReceipt({ p, open, attempt }: Pick<Props, 'p' | 'open'> & { attempt: Attempt }) {
   const note = attempt.moveNote
   if (!note) return null
   const source = moveSource(p, attempt)
   const owner = source && unique(p.workers, source.worker)
   const destination = note.worker && note.worker === attempt.worker
   const confirmed = destination && typeof attempt.turn === 'string' && attempt.turn.trim()
+  const audit =
+    note.atMove !== undefined &&
+    confirmed &&
+    source &&
+    owner &&
+    unique(p.workers, attempt.worker) &&
+    [source.id, source.worker, attempt.id, attempt.worker, attempt.turn].every(identifier)
+      ? compareBrief(note.atMove, attempt.brief)
+      : undefined
   const omitted = omittedIds(note.omitResults)
   const fields = [note.completed, note.remaining, note.caution].filter((value) => value !== undefined)
   const readable =
@@ -110,6 +125,7 @@ function MoveReceipt({ p, attempt }: Pick<Props, 'p'> & { attempt: Attempt }) {
         <NotebookPen size={14} aria-hidden />
         <span>Continuation note</span>
         <span className="rd-muted">{confirmed ? 'Delivery confirmed' : 'Delivery unconfirmed'}</span>
+        {audit?.changed && <span>Shared context changed</span>}
       </summary>
       <div className="rd-box">
         <span className="rd-muted">
@@ -153,6 +169,11 @@ function MoveReceipt({ p, attempt }: Pick<Props, 'p'> & { attempt: Attempt }) {
           ) : (
             <span className="rd-warn">Omitted prerequisite task IDs unavailable.</span>
           ))}
+        {audit ? (
+          <MoveBriefAudit p={p} open={open} audit={audit} />
+        ) : confirmed && source && note.atMove !== undefined ? (
+          <span className="rd-muted">Shared context comparison unavailable.</span>
+        ) : null}
       </div>
     </details>
   )
@@ -246,7 +267,7 @@ export function AttemptHistory({ p, open, attempts, commandTask }: Props) {
               {a.settings.effort && ' · ' + a.settings.effort + ' reasoning'}
             </span>
           )}
-          {a.moveNote && <MoveReceipt p={p} attempt={a} />}
+          {a.moveNote && <MoveReceipt p={p} open={open} attempt={a} />}
           {a.goal?.text && (
             <details>
               <summary>Worker goal at dispatch · v{a.goal.revision}</summary>

@@ -1,5 +1,14 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ArrowRight, Check, ChevronRight, Inbox, Lightbulb, Send, ShieldQuestion } from 'lucide-react'
+import {
+  ArrowDown,
+  ArrowRight,
+  Check,
+  ChevronRight,
+  Inbox,
+  Lightbulb,
+  Send,
+  ShieldQuestion,
+} from 'lucide-react'
 import { boundHandoffTask } from '../../server/handoff-evidence.mjs'
 import { unique } from '../records'
 import { DecisionRequirements } from '../decision-gates'
@@ -74,6 +83,7 @@ type IssueProps = { i: Issue; scope: string; accepted: React.RefObject<Issue | u
 function IssueBody({ i, scope, accepted }: IssueProps) {
   const { p, run, open, close, busy, snapshot } = usePanel()
   const draft = useInboxAnswerDraft(scope, i)
+  const result = useRef<HTMLDivElement>(null)
   const [checkingOrActive, setCheckingOrActive] = useState(false)
   const [answers, setAnswers] = useState<Record<string, string>>({})
   const held = i.kind === 'exchange' ? new Set(i.deliveries) : null
@@ -95,6 +105,7 @@ function IssueBody({ i, scope, accepted }: IssueProps) {
   const closedDependency = i.kind === 'dependency' && !!i.closed
   const closedStop = i.kind === 'stop' && !!i.closed
   const stopping = !i.closed && 'request' in i && i.request != null && !!agent?.run?.stop
+  const reviewing = review && !stopping
   const stop = stopping && p.issues.find((v) => v.worker === i.worker && v.task === i.task && liveStop(p, v))
   const onHold = i.stop ? setCheckingOrActive : undefined
   const outcome = recordedOutcome(i)
@@ -136,6 +147,21 @@ function IssueBody({ i, scope, accepted }: IssueProps) {
       <Head
         icon={permission ? <ShieldQuestion size={19} /> : <Inbox size={18} />}
         title={closedStop ? 'Stop request closed' : receipt ? 'Review receipt' : title}
+        actions={
+          reviewing && (
+            <button
+              type="button"
+              className="rd-link rd-result-jump"
+              aria-label="Go to result evidence"
+              onClick={() => {
+                result.current?.focus({ preventScroll: true })
+                result.current?.scrollIntoView({ block: 'start' })
+              }}
+            >
+              Evidence <ArrowDown size={14} aria-hidden />
+            </button>
+          )
+        }
         detail={
           receipt
             ? p.name + ' · Requested ' + date(i.at)
@@ -208,17 +234,15 @@ function IssueBody({ i, scope, accepted }: IssueProps) {
           ) : (
             <p className="rd-copy">{i.reason}</p>
           ))}
-        {closedDependency ? (
-          t && (
-            <div className="rd-stack rd-tight">
-              <span className="rd-name">Current work</span>
-              <AttemptHistory p={p} open={open} attempts={t.attempts} />
-              <TaskRow task={t} person />
-            </div>
-          )
-        ) : (
-          <DecisionImpact issue={i} task={t} />
-        )}
+        {closedDependency
+          ? t && (
+              <div className="rd-stack rd-tight">
+                <span className="rd-name">Current work</span>
+                <AttemptHistory p={p} open={open} attempts={t.attempts} />
+                <TaskRow task={t} person />
+              </div>
+            )
+          : !reviewing && <DecisionImpact issue={i} task={t} />}
         {(i.deliveries ?? (i.message ? [i.message] : [])).map((id) => (
           <button key={id} className="rd-btn" onClick={() => open({ kind: 'message', id })}>
             Review message
@@ -313,21 +337,30 @@ function IssueBody({ i, scope, accepted }: IssueProps) {
             </div>
           </div>
         ) : i.kind === 'review' ? (
-          <div className="rd-stack">
-            <ResultReview issue={i} />
-            {t && <ReviewHistory task={t} />}
-            {!!i.reviewChanges?.length && t && (
-              <DecisionRequirements p={p} task={t} open={open} busy={busy} />
-            )}
-            {review && (
-              <ReviewFeedback
-                key={review.key}
-                i={i}
-                scope={review.scope}
-                accepted={accepted}
-                recovered={review.recovered}
-              />
-            )}
+          <div className="rd-stack rd-result-layout">
+            <DecisionImpact issue={i} task={t} />
+            <div
+              className="rd-stack rd-result-main"
+              ref={result}
+              tabIndex={0}
+              role="group"
+              aria-label="Result evidence and feedback"
+            >
+              <ResultReview issue={i} />
+              {t && <ReviewHistory task={t} />}
+              {!!i.reviewChanges?.length && t && (
+                <DecisionRequirements p={p} task={t} open={open} busy={busy} />
+              )}
+              {review && (
+                <ReviewFeedback
+                  key={review.key}
+                  i={i}
+                  scope={review.scope}
+                  accepted={accepted}
+                  recovered={review.recovered}
+                />
+              )}
+            </div>
           </div>
         ) : i.kind === 'dependency' ? (
           <DependencyReview
