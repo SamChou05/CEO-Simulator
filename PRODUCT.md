@@ -53,7 +53,7 @@ One local run on December 12, 2026 recorded the following observations. Timing v
 | [Overview under load](test/overview-baseline.mjs) | Chromium received 20 updates per second with six active agents. Overview displayed the highest-impact blocker in 53 ms. Programmatic acceptance updated the queue in 231 ms from opening Overview. Three requests for attention became two, and exactly one downstream task started. |
 | [Interaction latency](test/overview-baseline.mjs) | At 1440 × 940, 30 project switches measured 14.6 ms median and 15.3 ms at the 95th percentile. Across 30 Quick Open inputs those values were 11.5 and 12.6 ms. Timing ends at the first matching animation frame. |
 
-The capacity trial also ran the same first assignment in a fresh direct Codex thread with the same checkout, model, reasoning and CLI policies. Serialized input took 14,928 UTF-8 bytes with Relay and 11,052 directly. Tool definitions took an additional 11,858 and 5,710 bytes respectively. Across all ten Relay turns, the developer context accounted for 27,832 of 146,322 input bytes. Scripted usage counters cannot estimate real tokens, prompt caching or cost.
+Before shortening the coordination instructions, the capacity trial also ran the same first assignment in a fresh direct Codex thread with the same checkout, model, reasoning and CLI policies. Serialized input took 14,928 UTF-8 bytes with Relay and 11,052 directly. Tool definitions took an additional 11,858 and 5,710 bytes respectively. Across all ten Relay turns, the developer context accounted for 27,832 of 146,322 input bytes. Scripted usage counters cannot estimate real tokens, prompt caching or cost.
 
 The [payment recovery trial](test/repair-continuity.test.mjs) uses simulated Codex accounts, a real SQLite restart and disposable Git checkouts. A local check reproduced the wrong total of 10. The engineer went offline during an edit. After review, a second account fixed the calculation in a separate checkout. QA waited for the commit, rejected the stale check approval and started once after the same command returned 21. Five distinct turns including the interruption and continuation led to one accepted result. The original edit and main branch stayed untouched. The trial prints the revision, attempt IDs, check IDs and review ID under `relay-repair`.
 
@@ -71,6 +71,29 @@ In a separate [offline test with one overlapping decision](test/pinned-context-c
 The initial run exposed a second assignment edit, an occasional extra dismissal and three unnecessary archive requests. A repeat with the [check chosen up front](test/after-delegation-check-browser.test.mjs) recorded one check, one acceptance and four starts without editing the goal. In [offline Chromium](test/overview-baseline.mjs), acceptance returned directly to the queue and [Overview requested no archives](test/overview-return-browser.test.mjs). The acceptance button was below the visible dialog after expanding downstream work. The scripted click scrolls automatically, so measure that step separately with a person.
 
 For the human comparison, give the same developer equivalent tasks and checkouts with and without Relay. Record the first correct blocker selection and decision time, manual forwards, avoidable interruptions, revisions requested, defects found after acceptance and actual usage. The under-one-minute target applies to this human trial. The scripted run measures UI response, message delivery and evidence handling.
+
+## Efficiency per correct result
+
+Run `npm run trial:efficiency` with the installed Codex CLI. This is part of `npm run verify`. Each path uses a fresh thread in the same disposable checkout, the same goal, model, reasoning effort, permissions and acceptance checks. The [inventory trial](test/efficiency-solo.integration.mjs) reads eight batches, ignores duplicate and voided entries and carries balances forward. The [delegation trial](test/efficiency-delegated.integration.mjs) asks a captain to combine two workers’ signed subtotals. Direct Codex computes both subtotals itself.
+
+In a December 12 run with the scripted loopback endpoint, each path passed every acceptance check. These are **total serialized UTF-8 bytes** across all requests including history and tool follow-ups. The first goal is part of the session. Native and Relay tools appear in the schema column. Bytes per result divide the sum of both columns by correct results.
+
+| Path | Correct | Starts | Requests | Input | Schemas | Bytes per result |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Inventory · direct, first | 1 | 1 | 2 | 23,035 | 11,420 | 34,455 |
+| Inventory · Relay, first | 1 | 1 | 2 | 28,970 | 21,440 | 50,410 |
+| Inventory · direct, session | 8 | 8 | 16 | 237,801 | 91,360 | 41,145 |
+| Inventory · Relay, session | 8 | 8 | 16 | 430,808 | 171,520 | 75,291 |
+| Subtotals · direct, first | 1 | 1 | 1 | 11,147 | 5,710 | 16,857 |
+| Subtotals · delegated, first | 1 | 4 | 7 | 118,516 | 75,040 | 193,556 |
+| Subtotals · direct, session | 4 | 4 | 4 | 46,942 | 22,840 | 17,446 |
+| Subtotals · delegated, session | 4 | 16 | 28 | 856,176 | 300,160 | 289,084 |
+
+Both inventory paths performed eight file reads. The delegated session used eight helper turns, four initial captain turns, four reviews and twelve team or delegation tool follow-ups. Neither trial retried or woke extra workers. Small subtotals are intentionally a poor reason to delegate. Use one agent for work this small. Compare quality and rework on substantial projects before drawing conclusions about useful delegation.
+
+Relative to the same fixtures on `2c22c1a`, shortening repeated instructions and tool descriptions reduced inventory traffic from 79,817 to 75,291 bytes per result and delegated traffic from 303,550 to 289,084. All eight Relay tools remain available. In the [two-turn comparison](test/helpers/capacity-baseline.mjs), repeated lines fell to 933 bytes and the extra schema size per request to 5,010. The remaining context and calls warrant further work.
+
+**Real tokens per correct result remain unknown.** The loopback supplies fixed synthetic usage. [Accounting tests](test/coordination-usage.test.mjs) exercise chronological provider events, including retries and helper turns. The collector deduplicates readings per account, thread and turn. Cached input is part of input and reasoning output is part of output. Missing or inconsistent coverage leaves totals unknown. Investigate unexplained increases in turns, requests or context before expanding scope. A live comparison needs independently accepted results and complete provider readings.
 
 ## Automated coordination trial
 

@@ -102,6 +102,7 @@ export type Attempt = {
   reason?: string
   moveCommit?: { attempt: string; revision: string; base: string; branch: string }
   verified?: { task: string; revision: string }[]
+  delegatedReports?: { task: string; worker: string; attempt: string }[]
 }
 export type MissionProposal = {
   specialist?: { stage: string; name: string; role: string; instructions: string; reason: string }

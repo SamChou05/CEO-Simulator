@@ -86,13 +86,14 @@ function verifyReports(input, active, children) {
     results,
     sources.map((row, i) => ({ id: row.id, source: 'result', text: reports[i], truncated: false })),
   )
+  return sources.map(({ task, worker, lastAttempt }) => ({ task, worker, attempt: lastAttempt.id }))
 }
 
 test(
   'one goal, parallel delegates, one blocker, checked lead review and durable acceptance',
   { timeout: 30000 },
   async (t) => {
-    let p, repo, revision
+    let p, repo, revision, deliveredReports
     const task = (key) => p.tasks.find((row) => row.id === key)
     const children = () => p.tasks.filter((row) => row.parent === goalId)
     const goalId = id()
@@ -119,7 +120,7 @@ test(
       if (latest === goal) {
         assert.equal(marker.task, goalId)
         if (marker.mode === 'continuation') {
-          verifyReports(input, marker, children())
+          deliveredReports = verifyReports(input, marker, children())
           return result
         }
         if (!output) return tool('relay_team', {})
@@ -305,6 +306,14 @@ test(
       [accepted.closed, accepted.acceptance.attempt, accepted.acceptance.revision],
       ['Accept result', final.id, revision],
     )
+    // Compare the stored links with sources actually delivered through the CLI.
+    const acceptedRun = saved.tasks
+      .find((t) => t.id === goalId)
+      .attempts.find((a) => a.id === accepted.acceptance.attempt)
+    assert.equal(deliveredReports.length, 2)
+    assert.deepEqual(acceptedRun.delegatedReports, deliveredReports)
+    assert.equal(initial.delegatedReports, undefined)
+    assert.doesNotMatch(JSON.stringify(requests), /delegatedReports/)
     assert.equal(saved.issues.length, 2)
     assert.equal(saved.issues.find((i) => i.id === issue.id).closed, answer)
     assert.deepEqual(
@@ -350,6 +359,7 @@ test(
       elapsedMs: Math.round(performance.now() - begin),
       overlapMs,
       delegates: delegated.length,
+      linkedReports: acceptedRun.delegatedReports.length,
       answers: saved.issues.filter((i) => i.kind === 'question').length,
       relays: saved.messages.length,
       checks: parent.checkRuns.length,
