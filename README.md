@@ -336,6 +336,8 @@ In **List**, search the roster and filter by status. Counts follow the current s
 
 Open **Correspondence** on a task to see its linked messages, questions, replies and handoffs. Select a row for the delivery receipt. An answer can be on its way back to the asker while the original exchange is still open.
 
+If an agent starts a turn just to answer a teammate’s question, Relay can forward the final answer directly. An extra instruction, a permission request or a decision during that turn requires an explicit reply linked to the question. If no answer arrives, open the question in **Inbox**. Commentary stays out of the reply. A separate handoff to the asker can wait for the next assignment.
+
 In **Messages**, open a question to follow its answer back to the requester. An agent can answer a question before the original sender has received or acted on that answer. Each reply keeps its own delivery status. Search for the answer, files or remaining work to reopen the exchange.
 
 Use **Overview → Workspace turns → Edit limit** to cap simultaneous Relay turns across repositories. Zero means unlimited. A limit from 1 to 50 includes connecting agents, deliveries that need a new turn and turns waiting for permission. Relay rotates between projects and agents as slots open. Per-project limits still apply. Lowering the limit lets submitted turns finish. Raising it may start queued work immediately. The limit survives restarts and excludes demo agents, terminals, checks and work outside Relay.
@@ -390,7 +392,9 @@ If **Unconfirmed actions** appears, inspect the original conversation, files and
 
 If the agent is offline, the note stays on the task. Cancelling or changing the owner again removes it. After submission, expand **Run history → Continuation note** to check the original attempt and delivery status. **Delivery unconfirmed** means Relay could not confirm that Codex started the turn. Check the recipient’s conversation before retrying. Relay won’t resend that note automatically.
 
-For a confirmed continuation note, open **Compare shared context** to see which version of the brief was saved at reassignment and which went to the recipient. **Shared context changed** flags edits to the brief or its ten recent decisions while work waited. Ordinary edits do not stop the queue. Required decision versions still have their own checks. Older notes may lack the comparison.
+When you open **Preview shared brief and decisions** in Reassign or Edit, Relay remembers the brief and recent decision versions for that recipient. If they change before the move, your draft stays in place. Open the preview, review the changes and choose **Use latest context**. If the change arrives while Codex is stopping, the assignment stays with its original owner for review. Skipping the preview adds no confirmation step.
+
+For a confirmed continuation note, open **Compare shared context** to see which version of the brief was saved at reassignment and which went to the recipient. **Shared context changed** flags edits to the brief or its ten recent decisions while work waited. **Preview matched when saved** means the versions at reassignment matched the open or previously collapsed preview. Later edits can still reach queued work. Required decision versions still have their own checks. Older notes may lack the comparison.
 
 If the selected agent’s profile changes during **Reassign**, choose that agent again to restore or discard your typed note. The draft only lasts while the review is open. Review attachments, commit choices and confirmations again. Switching agents clears the draft.
 

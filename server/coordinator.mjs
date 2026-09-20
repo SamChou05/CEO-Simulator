@@ -10,6 +10,7 @@ import { RuntimeWrites } from './runtime-writes.mjs'
 import { questionSource, sameQuestionSource } from './message-source.mjs'
 import { checkMessageReplay, manualMessage, recordPeer, reservePeerSteer } from './peer-command.mjs'
 import { answerPeerQuestion } from './peer-question.mjs'
+import { confirmOutput } from './turn-output.mjs'
 import { saveFinding } from './context-tools.mjs'
 import { addWorker, bindThread, isolatedWorker, listThreads, syncThread } from './thread-lifecycle.mjs'
 import { previewThread } from './thread-discovery.mjs'
@@ -97,6 +98,7 @@ import { resolveTurnPlan, resolveTurnSettings } from './turn-settings.mjs'
 import {
   applyTaskStop,
   beginStop,
+  checkMoveBrief,
   checkReviewedMove,
   checkStopTarget,
   clearStop,
@@ -1096,6 +1098,7 @@ export class Coordinator {
     throw new Error('Unsupported Relay tool')
   }
   ask(p, w, data, ticket) {
+    this.questionTurns.operatorRequest(w.run)
     const t = active(p, w.id)
     if (t) t.status = 'blocked'
     const i = { ...data, worker: w.id, task: t?.id, id: id(), at: Date.now() }
@@ -1142,8 +1145,14 @@ export class Coordinator {
     const r = w.run
     if (!r || r.finishing || (turn.id && turn.id !== r.turn)) return
     r.finishing = true
-    if (turn.id === r.turn && Array.isArray(turn.items))
-      for (const item of turn.items) actionFinished(p, w, item)
+    confirmOutput(w, turn)
+    if (turn.id === r.turn && Array.isArray(turn.items)) {
+      for (const item of turn.items) {
+        // A compact event stream may reveal an extra input only at completion.
+        if (item?.type === 'userMessage') this.questionTurns.observeInput(w, item, turn.id)
+        actionFinished(p, w, item)
+      }
+    }
     this.expireRequests(w)
     // A request to interrupt is only intent. A successful completion can
     // overtake that RPC. Moving finished work would run it a second time.
@@ -1237,6 +1246,15 @@ export class Coordinator {
       }
       const reason = moveIssue(this, p, r.move, r.moveOwner)
       if (reason) return this.fail(p, w, reason, 'interrupted')
+      // The interrupt and final checkout observation can outlast an open
+      // preview. Keep the original owner until the move itself is safe.
+      if (r.moveBrief) {
+        try {
+          checkMoveBrief(p, r.moveBrief)
+        } catch (err) {
+          return this.fail(p, w, err.message, 'interrupted')
+        }
+      }
     }
     endAttempt(p, r, r.stop ? (r.stop === 'cancel' ? 'cancelled' : 'interrupted') : 'completed')
     w.run = null
@@ -1458,8 +1476,8 @@ export class Coordinator {
       if (!i.closed && (i.task === t.id || (i.kind === 'delivery' && retired.has(i.message)))) i.closed = why
     delete t.peer
   }
-  async stop(p, w, stop, move, expectedOwner) {
-    const r = beginStop(w, stop, move, expectedOwner)
+  async stop(p, w, stop, move) {
+    const r = beginStop(w, stop, move)
     // Save the stop without recomputing unrelated queue state. If the
     // write fails, Codex has received no interrupt and the run stays live.
     try {
@@ -1546,8 +1564,14 @@ export class Coordinator {
       checkStopTarget(w, t, a)
       const note = reviewedMoveNote(p, t, a)
       if (move) check(next && next !== w, 'Choose another worker')
-      if (w.run?.task === t.id)
-        return move ? this.stop(p, w, 'interrupt', next.id, a.expectedOwner) : this.stop(p, w, a.type)
+      if (w.run?.task === t.id) {
+        if (!move) return this.stop(p, w, a.type)
+        return this.stop(p, w, 'interrupt', {
+          id: next.id,
+          owner: a.expectedOwner,
+          brief: a.expectedMoveBrief,
+        })
+      }
       writeQueue(this, p, a, (p, log) => {
         const t = task(p, a.id)
         this.closeTaskIssues(p, t, move ? 'Reassigned' : 'Stopped')
@@ -1907,6 +1931,7 @@ export class Coordinator {
         check(p.calls[op].messageRequest, 'This request key cannot confirm the mission question.')
       if (
         isReviewedMove(a) ||
+        a.expectedMoveBrief !== undefined ||
         a.moveNote !== undefined ||
         a.moveCommit !== undefined ||
         a.removeMoveCommit !== undefined

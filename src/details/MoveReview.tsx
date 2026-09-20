@@ -1,11 +1,10 @@
-import { useLayoutEffect, useRef, type RefObject } from 'react'
+import { useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react'
 import { ArrowRightLeft, History } from 'lucide-react'
 import { revisionFeedback } from '../../server/revision-input.mjs'
 import { unique } from '../records'
 import type { Project, Snapshot, Task, Worker } from '../types'
 import type { SavedDraft } from '../useTaskDraft'
 import { usePanel } from './context'
-import { MoveBrief } from './MoveBrief'
 import { MoveContents } from './MoveContents'
 import { MoveReports, type ReportPicker } from './MoveReports'
 import { MoveCheckout, type CommitPicker } from './MoveCheckout'
@@ -98,12 +97,12 @@ export function currentDestination(pin: Destination, worker?: Worker) {
   return !!pin && pin.id === worker?.id && pin.missionVersion === worker.missionVersion
 }
 
-type Props = { task: Task; from: Worker; to: Worker; picker?: CommitPicker } & (
+type Props = { task: Task; from: Worker; to: Worker; sharedBrief: ReactNode; picker?: CommitPicker } & (
   | { history: RefObject<HTMLDivElement | null>; draft?: never; results?: ReportPicker }
   | { draft: SavedDraft; history?: never; results?: never }
 )
 
-export function MoveReview({ task, from, to, history, draft, picker, results }: Props) {
+export function MoveReview({ task, from, to, sharedBrief, history, draft, picker, results }: Props) {
   const { p, snapshot } = usePanel()
   const review = useRef<HTMLElement>(null)
   const pending = !!draft && !!task.moveNote
@@ -114,12 +113,6 @@ export function MoveReview({ task, from, to, history, draft, picker, results }: 
   const crossAccount = (from.accountId ?? 'default') !== (to.accountId ?? 'default')
   const shared = (from.cwd || p.cwd) === (to.cwd || p.cwd)
   if (p.demo) return null
-  const sharedBrief = from.id !== to.id && (
-    <MoveBrief
-      key={JSON.stringify([p.id, task.id, from.id, to.id])}
-      required={(draft ?? task).decisionRefs ?? []}
-    />
-  )
   const deps = (draft ?? task).deps ?? []
   const reports = deps.length ? <MoveReports key={to.id} task={task} deps={deps} picker={results} /> : null
   if (!crossAccount && shared)

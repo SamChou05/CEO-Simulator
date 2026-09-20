@@ -278,6 +278,16 @@ async function continueOnStudio(t, isolated) {
   await page.getByRole('textbox', { name: 'Remaining work' }).fill(moveNote.remaining)
   await page.getByRole('textbox', { name: 'Cautions' }).fill(moveNote.caution)
   if (isolated) {
+    await page.getByText('Preview shared brief and decisions', { exact: true }).click()
+    const preview = page.getByRole('region', { name: 'Shared project context' })
+    await preview.getByText(/Brief v1/).waitFor()
+    // Another client edits the project while the operator is writing the handoff.
+    const goals = 'Include keyboard navigation in the guide.'
+    await act('brief', { goals, constraints: '', conventions: '', expectedRevision: 1 })
+    await preview.getByText(goals, { exact: true }).waitFor()
+    assert.ok(await button('Reassign task').isDisabled())
+    assert.equal(await page.getByRole('textbox', { name: 'Remaining work' }).inputValue(), moveNote.remaining)
+    await button('Use latest context').click()
     await button('Compare checkouts').click()
     await page.getByRole('checkbox', { name: /Require current source commit/ }).check()
     await page.getByText('Attach prior checks or revisions', { exact: true }).click()
@@ -306,7 +316,7 @@ async function continueOnStudio(t, isolated) {
     moveNote.evidence = [ev]
   }
   assert.deepEqual(fields, {
-    ...(isolated && { moveCommit: fields.moveCommit }),
+    ...(isolated && { moveCommit: fields.moveCommit, expectedMoveBrief: { revision: 2, decisions: [] } }),
     type: 'reassign',
     project: after.id,
     moveNote,
@@ -358,6 +368,8 @@ async function continueOnStudio(t, isolated) {
   assert.equal(notes.split(moveNote.completed).length, 2)
   assert.match(notes, /Another worker’s previous attempt was interrupted\./)
   assert.match(notes, /Shared acceptance criterion/)
+  assert.doesNotMatch(notes, /expectedMoveBrief|previewMatched/)
+  if (isolated) assert.match(notes, /Include keyboard navigation in the guide/)
   assert.doesNotMatch(notes, /Private source instruction|Late answer/)
   await relay.stop()
   await boot('Studio')
@@ -376,7 +388,8 @@ async function continueOnStudio(t, isolated) {
   assert.deepEqual(end.attempts[1].moveNote, {
     ...moveNote,
     worker: writer,
-    atMove: { revision: 1, decisions: [] },
+    ...(isolated && { previewMatched: true }),
+    atMove: { revision: isolated ? 2 : 1, decisions: [] },
   })
   assert.deepEqual(
     end.attempts.map((a) => [a.worker, a.status]),

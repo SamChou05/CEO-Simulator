@@ -8,6 +8,7 @@ import { guardPlanning } from './missions/planning-guard.mjs'
 import { openIssue, task } from './scheduling.mjs'
 import { checkout, nameOf, short } from './turn-context.mjs'
 import { usageEvent } from './usage/index.mjs'
+import { clearOutput, finalText, matchesTurn, visibleItem } from './turn-output.mjs'
 
 export function handleCodexEvent(c, packet) {
   const { method, params: q } = packet
@@ -75,6 +76,7 @@ export function handleCodexEvent(c, packet) {
   }
   if (method === 'item/agentMessage/delta') {
     if (!q.itemId || typeof q.delta !== 'string') return
+    clearOutput(r)
     if (r.planning) r.planningMessage = q.itemId
     addReply(w, q.itemId, q.delta, { delta: true, planning: r.planning })
     c.changed()
@@ -83,17 +85,26 @@ export function handleCodexEvent(c, packet) {
     const it = q.item
     if (!it?.type) return
     const completed = method === 'item/completed'
-    c.questionTurns.observe(r, it, completed)
+    if (it.type === 'userMessage') c.questionTurns.observeInput(w, it, q.turnId)
+    if (it.type === 'agentMessage') {
+      // A newer incomplete item must not promote a prior command or answer.
+      clearOutput(r)
+      if (q.turnId !== r.turn || !matchesTurn(w, it) || !visibleItem(it)) return
+    }
     // Commands and file changes already publish their activity below.
     const observed = observeItem(r, q.turnId, it, completed)
     if (completed && q.turnId === r.turn) actionFinished(p, w, it)
     if (observed && !['commandExecution', 'fileChange'].includes(it.type)) c.changed()
     if (it.type === 'agentMessage' && method === 'item/completed') {
       if (typeof it.text !== 'string') return
-      addReply(w, it.id, it.text, { planning: r.planning, phase: it.phase })
-      r.output = it.text
+      const final = finalText(it)
+      addReply(w, it.id, it.text, { planning: r.planning, phase: final ? it.phase : 'commentary' })
+      if (final) {
+        r.output = it.text
+        r.outputId = it.id
+      }
       if (r.planning) {
-        r.finalAnswer = it.phase === 'final_answer'
+        r.finalAnswer = final && it.phase === 'final_answer'
         r.planningMessage = r.finalAnswer ? it.id : undefined
       }
       c.activity(

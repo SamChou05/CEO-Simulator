@@ -170,7 +170,7 @@ function MoveReceipt({ p, open, attempt }: Pick<Props, 'p' | 'open'> & { attempt
             <span className="rd-warn">Omitted prerequisite task IDs unavailable.</span>
           ))}
         {audit ? (
-          <MoveBriefAudit p={p} open={open} audit={audit} />
+          <MoveBriefAudit p={p} open={open} audit={audit} previewMatched={note.previewMatched} />
         ) : confirmed && source && note.atMove !== undefined ? (
           <span className="rd-muted">Shared context comparison unavailable.</span>
         ) : null}

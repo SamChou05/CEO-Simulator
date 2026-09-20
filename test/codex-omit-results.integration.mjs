@@ -53,6 +53,7 @@ test(
     await act('note', { key: decision, text: 'MOVE_RULE', decision: true })
     const view = relay.snapshot().projects[0]
     const reviewed = view.tasks.find((row) => row.id === key)
+    const atMove = { revision: 2, decisions: [{ id: decision, revision: 1 }] }
     const move = {
       id: key,
       key: id(),
@@ -62,10 +63,10 @@ test(
       expectedTurnId: null,
       expectedOwner: view.workers.find((w) => w.id === 'Bea').missionVersion,
       expectedAssignmentVersion: reviewed.assignmentVersion,
+      expectedMoveBrief: atMove,
       moveNote: { attempt: reviewed.attempts[0].id, omitResults: ['ui'] },
     }
     assert.deepEqual(await Promise.all([act('reassign', move), act('reassign', move)]), [key, key])
-    const atMove = { revision: 2, decisions: [{ id: decision, revision: 1 }] }
     assert.deepEqual(task.moveNote.atMove, atMove)
     await brief('DISPATCH_GOAL', 2)
     await act('note', { id: decision, text: 'DISPATCH_RULE', expectedRevision: 1 })
@@ -84,7 +85,12 @@ test(
         ['Bea', 'completed'],
       ],
     )
-    assert.deepEqual(done.attempts[1].moveNote, { ...move.moveNote, worker: 'Bea', atMove })
+    assert.deepEqual(done.attempts[1].moveNote, {
+      ...move.moveNote,
+      worker: 'Bea',
+      atMove,
+      previewMatched: true,
+    })
     assert.deepEqual(done.attempts[1].brief, { revision: 3, decisions: [{ id: decision, revision: 2 }] })
     assert.equal(done.moveNote, undefined)
     assert.deepEqual(
@@ -95,7 +101,10 @@ test(
 
     // Inspect the complete receiving request as well as both role-specific context groups.
     const wire = JSON.stringify(requests[1])
-    assert.doesNotMatch(wire, /OMIT_UI_MARKER|MOVE_GOAL|MOVE_RULE|atMove|briefHistory/)
+    assert.doesNotMatch(
+      wire,
+      /OMIT_UI_MARKER|MOVE_GOAL|MOVE_RULE|atMove|briefHistory|previewMatched|expectedMoveBrief/,
+    )
     assert.ok(!wire.includes(decision))
     assert.ok(!wire.includes(move.moveNote.attempt))
     const { input } = requests[1]

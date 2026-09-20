@@ -48,10 +48,12 @@ One local run on December 12, 2026 recorded the following observations. Timing v
 | Scenario | Observation |
 | --- | --- |
 | [One goal through acceptance](test/goal-review.integration.mjs) | Two delegates overlapped for 172 ms. One developer answer, zero relays, four starts and four usage charges. The lead waited for a reviewed check. The check, final attempt and acceptance referenced the same Git revision after a restart. |
-| [Use prior decisions after restart](test/context-reuse.integration.mjs) | A fresh thread computed the correct export layout from a saved decision and a direct peer answer. One deferred finding, zero repeated questions, zero manual forwards and zero extra starts. Four turns made ten scripted model requests. |
+| [Use prior decisions after restart](test/context-reuse.integration.mjs) | A fresh thread computed the correct export layout from a saved decision and a direct peer answer. One deferred finding, zero repeated questions, zero manual forwards and zero extra starts. Four turns made ten scripted model requests with explicit calls or eight with grouped calls and a direct answer. |
 | [Ten workers across three repositories](test/workspace-capacity.integration.mjs) | Ten assignments used ten starts and ten requests. While runnable work waited, the configured capacity was full for 1,379 ms and spare capacity went unused for 1.75 ms. These are elapsed intervals across the workspace. |
 | [Overview under load](test/overview-baseline.mjs) | Chromium received 20 updates per second with six active agents. Overview displayed the highest-impact blocker in 53 ms. Programmatic acceptance updated the queue in 231 ms from opening Overview. Three requests for attention became two, and exactly one downstream task started. |
 | [Interaction latency](test/overview-baseline.mjs) | At 1440 × 940, 30 project switches measured 14.6 ms median and 15.3 ms at the 95th percentile. Across 30 Quick Open inputs those values were 11.5 and 12.6 ms. Timing ends at the first matching animation frame. |
+
+The [paired export trial](test/context-reuse.integration.mjs) uses identical operands and acceptance checks. In one run, B sent a question while acknowledging a separate finding and C answered in a dedicated turn. This took five tool calls and four follow-up requests. The explicit path took six calls and six follow-ups. Total serialized requests fell from 496,228 to 398,247 bytes. Both scripts verified the saved policy, direct reply, one developer decision, receipt links and final page counts. Each charged four Relay turns. The scripts choose the behavior. Live model judgment remains unverified.
 
 Before shortening the coordination instructions, the capacity trial also ran the same first assignment in a fresh direct Codex thread with the same checkout, model, reasoning and CLI policies. Serialized input took 14,928 UTF-8 bytes with Relay and 11,052 directly. Tool definitions took an additional 11,858 and 5,710 bytes respectively. Across all ten Relay turns, the developer context accounted for 27,832 of 146,322 input bytes. Scripted usage counters cannot estimate real tokens, prompt caching or cost.
 
@@ -81,21 +83,21 @@ In a December 12 run with the scripted loopback endpoint, each path passed every
 | Path | Correct | Starts | Requests | Input | Schemas | Bytes per result |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Inventory · direct, first | 1 | 1 | 2 | 23,035 | 11,420 | 34,455 |
-| Inventory · Relay, first | 1 | 1 | 2 | 28,478 | 21,372 | 49,850 |
+| Inventory · Relay, first | 1 | 1 | 2 | 28,478 | 20,408 | 48,886 |
 | Inventory · direct, session | 8 | 8 | 16 | 237,801 | 91,360 | 41,145 |
-| Inventory · Relay, session | 8 | 8 | 16 | 337,048 | 170,976 | 63,503 |
+| Inventory · Relay, session | 8 | 8 | 16 | 337,048 | 163,264 | 62,539 |
 | Subtotals · direct, first | 1 | 1 | 1 | 11,147 | 5,710 | 16,857 |
-| Subtotals · Relay solo, first | 1 | 1 | 1 | 13,854 | 10,686 | 24,540 |
-| Subtotals · separate calls, first | 1 | 4 | 7 | 118,374 | 74,802 | 193,176 |
-| Subtotals · grouped calls, first | 1 | 4 | 5 | 82,556 | 53,430 | 135,986 |
+| Subtotals · Relay solo, first | 1 | 1 | 1 | 13,854 | 10,204 | 24,058 |
+| Subtotals · separate calls, first | 1 | 4 | 7 | 118,374 | 71,428 | 189,802 |
+| Subtotals · grouped calls, first | 1 | 4 | 5 | 82,556 | 51,020 | 133,576 |
 | Subtotals · direct, session | 4 | 4 | 4 | 46,944 | 22,840 | 17,446 |
-| Subtotals · Relay solo, session | 4 | 4 | 4 | 63,760 | 42,744 | 26,626 |
-| Subtotals · separate calls, session | 4 | 16 | 28 | 854,180 | 299,208 | 288,347 |
-| Subtotals · grouped calls, session | 4 | 16 | 20 | 555,796 | 213,720 | 192,379 |
+| Subtotals · Relay solo, session | 4 | 4 | 4 | 63,760 | 40,816 | 26,144 |
+| Subtotals · separate calls, session | 4 | 16 | 28 | 854,180 | 285,712 | 284,973 |
+| Subtotals · grouped calls, session | 4 | 16 | 20 | 555,796 | 204,080 | 189,969 |
 
 Both inventory paths performed eight file reads. On subtotals, direct Codex and solo Relay each used one request per goal. Both delegated paths used eight helper turns, four initial captain turns and four reviews. Reusing the roster and grouping calls reduced follow-up requests from twelve to four. Every child had its own task, receipt and usage charge. No path retried or woke extra workers. Use one agent for work this small. Compare quality and rework on substantial projects before drawing conclusions about useful delegation.
 
-Relative to the same fixtures on `2c22c1a`, shortening repeated instructions and tool descriptions reduced inventory traffic from 79,817 to 75,291 bytes per result. [Solo context reuse](test/solo-ownership.integration.mjs) brought it to 63,787. Further [marker edits](test/active-marker.test.mjs) and tool changes brought it to 63,503. The extra schema size per request fell from 6,148 to 4,976 bytes. An [offline routing test](test/lead-policy.test.mjs) with ten agents and ten 2,000-byte decisions measured 43,913 bytes for the full team response and 3,260 with `rosterOnly`. The smaller response retains assignments, limits and waits.
+Relative to the same fixtures on `2c22c1a`, shortening repeated instructions and tool descriptions reduced inventory traffic from 79,817 to 75,291 bytes per result. [Solo context reuse](test/solo-ownership.integration.mjs) brought it to 63,787. Further [marker edits](test/active-marker.test.mjs) and tool changes brought it to 63,503. The [shorter tool descriptions](test/coordination-wording.test.mjs) reduced extra schema bytes per request from 4,976 to 4,494, down from the initial 6,148. Each inventory result took two requests, bringing the average to 62,539 bytes. The solo Relay path still used about 52% more input and schema bytes than direct Codex. An [offline routing test](test/lead-policy.test.mjs) with ten agents and ten 2,000-byte decisions measured 43,913 bytes for the full team response and 3,260 with `rosterOnly`. The smaller response retains assignments, limits and waits.
 
 On eligible solo turns the user message already supplies the goal and the active marker identifies the assignment. Removing the second copy from the ownership list lets Codex reuse unchanged instructions from history. Cumulative input in the inventory trial dropped from 430,808 to 337,048 bytes. The [installed CLI trial](test/solo-ownership.integration.mjs) checks the current assignment, restart, explicit compaction and restoration of the full list when a teammate joins. This optimization leaves the live ownership lookup unchanged.
 
@@ -103,16 +105,16 @@ For a longer check, run `RELAY_TRIAL_DAYS=24 node --test test/efficiency-solo.in
 
 | 24 batches | Requests per thread | Direct input and schemas | Relay input and schemas |
 | --- | ---: | ---: | ---: |
-| Uninterrupted | 48 | 1,355,884 | 2,275,515 |
-| Explicit compaction | 49 | 1,208,060 | 1,854,813 |
+| Uninterrupted | 48 | 1,355,884 | 2,252,379 |
+| Explicit compaction | 49 | 1,208,060 | 1,831,677 |
 
 The totals include the extra summary request. The trial also reports complete JSON request sizes, including fields outside these columns, and splits the session into windows of up to eight batches. It omits HTTP framing and response streams. The result depends on an accurate summary. Automatic compaction during a turn and preservation of more complex work remain unverified.
 
-The [team brief trial](test/brief-delta.integration.mjs) compares the same installed CLI with the brief embedded in the assignment or supplied separately. For teams, Relay separates a shared brief line of at least 3,600 bytes when it fits the context limits. Changing the assignment no longer forces a second copy of unchanged guidance into thread history. The script reconstructs each active prompt and verifies it against the inline version. Each path made eight requests with 85,488 bytes of tool schemas. The large brief used a 13,174-byte goals field.
+The [team brief trial](test/brief-delta.integration.mjs) compares the same installed CLI with the brief embedded in the assignment or supplied separately. For teams, Relay separates a shared brief line of at least 3,600 bytes when it fits the context limits. Changing the assignment no longer forces a second copy of unchanged guidance into thread history. The script reconstructs each active prompt and verifies it against the inline version. Each path made eight requests with 81,632 bytes of tool schemas. The large brief used a 13,174-byte goals field.
 
 | Eight assignments | Change in cumulative input bytes | Change in full request bytes |
 | --- | ---: | ---: |
-| One busy thread on a team of four | −396,524 | −40.2% |
+| One busy thread on a team of four | −396,524 | −40.3% |
 | Rotate across four threads | −55,700 | −9.8% |
 | Edit the large brief every turn | +4,968 | +0.5% |
 | Small brief on a team, small or large brief solo | 0 | 0% |

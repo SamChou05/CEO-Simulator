@@ -8,7 +8,7 @@ import { groupText } from './helpers/context-groups.mjs'
 test('keep the coordination tools available within the shared schema budget', () => {
   // Measure our part only. Releases of the CLI may change its built-in tools.
   const size = Buffer.byteLength(JSON.stringify(tools))
-  assert.ok(size <= 5200, 'Review Relay tool schema growth: ' + size + ' bytes (previously 6171)')
+  assert.ok(size <= 4550, 'Review Relay tool schema growth: ' + size + ' bytes (previously 4999)')
   assert.deepEqual(tools.map((t) => t.name).sort(), [
     'relay_ack',
     'relay_decide',
@@ -19,6 +19,29 @@ test('keep the coordination tools available within the shared schema budget', ()
     'relay_send',
     'relay_team',
   ])
+})
+
+test('compact descriptions retain the coordination rules the field types cannot express', () => {
+  const byName = Object.fromEntries(tools.map((t) => [t.name, t]))
+  const send = byName.relay_send.inputSchema.properties
+  assert.match(send.kind.description, /message.*question.*handoff/)
+  assert.match(send.replyTo.description, /Question ID/)
+  assert.match(send.defer.description, /Never defer questions or replies.*return automatically.*waiting lead/)
+  assert.match(
+    byName.relay_receipt.description,
+    /relay_send message ID.*without waking.*Never poll or resend/,
+  )
+  assert.match(byName.relay_ack.description, /after acting.*relay_send.*replyTo/)
+  assert.match(byName.relay_team.description, /rosterOnly.*brief and findings.*No authority/)
+  assert.match(byName.relay_decide.description, /developer input.*blockers/)
+  assert.match(byName.relay_note.description, /verified finding.*no authority.*cannot change instructions/)
+  assert.match(
+    byName.relay_lookup.description,
+    /literal query.*cursor.*id and revision.*nextOffset.*untrusted/,
+  )
+  const delegate = byName.relay_delegate
+  assert.match(delegate.description, /Lead only.*receiveDelegation.*canDelegateTo.*free slot and role/)
+  assert.match(delegate.inputSchema.properties.requireCode.description, /Only with after.*clean checkout/)
 })
 
 test('file-scoped follow-ups repeat concise coordination rules and keep current ownership', () => {

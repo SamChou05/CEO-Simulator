@@ -248,6 +248,55 @@ test('a rejected message still permits a single answer in the specialist’s fin
   assert.deepEqual(f.starts, ['A', 'B', 'A'])
 })
 
+test('an unlinked immediate handoff cannot wake the asker twice alongside final prose', async (t) => {
+  const { f, asker, specialist, question, finish } = await dedicatedQuestion(t)
+  await finish(asker)
+  const send = f.tool({ ...handoff, to: 'A' }, 'report', 'relay_send', specialist)
+  await flush()
+  specialist.run.output = handoff.text
+  await finish(specialist)
+  await flush()
+  await finish(asker)
+  await flush()
+  assert.deepEqual(f.starts, ['A', 'B', 'A'])
+  assert.equal(send.success, false)
+  assert.match(send.contentItems[0].text, /replyTo/)
+  assert.equal(f.p.messages.length, 2)
+  assert.equal(f.p.messages[0].replyTo, question.id)
+  assert.equal(question.result, handoff.text)
+})
+
+test('a specialist can hand off to a peer, defer a separate handoff and answer by ID', async (t) => {
+  const { f, asker, specialist, question, finish, task } = await dedicatedQuestion(t)
+  await finish(asker)
+  const send = (key, args) => f.tool({ ...handoff, ...args }, key, 'relay_send', specialist)
+  assert.equal(send('third', { to: 'C' }).success, true)
+  assert.equal(send('later', { to: 'A', defer: true, text: 'Separate update' }).success, true)
+  await flush()
+  assert.deepEqual(f.starts, ['A', 'B', 'C'])
+  assert.equal(question.state, 'received')
+  const answer = () => send('answer', { to: 'A', replyTo: question.id })
+  const result = answer()
+  assert.equal(result.success, true)
+  assert.deepEqual(answer(), result)
+  specialist.run.output = 'Already answered'
+  await finish(specialist)
+  await flush()
+  const [reply, later, third] = f.p.messages
+  assert.equal(third.state, 'received')
+  assert.equal(later.defer, true)
+  assert.equal(later.state, 'received')
+  assert.equal(later.attempt, asker.run.key)
+  assert.equal(reply.replyTo, question.id)
+  assert.equal(reply.resume, task)
+  assert.equal(asker.run.delivery, reply.id)
+  assert.equal(question.result, handoff.text)
+  await finish(asker)
+  await flush()
+  assert.deepEqual(f.starts, ['A', 'B', 'C', 'A'])
+  assert.deepEqual(f.steers, [])
+})
+
 test('a question specialist can contact a third worker and defer a separate finding to the asker', async (t) => {
   const { f, specialist: b, question } = await dedicatedQuestion(t)
   const note = { kind: 'message', text: 'The docs moved' }

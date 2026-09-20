@@ -108,17 +108,17 @@ export function checkMessageReplay(a, receipt) {
 // A reply changes two message records and may close an inbox item. Persist
 // those effects and the matching RPC receipt before dispatching a recipient.
 export function recordPeer(c, p, ticket, { send, source, result, byUser, notice }) {
-  // An unbound message would wake the asker once on its own and again
+  // An unbound message or handoff wakes the asker on its own and again
   // when this dedicated question turn returns its final answer. Check
   // before publishing either a tool send or an imported final-line send.
-  if (send?.kind === 'message' && !source && !byUser && !send.defer && send.from) {
+  if (send?.from && send.kind !== 'question' && !source && !byUser && !send.defer) {
     const sender = p.workers.find((w) => w.id === send.from)
     const question = c.questionTurns.unanswered(sender?.run)
     if (question?.from === send.to)
       throw new Error(
         'Answer the open question with relay_send using replyTo set to ' +
           JSON.stringify(question.id) +
-          '. For a separate finding, use defer: true.',
+          '. For a separate finding or handoff, use defer: true.',
       )
   }
   const event = { id: id(), at: Date.now(), ...notice }
