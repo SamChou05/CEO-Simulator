@@ -1,12 +1,46 @@
 import { unsentQuestion } from '../../server/message-source.mjs'
 import { useState } from 'react'
 import { ChevronRight, RotateCcw } from 'lucide-react'
-import type { Issue, Message, Project } from '../types'
+import { unique } from '../records'
+import type { Issue, Message, Project, Task } from '../types'
 import { label } from '../model'
 import { liveStop } from '../attention/decisions.mjs'
 import { usePanel } from './context'
 
 export { liveStop }
+
+// A recovery notice belongs to this interruption. Never use the old
+// destination as a selection, even if that agent is still available.
+export function pausedMove(p: Project, task?: Task) {
+  if (!task || !['failed', 'interrupted'].includes(task.status) || unique(p.tasks, task.id) !== task) return
+  const matches = p.issues.filter(
+    (i) => !i.closed && i.kind === task.status && i.task === task.id && i.worker === task.worker,
+  )
+  const [issue] = matches
+  if (matches.length !== 1 || unique(p.issues, issue.id) !== issue) return
+  const stop = issue.stop
+  if (stop?.reviewBrief !== true || stop.kind !== 'reassign' || !stop.move || stop.move === task.worker)
+    return
+  const last = task.attempts?.at(-1)
+  if (('attempt' in stop && stop.attempt !== last?.id) || ('turn' in stop && stop.turn !== last?.turn)) return
+  return issue
+}
+
+export function PausedMoveNotice({ inbox, unavailable }: { inbox?: boolean; unavailable?: boolean }) {
+  return (
+    <div className="rd-box rd-callout rd-tight" role="status">
+      <strong>Reassignment paused. Shared guidance changed.</strong>
+      <p>
+        Resume keeps the original agent.{' '}
+        {inbox
+          ? 'Open the task below to reassign it and review the latest brief and decisions.'
+          : unavailable
+            ? 'Reassignment is currently unavailable.'
+            : 'Choose Reassign, select an agent, then preview the shared brief and decisions.'}
+      </p>
+    </div>
+  )
+}
 
 // Before recovery creates an explicit hold list, the live stop itself
 // holds this worker's unsent questions for this assignment.

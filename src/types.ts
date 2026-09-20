@@ -182,7 +182,16 @@ export type Issue = {
   requestActor?: { project: string; name: string; role: string; checkout: string }
   turn?: string
   stopRevision?: number
-  stop?: { kind: string; move?: string; questions: string[]; active?: boolean }
+  stop?: {
+    kind: string
+    move?: string
+    questions: string[]
+    active?: boolean
+    attempt?: string
+    turn?: string
+    thread?: string
+    reviewBrief?: true
+  }
   proposalId?: string
   deliveries?: string[]
   id: string

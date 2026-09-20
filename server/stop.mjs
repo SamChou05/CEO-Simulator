@@ -38,12 +38,24 @@ export function isReviewedMove(action) {
 
 // A move preview contains only the current version and ordered decision
 // references. Compare the complete JSON shape, including any extra fields.
-export function checkMoveBrief(p, receipt) {
+function matchesMoveBrief(p, receipt) {
   const current = briefReceipt(p)
-  if (!Number.isSafeInteger(current.revision) || current.revision < 1 || !isDeepStrictEqual(receipt, current))
-    throw new Error(
-      'Shared context changed. Review the latest brief and decisions before moving this assignment.',
-    )
+  return (
+    Number.isSafeInteger(current.revision) && current.revision >= 1 && isDeepStrictEqual(receipt, current)
+  )
+}
+
+const briefChanged =
+  'Shared context changed. Review the latest brief and decisions before moving this assignment.'
+
+export function checkMoveBrief(p, receipt) {
+  if (!matchesMoveBrief(p, receipt)) throw new Error(briefChanged)
+}
+
+// A second interruption cause (e.g. a changed destination) does not
+// supersede the brief that the original move was reviewed against.
+export function needsMoveBriefReview(p, run) {
+  return !!run.move && run.moveBrief !== undefined && !matchesMoveBrief(p, run.moveBrief)
 }
 
 export function checkReviewedMove(c, p, action) {
@@ -55,6 +67,18 @@ export function checkReviewedMove(c, p, action) {
       throw new Error('Choose a different destination agent and review the assignment before moving it.')
     requireAssignmentVersion(task, action)
     checkMoveBrief(p, action.expectedMoveBrief)
+  } else if (
+    task &&
+    action.worker &&
+    action.worker !== task.worker &&
+    p.issues.some(
+      (i) => !i.closed && i.task === task.id && i.worker === task.worker && i.stop?.reviewBrief === true,
+    ) &&
+    c.pick(p, action.worker).id !== task.worker
+  ) {
+    // The original move was held for drift. Changing the destination or
+    // using the edit form cannot turn that required review back into an opt-in.
+    throw new Error(briefChanged)
   }
   const outcomes = moveOutcomes(
     p,
@@ -127,10 +151,13 @@ export function applyTaskStop(project, task, kind, move) {
 // An interrupt acknowledgement is not proof of the final turn status.
 // Preserve the request for review, never apply it after losing the turn.
 export function stopRecovery(p, w, run, reason) {
-  if (!run.stop) return { reason }
-  const destination = run.move && p.workers.find((worker) => worker.id === run.move)
-  const label = run.move
-    ? 'reassignment to ' + (destination?.name || run.move)
+  const request = run.stop ? run : run.failedMove
+  const reviewBrief = request && needsMoveBriefReview(p, request)
+  if (!run.stop && !reviewBrief) return { reason }
+  const { move } = request
+  const destination = move && p.workers.find((worker) => worker.id === move)
+  const label = move
+    ? 'reassignment to ' + (destination?.name || move)
     : run.stop === 'cancel'
       ? 'cancellation'
       : 'interruption'
@@ -142,7 +169,12 @@ export function stopRecovery(p, w, run, reason) {
     notice += ' Resume to release queued questions from this task, or Dismiss to retire them.'
   return {
     reason: notice + ' ' + reason,
-    stop: { kind: run.move ? 'reassign' : run.stop, move: run.move, questions },
+    stop: {
+      kind: move ? 'reassign' : run.stop,
+      move,
+      questions,
+      ...(reviewBrief && { reviewBrief: true }),
+    },
   }
 }
 

@@ -3,7 +3,7 @@ import test from 'node:test'
 import { briefReceipt } from '../server/project-brief.mjs'
 import { detailsPage } from './helpers/details-page.mjs'
 
-async function setup(t, editing) {
+async function setup(t, editing, issues = []) {
   const ui = await detailsPage(t)
   if (!ui) return
   const { page, errors } = ui
@@ -29,7 +29,7 @@ async function setup(t, editing) {
     tasks: [task],
     events: [],
     messages: [],
-    issues: [],
+    issues,
     workers: ['a', 'b', 'c'].map((id) => ({
       id,
       name: id,
@@ -206,4 +206,128 @@ test('opening while disconnected cannot skip review when the preview becomes ava
   const actions = await events()
   assert.equal(actions.length, 1)
   assert.deepEqual(actions[0].data.expectedMoveBrief, briefReceipt(p))
+})
+
+function pause() {
+  return {
+    id: 'pause',
+    at: 4,
+    kind: 'interrupted',
+    title: 'Move paused',
+    task: 'guide',
+    worker: 'a',
+    stop: { kind: 'interrupt', questions: [], reviewBrief: true },
+  }
+}
+
+for (const editing of [true, false]) {
+  test(
+    (editing ? 'Edit' : 'Reassign') + ' requires a fresh preview for each destination after a guidance pause',
+    async (t) => {
+      const ui = await setup(t, editing)
+      if (!ui) return
+      const { p, page, recipient, preview, toggle, accept, save, events, show } = ui
+      // A previously opened preview matches the versions, but predates the pause.
+      await toggle.press('Enter')
+      assert.ok(await save.isEnabled())
+      p.issues.push(pause())
+      await show()
+      assert.ok(await save.isDisabled())
+      assert.ok(await preview.isHidden())
+      assert.ok(await page.getByRole('alert').filter({ hasText: 'Open the preview' }).isVisible())
+      if (editing) await page.locator('.rd-form').evaluate((form) => form.requestSubmit())
+      assert.deepEqual(await events(), [])
+      await toggle.press('Space')
+      assert.match(await preview.innerText(), /Private rule/)
+      assert.ok(await save.isEnabled())
+      assert.equal(await accept.count(), 0)
+
+      await recipient.selectOption('c')
+      assert.ok(await save.isDisabled())
+      await recipient.selectOption('b')
+      assert.ok(await save.isEnabled())
+      await recipient.selectOption('c')
+      assert.ok(await save.isDisabled())
+      await toggle.press('Enter')
+      assert.ok(await save.isEnabled())
+      assert.equal(await accept.count(), 0)
+      p.notes[0].revision = 2
+      p.notes[0].text = 'Private replacement'
+      await show()
+      assert.match(await preview.innerText(), /Private replacement/)
+      assert.ok(await save.isDisabled())
+      await accept.press('Enter')
+      await save.click()
+      const actions = await events()
+      assert.equal(actions.length, 1)
+      assert.equal(actions[0].type, editing ? 'editTask' : 'reassign')
+      assert.equal(actions[0].data.worker, 'c')
+      assert.deepEqual(actions[0].data.expectedMoveBrief, briefReceipt(p))
+      assert.doesNotMatch(JSON.stringify(actions), /Private/)
+    },
+  )
+}
+
+test('an unopened paused move waits for a viewable snapshot, and each later pause needs a new preview', async (t) => {
+  const ui = await setup(t, false, [pause()])
+  if (!ui) return
+  const { p, toggle, accept, preview, save, show, events, recipient } = ui
+  assert.ok(await save.isDisabled())
+  await show({ activityStale: true })
+  await toggle.click()
+  assert.match(await preview.innerText(), /unverified/)
+  assert.doesNotMatch(await preview.textContent(), /Private/)
+  assert.ok(await save.isDisabled())
+  await toggle.click()
+  await show()
+  assert.ok(await save.isDisabled())
+  await toggle.click()
+  assert.ok(await save.isEnabled())
+  assert.equal(await accept.count(), 0)
+  await show({ storageHold: { id: 'hold', since: 5 } })
+  assert.ok(await save.isDisabled())
+  assert.doesNotMatch(await preview.textContent(), /Private/)
+  await show()
+  assert.ok(await save.isEnabled())
+  p.issues[0].closed = 'Reviewed'
+  p.issues.unshift({ ...pause(), id: 'new-pause' })
+  await show()
+  assert.ok(await save.isDisabled())
+  assert.ok(await preview.isHidden())
+  await show({ activityStale: true })
+  await toggle.press('Enter')
+  await show()
+  assert.match(await preview.innerText(), /Private rule/)
+  assert.ok(await save.isDisabled(), 'a reconnect cannot count as opening the guidance')
+  await accept.press('Enter')
+  assert.ok(await save.isEnabled())
+
+  p.workers[1].missionVersion = 'changed'
+  await show()
+  await recipient.selectOption('b')
+  assert.ok(await save.isDisabled())
+  await toggle.press('Enter')
+  assert.ok(await save.isEnabled())
+  assert.deepEqual(await events(), [])
+})
+
+test('ordinary moves ignore closed or unrelated guidance pauses', async (t) => {
+  const ui = await setup(t, true)
+  if (!ui) return
+  const { p, save, show, events } = ui
+  p.issues.push(pause())
+  await show()
+  assert.ok(await save.isDisabled())
+  p.issues[0].closed = 'Reviewed'
+  p.issues.push(
+    { ...pause(), id: 'elsewhere', task: 'other' },
+    { ...pause(), id: 'previous-owner', worker: 'c' },
+    { ...pause(), id: 'ordinary', stop: { kind: 'interrupt', questions: [] } },
+  )
+  await show()
+  assert.ok(await save.isEnabled())
+  await save.click()
+  const actions = await events()
+  assert.equal(actions.length, 1)
+  assert.ok(!Object.hasOwn(actions[0].data, 'expectedMoveBrief'))
 })

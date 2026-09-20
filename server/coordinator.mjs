@@ -105,6 +105,7 @@ import {
   heldByStop,
   isReviewedMove,
   moveIssue,
+  needsMoveBriefReview,
   rollbackStop,
   stopRecovery,
 } from './stop.mjs'
@@ -1160,6 +1161,10 @@ export class Coordinator {
     const stopped = !!r.stop
     const reviewCompletion = uncertain && turn.status === 'completed' && r.task
     const missedStop = () => {
+      // A failure can overtake a reviewed move. Retain the receipt through
+      // final checkout observation without acknowledging the interrupt.
+      if (turn.status === 'failed' && r.move && r.moveBrief)
+        r.failedMove = { move: r.move, moveBrief: r.moveBrief }
       clearStop(r)
       this.activity(p, w.id, 'task', 'The turn ended before it could be interrupted', r.task)
     }
@@ -1236,7 +1241,8 @@ export class Coordinator {
       // The interrupt is confirmed, but an action may still lack a result.
       // Keep the assignment here for a fresh review before changing owners.
       if (attempt?.unconfirmed?.length) {
-        clearStop(r)
+        // An outcome review cannot also approve changes to the shared brief.
+        if (!needsMoveBriefReview(p, r)) clearStop(r)
         return this.fail(
           p,
           w,

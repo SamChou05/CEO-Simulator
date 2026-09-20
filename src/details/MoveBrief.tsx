@@ -11,6 +11,7 @@ import { date } from './format'
 import './move-brief.css'
 
 type Receipt = NonNullable<Attempt['brief']>
+type Preview = { receipt: Receipt | null; pause?: string }
 
 function capture(p: Project, task: Task, to: string): Receipt | null {
   if (
@@ -37,28 +38,39 @@ function capture(p: Project, task: Task, to: string): Receipt | null {
 // Switching recipients cannot transfer a guard or erase it on a round trip.
 export function useMoveBrief(task?: Task, to?: string, required = task?.decisionRefs ?? []) {
   const { p } = usePanel()
-  const [seen, setSeen] = useState(() => new Map<string, Receipt | null>())
+  const [seen, setSeen] = useState(() => new Map<string, Preview>())
   if (!task && seen.size) setSeen(new Map())
   if (!task || !to || task.worker === to || p.demo) return { blocked: false }
   const scope = JSON.stringify([p.id, task.id, task.worker, to])
-  const saved = seen.get(scope)
+  const issue =
+    ['failed', 'interrupted'].includes(task.status) &&
+    p.issues.find(
+      (i) => !i.closed && i.stop?.reviewBrief === true && i.task === task.id && i.worker === task.worker,
+    )
+  // A preview from before the interruption cannot clear this pause, even
+  // if the versions match. Keep ordinary refresh checks after it closes.
+  const pause = issue
+    ? JSON.stringify([issue.id, task.attempts?.at(-1)?.id, unique(p.workers, to)?.missionVersion])
+    : undefined
+  const preview = seen.get(scope)
+  const saved = pause && preview?.pause !== pause ? undefined : preview?.receipt
   const latest = saved === undefined ? undefined : capture(p, task, to)
-  const blocked = saved !== undefined && (!latest || JSON.stringify(saved) !== JSON.stringify(latest))
+  const blocked = saved === undefined ? !!pause : !latest || JSON.stringify(saved) !== JSON.stringify(latest)
   function remember(receipt: Receipt | null) {
-    setSeen((prior) => new Map(prior).set(scope, receipt))
+    setSeen((prior) => new Map(prior).set(scope, { receipt, pause }))
   }
   return {
     blocked,
     fields: saved && !blocked ? { expectedMoveBrief: saved } : undefined,
     panel: (
       <MoveBrief
-        key={scope}
+        key={JSON.stringify([scope, pause])}
         required={required}
         latest={latest}
         blocked={blocked}
         saved={saved}
         onOpen={() => {
-          if (saved === undefined) remember(capture(p, task, to))
+          if (saved === undefined || (pause && !saved)) remember(capture(p, task, to))
         }}
         confirm={() => {
           if (latest) remember(latest)
@@ -164,11 +176,13 @@ function MoveBrief({
     <div className="rd-move-brief">
       {blocked && (
         <p role="alert" className="rd-warn">
-          {!latest
-            ? 'Shared context unverified. Wait for a fresh project snapshot.'
-            : saved
-              ? 'Shared context changed. Review before saving. ' + changeSummary(saved, latest)
-              : 'Review the shared context before saving.'}
+          {saved === undefined
+            ? 'Open the preview to check the latest guidance.'
+            : !latest
+              ? 'Shared context unverified. Wait for a fresh project snapshot.'
+              : saved
+                ? 'Shared context changed. Review before saving. ' + changeSummary(saved, latest)
+                : 'Review the shared context before saving.'}
         </p>
       )}
       <details open={expanded}>
