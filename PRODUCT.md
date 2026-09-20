@@ -108,6 +108,17 @@ For a longer check, run `RELAY_TRIAL_DAYS=24 node --test test/efficiency-solo.in
 
 The totals include the extra summary request. The trial also reports complete JSON request sizes, including fields outside these columns, and splits the session into windows of up to eight batches. It omits HTTP framing and response streams. The result depends on an accurate summary. Automatic compaction during a turn and preservation of more complex work remain unverified.
 
+The [team brief trial](test/brief-delta.integration.mjs) compares the same installed CLI with the brief embedded in the assignment or supplied separately. For teams, Relay separates a shared brief line of at least 3,600 bytes when it fits the context limits. Changing the assignment no longer forces a second copy of unchanged guidance into thread history. The script reconstructs each active prompt and verifies it against the inline version. Each path made eight requests with 85,488 bytes of tool schemas. The large brief used a 13,174-byte goals field.
+
+| Eight assignments | Change in cumulative input bytes | Change in full request bytes |
+| --- | ---: | ---: |
+| One busy thread on a team of four | −396,524 | −40.2% |
+| Rotate across four threads | −55,700 | −9.8% |
+| Edit the large brief every turn | +4,968 | +0.5% |
+| Small brief on a team, small or large brief solo | 0 | 0% |
+
+The first request with a separate brief cost 138 extra bytes. These figures measure serialized JSON with scripted responses. A [separate calculation](test/brief-resume.integration.mjs) checks the edited values after explicit compaction and restart, then checks a fresh peer without private history. In the [partial delegation trial](test/delegation-partial.integration.mjs), a denied request alongside an accepted one produced only the accepted child’s report, with three Relay turns and four provider requests.
+
 **Real tokens per correct result remain unknown.** The loopback supplies fixed synthetic usage. [Accounting tests](test/coordination-usage.test.mjs) exercise chronological provider events, including retries and helper turns. The collector deduplicates readings per account, thread and turn. Cached input is part of input and reasoning output is part of output. Missing or inconsistent coverage leaves totals unknown. Investigate unexplained increases in turns, requests or context before expanding scope. A live comparison needs independently accepted results and complete provider readings.
 
 ## Automated coordination trial

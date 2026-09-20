@@ -310,7 +310,16 @@ test(
       assert.equal(request.reasoning.effort, settings.effort)
     }
     for (const args of sent) assert.equal(args.cwd, cwd)
-    assert.equal(finished.length, starts.length)
+    // A duplicate event on one helper cannot stand in for a missing sibling.
+    const key = (thread, turn) => JSON.stringify([thread, turn])
+    const expected = sent.map((x) => key(x.threadId, x.turnId)).sort()
+    assert.equal(new Set(expected).size, expected.length)
+    for (const method of ['turn/started', 'turn/completed']) {
+      const actual = packets
+        .filter((e) => e.method === method)
+        .map(({ params }) => key(params.threadId, params.turn.id))
+      assert.deepEqual(actual.sort(), expected)
+    }
     assert.ok(finished.every((q) => q.turn.status === 'completed'))
     assert.ok(
       tools.every(

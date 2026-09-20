@@ -714,8 +714,8 @@ export class Coordinator {
       if (!reserve || reserve(w)) this.start(p, w, t, delivery)
     }
   }
-  context(p, w, t, deferred = []) {
-    return turnContext(p, w, t, deferred, () => this.slots(p))
+  context(p, w, t, deferred = [], splitBrief = false) {
+    return turnContext(p, w, t, deferred, () => this.slots(p), splitBrief)
   }
   deferStart(p, w, t, messages, reason) {
     w.run = null
@@ -844,7 +844,7 @@ export class Coordinator {
         r.leadGrant = true
         rememberDelegationScope(p, r)
       }
-      const extra = this.context(p, w, t, deferred)
+      const extra = this.context(p, w, t, deferred, true)
       // Keep references out of developer instructions, chat and peer receipts.
       // Validate all channels before reserving deliveries or charging usage.
       const { additionalContext, delegatedReports } = prepareTurn(
