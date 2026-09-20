@@ -15,9 +15,13 @@ type Mode = 'steer' | 'thread' | 'plan' | 'task'
 function incomingQueue(p: Project, recipient?: string) {
   const queue = deferredQueue(p, recipient)
   const rows: Message[] = queue.held
-  const held = rows.map((message) => ({ message, claim: handoffClaim(p, message) }))
-  const onHold = held.filter(({ claim }) => claim.ambiguous || claim.task?.status === 'cancelled').length
-  return { ...queue, held, onHold }
+  const identified = rows
+    .filter((message) => !queue.unidentified.includes(message))
+    .map((message) => ({ message, claim: handoffClaim(p, message) }))
+  const onHold = identified.filter(
+    ({ claim }) => claim.ambiguous || claim.task?.status === 'cancelled',
+  ).length
+  return { ...queue, identified, onHold }
 }
 
 export function useIncomingLink(worker: Worker | undefined, mode: Mode) {
@@ -27,9 +31,9 @@ export function useIncomingLink(worker: Worker | undefined, mode: Mode) {
     [p.id, p.messages, p.tasks, p.workers, worker?.id],
   )
   if (!worker || worker.archived || !queue || !unique(p.workers, worker.id)) return null
-  const { ready, held, onHold } = queue
+  const { ready, held, identified, unidentified, onHold } = queue
   if (!ready.length && !held.length) return null
-  const reserved = held.filter(
+  const reserved = identified.filter(
     ({ message, claim }) =>
       claim.task &&
       !claim.ambiguous &&
@@ -52,9 +56,11 @@ export function useIncomingLink(worker: Worker | undefined, mode: Mode) {
       onClick={() => open({ kind: 'incoming', worker: worker.id, tab: mode })}
     >
       <Inbox size={14} />
-      {onHold || reserved
+      {onHold || reserved || unidentified.length
         ? [
             ready.length && ready.length + ' deferred',
+            unidentified.length &&
+              unidentified.length + (unidentified.length === 1 ? ' message hidden' : ' messages hidden'),
             onHold && onHold + (onHold === 1 ? ' handoff on hold' : ' handoffs on hold'),
             reserved &&
               reserved + (reserved === 1 ? ' handoff reserved for a task' : ' handoffs reserved for tasks'),
@@ -202,8 +208,11 @@ function Delivery({
 export function IncomingContext() {
   const { panel, p } = usePanel()
   const recipient = unique(p.workers, panel.worker)
-  const { ready, held, onHold, bytes, maxBytes, maxItems } = incomingQueue(p, panel.worker)
-  const heldTitle = onHold ? 'Held deliveries' : 'Reserved or failed'
+  const { ready, held, identified, unidentified, onHold, bytes, maxBytes, maxItems } = incomingQueue(
+    p,
+    panel.worker,
+  )
+  const heldTitle = onHold || unidentified.length ? 'Held deliveries' : 'Reserved or failed'
   const count = ready.length + held.length
   return (
     <>
@@ -260,7 +269,14 @@ export function IncomingContext() {
                 <p className="rd-muted">
                   These messages still use queue space. Other tasks won’t receive them.
                 </p>
-                {held.map(({ message, claim }, i) => (
+                {unidentified.length > 0 && (
+                  <p className="rd-warn">
+                    {unidentified.length === 1
+                      ? 'One message is hidden because its ID is invalid or duplicated.'
+                      : unidentified.length + ' messages are hidden because of invalid or duplicate IDs.'}
+                  </p>
+                )}
+                {identified.map(({ message, claim }, i) => (
                   <Delivery key={message.id + ':' + i} message={message} claim={claim} />
                 ))}
               </section>

@@ -1,0 +1,26 @@
+.rd .rd-move-deferred {
+  min-width: 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.rd .rd-move-deferred summary {
+  padding-block: 5px;
+  color: var(--active);
+  font-weight: 580;
+}
+.rd .rd-move-deferred section {
+  max-height: min(40dvh, 300px);
+  overflow: auto;
+  padding: 9px 10px;
+  border-radius: 7px;
+  background: var(--rd-soft);
+  user-select: text;
+}
+.rd .rd-move-deferred section:focus-visible {
+  outline: 2px solid var(--rd-accent);
+  outline-offset: 1px;
+}
+.rd .rd-move-deferred article {
+  padding-top: 8px;
+  border-top: 1px solid var(--rd-line);
+}

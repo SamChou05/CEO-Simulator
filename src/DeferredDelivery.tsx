@@ -1,6 +1,7 @@
 import { ChevronRight } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { handoffClaim } from '../server/handoff-evidence.mjs'
+import { deferredAttachments } from './deferredAttachments'
 import { pendingAssignment } from './messageDelivery'
 import { label } from './model'
 import type { DetailProps, Message } from './types'
@@ -95,10 +96,13 @@ export function DeferredReceipt({ p, open, message: m, busy, dismiss }: Props) {
         Waiting for delivery confirmation.
       </span>
     )
-  const target = p.tasks.find((t) =>
-    t.attempts?.some((a) => a.worker === m.to && a.id === m.attempt && a.deferred?.includes(m.id)),
-  )
-  if (!target) return <span className="rd-muted">Delivered with an assignment.</span>
+  // A delivery retry can leave this ID on more than one attempt. Use the
+  // same proof as Run history, even when the task has since changed owners.
+  if (p.demo) return <span className="rd-muted">Delivered with a simulated assignment.</span>
+  const receipt = deferredAttachments(p)(m.id)
+  if (!receipt?.confirmed || receipt.message !== m)
+    return <span className="rd-muted">Delivery recorded. Assignment link unavailable.</span>
+  const target = receipt.task
   return (
     <button className="rd-row" onClick={() => open({ kind: 'task', id: target.id })}>
       <span className="rd-fill">Delivered with {target.title}</span>

@@ -1,3 +1,5 @@
+import { nameOf, checkout, locationOf, sameCheckout } from './worker-location.mjs'
+import { deferredPayload } from './deferred-context.mjs'
 import { revisionFeedback } from './revision-input.mjs'
 import { batchIntro } from './conversation.mjs'
 import { activeEntries, bytesPerPart, contextEntries, evidenceEntries } from './context-entries.mjs'
@@ -12,11 +14,7 @@ import { receivesDelegation } from './worker-profiles.mjs'
 import { workerGoalContext } from './worker-goals.mjs'
 
 export const short = (s) => (s.length > 100 ? s.slice(0, 99) + '…' : s)
-export const nameOf = (p, key) => p.workers.find((w) => w.id === key)?.name || 'You'
-export const checkout = (p, w) => w?.cwd || p.cwd
-export const locationOf = (p, w) =>
-  w?.cwd ? 'isolated branch ' + w.branch + ' at ' + w.cwd : 'shared checkout ' + p.branch
-export const sameCheckout = (p, w, key) => checkout(p, w) === checkout(p, owner(p, key))
+export { nameOf, checkout, locationOf, sameCheckout }
 
 export const team = (p, includeIds = false, scope) =>
   p.workers
@@ -49,7 +47,7 @@ export const team = (p, includeIds = false, scope) =>
 // Keeping that changing pair out of relayBody lets Codex reuse it in history.
 function promptTeam(p, w, t, deferred, scope) {
   const roster = team(p, t?.planOnly, scope)
-  if (roster.length !== 1 || w.archived || w.lead || w.imported || !p.workers.includes(w)) return roster
+  if (w.archived || w.lead || w.imported || !p.workers.includes(w)) return roster
   const run = w.run
   if (!t?.id || t.status !== 'working' || t.worker !== w.id || run?.task !== t.id) return roster
   if (run.delivery || run.deliveries || deferred.length || t.peer || t.handoff || t.evidence) return roster
@@ -59,13 +57,49 @@ function promptTeam(p, w, t, deferred, scope) {
   // Reassignment before the first attempt also resets the overlap flag.
   if (t.continuation || t.moveNote || t.moveCommit || t.allowOverlap !== undefined) return roster
   if (t.attempts?.length !== 1 || t.attempts[0].id !== run.key || t.attempts[0].worker !== w.id) return roster
+  if (p.tasks.some((other) => other !== t && (!terminal(other) || other.parent === t.id))) return roster
+  if (roster.length === 1) {
+    if (roster[0].assignments.length === 1) delete roster[0].assignments
+    return roster
+  }
+
+  // With teammates, retain the working row. Any other activity or ambiguous
+  // identity calls for the exact roster, as does a stale copy of this task.
+  const attempt = t.attempts[0]
+  if (!run.key || run.leadGrant || attempt.concurrent || attempt.deliveries || attempt.status !== 'working')
+    return roster
   if (
-    roster[0].assignments.length !== 1 ||
-    p.tasks.some((other) => other !== t && (!terminal(other) || other.parent === t.id))
+    !p.issues ||
+    !p.messages ||
+    p.issues.some((i) => !i.closed) ||
+    p.messages.some((m) => !m.dismissed && m.state !== 'acted')
   )
     return roster
+  if (!p.tasks.includes(t) || p.tasks.some((other) => other !== t && other.id === t.id)) return roster
 
-  delete roster[0].assignments
+  const ids = new Map(p.workers.map((peer) => [peer.id, peer]))
+  if (ids.size !== p.workers.length) return roster
+  const names = new Set()
+  const threads = new Set()
+  for (const peer of p.workers) {
+    if (peer !== w && peer.run) return roster
+    if (peer.archived) continue
+    const name = typeof peer.name === 'string' && peer.name.trim().toLowerCase()
+    if (!name || names.has(name) || typeof peer.id !== 'string' || !peer.id.trim()) return roster
+    if (ids.has(peer.name) && ids.get(peer.name) !== peer) return roster
+    if (peer.codex && threads.has(peer.codex)) return roster
+    names.add(name)
+    if (peer.codex) threads.add(peer.codex)
+  }
+  const self = roster.find((row) => row.assignments[0]?.id === t.id)
+  if (self?.assignments.length === 1)
+    self.assignments = [
+      {
+        status: 'working',
+        taskRef: 'relayActive.task',
+        goalRef: 'initial user input for relayActive.attempt',
+      },
+    ]
   return roster
 }
 
@@ -95,11 +129,7 @@ export const messageText = (p, m) => {
 // data in a distinct, untrusted channel, including sender-controlled names.
 function deferredEntries(p, messages, version) {
   if (!messages.length) return {}
-  const data = messages.map(({ id, kind, from, to, text, files, remaining }) => {
-    const sender = from && owner(p, from)
-    const separateCheckout = sender && !sameCheckout(p, sender, to) ? locationOf(p, sender) : undefined
-    return { id, kind, from: nameOf(p, from), text, files, remaining, separateCheckout }
-  })
+  const data = deferredPayload(p, messages)
   return contextEntries(
     JSON.stringify(data).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e'),
     'untrusted',

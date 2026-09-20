@@ -463,6 +463,8 @@ In **Project brief**, choose **Share passage** on a decision or finding. Select 
 
 In chat and the task composer, open **Incoming context** to inspect deferred messages in delivery order, their source and the remaining space. You can open or dismiss one without abandoning the draft. Planning turns and direct steering skip these references.
 
+When you move a task in **Reassign** or **Edit**, expand **Queued messages** to see which messages are ready for that agent. Inspect each receipt without leaving your draft. Another task may start first. After dispatch, open **Run history** to see what actually arrived. A lost start confirmation can leave a message on two attempts after an explicit retry. Only the confirmed attempt links back from the receipt.
+
 For routine findings, choose **Deliver with next assignment** on a message or handoff. The recipient gets it as reference material when an assignment starts or resumes. Waiting items consume no turn. You can dismiss an unassigned item from its message. Each agent can have eight such items totaling 16 KiB. Questions and replies use immediate delivery. An idle agent can stay idle indefinitely. Review or dismiss pending messages before archiving.
 
 When available, agents can use `relay_receipt` with an exact message ID from `relay_send` to check delivery. Relay reports the last confirmed stage and any delivery problem without waking the recipient or disclosing a private result. An acted-on question means the answer was written. Its delivery is tracked separately. Open the status check in **Activity** to inspect the exchange. Older or imported threads may lack the tool.

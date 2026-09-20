@@ -110,12 +110,21 @@ For a longer check, run `RELAY_TRIAL_DAYS=24 node --test test/efficiency-solo.in
 
 The totals include the extra summary request. The trial also reports complete JSON request sizes, including fields outside these columns, and splits the session into windows of up to eight batches. It omits HTTP framing and response streams. The result depends on an accurate summary. Automatic compaction during a turn and preservation of more complex work remain unverified.
 
-The [team brief trial](test/brief-delta.integration.mjs) compares the same installed CLI with the brief embedded in the assignment or supplied separately. For teams, Relay separates a shared brief line of at least 3,600 bytes when it fits the context limits. Changing the assignment no longer forces a second copy of unchanged guidance into thread history. The script reconstructs each active prompt and verifies it against the inline version. Each path made eight requests with 81,632 bytes of tool schemas. The large brief used a 13,174-byte goals field.
+The [idle team comparison](test/idle-roster.integration.mjs) ran eight successive assignments on one non-lead agent with three idle teammates. Each scripted answer used the amounts in the current assignment. The control included the task ID and goal in every roster. Relay can now refer to the current task ID and initial assignment in a stable roster. All peers remain visible. The [ownership trial](test/solo-ownership.integration.mjs) checks the full team lookup, restart and explicit compaction.
+
+| Eight correct results | Requests | First input bytes | Total input bytes | Tool schema bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Full roster every turn | 8 | 14,389 | 206,385 | 81,632 |
+| Reuse with idle peers | 8 | 14,353 | 151,126 | 81,632 |
+
+Serialized input fell 26.8% in this trial. Most savings came after the first turn. Changes to instructions or the roster can require a fresh copy. [Scoped work, active peers and open questions](test/solo-ownership.test.mjs) retain the full assignment details.
+
+The [team brief trial](test/brief-delta.integration.mjs) compares the same installed CLI with the brief embedded in the assignment or supplied separately. For teams, Relay separates a shared brief line of at least 3,600 bytes when it fits the context limits. Changing the assignment no longer forces a second copy of unchanged guidance into thread history. Each assignment names a different file scope so both strategies must refresh ownership. The script reconstructs each active prompt and verifies it against the inline version. Each path made eight requests with 81,632 bytes of tool schemas. The large brief used a 13,174-byte goals field.
 
 | Eight assignments | Change in cumulative input bytes | Change in full request bytes |
 | --- | ---: | ---: |
 | One busy thread on a team of four | −396,524 | −40.3% |
-| Rotate across four threads | −55,700 | −9.8% |
+| Rotate across four threads | −55,700 | −9.9% |
 | Edit the large brief every turn | +4,968 | +0.5% |
 | Small brief on a team, small or large brief solo | 0 | 0% |
 

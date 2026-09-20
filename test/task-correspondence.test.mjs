@@ -160,15 +160,97 @@ test('receipt requires exact attempt ownership and deferred membership, never an
   assert.deepEqual(ids(p), [['note']])
   assert.deepEqual(ids(fixture({ ...incoming, to: 'Lead' })), [])
   assert.deepEqual(ids(fixture({ ...incoming, attempt: undefined })), [])
-  incoming.defer = true
+  Object.assign(incoming, { defer: true, at: 10, receivedAt: 30 })
+  const run = p.tasks[1].attempts[1]
+  Object.assign(run, { turn: 'native', startedAt: 20, endedAt: 40 })
   assert.deepEqual(ids(p), [])
-  p.tasks[1].attempts[1].deferred = ['note']
+  run.deferred = ['note']
   assert.deepEqual(ids(p), [['note']])
   p.tasks[0].attempts = [{ id: 'next', worker: 'Web' }]
   assert.deepEqual(ids(p), [])
   p.tasks[0].attempts = []
   p.messages.push({ id: 'other', attempts: [{ id: 'next', worker: 'Web' }] })
   assert.deepEqual(ids(p), [])
+})
+
+test('a deferred receipt requires its original account without hiding the sender’s task', () => {
+  const note = {
+    id: 'note',
+    task: 'other',
+    from: 'API',
+    to: 'Web',
+    kind: 'handoff',
+    text: 'Private finding',
+    defer: true,
+    at: 10,
+    state: 'received',
+    receivedAt: 30,
+    attempt: 'next',
+  }
+  const p = fixture(note)
+  p.workers = workers.map((w) => (w.id === 'Web' ? { ...w, accountId: 'work' } : w))
+  const run = p.tasks[1].attempts[1]
+  Object.assign(run, {
+    turn: 'native',
+    startedAt: 20,
+    endedAt: 40,
+    deferred: [note.id],
+    accountId: 'personal',
+  })
+  // A native turn ID can recur across accounts, but cannot repair a mismatch.
+  p.tasks[0].attempts = [{ id: 'another', worker: 'Lead', turn: 'native' }]
+  assert.deepEqual(ids(p), [])
+  assert.equal(rows(p, 2)[0][0].source, 'From this task')
+  run.accountId = 'work'
+  assert.equal(rows(p)[0][0].source, 'To run 2')
+  p.workers.push({ ...p.workers[1], accountId: 'personal' })
+  assert.deepEqual(ids(p), [])
+  assert.equal(rows(p, 2)[0][0].to, 'Agent unavailable')
+})
+
+test('a lost deferred start and actual retry show only the current reservation and receipt', async (t) => {
+  const store = new Store(':memory:')
+  t.after(() => store.close())
+  const seed = makeProject('Retry', '/fixture', 'main')
+  seed.workers = workers
+  store.save(seed)
+  const client = Object.assign(new EventEmitter(), { online: true, signedIn: true })
+  const retry = Promise.withResolvers()
+  let starts = 0
+  client.rpc = async (method) => {
+    if (method !== 'turn/start') return {}
+    if (++starts === 1) throw new Error('Start confirmation lost')
+    return retry.promise
+  }
+  const c = new Coordinator(store, client, undefined, { observeCheckout: () => ({ dirty: false }) })
+  c.bind = async () => {}
+  const [p] = c.projects
+  const act = async (type, data) => {
+    const result = await c.action({ type, project: p.id, key: id(), ...data })
+    await flush()
+    return result
+  }
+  const view = () =>
+    rows(c.snapshot().projects[0], 0)
+      .flat()
+      .map(({ source, receipt }) => [source, receipt])
+  const note = await act('message', { to: 'Web', kind: 'message', text: 'Use v2', defer: true })
+  const task = await act('task', { worker: 'Web', title: 'Connect client' })
+  const issue = p.issues.find((i) => i.message === note && i.kind === 'delivery')
+  assert.deepEqual(view(), [['To run 1 · Delivery unconfirmed', 'Failed']])
+  await act('resume', { id: task })
+  await act('resolve', { id: issue.id, answer: 'Resume' })
+  assert.deepEqual(
+    p.tasks[0].attempts.map((a) => a.deferred),
+    [[note], [note]],
+  )
+  assert.deepEqual(view(), [['To run 2 · Delivery unconfirmed', 'Sent']])
+  retry.resolve({ turn: { id: id() } })
+  await flush()
+  assert.deepEqual(view(), [['To run 2', 'Received']])
+  c.agent(p, p.workers[1], 'relay_ack', { id: note, result: 'Updated' })
+  assert.deepEqual(view(), [['To run 2', 'Acted on']])
+  assert.equal(starts, 2)
 })
 
 test('legacy, reassigned and ambiguous records do not borrow identity from another run or agent', () => {

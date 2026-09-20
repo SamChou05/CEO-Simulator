@@ -41,13 +41,14 @@ export function messageReceipt(project, sender, args) {
   // after receipt. A failed turn can still have received the handoff.
   const state = confirmedStage(m)
   const retry = state !== m.state
-  const issue = m.dismissed
-    ? state === 'sent' && validTime(m.withdrawnAt)
+  const issue =
+    (m.dismissed || m.defer) && state === 'sent' && validTime(m.withdrawnAt)
       ? 'withdrawn'
-      : 'dismissed'
-    : m.failed
-      ? 'failed'
-      : undefined
+      : m.dismissed
+        ? 'dismissed'
+        : m.failed
+          ? 'failed'
+          : undefined
   return {
     id: m.id,
     kind: m.kind,

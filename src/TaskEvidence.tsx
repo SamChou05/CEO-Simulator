@@ -1,7 +1,7 @@
 import { CheckCircle2, ChevronRight, FileDiff, History, NotebookPen, TriangleAlert } from 'lucide-react'
 import { identifier, timestamp } from '../server/attempt-evidence.mjs'
 import { formatMoveNote } from '../server/move-note.mjs'
-import { label } from './model'
+import { deferredAttachments } from './deferredAttachments'
 import { unique } from './records'
 import { attemptCheck } from './checks/attemptCheck'
 import { decisionById, textAt } from './details/decisionHistory'
@@ -205,6 +205,39 @@ export function AttemptHistory({ p, open, attempts, commandTask }: Props) {
   // "You" or to a different worker with a reused name.
   const owners = new Map<string, Worker | undefined>()
   for (const w of p.workers) owners.set(w.id, owners.has(w.id) ? undefined : w)
+  const lookup = recent.some((a) => a.deferred?.length) ? deferredAttachments(p) : undefined
+  function attachments(a: Attempt) {
+    if (a.deferred === undefined) return null
+    if (!Array.isArray(a.deferred)) return <span className="rd-muted">Deferred attachment unverified</span>
+    return [...new Set(a.deferred)].map((id, index) => {
+      const link = lookup?.(id)
+      if (!link || link.attempt !== a || (commandTask && link.task.id !== commandTask))
+        return (
+          <span className="rd-muted" key={'missing-' + index}>
+            {a.turn ? 'Deferred attachment unverified' : 'Delivery unconfirmed for this run'}
+          </span>
+        )
+      const { message, confirmed } = link
+      const sender = message.from ? owners.get(message.from) : undefined
+      const duplicate =
+        sender && p.workers.some((w) => w !== sender && w.name?.toLowerCase() === sender.name?.toLowerCase())
+      return (
+        <button
+          key={'message-' + id}
+          type="button"
+          className="rd-row"
+          onClick={() => open({ kind: 'message', id })}
+        >
+          <span className="rd-fill">
+            {confirmed ? 'Attached' : 'Delivery unconfirmed ·'} {message.kind} from{' '}
+            <bdi>{sender ? sender.name + (duplicate ? ' (' + sender.id + ')' : '') : 'You'}</bdi> ·{' '}
+            {message.text.slice(0, 90)}
+          </span>
+          <ChevronRight size={14} />
+        </button>
+      )
+    })
+  }
   function checkEvidence(attempt: Attempt) {
     const id = attempt.checkRunId
     if (!id) return null
@@ -291,18 +324,7 @@ export function AttemptHistory({ p, open, attempts, commandTask }: Props) {
             </p>
           )}
           {checkEvidence(a)}
-          {a.deferred?.map((id) => {
-            const note = p.messages.find((m) => m.id === id && m.to === a.worker)
-            if (!note) return null
-            return (
-              <button key={id} className="rd-row" onClick={() => open({ kind: 'message', id })}>
-                <span className="rd-fill">
-                  Attached {note.kind} from {label(p, note.from)} · {note.text.slice(0, 90)}
-                </span>
-                <ChevronRight size={14} />
-              </button>
-            )
-          })}
+          {attachments(a)}
           {(a.concurrent || a.shared) && (
             <p className="rd-muted rd-inline">
               <TriangleAlert size={14} />

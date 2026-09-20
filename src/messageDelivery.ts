@@ -68,7 +68,15 @@ export function priorReceipt(m: Message) {
 
 // A deferred message keeps the original delivery preference after dispatch.
 export function pendingAssignment(m: Message) {
-  return !!m.defer && m.state === 'sent' && !priorReceipt(m) && !m.attempt && !m.failed && !m.dismissed
+  return (
+    !!m.defer &&
+    m.state === 'sent' &&
+    !priorReceipt(m) &&
+    !m.attempt &&
+    !m.failed &&
+    !m.dismissed &&
+    m.withdrawnAt == null
+  )
 }
 
 const labels = {
@@ -84,7 +92,9 @@ const labels = {
 }
 
 export function deliveryState(m: Message) {
-  if (m.dismissed) return m.state === 'sent' && m.withdrawnAt != null ? 'withdrawn' : 'dismissed'
+  if ((m.dismissed || m.defer) && m.state === 'sent' && m.withdrawnAt != null && !priorReceipt(m))
+    return 'withdrawn'
+  if (m.dismissed) return 'dismissed'
   if (m.failed) return 'failed'
   if (priorReceipt(m)) return 'retry'
   if (pendingAssignment(m)) return 'deferred'
