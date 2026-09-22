@@ -7,7 +7,7 @@ import { activeMarker, providerGroup } from './helpers/context-groups.mjs'
 import { isolated, until } from './helpers/codex-loopback.mjs'
 
 test(
-  'interrupted reassignment omits only the selected Codex report and preserves source IDs on replay',
+  'interrupted reassignment keeps the selected Codex report private through edits and replay',
   { timeout: 20000 },
   async (t) => {
     const pending = Promise.withResolvers()
@@ -68,6 +68,13 @@ test(
     }
     assert.deepEqual(await Promise.all([act('reassign', move), act('reassign', move)]), [key, key])
     assert.deepEqual(task.moveNote.atMove, atMove)
+    // A user can uncheck a prerequisite in Edit, then restore it while
+    // still queued. This must not restore consent to share its report.
+    const edit = (deps) => act('editTask', { id: key, title: task.title, worker: 'Bea', deps })
+    await edit(['api', 'qa'])
+    assert.deepEqual(task.deps, ['api', 'qa'])
+    await edit(deps)
+    assert.deepEqual(task.deps, deps)
     await brief('DISPATCH_GOAL', 2)
     await act('note', { id: decision, text: 'DISPATCH_RULE', expectedRevision: 1 })
     assert.equal(task.status, 'queued')
@@ -85,6 +92,9 @@ test(
         ['Bea', 'completed'],
       ],
     )
+    assert.equal(requests.length, 2)
+    const wire = JSON.stringify(requests[1])
+    assert.equal(wire.includes(results[1]), false, 'The restored prerequisite exposed its omitted report')
     assert.deepEqual(done.attempts[1].moveNote, {
       ...move.moveNote,
       worker: 'Bea',
@@ -100,11 +110,7 @@ test(
     assert.equal(requests.length, 2)
 
     // Inspect the complete receiving request as well as both role-specific context groups.
-    const wire = JSON.stringify(requests[1])
-    assert.doesNotMatch(
-      wire,
-      /OMIT_UI_MARKER|MOVE_GOAL|MOVE_RULE|atMove|briefHistory|previewMatched|expectedMoveBrief/,
-    )
+    assert.doesNotMatch(wire, /MOVE_GOAL|MOVE_RULE|atMove|briefHistory|previewMatched|expectedMoveBrief/)
     assert.ok(!wire.includes(decision))
     assert.ok(!wire.includes(move.moveNote.attempt))
     const { input } = requests[1]

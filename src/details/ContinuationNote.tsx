@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { ChevronRight, NotebookPen } from 'lucide-react'
 import { moveSourceAttempt } from '../../server/move-source.mjs'
-import { formatMoveNote } from '../../server/move-note.mjs'
+import { formatMoveNote, pendingMoveNote } from '../../server/move-note.mjs'
 import { unique } from '../records'
 import { useMoveOutcomes } from './MoveOutcomes'
 import type { MoveNote, Task, Worker } from '../types'
@@ -41,16 +41,18 @@ export function ResumeSharing({ task }: { task: Task }) {
 
 export function PendingContinuationNote({ task, moving }: { task: Task; moving?: boolean }) {
   const { p } = usePanel()
-  const note = task.moveNote
+  const raw = task.moveNote
   const pending = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
     if (moving) pending.current?.scrollIntoView({ block: 'start' })
   }, [moving])
-  if (p.demo || !note) return null
-  const owner = note.worker === task.worker && unique(p.workers, task.worker)
-  const skip = note.skipDeferred === true
+  if (p.demo || !raw) return null
+  const owner = raw.worker === task.worker && unique(p.workers, task.worker)
+  const note = pendingMoveNote(task)
+  const removed = raw.omitResults?.filter((id) => !task.deps.includes(id))
+  const skip = note?.skipDeferred === true
   const heading = skip ? 'Pending reassignment options' : 'Pending continuation note'
-  const hasContent = note.completed || note.remaining || note.caution || note.evidence?.length
+  const hasContent = note && (note.completed || note.remaining || note.caution || note.evidence?.length)
   return (
     <section ref={pending} className="rd-box rd-outline rd-continuation-preview" aria-label={heading}>
       <strong>{heading}</strong>
@@ -59,6 +61,12 @@ export function PendingContinuationNote({ task, moving }: { task: Task; moving?:
           {skip
             ? 'Saving this change will remove these options.'
             : 'Saving this change will remove this note.'}
+          {owner && (
+            <>
+              {' '}
+              Shown for <bdi>{owner.name}</bdi> only.
+            </>
+          )}
         </p>
       )}
       {skip && owner && (
@@ -72,9 +80,15 @@ export function PendingContinuationNote({ task, moving }: { task: Task; moving?:
           {formatMoveNote(note)}
         </div>
       )}
-      {!!note.omitResults?.length && (
+      {!!note?.omitResults?.length && (
         <p className="rd-wrap">
-          Prerequisite excerpts omitted on the next attempt · <bdi>{note.omitResults.join(', ')}</bdi>
+          Prerequisite excerpts omitted on the next attempt ({note.omitResults.length}) ·{' '}
+          <bdi>{note.omitResults.join(', ')}</bdi>
+        </p>
+      )}
+      {!!removed?.length && (
+        <p className="rd-wrap">
+          Still excluded if restored before this attempt · <bdi>{removed.join(', ')}</bdi>
         </p>
       )}
       {owner ? (

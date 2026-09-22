@@ -1,4 +1,4 @@
-import { withMoveNote } from './move-note.mjs'
+import { pendingMoveNote, withMoveNote } from './move-note.mjs'
 
 // Existing queues persist this prefix. Only an outstanding Send back can
 // supply feedback. A later decision or delegated report takes its place.
@@ -21,7 +21,7 @@ export const resumeInstruction =
 
 export function assignmentInput(t) {
   const { text, chat } = assignmentPrompt(t)
-  const note = t.moveNote?.worker === t.worker ? t.moveNote : undefined
+  const note = t.moveNote?.worker === t.worker ? pendingMoveNote(t) : undefined
   return { text: withMoveNote(text, note), chat: withMoveNote(chat, note) }
 }
 

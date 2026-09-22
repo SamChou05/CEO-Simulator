@@ -46,7 +46,17 @@ type Props = {
   form: Form
 }
 
-function DependencyChoice({ task, form, assigned }: { task: Task; form: Form; assigned?: Worker }) {
+function DependencyChoice({
+  task,
+  form,
+  assigned,
+  omitted,
+}: {
+  task: Task
+  form: Form
+  assigned?: Worker
+  omitted?: boolean
+}) {
   const { p, panel } = usePanel()
   const retained =
     !!task.parent &&
@@ -100,6 +110,7 @@ function DependencyChoice({ task, form, assigned }: { task: Task; form: Form; as
               Code present
             </label>
           </div>
+          {omitted && <p role="status">Result excerpt omitted on the next attempt.</p>}
           <p className="rd-muted">
             {noCode
               ? task.planOnly
@@ -111,7 +122,9 @@ function DependencyChoice({ task, form, assigned }: { task: Task; form: Form; as
                   ? 'Requires a new commit in a clean checkout without overlapping work. ' +
                     (assigned?.name || 'The agent') +
                     ' must have that commit with matching files in a clean checkout. Relay won’t merge changes.'
-                  : 'Share the result when complete. Files stay in their checkout.'}
+                  : omitted
+                    ? 'The prerequisite still applies.'
+                    : 'Share the result when complete. Files stay in their checkout.'}
           </p>
         </div>
       )}
@@ -146,6 +159,10 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
   const selected = unique(people, worker)
   // A remote reassignment conflicts with the draft. Preserve its original owner until reload.
   const moving = !!t && !stale && !locked && worker !== t.worker
+  const draftOmissions =
+    t && !p.demo && !stale && !locked && !moving && t.moveNote?.worker === t.worker
+      ? t.moveNote.omitResults
+      : undefined
   if (destination && !currentDestination(destination, selected)) setDestination(null)
   const changedDestination = moving && !destination
   const assigned = changedDestination ? undefined : selected
@@ -505,7 +522,12 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                   </span>
                 </div>
               )}
-              {t && <PendingContinuationNote task={t} moving={moving && !!assigned} />}
+              {t && (
+                <PendingContinuationNote
+                  task={draftOmissions ? { ...t, deps: form.deps } : t}
+                  moving={moving && !!assigned}
+                />
+              )}
               {owner && assigned && (
                 <MoveReview
                   task={t}
@@ -726,7 +748,13 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                   </summary>
                   <div className="rd-choices">
                     {dependencies.map((v) => (
-                      <DependencyChoice key={v.id} task={v} form={form} assigned={assigned} />
+                      <DependencyChoice
+                        key={v.id}
+                        task={v}
+                        form={form}
+                        assigned={assigned}
+                        omitted={draftOmissions?.includes(v.id)}
+                      />
                     ))}
                   </div>
                 </details>

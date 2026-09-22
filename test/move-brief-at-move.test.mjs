@@ -158,7 +158,7 @@ test('evidence-only owner edit on a failed task retains matching versions when n
   assert.equal(attempt.moveNote.evidence[0].summary, evidence[0].summary)
 })
 
-test('an omission-only receipt survives a same-owner edit until its last selection is removed', async (t) => {
+test('an exclusion survives a same-owner edit but leaves no receipt if the prerequisite stays removed', async (t) => {
   const f = fixture(t)
   const request = f.move({ omitResults: ['dep'] })
   await f.act('reassign', request)
@@ -168,9 +168,12 @@ test('an omission-only receipt survives a same-owner edit until its last selecti
   await f.act('editTask', edit)
   assert.deepEqual(f.task().moveNote.atMove, version(1))
   await f.act('editTask', { ...edit, deps: [] })
-  assert.equal(f.task().moveNote, undefined)
+  assert.deepEqual(f.task().moveNote.atMove, version(1))
+  assert.deepEqual(f.task().moveNote.omitResults, ['dep'])
   await f.run()
+  assert.equal(f.task().moveNote, undefined)
   assert.equal(f.task().attempts.at(-1).moveNote, undefined)
+  assert.doesNotMatch(JSON.stringify(f.starts[0]), /prerequisite result omitted|Move guidance/)
 })
 
 test('a second move drops the queued note, including its versions, even after replay', async (t) => {

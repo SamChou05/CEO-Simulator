@@ -56,17 +56,21 @@ function reviewedOmissions(p, task, ids) {
   return ordered
 }
 
-// An explicit edit can remove or reorder prerequisites before dispatch.
-// Retire just the missing selections, never transfer them to new report slots.
-export function retainMoveSelections(task) {
-  if (!task.moveNote?.omitResults) return
-  const { omitResults, ...note } = task.moveNote
+// Keep the reviewed IDs on the queued task even if a same-owner edit removes
+// a prerequisite temporarily. Only the effective selection goes on the wire
+// and into the receiving attempt, in current prerequisite order.
+/**
+ * @param {Pick<import('../src/types').Task, 'moveNote' | 'deps'>} task
+ * @returns {import('../src/types').MoveNote | undefined}
+ */
+export function pendingMoveNote(task) {
+  const pending = task.moveNote
+  if (!pending?.omitResults) return pending
+  const { omitResults, ...note } = pending
   const omitted = new Set(omitResults)
   const retained = task.deps.filter((id) => omitted.has(id))
-  if (retained.length) task.moveNote = { ...note, omitResults: retained }
-  else if (note.skipDeferred === true || note.evidence?.length || parts.some(([key]) => note[key]))
-    task.moveNote = note
-  else delete task.moveNote
+  if (retained.length) return { ...note, omitResults: retained }
+  if (note.skipDeferred === true || note.evidence?.length || parts.some(([key]) => note[key])) return note
 }
 
 // Call only after moveSourceAttempt has established the current source.
