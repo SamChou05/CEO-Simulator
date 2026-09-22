@@ -147,13 +147,16 @@ async function tab(t, browser, files, f) {
     await page.getByRole('option').filter({ hasText: query }).click()
     await button('Check turn').waitFor()
   }
-  async function inspect(legacy = false) {
+  const region = (name) => dialog.getByRole('region', { name })
+  async function checkTurn() {
     await button('Check turn').click()
-    const region = (name) => dialog.getByRole('region', { name })
     const history = await region('Last Codex reply').textContent()
     assert.ok(history && f.answer.startsWith(history))
     if (f.answer === long) assert.ok(history.length < f.answer.length)
     await button('Review original result').click()
+  }
+  async function inspect(legacy = false) {
+    await checkTurn()
     if (legacy) {
       await dialog.getByText(/original input does not match/).waitFor()
       assert.ok(await button(send).isHidden())
@@ -169,31 +172,36 @@ async function tab(t, browser, files, f) {
     await dialog.getByText(/Final section 🧭/).waitFor()
     assert.ok(await button(send).isHidden())
   }
-  return { page, button, open, inspect, review, publish, dialog }
+  return { page, button, open, checkTurn, inspect, review, publish, dialog }
+}
+
+async function tabs(t) {
+  let browser
+  try {
+    browser = await chromium.launch()
+  } catch (error) {
+    if (!error.message.includes("Executable doesn't exist")) throw error
+    return t.skip('Install Playwright Chromium for this browser test')
+  }
+  t.after(() => browser.close())
+  const { outputFiles } = await build({
+    absWorkingDir: fileURLToPath(new URL('..', import.meta.url)),
+    entryPoints: ['src/main.tsx'],
+    loader: { '.woff2': 'empty' },
+    jsx: 'automatic',
+    bundle: true,
+    write: false,
+    outdir: 'memory',
+  })
+  return (f) => tab(t, browser, outputFiles, f)
 }
 
 test(
   'original turn recovery opens a pending result review, survives a lost receipt and rejects a racing Resume',
   { timeout: 45000 },
   async (t) => {
-    let browser
-    try {
-      browser = await chromium.launch()
-    } catch (error) {
-      if (!error.message.includes("Executable doesn't exist")) throw error
-      return t.skip('Install Playwright Chromium for this browser test')
-    }
-    t.after(() => browser.close())
-    const { outputFiles } = await build({
-      absWorkingDir: fileURLToPath(new URL('..', import.meta.url)),
-      entryPoints: ['src/main.tsx'],
-      loader: { '.woff2': 'empty' },
-      jsx: 'automatic',
-      bundle: true,
-      write: false,
-      outdir: 'memory',
-    })
-    const openTab = (f) => tab(t, browser, outputFiles, f)
+    const openTab = await tabs(t)
+    if (!openTab) return
 
     // A live snapshot can remove the original control before the POST returns.
     // Lose the receipt entirely. Its exact review remains reachable from Inbox.
@@ -315,5 +323,56 @@ test(
     await details.dialog.waitFor({ state: 'hidden' })
     assert.equal(direct.saved().tasks[0].status, 'completed')
     assert.equal(direct.starts.length, 1)
+  },
+)
+
+test(
+  'recovery opens a deferred receipt read-only and requires fresh inspection after dismissal',
+  { timeout: 30000 },
+  async (t) => {
+    const f = await interrupted(t, short)
+    const text = 'Check the catalog index on your next assignment.'
+    const message = await f.c.action({
+      type: 'message',
+      project: f.saved().id,
+      key: id(),
+      to: 'Ada',
+      kind: 'message',
+      defer: true,
+      text,
+    })
+    const openTab = await tabs(t)
+    if (!openTab) return
+    const ui = await openTab(f)
+    await ui.open(f.hold.title)
+    await ui.checkTurn()
+    const blockers = ui.dialog.getByRole('region', { name: 'Recovery blockers', exact: true })
+    await blockers.waitFor()
+    assert.ok(await ui.button(send).isHidden())
+    assert.ok(!(await blockers.textContent()).includes(text))
+    await blockers.getByRole('button', { name: /Open receipt/ }).click()
+    await ui.dialog.getByText(text, { exact: true }).waitFor()
+    const posted = () => f.actions.map((a) => a.type)
+    assert.deepEqual(posted(), ['readRecovery', 'reviewRecovery'])
+    assert.equal(f.starts.length, 1)
+
+    await ui.button('Dismiss delivery').click()
+    await ui.button('Confirm dismissal').click()
+    await ui.dialog.getByText('This delivery was dismissed.', { exact: true }).waitFor()
+    assert.equal(f.actions.at(-1).id, message)
+    assert.equal(f.saved().tasks[0].status, 'interrupted')
+    await ui.button('Close').click()
+    await ui.open(f.hold.title)
+    await ui.inspect()
+    await ui.button(send).click()
+    await ui.review()
+    assert.deepEqual(posted(), [
+      'readRecovery',
+      'reviewRecovery',
+      'dismissDeferred',
+      'readRecovery',
+      'reviewRecovery',
+      'recoverResult',
+    ])
   },
 )

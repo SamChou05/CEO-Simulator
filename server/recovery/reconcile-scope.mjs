@@ -4,17 +4,26 @@ import { assignmentVersion } from '../assignment-version.mjs'
 import { requestDigest } from '../request-digest.mjs'
 import { decisionWaitReason } from '../decision-gates.mjs'
 import { matchesDeferredChoice } from '../deferred-messages.mjs'
+import { accountId, belongsTo } from '../accounts/routing.mjs'
 import { workerKey } from '../usage/budget.mjs'
+import { identifier } from './identity.mjs'
+import { peerHold } from './peer-hold.mjs'
+
+export { identifier }
 
 export class RecoveryUnavailable extends Error {}
+export class RecoveryPeerHold extends RecoveryUnavailable {
+  constructor(hold) {
+    super('Review peer messages or delegated work separately before continuing this task.')
+    this.peerHold = hold
+  }
+}
 export function requireRecovery(ok, reason) {
   if (!ok) throw new RecoveryUnavailable(reason)
 }
 
 const changed = 'The interrupted assignment changed. Refresh it and check the original turn again.'
 const busy = 'Wait for active work, terminal sessions and pending requests to finish before checking again.'
-const peer = 'Review peer messages or delegated work separately before continuing this task.'
-export const identifier = (v) => typeof v === 'string' && /^[a-zA-Z0-9_.:-]{1,256}$/.test(v)
 
 function one(rows, key) {
   const matches = rows.filter((row) => row.id === key)
@@ -37,6 +46,45 @@ export function cleanCheckout(state) {
   return { branch: state.branch, revision: state.revision, dirty: false }
 }
 
+// Native turn IDs are local to an account. Ignore a collision only when
+// the other worker and its routed thread agree on a different account.
+function otherAccount(c, w, owner, thread) {
+  return (
+    !!owner &&
+    identifier(owner.id) &&
+    identifier(thread) &&
+    owner.codex === thread &&
+    accountId(owner) !== accountId(w) &&
+    belongsTo(c.client, thread, accountId(owner))
+  )
+}
+
+function conflicts(c, p, w, attempt, other) {
+  // Relay attempt IDs must remain unique across accounts.
+  if (other.id === attempt.id) return true
+  if (other.turn !== attempt.turn) return false
+  const [owner, duplicate] = p.workers.filter((row) => row.id === other.worker)
+  return (
+    !identifier(other.id) ||
+    !owner ||
+    !!duplicate ||
+    accountId(other) !== accountId(owner) ||
+    (other.recovery?.thread !== undefined && other.recovery.thread !== owner.codex) ||
+    !otherAccount(c, w, owner, owner.codex)
+  )
+}
+
+function requestOnOtherAccount(c, w, request) {
+  const { w: owner, run, thread, turn, issue } = request
+  return (
+    owner?.run === run &&
+    run?.turn === turn &&
+    identifier(run.key) &&
+    issue?.worker === owner.id &&
+    otherAccount(c, w, owner, thread)
+  )
+}
+
 function noPendingWork(c, p, w, t, attempt, cwd) {
   requireRecovery(
     !Object.values(p.calls).some((row) => row?.steer?.attempt === attempt.id),
@@ -52,7 +100,7 @@ function noPendingWork(c, p, w, t, attempt, cwd) {
         (r) =>
           r.w === w ||
           r.thread === w.codex ||
-          r.turn === attempt.turn ||
+          (r.turn === attempt.turn && !requestOnOtherAccount(c, w, r)) ||
           r.run?.key === attempt.id ||
           r.issue?.task === t.id,
       ) &&
@@ -60,23 +108,8 @@ function noPendingWork(c, p, w, t, attempt, cwd) {
       ![...c.inflight.keys()].some((key) => JSON.parse(key)[0] === p.id),
     busy,
   )
-  requireRecovery(
-    !t.parent &&
-      !t.peer &&
-      !t.continuation &&
-      !attempt.dismissedQuestion &&
-      !attempt.deliveries?.length &&
-      !attempt.deferred?.length &&
-      !p.tasks.some((row) => row.parent === t.id) &&
-      !p.messages.some(
-        (m) =>
-          m.task === t.id ||
-          m.resume === t.id ||
-          m.attempt === attempt.id ||
-          (!m.dismissed && m.state !== 'acted' && (m.from === w.id || m.to === w.id)),
-      ),
-    peer,
-  )
+  const hold = peerHold(p, t, attempt)
+  if (hold) throw new RecoveryPeerHold(hold)
 }
 
 // Resolve every provider identifier from the original charge and dispatch.
@@ -93,6 +126,7 @@ export function recoveryScope(c, p, a) {
   requireRecovery(
     t.worker === w.id &&
       attempt.worker === w.id &&
+      accountId(attempt) === accountId(w) &&
       !w.archived &&
       !c.archiving.has(w) &&
       !w.run &&
@@ -147,8 +181,7 @@ export function recoveryScope(c, p, a) {
         1 &&
       ![...p.tasks, ...p.messages].some((record) =>
         record.attempts?.some(
-          (other) =>
-            (record !== t || other !== attempt) && (other.id === attempt.id || other.turn === a.turn),
+          (other) => (record !== t || other !== attempt) && conflicts(c, p, w, attempt, other),
         ),
       ),
     'The original turn is no longer uniquely bound to this agent and attempt.',

@@ -10,7 +10,7 @@ import { temporaryRepository } from './temporary-repository.mjs'
 
 // Dispatch a real assignment and retain the exact input Codex received.
 // The transport can later report completion even though Relay lost the turn.
-async function interrupted(t, { restart = true, review = false, moveNote } = {}) {
+async function interrupted(t, { restart = true, review = false, moveNote, deferred } = {}) {
   const db = new Store(':memory:')
   t.after(() => db.close())
   const seed = makeProject('Recovery', temporaryRepository(t), 'main')
@@ -69,6 +69,7 @@ async function interrupted(t, { restart = true, review = false, moveNote } = {})
     const [p] = c.projects
     const ada = p.workers[1]
     await c.finish(p, ada, { id: ada.run.turn, status: 'failed' })
+    if (deferred) await act('message', { to: 'June', kind: 'message', defer: true, text: deferred })
     const [view] = c.snapshot().projects
     const [failed] = view.tasks
     await act('reassign', {
@@ -348,11 +349,138 @@ test('legacy interrupted work stays readable without acquiring permission to rec
   assert.deepEqual(f.p, before)
 })
 
+function expectedHold(f, messages, { total = messages.length, related = false, hasLinked = false } = {}) {
+  const { worker, task, attempt, turn } = f.scope
+  return {
+    eligible: false,
+    reason: 'Review peer messages or delegated work separately before continuing this task.',
+    peerHold: {
+      project: f.p.id,
+      worker,
+      task,
+      attempt,
+      turn,
+      messages,
+      total,
+      related,
+      ...(hasLinked && { hasLinked: true }),
+    },
+  }
+}
+
+test('a skipped queue stays inspectable without granting recovery or sending another turn', async (t) => {
+  const f = await interrupted(t, { moveNote: { skipDeferred: true }, deferred: 'Private finding' })
+  const { worker, task, attempt } = f.scope
+  const [incoming] = f.p.messages
+  assert.equal(f.p.tasks[0].attempts.at(-1).skippedDeferred, 1)
+  const check = await f.act('readRecovery', { worker, task, attempt })
+  assert.equal(check.state, 'completed')
+  assert.equal(check.reply, f.final.text)
+  assert.ok(!('peerHold' in check))
+  const before = structuredClone(f.p)
+  const persisted = f.db.load()
+  const reads = f.calls.length
+  const inbound = await f.preview()
+  const stale = await f.act('reviewRecovery', { ...f.scope, turn: id() })
+  assert.equal(stale.eligible, false)
+  assert.ok(!('peerHold' in stale))
+  assert.equal(f.calls.length, reads)
+  assert.deepEqual(f.p, before)
+  assert.deepEqual(f.db.load(), persisted)
+
+  await f.act('dismissDeferred', { id: incoming.id })
+  const approved = await f.preview()
+  assert.ok(approved.eligible, approved.reason)
+  const key = await f.act('message', {
+    from: worker,
+    to: 'Ada',
+    kind: 'handoff',
+    text: 'Private result',
+    files: 'private.ts',
+    defer: true,
+  })
+  const held = f.db.load()
+  const live = structuredClone(f.p)
+  const after = f.calls.length
+  await assert.rejects(f.commit(approved.review), (error) => {
+    assert.match(error.message, /peer messages/)
+    assert.ok(!('peerHold' in error))
+    return true
+  })
+  const outbound = await f.preview()
+  assert.deepEqual(f.p, live)
+  assert.deepEqual(f.db.load(), held)
+  assert.equal(f.calls.length, after)
+  await f.act('dismissDeferred', { id: key })
+  await assert.rejects(f.commit(approved.review), /changed or expired/)
+  assert.equal(f.calls.length, after)
+  const fresh = await f.preview()
+  assert.ok(fresh.eligible, fresh.reason)
+  assert.notEqual(fresh.review, approved.review)
+  assert.ok(!('peerHold' in fresh))
+  const sent = { state: 'sent', defer: true, dismissed: false, linked: false }
+  assert.deepEqual(
+    inbound,
+    expectedHold(f, [{ ...sent, id: incoming.id, from: null, to: worker, kind: 'message', at: incoming.at }]),
+  )
+  assert.deepEqual(
+    outbound,
+    expectedHold(f, [{ ...sent, id: key, from: worker, to: 'Ada', kind: 'handoff', at: f.p.messages[0].at }]),
+  )
+})
+
+test('acted receipts still block by task, resume or attempt, with only bounded unique links', async (t) => {
+  const f = await interrupted(t, { moveNote: { skipDeferred: true } })
+  const { task, worker, attempt } = f.scope
+  const base = { from: 'Ada', to: worker, at: 100, kind: 'message', state: 'acted' }
+  const linked = [
+    { task },
+    { resume: task },
+    { attempt },
+    { task, resume: task, attempt },
+    { task, dismissed: true },
+    { task },
+  ].map((fields, i) => ({
+    ...base,
+    id: 'link-' + i,
+    text: 'Private message',
+    result: 'Private reply',
+    ...fields,
+  }))
+  f.p.messages = [
+    { ...base, id: 'unlinked' },
+    { ...base, id: 'duplicate', task },
+    { ...base, id: 'duplicate' },
+    { ...base, id: 'unknown', from: 'missing', task },
+    ...linked,
+  ]
+  const reads = f.calls.length
+  const report = await f.preview()
+  assert.equal(f.calls.length, reads)
+  const links = linked
+    .slice(0, 5)
+    .map(({ text, result, ...row }) => ({ ...row, dismissed: !!row.dismissed, defer: false, linked: true }))
+  assert.deepEqual(report, expectedHold(f, links, { total: 8, hasLinked: true }))
+})
+
 test('reject ambiguous identity, stops, requests, delegation and peer work before reading Codex', async (t) => {
   const f = await interrupted(t)
   const c = f.coordinator
   const original = f.p
   const reads = f.calls.length
+  const related = [
+    ({ p, t }) => p.tasks.push({ id: id(), parent: t.id, status: 'queued' }),
+    ({ t }) => (t.peer = true),
+    ({ a }) => (a.deferred = [id()]),
+    ({ a }) => (a.dismissedQuestion = true),
+    ({ t }) => (t.continuation = 'Private follow-up'),
+    ({ a }) => (a.deliveries = [id()]),
+  ]
+  const unidentified = [
+    ({ p, w }) => p.messages.push({ id: id(), from: w.id, state: 'received', kind: 'question' }),
+    ({ p, w }) => p.messages.push({ id: id(), to: w.id, state: 'sent', kind: 'message', defer: true }),
+    ({ p, t }) => p.messages.push({ id: id(), resume: t.id, state: 'sent' }),
+  ]
   for (const change of [
     ({ w }) => (w.codex = id()),
     ({ p, w }) => p.workers.push({ ...w, id: 'other' }),
@@ -360,6 +488,7 @@ test('reject ambiguous identity, stops, requests, delegation and peer work befor
     ({ t, a }) => t.attempts.push({ ...a, id: id() }),
     ({ a }) => (a.recovery.task = id()),
     ({ a }) => (a.turn = id()),
+    ({ a }) => (a.accountId = 'other'),
     ({ a }) => (a.before.dirty = true),
     ({ a }) => (a.after = { revision: 'b'.repeat(40) }),
     ({ a }) => (a.concurrent = true),
@@ -367,15 +496,11 @@ test('reject ambiguous identity, stops, requests, delegation and peer work befor
     ({ w }) => (w.archived = true),
     ({ w }) => (w.imported = true),
     ({ w }) => (w.run = { key: id() }),
-    ({ p, t }) => p.tasks.push({ id: id(), parent: t.id, status: 'queued' }),
+    // Changing parent after dispatch fails the earlier assignment-version guard.
     ({ t }) => (t.parent = id()),
     ({ t }) => (t.planOnly = true),
-    ({ t }) => (t.peer = true),
-    ({ a }) => (a.deferred = [id()]),
-    ({ a }) => (a.dismissedQuestion = true),
-    ({ p, w }) => p.messages.push({ id: id(), from: w.id, state: 'received', kind: 'question' }),
-    ({ p, w }) => p.messages.push({ id: id(), to: w.id, state: 'sent', kind: 'message', defer: true }),
-    ({ p, t }) => p.messages.push({ id: id(), resume: t.id, state: 'sent' }),
+    ...related,
+    ...unidentified,
     ({ p, a }) => (p.calls.steering = { steer: { attempt: a.id, state: 'uncertain' } }),
     ({ p, w }) =>
       p.issues.push({ id: id(), worker: w.id, at: Date.now(), kind: 'input', closed: 'Expired', request: 2 }),
@@ -393,6 +518,10 @@ test('reject ambiguous identity, stops, requests, delegation and peer work befor
     assert.equal(result.eligible, false, String(change))
     assert.ok(result.reason)
     assert.equal(f.calls.length, reads, String(change))
+    if (related.includes(change)) assert.deepEqual(result, expectedHold(f, [], { related: true }))
+    else if (unidentified.includes(change))
+      assert.deepEqual(result, expectedHold(f, [], { total: 1, hasLinked: p.messages[0].resume === t.id }))
+    else assert.ok(!('peerHold' in result), String(change))
   }
   c.projects[0] = original
   assert.ok((await f.preview()).eligible)
@@ -506,4 +635,26 @@ test('Check turn after restart verifies the local queue choice without adding it
   assert.equal(task.result, f.final.text)
   assert.equal(task.status, 'blocked')
   assert.equal(attempt.recoveredItem, f.final.id)
+})
+
+test('a new peer exchange invalidates an earlier inspection even after another tab resolves it', async (t) => {
+  const f = await interrupted(t)
+  const report = await f.preview()
+  assert.ok(report.eligible, report.reason)
+  const message = await f.act('message', {
+    to: f.scope.worker,
+    kind: 'message',
+    defer: true,
+    text: 'Late note',
+  })
+  await f.act('dismissDeferred', { id: message })
+  const prior = f.db.load()
+  await assert.rejects(f.commit(report.review), /changed or expired/)
+  assert.deepEqual(f.db.load(), prior)
+  const next = await f.preview()
+  assert.ok(next.eligible, next.reason)
+  // A separate agent's own message history does not alter this review.
+  f.p.messages.push({ id: id(), to: 'different', kind: 'message', state: 'acted', at: Date.now() })
+  const issue = await f.commit(next.review)
+  assert.equal(f.p.issues.find((row) => row.id === issue).kind, 'review')
 })

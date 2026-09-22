@@ -1,10 +1,10 @@
 import { isAbsolute } from 'node:path'
+import { identifier, matchesItem, matchesThread } from './identity.mjs'
 import { batchIntro } from '../conversation.mjs'
 
 const maxTurns = 25
 const maxItems = 40
 const maxReply = 32_768
-const identifier = (id) => typeof id === 'string' && /^[a-zA-Z0-9_.:-]{1,256}$/.test(id)
 const incomplete = 'Codex history is incomplete or ambiguous. Inspect the original thread in Codex.'
 const changed = 'The original thread or its latest turn changed. Check the turn again.'
 
@@ -22,7 +22,7 @@ async function read(client, method, params) {
   try {
     const response = await client.rpc(method, params)
     requireHistory(client.online && client.signedIn !== false)
-    requireHistory(response?.threadId === undefined || response.threadId === params.threadId)
+    requireHistory(matchesThread(response, params.threadId))
     return response
   } catch {
     throw new RecoveryHistoryError(unavailable)
@@ -32,7 +32,7 @@ async function read(client, method, params) {
 async function threadState(client, threadId, cwd) {
   const response = await read(client, 'thread/read', { threadId, includeTurns: false })
   const thread = response?.thread
-  requireHistory(thread?.id === threadId && thread.cwd === cwd, changed)
+  requireHistory(thread?.id === threadId && matchesThread(thread, threadId) && thread.cwd === cwd, changed)
   const { type, activeFlags } = thread.status ?? {}
   // After a restart Codex can read a completed turn without loading the thread.
   // Never resume a thread just to inspect it.
@@ -65,9 +65,12 @@ async function latestTurn(client, threadId, turnId) {
     itemsView: 'notLoaded',
     limit: maxTurns,
   })
-  const [turn, ...older] = singlePage(page, maxTurns, (row) => row)
+  const [turn, ...older] = singlePage(page, maxTurns, (row) => {
+    requireHistory(matchesThread(row, threadId), changed)
+    return row
+  })
   requireHistory(older.every((row) => ['completed', 'failed', 'interrupted'].includes(row.status)))
-  requireHistory(turn?.id === turnId && (turn.threadId === undefined || turn.threadId === threadId), changed)
+  requireHistory(turn?.id === turnId, changed)
   requireHistory(turn.itemsView === undefined || turn.itemsView === 'notLoaded')
   requireHistory(turn.items === undefined || (Array.isArray(turn.items) && !turn.items.length))
   requireHistory(
@@ -84,11 +87,7 @@ function answerFrom(page, thread, turn, attempt, prompt) {
   requireHistory(page?.turnId === undefined || page.turnId === turn)
   const items = singlePage(page, maxItems, (row) => {
     const item = row?.item
-    requireHistory(row?.turnId === turn && (item?.turnId === undefined || item.turnId === turn))
-    requireHistory(
-      (row.threadId === undefined || row.threadId === thread) &&
-        (item?.threadId === undefined || item.threadId === thread),
-    )
+    requireHistory(matchesItem(row, thread, turn))
     requireHistory(item?.error == null && (item?.status === undefined || item.status === 'completed'))
     return item
   })

@@ -180,3 +180,76 @@ test('only approved, matching role, model and effort queues count', () => {
   assert.equal(check().alternative, undefined)
   assert.equal(check().matches.get('work').length, 2)
 })
+
+function comparison() {
+  const { p, s } = fixture()
+  const [ada, ben] = p.workers
+  ben.queuePaused = true
+  ben.cwd = '/studio'
+  const cam = { ...ada, id: 'Cam', name: 'Cam', cwd: '/isolated' }
+  p.workers.push(cam)
+  p.usage.workers.push({ worker: cam.id, active: false })
+  const steps = [
+    { id: 'docs', worker: ben.id, files: 'README.md', deps: [] },
+    { id: 'api', worker: ben.id, files: 'src/api.ts', deps: [] },
+  ]
+  const checks = order.map((a) => ({ ...a, match: true }))
+  const compare = (stages = [1, 2]) => agentAvailability(p, s, ben, checks, undefined, { steps, stages })
+  return { p, s, ada, ben, cam, steps, compare }
+}
+
+test('all unpinned stages must fit the actual checkout of an idle alternative', () => {
+  const { p, steps, compare, cam } = comparison()
+  const task = { id: 'task', worker: 'Ben', files: './src/', status: 'working' }
+  p.tasks.push(task)
+  const ben = p.workers[1]
+  delete ben.cwd
+  const before = structuredClone({ p, steps })
+  const result = compare()
+  assert.equal(result.primary.reason, 'Agent queue paused')
+  assert.match(result.matches.get('default')[0].reason, /Stage 2 .*overlap/)
+  assert.deepEqual(result.alternative, { agent: 'Cam', account: 'Default' })
+  assert.equal(compare([1]).alternative.agent, 'Ada')
+  assert.deepEqual({ p, steps }, before)
+  delete cam.cwd
+  task.status = 'blocked'
+  assert.equal(compare().alternative, undefined)
+  assert.match(compare().conflict.reason, /Stage 2 .*overlap/)
+  task.status = 'waiting'
+  ben.run = { key: 'bind', task: task.id, checking: true }
+  assert.match(compare().conflict.reason, /Checkout check in progress/)
+  delete ben.run
+  task.status = 'done'
+  assert.equal(compare().alternative.agent, 'Ada')
+})
+
+test('other draft owners and pinned stages stay in place, including on a shared checkout', () => {
+  const { steps, ben, cam, compare } = comparison()
+  delete cam.cwd
+  steps[0].files = 'src'
+  steps[0].worker = cam.id
+  const result = compare([2])
+  assert.match(result.matches.get('default')[0].reason, /Stage 2 overlaps stage 1/)
+  // Cam already owns stage 1. Both stages would run on just one queue.
+  assert.equal(result.alternative.agent, 'Cam')
+  steps[0].worker = ben.id
+  delete ben.cwd
+  assert.equal(compare([2]).alternative, undefined)
+  assert.equal(compare().alternative.agent, 'Ada')
+  steps[1].deps = ['docs']
+  assert.equal(compare([2]).alternative.agent, 'Ada')
+})
+
+test('missing scope, stale ownership or an unknown checkout cannot confirm an idle alternative', () => {
+  const { p, s, ben, compare, steps } = comparison()
+  p.activityStale = true
+  assert.ok(accountAdvice(p, ben, s, Date.now()).wait)
+  delete p.activityStale
+  delete p.cwd
+  assert.equal(compare().alternative.agent, 'Cam')
+  steps[1].files = ''
+  assert.equal(compare().alternative, undefined)
+  assert.match(compare().matches.get('default')[1].reason, /Stage 2 .*Scope unknown/)
+  steps[1].worker = 'Ada'
+  assert.match(compare().conflict.reason, /ownership changed/)
+})

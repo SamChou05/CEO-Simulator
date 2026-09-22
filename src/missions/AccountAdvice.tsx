@@ -47,9 +47,12 @@ export function AccountAdvice({ p, snapshot, worker, stages, name, steps, pinned
   const skipped = preferred ?? checks?.[0]
   const availability =
     first && checks && snapshot && comparing.length
-      ? agentAvailability(p, snapshot, worker, checks, roster(p, snapshot))
+      ? agentAvailability(p, snapshot, worker, checks, roster(p, snapshot), {
+          steps,
+          stages: comparing.map((row) => row.stage),
+        })
       : undefined
-  const { primary, alternative } = availability ?? {}
+  const { primary, alternative, conflict } = availability ?? {}
   useWakeAt(Math.min(...(checks ?? []).map((c) => c.until ?? Infinity)))
   return (
     <div className="ms-account-advice">
@@ -92,6 +95,12 @@ export function AccountAdvice({ p, snapshot, worker, stages, name, steps, pinned
                         {' '}
                         · Idle alternative · <bdi>{alternative.agent}</bdi> on{' '}
                         <bdi>{alternative.account}</bdi>
+                      </>
+                    )}
+                    {conflict && (
+                      <>
+                        {' '}
+                        · <bdi>{conflict.name}</bdi> · {conflict.reason}
                       </>
                     )}
                   </div>

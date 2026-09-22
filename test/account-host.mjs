@@ -11,7 +11,8 @@ import { setTimeout as wait } from 'node:timers/promises'
 import { chromium } from 'playwright'
 import { withMoveNote } from '../server/move-note.mjs'
 import { projectDefaults } from '../server/project-defaults.mjs'
-import { isolated } from './helpers/codex-loopback.mjs'
+import { isolated, tool } from './helpers/codex-loopback.mjs'
+import { activeMarker, providerGroup } from './helpers/context-groups.mjs'
 import { relayServer } from './helpers/relay-server.mjs'
 import { temporaryRepository } from './temporary-repository.mjs'
 
@@ -178,7 +179,7 @@ test(
 )
 
 test(
-  'an interrupted assignment changes accounts once, keeping the previous conversation private',
+  'an interrupted assignment changes accounts once, keeping history private and queued work for later',
   { timeout: 35000 },
   (t) => continueOnStudio(t, false),
 )
@@ -194,9 +195,18 @@ async function continueOnStudio(t, isolated) {
   const pending = Promise.withResolvers()
   const release = () => pending.resolve('Late answer')
   t.after(release)
-  const { relay, cwd, accountId, boot, act, current, requests } = await fixture(t, (_, index) =>
-    index === 1 ? pending.promise : 'Accepted on second profile',
-  )
+  let delivered
+  const { relay, cwd, accountId, boot, act, current, requests } = await fixture(t, ({ input }, index) => {
+    if (index === 1) return pending.promise
+    if (!isolated && index === 3) {
+      // Acknowledge only the message actually delivered on the next assignment.
+      const parts = input.filter((x) => x.role === 'user').flatMap((x) => x.content.map((part) => part.text))
+      const wire = providerGroup(parts, 'relayDeferred', activeMarker(input).groups.relayDeferred)
+      delivered = JSON.parse(wire)
+      return tool('relay_ack', { id: delivered[0].id, result: 'Processed' })
+    }
+    return 'Accepted on second profile'
+  })
   const git = (dir, ...args) =>
     execFileSync(
       'git',
@@ -242,6 +252,8 @@ async function continueOnStudio(t, isolated) {
   await relay.stop()
   release()
   const { url } = await boot('Studio')
+  const queued =
+    !isolated && (await act('message', { to: writer, kind: 'message', text: 'LATER_ONLY', defer: true }))
   const after = await current()
   const [task] = after.tasks
   assert.equal(task.status, 'interrupted')
@@ -252,6 +264,7 @@ async function continueOnStudio(t, isolated) {
     assert.equal(git(dest.cwd, 'rev-parse', 'HEAD'), base)
   }
   const moveNote = {
+    ...(!isolated && { skipDeferred: true }),
     attempt: task.attempts.at(-1).id,
     completed: 'Reviewed the public API.',
     remaining: 'Check keyboard navigation.',
@@ -259,20 +272,29 @@ async function continueOnStudio(t, isolated) {
   }
   const browser = await chromium.launch()
   t.after(() => browser.close())
-  const page = await browser.newPage({ viewport: { width: 1300, height: 812 } })
   const errors = []
-  page.on('pageerror', (e) => errors.push(e.message))
-  page.setDefaultTimeout(5000)
-  await page.goto(url)
-  const button = (name) => page.getByRole('button', { name, exact: true })
-  await button('Office').waitFor()
-  if (!(await page.getByRole('heading', { name: basename(cwd) }).count())) {
-    await page.locator('aside').getByText(basename(cwd), { exact: true }).first().click()
+  async function openAssignment() {
+    const page = await browser.newPage({ viewport: { width: 1300, height: 812 } })
+    page.on('pageerror', (e) => errors.push(e.message))
+    page.setDefaultTimeout(5000)
+    await page.goto(url)
+    const button = (name) => page.getByRole('button', { name, exact: true })
+    await button('Office').waitFor()
+    if (!(await page.getByRole('heading', { name: basename(cwd) }).count())) {
+      await page.locator('aside').getByText(basename(cwd), { exact: true }).first().click()
+    }
+    await button('Tasks').click()
+    await page.locator('.task-item').getByText(task.title, { exact: true }).click()
+    return { page, button }
   }
-  await button('Tasks').click()
-  await page.locator('.task-item').getByText(task.title, { exact: true }).click()
+  const { page, button } = await openAssignment()
   await button('Reassign').click()
   await page.getByRole('combobox', { name: 'Reassign to' }).selectOption(writer)
+  if (!isolated) {
+    const later = page.getByRole('checkbox', { name: 'Leave queued messages for later', exact: true })
+    assert.equal(await later.isChecked(), false)
+    await later.check()
+  }
   await page.getByText('Add continuation note', { exact: true }).click()
   await page.getByRole('textbox', { name: 'Completed work' }).fill(moveNote.completed)
   await page.getByRole('textbox', { name: 'Remaining work' }).fill(moveNote.remaining)
@@ -371,6 +393,13 @@ async function continueOnStudio(t, isolated) {
   assert.doesNotMatch(notes, /expectedMoveBrief|previewMatched/)
   if (isolated) assert.match(notes, /Include keyboard navigation in the guide/)
   assert.doesNotMatch(notes, /Private source instruction|Late answer/)
+  if (!isolated) {
+    assert.doesNotMatch(
+      JSON.stringify(requests[1]),
+      /LATER_ONLY|skipDeferred|skippedDeferred|external_relayDeferred/,
+    )
+    assert.equal((await current()).tasks[0].attempts[1].skippedDeferred, 1)
+  }
   await relay.stop()
   await boot('Studio')
   const saved = await current()
@@ -384,6 +413,7 @@ async function continueOnStudio(t, isolated) {
     assert.equal(end.attempts[1].moveCommit.revision, revision)
     assert.equal(end.attempts[1].before.revision, revision)
   }
+  assert.equal(end.attempts[0].accountId ?? 'default', 'default')
   assert.equal(end.attempts[1].accountId, accountId)
   assert.deepEqual(end.attempts[1].moveNote, {
     ...moveNote,
@@ -401,6 +431,56 @@ async function continueOnStudio(t, isolated) {
   assert.equal(saved.workers[0].codex, live.workers[0].codex)
   assert.ok(saved.workers[1].codex)
   assert.notEqual(saved.workers[1].codex, live.workers[0].codex)
+  if (isolated) return
+
+  const recovery = end.attempts[1]
+  const marker = activeMarker(requests[1].input)
+  assert.equal(marker.attempt, recovery.id)
+  assert.equal(marker.groups.relayDeferred, null)
+  assert.equal(recovery.skippedDeferred, 1)
+  assert.equal(recovery.deferred, undefined)
+  assert.deepEqual(
+    saved.messages.map((m) => [m.id, m.to, m.state, m.attempt]),
+    [[queued, writer, 'sent', undefined]],
+  )
+
+  async function assign(title) {
+    const id = await act('task', { worker: writer, title })
+    const done = await poll(async () => {
+      const row = (await current()).tasks.find((task) => task.id === id)
+      if (row?.status === 'completed') return row
+    })
+    assert.equal(done.attempts.length, 1)
+    assert.equal(done.attempts[0].accountId, accountId)
+    return done.attempts[0]
+  }
+  const delivery = await assign('Handle the queued message')
+  assert.deepEqual(delivery.deferred, [queued])
+  assert.equal(activeMarker(requests[2].input).attempt, delivery.id)
+  assert.deepEqual(
+    delivered.map(({ id, text }) => [id, text]),
+    [[queued, 'LATER_ONLY']],
+  )
+  const followUp = await assign('Follow up')
+  assert.equal(followUp.deferred, undefined)
+  // The acknowledgement took two requests within one turn. Old context may
+  // remain in history, so check the active marker for the follow-up.
+  assert.equal(requests.length, 5)
+  const last = activeMarker(requests[4].input)
+  assert.equal(last.attempt, followUp.id)
+  assert.equal(last.groups.relayDeferred, null)
+  const final = await current()
+  assert.deepEqual(
+    final.messages.map((m) => [m.id, m.state, m.attempt]),
+    [[queued, 'acted', delivery.id]],
+  )
+  assert.equal(final.tasks.find((row) => row.id === assignment).attempts.length, 2)
+
+  // Reopen from scratch after the queue drains. History must show the dispatch count.
+  const { page: check } = await openAssignment()
+  await check.locator('summary').filter({ hasText: 'Run history (2)' }).press('Enter')
+  await check.getByText('1 message left for later at dispatch', { exact: true }).waitFor()
+  assert.deepEqual(errors, [])
 }
 
 test(

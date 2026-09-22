@@ -27,24 +27,15 @@ function overlap(left, right) {
   }
 }
 
-/**
- * Compare independent work in the same checkout. Stage numbers follow the
- * editor's order. This snapshot cannot predict which tasks will run together.
- * @param {Project} p
- * @param {Step[]} steps
- * @returns {{conflicts: Conflict[], unknown: number[]}}
- */
-export function scopePreview(p, steps) {
+/** @param {Project} p @param {Step[]} steps */
+function scopeRows(p, steps) {
   const owners = new Map(p.workers.filter((w) => !w.archived).map((w) => [w.id, w]))
   const shared = p.cwd || (p.demo ? Symbol('demo') : undefined)
   const dependencies = new Map(steps.map((s) => [s.id, s.deps]))
-  const unknown = [],
-    conflicts = []
   const planned = steps.map((s, index) => {
     const owner = owners.get(s.worker)
     const checkout = owner && (owner.cwd || shared)
     const files = paths(s.files)
-    if (!checkout || !files.length) unknown.push(index + 1)
     const after = new Set(s.deps)
     for (const id of after) {
       for (const dep of dependencies.get(id) || []) after.add(dep)
@@ -59,11 +50,33 @@ export function scopePreview(p, steps) {
     if (!checking && task.status !== 'working' && task.status !== 'blocked') continue
     active.push({ task, owner, checkout: owner.cwd || shared, files: paths(task.files), checking })
   }
-  for (const { id, stage, owner, checkout, files, after } of planned) {
-    if (!checkout || !files.length) continue
+  return { planned, active }
+}
+
+function independent(a, b) {
+  return !a.after.has(b.id) && !b.after.has(a.id)
+}
+
+/**
+ * Compare independent work in the same checkout. Stage numbers follow the
+ * editor's order. This snapshot cannot predict which tasks will run together.
+ * @param {Project} p
+ * @param {Step[]} steps
+ * @returns {{conflicts: Conflict[], unknown: number[]}}
+ */
+export function scopePreview(p, steps) {
+  const { planned, active } = scopeRows(p, steps)
+  const unknown = [],
+    conflicts = []
+  for (const row of planned) {
+    const { stage, owner, checkout, files } = row
+    if (!checkout || !files.length) {
+      unknown.push(stage)
+      continue
+    }
     for (const other of planned.slice(stage)) {
       if (owner === other.owner || checkout !== other.checkout) continue
-      if (after.has(other.id) || other.after.has(id)) continue
+      if (!independent(row, other)) continue
       const match = overlap(files, other.files)
       if (match) conflicts.push({ stage, otherStage: other.stage, ...match })
     }
@@ -75,4 +88,35 @@ export function scopePreview(p, steps) {
     }
   }
   return { conflicts, unknown }
+}
+
+/**
+ * Compare unpinned stages as one reassignment. Find potential overlaps once
+ * per owner, then check only the candidate's checkout and queue identity.
+ * @param {Project} p
+ * @param {Step[]} steps
+ * @param {Set<number>} moving
+ */
+export function assignmentScopes(p, steps, moving) {
+  const { planned, active } = scopeRows(p, steps)
+  const fixed = planned.filter((row) => !moving.has(row.stage))
+  const conflicts = []
+  let missing
+  for (const row of planned) {
+    const { stage, files } = row
+    if (!moving.has(stage)) continue
+    if (!files.length) {
+      missing ??= stage
+      continue
+    }
+    for (const other of fixed) {
+      if (other.owner && independent(row, other) && overlap(files, other.files))
+        conflicts.push({ stage, checkout: other.checkout, worker: other.owner.id, otherStage: other.stage })
+    }
+    for (const other of active) {
+      if (overlap(files, other.files))
+        conflicts.push({ stage, checkout: other.checkout, worker: other.owner.id, checking: other.checking })
+    }
+  }
+  return { conflicts, missing }
 }
