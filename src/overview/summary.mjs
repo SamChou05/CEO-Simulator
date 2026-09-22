@@ -1,5 +1,6 @@
 import { budgetHolds, isBudgetWarning } from '../attention/catchup.mjs'
 import { rankedDecisions } from '../attention/decisions.mjs'
+import { isMoveBrief } from '../attention/workGate.mjs'
 import { isPermission } from '../attention/signals.mjs'
 
 /** @typedef {import('./waits.mjs').Project} Project */
@@ -84,7 +85,11 @@ export function decisionRows(projects) {
       panel: { kind: kind === 'budget' ? 'usage' : 'issue', id },
       worker,
       at,
-      label: isPermission(issue) ? 'Permission' : kinds[kind] || 'Decision',
+      label: isPermission(issue)
+        ? 'Permission'
+        : isMoveBrief(issue)
+          ? 'Shared guidance changed'
+          : kinds[kind] || 'Decision',
       title,
       detail:
         hold && affected.length > 1

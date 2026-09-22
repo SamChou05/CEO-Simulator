@@ -11,6 +11,7 @@ import { agentFilter } from './AgentFilter'
 import { SavedViews } from './SavedViews'
 import { downstreamLabel, downstreamSummary, rankedDecisions } from './attention/decisions.mjs'
 import { attentionSignals, isPermission } from './attention/signals.mjs'
+import { isMoveBrief } from './attention/workGate.mjs'
 import { otherHold, workerWait } from './attention/workerWait'
 import {
   ArrowUpRight,
@@ -732,7 +733,10 @@ export function Work({
             <Face p={p} id={i.worker} size={36} />
             <div className="grow">
               <small>
-                {p.name} · {label(p, i.worker)} · {plan && !i.closed ? i.title : (plan?.state ?? i.kind)}
+                {p.name} · {label(p, i.worker)} ·{' '}
+                {plan && !i.closed
+                  ? i.title
+                  : (plan?.state ?? (isMoveBrief(i) ? 'shared guidance changed' : i.kind))}
               </small>
               <strong title={plan?.title}>{plan?.title ?? i.title}</strong>
               <span title={plan?.context || record.context}>

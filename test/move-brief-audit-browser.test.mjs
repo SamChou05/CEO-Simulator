@@ -212,3 +212,39 @@ test('native turn IDs can repeat across profiles, but Relay attempt IDs must be 
   assert.doesNotMatch(await note.textContent(), /Compare shared context|Initial plan|Adjusted plan/)
   assert.deepEqual(errors, [])
 })
+
+test('a guidance-only hold shows exactly the version matched at dispatch without claiming delivery on a lost turn', async (t) => {
+  const ui = await detailsPage(t)
+  if (!ui) return
+  const { page, errors } = ui
+  await page.setViewportSize({ width: 320, height: 568 })
+  const { p, task, receipt, moveNote } = fixture()
+  delete moveNote.remaining
+  moveNote.holdForBrief = moveNote.previewMatched = true
+  moveNote.confirmedBrief = structuredClone(receipt.brief)
+  const show = () => page.evaluate((args) => window.show(args), [p, { kind: 'task', id: task.id }])
+  await show()
+  await page.getByText('Run history (2)').click()
+  const note = page.locator('.rd-evidence .rd-continuation-preview')
+  const summary = note.locator(':scope > summary')
+  assert.match(await summary.innerText(), /Updated guidance confirmed · Brief v2/)
+  await summary.press('Enter')
+  await note.getByText('Compare shared context').press('Enter')
+  assert.match(await note.innerText(), /Initial plan[\s\S]+Adjusted plan/)
+  assert.doesNotMatch(await note.innerText(), /Note text unavailable|PRIVATE|Continuation note/)
+  moveNote.confirmedBrief.decisions.reverse()
+  await show()
+  assert.match(await summary.innerText(), /Guidance check unverified/)
+  delete moveNote.confirmedBrief
+  moveNote.atMove = receipt.brief
+  await show()
+  assert.match(await summary.innerText(), /Guidance unchanged · Brief v2/)
+  receipt.accountId = 'other'
+  await show()
+  assert.match(await summary.innerText(), /Guidance check unverified/)
+  delete receipt.accountId
+  delete receipt.turn
+  await show()
+  assert.match(await summary.innerText(), /Guidance check unverified[\s\S]*Turn unconfirmed/)
+  assert.deepEqual(errors, [])
+})

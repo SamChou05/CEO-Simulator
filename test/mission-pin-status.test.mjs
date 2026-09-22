@@ -134,7 +134,9 @@ test('only an exact live result review can replace the individual task destinati
     [{ ...review, kind: 'question' }],
     [review, { ...review, id: 'also-live' }],
     [review, { ...review, task: 'other', closed: 'Closed' }],
-    ...['budget:', 'task-check:', 'decision-change:'].map((prefix) => [{ ...review, id: prefix + 'other' }]),
+    ...['budget:', 'task-check:', 'decision-change:', 'move-brief:'].map((prefix) => [
+      { ...review, id: prefix + 'other' },
+    ]),
   ]) {
     p.issues = issues
     assert.deepEqual(row(inspect(p), 1).panel, taskPanel(1))

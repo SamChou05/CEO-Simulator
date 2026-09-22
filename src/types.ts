@@ -63,6 +63,8 @@ export type Revision = {
 export type GitHubRef = { repo: string; kind: 'issue' | 'pr'; number: number }
 export type DecisionRef = { id: string; revision: number }
 export type MoveNote = {
+  holdForBrief?: true
+  confirmedBrief?: { revision: number; decisions: DecisionRef[] }
   atMove?: { revision: number; decisions: DecisionRef[] }
   previewMatched?: true
   omitResults?: string[]

@@ -11,7 +11,7 @@ const parts = [
   ['caution', 'Possible side effects'],
 ]
 
-/** @param {{completed?:string, remaining?:string, caution?:string, omitResults?:string[], evidence?:import('./move-evidence.mjs').MoveEvidence[], skipDeferred?:boolean}} note */
+/** @param {{completed?:string, remaining?:string, caution?:string, omitResults?:string[], evidence?:import('./move-evidence.mjs').MoveEvidence[], skipDeferred?:boolean, holdForBrief?:boolean}} note */
 export function formatMoveNote(note) {
   const count = note.omitResults?.length
   const selection = count
@@ -27,7 +27,8 @@ export function formatMoveNote(note) {
       : []),
   ]
   // A delivery preference alone has no prompt or chat representation.
-  if (!content.length && (selection || note.skipDeferred === true)) return selection
+  if (!content.length && (selection || note.skipDeferred === true || note.holdForBrief === true))
+    return selection
   return ['Continuation note from the developer', ...content, selection].filter(Boolean).join('\n\n')
 }
 
@@ -70,7 +71,13 @@ export function pendingMoveNote(task) {
   const omitted = new Set(omitResults)
   const retained = task.deps.filter((id) => omitted.has(id))
   if (retained.length) return { ...note, omitResults: retained }
-  if (note.skipDeferred === true || note.evidence?.length || parts.some(([key]) => note[key])) return note
+  if (
+    note.skipDeferred === true ||
+    note.holdForBrief === true ||
+    note.evidence?.length ||
+    parts.some(([key]) => note[key])
+  )
+    return note
 }
 
 // Call only after moveSourceAttempt has established the current source.
@@ -104,7 +111,7 @@ export function reviewedMoveNote(p, task, action) {
   const allowed = new Set([
     'attempt',
     'evidence',
-    ...(action.type === 'reassign' ? ['omitResults', 'skipDeferred'] : []),
+    ...(action.type === 'reassign' ? ['omitResults', 'skipDeferred', 'holdForBrief'] : []),
     ...(action.type === 'editTask' ? [] : parts.map(([key]) => key)),
   ])
   if (Object.keys(note).some((key) => !allowed.has(key)))
@@ -124,6 +131,13 @@ export function reviewedMoveNote(p, task, action) {
     if (!canLeaveQueued(task))
       throw new Error('Only ordinary assignments can leave queued messages for later.')
     fields.skipDeferred = true
+  }
+  if (Object.hasOwn(note, 'holdForBrief')) {
+    if (note.holdForBrief !== true) throw new Error('Set holdForBrief to true or omit it.')
+    // checkReviewedMove checks the exact receipt again after asynchronous preparation.
+    if (!Object.hasOwn(action, 'expectedMoveBrief') || !action.expectedMoveBrief)
+      throw new Error('Review the shared brief and decisions before choosing to pause on changes.')
+    fields.holdForBrief = true
   }
   if (!Object.keys(fields).length) throw new Error('Add text or remove the empty continuation note.')
   // The final validation runs synchronously with the move write. Record the

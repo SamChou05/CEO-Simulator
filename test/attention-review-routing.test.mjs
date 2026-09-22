@@ -126,5 +126,13 @@ test('sidebar and Attention review the same worker blocker', { timeout: 20_000 }
   await check(project('Atlas', [change, proposal, permission]), 'Review permission', permission.id)
   await check(project('Atlas', [expired, change]), 'Review decision', change.id)
   await check(project('Atlas', [expired], 'interrupted'), 'Review · Interrupted', 'later', 'task')
+  const guidance = { ...change, id: 'move-brief:later', title: 'Review shared guidance for Update forms' }
+  await check(project('Atlas', [guidance], 'queued'), 'Review decision', guidance.id)
+  await page.getByRole('button', { name: 'Needs you' }).click()
+  await page.locator('.ac-preview').filter({ hasText: 'Shared guidance changed' }).click()
+  await page.getByRole('button', { name: 'Review shared guidance · Ari' }).click()
+  assert.deepEqual(await page.evaluate(() => window.routes.splice(0)), [
+    ['threads', 'atlas', { kind: 'issue', id: guidance.id }],
+  ])
   assert.deepEqual(errors, [])
 })

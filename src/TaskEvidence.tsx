@@ -1,12 +1,13 @@
 import { CheckCircle2, ChevronRight, FileDiff, History, NotebookPen, TriangleAlert } from 'lucide-react'
 import { matchesDeferredChoice } from '../server/deferred-messages.mjs'
 import { identifier, timestamp } from '../server/attempt-evidence.mjs'
+import { sameGuidance } from '../server/move-brief-gate.mjs'
 import { formatMoveNote } from '../server/move-note.mjs'
 import { deferredAttachments } from './deferredAttachments'
 import { unique } from './records'
 import { attemptCheck } from './checks/attemptCheck'
 import { decisionById, textAt } from './details/decisionHistory'
-import { BriefReceipt } from './details/BriefReceipt'
+import { BriefReceipt, validReceipt } from './details/BriefReceipt'
 import { compareBrief, MoveBriefAudit } from './details/MoveBriefAudit'
 import { AttemptMeter } from './details/AttemptMeter'
 import { AttemptCommands } from './details/AttemptCommands'
@@ -77,7 +78,7 @@ function moveSource(p: Props['p'], attempt: Attempt) {
   const source = unique(runs, note.attempt)
   if (
     !source ||
-    (note.skipDeferred !== undefined &&
+    ((note.skipDeferred !== undefined || note.holdForBrief !== undefined) &&
       (p.demo || task.planOnly || !identifier(task.id) || !ownsRun(p, source) || !ownsRun(p, attempt))) ||
     unique(p.tasks, task.id) !== task ||
     unique(runs, attempt.id) !== attempt ||
@@ -128,9 +129,11 @@ function MoveReceipt({ p, open, attempt }: Pick<Props, 'p' | 'open'> & { attempt
   const source = moveSource(p, attempt)
   const owner = source && unique(p.workers, source.worker)
   const queue = note.skipDeferred !== undefined
-  const destination = note.worker && note.worker === attempt.worker && (!queue || ownsRun(p, attempt))
+  const guarded = note.holdForBrief === true
+  const localChoice = guarded || queue
+  const destination = note.worker && note.worker === attempt.worker && (!localChoice || ownsRun(p, attempt))
   const confirmed =
-    destination && typeof attempt.turn === 'string' && attempt.turn.trim() && (!queue || !!source)
+    destination && typeof attempt.turn === 'string' && attempt.turn.trim() && (!localChoice || !!source)
   const audit =
     note.atMove !== undefined &&
     confirmed &&
@@ -140,10 +143,19 @@ function MoveReceipt({ p, open, attempt }: Pick<Props, 'p' | 'open'> & { attempt
     [source.id, source.worker, attempt.id, attempt.worker, attempt.turn].every(identifier)
       ? compareBrief(note.atMove, attempt.brief)
       : undefined
+  // Current project text cannot establish that a guarded handoff matched.
+  // Check both the original approval and the recorded dispatch versions.
+  const reviewed = note.confirmedBrief ?? note.atMove
+  const matched =
+    guarded &&
+    audit &&
+    note.previewMatched === true &&
+    validReceipt(reviewed) &&
+    sameGuidance(reviewed, attempt.brief)
   const omitted = omittedIds(note.omitResults)
   const fields = [note.completed, note.remaining, note.caution].filter((value) => value !== undefined)
-  const queueOnly =
-    queue &&
+  const optionsOnly =
+    localChoice &&
     !fields.some((value) => typeof value === 'string' && value.trim()) &&
     !note.evidence?.length &&
     note.omitResults === undefined
@@ -156,15 +168,24 @@ function MoveReceipt({ p, open, attempt }: Pick<Props, 'p' | 'open'> & { attempt
     <details className="rd-continuation-preview">
       <summary className="rd-wrap">
         <NotebookPen size={14} aria-hidden />
-        {!queueOnly && (
+        {!optionsOnly && (
           <>
             <span>Continuation note</span>
             <span className="rd-muted">{confirmed ? 'Delivery confirmed' : 'Delivery unconfirmed'}</span>
           </>
         )}
         {queue && <span>{queueReceipt(attempt, source)}</span>}
-        {queueOnly && !confirmed && <span className="rd-muted">Turn unconfirmed</span>}
-        {audit?.changed && <span>Shared context changed</span>}
+        {guarded && (
+          <span>
+            {matched
+              ? (note.confirmedBrief ? 'Updated guidance confirmed' : 'Guidance unchanged') +
+                ' · Brief v' +
+                reviewed.revision
+              : 'Guidance check unverified'}
+          </span>
+        )}
+        {optionsOnly && !confirmed && <span className="rd-muted">Turn unconfirmed</span>}
+        {audit?.changed && !matched && <span>Shared context changed</span>}
       </summary>
       <div className="rd-box">
         <span className="rd-muted">
@@ -178,7 +199,7 @@ function MoveReceipt({ p, open, attempt }: Pick<Props, 'p' | 'open'> & { attempt
             'Source attempt unavailable'
           )}
         </span>
-        {!queueOnly && (
+        {!optionsOnly && (
           <p className="rd-copy" tabIndex={0}>
             {!destination
               ? 'The recorded destination does not match this attempt.'

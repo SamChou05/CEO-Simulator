@@ -44,6 +44,7 @@ import { FirstAssignment } from './FirstAssignment'
 import { useFirstAssignment } from './useFirstAssignment'
 import { Repo } from './Repo'
 import { nextDecision, rankedDecisions } from './attention/decisions.mjs'
+import { derivedIssuePanel } from './attention/workGate.mjs'
 import { useFeedPrivacy } from './work/useFeedPrivacy'
 import { Feed, Work, isProjectPage, projectPages, titles } from './Work'
 import type { Page, Go, Nav } from './Work'
@@ -564,11 +565,10 @@ function App() {
   }
   const back = () => setPanels((x) => x.slice(0, -1))
   const modal = (panel: Frame, index: number) => {
-    if (panel.kind === 'issue' && panel.id?.startsWith('budget:')) panel = { ...panel, kind: 'usage' }
-    if (panel.kind === 'issue' && panel.id?.startsWith('task-check:'))
-      panel = { ...panel, kind: 'task', id: panel.id.slice('task-check:'.length) }
-    if (panel.kind === 'issue' && panel.id?.startsWith('decision-change:'))
-      panel = { ...panel, kind: 'task', id: panel.id.slice('decision-change:'.length) }
+    if (panel.kind === 'issue' && panel.id) {
+      const target = derivedIssuePanel(panel.id)
+      if (target) panel = { ...panel, ...target }
+    }
     const drawer = ['thread', 'brief'].includes(panel.kind)
     const depth = index + 1
     // A receipt reached from a composer should close back to the unsent draft.

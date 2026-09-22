@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { decisionWaitReason } from '../../server/decision-gates.mjs'
 import { brief, briefReceipt } from '../../server/project-brief.mjs'
 import type { Attempt, DecisionRef, Project, Task } from '../types'
@@ -12,6 +12,7 @@ import './move-brief.css'
 
 type Receipt = NonNullable<Attempt['brief']>
 type Preview = { receipt: Receipt | null; pause?: string }
+type HoldChoice = { checked: boolean; disabled: boolean; change: (checked: boolean) => void }
 
 function capture(p: Project, task: Task, to: string): Receipt | null {
   if (
@@ -36,7 +37,12 @@ function capture(p: Project, task: Task, to: string): Receipt | null {
 
 // Keep the opened versions in the form, independent of disclosure state.
 // Switching recipients cannot transfer a guard or erase it on a round trip.
-export function useMoveBrief(task?: Task, to?: string, required = task?.decisionRefs ?? []) {
+export function useMoveBrief(
+  task?: Task,
+  to?: string,
+  required = task?.decisionRefs ?? [],
+  hold?: HoldChoice,
+) {
   const { p } = usePanel()
   const [seen, setSeen] = useState(() => new Map<string, Preview>())
   if (!task && seen.size) setSeen(new Map())
@@ -55,7 +61,10 @@ export function useMoveBrief(task?: Task, to?: string, required = task?.decision
   const preview = seen.get(scope)
   const saved = pause && preview?.pause !== pause ? undefined : preview?.receipt
   const latest = saved === undefined ? undefined : capture(p, task, to)
-  const blocked = saved === undefined ? !!pause : !latest || JSON.stringify(saved) !== JSON.stringify(latest)
+  const blocked =
+    saved === undefined
+      ? !!pause || !!hold?.checked
+      : !latest || JSON.stringify(saved) !== JSON.stringify(latest)
   function remember(receipt: Receipt | null) {
     setSeen((prior) => new Map(prior).set(scope, { receipt, pause }))
   }
@@ -66,6 +75,7 @@ export function useMoveBrief(task?: Task, to?: string, required = task?.decision
       <MoveBrief
         key={JSON.stringify([scope, pause])}
         required={required}
+        hold={hold}
         latest={latest}
         blocked={blocked}
         saved={saved}
@@ -82,7 +92,7 @@ export function useMoveBrief(task?: Task, to?: string, required = task?.decision
 
 type Props = { required: DecisionRef[]; receipt: Receipt }
 
-function SharedContext({ required, receipt }: Props) {
+export function SharedContext({ required, receipt }: Props) {
   const { p } = usePanel()
   const current = brief(p)
   const fields = [
@@ -142,7 +152,7 @@ function SharedContext({ required, receipt }: Props) {
   )
 }
 
-function changeSummary(saved: Receipt, latest: Receipt) {
+export function changeSummary(saved: Receipt, latest: Receipt) {
   const diff = compareBrief(saved, latest)
   if (!diff) return ''
   const { before, after, changes, reordered } = diff
@@ -157,6 +167,7 @@ function changeSummary(saved: Receipt, latest: Receipt) {
 
 function MoveBrief({
   required,
+  hold,
   latest,
   blocked,
   saved,
@@ -164,6 +175,7 @@ function MoveBrief({
   confirm,
 }: {
   required: DecisionRef[]
+  hold?: HoldChoice
   latest?: Receipt | null
   blocked: boolean
   saved?: Receipt | null
@@ -172,6 +184,7 @@ function MoveBrief({
 }) {
   const [expanded, setExpanded] = useState(false)
   const section = useRef<HTMLElement>(null)
+  const hint = useId()
   return (
     <div className="rd-move-brief">
       {blocked && (
@@ -226,6 +239,25 @@ function MoveBrief({
           </button>
         )}
       </details>
+      {hold && (hold.checked || (expanded && saved && !blocked)) && (
+        <label className="rd-check">
+          <input
+            type="checkbox"
+            aria-label="Pause if shared guidance changes"
+            aria-describedby={hint}
+            checked={hold.checked}
+            disabled={blocked || hold.disabled}
+            onChange={(event) => hold.change(event.target.checked)}
+          />
+          <span className="rd-fill rd-stack rd-tight">
+            Pause if shared guidance changes
+            <span id={hint} className="rd-muted">
+              If the brief or recent decisions change before the new agent’s first attempt, Relay will wait
+              for your review.
+            </span>
+          </span>
+        </label>
+      )}
     </div>
   )
 }

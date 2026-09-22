@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { chromium } from 'playwright'
+import { groupText } from './helpers/context-groups.mjs'
 import { Coordinator } from '../server/coordinator.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
 
@@ -34,8 +38,8 @@ async function workspace(browser, c, errors) {
   const failures = []
   const [editor, reviewer] = await Promise.all([context.newPage(), context.newPage()])
   await reviewer.setViewportSize({ width: 320, height: 600 })
-  const publish = () =>
-    Promise.all([editor, reviewer].map((tab) => tab.evaluate((s) => window.publish(s), c.snapshot())))
+  const publish = (snapshot = c.snapshot()) =>
+    Promise.all([editor, reviewer].map((tab) => tab.evaluate((s) => window.publish(s), snapshot)))
   await context.route('**/*', async (route) => {
     const request = route.request()
     const path = new URL(request.url()).pathname
@@ -77,7 +81,7 @@ async function workspace(browser, c, errors) {
   return { editor, reviewer, publish, posts, failures }
 }
 
-test('an offline reviewer must see every cancellation and reopen a changed assignment before dispatch', async (t) => {
+async function launchBrowser(t) {
   let browser
   try {
     browser = await chromium.launch()
@@ -86,6 +90,26 @@ test('an offline reviewer must see every cancellation and reopen a changed assig
     return t.skip('Install Playwright Chromium')
   }
   t.after(() => browser.close())
+  return browser
+}
+
+function connect(db, starts) {
+  const client = Object.assign(new EventEmitter(), { signedIn: true, online: true })
+  client.rpc = async (method, params) => {
+    assert.equal(method, 'turn/start')
+    starts.push(params)
+    return { turn: { id: id() } }
+  }
+  const c = new Coordinator(db, client, undefined, {
+    observeCheckout: () => ({ branch: 'main', dirty: false }),
+  })
+  c.bind = async () => {}
+  return c
+}
+
+test('an offline reviewer must see every cancellation and reopen a changed assignment before dispatch', async (t) => {
+  const browser = await launchBrowser(t)
+  if (!browser) return
   const db = new Store(':memory:')
   t.after(() => db.close())
   const p = makeProject('Garden', '/fixture', 'main')
@@ -100,17 +124,8 @@ test('an offline reviewer must see every cancellation and reopen a changed assig
   }))
   p.paused = true
   db.save(p)
-  const client = Object.assign(new EventEmitter(), { signedIn: true, online: true })
   const starts = []
-  client.rpc = async (method, params) => {
-    assert.equal(method, 'turn/start')
-    starts.push(params)
-    return { turn: { id: id() } }
-  }
-  const c = new Coordinator(db, client, undefined, {
-    observeCheckout: () => ({ branch: 'main', dirty: false }),
-  })
-  c.bind = async () => {}
+  const c = connect(db, starts)
   const act = async (type, data) => {
     const result = await c.action({ type, project: p.id, key: id(), ...data })
     await flush()
@@ -260,5 +275,122 @@ test('an offline reviewer must see every cancellation and reopen a changed assig
   )
   assert.equal(posts.filter((a) => a.type === 'confirmDecision').length, 2)
   assert.equal(failures.length, 2)
+  assert.deepEqual(errors, [])
+})
+
+test('Inbox opens a held handoff and its confirmed guidance survives restart before dispatch', async (t) => {
+  const browser = await launchBrowser(t)
+  if (!browser) return
+  const cwd = mkdtempSync(join(tmpdir(), 'relay-guidance-'))
+  const file = join(cwd, 'project.sqlite')
+  let db = new Store(file)
+  t.after(() => {
+    db.close()
+    rmSync(cwd, { recursive: true, force: true })
+  })
+  const p = makeProject('Guide', cwd, 'main')
+  p.paused = true
+  p.workers = ['Ada', 'Ben'].map((name, skin) => ({
+    id: name,
+    name,
+    skin,
+    role: 'Editor',
+    chat: [],
+    codex: name,
+  }))
+  const atMove = { revision: 1, decisions: [{ id: 'format', revision: 1 }] }
+  const reviewed = { revision: 2, decisions: [{ id: 'format', revision: 2 }] }
+  p.brief.goals = 'Original plan'
+  p.notes = [{ id: 'format', decision: true, text: 'Original rule', at: 1 }]
+  p.tasks = [
+    {
+      id: 'guide',
+      title: 'Publish guide',
+      worker: 'Ben',
+      status: 'queued',
+      deps: [],
+      at: 1,
+      attempts: [{ id: 'source', worker: 'Ada', status: 'failed', startedAt: 2, endedAt: 3, cwd }],
+      moveNote: { worker: 'Ben', attempt: 'source', holdForBrief: true, previewMatched: true, atMove },
+    },
+  ]
+  db.save(p)
+  const starts = [],
+    errors = []
+  const c = connect(db, starts)
+  const { editor, reviewer: page, publish, posts, failures } = await workspace(browser, c, errors)
+  await open(editor, 'Publish guide')
+  await click(editor, 'Cancel task')
+  await button(editor, 'Confirm cancellation').waitFor()
+  const action = (type, data) => ({ type, project: p.id, key: id(), ...data })
+  await c.action(
+    action('brief', {
+      expectedRevision: 1,
+      goals: 'Updated plan',
+      constraints: 'Offline only. '.repeat(32),
+      conventions: '',
+    }),
+  )
+  await c.action(action('note', { id: 'format', text: 'Use ISO dates', expectedRevision: 1 }))
+  await publish()
+  // An invalidated cancellation review in the other tab must not hide
+  // the new guidance action or keep a stale cancel command enabled.
+  await dialog(editor).getByText('The assignment changed. Review it again.').waitFor()
+  await dialog(editor).getByText('Review shared guidance', { exact: true }).waitFor()
+  assert.equal(await button(editor, 'Confirm cancellation').count(), 0)
+  await page.getByRole('button', { name: /^Open inbox/ }).click()
+  await page
+    .locator('.decision-row')
+    .filter({ hasText: 'Review shared guidance for “Publish guide”' })
+    .click()
+  const modal = dialog(page)
+  await modal.getByText('Review shared guidance', { exact: true }).click()
+  const preview = modal.getByRole('region', { name: 'Current shared guidance' })
+  await preview.getByText('Use ISO dates', { exact: true }).scrollIntoViewIfNeeded()
+  assert.match(await preview.innerText(), /Updated plan/)
+  assert.ok(await preview.evaluate((el) => el.scrollTop > 0 && el.scrollWidth <= el.clientWidth + 1))
+  assert.deepEqual(posts, [])
+  await click(page, 'Confirm current guidance')
+  await modal.getByText(/Guidance confirmed · Brief v2/).waitFor()
+  assert.deepEqual(
+    posts.map((a) => [a.type, a.task, a.worker, a.brief]),
+    [['confirmMoveBrief', 'guide', 'Ben', reviewed]],
+  )
+  assert.deepEqual(failures, [])
+  assert.equal(starts.length, 0)
+
+  // Release the queue only after reloading the confirmed versions from SQLite.
+  db.close()
+  db = new Store(file)
+  const restarted = connect(db, starts)
+  await restarted.action(action('pause', { paused: false }))
+  await flush()
+  assert.deepEqual(
+    starts.map((s) => s.threadId),
+    ['Ben'],
+  )
+  const [turn] = starts
+  assert.equal(turn.input[0].text, 'Publish guide')
+  assert.match(groupText(turn.additionalContext), /Updated plan.*Use ISO dates/s)
+  assert.doesNotMatch(JSON.stringify(turn), /Original rule|Original plan|holdForBrief|confirmedBrief/)
+  const [source, attempt] = db.load()[0].tasks[0].attempts
+  assert.equal(turn.clientUserMessageId, attempt.id)
+  assert.equal(attempt.moveNote.attempt, source.id)
+  assert.deepEqual(attempt.moveNote.atMove, atMove)
+  assert.deepEqual(attempt.moveNote.confirmedBrief, reviewed)
+  assert.deepEqual(attempt.brief, reviewed)
+
+  await publish(restarted.snapshot())
+  await modal.getByText('Run history (2)').click()
+  const receipt = modal.locator('[data-attempt="' + attempt.id + '"] .rd-continuation-preview')
+  await receipt.locator(':scope > summary').click()
+  assert.match(await receipt.innerText(), /Updated guidance confirmed · Brief v2/)
+  assert.doesNotMatch(await receipt.innerText(), /Note text unavailable/)
+  await receipt.getByText('Compare shared context').click()
+  assert.match(
+    await receipt.innerText(),
+    /At reassignment · Brief v1.*Original plan.*At dispatch · Brief v2.*Updated plan/s,
+  )
+  assert.equal(posts.length, 1)
   assert.deepEqual(errors, [])
 })

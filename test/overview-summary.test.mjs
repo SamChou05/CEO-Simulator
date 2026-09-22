@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { assignments, capacity, decisionRows, missionProgress } from '../src/overview/summary.mjs'
+import { derivedIssuePanel, gateAction, workGate } from '../src/attention/workGate.mjs'
 import { workSignals } from '../src/overview/waits.mjs'
 
 const task = (id, status, deps = []) => ({ id, title: id, worker: id, at: 1, status, deps })
@@ -105,6 +106,32 @@ test('keeps budget and decision-change IDs intact and shows ordinary waits befor
     ['qa', 'running', 'ready'],
   )
   assert.deepEqual(assignments(other, signals), [])
+})
+
+test('a shared guidance hold and its downstream action open the exact handoff task', () => {
+  const p = project('web')
+  const handoff = task('stage:2', 'queued')
+  const qa = task('qa', 'waiting', [handoff.id])
+  p.tasks = [qa, handoff]
+  const title = 'Review shared guidance for release'
+  p.issues = [{ ...issue(handoff.id, 'decision change'), id: 'move-brief:' + handoff.id, title }]
+  const [row] = decisionRows([p]).decisions
+  assert.equal(row.label, 'Shared guidance changed')
+  assert.deepEqual(row.panel, { kind: 'issue', id: 'move-brief:stage:2' })
+  const target = { kind: 'task', id: handoff.id }
+  assert.deepEqual(derivedIssuePanel(row.panel.id), target)
+  assert.deepEqual(gateAction(p, workGate(p, qa)), {
+    label: 'Review shared guidance',
+    panel: target,
+    hint: 'Prerequisite · ' + handoff.title,
+  })
+  p.issues[0].id = 'decision-change:' + handoff.id
+  assert.equal(decisionRows([p]).decisions[0].label, 'Decision changed')
+  assert.equal(gateAction(p, workGate(p, qa)).label, 'Review decision')
+  assert.deepEqual(derivedIssuePanel(p.issues[0].id), target)
+  assert.deepEqual(derivedIssuePanel('task-check:' + handoff.id), target)
+  assert.deepEqual(derivedIssuePanel('budget:task:root'), { kind: 'usage', id: 'budget:task:root' })
+  assert.equal(derivedIssuePanel('review:move-brief:stage:2'), undefined)
 })
 
 test('uses project turn reservations independently of team size, pauses and task counts', () => {
