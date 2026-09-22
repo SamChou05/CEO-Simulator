@@ -86,6 +86,7 @@ function Reports(props: Props) {
       prerequisiteReports(
         rows.map(({ dep }) => dep),
         omitted,
+        p.workers,
       ).map((r) => [r.id, r]),
     )
   } catch {

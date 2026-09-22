@@ -374,6 +374,7 @@ test('reject ambiguous identity, stops, requests, delegation and peer work befor
     ({ a }) => (a.deferred = [id()]),
     ({ a }) => (a.dismissedQuestion = true),
     ({ p, w }) => p.messages.push({ id: id(), from: w.id, state: 'received', kind: 'question' }),
+    ({ p, w }) => p.messages.push({ id: id(), to: w.id, state: 'sent', kind: 'message', defer: true }),
     ({ p, t }) => p.messages.push({ id: id(), resume: t.id, state: 'sent' }),
     ({ p, a }) => (p.calls.steering = { steer: { attempt: a.id, state: 'uncertain' } }),
     ({ p, w }) =>
@@ -471,4 +472,38 @@ test('a later request for changes keeps the exact reviewed receipt and original 
   assert.equal(interruption.recoveredReview, issue)
   assert.equal(saved.issues.find((i) => i.id === issue).result, reply)
   assert.equal(saved.issues.length, 2)
+})
+
+test('Check turn after restart verifies the local queue choice without adding it to the prompt', async (t) => {
+  const f = await interrupted(t, { moveNote: { skipDeferred: true } })
+  const [task] = f.p.tasks
+  const attempt = task.attempts.at(-1)
+  assert.equal(attempt.skippedDeferred, 0)
+  assert.equal(attempt.recovery.skippedDeferred, 0)
+  assert.equal(attempt.moveNote.skipDeferred, true)
+  assert.equal(f.input.content[0].text, task.title)
+  assert.equal(f.p.workers[0].chat.find((row) => row.id === attempt.id).text, task.title)
+  const before = f.db.load()
+  for (const [object, key, value] of [
+    [attempt.moveNote, 'skipDeferred', undefined],
+    [attempt, 'skippedDeferred', undefined],
+    [attempt, 'skippedDeferred', 1],
+    [attempt.recovery, 'skippedDeferred', undefined],
+    [attempt.recovery, 'skippedDeferred', 1],
+  ]) {
+    const report = await f.preview()
+    assert.ok(report.eligible, report.reason)
+    const saved = object[key]
+    object[key] = value
+    assert.equal((await f.preview()).eligible, false)
+    await assert.rejects(f.commit(report.review))
+    assert.deepEqual(f.db.load(), before)
+    object[key] = saved
+  }
+  const report = await f.preview()
+  assert.ok(report.eligible, report.reason)
+  await f.commit(report.review)
+  assert.equal(task.result, f.final.text)
+  assert.equal(task.status, 'blocked')
+  assert.equal(attempt.recoveredItem, f.final.id)
 })

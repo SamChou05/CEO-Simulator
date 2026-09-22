@@ -42,7 +42,7 @@ export function prerequisiteInfo(p, keys, locationOf) {
 export function prepareResults(p, keys, version, omitResults) {
   if (!keys?.length) return { entries: {} }
   const deps = dependencies(p, keys)
-  const reports = prerequisiteReports(deps, omitResults)
+  const reports = prerequisiteReports(deps, omitResults, p.workers)
   const entries = reports.length ? contextEntries(wire(reports), 'untrusted', 'relayResults', version) : {}
   return { entries, deps, reports }
 }

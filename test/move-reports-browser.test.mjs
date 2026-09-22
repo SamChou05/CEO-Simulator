@@ -143,6 +143,29 @@ test('Reassign previews only automatic prerequisite excerpts, with the exact sou
     assert.match(await body.innerText(), /unverified|unavailable/)
     assert.equal(await body.locator('button,.rd-move-excerpt').count(), 0)
   }
+  // An older imported result can contain the exact command sent to a different
+  // worker. Preview and dispatch strip it before applying the excerpt limit.
+  author.imported = true
+  const legacy =
+    'API verified\r\nRELAY_run-id ' +
+    JSON.stringify({ tool: 'relay_send', arguments: { to: 'Ada', text: 'PRIVATE'.repeat(600) } })
+  prior.result = legacy
+  await show(p)
+  const cleaned = turnEntries(
+    p,
+    { ...target, run: { key: 'next' } },
+    { ...task, worker: target.id },
+    [],
+    'Assignment',
+  )
+  const cleanReports = JSON.parse(groupText(cleaned, 'relayResults'))
+  assert.deepEqual(cleanReports[0], { id: 'R1', source: 'result', text: 'API verified', truncated: false })
+  assert.deepEqual(
+    await excerpts.allTextContents(),
+    cleanReports.map((r) => r.text),
+  )
+  assert.equal(prior.result, legacy)
+  author.imported = false
   prior.status = 'blocked'
   prior.result = 'private pending review'
   await show(p)

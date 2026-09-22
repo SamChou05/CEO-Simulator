@@ -65,3 +65,50 @@ test('a note bound to another agent cannot reach the dispatch write', (t) => {
   assert.equal(host.changed.mock.callCount(), 0)
   assert.deepEqual(project, before)
 })
+
+test('a queued-message choice and dispatch count commit and roll back with the same attempt', (t) => {
+  const { project, task, usage } = fixture()
+  const attempt = task.attempts.at(-1)
+  task.moveNote.skipDeferred = true
+  const before = structuredClone(project)
+  const version = assignmentVersion(task)
+  const [worker] = project.workers
+  const changed = t.mock.fn()
+  let staged
+  const fault = new Error('storage unavailable')
+  const persist = t.mock.fn((draft) => {
+    staged = structuredClone(draft)
+    throw fault
+  })
+  const send = (skippedDeferred, deferred = []) =>
+    saveDispatch({ persist, changed }, project, worker, { attempt, deferred, skippedDeferred })
+  const pending = { id: 'message' }
+  for (const args of [[undefined], [-1], [1.5], [9], [1, [pending]]]) {
+    assert.throws(
+      () => send(...args),
+      (err) => /selection changed/.test(err.cause?.message),
+    )
+    assert.deepEqual(project, before)
+    assert.equal(pending.attempt, undefined)
+  }
+  assert.equal(persist.mock.callCount(), 0)
+  assert.throws(
+    () => send(2),
+    (err) => err.cause === fault,
+  )
+  const sent = staged.tasks[0].attempts.at(-1)
+  assert.equal(sent.skippedDeferred, 2)
+  assert.equal(sent.recovery.skippedDeferred, 2)
+  assert.equal(sent.deferred, undefined)
+  assert.equal(staged.tasks[0].moveNote, undefined)
+  assert.deepEqual(project, before)
+  assert.equal(project.usage, usage)
+  assert.equal(assignmentVersion(task), version)
+  assert.equal(changed.mock.callCount(), 0)
+  delete task.moveNote.skipDeferred
+  assert.throws(
+    () => send(0),
+    (err) => /selection changed/.test(err.cause?.message),
+  )
+  assert.equal(persist.mock.callCount(), 1)
+})

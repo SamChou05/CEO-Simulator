@@ -11,6 +11,7 @@ import { questionSource, sameQuestionSource } from './message-source.mjs'
 import { checkMessageReplay, manualMessage, recordPeer, reservePeerSteer } from './peer-command.mjs'
 import { answerPeerQuestion } from './peer-question.mjs'
 import { confirmOutput } from './turn-output.mjs'
+import { splitImportedResult } from './imported-result.mjs'
 import { saveFinding } from './context-tools.mjs'
 import { addWorker, bindThread, isolatedWorker, listThreads, syncThread } from './thread-lifecycle.mjs'
 import { previewThread } from './thread-discovery.mjs'
@@ -840,7 +841,11 @@ export class Coordinator {
         attempt.goal = Object.freeze({ ...w.goal })
         r.goal = attempt.goal
       }
-      const deferred = t && !r.planning ? deferredFor(p, w.id, t) : []
+      // Freeze the eligible set after binding and checkout checks. Only
+      // a regular assignment consumes a pending reassignment choice.
+      const queued = t && !r.planning ? deferredFor(p, w.id, t) : []
+      const skip = !m && !r.planning && t?.moveNote?.worker === w.id && t.moveNote.skipDeferred === true
+      const deferred = skip ? [] : queued
       // Bind the role and recipients before awaiting turn/start. Promoting a
       // subtask's owner cannot grant a fresh delegation allowance.
       if (t && !t.parent && w.lead && !r.planning) {
@@ -860,7 +865,12 @@ export class Coordinator {
       )
       attempt.brief = briefReceipt(p)
       delete r.reservingQuestion
-      saveDispatch(this, p, w, { fresh, attempt, deferred })
+      saveDispatch(this, p, w, {
+        fresh,
+        attempt,
+        deferred,
+        skippedDeferred: skip ? queued.length : undefined,
+      })
       const pending = []
       this.accepting.set(r, pending)
       const { turn } = await this.transport(w).rpc('turn/start', {
@@ -1221,21 +1231,21 @@ export class Coordinator {
         return this.fail(p, w, 'Could not prepare the mission. ' + err.message)
       }
     }
+    const { result: report, command } = w.imported
+      ? splitImportedResult(r.output, r.key)
+      : { result: r.output }
     // Do not begin a new imported command after a stop request or an
     // unanswered dismissal, even if the turn itself completed.
-    if (w.imported && !stopped && !r.planning && !attempt?.dismissedQuestion) {
-      const line = r.output?.trimEnd().split('\n').at(-1)
-      const prefix = 'RELAY_' + r.key + ' '
-      if (line?.startsWith(prefix))
-        try {
-          const { tool, arguments: args } = JSON.parse(line.slice(prefix.length))
-          const result = this.agent(p, w, tool, args)
-          if (result instanceof Promise) await result
-          if (w.run !== r) return
-        } catch (err) {
-          if (w.run === r) this.fail(p, w, 'Relay action failed. ' + err.message)
-          return
-        }
+    if (command && !stopped && !r.planning && !attempt?.dismissedQuestion) {
+      try {
+        const { tool, arguments: args } = JSON.parse(command)
+        const result = this.agent(p, w, tool, args)
+        if (result instanceof Promise) await result
+        if (w.run !== r) return
+      } catch (err) {
+        if (w.run === r) this.fail(p, w, 'Relay action failed. ' + err.message)
+        return
+      }
     }
     if (r.move) {
       // The interrupt is confirmed, but an action may still lack a result.
@@ -1309,7 +1319,7 @@ export class Coordinator {
       ) {
         t.status = 'waiting'
         t.peer = true
-      } else if (!waitForChildren(p, t)) this.complete(p, w, t, r.output || 'Turn completed.')
+      } else if (!waitForChildren(p, t)) this.complete(p, w, t, report || 'Turn completed.')
       if (t.status === 'waiting') this.activity(p, w.id, 'task', waitActivity(p, t), t.id)
     } else {
       const m = p.messages.find((m) => m.id === r.delivery)
@@ -1834,6 +1844,10 @@ export class Coordinator {
       'Only a reviewed reassignment can include a continuation note.',
     )
     check(!Object.hasOwn(a, 'omitResults'), 'Select prerequisite results in the reassignment note.')
+    check(
+      !Object.hasOwn(a, 'skipDeferred') && !Object.hasOwn(a, 'skippedDeferred'),
+      'Choose how to handle queued messages in Reassign.',
+    )
     check(
       a.type === 'editTask' || !Object.hasOwn(a, 'revisionFeedback'),
       'Edit the pending revision on its task.',
