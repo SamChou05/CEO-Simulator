@@ -54,7 +54,7 @@ function project(id = 'first') {
   }
 }
 
-function switchProject() {
+function switchProject(backupAccount = 'default') {
   const p = project()
   p.cwd = '/fixture'
   p.effort = 'medium'
@@ -79,7 +79,7 @@ function switchProject() {
     ...candidate,
     id: 'backup',
     name: 'Cole',
-    accountId: 'default',
+    accountId: backupAccount,
     cwd: '/backup',
     branch: 'next',
   })
@@ -197,6 +197,39 @@ test('account preferences belong to one browser draft, never its launch or workf
     assert.deepEqual(await page.evaluate(() => window.calls), [])
     return { page, p, tab }
   }
+
+  await t.test(
+    'independent stages prefer separate queues and a slot change requires a fresh review',
+    async (t) => {
+      const initial = { ...plan, steps: [{ ...plan.steps[0], worker: 'docs' }, plan.steps[1]] }
+      const { page } = await setup(t, initial)
+      const p = switchProject('account-private-id')
+      p.tasks[0].files = 'unrelated'
+      p.usage.limits.concurrent = 3
+      const room = { workspaceCapacity: { ...capacity.workspaceCapacity, limit: 3 } }
+      await load(page, p, room)
+      const advice = page.locator('.ms-account-advice').filter({ hasText: 'Pin stage 2' })
+      const review = advice.getByRole('button', { name: 'Review switch' })
+      await advice.getByText(/Keeps stage 1 on a separate queue/).waitFor()
+      await review.click()
+      const preview = page.getByRole('region', { name: 'Draft owner switch' })
+      assert.match(await preview.innerText(), /To · Cole/)
+      await show(page, p, capacity)
+      assert.equal(await button(page, 'Apply to draft').count(), 0)
+      assert.deepEqual(await saved(page), initial)
+      await review.click()
+      assert.match(await preview.innerText(), /To · Bea/)
+      await enter(page, 'Keep owner')
+      await show(page, p, room)
+      await review.click()
+      await enter(page, 'Apply to draft')
+      assert.deepEqual(
+        (await saved(page)).steps.map((s) => s.worker),
+        ['docs', 'backup'],
+      )
+      assert.deepEqual(await page.evaluate(() => window.calls), [])
+    },
+  )
 
   await t.test('review and switch only unpinned stages, then reload before explicit launch', async (t) => {
     const { page, p } = await reviewSwitch(t)

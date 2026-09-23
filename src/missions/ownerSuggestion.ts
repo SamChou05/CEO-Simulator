@@ -63,7 +63,7 @@ export function ownerSuggestion(
   stages: number[],
   pinned: string[],
   now: number,
-  comparison?: Comparison,
+  { comparison, turnLimit }: { comparison?: Comparison; turnLimit?: number | string } = {},
 ): OwnerSuggestion | undefined {
   const prefs = p.accountRecommendations
   if (
@@ -115,7 +115,7 @@ export function ownerSuggestion(
   if (!checks?.some((c) => c.match)) return
   const { suggestedId } =
     comparison?.availability ??
-    agentAvailability(p, snapshot, from, checks, undefined, { steps, stages: moving })
+    agentAvailability(p, snapshot, from, checks, undefined, { steps, stages: moving, turnLimit })
   if (!suggestedId || suggestedId === from.id) return
   const to = owners.get(suggestedId)
   if (!versioned(to)) return
@@ -145,6 +145,7 @@ export function ownerSuggestion(
       fromAccount,
       identity(to),
       target.name,
+      turnLimit ?? 0,
       [...pinned].sort(),
       moving,
     ]) +

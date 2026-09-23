@@ -22,6 +22,7 @@ function roster(p: Project, snapshot: Snapshot) {
 
 export type AdviceControls = {
   steps: Step[]
+  turnLimit?: number | string
   temporary?: boolean
   conflict?: boolean
   disabled?: boolean
@@ -49,6 +50,7 @@ export function AccountAdvice({
   stages,
   name,
   steps,
+  turnLimit,
   pinned,
   toggle,
   disabled,
@@ -69,6 +71,7 @@ export function AccountAdvice({
     first && checks && snapshot && comparing.length
       ? agentAvailability(p, snapshot, worker, checks, roster(p, snapshot), {
           steps,
+          turnLimit,
           stages: comparing.map((row) => row.stage),
         })
       : undefined
@@ -80,7 +83,10 @@ export function AccountAdvice({
     snapshot &&
     checks &&
     availability
-      ? ownerSuggestion(p, snapshot, worker, steps, stages, pinned, now, { checks, availability })
+      ? ownerSuggestion(p, snapshot, worker, steps, stages, pinned, now, {
+          comparison: { checks, availability },
+          turnLimit,
+        })
       : undefined
   useWakeAt(Math.min(...(checks ?? []).map((c) => c.until ?? Infinity)))
   return (
@@ -125,6 +131,9 @@ export function AccountAdvice({
                         · Idle alternative · <bdi>{alternative.agent}</bdi> on{' '}
                         <bdi>{alternative.account}</bdi>
                       </>
+                    )}
+                    {availability?.separateFrom && (
+                      <> · Keeps stage {availability.separateFrom} on a separate queue</>
                     )}
                     {conflict && (
                       <>
