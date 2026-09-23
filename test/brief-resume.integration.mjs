@@ -22,13 +22,13 @@ function inspect(input) {
     const chunks = parts.filter((part) => part.startsWith('<' + ref.id + 'p'))
     return providerGroup(chunks.slice(-ref.parts), prefix, ref, ref.id.endsWith('v1') ? 1 : 0)
   }
+  const shared = read('relayBrief')
   const body = read('relayBody')
   assert.match(body, /relayBrief/)
-  assert.doesNotMatch(body, /Units per carton|Reserve per carton/)
-  const shared = read('relayBrief')
+  assert.doesNotMatch(body, /Units per carton|Reserve per carton|Samples per order/)
   assert.ok(shared.startsWith('Shared brief: '))
   const brief = JSON.parse(shared.slice('Shared brief: '.length))
-  return { active, brief }
+  return { active, brief, body }
 }
 
 function respond({ input, tools }) {
@@ -39,13 +39,16 @@ function respond({ input, tools }) {
   const cartons = Number(/^Pack (\d+) cartons/.exec(title)[1])
   const units = Number(/^Units per carton: (\d+)/.exec(brief.goals)[1])
   const reserve = Number(/^Reserve per carton: (\d+)/.exec(brief.conventions)[1])
-  return (title.includes('PRIVATE_ORDER') ? 'PRIVATE_TOTAL ' : 'Total ') + cartons * (units - reserve)
+  const samples = Number(/^Samples per order: (\d+)/.exec(brief.decisions[0])[1])
+  return (
+    (title.includes('PRIVATE_ORDER') ? 'PRIVATE_TOTAL ' : 'Total ') + (cartons * (units - reserve) - samples)
+  )
 }
 
-test(
-  'the edited brief survives native compaction and cold resume and reaches a fresh peer without private chat',
-  { timeout: 30000 },
-  async (t) => {
+for (const solo of [false, true]) {
+  const scenario = solo ? 'File-scoped solo' : 'Team'
+  const name = scenario + ' brief and decision edits survive compaction and cold resume'
+  test(name, { timeout: 30000 }, async (t) => {
     const { root, c, requests } = await isolated(t, respond)
     const file = join(root, 'brief.sqlite')
     let db = new Store(file)
@@ -55,7 +58,9 @@ test(
     const project = () => relay.projects[0]
     const act = (type, data) => relay.action({ type, key: id(), project: project().id, ...data })
     const reader = await act('worker', { name: 'Reader', role: 'Packing', instructions: 'PRIVATE_POLICY' })
-    const peer = await act('worker', { name: 'Peer', role: 'Auditor' })
+    const addPeer = () => act('worker', { name: 'Peer', role: 'Auditor' })
+    let peer = solo ? undefined : await addPeer()
+    const decision = await act('note', { decision: true, text: 'Samples per order: 3' })
     const rpc = t.mock.method(c, 'rpc')
     const packets = (method) =>
       rpc.mock.calls.filter((call) => call.arguments[0] === method).map((call) => call.arguments[1])
@@ -66,25 +71,39 @@ test(
       conventions: 'Reserve per carton: 9',
     }
     const revised = { ...original, conventions: 'Reserve per carton: 4' }
-    async function assign(worker, count, revision) {
+    async function assign(worker, count, revision, decisionRevision = 1) {
+      const samples = decisionRevision === 1 ? 3 : 7
       const before = requests.length
       const title =
         'Pack ' + count + ' cartons using the current brief.' + (worker === reader ? ' PRIVATE_ORDER' : '')
-      const key = await act('task', { worker, title })
+      const files = solo && worker === reader ? 'orders/' + count + '.csv' : undefined
+      const key = await act('task', { worker, title, files })
       const task = project().tasks.find((row) => row.id === key)
       await until(() => task.status === 'completed' || project().issues.some((i) => !i.closed), title)
+      assert.equal(requests.length, before + 1)
+      const { input } = requests.at(-1)
+      const { active, brief, body } = inspect(input)
       assert.equal(task.status, 'completed', project().issues[0]?.reason)
       assert.equal(task.attempts.length, 1)
-      assert.equal(requests.length, before + 1)
       const [attempt] = task.attempts
-      assert.equal(attempt.brief.revision, revision)
-      const { input } = requests.at(-1)
-      const { active, brief } = inspect(input)
+      assert.deepEqual(attempt.brief, {
+        revision,
+        decisions: [{ id: decision, revision: decisionRevision }],
+      })
+      if (files) {
+        assert.equal(body.match(/^File scope: (.+)$/m)[1], files)
+        const team = JSON.parse(body.match(/^Team and file ownership: (.+)$/m)[1])
+        assert.equal(team.length, 1)
+        assert.deepEqual(team[0].assignments, [{ id: key, goal: title, status: 'working', files }])
+      }
       assert.deepEqual([active.task, active.worker, active.attempt], [key, worker, attempt.id])
-      assert.deepEqual(brief, { ...(revision === 2 ? original : revised), decisions: [] })
+      assert.deepEqual(brief, {
+        ...(revision === 2 ? original : revised),
+        decisions: ['Samples per order: ' + samples],
+      })
       assert.equal(
         task.result,
-        (worker === reader ? 'PRIVATE_TOTAL ' : 'Total ') + count * (revision === 2 ? 22 : 27),
+        (worker === reader ? 'PRIVATE_TOTAL ' : 'Total ') + (count * (revision === 2 ? 22 : 27) - samples),
       )
       const current = input.slice(input.findLastIndex((item) => item.role === 'assistant') + 1)
       const ref = active.groups.relayBrief
@@ -92,7 +111,7 @@ test(
       const fresh = developer(current).filter((part) => part.startsWith('<relayBrief'))
       assert.ok(fresh.every((part) => part.startsWith('<' + ref.id + 'p')))
       assert.ok(!fresh.length || fresh.length === ref.parts)
-      return { ref, fresh: fresh.length, input }
+      return { ref, fresh: fresh.length, input, active }
     }
     await act('brief', { ...original, expectedRevision: 1 })
     const initial = await assign(reader, 2, 2)
@@ -109,6 +128,15 @@ test(
     assert.deepEqual(repeat.ref, edited.ref)
     assert.equal(repeat.fresh, 0)
 
+    await act('note', { id: decision, expectedRevision: 1, text: 'Samples per order: 7' })
+    const latest = await assign(reader, 6, 3, 2)
+    assert.notEqual(latest.ref.id, edited.ref.id)
+    assert.equal(latest.fresh, latest.ref.parts)
+    // The stale marker is still in history when the revised decision wins.
+    assert.ok(
+      developer(latest.input).includes('<relayActive>' + JSON.stringify(repeat.active) + '</relayActive>'),
+    )
+
     const threadId = project().workers.find((w) => w.id === reader).codex
     let compacted = false
     c.on('event', ({ method, params }) => {
@@ -117,9 +145,9 @@ test(
     })
     await c.rpc('thread/compact/start', { threadId })
     await until(() => compacted, 'native compaction')
-    const refreshed = await assign(reader, 7, 3)
-    assert.equal(refreshed.ref.id, edited.ref.id + 'v1')
-    assert.equal(refreshed.fresh, edited.ref.parts)
+    const refreshed = await assign(reader, 7, 3, 2)
+    assert.equal(refreshed.ref.id, latest.ref.id + 'v1')
+    assert.equal(refreshed.fresh, latest.ref.parts)
 
     const offline = once(c, 'offline')
     c.close()
@@ -129,22 +157,26 @@ test(
     db = new Store(file)
     await c.connect()
     relay = new Coordinator(db, c)
-    const resumed = await assign(reader, 11, 3)
+    const resumed = await assign(reader, 11, 3, 2)
     assert.equal(packets('thread/resume').at(-1).threadId, threadId)
-    assert.deepEqual(resumed.ref, edited.ref)
+    assert.deepEqual(resumed.ref, latest.ref)
+    peer ??= await addPeer()
     assert.ok(!project().workers.find((w) => w.id === peer).codex)
-    const fresh = await assign(peer, 13, 3)
-    assert.deepEqual(fresh.ref, edited.ref)
-    assert.equal(fresh.fresh, edited.ref.parts)
+    const fresh = await assign(peer, 13, 3, 2)
+    assert.deepEqual(fresh.ref, latest.ref)
+    assert.equal(fresh.fresh, latest.ref.parts)
     assert.ok(!fresh.input.some((item) => item.role === 'assistant'))
-    assert.doesNotMatch(JSON.stringify(requests.at(-1)), /PRIVATE_|Reserve per carton: 9/)
+    assert.doesNotMatch(
+      JSON.stringify(requests.at(-1)),
+      /PRIVATE_|Reserve per carton: 9|Samples per order: 3|orders\//,
+    )
     const starts = packets('turn/start')
-    assert.equal(starts.length, 6)
-    assert.equal(new Set(starts.map((row) => row.clientUserMessageId)).size, 6)
+    assert.equal(starts.length, 7)
+    assert.equal(new Set(starts.map((row) => row.clientUserMessageId)).size, 7)
     assert.ok(starts.slice(0, -1).every((row) => row.threadId === threadId))
     assert.notEqual(starts.at(-1).threadId, threadId)
     assert.equal(packets('turn/steer').length, 0)
-    assert.equal(requests.length, 7)
+    assert.equal(requests.length, 8)
     assert.equal(project().issues.length + project().messages.length, 0)
-  },
-)
+  })
+}
