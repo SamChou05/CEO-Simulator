@@ -26,9 +26,15 @@ export function belongsTo(client, thread, id) {
   }
 }
 
+// Use the same account decoder for admission and the read-only preview.
+// A new agent has no native thread to verify until the first binding.
+export function threadAccountMismatch(client, worker) {
+  return !!worker?.codex && !belongsTo(client, worker.codex, accountId(worker))
+}
+
 export function transport(client, worker) {
   const id = accountId(worker)
-  if (worker?.codex && !belongsTo(client, worker.codex, id)) return disconnected
+  if (threadAccountMismatch(client, worker)) return disconnected
   if (!client.forAccount) return id === 'default' ? client : disconnected
   try {
     return client.forAccount(id)

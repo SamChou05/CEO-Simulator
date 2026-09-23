@@ -132,3 +132,75 @@ test('a queued delivery precedes ordinary tasks but held or deferred notes never
   const approval = { worker: 'mira', kind: 'permission', deliveries: [q.id] }
   assert.deepEqual(read(project({ messages: [q], issues: [approval] })), [])
 })
+
+const mismatch = { ...agent, codex: 'private-thread', threadAccountMismatch: true }
+
+test('an unverified thread takes precedence over connection health only for its affected queue', () => {
+  const p = project({ workers: [mismatch], tasks: [task, { ...task, id: 'next' }] })
+  const other = project({ id: 'other', workers: [{ ...agent, codex: mismatch.codex }] })
+  const healthy = snapshot(primary, work)
+  const signals = workSignals([other, p], 10, healthy)
+  assert.equal(signals.length, 1)
+  const [wait] = signals
+  assert.equal(wait.project, p)
+  assert.equal(wait.label, 'Thread account mismatch')
+  assert.match(wait.detail, /verify this thread.*Studio.*work/)
+  assert.doesNotMatch(wait.detail, /private-thread|reconnect/i)
+  assert.ok(!wait.routine)
+  assert.deepEqual(wait.panel, { kind: 'task', id: task.id })
+  assert.deepEqual(wait.secondary.panel, { kind: 'thread', id: agent.id })
+  assert.deepEqual(
+    assignments(p, signals).map((row) => row.panel.id),
+    ['next'],
+  )
+  for (const state of [
+    snapshot(primary, { ...work, online: false }),
+    snapshot(primary, { ...work, signedIn: false }),
+    snapshot(primary),
+    { online: false },
+  ]) {
+    const [row] = read(p, state)
+    assert.equal(row.label, wait.label)
+    assert.doesNotMatch(row.detail, /reconnect/i)
+    assert.deepEqual(row.secondary, wait.secondary)
+  }
+  // No parsing the provider's native ID or inferring a match from a profile name.
+  assert.deepEqual(read(other, healthy), [])
+  assert.equal(
+    read(project({ workers: [{ ...mismatch, accountId: undefined }] }), ready)[0].label,
+    wait.label,
+  )
+})
+
+test('thread mismatch follows delivery and resume priority without duplicating other blockers', () => {
+  const signals = (extra) => read(project({ workers: [mismatch], ...extra }), snapshot(primary, work))
+  const oldest = { ...message, id: 'oldest' }
+  const deliveries = signals({ messages: [message, oldest] })
+  assert.equal(deliveries.length, 1)
+  assert.equal(deliveries[0].label, 'Thread account mismatch')
+  assert.deepEqual(deliveries[0].panel, { kind: 'message', id: oldest.id })
+  const resumed = { ...task, id: 'resumed' }
+  assert.deepEqual(
+    signals({ tasks: [task, resumed], messages: [{ ...message, resume: resumed.id }] }).map((r) => r.panel),
+    [{ kind: 'task', id: resumed.id }],
+  )
+  for (const extra of [
+    { tasks: [] },
+    { tasks: [], messages: [{ ...message, defer: true }] },
+    { workers: [{ ...mismatch, run: { key: 'active' } }] },
+    { issues: [{ id: 'decision', kind: 'permission', worker: agent.id, task: task.id }] },
+  ])
+    assert.deepEqual(signals(extra), [])
+  const labels = (extra) => signals(extra).map((r) => r.label)
+  assert.deepEqual(labels({ paused: true }), ['Queue paused'])
+  assert.deepEqual(labels({ workers: [{ ...mismatch, queuePaused: true }] }), ['Agent queue paused'])
+  const [stale] = signals({ activityStale: true })
+  assert.equal(stale.label, 'Last seen queued')
+  assert.ok(stale.routine)
+  assert.equal(stale.secondary, undefined)
+  assert.doesNotMatch(stale.detail, /mismatch|reconnect/i)
+  const overdue = signals({ tasks: [{ ...task, deadline: 5 }] })
+  assert.equal(overdue.length, 1)
+  assert.equal(overdue[0].label, 'Overdue')
+  assert.match(overdue[0].detail, /Thread account mismatch/)
+})

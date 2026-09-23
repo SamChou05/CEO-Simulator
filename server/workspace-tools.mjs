@@ -49,7 +49,14 @@ export function createReaders(client) {
 
 // A limit is derived from the current queue. Present it in the same inbox as
 // other blockers without adding a second, stale source of truth in p.issues.
-export function presentProject({ calls, ...project }, modelDefaults, available, capacity, dispatchAfter) {
+export function presentProject(
+  { calls, ...project },
+  modelDefaults,
+  available,
+  capacity,
+  dispatchAfter,
+  mismatch,
+) {
   const usage = usageSnapshot(project)
   workspaceWaits(project, usage, capacity, available)
   const waits = delegatedWaits(project, available)
@@ -81,6 +88,7 @@ export function presentProject({ calls, ...project }, modelDefaults, available, 
           ...worker,
           ...(worker.run && { run: { ...worker.run, activity: liveActivity(worker.run) } }),
           nextSettings,
+          ...(mismatch?.(worker) && { threadAccountMismatch: true }),
           ...(hold && { effortHold: hold }),
         }
       })

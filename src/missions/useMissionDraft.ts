@@ -66,6 +66,19 @@ export function useMissionDraft(slot: string) {
   const latest = useRef(text)
   latest.current = text
   const current = () => latest.current === text && read(slot) === text
+  // A preference can change without rotating the run ID. During publish,
+  // another tab may see the new copy before the primary value changes.
+  function currentWithCopy(run: string) {
+    if (!current()) return false
+    if (memory.has(slot)) return true
+    try {
+      const saved = localStorage.getItem(copy(slot, run))
+      return saved === null || saved === text || revision(saved) !== run
+    } catch {
+      // Keep the ordinary current() result when storage isn't available.
+      return true
+    }
+  }
   function setText(next: string, temporaryOnly = false) {
     if (!current()) return false
     try {
@@ -84,6 +97,7 @@ export function useMissionDraft(slot: string) {
     text,
     setText,
     current,
+    currentWithCopy,
     get temporary() {
       return memory.has(slot)
     },

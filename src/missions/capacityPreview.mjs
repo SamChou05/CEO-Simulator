@@ -51,10 +51,15 @@ function accountHolds(p, snapshot) {
   for (const account of accounts) {
     if (account?.id) byId.set(account.id, byId.has(account.id) ? undefined : account)
   }
-  for (const { id, accountId = 'default', archived } of p.workers) {
+  for (const { id, accountId = 'default', archived, threadAccountMismatch } of p.workers) {
+    if (archived) continue
+    if (threadAccountMismatch) {
+      holds.set(id, 'Thread and account do not match')
+      continue
+    }
     // Without the pool the host reports only the default connection.
     // An agent bound to a removed account must never inherit that status.
-    if (archived || (accountId === 'default' && !accounts.length)) continue
+    if (accountId === 'default' && !accounts.length) continue
     const account = byId.get(accountId)
     if (!account) {
       holds.set(id, 'Account unavailable')

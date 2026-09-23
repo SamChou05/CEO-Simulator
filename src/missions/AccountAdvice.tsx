@@ -4,6 +4,8 @@ import type { DetailProps, Worker, Project, Snapshot } from '../types'
 import { accountPinKey } from './useDraftAccountPins'
 import type { Step } from './plan'
 import { accountAdvice } from './compareAccounts'
+import { ownerSuggestion, type OwnerSuggestion } from './ownerSuggestion'
+import { ReviewSuggestion } from './ReviewSuggestion'
 import { agentAvailability, agentRoster } from './agentAvailability'
 
 // All preview owners share one immutable project snapshot. Index its
@@ -25,6 +27,12 @@ export type AdviceControls = {
   disabled?: boolean
   pinned: string[]
   toggle: (key: string) => void
+  switchReview?: {
+    revision: string
+    active?: string
+    review: (id?: string) => void
+    apply: (suggestion: OwnerSuggestion) => boolean
+  }
 }
 
 type Props = Pick<DetailProps, 'p' | 'snapshot'> &
@@ -34,7 +42,18 @@ type Props = Pick<DetailProps, 'p' | 'snapshot'> &
     name: string
   }
 
-export function AccountAdvice({ p, snapshot, worker, stages, name, steps, pinned, toggle, disabled }: Props) {
+export function AccountAdvice({
+  p,
+  snapshot,
+  worker,
+  stages,
+  name,
+  steps,
+  pinned,
+  toggle,
+  disabled,
+  switchReview,
+}: Props) {
   useQuotaUpdates()
   const bound = worker.accountId ?? 'default'
   const rows = stages.map((stage) => {
@@ -42,7 +61,8 @@ export function AccountAdvice({ p, snapshot, worker, stages, name, steps, pinned
     return { key, stage, pin: pinned.includes(key) }
   })
   const comparing = rows.filter((row) => !row.pin)
-  const { first, checks, wait, preferred } = accountAdvice(p, worker, snapshot, Date.now())
+  const now = Date.now()
+  const { first, checks, wait, preferred } = accountAdvice(p, worker, snapshot, now)
   const preference = worker.lead === true ? 'Lead preference' : 'Worker preference'
   const skipped = preferred ?? checks?.[0]
   const availability =
@@ -53,6 +73,15 @@ export function AccountAdvice({ p, snapshot, worker, stages, name, steps, pinned
         })
       : undefined
   const { primary, alternative, conflict } = availability ?? {}
+  const suggestion =
+    switchReview &&
+    (!switchReview.active || switchReview.active === worker.id) &&
+    !disabled &&
+    snapshot &&
+    checks &&
+    availability
+      ? ownerSuggestion(p, snapshot, worker, steps, stages, pinned, now, { checks, availability })
+      : undefined
   useWakeAt(Math.min(...(checks ?? []).map((c) => c.until ?? Infinity)))
   return (
     <div className="ms-account-advice">
@@ -112,6 +141,17 @@ export function AccountAdvice({ p, snapshot, worker, stages, name, steps, pinned
               Skipped <bdi>{skipped.name}</bdi> · {preferred && preference + ' · '}
               {skipped.reason}
             </div>
+          )}
+          {suggestion && switchReview && (
+            <ReviewSuggestion
+              key={switchReview.revision}
+              p={p}
+              steps={steps}
+              suggestion={suggestion}
+              apply={switchReview.apply}
+              snapshot={snapshot}
+              onReviewing={(open) => switchReview.review(open ? worker.id : undefined)}
+            />
           )}
           {!!checks?.length && (
             <details>

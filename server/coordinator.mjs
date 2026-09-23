@@ -95,7 +95,7 @@ import {
   waiting,
 } from './scheduling.mjs'
 import { delegatedWait } from './delegation-scope.mjs'
-import { accountId, belongsTo, transport, catalogFor } from './accounts/routing.mjs'
+import { accountId, belongsTo, threadAccountMismatch, transport, catalogFor } from './accounts/routing.mjs'
 import { dispatchHead } from './queue-head.mjs'
 import { resolveTurnPlan, resolveTurnSettings } from './turn-settings.mjs'
 import {
@@ -325,6 +325,7 @@ export class Coordinator {
             (w) => this.workerAvailable(p, w),
             workspaceCapacity,
             this.capacity.lastWorker(p),
+            (w) => threadAccountMismatch(this.client, w),
           ),
           catalog,
         ),

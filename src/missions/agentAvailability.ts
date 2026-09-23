@@ -130,12 +130,19 @@ export function agentAvailability(
   if (!primary || primary.reason) {
     for (const profile of checks) {
       const idle = matches.get(profile.id)?.find((a) => !a.reason)
-      if (idle) return { matches, primary, alternative: { agent: idle.name, account: profile.name } }
+      if (idle)
+        return {
+          matches,
+          primary,
+          suggestedId: idle.id,
+          alternative: { agent: idle.name, account: profile.name },
+        }
     }
   }
   return {
     matches,
     primary,
+    suggestedId: !primary?.reason ? primary?.id : undefined,
     conflict: (!primary || primary.reason) && conflict !== primary ? conflict : undefined,
   }
 }

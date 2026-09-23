@@ -3,16 +3,25 @@ import { queueBlockers } from '../missions/capacityPreview.mjs'
 /** @typedef {Pick<import('../types').Snapshot,'accounts'|'online'|'signedIn'>} Connections */
 /** @typedef {import('./waits.mjs').Reason} Reason */
 
-/** @param {Connections} snapshot @param {string} id @returns {Reason | undefined} */
-function accountWait(snapshot, id) {
+/** @param {Connections} snapshot @param {import('../types').Worker} worker @returns {Reason | undefined} */
+function accountWait(snapshot, worker) {
+  const id = worker.accountId ?? 'default'
   // With a roster, the top-level flags describe *any* account. Without
   // one, older hosts report only Default. Never lend that status to a peer.
   const roster = snapshot.accounts ?? []
   const records = roster.filter((a) => a.id === id)
   const account = records.length === 1 ? records[0] : undefined
   const status = !roster.length && id === 'default' ? snapshot : account
-  if (status?.online && status.signedIn) return
   const name = account?.name && account.name !== id ? account.name + ' (' + id + ')' : id
+  // Only the coordinator can verify the binding. Connection health cannot
+  // establish ownership, even when the configured account is online.
+  if (worker.threadAccountMismatch === true)
+    return {
+      label: 'Thread account mismatch',
+      detail: 'Relay can’t verify this thread for the “' + name + '” account.',
+      secondary: { label: 'Open thread', panel: { kind: 'thread', id: worker.id } },
+    }
+  if (status?.online && status.signedIn) return
   const secondary = { label: 'Connection settings', panel: { kind: 'settings', tab: 'account' } }
   if (!status)
     return {
@@ -92,10 +101,10 @@ export function accountWaits(project, snapshot, tasks, checks, holds) {
     const reason = project.activityStale
       ? {
           label: 'Last seen queued',
-          detail: 'Reconnect to Relay to check the current account status.',
+          detail: 'Waiting for a fresh account status from Relay.',
           routine: true,
         }
-      : accountWait(snapshot, w.accountId ?? 'default')
+      : accountWait(snapshot, w)
     if (reason) waits.set(head, reason)
   }
   return waits

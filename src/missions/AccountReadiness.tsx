@@ -1,3 +1,5 @@
+import { useState } from 'react'
+import { agentName } from '../details/moveEndpoint'
 import { unique } from '../records'
 import type { DetailProps } from '../types'
 import type { capacityPreview } from './capacityPreview.mjs'
@@ -16,6 +18,7 @@ function listed(selection: string, options?: string[]) {
 }
 
 export function AccountReadiness({ p, snapshot, info, ...controls }: Props) {
+  const [expanded, expand] = useState(false)
   if (p.demo || !info.owners.length) return null
   const suggest = !!p.accountRecommendations?.order.length
   const accounts = snapshot?.accounts ?? []
@@ -32,6 +35,7 @@ export function AccountReadiness({ p, snapshot, info, ...controls }: Props) {
     const connected = !stale && !hold && catalog?.online && catalog.signedIn
     let status = 'Connection unknown'
     if (stale) status = stale
+    else if (worker.threadAccountMismatch && hold) status = hold
     else if (snapshot && !catalog) status = 'Unavailable'
     else if (catalog?.online === false) status = 'Offline'
     else if (catalog?.signedIn === false) status = 'Signed out'
@@ -53,7 +57,7 @@ export function AccountReadiness({ p, snapshot, info, ...controls }: Props) {
   const held = rows.filter(({ worker }) => worker.effortHold).length
   const missing = rows.filter((r) => r.support === 'Not listed' || r.reasoning === 'Not listed').length
   return (
-    <details className="ms-accounts">
+    <details className="ms-accounts" onToggle={(event) => expand(event.currentTarget.open)}>
       <summary>
         Accounts &amp; models
         <span className={unavailable || missing || held ? 'ms-caution' : 'ms-muted'}>
@@ -66,7 +70,9 @@ export function AccountReadiness({ p, snapshot, info, ...controls }: Props) {
       </summary>
       {suggest && (
         <p className="ms-muted">
-          Suggestions only. Launch keeps the selected agents.{' '}
+          {controls.switchReview
+            ? 'Switching owners changes only this draft. Agent accounts stay the same. No work starts until launch.'
+            : 'Suggestions only. Launch keeps the selected agents.'}{' '}
           {controls.temporary === undefined
             ? 'Pins hide alternatives for this preview.'
             : 'Pins hide alternatives for this draft in this browser. They never switch accounts and are excluded from templates, JSON and launch requests.'}{' '}
@@ -87,7 +93,10 @@ export function AccountReadiness({ p, snapshot, info, ...controls }: Props) {
         {rows.map(({ worker, stages, name, status, connected, model, support, effort, reasoning }) => (
           <li key={worker.id}>
             <span>
-              <strong>{worker.name}</strong> · {stages.length === 1 ? 'Stage' : 'Stages'} {stages.join(', ')}
+              <strong>
+                <bdi>{agentName(p, worker)}</bdi>
+              </strong>{' '}
+              · {stages.length === 1 ? 'Stage' : 'Stages'} {stages.join(', ')}
             </span>
             <span className={connected ? undefined : 'ms-caution'}>
               <bdi>{name}</bdi> · {status}
@@ -117,6 +126,7 @@ export function AccountReadiness({ p, snapshot, info, ...controls }: Props) {
             {suggest && (
               <AccountAdvice
                 {...controls}
+                switchReview={expanded ? controls.switchReview : undefined}
                 p={p}
                 snapshot={snapshot}
                 worker={worker}
