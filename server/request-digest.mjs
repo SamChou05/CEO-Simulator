@@ -19,8 +19,10 @@ const reviewedGuidance = (request) =>
   (request.type === 'note' && request.guidance !== undefined) ||
   (['note', 'deleteNote'].includes(request.type) && request.expectedSuggestion !== undefined)
 
-const deferredChoice = (request) =>
-  request.moveNote != null && Object.hasOwn(request.moveNote, 'skipDeferred')
+const deferredSkip = (request) => request.moveNote != null && Object.hasOwn(request.moveNote, 'skipDeferred')
+
+const deferredSelection = (request) =>
+  request.moveNote != null && Object.hasOwn(request.moveNote, 'onlyDeferred')
 
 const briefGuard = (request) =>
   request.type === 'confirmMoveBrief' ||
@@ -31,9 +33,10 @@ const briefGuard = (request) =>
 export function actionDigest(request) {
   // Older servers hashed unknown fields even when they ignored them. Their
   // receipts cannot confirm that the corresponding checks actually ran.
-  // Bind both options together before the legacy skipDeferred branch.
+  // Newer choices take precedence, including when combined with a brief guard.
+  if (deferredSelection(request)) return requestDigest(['move-only-deferred-v1', request])
   if (briefGuard(request)) return requestDigest(['move-brief-guard-v1', request])
-  if (deferredChoice(request)) return requestDigest(['reviewed-move-skip-deferred', request])
+  if (deferredSkip(request)) return requestDigest(['reviewed-move-skip-deferred', request])
   if ((request.type === 'reassign' || request.type === 'editTask') && request.expectedMoveBrief !== undefined)
     return requestDigest(['reviewed-move-brief', request])
   if (request.moveCommit !== undefined || request.removeMoveCommit !== undefined)
@@ -58,7 +61,7 @@ export function actionReceipt(request, result) {
 export function checkActionReplay(request, receipt) {
   if (briefGuard(request) && !receipt.actionRequest)
     throw new Error('This request key cannot confirm the shared guidance choice.')
-  if (deferredChoice(request) && !receipt.actionRequest)
+  if ((deferredSkip(request) || deferredSelection(request)) && !receipt.actionRequest)
     throw new Error('This request key cannot confirm the queued message choice.')
   if (reviewedGuidance(request) && !receipt.actionRequest)
     throw new Error('This request key cannot confirm the reviewed guidance.')

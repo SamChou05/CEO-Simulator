@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { ChevronRight, NotebookPen } from 'lucide-react'
+import { validDeferredSelection } from '../../server/deferred-messages.mjs'
 import { moveSourceAttempt } from '../../server/move-source.mjs'
 import { formatMoveNote, pendingMoveNote } from '../../server/move-note.mjs'
 import { unique } from '../records'
@@ -8,6 +9,7 @@ import { useMoveOutcomes } from './MoveOutcomes'
 import type { MoveNote, Task, Worker } from '../types'
 import { usePanel } from './context'
 import { useMoveEvidence } from './MoveEvidence'
+import type { QueueFilter } from './MoveDeferred'
 import type { ReportPicker } from './MoveReports'
 import './continuation-note.css'
 
@@ -26,7 +28,7 @@ export function ResumeSharing({ task }: { task: Task }) {
   const omitted = last?.moveNote?.omitResults
   const results = Array.isArray(omitted) && omitted.some((id) => task.deps.includes(id))
   const skipped =
-    last?.moveNote?.skipDeferred === true &&
+    (last?.moveNote?.skipDeferred === true || !!last?.moveNote?.onlyDeferred?.length) &&
     last.moveNote.worker === task.worker &&
     last.worker === task.worker
   if (!results && !skipped) return null
@@ -34,7 +36,7 @@ export function ResumeSharing({ task }: { task: Task }) {
     <p className="rd-warn" style={{ flexBasis: '100%' }}>
       {results && 'Resume includes prerequisite excerpts omitted on the previous attempt. '}
       {skipped &&
-        'Resume can receive queued messages. Leaving them for later applied only to the previous attempt. '}
+        'Resume can receive queued messages. The delivery choice applied only to the previous attempt. '}
       Check Run history before retrying.
     </p>
   )
@@ -61,7 +63,9 @@ export function PendingContinuationNote({
   const removed = raw.omitResults?.filter((id) => !task.deps.includes(id))
   const skip = note?.skipDeferred === true
   const guarded = raw.holdForBrief === true
-  const options = skip || guarded
+  const selected = raw.onlyDeferred
+  const options = skip || guarded || selected !== undefined
+  const invalid = selected !== undefined && (skip || !validDeferredSelection(selected))
   const heading = options ? 'Pending reassignment options' : 'Pending continuation note'
   const hasContent = note && (note.completed || note.remaining || note.caution || note.evidence?.length)
   return (
@@ -89,11 +93,26 @@ export function PendingContinuationNote({
             The next attempt for <bdi>{owner.name}</bdi> pauses if shared guidance changes.
           </p>
         ))}
-      {skip && owner && (
+      {invalid && <p className="rd-warn">Queued message selection unverified.</p>}
+      {!invalid && skip && owner && (
         <p>
           This task’s next attempt will leave queued messages for later, including any that arrive before it
           starts. Another eligible task or resume for <bdi>{owner.name}</bdi> can receive them.
         </p>
+      )}
+      {!invalid && selected && owner && (
+        <details>
+          <summary>
+            Only selected queued messages ({selected.length}) for <bdi>{owner.name}</bdi>
+          </summary>
+          <p>
+            Only messages still eligible at the next attempt can be included. Another task may receive
+            messages first. Earlier conversation history stays visible.
+          </p>
+          <p className="rd-wrap">
+            Reviewed IDs · <bdi>{selected.join(', ')}</bdi>
+          </p>
+        </details>
       )}
       {!!hasContent && (
         <div className="rd-copy" tabIndex={0}>
@@ -180,7 +199,7 @@ type Props = {
   to?: Worker
   commitCleared?: boolean
   attempt?: string
-  skipDeferred?: boolean
+  queueFilter?: QueueFilter
   results?: ReportPicker
   disabled: boolean
   submit: (note?: Note, fields?: { reviewedOutcomes: string }) => void
@@ -196,7 +215,7 @@ export function ReassignAction({
   disabled,
   submit,
   results,
-  skipDeferred: skip,
+  queueFilter,
 }: Props) {
   const evidence = useMoveEvidence(task, attempt, to, disabled, 'reassign')
   const outcomes = useMoveOutcomes(task, to, 'reassign', evidence)
@@ -221,12 +240,13 @@ export function ReassignAction({
     note && (note.completed || note.remaining || note.caution || note.evidence) ? note : undefined
   const omissions = results?.omitted.length ? results : undefined
   const selection: Note | undefined =
-    attempt && (omissions || skip)
+    attempt && (omissions || queueFilter)
       ? {
           ...included,
           attempt,
           ...(omissions && { omitResults: omissions.omitted }),
-          ...(skip && { skipDeferred: true }),
+          ...(queueFilter === 'skip' && { skipDeferred: true }),
+          ...(Array.isArray(queueFilter) && { onlyDeferred: queueFilter }),
         }
       : included
   const blocked = !!omissions && (!attempt || omissions.stale || omissions.disabled)

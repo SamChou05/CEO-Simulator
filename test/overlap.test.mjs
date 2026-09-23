@@ -4,7 +4,9 @@ import test from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
 import { assignmentVersion } from '../server/assignment-version.mjs'
 import { Coordinator } from '../server/coordinator.mjs'
+import { canOmitOverlap } from '../server/overlap-report.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
+import { groupText } from './helpers/context-groups.mjs'
 
 function fixture(t, saved) {
   const store = saved || new Store(':memory:')
@@ -882,3 +884,178 @@ for (const answer of ['Proceed', 'Wait']) {
     assert.equal(runs().length, answer === 'Proceed' ? 1 : 0)
   })
 }
+
+async function reviewedConflict(t) {
+  const f = fixture(t)
+  const { c, p, app, api, design, act, assign, pump } = f
+  async function report(output) {
+    const source = await assign(design)
+    design.run.output = output
+    await c.finish(p, design, { status: 'completed' })
+    return source.id
+  }
+  const first = await report('PRIVATE_R1')
+  const dormant = await report('PRIVATE_DORMANT')
+  const deps = [first, dormant]
+  const key = await act('task', { worker: app.id, title: 'Review', deps, files: 'src' })
+  await pump()
+  await c.finish(p, app, { status: 'failed' })
+  const task = p.tasks.find((row) => row.id === key)
+  const other = await assign(design, 'src/api', true)
+  await act('pause', { paused: true })
+  await act('reassign', {
+    id: key,
+    worker: api.id,
+    expectedWorker: app.id,
+    expectedStatus: 'failed',
+    expectedTurnId: null,
+    expectedAssignmentVersion: assignmentVersion(task),
+    expectedOwner: c.snapshot().projects[0].workers.find((w) => w.id === api.id).missionVersion,
+    moveNote: {
+      attempt: task.attempts.at(-1).id,
+      remaining: 'Check links',
+      skipDeferred: true,
+      omitResults: deps,
+    },
+  })
+  await act('editTask', { id: key, worker: api.id, title: task.title, files: task.files, deps: [first] })
+  await act('pause', { paused: false })
+  await pump()
+  const [issue] = p.issues
+  assert.equal(issue.kind, 'overlap')
+  assert.equal(issue.other, other.id)
+  const request = {
+    key: id(),
+    id: issue.id,
+    answer: 'Wait without excerpt',
+    expectedOther: other.id,
+    expectedAssignmentVersion: assignmentVersion(task),
+  }
+  return { ...f, task, issue, other, request, first, dormant }
+}
+
+test('reviewed overlap waits for acceptance without sending either excluded report on the first attempt', async (t) => {
+  const { c, p, api, design, starts, act, pump, task, issue, other, request, first, dormant } =
+    await reviewedConflict(t)
+  const prior = structuredClone(task.moveNote)
+  assert.equal(canOmitOverlap(p, issue, task), true)
+  await act('resolve', request)
+  await act('resolve', request)
+  await assert.rejects(act('resolve', { ...request, answer: 'Wait' }), /different action/)
+  assert.equal(issue.closed, request.answer)
+  assert.deepEqual(task.deps, [first, other.id])
+  assert.deepEqual(task.moveNote, { ...prior, omitResults: [first, dormant, other.id] })
+  assert.equal(task.status, 'waiting')
+  design.run.output = 'PRIVATE_R2'
+  await c.finish(p, design, { status: 'completed' })
+  await pump()
+  const turns = () => starts.filter((s) => s.threadId === api.id)
+  assert.equal(turns().length, 0)
+  assert.equal(other.status, 'blocked')
+  assert.equal(task.status, 'waiting')
+  await act('resolve', { id: p.issues[0].id, answer: 'Accept result' })
+  await pump()
+  assert.equal(turns().length, 1)
+  const [turn] = turns()
+  assert.equal(groupText(turn.additionalContext, 'relayResults'), '')
+  assert.doesNotMatch(JSON.stringify(turn), /PRIVATE_/)
+  const body = groupText(turn.additionalContext)
+  const sources = JSON.parse(body.match(/Prerequisite sources: (.+)/)[1])
+  assert.deepEqual(
+    sources.map(({ id, task }) => [id, task]),
+    [
+      ['R1', first],
+      ['R2', other.id],
+    ],
+  )
+  assert.match(turn.input[0].text, /Check links[\s\S]*2 prerequisite results omitted/)
+  assert.equal(task.moveNote, undefined)
+  assert.deepEqual(task.attempts.at(-1).moveNote, { ...prior, omitResults: [first, other.id] })
+  await c.finish(p, api, { status: 'failed' })
+  await act('resume', { id: task.id })
+  await pump()
+  assert.equal(turns().length, 2)
+  assert.deepEqual(
+    JSON.parse(groupText(turns()[1].additionalContext, 'relayResults')).map(({ id, text }) => [id, text]),
+    [
+      ['R1', 'PRIVATE_R1'],
+      ['R2', 'PRIVATE_R2'],
+    ],
+  )
+})
+
+test('overlap exclusion requires the exact current move and conflict', async (t) => {
+  const { p, act, task, issue, other, request, first, store } = await reviewedConflict(t)
+  const before = structuredClone(task.moveNote)
+  for (const fields of [
+    { expectedOther: undefined },
+    { expectedOther: first },
+    { expectedAssignmentVersion: undefined },
+    { expectedAssignmentVersion: 'old' },
+  ])
+    await assert.rejects(act('resolve', { ...request, ...fields }), /changed/)
+  t.mock.method(
+    store,
+    'save',
+    () => {
+      throw new Error('Receipt write failed')
+    },
+    { times: 1 },
+  )
+  await assert.rejects(act('resolve', request), /Receipt write failed/)
+  assert.ok(!issue.closed)
+  assert.deepEqual(task.deps, [first])
+  assert.deepEqual(task.moveNote, before)
+  for (const change of [
+    { moveNote: undefined },
+    { attempts: [...task.attempts, ...task.attempts] },
+    { status: 'working' },
+    { status: 'completed' },
+    { planOnly: true },
+    { moveNote: { ...before, worker: 'App' } },
+    { attempts: [] },
+    { deps: [first, other.id] },
+    { moveNote: { ...before, omitResults: [other.id] } },
+  ]) {
+    const copy = { ...task, ...change }
+    assert.equal(
+      canOmitOverlap({ ...p, tasks: p.tasks.map((row) => (row === task ? copy : row)) }, issue, copy),
+      false,
+    )
+  }
+  await act('resolve', request)
+  assert.equal(task.status, 'waiting')
+})
+
+test('an excluded overlap is still a mandatory prerequisite when cancelled', async (t) => {
+  const { c, p, act, task, other, request, design } = await reviewedConflict(t)
+  await act('resolve', request)
+  await act('cancel', { id: other.id })
+  await c.finish(p, design, { status: 'interrupted' })
+  assert.equal(p.issues[0].kind, 'dependency')
+  assert.equal(p.issues[0].task, task.id)
+  assert.ok(task.deps.includes(other.id))
+  assert.equal(task.status, 'waiting')
+})
+
+test('a normal file conflict cannot create a handoff note through resolve', async (t) => {
+  const { p, app, api, assign, act } = fixture(t)
+  const other = await assign(app, 'src')
+  const task = await assign(api, 'src/api')
+  const [issue] = p.issues
+  assert.equal(issue.kind, 'overlap')
+  await assert.rejects(
+    act('resolve', {
+      id: issue.id,
+      answer: 'Wait without excerpt',
+      expectedAssignmentVersion: assignmentVersion(task),
+      expectedOther: other.id,
+    }),
+    /file conflict or handoff changed/,
+  )
+  assert.ok(!issue.closed)
+  assert.equal(task.moveNote, undefined)
+  assert.deepEqual(task.deps, [])
+  await act('resolve', { id: issue.id, answer: 'Wait' })
+  assert.deepEqual(task.deps, [other.id])
+})

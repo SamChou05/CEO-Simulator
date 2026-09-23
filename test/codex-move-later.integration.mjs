@@ -1,6 +1,7 @@
 // Run with node --test test/codex-move-later.integration.mjs
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
+import { join } from 'node:path'
 import test from 'node:test'
 import { input as codexInput } from '../server/codex.mjs'
 import { Coordinator } from '../server/coordinator.mjs'
@@ -13,8 +14,9 @@ const parts = (input, role) =>
   input.filter((x) => x.role === role).flatMap((x) => x.content.map((p) => p.text))
 
 // A warm thread can retain old references. Count only newly added wrappers.
+const freshInput = (input) => input.slice(input.findLastIndex((x) => x.role === 'assistant') + 1)
 function deferredBytes({ input }) {
-  const current = input.slice(input.findLastIndex((x) => x.role === 'assistant') + 1)
+  const current = freshInput(input)
   return Buffer.byteLength(
     parts(current, 'user')
       .filter((text) => text.startsWith('<external_relayDeferred'))
@@ -22,10 +24,10 @@ function deferredBytes({ input }) {
   )
 }
 
-function workspace(t, c, root) {
-  const db = new Store(':memory:')
-  t.after(() => db.close())
-  db.save(makeProject('Recovery', root, 'main'))
+function workspace(t, c, root, file = ':memory:') {
+  const db = new Store(file)
+  t.after(() => db.db.isOpen && db.close())
+  if (!db.load().length) db.save(makeProject('Recovery', root, 'main'))
   const relay = new Coordinator(db, c)
   const [p] = relay.projects
   const act = (type, data) => relay.action({ type, key: id(), project: p.id, ...data })
@@ -34,7 +36,7 @@ function workspace(t, c, root) {
     const key = await act('worker', { name, role, importId })
     return p.workers.find((w) => w.id === key)
   }
-  async function reassign(key, from, to) {
+  async function reassign(key, from, to, choice = { skipDeferred: true }) {
     const view = relay.snapshot().projects[0]
     const reviewed = view.tasks.find((row) => row.id === key)
     const attempt = reviewed.attempts.at(-1).id
@@ -46,7 +48,7 @@ function workspace(t, c, root) {
       expectedTurnId: null,
       expectedOwner: view.workers.find((w) => w.id === to).missionVersion,
       expectedAssignmentVersion: reviewed.assignmentVersion,
-      moveNote: { attempt, skipDeferred: true },
+      moveNote: { attempt, ...choice },
     })
     return attempt
   }
@@ -288,5 +290,112 @@ test(
       db.history(p).filter((e) => e.worker === bea.id && e.ref === message.id && e.kind === 'message').length,
       1,
     )
+  },
+)
+
+test(
+  'Codex delivers only surviving reviewed findings after restart, then the leftovers once',
+  { timeout: 20000 },
+  async (t) => {
+    const pending = Promise.withResolvers()
+    const { root, c, requests } = await isolated(t, (_, n) => {
+      if (n === 1) return pending.promise
+      if (n <= 4) return 'Done.'
+      throw new Error('Unexpected request')
+    })
+    t.after(() => pending.resolve('Stopped'))
+    const turns = []
+    const track = ({ method, params }) => {
+      if (method === 'turn/started') turns.push(params.threadId)
+    }
+    c.on('event', track)
+    const file = join(root, 'relay.sqlite')
+    let w = workspace(t, c, root, file)
+    const ada = await w.worker('Ada', 'Developer')
+    const bea = (await w.worker('Bea', 'Reviewer')).id
+    const key = await w.act('task', { worker: ada.id, title: 'Review patch' })
+    await until(() => requests.length === 1 && ada.run?.turn, 'active review')
+    await w.act('interrupt', { worker: ada.id, expectedTurnId: ada.run.turn })
+    await until(() => w.task(key).status === 'interrupted' && !ada.run, 'interrupted review')
+    pending.resolve('Stopped')
+    await w.act('pause', { paused: true })
+    const send = async (text) => {
+      const id = await w.act('message', { kind: 'message', to: bea, text, defer: true })
+      return { id, text, kind: 'message', from: 'You', files: '', remaining: '' }
+    }
+    const first = await send('PICK_FIRST')
+    const waiting = await send('WAIT_OLD')
+    const removed = await send('DROP_ME')
+    const last = await send('PICK_LAST')
+    const onlyDeferred = [first.id, removed.id, last.id]
+    await w.reassign(key, ada.id, bea, { onlyDeferred })
+
+    const offline = once(c, 'offline')
+    c.close()
+    await offline
+    for (const event of ['ready', 'offline', 'event', 'request']) c.removeAllListeners(event)
+    w.db.close()
+    c.on('event', track)
+    await c.connect()
+    w = workspace(t, c, root, file)
+    assert.deepEqual(w.task(key).moveNote.onlyDeferred, onlyDeferred)
+    assert.doesNotMatch(JSON.stringify(w.task(key).moveNote), /PICK_|WAIT_|DROP_ME/)
+    await w.act('dismissDeferred', { id: removed.id })
+    const late = await send('WAIT_LATE')
+    assert.deepEqual(turns, [ada.codex])
+    await w.act('pause', { paused: false })
+    await until(() => w.task(key).status === 'completed', 'selected recovery')
+    const recovery = w.task(key).attempts[1]
+    assert.equal(w.task(key).moveNote, undefined)
+    assert.deepEqual(recovery.moveNote.onlyDeferred, onlyDeferred)
+    assert.equal(recovery.skippedDeferred, 2)
+    for (const { id } of [waiting, late]) {
+      const m = w.p.messages.find((row) => row.id === id)
+      assert.equal(m.state, 'sent')
+      assert.equal(m.attempt, undefined)
+    }
+
+    const delivery = (await w.complete(bea, 'Check remaining findings')).attempts[0]
+    assert.equal(delivery.skippedDeferred, undefined)
+    const followup = (await w.complete(bea, 'Follow up')).attempts[0]
+    const target = w.p.workers.find((row) => row.id === bea)
+    assert.deepEqual(turns, [ada.codex, target.codex, target.codex, target.codex])
+    assert.equal(requests.length, 4)
+    const rows = [first, waiting, removed, last, late]
+    const options = /onlyDeferred|skipDeferred|skippedDeferred|Continuation note from the developer/
+    assert.doesNotMatch(JSON.stringify(target.chat), options)
+    const peerIds = target.chat.filter((m) => m.role === 'peer').map((m) => m.id)
+    assert.deepEqual(peerIds, [first.id, last.id, waiting.id, late.id])
+    const prompts = target.chat.filter((m) => m.role === 'user').map((m) => m.text)
+    assert.deepEqual(prompts, ['Review patch', 'Check remaining findings', 'Follow up'])
+
+    // Ignore replayed history, but count every new copy across both roles.
+    function check(request, attempt, expected) {
+      const marker = activeMarker(request.input)
+      assert.equal(marker.attempt, attempt.id)
+      const current = freshInput(request.input)
+      const body = JSON.stringify(current)
+      assert.doesNotMatch(body, options)
+      for (const row of rows) {
+        const count = expected.includes(row) ? 1 : 0
+        assert.equal(body.split(row.id).length - 1, count, row.id)
+        assert.equal(body.split(row.text).length - 1, count, row.text)
+      }
+      if (!expected.length) {
+        assert.equal(attempt.deferred, undefined)
+        assert.equal(marker.groups.relayDeferred, null)
+        assert.equal(deferredBytes(request), 0)
+        return
+      }
+      assert.deepEqual(
+        attempt.deferred,
+        expected.map((m) => m.id),
+      )
+      const wire = providerGroup(parts(current, 'user'), 'relayDeferred', marker.groups.relayDeferred)
+      assert.deepEqual(JSON.parse(wire), expected)
+    }
+    check(requests[1], recovery, [first, last])
+    check(requests[2], delivery, [waiting, late])
+    check(requests[3], followup, [])
   },
 )

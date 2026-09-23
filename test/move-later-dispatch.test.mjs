@@ -68,13 +68,18 @@ function fixture(t, status = 'failed') {
       moveNote,
     })
   }
+  function holdBind() {
+    const gate = Promise.withResolvers()
+    c.bind = () => gate.promise
+    return gate.resolve
+  }
   async function run(failure) {
     fault = failure
     // Reject the actual reservation, not the earlier save before binding.
     if (fault === 'storage')
       db.db.exec(`
       CREATE TEMP TRIGGER reject_reservation BEFORE INSERT ON projects
-      WHEN json_extract(NEW.data,'$.tasks[0].attempts[1].moveNote.skipDeferred') = 1
+      WHEN json_extract(NEW.data,'$.tasks[0].attempts[1].moveNote') IS NOT NULL
       BEGIN SELECT RAISE(ABORT,'Cannot save reservation'); END;
     `)
     await act('pause', { paused: false })
@@ -87,7 +92,7 @@ function fixture(t, status = 'failed') {
     await flush()
   }
   const send = (text) => act('message', { to: 'B', kind: 'message', text, defer: true })
-  return { act, move, send, run, finish, saved, restart, starts, steers }
+  return { act, move, send, holdBind, run, finish, saved, restart, starts, steers }
 }
 
 function pending(project, count) {
@@ -119,7 +124,7 @@ function skipped({ params, reservation }, count) {
   pending(reservation, count)
 }
 
-function delivered(f, ids) {
+function delivered(f, ids, skippedDeferred) {
   const { params } = f.starts.at(-1)
   const payload = JSON.parse(groupText(params.additionalContext, 'relayDeferred'))
   assert.deepEqual(
@@ -134,7 +139,7 @@ function delivered(f, ids) {
   const attempt = p.tasks.at(-1).attempts.at(-1)
   assert.equal(attempt.id, params.clientUserMessageId)
   assert.deepEqual(attempt.deferred, ids)
-  assert.equal(attempt.skippedDeferred, undefined)
+  assert.equal(attempt.skippedDeferred, skippedDeferred)
   for (const key of ids) {
     const m = p.messages.find((row) => row.id === key)
     assert.equal(m.state, 'received')
@@ -212,4 +217,122 @@ test('ordinary reassign still delivers queued messages at the first start', asyn
   await f.move()
   await f.run()
   delivered(f, [key])
+})
+
+test('choosing every previewed message does not include later arrivals or reserve during bind', async (t) => {
+  const f = fixture(t, 'interrupted')
+  const first = await f.send('First')
+  const obsolete = await f.send('PRIVATE_obsolete')
+  const last = await f.send('Last')
+  await f.move({ attempt: 'source', onlyDeferred: [first, obsolete, last] })
+  f.restart()
+  const release = f.holdBind()
+  await f.run()
+  pending(f.saved(), 3)
+  await f.act('dismissDeferred', { id: obsolete })
+  const late = await f.send('PRIVATE_late')
+  assert.equal(f.starts.length, 0)
+  release()
+  await flush()
+  assert.equal(f.starts.length, 1)
+  const [{ params, reservation }] = f.starts
+  const [task] = reservation.tasks
+  const attempt = task.attempts.at(-1)
+  assert.equal(task.moveNote, undefined)
+  assert.deepEqual(attempt.moveNote.onlyDeferred, [first, obsolete, last])
+  assert.deepEqual(attempt.deferred, [first, last])
+  assert.equal(attempt.skippedDeferred, 1)
+  for (const m of reservation.messages)
+    assert.equal(m.attempt, [first, last].includes(m.id) ? attempt.id : undefined)
+  assert.equal(params.input[0].text, title)
+  assert.doesNotMatch(JSON.stringify(params), /PRIVATE_|onlyDeferred|skippedDeferred|Continuation note/)
+  delivered(f, [first, last], 1)
+  const { chat } = f.saved().workers[1]
+  assert.deepEqual(
+    chat.map((m) => m.id),
+    [attempt.id, first, last],
+  )
+  assert.equal(chat[0].text, title)
+  await f.finish()
+  assert.equal(f.starts.length, 1)
+  assert.deepEqual(f.steers, [])
+  await f.act('task', { worker: 'B', title: 'Follow up' })
+  delivered(f, [late])
+})
+
+for (const late of [false, true]) {
+  test(
+    'a dismissed selection never falls back to ' + (late ? 'a later arrival' : 'default delivery'),
+    async (t) => {
+      const f = fixture(t)
+      const key = await f.send('PRIVATE_gone')
+      await f.move({ attempt: 'source', onlyDeferred: [key] })
+      await f.act('dismissDeferred', { id: key })
+      if (late) await f.send('PRIVATE_new')
+      f.restart()
+      await f.run()
+      assert.equal(f.starts.length, 1)
+      const [task] = f.saved().tasks
+      const attempt = task.attempts.at(-1)
+      assert.equal(task.moveNote, undefined)
+      assert.deepEqual(attempt.moveNote.onlyDeferred, [key])
+      assert.equal(attempt.deferred, undefined)
+      assert.equal(attempt.skippedDeferred, late ? 1 : 0)
+      assert.equal(groupText(f.starts[0].params.additionalContext, 'relayDeferred'), '')
+      assert.doesNotMatch(JSON.stringify(f.starts[0].params), /PRIVATE_|onlyDeferred|skippedDeferred/)
+    },
+  )
+}
+
+for (const failure of ['bind', 'storage']) {
+  test('a ' + failure + ' failure leaves the reviewed subset pending for Resume', async (t) => {
+    const f = fixture(t)
+    await f.send('PRIVATE_skipped')
+    const key = await f.send('Chosen')
+    await f.move({ attempt: 'source', onlyDeferred: [key] })
+    await f.run(failure)
+    f.restart()
+    const saved = f.saved()
+    pending(saved, 2)
+    assert.equal(f.starts.length, 0)
+    const [task] = saved.tasks
+    assert.equal(task.status, 'failed')
+    assert.deepEqual(task.moveNote.onlyDeferred, [key])
+    const attempt = task.attempts.at(-1)
+    assert.equal(attempt.moveNote, undefined)
+    assert.equal(attempt.deferred, undefined)
+    assert.equal(attempt.skippedDeferred, undefined)
+    await f.act('resume', { id: task.id })
+    assert.equal(f.starts.length, 1)
+    delivered(f, [key], 1)
+    assert.doesNotMatch(JSON.stringify(f.starts[0].params), /PRIVATE_skipped/)
+  })
+}
+
+test('a lost acknowledgement consumes the choice and requires review only for selected deliveries', async (t) => {
+  const f = fixture(t)
+  const left = await f.send('PRIVATE_later')
+  const key = await f.send('Chosen')
+  await f.move({ attempt: 'source', onlyDeferred: [key] })
+  await f.run('ack')
+  f.restart()
+  const {
+    tasks: [task],
+    issues,
+  } = f.saved()
+  const attempt = task.attempts.at(-1)
+  assert.equal(task.moveNote, undefined)
+  assert.deepEqual(attempt.moveNote.onlyDeferred, [key])
+  assert.deepEqual(attempt.deferred, [key])
+  assert.equal(attempt.skippedDeferred, 1)
+  const deliveries = issues.filter((issue) => issue.kind === 'delivery')
+  assert.deepEqual(
+    deliveries.map((issue) => issue.message),
+    [key],
+  )
+  await f.act('resume', { id: task.id })
+  assert.equal(f.starts.length, 1)
+  await f.act('resolve', { id: deliveries[0].id, answer: 'Dismiss' })
+  assert.equal(f.starts.length, 2)
+  delivered(f, [left])
 })

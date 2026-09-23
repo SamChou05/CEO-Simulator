@@ -1,4 +1,6 @@
 import { identifier } from './attempt-evidence.mjs'
+import { validDeferredSelection } from './deferred-messages.mjs'
+import { previewDeferred } from './deferred-context.mjs'
 import { reviewedMoveEvidence } from './move-evidence.mjs'
 import { moveSourceAttempt } from './move-source.mjs'
 import { briefReceipt } from './project-brief.mjs'
@@ -11,7 +13,7 @@ const parts = [
   ['caution', 'Possible side effects'],
 ]
 
-/** @param {{completed?:string, remaining?:string, caution?:string, omitResults?:string[], evidence?:import('./move-evidence.mjs').MoveEvidence[], skipDeferred?:boolean, holdForBrief?:boolean}} note */
+/** @param {{completed?:string, remaining?:string, caution?:string, omitResults?:string[], evidence?:import('./move-evidence.mjs').MoveEvidence[], skipDeferred?:boolean, onlyDeferred?:string[], holdForBrief?:boolean}} note */
 export function formatMoveNote(note) {
   const count = note.omitResults?.length
   const selection = count
@@ -27,7 +29,13 @@ export function formatMoveNote(note) {
       : []),
   ]
   // A delivery preference alone has no prompt or chat representation.
-  if (!content.length && (selection || note.skipDeferred === true || note.holdForBrief === true))
+  if (
+    !content.length &&
+    (selection ||
+      note.skipDeferred === true ||
+      Object.hasOwn(note, 'onlyDeferred') ||
+      note.holdForBrief === true)
+  )
     return selection
   return ['Continuation note from the developer', ...content, selection].filter(Boolean).join('\n\n')
 }
@@ -57,6 +65,20 @@ function reviewedOmissions(p, task, ids) {
   return ordered
 }
 
+// Match a subsequence of the same unique, ordered rows the developer can
+// preview. A new arrival is fine, but no selected row may be missing at save.
+function reviewedDeferred(p, task, to, ids) {
+  if (!validDeferredSelection(ids))
+    throw new Error('Select 1 to 8 queued messages or choose a different delivery option.')
+  const selected = []
+  for (const { id } of previewDeferred(p, to, task) ?? []) {
+    if (id === ids[selected.length]) selected.push(id)
+  }
+  if (selected.length !== ids.length)
+    throw new Error('Review the current queued messages and select them again in delivery order.')
+  return selected
+}
+
 // Keep the reviewed IDs on the queued task even if a same-owner edit removes
 // a prerequisite temporarily. Only the effective selection goes on the wire
 // and into the receiving attempt, in current prerequisite order.
@@ -73,6 +95,7 @@ export function pendingMoveNote(task) {
   if (retained.length) return { ...note, omitResults: retained }
   if (
     note.skipDeferred === true ||
+    Object.hasOwn(note, 'onlyDeferred') ||
     note.holdForBrief === true ||
     note.evidence?.length ||
     parts.some(([key]) => note[key])
@@ -111,7 +134,7 @@ export function reviewedMoveNote(p, task, action) {
   const allowed = new Set([
     'attempt',
     'evidence',
-    ...(action.type === 'reassign' ? ['omitResults', 'skipDeferred', 'holdForBrief'] : []),
+    ...(action.type === 'reassign' ? ['omitResults', 'skipDeferred', 'onlyDeferred', 'holdForBrief'] : []),
     ...(action.type === 'editTask' ? [] : parts.map(([key]) => key)),
   ])
   if (Object.keys(note).some((key) => !allowed.has(key)))
@@ -126,12 +149,16 @@ export function reviewedMoveNote(p, task, action) {
   }
   if (Object.hasOwn(note, 'evidence')) fields.evidence = reviewedMoveEvidence(task, note.evidence)
   if (Object.hasOwn(note, 'omitResults')) fields.omitResults = reviewedOmissions(p, task, note.omitResults)
-  if (Object.hasOwn(note, 'skipDeferred')) {
+  const skip = Object.hasOwn(note, 'skipDeferred')
+  const select = Object.hasOwn(note, 'onlyDeferred')
+  if (skip && select) throw new Error('Choose only one delivery option for queued messages.')
+  if ((skip || select) && !canLeaveQueued(task))
+    throw new Error('Only ordinary assignments can leave queued messages for later.')
+  if (skip) {
     if (note.skipDeferred !== true) throw new Error('Set skipDeferred to true or omit it.')
-    if (!canLeaveQueued(task))
-      throw new Error('Only ordinary assignments can leave queued messages for later.')
     fields.skipDeferred = true
   }
+  if (select) fields.onlyDeferred = reviewedDeferred(p, task, action.worker, note.onlyDeferred)
   if (Object.hasOwn(note, 'holdForBrief')) {
     if (note.holdForBrief !== true) throw new Error('Set holdForBrief to true or omit it.')
     // checkReviewedMove checks the exact receipt again after asynchronous preparation.

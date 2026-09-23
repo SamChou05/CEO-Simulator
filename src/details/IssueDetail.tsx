@@ -9,6 +9,7 @@ import {
   Send,
   ShieldQuestion,
 } from 'lucide-react'
+import { canOmitOverlap } from '../../server/overlap-report.mjs'
 import { boundHandoffTask } from '../../server/handoff-evidence.mjs'
 import { unique } from '../records'
 import { DecisionRequirements } from '../decision-gates'
@@ -111,6 +112,30 @@ function IssueBody({ i, scope, accepted }: IssueProps) {
     overlap = i.kind === 'overlap',
     input = i.kind === 'input',
     question = i.kind === 'question'
+  const waitHint = useId()
+  const excluded =
+    overlap &&
+    i.other &&
+    t?.worker === i.worker &&
+    t.moveNote?.worker === i.worker &&
+    Array.isArray(t.moveNote.omitResults) &&
+    t.moveNote.omitResults.includes(i.other)
+  const omitRequest =
+    overlap &&
+    !i.closed &&
+    !excluded &&
+    !p.activityStale &&
+    !p.storageHold &&
+    i.other &&
+    t?.assignmentVersion &&
+    canOmitOverlap(p, i, t)
+      ? {
+          id: i.id,
+          answer: 'Wait without excerpt',
+          expectedAssignmentVersion: t.assignmentVersion,
+          expectedOther: i.other,
+        }
+      : undefined
   const closedDependency = i.kind === 'dependency' && !!i.closed
   const closedStop = i.kind === 'stop' && !!i.closed
   const stopping = !i.closed && 'request' in i && i.request != null && !!agent?.run?.stop
@@ -460,6 +485,16 @@ function IssueBody({ i, scope, accepted }: IssueProps) {
                 {dismissal}
               </p>
             )}
+            {overlap && (
+              <p id={waitHint} className="rd-muted" style={{ flexBasis: '100%' }}>
+                Waiting makes the other task a prerequisite.{' '}
+                {excluded
+                  ? 'Its result excerpt is already excluded for this attempt.'
+                  : 'The next prompt may include an excerpt of its result.'}
+                {omitRequest &&
+                  ' “Wait without excerpt” still requires success and omits the excerpt for this attempt only.'}
+              </p>
+            )}
             {!overlap && t && <ResumeSharing task={t} />}
             {i.stop && !checkingOrActive && (
               <p className="rd-muted" style={{ flexBasis: '100%' }}>
@@ -479,10 +514,25 @@ function IssueBody({ i, scope, accepted }: IssueProps) {
             <button
               className={paused ? 'rd-btn rd-fill' : 'rd-primary rd-fill'}
               disabled={busy || checkingOrActive}
+              aria-describedby={overlap ? waitHint : undefined}
               onClick={() => resolve(overlap ? 'Wait' : 'Resume')}
             >
               {overlap ? 'Wait for task' : paused ? 'Resume with original agent' : 'Resume'}
             </button>
+            {/* A new assignment or conflict must not inherit keyboard focus from the old action. */}
+            {omitRequest && (
+              <button
+                key={JSON.stringify(omitRequest)}
+                type="button"
+                className="rd-btn"
+                style={{ flexBasis: '100%' }}
+                disabled={busy || checkingOrActive}
+                aria-describedby={waitHint}
+                onClick={() => run('resolve', omitRequest, close)}
+              >
+                Wait without excerpt
+              </button>
+            )}
           </div>
         )}
       </div>

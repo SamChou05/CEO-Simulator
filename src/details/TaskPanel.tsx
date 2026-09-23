@@ -42,6 +42,7 @@ import { TaskPath } from './TaskPath'
 import { TaskForm } from './TaskForm'
 import { CommitFiles, type CommitChoice } from './MoveCheckout'
 import { moveRequest } from './moveRequest'
+import { reviewQueue, type QueueFilter } from './MoveDeferred'
 import { useMoveBrief } from './MoveBrief'
 import { currentDestination, type Destination, moveDestination, MoveReview } from './MoveReview'
 import { PendingContinuationNote, ReassignAction, ResumeSharing } from './ContinuationNote'
@@ -63,7 +64,7 @@ export function TaskPanel() {
     commitCleared?: boolean
     commit?: CommitChoice
     reports?: ReportSelection
-    skipFor?: string
+    queue?: { attempt: string; filter: QueueFilter; previous?: string[] }
     holdFor?: string
   }>()
   const [visibleCommits, setVisibleCommits] = useState<string[]>([])
@@ -223,7 +224,10 @@ export function TaskPanel() {
   }
   const reviewed = JSON.stringify([p.id, target])
   const changed =
-    !!review && (review.target !== reviewed || (!!review.holdFor && review.holdFor !== noteAttempt))
+    !!review &&
+    (review.target !== reviewed ||
+      (!!review.holdFor && review.holdFor !== noteAttempt) ||
+      (!!review.queue && review.queue.attempt !== noteAttempt))
   const destinations = t.planOnly ? people.filter((w) => w.lead) : people
   const assigned = unique(destinations, pin === null ? undefined : (pin?.id ?? t.worker))
   // Do not revive an earlier cancellation or agent selection when the
@@ -237,7 +241,7 @@ export function TaskPanel() {
     setReview({
       ...review,
       destination: null,
-      skipFor: undefined,
+      queue: undefined,
       holdFor: undefined,
       refreshId: assigned?.id,
       commit: undefined,
@@ -254,14 +258,19 @@ export function TaskPanel() {
   // The destination selector creates a new review. Keep the choice through
   // queue updates only for the reviewed recipient and exact Relay attempt.
   const queueChoice =
-    noteAttempt && canLeaveQueued(t)
-      ? {
-          checked: review?.skipFor === noteAttempt,
-          disabled: actionsBlocked,
-          change: (checked: boolean) =>
-            setReview((current) => current && { ...current, skipFor: checked ? noteAttempt : undefined }),
-        }
+    noteAttempt && assigned && canLeaveQueued(t)
+      ? reviewQueue(p, t, assigned, review?.queue?.filter, actionsBlocked, (filter) =>
+          setReview((current) => {
+            if (!current) return
+            // Toggling skip off must not widen a reviewed subset to every arrival.
+            const prior = current.queue
+            const previous = filter === 'skip' && Array.isArray(prior?.filter) ? prior.filter : undefined
+            const next = filter ?? prior?.previous
+            return { ...current, queue: next ? { attempt: noteAttempt, filter: next, previous } : undefined }
+          }),
+        )
       : undefined
+  const queueBlocked = !!review?.queue && (!queueChoice || queueChoice.stale || !queueChoice.filter?.length)
   const results = moving
     ? reportPicker(p, t, noteAttempt, assigned, review.reports, actionsBlocked, (reports) =>
         setReview((current) => current && { ...current, reports }),
@@ -619,7 +628,7 @@ export function TaskPanel() {
                 )}
                 {t.moveNote && pin && pin.id !== t.worker && (
                   <p className="rd-warn">
-                    {t.moveNote.skipDeferred
+                    {t.moveNote.skipDeferred || t.moveNote.onlyDeferred
                       ? 'Reassigning will remove the pending options. The next agent can receive queued messages.'
                       : t.moveNote.holdForBrief === true
                         ? 'Reassigning will remove the pending options, including the guidance pause.'
@@ -659,6 +668,11 @@ export function TaskPanel() {
                     </button>
                   </div>
                 )}
+                {review.queue && !queueChoice && (
+                  <p className="rd-warn" role="alert">
+                    Queue selection unavailable. Choose “Keep assignee” and review the move again.
+                  </p>
+                )}
                 {!owner && moveBrief.blocked && (
                   <p className="rd-warn" role="status">
                     Source agent unavailable. Shared context unverified.
@@ -670,11 +684,12 @@ export function TaskPanel() {
                   task={t}
                   to={assigned}
                   attempt={noteAttempt}
-                  skipDeferred={queueChoice?.checked}
+                  queueFilter={queueChoice?.filter}
                   results={results}
                   disabled={
                     actionsBlocked ||
                     moveBrief.blocked ||
+                    queueBlocked ||
                     staleCommit ||
                     !assigned ||
                     !pin ||
@@ -683,6 +698,7 @@ export function TaskPanel() {
                   submit={(moveNote, outcomes) => {
                     if (
                       moveBrief.blocked ||
+                      queueBlocked ||
                       review.commitCleared ||
                       staleCommit ||
                       !pin ||

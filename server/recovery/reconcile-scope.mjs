@@ -165,6 +165,8 @@ export function recoveryScope(c, p, a) {
     binding.version === a.expectedAssignmentVersion &&
       matchesDeferredChoice(attempt.moveNote, attempt.skippedDeferred) &&
       binding.skippedDeferred === attempt.skippedDeferred &&
+      binding.onlyDeferred ===
+        (attempt.moveNote?.onlyDeferred ? requestDigest(attempt.moveNote.onlyDeferred) : undefined) &&
       binding.omissions ===
         (attempt.moveNote?.omitResults ? requestDigest(attempt.moveNote.omitResults) : undefined) &&
       assignmentVersion(t) === binding.version &&
