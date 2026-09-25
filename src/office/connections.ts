@@ -4,13 +4,8 @@ import { delegatedWait } from '../attention/delegatedWait.mjs'
 import { isPermission } from '../attention/signals.mjs'
 import { live, statuses } from '../model'
 import { workerWait } from '../attention/workerWait'
-import {
-  deliveryHolds,
-  deliveryLabel,
-  type DeliveryHold,
-  deliveryState,
-  priorReceipt,
-} from '../messageDelivery'
+import { deliveryLabel, type DeliveryHold, deliveryState, priorReceipt } from '../messageDelivery'
+import { messageLinks } from '../messageExchange'
 import type { MissionProject } from '../missions/plan'
 import { messageTaskIds, type MissionScope } from '../missions/scope'
 import { taskMissionNames } from '../missions/taskMissionNames'
@@ -33,6 +28,8 @@ export type Link = {
   detail: string
   state: string
   message?: Message
+  reply?: boolean
+  queuePaused?: boolean
   receipt?: ReturnType<typeof receipt>
   priority?: number
   target: Panel
@@ -181,10 +178,15 @@ export function connections(p: Project, hidden: string[] = [], scope?: MissionSc
       })
     }
   }
-  const holds = deliveryHolds(p)
+  const lookup = messageLinks(p)
   for (const m of p.messages) {
     if (!m.from || m.dismissed || (scope && !scope.messages.has(m.id))) continue
-    const hold = holds(m)
+    const exchange = lookup(m)
+    const hold = exchange?.hold
+    const reply = exchange?.reply === m
+    // An acted question also links to the paused reply, but this arrow
+    // represents only the message travelling in its own direction.
+    const queuePaused = !p.activityStale && !!exchange?.paused && exchange.question !== m && !hold
     add({
       a: m.from,
       b: m.to,
@@ -193,11 +195,15 @@ export function connections(p: Project, hidden: string[] = [], scope?: MissionSc
       heading: agents.get(m.from) + ' → ' + agents.get(m.to),
       detail: m.text,
       message: m,
+      reply,
+      queuePaused,
       receipt: receipt(m, hold),
-      priority: hold ? 1 : undefined,
+      priority: hold ? 1 : queuePaused ? 2 : undefined,
       state: join(
-        m.kind === 'handoff' ? 'Handoff' : m.kind === 'question' ? 'Question' : 'Message',
+        m.kind === 'handoff' ? 'Handoff' : m.kind === 'question' ? 'Question' : !reply && 'Message',
+        reply && 'Reply',
         deliveryLabel(m, hold),
+        queuePaused && 'Queue paused',
         mission(origins.get(m.id)),
       ),
       target: { kind: 'message', id: m.id },

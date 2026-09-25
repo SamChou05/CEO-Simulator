@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from 'react'
 import {
+  CirclePause,
   FolderGit2,
   GitFork,
   Layers3,
@@ -49,6 +50,7 @@ function label(link: Link) {
   if (link.reassigned) return 'Reassigned'
   if (link.kind === 'dependency' && link.state.startsWith('Prerequisite cancelled')) return 'Cancelled'
   if (link.waits?.some((edge) => edge.relation === 'Shared files')) return 'Shared files'
+  if (link.reply) return 'Reply'
   if (link.message?.kind === 'question') return 'Question'
   return labels[link.kind]
 }
@@ -56,7 +58,7 @@ function label(link: Link) {
 type EdgesProps = Pick<Props, 'p' | 'motion'> & {
   routes: ReturnType<typeof mapRoutes>
   selected?: string
-  inspect: (key: string) => void
+  inspect: (key: string, edge?: HTMLButtonElement) => void
 }
 
 function Edges({ routes, selected, inspect, p, motion }: EdgesProps) {
@@ -108,11 +110,15 @@ function Edges({ routes, selected, inspect, p, motion }: EdgesProps) {
       {routes.map(({ key, links, badge }) => {
         if (!badge) return null
         const [first] = links
-        const Icon = icons[first.kind]
+        const Icon = first.queuePaused ? CirclePause : icons[first.kind]
         const text = label(first)
         const Extra = links.length === 2 && links[1].message ? icons[links[1].kind] : undefined
         const receipt =
-          links.length === 1 && badge.half > 63 && first.receipt?.text && first.receipt.text.length <= 9
+          !first.queuePaused &&
+          links.length === 1 &&
+          badge.half > 63 &&
+          first.receipt?.text &&
+          first.receipt.text.length <= 9
             ? first.receipt.text
             : undefined
         const title = links.map((link) => [link.heading, link.state].join(' · ')).join('\n')
@@ -135,12 +141,12 @@ function Edges({ routes, selected, inspect, p, motion }: EdgesProps) {
             aria-label={text + ' · ' + title}
             aria-pressed={selected === key}
             title={title}
-            onClick={() => inspect(key)}
+            onClick={(e) => inspect(key, e.detail === 0 ? e.currentTarget : undefined)}
           >
             {(badge.half !== 45 || text.length < 9) && <Icon size={14} aria-hidden />}
             {badge.half > 20 && (
               <>
-                <span>{text}</span>
+                <span>{first.queuePaused ? 'Paused' : text}</span>
                 {receipt && <b>{receipt}</b>}
                 {badge.half >= 63 && links.length > 1 && (
                   <b>
@@ -266,6 +272,8 @@ function Board({ p, open, scope, starter, motion }: Props) {
   const [selection, select] = useState<{ worker?: string; pair?: string }>({})
   const [expanded, expand] = useState(false)
   const viewport = useRef<HTMLDivElement>(null)
+  const inspector = useRef<HTMLDivElement>(null)
+  const keyboardEdge = useRef<HTMLButtonElement | null>(null)
   const activeNode = useRef<HTMLDivElement>(null)
   const [size, resize] = useState({ width: 0, height: 0 })
   const files = layer === 'Files'
@@ -307,11 +315,24 @@ function Board({ p, open, scope, starter, motion }: Props) {
     if (!files && worker) activeNode.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [worker?.id, files, size.height, size.width])
 
+  // A snapshot may reorder receipts. Only a new keyboard selection should
+  // move focus, leaving the original receipt focused through a reorder.
+  useLayoutEffect(() => {
+    if (selection.pair && keyboardEdge.current)
+      inspector.current?.querySelector<HTMLButtonElement>('.mi-list[data-detail] .mi-row')?.focus()
+  }, [selection])
+
   function focus(id?: string) {
+    keyboardEdge.current = null
     select({ worker: id })
     expand(!!id)
   }
-  function inspect(key: string) {
+  function clearSelection() {
+    keyboardEdge.current?.focus()
+    focus()
+  }
+  function inspect(key: string, edge?: HTMLButtonElement) {
+    keyboardEdge.current = edge ?? null
     select({ pair: key })
     expand(true)
   }
@@ -358,7 +379,9 @@ function Board({ p, open, scope, starter, motion }: Props) {
       aria-label="Team map"
       data-expanded={expanded}
       onKeyDown={(e) => {
-        if (e.key === 'Escape' && !e.defaultPrevented) focus()
+        // Enter generates clicks on keydown, including repeats after focus moves.
+        if (e.key === 'Enter' && e.repeat && e.target instanceof HTMLButtonElement) e.preventDefault()
+        if (e.key === 'Escape' && !e.defaultPrevented) clearSelection()
       }}
     >
       <div className="team-map-board">
@@ -439,7 +462,7 @@ function Board({ p, open, scope, starter, motion }: Props) {
           </div>
         )}
       </div>
-      <div className="team-map-inspector">
+      <div className="team-map-inspector" ref={inspector}>
         <MapInspector
           p={p}
           workers={workers}
@@ -447,7 +470,7 @@ function Board({ p, open, scope, starter, motion }: Props) {
           worker={worker}
           pair={pair}
           open={open}
-          focus={focus}
+          focus={(id) => (id === undefined ? clearSelection() : focus(id))}
           inspect={inspect}
           scope={scope}
         />

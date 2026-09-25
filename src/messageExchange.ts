@@ -1,5 +1,5 @@
 import { deliveryHolds, deliveryLabel, type DeliveryHold } from './messageDelivery'
-import { pausedRecipient } from './attention/pausedRecipient.mjs'
+import { pausedRecipientIndex } from './attention/pausedRecipient.mjs'
 import type { Message, Project, Task, Worker } from './types'
 
 function index<T>(rows: T[], key: (row: T) => string | undefined) {
@@ -26,6 +26,7 @@ export type MessageLinks = {
 // or time, or use a recipient's unrelated active task as the request.
 export function messageLinks(p: Project) {
   const hold = deliveryHolds(p)
+  const paused = pausedRecipientIndex(p)
   const messages = index(p.messages, (m) => m.id)
   const replies = index(p.messages, (m) => m.replyTo)
   const tasks = index(p.tasks, (t) => t.id)
@@ -52,14 +53,14 @@ export function messageLinks(p: Project) {
       (question.result !== undefined && question.result !== reply.text) ||
       ('resume' in reply && reply.resume !== undefined && reply.resume !== question.task)
     )
-      return { origin, hold: hold(m), paused: pausedRecipient(p, m) }
+      return { origin, hold: hold(m), paused: paused(m) }
     return {
       origin,
       question,
       reply,
       hold: hold(m),
       replyHold: hold(reply),
-      paused: pausedRecipient(p, reply),
+      paused: paused(reply),
       request: question.task ? tasks.get(question.task) : undefined,
     }
   }

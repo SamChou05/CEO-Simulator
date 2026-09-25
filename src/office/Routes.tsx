@@ -4,6 +4,7 @@ import {
   Check,
   CheckCheck,
   CircleAlert,
+  CirclePause,
   Clock3,
   GitFork,
   Hourglass,
@@ -122,7 +123,7 @@ export function Routes({ paths, p, motion, dark, focus, open, choose }: RoutePro
           (l) => l.receipt?.state === 'held' || (l.receipt?.state === 'deferred' && l.message?.deliveryHold),
         ).length
         const state = first.receipt?.state
-        const Icon = state ? receipts[state] : icons[first.kind]
+        const Icon = first.queuePaused ? CirclePause : state ? receipts[state] : icons[first.kind]
         const many = links.length > 1
         const title = [
           many && links.length + ' connections',
@@ -140,6 +141,7 @@ export function Routes({ paths, p, motion, dark, focus, open, choose }: RoutePro
           <button
             className="route"
             data-receipt={state}
+            data-queue-paused={first.queuePaused || undefined}
             data-caption={caption}
             data-kind={first.kind}
             key={pair.key}

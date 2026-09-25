@@ -430,3 +430,72 @@ test('Resizing the map from desktop to laptop keeps agent cards and inspector in
     assert.ok(bounds.every((bottom) => bottom <= height + 1))
   }
 })
+
+test('keyboard edges focus the first receipt once and restore the edge on Escape or Clear', async (t) => {
+  const app = await fixture(t)
+  if (!app) return
+  const { p, map, page, opened, errors } = app
+  p.workers = Array.from({ length: 12 }, (_, i) => ({
+    id: 'agent' + i,
+    name: 'Writer' + i,
+    role: 'Writer',
+    skin: i % 5,
+    chat: [],
+  }))
+  p.workers[1].queuePaused = true
+  p.tasks = []
+  p.events = []
+  p.issues = []
+  p.messages = [
+    { id: 'old', from: 'agent0', to: 'agent1', text: 'Await release', kind: 'message', state: 'sent', at: 1 },
+    {
+      id: 'new',
+      from: 'agent1',
+      to: 'agent0',
+      text: 'Seen',
+      kind: 'message',
+      state: 'received',
+      at: 2,
+      receivedAt: 3,
+    },
+  ]
+  const show = () => page.evaluate((data) => window.show(data), p)
+  const edge = pair(map, 'Writer0 Writer1')
+  const rows = map.locator('.mi-list[data-detail] .mi-row')
+  const focused = (el) => el.evaluate((node) => node === document.activeElement)
+  const key = page.keyboard
+  for (const width of [1100, 320]) {
+    await page.setViewportSize({ width, height: 600 })
+    p.workers[1].queuePaused = true
+    await show()
+    await edge.focus()
+    await key.down('Enter')
+    await rows.first().waitFor()
+    assert.ok(await focused(rows.first()))
+    await key.down('Enter')
+    await key.up('Enter')
+    assert.deepEqual(await opened(), [])
+    // A newer receipt sorting first must not capture the next activation.
+    p.workers[1].queuePaused = false
+    await show()
+    assert.match(await rows.last().innerText(), /Await release/)
+    assert.ok(await focused(rows.last()))
+    await key.press('Space')
+    assert.deepEqual(await opened(), [{ kind: 'message', id: 'old' }])
+    await key.press('Escape')
+    assert.ok(await focused(edge))
+    await key.press('Space')
+    assert.ok(await focused(rows.first()))
+    assert.deepEqual(await opened(), [])
+    await key.press('Enter')
+    assert.deepEqual(await opened(), [{ kind: 'message', id: 'new' }])
+    await filter(map, 'Clear selection').press('Enter')
+    assert.ok(await focused(edge))
+    await edge.click()
+    await rows.first().waitFor()
+    assert.ok(await focused(edge))
+    await filter(map, 'Clear selection').click()
+    assert.deepEqual(await opened(), [])
+  }
+  assert.deepEqual(errors, [])
+})

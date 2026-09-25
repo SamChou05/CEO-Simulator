@@ -54,6 +54,13 @@
   line-height: 19px;
   letter-spacing: -0.32px;
 }
+.map-card-pause {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  display: flex;
+  color: var(--secondary);
+}
 .map-card-head,
 .map-card-name,
 .map-card-state,
@@ -227,4 +234,7 @@
     right: 3px;
     bottom: 1px;
   }
+}
+.map-card .map-card-task:has(+ .map-card-pause) {
+  margin-right: 29px;
 }

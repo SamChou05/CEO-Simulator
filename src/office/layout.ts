@@ -209,13 +209,13 @@ export function routeLayout(pairs: Pair[], coords: Map<string, Point>, w: number
     } = path
     const receipt = first.receipt
     if (!badge || !receipt || (paths.length > 1 && receipt.state === 'acted')) continue
-    if (dense && receipt.state !== 'reply' && receipt.state !== 'failed') continue
+    if (dense && !first.queuePaused && receipt.state !== 'reply' && receipt.state !== 'failed') continue
     const a = coords.get(first.a)!,
       b = coords.get(first.b)!
     const dx = b.x - a.x,
       dy = b.y - a.y
     const arrow = Math.abs(dy) < 25 ? (dx > 0 ? '→' : '←') : Math.abs(dx) < 25 ? (dy > 0 ? '↓' : '↑') : ''
-    const caption = receipt.text + (arrow && ' ' + arrow)
+    const caption = (first.queuePaused ? 'Queue paused' : receipt.text) + (arrow && ' ' + arrow)
     // The chip uses 36px for icon, gap and padding, plus 11px Inter text.
     const half = 26 + Math.ceil(caption.length * 3.5)
     const x = badge.x
