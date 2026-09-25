@@ -24,6 +24,9 @@ const deferredSkip = (request) => request.moveNote != null && Object.hasOwn(requ
 const deferredSelection = (request) =>
   request.moveNote != null && Object.hasOwn(request.moveNote, 'onlyDeferred')
 
+const pendingOmissions = (request) =>
+  request.moveNote != null && Object.hasOwn(request.moveNote, 'omitPendingResults')
+
 const briefGuard = (request) =>
   request.type === 'confirmMoveBrief' ||
   (request.moveNote != null && Object.hasOwn(request.moveNote, 'holdForBrief'))
@@ -34,6 +37,7 @@ export function actionDigest(request) {
   // Older servers hashed unknown fields even when they ignored them. Their
   // receipts cannot confirm that the corresponding checks actually ran.
   // Newer choices take precedence, including when combined with a brief guard.
+  if (pendingOmissions(request)) return requestDigest(['move-pending-results-v1', request])
   if (deferredSelection(request)) return requestDigest(['move-only-deferred-v1', request])
   if (briefGuard(request)) return requestDigest(['move-brief-guard-v1', request])
   if (deferredSkip(request)) return requestDigest(['reviewed-move-skip-deferred', request])
@@ -59,6 +63,8 @@ export function actionReceipt(request, result) {
 }
 
 export function checkActionReplay(request, receipt) {
+  if (pendingOmissions(request) && !receipt.actionRequest)
+    throw new Error('This request key cannot confirm the pending prerequisite selection.')
   if (briefGuard(request) && !receipt.actionRequest)
     throw new Error('This request key cannot confirm the shared guidance choice.')
   if ((deferredSkip(request) || deferredSelection(request)) && !receipt.actionRequest)

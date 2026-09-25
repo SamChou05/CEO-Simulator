@@ -1,5 +1,7 @@
 // Run with node --test test/codex-omit-results.integration.mjs
 import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { join } from 'node:path'
 import test from 'node:test'
 import { Coordinator } from '../server/coordinator.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
@@ -208,3 +210,120 @@ for (const [name, guard, omit] of [
     ])
   })
 }
+
+test(
+  'a report completed after restart stays out of the reviewed recipient turn',
+  { timeout: 20000 },
+  async (t) => {
+    const { root, c, requests } = await isolated(t, (_, n) => (n === 1 ? 'LATE_PRIVATE_UI' : 'Verified.'))
+    const file = join(root, 'relay.sqlite')
+    let db = new Store(file)
+    t.after(() => db.db.isOpen && db.close())
+    const seed = makeProject('Future reports', root, 'main')
+    seed.paused = true
+    seed.workers = ['Ada', 'Bea', 'Cy'].map((name) => ({ id: name, name, role: 'Developer', chat: [] }))
+    const deps = ['api', 'ui', 'qa', 'docs']
+    const completed = { api: 'API_READY', qa: 'PRIVATE_QA', docs: 'DOCS_READY' }
+    seed.tasks = [
+      {
+        id: 'verify',
+        title: 'Verify reports',
+        worker: 'Ada',
+        status: 'failed',
+        deps,
+        attempts: [{ id: 'original', worker: 'Ada', status: 'failed', startedAt: 1, endedAt: 2 }],
+      },
+      ...deps.map((key) => ({
+        id: key,
+        title: 'Prepare ' + key,
+        worker: 'Cy',
+        deps: [],
+        ...(key === 'ui'
+          ? { status: 'queued', review: true }
+          : { status: 'completed', result: completed[key] }),
+      })),
+    ]
+    db.save(seed)
+    let relay = new Coordinator(db, c)
+    const act = (type, data) => relay.action({ type, key: id(), project: seed.id, ...data })
+    const view = relay.snapshot().projects[0]
+    const move = {
+      key: id(),
+      id: 'verify',
+      worker: 'Bea',
+      expectedWorker: 'Ada',
+      expectedStatus: 'failed',
+      expectedTurnId: null,
+      expectedOwner: view.workers.find((w) => w.id === 'Bea').missionVersion,
+      expectedAssignmentVersion: view.tasks.find((row) => row.id === 'verify').assignmentVersion,
+      moveNote: { attempt: 'original', omitResults: ['qa'], omitPendingResults: ['ui'] },
+    }
+    await act('reassign', move)
+    const edit = (deps) => act('editTask', { id: 'verify', worker: 'Bea', title: 'Verify reports', deps })
+    await edit(['api', 'qa', 'docs'])
+    assert.equal(requests.length, 0)
+
+    // Start a new Coordinator and CLI with only the durable, paused assignment.
+    const offline = once(c, 'offline')
+    c.close()
+    await offline
+    for (const event of ['ready', 'offline', 'event', 'request']) c.removeAllListeners(event)
+    db.close()
+    db = new Store(file)
+    await c.connect()
+    relay = new Coordinator(db, c)
+    const [p] = relay.projects
+    const task = p.tasks.find((row) => row.id === 'verify')
+    const late = p.tasks.find((row) => row.id === 'ui')
+    assert.deepEqual(task.moveNote.omitResults, ['ui', 'qa'])
+    assert.ok(!Object.hasOwn(task.moveNote, 'omitPendingResults'))
+    assert.deepEqual(task.deps, ['api', 'qa', 'docs'])
+    assert.equal(await act('reassign', move), 'verify')
+    await edit(deps)
+    assert.equal(task.status, 'waiting')
+    const rpc = t.mock.method(c, 'rpc')
+    await act('pause', { paused: false })
+    await until(() => late.status === 'blocked', 'late source review')
+    assert.equal(late.result, 'LATE_PRIVATE_UI')
+    assert.equal(task.status, 'waiting')
+    assert.equal(requests.length, 1)
+    const review = p.issues.find((i) => i.kind === 'review' && i.task === late.id && !i.closed)
+    await act('resolve', { id: review.id, answer: 'Accept result' })
+    await until(() => task.status === 'completed', 'recipient completion')
+    assert.equal(await act('reassign', move), 'verify')
+    assert.deepEqual(task.deps, deps)
+    assert.equal(task.moveNote, undefined)
+    const received = task.attempts.filter((a) => a.worker === 'Bea')
+    assert.equal(received.length, 1)
+    assert.deepEqual(received[0].moveNote.omitResults, ['ui', 'qa'])
+    assert.ok(!Object.hasOwn(received[0].moveNote, 'omitPendingResults'))
+    const thread = (name) => p.workers.find((w) => w.id === name).codex
+    assert.deepEqual(
+      rpc.mock.calls
+        .filter((call) => call.arguments[0] === 'turn/start')
+        .map((call) => call.arguments[1].threadId),
+      [thread('Cy'), thread('Bea')],
+    )
+    assert.equal(requests.length, 2)
+    assert.doesNotMatch(
+      JSON.stringify(requests[1]),
+      /LATE_PRIVATE_UI|PRIVATE_QA|omitPendingResults|omitResults/,
+    )
+    const { input } = requests[1]
+    const { groups } = activeMarker(input)
+    const parts = (role) =>
+      input.filter((item) => item.role === role).flatMap((item) => item.content.map((part) => part.text))
+    const body = providerGroup(parts('developer'), 'relayBody', groups.relayBody)
+    const sources = JSON.parse(body.split('Prerequisite sources: ')[1].split('\n')[0])
+    assert.deepEqual(
+      sources.map((s) => [s.id, s.task, s.status]),
+      deps.map((key, i) => ['R' + (i + 1), key, 'completed']),
+    )
+    const users = parts('user')
+    assert.match(users.at(-1), /2 prerequisite results omitted for this attempt only/)
+    assert.deepEqual(JSON.parse(providerGroup(users, 'relayResults', groups.relayResults)), [
+      { id: 'R1', source: 'result', text: 'API_READY', truncated: false },
+      { id: 'R4', source: 'result', text: 'DOCS_READY', truncated: false },
+    ])
+  },
+)

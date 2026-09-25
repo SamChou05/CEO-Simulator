@@ -416,7 +416,9 @@ If the selected agent’s profile changes during **Reassign**, choose that agent
 
 The new owner gets the assignment, relevant project context and prerequisite results. **Preview shared brief and decisions** shows goals, constraints, conventions, up to ten recent decisions and any additional required decisions. A changed requirement blocks work until reviewed. **Preview prerequisite results** shows current excerpts, truncation and links to the source tasks. Relay uses the latest included results when work starts.
 
-For a failed or interrupted assignment, open **Reassign → Preview prerequisite results** and clear **Include excerpt** on any completed prerequisite to leave its excerpt out of the new agent’s first attempt. You can do this without writing a note. The task still waits for every dependency and required commit. The agent still sees which tasks supplied the results. Copies in other references or conversations are unchanged.
+For failed or interrupted work, open **Reassign → Preview prerequisite results**. Clear **Include excerpt** to leave out a completed result. If a prerequisite is still running or waiting, clear **Include future excerpt** to leave out its result even if it finishes after your review. This option applies to ordinary assignments and excludes planning work and reports owed by a direct delegate.
+
+Both choices apply to the new agent’s first attempt. You can use them without writing a note. The task still waits for each prerequisite, review and required commit. The recipient sees the source task IDs. Copies in other references or conversations are unchanged.
 
 If a file conflict appears before the new agent starts, **Wait for task** adds the other task as a prerequisite and can include its result. For an ordinary reassignment with a pending note or sharing options, **Wait without excerpt** keeps the same dependency and leaves the new result excerpt out of the first attempt. The agent still sees the source task. If the prerequisite is cancelled, Relay asks how to proceed.
 

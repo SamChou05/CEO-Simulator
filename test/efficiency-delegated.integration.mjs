@@ -1,4 +1,5 @@
 // node --test test/efficiency-delegated.integration.mjs
+// Set RELAY_TRIAL_GOALS=12 to repeat the four pairs of reports on the same threads.
 // Installed CLI, scripted Responses loopback. Measure serialized JSON, never the
 // fixture's fabricated usage fields. This is a transport trial, not model quality.
 import assert from 'node:assert/strict'
@@ -16,7 +17,7 @@ import { temporaryRepository } from './temporary-repository.mjs'
 
 const settings = { model: 'gpt-5.2', effort: 'medium' }
 const regions = ['East', 'West']
-const batch = (index, East, West, expected) => ({
+const batch = (East, West, expected) => (index) => ({
   goal:
     'Reconcile signed amounts in cents. Return JSON [East subtotal, West subtotal, total]. Batch ' +
     index +
@@ -24,12 +25,17 @@ const batch = (index, East, West, expected) => ({
     JSON.stringify({ East, West }),
   expected,
 })
-const cases = [
-  batch(1, [50, -7, 19], [20, 35, -5], [62, 50, 112]),
-  batch(2, [37, -40, 1], [17, 0, 21], [-2, 38, 36]),
-  batch(3, [19, -9, -10], [-1, -2, -3], [0, -6, -6]),
-  batch(4, [91, 72, -3], [11, 15, -9], [160, 17, 177]),
+const batches = [
+  batch([50, -7, 19], [20, 35, -5], [62, 50, 112]),
+  batch([37, -40, 1], [17, 0, 21], [-2, 38, 36]),
+  batch([19, -9, -10], [-1, -2, -3], [0, -6, -6]),
+  batch([91, 72, -3], [11, 15, -9], [160, 17, 177]),
 ]
+
+// Distinct goal labels, intentionally identical helper inputs and reports.
+const goals = process.env.RELAY_TRIAL_GOALS ?? '4'
+assert.ok(['4', '12'].includes(goals), 'RELAY_TRIAL_GOALS must be 4 or 12')
+const cases = Array.from({ length: Number(goals) }, (_, i) => batches[i % batches.length](i + 1))
 
 const sum = (values) => values.reduce((a, b) => a + b, 0)
 const answer = (east, west) => JSON.stringify([east, west, east + west])
@@ -86,7 +92,10 @@ function respond(path, body) {
   if (active.mode === 'continuation') {
     const group = active.groups.relayResults
     const current = parts(body.input, 'user').filter((s) => s.startsWith('<external_' + group.id + 'p'))
-    const reports = JSON.parse(providerGroup(current, 'relayResults', group))
+    // Later batches can select an identical earlier report pair. Validate
+    // the last complete copy against the active digest and part numbers.
+    assert.equal(current.length % group.parts, 0)
+    const reports = JSON.parse(providerGroup(current.slice(-group.parts), 'relayResults', group))
     assert.equal(reports.length, 2)
     const values = Object.fromEntries(
       reports.map((r) => {
@@ -160,6 +169,104 @@ function verifyDelegation(path, p, task, children, rows, expected) {
   }
 }
 
+// Whole serialized items own their leading comma. Count the two array
+// brackets as fresh overhead on each request. Schemas never enter this sum.
+function inputKind(item) {
+  if (['function_call', 'function_call_output'].includes(item.type)) return 'exchanges'
+  const text = item.content?.[0]?.text ?? ''
+  if (item.role === 'developer' && text.startsWith('<relayActive>')) return 'markers'
+  if (item.role === 'developer' && text.startsWith('<relayBody')) return 'bodies'
+  if (item.role === 'user' && text.startsWith('<external_relayResults')) return 'results'
+  return 'other'
+}
+
+// Verify the prior request is an exact prefix on each uncompacted thread.
+// A follow-up replays the same captain's input, never a helper's request.
+function groupedInput({ project, runs }) {
+  const history = new Map()
+  const byPhase = {}
+  const byWorker = {}
+  const empty = () => ({ markers: 0, bodies: 0, results: 0, exchanges: 0, other: 0 })
+  const total = (row) => sum(Object.values(row))
+  const perGoal = runs.map((rows) => {
+    let newBytes = 0
+    let replayBytes = 0
+    const repeatedBodyLineBytes = { fresh: 0, replay: 0 }
+    for (const row of rows) {
+      const { input } = row
+      const active = activeMarker(input)
+      const task = project.tasks.find((t) => t.id === active.task)
+      const worker = project.workers.find((w) => w.id === active.worker)
+      assert.equal(task.worker, worker.id)
+      assert.ok(task.attempts.some((a) => a.id === active.attempt && a.worker === worker.id))
+      let phase = 'dispatch'
+      if (followUp(row)) phase = 'toolFollowUp'
+      else if (task.parent) phase = 'helper'
+      else if (active.mode === 'continuation') phase = 'review'
+      assert.equal(worker === project.workers[0], phase !== 'helper')
+
+      const prior = history.get(worker.id) ?? { input: [], counts: empty(), lines: new Set(), repeats: 0 }
+      const offset = prior.input.length
+      assert.ok(
+        JSON.stringify(input.slice(0, offset)) === JSON.stringify(prior.input),
+        worker.name + ' input prefix changed during ' + phase,
+      )
+      const added = input.slice(offset)
+      const fresh = empty()
+      for (const [i, item] of added.entries()) fresh[inputKind(item)] += bytes(item) + Number(offset + i > 0)
+      assert.equal(fresh.markers > 0, !followUp(row))
+      const appended = total(fresh) + 2
+      const replayed = total(prior.counts)
+      assert.equal(replayed + appended, bytes(input))
+
+      // A subset of bodies, never added to input totals. Compare complete
+      // lines in the same thread, excluding wrappers, separators and quotes.
+      repeatedBodyLineBytes.replay += prior.repeats
+      if (fresh.bodies) {
+        const body = providerGroup(parts(added, 'developer'), 'relayBody', active.groups.relayBody)
+        for (const line of body.split('\n')) {
+          if (prior.lines.has(line)) {
+            const size = bytes(line) - 2
+            repeatedBodyLineBytes.fresh += size
+            prior.repeats += size
+          }
+          prior.lines.add(line)
+        }
+      }
+
+      const agent = (byWorker[worker.name] ??= { requests: 0, newBytes: 0, replayBytes: 0 })
+      agent.requests++
+      agent.newBytes += appended
+      agent.replayBytes += replayed
+      newBytes += appended
+      replayBytes += replayed
+      const stats = (byPhase[phase] ??= { requests: 0, fresh: empty(), replay: empty() })
+      stats.requests++
+      stats.fresh.other += 2 // Array brackets never enter the reusable prefix.
+      for (const key of Object.keys(fresh)) {
+        stats.fresh[key] += fresh[key]
+        stats.replay[key] += prior.counts[key]
+        prior.counts[key] += fresh[key]
+      }
+      history.set(worker.id, { ...prior, input })
+    }
+    assert.equal(newBytes + replayBytes, measure(rows).inputBytes)
+    return { newBytes, replayBytes, repeatedBodyLineBytes }
+  })
+  const n = runs.length
+  assert.equal(byWorker.Captain.requests, 3 * n)
+  for (const name of regions) assert.equal(byWorker[name].requests, n)
+  assert.equal(byPhase.dispatch.requests, n)
+  assert.equal(byPhase.toolFollowUp.requests, n)
+  assert.equal(byPhase.helper.requests, 2 * n)
+  assert.equal(byPhase.review.requests, n)
+  assert.ok(byPhase.toolFollowUp.fresh.exchanges && byPhase.review.fresh.results)
+  const inputBytes = measure(runs.flat()).inputBytes
+  assert.equal(sum(Object.values(byPhase).map((r) => total(r.fresh) + total(r.replay))), inputBytes)
+  assert.equal(sum(Object.values(byWorker).map((r) => r.newBytes + r.replayBytes)), inputBytes)
+  return { byPhase, byWorker, perGoal }
+}
+
 function measure(rows) {
   return {
     queries: rows.length,
@@ -170,7 +277,7 @@ function measure(rows) {
 }
 
 test(
-  'four matched goals on direct Codex, solo Relay, separate and batched delegation',
+  goals + ' matched goals on direct Codex, solo Relay, separate and batched delegation',
   { timeout: 45000 },
   async (t) => {
     // All Relay scenarios expose identical tools. Only the active trial chooses the script.
@@ -384,6 +491,7 @@ test(
         costUSD: null,
       }
     }
+    report.parallel.inputBreakdown = groupedInput(paths.parallel)
     t.diagnostic('relay-efficiency-delegated ' + JSON.stringify(report))
     for (const result of Object.keys(paths).map((name) => report[name])) {
       assert.equal(result.queries, sum(result.perGoal.map((r) => r.queries)))

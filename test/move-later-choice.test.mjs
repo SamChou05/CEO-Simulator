@@ -312,3 +312,39 @@ for (const type of ['cancel', 'reassign', 'editTask']) {
     assert.equal(f.p.paused, true)
   })
 }
+
+test('a replay must confirm both future exclusions and the exact message selection', async (t) => {
+  const { p, request, act, restart } = fixture(t, 'interrupted')
+  const source = p.tasks[1]
+  delete source.result
+  source.status = 'queued'
+  p.messages = [queued('third'), queued('second'), queued('first')]
+  const omitPendingResults = ['api']
+  const moveNote = { ...subset, holdForBrief: true, omitPendingResults }
+  const move = { ...request, moveNote }
+  await assert.rejects(act({ ...request, omitPendingResults }), /prerequisite results/)
+  assert.throws(() => checkActionReplay(move, { result: 'docs' }), /cannot confirm/)
+  for (const tag of ['move-only-deferred-v1', 'move-brief-guard-v1', 'reassign-with-note']) {
+    assert.throws(
+      () => checkActionReplay(move, { actionRequest: requestDigest([tag, move]) }),
+      /different action/,
+    )
+  }
+  await act(move)
+  const next = restart()
+  assert.equal(await next.act(structuredClone(move)), 'docs')
+  assert.deepEqual(next.task.moveNote, {
+    ...subset,
+    holdForBrief: true,
+    omitResults: ['api'],
+    worker: 'B',
+    atMove: brief,
+    previewMatched: true,
+  })
+  for (const edited of [
+    subset,
+    { ...moveNote, onlyDeferred: ['third'] },
+    { ...moveNote, omitPendingResults: ['other'] },
+  ])
+    await assert.rejects(next.act({ ...move, moveNote: edited }), /different action/)
+})

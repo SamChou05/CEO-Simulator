@@ -1848,7 +1848,10 @@ export class Coordinator {
       !Object.hasOwn(a, 'holdForBrief') && !Object.hasOwn(a, 'confirmedBrief'),
       'Choose a shared guidance check in Reassign.',
     )
-    check(!Object.hasOwn(a, 'omitResults'), 'Select prerequisite results in the reassignment note.')
+    check(
+      !Object.hasOwn(a, 'omitResults') && !Object.hasOwn(a, 'omitPendingResults'),
+      'Select prerequisite results in the reassignment note.',
+    )
     check(
       !Object.hasOwn(a, 'skipDeferred') &&
         !Object.hasOwn(a, 'onlyDeferred') &&
