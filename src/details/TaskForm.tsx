@@ -524,7 +524,8 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
               )}
               {t && (
                 <PendingContinuationNote
-                  task={draftOmissions ? { ...t, deps: form.deps } : t}
+                  task={t}
+                  deps={draftOmissions ? form.deps : undefined}
                   moving={moving && !!assigned}
                 />
               )}

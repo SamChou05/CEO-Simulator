@@ -1,29 +1,115 @@
+import { matchesDeferredChoice } from '../server/deferred-messages.mjs'
 import { identifier, timestamp } from '../server/attempt-evidence.mjs'
 import { uniqueById } from './records'
-import type { Attempt, Project, Task } from './types'
+import type { Attempt, Message, Project, Task } from './types'
 
-type Run = { task: Task; attempt: Attempt }
+type Run = { task: Task; attempt: Attempt; index: number }
 
 // The same deferred ID can be reserved again after a lost turn/start.
 // Only the message's current Relay attempt can own its receipt. Native
 // turn IDs can repeat across accounts and are never lookup keys.
-export function deferredAttachments(p: Project) {
-  const messages = new Map(uniqueById(p.messages).map((m) => [m.id, m]))
-  const workers = new Map(uniqueById(p.workers).map((w) => [w.id, w]))
+function indexRuns(p: Project) {
   const tasks = new Set(uniqueById(p.tasks))
   const runs = new Map<string, Run | undefined>()
   for (const task of p.tasks) {
-    for (const attempt of task.attempts ?? []) {
+    if (task.attempts != null && !Array.isArray(task.attempts)) return new Map<string, Run>()
+    for (const [index, attempt] of (task.attempts ?? []).entries()) {
+      if (!attempt) return new Map<string, Run>()
       const eligible = tasks.has(task) && !runs.has(attempt.id)
-      runs.set(attempt.id, eligible ? { task, attempt } : undefined)
+      runs.set(attempt.id, eligible ? { task, attempt, index } : undefined)
     }
   }
   for (const message of p.messages ?? []) {
-    for (const attempt of message.attempts ?? []) runs.delete(attempt.id)
+    if (message.attempts != null && !Array.isArray(message.attempts)) return new Map<string, Run>()
+    for (const attempt of message.attempts ?? []) {
+      if (!attempt) return new Map<string, Run>()
+      runs.delete(attempt.id)
+    }
   }
 
-  return (id: string) => {
-    const m = messages.get(id)
+  return runs
+}
+
+export type MoveInfo = { source?: Attempt; queue: boolean; valid: boolean }
+
+export function attemptReceipts(p: Project) {
+  const workers = new Map(uniqueById(p.workers).map((w) => [w.id, w]))
+  let index: ReturnType<typeof indexRuns> | undefined
+  const runs = () => (index ??= indexRuns(p))
+  let messages: Map<string, Message> | undefined
+
+  function ownsRun(attempt: Attempt) {
+    const worker = workers.get(attempt.worker)
+    if (!worker) return false
+    const { accountId = 'default' } = worker
+    const { accountId: dispatched = 'default' } = attempt
+    return [attempt.id, attempt.worker, accountId].every(identifier) && dispatched === accountId
+  }
+
+  // A review can show only the receiving attempt. Resolve the recorded source
+  // in that same task, never by the current owner or the nearest timestamp.
+  function moveSource(attempt: Attempt, commandTask?: string) {
+    const note = attempt.moveNote
+    if (!attempt.id || !note?.attempt || !note.worker || note.worker !== attempt.worker) return
+    const run = runs().get(attempt.id)
+    const prior = runs().get(note.attempt)
+    if (!run || run.attempt !== attempt || !prior || prior.task !== run.task || prior.index >= run.index)
+      return
+    const { task } = run
+    if (commandTask && task.id !== commandTask) return
+    const source = prior.attempt
+    if (
+      ((note.skipDeferred !== undefined ||
+        note.onlyDeferred !== undefined ||
+        note.holdForBrief !== undefined) &&
+        (p.demo || task.planOnly || !identifier(task.id) || !ownsRun(source) || !ownsRun(attempt))) ||
+      !['failed', 'interrupted'].includes(source.status) ||
+      !source.worker ||
+      source.worker === attempt.worker ||
+      !timestamp(attempt.startedAt) ||
+      !timestamp(source.startedAt) ||
+      source.startedAt > attempt.startedAt ||
+      (source.endedAt !== undefined &&
+        (!timestamp(source.endedAt) ||
+          source.endedAt < source.startedAt ||
+          source.endedAt > attempt.startedAt))
+    )
+      return
+    if (note.onlyDeferred !== undefined) {
+      // A failed bind can intervene, but the choice cannot span a different
+      // recipient or another submission of the moved assignment.
+      const between = task.attempts?.slice(prior.index + 1, run.index)
+      if (
+        ('planning' in source && source.planning) ||
+        ('planning' in attempt && attempt.planning) ||
+        between?.some((prior) => prior.worker !== attempt.worker || prior.turn || prior.moveNote)
+      )
+        return
+    }
+    return source
+  }
+
+  // The dispatch and its selected subset are historical. Only the current
+  // message receipt can link an attachment to this particular Relay attempt.
+  function moveInfo(attempt: Attempt, commandTask?: string): MoveInfo {
+    const note = attempt.moveNote
+    const source = note && moveSource(attempt, commandTask)
+    const queue = note?.skipDeferred !== undefined || note?.onlyDeferred !== undefined
+    const valid = queue
+      ? !!source &&
+        attempt.skippedDeferred !== undefined &&
+        matchesDeferredChoice(note, attempt.skippedDeferred, attempt.deferred)
+      : attempt.skippedDeferred === undefined
+    return { source, queue, valid }
+  }
+
+  function message(id: string) {
+    messages ??= new Map(uniqueById(p.messages).map((m) => [m.id, m]))
+    return messages.get(id)
+  }
+
+  function lookup(id: string) {
+    const m = message(id)
     if (
       !m ||
       !identifier(id) ||
@@ -39,18 +125,17 @@ export function deferredAttachments(p: Project) {
       (m.from != null && (!identifier(m.from) || !workers.has(m.from) || m.from === m.to))
     )
       return
-    const run = runs.get(m.attempt)
+    const run = runs().get(m.attempt)
     const recipient = workers.get(m.to)
     if (!run || !recipient) return
     const { task, attempt } = run
-    const { accountId = 'default' } = recipient
-    const { accountId: dispatched = 'default' } = attempt
     if (
-      ![task.id, attempt.id, m.to, accountId].every(identifier) ||
+      !identifier(task.id) ||
       task.planOnly ||
       ('planning' in attempt && attempt.planning) ||
       attempt.worker !== m.to ||
-      dispatched !== accountId ||
+      !ownsRun(attempt) ||
+      !moveInfo(attempt).valid ||
       !Array.isArray(attempt.deferred) ||
       attempt.deferred.filter((key) => key === id).length !== 1 ||
       (attempt.deliveries != null &&
@@ -76,4 +161,15 @@ export function deferredAttachments(p: Project) {
       return
     return { task, attempt, message: m, confirmed: true }
   }
+  return {
+    moveInfo,
+    lookup,
+    message,
+    worker: (id: string) => workers.get(id),
+    run: (id: string) => runs().get(id),
+  }
+}
+
+export function deferredAttachments(p: Project) {
+  return attemptReceipts(p).lookup
 }

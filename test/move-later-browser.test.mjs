@@ -372,22 +372,95 @@ test('a selected queue never follows another recipient or profile', async (t) =>
   assert.ok(!Object.hasOwn(await submit(), 'moveNote'))
 })
 
-test('pending subsets identify reviewed IDs without copying bodies and warn on Resume', async (t) => {
+test('pending selections omit message bodies, suppress unavailable links and warn on Resume', async (t) => {
   const ui = await setup(t)
   if (!ui) return
   const { page, task, show, source } = ui
   const moveNote = { worker: 'Ben', attempt: source.id, onlyDeferred: ['message-Ben', 'gone'] }
-  Object.assign(task, { worker: 'Ben', moveNote })
+  Object.assign(task, { worker: 'Ben', status: 'queued', moveNote })
   await show()
   const pending = page.getByRole('region', { name: 'Pending reassignment options' })
   await pending.getByText(/Only selected queued messages/).click()
-  assert.match(await pending.innerText(), /still eligible.*message-Ben, gone/s)
+  assert.match(
+    await pending.innerText(),
+    /still eligible.*aren’t reserved.*Eligible now.*Receipt unavailable/s,
+  )
+  assert.equal(await pending.getByRole('button').count(), 1)
+  assert.doesNotMatch(await pending.textContent(), /message-Ben|gone/)
   assert.doesNotMatch(await pending.innerText(), /Private queue|Continuation note/)
   task.moveNote = { ...moveNote, onlyDeferred: 'invalid' }
   await show()
   await pending.getByText('Queued message selection unverified.').waitFor()
   delete task.moveNote
+  task.status = 'interrupted'
   task.attempts.push({ ...source, id: 'received', worker: 'Ben', moveNote, skippedDeferred: 0 })
   await show()
   await page.getByText(/Resume can receive queued messages/).waitFor()
+})
+
+test('pending receipt links follow selection order and current status, only outside drafts', async (t) => {
+  const ui = await setup(t)
+  if (!ui) return
+  const { p, page, task, show, source, button } = ui
+  const name = 'ReviewAgentWithALongNameForTheMobilePanel'
+  p.workers[0].name = p.workers[2].name = name
+  const first = message('Ben')
+  const second = { ...first, from: 'Cam', id: 'cam-selected' }
+  p.messages = [{ ...first, id: 'late' }, second, first]
+  Object.assign(task, {
+    worker: 'Ben',
+    status: 'queued',
+    moveNote: { worker: 'Ben', attempt: source.id, onlyDeferred: [first.id, second.id] },
+  })
+  await show()
+  const panel = page.getByRole('region', { name: 'Pending reassignment options' })
+  const summary = panel.locator('summary').filter({ hasText: 'Only selected queued messages' })
+  await summary.press('Enter')
+  const links = panel.getByRole('button', { name: /Open receipt/ })
+  const rows = panel.getByRole('listitem')
+  assert.equal(await rows.count(), 2)
+  assert.equal(await links.count(), 2)
+  assert.match(await rows.first().innerText(), /\(Ada\).*Eligible now/)
+  assert.match(await rows.last().innerText(), /\(Cam\).*Eligible now/)
+  assert.doesNotMatch(await panel.textContent(), /Private queue|cam-selected|message-Ben/)
+  assert.ok(
+    await panel.evaluate(
+      (el) => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth,
+    ),
+  )
+  await links.last().press('Enter')
+  first.dismissed = true
+  await show()
+  await rows.first().getByText('Dismissed').waitFor()
+  await links.first().press('Space')
+  assert.deepEqual(await page.evaluate(() => window.events.splice(0)), [
+    { kind: 'message', id: second.id },
+    { kind: 'message', id: first.id },
+  ])
+  Object.assign(second, { dismissed: true, withdrawnAt: 10, dismissReason: 'Withdrawn before dispatch.' })
+  await show()
+  await rows.last().getByText('Withdrawn').waitFor()
+  p.messages = p.messages.filter((row) => row !== second)
+  await show()
+  await rows.last().getByText('Receipt unavailable').waitFor()
+  assert.equal(await links.count(), 1)
+  p.activityStale = true
+  await show()
+  assert.equal(await links.count(), 0)
+  delete p.activityStale
+  await show()
+  assert.equal(await links.count(), 1)
+  await button('Reassign').press('Enter')
+  assert.equal(await panel.locator('button').count(), 0)
+  await button('Keep assignee').press('Enter')
+  assert.equal(await links.count(), 1)
+  p.tasks.push({ id: 'api', title: 'API', worker: 'Ada', status: 'completed', at: 1, deps: [] })
+  task.deps = ['api']
+  task.moveNote.omitResults = ['api']
+  await show()
+  await button('Edit').press('Enter')
+  await summary.press('Enter')
+  assert.match(await rows.first().innerText(), /Dismissed/)
+  assert.equal(await panel.locator('button').count(), 0)
+  assert.deepEqual(await page.evaluate(() => window.events), [])
 })

@@ -391,8 +391,8 @@ export function ShareNote() {
                 </div>
               )}
               <p className="rd-muted">
-                The selected text goes to the agent as an untrusted reference with their next assignment.
-                Sharing won’t start or steer a turn. Later edits stay here.
+                The selected text goes to the agent as an untrusted reference with their next eligible
+                assignment. Sharing won’t start or steer a turn. Later edits stay here.
               </p>
               {reviewing && dest && owner && (
                 <div className="rd-box">

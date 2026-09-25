@@ -19,3 +19,11 @@
   overflow: auto;
   overflow-wrap: anywhere;
 }
+.rd .rd-selected-messages {
+  margin: 6px 0 0;
+  padding-inline-start: 20px;
+}
+.rd .rd-selected-messages .rd-link {
+  display: block;
+  min-height: 26px;
+}

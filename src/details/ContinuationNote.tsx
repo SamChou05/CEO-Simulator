@@ -3,10 +3,13 @@ import { ChevronRight, NotebookPen } from 'lucide-react'
 import { validDeferredSelection } from '../../server/deferred-messages.mjs'
 import { moveSourceAttempt } from '../../server/move-source.mjs'
 import { formatMoveNote, pendingMoveNote } from '../../server/move-note.mjs'
+import { reviewedMessages } from '../pendingMessages'
 import { unique } from '../records'
+import { agentName } from './moveEndpoint'
+import { kinds } from './format'
 import { MoveBriefHold } from './MoveBriefHold'
 import { useMoveOutcomes } from './MoveOutcomes'
-import type { MoveNote, Task, Worker } from '../types'
+import type { Message, MoveNote, Project, Task, Worker } from '../types'
 import { usePanel } from './context'
 import { useMoveEvidence } from './MoveEvidence'
 import type { QueueFilter } from './MoveDeferred'
@@ -42,12 +45,62 @@ export function ResumeSharing({ task }: { task: Task }) {
   )
 }
 
+const delivery = {
+  eligible: 'Eligible now',
+  received: 'Already received',
+  acted: 'Already acted on',
+  dismissed: 'Dismissed',
+  withdrawn: 'Withdrawn',
+  held: 'On hold',
+  unknown: 'Receipt unavailable',
+}
+
+function sender(p: Project, message: Message) {
+  if (!message.from) return 'You'
+  const worker = unique(p.workers, message.from)
+  if (!worker) return 'Unknown agent'
+  const name = agentName(p, worker)
+  if (message.createdByUser) return 'You for ' + name
+  return name === 'You' ? 'Agent You' : name
+}
+
+function SelectedMessages({ task, links }: { task: Task; links: boolean }) {
+  const { p, open } = usePanel()
+  const rows = reviewedMessages(p, task)
+  if (!rows?.length) return <p className="rd-warn">Queued message selection unverified.</p>
+  return (
+    <ol className="rd-selected-messages rd-stack rd-tight" aria-live="polite">
+      {rows.map(({ id, message, status }, index) => {
+        if (!message || status === 'unknown') return <li key={id}>{delivery.unknown}</li>
+        const label = (kinds[message.kind] || 'Message') + ' from ' + sender(p, message)
+        return (
+          <li key={id}>
+            <bdi>{label}</bdi> · <strong>{delivery[status]}</strong>
+            {links && (
+              <button
+                type="button"
+                className="rd-link"
+                aria-label={`Open receipt ${index + 1} · ${label} · ${delivery[status]}`}
+                onClick={() => open({ kind: 'message', id })}
+              >
+                Open receipt
+              </button>
+            )}
+          </li>
+        )
+      })}
+    </ol>
+  )
+}
+
 export function PendingContinuationNote({
   task,
+  deps = task.deps,
   moving,
   reviewGuidance,
 }: {
   task: Task
+  deps?: string[]
   moving?: boolean
   reviewGuidance?: boolean
 }) {
@@ -59,8 +112,8 @@ export function PendingContinuationNote({
   }, [moving])
   if (p.demo || !raw) return null
   const owner = raw.worker === task.worker && unique(p.workers, task.worker)
-  const note = pendingMoveNote(task)
-  const removed = raw.omitResults?.filter((id) => !task.deps.includes(id))
+  const note = pendingMoveNote({ moveNote: raw, deps })
+  const removed = raw.omitResults?.filter((id) => !deps.includes(id))
   const skip = note?.skipDeferred === true
   const guarded = raw.holdForBrief === true
   const selected = raw.onlyDeferred
@@ -106,12 +159,11 @@ export function PendingContinuationNote({
             Only selected queued messages ({selected.length}) for <bdi>{owner.name}</bdi>
           </summary>
           <p>
-            Only messages still eligible at the next attempt can be included. Another task may receive
-            messages first. Earlier conversation history stays visible.
+            These messages were eligible when selected. Only those still eligible at the next attempt can be
+            included. They aren’t reserved and another task may receive them first. Earlier conversation
+            history stays visible.
           </p>
-          <p className="rd-wrap">
-            Reviewed IDs · <bdi>{selected.join(', ')}</bdi>
-          </p>
+          <SelectedMessages task={task} links={!!reviewGuidance && !moving} />
         </details>
       )}
       {!!hasContent && (

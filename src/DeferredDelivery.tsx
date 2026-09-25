@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { handoffClaim } from '../server/handoff-evidence.mjs'
 import { deferredAttachments } from './deferredAttachments'
 import { pendingAssignment } from './messageDelivery'
+import { pendingFilters } from './pendingMessages'
 import { label } from './model'
 import type { DetailProps, Message } from './types'
 
@@ -13,7 +14,8 @@ export function DeliveryTiming({ onChange }: { onChange: (defer: boolean) => voi
       <span className="rd-fill rd-stack rd-tight">
         <span>Deliver with next assignment</span>
         <span className="rd-muted">
-          Save this for the recipient’s next task or resume. It won’t interrupt work or start a separate turn.
+          Save this for the recipient’s next eligible task or resume. It won’t interrupt work or start a
+          separate turn.
         </span>
       </span>
     </label>
@@ -22,11 +24,71 @@ export function DeliveryTiming({ onChange }: { onChange: (defer: boolean) => voi
 
 type Props = Pick<DetailProps, 'p' | 'open'> & {
   message: Message
+  preparing?: boolean
   busy: boolean
   dismiss: () => void
 }
 
-export function DeferredReceipt({ p, open, message: m, busy, dismiss }: Props) {
+function PendingDelivery({ p, message, open }: Pick<Props, 'p' | 'message' | 'open'>) {
+  const filters = p.demo ? [] : pendingFilters(p, message)
+  if (!filters)
+    return (
+      <p className="rd-muted" role="status">
+        Assignment filters unavailable. Refresh to check the current queue.
+      </p>
+    )
+  const timing = (
+    <p className="rd-muted">{label(p, message.to)} will get this with the next eligible assignment.</p>
+  )
+  if (!filters.length) return timing
+
+  const titles = new Map<string, number>()
+  const titleKey = (title: string) => title.trim().toLowerCase()
+  for (const { task } of filters) {
+    const key = titleKey(task.title)
+    titles.set(key, (titles.get(key) ?? 0) + 1)
+  }
+  return (
+    <>
+      {timing}
+      <details>
+        <summary>Assignment filters ({filters.length})</summary>
+        <div className="rd-stack rd-tight">
+          <p className="rd-muted">
+            Each choice applies to one attempt. Selection doesn’t reserve this message. Another eligible task
+            can receive it first.
+          </p>
+          {filters.map(({ task, included }) => (
+            <button
+              type="button"
+              className="rd-row"
+              key={task.id}
+              onClick={() => open({ kind: 'task', id: task.id })}
+            >
+              <span className="rd-fill">
+                <bdi className="rd-ellipsis" title={task.title}>
+                  {task.title}
+                </bdi>
+                <span className="rd-muted">
+                  {included ? 'Selected' : 'Left for later'}
+                  {(titles.get(titleKey(task.title)) ?? 0) > 1 && (
+                    <>
+                      {' '}
+                      · <bdi>#{task.id}</bdi>
+                    </>
+                  )}
+                </span>
+              </span>
+              <ChevronRight size={14} aria-hidden />
+            </button>
+          ))}
+        </div>
+      </details>
+    </>
+  )
+}
+
+export function DeferredReceipt({ p, open, message: m, busy, dismiss, preparing }: Props) {
   const [confirm, setConfirm] = useState(false)
   const { task: assignment, ambiguous } = handoffClaim(p, m)
   const cancelled = assignment?.status === 'cancelled'
@@ -66,7 +128,7 @@ export function DeferredReceipt({ p, open, message: m, busy, dismiss }: Props) {
         ) : (
           <>
             <span className="rd-name">Waiting for the next assignment</span>
-            <p className="rd-muted">{label(p, m.to)} will get this when an assignment starts or resumes.</p>
+            {!preparing && <PendingDelivery p={p} message={m} open={open} />}
           </>
         )}
         {confirm ? (

@@ -1,9 +1,8 @@
 import { CheckCircle2, ChevronRight, FileDiff, History, NotebookPen, TriangleAlert } from 'lucide-react'
-import { matchesDeferredChoice } from '../server/deferred-messages.mjs'
-import { identifier, timestamp } from '../server/attempt-evidence.mjs'
+import { identifier } from '../server/attempt-evidence.mjs'
 import { sameGuidance } from '../server/move-brief-gate.mjs'
 import { formatMoveNote } from '../server/move-note.mjs'
-import { deferredAttachments } from './deferredAttachments'
+import { attemptReceipts, type MoveInfo } from './deferredAttachments'
 import { unique } from './records'
 import { attemptCheck } from './checks/attemptCheck'
 import { decisionById, textAt } from './details/decisionHistory'
@@ -56,59 +55,6 @@ function GitState({ title, value }: { title: string; value?: Revision }) {
 
 type Props = Pick<DetailProps, 'p' | 'open'> & { attempts?: Attempt[]; commandTask?: string }
 
-function ownsRun(p: Props['p'], attempt: Attempt) {
-  const worker = unique(p.workers, attempt.worker)
-  if (!worker) return false
-  const { accountId = 'default' } = worker
-  const { accountId: dispatched = 'default' } = attempt
-  return [attempt.id, attempt.worker, accountId].every(identifier) && dispatched === accountId
-}
-
-// A review can show only the receiving attempt. Resolve the recorded source
-// in that same task, never by the current owner or the nearest timestamp.
-function moveSource(p: Props['p'], attempt: Attempt, commandTask?: string) {
-  const note = attempt.moveNote
-  if (!note?.attempt || !note.worker || note.worker !== attempt.worker) return
-  const task = p.tasks.find((task) => task.attempts?.includes(attempt))
-  const history = task?.attempts
-  if (!task || !history || (commandTask && task.id !== commandTask)) return
-  const runs = [...p.tasks, ...(p.messages ?? [])].flatMap((row) => row.attempts ?? [])
-  // Native turn IDs can repeat across profiles. Both ends of this link
-  // are Relay attempt IDs, so only those IDs must be unique here.
-  const source = unique(runs, note.attempt)
-  if (
-    !source ||
-    ((note.skipDeferred !== undefined ||
-      note.onlyDeferred !== undefined ||
-      note.holdForBrief !== undefined) &&
-      (p.demo || task.planOnly || !identifier(task.id) || !ownsRun(p, source) || !ownsRun(p, attempt))) ||
-    unique(p.tasks, task.id) !== task ||
-    unique(runs, attempt.id) !== attempt ||
-    !history.slice(0, history.indexOf(attempt)).includes(source) ||
-    !['failed', 'interrupted'].includes(source.status) ||
-    !source.worker ||
-    source.worker === attempt.worker ||
-    !timestamp(attempt.startedAt) ||
-    !timestamp(source.startedAt) ||
-    source.startedAt > attempt.startedAt ||
-    (source.endedAt !== undefined &&
-      (!timestamp(source.endedAt) || source.endedAt < source.startedAt || source.endedAt > attempt.startedAt))
-  )
-    return
-  if (note.onlyDeferred !== undefined) {
-    // A failed bind can intervene, but the choice cannot span a different
-    // recipient or another submission of the moved assignment.
-    const between = history.slice(history.indexOf(source) + 1, history.indexOf(attempt))
-    if (
-      ('planning' in source && source.planning) ||
-      ('planning' in attempt && attempt.planning) ||
-      between.some((prior) => prior.worker !== attempt.worker || prior.turn || prior.moveNote)
-    )
-      return
-  }
-  return source
-}
-
 // The task's dependencies and their reports may have changed since dispatch.
 // Only the receiving attempt records which excerpts were omitted.
 function omittedIds(ids?: string[]) {
@@ -119,20 +65,6 @@ function omittedIds(ids?: string[]) {
     seen.add(id)
   }
   return ids
-}
-
-// The dispatch and its selected subset are historical. Only the current
-// message receipt can link an attachment to this particular Relay attempt.
-function moveInfo(p: Props['p'], attempt: Attempt, commandTask?: string) {
-  const note = attempt.moveNote
-  const source = note && moveSource(p, attempt, commandTask)
-  const queue = note?.skipDeferred !== undefined || note?.onlyDeferred !== undefined
-  const valid = queue
-    ? !!source &&
-      attempt.skippedDeferred !== undefined &&
-      matchesDeferredChoice(note, attempt.skippedDeferred, attempt.deferred)
-    : attempt.skippedDeferred === undefined
-  return { source, queue, valid }
 }
 
 function queueReceipt(attempt: Attempt) {
@@ -150,14 +82,14 @@ function MoveReceipt({
   open,
   attempt,
   move,
-}: Pick<Props, 'p' | 'open'> & { attempt: Attempt; move: ReturnType<typeof moveInfo> }) {
+}: Pick<Props, 'p' | 'open'> & { attempt: Attempt; move: MoveInfo }) {
   const note = attempt.moveNote
   if (!note) return null
   const { source, queue, valid } = move
   const owner = source && unique(p.workers, source.worker)
   const guarded = note.holdForBrief === true
   const localChoice = guarded || queue
-  const destination = note.worker && note.worker === attempt.worker && (!localChoice || ownsRun(p, attempt))
+  const destination = note.worker && note.worker === attempt.worker
   const confirmed =
     destination &&
     valid &&
@@ -297,13 +229,13 @@ export function AttemptHistory({ p, open, attempts, commandTask }: Props) {
   // "You" or to a different worker with a reused name.
   const owners = new Map<string, Worker | undefined>()
   for (const w of p.workers) owners.set(w.id, owners.has(w.id) ? undefined : w)
-  const history = recent.map((attempt) => ({ attempt, move: moveInfo(p, attempt, commandTask) }))
-  const lookup = recent.some((a) => a.deferred?.length) ? deferredAttachments(p) : undefined
+  const { moveInfo, lookup } = attemptReceipts(p)
+  const history = recent.map((attempt) => ({ attempt, move: moveInfo(attempt, commandTask) }))
   function attachments(a: Attempt) {
     if (a.deferred === undefined || a.moveNote?.skipDeferred === true) return null
     if (!Array.isArray(a.deferred)) return <span className="rd-muted">Deferred attachment unverified</span>
     return [...new Set(a.deferred)].map((id, index) => {
-      const link = lookup?.(id)
+      const link = lookup(id)
       if (!link || link.attempt !== a || (commandTask && link.task.id !== commandTask))
         return (
           <span className="rd-muted" key={'missing-' + index}>
