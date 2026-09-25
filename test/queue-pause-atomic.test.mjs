@@ -3,6 +3,8 @@ import { EventEmitter } from 'node:events'
 import test from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
 import { Coordinator } from '../server/coordinator.mjs'
+import { pauseQueue } from '../server/queue-pause.mjs'
+import { recipientResumeVersion } from '../server/recipient-resume.mjs'
 import { Store, makeProject, id } from '../server/store.mjs'
 
 function fixture(t, type) {
@@ -192,4 +194,71 @@ test('project queue requires a boolean and validates supplied revisions, includi
   assert.deepEqual(f.state(), [true, 1])
   await f.act({ type: 'pause', paused: false })
   assert.deepEqual(f.state(), [false, 2])
+})
+
+test('receipt resume commits once and cannot be replayed against another message or a later pause', async (t) => {
+  const f = fixture(t, 'pauseWorker')
+  await f.restart()
+  const pause = f.request(true, 0)
+  await f.act(pause)
+  const message = await f.act({ type: 'message', to: 'api', kind: 'message', text: 'Check totals' })
+  const [p] = f.c.projects
+  const request = {
+    type: 'resumeRecipient',
+    project: p.id,
+    worker: 'api',
+    id: message,
+    key: id(),
+    expectedVersion: recipientResumeVersion(f.c, p, 'api', message),
+  }
+  const resume = (changes = {}) => {
+    const a = { ...request, ...changes }
+    return pauseQueue(f.c, f.c.projects[0], a, a.key)
+  }
+  const before = f.db.load()
+  for (const invalid of [
+    { paused: false },
+    { expectedRevision: 1 },
+    { expectedVersion: undefined },
+    { expectedVersion: '0'.repeat(64) },
+    { id: 'missing' },
+    { key: pause.key },
+  ])
+    assert.throws(() => resume(invalid))
+  const [recipient] = p.workers
+  f.c.archiving.add(recipient)
+  assert.throws(() => resume(), /Restore the agent/)
+  f.c.archiving.delete(recipient)
+  p.workers.push({ ...recipient })
+  assert.throws(() => resume(), /one active agent/)
+  p.workers.pop()
+  f.db.db.exec(`CREATE TEMP TRIGGER reject_resume BEFORE INSERT ON history
+    WHEN json_extract(NEW.event,'$.kind')='settings'
+    BEGIN SELECT RAISE(ABORT,'settings unavailable'); END;`)
+  assert.throws(() => resume(), /settings unavailable/)
+  f.db.db.exec('DROP TRIGGER reject_resume')
+  assert.deepEqual(f.db.load(), before)
+  assert.deepEqual(f.state(), [true, 1])
+  assert.deepEqual(f.starts, [])
+  assert.equal(resume(), 'api')
+  assert.equal(resume(), 'api')
+  await flush()
+  assert.deepEqual(f.starts, ['api'])
+  assert.deepEqual(f.state(), [false, 2])
+  assert.equal(p.messages[0].state, 'received')
+  await f.act(f.request(true, 2))
+  await f.restart()
+  const after = f.db.load()
+  assert.equal(resume(), 'api')
+  assert.throws(() => resume({ key: id() }), /changed/)
+  for (const change of [{ id: 'other' }, { worker: 'other' }, { expectedVersion: '0'.repeat(64) }])
+    assert.throws(() => resume(change), /different action/)
+  await assert.rejects(f.act({ ...f.request(false, 3), key: request.key }), /different action/)
+  await assert.rejects(
+    f.act({ type: 'task', worker: 'api', title: 'Other', key: request.key }),
+    /queue action/,
+  )
+  assert.deepEqual(f.db.load(), after)
+  assert.deepEqual(f.state(), [true, 3])
+  assert.deepEqual(f.starts, ['api'])
 })

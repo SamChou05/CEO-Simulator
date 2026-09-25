@@ -1,6 +1,6 @@
-/** @typedef {import('../types').Project} Project */
-/** @typedef {import('../types').Message} Message */
-/** @typedef {import('../types').Worker} Worker */
+/** @typedef {import('../src/types').Project} Project */
+/** @typedef {import('../src/types').Message} Message */
+/** @typedef {import('../src/types').Worker} Worker */
 
 // Match exact IDs, including duplicates outside the active queue.
 function byId(rows) {
@@ -51,7 +51,7 @@ export function pausedRecipientIndex(p) {
       if (!deliveries.has(run)) deliveries.set(run, new Set(run.deliveries))
       if (deliveries.get(run).has(m.id)) return
     }
-    if ('resume' in m && m.resume) {
+    if (m.resume) {
       if (run) return
       tasks ??= byId(p.tasks)
       const task = tasks.get(m.resume)

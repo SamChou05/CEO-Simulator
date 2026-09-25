@@ -1,7 +1,7 @@
 import { prerequisiteReview } from '../attention/codeWait.mjs'
 import { gateAction, workGate } from '../attention/workGate.mjs'
 import { stalledHandoffs } from './stalledHandoffs.mjs'
-import { pausedRecipient } from '../attention/pausedRecipient.mjs'
+import { pausedRecipient } from '../../server/paused-recipient.mjs'
 
 /** @typedef {import('../overview/waits.mjs').Project} Project */
 /** @typedef {import('../types').Task} Task */

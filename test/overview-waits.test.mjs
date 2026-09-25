@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { withRecipientResumes } from '../server/recipient-resume.mjs'
 import { workSignals } from '../src/overview/waits.mjs'
 
 const now = 10_000
@@ -265,4 +266,110 @@ test('dispatch verification of a passed check makes no commit claim without code
   t.deps = ['api']
   p.tasks.push(task('api', 'completed'))
   assert.match(rows(p)[0].detail, /commits and the required check/)
+})
+
+function pausedReply(extra = {}, byUser = false) {
+  const question = message('q', { kind: 'question', task: 'ask', state: 'acted', result: 'Use v2' })
+  const reply = message('r', {
+    from: 'peer',
+    to: 'w',
+    replyTo: question.id,
+    resume: question.task,
+    text: question.result,
+    at: 2,
+  })
+  const p = { ...project([task('ask', 'queued')], [reply, question]), ...extra }
+  p.workers[0].queuePaused = true
+  if (byUser) {
+    p.workers[1].name = p.workers[0].name
+    reply.createdByUser = question.actedByUser = true
+  }
+  p.messages = withRecipientResumes(p, p.messages, {})
+  assert.ok(p.messages[0].resumeVersion)
+  return p
+}
+
+test('one paused return delivery keeps the task primary and opens the exact reply in its project', () => {
+  const p = pausedReply({ paused: true })
+  const other = pausedReply({ id: 'web' }, true)
+  other.tasks.push(task('second', 'queued'))
+  const signals = workSignals([p, other], now)
+  assert.equal(signals.length, 3)
+  const [local, remote, fallback] = signals
+  for (const row of [local, remote]) {
+    assert.equal(row.label, 'Agent queue paused')
+    assert.ok(row.routine)
+    assert.deepEqual(row.panel, { kind: 'task', id: 'ask' })
+    assert.deepEqual(row.secondary, { label: 'Open reply', panel: { kind: 'message', id: 'r' } })
+    assert.doesNotMatch(row.detail, /Use v2/)
+  }
+  assert.equal(local.project, p)
+  assert.match(local.detail, /Reply from Pip.*project queue is also paused/)
+  assert.equal(remote.project, other)
+  assert.match(remote.detail, /You replied on behalf of Nova \(peer\)/)
+  assert.doesNotMatch(remote.detail, /also paused/)
+  assert.equal(fallback.panel.id, 'second')
+  assert.equal(fallback.secondary.label, 'Open thread')
+})
+
+test('paused reply shortcuts fail closed on stale, unrelated, claimed and ambiguous evidence', () => {
+  const seed = pausedReply()
+  for (const mutate of [
+    (p) => (p.demo = true),
+    (p) => (p.activityStale = true),
+    (p) => (p.storageHold = { id: 'hold' }),
+    (p) => (p.workers[0].run = { turn: 'live' }),
+    (p) => (p.workers[0].threadAccountMismatch = true),
+    (p) => p.workers.push({ ...p.workers[1] }),
+    (p) => (p.messages[0].resumeVersion = undefined),
+    (p) => (p.messages[0].resumeVersion = 'old'),
+    (p) => (p.messages[0].resume = undefined),
+    (p) => (p.messages[0].resume = 'elsewhere'),
+    (p) => (p.messages[0].replyTo = undefined),
+    (p) => (p.messages[0].attempt = 'started'),
+    (p) => (p.messages[0].state = 'acted'),
+    (p) => (p.messages[0].state = 'received'),
+    (p) => (p.messages[0].dismissed = true),
+    (p) => (p.messages[0].result = 'Handled'),
+    (p) => (p.messages[0].id = 'bad id'),
+    (p) => (p.messages[0].text = p.messages[1].result = ''),
+    (p) => (p.messages[0].defer = true),
+    (p) => (p.messages[0].from = 'wrong'),
+    (p) => (p.messages[1].result = 'different'),
+    (p) => p.issues.push({ message: 'q' }),
+    (p) => p.issues.push({ deliveries: ['r'] }),
+    (p) => p.messages.push({ ...p.messages[0] }),
+    (p) => p.messages.push({ ...p.messages[1] }),
+    (p) => p.messages.push({ ...p.messages[0], id: 'duplicate' }),
+    (p) => p.messages.push({ ...p.messages[1], id: 'q2' }, { ...p.messages[0], id: 'r2', replyTo: 'q2' }),
+  ]) {
+    const p = structuredClone(seed)
+    mutate(p)
+    const waits = rows(p)
+    assert.equal(waits.length, 1, String(mutate))
+    assert.deepEqual(
+      waits[0].secondary,
+      { label: 'Open thread', panel: { kind: 'thread', id: 'w' } },
+      String(mutate),
+    )
+  }
+})
+
+test('a paused reply never replaces a more specific wait, decision or alert', () => {
+  const p = pausedReply()
+  const [ask] = p.tasks
+  p.issues.push({ task: ask.id, id: 'approval', kind: 'permission', worker: 'w' })
+  assert.deepEqual(rows(p), [])
+  p.issues[0].closed = 'Allowed'
+  ask.waitReason = 'Missing revision'
+  assert.equal(rows(p)[0].secondary.label, 'Inspect checkout')
+  delete ask.waitReason
+  ask.deadline = now - 1
+  const [alert] = rows(p)
+  assert.equal(alert.label, 'Overdue')
+  assert.equal(alert.secondary.label, 'Open thread')
+  delete ask.deadline
+  p.messages.push(message('followup', { kind: 'question', task: ask.id }))
+  p.workers[1].queuePaused = true
+  assert.equal(rows(p)[0].secondary.label, 'Open recipient')
 })

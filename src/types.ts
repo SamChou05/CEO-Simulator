@@ -255,6 +255,9 @@ export type Message = {
   deliveryHold?: 'cancelled' | 'ambiguous'
   canWithdraw?: boolean
   withdrawalVersion?: string
+  /** Assignment that will receive this reply, distinct from the sender's task. */
+  resume?: string
+  resumeVersion?: string
   withdrawnAt?: number
   defer?: boolean
   id: string

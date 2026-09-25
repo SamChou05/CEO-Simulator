@@ -414,7 +414,9 @@ export function MessageDetail({ m }: { m: Message }) {
                 : 'Delivery is on hold while the sender’s stop is under review.'}
           </p>
         )}
-        {!held && m !== links.question && links.paused && <RecipientQueue worker={links.paused} />}
+        {!held && m !== links.question && links.paused && (
+          <RecipientQueue worker={links.paused} message={m.replyTo && !original ? undefined : m} />
+        )}
         {delivery === 'retry' && !held && !links.paused && <RetryWait message={m} />}
         {queued && <Withdrawal message={m} origin={origin} />}
         {!prior && !withdrawn && (
