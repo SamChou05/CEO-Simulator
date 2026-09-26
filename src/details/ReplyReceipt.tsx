@@ -12,6 +12,7 @@ import type { Issue, Message, Project, Worker } from '../types'
 import { usePanel } from './context'
 import { Block } from './Panel'
 import { date } from './format'
+import { ResumeQueue } from './ResumeQueue'
 import { holdsQuestion } from './StopReview'
 
 function reviews(p: Project, m: Message) {
@@ -153,6 +154,7 @@ export function RecipientQueue({
           </>
         )}
       </span>
+      {scope && message && !acknowledged && <ResumeQueue worker={worker} message={message} />}
       <div className="rd-inline rd-wrap">
         {scope && message && !acknowledged && (
           <button

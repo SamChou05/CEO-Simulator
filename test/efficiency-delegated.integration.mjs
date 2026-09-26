@@ -1,5 +1,9 @@
 // node --test test/efficiency-delegated.integration.mjs
 // Set RELAY_TRIAL_GOALS=12 to repeat the four pairs of reports on the same threads.
+// For a paired 12-goal history trial set RELAY_TRIAL_COMPACT=0 or 1 and
+// optionally RELAY_TRIAL_DECISIONS=0 or 1. Keep decisions fixed across the pair.
+// The additional history diagnostic includes native summary queries. The
+// original diagnostic continues to count goal traffic and Relay charges.
 // Installed CLI, scripted Responses loopback. Measure serialized JSON, never the
 // fixture's fabricated usage fields. This is a transport trial, not model quality.
 import assert from 'node:assert/strict'
@@ -35,26 +39,41 @@ const batches = [
 // Distinct goal labels, intentionally identical helper inputs and reports.
 const goals = process.env.RELAY_TRIAL_GOALS ?? '4'
 assert.ok(['4', '12'].includes(goals), 'RELAY_TRIAL_GOALS must be 4 or 12')
+const { RELAY_TRIAL_COMPACT: compact, RELAY_TRIAL_DECISIONS: decisions } = process.env
+const historyTrial = compact !== undefined || decisions !== undefined
+if (historyTrial) {
+  assert.equal(goals, '12', 'The history trial requires RELAY_TRIAL_GOALS=12')
+  assert.ok(
+    [compact, decisions].every((v) => v === undefined || v === '0' || v === '1'),
+    'Trial flags must be 0 or 1',
+  )
+}
+const pins = decisions === '1'
+const instruction = (revision) => 'Batch ' + revision + ': reconcile signed cents only.'
+const cuts = compact === '1' ? [4, 8] : []
+const epoch = (index) => cuts.filter((after) => index >= after).length
 const cases = Array.from({ length: Number(goals) }, (_, i) => batches[i % batches.length](i + 1))
 
 const sum = (values) => values.reduce((a, b) => a + b, 0)
 const answer = (east, west) => JSON.stringify([east, west, east + west])
 const parts = (items, role) =>
   items.filter((x) => x.role === role).flatMap((x) => x.content.map((p) => p.text))
+// Carry only the actual final response from each thread through native compaction.
+const summary = (input) => 'Ledger checkpoint: ' + parts(input, 'assistant').at(-1)
 const toolNames = relayTools.map((x) => x.name)
 const followUp = (body) => body.input.at(-1).type === 'function_call_output'
 const bytes = (value) => Buffer.byteLength(JSON.stringify(value))
 
 // Resolve only the current dispatch's content-addressed group, even with many
 // older rosters in history. This trial uses the default delegation policy.
-function dispatchPeers(body, active) {
+function dispatchPeers(body, active, version) {
   assert.equal(body.parallel_tool_calls, true)
   assert.equal(active.mode, 'assignment')
   assert.ok(active.lead && active.delegate)
   assert.equal(active.delegation, undefined)
   const group = active.groups.relayBody
   const current = parts(body.input, 'developer').filter((s) => s.startsWith('<' + group.id + 'p'))
-  const text = providerGroup(current, 'relayBody', group)
+  const text = providerGroup(current, 'relayBody', group, version)
   assert.match(text, /group independent relay_delegate calls to distinct existing peers/)
   assert.doesNotMatch(text, /Check relay_team before delegating/)
   assert.doesNotMatch(
@@ -83,19 +102,14 @@ function dispatchPeers(body, active) {
 
 // No expected answers or coordinator state enter the script. The captain
 // combines the two actual, current reports, not operands from an earlier turn.
-function respond(path, body) {
+function respond(path, body, version) {
   const text = parts(body.input, 'user').at(-1)
   const data = JSON.parse(text.split(' · ').at(-1))
   if (path === 'solo' || path === 'relaySolo') return answer(sum(data.East), sum(data.West))
   if (text.startsWith('Subtotal ')) return JSON.stringify({ region: data.region, cents: sum(data.values) })
   const active = activeMarker(body.input)
   if (active.mode === 'continuation') {
-    const group = active.groups.relayResults
-    const current = parts(body.input, 'user').filter((s) => s.startsWith('<external_' + group.id + 'p'))
-    // Later batches can select an identical earlier report pair. Validate
-    // the last complete copy against the active digest and part numbers.
-    assert.equal(current.length % group.parts, 0)
-    const reports = JSON.parse(providerGroup(current.slice(-group.parts), 'relayResults', group))
+    const reports = JSON.parse(readGroup(body, 'relayResults', version))
     assert.equal(reports.length, 2)
     const values = Object.fromEntries(
       reports.map((r) => {
@@ -116,7 +130,7 @@ function respond(path, body) {
       expected: 'JSON with region and cents.',
     })
   if (!followUp(body)) {
-    if (path === 'parallel') return dispatchPeers(body, active).map(delegate)
+    if (path === 'parallel') return dispatchPeers(body, active, version).map(delegate)
     return tool('relay_team', {})
   }
   const result = JSON.parse(body.input.at(-1).output)
@@ -131,7 +145,7 @@ function respond(path, body) {
 
 // Inspect actual tool outputs and the confirmed review receipt. A correct
 // combined answer cannot excuse losing a child, a charge or a model query.
-function verifyDelegation(path, p, task, children, rows, expected) {
+function verifyDelegation(path, p, task, children, rows, expected, version) {
   const batch = path === 'parallel'
   const initial = rows.filter((r) => !followUp(r)).map((r) => activeMarker(r.input).attempt)
   const attempts = [task, ...children].flatMap((t) => t.attempts.map((a) => a.id))
@@ -151,6 +165,17 @@ function verifyDelegation(path, p, task, children, rows, expected) {
   assert.equal(new Set(calls.map((x) => x.call_id)).size, 2)
   const reports = task.attempts[1].delegatedReports
   assert.equal(reports.length, 2)
+  // Subtotals repeat. Verify the active excerpts against this batch's exact
+  // task and attempt IDs, independently of the final arithmetic.
+  const review = rows.at(-1)
+  const active = activeMarker(review.input)
+  assert.equal(active.mode, 'continuation')
+  assert.equal(active.task, task.id)
+  assert.equal(active.attempt, task.attempts[1].id)
+  const body = readGroup(review, 'relayBody', version)
+  const sources = JSON.parse(body.match(/^Prerequisite sources: (.+)$/m)[1])
+  assert.equal(sources.length, 2)
+  const excerpts = JSON.parse(readGroup(review, 'relayResults', version))
   for (const [i, name] of regions.entries()) {
     const call = calls.find((x) => JSON.parse(x.arguments).to === name)
     assert.ok(call?.call_id, 'Missing delegation to ' + name)
@@ -161,12 +186,30 @@ function verifyDelegation(path, p, task, children, rows, expected) {
     const child = children.find((x) => x.id === receipt.task)
     assert.ok(child, 'Unknown child ID for ' + name)
     assert.equal(p.workers.find((w) => w.id === child.worker).name, name)
+    const source = sources.find((s) => s.task === child.id)
+    assert.equal(source.status, 'completed')
+    assert.equal(source.worker, child.worker)
+    assert.deepEqual(source.lastAttempt, { id: child.attempts[0].id, status: 'completed' })
+    assert.equal(excerpts.find((r) => r.id === source.id).text, child.result)
     assert.deepEqual(JSON.parse(child.result), { region: name, cents: expected[i] })
     assert.deepEqual(
       reports.find((x) => x.task === child.id),
       { task: child.id, worker: child.worker, attempt: child.attempts[0].id },
     )
   }
+}
+
+// A group may occur more than once in a thread. Check the last complete
+// copy against the active digest, part numbers and expected compaction epoch.
+function readGroup(row, name, version) {
+  const ref = activeMarker(row.input).groups[name]
+  const trusted = name === 'relayBody'
+  const prefix = trusted ? '<' : '<external_'
+  const blocks = parts(row.input, trusted ? 'developer' : 'user').filter((s) =>
+    s.startsWith(prefix + ref.id + 'p'),
+  )
+  assert.equal(blocks.length % ref.parts, 0)
+  return providerGroup(blocks.slice(-ref.parts), name, ref, version)
 }
 
 // Whole serialized items own their leading comma. Count the two array
@@ -188,7 +231,9 @@ function groupedInput({ project, runs }) {
   const byWorker = {}
   const empty = () => ({ markers: 0, bodies: 0, results: 0, exchanges: 0, other: 0 })
   const total = (row) => sum(Object.values(row))
-  const perGoal = runs.map((rows) => {
+  const perGoal = runs.map((rows, index) => {
+    // Compaction replaces the prefix for every participant.
+    if (cuts.includes(index)) history.clear()
     let newBytes = 0
     let replayBytes = 0
     const repeatedBodyLineBytes = { fresh: 0, replay: 0 }
@@ -223,7 +268,12 @@ function groupedInput({ project, runs }) {
       // lines in the same thread, excluding wrappers, separators and quotes.
       repeatedBodyLineBytes.replay += prior.repeats
       if (fresh.bodies) {
-        const body = providerGroup(parts(added, 'developer'), 'relayBody', active.groups.relayBody)
+        const body = providerGroup(
+          parts(added, 'developer'),
+          'relayBody',
+          active.groups.relayBody,
+          epoch(index),
+        )
         for (const line of body.split('\n')) {
           if (prior.lines.has(line)) {
             const size = bytes(line) - 2
@@ -276,17 +326,85 @@ function measure(rows) {
   }
 }
 
+// Serialize the maintenance calls at a completed boundary. This binds each
+// provider request to one thread even though the loopback has no thread IDs.
+async function compactAll(c, paths, requests, finished, expected) {
+  const summaries = []
+  for (const trial of Object.values(paths)) {
+    if (trial.project) assert.ok(trial.project.workers.every((w) => !w.run))
+    for (const [i, threadId] of trial.threads.entries()) {
+      const from = requests.length
+      const offset = finished.length
+      await c.rpc('thread/compact/start', { threadId })
+      await until(() => finished.length > offset, 'compaction ' + threadId)
+      const done = finished[offset]
+      assert.equal(done.threadId, threadId)
+      assert.equal(done.turn.status, 'completed')
+      assert.equal(requests.length, from + 1)
+      const row = requests[from]
+      const last = JSON.parse(parts(row.input, 'assistant').at(-1))
+      assert.deepEqual(last, i ? { region: regions[i - 1], cents: expected[i - 1] } : expected)
+      summaries.push({ threadId, turnId: done.turn.id, row })
+    }
+  }
+  return summaries
+}
+
+// Input and tool schemas are subsets of the full serialized request. Native
+// summary queries send [] as their schema and are counted even on direct Codex.
+function historyReport(paths, requests, maintenance) {
+  const traffic = (rows) => ({ ...measure(rows), requestBytes: sum(rows.map(bytes)) })
+  const results = {
+    provenance: 'scripted',
+    ...settings,
+    goals: cases.length,
+    cuts,
+    pins,
+    tokens: null,
+    all: traffic(requests),
+    summaries: traffic(maintenance.map((m) => m.row)),
+    arms: {},
+  }
+  for (const [path, { threads, runs, project }] of Object.entries(paths)) {
+    const work = runs.flat()
+    const summaries = maintenance.filter((m) => threads.includes(m.threadId)).map((m) => m.row)
+    const byThread = {}
+    for (const [i, thread] of threads.entries()) {
+      const worker = project?.workers[i]
+      const rows = worker ? work.filter((r) => activeMarker(r.input).worker === worker.id) : work
+      const compact = maintenance.filter((m) => m.threadId === thread).map((m) => m.row)
+      assert.equal(compact.length, cuts.length)
+      byThread[worker?.name ?? 'Direct'] = { work: traffic(rows), summaries: traffic(compact) }
+    }
+    const all = traffic([...work, ...summaries])
+    for (const field of Object.keys(all))
+      assert.equal(all[field], sum(Object.values(byThread).map((t) => t.work[field] + t.summaries[field])))
+    results.arms[path] = { all, byThread }
+  }
+  for (const field of Object.keys(results.all))
+    assert.equal(results.all[field], sum(Object.values(results.arms).map((a) => a.all[field])))
+  return results
+}
+
 test(
   goals + ' matched goals on direct Codex, solo Relay, separate and batched delegation',
-  { timeout: 45000 },
+  { timeout: historyTrial ? 90000 : 45000 },
   async (t) => {
     // All Relay scenarios expose identical tools. Only the active trial chooses the script.
-    let scenario
+    let scenario, version
+    const maintenance = []
+    const compactions = []
+    const checkpoints = new Map()
     const { c, requests } = await isolated(
       t,
       (body) => {
         assert.ok(scenario, 'Unexpected query outside a goal')
-        return respond(scenario, body)
+        if (scenario === 'compact') {
+          assert.deepEqual(body.tools, [])
+          assert.ok(parts(body.input, 'assistant').at(-1))
+          return summary(body.input)
+        }
+        return respond(scenario, body, version)
       },
       [],
     )
@@ -331,6 +449,7 @@ test(
       if (method === 'turn/started') starts.push(params.threadId)
       if (method === 'turn/completed') finished.push(params)
       if (method !== 'item/completed') return
+      if (params.item.type === 'contextCompaction') compactions.push(params)
       if (['commandExecution', 'fileChange'].includes(params.item.type)) sideEffects.push(params.item.type)
       if (params.item.type === 'dynamicToolCall') tools.push(params)
       if (params.threadId === solo.id && params.item.type === 'agentMessage')
@@ -352,7 +471,15 @@ test(
       delegated: { project: delegated, runs: [] },
       parallel: { project: parallel, runs: [] },
     }
-    for (const { goal, expected } of cases) {
+    for (const [index, { goal, expected }] of cases.entries()) {
+      if (cuts.includes(index)) {
+        scenario = 'compact'
+        const summaries = await compactAll(c, paths, requests, finished, cases[index - 1].expected)
+        scenario = undefined
+        maintenance.push(...summaries)
+        for (const { threadId, row } of summaries) checkpoints.set(threadId, summary(row.input))
+      }
+      version = epoch(index)
       for (const [path, trial] of Object.entries(paths)) {
         scenario = path
         const from = requests.length
@@ -369,7 +496,19 @@ test(
           output = outputs.get(turn.id)
         } else {
           const [owner, ...helpers] = p.workers
-          const parent = await act(p, 'task', { worker: owner.id, title: goal })
+          let decisionRefs
+          if (pins) {
+            const text = instruction(index + 1)
+            if (!index) trial.decision = await act(p, 'note', { text, decision: true })
+            else await act(p, 'note', { id: trial.decision, text, expectedRevision: index })
+            decisionRefs = [{ id: trial.decision, revision: index + 1 }]
+            assert.equal(requests.length, from)
+          }
+          const parent = await act(p, 'task', {
+            worker: owner.id,
+            title: goal,
+            ...(pins && { decisionRefs }),
+          })
           const task = p.tasks.find((row) => row.id === parent)
           await until(() => task.status === 'completed' || p.issues.length, path + ' completion')
           assert.equal(task.status, 'completed', p.issues[0]?.reason)
@@ -377,7 +516,13 @@ test(
           const children = p.tasks.filter((x) => x.parent === parent)
           assert.deepEqual(children.map((x) => x.worker).sort(), helpers.map((w) => w.id).sort())
           assert.ok(children.every((x) => x.status === 'completed' && x.delegatedByLead))
-          if (helpers.length) verifyDelegation(path, p, task, children, requests.slice(from), expected)
+          if (pins)
+            for (const row of [task, ...children]) {
+              assert.deepEqual(row.decisionRefs, decisionRefs)
+              for (const attempt of row.attempts) assert.deepEqual(attempt.decisionRefs, decisionRefs)
+            }
+          if (helpers.length)
+            verifyDelegation(path, p, task, children, requests.slice(from), expected, version)
           else assert.equal(p.usage.roots['task:' + task.id].total, 1)
           const threads = p.workers.map((w) => w.codex)
           trial.threads ??= threads
@@ -389,12 +534,34 @@ test(
         if (!p || p === relaySolo) assert.equal(rows.length, 1)
         assert.deepEqual(JSON.parse(output), expected, path + ' reconciliation')
         for (const row of rows) {
+          const active = p && activeMarker(row.input)
+          const worker = p && p.workers.find((w) => w.id === active.worker)
+          if (p) {
+            assert.ok(worker)
+            const body = readGroup(row, 'relayBody', version)
+            if (pins) {
+              const required = body.match(/^Required project decisions for this assignment: (.+)$/m)
+              assert.ok(required)
+              assert.deepEqual(JSON.parse(required[1]), [
+                { id: trial.decision, revision: index + 1, text: instruction(index + 1) },
+              ])
+            }
+          }
+          const thread = worker?.codex ?? solo.id
+          if (checkpoints.has(thread)) {
+            assert.ok(
+              parts(row.input, 'user').some((s) => s.includes(checkpoints.get(thread))),
+              'Missing checkpoint for ' + path + ' ' + thread,
+            )
+            checkpoints.delete(thread)
+          }
           const advertised = row.tools.map((x) => x.name).filter((name) => name?.startsWith('relay_'))
           assert.deepEqual(advertised, p ? toolNames : [])
         }
         const user = parts(rows[0].input, 'user')
         assert.equal(user.at(-1), goal)
-        for (const earlier of cases.slice(0, trial.runs.length)) assert.ok(user.includes(earlier.goal))
+        for (const earlier of cases.slice(cuts[version - 1] ?? 0, trial.runs.length))
+          assert.ok(user.includes(earlier.goal))
         trial.runs.push(rows)
       }
     }
@@ -409,9 +576,21 @@ test(
     assert.equal(new Set(threads).size, 8)
     assert.deepEqual(readdirSync(cwd), ['.git'])
     assert.deepEqual(sideEffects, [])
-    for (const p of [relaySolo, delegated, parallel])
-      assert.equal(p.notes.length + p.messages.length + p.issues.length, 0)
-    assert.equal(requests.length, sum(Object.values(paths).map((trial) => trial.runs.flat().length)))
+    for (const p of [relaySolo, delegated, parallel]) {
+      assert.equal(p.messages.length + p.issues.length, 0)
+      assert.equal(p.notes.length, Number(pins))
+      if (pins) assert.equal(p.notes[0].revision, cases.length)
+    }
+    assert.equal(checkpoints.size, 0)
+    assert.equal(maintenance.length, 8 * cuts.length)
+    assert.deepEqual(
+      compactions.map((m) => [m.threadId, m.turnId]),
+      maintenance.map((m) => [m.threadId, m.turnId]),
+    )
+    assert.equal(
+      requests.length,
+      maintenance.length + sum(Object.values(paths).map((trial) => trial.runs.flat().length)),
+    )
     for (const request of requests) {
       assert.equal(request.model, settings.model)
       assert.equal(request.reasoning.effort, settings.effort)
@@ -419,7 +598,7 @@ test(
     for (const args of sent) assert.equal(args.cwd, cwd)
     // A duplicate event on one helper cannot stand in for a missing sibling.
     const key = (thread, turn) => JSON.stringify([thread, turn])
-    const expected = sent.map((x) => key(x.threadId, x.turnId)).sort()
+    const expected = [...sent, ...maintenance].map((x) => key(x.threadId, x.turnId)).sort()
     assert.equal(new Set(expected).size, expected.length)
     for (const method of ['turn/started', 'turn/completed']) {
       const actual = packets
@@ -436,14 +615,19 @@ test(
     )
     assert.equal(relaySolo.tasks.length, cases.length)
     assert.ok(!relaySolo.workers[0].lead)
-    const count = (thread) => starts.filter((x) => x === thread).length
+    const maintenanceKeys = new Set(maintenance.map((m) => key(m.threadId, m.turnId)))
+    const workPacket = (e) =>
+      !maintenanceKeys.has(key(e.params.threadId, e.params.turn?.id ?? e.params.turnId))
+    const workPackets = packets.filter(workPacket)
+    const count = (thread) =>
+      workPackets.filter((e) => e.method === 'turn/started' && e.params.threadId === thread).length
     const report = { provenance: 'scripted', ...settings, goals: cases.length }
     for (const [path, { threads, runs }] of Object.entries(paths)) {
       const helperStarts = sum(threads.slice(1).map(count))
       const turnStarts = count(threads[0]) + helperStarts
       const totals = measure(runs.flat())
       const belongs = (row) => threads.includes(row.threadId)
-      const events = packets.filter((e) => belongs(e.params))
+      const events = workPackets.filter((e) => belongs(e.params))
       const submitted = sent.filter(belongs)
       // Relay ledger turns, independent of the unknown provider token cost.
       const project = paths[path].project
@@ -492,7 +676,6 @@ test(
       }
     }
     report.parallel.inputBreakdown = groupedInput(paths.parallel)
-    t.diagnostic('relay-efficiency-delegated ' + JSON.stringify(report))
     for (const result of Object.keys(paths).map((name) => report[name])) {
       assert.equal(result.queries, sum(result.perGoal.map((r) => r.queries)))
       assert.equal(result.unsolicitedStarts, 0)
@@ -500,11 +683,11 @@ test(
       assert.equal(result.extraQueries, 0)
       assert.equal(result.retries, 0)
     }
-    assert.equal(sent.length, starts.length)
+    assert.equal(sent.length + maintenance.length, starts.length)
     // Reject any extra submissions, native wakeups or retried provider calls.
     const n = cases.length
     assert.deepEqual(threads.map(count), [n, n, 2 * n, n, n, 2 * n, n, n])
-    assert.equal(starts.length, 10 * n)
+    assert.equal(starts.length, 10 * n + maintenance.length)
     for (const path of ['delegated', 'parallel']) {
       const calls = tools.filter((x) => x.threadId === paths[path].threads[0])
       const pair = ['relay_delegate', 'relay_delegate']
@@ -519,5 +702,8 @@ test(
     assert.equal(report.delegated.toolFollowUps, 3 * n)
     assert.equal(report.parallel.queries, 5 * n)
     assert.equal(report.parallel.toolFollowUps, n)
+    t.diagnostic('relay-efficiency-delegated ' + JSON.stringify(report))
+    if (historyTrial)
+      t.diagnostic('relay-efficiency-history ' + JSON.stringify(historyReport(paths, requests, maintenance)))
   },
 )

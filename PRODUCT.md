@@ -106,6 +106,19 @@ The grouped trial also checks each request against the previous input on the sam
 
 Run `RELAY_TRIAL_GOALS=12 node --test test/efficiency-delegated.integration.mjs` for the longer session. This repeats the same four pairs of subtotals under new goal numbers on the original threads. Each review must use the active report group and link both current child attempts. Repeated instruction lines are a subset of input and can include necessary context. The trial keeps all of them.
 
+#### Optional history compaction trial
+
+Run the [same 12 goals](test/efficiency-delegated.integration.mjs) twice with `RELAY_TRIAL_GOALS=12` and `RELAY_TRIAL_COMPACT=0`, then `RELAY_TRIAL_COMPACT=1`. The second run requests native compaction after goals 4 and 8 on all eight threads. The scripted summary keeps only the last response. The `relay-efficiency-history` diagnostic includes every request, including 16 summary calls, and separates input from schemas. Both runs checked all 48 results and the exact child attempts. The goal-only report excludes summary traffic.
+
+| Strategy | Requests before → after | Full request bytes before → after, rounded |
+| --- | ---: | ---: |
+| Direct Codex | 12 → 14 | 509,000 → 581,000 |
+| Relay solo | 12 → 14 | 662,000 → 698,000 |
+| Separate delegation | 84 → 90 | 8,436,000 → 5,936,000 |
+| Grouped delegation | 60 → 66 | 5,492,000 → 4,163,000 |
+
+For the decision check, add `RELAY_TRIAL_DECISIONS=1` to both runs. The three Relay paths pin a new decision revision on each goal. Every Relay request for work must carry the correct revision. Direct Codex remains the plain control. Grouped traffic fell from about 5.74 MB to 4.27 MB in that pair. Totals vary with temporary paths and the roster visible when a helper starts. These are serialized bytes in a scripted experiment. Actual token usage, cache behavior and live summary quality remain unknown. Relay does not schedule automatic compaction.
+
 Relative to the same fixtures on `2c22c1a`, shortening repeated instructions and tool descriptions reduced inventory traffic from 79,817 to 75,291 bytes per result. [Solo context reuse](test/solo-ownership.integration.mjs) brought it to 63,787. Further [marker edits](test/active-marker.test.mjs) and tool changes brought it to 63,503. The [shorter tool descriptions](test/coordination-wording.test.mjs) reduced extra schema bytes per request from 4,976 to 4,494, down from the initial 6,148. Each inventory result took two requests, bringing the average to 62,539 bytes. The solo Relay path still used about 52% more input and schema bytes than direct Codex. An [offline routing test](test/lead-policy.test.mjs) with ten agents and ten 2,000-byte decisions measured 43,913 bytes for the full team response and 3,260 with `rosterOnly`. The smaller response retains assignments, limits and waits.
 
 On eligible solo turns the user message already supplies the goal and the active marker identifies the assignment. Removing the second copy from the ownership list lets Codex reuse unchanged instructions from history. Cumulative input in the inventory trial dropped from 430,808 to 337,048 bytes. The [installed CLI trial](test/solo-ownership.integration.mjs) checks the current assignment, restart, explicit compaction and restoration of the full list when a teammate joins. This optimization leaves the live ownership lookup unchanged.

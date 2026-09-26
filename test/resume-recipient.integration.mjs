@@ -22,6 +22,42 @@ async function stop(client) {
   await stopped
 }
 
+function warehouse(root, client) {
+  const path = join(root, 'trial.sqlite')
+  const turns = []
+  let db = new Store(path),
+    relay
+  db.save(makeProject('Warehouse', root, 'main'))
+  const boot = () => {
+    client.on('event', ({ method, params }) => {
+      if (method === 'turn/started') turns.push([params.threadId, params.turn.id])
+    })
+    relay = new Coordinator(db, client)
+    return relay.projects[0]
+  }
+  const project = boot()
+  const close = async () => {
+    await stop(client)
+    db.close()
+  }
+  return {
+    project,
+    turns,
+    act: (type, fields) => relay.action({ type, key: id(), project: project.id, ...fields }),
+    view: () => relay.snapshot().projects[0],
+    savedProject: () => db.load()[0],
+    disconnect: () => stop(client),
+    close,
+    async restart() {
+      await close()
+      db = new Store(path)
+      client = new Codex()
+      await client.connect()
+      return boot()
+    },
+  }
+}
+
 test(
   'a paused peer reply resumes the original native thread once from its current receipt after restart',
   { timeout: 20000 },
@@ -49,22 +85,9 @@ test(
       }
       throw new Error('Unexpected extra request')
     })
-    const path = join(root, 'trial.sqlite')
-    let client = c,
-      db = new Store(path),
-      relay
-    db.save(makeProject('Warehouse', root, 'main'))
-    const turns = []
-    const boot = () => {
-      client.on('event', ({ method, params }) => {
-        if (method === 'turn/started') turns.push([params.threadId, params.turn.id])
-      })
-      relay = new Coordinator(db, client)
-      return relay.projects[0]
-    }
+    const { act, view, turns, restart, savedProject, disconnect, close, project } = warehouse(root, c)
     try {
-      let p = boot()
-      const act = (type, fields) => relay.action({ type, key: id(), project: p.id, ...fields })
+      let p = project
       const shipping = await act('worker', { name: 'Shipping', role: 'Planner' })
       const packing = await act('worker', { name: 'Packing', role: 'Specialist' })
       // Hold the question until the original turn ends, then hold its answer.
@@ -80,19 +103,14 @@ test(
         [reply.to, reply.from, reply.replyTo, reply.resume, reply.text],
         [shipping, packing, ask.id, task, answer],
       )
-      const inspect = () => relay.snapshot().projects[0].messages.find((m) => m.id === reply.id)
+      const inspect = () => view().messages.find((m) => m.id === reply.id)
       assert.match(inspect().resumeVersion, /^[a-f0-9]{64}$/)
-      await stop(client)
-      db.close()
-      db = new Store(path)
-      client = new Codex()
-      await client.connect()
-      p = boot()
+      p = await restart()
       const stale = inspect()
       assert.equal(stale.state, 'sent')
       assert.match(stale.resumeVersion, /^[a-f0-9]{64}$/)
       assert.equal(inspect().resumeVersion, stale.resumeVersion)
-      assert.equal(db.load()[0].messages[0].resumeVersion, undefined)
+      assert.equal(savedProject().messages[0].resumeVersion, undefined)
       // Another tab cycles the project pause while Shipping stays paused.
       await act('pause', { paused: true, expectedRevision: 0 })
       await act('pause', { paused: false, expectedRevision: 1 })
@@ -109,8 +127,8 @@ test(
       await act('pauseWorker', { worker: shipping, paused: true, expectedRevision: 2 })
       assert.equal(await act('resumeRecipient', current), shipping)
       assert.equal(p.workers[0].queuePaused, true)
-      await stop(client)
-      const [saved] = db.load()
+      await disconnect()
+      const saved = savedProject()
       const [first, last] = saved.tasks[0].attempts
       assert.equal(saved.tasks[0].result, '4 boxes.')
       assert.equal(saved.tasks[0].attempts.length, 2)
@@ -128,8 +146,144 @@ test(
       assert.ok(resumed.at(-1).startsWith('Relay message from Packing (ID ' + reply.id + ')'))
       assert.equal(resumed.join('\n').split(answer).length - 1, 1)
     } finally {
-      await stop(client)
-      db.close()
+      await close()
+    }
+  },
+)
+
+test(
+  'a later peer answer invalidates a paused queue review and both answers resume one task after restart',
+  { timeout: 20000 },
+  async (t) => {
+    const assignment = 'How many boxes will hold today’s order?'
+    const countQuestion = 'How many items are in the order?'
+    const countAnswer = 'The order contains 48 items.'
+    const { root, c, requests } = await isolated(t, ({ input }, n) => {
+      const user = userText(input).at(-1)
+      if (n === 1) {
+        assert.equal(user, assignment)
+        return [
+          tool('relay_send', { to: 'Packing', kind: 'question', text: question }),
+          tool('relay_send', { to: 'Orders', kind: 'question', text: countQuestion }),
+        ]
+      }
+      if (n === 2) return 'Waiting for order quantity and box size.'
+      if (n === 3) {
+        assert.ok(user.endsWith(countQuestion))
+        return countAnswer
+      }
+      if (n === 4) {
+        assert.ok(user.endsWith(question))
+        return answer
+      }
+      assert.equal(n, 5, 'Unexpected extra request')
+      assert.ok(userText(input).includes(assignment))
+      assert.match(user, /Relay message from Orders .*48 items.*Relay message from Packing .*12 items/s)
+      const items = user.match(/contains (\d+) items/)[1]
+      const size = user.match(/(\d+) items per box/)[1]
+      return Math.ceil(items / size) + ' boxes.'
+    })
+    const { act, view, turns, restart, savedProject, disconnect, close, project } = warehouse(root, c)
+    try {
+      let p = project
+      const shipping = await act('worker', { name: 'Shipping', role: 'Planner' })
+      const packing = await act('worker', { name: 'Packing', role: 'Specialist' })
+      const orders = await act('worker', { name: 'Orders', role: 'Specialist' })
+      const pause = (worker, paused, expectedRevision) =>
+        act('pauseWorker', { worker, paused, expectedRevision })
+      const receipt = (key) => view().messages.find((m) => m.id === key)
+      const queue = () => view().workers.find((w) => w.id === shipping).resumeQueue
+      const idle = () => p.workers.every((w) => !w.run)
+      await pause(packing, true, 0)
+      await pause(orders, true, 0)
+      const task = await act('task', { worker: shipping, title: assignment })
+      await until(() => p.tasks[0].status === 'waiting' && idle(), 'Shipping to wait for both peers')
+      await pause(shipping, true, 0)
+      // Answer in reverse question order to check that the batch follows arrival order.
+      await pause(orders, false, 1)
+      await until(() => p.messages.length === 3 && idle(), 'the order quantity')
+      const first = p.messages[0]
+      assert.deepEqual(
+        [first.resume, first.from, first.to, first.text],
+        [task, orders, shipping, countAnswer],
+      )
+      assert.equal(receipt(first.id).resumeVersion, undefined)
+      // This reply cannot resume a still-waiting task. Review another receipt on the same queue.
+      const note = await act('message', { to: shipping, kind: 'message', text: 'Check dispatch time.' })
+      const stale = receipt(note).resumeVersion
+      assert.match(stale, /^[a-f0-9]{64}$/)
+      assert.deepEqual(queue().next, [note])
+      await pause(packing, false, 1)
+      await until(() => p.messages.length === 5 && idle(), 'the box size')
+      const second = p.messages[0]
+      assert.deepEqual(
+        [second.resume, second.from, second.to, second.text],
+        [task, packing, shipping, answer],
+      )
+      const ids = [first.id, second.id]
+      assert.deepEqual(queue().next, ids)
+      assert.match(receipt(note).resumeVersion, /^[a-f0-9]{64}$/)
+      assert.notEqual(receipt(note).resumeVersion, stale)
+      await assert.rejects(
+        act('resumeRecipient', { worker: shipping, id: note, expectedVersion: stale }),
+        /changed/,
+      )
+      assert.equal(p.workers[0].queuePaused, true)
+      await act('withdrawMessage', { id: note, expectedVersion: receipt(note).withdrawalVersion })
+      const reviewed = { tasks: [task], messages: ids, deferred: [], next: ids }
+      assert.deepEqual(queue(), reviewed)
+      assert.equal(savedProject().workers[0].resumeQueue, undefined)
+      p = await restart()
+      assert.deepEqual(queue(), reviewed)
+      assert.equal(turns.length, 3)
+      assert.equal(requests.length, 4)
+      const current = {
+        key: id(),
+        worker: shipping,
+        id: second.id,
+        expectedVersion: receipt(second.id).resumeVersion,
+      }
+      assert.match(current.expectedVersion, /^[a-f0-9]{64}$/)
+      assert.equal(await act('resumeRecipient', current), shipping)
+      await until(() => p.tasks[0].status === 'completed' && idle(), 'one batch to finish')
+      await pause(shipping, true, 2)
+      assert.equal(await act('resumeRecipient', current), shipping)
+      assert.equal(p.workers[0].queuePaused, true)
+      await disconnect()
+      const saved = savedProject()
+      assert.deepEqual(
+        saved.tasks.map((t) => t.id),
+        [task],
+      )
+      assert.equal(saved.tasks[0].result, '4 boxes.')
+      assert.equal(saved.tasks[0].attempts.length, 2)
+      const [initial, resumed] = saved.tasks[0].attempts
+      assert.deepEqual(resumed.deliveries, ids)
+      const [original, packer, counter] = saved.workers
+      const ask = (reply) => saved.messages.find((m) => m.id === reply.replyTo)
+      assert.deepEqual(turns, [
+        [original.codex, initial.turn],
+        [counter.codex, ask(first).attempts[0].turn],
+        [packer.codex, ask(second).attempts[0].turn],
+        [original.codex, resumed.turn],
+      ])
+      assert.equal(requests.length, 5)
+      assert.equal(activeMarker(requests[4].input).attempt, resumed.id)
+      const prompt = userText(requests[4].input).join('\n')
+      assert.ok(!prompt.includes('Check dispatch time.'))
+      const replies = saved.messages.filter((m) => m.resume === task).reverse()
+      assert.deepEqual(
+        replies.map((m) => m.id),
+        ids,
+      )
+      for (const reply of replies) {
+        assert.equal(reply.attempt, resumed.id)
+        assert.ok(reply.receivedAt)
+        assert.equal(prompt.split(reply.id).length - 1, 1)
+        assert.equal(prompt.split(reply.text).length - 1, 1)
+      }
+    } finally {
+      await close()
     }
   },
 )

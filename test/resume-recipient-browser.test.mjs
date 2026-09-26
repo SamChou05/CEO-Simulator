@@ -216,3 +216,74 @@ test('blocked deliveries, stale snapshots and unsent drafts never enable resume'
   assert.deepEqual(await page.evaluate(() => window.events), [{ kind: 'thread', id: web.id }])
   assert.deepEqual(errors, [])
 })
+
+test('Review queue inspects the paused recipient’s work without resuming or switching agents', async (t) => {
+  const ui = await detailsPage(t)
+  if (!ui) return
+  const { page, errors } = ui
+  await page.setViewportSize({ width: 320, height: 660 })
+  await page.locator('.shade').evaluate((el) => (el.className = 'shade panel-message'))
+  const { p, api, web, direct, reply, question } = fixture()
+  const deferred = { ...direct, id: 'later', at: 6, defer: true, text: 'Deferred findings' }
+  delete deferred.resumeVersion
+  const other = { ...direct, id: 'unrelated', at: 7, from: web.id, to: api.id, text: 'Other agent only' }
+  p.messages.unshift(other, deferred)
+  const [task] = p.tasks
+  const waiting = { ...task, id: 'after', title: 'Review contrast', status: 'waiting', deps: [task.id] }
+  p.tasks.push(waiting, { ...task, id: 'unrelated-task', worker: api.id, title: 'Other agent task' })
+  api.resumeQueue = { tasks: ['unrelated-task'], messages: [other.id], deferred: [] }
+  web.resumeQueue = {
+    tasks: [task.id, waiting.id],
+    messages: [direct.id, reply.id],
+    deferred: [deferred.id],
+    next: [direct.id],
+  }
+  const show = (id = question.id) => page.evaluate((args) => window.show(args), [p, { kind: 'message', id }])
+  const events = () => page.evaluate(() => window.events.splice(0))
+  await show()
+  assert.ok(await resume(page).isEnabled())
+  const summary = page.locator('summary').filter({ hasText: 'Review queue' })
+  const review = page.locator('details').filter({ has: summary })
+  const body = page.locator('.rd-body')
+  assert.match(
+    await body.innerText(),
+    /Sky \(web\).*2 messages · 2 tasks · 1 deferred.*Another message may arrive first.*Deferred findings may attach/s,
+  )
+  await summary.press('Enter')
+  assert.doesNotMatch(await review.textContent(), /Other agent|Inspect migration|Deferred findings/)
+  assert.equal(await review.getByText(/May arrive next/).count(), 1)
+  assert.ok(await body.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+  assert.deepEqual(await events(), [])
+  const follow = async (label, kind, id) => {
+    await review.getByRole('button', { name: label }).press('Enter')
+    assert.deepEqual(await events(), [{ kind, id }])
+  }
+  await follow(/Open receipt 1.*May arrive next/, 'message', direct.id)
+  await follow(/Open receipt 2.*Reply/, 'message', reply.id)
+  await follow(/Review contrast/, 'task', waiting.id)
+  await follow(/Open receipt 3.*Deferred/, 'message', deferred.id)
+  // An active recipient has no projected first candidate.
+  web.run = { key: 'busy', turn: 'active' }
+  delete web.resumeQueue.next
+  direct.resumeVersion = 'c'.repeat(64)
+  await show(direct.id)
+  assert.ok(await resume(page).isEnabled())
+  assert.match(await body.innerText(), /active turn may receive/)
+  assert.match(await review.textContent(), /This receipt · Message from Sky \(api\)/)
+  assert.equal(await review.locator('button').filter({ hasText: 'Open receipt 1' }).count(), 0)
+  assert.doesNotMatch(await body.textContent(), /May arrive next|Another message may arrive first/)
+  // A projected ID must never open another Sky's task.
+  web.resumeQueue.tasks.push('unrelated-task')
+  await show(direct.id)
+  assert.equal(await summary.count(), 0)
+  await page.getByText(/Queue details are unavailable/).waitFor()
+  web.resumeQueue.tasks.pop()
+  await show(direct.id)
+  assert.equal(await summary.count(), 1)
+  p.activityStale = true
+  await show(direct.id)
+  assert.equal(await summary.count(), 0)
+  assert.equal(await resume(page).count(), 0)
+  assert.deepEqual(await events(), [])
+  assert.deepEqual(errors, [])
+})
