@@ -188,7 +188,8 @@ export function turnContext(p, w, t, deferred, availableSlots, splitBrief = fals
   const delivery = !t && w.run?.delivery && p.messages.find((m) => m.id === w.run.delivery)
   const peerQuestion = delivery?.kind === 'question' && delivery.from && !delivery.missionQuestion
   const shared = 'Shared brief: ' + JSON.stringify(brief(p, required))
-  const before = [
+  const instructions = w.instructions && 'Instructions for this worker: ' + w.instructions
+  const identity = [
     planning &&
       'Draft a mission for developer review. This is a read-only planning turn. Do not modify files, act externally, send messages or delegate. The only allowed Relay tool is relay_team. Return only the requested JSON with one to twelve concrete stages, exact active worker IDs, success criteria and acyclic prerequisites. Use codeDeps only for prerequisites requiring committed code. The receiveDelegation setting only limits automatic delegation. You may propose any active worker for developer review. No work starts until the developer approves.',
     planning &&
@@ -199,7 +200,8 @@ export function turnContext(p, w, t, deferred, availableSlots, splitBrief = fals
       w.role +
       (canDelegate ? ' (lead, can delegate scoped tasks to named teammates)' : ''),
     isChildReview(p, t) && 'Review delegated results. Delegation is disabled for this assignment.',
-    w.instructions && 'Instructions for this worker: ' + w.instructions,
+  ]
+  const before = [
     workerGoalContext(w),
     planning
       ? 'Inspect only the ' + locationOf(p, w) + '.'
@@ -285,15 +287,24 @@ export function turnContext(p, w, t, deferred, availableSlots, splitBrief = fals
   // A file scope keeps the changing assignment in the roster even for one
   // worker. Ordinary unscoped solo turns can reuse the entire inline body.
   const scopedSolo = roster.length === 1 && typeof t?.files === 'string' && t.files.trim().length > 0
-  const render = (line) => [...before, line, ...after].filter(Boolean).join('\n')
-  if (splitBrief && (roster.length > 1 || scopedSolo) && Buffer.byteLength(shared) >= bytesPerPart) {
-    return {
-      body: render('Shared brief: use the current relayBrief group.'),
-      shared,
-      inline: () => render(shared),
-    }
+  const eligible = splitBrief && (roster.length > 1 || scopedSolo)
+  const splitShared = eligible && Buffer.byteLength(shared) >= bytesPerPart
+  const splitInstructions = eligible && instructions && Buffer.byteLength(instructions) >= bytesPerPart
+  const render = (workerLine, briefLine) =>
+    [...identity, workerLine, ...before, briefLine, ...after].filter(Boolean).join('\n')
+  if (!splitShared && !splitInstructions) return render(instructions, shared)
+
+  const briefLine = splitShared ? 'Shared brief: use the current relayBrief group.' : shared
+  const workerLine = splitInstructions
+    ? 'Instructions for this worker: use the current relayInstructions group.'
+    : instructions
+  return {
+    body: render(workerLine, briefLine),
+    shared: splitShared ? shared : undefined,
+    workerInstructions: splitInstructions ? instructions : undefined,
+    inlineInstructions: () => render(instructions, briefLine),
+    inline: () => render(instructions, shared),
   }
-  return render(shared)
 }
 
 // Keep the active marker bounded. The versioned team context and relay_team
@@ -334,10 +345,16 @@ export function prepareTurn(p, w, t, deferred, instructions, version) {
     deferredEntries(p, deferred, version),
     evidenceEntries(turnEvidence(p, t, deferred), version),
     results.entries,
-    split && {
-      entries: contextEntries(instructions.shared, 'application', 'relayBrief', version),
-      inline: () => body(instructions.inline()),
-    },
+    split &&
+      instructions.shared && {
+        entries: contextEntries(instructions.shared, 'application', 'relayBrief', version),
+        inline: () => body(instructions.inline()),
+      },
+    split &&
+      instructions.workerInstructions && {
+        entries: contextEntries(instructions.workerInstructions, 'application', 'relayInstructions', version),
+        inline: () => body(instructions.inlineInstructions()),
+      },
   )
   return {
     additionalContext: entries,

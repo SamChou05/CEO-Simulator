@@ -17,7 +17,7 @@ export function contextEntries(
   prefix = kind === 'untrusted' ? 'relayDeferred' : 'relay',
   version = 0,
 ) {
-  const application = kind === 'application' && (prefix === 'relay' || prefix === 'relayBrief')
+  const application = kind === 'application' && ['relay', 'relayBrief', 'relayInstructions'].includes(prefix)
   const reference =
     kind === 'untrusted' && ['relayDeferred', 'relayEvidence', 'relayResults'].includes(prefix)
   if (typeof text !== 'string' || (!application && !reference))
@@ -53,9 +53,10 @@ function group(entries) {
   return keys.length ? { id: keys[0].slice(0, -'p000'.length), parts: keys.length } : null
 }
 
-export function activeEntries(current, body, deferred, evidence, results, shared) {
+export function activeEntries(current, body, deferred, evidence, results, shared, instructions) {
   const groups = {
     relayBody: group(body),
+    ...(instructions && { relayInstructions: group(instructions.entries) }),
     ...(shared && { relayBrief: group(shared.entries) }),
     relayDeferred: group(deferred),
     relayEvidence: group(evidence),
@@ -71,16 +72,22 @@ export function activeEntries(current, body, deferred, evidence, results, shared
   const entries = {
     relayActive: { kind: 'application', value },
     ...body,
+    ...instructions?.entries,
     ...shared?.entries,
     ...deferred,
     ...evidence,
     ...results,
   }
-  // An extra source or reference must not reject a previously valid turn.
-  if (shared && (Buffer.byteLength(value) > bytesPerPart || Object.keys(entries).length > maxEntries))
-    return activeEntries(current, shared.inline(), deferred, evidence, results)
-  if (Buffer.byteLength(value) > bytesPerPart)
-    throw new Error('Relay assignment identifiers are too long for the active context marker.')
-  if (Object.keys(entries).length > maxEntries) throw new Error(tooLarge)
+  // Retry the previous brief-only layout first, then the original inline
+  // layout. Build the larger bodies only if the selected groups do not fit.
+  const markerTooLong = Buffer.byteLength(value) > bytesPerPart
+  if (markerTooLong || Object.keys(entries).length > maxEntries) {
+    if (instructions)
+      return activeEntries(current, instructions.inline(), deferred, evidence, results, shared)
+    if (shared) return activeEntries(current, shared.inline(), deferred, evidence, results)
+    if (markerTooLong)
+      throw new Error('Relay assignment identifiers are too long for the active context marker.')
+    throw new Error(tooLarge)
+  }
   return entries
 }
