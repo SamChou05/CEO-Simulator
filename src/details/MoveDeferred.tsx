@@ -1,6 +1,11 @@
 import { useId, useMemo, useState } from 'react'
 import { previewDeferred } from '../../server/deferred-context.mjs'
-import { deferredQueue } from '../../server/deferred-messages.mjs'
+import {
+  deferredQueue,
+  matchesDeferredChoice,
+  selectDeferred,
+  validDeferredSelection,
+} from '../../server/deferred-messages.mjs'
 import { timestamp } from '../../server/attempt-evidence.mjs'
 import { deliveryLabel, priorReceipt } from '../messageDelivery'
 import { unique } from '../records'
@@ -77,7 +82,8 @@ function Queue({
   name,
   to,
   choice,
-}: Pick<Props, 'name' | 'to' | 'choice'> & { rows: readonly Entry[] }) {
+  taskPreview,
+}: Pick<Props, 'name' | 'to' | 'choice'> & { rows: readonly Entry[]; taskPreview?: boolean }) {
   const selected = Array.isArray(choice?.filter) ? choice.filter : undefined
   const ids = rows.map((row) => row.id)
   const [expanded, setExpanded] = useState(false)
@@ -105,8 +111,9 @@ function Queue({
           tabIndex={0}
         >
           <p className="rd-muted">
-            By default, the next task to start or resume gets these messages as untrusted references. The
-            queue can change.
+            {taskPreview
+              ? 'Untrusted references in delivery order. The queue can change before this task starts.'
+              : 'By default, the next task to start or resume gets these messages as untrusted references. The queue can change.'}
           </p>
           {rows.map(({ id, kind, from, text, files, remaining, separateCheckout }, index) => (
             <article key={id} className="rd-stack rd-tight">
@@ -158,6 +165,57 @@ function Queue({
         </section>
       )}
     </details>
+  )
+}
+
+// Unlike a move review, a saved task must never render the excluded rows,
+// even inside a collapsed preview. Match the dispatch and reservation checks.
+export function TaskDeferred({ task, to }: Pick<Props, 'task' | 'to'>) {
+  const { p } = usePanel()
+  const note = task.moveNote
+  const rows = previewDeferred(p, to.id, task)
+  if (!rows) return <p className="rd-warn">Queued messages unverified. Wait for a fresh project snapshot.</p>
+
+  // A peer answer can resume its own assignment outside the ordinary task
+  // path. Resume also retries failed answers and unfinished questions.
+  const peerPending = p.messages.some(
+    (m) =>
+      !m.dismissed &&
+      ((m.resume === task.id && m.to === to.id && m.state === 'sent') ||
+        (m.kind === 'question' && m.from === to.id && m.task === task.id && m.state !== 'acted')),
+  )
+  if (peerPending)
+    return <p className="rd-muted">Queued messages not previewed while a peer reply is pending.</p>
+
+  const selected = note?.onlyDeferred
+  const invalid = (
+    <p className="rd-warn">Queued message selection unverified. Check the reassignment options.</p>
+  )
+  if (selected !== undefined && !validDeferredSelection(selected)) return invalid
+  const { deferred, skippedDeferred } = selectDeferred(rows, note)
+  const ids = deferred.map((row: Entry) => row.id)
+  if (!matchesDeferredChoice(note, skippedDeferred, ids)) return invalid
+  if (note?.skipDeferred)
+    return <p className="rd-muted">This attempt skips queued messages, including later arrivals.</p>
+  if (!deferred.length)
+    return (
+      <p className="rd-muted">
+        {selected
+          ? 'None of the selected queued messages are currently eligible.'
+          : 'No queued messages are currently eligible.'}
+      </p>
+    )
+
+  return (
+    <>
+      {selected && (
+        <p className="rd-muted">
+          Eligible now · {deferred.length} of {selected.length} selected. Later arrivals are excluded from
+          this attempt.
+        </p>
+      )}
+      <Queue rows={deferred} to={to} name={to.name} taskPreview />
+    </>
   )
 }
 

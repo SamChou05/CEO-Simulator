@@ -147,6 +147,8 @@ In a conversation, use **New task from reply** on a completed answer. Select tex
 
 To pass a finished result between local projects, open a completed task and choose **Send to another project**. Select the passage to share, choose an existing agent in another checkout, write the goal and expected result, then review the destination and exact text. The destination gets a queued assignment under its own permissions, limits and review settings. Relay sends only the selected text as an untrusted reference alongside your new instructions. The receiving thread can retain or repeat that text. Check it for sensitive information.
 
+During review, expand **Destination context** to check the receiving project’s brief, recent decision versions and the number of deferred messages ready for a new assignment. Once opened, this review stays in effect even if you collapse it. A change to that guidance or the eligible message list before assignment requires another review. Your draft stays available. The actual inputs can still change while the assignment waits in the destination queue.
+
 Changes to the destination agent’s settings before you submit require a new review. At dispatch the assigned agent uses its current settings. Follow the links on either task to check progress. The excerpt and recipient stay fixed. To send a different excerpt or choose a different agent, start again from the original task. A second assignment for the same result and recipient requires explicit review, even after cancellation. This action shares no files, grants no access to the other checkout and creates no dependency. It requires a recorded completed Codex turn. Demo tasks and planning proposals are excluded.
 
 When a response is lost, retry an unchanged submission from the same form. Relay reuses its request ID. A chat retry keeps the original target turn and action, including across tabs. Editing the draft starts a new request.
@@ -389,6 +391,8 @@ For an ordinary dependency, task completion and any requested review release the
 ## Coordination and recovery
 
 ### Move an assignment between agents
+
+Open **Preview task inputs** on a queued, waiting, failed or interrupted task to see its current shared guidance, prerequisite excerpts and eligible queued findings. This read-only preview follows the saved choices for the next attempt, including excluded reports. A pending peer reply can take a different path, so Relay withholds the queued findings preview in that case. New information and other assignments can change what reaches the agent before work starts.
 
 Open a task and choose **Reassign**. When the account or checkout changes, review the source and destination before choosing **Reassign task**. Inspect earlier attempts for commands that may have completed. If a destination is offline, its queue waits. Relay never silently picks a different account.
 

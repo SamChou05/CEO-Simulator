@@ -14,7 +14,7 @@ export type ReportPicker = {
   disabled: boolean
   change: (ids: string[]) => void
 }
-type Props = { task: Task; deps: string[]; picker?: ReportPicker }
+type Props = { task: Task; deps: string[]; picker?: ReportPicker; readOnlyOmitted?: string[] }
 
 // Each omitted ID is scoped to this assignment, recipient and source attempt.
 // Invalidating an omission must never silently turn it back into an inclusion.
@@ -94,7 +94,7 @@ function Reports(props: Props) {
     )
   const picker = props.picker
   if (picker?.stale) return <p className="rd-warn">Review result sharing before continuing.</p>
-  const omitted = picker?.omitted ?? []
+  const omitted = picker?.omitted ?? props.readOnlyOmitted ?? []
   const future = new Set(
     picker
       ? rows
@@ -152,7 +152,9 @@ function Reports(props: Props) {
                       : 'Title only'
                     : 'No accepted result'}
               {final && report?.truncated && ' · Showing end only'}
-              {picker && props.task.codeDeps?.includes(dep.id) && ' · Code required'}
+              {(picker || props.readOnlyOmitted) &&
+                props.task.codeDeps?.includes(dep.id) &&
+                ' · Code required'}
             </strong>
             {picker && (dep.status === 'completed' || pending) && (
               <label className="rd-check">
@@ -197,10 +199,12 @@ function Reports(props: Props) {
 
 export function MoveReports(props: Props) {
   const [expanded, setExpanded] = useState(false)
+  const excluded = props.readOnlyOmitted
+  const count = excluded && props.deps.filter((id) => excluded.includes(id)).length
   return (
     <details className="rd-move-reports" onToggle={(event) => setExpanded(event.currentTarget.open)}>
       <summary>
-        Preview prerequisite results ({props.deps.length})
+        Preview prerequisite results ({props.deps.length}){!!count && ' · ' + count + ' omitted'}
         {props.picker &&
           !props.picker.stale &&
           (props.picker.omitted.length

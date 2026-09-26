@@ -1,10 +1,12 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { ArrowRight, CheckCircle2, ExternalLink, Send } from 'lucide-react'
+import { resultContext } from '../../server/result-context.mjs'
 import { taskEvidence } from '../../server/evidence.mjs'
 import { digest, replyDigest } from '../digest'
 import { statuses } from '../model'
 import { OwnerSettings } from '../missions/OwnerReview'
 import type { Project, Worker } from '../types'
+import { DestinationContext } from './DestinationContext'
 import { Head } from './Panel'
 import { originalOffset } from './ReplyReference'
 import { usePanel } from './context'
@@ -21,6 +23,7 @@ type Address = {
   checkout: string
 }
 type Review = {
+  context?: string
   binding: string
   expectedOwner: string
   from: Address
@@ -72,6 +75,7 @@ async function prepare(reviewed: Review) {
     start,
     end,
   }
+  const expectedContext = reviewed.context ? await digest(reviewed.context) : undefined
   const destination = target.project
   const to = target.worker
   // Match the server's ordered receipt hash even if the transport key changes.
@@ -85,10 +89,25 @@ async function prepare(reviewed: Review) {
       review,
       prior,
       expectedOwner,
+      ...(expectedContext ? [expectedContext] : []),
     ]),
   )
   const intent = pendingIntent(hash) ?? crypto.randomUUID()
-  return { hash, payload: { intent, source, destination, to, title, expected, review, prior, expectedOwner } }
+  return {
+    hash,
+    payload: {
+      intent,
+      source,
+      destination,
+      to,
+      title,
+      expected,
+      review,
+      prior,
+      expectedOwner,
+      ...(expectedContext && { expectedContext }),
+    },
+  }
 }
 
 function address(project: Project, agent: Worker, cwd?: string): Address {
@@ -194,6 +213,7 @@ export function SendResult() {
   const [sending, setSending] = useState(false)
   const [uncertain, setUncertain] = useState(false)
   const [rejectedOwner, rejectOwner] = useState<string>()
+  const [rejectedContext, rejectContext] = useState<{ project: string; worker: string; context: string }>()
   const lock = useRef(false)
   const live = useRef(true)
   const staleSource = excerpt && (!source || excerpt.original !== original || excerpt.identity !== identity)
@@ -206,7 +226,16 @@ export function SendResult() {
     previous.map((item) => [item.id, item.status, item.title]),
   ])
   const changed = staleSource || (confirmation && confirmation.binding !== binding)
+  const reviewing = !!confirmation
+  const context = target && agent && (reviewing || rejectedContext) ? resultContext(target, agent) : null
+  const serialized = context ? JSON.stringify(context) : undefined
+  const contextRejected =
+    rejectedContext?.project === destination &&
+    rejectedContext.worker === to &&
+    (!serialized || rejectedContext.context === serialized)
+  const contextChanged = confirmation?.context !== undefined && confirmation.context !== serialized
   const complete = !!(
+    !contextRejected &&
     source &&
     !staleSource &&
     excerpt &&
@@ -230,8 +259,8 @@ export function SendResult() {
   useLayoutEffect(() => {
     if (foreground === false) return
     body.current?.scrollTo(0, 0)
-    if (confirmation || receipt || error) body.current?.focus()
-  }, [confirmation, receipt, foreground, error])
+    if (reviewing || receipt || error) body.current?.focus()
+  }, [reviewing, receipt, foreground, error])
 
   function back(message = '') {
     confirm(undefined)
@@ -262,6 +291,7 @@ export function SendResult() {
   // same assignment version. A receipt may arrive over SSE before HTTP settles.
   useLayoutEffect(() => {
     if (receipt) return
+    if (rejectedContext && !contextRejected) rejectContext(undefined)
     if (rejectedOwner && expectedOwner !== rejectedOwner) rejectOwner(undefined)
     if ((uncertain || sending) && confirmation && request) {
       const matches = projects.flatMap((project) =>
@@ -284,6 +314,9 @@ export function SendResult() {
         return finish(confirmation, request, match.task.id)
     }
     if (sending) return
+    // A lost response can still be recovered by replaying the exact submitted request.
+    if (contextChanged && !uncertain && !changed)
+      return back('Destination context changed. Review the assignment again.')
     if (changed || (destination && !target) || (to && !agent)) {
       if (request) forget(request)
       if (staleSource) select(undefined)
@@ -354,8 +387,17 @@ export function SendResult() {
     })
   }
 
+  function inspectContext() {
+    if (!confirmation || confirmation.context || lock.current || uncertain) return
+    if (!serialized) return back('Destination context is unavailable. Refresh Relay and review again.')
+    // Invalidate the unbound packet synchronously, before the digest is ready.
+    setRequest(undefined)
+    confirm({ ...confirmation, context: serialized })
+  }
+
+  const canAssign = complete && !sending && !changed && (!contextChanged || uncertain) && foreground !== false
   async function assign() {
-    if (lock.current || !confirmation || !request || !complete || changed || foreground === false) return
+    if (lock.current || !confirmation || !request || !canAssign) return
     lock.current = true
     setSending(true)
     setError('')
@@ -374,7 +416,16 @@ export function SendResult() {
     } catch (e) {
       if (live.current && lock.current) {
         const message = e instanceof Error ? e.message : 'Could not confirm the assignment.'
-        if (message.startsWith('Destination agent settings changed.')) {
+        if (message.startsWith('Destination context changed') && confirmation.context) {
+          forget(request)
+          // A replay can have a newer snapshot than the rejected operation.
+          rejectContext({
+            project: confirmation.target.project,
+            worker: confirmation.target.worker,
+            context: confirmation.context,
+          })
+          back(message)
+        } else if (message.startsWith('Destination agent settings changed.')) {
           // A stale review was definitively rejected, even if SSE is late.
           forget(request)
           rejectOwner(confirmation.expectedOwner)
@@ -466,6 +517,14 @@ export function SendResult() {
                   <p className="rd-muted">Queued tasks use the settings in effect when they start.</p>
                 </section>
               )}
+              {!sending && !uncertain && !changed && !contextChanged && (
+                <DestinationContext
+                  context={context}
+                  inspected={!!confirmation.context}
+                  onInspect={inspectContext}
+                />
+              )}
+              {uncertain && <p className="rd-muted">Retry uses the original assignment and review.</p>}
               <Passage value={confirmation.excerpt} />
               <p className="rd-muted">
                 The destination thread receives this excerpt as an untrusted reference alongside your goal and
@@ -655,11 +714,7 @@ export function SendResult() {
                 Edit
               </button>
               <span className="rd-fill" />
-              <button
-                className="rd-primary"
-                disabled={!request || sending || !!changed || !complete}
-                onClick={assign}
-              >
+              <button className="rd-primary" disabled={!request || !canAssign} onClick={assign}>
                 {sending
                   ? 'Assigning…'
                   : uncertain

@@ -15,6 +15,7 @@ const goal = 'Update the client expiry hint'
 const expected = 'Show the time left in minutes'
 const prefix = 'PRIVATE preface 🔒\r\n'
 const excerpt = 'Sessions last 15 minutes ⏱️'
+const decision = 'Use UTC for expiry checks'
 const result = prefix + excerpt + '\r\nPRIVATE appendix'
 
 // Repeat names and all local IDs. The intended recipient is the second agent
@@ -31,6 +32,17 @@ function seed(app) {
       if (id === 'client') {
         ari.cwd = join(app.home, 'client-worktree')
         mkdirSync(ari.cwd)
+        p.notes.push({ id: 'expiry', decision: true, revision: 2, text: decision, at: 1 })
+        p.messages.push({
+          id: 'later',
+          from: 'cal',
+          to: 'ari',
+          kind: 'message',
+          state: 'sent',
+          text: 'Deferred design note',
+          defer: true,
+          at: 2,
+        })
       }
       p.workers.push({ id: 'cal', name: 'Cal', role: 'Designer', skin: 1, chat: [] }, ari)
       const task = newTask(p, ari, { key: 'job', title: id === 'api' ? title : 'Previous work' })
@@ -162,6 +174,16 @@ test('result stays bound to one recipient across tabs and restart', { timeout: 6
   for (const tab of [page, stale]) tab.on('pageerror', (e) => errors.push(e.message))
   await Promise.all([page, stale].map((tab) => review(tab, url, before)))
 
+  // Inspect only in the sending tab. Closing the preview keeps that review binding.
+  const summary = dialog(page).getByText('Destination context', { exact: true })
+  await summary.click()
+  const preview = dialog(page).getByRole('region', { name: 'Destination context' })
+  for (const text of ['Brief v1', 'Decision · v2', decision, '1 deferred message ready'])
+    await preview.getByText(text, { exact: true }).waitFor()
+  assert.doesNotMatch(await preview.innerText(), /Deferred design note/)
+  await summary.click()
+  await preview.waitFor({ state: 'hidden' })
+
   // Hold only the second tab's POST. Both confirmations were reviewed against
   // the same empty history and both go through Relay's actual HTTP handler.
   const release = Promise.withResolvers()
@@ -179,6 +201,14 @@ test('result stays bound to one recipient across tabs and restart', { timeout: 6
     button(page, 'Assign task').click(),
   ])
   const payload = response.request().postDataJSON()
+  assert.equal(Object.hasOwn(held.postDataJSON(), 'expectedContext'), false)
+  const reviewed = {
+    receipt: { revision: 1, decisions: [{ id: 'expiry', revision: 2 }] },
+    brief: { ...before.client.brief, decisions: [decision] },
+    messages: ['later'],
+  }
+  assert.equal(payload.expectedContext, createHash('sha256').update(JSON.stringify(reviewed)).digest('hex'))
+  assert.doesNotMatch(JSON.stringify(payload), /Use UTC|Deferred design note|later/)
   assert.notEqual(held.postDataJSON().intent, payload.intent)
   assert.deepEqual(held.postDataJSON().prior, [])
   assert.equal(response.status(), 200)
@@ -252,6 +282,22 @@ test('result stays bound to one recipient across tabs and restart', { timeout: 6
     return client.workers.find((w) => w.id === 'ari').missionVersion
   }
   assert.equal(payload.expectedOwner, await owner())
+  // Reusing the intent without its review cannot recover the receipt.
+  const stripped = await post({ ...payload, expectedContext: undefined })
+  assert.equal(stripped.status(), 400)
+  assert.match((await stripped.json()).error, /no longer matches the original assignment/)
+  const updated = await post({
+    type: 'brief',
+    project: 'client',
+    expectedRevision: 1,
+    ...before.client.brief,
+    constraints: 'Keep expiry hints accessible',
+  })
+  assert.equal(updated.status(), 200)
+  const repeat = { ...payload, intent: randomUUID(), prior: [receipt.task] }
+  const outdated = await post(repeat)
+  assert.equal(outdated.status(), 400)
+  assert.match((await outdated.json()).error, /Destination context changed/)
   const changed = await post({
     type: 'workerGoal',
     project: 'client',
@@ -263,8 +309,10 @@ test('result stays bound to one recipient across tabs and restart', { timeout: 6
   assert.notEqual(payload.expectedOwner, await owner())
   const exact = await post(payload)
   assert.deepEqual(await exact.json(), { result: receipt })
-  const repeat = { ...payload, intent: randomUUID(), prior: [receipt.task] }
-  for (const stale of [repeat, { ...repeat, expectedOwner: undefined }]) {
+  const missingOwner = await post({ ...repeat, expectedOwner: undefined })
+  assert.equal(missingOwner.status(), 400)
+  assert.match((await missingOwner.json()).error, /Invalid result handoff/)
+  for (const stale of [repeat, { ...repeat, expectedOwner: undefined, expectedContext: undefined }]) {
     const rejected = await post(stale)
     assert.equal(rejected.status(), 400)
     assert.match((await rejected.json()).error, /Destination agent settings changed/)

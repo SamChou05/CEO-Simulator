@@ -38,6 +38,7 @@ import { unique } from '../records'
 import { gateAction, workGate } from '../attention/workGate.mjs'
 import { usePanel } from './context'
 import { Rich, Head, Block, Missing } from './Panel'
+import { TaskInputs } from './TaskInputs'
 import { TaskPath } from './TaskPath'
 import { TaskForm } from './TaskForm'
 import { CommitFiles, type CommitChoice } from './MoveCheckout'
@@ -497,6 +498,7 @@ export function TaskPanel() {
         {t.context && <Block label="Context" text={t.context} />}
         {t.expected && <Block label="Expected result" text={t.expected} />}
         <PendingRevision task={t} />
+        {!moving && !cancel && <TaskInputs key={t.id} task={t} />}
         <PendingContinuationNote task={t} reviewGuidance={!moving && !cancel} />
         {t.review && <span className="rd-muted">Requires your review before dependent tasks can start.</span>}
         {t.files && <Block label="File scope" text={t.files} />}
