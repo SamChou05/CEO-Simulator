@@ -392,3 +392,64 @@ test('Overview points to task queue review only for a current paused assignment'
     assert.match(rows(p)[0].detail, /^Open Nova to resume/)
   }
 })
+
+test('same-title queue signals use the stored agent order, including tasks claimed by Inbox', () => {
+  const title = 'Check release'
+  const first = task('z', 'queued', { title, at: 50 })
+  const second = task('a', 'queued', { title, at: 10 })
+  const claimed = task('middle', 'queued')
+  const peer = task('peer-task', 'queued', { worker: 'peer', title })
+  const waiting = task('wait', 'waiting')
+  const p = project([first, peer, task('done', 'completed', { title }), claimed, waiting, second])
+  p.workers.forEach((w) => {
+    w.queuePaused = true
+  })
+  p.issues.push({ id: 'open', task: claimed.id, worker: 'w', kind: 'permission' })
+  const other = { ...project([task('z', 'queued', { title })]), id: 'other', paused: true }
+  const before = structuredClone(p)
+  const signals = workSignals([p, other], now)
+  const local = signals.filter((s) => s.project === p)
+  assert.equal(local.find((s) => s.panel.id === first.id).title, 'Queue position 1 of 3 · Check release')
+  assert.equal(local.find((s) => s.panel.id === second.id).title, 'Queue position 3 of 3 · Check release')
+  assert.equal(local.find((s) => s.panel.id === peer.id).title, title)
+  assert.equal(local.find((s) => s.panel.id === waiting.id).title, waiting.title)
+  assert.equal(signals.find((s) => s.project === other).title, title)
+  assert.deepEqual(p, before)
+  p.tasks = [claimed, second, first]
+  const reordered = rows(p)
+  assert.deepEqual(
+    reordered.map((s) => [s.panel.id, s.title]),
+    [
+      ['a', 'Queue position 2 of 3 · Check release'],
+      ['z', 'Queue position 3 of 3 · Check release'],
+    ],
+  )
+  assert.equal(reordered[0].key, local.find((s) => s.panel.id === second.id).key)
+  first.status = 'completed'
+  assert.equal(rows(p)[0].title, title)
+})
+
+test('waiting twins have distinct task hints without queue positions or changed prerequisite links', () => {
+  const title = 'Publish'
+  const wait = (id) => task(id, 'waiting', { title, deps: ['blocker'] })
+  const p = project([task('blocker', 'working'), wait('abcdefgh-one'), wait('abcdefgh-two')])
+  const signals = rows(p)
+  assert.equal(signals.length, 2)
+  assert.equal(new Set(signals.map((s) => s.title)).size, 2)
+  for (const signal of signals) {
+    assert.match(signal.title, /^Waiting #.+ · Publish$/)
+    assert.doesNotMatch(signal.title, /position/i)
+    assert.equal(signal.label, 'Waiting on work')
+    assert.deepEqual(signal.secondary.panel, { kind: 'task', id: 'blocker' })
+  }
+  p.tasks.pop()
+  assert.equal(rows(p)[0].title, title)
+  p.tasks.push(task('ready', 'queued', { title }))
+  p.paused = true
+  assert.deepEqual(
+    rows(p)
+      .map((s) => s.title)
+      .sort(),
+    ['Publish', 'Waiting · Publish'],
+  )
+})

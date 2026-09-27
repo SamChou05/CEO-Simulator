@@ -1,4 +1,4 @@
-import { taskQueueReview } from '../taskQueue.mjs'
+import { queueHints, taskQueueReview } from '../taskQueue.mjs'
 import { accountWaits } from './accountWaits.mjs'
 import { attentionSignals } from '../attention/signals.mjs'
 import { delegatedWait } from '../attention/delegatedWait.mjs'
@@ -226,6 +226,7 @@ export function workSignals(projects, now, snapshot) {
     const claimedMessages = new Set(open.flatMap((i) => [i.message, ...(i.deliveries ?? [])]))
     const decisions = new Set(open.map((i) => i.id))
     const tasks = new Map(project.tasks.map((t) => [t.id, t]))
+    const hints = queueHints(project.tasks)
     // A local command locks its checkout. A later verification reserves a
     // turn slot only for the assignment whose evidence is being checked.
     const checkouts = new Map(project.workers.map((w) => [w.id, w.cwd || project.cwd]))
@@ -371,7 +372,7 @@ export function workSignals(projects, now, snapshot) {
       const signal = {
         project,
         worker,
-        title,
+        title: hints.has(task) ? hints.get(task) + ' · ' + title : title,
         ...reason,
         panel: { kind: 'task', id },
         key: JSON.stringify([project.id, 'task', id]),

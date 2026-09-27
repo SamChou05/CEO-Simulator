@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { chromium } from 'playwright'
+import { presentProject } from '../server/workspace-tools.mjs'
 import { makeProject } from '../server/store.mjs'
 import { workspaceBundle } from './helpers/workspace-bundle.mjs'
 
@@ -53,7 +54,7 @@ function project(name) {
   return p
 }
 
-test('Overview keeps the queued task primary and opens its paused reply without resuming', async (t) => {
+async function overview(t, projects, width = 390) {
   let browser
   try {
     browser = await chromium.launch()
@@ -63,11 +64,9 @@ test('Overview keeps the queued task primary and opens its paused reply without 
   }
   t.after(() => browser.close())
   const output = await workspaceBundle({ production: true })
-  const page = await browser.newPage({ offline: true, viewport: { width: 390, height: 780 } })
+  const page = await browser.newPage({ offline: true, viewport: { width, height: 780 } })
   page.setDefaultTimeout(3000)
-  const other = project('Library')
-  const p = project('Garden')
-  const snapshot = { projects: [other, p], online: true, signedIn: true }
+  const snapshot = { projects, online: true, signedIn: true }
   const calls = []
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
@@ -99,6 +98,15 @@ test('Overview keeps the queued task primary and opens its paused reply without 
   }, snapshot)
   await page.addStyleTag({ content: output('.css') })
   await page.addScriptTag({ content: output('.js') })
+  return { page, calls, errors, snapshot }
+}
+
+test('Overview keeps the queued task primary and opens its paused reply without resuming', async (t) => {
+  const other = project('Library')
+  const p = project('Garden')
+  const app = await overview(t, [other, p])
+  if (!app) return
+  const { page, calls, errors, snapshot } = app
   const card = page.getByRole('article', { name: p.name })
   const primary = card.getByRole('button', { name: /Publish Garden guide/ })
   await primary.waitFor()
@@ -123,5 +131,63 @@ test('Overview keeps the queued task primary and opens its paused reply without 
   await primary.press('Space')
   await dialog.getByText('Publish Garden guide', { exact: true }).waitFor()
   assert.deepEqual(calls, [])
+  assert.deepEqual(errors, [])
+})
+
+test('Overview distinguishes same-title tasks by current queue position at 320px', async (t) => {
+  const p = project('Garden')
+  p.messages = []
+  const [task] = p.tasks
+  task.title = 'Publish guide ' + 'with release notes '.repeat(12)
+  task.expected = 'Check the first edition'
+  const other = { ...task, id: 'second', expected: 'Check the next edition', at: 2 }
+  p.tasks.push(other, { ...task, id: 'ship', title: 'Release notes', at: 3 })
+  const initial = presentProject(p)
+  const app = await overview(t, [initial], 320)
+  if (!app) return
+  const { page, snapshot, calls, errors } = app
+  const card = page.getByRole('article', { name: p.name })
+  await card.getByRole('button', { name: 'Show 2 more' }).press('Enter')
+  const second = card.getByRole('button', { name: /Queue position 2 of 3 · Publish guide/ })
+  const titles = card.getByRole('button', { name: /Publish guide/ })
+  await titles.nth(1).and(second).waitFor()
+  // Overview sorts by age. Moving the newer task ahead should relabel both rows.
+  p.tasks.splice(0, 2, other, task)
+  const updated = presentProject(p)
+  snapshot.projects = [updated]
+  await page.evaluate((s) => window.publish(s), snapshot)
+  await titles.first().and(second).waitFor()
+  await second.scrollIntoViewIfNeeded()
+  assert.ok(
+    await second.locator('strong').evaluate((el) => {
+      const prefix = 'Queue position 2 of 3'
+      if (!el.textContent.startsWith(prefix)) return false
+      const range = document.createRange()
+      range.setStart(el.firstChild, 0)
+      range.setEnd(el.firstChild, prefix.length)
+      const box = el.getBoundingClientRect()
+      return [...range.getClientRects()].every(
+        (r) => r.width > 0 && r.left >= 0 && r.right <= innerWidth && r.bottom <= box.bottom + 1,
+      )
+    }),
+  )
+  await second.press('Enter')
+  const dialog = page.getByRole('dialog')
+  await dialog.getByText('Queue position 2 of 3', { exact: true }).waitFor()
+  await dialog.getByText(task.expected, { exact: true }).waitFor()
+  assert.deepEqual(calls, [])
+  await dialog.getByRole('button', { name: 'Resume agent queue' }).press('Enter')
+  await dialog.getByText(/Resume saved/).waitFor()
+  assert.equal(calls.length, 1)
+  const [{ key, ...action }] = calls
+  assert.notEqual(updated.tasks[1].resumeQueueVersion, initial.tasks[0].resumeQueueVersion)
+  assert.ok(key)
+  assert.deepEqual(action, {
+    type: 'resumeTaskQueue',
+    project: p.id,
+    worker: task.worker,
+    id: task.id,
+    expectedVersion: updated.tasks[1].resumeQueueVersion,
+  })
   assert.deepEqual(errors, [])
 })

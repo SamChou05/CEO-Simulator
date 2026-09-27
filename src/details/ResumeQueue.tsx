@@ -3,7 +3,7 @@ import { ChevronRight } from 'lucide-react'
 import { identifier } from '../../server/attempt-evidence.mjs'
 import { messagePairs } from '../../server/message-pairs.mjs'
 import { validDeferredId } from '../../server/deferred-messages.mjs'
-import { taskQueueReview } from '../taskQueue.mjs'
+import { queueHints, taskQueueReview } from '../taskQueue.mjs'
 import { unique, uniqueById } from '../records'
 import type { Message, Project, Task, Worker } from '../types'
 import { usePanel } from './context'
@@ -57,7 +57,18 @@ function queuePreview(p: Project, worker: Worker) {
     })
   )
     return null
-  return { workers, assignments, receipts, tasks, messages, deferred, batch, incoming, total }
+  return {
+    workers,
+    assignments,
+    receipts,
+    tasks,
+    messages,
+    deferred,
+    batch,
+    incoming,
+    total,
+    hints: queueHints(p.tasks),
+  }
 }
 
 type Preview = NonNullable<ReturnType<typeof queuePreview>>
@@ -141,12 +152,13 @@ function QueueList({ worker, message, preview }: { worker: Worker; message?: Mes
               </button>
             )
           })}
-          {tasks.slice(0, Math.max(0, limit - incoming.length)).map((id, index) => {
+          {tasks.slice(0, Math.max(0, limit - incoming.length)).map((id) => {
             const task = assignments.get(id)!
+            const hint = preview.hints.get(task)
             if (panel.kind === 'task' && id === panel.id)
               return (
                 <span className="rd-muted" key={id}>
-                  This task · {task.status}
+                  This task · {hint || task.status}
                 </span>
               )
             return (
@@ -157,8 +169,9 @@ function QueueList({ worker, message, preview }: { worker: Worker; message?: Mes
                 key={id}
                 onClick={() => open({ kind: 'task', id })}
               >
-                <span className="rd-fill rd-ellipsis">
-                  Open task {index + 1} · {task.status} · {task.title}
+                <span className="rd-fill">
+                  Open task · {hint || task.status}
+                  <span className="rd-ellipsis">{task.title}</span>
                 </span>
               </button>
             )

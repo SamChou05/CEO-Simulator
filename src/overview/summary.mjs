@@ -1,3 +1,4 @@
+import { queueHints } from '../taskQueue.mjs'
 import { budgetHolds, isBudgetWarning } from '../attention/catchup.mjs'
 import { rankedDecisions } from '../attention/decisions.mjs'
 import { isMoveBrief } from '../attention/workGate.mjs'
@@ -147,14 +148,17 @@ export function assignments(project, signals) {
     if (row.panel.kind === 'task') reported.add(row.panel.id)
     if (row.routine) rows.push(row)
   }
+  let hints
   for (const status of ['working', 'queued']) {
     for (const task of project.tasks) {
       if (task.status !== status || reported.has(task.id)) continue
+      if (status === 'queued') hints ??= queueHints(project.tasks)
+      const hint = hints?.get(task)
       rows.push({
         key: JSON.stringify([project.id, 'task', task.id]),
         project,
         panel: { kind: 'task', id: task.id },
-        title: task.title,
+        title: hint ? hint + ' · ' + task.title : task.title,
         label: status === 'working' ? 'Working' : 'Queued',
         at: task.at,
         worker: task.worker,

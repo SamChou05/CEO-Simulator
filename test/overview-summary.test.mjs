@@ -234,3 +234,24 @@ test('message-only budget denial routes to the question sender and its dependent
     ['qa'],
   )
 })
+
+test('a repeated title keeps its queue position between paused and ordinary Overview rows', () => {
+  const p = project('api')
+  p.workers.push({ id: 'writer', queuePaused: true })
+  p.tasks = ['a', 'b', 'c'].map((id) => ({
+    ...task(id, 'queued'),
+    worker: 'writer',
+    title: id === 'b' ? 'Release notes' : 'Publish',
+  }))
+  const titles = () => assignments(p, workSignals([p], 100)).map((r) => r.title)
+  const paused = titles()
+  assert.deepEqual(paused, [
+    'Queue position 1 of 3 · Publish',
+    'Release notes',
+    'Queue position 3 of 3 · Publish',
+  ])
+  p.workers[0].queuePaused = false
+  assert.deepEqual(titles(), paused)
+  p.tasks[0].status = 'working'
+  assert.deepEqual(titles(), ['Publish', 'Release notes', 'Publish'])
+})
