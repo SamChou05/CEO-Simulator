@@ -217,8 +217,16 @@ export async function releaseStop(c, p, issue, action, commit, prepare) {
     // The destination can change during the read. Preserve the original
     // review until the newly selected recipient has also been checked.
     checkReviewedMove(c, p, action)
-    if (terminal(state)) delete stop.active
-    return commit(prepared)
+    // The activity hold belongs to the saved issue. A rejected review or
+    // failed queue write must leave it in place even if this lookup succeeded.
+    if (!stop.active) return commit(prepared)
+    delete stop.active
+    try {
+      return await commit(prepared)
+    } catch (error) {
+      if (!issue.closed) stop.active = true
+      throw error
+    }
   } finally {
     checking.delete(issue)
   }

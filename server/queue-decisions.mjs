@@ -3,6 +3,7 @@ import { usageWaits } from './usage/budget.mjs'
 import { reviewedCancellations } from './dependency-review.mjs'
 import { reviewReceipt } from './project-notes.mjs'
 import { revisionReceipt } from './attempt-evidence.mjs'
+import { resumeOutcomes } from './move-outcomes.mjs'
 import { canOmitOverlap } from './overlap-report.mjs'
 import { checkAssignmentVersion, requireAssignmentVersion } from './assignment-version.mjs'
 import { includesDelivery, resumeTask, retireStaleReplies } from './delivery.mjs'
@@ -14,13 +15,23 @@ import { revisionContinuation } from './revision-input.mjs'
 import { check } from './validation.mjs'
 import { id } from './store.mjs'
 
-export function checkResume(t, a) {
-  checkAssignmentVersion(t, a)
+export function checkResume(p, t, a) {
   check(['interrupted', 'failed'].includes(t.status), 'Choose an interrupted or failed assignment')
-  check(
-    a.expectedAttemptId === undefined || a.expectedAttemptId === (t.attempts?.at(-1)?.id ?? null),
-    'This task has a newer attempt. Review it before resuming.',
-  )
+  const outcomes = resumeOutcomes(p, t)
+  if (outcomes || a.reviewedOutcomes !== undefined) {
+    check(
+      outcomes && outcomes.review === a.reviewedOutcomes,
+      'Review unconfirmed actions on the current assignment before resuming it.',
+    )
+    requireAssignmentVersion(t, a)
+  } else checkAssignmentVersion(t, a)
+  if (outcomes || a.expectedAttemptId !== undefined) {
+    const latest = t.attempts?.at(-1)?.id ?? null
+    check(
+      a.expectedAttemptId === latest && (!outcomes || !!latest),
+      'This task has a newer attempt. Review it before resuming.',
+    )
+  }
 }
 
 export function replyEvents(p, candidates) {
@@ -163,7 +174,7 @@ export function resolveQueueIssue(c, live, w, issue, a, answer) {
       if (answer === 'Dismiss') dismissStoppedQuestions(p, i)
       if (answer === 'Resume') {
         if (t) {
-          checkResume(t, a)
+          checkResume(p, t, a)
           resumeTask(p, t)
         }
         if (!t && m && m.to === w.id && m.state !== 'acted' && !m.dismissed) {

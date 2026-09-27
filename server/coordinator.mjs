@@ -1520,7 +1520,9 @@ export class Coordinator {
       'The turn ended before interruption was confirmed. Review the result before assigning more work.',
     )
   }
-  async updateTask(p, a, commit) {
+  // Keep local queue writes synchronous so releaseStop can restore a failed
+  // review before another save observes it. A live interrupt returns its own promise.
+  updateTask(p, a, commit) {
     check(a.moveCommit === undefined || commit, 'Review the required commit in Reassign.')
     const t = task(p, a.id)
     const w = owner(p, t.worker)
@@ -1553,7 +1555,7 @@ export class Coordinator {
       if (a.moveNote !== undefined) fields.moveNote = reviewedMoveNote(p, t, a)
       writeAssignment(this, p, a, t, fields)
     } else if (a.type === 'resume') {
-      checkResume(t, a)
+      checkResume(p, t, a)
       check(!w.archived, 'Restore this thread first')
       writeQueue(this, p, a, (p, log) => {
         const t = task(p, a.id)
@@ -1770,6 +1772,8 @@ export class Coordinator {
         const recovery = p.issues.find((i) => !i.closed && i.stop && i.task && i.task === a.id)
         const prepare = a.moveCommit === undefined ? undefined : () => reviewedMoveCommit(this, p, a)
         const update = (commit) => this.updateTask(p, a, commit)
+        // Check consent before probing Codex and again at the actual queue write.
+        if (recovery && a.type === 'resume') checkResume(p, task(p, a.id), a)
         if (recovery) return releaseStop(this, p, recovery, a, update, prepare)
         if (!prepare) return update()
         const commit = await prepare()
@@ -1813,8 +1817,10 @@ export class Coordinator {
       }
       case 'resolve': {
         const issue = p.issues.find((i) => i.id === a.id) || peerGuardIssues(p).find((i) => i.id === a.id)
-        if (issue?.stop && !issue.closed)
+        if (issue?.stop && !issue.closed) {
+          if (issue.task && required(a.answer, 'Answer') === 'Resume') checkResume(p, task(p, issue.task), a)
           return releaseStop(this, p, issue, a, () => this.resolve(p, issue, a))
+        }
         return this.resolve(p, issue, a)
       }
       case 'brief':

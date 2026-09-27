@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events'
 import test from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
 import { Coordinator } from '../server/coordinator.mjs'
-import { moveOutcomes } from '../server/move-outcomes.mjs'
+import { moveOutcomes, resumeOutcomes } from '../server/move-outcomes.mjs'
 import { briefReceipt } from '../server/project-brief.mjs'
 import { requestDigest } from '../server/request-digest.mjs'
 import { Store, makeProject, id } from '../server/store.mjs'
@@ -78,6 +78,109 @@ function pendingStopLookup(f, original, status = 'interrupted') {
     return rpc(method, params)
   }
   return () => lookup.resolve({ thread: { id: 'A', cwd: f.p.cwd, status: { type: 'idle' } } })
+}
+
+for (const inbox of [false, true]) {
+  test(
+    (inbox ? 'Inbox' : 'Task') + ' stale Resume preserves a known active stop and its held question',
+    async (t) => {
+      const f = fixture(t)
+      await f.act('usageLimits', { concurrent: 1, turns: 0, peer: 0 })
+      const task = await f.assign()
+      const threadId = f.a.codex
+      const turnId = f.a.run.turn
+      f.client.answer = () => {}
+      f.client.emit('request', {
+        id: id(),
+        method: 'item/tool/call',
+        params: {
+          threadId,
+          turnId,
+          callId: id(),
+          tool: 'relay_send',
+          arguments: { to: 'B', kind: 'question', text: 'Which API?' },
+        },
+      })
+      await flush()
+      const [question] = f.p.messages
+      f.client.emit('event', {
+        method: 'item/started',
+        params: { threadId, turnId, item: { type: 'commandExecution', id: 'cmd', command: 'private' } },
+      })
+      await f.act('interrupt', { worker: 'A', id: task, expectedTurnId: turnId })
+      f.client.emit('offline', 'Lost interrupt confirmation')
+      const issue = f.p.issues.find((i) => i.stop)
+      assert.deepEqual(issue.stop.questions, [question.id])
+
+      let status = 'inProgress'
+      const rpc = f.client.rpc
+      f.client.rpc = async (method, params) => {
+        if (method === 'thread/read') {
+          if (!status) throw new Error('History unavailable')
+          return {
+            thread: {
+              id: threadId,
+              cwd: f.p.cwd,
+              status: { type: status === 'inProgress' ? 'active' : 'idle' },
+            },
+          }
+        }
+        if (method === 'thread/turns/list') return { data: [{ id: turnId, status }] }
+        return rpc(method, params)
+      }
+      const reviewed = () => {
+        const [view] = f.c.snapshot().projects
+        const [current] = view.tasks
+        return {
+          expectedAssignmentVersion: current.assignmentVersion,
+          expectedAttemptId: current.attempts.at(-1).id,
+          reviewedOutcomes: resumeOutcomes(view, current).review,
+        }
+      }
+      const resume = (review = reviewed()) => {
+        return inbox
+          ? f.act('resolve', { id: issue.id, answer: 'Resume', ...review })
+          : f.act('resume', { id: task, ...review })
+      }
+      await assert.rejects(resume(), /active thread/)
+      assert.equal(issue.stop.active, true)
+      // A terminal lookup cannot clear the live hold if the release is rejected.
+      status = 'interrupted'
+      await assert.rejects(resume({ ...reviewed(), expectedAttemptId: 'stale' }))
+      assert.equal(issue.stop.active, true)
+      await assert.rejects(resume({ ...reviewed(), reviewedOutcomes: 'stale' }))
+      // Even a valid review must keep the hold if publishing the decision fails.
+      let activeAfterWrite
+      const save = t.mock.method(f.c.store, 'save', () => {
+        // An unrelated save at the next microtask must still see the hold.
+        queueMicrotask(() => {
+          activeAfterWrite = issue.stop.active
+        })
+        throw new Error('Queue write failed')
+      })
+      await assert.rejects(resume(), /Queue write failed/)
+      save.mock.restore()
+      assert.equal(activeAfterWrite, true)
+      assert.equal(issue.stop.active, true)
+      status = undefined
+      await assert.rejects(resume(), /active thread/)
+      for (const p of [f.p, f.c.store.load()[0]]) {
+        const held = p.issues.find((i) => i.id === issue.id)
+        assert.ok(!held.closed && held.stop.active)
+        assert.equal(p.tasks[0].status, 'interrupted')
+        assert.equal(p.messages[0].state, 'sent')
+        assert.ok(!p.messages[0].attempt && !p.messages[0].dismissed)
+      }
+      assert.deepEqual(f.starts, ['A'])
+      status = 'interrupted'
+      const request = { ...reviewed(), key: id() }
+      await resume(request)
+      await resume(request)
+      assert.ok(issue.closed)
+      assert.equal(question.state, 'received')
+      assert.deepEqual(f.starts, ['A', 'B'])
+    },
+  )
 }
 
 test('a reviewed reassignment requires the exact unchanged destination before touching either queue', async (t) => {

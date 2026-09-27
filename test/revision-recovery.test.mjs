@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import test from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
+import { actionStarted } from '../server/action-observations.mjs'
+import { resumeOutcomes } from '../server/move-outcomes.mjs'
 import { Coordinator } from '../server/coordinator.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
 import { groupText } from './helpers/context-groups.mjs'
@@ -141,4 +143,48 @@ test('Resume follows the newer decision without reviving closed review feedback'
   assert.match(context, /Use version two/)
   assert.ok(!context.includes(latest))
   assert.ok(!context.includes(previous))
+})
+
+test('Resume after restart flags uncertain actions once without copying details or replacing feedback', async (t) => {
+  const f = await fixture(t)
+  await f.revise(latest)
+  for (const kind of ['command', 'file']) {
+    const item = { id: 'private-' + kind }
+    actionStarted(
+      f.c,
+      f.p,
+      f.w,
+      item,
+      f.w.run.turn,
+      kind,
+      kind === 'command' ? 'Running command' : 'Editing files',
+      'Sensitive details',
+    )
+  }
+  await f.finish('interrupted')
+  await f.restart()
+  const [project] = f.c.snapshot().projects
+  const [task] = project.tasks
+  const review = resumeOutcomes(project, task)
+  assert.equal(review.rows.length, 2)
+  await f.act('resolve', {
+    id: f.issue('interrupted').id,
+    answer: 'Resume',
+    expectedAttemptId: task.attempts.at(-1).id,
+    expectedAssignmentVersion: task.assignmentVersion,
+    reviewedOutcomes: review.review,
+  })
+  assert.equal(f.starts.length, 4)
+  checkRetry(f)
+  const packet = f.starts.at(-1)
+  const context = groupText(packet.additionalContext)
+  assert.equal(context.match(/Unconfirmed outcomes from this thread/g)?.length, 1)
+  assert.match(context, /1 command and 1 file change\. Verify their effects/)
+  assert.doesNotMatch(
+    JSON.stringify(packet),
+    /Sensitive details|private-command|private-file|reviewedOutcomes/,
+  )
+  await f.finish()
+  await f.revise('Use the new copy')
+  assert.doesNotMatch(groupText(f.starts.at(-1).additionalContext), /Unconfirmed outcomes/)
 })

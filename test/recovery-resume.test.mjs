@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import test from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
+import { resumeOutcomes } from '../server/move-outcomes.mjs'
 import { Coordinator } from '../server/coordinator.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
 import { groupText } from './helpers/context-groups.mjs'
@@ -108,6 +109,52 @@ function target(task) {
 }
 
 for (const path of ['task', 'inbox']) {
+  test(
+    path + ' and the other Resume control share a review but start one retry across restart',
+    async (t) => {
+      const f = fixture(t)
+      const task = await f.assign()
+      f.client.emit('event', {
+        method: 'item/started',
+        params: {
+          threadId: 'thread',
+          turnId: f.view().workers[0].run.turn,
+          item: { type: 'commandExecution', id: 'cmd', command: 'private command' },
+        },
+      })
+      await f.finish('failed')
+      const p = f.view()
+      const [row] = p.tasks
+      const review = resumeOutcomes(p, row)
+      assert.equal(review.rows.length, 1)
+      const issue = f.issue().id
+      const common = { ...target(row), reviewedOutcomes: review.review }
+      const actions = {
+        task: { type: 'resume', key: id(), id: task, ...common },
+        inbox: { type: 'resolve', key: id(), id: issue, answer: 'Resume', ...common },
+      }
+      const request = ({ type, ...fields }) => f.act(type, fields)
+      f.restart()
+      await f.reject(path, target(row), /unconfirmed actions/i)
+      const other = path === 'task' ? 'inbox' : 'task'
+      const results = await Promise.allSettled([request(actions[path]), request(actions[other])])
+      assert.equal(results[0].status, 'fulfilled')
+      assert.equal(results[1].status, 'rejected')
+      assert.match(results[1].reason.message, /already resolved|interrupted or failed/)
+      assert.match(
+        groupText(f.starts[1].additionalContext),
+        /Unconfirmed outcomes from this thread for 1 command\./,
+      )
+      assert.doesNotMatch(JSON.stringify(f.starts[1]), /private command/)
+      await f.finish('completed')
+      f.restart()
+      await request(actions[path])
+      assert.equal(f.task().status, 'completed')
+      assert.equal(f.task().attempts.length, 2)
+      f.charges(2)
+    },
+  )
+
   test(path + ' Resume racing the other control dispatches one recovery turn', async (t) => {
     const f = fixture(t)
     const task = await f.assign()

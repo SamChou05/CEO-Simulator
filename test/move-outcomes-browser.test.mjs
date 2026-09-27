@@ -4,7 +4,7 @@ import test from 'node:test'
 import { Coordinator } from '../server/coordinator.mjs'
 import { moveEvidenceOptions } from '../server/move-evidence.mjs'
 import { Store, id, makeProject } from '../server/store.mjs'
-import { moveOutcomes } from '../server/move-outcomes.mjs'
+import { moveOutcomes, resumeOutcomes } from '../server/move-outcomes.mjs'
 import { detailsPage } from './helpers/details-page.mjs'
 
 const workers = ['Ada', 'Ben', 'Cam'].map((name, i) => ({
@@ -230,7 +230,17 @@ test('both move forms bind safety confirmation to selected history and recipient
     await c.action(request)
     if (edit) {
       assert.equal(task.status, 'interrupted')
-      await c.action({ type: 'resume', id: task.id, key: id(), project: p.id })
+      const [current] = c.snapshot().projects[0].tasks
+      const retry = {
+        type: 'resume',
+        id: task.id,
+        project: p.id,
+        expectedAssignmentVersion: current.assignmentVersion,
+        expectedAttemptId: current.attempts.at(-1).id,
+      }
+      // Confirming a transfer does not authorize replaying an action.
+      await assert.rejects(c.action({ ...retry, key: id() }), /unconfirmed actions/)
+      await c.action({ ...retry, key: id(), reviewedOutcomes: resumeOutcomes(p, current).review })
     }
     const saved = db.load()[0].tasks[0]
     assert.equal(saved.worker, 'Cam')
@@ -243,6 +253,92 @@ test('both move forms bind safety confirmation to selected history and recipient
         .projects[0].issues.some((i) => i.kind === 'effort' && i.worker === 'Cam' && i.task === task.id),
     )
     assert.equal(client.rpc.mock.callCount(), 0)
+  }
+  assert.deepEqual(errors, [])
+})
+
+test('Task and Inbox Resume require current action confirmation without sharing private details', async (t) => {
+  const ui = await detailsPage(t)
+  if (!ui) return
+  const { page, errors } = ui
+  await page.setViewportSize({ width: 320, height: 568 })
+  const button = (name) => page.getByRole('button', { name, exact: true })
+  const resume = button('Resume')
+  const actions = page.getByRole('region', { name: 'Unconfirmed actions' })
+  const check = actions.getByRole('checkbox', {
+    name: 'I’ve checked these actions and it’s safe to resume this task.',
+    exact: true,
+  })
+  // Compare the serialized action, dropping undefined fields as the network would.
+  const calls = async () => JSON.parse(await page.evaluate(() => JSON.stringify(window.events.splice(0))))
+  for (const inbox of [false, true]) {
+    const p = project('start')
+    const [task] = p.tasks
+    const [first] = task.attempts
+    if (!inbox) task.status = first.status = 'failed'
+    p.issues.push({
+      id: 'failure',
+      worker: task.worker,
+      task: task.id,
+      kind: task.status,
+      title: 'Task stopped',
+      reason: 'Connection lost',
+      at: 5,
+    })
+    const panel = inbox ? { kind: 'issue', id: 'failure' } : { kind: 'task', id: task.id }
+    await page.locator('.shade').evaluate((el, kind) => (el.className = 'shade panel-' + kind), panel.kind)
+    const show = () =>
+      page.evaluate((args) => window.show(args), [p, panel, { online: true, signedIn: true, projects: [p] }])
+    await show()
+    assert.ok(await resume.isDisabled())
+    assert.match(await actions.innerText(), /Attempt 1 · Command started/)
+    assert.match(await actions.innerText(), /File change allowed once/)
+    await actions.locator('summary').first().press('Enter')
+    assert.ok((await actions.innerText()).includes(command))
+    assert.ok(await actions.evaluate((el) => el.scrollWidth <= el.clientWidth))
+    if (inbox) {
+      await button('Dismiss').press('Enter')
+      assert.deepEqual(await calls(), [{ type: 'resolve', data: { id: panel.id, answer: 'Dismiss' } }])
+    }
+    await check.press('Space')
+    assert.ok(await resume.isEnabled())
+    await show()
+    assert.ok(await check.isChecked())
+    task.assignmentVersion = 'v2'
+    await show()
+    assert.equal(await check.isChecked(), false)
+    assert.ok(await resume.isDisabled())
+    await check.press('Space')
+    // Same action count and timestamp, different record.
+    first.unconfirmed[0].event = 'result'
+    await show()
+    assert.equal(await check.isChecked(), false)
+    assert.ok(await resume.isDisabled())
+    assert.doesNotMatch(await actions.textContent(), /secret output|prior command/)
+    await check.press('Space')
+    // A failed retry with no actions still changes the target attempt.
+    task.attempts.push({ id: 'next', worker: task.worker, status: task.status, startedAt: 6, endedAt: 7 })
+    await show()
+    assert.equal(await check.isChecked(), false)
+    assert.ok(await resume.isDisabled())
+    assert.deepEqual(await calls(), [])
+    await check.press('Space')
+    await resume.press('Enter')
+    const type = inbox ? 'resolve' : 'resume'
+    const data = {
+      id: panel.id,
+      ...(inbox && { answer: 'Resume' }),
+      expectedAssignmentVersion: 'v2',
+      expectedAttemptId: 'next',
+    }
+    const sent = await calls()
+    assert.deepEqual(sent, [{ type, data: { ...data, reviewedOutcomes: resumeOutcomes(p, task).review } }])
+    assert.doesNotMatch(JSON.stringify(sent), /prior command|secret output|Edit guide|\/guide|Publish guide/)
+    delete first.unconfirmed
+    await show()
+    assert.equal(await actions.count(), 0)
+    await resume.press('Enter')
+    assert.deepEqual(await calls(), [{ type, data }])
   }
   assert.deepEqual(errors, [])
 })

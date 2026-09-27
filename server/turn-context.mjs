@@ -1,5 +1,6 @@
 import { nameOf, checkout, locationOf, sameCheckout } from './worker-location.mjs'
 import { deferredPayload } from './deferred-context.mjs'
+import { unconfirmedRows } from './move-outcomes.mjs'
 import { revisionFeedback } from './revision-input.mjs'
 import { batchIntro } from './conversation.mjs'
 import { activeEntries, bytesPerPart, contextEntries, evidenceEntries } from './context-entries.mjs'
@@ -154,6 +155,25 @@ function turnEvidence(p, t, deferred) {
   return t?.evidence
 }
 
+// The original thread gets a warning, never command text or an approval.
+// An interrupted retry may still have unresolved work from an older turn.
+function retryWarning(w, t) {
+  if (!t || t.worker !== w.id || t.attempts?.at(-1)?.id !== w.run?.key) return
+  const pending = unconfirmedRows(t).filter(({ attempt }) => attempt.worker === w.id)
+  if (!pending.length) return
+  const commands = pending.filter(({ action }) => action.kind === 'command').length
+  const files = pending.length - commands
+  const counts = [
+    commands && commands + (commands === 1 ? ' command' : ' commands'),
+    files && files + (files === 1 ? ' file change' : ' file changes'),
+  ].filter(Boolean)
+  return (
+    'Unconfirmed outcomes from this thread for ' +
+    counts.join(' and ') +
+    '. Verify their effects before retrying. If unsure, ask for review. Prior approvals do not apply.'
+  )
+}
+
 // The current attempt is appended before turn/start. Describe only the
 // checkout observations, never a private reply, command or approval.
 function reassignmentContext(w, t) {
@@ -209,6 +229,7 @@ export function turnContext(p, w, t, deferred, availableSlots, splitBrief = fals
         locationOf(p, w) +
         '. Report cross-checkout dependencies. Never merge, remove or overwrite other checkouts.',
     !planning && reassignmentContext(w, t),
+    !planning && retryWarning(w, t),
     scope.delegationHold,
     canDelegate &&
       t.decisionRefs?.length > 0 &&

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { moveOutcomes } from '../../server/move-outcomes.mjs'
+import { moveOutcomes, resumeOutcomes } from '../../server/move-outcomes.mjs'
 import type { useMoveEvidence } from './MoveEvidence'
 import { unique } from '../records'
 import type { Attempt, Project, Task, Worker } from '../types'
@@ -65,20 +65,49 @@ export function useMoveOutcomes(
   type: 'editTask' | 'reassign',
   evidence: ReturnType<typeof useMoveEvidence>,
 ) {
+  const { p } = usePanel()
+  const current = to && moveOutcomes(p, task, to.id, to.missionVersion, type, evidence.selected)
+  return useOutcomeReview(task, current, 'move', !!to?.missionVersion, evidence.stale)
+}
+
+export function useResumeOutcomes(task?: Task) {
+  const { p } = usePanel()
+  const current = task && resumeOutcomes(p, task)
+  const ready = !!current && !!task?.attempts?.at(-1)?.id && unique(p.tasks, task.id) === task
+  return useOutcomeReview(task, current, 'resume', ready)
+}
+
+function useOutcomeReview(
+  task: Task | undefined,
+  current: { rows: Row[]; review: string } | undefined,
+  action: 'move' | 'resume',
+  verified: boolean,
+  stale = false,
+) {
   const { p, busy } = usePanel()
   const [checked, setChecked] = useState<string>()
-  const current = to && moveOutcomes(p, task, to.id, to.missionVersion, type, evidence.selected)
-  const ready = !!to?.missionVersion && !!task?.assignmentVersion && !p.activityStale && !p.storageHold
-  const review = ready && !evidence.stale ? current?.review : undefined
-  if (checked && checked !== review) setChecked(undefined)
+  const ready = verified && !!task?.assignmentVersion && !p.activityStale && !p.storageHold
+  // An edit or a new attempt can leave the same earlier actions unresolved.
+  const binding =
+    ready && !stale && current
+      ? JSON.stringify([task.assignmentVersion, task.attempts?.at(-1)?.id, current.review])
+      : undefined
+  if (checked && checked !== binding) setChecked(undefined)
   if (!current || !task) return { blocked: false }
-  const blocked = !review || checked !== review
+  const blocked = !binding || checked !== binding
   const panel = (
-    <section className="rd-box rd-callout" aria-label="Unconfirmed actions">
+    <section
+      className="rd-box rd-callout"
+      aria-label="Unconfirmed actions"
+      style={action === 'resume' ? { flexBasis: '100%', minWidth: 0 } : undefined}
+    >
       <strong>Unconfirmed actions</strong>
       <p>
         Relay has no final outcome for these actions. Check the original thread, checkout and any external
-        changes before moving. Permissions won’t transfer.
+        changes before{' '}
+        {action === 'resume'
+          ? 'resuming. A retry could repeat work already done.'
+          : 'moving. Permissions won’t transfer.'}
       </p>
       {current.rows.map((row: Row) => (
         <Observation key={row.action.event ?? row.action.approval} p={p} task={task} row={row} />
@@ -87,11 +116,12 @@ export function useMoveOutcomes(
         <label className="rd-check">
           <input
             type="checkbox"
-            disabled={busy || evidence.stale}
+            key={binding}
+            disabled={busy || stale}
             checked={!blocked}
-            onChange={(event) => setChecked(event.target.checked ? review : undefined)}
+            onChange={(event) => setChecked(event.target.checked ? binding : undefined)}
           />
-          I’ve checked these actions and it’s safe to move this task.
+          I’ve checked these actions and it’s safe to {action} this task.
         </label>
       ) : (
         <p role="status">Refresh the assignment before reviewing these actions.</p>

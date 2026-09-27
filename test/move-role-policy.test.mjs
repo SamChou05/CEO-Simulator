@@ -5,7 +5,7 @@ import { setImmediate as flush } from 'node:timers/promises'
 import { CodexPool } from '../server/accounts/pool.mjs'
 import { Coordinator } from '../server/coordinator.mjs'
 import { moveEvidenceOptions } from '../server/move-evidence.mjs'
-import { moveOutcomes } from '../server/move-outcomes.mjs'
+import { moveOutcomes, resumeOutcomes } from '../server/move-outcomes.mjs'
 import { projectDefaults } from '../server/project-defaults.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
 
@@ -132,7 +132,7 @@ function fixture(t, pending = false) {
 }
 
 test('cross-account evidence and uncertain actions require renewed consent after model or effort changes', async (t) => {
-  const { act, limits, review, turns, studio, saved } = fixture(t)
+  const { c, act, limits, review, turns, studio, saved } = fixture(t)
   const first = review()
   await limits({ workerModel: 'beta' })
   await assert.rejects(act('reassign', first), /destination agent changed/)
@@ -164,7 +164,21 @@ test('cross-account evidence and uncertain actions require renewed consent after
   await limits({ workerModel: 'shared' })
   await act('reassign', final)
   assert.equal(turns.length, 1)
-  await act('resume', { id: 'guide' })
+  // Consent to transfer the original work cannot authorize a retry after
+  // the destination loses its start acknowledgement.
+  const [project] = c.snapshot().projects
+  const [task] = project.tasks
+  const retry = {
+    id: task.id,
+    expectedAssignmentVersion: task.assignmentVersion,
+    expectedAttemptId: task.attempts.at(-1).id,
+  }
+  await assert.rejects(
+    act('resume', { ...retry, reviewedOutcomes: final.reviewedOutcomes }),
+    /unconfirmed actions/,
+  )
+  assert.equal(turns.length, 1)
+  await act('resume', { ...retry, reviewedOutcomes: resumeOutcomes(project, task).review })
   assert.equal(turns.length, 2)
   assert.equal(turns[1].accountId, 'studio')
   assert.equal(turns[1].model, 'shared')

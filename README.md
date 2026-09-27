@@ -402,7 +402,9 @@ For an interrupted or failed assignment, choose **Reassign → Add continuation 
 
 In **Reassign** or **Edit**, use **Attach prior checks or revisions** to select up to six historical records from the task. Review the exact summaries. Relay leaves out command output, local paths and private conversations. These observations describe the earlier work. They cannot substitute for checking the receiving checkout.
 
-If **Unconfirmed actions** appears, inspect the original conversation, files and any external effects before confirming the move. Relay can flag observed commands and file changes with no final result, including a one-time permission followed by a disconnect. An earlier client or a different tool may have left no record. Confirmation acknowledges your review and grants no new permission.
+If **Unconfirmed actions** appears, inspect the original conversation, files and any external effects before moving the task or resuming it on the same thread. Relay can flag observed commands and file changes with no final result, including a one-time permission followed by a disconnect. An earlier client or a different tool may have left no record. Confirmation acknowledges your review and grants no new permission.
+
+In the task or **Inbox**, expand each available action to see what Relay observed. Confirm that it’s safe to resume, then choose **Resume**. A changed assignment, newer attempt or different action record requires fresh confirmation. Dismissing the Inbox item leaves the warning on the task. If there are no unconfirmed actions, Resume still takes one click.
 
 If the agent is offline, the note stays on the task. Cancelling or changing the owner again removes it. After submission, expand **Run history → Continuation note** to check the original attempt and delivery status. **Delivery unconfirmed** means Relay could not confirm that Codex started the turn. Check the recipient’s conversation before retrying. Relay won’t resend that note automatically.
 

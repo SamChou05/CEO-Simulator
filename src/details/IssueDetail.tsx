@@ -33,6 +33,7 @@ import { usePanel } from './context'
 import { submit, Head, Block } from './Panel'
 import { date } from './format'
 import { TaskRow, resumeTarget } from './TaskRows'
+import { useResumeOutcomes } from './MoveOutcomes'
 import { ResumeSharing } from './ContinuationNote'
 import { dismissalNotice, recordedOutcome } from '../work/decisionRecord'
 import { DecisionImpact } from './DecisionImpact'
@@ -112,6 +113,7 @@ function IssueBody({ i, scope, accepted }: IssueProps) {
     overlap = i.kind === 'overlap',
     input = i.kind === 'input',
     question = i.kind === 'question'
+  const resume = useResumeOutcomes(i.closed || overlap ? undefined : t)
   const waitHint = useId()
   const excluded =
     overlap &&
@@ -168,7 +170,7 @@ function IssueBody({ i, scope, accepted }: IssueProps) {
         id: i.id,
         answer,
         ...(question && i.answerVersion && { expectedAnswerVersion: i.answerVersion }),
-        ...(answer === 'Resume' && t && resumeTarget(t)),
+        ...(answer === 'Resume' && t && { ...resumeTarget(t), ...resume.fields }),
         ...(input && { answers }),
         reviewChanges: i.reviewChanges,
         deliveries: held ? i.deliveries : undefined,
@@ -495,6 +497,7 @@ function IssueBody({ i, scope, accepted }: IssueProps) {
                   ' “Wait without excerpt” still requires success and omits the excerpt for this attempt only.'}
               </p>
             )}
+            {resume.panel}
             {!overlap && t && <ResumeSharing task={t} />}
             {i.stop && !checkingOrActive && (
               <p className="rd-muted" style={{ flexBasis: '100%' }}>
@@ -513,7 +516,7 @@ function IssueBody({ i, scope, accepted }: IssueProps) {
             </button>
             <button
               className={paused ? 'rd-btn rd-fill' : 'rd-primary rd-fill'}
-              disabled={busy || checkingOrActive}
+              disabled={busy || checkingOrActive || resume.blocked}
               aria-describedby={overlap ? waitHint : undefined}
               onClick={() => resolve(overlap ? 'Wait' : 'Resume')}
             >
