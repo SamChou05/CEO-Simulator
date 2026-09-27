@@ -20,7 +20,7 @@ const result = prefix + excerpt + '\r\nPRIVATE appendix'
 
 // Repeat names and all local IDs. The intended recipient is the second agent
 // in the second project, with a worktree separate from the project root.
-function seed(app) {
+function seed(app, ready) {
   const store = new Store(app.db)
   try {
     for (const id of ['other', 'client', 'api']) {
@@ -33,16 +33,17 @@ function seed(app) {
         ari.cwd = join(app.home, 'client-worktree')
         mkdirSync(ari.cwd)
         p.notes.push({ id: 'expiry', decision: true, revision: 2, text: decision, at: 1 })
-        p.messages.push({
-          id: 'later',
-          from: 'cal',
-          to: 'ari',
-          kind: 'message',
-          state: 'sent',
-          text: 'Deferred design note',
-          defer: true,
-          at: 2,
-        })
+        if (ready)
+          p.messages.push({
+            id: 'later',
+            from: 'cal',
+            to: 'ari',
+            kind: 'message',
+            state: 'sent',
+            text: 'Deferred design note',
+            defer: true,
+            at: 2,
+          })
       }
       p.workers.push({ id: 'cal', name: 'Cal', role: 'Designer', skin: 1, chat: [] }, ari)
       const task = newTask(p, ari, { key: 'job', title: id === 'api' ? title : 'Previous work' })
@@ -89,8 +90,8 @@ const heading = (page, name) => dialog(page).getByRole('heading', { name, exact:
 const send = (req) => req.url().endsWith('/api/action') && req.postDataJSON().type === 'sendResult'
 
 async function openTask(page, name) {
-  await page.locator('header h1').waitFor()
-  await page.keyboard.press('ControlOrMeta+k')
+  // The header can render before the workspace shortcut effect is installed.
+  await page.getByRole('button', { name: /^Quick search/ }).click()
   await page.getByRole('combobox', { name: 'Search workspace' }).fill(name)
   await page.getByRole('option', { name }).click()
   await heading(page, name)
@@ -136,7 +137,17 @@ async function followLinks(page, { api, client }) {
   await dialog(page).waitFor({ state: 'hidden' })
 }
 
-test('result stays bound to one recipient across tabs and restart', { timeout: 60000 }, async (t) => {
+test('result stays bound to one recipient across tabs and restart', { timeout: 60000 }, (t) =>
+  exercise(t, { limit: false, ready: true }),
+)
+test('result limits messages to reviewed IDs across tabs and restart', { timeout: 60000 }, (t) =>
+  exercise(t, { limit: true, ready: true }),
+)
+test('result skips deferred messages when the reviewed queue is empty', { timeout: 60000 }, (t) =>
+  exercise(t, { limit: true, ready: false }),
+)
+
+async function exercise(t, { limit, ready }) {
   const app = relayServer('result-http')
   let browser
   t.after(() => app.cleanup(browser))
@@ -146,7 +157,7 @@ test('result stays bound to one recipient across tabs and restart', { timeout: 6
     if (!error.message.includes("Executable doesn't exist")) throw error
     return t.skip('Install Playwright Chromium to run the HTTP result test')
   }
-  seed(app)
+  seed(app, ready)
   const url = await app.start()
   const before = stored(app)
   const context = await browser.newContext({ viewport: { width: 1280, height: 820 } })
@@ -178,9 +189,13 @@ test('result stays bound to one recipient across tabs and restart', { timeout: 6
   const summary = dialog(page).getByText('Destination context', { exact: true })
   await summary.click()
   const preview = dialog(page).getByRole('region', { name: 'Destination context' })
-  for (const text of ['Brief v1', 'Decision · v2', decision, '1 deferred message ready'])
+  const count = ready ? '1 deferred message ready' : '0 deferred messages ready'
+  for (const text of ['Brief v1', 'Decision · v2', decision, count])
     await preview.getByText(text, { exact: true }).waitFor()
   assert.doesNotMatch(await preview.innerText(), /Deferred design note/)
+  const checkbox = preview.getByRole('checkbox', { name: 'Limit to current messages', exact: true })
+  assert.equal(await checkbox.isChecked(), false)
+  if (limit) await checkbox.check()
   await summary.click()
   await preview.waitFor({ state: 'hidden' })
 
@@ -202,10 +217,13 @@ test('result stays bound to one recipient across tabs and restart', { timeout: 6
   ])
   const payload = response.request().postDataJSON()
   assert.equal(Object.hasOwn(held.postDataJSON(), 'expectedContext'), false)
+  assert.equal(Object.hasOwn(held.postDataJSON(), 'limitDeferred'), false)
+  if (limit) assert.equal(payload.limitDeferred, true)
+  else assert.equal(Object.hasOwn(payload, 'limitDeferred'), false)
   const reviewed = {
     receipt: { revision: 1, decisions: [{ id: 'expiry', revision: 2 }] },
     brief: { ...before.client.brief, decisions: [decision] },
-    messages: ['later'],
+    messages: ready ? ['later'] : [],
   }
   assert.equal(payload.expectedContext, createHash('sha256').update(JSON.stringify(reviewed)).digest('hex'))
   assert.doesNotMatch(JSON.stringify(payload), /Use UTC|Deferred design note|later/)
@@ -264,6 +282,26 @@ test('result stays bound to one recipient across tabs and restart', { timeout: 6
     start: prefix.length,
     end: prefix.length + excerpt.length,
   })
+  const fields = [
+    task.handoff.source,
+    'client',
+    'ari',
+    goal,
+    expected,
+    true,
+    [],
+    payload.expectedOwner,
+    payload.expectedContext,
+  ]
+  if (limit) fields.push(true)
+  assert.equal(task.handoff.hash, createHash('sha256').update(JSON.stringify(fields)).digest('hex'))
+  if (limit) {
+    assert.deepEqual(task.resultFilter, {
+      worker: 'ari',
+      intent: payload.intent,
+      ...(ready ? { onlyDeferred: ['later'] } : { skipDeferred: true }),
+    })
+  } else assert.equal(Object.hasOwn(task, 'resultFilter'), false)
   assert.deepEqual(task.evidence, { kind: 'result', edited: false, text: excerpt })
   assert.equal(task.status, 'queued')
   assert.equal(task.review, true)
@@ -283,7 +321,10 @@ test('result stays bound to one recipient across tabs and restart', { timeout: 6
   }
   assert.equal(payload.expectedOwner, await owner())
   // Reusing the intent without its review cannot recover the receipt.
-  const stripped = await post({ ...payload, expectedContext: undefined })
+  const toggled = await post({ ...payload, limitDeferred: limit ? undefined : true })
+  assert.equal(toggled.status(), 400)
+  assert.match((await toggled.json()).error, /no longer matches the original assignment/)
+  const stripped = await post({ ...payload, expectedContext: undefined, limitDeferred: undefined })
   assert.equal(stripped.status(), 400)
   assert.match((await stripped.json()).error, /no longer matches the original assignment/)
   const updated = await post({
@@ -312,11 +353,14 @@ test('result stays bound to one recipient across tabs and restart', { timeout: 6
   const missingOwner = await post({ ...repeat, expectedOwner: undefined })
   assert.equal(missingOwner.status(), 400)
   assert.match((await missingOwner.json()).error, /Invalid result handoff/)
-  for (const stale of [repeat, { ...repeat, expectedOwner: undefined, expectedContext: undefined }]) {
+  for (const stale of [
+    repeat,
+    { ...repeat, expectedOwner: undefined, expectedContext: undefined, limitDeferred: undefined },
+  ]) {
     const rejected = await post(stale)
     assert.equal(rejected.status(), 400)
     assert.match((await rejected.json()).error, /Destination agent settings changed/)
   }
   assert.deepEqual(stored(app).client.tasks, after.client.tasks)
   assert.deepEqual(errors, [])
-})
+}

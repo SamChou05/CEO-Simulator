@@ -68,11 +68,11 @@ function omittedIds(ids?: string[]) {
 }
 
 function queueReceipt(attempt: Attempt) {
-  const selected = attempt.moveNote?.onlyDeferred
+  const selected = attempt.resultFilter?.onlyDeferred ?? attempt.moveNote?.onlyDeferred
   const count = attempt.skippedDeferred
-  if (selected) {
+  if (selected || attempt.resultFilter) {
     const included = attempt.deferred?.length ?? 0
-    return `${selected.length} selected · ${included} included at dispatch · ${count} left for later`
+    return `${selected?.length ?? 0} selected · ${included} included at dispatch · ${count} left for later`
   }
   return count + (count === 1 ? ' message' : ' messages') + ' left for later at dispatch'
 }
@@ -325,7 +325,14 @@ export function AttemptHistory({ p, open, attempts, commandTask }: Props) {
               {a.settings.effort && ' · ' + a.settings.effort + ' reasoning'}
             </span>
           )}
-          {a.moveNote && <MoveReceipt p={p} open={open} attempt={a} move={move} />}
+          {a.resultFilter !== undefined ? (
+            <span className="rd-wrap">
+              Destination messages · {move.valid ? queueReceipt(a) : 'Deferred message count unavailable'}
+              {move.valid && !identifier(a.turn) && ' · Turn unconfirmed'}
+            </span>
+          ) : (
+            a.moveNote && <MoveReceipt p={p} open={open} attempt={a} move={move} />
+          )}
           {a.goal?.text && (
             <details>
               <summary>Worker goal at dispatch · v{a.goal.revision}</summary>

@@ -135,7 +135,10 @@ export function rollbackStop(worker, run) {
 // Called immediately for inactive work, or after confirmed interruption.
 // A new owner must satisfy the check in its own checkout.
 export function applyTaskStop(project, task, kind, move) {
-  if (move || kind === 'cancel') delete task.moveNote
+  if (move || kind === 'cancel') {
+    delete task.moveNote
+    delete task.resultFilter
+  }
   if (!move) {
     task.status = kind === 'cancel' ? 'cancelled' : 'interrupted'
     return

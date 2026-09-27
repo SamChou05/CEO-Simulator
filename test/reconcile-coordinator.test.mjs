@@ -2,20 +2,41 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import test from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
+import { newTask } from '../server/assignments.mjs'
+import { saveDispatch } from '../server/turn-write.mjs'
 import { Coordinator } from '../server/coordinator.mjs'
 import { handoffProof } from '../server/handoffs.mjs'
 import { withMoveNote } from '../server/move-note.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
 import { temporaryRepository } from './temporary-repository.mjs'
 
+// Destination record after a reviewed cross-project send. No source project
+// needs to remain open for the receiving worker to dispatch or recover.
+function limitedResult(resultFilter) {
+  return {
+    evidence: { kind: 'result', text: 'Catalog updates', edited: false },
+    handoff: {
+      source: { project: id(), task: id(), worker: id(), attempt: id(), start: 0, end: 15 },
+      to: 'June',
+      intent: resultFilter.intent,
+    },
+    resultFilter,
+  }
+}
+
 // Dispatch a real assignment and retain the exact input Codex received.
 // The transport can later report completion even though Relay lost the turn.
-async function interrupted(t, { restart = true, review = false, moveNote, deferred } = {}) {
+async function interrupted(t, { restart = true, review = false, moveNote, deferred, resultFilter } = {}) {
   const db = new Store(':memory:')
   t.after(() => db.close())
   const seed = makeProject('Recovery', temporaryRepository(t), 'main')
   seed.workers.push({ id: 'June', name: 'June', role: 'Engineer', skin: 0, chat: [] })
   if (moveNote) seed.workers.push({ id: 'Ada', name: 'Ada', role: 'Writer', skin: 1, chat: [] })
+  const title = 'Review catalog links'
+  if (resultFilter) {
+    seed.paused = true
+    seed.tasks.push({ ...newTask(seed, seed.workers[0], { title, review }), ...limitedResult(resultFilter) })
+  }
   db.save(seed)
   const checkout = { branch: 'main', revision: 'a'.repeat(40), dirty: false }
   const final = { id: id(), type: 'agentMessage', phase: 'final_answer', text: 'Summary\n\nChecked 🧭.' }
@@ -63,7 +84,16 @@ async function interrupted(t, { restart = true, review = false, moveNote, deferr
   }
   connect()
   const act = (type, fields) => c.action({ type, project: seed.id, key: id(), ...fields })
-  const task = await act('task', { title: 'Review catalog links', worker: moveNote ? 'Ada' : 'June', review })
+  const task = resultFilter
+    ? seed.tasks[0].id
+    : await act('task', { title, worker: moveNote ? 'Ada' : 'June', review })
+  if (resultFilter) {
+    for (const key of resultFilter.onlyDeferred ?? []) {
+      await act('message', { key, to: 'June', kind: 'message', defer: true, text: 'Dismissed finding' })
+      await act('dismissDeferred', { id: key })
+    }
+    await act('pause', { paused: false })
+  }
   await flush()
   if (moveNote) {
     const [p] = c.projects
@@ -691,4 +721,75 @@ test('a new peer exchange invalidates an earlier inspection even after another t
   f.p.messages.push({ id: id(), to: 'different', kind: 'message', state: 'acted', at: Date.now() })
   const issue = await f.commit(next.review)
   assert.equal(f.p.issues.find((row) => row.id === issue).kind, 'review')
+})
+
+test('a limited result with no attachments recovers only its exact destination selection after restart', async (t) => {
+  for (const choice of [{ skipDeferred: true }, { onlyDeferred: [id()] }]) {
+    const resultFilter = { worker: 'June', intent: id(), ...choice }
+    const f = await interrupted(t, { resultFilter })
+    const [task] = f.p.tasks
+    const [attempt] = task.attempts
+    assert.equal(task.resultFilter, undefined)
+    assert.equal(attempt.moveNote, undefined)
+    assert.deepEqual(attempt.resultFilter, resultFilter)
+    assert.equal(attempt.skippedDeferred, 0)
+    assert.equal(attempt.deferred, undefined)
+    assert.equal(f.input.content[0].text, task.title)
+    const report = await f.preview()
+    assert.ok(report.eligible, report.reason)
+    const other = { worker: 'June', intent: resultFilter.intent, onlyDeferred: [id()] }
+    for (const [row, field, value] of [
+      [attempt, 'resultFilter', other],
+      [attempt, 'resultFilter', undefined],
+      [attempt, 'moveNote', { worker: 'June', ...choice }],
+      [attempt, 'skippedDeferred', 1],
+      [attempt.recovery, 'resultFilter', undefined],
+      [task.handoff, 'intent', id()],
+    ]) {
+      const original = row[field]
+      row[field] = value
+      assert.equal((await f.preview()).eligible, false)
+      await assert.rejects(f.commit(report.review))
+      row[field] = original
+    }
+    await assert.rejects(
+      f.act('task', { title: 'Injected', worker: 'June', limitDeferred: true }),
+      /destination messages/,
+    )
+    await assert.rejects(f.act('sendResult', { resultFilter }), /destination messages/)
+    const fresh = await f.preview()
+    assert.ok(fresh.eligible, fresh.reason)
+    await f.commit(fresh.review)
+    assert.equal(task.result, f.final.text)
+  }
+})
+
+test('a rejected reservation restores the destination selection and attached message together', () => {
+  const attempt = { id: id(), worker: 'June', status: 'working' }
+  const deferred = [{ id: id() }]
+  const filter = { worker: 'June', intent: id(), onlyDeferred: [deferred[0].id] }
+  const task = { id: id(), worker: 'June', attempts: [attempt], ...limitedResult(filter) }
+  const worker = { id: 'June', codex: id(), run: { key: attempt.id, task: task.id } }
+  const project = { tasks: [task], workers: [worker], messages: deferred, usage: undefined }
+  const before = structuredClone(project)
+  const fault = new Error('storage failure')
+  const host = {
+    persist() {
+      assert.equal(task.resultFilter, undefined)
+      assert.deepEqual(attempt.resultFilter, filter)
+      assert.equal(deferred[0].attempt, attempt.id)
+      assert.equal(attempt.skippedDeferred, 1)
+      throw fault
+    },
+  }
+  const send = () => saveDispatch(host, project, worker, { attempt, deferred, skippedDeferred: 1 })
+  assert.throws(send, (err) => err.cause === fault)
+  assert.deepEqual(project, before)
+  for (const invalid of [null, { ...filter, worker: 'Sam' }, { ...filter, skipDeferred: true }]) {
+    task.resultFilter = invalid
+    assert.throws(send, (err) => /destination message selection/.test(err.cause?.message))
+  }
+  task.resultFilter = filter
+  task.moveNote = { worker: 'June', skipDeferred: true }
+  assert.throws(send, (err) => /destination message selection/.test(err.cause?.message))
 })

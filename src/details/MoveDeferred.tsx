@@ -8,6 +8,7 @@ import {
 } from '../../server/deferred-messages.mjs'
 import { timestamp } from '../../server/attempt-evidence.mjs'
 import { deliveryLabel, priorReceipt } from '../messageDelivery'
+import { pendingResultFilter } from '../pendingMessages'
 import { unique } from '../records'
 import type { Message, Project, Task, Worker } from '../types'
 import { usePanel } from './context'
@@ -172,7 +173,14 @@ function Queue({
 // even inside a collapsed preview. Match the dispatch and reservation checks.
 export function TaskDeferred({ task, to }: Pick<Props, 'task' | 'to'>) {
   const { p } = usePanel()
-  const note = task.moveNote
+  const result = task.resultFilter !== undefined
+  const note = result ? pendingResultFilter(p, task) : task.moveNote
+  const invalid = (
+    <p className="rd-warn">
+      Queued message selection unverified. Check the {result ? 'result handoff' : 'reassignment options'}.
+    </p>
+  )
+  if (result && note?.worker !== to.id) return invalid
   const rows = previewDeferred(p, to.id, task)
   if (!rows) return <p className="rd-warn">Queued messages unverified. Wait for a fresh project snapshot.</p>
 
@@ -188,9 +196,6 @@ export function TaskDeferred({ task, to }: Pick<Props, 'task' | 'to'>) {
     return <p className="rd-muted">Queued messages not previewed while a peer reply is pending.</p>
 
   const selected = note?.onlyDeferred
-  const invalid = (
-    <p className="rd-warn">Queued message selection unverified. Check the reassignment options.</p>
-  )
   if (selected !== undefined && !validDeferredSelection(selected)) return invalid
   const { deferred, skippedDeferred } = selectDeferred(rows, note)
   const ids = deferred.map((row: Entry) => row.id)

@@ -44,6 +44,7 @@ import { TaskForm } from './TaskForm'
 import { CommitFiles, type CommitChoice } from './MoveCheckout'
 import { moveRequest } from './moveRequest'
 import { reviewQueue, type QueueFilter } from './MoveDeferred'
+import { TaskQueuePause } from './ResumeQueue'
 import { useResumeOutcomes } from './MoveOutcomes'
 import { useMoveBrief } from './MoveBrief'
 import { currentDestination, type Destination, moveDestination, MoveReview } from './MoveReview'
@@ -332,11 +333,7 @@ export function TaskPanel() {
         {paused && <PausedMoveNotice unavailable={!canReassign || checking || stopHeld} />}
         {effortHold && <EffortHold reason={effortHold} />}
         {owner?.queuePaused && (t.status === 'queued' || t.status === 'waiting') && (
-          <button className="rd-row rd-callout" onClick={() => open({ kind: 'thread', id: owner.id })}>
-            <Clock3 size={15} />
-            <span className="rd-fill">{owner.name}’s queue is paused</span>
-            <ChevronRight size={14} />
-          </button>
+          <TaskQueuePause worker={owner} task={t} />
         )}
         {github && (
           <button

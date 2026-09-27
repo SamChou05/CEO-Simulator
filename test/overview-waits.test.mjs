@@ -373,3 +373,22 @@ test('a paused reply never replaces a more specific wait, decision or alert', ()
   p.workers[1].queuePaused = true
   assert.equal(rows(p)[0].secondary.label, 'Open recipient')
 })
+
+test('Overview points to task queue review only for a current paused assignment', () => {
+  const p = project([task('ready', 'queued', { resumeQueueVersion: 'a'.repeat(64) })])
+  const owner = p.workers[0]
+  owner.queuePaused = true
+  owner.resumeQueue = { tasks: ['ready'], messages: [], deferred: [] }
+  p.paused = true
+  const [row] = rows(p)
+  assert.equal(row.detail, 'Review and resume Nova’s queue from this task. The project queue is also paused.')
+  assert.deepEqual(row.panel, { kind: 'task', id: 'ready' })
+  assert.deepEqual(row.secondary.panel, { kind: 'thread', id: 'w' })
+  for (const state of [{ demo: true }, { activityStale: true }, { storageHold: true }]) {
+    assert.match(rows({ ...p, ...state })[0].detail, /^Open Nova to resume/)
+  }
+  for (const value of [undefined, 'stale']) {
+    p.tasks[0].resumeQueueVersion = value
+    assert.match(rows(p)[0].detail, /^Open Nova to resume/)
+  }
+})

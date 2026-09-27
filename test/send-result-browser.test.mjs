@@ -446,6 +446,108 @@ test('explicit cross-project result assignment in the real panel', async (t) => 
     text: 'Sensitive deferred body',
   })
 
+  const reviewHash = (sent, limited) =>
+    version([
+      { project: sent.project, ...sent.source },
+      sent.destination,
+      sent.to,
+      sent.title,
+      sent.expected,
+      sent.review,
+      sent.prior,
+      sent.expectedOwner,
+      sent.expectedContext,
+      ...(limited ? [true] : []),
+    ])
+  const limit = (f) => f.modal.getByRole('checkbox', { name: 'Limit to current messages', exact: true })
+  const contextToggle = (f) => f.modal.locator('summary').filter({ hasText: 'Destination context' })
+
+  await t.test(
+    'limiting a handoff pins the reviewed queue on retry without sending message IDs',
+    async (t) => {
+      const f = await setup(t, 320)
+      const { target, actions, control, page } = f
+      target.messages = [deferred('newer-private-id', 2), deferred('older-private-id', 1)]
+      await f.publish()
+      await f.whole()
+      const context = contextToggle(f)
+      await context.press('Enter')
+      const option = limit(f)
+      assert.ok(!(await option.isChecked()))
+      await option.press('Space')
+      assert.ok(await option.isChecked())
+      assert.ok(await f.modal.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+      await context.press('Space')
+      assert.deepEqual(actions, [])
+      control.reject = true
+      await f.assign.press('Enter')
+      const retry = f.button('Retry assignment')
+      await retry.waitFor()
+      const [sent] = actions
+      assert.equal(sent.limitDeferred, true)
+      assert.equal(
+        sent.expectedContext,
+        version({
+          receipt: { revision: 1, decisions: [] },
+          brief: { ...target.brief, decisions: [] },
+          messages: ['older-private-id', 'newer-private-id'],
+        }),
+      )
+      const stored = await page.evaluate(() => sessionStorage.getItem('relay:sendResult'))
+      assert.doesNotMatch(
+        JSON.stringify([sent, stored]),
+        /private-id|Sensitive deferred|onlyDeferred|skipDeferred|moveNote|resultFilter/,
+      )
+      assert.equal(JSON.parse(stored).hash, reviewHash(sent, true))
+      // A response may have been lost. Retry must not silently pick up a later arrival.
+      target.messages.unshift(deferred('late', 3))
+      await f.publish()
+      const [post] = await Promise.all([page.waitForRequest('**/api/action'), retry.press('Enter')])
+      const replay = post.postDataJSON()
+      assert.notEqual(replay.key, sent.key)
+      assert.deepEqual(replay, { ...sent, key: replay.key })
+    },
+  )
+
+  await t.test(
+    'an empty destination can exclude future arrivals and requires review after drift',
+    async (t) => {
+      const f = await setup(t)
+      f.target.messages = [deferred('withdrawn', 1)]
+      await f.publish()
+      await f.whole()
+      const context = contextToggle(f)
+      await context.press('Enter')
+      await limit(f).press('Space')
+      await context.press('Space')
+      f.target.messages[0].withdrawnAt = 3
+      await f.publish()
+      await f.review.waitFor()
+      assert.deepEqual(f.actions, [])
+      assert.equal(await f.label('Goal').inputValue(), goal)
+      await f.review.click()
+      assert.ok(await f.assign.isDisabled())
+      await context.press('Enter')
+      assert.ok(await limit(f).isChecked())
+      await f.modal.getByText(/0 deferred messages ready/).waitFor()
+      assert.ok(await f.assign.isDisabled())
+      await f.button('Confirm current limit').press('Enter')
+      f.control.reject = true
+      await f.assign.click()
+      await f.button('Retry assignment').waitFor()
+      assert.equal(f.actions.length, 1)
+      assert.equal(f.actions[0].limitDeferred, true)
+      assert.equal(
+        f.actions[0].expectedContext,
+        version({
+          receipt: { revision: 1, decisions: [] },
+          brief: { ...f.target.brief, decisions: [] },
+          messages: [],
+        }),
+      )
+    },
+  )
+
   await t.test(
     'destination context binds only the reviewed project and survives an exact retry',
     async (t) => {
@@ -466,7 +568,7 @@ test('explicit cross-project result assignment in the real panel', async (t) => 
       }
       await f.publish()
       await f.whole()
-      const context = modal.locator('summary').filter({ hasText: 'Destination context' })
+      const context = contextToggle(f)
       assert.equal(await context.count(), 1)
       await context.press('Enter')
       const visible = await modal.innerText()
@@ -485,6 +587,7 @@ test('explicit cross-project result assignment in the real panel', async (t) => 
       const retry = f.button('Retry assignment')
       await retry.waitFor()
       const [sent] = actions
+      assert.ok(!Object.hasOwn(sent, 'limitDeferred'))
       assert.equal(
         sent.expectedContext,
         version({
@@ -505,20 +608,7 @@ test('explicit cross-project result assignment in the real panel', async (t) => 
         assert.ok(!storage.includes(content), content)
       }
       const record = await page.evaluate(() => JSON.parse(sessionStorage.getItem('relay:sendResult')))
-      assert.equal(
-        record.hash,
-        version([
-          { project: sent.project, ...sent.source },
-          sent.destination,
-          sent.to,
-          sent.title,
-          sent.expected,
-          sent.review,
-          sent.prior,
-          sent.expectedOwner,
-          sent.expectedContext,
-        ]),
-      )
+      assert.equal(record.hash, reviewHash(sent, false))
       control.drop = false
       target.briefRevision++
       await retry.click()
@@ -534,7 +624,7 @@ test('explicit cross-project result assignment in the real panel', async (t) => 
     const f = await setup(t)
     const { target, modal, actions } = f
     await f.whole()
-    const context = modal.locator('summary').filter({ hasText: 'Destination context' })
+    const context = contextToggle(f)
     await context.press('Enter')
     await context.press('Enter')
     target.briefRevision = 2

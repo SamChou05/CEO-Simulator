@@ -84,7 +84,7 @@ async function setup(t) {
     await summaries.filter({ hasText: 'Queued messages for Ben' }).press('Enter')
   }
   const passive = async () => assert.deepEqual(await page.evaluate(() => window.events), [])
-  return { p, task, show, toggle, panel, open, passive }
+  return { p, task, show, toggle, panel, open, passive, page }
 }
 
 test('queued reassignment previews current shared inputs and only the selected excerpts and messages', async (t) => {
@@ -256,5 +256,72 @@ test('a live queue preview never substitutes late arrivals or predicts a peer re
   }
   p.messages.unshift(reply, question)
   await hidden(/peer reply/i)
+  await passive()
+})
+
+test('a received result previews only its eligible messages and warns before a later unfiltered retry', async (t) => {
+  const ui = await setup(t)
+  if (!ui) return
+  const { task, p, panel, open, show, passive } = ui
+  delete task.moveNote
+  const intent = 'cross-project'
+  const filter = { worker: task.worker, intent, onlyDeferred: ['chosen'] }
+  task.handoff = {
+    to: task.worker,
+    intent,
+    at: task.at,
+    hash: 'f'.repeat(64),
+    source: {
+      project: 'other-project',
+      task: 'original',
+      worker: 'Owner',
+      attempt: 'source',
+      version: '1'.repeat(32),
+      digest: '2'.repeat(64),
+      start: 0,
+      end: 6,
+    },
+  }
+  task.evidence = { kind: 'result', text: 'Shared', edited: false }
+  task.resultFilter = filter
+  delete task.attempts
+  await open()
+  const dialog = ui.page.locator('.shade')
+  const limit = dialog.getByRole('region', { name: 'Handoff message limit' })
+  await limit.locator('summary').press('Enter')
+  await limit.getByRole('button', { name: /Open receipt 1/ }).waitFor()
+  await panel.getByText('Selected finding', { exact: true }).waitFor()
+  assert.doesNotMatch(await panel.textContent(), /PRIVATE_UNSELECTED/)
+  p.messages.find((m) => m.id === 'chosen').dismissed = true
+  await show()
+  await limit.getByText('Dismissed', { exact: true }).waitFor()
+  await panel.getByText(/None of the selected/).waitFor()
+  assert.doesNotMatch(await panel.textContent(), /Selected finding|PRIVATE_UNSELECTED/)
+  task.resultFilter = { ...filter, intent: 'wrong-handoff' }
+  await show()
+  await panel.getByText(/selection unverified/i).waitFor()
+  assert.equal(await limit.count(), 0)
+  task.resultFilter = { worker: task.worker, intent, skipDeferred: true }
+  await show()
+  await panel.getByText(/skips queued messages/).waitFor()
+  await limit.getByText(/No queued messages/).waitFor()
+  const resultFilter = task.resultFilter
+  delete task.resultFilter
+  task.attempts = [
+    {
+      id: 'retry',
+      worker: task.worker,
+      turn: 'one',
+      status: 'failed',
+      startedAt: 7,
+      endedAt: 8,
+      skippedDeferred: 1,
+      resultFilter,
+    },
+  ]
+  task.status = 'failed'
+  await show()
+  await dialog.getByText(/Resume can receive queued messages/).waitFor()
+  assert.equal(await limit.count(), 0)
   await passive()
 })

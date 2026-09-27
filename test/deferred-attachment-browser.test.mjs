@@ -226,3 +226,97 @@ test('reviewed queue receipts agree in history, correspondence and the message p
   }
   assert.deepEqual(errors, [])
 })
+
+test('a result handoff counts only its recorded selection and links the original recipient’s dispatch', async (t) => {
+  const ui = await detailsPage(t)
+  if (!ui) return
+  const { page, errors } = ui
+  await page.setViewportSize({ width: 320, height: 568 })
+  const original = fixture()
+  const { p, task, run, message, sender } = original
+  const source = {
+    project: 'elsewhere',
+    task: task.id,
+    worker: run.worker,
+    attempt: run.id,
+    version: 'a'.repeat(32),
+    digest: 'b'.repeat(64),
+    start: 0,
+    end: 4,
+  }
+  task.handoff = { source, to: run.worker, at: task.at, intent: 'send', hash: 'c'.repeat(64) }
+  task.evidence = { kind: 'result', edited: false, text: 'Done' }
+  run.resultFilter = { worker: run.worker, intent: 'send', onlyDeferred: ['gone', message.id] }
+  run.skippedDeferred = 1
+  // A new owner and a different pending queue cannot rewrite the receipt.
+  task.worker = sender.id
+  p.messages.push({
+    ...message,
+    id: 'later',
+    state: 'sent',
+    at: 600,
+    attempt: undefined,
+    receivedAt: undefined,
+  })
+  await show(page, p)
+  await page.locator('summary').filter({ hasText: 'Run history (1)' }).press('Enter')
+  const history = page.locator('[data-attempt="retry"]')
+  assert.match(
+    await history.innerText(),
+    /Destination messages · 2 selected · 1 included at dispatch · 1 left for later/,
+  )
+  assert.doesNotMatch(await history.textContent(), /Continuation note|unconfirmed/)
+  await history.getByRole('button', { name: 'Attached handoff from Dev · Private finding' }).press('Enter')
+  assert.deepEqual(await page.evaluate(() => window.events.splice(0)), [{ kind: 'message', id: message.id }])
+
+  for (const change of [
+    null,
+    ({ run }) => (run.resultFilter.intent = 'other'),
+    ({ task }) => (task.evidence.edited = true),
+    ({ task }) => delete task.handoff.source.attempt,
+    ({ task, run }) => (run.resultFilter.worker = task.handoff.to = task.worker),
+    ({ run }) => (run.resultFilter.onlyDeferred = ['later']),
+    ({ run }) => delete run.skippedDeferred,
+    ({ run }) => (run.accountId = 'other'),
+    ({ run }) => (run.moveNote = { worker: run.worker, attempt: 'source', skipDeferred: true }),
+    ({ task, run }) => task.attempts.unshift({ ...run, id: 'earlier', resultFilter: undefined }),
+    ({ task, run }) => task.attempts.push({ ...run, id: 'duplicate' }),
+    ({ p, run }) => p.messages.push({ id: 'collision', attempts: [run] }),
+  ]) {
+    const data = structuredClone(original)
+    change?.(data)
+    const expected = change ? 0 : 1
+    await show(page, data.p)
+    if (change) {
+      assert.match(await history.textContent(), /Deferred message count unavailable/, String(change))
+      assert.doesNotMatch(
+        await history.textContent(),
+        /Private finding|Continuation note|selected/,
+        String(change),
+      )
+    }
+    assert.equal(await page.locator('.rd-correspondence').count(), expected, String(change))
+    await page.evaluate((data) => window.show(data), [data.p, { kind: 'message', id: message.id }])
+    assert.equal(
+      await page.getByRole('button', { name: 'Delivered with Publish docs' }).count(),
+      expected,
+      String(change),
+    )
+  }
+
+  delete run.turn
+  run.status = task.status = 'failed'
+  Object.assign(message, { state: 'sent', failed: true, receivedAt: undefined })
+  await show(page, p)
+  assert.match(await history.textContent(), /1 included at dispatch · 1 left for later · Turn unconfirmed/)
+  assert.match(await history.textContent(), /Delivery unconfirmed/)
+  delete run.deferred
+  delete message.attempt
+  delete run.resultFilter.onlyDeferred
+  run.resultFilter.skipDeferred = true
+  run.skippedDeferred = 0
+  await show(page, p)
+  assert.match(await history.textContent(), /0 selected · 0 included at dispatch · 0 left for later/)
+  assert.doesNotMatch(await history.textContent(), /Private finding|Continuation note/)
+  assert.deepEqual(errors, [])
+})

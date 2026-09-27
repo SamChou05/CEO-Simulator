@@ -149,6 +149,10 @@ To pass a finished result between local projects, open a completed task and choo
 
 During review, expand **Destination context** to check the receiving project’s brief, recent decision versions and the number of deferred messages ready for a new assignment. Once opened, this review stays in effect even if you collapse it. A change to that guidance or the eligible message list before assignment requires another review. Your draft stays available. The actual inputs can still change while the assignment waits in the destination queue.
 
+Choose **Limit to current messages** if later arrivals should wait. Only messages that were ready at review and are still eligible can attach to the first attempt. If the list was empty, the first attempt skips all deferred messages. Another assignment can receive a message first. The receiving thread still has its history. A retry or a new turn triggered by a peer answer uses the normal queue.
+
+Open the receiving task to see the pending limit and message receipts. **Run history** shows how many messages were selected, included or left for later. A failed connection before submission keeps the limit for the next start. If confirmation was lost after submission, check the turn before retrying.
+
 Changes to the destination agent’s settings before you submit require a new review. At dispatch the assigned agent uses its current settings. Follow the links on either task to check progress. The excerpt and recipient stay fixed. To send a different excerpt or choose a different agent, start again from the original task. A second assignment for the same result and recipient requires explicit review, even after cancellation. This action shares no files, grants no access to the other checkout and creates no dependency. It requires a recorded completed Codex turn. Demo tasks and planning proposals are excluded.
 
 When a response is lost, retry an unchanged submission from the same form. Relay reuses its request ID. A chat retry keeps the original target turn and action, including across tabs. Editing the draft starts a new request.
@@ -459,6 +463,8 @@ In **Overview**, a queued assignment with one verified reply waiting on its agen
 On a paused message or the question it answers, choose **Resume agent queue** to release that agent’s entire queue without leaving the receipt. Other eligible work may go first. Project pauses, permissions and checks still apply. If the receipt or pause settings have changed, review the current state before retrying. You can also open the agent’s thread to inspect its work first.
 
 If there is other work in the queue, expand **Review queue** first. You can inspect tasks, incoming messages and deferred findings without starting a turn. An earlier message may go first, and answers to one assignment can arrive together. If the queue changes after you click, Relay checks the reviewed version before releasing any work.
+
+You can also choose **Resume agent queue** from a queued or waiting task while its agent is paused and has no active turn. Open the task from **Overview** and use **Review queue** to check other pending work. Resuming releases the whole agent queue in its existing order. The project stays paused if you paused it separately. If the shortcut is unavailable, **Open thread** shows the agent’s current state.
 
 On the Map, focus a connection and press **Enter** or **Space** to jump to its first item in the inspector. Press again to open it. **Esc** or **Clear** returns focus to the original connection when it’s still available.
 

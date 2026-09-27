@@ -1,4 +1,4 @@
-import { recipientResumeVersion } from './recipient-resume.mjs'
+import { recipientResumeVersion, taskQueueResumeVersion } from './recipient-resume.mjs'
 import { requestDigest } from './request-digest.mjs'
 import { saveDraft } from './runtime-writes.mjs'
 import { id } from './store.mjs'
@@ -8,21 +8,33 @@ import { check } from './validation.mjs'
 // leave the original queue paused even if Codex reconnects immediately.
 export function pauseQueue(coordinator, p, a, key) {
   const recipient = a.type === 'resumeRecipient'
-  const individual = recipient || a.type === 'pauseWorker'
-  const paused = recipient ? false : a.paused
+  const task = a.type === 'resumeTaskQueue'
+  const reviewed = recipient || task
+  const individual = reviewed || a.type === 'pauseWorker'
+  const paused = reviewed ? false : a.paused
   const expected = a.expectedRevision
-  const stale = recipient
-    ? 'This message or the agent’s queue changed. Review the message before resuming.'
-    : individual
-      ? 'This agent’s queue changed. Review its current state before trying again.'
-      : 'The project queue changed. Review its current state before trying again.'
+  const stale = task
+    ? 'This assignment or the agent’s queue changed. Review the queue before resuming.'
+    : recipient
+      ? 'This message or the agent’s queue changed. Review the message before resuming.'
+      : individual
+        ? 'This agent’s queue changed. Review its current state before trying again.'
+        : 'The project queue changed. Review its current state before trying again.'
   // Older project-wide controls sent only the desired boolean.
   const legacy = !individual && expected === undefined
-  if (recipient) {
-    check(
-      !Object.hasOwn(a, 'paused') && !Object.hasOwn(a, 'expectedRevision'),
-      'Use the message receipt to resume this queue.',
-    )
+  if (reviewed) {
+    if (task)
+      check(
+        Object.keys(a).every((field) =>
+          ['type', 'key', 'project', 'worker', 'id', 'expectedVersion'].includes(field),
+        ),
+        stale,
+      )
+    else
+      check(
+        !Object.hasOwn(a, 'paused') && !Object.hasOwn(a, 'expectedRevision'),
+        'Use the message receipt to resume this queue.',
+      )
     check(
       typeof a.id === 'string' &&
         a.id &&
@@ -39,8 +51,8 @@ export function pauseQueue(coordinator, p, a, key) {
   const op = 'action:' + key
   // Preserve older pause receipts verbatim. An exact receipt retry stays a
   // no-op after delivery, archival or a later pause invalidates the version.
-  const pauseRequest = recipient
-    ? requestDigest(['resume-recipient-v1', a])
+  const pauseRequest = reviewed
+    ? requestDigest([task ? 'resume-task-queue-v1' : 'resume-recipient-v1', a])
     : JSON.stringify([a.type, a.worker, paused, expected])
   const prior = p.calls[op]
   if (prior) {
@@ -61,11 +73,10 @@ export function pauseQueue(coordinator, p, a, key) {
   const queue = worker || p
   const field = worker ? 'queuePaused' : 'paused'
   const revision = queue.queueRevision ?? 0
-  if (recipient) {
+  if (reviewed) {
+    const version = task ? taskQueueResumeVersion : recipientResumeVersion
     check(
-      !p.demo &&
-        worker.queuePaused === true &&
-        recipientResumeVersion(coordinator, p, a.worker, a.id) === a.expectedVersion,
+      !p.demo && worker.queuePaused === true && version(coordinator, p, a.worker, a.id) === a.expectedVersion,
       stale,
     )
     check(Number.isSafeInteger(revision) && revision >= 0, stale)

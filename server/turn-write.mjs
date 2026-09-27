@@ -1,6 +1,7 @@
 import { assignmentVersion } from './assignment-version.mjs'
 import { matchesDeferredChoice, reserveDeferred } from './deferred-messages.mjs'
 import { pendingMoveNote } from './move-note.mjs'
+import { validResultFilter } from './result-filter.mjs'
 import { requestDigest } from './request-digest.mjs'
 import { runCharge, workerKey } from './usage/budget.mjs'
 import { usageStarted } from './usage/index.mjs'
@@ -20,11 +21,29 @@ function chargeLedger(p, w) {
   return draft
 }
 
+export function dispatchChoice(task, w, attempt) {
+  const ordinary = !w.run.delivery && !attempt.planning
+  if (task?.resultFilter !== undefined) {
+    const filter = task.resultFilter
+    if (
+      !ordinary ||
+      task.moveNote !== undefined ||
+      !validResultFilter(task, filter) ||
+      filter.worker !== w.id ||
+      task.worker !== w.id ||
+      attempt.worker !== w.id
+    )
+      throw new Error('The destination message selection no longer matches this assignment.')
+    return filter
+  }
+  return ordinary && task?.moveNote?.worker === w.id ? task.moveNote : undefined
+}
+
 // Both writes happen before turn/start. Failures here are certain non-delivery.
 // Once committed, even a transport exception must retain the charge.
 export function saveDispatch(c, p, w, submission) {
   const previous = p.usage
-  let noted
+  let consumed
   try {
     if (submission) {
       const { attempt, deferred, fresh, skippedDeferred } = submission
@@ -34,7 +53,7 @@ export function saveDispatch(c, p, w, submission) {
       // After interruption the same task can be edited in place. Only a
       // dispatch-time binding can prove which assignment Codex received.
       const task = w.run.task && !w.run.delivery && p.tasks.find((t) => t.id === w.run.task)
-      if (!matchesDeferredChoice(task?.moveNote, skippedDeferred, attempt.deferred))
+      if (!matchesDeferredChoice(dispatchChoice(task, w, attempt), skippedDeferred, attempt.deferred))
         throw new Error('The queued message selection changed before dispatch.')
       // Commit consumption with the attempt. A failed bind leaves the note
       // pending. A lost turn/start reply must never cause automatic replay.
@@ -42,15 +61,20 @@ export function saveDispatch(c, p, w, submission) {
         if (task.moveNote.worker !== w.id) throw new Error('The continuation note targets a different agent.')
         // Consume even a dormant omission, but keep the complete selection
         // for rollback if the reservation cannot be persisted.
-        noted = { task, original: task.moveNote }
+        consumed = { task, field: 'moveNote', original: task.moveNote }
         const note = pendingMoveNote(task)
         if (note) attempt.moveNote = note
-        if (skippedDeferred !== undefined) attempt.skippedDeferred = skippedDeferred
         delete task.moveNote
+      } else if (task?.resultFilter) {
+        consumed = { task, field: 'resultFilter', original: task.resultFilter }
+        attempt.resultFilter = task.resultFilter
+        delete task.resultFilter
       }
+      if (skippedDeferred !== undefined) attempt.skippedDeferred = skippedDeferred
       if (task && w.codex && !attempt.planning && !attempt.deferred) {
         attempt.recovery = { thread: w.codex, task: task.id, version: assignmentVersion(task) }
         if (skippedDeferred !== undefined) attempt.recovery.skippedDeferred = skippedDeferred
+        if (attempt.resultFilter) attempt.recovery.resultFilter = requestDigest(attempt.resultFilter)
         if (attempt.moveNote?.onlyDeferred)
           attempt.recovery.onlyDeferred = requestDigest(attempt.moveNote.onlyDeferred)
         // The user prompt names only the count. Bind the exact selection
@@ -63,9 +87,9 @@ export function saveDispatch(c, p, w, submission) {
   } catch (cause) {
     if (submission) {
       p.usage = previous
-      if (noted) {
-        noted.task.moveNote = noted.original
-        delete submission.attempt.moveNote
+      if (consumed) {
+        consumed.task[consumed.field] = consumed.original
+        delete submission.attempt[consumed.field]
       }
       delete submission.attempt.recovery
       delete submission.attempt.skippedDeferred

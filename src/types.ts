@@ -80,7 +80,14 @@ export type MoveNote = {
   remaining?: string
   caution?: string
 }
+export type ResultFilter = {
+  worker: string
+  intent: string
+  skipDeferred?: true
+  onlyDeferred?: string[]
+}
 export type Attempt = {
+  resultFilter?: ResultFilter
   moveNote?: MoveNote
   accountId?: string
   recoveredAt?: number
@@ -142,6 +149,8 @@ export type Delegation =
   | { mode: 'project' | 'existing' | 'off'; limit?: number }
   | { mode: 'shortlist'; recipients: string[]; limit?: number }
 export type Task = {
+  resumeQueueVersion?: string
+  resultFilter?: ResultFilter
   moveCommit?: NonNullable<Attempt['moveCommit']> & { worker: string; files: string[]; count: number }
   moveNote?: MoveNote
   continuation?: string

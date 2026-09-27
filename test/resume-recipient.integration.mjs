@@ -287,3 +287,82 @@ test(
     }
   },
 )
+
+test(
+  'resuming from a later task after cold restart respects an earlier edit and releases the queue once',
+  { timeout: 20000 },
+  async (t) => {
+    const goals = ['Count 6 boxes of 8 items.', 'Count 3 boxes of 5 items.']
+    const initial = 'Count 2 boxes of 7 items.'
+    const { root, c, requests } = await isolated(t, ({ input }, n) => {
+      const prompt = userText(input).at(-1)
+      assert.equal(prompt, goals[n - 1])
+      const [, boxes, size] = prompt.match(/^Count (\d+) boxes of (\d+) items\.$/)
+      return boxes * size + ' items.'
+    })
+    const { act, view, turns, restart, savedProject, disconnect, close } = warehouse(root, c)
+    try {
+      const worker = await act('worker', { name: 'Packing', role: 'Specialist' })
+      await act('pauseWorker', { worker, paused: true, expectedRevision: 0 })
+      const first = await act('task', { worker, title: initial })
+      const second = await act('task', { worker, title: goals[1] })
+      const p = await restart()
+      const version = (key) => view().tasks.find((t) => t.id === key).resumeQueueVersion
+      const stale = version(second)
+      assert.match(stale, /^[a-f0-9]{64}$/)
+      assert.equal(savedProject().tasks[1].resumeQueueVersion, undefined)
+      await act('editTask', { worker, id: first, title: goals[0] })
+      const resume = (expectedVersion) => act('resumeTaskQueue', { worker, id: second, expectedVersion })
+      await assert.rejects(resume(stale), /changed/)
+      const other = version(first)
+      assert.match(other, /^[a-f0-9]{64}$/)
+      await assert.rejects(resume(other), /changed/)
+      const current = { key: id(), worker, id: second, expectedVersion: version(second) }
+      assert.match(current.expectedVersion, /^[a-f0-9]{64}$/)
+      assert.notEqual(current.expectedVersion, stale)
+      assert.deepEqual(view().workers[0].resumeQueue.tasks, [first, second])
+      assert.equal(p.workers[0].queuePaused, true)
+      assert.equal(turns.length, 0)
+      assert.equal(requests.length, 0)
+
+      assert.equal(await act('resumeTaskQueue', current), worker)
+      await until(
+        () => p.tasks.every((t) => t.status === 'completed') && !p.workers[0].run,
+        'both queued assignments',
+      )
+      assert.equal(version(second), undefined)
+      await act('pauseWorker', { worker, paused: true, expectedRevision: 2 })
+      assert.equal(await act('resumeTaskQueue', current), worker)
+      await disconnect()
+      const saved = savedProject()
+      assert.equal(saved.workers[0].queuePaused, true)
+      assert.deepEqual(
+        saved.tasks.map((t) => [t.id, t.result, t.attempts.length]),
+        [
+          [first, '48 items.', 1],
+          [second, '15 items.', 1],
+        ],
+      )
+      assert.deepEqual(
+        turns,
+        saved.tasks.map((t) => [saved.workers[0].codex, t.attempts[0].turn]),
+      )
+      assert.equal(requests.length, 2)
+      for (const [i, { input }] of requests.entries()) {
+        const marker = activeMarker(input)
+        assert.equal(marker.task, saved.tasks[i].id)
+        assert.equal(marker.attempt, saved.tasks[i].attempts[0].id)
+        // The installed CLI injects its own environment block as user content.
+        const prompts = userText(input).filter(
+          (text) => !/^<environment_context>[\s\S]*<\/environment_context>$/.test(text),
+        )
+        assert.deepEqual(prompts, goals.slice(0, i + 1))
+        const wire = JSON.stringify(input)
+        for (const value of [initial, stale, other, current.key, current.expectedVersion, 'resumeTaskQueue'])
+          assert.ok(!wire.includes(value))
+      }
+    } finally {
+      await close()
+    }
+  },
+)

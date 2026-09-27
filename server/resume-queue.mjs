@@ -68,7 +68,14 @@ export function queueReview(p, { worker, tasks, messages, questions }) {
   }
   const version = requestDigest([
     queue,
-    tasks.map((t) => [assignmentVersion(t), t.status, t.waitReason, t.planOnly, t.continuation]),
+    tasks.map((t) => {
+      const state = [assignmentVersion(t), t.status, t.waitReason, t.planOnly, t.continuation]
+      // A retry may leave the goal and queue position unchanged. Only pin
+      // the latest attempt, keeping the original digest for unstarted work.
+      const last = t.attempts?.at(-1)
+      if (last) state.push([t.attempts.length, last.id, last.worker, last.turn, last.status])
+      return state
+    }),
     messages,
     questions,
   ])

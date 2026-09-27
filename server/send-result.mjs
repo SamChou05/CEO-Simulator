@@ -4,6 +4,7 @@ import { one, checkIsolation } from './cross-project.mjs'
 import { assignmentVersion } from './assignment-version.mjs'
 import { newTask } from './assignments.mjs'
 import { missionVersion } from './missions/authority.mjs'
+import { validResultFilter } from './result-filter.mjs'
 import { resultContext } from './result-context.mjs'
 import { taskEvidence } from './evidence.mjs'
 import { id } from './store.mjs'
@@ -37,6 +38,7 @@ function request(a) {
   const expectedOwner = versioned ? a.expectedOwner : undefined
   const reviewed = Object.hasOwn(a ?? {}, 'expectedContext')
   const expectedContext = reviewed ? a.expectedContext : undefined
+  const limitDeferred = Object.hasOwn(a ?? {}, 'limitDeferred')
   exact(a, [
     'type',
     'project',
@@ -51,6 +53,7 @@ function request(a) {
     'prior',
     ...(versioned ? ['expectedOwner'] : []),
     ...(reviewed ? ['expectedContext'] : []),
+    ...(limitDeferred ? ['limitDeferred'] : []),
   ])
   exact(a.source, ['task', 'worker', 'attempt', 'version', 'digest', 'start', 'end'])
   const { task, worker, attempt, version, digest: result, start, end } = a.source
@@ -69,6 +72,7 @@ function request(a) {
       (!versioned || (typeof expectedOwner === 'string' && /^[0-9a-f]{64}$/.test(expectedOwner))) &&
       (!reviewed ||
         (versioned && typeof expectedContext === 'string' && /^[0-9a-f]{64}$/.test(expectedContext))) &&
+      (!limitDeferred || (reviewed && a.limitDeferred === true)) &&
       Array.isArray(a.prior) &&
       a.prior.every((key, i) => identifier(key) && (!i || a.prior[i - 1] < key)),
     invalid,
@@ -83,7 +87,8 @@ function request(a) {
   const fields = [source, a.destination, a.to, a.title, a.expected, a.review, a.prior]
   if (versioned) fields.push(expectedOwner)
   if (reviewed) fields.push(expectedContext)
-  return { source, hash: digest(fields), expectedOwner, expectedContext }
+  if (limitDeferred) fields.push(true)
+  return { source, hash: digest(fields), expectedOwner, expectedContext, limitDeferred }
 }
 
 function replay(projects, destination, a, hash) {
@@ -130,7 +135,7 @@ function excerpt(project, source) {
 // Called before the ordinary per-project mutation cache. Keep validation,
 // replay detection and the destination transaction synchronous.
 export function sendResult(coordinator, a) {
-  const { source, hash, expectedOwner, expectedContext } = request(a)
+  const { source, hash, expectedOwner, expectedContext, limitDeferred } = request(a)
   const { projects } = coordinator
   const p = one(projects, a.project, stale)
   const destination = one(projects, a.destination, 'Choose an existing destination project.')
@@ -166,12 +171,17 @@ export function sendResult(coordinator, a) {
     expectedOwner && expectedOwner === missionVersion(destination, target, coordinator.modelCatalog()),
     ownerChanged,
   )
+  let selection
   if (expectedContext !== undefined) {
     const current = !coordinator.runtimeWrites?.hold(destination) && resultContext(destination, target)
     check(
       current && digest(current) === expectedContext,
       'Destination context changed. Review it again before assigning.',
     )
+    // Only the destination can supply IDs. An empty reviewed queue excludes
+    // later arrivals too, without reserving a message for this task.
+    if (limitDeferred)
+      selection = current.messages.length ? { onlyDeferred: [...current.messages] } : { skipDeferred: true }
   }
   const task = newTask(destination, target, {
     worker: target.id,
@@ -181,6 +191,10 @@ export function sendResult(coordinator, a) {
   })
   task.evidence = evidence
   task.handoff = { source, to: target.id, at: task.at, intent: a.intent, hash }
+  if (selection) {
+    task.resultFilter = { worker: target.id, intent: task.handoff.intent, ...selection }
+    check(validResultFilter(task, task.resultFilter), invalid)
+  }
   const event = {
     id: id(),
     at: task.at,
