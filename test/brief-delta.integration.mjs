@@ -48,7 +48,7 @@ function read(request, sent, expected, split, version = 0) {
   return { active, shared, body }
 }
 
-async function fixture(t, count, goals, separateBrief, respond = () => 'Reviewed.') {
+async function fixture(t, count, goals, mode = 'production', respond = () => 'Reviewed.') {
   const { root, c, requests } = await isolated(t, respond)
   const db = new Store(':memory:')
   t.after(() => db.close())
@@ -70,7 +70,13 @@ async function fixture(t, count, goals, separateBrief, respond = () => 'Reviewed
   const context = relay.context.bind(relay)
   t.mock.method(relay, 'context', (...args) => {
     inline = context(...args.slice(0, 4))
-    return separateBrief ? context(...args) : inline
+    if (mode === 'inline') return inline
+    const instructions = context(...args)
+    // Measure only the brief split. Restore the changing roster in these
+    // benchmark arms without folding the brief back into the body.
+    if (mode === 'briefOnly' && instructions.assignment)
+      return { ...instructions, assignment: undefined, body: instructions.inlineAssignment() }
+    return instructions
   })
   async function assign(worker, title, expectSplit, other = {}, version = 0) {
     const before = requests.length
@@ -94,7 +100,12 @@ async function run(t, count, rotating, goals, separateBrief, scenario) {
   const churn = scenario === 'churn' || scenario === 'soloChurn'
   const scoped = scenario !== 'unscopedSolo'
   const split = separateBrief && scoped && goals === large
-  const { assign, agents, starts, requests, set, p } = await fixture(t, count, goals, separateBrief)
+  const { assign, agents, starts, requests, set, p } = await fixture(
+    t,
+    count,
+    goals,
+    separateBrief ? 'briefOnly' : 'inline',
+  )
   let freshBriefs = 0
   for (let n = 0; n < 8; n++) {
     const current = churn && n ? goals.slice(0, -1) + n : goals
@@ -103,7 +114,8 @@ async function run(t, count, rotating, goals, separateBrief, scenario) {
     // Match user inputs across both arms. Unscoped solo already reuses the entire body.
     const files = 'src/export-' + (n + 1) + '.js'
     const title = 'Review ' + files
-    const { shared, body, task } = await assign(worker, title, split, scoped ? { files } : {})
+    const { active, shared, body, task } = await assign(worker, title, split, scoped ? { files } : {})
+    assert.ok(!active.groups.relayAssignment)
     assert.equal(task.attempts.length, 1)
     assert.equal(task.result, 'Reviewed.')
     const briefLine = (shared ?? body).text.match(/^Shared brief: (.+)$/m)[1]
@@ -193,7 +205,7 @@ test('a solo task can drop its file scope, edit the brief and return to scoped w
     agents: [worker],
     assign,
     set,
-  } = await fixture(t, 1, large, true)
+  } = await fixture(t, 1, large)
   const first = await assign(worker, 'Inspect receipts', true, { files: 'receipts.js' })
   const latest = large + ' Include the invoice date.'
   await set(latest, 2)
@@ -212,7 +224,7 @@ test(
   'pins, scoped authority, roster changes and native compaction select the right brief',
   { timeout: 30000 },
   async (t) => {
-    const { act, c, agents, assign, set, requests } = await fixture(t, 2, large + '🧪', true)
+    const { act, c, agents, assign, set, requests } = await fixture(t, 2, large + '🧪')
     const [worker] = agents
     const decision = await act('note', { text: 'Preserve accents', decision: true })
     const base = await assign(worker, 'Inspect files', true)
@@ -288,7 +300,7 @@ test(
 test('resuming the same assignment selects an edited decision even when its roster is unchanged', async (t) => {
   const pending = [Promise.withResolvers(), Promise.withResolvers()]
   t.after(() => pending.forEach((gate) => gate.resolve('Stopped')))
-  const { act, agents, p, requests, starts } = await fixture(t, 2, large, true, (_, n) =>
+  const { act, agents, p, requests, starts } = await fixture(t, 2, large, 'production', (_, n) =>
     n <= pending.length ? pending[n - 1].promise : 'Reviewed.',
   )
   const worker = agents[0]
