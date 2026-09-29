@@ -2,6 +2,12 @@
   gap: 6px;
   padding: 9px 11px;
 }
+.rd .rd-results .rd-result-guidance {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  text-wrap: balance;
+}
 .rd .rd-results .rd-result-title {
   display: -webkit-box;
   overflow: hidden;

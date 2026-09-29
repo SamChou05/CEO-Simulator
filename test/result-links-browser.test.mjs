@@ -251,4 +251,72 @@ test('result links require verified origins and navigate exclusively by project 
   await unavailable.waitFor()
   assert.deepEqual(await events(), [])
   assert.deepEqual(errors, [])
+
+  await t.test('only an exact open destination hold labels its task link at 320px', async () => {
+    const rows = projects()
+    const [, web, ios, demo] = rows
+    for (const project of [web, ios]) {
+      const [task] = project.tasks
+      task.status = 'waiting'
+      task.resultBrief = {
+        worker: task.worker,
+        intent: task.handoff.intent,
+        atReview: { revision: 1, decisions: [] },
+      }
+    }
+    const hold = {
+      id: 'move-brief:t',
+      kind: 'decision change',
+      worker: 'w',
+      task: 't',
+      at: 300,
+      title: 'PRIVATE destination title',
+      reason: 'PRIVATE destination reason',
+    }
+    demo.issues = [hold]
+    const section = page.getByRole('region', { name: 'Assignments in other projects' })
+    const destination = button(/^Open destination task.*fixture\/web/)
+    const warning = /Shared guidance changed/
+    async function check(labelled) {
+      await show(rows)
+      await destination.waitFor()
+      const status = web.tasks[0].status
+      const visible = await destination.innerText()
+      assert.match(visible, new RegExp(status, 'i'))
+      assert.equal(warning.test(visible), labelled, 'visible guidance label')
+      assert.equal(await destination.and(button(new RegExp(status, 'i'))).count(), 1)
+      assert.equal(await destination.and(button(warning)).count(), Number(labelled))
+      assert.equal(await outgoing.and(button(warning)).count(), Number(labelled))
+      assert.equal(await section.getByText(warning).count(), Number(labelled))
+      assert.equal(await section.getByRole('button').count(), 3)
+      assert.doesNotMatch(await section.innerHTML(), /PRIVATE/)
+      await fits()
+    }
+    for (const wrong of [
+      { task: 'another', id: 'move-brief:another' },
+      { worker: 'other' },
+      { id: 'decision-change:t' },
+      { kind: 'review' },
+      { closed: 'Resolved' },
+    ]) {
+      web.issues = [{ ...hold, ...wrong }]
+      await check(false)
+    }
+    web.issues = [hold]
+    web.activityStale = true
+    await check(false)
+    delete web.activityStale
+    await check(true)
+    await destination.press('Enter')
+    assert.deepEqual(await events(), [{ project: 'web', id: 't' }])
+    web.tasks[0].status = 'queued'
+    await check(true)
+    web.issues = []
+    await check(false)
+    web.tasks[0].status = 'cancelled'
+    web.issues = [hold]
+    await check(false)
+    assert.deepEqual(await events(), [])
+    assert.deepEqual(errors, [])
+  })
 })
