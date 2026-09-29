@@ -121,7 +121,7 @@ In **Tasks** and **Messages**, filter by one or more mission runs across reposit
 
 For a multi-stage mission, open **Progress → Reuse stage layout** to review the current dependency graph, code gates and review requirements. **Create separate draft** gives you fresh stage IDs and blank goals, assignments and turn cap. Reopen the same shortcut to continue that draft. Relay keeps the original run and any unrelated drafts intact. Some layouts with external prerequisites cannot be reused.
 
-While a mission draft is open, **Review owner changes** flags a change to the selected agent, goal, instructions, effective model or delegation authority. Review the current values before launch. Once work is queued, stages take their settings when each turn starts.
+While a mission draft is open, **Review owner changes** flags a change to the selected agent, goal, instructions, effective model or delegation authority. For a lead, this includes changes to the next model, reasoning level or reasoning hold of an eligible teammate, even if that teammate owns no stages. Review the current values before launch. Once work is queued, stages take their settings when each turn starts.
 
 Mission drafts and saved workflows detect edits from other tabs. Review a changed draft before launching. The same protection applies to JSON preview and import.
 
@@ -350,7 +350,7 @@ To organize multiple checkouts, set a **Project group** under **Settings → Pro
 
 Filter **Tasks**, **Messages**, **Activity** and **Inbox** to a project group or your pinned projects, then save the view. Membership follows your sidebar changes. Inbox shows a count of open decisions outside the filter. Press **Home** in the project picker to return to all projects.
 
-In **List**, search the roster and filter by status. Counts follow the current search and mission. A worker waiting on a peer can also need a decision for a different task. Choose a waiting badge to see the blocker or open the title to inspect the assignment.
+In **List**, search the roster and filter by status. Counts follow the current search and mission. An agent can appear under both **Working** and **Needs you**. Choose **Other task** to review a separate assignment while the current turn continues. Choose a waiting badge to see the blocker or open the title to inspect the assignment.
 
 Open **Correspondence** on a task to see its linked messages, questions, replies and handoffs. Select a row for the delivery receipt. An answer can be on its way back to the asker while the original exchange is still open.
 

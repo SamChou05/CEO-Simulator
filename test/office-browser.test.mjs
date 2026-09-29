@@ -3,6 +3,7 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { chromium } from 'playwright'
+import { moveBriefAlerts } from '../server/move-brief-gate.mjs'
 
 function project(id, count) {
   const names = [
@@ -800,6 +801,143 @@ test('List status counts follow the searched mission and preserve keyboard acces
   await render(p, 'list')
   assert.deepEqual(await names(), ['Nova', 'Iris'])
   assert.equal((await options())[1], 'Needs you (2)')
+  assert.deepEqual(errors, [])
+})
+
+test('List keeps a different task’s guidance review reachable during live work', async (t) => {
+  const app = await fixture(t, { offline: true })
+  if (!app) return
+  const { page, render, errors } = app
+  await page.addStyleTag({ content: '#root{container:workspace / inline-size}' })
+  const p = project('Garden', 12)
+  const worker = p.workers[2]
+  const running = p.tasks[2]
+  worker.run = { task: running.id, turn: 'live', activity: [{ kind: 'command', count: 2, since: 1 }] }
+  const held = {
+    id: 'guide',
+    worker: worker.id,
+    title: 'Publish guide',
+    status: 'waiting',
+    deps: [],
+    moveNote: {
+      worker: worker.id,
+      attempt: 'source',
+      holdForBrief: true,
+      previewMatched: true,
+      atMove: { revision: 1, decisions: [] },
+    },
+  }
+  p.tasks = [running, held]
+  p.messages = []
+  p.notes = []
+  p.briefRevision = 2
+  p.issues = moveBriefAlerts(p)
+  const menu = page.getByRole('combobox', { name: 'Filter agents by status' })
+  const search = page.getByRole('searchbox')
+  const row = page.locator('.thread-item').filter({ hasText: 'Willow' })
+  const review = row.getByRole('button', { name: /Needs you .*Other task .*shared guidance.*Publish guide/i })
+  const actions = () => page.evaluate(() => window.actions.splice(0))
+  for (const width of [1440, 320]) {
+    await page.setViewportSize({ width, height: 568 })
+    await render(p, 'list')
+    assert.equal(await menu.locator('[value=blocked]').innerText(), 'Needs you (1)')
+    assert.equal(await menu.locator('[value=working]').innerText(), 'Working (1)')
+    await menu.selectOption('blocked')
+    assert.equal(await row.locator('.pill').innerText(), 'Working')
+    assert.match(await row.locator('.thread-live').innerText(), /2 commands/)
+    const current = row.locator('button.grow')
+    assert.equal(await current.getAttribute('aria-label'), 'Build Willow · Willow')
+    assert.ok(await row.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+    await current.press('Enter')
+    await review.press('Enter')
+    assert.deepEqual(await actions(), [
+      [p.id, { kind: 'task', id: running.id }],
+      [p.id, { kind: 'task', id: held.id }],
+    ])
+    for (const query of ['publish guide', 'recent decisions', '2 commands']) {
+      await search.fill(query)
+      assert.ok(await review.isVisible())
+    }
+    await search.fill('')
+  }
+
+  const message = structuredClone(p)
+  message.workers[2].run = {
+    turn: 'delivery',
+    delivery: 'incoming',
+    activity: [{ kind: 'message', count: 1, since: 2 }],
+  }
+  message.tasks.shift()
+  await render(message, 'list')
+  assert.match(await row.locator('.thread-live').innerText(), /1 message action/)
+  await row.getByRole('button', { name: 'Reviewing message · Willow', exact: true }).press('Enter')
+  await review.press('Enter')
+  assert.deepEqual(await actions(), [
+    [p.id, { kind: 'thread', id: worker.id, tab: 'messages' }],
+    [p.id, { kind: 'task', id: held.id }],
+  ])
+
+  const queued = structuredClone(p)
+  delete queued.workers[2].run
+  for (const task of queued.tasks) task.status = 'queued'
+  await render(queued, 'list')
+  assert.equal(await row.locator('.pill').innerText(), 'Queued')
+  assert.ok(await review.isVisible())
+  // The existing delegation wait action still opens the shared-files owner.
+  queued.tasks[0].delegatedWait = { task: 'child', worker: 'w1' }
+  queued.tasks.push({
+    id: 'child',
+    parent: running.id,
+    worker: 'w1',
+    status: 'working',
+    title: 'Tests',
+    deps: [],
+  })
+  await menu.selectOption('')
+  await render(queued, 'list')
+  assert.equal(await review.count(), 0)
+  await row
+    .getByRole('button', { name: /^Queued · Willow · Waiting for Kestrel to release shared files/ })
+    .press('Enter')
+  assert.deepEqual(await actions(), [[p.id, { kind: 'task', id: 'child' }]])
+  await render(p, 'list')
+  await menu.selectOption('blocked')
+
+  // The old key-up must not open a newly arrived permission instead.
+  await review.focus()
+  await page.keyboard.down('Space')
+  p.issues.push({
+    id: 'approval',
+    kind: 'permission',
+    worker: worker.id,
+    task: running.id,
+    title: 'Allow checks?',
+  })
+  await render(p, 'list')
+  await page.keyboard.up('Space')
+  assert.deepEqual(await actions(), [])
+  await row.getByRole('button', { name: /Review permission.*Allow checks/ }).press('Enter')
+  assert.deepEqual(await actions(), [[p.id, { kind: 'issue', id: 'approval' }]])
+  p.issues.pop()
+
+  for (const stale of [
+    { activityStale: true },
+    { tasks: [running, { ...held, worker: 'w1' }] },
+    { tasks: [running, { ...held, status: 'completed' }] },
+    { tasks: [running, held, { ...held }] },
+    { focused: 'only', missions: [{ id: 'only', steps: [{ task: running.id }] }] },
+  ]) {
+    await render({ ...p, ...stale }, 'list')
+    assert.equal(await review.count(), 0)
+  }
+  await render(p, 'list')
+  assert.ok(await review.isVisible())
+  held.moveNote.confirmedBrief = { revision: 2, decisions: [] }
+  p.issues = moveBriefAlerts(p)
+  await render(p, 'list')
+  assert.equal(await row.count(), 0)
+  await menu.selectOption('working')
+  assert.match(await row.locator('.thread-live').innerText(), /2 commands/)
   assert.deepEqual(errors, [])
 })
 

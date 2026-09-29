@@ -4,7 +4,7 @@ import { turnAuthority } from '../turn-settings.mjs'
 import { check } from '../validation.mjs'
 import { availableSlots, receivesDelegation } from '../worker-profiles.mjs'
 
-// Keep previous signatures for implicit and explicit Default. A recipient on
+// Treat implicit and explicit Default as the same account. A recipient on
 // another account is distinct even when both accounts offer the same model.
 function reviewedRecipient(p, w) {
   const key = recipientKey(p, w)
@@ -12,11 +12,12 @@ function reviewedRecipient(p, w) {
 }
 
 // A top-level stage on the lead can delegate with project authority. Bind
-// eligible identities and creation policy, not live reservations or activity.
+// the eligible agents and their displayed next-turn settings, including holds.
+// Queue activity and overridden project defaults stay out.
 export function delegationScope(p, lead, catalog) {
   const recipients = p.workers
     .filter((w) => !w.archived && w.id !== lead.id && receivesDelegation(w))
-    .map((w) => reviewedRecipient(p, w))
+    .map((w) => JSON.stringify([reviewedRecipient(p, w), turnAuthority(p, w, catalog)]))
     .sort()
   const slots = availableSlots(p, 0)
   // A newly created agent inherits the lead's account and project defaults.

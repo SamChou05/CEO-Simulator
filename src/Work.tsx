@@ -5,7 +5,7 @@ import { RunPicker } from './missions/RunPicker'
 import { runSelection, type RunRef } from './missions/runSelection'
 import { missionWork, type MissionScope } from './missions/scope'
 import { activityRows, taskResults, messageRows, matchQuery, type TaskRow } from './work/projection'
-import { taskContext, type TaskContext } from './work/tasks'
+import { otherTaskReview, taskContext, type TaskContext } from './work/tasks'
 import { projectFilter } from './work/ProjectFilter'
 import { agentFilter } from './AgentFilter'
 import { SavedViews } from './SavedViews'
@@ -370,12 +370,19 @@ function threadSummary(
   scope?: MissionScope,
 ) {
   const t = currentTask(p, w)
-  const issue = priorityIssue(p.issues.filter((i) => i.worker === w.id))
+  const issues = p.issues.filter((i) => i.worker === w.id)
+  const issue = priorityIssue(issues)
   const gate = gateFor(t)
-  const blocker = issue && blocksWorker(issue) ? issue : gate?.direct ? gate.issue : undefined
-  const other = otherHold(p, t, blocker, gate)
+  const primary = issue && blocksWorker(issue) ? issue : gate?.direct ? gate.issue : undefined
   const wait = workerWait(p, t, gate)
-  const why = wait?.text || (!other && blocker?.title) || (t && waitingOn(t, gate))
+  // Keep the active turn and its wait shortcut ahead of a separate review.
+  const separate = t ? t.status === 'working' || t.status === 'queued' : w.run && !w.run.task
+  const review = separate && !primary && !wait && !gate ? otherTaskReview(p, issues, t, scope) : undefined
+  const blocker = primary ?? review?.issue
+  const other = review
+    ? { label: 'Other task', detail: 'Other task · ' + review.held.title }
+    : otherHold(p, t, primary, gate)
+  const why = wait?.text || (!other && primary?.title) || (t && waitingOn(t, gate))
   // The reason this assignment is held takes precedence over activity.
   const signal = !w.archived && !why && !wait && w.run?.activity?.length ? turnActivity(p, w) : undefined
   // A matching category may otherwise be hidden behind the phone's +N.
@@ -424,6 +431,7 @@ function threadSummary(
     title,
     state,
     blocker,
+    reviewTask: review?.held.id,
     other,
     wait,
     unread,
@@ -435,7 +443,8 @@ function threadSummary(
   }
 }
 function ThreadItem({ p, entry, go }: { p: Project; entry: ReturnType<typeof threadSummary>; go: Go }) {
-  const { w, t, why, title, state, blocker, other, wait, unread, queue, goal, reason, signal } = entry
+  const { w, t, why, title, state, blocker, reviewTask, other, wait, unread, queue, goal, reason, signal } =
+    entry
   const reply = unread ? 'New reply' : undefined
   const marker = unread && <Mail className="reply-marker" size={13} strokeWidth={2.5} aria-hidden />
   if (w.archived)
@@ -464,7 +473,12 @@ function ThreadItem({ p, entry, go }: { p: Project; entry: ReturnType<typeof thr
     )
   const review =
     blocker &&
-    [isPermission(blocker) ? 'Review permission' : 'Review', w.name, other?.detail, blocker.title]
+    [
+      isPermission(blocker) ? 'Review permission' : 'Review',
+      w.name,
+      reviewTask ? other?.label : other?.detail,
+      blocker.title,
+    ]
       .filter(Boolean)
       .join(' · ')
   return (
@@ -535,13 +549,22 @@ function ThreadItem({ p, entry, go }: { p: Project; entry: ReturnType<typeof thr
       </button>
       {blocker ? (
         <button
+          key={JSON.stringify([p.id, blocker.id])}
           className="thread-review"
           title={review}
           aria-label={'Needs you · ' + review}
-          onClick={() => go({ kind: 'issue', id: blocker.id }, p)}
+          onClick={() =>
+            go(reviewTask ? { kind: 'task', id: reviewTask } : { kind: 'issue', id: blocker.id }, p)
+          }
         >
           <Pill value={state} />
-          {other ? <small>{other.label}</small> : state !== 'blocked' && <small>Needs you</small>}
+          {other ? (
+            <small>
+              {reviewTask && <CircleAlert aria-hidden size={11} />} {other.label}
+            </small>
+          ) : (
+            state !== 'blocked' && <small>Needs you</small>
+          )}
         </button>
       ) : wait ? (
         <button
