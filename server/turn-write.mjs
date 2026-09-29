@@ -1,5 +1,7 @@
+import { isDeepStrictEqual } from 'node:util'
 import { assignmentVersion } from './assignment-version.mjs'
 import { matchesDeferredChoice, reserveDeferred } from './deferred-messages.mjs'
+import { pendingResultBrief } from './move-brief-gate.mjs'
 import { pendingMoveNote } from './move-note.mjs'
 import { validResultFilter } from './result-filter.mjs'
 import { requestDigest } from './request-digest.mjs'
@@ -43,7 +45,7 @@ export function dispatchChoice(task, w, attempt) {
 // Once committed, even a transport exception must retain the charge.
 export function saveDispatch(c, p, w, submission) {
   const previous = p.usage
-  let consumed
+  const consumed = []
   try {
     if (submission) {
       const { attempt, deferred, fresh, skippedDeferred } = submission
@@ -55,26 +57,42 @@ export function saveDispatch(c, p, w, submission) {
       const task = w.run.task && !w.run.delivery && p.tasks.find((t) => t.id === w.run.task)
       if (!matchesDeferredChoice(dispatchChoice(task, w, attempt), skippedDeferred, attempt.deferred))
         throw new Error('The queued message selection changed before dispatch.')
+      const guard = task?.resultBrief
+      if (
+        guard !== undefined &&
+        (attempt.planning ||
+          !pendingResultBrief(task) ||
+          guard.worker !== w.id ||
+          attempt.worker !== w.id ||
+          !isDeepStrictEqual(guard.confirmedBrief ?? guard.atReview, attempt.brief))
+      )
+        throw new Error('The destination guidance no longer matches this assignment.')
       // Commit consumption with the attempt. A failed bind leaves the note
       // pending. A lost turn/start reply must never cause automatic replay.
       if (task?.moveNote) {
         if (task.moveNote.worker !== w.id) throw new Error('The continuation note targets a different agent.')
         // Consume even a dormant omission, but keep the complete selection
         // for rollback if the reservation cannot be persisted.
-        consumed = { task, field: 'moveNote', original: task.moveNote }
+        consumed.push({ task, field: 'moveNote', original: task.moveNote })
         const note = pendingMoveNote(task)
         if (note) attempt.moveNote = note
         delete task.moveNote
-      } else if (task?.resultFilter) {
-        consumed = { task, field: 'resultFilter', original: task.resultFilter }
-        attempt.resultFilter = task.resultFilter
-        delete task.resultFilter
+      }
+      // Both destination choices can apply to the same first submission.
+      if (task?.resultFilter || guard) {
+        for (const field of ['resultFilter', 'resultBrief']) {
+          if (!task[field]) continue
+          consumed.push({ task, field, original: task[field] })
+          attempt[field] = task[field]
+          delete task[field]
+        }
       }
       if (skippedDeferred !== undefined) attempt.skippedDeferred = skippedDeferred
       if (task && w.codex && !attempt.planning && !attempt.deferred) {
         attempt.recovery = { thread: w.codex, task: task.id, version: assignmentVersion(task) }
         if (skippedDeferred !== undefined) attempt.recovery.skippedDeferred = skippedDeferred
         if (attempt.resultFilter) attempt.recovery.resultFilter = requestDigest(attempt.resultFilter)
+        if (attempt.resultBrief) attempt.recovery.resultBrief = requestDigest(attempt.resultBrief)
         if (attempt.moveNote?.onlyDeferred)
           attempt.recovery.onlyDeferred = requestDigest(attempt.moveNote.onlyDeferred)
         // The user prompt names only the count. Bind the exact selection
@@ -87,9 +105,9 @@ export function saveDispatch(c, p, w, submission) {
   } catch (cause) {
     if (submission) {
       p.usage = previous
-      if (consumed) {
-        consumed.task[consumed.field] = consumed.original
-        delete submission.attempt[consumed.field]
+      for (const { task, field, original } of consumed) {
+        task[field] = original
+        delete submission.attempt[field]
       }
       delete submission.attempt.recovery
       delete submission.attempt.skippedDeferred

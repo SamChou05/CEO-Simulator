@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
@@ -8,6 +9,7 @@ import { chromium } from 'playwright'
 import { assignmentVersion } from '../server/assignment-version.mjs'
 import { newTask } from '../server/assignments.mjs'
 import { makeProject, Store } from '../server/store.mjs'
+import { until } from './helpers/codex-loopback.mjs'
 import { relayServer } from './helpers/relay-server.mjs'
 
 const title = 'Check the session lifetime'
@@ -93,7 +95,7 @@ async function openTask(page, name) {
   // The header can render before the workspace shortcut effect is installed.
   await page.getByRole('button', { name: /^Quick search/ }).click()
   await page.getByRole('combobox', { name: 'Search workspace' }).fill(name)
-  await page.getByRole('option', { name }).click()
+  await page.getByRole('option', { name: new RegExp('^' + name) }).click()
   await heading(page, name)
 }
 
@@ -364,3 +366,138 @@ async function exercise(t, { limit, ready }) {
   assert.deepEqual(stored(app).client.tasks, after.client.tasks)
   assert.deepEqual(errors, [])
 }
+
+test(
+  'a limited result waits for fresh destination guidance and submits once',
+  { timeout: 60000 },
+  async (t) => {
+    const app = relayServer('guard-http', { provider: 'fixture.cjs' })
+    let browser
+    t.after(() => app.cleanup(browser))
+    try {
+      browser = await chromium.launch()
+    } catch (error) {
+      if (!error.message.includes("Executable doesn't exist")) throw error
+      return t.skip('Install Playwright Chromium to run the HTTP result test')
+    }
+    // Keep the first turn open and count starts independently of Relay's receipts.
+    const log = join(app.home, 'starts')
+    writeFileSync(log, '')
+    writeFileSync(
+      app.env.CODEX_BIN,
+      `#!/usr/bin/env node
+require('node:readline').createInterface({input:process.stdin}).on('line', line=>{
+  const {id,method}=JSON.parse(line)
+  if(id===undefined)return
+  const result={
+    'account/read':{requiresOpenaiAuth:false},
+    'thread/start':{thread:{id:'client-thread',status:{type:'idle'}}},
+    'turn/start':{turn:{id:'client-turn'}},
+  }[method] || {}
+  if(method==='turn/start')require('node:fs').appendFileSync(${JSON.stringify(log)},'1')
+  console.log(JSON.stringify({id,result}))
+})
+`,
+      { mode: 0o700 },
+    )
+    seed(app, true)
+    const git = (...args) => execFileSync('git', args, { cwd: join(app.home, 'client'), env: app.env })
+    git('init', '-q', '--template=', '-b', 'main')
+    git(
+      '-c',
+      'user.name=Fixture',
+      '-c',
+      'user.email=test@example.invalid',
+      'commit',
+      '-q',
+      '--allow-empty',
+      '-m',
+      'fixture',
+    )
+    git('worktree', 'add', '-q', '-b', 'client-fix', join(app.home, 'client-worktree'))
+    const url = await app.start()
+    const page = await browser.newPage()
+    page.setDefaultTimeout(8000)
+    const post = (data) =>
+      page.request.post(url + '/api/action', { data: { project: 'client', ...data, key: randomUUID() } })
+    const current = async () => (await app.state()).projects.find((p) => p.id === 'client')
+    const change = async (revision) => {
+      const r = await post({
+        type: 'brief',
+        expectedRevision: revision,
+        ...stored(app).client.brief,
+        constraints: 'Rule ' + (revision + 1),
+      })
+      assert.equal(r.status(), 200)
+    }
+    await review(page, url, stored(app))
+    await dialog(page).getByText('Destination context', { exact: true }).click()
+    for (const name of ['Pause if guidance changes', 'Limit to current messages'])
+      await dialog(page).getByRole('checkbox', { name, exact: true }).check()
+    const [sent] = await Promise.all([
+      page.waitForResponse((r) => send(r.request())),
+      button(page, 'Assign task').click(),
+    ])
+    const payload = sent.request().postDataJSON()
+    const { result: receipt } = await sent.json()
+    await button(page, 'Open assigned task').click()
+    await heading(page, goal)
+    await change(1)
+    assert.deepEqual(await (await post(payload)).json(), { result: receipt })
+    assert.equal((await post({ type: 'pause', paused: false, expectedRevision: 0 })).status(), 200)
+    await page.reload()
+    await openTask(page, goal)
+    const inspect = () => dialog(page).getByText('Review shared guidance', { exact: true }).click()
+    await inspect()
+    await dialog(page).getByText('Rule 2', { exact: true }).waitFor()
+    const snapshot = await current()
+    const task = snapshot.tasks.find((t) => t.id === receipt.task)
+    const atReview = { revision: 1, decisions: [{ id: 'expiry', revision: 2 }] }
+    const guard = { worker: 'ari', intent: payload.intent, atReview }
+    assert.deepEqual(task.resultBrief, guard)
+    assert.deepEqual(task.resultFilter.onlyDeferred, ['later'])
+    assert.ok(snapshot.issues.some((i) => i.id === 'move-brief:' + task.id))
+    const stale = {
+      type: 'confirmMoveBrief',
+      task: task.id,
+      worker: 'ari',
+      expectedOwner: snapshot.workers.find((w) => w.id === 'ari').missionVersion,
+      expectedAssignmentVersion: task.assignmentVersion,
+      brief: { ...atReview, revision: 2 },
+    }
+    await change(2)
+    assert.equal((await post(stale)).status(), 400)
+    assert.equal(readFileSync(log, 'utf8'), '')
+    await button(page, 'Confirm current guidance').waitFor({ state: 'hidden' })
+    await inspect()
+    await dialog(page).getByText('Rule 3', { exact: true }).waitFor()
+    const [confirmed] = await Promise.all([
+      page.waitForResponse(
+        (r) => r.url().endsWith('/api/action') && r.request().postDataJSON().type === 'confirmMoveBrief',
+      ),
+      button(page, 'Confirm current guidance').click(),
+    ])
+    assert.equal(confirmed.status(), 200)
+    const request = confirmed.request().postDataJSON()
+    assert.equal(request.expectedAssignmentVersion, task.assignmentVersion)
+    assert.deepEqual(request.brief, { ...atReview, revision: 3 })
+    const replay = await page.request.post(url + '/api/action', { data: request })
+    assert.equal(replay.status(), 200)
+    await until(
+      () => stored(app).client.tasks.at(-1).attempts?.[0]?.turn === 'client-turn',
+      'submitted result',
+    )
+    const submitted = stored(app).client.tasks.filter((t) => t.handoff)
+    assert.equal(submitted.length, 1)
+    const [row] = submitted
+    assert.equal(row.resultBrief, undefined)
+    assert.equal(row.resultFilter, undefined)
+    assert.equal(row.attempts.length, 1)
+    const [attempt] = row.attempts
+    assert.deepEqual(attempt.resultBrief, { ...guard, confirmedBrief: request.brief })
+    assert.deepEqual(attempt.brief, request.brief)
+    assert.deepEqual(attempt.resultFilter, task.resultFilter)
+    assert.deepEqual(attempt.deferred, ['later'])
+    assert.equal(readFileSync(log, 'utf8'), '1')
+  },
+)

@@ -1,8 +1,10 @@
 import { isAbsolute } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { withMoveNote } from '../move-note.mjs'
 import { assignmentVersion } from '../assignment-version.mjs'
 import { requestDigest } from '../request-digest.mjs'
 import { decisionWaitReason } from '../decision-gates.mjs'
+import { validResultBrief } from '../result-brief.mjs'
 import { validResultFilter } from '../result-filter.mjs'
 import { matchesDeferredChoice } from '../deferred-messages.mjs'
 import { accountId, belongsTo } from '../accounts/routing.mjs'
@@ -164,6 +166,17 @@ export function recoveryScope(c, p, a) {
   )
   requireRecovery(
     binding.version === a.expectedAssignmentVersion &&
+      t.resultBrief === undefined &&
+      (attempt.resultBrief === undefined
+        ? binding.resultBrief === undefined
+        : attempt.moveNote === undefined &&
+          validResultBrief(t, attempt.resultBrief) &&
+          attempt.resultBrief.worker === attempt.worker &&
+          isDeepStrictEqual(
+            attempt.resultBrief.confirmedBrief ?? attempt.resultBrief.atReview,
+            attempt.brief,
+          ) &&
+          binding.resultBrief === requestDigest(attempt.resultBrief)) &&
       t.resultFilter === undefined &&
       (attempt.resultFilter === undefined
         ? binding.resultFilter === undefined

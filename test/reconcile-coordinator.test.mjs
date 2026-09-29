@@ -12,30 +12,47 @@ import { temporaryRepository } from './temporary-repository.mjs'
 
 // Destination record after a reviewed cross-project send. No source project
 // needs to remain open for the receiving worker to dispatch or recover.
-function limitedResult(resultFilter) {
+function destinationResult(resultFilter, resultBrief) {
   return {
     evidence: { kind: 'result', text: 'Catalog updates', edited: false },
     handoff: {
-      source: { project: id(), task: id(), worker: id(), attempt: id(), start: 0, end: 15 },
+      source: {
+        project: id(),
+        task: id(),
+        worker: id(),
+        attempt: id(),
+        version: 'a'.repeat(32),
+        digest: 'b'.repeat(64),
+        start: 0,
+        end: 15,
+      },
       to: 'June',
-      intent: resultFilter.intent,
+      intent: (resultFilter ?? resultBrief).intent,
     },
     resultFilter,
+    resultBrief,
   }
 }
 
 // Dispatch a real assignment and retain the exact input Codex received.
 // The transport can later report completion even though Relay lost the turn.
-async function interrupted(t, { restart = true, review = false, moveNote, deferred, resultFilter } = {}) {
+async function interrupted(
+  t,
+  { restart = true, review = false, moveNote, deferred, resultFilter, resultBrief } = {},
+) {
   const db = new Store(':memory:')
   t.after(() => db.close())
   const seed = makeProject('Recovery', temporaryRepository(t), 'main')
   seed.workers.push({ id: 'June', name: 'June', role: 'Engineer', skin: 0, chat: [] })
   if (moveNote) seed.workers.push({ id: 'Ada', name: 'Ada', role: 'Writer', skin: 1, chat: [] })
   const title = 'Review catalog links'
-  if (resultFilter) {
+  if (resultFilter || resultBrief) {
     seed.paused = true
-    seed.tasks.push({ ...newTask(seed, seed.workers[0], { title, review }), ...limitedResult(resultFilter) })
+    if (resultBrief?.confirmedBrief) seed.briefRevision = resultBrief.confirmedBrief.revision
+    seed.tasks.push({
+      ...newTask(seed, seed.workers[0], { title, review }),
+      ...destinationResult(resultFilter, resultBrief),
+    })
   }
   db.save(seed)
   const checkout = { branch: 'main', revision: 'a'.repeat(40), dirty: false }
@@ -84,11 +101,12 @@ async function interrupted(t, { restart = true, review = false, moveNote, deferr
   }
   connect()
   const act = (type, fields) => c.action({ type, project: seed.id, key: id(), ...fields })
-  const task = resultFilter
-    ? seed.tasks[0].id
-    : await act('task', { title, worker: moveNote ? 'Ada' : 'June', review })
-  if (resultFilter) {
-    for (const key of resultFilter.onlyDeferred ?? []) {
+  const task =
+    resultFilter || resultBrief
+      ? seed.tasks[0].id
+      : await act('task', { title, worker: moveNote ? 'Ada' : 'June', review })
+  if (resultFilter || resultBrief) {
+    for (const key of resultFilter?.onlyDeferred ?? []) {
       await act('message', { key, to: 'June', kind: 'message', defer: true, text: 'Dismissed finding' })
       await act('dismissDeferred', { id: key })
     }
@@ -764,11 +782,62 @@ test('a limited result with no attachments recovers only its exact destination s
   }
 })
 
-test('a rejected reservation restores the destination selection and attached message together', () => {
-  const attempt = { id: id(), worker: 'June', status: 'working' }
+test('recovery binds the reviewed guidance to the dispatched result, independently of message selection', async (t) => {
+  for (const confirmed of [false, true]) {
+    const target = { worker: 'June', intent: id() }
+    const resultBrief = {
+      ...target,
+      atReview: { revision: 1, decisions: [] },
+      ...(confirmed && { confirmedBrief: { revision: 2, decisions: [] } }),
+    }
+    const resultFilter = confirmed ? { ...target, skipDeferred: true } : undefined
+    const f = await interrupted(t, { resultBrief, resultFilter })
+    const [task] = f.p.tasks
+    const [attempt] = task.attempts
+    assert.equal(task.resultBrief, undefined)
+    assert.deepEqual(attempt.resultBrief, resultBrief)
+    assert.deepEqual(attempt.brief, resultBrief.confirmedBrief ?? resultBrief.atReview)
+    assert.deepEqual(attempt.resultFilter, resultFilter)
+    // Later project changes do not invalidate what this attempt actually saw.
+    await f.act('brief', {
+      expectedRevision: attempt.brief.revision,
+      goals: 'Next goal',
+      constraints: '',
+      conventions: '',
+    })
+    const report = await f.preview()
+    assert.ok(report.eligible, report.reason)
+    const before = f.db.load()
+    for (const [row, field, value] of [
+      [task, 'resultBrief', resultBrief],
+      [attempt, 'resultBrief', undefined],
+      [attempt, 'resultBrief', { ...resultBrief, atReview: { revision: 3, decisions: [] } }],
+      [attempt, 'brief', { revision: 3, decisions: [] }],
+      [attempt.recovery, 'resultBrief', undefined],
+      [task.handoff, 'intent', id()],
+      [task.evidence, 'text', 'Changed excerpt'],
+    ]) {
+      const original = row[field]
+      row[field] = value
+      assert.equal((await f.preview()).eligible, false)
+      await assert.rejects(f.commit(report.review))
+      assert.deepEqual(f.db.load(), before)
+      row[field] = original
+    }
+    const fresh = await f.preview()
+    assert.ok(fresh.eligible, fresh.reason)
+    await f.commit(fresh.review)
+    assert.equal(task.result, f.final.text)
+    assert.deepEqual(task.attempts[0].resultBrief, resultBrief)
+  }
+})
+
+test('a rejected reservation restores both destination choices and the attached message together', () => {
+  const attempt = { id: id(), worker: 'June', status: 'working', brief: { revision: 1, decisions: [] } }
   const deferred = [{ id: id() }]
   const filter = { worker: 'June', intent: id(), onlyDeferred: [deferred[0].id] }
-  const task = { id: id(), worker: 'June', attempts: [attempt], ...limitedResult(filter) }
+  const guard = { worker: 'June', intent: filter.intent, atReview: { revision: 1, decisions: [] } }
+  const task = { id: id(), worker: 'June', attempts: [attempt], ...destinationResult(filter, guard) }
   const worker = { id: 'June', codex: id(), run: { key: attempt.id, task: task.id } }
   const project = { tasks: [task], workers: [worker], messages: deferred, usage: undefined }
   const before = structuredClone(project)
@@ -777,6 +846,8 @@ test('a rejected reservation restores the destination selection and attached mes
     persist() {
       assert.equal(task.resultFilter, undefined)
       assert.deepEqual(attempt.resultFilter, filter)
+      assert.equal(task.resultBrief, undefined)
+      assert.deepEqual(attempt.resultBrief, guard)
       assert.equal(deferred[0].attempt, attempt.id)
       assert.equal(attempt.skippedDeferred, 1)
       throw fault
@@ -790,6 +861,17 @@ test('a rejected reservation restores the destination selection and attached mes
     assert.throws(send, (err) => /destination message selection/.test(err.cause?.message))
   }
   task.resultFilter = filter
+  for (const invalid of [
+    null,
+    { ...guard, intent: id() },
+    { ...guard, atReview: { revision: 2, decisions: [] } },
+  ]) {
+    task.resultBrief = invalid
+    assert.throws(send, (err) => /destination guidance/.test(err.cause?.message))
+    assert.equal(task.resultBrief, invalid)
+    assert.equal(task.resultFilter, filter)
+  }
+  task.resultBrief = guard
   task.moveNote = { worker: 'June', skipDeferred: true }
   assert.throws(send, (err) => /destination message selection/.test(err.cause?.message))
 })

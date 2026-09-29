@@ -38,8 +38,10 @@ type Review = {
   prior: string[]
   paused: boolean
 }
+type ContextChoices = { limitDeferred?: string; guardGuidance?: string }
 type Receipt = {
   limitDeferred: boolean
+  guardGuidance: boolean
   project: string
   task: string
   target: Address
@@ -69,7 +71,7 @@ function forget({ hash, payload }: Request) {
   }
 }
 
-async function prepare(reviewed: Review, limitDeferred: boolean) {
+async function prepare(reviewed: Review, { limitDeferred, guardGuidance }: ContextChoices) {
   const { from, target, task, attempt, version, excerpt, title, expected, review, prior, expectedOwner } =
     reviewed
   const { start, end } = excerpt
@@ -83,7 +85,8 @@ async function prepare(reviewed: Review, limitDeferred: boolean) {
     end,
   }
   const expectedContext = reviewed.context ? await digest(reviewed.context) : undefined
-  if (limitDeferred && !expectedContext) throw new Error('Review the destination context first.')
+  if ((limitDeferred || guardGuidance) && !expectedContext)
+    throw new Error('Review the destination context first.')
   const destination = target.project
   const to = target.worker
   // Match the server's ordered receipt hash even if the transport key changes.
@@ -99,6 +102,7 @@ async function prepare(reviewed: Review, limitDeferred: boolean) {
       expectedOwner,
       ...(expectedContext ? [expectedContext] : []),
       ...(limitDeferred ? [true] : []),
+      ...(guardGuidance ? ['guardGuidance'] : []),
     ]),
   )
   const intent = pendingIntent(hash) ?? crypto.randomUUID()
@@ -116,6 +120,7 @@ async function prepare(reviewed: Review, limitDeferred: boolean) {
       expectedOwner,
       ...(expectedContext && { expectedContext }),
       ...(limitDeferred && { limitDeferred: true }),
+      ...(guardGuidance && { guardGuidance: true }),
     },
   }
 }
@@ -217,10 +222,11 @@ export function SendResult() {
   const [expected, setExpected] = useState('')
   const [review, setReview] = useState(true)
   const [confirmation, confirm] = useState<Review>()
-  // Keep the checked snapshot through Edit and context drift. A changed set
-  // of messages needs an explicit choice even when its count is unchanged.
-  const [limitedContext, setLimitedContext] = useState<string>()
-  const limitPending = !!limitedContext && limitedContext !== confirmation?.context
+  // Each opt-in stays tied to its own reviewed context through Edit and drift.
+  const [options, setOptions] = useState<ContextChoices>({})
+  const limit = choice('limitDeferred')
+  const guidance = choice('guardGuidance')
+  const pending = limit.pending || guidance.pending
   const [request, setRequest] = useState<Request>()
   const [receipt, setReceipt] = useState<Receipt>()
   const [error, setError] = useState('')
@@ -293,9 +299,10 @@ export function SendResult() {
       hash: packet.hash,
       intent: packet.payload.intent,
       limitDeferred: !!packet.payload.limitDeferred,
+      guardGuidance: !!packet.payload.guardGuidance,
     })
     back()
-    setLimitedContext(undefined)
+    setOptions({})
     select(undefined)
     setGoal('')
     setExpected('')
@@ -339,7 +346,7 @@ export function SendResult() {
       if (!target) setDestination('')
       if (!agent) {
         setTo('')
-        setLimitedContext(undefined)
+        setOptions({})
       }
       back(
         staleSource
@@ -352,9 +359,9 @@ export function SendResult() {
   })
 
   useLayoutEffect(() => {
-    if (!confirmation || limitPending) return
+    if (!confirmation || pending) return
     let active = true
-    prepare(confirmation, !!limitedContext).then(
+    prepare(confirmation, options).then(
       (packet) => {
         if (active) setRequest(packet)
       },
@@ -365,7 +372,7 @@ export function SendResult() {
     return () => {
       active = false
     }
-  }, [confirmation, limitedContext, limitPending])
+  }, [confirmation, options, pending])
 
   function capture(full: boolean) {
     const el = field.current
@@ -414,19 +421,21 @@ export function SendResult() {
     confirm({ ...confirmation, context: serialized })
   }
 
-  function changeLimit(checked: boolean) {
-    if (!confirmation?.context || lock.current || uncertain || contextChanged) return
-    setRequest(undefined)
-    setLimitedContext(checked ? confirmation.context : undefined)
+  function choice(key: keyof ContextChoices) {
+    return {
+      checked: !!options[key],
+      pending: !!options[key] && options[key] !== confirmation?.context,
+      onChange(checked: boolean) {
+        if (!confirmation?.context || lock.current || uncertain || contextChanged) return
+        setRequest(undefined)
+        const value = checked ? confirmation.context : undefined
+        setOptions((current) => ({ ...current, [key]: value }))
+      },
+    }
   }
 
   const canAssign =
-    complete &&
-    !limitPending &&
-    !sending &&
-    !changed &&
-    (!contextChanged || uncertain) &&
-    foreground !== false
+    complete && !pending && !sending && !changed && (!contextChanged || uncertain) && foreground !== false
   async function assign() {
     if (lock.current || !confirmation || !request || !canAssign) return
     lock.current = true
@@ -491,6 +500,7 @@ export function SendResult() {
           <Endpoint label="Assigned to" value={receipt.target} />
           <div className="rd-box rd-success" role="status">
             <strong>Assignment saved</strong>
+            {receipt.guardGuidance && <span>Guidance check requested before the first submission only.</span>}
             {receipt.limitDeferred && (
               <span>
                 Message limit requested for the first attempt only. Check the assigned task for delivery
@@ -559,14 +569,22 @@ export function SendResult() {
                   context={context}
                   inspected={!!confirmation.context}
                   onInspect={inspectContext}
-                  limited={!!limitedContext}
-                  onLimit={changeLimit}
-                  pending={limitPending}
+                  limit={limit}
+                  guidance={guidance}
                 />
               )}
-              {limitedContext && (
-                <p role="status" className={limitPending ? 'rd-warn' : 'rd-muted'}>
-                  {limitPending
+              {guidance.checked && (
+                <p role="status" className={guidance.pending ? 'rd-warn' : 'rd-muted'}>
+                  {guidance.pending
+                    ? context
+                      ? 'Guidance check pending. Review Destination context before assigning.'
+                      : 'Guidance check pending. Refresh Relay to review the destination context.'
+                    : 'This task will pause if destination guidance changes before first submission.'}
+                </p>
+              )}
+              {limit.checked && (
+                <p role="status" className={limit.pending ? 'rd-warn' : 'rd-muted'}>
+                  {limit.pending
                     ? context
                       ? 'Message limit pending. Review Destination context before assigning.'
                       : 'Message limit pending. Refresh Relay to review the destination context.'
@@ -664,7 +682,7 @@ export function SendResult() {
                   required
                   value={target?.id ?? ''}
                   onChange={(e) => {
-                    setLimitedContext(undefined)
+                    setOptions({})
                     setDestination(e.target.value)
                     setTo('')
                     setError('')
@@ -688,7 +706,7 @@ export function SendResult() {
                   value={agent?.id ?? ''}
                   disabled={!target}
                   onChange={(e) => {
-                    setLimitedContext(undefined)
+                    setOptions({})
                     setTo(e.target.value)
                     setError('')
                   }}

@@ -39,6 +39,7 @@ export function assignmentVersion(task) {
     delegatedByLead: task.delegatedByLead,
     moveNote: task.moveNote,
     resultFilter: task.resultFilter,
+    resultBrief: task.resultBrief,
     moveCommit: task.moveCommit,
   })
   // Compare immutable strings directly to avoid copying or hashing long

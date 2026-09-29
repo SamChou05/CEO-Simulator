@@ -446,7 +446,7 @@ test('explicit cross-project result assignment in the real panel', async (t) => 
     text: 'Sensitive deferred body',
   })
 
-  const reviewHash = (sent, limited) =>
+  const reviewHash = (sent, limited, guarded = false) =>
     version([
       { project: sent.project, ...sent.source },
       sent.destination,
@@ -458,9 +458,123 @@ test('explicit cross-project result assignment in the real panel', async (t) => 
       sent.expectedOwner,
       sent.expectedContext,
       ...(limited ? [true] : []),
+      ...(guarded ? ['guardGuidance'] : []),
     ])
+  const guard = (f) => f.modal.getByRole('checkbox', { name: 'Pause if guidance changes', exact: true })
   const limit = (f) => f.modal.getByRole('checkbox', { name: 'Limit to current messages', exact: true })
   const contextToggle = (f) => f.modal.locator('summary').filter({ hasText: 'Destination context' })
+
+  await t.test(
+    'guidance alone survives a lost response and replays the original destination review',
+    async (t) => {
+      const f = await setup(t, 320)
+      const { target, actions, control } = f
+      const rule = { id: 'private-rule', text: 'Destination policy', decision: true, revision: 2, at: 1 }
+      target.notes = [rule]
+      target.briefRevision = 4
+      await f.publish()
+      await f.whole()
+      await contextToggle(f).press('Enter')
+      assert.ok(!(await guard(f).isChecked()))
+      await guard(f).press('Space')
+      assert.ok(!(await limit(f).isChecked()))
+      assert.ok(await f.modal.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+      await contextToggle(f).press('Space')
+      await f.modal.getByText(/will pause if destination guidance changes/).waitFor()
+      control.drop = true
+      await f.assign.press('Enter')
+      const retry = f.button('Retry assignment')
+      await retry.waitFor()
+      const [sent] = actions
+      assert.equal(sent.guardGuidance, true)
+      assert.ok(!Object.hasOwn(sent, 'limitDeferred'))
+      const receipt = { revision: 4, decisions: [{ id: rule.id, revision: 2 }] }
+      assert.equal(
+        sent.expectedContext,
+        version({ receipt, brief: { ...target.brief, decisions: [rule.text] }, messages: [] }),
+      )
+      const stored = await f.page.evaluate(() => sessionStorage.getItem('relay:sendResult'))
+      assert.equal(JSON.parse(stored).hash, reviewHash(sent, false, true))
+      assert.doesNotMatch(
+        JSON.stringify([sent, stored]),
+        /private-rule|Destination policy|Private brief|resultBrief|atReview/,
+      )
+      target.briefRevision++
+      control.drop = false
+      await retry.click()
+      await f.button('Open assigned task').waitFor()
+      assert.equal(actions.length, 2)
+      assert.deepEqual(actions[1], { ...sent, key: actions[1].key })
+      assert.equal(target.tasks.length, 1)
+      assert.deepEqual(target.tasks[0].resultBrief, {
+        worker: sent.to,
+        intent: sent.intent,
+        atReview: receipt,
+      })
+      assert.equal(target.tasks[0].resultFilter, undefined)
+    },
+  )
+
+  await t.test('a changed destination requires fresh confirmation of each selected option', async (t) => {
+    const f = await setup(t)
+    f.target.messages = [deferred('ready', 1)]
+    await f.publish()
+    await f.whole()
+    await contextToggle(f).click()
+    await guard(f).check()
+    await limit(f).check()
+    await contextToggle(f).click()
+    f.target.briefRevision = 2
+    f.target.brief.goals = 'New shared goals'
+    await f.publish()
+    await f.review.waitFor()
+    assert.equal(await f.label('Goal').inputValue(), goal)
+    await f.review.click()
+    assert.ok(await f.assign.isDisabled())
+    await contextToggle(f).click()
+    await f.modal.getByText('New shared goals', { exact: true }).waitFor()
+    assert.ok(await guard(f).isChecked())
+    assert.ok(await limit(f).isChecked())
+    await f.button('Confirm current limit').click()
+    assert.ok(await f.assign.isDisabled())
+    assert.deepEqual(f.actions, [])
+    await f.button('Confirm current guidance').click()
+    await f.assign.click()
+    await f.button('Open assigned task').waitFor()
+    assert.equal(f.actions.length, 1)
+    const [sent] = f.actions
+    assert.equal(sent.limitDeferred, true)
+    assert.equal(sent.guardGuidance, true)
+    const [task] = f.target.tasks
+    assert.equal(task.handoff.hash, reviewHash(sent, true, true))
+    assert.deepEqual(task.resultBrief.atReview, { revision: 2, decisions: [] })
+    assert.deepEqual(task.resultFilter.onlyDeferred, ['ready'])
+  })
+
+  await t.test(
+    'Edit preserves choices for reinspection but switching projects resets both even for matching agent IDs',
+    async (t) => {
+      const f = await setup(t)
+      await f.whole()
+      await contextToggle(f).click()
+      await guard(f).check()
+      await limit(f).check()
+      await f.button('Edit').click()
+      await f.review.click()
+      assert.ok(await f.assign.isDisabled())
+      await contextToggle(f).click()
+      assert.ok(await guard(f).isChecked())
+      assert.ok(await limit(f).isChecked())
+      await f.button('Edit').click()
+      await f.label('Destination project').selectOption(f.other.id)
+      await f.label('Destination agent').selectOption('same')
+      await f.review.click()
+      await contextToggle(f).click()
+      assert.ok(!(await guard(f).isChecked()))
+      assert.ok(!(await limit(f).isChecked()))
+      assert.deepEqual(f.actions, [])
+    },
+  )
 
   await t.test(
     'limiting a handoff pins the reviewed queue on retry without sending message IDs',
@@ -485,6 +599,7 @@ test('explicit cross-project result assignment in the real panel', async (t) => 
       await retry.waitFor()
       const [sent] = actions
       assert.equal(sent.limitDeferred, true)
+      assert.ok(!Object.hasOwn(sent, 'guardGuidance'))
       assert.equal(
         sent.expectedContext,
         version({
@@ -588,6 +703,7 @@ test('explicit cross-project result assignment in the real panel', async (t) => 
       await retry.waitFor()
       const [sent] = actions
       assert.ok(!Object.hasOwn(sent, 'limitDeferred'))
+      assert.ok(!Object.hasOwn(sent, 'guardGuidance'))
       assert.equal(
         sent.expectedContext,
         version({

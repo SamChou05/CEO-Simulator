@@ -18,16 +18,22 @@ import { isolated, tool, until } from './helpers/codex-loopback.mjs'
 test(
   'a reviewed contract crosses repositories, survives restart and releases QA after a peer reply',
   { timeout: 30000 },
-  contractTrial(false),
+  contractTrial(),
 )
 
 test(
   'a limited first attempt excludes a late message until the peer reply resumes the task',
   { timeout: 30000 },
-  contractTrial(true),
+  contractTrial({ limited: true }),
 )
 
-function contractTrial(limited) {
+test(
+  'a guarded result waits across restart for current destination guidance without losing its message filter',
+  { timeout: 30000 },
+  contractTrial({ limited: true, guarded: true }),
+)
+
+function contractTrial({ limited, guarded } = {}) {
   return async (t) => {
     const passage = 'Expiry is seven days 🌿'
     const contract = 'GET /session returns expiresAt.'
@@ -35,7 +41,9 @@ function contractTrial(limited) {
     const ask = 'How should an expired session appear?'
     const answer = 'Display the sign-in link.'
     const later = 'Use the new test environment for future checks.'
-    let web, message, late
+    const goals = 'Support keyboard login.'
+    const rule = 'Preserve the return path.'
+    let web, message, late, decision, atReview, confirmation
     const turns = []
     const { c, root, requests } = await isolated(t, async ({ input }, n) => {
       if (n === 1) return draft
@@ -183,6 +191,8 @@ function contractTrial(limited) {
       end: offset + passage.length,
       text: passage,
     }
+    if (guarded)
+      decision = await act(webId, 'note', { text: 'PRIVATE superseded destination rule', decision: true })
     if (limited) {
       message = (await relay.action(share)).message
       const dest = relay.snapshot().projects.find((p) => p.id === webId)
@@ -193,6 +203,11 @@ function contractTrial(limited) {
       assert.deepEqual(context.messages, [message])
       handoff.expectedContext = createHash('sha256').update(JSON.stringify(context)).digest('hex')
       handoff.limitDeferred = true
+      if (guarded) {
+        handoff.guardGuidance = true
+        atReview = context.receipt
+        assert.deepEqual(atReview, { revision: 1, decisions: [{ id: decision, revision: 1 }] })
+      }
     }
     const result = await relay.action(handoff)
     if (limited)
@@ -212,6 +227,7 @@ function contractTrial(limited) {
       deps: [result.task],
     }
     const verifyId = await relay.action(verification)
+    if (guarded) await act(webId, 'brief', { goals, constraints: '', conventions: '', expectedRevision: 1 })
     assert.equal(requests.length, 1)
     assert.equal(web.messages[0].state, 'sent')
     const stopped = once(c, 'offline')
@@ -228,6 +244,53 @@ function contractTrial(limited) {
     assert.equal(web.tasks.length, 2)
     assert.equal(web.messages.length, limited ? 2 : 1)
     await act(webId, 'pause', { paused: false, expectedRevision: 1 })
+    if (guarded) {
+      // Only the destination brief changed before restart. A decision then
+      // changes while the first confirmation is open on the running project.
+      const review = () => {
+        const dest = relay.snapshot().projects.find((p) => p.id === webId)
+        const owner = dest.workers.find((w) => w.id === client)
+        const held = dest.tasks.find((t) => t.id === result.task)
+        assert.equal(dest.paused, false)
+        assert.ok(['waiting', 'queued'].includes(held.status))
+        assert.equal(held.attempts?.length ?? 0, 0)
+        assert.deepEqual(held.resultBrief, { worker: client, intent: handoff.intent, atReview })
+        assert.deepEqual(held.resultFilter, {
+          worker: client,
+          intent: handoff.intent,
+          onlyDeferred: [message],
+        })
+        const alerts = dest.issues.filter((i) => i.id === 'move-brief:' + held.id)
+        assert.equal(alerts.length, 1)
+        assert.equal(alerts[0].kind, 'decision change')
+        assert.equal(alerts[0].worker, client)
+        assert.ok(web.workers.every((w) => !w.run))
+        assert.equal(turns.length, 1)
+        assert.equal(requests.length, 1)
+        return {
+          type: 'confirmMoveBrief',
+          key: id(),
+          project: webId,
+          task: held.id,
+          worker: client,
+          expectedOwner: owner.missionVersion,
+          expectedAssignmentVersion: held.assignmentVersion,
+          brief: resultContext(dest, owner).receipt,
+        }
+      }
+      const stale = review()
+      assert.deepEqual(stale.brief, { revision: 2, decisions: [{ id: decision, revision: 1 }] })
+      await act(webId, 'note', { id: decision, text: rule, expectedRevision: 1 })
+      await assert.rejects(relay.action(stale), /changed/)
+      await drain()
+      confirmation = review()
+      assert.equal(confirmation.expectedOwner, stale.expectedOwner)
+      assert.equal(confirmation.expectedAssignmentVersion, stale.expectedAssignmentVersion)
+      assert.equal(web.calls['action:' + stale.key], undefined)
+      assert.deepEqual(confirmation.brief, { revision: 2, decisions: [{ id: decision, revision: 2 }] })
+      assert.equal(await relay.action(confirmation), result.task)
+      assert.equal(await relay.action(confirmation), result.task)
+    }
     await until(() => web.issues.some((i) => !i.closed), 'review')
     await until(() => web.workers.every((worker) => !worker.run), 'all peer turns to finish before review')
     const openIssues = web.issues.filter((i) => !i.closed)
@@ -254,6 +317,49 @@ function contractTrial(limited) {
       assert.equal(received.state, 'received')
       assert.equal(received.attempt, followup.id)
       assert.deepEqual(followup.deferred, [late])
+    }
+    if (guarded) {
+      assert.equal(await relay.action(confirmation), result.task)
+      const saved = store.load().find((p) => p.id === webId)
+      assert.equal(saved.calls['action:' + confirmation.key].result, result.task)
+      const [received] = saved.tasks
+      const [first, followup] = received.attempts
+      assert.equal(received.resultBrief, undefined)
+      assert.deepEqual(first.resultBrief, {
+        worker: client,
+        intent: handoff.intent,
+        atReview,
+        confirmedBrief: confirmation.brief,
+      })
+      assert.deepEqual(first.brief, confirmation.brief)
+      assert.equal(followup.resultBrief, undefined)
+      const { input } = requests[1]
+      const marker = activeMarker(input)
+      assert.equal(marker.attempt, first.id)
+      const parts = input
+        .filter((row) => row.role === 'developer')
+        .flatMap((row) => row.content.map((p) => p.text))
+      const body = providerGroup(parts, 'relayBody', marker.groups.relayBody)
+      assert.deepEqual(JSON.parse(body.match(/^Shared brief: (.+)$/m)[1]), {
+        goals,
+        constraints: '',
+        conventions: '',
+        decisions: [rule],
+      })
+      const wire = JSON.stringify(requests.slice(1))
+      assert.doesNotMatch(
+        wire,
+        /resultBrief|guardGuidance|confirmedBrief|atReview|confirmMoveBrief|onlyDeferred/,
+      )
+      for (const internal of [
+        decision,
+        handoff.intent,
+        handoff.expectedContext,
+        confirmation.key,
+        confirmation.expectedOwner,
+        confirmation.expectedAssignmentVersion,
+      ])
+        assert.ok(!wire.includes(internal))
     }
     const accept = {
       type: 'resolve',
