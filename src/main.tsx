@@ -6,6 +6,7 @@ import { unique } from './records'
 import { useScheduledReviews, ReviewCount } from './missions/ScheduledInbox'
 import { StorageAlert } from './StorageAlert'
 import { SnapshotOrder } from './snapshotOrder.mjs'
+import { request } from './request'
 import '@fontsource-variable/inter/index.css'
 import './style.css'
 import {
@@ -115,37 +116,6 @@ const frame = (panel: Panel, project: Project): Frame => ({
   // Keep only the open event when a newer snapshot rolls it out of the window.
   ...(panel.kind === 'event' && { eventText: project.events.find((row) => row.id === panel.id)?.text }),
 })
-async function request(type: string, project: string, data: Record<string, unknown> = {}) {
-  const response = await fetch('/api/action', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      ...data,
-      type,
-      project,
-      key:
-        [
-          'message',
-          'sendUpdate',
-          'shareNote',
-          'task',
-          'chat',
-          'startFirstTask',
-          'worker',
-          'recoverResult',
-          'dismissRetry',
-        ].includes(type) && typeof data.key === 'string'
-          ? data.key
-          : crypto.randomUUID(),
-    }),
-  })
-  const json = await response.json()
-  if (!response.ok)
-    throw Object.assign(new Error(json.error || 'Request failed'), {
-      rejected: response.status >= 400 && response.status < 500,
-    })
-  return json.result
-}
 function App() {
   const ui = useSettings()
   const privacy = useFeedPrivacy()
@@ -353,9 +323,14 @@ function App() {
         }
         return result
       } catch (e) {
-        // The server may have a newer brief than the event stream. Refresh
-        // the review before restoring its controls. Never replay a decision.
-        if (type === 'confirmMoveBrief' && (e as { rejected?: boolean })?.rejected) await refreshSnapshot()
+        // A lost reply can mean every selected task already advanced.
+        // Fetch the latest holds before restoring controls. Never auto-submit.
+        const rejected = (e as { rejected?: boolean })?.rejected
+        if (type === 'confirmMoveBriefs' || (type === 'confirmMoveBrief' && rejected)) await refreshSnapshot()
+        if (type === 'confirmMoveBriefs' && !rejected) {
+          notify('Confirmation status unknown. Check the selected tasks before trying again.')
+          throw e
+        }
         // The specialist review handles rejections inline without showing checkout paths.
         const inline = type === 'worker' && !!data?.specialistFor
         if (!inline && !localReads.has(type) && type !== 'retryStorage') notify((e as Error).message)

@@ -168,21 +168,7 @@ async function exercise(t, { limit, ready }) {
   const stale = await context.newPage()
   // Delay the sender's real SSE frames without fabricating any state. The
   // other tab continues to receive the Coordinator's stream normally.
-  await page.addInitScript(() => {
-    window.EventSource = class extends EventSource {
-      constructor(...args) {
-        super(...args)
-        this.addEventListener('message', (event) => {
-          if (!window.holdUpdates) return
-          event.stopImmediatePropagation()
-          window.resumeUpdates = () => {
-            window.holdUpdates = false
-            this.onmessage(event)
-          }
-        })
-      }
-    }
-  })
+  await delayUpdates(page)
   const errors = []
   for (const tab of [page, stale]) tab.on('pageerror', (e) => errors.push(e.message))
   await Promise.all([page, stale].map((tab) => review(tab, url, before)))
@@ -511,5 +497,143 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line=
     await running.waitFor()
     assert.doesNotMatch(await running.innerText(), /Shared guidance changed/)
     assert.equal(readFileSync(log, 'utf8'), '1')
+  },
+)
+
+async function delayUpdates(page) {
+  await page.addInitScript(() => {
+    window.EventSource = class extends EventSource {
+      constructor(...args) {
+        super(...args)
+        this.addEventListener('message', (event) => {
+          if (!window.holdUpdates) return
+          event.stopImmediatePropagation()
+          window.resumeUpdates = () => {
+            window.holdUpdates = false
+            this.onmessage(event)
+          }
+        })
+      }
+    }
+  })
+}
+
+test(
+  'a lost group confirmation is retried against its exact receipt after a stale review',
+  { timeout: 60000 },
+  async (t) => {
+    const app = relayServer('group-http')
+    let browser
+    t.after(() => app.cleanup(browser))
+    try {
+      browser = await chromium.launch()
+    } catch (error) {
+      if (!error.message.includes("Executable doesn't exist")) throw error
+      return t.skip('Install Playwright Chromium for grouped review')
+    }
+    seed(app, false)
+    const url = await app.start()
+    const page = await browser.newPage({ viewport: { width: 1280, height: 820 } })
+    page.setDefaultTimeout(12000)
+    await delayUpdates(page)
+    const post = (data) => page.request.post(url + '/api/action', { data: { key: randomUUID(), ...data } })
+    const rule = async (revision) => {
+      const response = await post({
+        type: 'brief',
+        project: 'client',
+        ...stored(app).client.brief,
+        expectedRevision: revision,
+        constraints: 'Rule ' + (revision + 1),
+      })
+      assert.equal(response.status(), 200)
+    }
+    await review(page, url, stored(app))
+    await dialog(page).getByText('Destination context', { exact: true }).click()
+    await dialog(page).getByRole('checkbox', { name: 'Pause if guidance changes' }).check()
+    const [sent] = await Promise.all([
+      page.waitForResponse((r) => send(r.request())),
+      button(page, 'Assign task').click(),
+    ])
+    const payload = sent.request().postDataJSON()
+    const { result: first } = await sent.json()
+    const second = await post({
+      ...payload,
+      key: randomUUID(),
+      intent: randomUUID(),
+      prior: [first.task],
+      title: 'Verify expiry labels',
+    })
+    assert.equal(second.status(), 200)
+    const { result: other } = await second.json()
+    await button(page, 'Open assigned task').click()
+    await heading(page, goal)
+    await rule(1)
+    const inspect = async (revision) => {
+      await dialog(page).getByText('Review shared guidance', { exact: true }).click()
+      await dialog(page)
+        .getByText('Rule ' + revision, { exact: true })
+        .waitFor()
+      await dialog(page).getByText('Review together', { exact: true }).click()
+      await dialog(page)
+        .getByRole('checkbox', { name: /Verify expiry labels/ })
+        .check()
+    }
+    const confirm = button(page, 'Confirm guidance for 2 tasks')
+    const grouped = (req) =>
+      req.url().endsWith('/api/action') && req.postDataJSON()?.type === 'confirmMoveBriefs'
+    await inspect(2)
+    await page.evaluate(() => {
+      window.holdUpdates = true
+    })
+    await rule(2)
+    const [stale] = await Promise.all([page.waitForResponse((r) => grouped(r.request())), confirm.click()])
+    assert.equal(stale.status(), 400)
+    assert.equal(
+      stored(app).client.tasks.some((row) => row.resultBrief?.confirmedBrief),
+      false,
+    )
+    await confirm.waitFor({ state: 'hidden' })
+    // The stale POST must trigger a fresh snapshot even while SSE is delayed.
+    await inspect(3)
+
+    // Lose both the committed response and the first attempted status refresh.
+    // Only a deliberate retry may use the same key to retrieve the receipt.
+    const sentOnce = Promise.withResolvers()
+    await page.route('**/api/state', (route) => route.abort(), { times: 1 })
+    await page.route(
+      '**/api/action',
+      async (route) => {
+        if (!grouped(route.request())) return route.continue()
+        const response = await route.fetch()
+        sentOnce.resolve({ request: route.request().postDataJSON(), response })
+        await route.abort()
+      },
+      { times: 1 },
+    )
+    await confirm.click()
+    const { request, response } = await sentOnce.promise
+    assert.equal(response.status(), 200)
+    assert.deepEqual((await response.json()).result, [first.task, other.task])
+    assert.notEqual(request.key, stale.request().postDataJSON().key)
+    assert.doesNotMatch(JSON.stringify(request), /Rule 3|Use UTC|Verify expiry labels|PRIVATE/)
+    await page.getByText(/Confirmation status unknown/).waitFor()
+    const [retried] = await Promise.all([page.waitForResponse((r) => grouped(r.request())), confirm.click()])
+    assert.deepEqual(retried.request().postDataJSON(), request)
+    assert.equal(retried.status(), 200)
+    await confirm.waitFor({ state: 'hidden' })
+    await app.restart(page)
+    const saved = stored(app)
+    const rows = saved.client.tasks.filter((row) => row.resultBrief)
+    assert.deepEqual(
+      rows.map((row) => row.resultBrief.confirmedBrief.revision),
+      [3, 3],
+    )
+    assert.ok(saved.client.paused)
+    assert.ok(rows.every((row) => !row.attempts?.length))
+    const events = saved.history.filter((e) => e.text.startsWith('Confirmed shared guidance'))
+    assert.deepEqual(events.map((e) => e.ref).sort(), [first.task, other.task].sort())
+    assert.equal((await post(request)).status(), 200)
+    assert.equal((await post({ ...request, items: request.items.slice(1) })).status(), 400)
+    assert.deepEqual(stored(app).history, saved.history)
   },
 )

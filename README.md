@@ -149,7 +149,7 @@ To pass a finished result between local projects, open a completed task and choo
 
 During review, expand **Destination context** to check the receiving project’s brief, recent decision versions and the number of deferred messages ready for a new assignment. Once opened, this review stays in effect even if you collapse it. A change to that guidance or the eligible message list before assignment requires another review. Your draft stays available. The actual inputs can still change while the assignment waits in the destination queue.
 
-Choose **Pause if guidance changes** to check the destination brief and recent decision versions again before the first submission. If either changes while the task waits, only that task pauses. Open the paused task from **Inbox** or follow **Shared guidance changed** on the original task’s destination link. Choose **Review shared guidance**, compare the revisions and **Confirm current guidance**. Confirmation can start work if other checks pass. A further change before submission requires another review.
+Choose **Pause if guidance changes** to check the destination brief and recent decision versions again before the first submission. If either changes while the task waits, only that task pauses. Open the paused task from **Inbox** or follow **Shared guidance changed** on the original task’s destination link. Choose **Review shared guidance**, compare the revisions and **Confirm current guidance**. Confirmation can start work if other checks pass. A further change before submission requires another review. If the same change holds several handoffs, you can [review them together](#review-a-guidance-change-on-several-handoffs).
 
 Choose **Limit to current messages** if later arrivals should wait. Only messages that were ready at review and are still eligible can attach to the first attempt. If the list was empty, the first attempt skips all deferred messages. Another assignment can receive a message first. The receiving thread still has its history. A retry or a new turn triggered by a peer answer uses the normal queue.
 
@@ -420,7 +420,7 @@ If the guidance you reviewed changes while Codex is stopping, the task stays wit
 
 By default the receiving agent starts with the latest shared guidance. For a failed or interrupted task, open **Reassign → Preview shared brief and decisions** and choose **Pause if shared guidance changes**. You can use this without writing a note. If the brief or its ten recent decisions change before Relay submits the first attempt, only that task waits.
 
-Open the task in **Inbox**, select **Review shared guidance** and compare the previous and current versions. **Confirm current guidance** lets work start once all other prerequisites are met. If guidance changes again before submission, Relay asks again. Pinned decisions still need their own review.
+Open the task in **Inbox**, select **Review shared guidance** and compare the previous and current versions. **Confirm current guidance** lets work start once all other prerequisites are met. If guidance changes again before submission, Relay asks again. You can [review several matching handoffs together](#review-a-guidance-change-on-several-handoffs). Pinned decisions still need their own review.
 
 In **Run history**, open **Compare shared context** to see which version of the brief was saved at reassignment and which went to the recipient. **Shared context changed** flags edits to the brief or its ten recent decisions while work waited. **Preview matched when saved** means the versions at reassignment matched the open or previously collapsed preview. Older notes may lack the comparison.
 
@@ -443,6 +443,14 @@ Comparison alone is advisory. In **Reassign**, you can require one missing commi
 The requirement applies to the next confirmed start. Before that, use **Edit → Remove commit requirement** to explicitly waive it. This can release queued work. Changing the selection or refreshing changed agent details clears consent. A different commit with similar changes does not satisfy the exact history check.
 
 When an account disconnects, **Usage** counts the tokens Relay observed and marks incomplete totals as partial. A retry keeps the task ID and creates a separate attempt. Open **Usage & limits → Tasks across accounts** to compare attempts when Relay can identify two or more profiles on the same assignment. Expand a task to see each owner, account, model, reasoning level and available measurements. Account labels use current profile names. Missing readings stay unknown. The breakdown leaves quota and budget totals unchanged.
+
+#### Review a guidance change on several handoffs
+
+If several tasks in the same project are waiting on the same change, open one in **Inbox → Review shared guidance → Review together**. The current task is included. Check the agent, account and checkout for each additional task you select. Confirm up to 25 tasks at once, or leave every other box unchecked to confirm just the open task.
+
+This works across reassigned tasks and results sent from other projects when their last reviewed brief and recent decision versions match. Tasks with pinned decisions need individual review. Selected tasks can start as soon as their other checks, dependencies and queue limits allow. Unselected tasks keep waiting.
+
+If any selected task, owner or guidance version changes before confirmation, review the updated selection. Relay saves the whole selection together. If a reply is lost, check the tasks first. Retrying the same confirmation retrieves its receipt without starting the work again.
 
 ### Decisions and messages
 

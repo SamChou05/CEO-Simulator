@@ -19,3 +19,18 @@
   outline: 2px solid var(--rd-accent);
   outline-offset: 1px;
 }
+.rd .rd-guidance-group {
+  margin-block: 6px;
+  overflow-wrap: anywhere;
+}
+.rd .rd-guidance-group .rd-choices {
+  margin-block: 6px 9px;
+  max-height: min(36dvh, 260px);
+}
+.rd .rd-guidance-group .rd-check {
+  align-items: flex-start;
+  flex-shrink: 0;
+}
+.rd .rd-guidance-group + p {
+  margin-bottom: 6px;
+}
