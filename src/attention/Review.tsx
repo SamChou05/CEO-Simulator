@@ -13,10 +13,12 @@ import {
   TriangleAlert,
   Waypoints,
 } from 'lucide-react'
+import { maxGuidanceGroup } from '../../server/guidance-group.mjs'
 import { Avatar } from '../Avatar'
 import { by, elapsed, statuses } from '../model'
 import type { Issue, Panel, Project, Task } from '../types'
 import { answerScope, impactedTasks, nextDecision, type DecisionGroup } from './decisions.mjs'
+import { recipientName } from './GroupRecipients'
 import { isMoveBrief } from './workGate.mjs'
 import { deadline, isPermission, type Urgent } from './signals.mjs'
 
@@ -69,6 +71,12 @@ function describe(item: Item) {
   if (!('issues' in item))
     return { Icon: item.due ? Clock3 : TriangleAlert, label: item.label, title: item.title }
   const first = item.issues[0]
+  if (item.issues.length > 1 && isMoveBrief(first))
+    return {
+      Icon: TriangleAlert,
+      label: 'Shared guidance',
+      title: 'Shared guidance changed for ' + item.issues.length + ' tasks',
+    }
   const label = isMoveBrief(first) ? 'Shared guidance changed' : kinds[first.kind] || 'Decision'
   const Icon = permission(item)
     ? ShieldQuestion
@@ -153,7 +161,18 @@ function Assignments({
   )
 }
 
-function Request({ project, issue, jump }: { project: Project; issue: Issue; jump: Jump }) {
+function Request({
+  project,
+  issue,
+  jump,
+  guidanceTask,
+}: {
+  project: Project
+  issue: Issue
+  jump: Jump
+  guidanceTask?: Task
+}) {
+  const owner = guidanceTask ? recipientName(project, issue) : name(project, issue.worker)
   const worker = by(project, issue.worker)
   const review = isPermission(issue)
   const action = review
@@ -166,7 +185,12 @@ function Request({ project, issue, jump }: { project: Project; issue: Issue; jum
           ? 'Review shared guidance'
           : 'Open decision'
   return (
-    <section className="ac-request">
+    <section
+      className="ac-request"
+      key={
+        guidanceTask && JSON.stringify([issue.worker, worker?.missionVersion, guidanceTask.assignmentVersion])
+      }
+    >
       <div className="ac-line">
         <button
           className="ac-line ac-person"
@@ -174,16 +198,27 @@ function Request({ project, issue, jump }: { project: Project; issue: Issue; jum
           onClick={() => jump(project, { kind: 'thread', id: issue.worker })}
         >
           {worker && <Avatar skin={worker.skin} size={25} />}
-          <strong>{name(project, issue.worker)}</strong>
+          <strong>{owner}</strong>
         </button>
         <Age at={issue.at} />
       </div>
-      {issue.reason &&
+      {guidanceTask ? (
+        <div>
+          <strong dir="auto">{guidanceTask.title}</strong>
+          <br />
+          <small>
+            {guidanceTask.id} · {statuses[guidanceTask.status]}
+            {deadline(guidanceTask) && ' · Due ' + stamp(deadline(guidanceTask)!)}
+          </small>
+        </div>
+      ) : (
+        issue.reason &&
         (review ? (
           <code className="ac-command">{issue.reason}</code>
         ) : (
           <p className="ac-copy">{issue.reason}</p>
-        ))}
+        ))
+      )}
       {issue.recommendation && (
         <div className="ac-advice">
           <strong>Recommendation</strong>
@@ -193,7 +228,11 @@ function Request({ project, issue, jump }: { project: Project; issue: Issue; jum
       <div className="ac-line ac-actions">
         <button
           className="btn primary"
-          aria-label={action + ' · ' + name(project, issue.worker)}
+          aria-label={
+            guidanceTask
+              ? [action, owner, guidanceTask.title, guidanceTask.id].join(' · ')
+              : action + ' · ' + owner
+          }
           onClick={() => jump(project, { kind: 'issue', id: issue.id })}
         >
           {action}
@@ -225,6 +264,21 @@ function Detail({
   const { project } = item
   const { Icon, label, title } = describe(item)
   const decision = 'issues' in item
+  const guidance =
+    decision && item.issues.length > 1 && isMoveBrief(item.issues[0])
+      ? new Map(item.tasks.map((task) => [task.id, task]))
+      : undefined
+  const requests =
+    decision &&
+    item.issues.map((issue) => (
+      <Request
+        key={issue.id}
+        project={project}
+        issue={issue}
+        jump={jump}
+        guidanceTask={issue.task ? guidance?.get(issue.task) : undefined}
+      />
+    ))
   const blocked = decision
     ? item.blocked
     : item.panel.kind === 'task' && item.panel.id
@@ -251,7 +305,8 @@ function Detail({
         <button
           className="ac-text ac-line"
           onClick={() => {
-            impact.current?.querySelector('button')?.focus({ preventScroll: true })
+            const target = guidance ? '.ac-actions button' : 'button'
+            impact.current?.querySelector<HTMLButtonElement>(target)?.focus({ preventScroll: true })
             impact.current?.scrollIntoView({ block: 'nearest' })
           }}
         >
@@ -263,7 +318,14 @@ function Detail({
       {decision ? (
         <>
           {item.issues.length > 1 &&
-            (start && answerScope(item) ? (
+            (guidance ? (
+              <p className="ac-muted">
+                Open one request below. In Review shared guidance, use Review together to select additional
+                tasks.
+                {item.issues.length > maxGuidanceGroup &&
+                  ' Review up to ' + maxGuidanceGroup + ' tasks at a time.'}
+              </p>
+            ) : start && answerScope(item) ? (
               <div className="ac-line ac-together">
                 <button className="btn primary" onClick={() => start(item)}>
                   <MessagesSquare size={15} />
@@ -274,9 +336,7 @@ function Detail({
             ) : (
               <p className="ac-muted">Review each of the {item.issues.length} requests separately.</p>
             ))}
-          {item.issues.map((issue) => (
-            <Request key={issue.id} project={project} issue={issue} jump={jump} />
-          ))}
+          {!guidance && requests}
         </>
       ) : (
         <section className="ac-request">
@@ -293,9 +353,12 @@ function Detail({
         </section>
       )}
       <div ref={impact}>
-        {decision && (
-          <Assignments title="Directly affected" project={project} tasks={item.tasks} jump={jump} />
-        )}
+        {decision &&
+          (guidance ? (
+            requests
+          ) : (
+            <Assignments title="Directly affected" project={project} tasks={item.tasks} jump={jump} />
+          ))}
         <Assignments title="Downstream work" project={project} tasks={blocked} jump={jump} />
       </div>
     </div>

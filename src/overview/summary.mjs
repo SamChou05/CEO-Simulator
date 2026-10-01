@@ -1,3 +1,6 @@
+import { maxGuidanceGroup } from '../../server/guidance-group.mjs'
+import { displayId } from '../displayId.mjs'
+import { guidanceGroups } from '../attention/guidanceGroups.mjs'
 import { queueHints } from '../taskQueue.mjs'
 import { budgetHolds, isBudgetWarning } from '../attention/catchup.mjs'
 import { rankedDecisions } from '../attention/decisions.mjs'
@@ -6,7 +9,7 @@ import { isPermission } from '../attention/signals.mjs'
 
 /** @typedef {import('./waits.mjs').Project} Project */
 /** @typedef {import('../types').Task} Task */
-/** @typedef {import('./waits.mjs').WorkSignal & {affected?:Task[], impact?:Task[]}} Row */
+/** @typedef {import('./waits.mjs').WorkSignal & {affected?:Task[], impact?:Task[], guidance?:string}} Row */
 
 const reviewKinds = new Set([
   'decision',
@@ -63,12 +66,33 @@ const kinds = {
   delivery: 'Delivery',
 }
 
+// Count the full project group even when a search shows only one member.
+/** @param {Project[]} projects */
+export function guidanceCueFor(projects) {
+  const cues = new Map()
+  for (const project of projects) {
+    const groups = guidanceGroups(project)
+    if (!groups.size) continue
+    const identify = displayId(project.tasks.map((t) => t.id))
+    const labels = new Map()
+    for (const [issue, members] of groups) {
+      const count = members.length
+      const limit = count > maxGuidanceGroup ? `up to ${maxGuidanceGroup} of ` : ''
+      labels.set(issue, `#${identify(issue.task)} · Review together · ${limit}${count} tasks`)
+    }
+    cues.set(project, labels)
+  }
+  /** @param {Project} project @param {import('../types').Issue} issue @returns {string|undefined} */
+  return (project, issue) => cues.get(project)?.get(issue)
+}
+
 /**
  * Each button opens one actual request. Duplicate questions can have entirely
  * different downstream work, so never attribute the whole group to one answer.
  * @param {Project[]} projects
  */
 export function decisionRows(projects) {
+  const guidance = guidanceCueFor(projects)
   /** @type {Row[]} */
   const decisions = []
   /** @type {Row[]} */
@@ -92,6 +116,7 @@ export function decisionRows(projects) {
           ? 'Shared guidance changed'
           : kinds[kind] || 'Decision',
       title,
+      guidance: guidance(project, issue),
       detail:
         hold && affected.length > 1
           ? [affected.length + ' directly affected tasks', detail].filter(Boolean).join(' · ')

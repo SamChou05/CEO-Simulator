@@ -75,6 +75,7 @@ function Signal({ row, go, local }: { row: Row; go: Go; local?: boolean }) {
         <strong className="ov-clamp" title={title}>
           {title}
         </strong>
+        {row.guidance && <span className="ov-guidance">{row.guidance}</span>}
         {detail && (
           <span className="ov-clamp ov-detail" title={detail}>
             {detail}

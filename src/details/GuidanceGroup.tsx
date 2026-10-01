@@ -49,7 +49,7 @@ export function GuidanceGroup({
     }
   }
 
-  const identify = displayId([task.id, ...choices.map(({ other }) => other.id)])
+  const identify = displayId(expanded ? p.tasks.map((t) => t.id) : [])
   const stale = selected.some(
     (prior) =>
       !choices.some(

@@ -11,6 +11,7 @@ import { agentFilter } from './AgentFilter'
 import { SavedViews } from './SavedViews'
 import { downstreamLabel, downstreamSummary, rankedDecisions } from './attention/decisions.mjs'
 import { attentionSignals, isPermission } from './attention/signals.mjs'
+import { guidanceCueFor } from './overview/summary.mjs'
 import { isMoveBrief } from './attention/workGate.mjs'
 import { otherHold, workerWait } from './attention/workerWait'
 import {
@@ -734,6 +735,7 @@ export function Work({
   const content = () => {
     if (roster) return roster.rows.map((entry) => <ThreadItem key={entry.w.id} entry={entry} p={p} go={go} />)
     if (page === 'inbox') {
+      const guidance = guidanceCueFor(filter === 'Resolved' ? [] : set)
       const proposals = new Map(set.map((p) => [p, proposalSearch(p, query)]))
       return inboxRows(set, filter === 'Resolved')
         .filter(({ project, issue }) => matchesAgent(project, issue.worker))
@@ -743,11 +745,12 @@ export function Work({
           impact,
           plan: proposals.get(p)?.(i),
           record: decisionRecord(p, i, query),
+          cue: guidance(p, i),
         }))
         .filter(({ i, p, plan, record }) =>
           matches(i.title, record.source, p.name, label(p, i.worker), plan?.source),
         )
-        .map(({ i, p, plan, impact, record }) => (
+        .map(({ i, p, plan, impact, record, cue }) => (
           <button
             key={JSON.stringify([p.id, i.id])}
             className="record decision-row"
@@ -762,6 +765,7 @@ export function Work({
                   : (plan?.state ?? (isMoveBrief(i) ? 'shared guidance changed' : i.kind))}
               </small>
               <strong title={plan?.title}>{plan?.title ?? i.title}</strong>
+              {cue && <small className="guidance">{cue}</small>}
               <span title={plan?.context || record.context}>
                 {plan?.context || record.context || i.closed || i.reason}
               </span>
