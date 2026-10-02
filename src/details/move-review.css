@@ -40,6 +40,7 @@
   justify-self: start;
 }
 .rd .rd-move-advice {
+  scroll-margin-block-start: clamp(180px, 38dvh, 320px);
   font-size: 12px;
   line-height: 1.5;
   overflow-wrap: anywhere;

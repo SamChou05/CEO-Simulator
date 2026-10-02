@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { useWakeAt } from '../attention/useAttention'
 import type { Task, Worker } from '../types'
 import { useQuotaUpdates } from '../usage/quotaObservation'
@@ -8,14 +8,20 @@ import { moveEndpoint } from './moveEndpoint'
 
 type Props = {
   task: Task
+  startOpen?: boolean
   choose: (worker: Worker) => void
 }
 
 // This only fills the ordinary recipient picker. The developer still
 // reviews the handoff and explicitly submits the existing reassign action.
-export function MoveAdvicePanel({ task, choose }: Props) {
+export function MoveAdvicePanel({ task, choose, startOpen = false }: Props) {
   const { p, snapshot } = usePanel()
   const [changed, setChanged] = useState(false)
+  const [expanded, setExpanded] = useState(startOpen)
+  const panel = useRef<HTMLDetailsElement>(null)
+  useLayoutEffect(() => {
+    if (startOpen) panel.current?.scrollIntoView({ block: 'start' })
+  }, [startOpen])
   useQuotaUpdates()
   const advice = moveAdvice(p, task, snapshot, Date.now())
   useWakeAt(advice?.until ?? Infinity)
@@ -23,7 +29,12 @@ export function MoveAdvicePanel({ task, choose }: Props) {
   const { suggestion, wait, rows } = advice
   const endpoint = suggestion && moveEndpoint(p, snapshot, suggestion.to)
   return (
-    <details className="rd-move-advice">
+    <details
+      ref={panel}
+      className="rd-move-advice"
+      open={expanded}
+      onToggle={(event) => setExpanded(event.currentTarget.open)}
+    >
       <summary>Compare agents on approved accounts</summary>
       <div className="rd-stack">
         {changed && (

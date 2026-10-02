@@ -43,11 +43,17 @@ type Props = {
 }
 
 function Signal({ row, go, local }: { row: Row; go: Go; local?: boolean }) {
-  const { project, worker, title, label, panel, at, detail, secondary, impact } = row
+  const { project, worker, title, label, panel, at, detail, secondary, compare, impact } = row
   const owner = by(project, worker)
   const source = [!local && project.name, !local && project.demo && 'Demo', owner?.name]
     .filter(Boolean)
     .join(' · ')
+  const secondaryLink = secondary && (
+    <button className="ov-secondary" title={secondary.label} onClick={() => go(secondary.panel, project)}>
+      <span className="ov-truncate">{secondary.label}</span>
+      <ChevronRight size={13} />
+    </button>
+  )
   return (
     <div className="ov-signal" data-local={local}>
       {owner && (
@@ -83,11 +89,24 @@ function Signal({ row, go, local }: { row: Row; go: Go; local?: boolean }) {
         )}
         <ChevronRight size={15} />
       </button>
-      {secondary && (
-        <button className="ov-secondary" title={secondary.label} onClick={() => go(secondary.panel, project)}>
-          <span className="ov-truncate">{secondary.label}</span>
-          <ChevronRight size={13} />
-        </button>
+      {compare ? (
+        <div className="ov-routes">
+          {secondaryLink}
+          <button
+            key={JSON.stringify([project.id, compare])}
+            type="button"
+            className="ov-secondary"
+            aria-label={['Compare agents', owner?.name || worker, title, project.name, compare.id].join(
+              ' · ',
+            )}
+            onClick={() => go(compare, project)}
+          >
+            Compare agents
+            <ChevronRight size={13} />
+          </button>
+        </div>
+      ) : (
+        secondaryLink
       )}
     </div>
   )
