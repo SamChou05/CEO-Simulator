@@ -46,6 +46,7 @@ import { moveRequest } from './moveRequest'
 import { reviewQueue, type QueueFilter } from './MoveDeferred'
 import { TaskQueuePause } from './ResumeQueue'
 import { useResumeOutcomes } from './MoveOutcomes'
+import { MoveAdvicePanel } from './MoveAdvicePanel'
 import { useMoveBrief } from './MoveBrief'
 import { currentDestination, type Destination, moveDestination, MoveReview } from './MoveReview'
 import { PendingContinuationNote, ReassignAction, ResumeSharing } from './ContinuationNote'
@@ -74,6 +75,7 @@ export function TaskPanel() {
   const choice = review?.commit
   const staleCommit = !!choice && !visibleCommits.includes(choice.binding)
   const history = useRef<HTMLDivElement>(null)
+  const recipient = useRef<HTMLSelectElement>(null)
   const [stopHeld, setStopHeld] = useState(false)
   const actionsBlocked = busy || stopHeld
   const owner = t && byId(p, t.worker)
@@ -579,6 +581,7 @@ export function TaskPanel() {
                 <label className="rd-field">
                   Reassign to
                   <select
+                    ref={recipient}
                     autoFocus
                     disabled={actionsBlocked}
                     value={assigned?.id || ''}
@@ -602,6 +605,19 @@ export function TaskPanel() {
                     <ThreadList workers={destinations} />
                   </select>
                 </label>
+                {pin === undefined &&
+                  !checkout &&
+                  !actionsBlocked &&
+                  !!p.accountRecommendations?.order.length && (
+                    <MoveAdvicePanel
+                      task={t}
+                      choose={(worker) => {
+                        if (worker.id === t.worker || unique(destinations, worker.id) !== worker) return
+                        setReview({ intent: 'move', target: reviewed, destination: moveDestination(worker) })
+                        recipient.current?.focus({ preventScroll: true })
+                      }}
+                    />
+                  )}
                 {pin === null && (
                   <p className="rd-warn" role="status">
                     The destination changed. Choose an agent again.

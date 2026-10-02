@@ -39,3 +39,37 @@
 .rd .rd-move-review button {
   justify-self: start;
 }
+.rd .rd-move-advice {
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.rd .rd-move-advice summary {
+  padding-block: 4px;
+  color: var(--active);
+  font-weight: 580;
+}
+.rd .rd-move-advice > div {
+  padding-top: 6px;
+}
+.rd .rd-move-advice button {
+  align-self: flex-start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.rd .rd-move-advice dl {
+  max-height: min(30dvh, 220px);
+  overflow-y: auto;
+  margin: 0;
+}
+.rd .rd-move-advice dl > div {
+  padding-block: 6px;
+  border-top: 1px solid var(--rd-line);
+}
+.rd .rd-move-advice dt {
+  font-weight: 600;
+}
+.rd .rd-move-advice dd {
+  margin: 0;
+  color: var(--rd-muted);
+}

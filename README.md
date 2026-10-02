@@ -404,6 +404,10 @@ Open **Preview task inputs** on a queued, waiting, failed or interrupted task to
 
 Open a task and choose **Reassign**. When the account or checkout changes, review the source and destination before choosing **Reassign task**. Inspect earlier attempts for commands that may have completed. If a destination is offline, its queue waits. Relay never silently picks a different account.
 
+If you’ve set up **Account recommendations**, open **Reassign → Compare agents on approved accounts** before choosing a recipient. Relay compares idle agents against your account order, role preferences, model and reasoning settings, queue capacity and declared file scope. The comparison explains why it skipped an account. It can’t verify provider permissions or guarantee a free quota. Add a file scope to get a suggestion.
+
+Choose **Review with** to fill the recipient picker. Check the destination account, checkout and shared inputs, then choose **Reassign task** to move the work. A later disconnect leaves the task queued on the chosen account. You can always choose a recipient manually. Suggestions are available for ordinary queued, waiting, failed and interrupted tasks. Active turns, plans and bound handoffs keep their existing controls.
+
 Changing the owner through **Edit → Assign to** also shows the review. Expand **Preview assignment text** to see the goal, context, expected result, file scope and pinned decisions. In Edit, this preview uses your draft. If the selected agent’s settings change, choose the destination again. Relay checks the selected account, checkout and agent settings before moving the work, including after the original turn stops.
 
 For an interrupted or failed assignment, choose **Reassign → Add continuation note** when the current agent made the last attempt. Describe any completed steps, remaining work or possible side effects. Review the exact note before submitting. Leave any field blank to omit it. Relay adds the note to the new agent’s first task prompt. The project brief and other shared context are assembled separately when work starts.
