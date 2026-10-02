@@ -111,16 +111,26 @@ export function MoveReview({
   )
   const deps = (draft ?? task).deps ?? []
   const reports = deps.length ? <MoveReports key={to.id} task={task} deps={deps} picker={results} /> : null
+  const destination = moveEndpoint(p, snapshot, to)
   if (!crossAccount && shared)
     return (
       <>
+        {(destination.status ||
+          to.queuePaused ||
+          !!p.accountRecommendations?.order.length ||
+          (snapshot?.accounts?.length ?? 0) > 1) && (
+          <p className={destination.status || to.queuePaused ? 'rd-warn' : 'rd-muted'} role="status">
+            <bdi>{destination.agent}</bdi> · <bdi>{destination.account}</bdi> · Shared checkout
+            {destination.status && ' · ' + destination.status}
+            {to.queuePaused && ' · Agent queue paused'}
+          </p>
+        )}
         {previews}
         {(task.status === 'failed' || task.status === 'interrupted') && reports}
       </>
     )
 
   const source = moveEndpoint(p, snapshot, from)
-  const destination = moveEndpoint(p, snapshot, to)
   const needsResume = draft && (task.status === 'failed' || task.status === 'interrupted')
   const closes =
     p.issues.some((i) => i.task === task.id && !i.closed) ||

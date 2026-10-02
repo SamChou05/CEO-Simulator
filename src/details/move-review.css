@@ -74,3 +74,16 @@
   margin: 0;
   color: var(--rd-muted);
 }
+.rd .rd-move-matches {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rd .rd-move-matches > li {
+  padding-block: 10px;
+  border-bottom: 1px solid var(--rd-line);
+}
+.rd .rd-move-matches > li:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
