@@ -12,7 +12,8 @@ import { pausedRecipientIndex } from '../../server/paused-recipient.mjs'
 /** @typedef {import('../types').Panel} Panel */
 /** @typedef {{task:string, run:import('../checks/types').CheckRun}} RunningCheck */
 /** @typedef {{kind: 'capacity'|'turns'|'peer'|'mission', reason:string, worker:string, root:string, task?:string, message?:string}} Wait */
-/** @typedef {{label:string, detail?:string, secondary?:{label:string, panel:Panel}, compare?: Panel, routine?:boolean}} Reason */
+/** @typedef {{id:string, question:string, sender:string, byUser:boolean}} PendingReply */
+/** @typedef {{label:string, detail?:string, secondary?:{label:string, panel:Panel}, compare?: Panel, reply?:PendingReply, routine?:boolean}} Reason */
 /** @typedef {Reason & {project:Project, worker:string, panel:Panel, key:string, at:number, title:string}} WorkSignal */
 
 /** @param {Wait} hold @returns {Reason} */
@@ -44,11 +45,42 @@ function queueContext(p, claimed, holds, alerts) {
     if (!workers.has(w.id)) workers.set(w.id, w)
     names.set(w.name, (names.get(w.name) ?? 0) + 1)
   }
+  // Paused queues and account waits share one lazy, project-local index.
+  let pair
+  /** @param {Message} m @returns {PendingReply | undefined} */
+  function reply(m) {
+    if (
+      claimed.has(m.id) ||
+      claimed.has(m.replyTo) ||
+      holds.has(m.id) ||
+      m.actedAt != null ||
+      m.result != null ||
+      typeof m.text !== 'string' ||
+      !m.text.trim() ||
+      ![m.id, m.replyTo, m.resume, m.from, m.to].every(identifier)
+    )
+      return
+    pair ??= messagePairs(p)
+    const links = pair(m)
+    if (links?.reply !== m || !links.question || links.request?.id !== m.resume) return
+    const name = workers.get(m.from)?.name
+    if (typeof name !== 'string' || !name.trim()) return
+    const sender = names.get(name) > 1 ? name + ' (' + m.from + ')' : name
+    return {
+      id: m.id,
+      question: links.question.id,
+      sender,
+      byUser: !!(m.createdByUser || links.question.actedByUser),
+    }
+  }
+
   const replies = new Map()
-  const context = { paused, workers, replies }
+  // A previous question can still be held independently of its answer.
+  /** @param {Message} m */
+  const accountReply = (m) => (holds.has(m.replyTo) ? undefined : reply(m))
+  const context = { paused, workers, replies, accountReply }
   if (p.demo || p.activityStale || p.storageHold || !p.workers.some((w) => w.queuePaused)) return context
 
-  let pair
   for (const m of p.messages) {
     if (!m.resume || m.state !== 'sent' || m.dismissed) continue
     const recipient = paused(m)
@@ -57,31 +89,16 @@ function queueContext(p, claimed, holds, alerts) {
     replies.set(m.resume, undefined)
     if (
       duplicate ||
-      claimed.has(m.id) ||
-      claimed.has(m.replyTo) ||
-      holds.has(m.id) ||
       alerts.has(m.resume) ||
-      m.actedAt != null ||
-      m.result != null ||
-      typeof m.text !== 'string' ||
-      !m.text.trim() ||
-      ![m.id, m.replyTo, m.resume, m.from, m.to].every(identifier) ||
       typeof m.resumeVersion !== 'string' ||
       !/^[a-f0-9]{64}$/i.test(m.resumeVersion)
     )
       continue
-    pair ??= messagePairs(p)
-    const links = pair(m)
-    if (links?.reply !== m || links.request?.id !== m.resume) continue
-    const name = workers.get(m.from)?.name
-    if (typeof name !== 'string' || !name.trim()) continue
-    const sender = names.get(name) > 1 ? name + ' (' + m.from + ')' : name
+    const link = reply(m)
+    if (!link) continue
     replies.set(m.resume, {
-      id: m.id,
-      detail:
-        m.createdByUser || links.question?.actedByUser
-          ? 'You replied on behalf of ' + sender
-          : 'Reply from ' + sender,
+      id: link.id,
+      detail: link.byUser ? 'You replied on behalf of ' + link.sender : 'Reply from ' + link.sender,
     })
   }
   return context
@@ -216,6 +233,10 @@ function waiting(p, task, tasks, question, hold, check, queue) {
 export function workSignals(projects, now, snapshot) {
   /** @type {{signal:WorkSignal,rank:number,due?:number}[]} */
   const rows = []
+  // A local display alias can wrap the project. Require the same live
+  // records when the caller also supplied the full workspace snapshot.
+  const current = new Map()
+  for (const p of snapshot?.projects ?? projects) current.set(p.id, current.has(p.id) ? undefined : p)
   for (const project of projects) {
     const { urgent } = attentionSignals([project], now)
     const alerts = new Map(urgent.filter((a) => a.panel.kind === 'task').map((a) => [a.panel.id, a]))
@@ -245,7 +266,6 @@ export function workSignals(projects, now, snapshot) {
     }
     const waits = project.usage?.waits
     const holds = Array.isArray(waits) ? waits : []
-    const connections = accountWaits(project, snapshot, tasks, checks, holds)
     const byTask = new Map(holds.map((h) => [h.task, h]))
     const byMessage = new Map(holds.map((h) => [h.message, h]))
 
@@ -260,6 +280,26 @@ export function workSignals(projects, now, snapshot) {
     }
 
     const queue = queueContext(project, claimedMessages, byMessage, alerts)
+    const live = current.get(project.id)
+    const sameQueue =
+      live &&
+      !live.activityStale &&
+      !live.storageHold &&
+      !live.paused &&
+      !live.demo &&
+      live.tasks === project.tasks &&
+      live.messages === project.messages &&
+      live.workers === project.workers &&
+      live.issues === project.issues &&
+      live.usage === project.usage
+    const connections = accountWaits(
+      project,
+      snapshot,
+      tasks,
+      checks,
+      holds,
+      sameQueue ? queue.accountReply : undefined,
+    )
     /** @type {Map<string, Message>} */
     const questions = new Map()
     const reported = new Set()

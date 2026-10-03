@@ -298,3 +298,152 @@ test('a delivery or reply-bound assignment keeps its receipt route even when it 
     assert.equal(row.compare, undefined)
   }
 })
+
+function returning() {
+  const { p, head, owner, peer } = comparable()
+  const question = {
+    id: 'ask',
+    kind: 'question',
+    from: owner.id,
+    to: peer.id,
+    task: head.id,
+    at: 2,
+    state: 'acted',
+    text: 'Private question',
+    result: 'Private reply',
+  }
+  // The responder's task is independent of the one waiting for this answer.
+  const reply = {
+    ...message,
+    from: peer.id,
+    replyTo: question.id,
+    resume: head.id,
+    task: 'other',
+    text: question.result,
+    at: 3,
+  }
+  p.tasks.push({ ...head, id: 'other', worker: peer.id, status: 'completed' })
+  p.messages.push(reply, question)
+  return { p, head, owner, peer, question, reply }
+}
+
+test('one return delivery adds a receipt to the exact task without losing the account diagnosis', () => {
+  for (const [label, state] of [
+    ['Account offline', snapshot(primary, { ...work, online: false })],
+    ['Check sign-in', snapshot(primary, { ...work, signedIn: false })],
+    ['Account unavailable', snapshot(primary)],
+    ['Thread account mismatch', snapshot(primary, work)],
+  ]) {
+    const { p, head, owner, reply, question } = returning()
+    const mismatch = label === 'Thread account mismatch'
+    if (mismatch) owner.threadAccountMismatch = true
+    const before = structuredClone(p)
+    const rows = read(p, state)
+    assert.equal(rows.length, 1)
+    const [row] = rows
+    assert.equal(row.label, label)
+    assert.deepEqual(row.panel, { kind: 'task', id: head.id })
+    assert.deepEqual(
+      row.secondary.panel,
+      mismatch ? { kind: 'thread', id: owner.id } : { kind: 'settings', tab: 'account' },
+    )
+    assert.deepEqual(row.reply, { id: reply.id, question: question.id, sender: 'Mira (peer)', byUser: false })
+    assert.equal(row.compare, undefined)
+    assert.doesNotMatch(row.detail, /Private/)
+    assert.deepEqual(p, before)
+    head.deadline = 5
+    const [late] = read(p, state)
+    assert.equal(late.label, 'Overdue')
+    assert.ok(late.detail.includes(label))
+    assert.deepEqual(late.reply, row.reply)
+  }
+})
+
+test('return receipts use project-local identities and developer attribution even with shared IDs', () => {
+  const first = returning(),
+    second = returning()
+  second.p.id = 'second'
+  second.peer.name = 'Sky'
+  second.question.actedByUser = true
+  second.reply.kind = 'handoff'
+  second.reply.id = second.head.id
+  const state = snapshot(primary)
+  const rows = workSignals([first.p, second.p], 10, state)
+  assert.equal(rows.length, 2)
+  const link = rows.find((r) => r.project === second.p).reply
+  assert.deepEqual(link, { id: second.head.id, question: second.question.id, sender: 'Sky', byUser: true })
+  assert.equal(rows.find((r) => r.project === first.p).reply.byUser, false)
+  delete second.question.actedByUser
+  second.reply.createdByUser = true
+  assert.deepEqual(read(second.p)[0].reply, link)
+})
+
+test('a different queue head never borrows a reply link, even if its message ID aliases the task', () => {
+  const { p, head, reply } = returning()
+  const earlier = { ...message, id: head.id }
+  p.messages.push(earlier)
+  const [first] = read(p)
+  assert.deepEqual(first.panel, { kind: 'message', id: earlier.id })
+  assert.equal(first.reply, undefined)
+  p.messages.pop()
+  p.messages.unshift(earlier)
+  assert.equal(read(p)[0].reply.id, reply.id)
+  p.messages = []
+  assert.equal(read(p)[0].reply, undefined)
+})
+
+test('ambiguous or previously handled replies, claims and stale connections cannot advertise a return link', () => {
+  for (const mutate of [
+    ({ p }) => p.messages.push(p.messages[0]),
+    ({ p }) => p.messages.push({ ...p.messages[1] }),
+    ({ p, head }) => p.tasks.push({ ...head }),
+    ({ p, peer }) => p.workers.push({ ...peer }),
+    ({ p, reply }) => p.messages.push({ ...reply, id: 'alias', resume: undefined }),
+    ({ p, reply, question }) =>
+      p.messages.push({ ...reply, id: 'r2', replyTo: 'q2' }, { ...question, id: 'q2' }),
+    ({ p }) => (p.activityStale = true),
+    ({ p }) => (p.paused = true),
+    ({ p }) => (p.storageHold = { id: 'hold' }),
+    ({ owner }) => (owner.queuePaused = true),
+    ({ owner }) => (owner.run = { key: 'working' }),
+    ({ head }) => (head.worker = 'peer'),
+    ({ head }) => (head.status = 'waiting'),
+    ({ head }) => (head.waitReason = 'Checkout blocked'),
+    ({ reply }) => (reply.attempt = 'prior'),
+    ({ reply }) => (reply.receivedAt = 2),
+    ({ reply }) => (reply.actedAt = 3),
+    ({ reply }) => (reply.withdrawnAt = 2),
+    ({ reply }) => (reply.failed = true),
+    ({ reply }) => (reply.deliveryHold = 'ambiguous'),
+    ({ reply }) => (reply.defer = true),
+    ({ reply }) => (reply.dismissed = true),
+    ({ reply }) => (reply.replyTo = 'missing'),
+    ({ reply }) => (reply.id = 'invalid id'),
+    ({ reply }) => (reply.from = 'wrong'),
+    ({ reply }) => (reply.resume = 'next'),
+    ({ reply }) => (reply.state = 'received'),
+    ({ question }) => (question.state = 'received'),
+    ({ question }) => (question.result = 'different'),
+    ({ peer }) => (peer.name = ' '),
+    ({ p, question }) => p.issues.push({ message: question.id }),
+    ({ p, reply }) => p.issues.push({ deliveries: [reply.id] }),
+    ({ p, owner }) => (p.usage = { waits: [{ worker: owner.id, kind: 'capacity', task: task.id }] }),
+  ]) {
+    const f = returning()
+    mutate(f)
+    assert.ok(!read(f.p).some((r) => r.reply), String(mutate))
+  }
+  const { p } = returning()
+  for (const state of [snapshot(primary, work, work), snapshot(primary, { ...work, signedIn: undefined })])
+    assert.ok(!read(p, state).some((r) => r.reply))
+})
+
+test('a local project alias preserves the reply but stale or ambiguous project data does not', () => {
+  const { p, reply } = returning()
+  const state = { ...snapshot(primary), projects: [p] }
+  const alias = { ...p, name: 'Short local label' }
+  assert.equal(read(alias, state)[0].reply.id, reply.id)
+  assert.equal(read(structuredClone(alias), state)[0].reply, undefined)
+  state.projects.push({ ...p })
+  assert.equal(read(alias, state)[0].reply, undefined)
+})

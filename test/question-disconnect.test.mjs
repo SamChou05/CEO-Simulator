@@ -8,13 +8,14 @@ import { messageReceipt } from '../server/message-receipt.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
 import { workSignals } from '../src/overview/waits.mjs'
 
-test('an offline peer question survives restart, then one linked answer resumes the original task', async (t) => {
+function fixture(t, extraWorkers = []) {
   const db = new Store(':memory:')
   t.after(() => db.close())
   const seed = makeProject('Questions', '/fixture', 'main')
   seed.workers = [
     { id: 'A', name: 'Ada', role: 'Client', chat: [] },
     { id: 'B', name: 'Ben', role: 'API', chat: [], accountId: 'work' },
+    ...extraWorkers,
   ]
   db.save(seed)
   const starts = []
@@ -33,8 +34,8 @@ test('an offline peer question survives restart, then one linked answer resumes 
       },
     })
   }
-  function boot(workOnline) {
-    const a = client('default', true)
+  function boot(workOnline, defaultOnline = true) {
+    const a = client('default', defaultOnline)
     const b = client('work', workOnline)
     const pool = new CodexPool([
       { id: 'default', name: 'Default', client: a },
@@ -45,9 +46,15 @@ test('an offline peer question survives restart, then one linked answer resumes 
     c.bind = async (_, w) => {
       w.codex ??= (await c.transport(w).rpc('thread/start', {})).thread.id
     }
-    a.emit('ready')
-    return { c, b, p: c.projects[0] }
+    if (defaultOnline) a.emit('ready')
+    else if (workOnline) b.emit('ready')
+    return { c, a, b, p: c.projects[0] }
   }
+  return { boot, starts, accepted }
+}
+
+test('an offline peer question survives restart, then one linked answer resumes the original task', async (t) => {
+  const { boot, starts, accepted } = fixture(t)
   let { c, b, p } = boot(true)
   const signals = () => {
     const s = c.snapshot()
@@ -149,4 +156,98 @@ test('an offline peer question survives restart, then one linked answer resumes 
   assert.equal(p.tasks[0].status, 'completed')
   assert.equal(p.tasks[0].attempts.length, 2)
   assert.deepEqual(signals(), [])
+})
+
+test('an answer queued for an offline asker survives restart and resumes its exact task once', async (t) => {
+  const { boot, starts, accepted } = fixture(t, [{ id: 'C', name: 'Ben', role: 'Docs', chat: [] }])
+  accepted.resolve()
+  let { c, a, p } = boot(true)
+  const signals = () => {
+    const s = c.snapshot()
+    return workSignals(s.projects, Date.now(), s)
+  }
+  const task = await c.action({ project: p.id, type: 'task', key: id(), worker: 'A', title: 'Build client' })
+  await flush()
+  const [asker, responder] = p.workers
+  const { message: question } = c.agent(p, asker, 'relay_send', {
+    to: 'B',
+    kind: 'question',
+    text: 'Which endpoint?',
+  })
+  await c.finish(p, asker, { id: asker.run.turn, status: 'completed' })
+  await flush()
+  assert.equal(messageReceipt(p, asker, { id: question }).state, 'received')
+  assert.equal(p.tasks[0].status, 'waiting')
+  a.online = false
+  a.emit('offline', 'Disconnected')
+  const text = 'Use /profile/v2'
+  const { message: replyId } = c.agent(p, responder, 'relay_send', {
+    kind: 'message',
+    to: 'A',
+    replyTo: question,
+    text,
+  })
+  await c.finish(p, responder, { id: responder.run.turn, status: 'completed' })
+  await flush()
+
+  function queued() {
+    assert.equal(starts.length, 2)
+    assert.equal(p.tasks[0].status, 'queued')
+    assert.equal(p.tasks[0].attempts.length, 1)
+    assert.equal(p.messages.length, 2)
+    assert.equal(messageReceipt(p, p.workers[0], { id: question }).state, 'acted')
+    const [reply] = p.messages
+    assert.deepEqual(
+      [reply.id, reply.from, reply.to, reply.replyTo, reply.resume, reply.text, reply.state],
+      [replyId, 'B', 'A', question, task, text, 'sent'],
+    )
+    assert.equal(reply.attempt, undefined)
+    assert.equal(reply.receivedAt, undefined)
+    const rows = signals()
+    assert.equal(rows.length, 1)
+    const [wait] = rows
+    assert.equal(wait.worker, 'A')
+    assert.equal(wait.label, 'Account offline')
+    assert.deepEqual(wait.panel, { kind: 'task', id: task })
+    assert.deepEqual(wait.secondary, {
+      label: 'Connection settings',
+      panel: { kind: 'settings', tab: 'account' },
+    })
+    assert.equal(wait.compare, undefined)
+    return wait.reply
+  }
+  const before = queued()
+  ;({ c, a, p } = boot(true, false))
+  await flush()
+  const after = queued()
+  a.online = true
+  a.emit('ready')
+  await flush()
+  const [recipient] = p.workers
+  assert.equal(recipient.run.task, task)
+  assert.equal(recipient.run.delivery, replyId)
+  assert.equal(p.messages[0].attempt, recipient.run.key)
+  assert.equal(messageReceipt(p, p.workers[1], { id: replyId }).state, 'received')
+  assert.deepEqual(signals(), [])
+  assert.ok(starts[2].text.includes(replyId))
+  assert.equal(starts[2].text.split(text).length - 1, 1)
+  c.agent(p, recipient, 'relay_ack', { id: replyId, result: 'Integrated' })
+  await c.finish(p, recipient, { id: recipient.run.turn, status: 'completed' })
+  await flush()
+  ;({ c, p } = boot(true))
+  await flush()
+  assert.deepEqual(
+    starts.map(({ account, method }) => [account, method]),
+    [
+      ['default', 'turn/start'],
+      ['work', 'turn/start'],
+      ['default', 'turn/start'],
+    ],
+  )
+  assert.equal(p.tasks[0].status, 'completed')
+  assert.equal(p.tasks[0].attempts.length, 2)
+  assert.equal(messageReceipt(p, p.workers[1], { id: replyId }).state, 'acted')
+  assert.deepEqual(signals(), [])
+  const expected = { id: replyId, question, sender: 'Ben (B)', byUser: false }
+  assert.deepEqual({ before, after }, { before: expected, after: expected })
 })

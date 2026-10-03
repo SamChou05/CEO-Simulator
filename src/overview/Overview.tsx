@@ -43,13 +43,25 @@ type Props = {
 }
 
 function Signal({ row, go, local }: { row: Row; go: Go; local?: boolean }) {
-  const { project, worker, title, label, panel, at, detail, secondary, compare, impact } = row
+  const { project, worker, title, label, panel, at, secondary, compare, reply, impact } = row
   const owner = by(project, worker)
   const source = [!local && project.name, !local && project.demo && 'Demo', owner?.name]
     .filter(Boolean)
     .join(' · ')
+  const attribution = reply && (reply.byUser ? 'You replied on behalf of ' : 'Reply from ') + reply.sender
+  const detail = [attribution, row.detail].filter(Boolean).join(' · ')
+  // A pending return belongs to the original conversation. Only ordinary
+  // assignments can offer a comparison with a different recipient.
+  const route = reply
+    ? { label: 'Open reply', panel: { kind: 'message', id: reply.id }, context: attribution }
+    : compare && { label: 'Compare agents', panel: compare, context: owner?.name || worker }
   const secondaryLink = secondary && (
-    <button className="ov-secondary" title={secondary.label} onClick={() => go(secondary.panel, project)}>
+    <button
+      key={JSON.stringify([project.id, worker, secondary.panel])}
+      className="ov-secondary"
+      title={secondary.label}
+      onClick={() => go(secondary.panel, project)}
+    >
       <span className="ov-truncate">{secondary.label}</span>
       <ChevronRight size={13} />
     </button>
@@ -89,19 +101,17 @@ function Signal({ row, go, local }: { row: Row; go: Go; local?: boolean }) {
         )}
         <ChevronRight size={15} />
       </button>
-      {compare ? (
+      {route ? (
         <div className="ov-routes">
           {secondaryLink}
           <button
-            key={JSON.stringify([project.id, compare])}
+            key={JSON.stringify([project.id, worker, owner?.accountId, panel.id, route.panel, reply])}
             type="button"
             className="ov-secondary"
-            aria-label={['Compare agents', owner?.name || worker, title, project.name, compare.id].join(
-              ' · ',
-            )}
-            onClick={() => go(compare, project)}
+            aria-label={[route.label, route.context, title, project.name, route.panel.id].join(' · ')}
+            onClick={() => go(route.panel, project)}
           >
-            Compare agents
+            {route.label}
             <ChevronRight size={13} />
           </button>
         </div>
