@@ -2396,3 +2396,83 @@ test('List shows searchable live operations without replacing waits, permissions
   }
   assert.deepEqual(errors, [])
 })
+
+test('Map separates a recorded dismissal from the question receipt and keeps its exact route', async (t) => {
+  const app = await fixture(t, { offline: true, viewport: { width: 320, height: 568 } })
+  if (!app) return
+  const { page, render, errors } = app
+  const p = project('Dismissals', 12)
+  p.workers = p.workers.slice(0, 2)
+  p.tasks = []
+  p.issues = []
+  const at = Date.now()
+  const question = {
+    id: 'ask',
+    kind: 'question',
+    task: 'former',
+    from: 'w0',
+    to: 'w1',
+    text: 'Use the release build?',
+    state: 'acted',
+    at,
+    result: 'Yes',
+  }
+  const reason = 'The original assignment moved to another worker. Delivery was not confirmed.'
+  const reply = {
+    id: 'answer',
+    kind: 'message',
+    replyTo: question.id,
+    resume: question.task,
+    from: 'w1',
+    to: 'w0',
+    state: 'sent',
+    at,
+    text: 'Yes',
+    dismissed: true,
+    dismissReason: reason,
+  }
+  const own = {
+    id: 'direct',
+    kind: 'question',
+    missionQuestion: 'm',
+    from: null,
+    to: 'w0',
+    at,
+    state: 'sent',
+    text: 'Check this build?',
+    dismissed: true,
+    dismissReason: 'Dismissed a retry held by a turn limit.',
+  }
+  p.messages = [own, reply, question]
+  await render(p, 'map')
+  assert.equal(await page.getByText(reason, { exact: false }).count(), 0)
+  await page.locator('.team-map-link').press('Enter')
+  const row = page.locator('.mi-list[data-detail] .mi-row')
+  assert.equal(await row.locator('.mi-state').innerText(), 'Question · Acted on')
+  assert.equal(await row.getByText('Reply dismissed · ' + reason, { exact: true }).count(), 1)
+  assert.ok(await row.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+  await row.press('Enter')
+  assert.deepEqual(await page.evaluate(() => window.actions.splice(0)), [
+    [p.id, { kind: 'message', id: question.id }],
+  ])
+  // An ambiguous or live reply, or missing historical reason, cannot explain this question.
+  for (const messages of [
+    [reply, { ...reply, id: 'other' }],
+    [{ ...reply, dismissed: false }],
+    [{ ...reply, dismissReason: undefined }],
+  ]) {
+    p.messages = [own, ...messages, question]
+    await render(p, 'map')
+    assert.doesNotMatch(
+      await page.locator('.mi-list[data-detail]').innerText(),
+      /Reply dismissed|Delivery was not confirmed/,
+    )
+  }
+  await page.getByRole('button', { name: 'Focus participant Atlas' }).press('Enter')
+  await page.getByText('Mission questions (1)').press('Enter')
+  const direct = page.locator('.mi-questions button')
+  assert.equal(await direct.getByText(own.dismissReason, { exact: true }).count(), 1)
+  await direct.press('Enter')
+  assert.deepEqual(await page.evaluate(() => window.actions), [[p.id, { kind: 'message', id: own.id }]])
+  assert.deepEqual(errors, [])
+})

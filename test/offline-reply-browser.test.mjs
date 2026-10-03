@@ -190,3 +190,71 @@ test('both receipts point to the offline requester, then retire the route when t
   assert.deepEqual(starts, ['work', 'default', 'work'])
   assert.deepEqual(errors, [])
 })
+
+test('dismissed exchanges keep the recorded reason and original delivery progress without a live wait', async (t) => {
+  const ui = await detailsPage(t)
+  if (!ui) return
+  const { page, errors } = ui
+  await page.setViewportSize({ width: 320, height: 640 })
+  const { c, starts, question, answer } = await exchange(t)
+  const snapshot = structuredClone(c.snapshot())
+  const [p] = snapshot.projects
+  const [reply, ask] = p.messages
+  const body = page.locator('.rd-body')
+  const button = (name) => page.getByRole('button', { name, exact: true })
+  const events = () => page.evaluate(() => window.events.splice(0))
+  const show = async (id) => {
+    await page.evaluate(([id, s]) => window.show([s.projects[0], { kind: 'message', id }, s]), [id, snapshot])
+    const text = await body.innerText()
+    assert.doesNotMatch(text, /Account offline|Waiting for delivery|Waiting for a response|queue is paused/i)
+    assert.equal(
+      await body
+        .getByRole('button', { name: /Connection settings|Resume agent queue|Answer question|Record action/ })
+        .count(),
+      0,
+    )
+    return text
+  }
+  const progress = () => body.locator('.rd-track > div[data-reached=true]').count()
+  const reason = 'The original assignment moved to another worker.'
+  Object.assign(reply, { dismissed: true, dismissReason: reason })
+  for (const received of [false, true]) {
+    if (received) Object.assign(reply, { state: 'received', receivedAt: reply.at + 1 })
+    const linked = await show(question)
+    assert.ok(linked.includes(reason), linked)
+    assert.match(linked, /Reply to Sky \(author\) · Dismissed/)
+    assert.equal(await progress(), 3)
+    await button('View reply').press('Enter')
+    assert.deepEqual(await events(), [{ kind: 'message', id: answer }])
+    const text = await show(answer)
+    assert.ok(text.includes(reason), text)
+    assert.equal(await progress(), received ? 2 : 1)
+    await button('View original question').press('Enter')
+    assert.deepEqual(await events(), [{ kind: 'message', id: question }])
+  }
+
+  // A later assignment change cannot explain an older unlabelled dismissal.
+  delete reply.dismissReason
+  p.tasks.find((row) => row.id === reply.resume).worker = 'editor'
+  for (const id of [question, answer]) {
+    const legacy = await show(id)
+    assert.match(legacy, /dismissed/i)
+    assert.doesNotMatch(legacy, /moved|reassigned|cancelled|interrupted/i)
+  }
+
+  p.messages = [ask]
+  delete ask.result
+  delete ask.actedAt
+  Object.assign(ask, {
+    state: 'received',
+    dismissed: true,
+    dismissReason: 'The original assignment was cancelled.',
+  })
+  const closed = await show(question)
+  assert.ok(closed.includes(ask.dismissReason), closed)
+  assert.equal(await progress(), 2)
+  assert.equal(await button('View reply').count(), 0)
+  assert.deepEqual(await events(), [])
+  assert.deepEqual(starts, ['work', 'default'])
+  assert.deepEqual(errors, [])
+})

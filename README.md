@@ -356,7 +356,7 @@ Filter **Tasks**, **Messages**, **Activity** and **Inbox** to a project group or
 
 In **List**, search the roster and filter by status. Counts follow the current search and mission. An agent can appear under both **Working** and **Needs you**. Choose **Other task** to review a separate assignment while the current turn continues. Choose a waiting badge to see the blocker or open the title to inspect the assignment.
 
-Open **Correspondence** on a task to see its linked messages, questions, replies and handoffs. Select a row for the delivery receipt. An answer can be on its way back to the asker while the original exchange is still open.
+Open **Correspondence** on a task to see its linked messages, questions, replies and handoffs. Select a row for the delivery receipt. An answer can be on its way back to the asker while the original exchange is still open. If a move, cancellation or interruption closes a question or dismisses a reply, the receipt records why. In **Map**, select the connection to see the original question’s status and the reason its reply was dismissed. Older exchanges may lack a recorded reason.
 
 If an agent starts a turn just to answer a teammate’s question, Relay can forward the final answer directly. An extra instruction, a permission request or a decision during that turn requires an explicit reply linked to the question. If no answer arrives, open the question in **Inbox**. Commentary stays out of the reply. A separate handoff to the asker can wait for the next assignment.
 

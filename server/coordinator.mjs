@@ -1301,7 +1301,7 @@ export class Coordinator {
         if (!i.closed && i.worker === w.id && i.kind !== 'delivery' && !i.peerQuestion)
           i.closed = 'Interrupted'
       if (t) {
-        this.closeTaskIssues(p, t, 'Interrupted', { keepReplies: r.stop === 'interrupt' && !r.move })
+        this.closeTaskIssues(p, t, 'Interrupted', r.move ? 'reassign' : r.stop)
         if (r.stop === 'interrupt' && attempt?.dismissedQuestion) waitForChildren(p, t)
         applyTaskStop(p, t, r.stop, r.move)
       }
@@ -1495,7 +1495,15 @@ export class Coordinator {
     }
     if (!batch) this.pump(p)
   }
-  closeTaskIssues(p, t, why, { keepReplies = false } = {}) {
+  closeTaskIssues(p, t, resolution, action) {
+    // The Inbox records how the issue closed. An interrupted turn can
+    // also have completed a move, so record the actual task action separately.
+    const keepReplies = action === 'interrupt'
+    const reason = {
+      reassign: 'The original task was reassigned.',
+      cancel: 'The original task was cancelled.',
+      interrupt: 'The original task was interrupted.',
+    }[action]
     retainPeerReports(p, t)
     const retired = new Set()
     for (const m of p.messages) {
@@ -1504,13 +1512,18 @@ export class Coordinator {
       // parked for Resume or a reviewed move. Cancellation retires them.
       const reply = m.resume === t.id && m.state === 'sent'
       if (question || (reply && !(keepReplies && m.to === t.worker))) {
+        retired.add(m.id)
+        // Later stops and moves cannot explain an earlier dismissal.
+        if (m.dismissed) continue
+        m.dismissReason = reason
+        if (m.state === 'sent' && (m.attempt || m.failed)) m.dismissReason += ' Delivery was not confirmed.'
         m.dismissed = true
         m.failed = false
-        retired.add(m.id)
       }
     }
     for (const i of p.issues)
-      if (!i.closed && (i.task === t.id || (i.kind === 'delivery' && retired.has(i.message)))) i.closed = why
+      if (!i.closed && (i.task === t.id || (i.kind === 'delivery' && retired.has(i.message))))
+        i.closed = resolution
     delete t.peer
   }
   async stop(p, w, stop, move) {
@@ -1614,7 +1627,7 @@ export class Coordinator {
       }
       writeQueue(this, p, a, (p, log) => {
         const t = task(p, a.id)
-        this.closeTaskIssues(p, t, move ? 'Reassigned' : 'Stopped', { keepReplies: a.type === 'interrupt' })
+        this.closeTaskIssues(p, t, move ? 'Reassigned' : 'Stopped', a.type)
         applyTaskStop(p, t, a.type, move ? next.id : undefined)
         if (note) t.moveNote = note
         if (commit) {

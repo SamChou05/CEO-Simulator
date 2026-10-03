@@ -1,4 +1,4 @@
-import { useContext, useRef, type CSSProperties } from 'react'
+import { useContext, useMemo, useRef, type CSSProperties } from 'react'
 import {
   ArrowUpRight,
   ChevronRight,
@@ -13,6 +13,7 @@ import {
   Waypoints,
   X,
 } from 'lucide-react'
+import { messagePairs } from '../../server/message-pairs.mjs'
 import { Avatar } from '../Avatar'
 import { confirmedNext, TurnSettings } from '../TurnSettings'
 import { gateAction, workGate } from '../attention/workGate.mjs'
@@ -41,9 +42,15 @@ type Props = {
   scope?: MissionScope
 }
 
-type Row = { link: Link; more?: number; sameRequest?: string; visit: () => void }
+function dismissReason(m?: Message) {
+  return m?.dismissed && typeof m.dismissReason === 'string' && m.dismissReason.trim()
+    ? m.dismissReason
+    : undefined
+}
 
-function ConnectionRow({ link, more = 0, sameRequest, visit }: Row) {
+type Row = { link: Link; more?: number; sameRequest?: string; replyReason?: string; visit: () => void }
+
+function ConnectionRow({ link, more = 0, sameRequest, replyReason, visit }: Row) {
   const Icon = link.queuePaused ? CirclePause : icons[link.kind]
   const receipt = link.receipt?.state
   const alert =
@@ -75,6 +82,7 @@ function ConnectionRow({ link, more = 0, sameRequest, visit }: Row) {
           {receipt === 'reply' && ' · Reply pending'}
         </span>
         <span className="mi-snippet">{link.detail}</span>
+        {replyReason && <span>Reply dismissed · {replyReason}</span>}
       </span>
       <span className="mi-end">
         <ChevronRight size={14} aria-hidden />
@@ -88,13 +96,26 @@ function ConnectionRow({ link, more = 0, sameRequest, visit }: Row) {
   )
 }
 
-function ConnectionRows({ pair, pairs, open, inspect }: Pick<Props, 'pair' | 'pairs' | 'open' | 'inspect'>) {
+function ConnectionRows({
+  p,
+  scope,
+  pair,
+  pairs,
+  open,
+  inspect,
+}: Pick<Props, 'p' | 'scope' | 'pair' | 'pairs' | 'open' | 'inspect'>) {
+  // Dismissed replies have no edge. Keep the question’s own receipt intact.
+  const exchange = useMemo(
+    () => (pair?.links.some((link) => link.message?.kind === 'question') ? messagePairs(p) : undefined),
+    [p, pair],
+  )
   // Multiple work links can point to one approval. Keep each route clickable
   // but highlight the decision once. Equal titles need not be the same issue.
   const seen = new Map<string, string>()
   const rows: (Link | Pair)[] = pair?.links ?? pairs
   return rows.map((item) => {
     const link = 'links' in item ? item.links[0] : item
+    const reply = link.message?.kind === 'question' ? exchange?.(link.message)?.reply : undefined
     const { kind, id } = link.target
     const request = id && (kind === 'issue' || kind === 'usage') ? kind + ':' + id : undefined
     const same = request && seen.get(request)
@@ -104,6 +125,7 @@ function ConnectionRows({ pair, pairs, open, inspect }: Pick<Props, 'pair' | 'pa
         key={item.key}
         link={link}
         sameRequest={same}
+        replyReason={reply && (!scope || scope.messages.has(reply.id)) ? dismissReason(reply) : undefined}
         more={'links' in item ? item.links.length - 1 : 0}
         visit={() => (pair ? open(link.target) : inspect(item.key))}
       />
@@ -189,6 +211,7 @@ function CurrentWork({ p, worker, scope, open }: Pick<Props, 'p' | 'scope' | 'op
                   {questionStatus(m, hold(m))} · {date(m.at)}
                 </span>
                 <strong>{m.text.slice(0, 160)}</strong>
+                {dismissReason(m) && <span>{m.dismissReason}</span>}
                 {m.state === 'acted' && m.result && (
                   <span className="mi-snippet">{m.result.slice(0, 160)}</span>
                 )}
@@ -329,6 +352,8 @@ export function MapInspector({ p, workers, pairs, worker, pair, open, focus, ins
         )}
         <div className="mi-list" data-detail={!!pair || undefined}>
           <ConnectionRows
+            p={p}
+            scope={scope}
             pair={pair}
             pairs={pairs}
             open={open}

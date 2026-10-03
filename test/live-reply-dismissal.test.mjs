@@ -136,6 +136,7 @@ async function fixture(t) {
     interrupt,
     move,
     moved,
+    view,
     restart,
     saved,
     interrupts,
@@ -234,6 +235,7 @@ async function plainInterrupt(t, duringCheckout) {
       [task.id, question.id, 'A', 'sent', 'PRIVATE_ANSWER_B'],
     )
     assert.ok(!reply.dismissed && !reply.failed && !reply.attempt && !reply.receivedAt)
+    assert.equal(reply.dismissReason, undefined)
     return reply.id
   }
   const reply = held()
@@ -284,3 +286,46 @@ test('plain Interrupt cannot bypass fresh dismissal review for a pending reply o
   await f.reassign(request)
   f.moved(1)
 })
+
+for (const [type, outcome] of [
+  ['reassign', 'reassigned'],
+  ['cancel', 'cancelled'],
+  ['interrupt', 'interrupted'],
+]) {
+  test(
+    'live ' + type + ' records why each peer delivery was retired only after stop confirmation',
+    async (t) => {
+      const f = await fixture(t)
+      const answer = await f.ask('B')
+      await f.ask('D')
+      await answer()
+      const move = f.move()
+      const before = f.saved().messages
+      const reply = before.find((m) => m.resume === move.id)
+      const question = before.find((m) => m.kind === 'question' && m.to === 'D')
+      assert.equal(question.state, 'received')
+      if (type === 'reassign') await f.reassign(move)
+      else await f.act(type, { worker: 'A', id: move.id, expectedTurnId: move.expectedTurnId })
+      assert.deepEqual(f.saved().messages, before)
+      await f.interrupt()
+      const saved = f.saved().messages
+      for (const original of [question, reply]) {
+        const record = saved.find((m) => m.id === original.id)
+        if (type === 'interrupt' && original === reply) {
+          assert.deepEqual(record, original)
+        } else {
+          assert.equal(record.dismissed, true)
+          assert.equal(record.dismissReason, 'The original task was ' + outcome + '.')
+        }
+      }
+      f.restart()
+      await flush()
+      const restored = f.view().messages
+      for (const record of saved) {
+        const current = restored.find((m) => m.id === record.id)
+        assert.equal(current.dismissReason, record.dismissReason)
+        assert.equal(current.dismissed, record.dismissed)
+      }
+    },
+  )
+}
