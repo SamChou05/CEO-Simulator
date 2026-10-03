@@ -111,6 +111,7 @@ export function beginStop(worker, kind, move) {
   if (move) {
     run.move = move.id
     if (move.owner !== undefined) run.moveOwner = move.owner
+    if (move.replyDismissal !== undefined) run.moveReplyDismissal = move.replyDismissal
     if (move.brief !== undefined) run.moveBrief = structuredClone(move.brief)
   }
   return run
@@ -120,6 +121,7 @@ export function clearStop(run) {
   delete run.stop
   delete run.move
   delete run.moveOwner
+  delete run.moveReplyDismissal
   delete run.moveBrief
 }
 

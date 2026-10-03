@@ -38,6 +38,8 @@ export function actionDigest(request) {
   // Older servers hashed unknown fields even when they ignored them. Their
   // receipts cannot confirm that the corresponding checks actually ran.
   // Newer choices take precedence, including when combined with a brief guard.
+  if (Object.hasOwn(request, 'expectedReplyDismissal'))
+    return requestDigest(['move-dismiss-replies-v1', request])
   if (pendingOmissions(request)) return requestDigest(['move-pending-results-v1', request])
   if (deferredSelection(request)) return requestDigest(['move-only-deferred-v1', request])
   if (briefGuard(request)) return requestDigest(['move-brief-guard-v1', request])

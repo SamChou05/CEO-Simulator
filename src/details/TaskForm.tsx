@@ -34,6 +34,7 @@ import { hasDelegatedReview, prerequisiteChoices } from './prerequisites'
 import { UnsentTasks } from './UnsentTasks'
 import { useIncomingLink } from './IncomingContext'
 import { usePanel } from './context'
+import { useReplyDismissal } from './ReplyDismissal'
 import { submit, value, Head, Footer } from './Panel'
 import { active, done, Status } from './TaskRows'
 
@@ -183,6 +184,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
   const removeCommit = !!waiver && waiver === waiverScope
   const owner = moving && byId(p, t.worker)
   const moveBrief = useMoveBrief(t, moving ? worker : undefined, form.decisionRefs)
+  const dismissal = useReplyDismissal(t, moving ? destination : undefined)
   const continuation = useEditContinuation(t, moving ? assigned : undefined)
   const queueNotice =
     !t &&
@@ -239,6 +241,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
     blankGoal ||
     blankFeedback ||
     moveBrief.blocked ||
+    dismissal.blocked ||
     continuation.blocked ||
     stale ||
     manual.blocked ||
@@ -289,6 +292,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
       ...(removeCommit && { removeMoveCommit: true }),
       ...((moving || removeCommit) && assigned?.missionVersion && { expectedOwner: assigned.missionVersion }),
       ...moveBrief.fields,
+      ...dismissal.fields,
       ...continuation.fields,
       ...(revision && feedback !== revision.original.trim() && { revisionFeedback: feedback }),
       ...(!p.demo && { requireCheck: form.requireCheck, expectedCheckGeneration: t && form.checkGeneration }),
@@ -534,6 +538,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                   task={t}
                   from={owner}
                   to={assigned}
+                  pendingReplies={dismissal.panel}
                   sharedBrief={moveBrief.panel}
                   draft={form.draft}
                 />
