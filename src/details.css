@@ -1051,6 +1051,10 @@
   padding-block: 10px 4px;
   font-size: 12px;
 }
+/* Keep the worker and status below the sticky header on linked runs. */
+.rd-modal .rd-evidence [data-attempt]:focus {
+  scroll-margin-block-start: 90px;
+}
 .rd .rd-evidence article + article {
   margin-top: 8px;
 }

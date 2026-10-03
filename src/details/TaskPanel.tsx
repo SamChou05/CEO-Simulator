@@ -34,6 +34,7 @@ import { TaskCorrespondence } from './TaskCorrespondence'
 import { useTaskDraft } from '../useTaskDraft'
 import { delegatedWait } from '../attention/delegatedWait.mjs'
 import { by as byId } from '../model'
+import { attemptReceipts } from '../deferredAttachments'
 import { unique } from '../records'
 import { workSignals } from '../overview/waits.mjs'
 import type { Task, Worker } from '../types'
@@ -101,6 +102,30 @@ export function TaskPanel() {
   const choice = review?.commit
   const staleCommit = !!choice && !visibleCommits.includes(choice.binding)
   const history = useRef<HTMLDivElement>(null)
+  // A linked report opens its original run once, even after reassignment.
+  // Never jump to the latest attempt when a historical reference goes stale.
+  const report =
+    panel.tab === 'attempt' && panel.source ? attemptReceipts(p).confirmed(panel.source) : undefined
+  const reportTarget =
+    report &&
+    report.task === t &&
+    report.attempt.worker === panel.worker &&
+    report.attempt.status === 'completed'
+      ? report.attempt.id
+      : undefined
+  const openedReport = useRef(false)
+  useLayoutEffect(() => {
+    if (openedReport.current || !reportTarget) return
+    openedReport.current = true
+    const item = history.current?.querySelector<HTMLElement>(
+      '[data-attempt="' + CSS.escape(reportTarget) + '"]',
+    )
+    const details = item?.closest('details')
+    if (!item || !details) return
+    details.open = true
+    item.focus({ preventScroll: true })
+    item.scrollIntoView({ block: 'start' })
+  }, [reportTarget])
   const recipient = useRef<HTMLSelectElement>(null)
   const [stopHeld, setStopHeld] = useState(false)
   const actionsBlocked = busy || stopHeld
@@ -568,6 +593,11 @@ export function TaskPanel() {
         <LinkedChecks p={p} task={t} open={open} />
         <ResultLinks task={t} />
         <ReviewHistory task={t} />
+        {panel.tab === 'attempt' && !reportTarget && (
+          <p role="status" className="rd-warn">
+            The linked attempt is unavailable.
+          </p>
+        )}
         {!!t.attempts?.length && (
           <div ref={history}>
             <AttemptHistory p={p} open={open} attempts={t.attempts} commandTask={t.id} />

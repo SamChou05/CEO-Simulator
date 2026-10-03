@@ -864,7 +864,7 @@ export class Coordinator {
       )
       // Keep references out of developer instructions, chat and peer receipts.
       // Validate all channels before reserving deliveries or charging usage.
-      const { additionalContext, delegatedReports } = prepareTurn(
+      const { additionalContext, delegatedReports, inputReports, confirmReports } = prepareTurn(
         p,
         w,
         t,
@@ -894,7 +894,10 @@ export class Coordinator {
       r.turn = turn.id
       attempt.turn = turn.id
       // Bind the original selection only once Codex confirms this turn.
-      if (delegatedReports?.length) attempt.delegatedReports = delegatedReports
+      if (confirmReports?.(attempt) && !threadAccountMismatch(this.client, w)) {
+        if (delegatedReports) attempt.delegatedReports = delegatedReports
+        if (inputReports) attempt.inputReports = inputReports
+      }
       // A lost turn/start acknowledgement keeps the requirement on Resume.
       if (proof?.moveCommit) delete t.moveCommit
       this.accepting.delete(r)

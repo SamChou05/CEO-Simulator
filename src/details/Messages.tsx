@@ -22,7 +22,9 @@ import { RecoveryOption } from './RecoveryOption'
 import { AttemptHistory } from '../TaskEvidence'
 import { DeferredReceipt, DeliveryTiming } from '../DeferredDelivery'
 import { label as name, status } from '../model'
-import type { Message, Project } from '../types'
+import { workSignals } from '../overview/waits.mjs'
+import { unique } from '../records'
+import type { Message, Project, Snapshot } from '../types'
 import type { UsageSnapshot } from '../usage/Usage'
 import { DeliveryReviews, RecipientQueue, ReplyReceipt } from './ReplyReceipt'
 import { HandoffAssignment } from './HandoffAssignment'
@@ -249,6 +251,65 @@ export function ComposeMessage() {
   )
 }
 
+// Only the exact queue head can inherit Overview's connection diagnosis.
+// A duplicated account can also appear unavailable, so don't link it here.
+function questionConnection(p: Project, m: Message, snapshot?: Snapshot) {
+  if (
+    !snapshot?.projects ||
+    p.activityStale ||
+    unique(snapshot.projects, p.id) !== p ||
+    m.attempt ||
+    m.receivedAt != null ||
+    m.withdrawnAt != null ||
+    m.resume ||
+    m.replyTo ||
+    m.from === m.to ||
+    !unique(p.workers, m.from) ||
+    (m.task && unique(p.tasks, m.task)?.worker !== m.from)
+  )
+    return
+  const recipient = unique(p.workers, m.to)
+  if (!recipient) return
+  const account = recipient.accountId ?? 'default'
+  if (!account.trim() || (snapshot.accounts ?? []).filter((a) => a.id === account).length > 1) return
+  const wait = workSignals([p], Date.now(), snapshot).find(
+    (row) => row.panel.kind === 'message' && row.panel.id === m.id && row.worker === m.to,
+  )
+  if (!wait?.secondary) return
+  const { panel } = wait.secondary
+  if (
+    recipient.threadAccountMismatch === true
+      ? panel.kind !== 'thread' || panel.id !== recipient.id
+      : panel.kind !== 'settings' || panel.tab !== 'account'
+  )
+    return
+  return { account, label: wait.label, detail: wait.detail, link: wait.secondary }
+}
+
+function QuestionWait({ message }: { message: Message }) {
+  const { p, snapshot, open } = usePanel()
+  const wait = questionConnection(p, message, snapshot)
+  return (
+    <div className="rd-box rd-stack rd-tight" role="status">
+      <strong>
+        {wait?.label ?? (p.activityStale ? 'Delivery status may be out of date.' : 'Waiting for delivery')}
+      </strong>
+      {wait && <span>{wait.detail}</span>}
+      <span>Once delivery is confirmed, use “Answer question” here to link your answer to this request.</span>
+      {wait && (
+        <button
+          type="button"
+          key={JSON.stringify([p.id, message.id, message.to, wait.account, wait.link.panel])}
+          className="rd-link"
+          onClick={() => open(wait.link.panel)}
+        >
+          {wait.link.label} <ChevronRight size={13} />
+        </button>
+      )}
+    </div>
+  )
+}
+
 function RetryWait({ message }: { message: Message }) {
   const { p, open } = usePanel()
   if (message.attempt) return null
@@ -419,6 +480,9 @@ export function MessageDetail({ m }: { m: Message }) {
             <RecipientQueue worker={links.paused} message={m.replyTo && !original ? undefined : m} />
           </Context.Provider>
         )}
+        {question && m.from && delivery === 'sent' && !held && !links.paused && !result && (
+          <QuestionWait message={m} />
+        )}
         {delivery === 'retry' && !held && !links.paused && <RetryWait message={m} />}
         {queued && <Withdrawal message={m} origin={origin} />}
         {!prior && !withdrawn && (
@@ -533,7 +597,7 @@ export function MessageDetail({ m }: { m: Message }) {
           </form>
         ) : (
           <div className="rd-inline rd-wrap">
-            {!held && !withdrawn && m.from && (!question || (current !== 1 && !prior)) && (
+            {!held && !withdrawn && m.from && (!question || m.state === 'acted') && (
               <button
                 className="rd-btn"
                 onClick={() => open({ kind: 'message', worker: m.to, source: m.from })}

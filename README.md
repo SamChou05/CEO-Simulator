@@ -360,6 +360,8 @@ Open **Correspondence** on a task to see its linked messages, questions, replies
 
 If an agent starts a turn just to answer a teammate’s question, Relay can forward the final answer directly. An extra instruction, a permission request or a decision during that turn requires an explicit reply linked to the question. If no answer arrives, open the question in **Inbox**. Commentary stays out of the reply. A separate handoff to the asker can wait for the next assignment.
 
+If a peer question hasn’t reached its recipient, open the question in **Messages**. When the original account is offline, **Connection settings** helps you reconnect it. A thread account mismatch links to the affected thread. After receipt, use **Answer question** to record an answer on the recipient’s behalf if needed. A separate message won’t resolve the question.
+
 In **Messages**, open a question to follow its answer back to the requester. An agent can answer a question before the original sender has received or acted on that answer. Each reply keeps its own delivery status. Search for the answer, files or remaining work to reopen the exchange.
 
 Use **Overview → Workspace turns → Edit limit** to cap simultaneous Relay turns across repositories. Zero means unlimited. A limit from 1 to 50 includes connecting agents, deliveries that need a new turn and turns waiting for permission. Relay rotates between projects and agents as slots open. Per-project limits still apply. Lowering the limit lets submitted turns finish. Raising it may start queued work immediately. The limit survives restarts and excludes demo agents, terminals, checks and work outside Relay.
@@ -437,6 +439,8 @@ If the selected agent’s profile changes during **Reassign**, choose that agent
 The new owner gets the assignment, relevant project context and prerequisite results. **Preview shared brief and decisions** shows goals, constraints, conventions, up to ten recent decisions and any additional required decisions. A changed requirement blocks work until reviewed. **Preview prerequisite results** shows current excerpts, truncation and links to the source tasks. Relay uses the latest included results when work starts.
 
 For failed or interrupted work, open **Reassign → Preview prerequisite results**. Clear **Include excerpt** to leave out a completed result. If a prerequisite is still running or waiting, clear **Include future excerpt** to leave out its result even if it finishes after your review. This option applies to ordinary assignments and excludes planning work and reports owed by a direct delegate.
+
+After a turn starts, open **Run history → Prerequisite results at dispatch** to see which ordinary results Relay could link to completed attempts. Report numbers match the excerpts sent on that turn. Open a task title to jump to its original attempt, or a passed check to inspect the revision it tested. A retry can include results you omitted on the previous attempt. Relay leaves older runs without these links when it has no receipt.
 
 Both choices apply to the new agent’s first attempt. You can use them without writing a note. The task still waits for each prerequisite, review and required commit. The recipient sees the source task IDs. Copies in other references or conversations are unchanged.
 
