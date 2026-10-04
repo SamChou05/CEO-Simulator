@@ -10,6 +10,14 @@ class ContextLimit extends Error {}
 const tooLarge =
   'Relay context is too large. Shorten assignment context, worker instructions or shared notes.'
 
+export function contextGroupId(prefix, digest, version) {
+  return (
+    (prefix === 'relay' ? 'relayBody' : prefix) +
+    digest.slice(0, 32) +
+    (version ? 'v' + version.toString(36) : '')
+  )
+}
+
 // Codex can omit unchanged sources. Version every part by the complete wire
 // so a tail edit replaces the prefix too. Source names contain no user text.
 export function contextEntries(
@@ -26,10 +34,9 @@ export function contextEntries(
     throw new Error('Invalid Relay context channel.')
 
   if (text.length > bytesPerPart * (maxEntries - 1)) throw new ContextLimit(tooLarge)
-  const digest = createHash('sha256').update(text).digest('hex').slice(0, 32)
+  const digest = createHash('sha256').update(text).digest('hex')
   if (!Number.isSafeInteger(version) || version < 0) throw new Error('Invalid Relay context version.')
-  const id =
-    (prefix === 'relay' ? 'relayBody' : prefix) + digest + (version ? 'v' + version.toString(36) : '')
+  const id = contextGroupId(prefix, digest, version)
   const buffer = new Uint8Array(bytesPerPart)
   const entries = {}
   let offset = 0

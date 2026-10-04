@@ -60,6 +60,7 @@ import {
   turnContext,
   prepareTurn,
 } from './turn-context.mjs'
+import { briefLayoutForTurn, confirmedBriefLayout } from './brief-layout.mjs'
 import { assignmentLayoutForTurn } from './context-entries.mjs'
 import { confirmDecision, decisionWaitReason, proposalReviewReason } from './decision-gates.mjs'
 import { migrateDecisionPrompts } from './project-notes.mjs'
@@ -203,6 +204,7 @@ export class Coordinator {
     this.threadActivity = new ThreadActivity()
     this.contextVersions = new WeakMap()
     this.assignmentLayouts = new WeakMap()
+    this.briefLayouts = new WeakMap()
     this.connection = 0
     this.accountConnections = new Map()
     this.planning = new Planning()
@@ -859,8 +861,17 @@ export class Coordinator {
         r.leadGrant = true
         rememberDelegationScope(p, r)
       }
+      const version = this.contextVersions.get(w)
+      const { instructions, hint } = briefLayoutForTurn(
+        p,
+        w,
+        t,
+        this.context(p, w, t, deferred, { teamBrief: true }),
+        version,
+        this.briefLayouts.get(w),
+      )
       const { instructions: extra, signature } = assignmentLayoutForTurn(
-        this.context(p, w, t, deferred, true),
+        instructions,
         this.assignmentLayouts.get(w),
       )
       // Keep references out of developer instructions, chat and peer receipts.
@@ -871,15 +882,20 @@ export class Coordinator {
         t,
         deferred,
         extra,
-        this.contextVersions.get(w),
+        version,
       )
       attempt.brief = briefReceipt(p)
       delete r.reservingQuestion
       saveDispatch(this, p, w, { fresh, attempt, deferred, skippedDeferred })
       const pending = []
       this.accepting.set(r, pending)
+      // Never carry layout history over a lost acknowledgement or a change
+      // of account, native thread, role or compaction version during start.
+      this.briefLayouts.delete(w)
+      const threadId = w.codex
+      const lead = !!w.lead
       const { turn } = await this.transport(w).rpc('turn/start', {
-        threadId: w.codex,
+        threadId,
         input: input(text),
         clientUserMessageId: r.key,
         cwd: turnCwd,
@@ -889,6 +905,18 @@ export class Coordinator {
       })
       if (w.run !== r) return
       check(turn?.id, 'Codex did not confirm the turn.')
+      if (
+        hint &&
+        w.codex === threadId &&
+        accountId(w) === accountId(attempt) &&
+        this.contextVersions.get(w) === version &&
+        !threadAccountMismatch(this.client, w) &&
+        !!w.lead === lead &&
+        (t.parent || r.leadGrant)
+      ) {
+        const confirmed = confirmedBriefLayout(hint, additionalContext)
+        if (confirmed) this.briefLayouts.set(w, confirmed)
+      }
       if (signature) this.assignmentLayouts.set(w, signature)
       else this.assignmentLayouts.delete(w)
       this.planning.accepted(w.codex, t, policy)
