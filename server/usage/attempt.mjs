@@ -50,6 +50,7 @@ export function attemptTokens(p, w, worker, packet) {
   if (reading.tokens !== undefined) {
     const meter = (attempt.meter ??= {})
     meter.tokens = reading.tokens
+    if (reading.breakdown) meter.breakdown = reading.breakdown
     meter.partial = !!(reading.partial || reading.pending || meter.timePartial)
   }
   return true

@@ -3,7 +3,8 @@ import { ArrowDown, ArrowUp, ArrowUpDown, ChartNoAxesColumn, ChevronRight, X } f
 import { Avatar } from '../Avatar'
 import { accountUsage } from '../../server/accounts/usage.mjs'
 import type { MissionProject } from '../missions/plan'
-import type { DetailProps, Project } from '../types'
+import { TokenMix } from './TokenMix'
+import type { DetailProps, Project, TokenBreakdown } from '../types'
 import { LimitForm, type Limits } from './Limits'
 import BudgetProgress, { BudgetSource } from './BudgetProgress'
 import Waits from './Waits'
@@ -22,6 +23,7 @@ type AgentUsage = {
   elapsedMs: number
   startedAt?: number
   tokens?: number
+  breakdown?: TokenBreakdown
   partial?: boolean
 }
 type Root = { root: string; task?: string; message?: string; turns: number; peer: number; total: number }
@@ -280,6 +282,7 @@ export default function Usage({ p, act, open, close, snapshot, panel }: DetailPr
                 <dd>{tokenCount(tokens, turns, p.demo)}</dd>
               </div>
             </dl>
+            {tokens != null && <TokenMix workers={workers} total={tokens} />}
             {p.demo ? (
               <p>
                 Demo tasks use simulated slots. Only new starts count toward budgets. No Codex calls or

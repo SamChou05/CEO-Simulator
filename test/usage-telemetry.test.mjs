@@ -27,12 +27,15 @@ test('a tool loop reports cumulative snapshots, not additive thread totals or ex
   assert.equal(recordTokens(meter, first), true)
   assert.equal(recordTokens(meter, first), false)
   assert.equal(recordTokens(meter, packet('a', 26, 14)), true)
-  assert.deepEqual(tokenSummary(meter, 1), { tokens: 26, partial: false })
+  // Later packets have totals only. Keep the first 12 tokens classified
+  // without treating the remaining 14 as uncached input.
+  const breakdown = { inputTokens: 9, cachedInputTokens: 6, outputTokens: 3, reasoningTokens: 2 }
+  assert.deepEqual(tokenSummary(meter, 1), { tokens: 26, partial: false, breakdown })
   meter = JSON.parse(JSON.stringify(meter))
   assert.equal(recordTokens(meter, packet('a', 26, 14)), false)
   recordTokens(meter, packet('a', 41, 6))
   recordTokens(meter, packet('b', 49, 8))
-  assert.deepEqual(tokenSummary(meter, 2), { tokens: 49, partial: false })
+  assert.deepEqual(tokenSummary(meter, 2), { tokens: 49, partial: false, breakdown })
   assert.equal(meter.reportedTurns, 2)
 })
 

@@ -93,6 +93,12 @@ export type ResultFilter = {
   skipDeferred?: true
   onlyDeferred?: string[]
 }
+export type TokenBreakdown = {
+  inputTokens: number
+  cachedInputTokens: number
+  outputTokens: number
+  reasoningTokens: number
+}
 export type Attempt = {
   resultBrief?: ResultBrief
   resultFilter?: ResultFilter
@@ -102,6 +108,7 @@ export type Attempt = {
   recoveredItem?: string
   meter?: {
     tokens?: number
+    breakdown?: TokenBreakdown
     partial?: boolean
     elapsedMs?: number
     timePartial?: boolean

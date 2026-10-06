@@ -75,6 +75,14 @@ test('Run history keeps each meter with its own turn across retries, reassignmen
   attempts[4] = attempt(5, 'kim', 'completed', { tokens: 67, elapsedMs: 62000 })
   await show(1280, 'light')
   await check('67 tokens · 1m 02s turn time')
+  attempts[4].meter.breakdown = {
+    inputTokens: 50,
+    cachedInputTokens: 21,
+    outputTokens: 17,
+    reasoningTokens: 7,
+  }
+  await show(320, 'dark')
+  await check('67 tokens · 1m 02s turn time\n50 input (21 cached) · 17 output (7 reasoning)')
   delete attempts[4].turn
   await show(1280, 'light')
   assert.equal(

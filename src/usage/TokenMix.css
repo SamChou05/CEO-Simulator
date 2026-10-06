@@ -1,0 +1,44 @@
+.usage-mix {
+  --output: light-dark(#117c70, #64d7be);
+  display: grid;
+  gap: 7px;
+}
+.usage-mix > div {
+  display: flex;
+  height: 5px;
+  border-radius: 4px;
+  overflow: hidden;
+}
+.usage-mix > div span:first-child,
+.usage-mix dt::before {
+  background: var(--accent);
+}
+.usage-mix > div span:last-child,
+.usage-mix dl > div:last-child dt::before {
+  background: var(--output);
+}
+.usage-mix dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+}
+.usage-mix dt {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.usage-mix dt::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+.usage-mix dd {
+  margin: 1px 0 0;
+  font-weight: 600;
+}
+.usage-mix small {
+  display: inline-block;
+  font-weight: 400;
+}

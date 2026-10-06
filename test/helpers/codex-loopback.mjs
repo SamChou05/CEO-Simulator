@@ -16,7 +16,8 @@ export async function until(ready, description) {
   }
 }
 export const tool = (name, args) => ({ name, arguments: JSON.stringify(args) })
-export async function isolated(t, respond, dynamicTools = tools) {
+const fixedUsage = { input_tokens: 3, output_tokens: 1, total_tokens: 4 }
+export async function isolated(t, respond, dynamicTools = tools, usage = fixedUsage) {
   const root = realpathSync(mkdtempSync(resolve(tmpdir(), 'relay-offline-')))
   const env = process.env
   const requests = []
@@ -79,7 +80,7 @@ export async function isolated(t, respond, dynamicTools = tools) {
         id: responseId,
         status: 'completed',
         output,
-        usage: { input_tokens: 3, output_tokens: 1, total_tokens: 4 },
+        usage,
       },
     })
     res.end()

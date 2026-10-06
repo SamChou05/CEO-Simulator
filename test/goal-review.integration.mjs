@@ -107,7 +107,7 @@ test(
     // Wait for both model requests, not an arbitrary delay. The independent
     // worker can then finish while Policy is blocked on a live tool request.
     const activeChildren = new Set()
-    const { root, c, requests } = await isolated(t, async ({ input }, n) => {
+    const scriptedResponse = async ({ input }, n) => {
       assert.ok(n <= 8, 'Unexpected extra model request')
       const latest = input.findLast((item) => item.role === 'user').content.at(-1).text
       const output =
@@ -158,6 +158,13 @@ test(
       await until(() => p.issues.some((i) => i.kind === 'question' && !i.closed), 'policy blocker')
       repo.version({ 'banner.cjs': "module.exports = days => 'Keep reports for ' + days + ' days'" })
       return reports[1]
+    }
+    const { root, c, requests } = await isolated(t, scriptedResponse, undefined, {
+      input_tokens: 3,
+      input_tokens_details: { cached_tokens: 1 },
+      output_tokens: 1,
+      output_tokens_details: { reasoning_tokens: 1 },
+      total_tokens: 4,
     })
     repo = checkout(root)
     const path = join(root, 'trial.sqlite')
@@ -355,6 +362,30 @@ test(
     const charged = saved.usage.roots['task:' + goalId].total
     assert.equal(charged, expectedStarts)
     assert.equal(requests.length, 8)
+    // Synthetic counters exercise the actual CLI event stream. A tool response
+    // can add another model request to a turn without adding a Relay start.
+    const checkUsage = (meter, calls) => {
+      assert.equal(meter.tokens, 4 * calls)
+      assert.deepEqual(meter.breakdown, {
+        inputTokens: 3 * calls,
+        cachedInputTokens: calls,
+        outputTokens: calls,
+        reasoningTokens: calls,
+      })
+    }
+    for (const [id, calls] of [
+      [lead, [4, 1]],
+      [policy, [2]],
+      [banner, [1]],
+    ]) {
+      const runs = attempts.filter((run) => run.worker === id)
+      assert.equal(runs.length, calls.length)
+      runs.forEach((run, i) => checkUsage(run.meter, calls[i]))
+      checkUsage(
+        saved.usage.workers['worker:' + id].meter,
+        calls.reduce((a, b) => a + b, 0),
+      )
+    }
     const metrics = {
       elapsedMs: Math.round(performance.now() - begin),
       overlapMs,

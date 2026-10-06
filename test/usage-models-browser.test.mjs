@@ -304,3 +304,39 @@ test('model and effort drilldowns rank reported readings, retain the original wo
   ])
   assert.deepEqual(errors, [])
 })
+
+test('Usage counts each worker once, separates token subsets and labels partial coverage', async (t) => {
+  const f = await fixture(t)
+  if (!f) return
+  const { page, p, show, fits, errors } = f
+  const panel = page.getByRole('region', { name: 'Token breakdown' })
+  await show()
+  assert.equal(await panel.count(), 0)
+  const [agent] = p.usage.workers
+  agent.tokens = 100
+  agent.breakdown = { inputTokens: 80, cachedInputTokens: 50, outputTokens: 20, reasoningTokens: 5 }
+  p.workers.push({ id: 'B', name: 'Helper', skin: 2 })
+  p.usage.workers.push({ worker: 'B', turns: 1, tokens: 30, elapsedMs: 600 })
+  await show()
+  assert.match(await panel.innerText(), /100 of 130 reported tokens/)
+  p.usage.workers[1].breakdown = {
+    inputTokens: 20,
+    cachedInputTokens: 10,
+    outputTokens: 10,
+    reasoningTokens: 2,
+  }
+  for (const width of [320, 1280]) {
+    await page.setViewportSize({ width, height: 760 })
+    await show()
+    const text = await panel.innerText()
+    assert.match(text, /Input\s+100\s+incl. 60 cached/)
+    assert.match(text, /Output\s+30\s+incl. 7 reasoning/)
+    assert.doesNotMatch(text, /available for/)
+    assert.equal(await panel.evaluate((e) => e.scrollWidth <= e.clientWidth + 1), true)
+    await fits()
+  }
+  p.demo = true
+  await show()
+  assert.equal(await panel.count(), 0)
+  assert.deepEqual(errors, [])
+})
