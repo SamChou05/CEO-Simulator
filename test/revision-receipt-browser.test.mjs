@@ -204,6 +204,104 @@ test('a revision request keeps its own outcome, report, feedback and command evi
     })
   }
 
+  // Native turn IDs can repeat after moving the assignment to another account.
+  const home = { ...original, accountId: 'default' }
+  const work = { ...owner, id: 'work', accountId: 'work' }
+  const turn = 'same-native-turn'
+  const rounds = [home, work].map((worker, index) => {
+    const { attempt, issue, feedback } = index ? second : first
+    const offset = index * 10000
+    return {
+      worker,
+      feedback,
+      attempt: {
+        ...attempt,
+        worker: worker.id,
+        accountId: worker.accountId,
+        turn,
+        startedAt: attempt.startedAt + offset,
+        endedAt: attempt.endedAt + offset,
+      },
+      issue: {
+        ...issue,
+        worker: worker.id,
+        turn,
+        at: issue.at + offset,
+        revisionReceipt: { ...issue.revisionReceipt, turn, at: issue.revisionReceipt.at + offset },
+      },
+    }
+  })
+  const moved = {
+    ...project,
+    workers: [home, work],
+    tasks: [
+      {
+        ...task,
+        worker: work.id,
+        attempts: [
+          ...rounds.map((r) => r.attempt),
+          {
+            ...latest,
+            worker: work.id,
+            accountId: work.accountId,
+            startedAt: at + 11000,
+            endedAt: at + 12000,
+          },
+        ],
+      },
+    ],
+    issues: [{ ...pending, worker: work.id, at: at + 13000 }, rounds[1].issue, rounds[0].issue],
+  }
+
+  await t.test('shared native turn needs a verified account binding for the other worker', async () => {
+    const missing = structuredClone(moved)
+    delete missing.tasks[0].attempts[1].accountId
+    for (const data of [
+      { ...moved, workers: [home, { ...work, accountId: 'wrong-account' }] },
+      { ...moved, workers: [home, { ...work, accountId: undefined }] },
+      missing,
+    ]) {
+      for (const { issue, feedback } of rounds) {
+        await show(issuePanel(issue), data)
+        const text = await receipt.innerText()
+        assert.ok(text.includes(feedback))
+        assert.doesNotMatch(text, /Attempt \d+/)
+        assert.equal(await runHistory.count(), 0)
+        assert.equal(await commands.count(), 0)
+      }
+    }
+    assert.deepEqual(await calls(), [])
+  })
+
+  for (const [index, { issue, worker, attempt, feedback }] of rounds.entries()) {
+    await t.test('shared native turn links only to the original ' + worker.accountId + ' run', async () => {
+      await show(index ? issuePanel(pending) : { kind: 'task', id: task.id }, moved)
+      const summary = page.locator('summary').filter({ hasText: 'Review history (2)' })
+      await summary.press('Enter')
+      const row = summary.locator('..').getByRole('button').filter({ hasText: feedback })
+      const label = 'Attempt ' + (index + 1)
+      assert.ok((await row.innerText()).includes(worker.name))
+      const history = await row.getByText(/^Attempt \d+$/).allTextContents()
+      await row.press('Enter')
+      assert.deepEqual(await calls(), [issuePanel(issue)])
+      await show(issuePanel(issue), moved)
+      const request = await receipt.getByText(/^Attempt \d+$/).allTextContents()
+      assert.deepEqual({ history, request }, { history: [label], request: [label] })
+      await receipt.getByText('Run history (1)').click()
+      const run = receipt.locator('[data-attempt]')
+      assert.equal(await run.getAttribute('data-attempt'), attempt.id)
+      assert.ok((await run.innerText()).includes(worker.name))
+      assert.ok((await run.innerText()).includes(attempt.after.revision))
+      await commands.press('Enter')
+      assert.deepEqual(await calls(), [
+        {
+          type: 'attemptCommands',
+          data: { task: task.id, worker: worker.id, attempt: attempt.id, turn },
+        },
+      ])
+    })
+  }
+
   await t.test('a stale, missing or ambiguous run cannot keep the previous commands visible', async () => {
     const { issue, attempt, feedback } = second
     const withAttempts = (...attempts) => ({ tasks: [{ ...task, attempts }] })

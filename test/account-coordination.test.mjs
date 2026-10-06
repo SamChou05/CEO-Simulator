@@ -298,3 +298,32 @@ test('identical native IDs keep token breakdowns separate across accounts and re
     expected,
   )
 })
+
+test('identical native thread, turn and command IDs keep separate evidence through restart', async (t) => {
+  const { a, b, restart } = await fixture(t)
+  const item = { type: 'commandExecution', command: 'npm test', id: 'shared-command' }
+  const outputs = ['Default tests passed', 'Work tests passed']
+  for (const [i, client] of [a, b].entries()) {
+    client.event('item/started', { item: { ...item, status: 'inProgress' } })
+    client.event('item/completed', {
+      item: { ...item, status: 'completed', exitCode: 0, aggregatedOutput: outputs[i] },
+    })
+    client.finish('Reviewed')
+  }
+  await flush()
+  const next = restart()
+  const [first, second] = next.p.tasks
+  assert.equal(first.attempts[0].turn, second.attempts[0].turn)
+  for (const [i, task] of next.p.tasks.entries()) {
+    const [source] = task.attempts
+    const scope = { worker: source.worker, task: task.id, attempt: source.id, turn: source.turn }
+    const { commands } = await next.act('attemptCommands', scope)
+    assert.deepEqual(
+      commands.map((e) => [e.ref, e.detail]),
+      [[item.id, item.command + '\n' + outputs[i]]],
+    )
+    const other = i ? first : second
+    await assert.rejects(next.act('attemptCommands', { ...scope, worker: other.worker }), /ambiguous/)
+  }
+  for (const client of [next.a, next.b]) assert.equal(client.sent('turn/start').length, 0)
+})

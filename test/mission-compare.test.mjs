@@ -272,3 +272,58 @@ test('two distinct open requests of one kind still differ from one request of th
     'unrelated request IDs are not compared as stage definitions',
   )
 })
+
+function sharedTurn() {
+  const p = fixture()
+  p.workers.push({ id: 'peer', name: 'Sam', accountId: 'studio' })
+  p.tasks[0].attempts = [{ id: 'first', worker: 'worker', turn: 'native' }]
+  // This task has since changed hands. Use the worker recorded on the attempt.
+  p.tasks[3].attempts = [{ id: 'second', worker: 'peer', accountId: 'studio', turn: 'native' }]
+  return p
+}
+
+test('native turn IDs can repeat across verified accounts, including historical and message attempts', () => {
+  const p = sharedTurn()
+  const turns = () => {
+    const { current, other } = compare(p)
+    return [current.turns, other.turns]
+  }
+  assert.deepEqual(turns(), [1, 1])
+  p.tasks[0].attempts[0].accountId = 'default'
+  p.workers.push({ id: 'third', name: 'Sam', accountId: 'qa' })
+  p.messages.push({
+    id: 'msg',
+    to: 'third',
+    attempts: [{ id: 'delivery', worker: 'third', accountId: 'qa', turn: 'native' }],
+  })
+  assert.deepEqual(turns(), [1, 1])
+  p.tasks[0].attempts.push(p.tasks[3].attempts.pop())
+  assert.deepEqual(turns(), [2, undefined])
+  delete p.messages[0].attempts[0].worker
+  assert.deepEqual(turns(), [undefined, undefined])
+  p.tasks[3].attempts.push({ id: 'legacy', turn: 'unrelated' })
+  assert.deepEqual(turns(), [undefined, 1])
+})
+
+test('both sides of a native turn collision need distinct accounts, unique Relay IDs and verified workers', () => {
+  for (const change of [
+    (p, a) => delete a.worker,
+    (p, a, b) => (b.worker = 'unknown'),
+    (p) => p.workers.push({ ...p.workers[1] }),
+    (p, a, b) => delete b.accountId,
+    (p, a) => (a.accountId = 'other'),
+    (p, a, b) => (p.workers[1].accountId = b.accountId = 'default'),
+    (p, a, b) => (p.workers[1].accountId = b.accountId = null),
+    (p, a, b) => (p.workers[1].accountId = b.accountId = 'bad/account'),
+    (p, a, b) => (p.workers[1].id = b.worker = 'bad worker'),
+    (p, a, b) => (a.turn = b.turn = 'bad turn'),
+    (p, a, b) => (b.id = 'bad attempt'),
+    (p, a, b) => (b.id = a.id),
+    (p, a, b) => p.messages.push({ id: 'm', attempts: [{ id: b.id, turn: 'another' }] }),
+  ]) {
+    const p = sharedTurn()
+    change(p, p.tasks[0].attempts[0], p.tasks[3].attempts[0])
+    const { current, other } = compare(p)
+    assert.deepEqual([current.turns, other.turns], [undefined, undefined], String(change))
+  }
+})

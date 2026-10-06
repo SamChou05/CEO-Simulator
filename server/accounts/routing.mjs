@@ -17,6 +17,16 @@ export function accountId({ accountId = 'default' } = {}) {
   return accountId
 }
 
+export const accountPattern = /^[A-Za-z0-9_-]{1,40}$/
+
+// The caller must resolve a unique historical owner. An omitted binding
+// means Default only when both the worker and the attempt agree.
+export function attemptAccount(attempt, worker) {
+  if (!worker || !attempt || !worker.id || worker.id !== attempt.worker) return
+  const id = accountId(attempt)
+  if (typeof id === 'string' && accountPattern.test(id) && id === accountId(worker)) return id
+}
+
 export function belongsTo(client, thread, id) {
   if (!client.accountOf) return id === 'default' && !String(thread).startsWith('acct:')
   try {

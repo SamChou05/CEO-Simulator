@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
+import { accountPattern } from './routing.mjs'
 
-const accountId = /^[A-Za-z0-9_-]{1,40}$/
 const threadId = /^[a-zA-Z0-9_.:-]{1,256}$/
 const unavailable = () => new Error('This Codex account is unavailable. Check the connection and try again.')
 const invalidThread = () => new Error('Invalid Codex thread ID for this account.')
@@ -21,7 +21,7 @@ function decode(id) {
   if (typeof id !== 'string' || !threadId.test(id)) throw invalidThread()
   if (!id.startsWith('acct:')) return { account: 'default', native: id }
   const [, account, encoded] = id.split(':')
-  if (!accountId.test(account) || account === 'default' || !encoded) throw invalidThread()
+  if (!accountPattern.test(account) || account === 'default' || !encoded) throw invalidThread()
   const native = Buffer.from(encoded, 'base64url').toString()
   // Node's decoder also accepts noncanonical encodings and trailing garbage.
   if (qualify(account, native) !== id) throw invalidThread()
@@ -109,7 +109,7 @@ export class CodexPool extends EventEmitter {
     super()
     const clients = new Set()
     for (const { id, name, client } of accounts) {
-      if (typeof id !== 'string' || !accountId.test(id) || this.#entries.has(id) || clients.has(client))
+      if (typeof id !== 'string' || !accountPattern.test(id) || this.#entries.has(id) || clients.has(client))
         throw new Error('Codex accounts need distinct valid IDs and connections.')
       clients.add(client)
       this.#entries.set(id, { id, name, client, generation: randomUUID(), online: !!client.online })

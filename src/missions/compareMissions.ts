@@ -1,7 +1,9 @@
+import { attemptAccount } from '../../server/accounts/routing.mjs'
+import { identifier } from '../../server/attempt-evidence.mjs'
 import { githubRef } from '../../server/github/ref.mjs'
 import { validateMissionSource } from '../../server/github/mission-source.mjs'
 import { blocksWorker } from '../model'
-import type { Task } from '../types'
+import type { Attempt, Task, Worker } from '../types'
 import { uniqueById } from './missionChoices'
 import { stageStatus } from './missionReportDetails'
 import { layers, stageLimit, type Mission, type MissionProject } from './plan'
@@ -34,14 +36,40 @@ function lastCheck(task: Task) {
 
 // A charged start may have no acknowledgement. Count only recorded turns
 // on the stage tasks, excluding delegates, deliveries and ambiguous attempts.
-function confirmedTurns(p: MissionProject) {
+function confirmedTurns(p: MissionProject, workers: Map<string, Worker>) {
   const ids = new Map<string, number>()
-  const turns = new Map<string, number>()
+  const turns = new Map<string, Attempt>()
+  const collisions = new Map<string, Attempt[]>()
   for (const record of [...p.tasks, ...p.messages]) {
     for (const a of record.attempts ?? []) {
       if (!a) continue
       ids.set(a.id, (ids.get(a.id) ?? 0) + 1)
-      if (text(a.turn)) turns.set(a.turn, (turns.get(a.turn) ?? 0) + 1)
+      if (!text(a.turn)) continue
+      const first = turns.get(a.turn)
+      if (!first) turns.set(a.turn, a)
+      else {
+        const group = collisions.get(a.turn)
+        if (group) group.push(a)
+        else collisions.set(a.turn, [first, a])
+      }
+    }
+  }
+  // Native IDs are account-local. Only relax a collision when every
+  // recorded attempt (including messages) proves a different account.
+  for (const [turn, group] of collisions) {
+    const accounts = new Set<string>()
+    for (const a of group) {
+      const account = attemptAccount(a, workers.get(a.worker))
+      if (
+        !account ||
+        accounts.has(account) ||
+        ![turn, a.id, a.worker].every(identifier) ||
+        ids.get(a.id) !== 1
+      ) {
+        turns.delete(turn)
+        break
+      }
+      accounts.add(account)
     }
   }
   return (tasks: Task[]) => {
@@ -50,7 +78,7 @@ function confirmedTurns(p: MissionProject) {
     for (const task of tasks) {
       for (const a of task.attempts ?? []) {
         if (!text(a?.turn)) continue
-        if (!text(a.id) || ids.get(a.id) !== 1 || turns.get(a.turn) !== 1) return
+        if (!text(a.id) || ids.get(a.id) !== 1 || !turns.has(a.turn)) return
         n++
       }
     }
@@ -60,11 +88,11 @@ function confirmedTurns(p: MissionProject) {
 
 function inspectRuns(p: MissionProject) {
   const tasks = new Map(uniqueById<Assignment>(p.tasks).map((t) => [t.id, t]))
-  const workers = new Map(uniqueById(p.workers).map((w) => [w.id, w.name]))
+  const workers = new Map(uniqueById(p.workers).map((w) => [w.id, w]))
   const names = new Map<string, number>()
-  for (const name of workers.values()) names.set(name, (names.get(name) ?? 0) + 1)
+  for (const { name } of workers.values()) names.set(name, (names.get(name) ?? 0) + 1)
   const owner = (id: string) => {
-    const name = workers.get(id)
+    const name = workers.get(id)?.name
     return !name ? 'Owner unavailable' : names.get(name) === 1 ? name : name + ' · ' + id
   }
   const claims = new Map<string, number>()
@@ -73,7 +101,7 @@ function inspectRuns(p: MissionProject) {
     for (const s of run.steps) claims.set(s?.task, (claims.get(s?.task) ?? 0) + 1)
   }
   const requests = p.issues.filter((i) => !i.task && i.kind !== 'budget' && blocksWorker(i))
-  const turns = confirmedTurns(p)
+  const turns = confirmedTurns(p, workers)
   return (mission: Mission) => {
     const { steps } = mission
     if (

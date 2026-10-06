@@ -1,4 +1,4 @@
-import { accountId } from './accounts/routing.mjs'
+import { accountId, attemptAccount } from './accounts/routing.mjs'
 import { identifier, timestamp } from './attempt-evidence.mjs'
 import { contextEntries } from './context-entries.mjs'
 import { owner, task } from './scheduling.mjs'
@@ -213,14 +213,8 @@ function confirmedReportTurn(p, task, worker, attempt, accounts) {
         }
         if (other?.id === attempt.id) return false
         if (other?.turn !== attempt.turn) continue
-        const owner = owners.get(other.worker)
-        if (
-          !owner ||
-          accountId(other) === account ||
-          !identifier(accountId(other)) ||
-          accountId(owner) !== accountId(other)
-        )
-          return false
+        const source = attemptAccount(other, owners.get(other.worker))
+        if (!source || source === account) return false
       }
     }
   }

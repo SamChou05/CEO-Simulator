@@ -1,3 +1,5 @@
+import { attemptAccount } from './accounts/routing.mjs'
+
 export const identifier = (id) =>
   typeof id === 'string' &&
   id.length > 0 &&
@@ -13,7 +15,8 @@ function one(rows, id) {
 }
 
 // Historical attempts can belong to a different worker after reassignment.
-// A command or review must never link to an ID reused in another turn.
+// Relay attempt IDs are global. Native turn IDs may repeat on different
+// accounts only when both historical workers corroborate the bindings.
 export function completedAttempt(p, scope) {
   if (p.demo || ![p.id, scope.task, scope.attempt, scope.worker, scope.turn].every(identifier)) return
   const task = one(p.tasks, scope.task)
@@ -31,16 +34,37 @@ export function completedAttempt(p, scope) {
     attempt.endedAt < attempt.startedAt
   )
     return
+  const account = attemptAccount(attempt, worker)
+  if (!account) return
   if (p.messages != null && !Array.isArray(p.messages)) return
   for (const record of [...p.tasks, ...(p.messages || [])]) {
     if (record?.attempts == null) continue
     if (!Array.isArray(record.attempts)) return
     for (const other of record.attempts) {
       if (record === task && other === attempt) continue
-      if (other?.id === attempt.id || other?.turn === attempt.turn) return
+      if (other?.id === attempt.id) return
+      if (other?.turn !== attempt.turn) continue
+      if (!identifier(other.worker) || !identifier(other.id)) return
+      const owner = attemptAccount(other, one(p.workers, other.worker))
+      if (!owner || owner === account) return
     }
   }
   return { task, worker, attempt }
+}
+
+// A send-back followed by a reassignment can produce two reviews with the
+// same native turn. The other review needs its own unambiguous source.
+export function conflictsWithReview(p, task, attempt, other) {
+  const receipt = other.revisionReceipt
+  if (other.acceptance?.attempt === attempt.id || receipt?.attempt === attempt.id) return true
+  if (receipt?.turn !== attempt.turn) return false
+  if (!other.closed || other.acceptance || (other.turn != null && other.turn !== receipt.turn)) return true
+  return !completedAttempt(p, {
+    task: task.id,
+    attempt: receipt.attempt,
+    worker: other.worker,
+    turn: receipt.turn,
+  })
 }
 
 // The expected outcome belongs to the review even when the provider turn
@@ -67,10 +91,7 @@ export function revisionReceipt(p, t, issue) {
         other !== issue &&
         other.kind === 'review' &&
         other.task === t.id &&
-        (!other.closed ||
-          other.revisionReceipt?.attempt === last.id ||
-          other.revisionReceipt?.turn === last.turn ||
-          other.acceptance?.attempt === last.id),
+        (!other.closed || conflictsWithReview(p, t, last, other)),
     ) ||
     typeof issue.result !== 'string' ||
     !issue.result.trim() ||
