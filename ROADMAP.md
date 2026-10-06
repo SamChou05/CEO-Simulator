@@ -10,6 +10,8 @@ Prioritize the amount of correct, reviewed work one person can direct across man
 
 **Engineering priority.** Check working open-source implementations and their tests before building equivalents. Start with [T3 Code and the reuse plan](#open-source-reuse). Keep Relay’s account boundaries, durable coordination and private conversations intact.
 
+**Communication and memory.** Use [research and repeatable trials](PRODUCT.md#finding-an-older-decision) to choose maintainable changes. Measure whether a fresh teammate can apply a current decision and ask only the question that remains. Count lookup calls, repeated questions, interruptions and total tokens per checked result across all workers. Keep literal lookup and pinned decisions intact. Broader search is experimental until it reduces work without introducing stale or out-of-scope answers.
+
 1. Give the captain one goal. Run independent assignments in parallel. Bring one consequential decision to the developer. Verify the intended Git revision and return one result with the supporting checks.
 2. Prove the team uses its memory. Save a decision, restart, and have a fresh agent apply it. Ask a teammate directly about the one unresolved detail. Check that the result uses both answers and that a routine finding waits for the next turn.
 3. Repeat the [ten-thread, three-project trial](test/workspace-capacity.integration.mjs). Measure time to locate and act on the main blocker, repeated questions, manual forwards, unnecessary interruptions, avoidable queue waits, duplicate starts, revision mismatches, input and project-switch latency, turn count and context size. Compare with the same task in plain Codex when feasible. Keep human timing, scripted timing and real token use separate.

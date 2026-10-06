@@ -10,6 +10,7 @@ import { Store, id, makeProject } from '../server/store.mjs'
 import { isolated, tool, until } from './helpers/codex-loopback.mjs'
 import { activeMarker, providerGroup } from './helpers/context-groups.mjs'
 
+const previousAnswer = 'Use 20 records per page.'
 const policyQuestion = 'How many records should each export page hold?'
 const countQuestion = 'What is the verified record count for the nightly export?'
 const finding = 'CSV header excluded from record totals · verified 🧪'
@@ -25,16 +26,40 @@ function context(input) {
   return providerGroup(body.slice(-active.parts), 'relayBody', active)
 }
 
-function pageSize(input) {
+function lookupResults(input) {
+  return input
+    .filter((item) => item.name === 'relay_lookup' && item.type === 'function_call')
+    .map((call) => {
+      const output = input.find(
+        (item) => item.type === 'function_call_output' && item.call_id === call.call_id,
+      )
+      assert.ok(output, 'Missing receipt for relay_lookup')
+      return JSON.parse(output.output)
+    })
+}
+
+function pageSize(input, queries) {
   const brief = JSON.parse(context(input).split('Shared brief: ')[1].split('\n')[0])
+  const lookups = lookupResults(input)
+  assert.equal(lookups.length, queries.length)
   const rules = brief.decisions.filter((d) => d.startsWith(policyQuestion + ' '))
+  if (queries.length) {
+    // Re-read from native thread history after C answers. No saved script operand.
+    assert.equal(rules.length, 0)
+    const { matches } = lookups.at(-1)
+    assert.equal(matches.length, 1)
+    assert.equal(matches[0].kind, 'decision')
+    assert.equal(matches[0].truncated, false)
+    assert.ok(matches[0].text.startsWith(policyQuestion + ' '))
+    rules.push(matches[0].text)
+  }
   assert.equal(rules.length, 1)
   return Number(rules[0].match(/Use (\d+) records per page\./)[1])
 }
 
 // Only the provider request supplies the two operands. The barrier lets B end
 // its question turn before C replies, regardless of machine speed.
-function script(grouped, waitForB) {
+function script(grouped, waitForB, queries) {
   let writer = 0,
     builder = 0,
     auditor = 0,
@@ -59,9 +84,15 @@ function script(grouped, waitForB) {
       }
     }
     if (user === assignB) {
+      const lookups = lookupResults(input)
+      if (lookups.length < queries.length) {
+        assert.doesNotMatch(JSON.stringify(input), /records per page|How many records should/)
+        assert.ok(lookups.every(({ matches }) => matches.length === 0))
+        return tool('relay_lookup', { query: queries[lookups.length], kind: 'decision' })
+      }
       switch (++builder) {
         case 1: {
-          assert.ok(pageSize(input) > 0)
+          assert.ok(pageSize(input, queries) > 0)
           assert.doesNotMatch(JSON.stringify(input), /Verified nightly record count/)
           assert.doesNotMatch(context(input), /CSV header excluded/)
           const refs = JSON.parse(
@@ -102,7 +133,7 @@ function script(grouped, waitForB) {
         case 1: {
           const message = user.match(/\(ID ([^)]+)\)/)[1]
           const rows = Number(user.match(/Verified rows: (\d+)/)[1])
-          const size = pageSize(input)
+          const size = pageSize(input, queries)
           const pages = Math.ceil(rows / size)
           result = JSON.stringify({ pages, lastPage: rows - (pages - 1) * size })
           return tool('relay_ack', { id: message, result: 'Calculated the export layout.' })
@@ -117,22 +148,25 @@ function script(grouped, waitForB) {
 
 // Inspect each attempt's final provider input. Both calls in a grouped
 // response must have a distinct successful result in the same follow-up.
-function verifyExchange(requests, attempt, count, expected) {
+function verifyExchange(requests, attempt, count, expected, lookups = []) {
   const queries = requests.filter((r) => activeMarker(r.input).attempt === attempt.id)
   assert.equal(queries.length, count)
   const { input } = queries.at(-1)
   const exchange = input.slice(input.findLastIndex((item) => item.role === 'user') + 1)
   const calls = exchange.filter((item) => item.type === 'function_call')
   const outputs = exchange.filter((item) => item.type === 'function_call_output')
-  assert.equal(calls.length, Object.keys(expected).length)
+  assert.deepEqual(lookupResults(exchange), lookups)
+  assert.equal(calls.length, Object.keys(expected).length + lookups.length)
   assert.equal(outputs.length, calls.length)
   assert.equal(new Set(calls.map((c) => c.call_id)).size, calls.length)
   const results = Object.fromEntries(
-    calls.map((call) => {
-      const result = outputs.find((item) => item.call_id === call.call_id)
-      assert.ok(result, 'Missing receipt for ' + call.name)
-      return [call.name, JSON.parse(result.output)]
-    }),
+    calls
+      .filter((call) => call.name !== 'relay_lookup')
+      .map((call) => {
+        const result = outputs.find((item) => item.call_id === call.call_id)
+        assert.ok(result, 'Missing receipt for ' + call.name)
+        return [call.name, JSON.parse(result.output)]
+      }),
   )
   assert.deepEqual(results, expected)
 }
@@ -144,12 +178,14 @@ async function stop(client) {
   await offline
 }
 
-async function trial(t, size, rows, grouped) {
+async function trial(t, size, rows, grouped, { newer = 0, queries = [] } = {}) {
   let p
   const { root, c, requests } = await isolated(
     t,
-    script(grouped, () =>
-      until(() => p.tasks.find((t) => t.title === assignB)?.status === 'waiting', 'B to wait for C'),
+    script(
+      grouped,
+      () => until(() => p.tasks.find((t) => t.title === assignB)?.status === 'waiting', 'B to wait for C'),
+      queries,
     ),
   )
   const path = join(root, 'trial.sqlite')
@@ -193,7 +229,8 @@ async function trial(t, size, rows, grouped) {
     assert.equal(issue.task, first)
     assert.equal(issue.title, policyQuestion)
     assert.equal(issue.kind, 'question')
-    const answer = 'Use ' + size + ' records per page.'
+    const currentAnswer = 'Use ' + size + ' records per page.'
+    const answer = newer ? previousAnswer : currentAnswer
     await act('resolve', { id: issue.id, answer })
     await until(() => p.tasks[0].status === 'completed', 'A to finish')
     const [note] = p.notes
@@ -201,6 +238,23 @@ async function trial(t, size, rows, grouped) {
     assert.equal(note.decision, true)
     assert.equal(note.issue, issue.id)
     assert.equal(note.text, policyQuestion + ' ' + answer)
+    if (newer) {
+      // Apply the same correction in all retrieval controls. The original
+      // resolution remains in A's private history and must not reach B.
+      await act('note', { id: note.id, expectedRevision: 1, text: policyQuestion + ' ' + currentAnswer })
+      assert.equal(note.revision, 2)
+      for (let i = 0; i < newer; i++) {
+        // Keep the tenth replacement as long as the policy, so the two
+        // populated background windows occupy the same number of bytes.
+        const text =
+          i === 9
+            ? 'Delete archived reports after thirty days unless required for an audit.'
+            : 'Use UTC for report ' + i + '.'
+        if (i === 9) assert.equal(text.length, note.text.length)
+        await act('note', { text, decision: true })
+      }
+    }
+    const saved = structuredClone(p.notes)
     const [routine] = p.messages
     assert.ok(routine.defer && routine.state === 'sent' && !routine.attempt)
     assert.equal(starts.length, 1)
@@ -211,7 +265,7 @@ async function trial(t, size, rows, grouped) {
     client = new Codex()
     await client.connect()
     act = boot()
-    assert.deepEqual(p.notes, [note])
+    assert.deepEqual(p.notes, saved)
     assert.deepEqual(
       p.messages.map((m) => [m.id, m.state, m.defer]),
       [[routine.id, 'sent', true]],
@@ -242,8 +296,13 @@ async function trial(t, size, rows, grouped) {
     assert.equal(delivery.id, routine.id)
     assert.deepEqual(task.attempts[0].deferred, [routine.id])
     assert.equal(delivery.attempt, task.attempts[0].id)
-    for (const attempt of task.attempts)
-      assert.deepEqual(attempt.brief.decisions, [{ id: note.id, revision: 1 }])
+    assert.deepEqual(p.notes, saved)
+    const recent = saved.slice(0, 10).map(({ id, revision = 1 }) => ({ id, revision }))
+    assert.equal(
+      recent.some((ref) => ref.id === note.id),
+      queries.length === 0,
+    )
+    for (const attempt of task.attempts) assert.deepEqual(attempt.brief.decisions, recent)
     assert.deepEqual(
       [question.from, question.to, question.task, question.text],
       [b, auditor, second, countQuestion],
@@ -311,10 +370,32 @@ async function trial(t, size, rows, grouped) {
       grouped ? [] : [['relay_send', question.id]],
     )
     verifyExchange(requests, attempts[0], 3, { relay_decide: answer, relay_send: { message: delivery.id } })
-    verifyExchange(requests, attempts[1], grouped ? 2 : 3, {
-      relay_ack: { acted: true },
-      relay_send: { message: question.id },
-    })
+    const lookupCalls = tools.filter((q) => q.tool === 'relay_lookup')
+    assert.deepEqual(
+      lookupCalls.map((q) => [q.threadId, q.turnId, q.arguments]),
+      queries.map((query) => [thread(b), attempts[1].turn, { query, kind: 'decision' }]),
+    )
+    const match = {
+      id: note.id,
+      revision: note.revision,
+      kind: 'decision',
+      at: note.at,
+      text: note.text,
+      truncated: false,
+    }
+    const expectedLookups = queries.map((_, index) => ({
+      matches: index === queries.length - 1 ? [match] : [],
+    }))
+    verifyExchange(
+      requests,
+      attempts[1],
+      (grouped ? 2 : 3) + queries.length,
+      {
+        relay_ack: { acted: true },
+        relay_send: { message: question.id },
+      },
+      expectedLookups,
+    )
     verifyExchange(
       requests,
       attempts[2],
@@ -348,9 +429,23 @@ async function trial(t, size, rows, grouped) {
       assert.deepEqual(req.tools, schemas)
     }
     const toolFollowUps = requests.filter((req) => req.input.at(-1).type === 'function_call_output').length
+    const builderRequests = requests.filter(({ input }) =>
+      task.attempts.some((a) => a.id === activeMarker(input).attempt),
+    )
+    const resumed = builderRequests.find(({ input }) => activeMarker(input).attempt === task.attempts[1].id)
+    const policyUsed = pageSize(resumed.input, queries)
+    assert.equal(policyUsed, size)
     const metrics = {
       model,
       effort,
+      ...(newer && {
+        lookupCalls: lookupCalls.length,
+        stalePolicyExposures: builderRequests.filter(({ input }) =>
+          JSON.stringify(input).includes(previousAnswer),
+        ).length,
+        stalePolicyUses: Number('Use ' + policyUsed + ' records per page.' === previousAnswer),
+        verifiedResult: JSON.parse(task.result),
+      }),
       toolCalls: tools.length,
       relayToolCallUtf8Bytes: tools.reduce((sum, q) => sum + bytes(q), 0),
       toolFollowUps,
@@ -377,13 +472,13 @@ async function trial(t, size, rows, grouped) {
     }
     assert.equal(metrics.repeatedQuestions, 0)
     assert.equal(metrics.humanForwards, 0)
-    assert.equal(metrics.developerDecisions, 1)
+    assert.equal(metrics.developerDecisions, 1 + newer)
     assert.equal(metrics.peerQuestions, 1)
     assert.equal(metrics.deferredFindings, 1)
     assert.equal(metrics.redundantStarts, 0)
-    assert.equal(metrics.providerRequests, grouped ? 8 : 10)
-    assert.equal(metrics.toolCalls, grouped ? 5 : 6)
-    assert.equal(metrics.toolFollowUps, grouped ? 4 : 6)
+    assert.equal(metrics.providerRequests, (grouped ? 8 : 10) + queries.length)
+    assert.equal(metrics.toolCalls, (grouped ? 5 : 6) + queries.length)
+    assert.equal(metrics.toolFollowUps, (grouped ? 4 : 6) + queries.length)
     assert.equal(metrics.retries, 0)
     assert.ok(metrics.relayContextUtf8Bytes > 0 && metrics.relayInputUtf8Bytes > 0)
     assert.ok(metrics.providerRelayTextUtf8Bytes > 0)
@@ -418,6 +513,36 @@ test(
         pair.grouped.providerToolSchemaUtf8Bytes / pair.grouped.providerRequests,
         pair.explicit.providerToolSchemaUtf8Bytes / pair.explicit.providerRequests,
       )
+    }
+  },
+)
+
+test(
+  'retrieving the current policy across a restart with a full ten-decision brief',
+  { timeout: 45000 },
+  async (t) => {
+    const size = randomInt(21, 40)
+    const rows = randomInt(800, 1200)
+    const scenarios = {
+      recent: { newer: 9 },
+      older: { newer: 10, queries: ['export page'] },
+      reordered: { newer: 10, queries: ['page export', 'export page'] },
+    }
+    const results = {}
+    for (const [name, scenario] of Object.entries(scenarios)) {
+      await t.test(name, async (t) => {
+        const metrics = await trial(t, size, rows, true, scenario)
+        results[name] = metrics
+        t.diagnostic('relay-lookup-' + name + ' ' + JSON.stringify(metrics))
+      })
+    }
+    for (const metrics of Object.values(results)) {
+      assert.equal(metrics.stalePolicyExposures, 0)
+      assert.equal(metrics.stalePolicyUses, 0)
+      assert.equal(metrics.model, results.recent.model)
+      assert.equal(metrics.effort, results.recent.effort)
+      assert.deepEqual(metrics.verifiedResult, results.recent.verifiedResult)
+      assert.equal(metrics.relayContextUtf8Bytes, results.recent.relayContextUtf8Bytes)
     }
   },
 )

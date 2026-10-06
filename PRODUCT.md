@@ -41,7 +41,7 @@ Count manual relays, missed blockers, unnecessary escalations and duplicate star
 
 ## Coordination and responsiveness baseline
 
-Run `npm run trial:core` with Codex, Git and Playwright Chromium installed. It runs five scenarios sequentially, including two screen sizes for the browser checks, and prints JSON diagnostics. The CLI trials use disposable projects and scripted responses over loopback. The browser trial runs the production frontend against a local coordinator with simulated turns. No live model credits are needed.
+Run `npm run trial:core` with Codex, Git and Playwright Chromium installed. It runs the scenarios sequentially, including two screen sizes for the browser checks, and prints JSON diagnostics. The CLI trials use disposable projects and scripted responses over loopback. The browser trial runs the production frontend against a local coordinator with simulated turns. No live model credits are needed.
 
 One local run on December 12, 2026 recorded the following observations. Timing varies with machine load. The tests assert correct routing and outcomes without imposing timing cutoffs.
 
@@ -73,6 +73,33 @@ In a separate [offline test with one overlapping decision](test/pinned-context-c
 The initial run exposed a second assignment edit, an occasional extra dismissal and three unnecessary archive requests. A repeat with the [check chosen up front](test/after-delegation-check-browser.test.mjs) recorded one check, one acceptance and four starts without editing the goal. In [offline Chromium](test/overview-baseline.mjs), acceptance returned directly to the queue and [Overview requested no archives](test/overview-return-browser.test.mjs). The acceptance button originally fell below the dialog after expanding downstream work. The repeat checked visibility before clicking. At 1440 × 940 both the result and acceptance stayed visible beside three downstream tasks. At phone width the Evidence shortcut moved focus to the report without accepting it.
 
 For the human comparison, give the same developer equivalent tasks and checkouts with and without Relay. Record the first correct blocker selection and decision time, manual forwards, avoidable interruptions, revisions requested, defects found after acceptance and actual usage. The under-one-minute target applies to this human trial. The scripted run measures UI response, message delivery and evidence handling.
+
+### Finding an older decision
+
+Can a fresh worker use a corrected decision after restart and ask a teammate only what remains unresolved? We drew the update and unanswered-question checks from [LongMemEval](https://arxiv.org/abs/2410.10813). [Anthropic’s context engineering guide](https://www.anthropic.com/research/effective-context-engineering-for-ai-agents) motivates comparing a short brief with on-demand lookup. [Google Research’s coordination study](https://research.google/blog/towards-a-science-of-scaling-agent-systems-when-and-why-agent-systems-work/) motivates counting the cost of the full team. Relay’s results below come from local trials.
+
+Run `npm run trial:core` for the [installed CLI comparison](test/context-reuse.integration.mjs). A recorded an export policy. The developer corrected it before restart. B used revision 2 and a new count from C to calculate the same verified result in each case. Both brief windows held ten decisions of equal total length. The scripted responses produced four starts, one peer question, no repeated questions, no human forwards and no stale use per case. A deferred finding caused no extra start.
+
+| How B got the decision | Provider requests | Input bytes | Tool schema bytes | Full request bytes |
+| --- | ---: | ---: | ---: | ---: |
+| In the brief | 8 | 130,420 | 81,632 | 399,738 |
+| One successful literal lookup | 9 | 147,866 | 91,836 | 450,864 |
+| Reordered phrase missed, then literal lookup succeeded | 10 | 164,733 | 102,040 | 501,533 |
+
+These are medians of three local runs. Full request bytes include input and schemas. The loopback reports synthetic usage. Actual tokens, cache effects and the queries a model would choose remain unknown.
+
+Run `node test/lookup-pilot.mjs` for a [separate offline experiment](test/lookup-pilot.mjs). A second author wrote [14 synthetic decisions](test/helpers/lookup-corpus.mjs), each with a newer competing scope and a distractor. We scored six query styles per target, plus 14 unanswered requests. Each alternative preserves literal hits, then tries all terms on eligible misses. Paths and dotted identifiers remain literal. Only current shared decisions enter the temporary index. Each result must still pass Relay’s ID and revision checks.
+
+| Method | Target first out of 84 | Another entry first | Target in first five | Returned record bytes across all queries |
+| --- | ---: | ---: | ---: | ---: |
+| Literal | 2 | 12 | 14 | 4,928 |
+| Substrings | 10 | 19 | 29 | 9,017 |
+| Whole words | 7 | 19 | 26 | 8,429 |
+| SQLite FTS5 with Porter stemming | 18 | 20 | 36 | 11,207 |
+
+A phrase such as “rotate signing keys” can match both production and staging. In 12 of 14 exact searches a newer, differently scoped entry came first. The target was present in all 14. Short queries naming the scope found nine targets first with stemming. Full scoped questions found none. All methods returned nothing for the 14 unanswered queries. In an additional control, every fallback matched “sign Linux releases” to instructions to sign Windows releases and archive Linux builds.
+
+Keep production lookup unchanged. Next compare concise scoped queries with pinned decisions on unseen tasks. Require a correct result, explicit uncertainty when the scope is unclear, and fewer total requests or measured tokens before adopting a more complex lookup. Never infer authority from ranking.
 
 ## Efficiency per correct result
 
