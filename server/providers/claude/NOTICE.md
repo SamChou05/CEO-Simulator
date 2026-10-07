@@ -1,0 +1,9 @@
+# Claude Code adapter attribution
+
+Copyright (c) 2026 T3 Tools Inc. The [MIT license](LICENSE) accompanies these adaptations from [T3 Code at da89351987ae1da2309b270e913d699550f3e9d1](https://github.com/pingdotgg/t3code/tree/da89351987ae1da2309b270e913d699550f3e9d1).
+
+- [ClaudeProvider.ts](https://github.com/pingdotgg/t3code/blob/da89351987ae1da2309b270e913d699550f3e9d1/apps/server/src/provider/ClaudeProvider.ts) and [snapshotProbe.ts](https://github.com/pingdotgg/t3code/blob/da89351987ae1da2309b270e913d699550f3e9d1/packages/provider-core/src/server/snapshotProbe.ts) inform the version and sign-in checks in `probe.mjs`. Relay checks the native CLI status explicitly and recognizes only first-party Claude.ai sign-in.
+- [ClaudeAdapterV2.ts](https://github.com/pingdotgg/t3code/blob/da89351987ae1da2309b270e913d699550f3e9d1/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts) and [ClaudeModelCatalog.ts](https://github.com/pingdotgg/t3code/blob/da89351987ae1da2309b270e913d699550f3e9d1/apps/server/src/provider/ClaudeModelCatalog.ts) supply the model and effort selection pattern and root assistant model collection in `index.mjs` and `stream.mjs`.
+- [ClaudeTurnTokenUsage.ts](https://github.com/pingdotgg/t3code/blob/da89351987ae1da2309b270e913d699550f3e9d1/apps/server/src/provider/ClaudeTurnTokenUsage.ts) and [TurnTokenUsage.test.ts](https://github.com/pingdotgg/t3code/blob/da89351987ae1da2309b270e913d699550f3e9d1/apps/server/src/provider/TurnTokenUsage.test.ts) supply the cache-inclusive input and bounded thinking calculation in `usage.mjs` and its [fixture](../../../test/provider-claude.test.mjs). Relay retains the raw counters and treats missing cache counts as unknown.
+
+Relay invokes the local Claude Code executable directly. These adaptations require no T3 Code installation, account, service or packages.

@@ -2,7 +2,8 @@ import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { realpathSync, statSync } from 'node:fs'
 import { isAbsolute, join, relative, sep } from 'node:path'
-import { ClaudeError, resultStream } from './stream.mjs'
+import { checkClaudeStatus } from './probe.mjs'
+import { ClaudeError, isClaudeModel, resultStream } from './stream.mjs'
 
 export { ClaudeError }
 
@@ -20,7 +21,19 @@ function directory(path) {
   throw new ClaudeError('INVALID_INPUT')
 }
 
-function args(id, resume) {
+// Adapted from T3 Code's ClaudeAdapterV2 (see NOTICE.md). Bind the
+// requested selection to this conversation, including each native resume.
+function selectionArgs(selection) {
+  if (selection === undefined) return []
+  options(selection, ['model', 'effort'])
+  const { model, effort } = selection
+  if (!isClaudeModel(model)) throw new ClaudeError('INVALID_INPUT')
+  if (effort !== undefined && !['low', 'medium', 'high', 'xhigh', 'max'].includes(effort))
+    throw new ClaudeError('UNSUPPORTED')
+  return ['--model', model, ...(effort === undefined ? [] : ['--effort', effort])]
+}
+
+function args(id, resume, selection) {
   return [
     '--print',
     '--safe-mode',
@@ -42,6 +55,7 @@ function args(id, resume) {
     '--output-format',
     'stream-json',
     '--verbose',
+    ...selection,
     resume ? '--resume' : '--session-id',
     id,
   ]
@@ -50,7 +64,7 @@ function args(id, resume) {
 // One trusted executable and private home per conversation. No auth flow,
 // inherited credentials, provider discovery, or concurrent account routing.
 export function createClaudeAdapter(config) {
-  options(config, ['executable', 'home', 'timeoutMs'])
+  options(config, ['executable', 'home', 'timeoutMs', 'selection'])
   const { executable, timeoutMs = 120_000 } = config
   const home = directory(config.home)
   if (
@@ -63,6 +77,13 @@ export function createClaudeAdapter(config) {
   )
     throw new ClaudeError('INVALID_INPUT')
 
+  const selection = selectionArgs(config.selection)
+  const env = {
+    HOME: home,
+    CLAUDE_CONFIG_DIR: join(home, '.claude'),
+    PATH: '/usr/bin:/bin',
+    LANG: 'en_US.UTF-8',
+  }
   let session
   let active = false
   function startTurn(request) {
@@ -88,17 +109,12 @@ export function createClaudeAdapter(config) {
     const id = sessionId ?? randomUUID()
     let child
     try {
-      child = spawn(executable, args(id, !!session), {
+      child = spawn(executable, args(id, !!session, selection), {
         cwd,
         shell: false,
         windowsHide: true,
         stdio: ['pipe', 'pipe', 'pipe'],
-        env: {
-          HOME: home,
-          CLAUDE_CONFIG_DIR: join(home, '.claude'),
-          PATH: '/usr/bin:/bin',
-          LANG: 'en_US.UTF-8',
-        },
+        env,
       })
     } catch {
       throw new ClaudeError('UNAVAILABLE')
@@ -115,7 +131,8 @@ export function createClaudeAdapter(config) {
       })
     return { result, interrupt: turn.interrupt }
   }
-  return { startTurn }
+  // Explicit diagnostic only. It neither signs in nor authorizes routing.
+  return { startTurn, checkStatus: () => checkClaudeStatus(executable, env, timeoutMs) }
 }
 
 function run(child, prompt, id, cwd, timeoutMs) {
