@@ -607,7 +607,7 @@ If **Review original result** is blocked by messages, choose **Open receipt** to
 
 This option needs an exact match to the original assignment and the last completed turn on an idle thread. It supports new, ordinary tasks on unchanged, clean checkouts. Older runs, uncertain inputs, delegated work, pending requests and turns that require code verification stay on manual recovery. Inspect the conversation and checkout before choosing **Resume**.
 
-Open **Goal token usage** in a task or one of its delegated tasks to see reported tokens for the whole assignment. It includes retries, delegated work and dedicated message turns charged to the same goal. A message attached to another turn adds no separate charge. Expand the section to compare attempts. Missing reports stay unknown, and partial totals can understate usage. Opening the section makes no model request.
+Open **Goal token usage** in **Result evidence**, a task or one of its delegated tasks to see reported tokens for the whole assignment. It includes retries, delegated work and dedicated message turns charged to the same goal. A message attached to another turn adds no separate charge. Expand the section to compare attempts. Choose a linked row to inspect the run, task or message receipt. From a delegated task, **Whole goal** opens its original assignment. Missing reports stay unknown, and partial totals can understate usage. Opening the section makes no model request.
 
 In **Run history**, each new attempt shows its own reported tokens and turn time. Relay marks partial observations and leaves missing figures unknown. A recovered reply retains the original interruption and the time it was recovered.
 

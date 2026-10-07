@@ -182,7 +182,11 @@ test('a preview cannot transfer to a mismatched assignee or ambiguous task', asy
   p.workers.pop()
   p.tasks.push({ ...task })
   await unavailable()
+  await ui.page.getByText('Item unavailable').waitFor()
+  assert.equal(await toggle.count(), 0)
   p.tasks.pop()
+  // The preview unmounted with the ambiguous task. A fresh selection is required.
+  await open()
   for (const status of ['waiting', 'failed']) {
     task.status = status
     await show()

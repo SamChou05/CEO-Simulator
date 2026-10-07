@@ -89,7 +89,10 @@ test('result card compares only the reviewed commits and keeps older checks sepa
     notes: [],
   }
   const show = (update = {}) =>
-    page.evaluate((data) => window.show([data, { kind: 'issue', id: 'review' }]), { ...p, ...update })
+    page.evaluate((data) => window.show([data, { kind: 'issue', id: 'review' }, { projects: [data] }]), {
+      ...p,
+      ...update,
+    })
   const events = () => page.evaluate(() => window.events.splice(0))
   const card = page.getByRole('region', { name: 'Result comparison' })
   const button = (name) => card.getByRole('button', { name, exact: true })
@@ -136,6 +139,85 @@ test('result card compares only the reviewed commits and keeps older checks sepa
     assert.doesNotMatch(await card.innerText(), /Passed before work began/)
   }
   assert.equal(await button('Open task').count(), 0)
+  assert.equal(await card.getByText('Goal token usage').count(), 0)
+
+  await t.test(
+    'review shows whole-goal usage on demand across owners without exposing message text',
+    async () => {
+      const previous = { ...worker, id: 'sam', name: 'Sam', accountId: 'default' }
+      const current = { ...worker, accountId: 'work' }
+      const moved = {
+        ...task,
+        attempts: [
+          { ...prior, worker: previous.id, accountId: previous.accountId },
+          { ...run, accountId: current.accountId },
+        ],
+        checkRuns: [{ ...check, worker: previous.id }],
+      }
+      const peerRun = { worker: current.id, accountId: current.accountId, status: 'completed' }
+      const peer = {
+        id: 'discuss',
+        from: previous.id,
+        to: current.id,
+        at: 41,
+        text: 'Private discussion',
+        kind: 'message',
+        state: 'acted',
+        usageRoot: 'task:' + task.id,
+        attempts: [{ ...peerRun, id: 'peer', turn: 'peer-turn' }],
+      }
+      const data = {
+        workers: [previous, current],
+        tasks: [moved],
+        messages: [
+          peer,
+          {
+            ...peer,
+            id: 'other',
+            usageRoot: 'message:other',
+            attempts: [{ ...peerRun, id: 'outside', turn: 'other-turn', meter: { tokens: 999 } }],
+          },
+        ],
+        usage: { roots: [{ root: peer.usageRoot, total: 3 }], workers: [], waits: [] },
+      }
+      const toggle = page.locator('summary').filter({ hasText: 'Goal token usage' })
+      const usage = card.getByRole('region', { name: 'Goal token usage' })
+      await show(data)
+      assert.equal(await toggle.count(), 1)
+      assert.equal(await card.locator('[aria-label="Goal token usage"]').count(), 0)
+      await toggle.press('Enter')
+      assert.match(await usage.innerText(), /Tokens unknown/)
+      moved.attempts[0].meter = { tokens: 31 }
+      await show(data)
+      assert.match(await usage.innerText(), /31 reported tokens \(partial\)/)
+      moved.attempts[1].meter = { tokens: 18 }
+      peer.attempts[0].meter = { tokens: 5 }
+      await show(data)
+      const text = await usage.innerText()
+      assert.match(text, /54 reported tokens/)
+      assert.doesNotMatch(text, /partial|999|Private discussion/i)
+      const rows = usage.getByRole('listitem')
+      assert.match(await rows.nth(0).innerText(), /Sam.*31 tokens.*Default.*Attempt 1/s)
+      assert.match(await rows.nth(1).innerText(), /Ari.*18 tokens.*Attempt 2/s)
+      assert.ok(await card.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+      assert.ok(await toggle.evaluate((el) => el === document.activeElement))
+      await rows
+        .nth(0)
+        .getByRole('button', { name: /^Open task attempt/ })
+        .press('Enter')
+      await usage.getByRole('button', { name: /^Open message receipt/ }).press('Enter')
+      assert.deepEqual(await events(), [
+        { kind: 'task', id: task.id, tab: 'attempt', source: prior.id, worker: previous.id },
+        { kind: 'message', id: peer.id },
+      ])
+      await toggle.press('Space')
+      await card.locator('[aria-label="Goal token usage"]').waitFor({ state: 'detached' })
+      await show({ ...data, demo: true })
+      assert.equal(await toggle.count(), 0)
+      assert.deepEqual(await events(), [])
+    },
+  )
+
   await show()
   await page.getByLabel('Request changes').fill('Fix the example')
   await page.getByRole('button', { name: 'Send back', exact: true }).press('Enter')

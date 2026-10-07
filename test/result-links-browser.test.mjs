@@ -217,7 +217,6 @@ test('result links require verified origins and navigate exclusively by project 
     [...data, structuredClone(api)],
     [api, web, structuredClone(web)],
     [api, { ...web, workers: [] }],
-    [api, { ...web, tasks: [target, structuredClone(target)] }],
     [api, { ...web, tasks: [{ ...target, worker: 'other' }] }],
     [{ ...api, tasks: [] }, web],
     [{ ...api, tasks: [{ ...api.tasks[0], assignmentVersion: 'changed' }] }, web],
@@ -227,6 +226,10 @@ test('result links require verified origins and navigate exclusively by project 
     await unavailable.waitFor()
     assert.equal(await original.count(), 0)
   }
+  await show([api, { ...web, tasks: [target, structuredClone(target)] }], 1)
+  await page.getByText('Item unavailable').waitFor()
+  assert.equal(await original.count(), 0)
+  assert.equal(await excerpt.count(), 0)
   target.evidence.text += ' edited'
   await show(data, 1)
   await unavailable.waitFor()

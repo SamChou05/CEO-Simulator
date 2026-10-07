@@ -84,8 +84,8 @@ function moveTarget(t: Task, owner?: Worker) {
 
 export function TaskPanel() {
   const { p, snapshot, panel, parentPanel, run, act, open, close, busy } = usePanel()
-  const t = p.tasks.find((x) => x.id === panel.id)
-  const parent = p.tasks.find((x) => x.id === (t ? t.parent : panel.source))
+  const t = unique(p.tasks, panel.id)
+  const parent = unique(p.tasks, t ? t.parent : panel.source)
   const [edit, setEdit] = useState<{ checkedStop?: string } | null>(
     !panel.id || panel.tab === 'edit' ? {} : null,
   )
@@ -171,7 +171,7 @@ export function TaskPanel() {
       x.id !== parent?.worker &&
       (!checkout || (x.cwd || p.cwd) === (checkout.owner?.cwd || p.cwd)),
   )
-  const copy = p.tasks.find((x) => x.id === panel.task)
+  const copy = unique(p.tasks, panel.task)
   const source = t || copy
   const github = t?.github || panel.github
   const draft = panel.reviewDraft

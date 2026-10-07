@@ -1,8 +1,12 @@
 import { useState } from 'react'
 import { ChartNoAxesColumn, ChevronRight } from 'lucide-react'
-import { goalUsage } from '../usage/goalUsage.mjs'
+import { attemptAccount } from '../../server/accounts/routing.mjs'
+import { identifier } from '../../server/attempt-evidence.mjs'
+import { attemptReceipts } from '../deferredAttachments'
+import type { Panel } from '../types'
+import { goalUsage, type GoalUsageRow } from '../usage/goalUsage.mjs'
 import { TokenMix } from '../usage/TokenMix'
-import { displayId, uniqueById } from '../records'
+import { displayId, unique, uniqueById } from '../records'
 import { attemptLabels } from '../usage/taskAccounts'
 import { usePanel } from './context'
 import './GoalUsage.css'
@@ -31,8 +35,21 @@ export function GoalUsage({ taskId }: { taskId: string }) {
   )
 }
 
+// The current task already owns the history. Target only its visible panel,
+// since other task frames can remain mounted below it in the navigation stack.
+function revealAttempt(button: HTMLButtonElement, id: string) {
+  const item = button
+    .closest('.rd-body')
+    ?.querySelector<HTMLElement>('.rd-evidence > article[data-attempt="' + CSS.escape(id) + '"]')
+  const history = item?.closest('details')
+  if (!item || !history) return
+  history.open = true
+  item.focus({ preventScroll: true })
+  item.scrollIntoView({ block: 'start' })
+}
+
 function UsageDetails({ taskId }: { taskId: string }) {
-  const { p, snapshot } = usePanel()
+  const { p, snapshot, open, panel: owner } = usePanel()
   const [limit, setLimit] = useState(5)
   const usage = goalUsage(p, taskId)
   if (!usage)
@@ -40,15 +57,46 @@ function UsageDetails({ taskId }: { taskId: string }) {
   const { root, tokens, partial, confirmed, reported, unconfirmed, ambiguous, starts, rows } = usage
   const rootId = root.slice('task:'.length)
   const tasks = new Map(uniqueById(p.tasks).map((t) => [t.id, t.title]))
+  const current = !p.activityStale && snapshot && unique(snapshot.projects, p.id) === p
+  const receipts = attemptReceipts(p)
+  const messages = new Map(uniqueById(p.messages).map((m) => [m.id, m]))
+  // goalUsage already excludes duplicate Relay attempts and ambiguous records.
+  // A historical message belongs to its recipient, never a task with the same ID.
+  function source({ kind, id, attempt }: GoalUsageRow): Panel | undefined {
+    if (!current || !identifier(id) || !attemptAccount(attempt, receipts.worker(attempt.worker))) return
+    if (kind === 'message') {
+      const message = messages.get(id)
+      if (!message || message.to !== attempt.worker || (message.from && !receipts.worker(message.from)))
+        return
+      return { kind, id }
+    }
+    if (attempt.status !== 'completed' || !attempt.turn) return { kind, id }
+    const run = receipts.confirmed(attempt.id)
+    if (run?.task.id === id && run.attempt === attempt)
+      return { kind, id, tab: 'attempt', source: attempt.id, worker: attempt.worker }
+  }
   const labels = attemptLabels(p.workers, snapshot?.accounts ?? [])
   const short = displayId(rows.map((row) => row.attempt.id))
   return (
     <>
-      {rootId !== taskId && (
-        <p>
-          Whole goal · <bdi>{tasks.get(rootId)}</bdi>
-        </p>
-      )}
+      {rootId !== taskId &&
+        (current && identifier(rootId) ? (
+          <button
+            key={rootId}
+            type="button"
+            className="rd-link"
+            onClick={() => open({ kind: 'task', id: rootId })}
+          >
+            <span>
+              Whole goal · <bdi>{tasks.get(rootId)}</bdi>
+            </span>
+            <ChevronRight size={13} aria-hidden />
+          </button>
+        ) : (
+          <p>
+            Whole goal · <bdi>{tasks.get(rootId)}</bdi>
+          </p>
+        ))}
       <strong>{reading(tokens, partial, true)}</strong>
       <p className="rd-muted">
         Includes retries, delegated work and linked message turns for this goal. Only confirmed turns with
@@ -81,16 +129,52 @@ function UsageDetails({ taskId }: { taskId: string }) {
           {rows.slice(0, limit).map((row) => {
             const { kind, id, number, attempt, confirmed, tokens, partial } = row
             const { agent, account } = labels(row)
-            return (
-              <li key={attempt.id}>
-                <div className="rd-inline rd-wrap rd-space">
+            const panel = source(row)
+            const local = owner.kind === 'task' && kind === 'task' && id === owner.id
+            const label = local
+              ? 'Show in Run history'
+              : kind === 'message'
+                ? 'Open message receipt'
+                : panel?.tab
+                  ? 'Open task attempt'
+                  : 'Open task'
+            const content = (
+              <span className="rd-fill">
+                <span className="rd-inline rd-wrap rd-space">
                   <bdi>{agent}</bdi>
                   <strong>{confirmed ? reading(tokens, partial) : 'Unconfirmed'}</strong>
-                </div>
+                </span>
                 <span className="rd-muted">
                   <bdi>{account}</bdi> · {kind === 'task' ? <bdi>{tasks.get(id)}</bdi> : 'Message'} · Attempt{' '}
                   {number} · <bdi>#{short(attempt.id)}</bdi>
                 </span>
+              </span>
+            )
+            return (
+              <li
+                key={JSON.stringify([
+                  kind,
+                  id,
+                  attempt.id,
+                  attempt.worker,
+                  attempt.accountId,
+                  attempt.turn,
+                  panel?.tab,
+                ])}
+              >
+                {panel ? (
+                  <button
+                    type="button"
+                    title={label}
+                    onClick={(e) => (local ? revealAttempt(e.currentTarget, attempt.id) : open(panel))}
+                  >
+                    <span className="goal-usage-action">{label}</span>
+                    {content}
+                    <ChevronRight size={14} aria-hidden />
+                  </button>
+                ) : (
+                  content
+                )}
               </li>
             )
           })}
