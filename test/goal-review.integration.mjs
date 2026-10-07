@@ -11,6 +11,7 @@ import test from 'node:test'
 import { Coordinator } from '../server/coordinator.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
 import { isolated, tool, until } from './helpers/codex-loopback.mjs'
+import { goalUsage } from '../src/usage/goalUsage.mjs'
 import { activeMarker, providerGroup } from './helpers/context-groups.mjs'
 
 const goal = 'Show the approved retention period in the settings banner'
@@ -385,6 +386,17 @@ test(
         saved.usage.workers['worker:' + id].meter,
         calls.reduce((a, b) => a + b, 0),
       )
+    }
+    // Open the same aggregate from the lead and either delegate, using
+    // the public project snapshot after the review and the cold restart.
+    const view = relay.snapshot().projects[0]
+    for (const taskId of [goalId, ...delegated]) {
+      const usage = goalUsage(view, taskId)
+      assert.equal(usage.root, 'task:' + goalId)
+      assert.equal(usage.starts, expectedStarts)
+      assert.equal(usage.reported, expectedStarts)
+      assert.equal(usage.partial, false)
+      checkUsage(usage, requests.length)
     }
     const metrics = {
       elapsedMs: Math.round(performance.now() - begin),

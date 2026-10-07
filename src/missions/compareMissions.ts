@@ -1,9 +1,8 @@
-import { attemptAccount } from '../../server/accounts/routing.mjs'
-import { identifier } from '../../server/attempt-evidence.mjs'
+import { attemptConflicts } from '../usage/attemptIdentities.mjs'
 import { githubRef } from '../../server/github/ref.mjs'
 import { validateMissionSource } from '../../server/github/mission-source.mjs'
 import { blocksWorker } from '../model'
-import type { Attempt, Task, Worker } from '../types'
+import type { Task, Worker } from '../types'
 import { uniqueById } from './missionChoices'
 import { stageStatus } from './missionReportDetails'
 import { layers, stageLimit, type Mission, type MissionProject } from './plan'
@@ -37,48 +36,14 @@ function lastCheck(task: Task) {
 // A charged start may have no acknowledgement. Count only recorded turns
 // on the stage tasks, excluding delegates, deliveries and ambiguous attempts.
 function confirmedTurns(p: MissionProject, workers: Map<string, Worker>) {
-  const ids = new Map<string, number>()
-  const turns = new Map<string, Attempt>()
-  const collisions = new Map<string, Attempt[]>()
-  for (const record of [...p.tasks, ...p.messages]) {
-    for (const a of record.attempts ?? []) {
-      if (!a) continue
-      ids.set(a.id, (ids.get(a.id) ?? 0) + 1)
-      if (!text(a.turn)) continue
-      const first = turns.get(a.turn)
-      if (!first) turns.set(a.turn, a)
-      else {
-        const group = collisions.get(a.turn)
-        if (group) group.push(a)
-        else collisions.set(a.turn, [first, a])
-      }
-    }
-  }
-  // Native IDs are account-local. Only relax a collision when every
-  // recorded attempt (including messages) proves a different account.
-  for (const [turn, group] of collisions) {
-    const accounts = new Set<string>()
-    for (const a of group) {
-      const account = attemptAccount(a, workers.get(a.worker))
-      if (
-        !account ||
-        accounts.has(account) ||
-        ![turn, a.id, a.worker].every(identifier) ||
-        ids.get(a.id) !== 1
-      ) {
-        turns.delete(turn)
-        break
-      }
-      accounts.add(account)
-    }
-  }
+  const conflict = attemptConflicts(p.tasks, p.messages, workers)
   return (tasks: Task[]) => {
     if (p.demo) return
     let n = 0
     for (const task of tasks) {
       for (const a of task.attempts ?? []) {
         if (!text(a?.turn)) continue
-        if (!text(a.id) || ids.get(a.id) !== 1 || !turns.has(a.turn)) return
+        if (conflict(a)) return
         n++
       }
     }
