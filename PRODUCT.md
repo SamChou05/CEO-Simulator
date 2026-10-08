@@ -99,7 +99,21 @@ Run `node test/lookup-pilot.mjs` for a [separate offline experiment](test/lookup
 
 A phrase such as “rotate signing keys” can match both production and staging. In 12 of 14 exact searches a newer, differently scoped entry came first. The target was present in all 14. Short queries naming the scope found nine targets first with stemming. Full scoped questions found none. All methods returned nothing for the 14 unanswered queries. In an additional control, every fallback matched “sign Linux releases” to instructions to sign Windows releases and archive Linux builds.
 
-Keep production lookup unchanged. Next compare concise scoped queries with pinned decisions on unseen tasks. Require a correct result, explicit uncertainty when the scope is unclear, and fewer total requests or measured tokens before adopting a more complex lookup. Never infer authority from ranking.
+The [scoped decision trial](test/context-pin.integration.mjs) compares literal lookup with one explicit selection of a required revision. Run `node --test test/context-pin.integration.mjs` to repeat it with a local scripted endpoint. Two warehouses have different carton limits under the same decision title. The developer corrected the North limit before restarting Relay. Both versions fall outside the ten recent decisions. The builder must apply the exact North decision and use a count obtained from Stock.
+
+One local run measured the following totals across both workers. Full request bytes include input and tool schemas. Randomized counts and request metadata can change the sizes.
+
+| How the builder got the rule | Developer selections | Provider requests | Input + schema bytes | Full request bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Scoped lookup | 0 | 6 | 159,547 | 300,403 |
+| Scoped pin | 1 | 5 | 134,075 | 251,333 |
+| One missed lookup, then a scoped lookup | 0 | 7 | 185,708 | 350,040 |
+| Ambiguous lookup, then one clarification | 0 | 7 | 187,191 | 351,523 |
+| Ambiguous title with the North version selected | 1 | 5 | 133,971 | 251,351 |
+
+Each completed case used revision 2, asked Stock once, returned the correct carton count and recorded three starts. The ambiguous pin supplies the scope up front. With the North rule withdrawn before dispatch, the pinned task stopped for review with zero requests. The lookup path reached a question after two requests. Neither supplied an answer from the other warehouse. This tests delivery and accounting with scripted choices. Human time, model judgment and actual token savings remain unmeasured.
+
+Keep production lookup unchanged. Require a correct result, explicit uncertainty when the scope is unclear, and fewer total requests or measured tokens before adopting a more complex lookup. Never infer authority from ranking.
 
 ## Efficiency per correct result
 

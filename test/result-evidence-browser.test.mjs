@@ -205,9 +205,28 @@ test('result card compares only the reviewed commits and keeps older checks sepa
         .nth(0)
         .getByRole('button', { name: /^Open task attempt/ })
         .press('Enter')
+      await rows
+        .nth(1)
+        .getByRole('button', { name: /^Open task attempt/ })
+        .press('Enter')
       await usage.getByRole('button', { name: /^Open message receipt/ }).press('Enter')
       assert.deepEqual(await events(), [
-        { kind: 'task', id: task.id, tab: 'attempt', source: prior.id, worker: previous.id },
+        {
+          kind: 'task',
+          id: task.id,
+          tab: 'attempt',
+          source: prior.id,
+          worker: previous.id,
+          expectedRun: { turn: prior.turn, accountId: previous.accountId },
+        },
+        {
+          kind: 'task',
+          id: task.id,
+          tab: 'attempt',
+          source: run.id,
+          worker: current.id,
+          expectedRun: { turn: run.turn, accountId: current.accountId },
+        },
         { kind: 'message', id: peer.id },
       ])
       await toggle.press('Space')

@@ -63,7 +63,8 @@ function UsageDetails({ taskId }: { taskId: string }) {
   // goalUsage already excludes duplicate Relay attempts and ambiguous records.
   // A historical message belongs to its recipient, never a task with the same ID.
   function source({ kind, id, attempt }: GoalUsageRow): Panel | undefined {
-    if (!current || !identifier(id) || !attemptAccount(attempt, receipts.worker(attempt.worker))) return
+    const accountId = attemptAccount(attempt, receipts.worker(attempt.worker))
+    if (!current || !identifier(id) || !accountId) return
     if (kind === 'message') {
       const message = messages.get(id)
       if (!message || message.to !== attempt.worker || (message.from && !receipts.worker(message.from)))
@@ -73,7 +74,14 @@ function UsageDetails({ taskId }: { taskId: string }) {
     if (attempt.status !== 'completed' || !attempt.turn) return { kind, id }
     const run = receipts.confirmed(attempt.id)
     if (run?.task.id === id && run.attempt === attempt)
-      return { kind, id, tab: 'attempt', source: attempt.id, worker: attempt.worker }
+      return {
+        kind,
+        id,
+        tab: 'attempt',
+        source: attempt.id,
+        worker: attempt.worker,
+        expectedRun: { turn: attempt.turn, accountId },
+      }
   }
   const labels = attemptLabels(p.workers, snapshot?.accounts ?? [])
   const short = displayId(rows.map((row) => row.attempt.id))

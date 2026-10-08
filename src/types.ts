@@ -406,6 +406,7 @@ export type Snapshot = {
   projects: Project[]
 }
 export type Panel = {
+  decisionPin?: DecisionRef & { project: string }
   compareMove?: { project: string; worker: string; owner: string; assignment: string; revision: number }
   importThread?: { id: string; cwd: string; accountId?: string }
   replyFork?: {
@@ -448,6 +449,7 @@ export type Panel = {
   id?: string
   worker?: string
   source?: string
+  expectedRun?: { turn: string; accountId: string }
   expectedParentAttempt?: string
   tab?: string
   target?: string

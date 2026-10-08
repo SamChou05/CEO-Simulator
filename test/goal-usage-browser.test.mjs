@@ -209,7 +209,14 @@ test('goal usage opens exact sources and focuses local attempts without stacking
   await first.press('Enter')
   const destinations = await events()
   assert.deepEqual(destinations, [
-    { kind: 'task', id: root.id, tab: 'attempt', source: original.id, worker: original.worker },
+    {
+      kind: 'task',
+      id: root.id,
+      tab: 'attempt',
+      source: original.id,
+      worker: original.worker,
+      expectedRun: { turn: original.turn, accountId: 'default' },
+    },
   ])
   await page.evaluate(([p, panel]) => window.show([p, panel, { projects: [p] }]), [p, destinations[0]])
   assert.equal(await focused.getAttribute('data-attempt'), original.id)
@@ -238,4 +245,76 @@ test('goal usage opens exact sources and focuses local attempts without stacking
   await page.locator('summary').filter({ hasText: 'Run history' }).press('Enter')
   assert.ok(await page.locator('[data-attempt="peer"]').isVisible())
   assert.deepEqual(await events(), [])
+})
+
+test('a linked goal attempt cannot follow a replacement turn, account or worker', async (t) => {
+  const ui = await setup(t)
+  if (!ui) return
+  const { page, p, root, show, toggle, usage } = ui
+  const first = root.attempts[0]
+  await show()
+  await toggle.press('Enter')
+  await usage.getByRole('button', { name: /^Open task attempt/ }).press('Enter')
+  const [link] = await page.evaluate(() => window.events.splice(0))
+  const visit = (data) =>
+    page.evaluate(([p, panel]) => window.show([p, panel, { projects: [p] }]), [data, link])
+  const focused = page.locator('[data-attempt]:focus')
+  for (const change of [{ turn: 'replacement' }, { accountId: 'studio' }, { worker: 'editor' }]) {
+    await show()
+    await visit(p)
+    assert.equal(await focused.getAttribute('data-attempt'), first.id)
+    const next = structuredClone(p)
+    Object.assign(next.tasks[0].attempts[0], change)
+    // The new account is internally consistent, even with the same native turn.
+    if (change.accountId) next.workers[0].accountId = change.accountId
+    await visit(next)
+    assert.equal(await focused.count(), 0)
+    assert.equal(await page.locator('[data-attempt="first"]').isVisible(), false)
+    assert.match(await page.getByRole('alert').innerText(), /linked attempt is unavailable/)
+    // A destination already stale when opened must stay closed, too.
+    await show()
+    await visit(next)
+    assert.equal(await page.locator('[data-attempt="first"]').isVisible(), false)
+  }
+  assert.deepEqual(await page.evaluate(() => window.events), [])
+})
+
+test('local Run history keeps focus through start and metering but drops it on identity change', async (t) => {
+  const ui = await setup(t)
+  if (!ui) return
+  const { page, p, child, show, toggle, usage } = ui
+  const a = child.attempts[0]
+  delete a.turn
+  delete a.endedAt
+  a.status = 'working'
+  await show()
+  await toggle.press('Enter')
+  const jump = usage.getByRole('button', { name: /^Show in Run history/ })
+  const focused = page.locator('[data-attempt]:focus')
+  await jump.press('Enter')
+  for (const update of [
+    { turn: 'accepted' },
+    { status: 'completed', endedAt: 45 },
+    { accountId: 'default', meter: { tokens: 21 } },
+    { turn: undefined },
+    { turn: 'accepted' },
+  ]) {
+    Object.assign(a, update)
+    await show()
+    assert.equal(await focused.getAttribute('data-attempt'), a.id)
+  }
+  for (const replacement of [{ turn: 'different' }, { worker: 'lead' }, { accountId: 'studio' }]) {
+    await jump.press('Enter')
+    assert.equal(await focused.getAttribute('data-attempt'), a.id)
+    if (replacement.turn) {
+      delete a.turn
+      await show()
+      assert.equal(await focused.getAttribute('data-attempt'), a.id)
+    }
+    Object.assign(a, replacement)
+    if (replacement.accountId) p.workers[0].accountId = replacement.accountId
+    await show()
+    assert.equal(await focused.count(), 0)
+  }
+  assert.deepEqual(await page.evaluate(() => window.events), [])
 })
