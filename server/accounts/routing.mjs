@@ -36,26 +36,47 @@ export function belongsTo(client, thread, id) {
   }
 }
 
-// Use the same account decoder for admission and the read-only preview.
-// A new agent has no native thread to verify until the first binding.
-export function threadAccountMismatch(client, worker) {
-  return !!worker?.codex && !belongsTo(client, worker.codex, accountId(worker))
-}
-
-export function transport(client, worker) {
+// A saved worker predating provider support belongs to Codex. A bare
+// account selection for a new worker can still inspect either catalog.
+// Null means conflicting ownership, distinct from a removed connection.
+function resolve(client, worker) {
   const id = accountId(worker)
-  if (threadAccountMismatch(client, worker)) return disconnected
-  if (!client.forAccount) return id === 'default' ? client : disconnected
+  if (worker?.codex && !belongsTo(client, worker.codex, id)) return null
+  let target
   try {
-    return client.forAccount(id)
+    target = client.forAccount ? client.forAccount(id) : id === 'default' ? client : undefined
   } catch {
     return disconnected
   }
+  if (!target) return disconnected
+  return conflicts(worker, target.provider) ? null : target
+}
+
+function conflicts(worker, actual = 'codex') {
+  if (!worker || (worker.id === undefined && worker.codex === undefined && worker.provider === undefined))
+    return false
+  const { provider = 'codex' } = worker
+  return (provider !== 'codex' && provider !== 'claude') || provider !== actual
+}
+
+// Notification handling and snapshots need only routing metadata. Avoid
+// allocating a transport for every packet and every worker in the snapshot.
+export function threadAccountMismatch(client, worker) {
+  if (!client.providerOf) return resolve(client, worker) === null
+  const id = accountId(worker)
+  if (worker?.codex && !belongsTo(client, worker.codex, id)) return true
+  const actual = client.providerOf(id)
+  return actual !== undefined && conflicts(worker, actual)
+}
+
+export function transport(client, worker) {
+  return resolve(client, worker) ?? disconnected
 }
 
 export function catalogFor(client, worker) {
   const scoped = transport(client, worker)
   const catalog = { models: scoped.models, defaultModel: scoped.accountDefault }
+  if (scoped.provider === 'claude') catalog.provider = 'claude'
   if (worker && accountId(worker) !== 'default') catalog.accountId = accountId(worker)
   if (!worker && client.accounts) catalog.accounts = client.accounts()
   return catalog

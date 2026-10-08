@@ -1,3 +1,9 @@
+import {
+  authorizeTextTask,
+  authorizedTextTask,
+  prepareClaudeTurn,
+  textOnly,
+} from './providers/claude/dispatch.mjs'
 import { teamSignals } from './team-signals.mjs'
 import { ThreadActivity } from './thread-activity.mjs'
 import { handleCodexEvent } from './codex-events.mjs'
@@ -390,6 +396,20 @@ export class Coordinator {
       }
       if (stale.length) this.observe(p)
       for (const w of workers) {
+        if (w.provider === 'claude') {
+          for (const t of p.tasks) {
+            if (t.worker !== w.id || !['queued', 'waiting'].includes(t.status)) continue
+            t.status = 'interrupted'
+            this.activity(
+              p,
+              w.id,
+              'task',
+              'Claude Code assignment held after disconnect or restart',
+              t.id,
+              'Check previous work before creating a new text assignment. No turn was started for this queued task.',
+            )
+          }
+        }
         // If a sender stopped before its question was submitted, keep a
         // single recovery decision on the sender, regardless of worker order.
         const reserved =
@@ -534,6 +554,7 @@ export class Coordinator {
         'The GitHub task recipient changed. Review the agent and checkout before assigning.',
       )
     const t = newTask(p, w, a, repair)
+    if (w.provider === 'claude') authorizeTextTask(this, p, w, t, request)
     writeAssignment(this, p, a, t, undefined, request)
     this.pump(p)
     return t.id
@@ -541,6 +562,10 @@ export class Coordinator {
   post(p, a, from, createdByUser = false, ticket) {
     if (a.key && p.messages.some((m) => m.id === a.key)) return a.key
     const to = this.pick(p, a.to)
+    check(
+      to.provider !== 'claude' && !(from && p.workers.some((x) => x.id === from && x.provider === 'claude')),
+      textOnly,
+    )
     check(to.id !== from, 'Choose another thread')
     const text = required(a.text)
     const kind = check(['message', 'question', 'handoff'].includes(a.kind) && a.kind, 'Invalid message type')
@@ -676,6 +701,7 @@ export class Coordinator {
       const activeDelivery = w.run?.delivery
       if (activeDelivery && p.messages.some((m) => m.id === activeDelivery && m.missionQuestion)) continue
       const m = nextDelivery(p, w.id, { steerOnly: !!w.run })
+      if (w.provider === 'claude' && (w.run || m || p.demo)) continue
       if (w.run) {
         // A reply resumes its own assignment. Never steer it into another
         // task that took the slot while the original assignment was waiting.
@@ -692,6 +718,7 @@ export class Coordinator {
       const head = dispatchHead(p, w, m, this.readyForTurn(p, w))
       if (!head) continue
       const { task: t, delivery, issue } = head
+      if (w.provider === 'claude' && !authorizedTextTask(this, w, t)) continue
       if (issue) {
         if (issue.kind === 'overlap') t.status = 'blocked'
         const i = { id: id(), worker: w.id, task: t.id, at: Date.now(), ...issue }
@@ -740,7 +767,65 @@ export class Coordinator {
     else this.observe(p)
     this.pump(p)
   }
+  prepareCodexTurn(p, w, r, t, attempt, text, settings, policy) {
+    // Freeze the eligible set after binding and checkout checks. Only
+    // a regular assignment consumes a pending queue choice.
+    const queued = t && !r.planning ? deferredFor(p, w.id, t) : []
+    const choice = dispatchChoice(t, w, attempt)
+    const { deferred, skippedDeferred } = selectDeferred(queued, choice)
+    // Bind the role and recipients before awaiting turn/start. Promoting a
+    // subtask's owner cannot grant a fresh delegation allowance.
+    if (t && !t.parent && w.lead && !r.planning) {
+      r.leadGrant = true
+      rememberDelegationScope(p, r)
+    }
+    const version = this.contextVersions.get(w)
+    const { instructions, hint } = briefLayoutForTurn(
+      p,
+      w,
+      t,
+      this.context(p, w, t, deferred, { teamBrief: true }),
+      version,
+      this.briefLayouts.get(w),
+    )
+    const { instructions: extra, signature } = assignmentLayoutForTurn(
+      instructions,
+      this.assignmentLayouts.get(w),
+    )
+    // Keep references out of developer instructions, chat and peer receipts.
+    // Validate all channels before reserving deliveries or charging usage.
+    const { additionalContext, delegatedReports, inputReports, confirmReports } = prepareTurn(
+      p,
+      w,
+      t,
+      deferred,
+      extra,
+      version,
+    )
+    const params = {
+      threadId: w.codex,
+      input: input(text),
+      clientUserMessageId: r.key,
+      cwd: checkout(p, w),
+      ...settings,
+      ...policy,
+      additionalContext,
+    }
+    return {
+      params,
+      deferred,
+      skippedDeferred,
+      version,
+      hint,
+      signature,
+      delegatedReports,
+      inputReports,
+      confirmReports,
+    }
+  }
   async start(p, w, t, m) {
+    const claude = w.provider === 'claude'
+    if (claude && (m || !authorizedTextTask(this, w, t))) return
     const messages = deliveryBatch(p, m)
     const r = (w.run = { key: id(), task: t?.id, delivery: m?.id })
     if (t?.planOnly) r.planning = true
@@ -774,7 +859,7 @@ export class Coordinator {
       await this.bind(p, w)
       if (w.run !== r) return
       if (blocked()) return this.deferStart(p, w, t, messages)
-      const before = await this.observeCheckout(cwd)
+      const before = claude ? undefined : await this.observeCheckout(cwd)
       if (w.run !== r) return
       if (proof?.moveCommit) {
         // Thread binding may yield. A replacement checkout can have the
@@ -826,12 +911,12 @@ export class Coordinator {
       // Activity can start during checkout checks, including on a cached thread.
       this.threadActivity.check(w.codex)
       check(!r.planning || w.lead, 'The project lead changed. Reassign this plan to the current lead.')
-      const policy = this.planning.forTurn(w.codex, t)
+      const policy = claude ? undefined : this.planning.forTurn(w.codex, t)
       // A profile or its capabilities may have changed during checkout
       // inspection. Bind the final policy result to this attempt and RPC.
       const { settings, hold } = resolveTurnPlan(p, w, this.modelCatalog())
       if (hold) return this.deferStart(p, w, t, messages)
-      const turnCwd = checkout(p, w)
+      const textTurn = claude && prepareClaudeTurn(this, p, w, t, settings)
       // The last child may have finished during checkout verification.
       if (m?.resume && !t.checkAfterDelegation) includeReadyReports(p, t, m)
       const attempt = recordAttempt(p, w, r, t || m, before, proof?.verified)
@@ -850,40 +935,17 @@ export class Coordinator {
         attempt.goal = Object.freeze({ ...w.goal })
         r.goal = attempt.goal
       }
-      // Freeze the eligible set after binding and checkout checks. Only
-      // a regular assignment consumes a pending queue choice.
-      const queued = t && !r.planning ? deferredFor(p, w.id, t) : []
-      const choice = dispatchChoice(t, w, attempt)
-      const { deferred, skippedDeferred } = selectDeferred(queued, choice)
-      // Bind the role and recipients before awaiting turn/start. Promoting a
-      // subtask's owner cannot grant a fresh delegation allowance.
-      if (t && !t.parent && w.lead && !r.planning) {
-        r.leadGrant = true
-        rememberDelegationScope(p, r)
-      }
-      const version = this.contextVersions.get(w)
-      const { instructions, hint } = briefLayoutForTurn(
-        p,
-        w,
-        t,
-        this.context(p, w, t, deferred, { teamBrief: true }),
-        version,
-        this.briefLayouts.get(w),
-      )
-      const { instructions: extra, signature } = assignmentLayoutForTurn(
-        instructions,
-        this.assignmentLayouts.get(w),
-      )
-      // Keep references out of developer instructions, chat and peer receipts.
-      // Validate all channels before reserving deliveries or charging usage.
-      const { additionalContext, delegatedReports, inputReports, confirmReports } = prepareTurn(
-        p,
-        w,
-        t,
+      const {
+        params,
         deferred,
-        extra,
+        skippedDeferred,
         version,
-      )
+        hint,
+        signature,
+        delegatedReports,
+        inputReports,
+        confirmReports,
+      } = textTurn || this.prepareCodexTurn(p, w, r, t, attempt, text, settings, policy)
       attempt.brief = briefReceipt(p)
       delete r.reservingQuestion
       saveDispatch(this, p, w, { fresh, attempt, deferred, skippedDeferred })
@@ -894,15 +956,7 @@ export class Coordinator {
       this.briefLayouts.delete(w)
       const threadId = w.codex
       const lead = !!w.lead
-      const { turn } = await this.transport(w).rpc('turn/start', {
-        threadId,
-        input: input(text),
-        clientUserMessageId: r.key,
-        cwd: turnCwd,
-        ...settings,
-        ...policy,
-        additionalContext,
-      })
+      const { turn } = await this.transport(w).rpc('turn/start', params)
       if (w.run !== r) return
       check(turn?.id, 'Codex did not confirm the turn.')
       if (
@@ -914,12 +968,12 @@ export class Coordinator {
         !!w.lead === lead &&
         (t.parent || r.leadGrant)
       ) {
-        const confirmed = confirmedBriefLayout(hint, additionalContext)
+        const confirmed = confirmedBriefLayout(hint, params.additionalContext)
         if (confirmed) this.briefLayouts.set(w, confirmed)
       }
       if (signature) this.assignmentLayouts.set(w, signature)
       else this.assignmentLayouts.delete(w)
-      this.planning.accepted(w.codex, t, policy)
+      if (!claude) this.planning.accepted(w.codex, t, policy)
       r.turn = turn.id
       attempt.turn = turn.id
       // Bind the original selection only once Codex confirms this turn.
@@ -942,7 +996,8 @@ export class Coordinator {
           ref: t.id,
           startedAttempt: r.key,
         })
-      if (!w.imported) this.client.rpc('thread/name/set', { threadId: w.codex, name: w.name }).catch(() => {})
+      if (!claude && !w.imported)
+        this.client.rpc('thread/name/set', { threadId: w.codex, name: w.name }).catch(() => {})
       if (r.planning) guardPlanning(this, p, w, pending)
       for (const packet of pending) this.route(packet)
       this.pump(p)
@@ -968,6 +1023,7 @@ export class Coordinator {
     this.observe(p, ...receipts)
   }
   async steer(p, w, text, m, action) {
+    check(w.provider !== 'claude', textOnly)
     const r = w.run
     check(!r?.planningFailure, r?.planningFailure)
     check(
@@ -1002,7 +1058,7 @@ export class Coordinator {
   find(remote) {
     for (const p of this.projects) {
       const w = p.workers.find((w) => remote && w.codex === remote)
-      if (w && belongsTo(this.client, remote, accountId(w))) return { p, w }
+      if (w && !threadAccountMismatch(this.client, w)) return { p, w }
     }
     return {}
   }
@@ -1010,6 +1066,7 @@ export class Coordinator {
     return availableSlots(p, this.preparing.get(p)?.size || 0)
   }
   agent(p, w, tool, a, request, ticket) {
+    check(w.provider !== 'claude', textOnly)
     check(!Object.hasOwn(a ?? {}, 'specialistFor'), 'Only a developer can approve a proposed specialist.')
     check(!w.run?.stop, 'This turn is stopping.')
     const planning = w.run?.planning
@@ -1220,7 +1277,7 @@ export class Coordinator {
     usageEnded(p, w)
     const t = r.task && task(p, r.task)
     const attempt = attemptOf(p, r)
-    if (attempt) {
+    if (attempt && w.provider !== 'claude') {
       const observed = this.observeCheckout(attempt.cwd)
       const after = observed instanceof Promise ? await observed : observed
       if (w.run !== r) return
@@ -1260,7 +1317,7 @@ export class Coordinator {
         turn.error?.message || 'Turn stopped before completion.',
         turn.status === 'failed' ? 'failed' : 'interrupted',
       )
-    if (r.planning && !r.stop) {
+    if (w.provider !== 'claude' && r.planning && !r.stop) {
       try {
         check(r.finalAnswer, 'The lead did not return a final answer.')
         t.proposal = parseProposal(p, t, r.key, r.output)
@@ -1269,9 +1326,8 @@ export class Coordinator {
         return this.fail(p, w, 'Could not prepare the mission. ' + err.message)
       }
     }
-    const { result: report, command } = w.imported
-      ? splitImportedResult(r.output, r.key)
-      : { result: r.output }
+    const { result: report, command } =
+      w.provider !== 'claude' && w.imported ? splitImportedResult(r.output, r.key) : { result: r.output }
     // Do not begin a new imported command after a stop request or an
     // unanswered dismissal, even if the turn itself completed.
     if (command && !stopped && !r.planning && !attempt?.dismissedQuestion) {
@@ -1374,6 +1430,7 @@ export class Coordinator {
       // Keep ambiguous prose in the specialist's conversation. Explicit
       // replies have already been routed by ID. Escalate any unanswered ones.
       if (
+        w.provider !== 'claude' &&
         !stopped &&
         m?.kind === 'question' &&
         m.to === w.id &&
@@ -1590,6 +1647,8 @@ export class Coordinator {
     const t = task(p, a.id)
     const w = owner(p, t.worker)
     const next = a.worker && this.pick(p, a.worker)
+    if (w.provider === 'claude' || next?.provider === 'claude')
+      check(['cancel', 'interrupt'].includes(a.type), textOnly)
     if (next && t.evidence?.kind === 'reply') check(next.id === a.worker, 'Choose an active recipient by ID.')
     checkAssignmentVersion(t, a)
     checkResultUpdate(t, next, a)

@@ -72,7 +72,10 @@ export function sendUpdate(coordinator, p, a, op) {
     const matches = p.workers.filter((w) => w.id === row.id)
     const [worker] = matches
     check(
-      matches.length === 1 && !worker.archived && !coordinator.archiving.has(worker),
+      matches.length === 1 &&
+        worker.provider !== 'claude' &&
+        !worker.archived &&
+        !coordinator.archiving.has(worker),
       label + ' is unavailable. Choose an active teammate.',
     )
     check(

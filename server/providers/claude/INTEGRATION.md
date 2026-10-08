@@ -3,10 +3,19 @@
 The adapter invokes the local Claude Code executable directly. [Adapted T3 Code sources and license](NOTICE.md) ship in this directory. No T3 Code installation, runtime, service, account or proxy is required. The adapter is available for isolated tests. Relay does not offer it in the account picker or route live tasks to it. Importing the module starts no process. Run the isolated fixture from the repository root with Node 22.13+ on macOS or Linux.
 
 ```sh
-node --test test/provider-claude.test.mjs
+node --test test/provider-claude.test.mjs test/claude-*.test.mjs
 ```
 
 The fixture launches a temporary Node executable with real stdin, stdout, stderr and signals. It needs no Claude installation, network or account. It checks the invocation and parser against synthetic events. Native testing was limited to version and help output in an empty temporary home.
+
+## Offline coordinator trial
+
+The [mixed account trial](../../../test/claude-coordinator.test.mjs) injects a [Claude client](client.mjs) into the account pool alongside a simulated Default Codex client. Both workers run through the real queue and SQLite store. The production launcher still creates only Codex connections. There is no environment variable or user setting to enable the prototype.
+
+- One trusted host supplies a fresh private home and a separate empty, private directory outside Git for each client. The host fixes a full model ID and Medium or High effort. The prototype requires the project effort policy to be off. Requested settings are recorded on the attempt. Applied settings and provider token counts remain unknown in Relay.
+- Only a newly registered worker on this connection can receive a new, direct text task. Its prompt contains role instructions, the assignment, the current brief and required decision revisions. Subsequent assignments resume that worker’s native session. Other workers’ chat, arbitrary findings and CLI transcript identifiers stay out of the prompt.
+- A local start counts once. [Reply and interruption tests](../../../test/claude-boundary.test.mjs) verify that command-shaped replies stay text and that permission failures and interrupted invocations retire the session. Reviews can accept a result. Revisions, steering, tools, file access, handoffs, dependencies and delegation are unsupported.
+- On [disconnect or restart](../../../test/claude-restart.test.mjs), outstanding work requires inspection. A saved worker cannot reuse a replacement account or silently start elsewhere. Only local handles are persisted. A future production connection needs verified account identity and a safe, explicit way to reattach the native conversation.
 
 ## Interface
 

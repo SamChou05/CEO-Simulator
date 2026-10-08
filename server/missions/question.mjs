@@ -36,6 +36,7 @@ export function askMission(c, p, a) {
     typeof a.to === 'string' &&
       a.to.trim() &&
       recipients.length === 1 &&
+      worker.provider !== 'claude' &&
       !worker.archived &&
       !c.archiving.has(worker) &&
       a.expectedOwner === missionVersion(p, worker, c.modelCatalog()),

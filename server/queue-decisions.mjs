@@ -102,6 +102,13 @@ export function dismissRetry(c, live, a) {
 }
 
 export function resolveQueueIssue(c, live, w, issue, a, answer) {
+  if (w.provider === 'claude') {
+    check(
+      (issue.kind === 'review' && !a.revise && answer === 'Accept result') ||
+        (issue.kind !== 'review' && answer === 'Dismiss'),
+      'Claude Code cannot resume this attempt. Review the result and start a new text assignment.',
+    )
+  }
   writeQueue(c, live, a, (p, log, onCommit) => {
     const i = issue.kind === 'exchange' ? issue : p.issues.find((row) => row.id === issue.id)
     const t = i.task && task(p, i.task)

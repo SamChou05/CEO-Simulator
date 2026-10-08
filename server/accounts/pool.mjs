@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
+import { isAbsolute } from 'node:path'
+import { claudeEvent } from '../providers/claude/events.mjs'
 import { accountPattern } from './routing.mjs'
 
 const threadId = /^[a-zA-Z0-9_.:-]{1,256}$/
@@ -26,6 +28,47 @@ function decode(id) {
   // Node's decoder also accepts noncanonical encodings and trailing garbage.
   if (qualify(account, native) !== id) throw invalidThread()
   return { account, native }
+}
+
+// Trusted dispatcher only. Project the public fields explicitly so native
+// session identifiers and home paths never become part of the binding.
+function claudeBinding(entry) {
+  const client = profile(entry)
+  if (!client.online || client.signedIn !== true) return
+  try {
+    const binding = client.claudeBinding?.()
+    if (
+      !binding ||
+      binding.status !== 'signed-in' ||
+      !isAbsolute(binding.cwd) ||
+      typeof binding.busy !== 'boolean' ||
+      typeof binding.retired !== 'boolean'
+    )
+      return
+    const { cwd, model, effort, threadId, status, version, busy, retired } = binding
+    if (
+      typeof model !== 'string' ||
+      !model ||
+      typeof effort !== 'string' ||
+      !effort ||
+      typeof version !== 'string' ||
+      !version
+    )
+      return
+    return {
+      accountId: entry.id,
+      cwd,
+      model,
+      effort,
+      threadId: threadId === null ? null : qualify(entry.id, threadId),
+      status,
+      version,
+      busy,
+      retired,
+    }
+  } catch {
+    return
+  }
 }
 
 function requestKey(entry, id) {
@@ -108,11 +151,18 @@ export class CodexPool extends EventEmitter {
   constructor(accounts) {
     super()
     const clients = new Set()
-    for (const { id, name, client } of accounts) {
+    for (const { id, name, client, provider: declared } of accounts) {
+      const { provider = 'codex' } = client
+      if (
+        !['codex', 'claude'].includes(provider) ||
+        (declared !== undefined && declared !== provider) ||
+        (id === 'default' && provider !== 'codex')
+      )
+        throw new Error('Choose a supported provider with Codex as the default.')
       if (typeof id !== 'string' || !accountPattern.test(id) || this.#entries.has(id) || clients.has(client))
         throw new Error('Codex accounts need distinct valid IDs and connections.')
       clients.add(client)
-      this.#entries.set(id, { id, name, client, generation: randomUUID(), online: !!client.online })
+      this.#entries.set(id, { id, name, client, provider, generation: randomUUID(), online: !!client.online })
     }
     if (!this.#entries.has('default')) throw new Error('A default Codex account is required.')
     for (const entry of this.#entries.values()) {
@@ -142,6 +192,7 @@ export class CodexPool extends EventEmitter {
     if (!entry.online || entry.closed) return
     let next
     try {
+      if (entry.provider === 'claude' && (kind !== 'event' || !claudeEvent(packet))) return
       next = { ...packet, params: envelope(entry, packet.params, packet.method) }
       const { threadId, turnId, requestId } = next.params ?? {}
       if (kind === 'request') {
@@ -216,12 +267,18 @@ export class CodexPool extends EventEmitter {
     this.#respond(undefined, packet.id, (client, id) => client.send({ ...packet, id }))
   }
 
+  providerOf(id = 'default') {
+    return this.#entries.get(id)?.provider
+  }
+
   forAccount(id = 'default') {
     const entry = this.#entry(id)
     const { client } = entry
     return {
       id,
       name: entry.name,
+      provider: entry.provider,
+      ...(entry.provider === 'claude' && { claudeBinding: () => claudeBinding(entry) }),
       get online() {
         return entry.online
       },
@@ -265,7 +322,7 @@ export class CodexPool extends EventEmitter {
     return Array.from(this.#entries.values(), (entry) => ({
       id: entry.id,
       name: entry.name,
-      provider: 'codex',
+      provider: entry.provider,
       online: entry.online,
       signedIn: !!profile(entry).signedIn,
       models: (profile(entry).models ?? []).map(({ id, name, defaultEffort, efforts }) => ({

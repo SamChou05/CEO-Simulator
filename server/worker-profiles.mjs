@@ -1,7 +1,9 @@
-import { accountId as storedAccount, belongsTo } from './accounts/routing.mjs'
+import { isAbsolute } from 'node:path'
+import { accountId as storedAccount, accountPattern, belongsTo } from './accounts/routing.mjs'
 import { receivesDelegation } from './delegation-target.mjs'
 import { id } from './store.mjs'
-import { modelForAccount } from './turn-settings.mjs'
+import { supportsSafeMode } from './providers/claude/stream.mjs'
+import { fixedClaudeSettings, modelForAccount } from './turn-settings.mjs'
 import { check, required } from './validation.mjs'
 
 // A thread ID can route an RPC to a different connection. Never trust that
@@ -15,17 +17,72 @@ export function checkThreadAccount(c, accountId, threadId) {
 
 const unavailable = 'This Codex account is unavailable. Check the connection and try again.'
 
-export function workerAccount(c, w) {
-  const accountId = storedAccount(w)
+function accountTransport(c, accountId) {
   check(typeof accountId === 'string' && accountId && accountId === accountId.trim(), unavailable)
   if (accountId !== 'default') check(c.client.forAccount?.(accountId), unavailable)
+  return c.transport({ accountId })
+}
+
+// Account IDs can be reused after a restart. Legacy workers were Codex-only.
+export function workerAccount(c, w) {
+  const accountId = storedAccount(w)
+  const client = accountTransport(c, accountId)
+  const { provider = 'codex' } = w
+  check(
+    (provider === 'codex' || provider === 'claude') &&
+      provider === (client.provider === undefined ? 'codex' : client.provider),
+    'The provider for this agent’s account changed. Review the connection.',
+  )
   if (w.codex) checkThreadAccount(c, accountId, w.codex)
   return accountId
+}
+
+function checkClaudeCreation(c, p, a, client) {
+  check(
+    a.type === 'worker' &&
+      typeof a.accountId === 'string' &&
+      accountPattern.test(a.accountId) &&
+      a.accountId !== 'default' &&
+      !a.accountId.startsWith('codex_') &&
+      !p.demo &&
+      a.fork === undefined &&
+      a.forkPoint === undefined &&
+      a.importId === undefined &&
+      a.specialistFor === undefined &&
+      !(a.isolated ?? p.isolated),
+    'Choose a new Claude agent without an import, fork or isolated checkout.',
+  )
+  check(!p.effortPolicy || p.effortPolicy === 'off', 'Claude requires the project effort policy to be off.')
+  check(
+    (a.lead === undefined || a.lead === false) && a.receiveDelegation === false,
+    'A Claude agent cannot be a lead or receive automatic delegation.',
+  )
+  const binding = client.claudeBinding?.()
+  check(
+    binding &&
+      binding.accountId === a.accountId &&
+      binding.threadId === null &&
+      typeof binding.cwd === 'string' &&
+      isAbsolute(binding.cwd) &&
+      binding.status === 'signed-in' &&
+      supportsSafeMode(binding.version) &&
+      binding.busy === false &&
+      binding.retired === false &&
+      binding.model === a.model &&
+      binding.effort === a.effort &&
+      fixedClaudeSettings(a, c.modelCatalog({ accountId: a.accountId })),
+    'Choose the configured model and Medium or High effort on an available, unused Claude account.',
+  )
+  check(
+    !c.projects.some((project) => project.workers.some((w) => storedAccount(w) === a.accountId)),
+    'This Claude account already belongs to an agent.',
+  )
 }
 
 // Resolve fork identity from the saved source, never a value echoed by a form.
 // Legacy implicit-default profiles can still be prepared while disconnected.
 export function validateWorkerAccount(c, p, a) {
+  check(!Object.hasOwn(a, 'provider'), 'Choose an account to determine the provider.')
   const explicit = Object.hasOwn(a, 'accountId')
   const editing = a.type === 'editWorker'
   const importing = a.importId !== undefined
@@ -36,24 +93,26 @@ export function validateWorkerAccount(c, p, a) {
     )
     if (explicit) check(typeof a.accountId === 'string', unavailable)
   }
-  let target = { accountId: explicit ? a.accountId : 'default' }
+  let accountId = explicit ? a.accountId : 'default'
   if (importing) {
     check(
       (!explicit || a.accountId !== 'default') && typeof a.importId === 'string' && a.importId.trim(),
       'Choose a thread from the selected Codex account to import.',
     )
-    checkThreadAccount(c, target.accountId, a.importId)
+    checkThreadAccount(c, accountId, a.importId)
   }
   if (editing || a.fork) {
     const matches = p.workers.filter((w) => w.id === (editing ? a.id : a.fork))
     check(matches.length === 1, 'Choose one active agent by ID.')
-    target = matches[0]
+    check(matches[0].provider !== 'claude', 'Claude agent profiles cannot be edited or forked.')
+    accountId = workerAccount(c, matches[0])
+    if (editing) return accountId
   }
-  const accountId = workerAccount(c, target)
-  if (!editing && (explicit || accountId !== 'default' || (importing && c.client.forAccount))) {
-    const client = c.transport({ accountId })
+  const client = accountTransport(c, accountId)
+  if (explicit || accountId !== 'default' || (importing && c.client.forAccount))
     check(client?.online && client.signedIn, unavailable)
-  }
+  if (client.provider === 'claude') checkClaudeCreation(c, p, a, client)
+  else check(client.provider === undefined || client.provider === 'codex', unavailable)
   return accountId
 }
 
@@ -109,6 +168,19 @@ export function workerFields(p, a, catalog, except) {
   // Called both before asynchronous setup and at insertion. A different
   // tab may have installed a new lead while a thread was being prepared.
   checkLead(p, a)
+  const claude = catalog.provider === 'claude'
+  if (claude) {
+    check(
+      !except &&
+        a.type === 'worker' &&
+        a.accountId === catalog.accountId &&
+        a.accountId &&
+        (a.lead === undefined || a.lead === false) &&
+        a.receiveDelegation === false,
+      'A Claude agent cannot be a lead or receive automatic delegation.',
+    )
+    check(fixedClaudeSettings(a, catalog), 'Choose the configured Claude model and Medium or High effort.')
+  }
   check(
     a.receiveDelegation === undefined || typeof a.receiveDelegation === 'boolean',
     'Choose whether this agent receives assignments from the lead.',
@@ -130,6 +202,7 @@ export function workerFields(p, a, catalog, except) {
   const instructions = a.instructions ?? except?.instructions ?? ''
   check(typeof instructions === 'string', 'Instructions must be text')
   return {
+    ...(claude && { provider: 'claude' }),
     name,
     role,
     skin,

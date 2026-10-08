@@ -153,7 +153,10 @@ export function sendResult(coordinator, a) {
   check(!coordinator.runtimeWrites?.hold(p), 'Save pending activity in the source project before sharing.')
   const { worker, attempt, evidence } = excerpt(p, source)
   const target = one(destination.workers, a.to, 'Choose an active destination agent by ID.')
-  check(!target.archived && !coordinator.archiving.has(target), 'Choose an active destination agent.')
+  check(
+    target.provider !== 'claude' && !target.archived && !coordinator.archiving.has(target),
+    'Choose an active destination agent.',
+  )
   checkIsolation(projects, p, destination, target, worker, attempt)
 
   // Another tab may have sent the same result under a new intent. Include

@@ -30,6 +30,8 @@ export function validateDeps(p, deps, self) {
     if (key === self) throw new Error('This would create a circular dependency')
     if (seen.has(key)) return
     const t = task(p, key)
+    if (p.workers?.some((w) => w.id === t.worker && w.provider === 'claude'))
+      throw new Error('A Claude Code text trial cannot be a prerequisite.')
     if (dependent && cancelledChild(t, dependent)) return
     if (t.status === 'cancelled') throw new Error('Choose a prerequisite that has not been cancelled')
     seen.add(key)

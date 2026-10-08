@@ -1,3 +1,6 @@
+import { accountPattern } from './accounts/routing.mjs'
+import { isClaudeModel } from './providers/claude/stream.mjs'
+
 // Only compare levels we can order. A missing catalog or an unfamiliar
 // higher tier must never let Codex pick an unrestricted default by omission.
 const ranked = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']
@@ -5,14 +8,15 @@ const workerEfforts = ['medium', 'high']
 
 /**
  * @typedef {{model?: string, effort?: string}} TurnSettings
- * @typedef {{defaultModel?: string, online?: boolean, signedIn?: boolean, models?: {id: string, efforts?: string[], defaultEffort?: string}[]}} Catalog
+ * @typedef {{provider?: string, accountId?: string, defaultModel?: string, online?: boolean, signedIn?: boolean, models?: {id: string, efforts?: string[], defaultEffort?: string}[]}} Catalog
  * @typedef {Catalog & {accounts?: (Catalog & {id: string})[]}} Catalogs
  * @typedef {TurnSettings & {effortPolicy?:string, leadModel?:string, workerModel?:string}} Defaults
- * @typedef {TurnSettings & {accountId?: string, lead?: boolean}} Owner
+ * @typedef {TurnSettings & {provider?: string, accountId?: string, lead?: boolean, receiveDelegation?: boolean}} Owner
  */
 
-/** @param {Defaults} project @param {{lead?:boolean}} worker */
+/** @param {Defaults} project @param {{lead?:boolean,provider?:string}} worker */
 export function roleModel(project, worker) {
+  if (worker.provider === 'claude') return
   if (project.effortPolicy && project.effortPolicy !== 'off')
     return worker.lead === true ? project.leadModel : project.workerModel
 }
@@ -21,6 +25,7 @@ export function roleModel(project, worker) {
 // model can fall back to a secondary account's default.
 /** @param {Defaults} project @param {Owner} worker @param {Catalog} [catalog] */
 export function modelForAccount(project, worker, catalog) {
+  if (worker.provider === 'claude' || catalog?.provider === 'claude') return worker.model
   const selected = worker.model || roleModel(project, worker)
   if (selected) return selected
   const other = worker.accountId && worker.accountId !== 'default'
@@ -36,10 +41,29 @@ export function roleModelChoices(snapshot) {
   return [
     ...new Set(
       catalogs
-        .filter((c) => c.online !== false && c.signedIn !== false)
+        .filter((c) => c.provider !== 'claude' && c.online !== false && c.signedIn !== false)
         .flatMap((c) => c.models?.map((m) => m.id) ?? []),
     ),
   ]
+}
+
+// A text-only connection advertises its single fixed request, never
+// alternative models or a default that can fill in omitted worker fields.
+/** @param {Owner} worker @param {Catalog} catalog */
+export function fixedClaudeSettings(worker, catalog) {
+  const { model, effort } = worker
+  const models = catalog.models
+  const only = Array.isArray(models) && models.length === 1 ? models[0] : undefined
+  if (
+    isClaudeModel(model) &&
+    effort &&
+    workerEfforts.includes(effort) &&
+    only?.id === model &&
+    Array.isArray(only?.efforts) &&
+    only.efforts.length === 1 &&
+    only.efforts[0] === effort
+  )
+    return { model, effort }
 }
 
 /**
@@ -65,6 +89,26 @@ export function resolveTurnPlan(project, worker, snapshot) {
     ? snapshot?.accounts?.filter((a) => a.id === (worker.accountId || 'default'))
     : undefined
   const catalog = scoped ? profiles?.[0] : snapshot
+  if (worker.provider === 'claude' || catalog?.provider === 'claude' || snapshot?.provider === 'claude') {
+    if (managed) return { settings: {}, hold: 'Claude requires the project effort policy to be off.' }
+    const selected = profiles ? catalog : snapshot?.accountId === worker.accountId ? snapshot : undefined
+    if (
+      worker.provider === 'claude' &&
+      other &&
+      typeof worker.accountId === 'string' &&
+      accountPattern.test(worker.accountId) &&
+      worker.lead === false &&
+      worker.receiveDelegation === false &&
+      selected?.provider === 'claude' &&
+      (!profiles || profiles.length === 1) &&
+      selected.online !== false &&
+      selected.signedIn !== false
+    ) {
+      const fixed = fixedClaudeSettings(worker, selected)
+      if (fixed) return { settings: fixed }
+    }
+    return { settings: {}, hold: 'Verify this agent’s Claude account and fixed model and effort.' }
+  }
   const model = modelForAccount(project, worker, catalog)
   const settings = model ? { model } : {}
   const selected = catalog?.models?.find((m) => m.id === model)

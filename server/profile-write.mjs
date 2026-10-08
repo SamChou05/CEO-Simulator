@@ -312,7 +312,10 @@ function writeWorker(c, p, a, worker, fields, events) {
 
 export function registerWorker(c, p, a, extra, isolated = false) {
   const accountId = validateWorkerAccount(c, p, a)
-  const worker = newWorker(p, a, c.modelCatalog({ accountId }), {
+  const catalog = c.modelCatalog({ accountId })
+  if (catalog.provider === 'claude')
+    check(!isolated && !Object.keys(extra ?? {}).length, 'Claude agents require a new text-only thread.')
+  const worker = newWorker(p, a, catalog, {
     ...extra,
     ...((a.accountId || accountId !== 'default') && { accountId }),
   })
@@ -412,6 +415,7 @@ function checkArchive(p, w) {
 
 export async function setArchived(c, p, a) {
   const w = owner(p, a.id)
+  check(w.provider !== 'claude', 'Claude agents do not support thread archive or restore.')
   const archive = a.type === 'archive'
   // An opposite request during the RPC still sees the old state.
   check(!c.archiving.has(w), 'Thread is already being updated')
