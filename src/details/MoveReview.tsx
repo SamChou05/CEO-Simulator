@@ -86,10 +86,9 @@ function MoveQuestions({ task }: { task: Task }) {
   )
 }
 
-function movingFields(task: Task, draft?: SavedDraft, results?: ReportPicker) {
+function movingFields(task: Task, draft?: SavedDraft, results?: ReportPicker, feedback?: string) {
   const { decisionRefs = [], evidence, deps } = draft ?? task
   const { context, expected, files } = draft?.content ?? task
-  const feedback = draft ? !draft.revision?.goalOnly && draft.revision?.text.trim() : revisionFeedback(task)
   return [
     'Goal',
     (context?.trim() || draft?.delegate) && 'context',
@@ -156,8 +155,14 @@ export function MoveReview({
   const crossAccount = (from.accountId ?? 'default') !== (to.accountId ?? 'default')
   const shared = (from.cwd || p.cwd) === (to.cwd || p.cwd)
   if (p.demo) return null
+  const feedback = draft
+    ? draft.revision?.goalOnly
+      ? undefined
+      : draft.revision?.text.trim()
+    : revisionFeedback(task)
   const previews = (
     <>
+      <MoveContents task={task} draft={draft} feedback={feedback} />
       <MoveQuestions task={task} />
       {pendingReplies}
       {sharedBrief}
@@ -176,7 +181,8 @@ export function MoveReview({
   if (!crossAccount && shared)
     return (
       <>
-        {(destination.status ||
+        {(destination.agent !== to.name ||
+          destination.status ||
           to.queuePaused ||
           !!p.accountRecommendations?.order.length ||
           (snapshot?.accounts?.length ?? 0) > 1) && (
@@ -225,9 +231,8 @@ export function MoveReview({
       </p>
       {!shared && <MoveCheckout task={task} from={from} to={to} picker={picker} />}
       <p>
-        <strong>Moves with the task</strong> · {movingFields(task, draft, results)}.
+        <strong>Moves with the task</strong> · {movingFields(task, draft, results, feedback)}.
       </p>
-      <MoveContents task={task} draft={draft} />
       {previews}
       {reports}
       <p className="rd-muted">
