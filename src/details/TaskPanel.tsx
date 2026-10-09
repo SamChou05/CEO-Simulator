@@ -48,7 +48,7 @@ import { Rich, Head, Block, Missing } from './Panel'
 import { TaskInputs } from './TaskInputs'
 import { TaskPath } from './TaskPath'
 import { TaskForm } from './TaskForm'
-import { currentPinProject } from './decisionPin'
+import { currentDraftProject } from '../taskDraftScope'
 import { CommitFiles, type CommitChoice } from './MoveCheckout'
 import { moveRequest } from './moveRequest'
 import { reviewQueue, type QueueFilter } from './MoveDeferred'
@@ -98,7 +98,7 @@ function PinnedTask() {
   // decision chooser, never in its initial selection.
   const [pin] = useState<DecisionRef | undefined>(() => {
     const source = panel.decisionPin
-    if (!source || !currentPinProject(p, panel, snapshot)) return
+    if (!source || !currentDraftProject(p, panel, snapshot)) return
     try {
       return decisionRefs(p, [source])[0]
     } catch {
@@ -220,7 +220,7 @@ function TaskSession({ initialDecision }: { initialDecision?: DecisionRef }) {
   const excerpt = !!(panel.file && panel.contextDraft && !draft && parentPanel?.kind !== 'git')
   // Editing and reassignment are independent. A cancelled move must
   // never preselect a different assignee in the editor or on a later move.
-  const form = useTaskDraft(parentPanel, panel, p, {
+  const form = useTaskDraft(parentPanel, panel, p, snapshot, {
     worker: panel.previewCheck
       ? panel.worker || ''
       : t?.worker || panel.worker || copy?.worker || people[0]?.id || '',

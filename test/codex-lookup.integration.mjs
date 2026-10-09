@@ -8,10 +8,11 @@ import { id, makeProject, Store } from '../server/store.mjs'
 import { isolated, tool, until } from './helpers/codex-loopback.mjs'
 
 test(
-  'Codex reads one older shared finding as tool output without private source or project history',
+  'Codex reads an older finding and a complete short decision without private sources or history',
   { timeout: 20000 },
   async (t) => {
     const foreign = id()
+    const query = 'North dispatch rule'
     const withdrawn = id()
     const { c, root, requests } = await isolated(t, (body, step) => {
       if (step === 1) {
@@ -26,7 +27,11 @@ test(
       // A known ID cannot authorize access to a different project or a withdrawn entry.
       if (step === 3) return tool('relay_lookup', { id: foreign, revision: 1 })
       if (step === 4) return tool('relay_lookup', { id: withdrawn, revision: 2 })
-      return 'Reviewed the shared finding.'
+      if (step === 5) return tool('relay_lookup', { kind: 'decision', query })
+      const result = JSON.parse(body.input.at(-1).output)
+      const decision = result.entry ?? result.matches[0]
+      if (decision.truncated) return tool('relay_lookup', { id: decision.id, revision: decision.revision })
+      return decision.text.split('.')[0]
     })
     const db = new Store(':memory:')
     t.after(() => db.close())
@@ -65,7 +70,10 @@ test(
     await act('note', { key: withdrawn, text: 'stable phrase RELAY_PRIVATE_WITHDRAWN', decision: true })
     await act('deleteNote', { id: withdrawn, expectedRevision: 1 })
     const revised = await act('note', { text: 'stable phrase RELAY_PRIVATE_HISTORY', decision: true })
-    await act('note', { id: revised, expectedRevision: 1, text: 'New convention' })
+    // A single decision fits the excerpt. Its operative terms precede
+    // the 96-unit lookbehind for a match at the end of the note.
+    const rule = 'Reserve 17 units. '.padEnd(384 - query.length, '·') + query
+    await act('note', { id: revised, expectedRevision: 1, text: rule })
     for (let n = 0; n < 10; n++) {
       await act('note', { text: 'Ordinary convention ' + n, decision: true })
       await act('note', { text: 'RELAY_PRIVATE_UNRELATED_' + n })
@@ -82,17 +90,22 @@ test(
       if (method === 'item/completed' && params.item.type === 'dynamicToolCall')
         calls.push([params.item.tool, params.item.success])
     })
-    const key = await act('task', { worker: reader, title: 'Look up the shared finding' })
+    const key = await act('task', {
+      worker: reader,
+      title: 'Check the finding and report the North dispatch rule',
+    })
     const task = p.tasks.find((x) => x.id === key)
     await until(() => task.status === 'completed' || p.issues.length, 'lookup result')
     assert.equal(task.status, 'completed', p.issues[0]?.reason)
     assert.ok(requests[0].tools.some((x) => x.name === 'relay_lookup'))
-    assert.equal(requests.length, 5)
+    assert.equal(task.result, 'Reserve 17 units')
+    assert.equal(requests.length, 6)
     assert.deepEqual(calls, [
       ['relay_lookup', true],
       ['relay_lookup', true],
       ['relay_lookup', false],
       ['relay_lookup', false],
+      ['relay_lookup', true],
     ])
     assert.deepEqual(
       activity,
@@ -123,20 +136,33 @@ test(
     assert.deepEqual(output(2), { entry })
     assert.equal(typeof output(3), 'string')
     assert.equal(output(4), output(3))
+    assert.deepEqual(output(5), {
+      matches: [
+        {
+          id: revised,
+          revision: 2,
+          kind: 'decision',
+          at: notes.find((n) => n.id === revised).at,
+          text: rule,
+          truncated: false,
+        },
+      ],
+    })
     for (const body of requests) {
       assert.doesNotMatch(JSON.stringify(body), /RELAY_PRIVATE_/)
       const input = body.input.filter((item) => item.type !== 'function_call_output')
-      assert.doesNotMatch(JSON.stringify({ ...body, input }), /LOOKUP_PAYLOAD|LOOKUP_TAIL/)
+      assert.doesNotMatch(JSON.stringify({ ...body, input }), /LOOKUP_PAYLOAD|LOOKUP_TAIL|Reserve 17 units/)
     }
     const reads = db.history(p).filter((event) => event.kind === 'lookup')
     assert.deepEqual(
       reads.map((event) => [event.worker, event.ref]),
       [
+        [reader, revised],
         [reader, finding],
         [reader, finding],
       ],
     )
-    assert.doesNotMatch(JSON.stringify(reads), /RELAY_PRIVATE_|LOOKUP_PAYLOAD|LOOKUP_TAIL/)
+    assert.doesNotMatch(JSON.stringify(reads), /RELAY_PRIVATE_|LOOKUP_PAYLOAD|LOOKUP_TAIL|Reserve 17 units/)
     assert.deepEqual(p.notes, notes)
     assert.equal(task.attempts.length, 1)
     assert.equal(task.attempts[0].brief.decisions.length, 10)

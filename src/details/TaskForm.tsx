@@ -23,7 +23,7 @@ import { parseTurnCeiling, TaskCeiling } from '../usage/TaskCeiling'
 import type { useTaskDraft } from '../useTaskDraft'
 import { by as byId, label as name } from '../model'
 import { unique } from '../records'
-import type { Worker, Task } from '../types'
+import type { Worker, Task, DecisionRef } from '../types'
 import { OpenWorker, ThreadList, DelegationNotice } from './AgentRows'
 import { useMoveBrief } from './MoveBrief'
 import { currentDestination, type Destination, moveDestination, MoveReview } from './MoveReview'
@@ -35,7 +35,7 @@ import { hasDelegatedReview, prerequisiteChoices } from './prerequisites'
 import { UnsentTasks } from './UnsentTasks'
 import { useIncomingLink } from './IncomingContext'
 import { usePanel } from './context'
-import { currentPinProject } from './decisionPin'
+import { currentDraftProject } from '../taskDraftScope'
 import { useReplyDismissal } from './ReplyDismissal'
 import { submit, value, Head, Footer } from './Panel'
 import { active, done, Status } from './TaskRows'
@@ -200,7 +200,8 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
   const [githubOwner, setGitHubOwner] = useState(() => linkedOwnerVersion(assigned))
   const changedRecipient =
     assigned &&
-    ((delegating && expectedRecipient !== recipientKey(p, assigned)) ||
+    (form.ownerChanged ||
+      (delegating && expectedRecipient !== recipientKey(p, assigned)) ||
       (linkedDraft && githubOwner !== linkedOwnerVersion(assigned)))
   const incoming = useIncomingLink(changedRecipient ? undefined : assigned, form.planOnly ? 'plan' : 'task')
   const repair = t?.evidence?.kind === 'check'
@@ -225,12 +226,25 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
     return producer?.planOnly || producer?.status === 'cancelled'
   })
   const { dependencies, unavailable } = prerequisiteChoices(p.tasks, form.deps, t?.id, parent?.id)
-  const pin = panel.decisionPin
-  const uncertainProject = pin && !currentPinProject(p, panel, snapshot)
-  const staleDecision = pin && decisionBlocks(p, form).length > 0
+  const standalone = form.reviewedOwner !== undefined
+  const changedSettings =
+    form.reviewedOwner &&
+    assigned &&
+    !form.ownerChanged &&
+    form.reviewedOwner.version !== assigned.missionVersion
+  const uncertainProject = standalone && !currentDraftProject(p, panel, snapshot)
+  // An edit can retain a previously accepted pin while the task waits.
+  // Only a newly selected requirement must still be current to save.
+  const staleDecision =
+    !delegating &&
+    decisionBlocks(p, form).some(
+      (block: DecisionRef) =>
+        !form.acceptedRefs.some((ref) => ref.id === block.id && ref.revision === block.revision),
+    )
   const blocked =
     busy ||
     uncertainProject ||
+    changedSettings ||
     staleDecision ||
     turnCeiling === null ||
     !assigned ||
@@ -282,7 +296,8 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
       setPreviewChanged(true)
       return
     }
-    const context = delegationContext(value(fields, 'context'), policy.canAsk && fields.has('delegate'))
+    const writtenContext = value(fields, 'context')
+    const context = delegationContext(writtenContext, policy.canAsk && fields.has('delegate'))
     const data = {
       worker,
       title: value(fields, 'title'),
@@ -320,7 +335,26 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
         parent: parent?.id,
         ...(delegating && { expectedParentAttempt: panel.expectedParentAttempt, expectedRecipient }),
       }
-      const request = t ? payload : { ...payload, key: intent.keyFor(payload) }
+      // Losing a lead can reset delegation, the extra check and the generated
+      // instruction. A new owner for the same work must not mint a second task
+      // after a lost response. The server compares the complete request.
+      const identity = standalone
+        ? {
+            ...payload,
+            context: writtenContext,
+            worker: undefined,
+            delegation: undefined,
+            expectedDelegates: undefined,
+            checkAfterDelegation: undefined,
+          }
+        : payload
+      const request = t
+        ? payload
+        : {
+            ...payload,
+            key: intent.keyFor(identity),
+            ...(standalone && assigned?.missionVersion && { expectedTaskOwner: assigned.missionVersion }),
+          }
       submittedFrom.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
       run(t ? 'editTask' : 'task', request, () => {
         intent.clear()
@@ -484,9 +518,11 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                 </span>
                 {changedRecipient && (
                   <span className="rd-muted" role="alert">
-                    {linkedDraft
-                      ? 'Agent settings or checkout changed. Review the agent and choose again to confirm.'
-                      : 'The agent’s name, role or checkout changed. Choose an agent again to confirm.'}
+                    {form.ownerChanged
+                      ? 'Agent settings, team or checkout changed. Review the agent and choose again to confirm.'
+                      : linkedDraft
+                        ? 'Agent settings or checkout changed. Review the agent and choose again to confirm.'
+                        : 'The agent’s name, role or checkout changed. Choose an agent again to confirm.'}
                   </span>
                 )}
                 {checkout && (
@@ -503,6 +539,25 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                   </span>
                 )}
               </label>
+              {changedSettings && assigned && (
+                <div className="rd-stack rd-tight rd-box rd-callout">
+                  <span role="alert">
+                    Agent settings or delegation options changed. Review before assigning.
+                  </span>
+                  <div className="rd-inline rd-wrap rd-space">
+                    <OpenWorker id={assigned.id} />
+                    <button
+                      key={assigned.missionVersion}
+                      type="button"
+                      className="rd-btn rd-mini"
+                      disabled={busy || uncertainProject || !assigned.missionVersion}
+                      onClick={form.confirmSettings}
+                    >
+                      Use current settings
+                    </button>
+                  </div>
+                </div>
+              )}
               {changedDestination && (
                 <p className="rd-warn" role="status">
                   The destination changed. Choose an agent again.
@@ -733,7 +788,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                 key={'decisions:' + form.assignmentVersion}
                 p={p}
                 selected={form.decisionRefs}
-                reselectCurrent={!!pin}
+                reselectCurrent={!t && !delegating}
                 onChange={(decisionRefs) => form.update({ decisionRefs })}
               />
               {unavailable.map(({ id, title, reason }) => (

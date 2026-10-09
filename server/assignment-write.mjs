@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { newTask } from './assignments.mjs'
 import { projectDefaults } from './project-defaults.mjs'
 import { writeQueue } from './queue-write.mjs'
-import { actionReceipt, requestDigest } from './request-digest.mjs'
+import { actionDigest, actionReceipt, requestDigest } from './request-digest.mjs'
 import { saveDraft } from './runtime-writes.mjs'
 import { setCheckRequirement } from './checks/requirements.mjs'
 import { prunePeerGuards } from './peer-guard.mjs'
@@ -47,13 +47,27 @@ function apply(c, p, a, t, fields) {
 }
 
 // Coordinator uses this guard for saved assignments and in-flight retries.
-// An older writer could hash an unknown ceiling field without applying it.
-// Only a committed, bound receipt can attest that the ceiling was installed.
+// Older writers could hash an unknown field without applying it. Require
+// explicit confirmation that the requested guard or limit was enforced.
 export function checkAssignmentReplay(a, receipt) {
   if (receipt && a.type === 'startFirstTask' && !receipt.actionRequest)
     throw new Error(
       'This request key cannot confirm the first assignment. Review the project before retrying.',
     )
+  if (receipt && (a.expectedTaskOwner !== undefined || receipt.taskOwnerReviewed)) {
+    check(
+      a.type === 'task' &&
+        receipt.actionRequest &&
+        receipt.taskOwnerReviewed === true &&
+        a.expectedTaskOwner !== undefined &&
+        receipt.result === a.key,
+      'This request key cannot confirm the reviewed task recipient. Review the assignment.',
+    )
+    check(
+      receipt.actionRequest === actionDigest(a),
+      'This request key already created a task. Check Tasks before assigning more work.',
+    )
+  }
   if (receipt && (a.checkAfterDelegation || receipt.checkAfterDelegation))
     check(
       a.type === 'task' &&
@@ -171,6 +185,7 @@ export function writeAssignment(c, p, a, t, fields, request = a) {
   const op = 'action:' + a.key.trim()
   const receipt = {
     ...actionReceipt(request, t.id),
+    ...(a.expectedTaskOwner !== undefined && { taskOwnerReviewed: true }),
     ...(request.checkAfterDelegation && { checkAfterDelegation: true }),
     ...(turnCeiling !== undefined && { creationCeiling: turnCeiling }),
     ...(a.delegation?.mode === 'shortlist' && { shortlistRequest: requestDigest(a) }),

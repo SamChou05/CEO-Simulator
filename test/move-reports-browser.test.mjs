@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
 import test from 'node:test'
+import { setImmediate as flush } from 'node:timers/promises'
+import { Coordinator } from '../server/coordinator.mjs'
+import { id, makeProject, Store } from '../server/store.mjs'
 import { turnEntries } from '../server/turn-context.mjs'
 import { groupText } from './helpers/context-groups.mjs'
 import { detailsPage } from './helpers/details-page.mjs'
@@ -247,5 +251,103 @@ test('Edit previews the draft prerequisite order and applies the shared byte bud
       .map((r) => r.result),
   )
   assert.deepEqual(await page.evaluate(() => window.events), [])
+  assert.deepEqual(errors, [])
+})
+
+test('queued shared-checkout lead review previews the exact child report through Reassign and Edit', async (t) => {
+  const ui = await detailsPage(t)
+  if (!ui) return
+  const { page, errors } = ui
+  await page.setViewportSize({ width: 320, height: 568 })
+  await page.locator('.shade').evaluate((el) => (el.className = 'shade panel-task'))
+  const p = makeProject('Docs', '/fixture', 'main')
+  p.paused = true
+  p.workers = ['Ada', 'Ben', 'Cam'].map((id) => ({ id, name: id, codex: id, lead: id !== 'Cam', chat: [] }))
+  const task = { id: 'docs', title: 'Publish docs', worker: 'Ada', status: 'queued', deps: ['api', 'child'] }
+  const prior = {
+    id: 'api',
+    title: 'Build API',
+    worker: 'Cam',
+    status: 'completed',
+    deps: [],
+    result: 'API ready',
+  }
+  const child = {
+    ...prior,
+    id: 'child',
+    title: 'Review API',
+    parent: task.id,
+    delegatedByLead: true,
+    result: 'SDK verified',
+  }
+  p.tasks = [task, prior, child]
+  const db = new Store(':memory:')
+  t.after(() => db.close())
+  db.save(p)
+  const starts = []
+  const client = Object.assign(new EventEmitter(), {
+    online: true,
+    signedIn: true,
+    async rpc(method, params) {
+      assert.equal(method, 'turn/start')
+      starts.push(params)
+      return { turn: { id: id() } }
+    },
+  })
+  const c = new Coordinator(db, client, undefined, {
+    observeCheckout: () => ({ branch: 'main', dirty: false }),
+  })
+  c.bind = async () => {}
+  client.emit('ready')
+  const snapshot = c.snapshot()
+  await page.evaluate(
+    (args) => window.show(args),
+    [snapshot.projects[0], { kind: 'task', id: task.id }, snapshot],
+  )
+  const button = (name) => page.getByRole('button', { name, exact: true })
+  const summary = page.getByText(/^Preview prerequisite results/)
+  const region = page.getByRole('region', { name: 'Prerequisite results' })
+  const excerpts = region.locator('.rd-move-excerpt')
+  async function inspect(name, expected) {
+    assert.equal(await summary.count(), 0)
+    await page.getByRole('combobox', { name }).selectOption('Ben')
+    assert.equal(await summary.count(), 1)
+    await summary.press('Enter')
+    await region.waitFor()
+    assert.deepEqual(await excerpts.allTextContents(), expected)
+    assert.equal(await region.locator('input').count(), 0)
+  }
+  await button('Reassign').click()
+  await inspect('Reassign to', [prior.result, child.result])
+  await button('Keep assignee').click()
+  await button('Edit').click()
+  await inspect(/^Assign to/, [prior.result, child.result])
+  assert.ok(await page.locator('input[name=deps][value=child]').isDisabled())
+  await page.locator('input[name=deps][value=api]').uncheck()
+  assert.match(await region.innerText(), /R1 · Accepted result/)
+  const reviewed = await excerpts.allTextContents()
+  assert.deepEqual(reviewed, [child.result])
+  await page.getByRole('combobox', { name: /^Assign to/ }).selectOption('Ada')
+  await inspect(/^Assign to/, reviewed)
+  assert.deepEqual(await page.evaluate(() => window.events), [])
+  await button('Save changes').click()
+  const actions = await page.evaluate(() => window.events)
+  assert.deepEqual(
+    actions.map((a) => a.type),
+    ['editTask'],
+  )
+  assert.deepEqual(actions[0].data.deps, [child.id])
+  assert.equal(actions[0].data.moveNote, undefined)
+  await c.action({ project: p.id, key: id(), type: 'editTask', ...actions[0].data })
+  assert.equal(starts.length, 0)
+  await c.action({ project: p.id, key: id(), type: 'pause', paused: false })
+  await flush()
+  assert.equal(starts.length, 1)
+  assert.equal(starts[0].threadId, 'Ben')
+  const context = starts[0].additionalContext
+  assert.match(groupText(context), /Delegation is disabled for this assignment/)
+  assert.deepEqual(JSON.parse(groupText(context, 'relayResults')), [
+    { id: 'R1', source: 'result', text: reviewed[0], truncated: false },
+  ])
   assert.deepEqual(errors, [])
 })

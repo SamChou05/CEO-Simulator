@@ -160,6 +160,7 @@ export function MoveReview({
       ? undefined
       : draft.revision?.text.trim()
     : revisionFeedback(task)
+  const deps = (draft ?? task).deps ?? []
   const previews = (
     <>
       <MoveContents task={task} draft={draft} feedback={feedback} />
@@ -173,10 +174,9 @@ export function MoveReview({
         to={to}
         name={agentName(p, to)}
       />
+      {!!deps.length && <MoveReports key={to.id} task={task} deps={deps} picker={results} />}
     </>
   )
-  const deps = (draft ?? task).deps ?? []
-  const reports = deps.length ? <MoveReports key={to.id} task={task} deps={deps} picker={results} /> : null
   const destination = moveEndpoint(p, snapshot, to)
   if (!crossAccount && shared)
     return (
@@ -193,7 +193,6 @@ export function MoveReview({
           </p>
         )}
         {previews}
-        {(task.status === 'failed' || task.status === 'interrupted') && reports}
       </>
     )
 
@@ -234,7 +233,6 @@ export function MoveReview({
         <strong>Moves with the task</strong> · {movingFields(task, draft, results, feedback)}.
       </p>
       {previews}
-      {reports}
       <p className="rd-muted">
         The new agent uses the shared project brief and its own instructions. Private conversation and prior
         permissions stay with the original thread.

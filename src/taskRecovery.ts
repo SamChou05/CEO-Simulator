@@ -1,7 +1,9 @@
 import { useLayoutEffect, useRef, useSyncExternalStore } from 'react'
+import { readableDecision } from '../server/decision-gates.mjs'
+import { draftOwner, ownsDraft } from './taskDraftScope'
 import type { TaskContent } from './TaskTemplates'
 import { unique } from './records'
-import type { Panel, Project } from './types'
+import type { Panel, Project, Snapshot } from './types'
 import type { SavedDraft } from './useTaskDraft'
 
 export type UnsentTask = {
@@ -13,9 +15,11 @@ export type UnsentTask = {
   decisions: number
   reason?: string
   submitted?: boolean
+  matchingTask?: string
 }
 export type TaskRecovery = {
   pristine: boolean
+  matchingTask?: string
   items: UnsentTask[]
   resume: (id: string) => boolean
   discard: (id: string) => boolean
@@ -30,8 +34,8 @@ type Entry = {
   binding: string
 }
 
-// Keep only ordinary, user-authored assignments in this tab's memory.
-// Existing source-backed drafts have their own lifetime and receipt rules.
+// A brief pin contributes just an ID and revision. Other source-backed
+// drafts have their own lifetime and receipt rules.
 const current = new WeakMap<Panel, Entry>()
 const accepted = new WeakSet<SavedDraft>()
 const listeners = new Set<() => void>()
@@ -78,8 +82,8 @@ export function pendingTaskReceipt(panel: Panel) {
 }
 
 function binding(p: Project, d: SavedDraft) {
-  const w = unique(p.workers, d.worker)
-  if (!w || w.archived) return ''
+  const owner = draftOwner(p, d.worker)
+  if (!owner || owner.key !== d.reviewedOwner?.key || owner.version !== d.reviewedOwner.version) return ''
   const tasks = []
   for (const id of d.deps) {
     const task = unique(p.tasks, id)
@@ -88,20 +92,19 @@ function binding(p: Project, d: SavedDraft) {
   }
   for (const ref of d.decisionRefs) {
     const n = unique(p.notes, ref.id)
-    if (!n?.decision || n.withdrawn || (n.revision ?? 1) !== ref.revision) return ''
+    if (!n || !readableDecision(n) || n.withdrawn || (n.revision ?? 1) !== ref.revision) return ''
   }
-  return JSON.stringify([
-    p.branch,
-    w.id,
-    w.accountId ?? 'default',
-    w.name,
-    w.role,
-    w.cwd,
-    w.branch,
-    w.lead,
-    w.missionVersion,
-    tasks,
-  ])
+  return JSON.stringify(tasks)
+}
+
+// New task uses its request key as the task ID. Edits can leave several
+// attempts on a draft, and the assignment itself may since have changed.
+function matchingTask(p: Project, draft: SavedDraft) {
+  if (!draft.attempts.size) return
+  const keys = new Set(draft.attempts.values())
+  if (keys.size !== draft.attempts.size) return
+  const matches = p.tasks.filter((task) => keys.has(task.id))
+  if (matches.length === 1) return matches[0].id
 }
 
 export function useTaskRecovery(
@@ -109,17 +112,20 @@ export function useTaskRecovery(
   panel: Panel,
   draft: SavedDraft,
   restore: (entry: SavedDraft) => void,
+  snapshot?: Snapshot,
 ): TaskRecovery | undefined {
   const first = useRef(draft)
+  const origin = useRef({ project: p?.id, cwd: p?.cwd })
+  const pin = panel.decisionPin
   const rows = useSyncExternalStore(subscribe, () => saved)
   const eligible =
     p &&
-    !p.demo &&
     p.cwd &&
-    panel.kind === 'task' &&
-    Object.entries(panel).every(
-      ([key, value]) => value === undefined || ['kind', 'worker', 'project', 'frameId'].includes(key),
-    ) &&
+    p.id === origin.current.project &&
+    p.cwd === origin.current.cwd &&
+    ownsDraft(p, panel, snapshot) &&
+    // An explicit reselection can change the revision, never the source.
+    (!pin || draft.decisionRefs.some((ref) => ref.id === pin.id)) &&
     draft.evidence === undefined &&
     !draft.github &&
     !draft.fileEvidence
@@ -137,13 +143,20 @@ export function useTaskRecovery(
       owner && p.workers.some((other) => other !== owner && other.name === owner.name)
         ? owner.name + ' · ' + owner.id
         : owner?.name
+    // A stale snapshot can preserve typed text but cannot authorize a new
+    // owner or requirement. Unverified choices remain available as copy only.
+    const stale = p.activityStale || p.storageHold
+    const sameSelection =
+      prior?.draft.worker === draft.worker &&
+      prior.draft.deps === draft.deps &&
+      prior.draft.decisionRefs === draft.decisionRefs
     current.set(panel, {
       id: String(++sequence),
       scope,
       draft,
       at: Date.now(),
-      agent: name ?? 'Agent unavailable',
-      binding: binding(p, draft),
+      agent: stale && sameSelection ? prior.agent : (name ?? 'Agent unavailable'),
+      binding: stale ? (sameSelection ? prior.binding : '') : binding(p, draft),
     })
   }, [panel, scope, p, draft])
   useLayoutEffect(
@@ -157,12 +170,15 @@ export function useTaskRecovery(
     [panel],
   )
 
-  if (!scope || !p) return
+  // A brief shortcut can contribute a draft but can never replace its
+  // reviewed decision with an unrelated saved assignment.
+  if (!scope || !p || p.storageHold || p.activityStale) return
   const pristine = draft === first.current
-  const available = rows.filter((row) => row.scope === scope && row.draft !== draft)
+  const available = pin ? [] : rows.filter((row) => row.scope === scope && row.draft !== draft)
   const valid = (row: Entry) => row.binding && row.binding === binding(p, row.draft)
   return {
     pristine,
+    matchingTask: snapshot && matchingTask(p, draft),
     items: available.map((row) => ({
       id: row.id,
       agent: row.agent,
@@ -171,6 +187,7 @@ export function useTaskRecovery(
       dependencies: row.draft.deps.length,
       decisions: row.draft.decisionRefs.length,
       submitted: row.draft.attempts.size > 0,
+      matchingTask: snapshot && matchingTask(p, row.draft),
       reason: valid(row)
         ? undefined
         : 'The agent, checkout or requirements changed. Copy the text into a new task and review its settings.',

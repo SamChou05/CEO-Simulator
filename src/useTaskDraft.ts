@@ -1,6 +1,7 @@
 import { useLayoutEffect, useState } from 'react'
 import { pendingTaskReceipt, useTaskRecovery } from './taskRecovery'
-import type { DecisionRef, Panel, TaskEvidence, Delegation, Project } from './types'
+import type { DecisionRef, Panel, TaskEvidence, Delegation, Project, Snapshot } from './types'
+import { currentDraftProject, draftOwner, standaloneTask } from './taskDraftScope'
 import type { TaskContent } from './TaskTemplates'
 
 type Draft = {
@@ -34,7 +35,10 @@ type Draft = {
 
 // Keep edits while navigating back to a source tool. Forget them when the
 // tool closes. File excerpts, review text and terminal output stay in memory.
-export type SavedDraft = Draft & { attempts: Map<string, string> }
+export type SavedDraft = Draft & {
+  attempts: Map<string, string>
+  reviewedOwner?: ReturnType<typeof draftOwner> | null
+}
 const drafts = new WeakMap<Panel, Map<string, SavedDraft>>()
 
 function draftKey(panel: Panel) {
@@ -67,10 +71,27 @@ export function taskReceipt(parent: Panel | undefined, panel: Panel) {
   }
 }
 
-export function useTaskDraft(parent: Panel | undefined, panel: Panel, project: Project, initial: Draft) {
+export function useTaskDraft(
+  parent: Panel | undefined,
+  panel: Panel,
+  project: Project,
+  snapshot: Snapshot | undefined,
+  initial: Draft,
+) {
   const [key] = useState(() => (parent ? draftKey(panel) : ''))
+  // Only opening the form or choosing an agent reviews its authority.
+  // Typing, policy resets and restoring a saved draft must not refresh it.
+  function reviewOwner(worker: string) {
+    if (project.demo || !standaloneTask(panel)) return
+    return currentDraftProject(project, panel, snapshot) ? (draftOwner(project, worker) ?? null) : null
+  }
   const [draft, set] = useState<SavedDraft>(
-    () => (key && parent && drafts.get(parent)?.get(key)) || { ...initial, attempts: new Map() },
+    () =>
+      (key && parent && drafts.get(parent)?.get(key)) || {
+        ...initial,
+        attempts: new Map(),
+        reviewedOwner: reviewOwner(initial.worker),
+      },
   )
   useLayoutEffect(() => {
     if (!parent || !key) return
@@ -81,7 +102,18 @@ export function useTaskDraft(parent: Panel | undefined, panel: Panel, project: P
     drafts.set(parent, cache)
   }, [draft, parent, key])
   const update = (change: Partial<Draft>) => set((d) => ({ ...d, ...change }))
-  const setWorker = (worker: string) => update({ worker, delegate: false })
+  const setWorker = (worker: string) => {
+    const reviewedOwner = reviewOwner(worker)
+    set((d) => ({ ...d, worker, delegate: false, reviewedOwner }))
+  }
+  const selected = draft.reviewedOwner
+  const ownerChanged =
+    selected !== undefined && (!selected || selected.key !== draftOwner(project, draft.worker)?.key)
+  const confirmSettings = () => {
+    const reviewedOwner = reviewOwner(draft.worker)
+    if (selected && reviewedOwner?.key === selected.key)
+      set((d) => (d === draft ? { ...d, reviewedOwner } : d))
+  }
   const setContent = (content: TaskContent) =>
     update({ content, ...(draft.content.files !== content.files && { confirmedScope: undefined }) })
   const select = (task: string, include: boolean, code: boolean) =>
@@ -98,6 +130,18 @@ export function useTaskDraft(parent: Panel | undefined, panel: Panel, project: P
   const stale =
     initial.assignmentVersion !== draft.assignmentVersion ||
     initial.revision?.original !== draft.revision?.original
-  const recovery = useTaskRecovery(project, panel, draft, set)
-  return { ...draft, draft, stale, recovery, reload, update, select, setWorker, setContent }
+  const recovery = useTaskRecovery(project, panel, draft, set, snapshot)
+  return {
+    ...draft,
+    draft,
+    stale,
+    recovery,
+    ownerChanged,
+    confirmSettings,
+    reload,
+    update,
+    select,
+    setWorker,
+    setContent,
+  }
 }

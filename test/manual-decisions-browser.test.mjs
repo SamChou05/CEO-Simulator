@@ -171,6 +171,59 @@ test('manual subtask decisions are a reviewed choice', async (t) => {
     assert.deepEqual(await submit(), [{ id: api.id, revision: 3 }])
   })
 
+  for (const child of [false, true]) {
+    await t.test(
+      `Edit on a ${child ? 'child' : 'regular'} task guards new pins without upgrading accepted ones`,
+      async () => {
+        const entry = {
+          id: 'edit',
+          title: 'Check release',
+          worker: peer.id,
+          status: 'queued',
+          assignmentVersion: 'v1',
+          deps: [],
+          decisionRefs: [api],
+          ...(child ? { parent: task.id } : {}),
+        }
+        const p = { ...project, tasks: [task, entry] }
+        const panel = { kind: 'task', tab: 'edit', id: entry.id }
+        const save = button('Save changes')
+        for (const withdrawn of [false, true]) {
+          await show({ kind: 'task', id: task.id })
+          await show(panel, p)
+          await goal.fill('Check release again')
+          const added = choose(/Run checks/)
+          if (!(await added.isVisible())) await summary.press('Enter')
+          await added.press('Space')
+          assert.ok(await save.isEnabled())
+
+          const original = project.notes[2]
+          const changed = {
+            ...original,
+            revision: 2,
+            text: 'Run full checks.',
+            withdrawn,
+            history: [original],
+          }
+          await show(panel, { ...p, notes: [revised, layout, changed] })
+          await goal.evaluate((el) => el.form.requestSubmit())
+          assert.deepEqual(await events(), [])
+          assert.ok(await save.isDisabled())
+          assert.equal(await goal.inputValue(), 'Check release again')
+
+          await added.press('Space')
+          if (!withdrawn) await choose(/Run full checks/).press('Space')
+          assert.ok(await save.isEnabled())
+          await save.press('Enter')
+          const [sent] = await events()
+          assert.equal(sent.type, 'editTask')
+          assert.deepEqual(sent.data.expectedDecisionRefs, [api])
+          assert.deepEqual(sent.data.decisionRefs, withdrawn ? [api] : [api, { id: extra.id, revision: 2 }])
+        }
+      },
+    )
+  }
+
   await t.test('only differences from the current parent appear on a live child', async () => {
     const child = {
       id: 'review',

@@ -83,6 +83,11 @@ test('a first lead can set up delegation without losing the assignment or starti
     await field.waitFor()
     assert.equal(await field.inputValue(), draft)
     assert.equal(await button('Add teammate').count(), 0)
+    if (!fromChat) {
+      assert.ok(await button('Assign task').isDisabled())
+      await button('Use current settings').click()
+      assert.ok(await button('Assign task').isEnabled())
+    }
     if (fromChat) {
       await dialog.getByText(/0 eligible teammates · 1 new agent slot/).waitFor()
       await button('New task').click()
@@ -106,6 +111,10 @@ test('a first lead can set up delegation without losing the assignment or starti
     assert.equal(await dialog.getByLabel('Assign to').inputValue(), 'lead')
     assert.ok(await ask.isEnabled())
     assert.equal(await ask.isChecked(), false)
+    assert.ok(await button('Assign task').isDisabled())
+    await button('Use current settings').click()
+    assert.ok(await button('Assign task').isEnabled())
+    assert.equal(await rules.inputValue(), 'existing')
     assert.equal(relay.projects[0].workerLimit, 3)
     assert.equal(relay.projects[0].tasks.length, 0)
     assert.deepEqual(errors, [])
