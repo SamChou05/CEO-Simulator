@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { requestDigest } from './request-digest.mjs'
 import { check } from './validation.mjs'
 
@@ -53,19 +54,17 @@ export function teamFindings(p) {
 const boundary = (s, index) =>
   index > 0 && index < s.length && /[\uDC00-\uDFFF]/.test(s[index]) ? index - 1 : index
 
-function excerpt(n, start, limit) {
+function excerpt(n, start, limit, entries) {
   const end = boundary(n.text, Math.min(n.text.length, start + limit))
-  return {
-    id: n.id,
-    kind: kind(n),
-    revision: revision(n),
-    at: n.at,
-    text: n.text.slice(start, end),
-    truncated: start > 0 || end < n.text.length,
-  }
+  const fields = { id: n.id, kind: kind(n), revision: revision(n), at: n.at }
+  const truncated = start > 0 || end < n.text.length
+  // Keep the actual UTF-16 slice bounds locally. Identical text may occur
+  // more than once, so the returned excerpt cannot recover its position.
+  entries.push({ ...fields, truncated, ...(truncated && { range: { start, end } }) })
+  return { ...fields, text: n.text.slice(start, end), truncated }
 }
 
-function read(notes, a) {
+function read(notes, a, entries) {
   const { id, revision: version, offset = 0 } = a
   check(
     Object.keys(a).every((k) => ['id', 'revision', 'offset'].includes(k)) &&
@@ -77,14 +76,19 @@ function read(notes, a) {
   )
   const note = notes.find((n) => n.id === id && revision(n) === version)
   check(note && offset < note.text.length && boundary(note.text, offset) === offset, unavailable)
-  const entry = excerpt(note, offset, maxRead)
+  const entry = excerpt(note, offset, maxRead, entries)
   const end = offset + entry.text.length
   return { entry, ...(end < note.text.length && { nextOffset: end }) }
 }
 
 export function lookupNotes(p, a) {
+  return prepareLookup(p, a).value
+}
+
+export function prepareLookup(p, a) {
   check(a && typeof a === 'object' && !Array.isArray(a), invalid)
-  if (Object.hasOwn(a, 'id')) return read(current(p.notes), a)
+  const entries = []
+  if (Object.hasOwn(a, 'id')) return { value: read(current(p.notes), a, entries), entries }
   const { query, kind: filter, cursor } = a
   check(
     Object.keys(a).every((k) => ['query', 'kind', 'cursor'].includes(k)) &&
@@ -121,19 +125,28 @@ export function lookupNotes(p, a) {
   // A lone decision that fits can include its premise even on a late match.
   const matches = rows.slice(start, start + pageSize).map(({ n, start }) => {
     const whole = rows.length === 1 && n.decision === true && n.text.length <= maxExcerpt
-    return excerpt(n, whole ? 0 : start, maxExcerpt)
+    return excerpt(n, whole ? 0 : start, maxExcerpt, entries)
   })
   const end = start + matches.length
-  return { matches, ...(end < rows.length && { next: version + '.' + end }) }
+  const value = { matches, ...(end < rows.length && { next: version + '.' + end }) }
+  return { value, entries }
 }
 
-export function recordLookup(c, p, w, result) {
-  const rows = result.entry ? [result.entry] : result.matches
-  const title = result.entry
+export function recordLookup(c, p, w, { value, entries }) {
+  const title = value.entry
     ? 'Read a project brief entry'
-    : 'Searched the project brief · ' + rows.length + (rows.length === 1 ? ' match' : ' matches')
-  const detail = rows
+    : 'Searched the project brief · ' + entries.length + (entries.length === 1 ? ' match' : ' matches')
+  const detail = entries
     .map((n) => (n.kind === 'decision' ? 'Decision' : 'Finding') + ' v' + n.revision + ' · ' + n.id)
     .join('\n')
-  c.activity(p, w.id, 'lookup', title, rows.length === 1 ? rows[0].id : undefined, detail || undefined)
+  c.observe(p, {
+    id: randomUUID(),
+    at: Date.now(),
+    worker: w.id,
+    kind: 'lookup',
+    text: title,
+    ref: entries.length === 1 ? entries[0].id : undefined,
+    detail: detail || undefined,
+    lookup: { project: p.id, entries },
+  })
 }

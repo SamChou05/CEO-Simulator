@@ -50,7 +50,7 @@ import { markRepliesRead } from '../office/unread'
 import { useChatDraft, useLocalText } from '../localDrafts'
 import { replyIndex } from './replyIndex'
 import { ForkHistory, hasForkSource, replyForkPanel, useForkOrigin } from './ReplyFork'
-import { blocksWorker, priorityIssue, currentTask, by as byId, label as name } from '../model'
+import { blocksWorker, priorityIssue, currentTask, destination, by as byId, label as name } from '../model'
 import type { Worker, Task, Panel, Log, Project } from '../types'
 import type { UsageSnapshot } from '../usage/Usage'
 import { usePanel } from './context'
@@ -89,6 +89,7 @@ function ThreadActivity({ w, signal, source }: { w: Worker; signal?: Turn; sourc
     focus.current?.scrollIntoView({ block: 'center' })
   }, [source])
   function target(e: Log): Panel | undefined {
+    if (e.kind === 'lookup') return destination(p, e)
     if (!e.ref) return
     if (p.messages.some((m) => m.id === e.ref)) return { kind: 'message', id: e.ref }
     if (p.tasks.some((t) => t.id === e.ref)) return { kind: 'task', id: e.ref }
@@ -140,7 +141,7 @@ function ThreadActivity({ w, signal, source }: { w: Worker; signal?: Turn; sourc
               </span>
               {link && (
                 <button className="rd-link" onClick={() => open(link)}>
-                  Open
+                  {link.lookupEvent ? 'View receipt' : 'Open'}
                   <ChevronRight size={12} />
                 </button>
               )}

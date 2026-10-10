@@ -245,9 +245,12 @@ function App() {
       (openIssues.length ? '(' + openIssues.length + ') ' : '') + (p?.name || 'Office') + ' · Relay'
   }, [openIssues.length, p?.name])
   useDesktopNotifications(s, (project, issue) => jump(project, { kind: 'issue', id: issue.id }))
+  // Opening another project's receipt changes the drawer, not the Activity
+  // collection. Reload history on entry, reconnect or project changes only.
+  const activityScope =
+    page === 'activity' && s && !disconnected ? JSON.stringify(all.map((project) => project.id).sort()) : ''
   useEffect(() => {
-    // Overview only displays recent events already in the snapshot.
-    if (!s || page !== 'activity') return
+    if (!activityScope) return
     let ignore = false
     for (const a of all)
       request('history', a.id)
@@ -260,7 +263,7 @@ function App() {
     return () => {
       ignore = true
     }
-  }, [page, selected, !!s])
+  }, [activityScope])
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing || !s || !p) return
@@ -564,6 +567,7 @@ function App() {
       retire: () => setPanels((stack) => stack.filter((entry) => entry.frameId !== panel.frameId)),
       foreground: depth === panels.length && (layer === 'panel' || layer === 'dock'),
       p: contextual,
+      activityHistory: panel.lookupEvent ? history[contextual.id] : undefined,
       // The panel stack shares a project. Replace it when following a
       // project result so hidden forms cannot change their action target.
       openNoteLink: (projectId: string, kind: 'brief' | 'message', id: string) => {

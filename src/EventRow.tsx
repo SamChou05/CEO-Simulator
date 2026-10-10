@@ -41,6 +41,7 @@ const categories = new Map<string, [string, LucideIcon]>([
   ['decision', ['Decision update', Notebook]],
   ['note', ['Note update', Notebook]],
   ['brief', ['Project brief', Notebook]],
+  ['lookup', ['Brief lookup', Notebook]],
   ['worker', ['Agent update', Users]],
   ['issue', ['Inbox update', TriangleAlert]],
   ['warning', ['Warning', TriangleAlert]],

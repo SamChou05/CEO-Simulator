@@ -9,6 +9,7 @@ import { by as byId, label as name } from '../model'
 import { unique, uniqueById } from '../records'
 import { usePanel } from './context'
 import { Head } from './Panel'
+import { LookupReceipt } from './LookupReceipt'
 import { BriefEditor } from './BriefEditor'
 import { date } from './format'
 import type { Note } from '../types'
@@ -16,6 +17,11 @@ import { noteShares, SharedReceipts } from './ShareNote'
 import { NoteEditor, NoteSourceGuard } from './NoteEditor'
 
 export function Brief() {
+  const { panel } = usePanel()
+  return panel.lookupEvent !== undefined ? <LookupReceipt /> : <ProjectBrief />
+}
+
+function ProjectBrief() {
   const { p, panel, open, snapshot, busy } = usePanel()
   const shares = noteShares(p, snapshot?.projects)
   const [note, setNote] = useState<Note | 'new'>()

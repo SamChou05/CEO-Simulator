@@ -11,8 +11,8 @@ export function uniqueById<T extends { id: string }>(records: T[]) {
 
 // For a single stored link, require exactly one matching record.
 export function unique<T extends { id: string }>(rows: T[], id?: string) {
-  if (!id) return
-  const matches = rows.filter((row) => row.id === id)
+  if (!id || !Array.isArray(rows)) return
+  const matches = rows.filter((row) => row?.id === id)
   return matches.length === 1 ? matches[0] : undefined
 }
 

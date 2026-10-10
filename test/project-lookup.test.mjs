@@ -118,12 +118,11 @@ test('withdrawn decisions, malformed, duplicated and absent notes are not search
   }
 })
 
-test('live lookup records the returned revision only in Activity and rejects late or planning calls', async (t) => {
+function liveLookup(t, notes) {
   const store = new Store(':memory:')
   t.after(() => store.close())
   const p = makeProject('Local', '/local', 'main')
-  const saved = note('Private phrase', { decision: true, revision: 3 })
-  p.notes.push(saved)
+  p.notes.push(...notes)
   p.workers.push({ id: 'one', codex: 'thread', name: 'One', chat: [] })
   store.save(p)
   const client = new EventEmitter()
@@ -134,7 +133,7 @@ test('live lookup records the returned revision only in Activity and rejects lat
   const live = c.projects[0],
     w = live.workers[0]
   w.run = { turn: 'current', key: id() }
-  const lookup = (change = {}) =>
+  const lookup = (args, change = {}) =>
     handleCodexRequest(c, {
       method: 'item/tool/call',
       id: id(),
@@ -143,25 +142,127 @@ test('live lookup records the returned revision only in Activity and rejects lat
         callId: id(),
         threadId: 'thread',
         turnId: 'current',
-        arguments: { query: 'Private phrase' },
+        arguments: args,
         ...change,
       },
     })
+  return { store, live, w, client, lookup, replies }
+}
+
+test('live lookup records the returned revision only in Activity and rejects late or planning calls', async (t) => {
+  const saved = note('Private phrase', { decision: true, revision: 3 })
+  const { store, live, w, lookup, replies } = liveLookup(t, [saved])
   assert.ok(tools.some((x) => x.name === 'relay_lookup'))
-  await lookup()
+  const search = { query: saved.text }
+  await lookup(search)
   assert.equal(replies[0].success, true)
   const event = store.load()[0].events[0]
   assert.equal(event.kind, 'lookup')
   assert.equal(event.worker, w.id)
   assert.equal(event.ref, saved.id)
   assert.match(event.detail, /Decision v3/)
+  assert.deepEqual(event.lookup, {
+    project: live.id,
+    entries: [{ id: saved.id, at: saved.at, revision: 3, kind: 'decision', truncated: false }],
+  })
   assert.doesNotMatch(JSON.stringify(event), /Private phrase/)
-  await lookup({ turnId: 'old' })
+  await lookup(search, { turnId: 'old' })
   assert.match(replies[1].message, /active turn/)
   w.run.planning = true
-  await lookup()
+  await lookup(search)
   assert.equal(replies[2].success, false)
   assert.equal(live.events.length, 1)
   assert.deepEqual(live.calls, {})
   assert.deepEqual(live.messages, [])
+})
+
+test('lookup Activity keeps successful pages and misses, excluding failed replies', async (t) => {
+  const notes = Array.from({ length: 6 }, (_, i) =>
+    note('Sensitive query ' + i + ' ' + (i === 2 ? 'x'.repeat(500) : ''), {
+      at: 100 + i,
+      decision: i % 2 === 0,
+      revision: i + 1,
+      updatedAt: 1000 + i,
+      source: 'PRIVATE',
+      history: [{ text: 'PRIVATE' }],
+    }),
+  )
+  const { live, client, replies, lookup, store } = liveLookup(t, notes)
+  const search = { query: 'Sensitive query' }
+  await lookup(search)
+  const { next } = JSON.parse(replies[0].contentItems[0].text)
+  assert.ok(next)
+  await lookup({ ...search, cursor: next })
+  await lookup({ query: 'PRIVATE_MISS' })
+  await lookup({ id: notes[0].id, revision: 99 })
+  assert.deepEqual(
+    replies.map((r) => r.success),
+    [true, true, true, false],
+  )
+  client.answer = () => {
+    throw new Error('Codex is offline')
+  }
+  await lookup(search)
+  const events = store.history(live)
+  assert.equal(events.length, 3)
+  const expected = notes.map(({ id, at, decision, revision }, i) => ({
+    id,
+    at,
+    kind: decision ? 'decision' : 'finding',
+    revision,
+    truncated: i === 2,
+    ...(i === 2 && { range: { start: 0, end: 384 } }),
+  }))
+  assert.deepEqual(
+    events.map((e) => e.lookup),
+    [[], expected.slice(5), expected.slice(0, 5)].map((entries) => ({ project: live.id, entries })),
+  )
+  assert.deepEqual(
+    events.map((e) => e.ref),
+    [undefined, notes[5].id, undefined],
+  )
+  assert.equal(events[0].text, 'Searched the project brief · 0 matches')
+  assert.doesNotMatch(JSON.stringify(events), /PRIVATE|Sensitive query|cursor|nextOffset/)
+  assert.ok(!JSON.stringify(events).includes(next))
+  assert.deepEqual(live.calls, {})
+  assert.deepEqual(live.workers[0].chat, [])
+})
+
+test('Activity records the actual surrogate-safe search slice without changing the tool output', async (t) => {
+  // Both nominal boundaries fall inside a surrogate pair.
+  const excerpt = ('🧪' + 'x'.repeat(95) + 'target').padEnd(383, 'y')
+  const n = note('head' + excerpt + '🍒tail')
+  const { lookup, live, replies } = liveLookup(t, [n])
+  const search = { query: 'target' }
+  await lookup(search)
+  const fields = { id: n.id, kind: 'finding', revision: 1, at: n.at }
+  const value = { matches: [{ ...fields, text: excerpt, truncated: true }] }
+  assert.deepEqual(lookupNotes(live, search), value)
+  assert.equal(replies[0].contentItems[0].text, JSON.stringify(value))
+  assert.deepEqual(live.events[0].lookup.entries, [
+    { ...fields, truncated: true, range: { start: 4, end: 387 } },
+  ])
+})
+
+test('exact reads of identical pages record the requested offset, including the last partial view', async (t) => {
+  const page = '🧭'.repeat(1024)
+  const n = note(page.repeat(3), { revision: 4, decision: true })
+  const { lookup, live, replies, store } = liveLookup(t, [n])
+  const fields = { id: n.id, kind: 'decision', revision: 4, at: n.at }
+  const entry = { ...fields, text: page, truncated: true }
+  await lookup({ id: n.id, revision: 4, offset: 2048 })
+  await lookup({ id: n.id, revision: 4, offset: 4096 })
+  await lookup({ id: n.id, revision: 4, offset: 4097 })
+  assert.equal(replies[0].contentItems[0].text, JSON.stringify({ entry, nextOffset: 4096 }))
+  assert.equal(replies[1].contentItems[0].text, JSON.stringify({ entry }))
+  assert.equal(replies[2].success, false)
+  const events = store.history(live)
+  assert.deepEqual(
+    events.map((e) => e.lookup.entries),
+    [
+      [{ ...fields, truncated: true, range: { start: 4096, end: 6144 } }],
+      [{ ...fields, truncated: true, range: { start: 2048, end: 4096 } }],
+    ],
+  )
+  assert.doesNotMatch(JSON.stringify(events), /🧭|nextOffset/)
 })

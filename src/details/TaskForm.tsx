@@ -273,6 +273,19 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
   // A live update can invalidate the assignment without a local edit.
   // Revoke both an outstanding file read and a previously offered override.
   const fileReview = useFileReview(p, form, act, foreground !== false && !blocked)
+  const settingsNotice = useRef<HTMLDivElement>(null)
+  const beforeLeaving = useRef<{ version?: string } | null>(null)
+  // Reveal changes made during team setup without scrolling on a live update
+  // while typing or on return from an unrelated overlay.
+  useLayoutEffect(() => {
+    if (foreground === false) {
+      beforeLeaving.current ??= { version: assigned?.missionVersion }
+      return
+    }
+    if (beforeLeaving.current && beforeLeaving.current.version !== assigned?.missionVersion)
+      settingsNotice.current?.scrollIntoView({ block: 'nearest' })
+    beforeLeaving.current = null
+  }, [foreground, assigned?.missionVersion])
   const submittedFrom = useRef<HTMLElement | null>(null)
   useLayoutEffect(() => {
     if (busy) return
@@ -540,7 +553,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                 )}
               </label>
               {changedSettings && assigned && (
-                <div className="rd-stack rd-tight rd-box rd-callout">
+                <div ref={settingsNotice} className="rd-stack rd-tight rd-box rd-callout">
                   <span role="alert">
                     Agent settings or delegation options changed. Review before assigning.
                   </span>

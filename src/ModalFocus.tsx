@@ -34,6 +34,7 @@ export function panelLabel(panel: Panel, project: Project) {
   if (panel.kind === 'worker') return panel.id ? 'Edit agent' : 'Add agent'
   if (panel.kind === 'codeReview')
     return panel.tab === 'producer' ? 'Code destinations' : 'Code prerequisites'
+  if (panel.kind === 'brief' && panel.lookupEvent) return 'Brief lookup'
   if (panel.kind === 'task') return panel.id ? 'Task details' : 'New task'
   if (panel.kind === 'message') return panel.id ? 'Message details' : 'New message'
   return names[panel.kind] || panel.kind

@@ -156,6 +156,7 @@ export function messageRows(projects: Project[], { query, filter, matchesAgent, 
 function activityKinds(filter: string) {
   if (filter === 'All') return
   if (filter === 'Communication') return ['handoff', 'message', 'question']
+  if (filter === 'Brief lookups') return ['lookup']
   if (filter === 'Decisions') return ['decision', 'issue']
   return ['task', 'worker', 'command', 'file', 'reply', 'steer']
 }
@@ -173,7 +174,13 @@ export function activityRows(
     // the supplied project order, then insertion order within each project.
     const events = new Map<string, Log>()
     for (const e of p.events) events.set(e.id, e)
-    for (const e of history[p.id] ?? []) events.set(e.id, e)
+    for (const e of history[p.id] ?? []) {
+      // A cached lookup must not replace a live receipt with a legacy
+      // shortcut to the current brief, or displace another kind of event.
+      const current = events.get(e.id)
+      if (current && (current.kind === 'lookup' || e.kind === 'lookup')) continue
+      events.set(e.id, e)
+    }
     for (const e of events.values()) {
       if (kinds && !kinds.includes(e.kind)) continue
       if (!matchesAgent(p, e.worker)) continue

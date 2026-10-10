@@ -1,6 +1,7 @@
 // Run with node --test test/codex-lookup.integration.mjs
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import { once } from 'node:events'
 import { join } from 'node:path'
 import test from 'node:test'
 import { Coordinator } from '../server/coordinator.mjs'
@@ -33,8 +34,9 @@ test(
       if (decision.truncated) return tool('relay_lookup', { id: decision.id, revision: decision.revision })
       return decision.text.split('.')[0]
     })
-    const db = new Store(':memory:')
-    t.after(() => db.close())
+    const file = join(root, '.git', 'lookup.sqlite')
+    let db = new Store(file)
+    t.after(() => db.db.isOpen && db.close())
     const project = makeProject('Lookup', root, 'main')
     const source = { id: id(), role: 'agent', at: Date.now(), text: 'stable phrase RELAY_PRIVATE_CHAT' }
     const author = { id: id(), name: 'Writer', role: 'Research', chat: [source] }
@@ -131,7 +133,7 @@ test(
     const search = output(1)
     const excerpt = search.matches[0].text
     assert.match(excerpt, /LOOKUP_PAYLOAD/)
-    assert.ok(text.startsWith(excerpt) && excerpt.length < text.length)
+    assert.equal(excerpt, text.slice(0, 384))
     assert.deepEqual(search, { matches: [{ ...entry, text: excerpt, truncated: true }] })
     assert.deepEqual(output(2), { entry })
     assert.equal(typeof output(3), 'string')
@@ -163,8 +165,47 @@ test(
       ],
     )
     assert.doesNotMatch(JSON.stringify(reads), /RELAY_PRIVATE_|LOOKUP_PAYLOAD|LOOKUP_TAIL|Reserve 17 units/)
+    const metadata = ({ id, at, revision, kind, truncated }) => ({
+      id,
+      at,
+      revision,
+      kind,
+      truncated,
+      ...(truncated && { range: { start: 0, end: 384 } }),
+    })
+    assert.deepEqual(
+      reads.map((e) => e.lookup),
+      [output(5).matches[0], output(2).entry, search.matches[0]].map((row) => ({
+        project: p.id,
+        entries: [metadata(row)],
+      })),
+    )
+    const view = relay.snapshot().projects.find((x) => x.id === p.id)
+    assert.deepEqual(
+      view.events.filter((e) => e.kind === 'lookup'),
+      reads,
+    )
     assert.deepEqual(p.notes, notes)
     assert.equal(task.attempts.length, 1)
     assert.equal(task.attempts[0].brief.decisions.length, 10)
+
+    // Later edits and withdrawals cannot rewrite what the tool returned.
+    await act('note', { id: finding, expectedRevision: 2, text: 'Changed finding' })
+    await act('deleteNote', { id: revised, expectedRevision: 2 })
+    const offline = once(c, 'offline')
+    c.close()
+    await offline
+    db.close()
+    db = new Store(file)
+    const restored = db.load().find((x) => x.id === p.id)
+    assert.deepEqual(
+      restored.events.filter((e) => e.kind === 'lookup'),
+      reads,
+    )
+    assert.deepEqual(
+      db.history(restored).filter((e) => e.kind === 'lookup'),
+      reads,
+    )
+    assert.equal(requests.length, 6)
   },
 )

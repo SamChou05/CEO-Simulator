@@ -112,6 +112,27 @@ test('a first lead can set up delegation without losing the assignment or starti
     assert.ok(await ask.isEnabled())
     assert.equal(await ask.isChecked(), false)
     assert.ok(await button('Assign task').isDisabled())
+    // Check before clicking, since Playwright scrolls controls into view.
+    const notice = button('Use current settings')
+    assert.ok(
+      await notice.evaluate((el) => {
+        const warning = el.closest('.rd-callout').getBoundingClientRect()
+        const body = el.closest('.rd-body').getBoundingClientRect()
+        return warning.top >= body.top - 1 && warning.bottom <= body.bottom + 1
+      }),
+    )
+    assert.ok(await dialog.evaluate((el) => el === document.activeElement))
+    const context = dialog.locator('textarea[name=context]')
+    await context.fill('Draft')
+    const scroll = () => context.evaluate((el) => el.closest('.rd-body').scrollTop)
+    const position = await scroll()
+    await page.keyboard.type(' context')
+    await page.keyboard.press('ControlOrMeta+k')
+    await page.getByRole('combobox', { name: 'Search workspace' }).waitFor()
+    await page.keyboard.press('Escape')
+    await context.waitFor()
+    assert.ok(await context.evaluate((el) => el === document.activeElement))
+    assert.equal(await scroll(), position)
     await button('Use current settings').click()
     assert.ok(await button('Assign task').isEnabled())
     assert.equal(await rules.inputValue(), 'existing')

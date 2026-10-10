@@ -172,6 +172,23 @@ test('activity merges history by project and ID before filtering and stable time
   assert.deepEqual(events({ matchesAgent: (project, id) => project === q && id === 'b' }), ['q/same'])
 })
 
+test('brief lookups keep live navigation over cached links and stay scoped to each project', () => {
+  const [p, q] = ['p', 'q'].map(project)
+  const live = { id: 'same', at: 5, worker: 'a', kind: 'lookup', lookup: { project: p.id, entries: [] } }
+  const other = { ...live, lookup: { project: q.id, entries: [] } }
+  const old = { ...live, id: 'old', at: 1 }
+  const task = { id: 'task', at: 2, kind: 'task' }
+  p.events = [live, task]
+  const history = {
+    p: [{ ...live, lookup: undefined }, { ...live, id: task.id }, old],
+    q: [other],
+  }
+  const rows = (options) => activityRows([p, q], { ...all, ...options }, history).map(({ e }) => e)
+  assert.deepEqual(rows(), [live, other, task, old])
+  assert.deepEqual(rows({ filter: 'Brief lookups' }), [live, other, old])
+  assert.deepEqual(rows({ filter: 'Brief lookups', matchesAgent: (project) => project === q }), [other])
+})
+
 test('reused workflow stage IDs retain the exact run on delegates and linked messages', () => {
   const p = project('p')
   p.missions = ['new', 'old'].map((id) => ({

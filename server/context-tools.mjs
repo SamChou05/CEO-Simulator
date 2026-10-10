@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { rememberDelegationScope } from './delegation-deps.mjs'
 import { assignmentVersion } from './assignment-version.mjs'
 import { messageReceipt } from './message-receipt.mjs'
-import { lookupNotes, recordLookup } from './project-lookup.mjs'
+import { prepareLookup, recordLookup } from './project-lookup.mjs'
 import { guidanceLimit, toolResult } from './codex.mjs'
 import { addChat } from './conversation.mjs'
 import { writeQueue } from './queue-write.mjs'
@@ -76,8 +76,8 @@ export function requestContext(c, p, w, q, request) {
       receipt = messageReceipt(p, w, q.arguments)
       response = toolResult(receipt)
     } else if (q.tool === 'relay_lookup') {
-      lookup = lookupNotes(p, q.arguments)
-      response = toolResult(lookup)
+      lookup = prepareLookup(p, q.arguments)
+      response = toolResult(lookup.value)
     } else if (!['relay_note', 'relay_decide'].includes(q.tool))
       response = toolResult('Unsupported Relay tool', false)
     else response = issueResponse(c, p, w, q, request)
@@ -87,7 +87,7 @@ export function requestContext(c, p, w, q, request) {
   if (!response) return
   try {
     c.client.answer(request, response)
-    if (lookup) recordLookup(c, p, w, lookup)
+    if (lookup && response.success) recordLookup(c, p, w, lookup)
     if (receipt)
       c.activity(
         p,
