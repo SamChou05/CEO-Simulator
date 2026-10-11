@@ -993,6 +993,11 @@ time {
   border-radius: 12px;
   overflow: hidden;
 }
+.activity-count {
+  padding: 10px 16px;
+  font-size: 12px;
+  color: var(--muted);
+}
 .records > :not(:last-child) {
   border-bottom: 1px solid var(--line);
 }
