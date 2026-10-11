@@ -46,6 +46,11 @@ class Connection extends EventEmitter {
     this.emit('ready')
   }
   answer(id, result) {
+    if (id === 'lookup') {
+      assert.equal(result.success, true)
+      this.lookups = (this.lookups ?? 0) + 1
+      return
+    }
     this.answers.push({ id, result })
   }
   request(tokens, command) {
@@ -117,6 +122,27 @@ test('four slots serve ten accounts through one disconnect, approval expiry and 
   }
   function ask(i) {
     const { client, worker, task } = jobs[i]
+    client.emit('request', {
+      id: 'lookup',
+      method: 'item/tool/call',
+      params: {
+        threadId,
+        turnId: client.turnId,
+        callId: 'lookup',
+        tool: 'relay_lookup',
+        arguments: { query: 'absent' },
+      },
+    })
+    const attempt = taskAt(i).attempts.at(-1)
+    const read = p.events.find((e) => e.kind === 'lookup')
+    assert.equal(read.worker, worker)
+    assert.deepEqual(read.lookupOwner, {
+      task,
+      attempt: attempt.id,
+      turn: client.turnId,
+      accountId: jobs[i].accountId,
+    })
+    assert.equal(client.lookups, client.starts.length)
     const command = 'Verify ' + i
     client.request(i + 1, command)
     const issue = p.issues.find((x) => x.kind === 'permission' && x.worker === worker && !x.closed)

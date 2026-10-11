@@ -18,8 +18,10 @@ import { Avatar } from '../Avatar'
 import { confirmedNext, TurnSettings } from '../TurnSettings'
 import { gateAction, workGate } from '../attention/workGate.mjs'
 import { workerWait } from '../attention/workerWait'
+import { attemptReceipts } from '../deferredAttachments'
+import type { MissionProject } from '../missions/plan'
 import { missionWork, type MissionScope } from '../missions/scope'
-import { uniqueById } from '../records'
+import { unique, uniqueById } from '../records'
 import { date } from '../details/format'
 import { deliveryLabel, deliveryHolds, type DeliveryHold } from '../messageDelivery'
 import { currentTask, priorityIssue, statuses } from '../model'
@@ -48,9 +50,68 @@ function dismissReason(m?: Message) {
     : undefined
 }
 
-type Row = { link: Link; more?: number; sameRequest?: string; replyReason?: string; visit: () => void }
+// Only expand context for a specific receipt. The collapsed pair can
+// represent several unrelated assignments in both directions.
+function receiptContext(p: MissionProject, scope?: MissionScope) {
+  const exchange = messagePairs(p)
+  const peers = new Set(
+    uniqueById(p.workers)
+      .filter((w) => !w.archived)
+      .map((w) => w.id),
+  )
+  const replyTargets = new Set(p.messages.map((m) => m.replyTo))
+  let runs: ReturnType<typeof attemptReceipts> | undefined
+  const current =
+    !!p.id?.trim() &&
+    !p.activityStale &&
+    !p.storageHold &&
+    (!scope || unique(p.missions ?? [], scope.mission.id) === scope.mission)
+  return (m: Message) => {
+    const links = exchange(m)
+    if (!links) return
+    const reply = m === links.question ? links.reply : undefined
+    const replyReason = reply && (!scope || scope.messages.has(reply.id)) ? dismissReason(reply) : undefined
+    // A reply's own task may be unrelated work on the answering agent.
+    // Neither the shared budget root nor the recipient's run identifies it.
+    const returning = m.replyTo !== undefined || m.resume !== undefined
+    const source = returning ? (links.reply === m ? links.question : undefined) : m
+    const task = returning ? links.request : links.origin
+    if (
+      !current ||
+      !source ||
+      !['message', 'question', 'handoff'].includes(m.kind) ||
+      !task ||
+      !m.from ||
+      !peers.has(m.from) ||
+      !peers.has(m.to) ||
+      (replyTargets.has(source.id) && links.question !== source) ||
+      source.from !== task.worker ||
+      source.task !== task.id ||
+      !(task.at <= source.at && source.at <= m.at) ||
+      (scope && (!scope.messages.has(m.id) || !scope.messages.has(source.id) || !scope.tasks.has(task.id))) ||
+      typeof task.title !== 'string' ||
+      !task.title.trim()
+    )
+      return { replyReason }
+    if ('senderAttempt' in source && source.senderAttempt !== undefined) {
+      runs ??= attemptReceipts(p)
+      const run = typeof source.senderAttempt === 'string' && runs.confirmed(source.senderAttempt)
+      if (!run || run.task !== task || run.attempt.worker !== source.from) return { replyReason }
+    }
+    return { replyReason, related: task.title }
+  }
+}
 
-function ConnectionRow({ link, more = 0, sameRequest, replyReason, visit }: Row) {
+type Row = {
+  link: Link
+  related?: string
+  more?: number
+  sameRequest?: string
+  replyReason?: string
+  visit: () => void
+}
+
+function ConnectionRow({ link, related, more = 0, sameRequest, replyReason, visit }: Row) {
   const Icon = link.queuePaused ? CirclePause : icons[link.kind]
   const receipt = link.receipt?.state
   const alert =
@@ -83,6 +144,11 @@ function ConnectionRow({ link, more = 0, sameRequest, replyReason, visit }: Row)
         </span>
         <span className="mi-snippet">{link.detail}</span>
         {replyReason && <span>Reply dismissed · {replyReason}</span>}
+        {related && (
+          <span className="mi-related">
+            Related task · <bdi>{related}</bdi>
+          </span>
+        )}
       </span>
       <span className="mi-end">
         <ChevronRight size={14} aria-hidden />
@@ -104,10 +170,9 @@ function ConnectionRows({
   open,
   inspect,
 }: Pick<Props, 'p' | 'scope' | 'pair' | 'pairs' | 'open' | 'inspect'>) {
-  // Dismissed replies have no edge. Keep the question’s own receipt intact.
-  const exchange = useMemo(
-    () => (pair?.links.some((link) => link.message?.kind === 'question') ? messagePairs(p) : undefined),
-    [p, pair],
+  const context = useMemo(
+    () => (pair?.links.some((link) => link.message) ? receiptContext(p, scope) : undefined),
+    [p, pair, scope],
   )
   // Multiple work links can point to one approval. Keep each route clickable
   // but highlight the decision once. Equal titles need not be the same issue.
@@ -115,7 +180,7 @@ function ConnectionRows({
   const rows: (Link | Pair)[] = pair?.links ?? pairs
   return rows.map((item) => {
     const link = 'links' in item ? item.links[0] : item
-    const reply = link.message?.kind === 'question' ? exchange?.(link.message)?.reply : undefined
+    const info = link.message && context?.(link.message)
     const { kind, id } = link.target
     const request = id && (kind === 'issue' || kind === 'usage') ? kind + ':' + id : undefined
     const same = request && seen.get(request)
@@ -125,7 +190,8 @@ function ConnectionRows({
         key={item.key}
         link={link}
         sameRequest={same}
-        replyReason={reply && (!scope || scope.messages.has(reply.id)) ? dismissReason(reply) : undefined}
+        related={info?.related}
+        replyReason={info?.replyReason}
         more={'links' in item ? item.links.length - 1 : 0}
         visit={() => (pair ? open(link.target) : inspect(item.key))}
       />

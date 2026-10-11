@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto'
+import { accountId, belongsTo } from './accounts/routing.mjs'
+import { identifier as validId, ownedAttempt } from './attempt-evidence.mjs'
 import { requestDigest } from './request-digest.mjs'
 import { check } from './validation.mjs'
 
@@ -132,7 +134,44 @@ export function prepareLookup(p, a) {
   return { value, entries }
 }
 
-export function recordLookup(c, p, w, { value, entries }) {
+// A peer delivery may refer to someone else's task. Link only the
+// receiving worker's own live attempt, including a resumed assignment.
+function lookupOwner(c, p, w, run) {
+  if (
+    !run?.task ||
+    run !== w.run ||
+    run.stop ||
+    run.finishing ||
+    run.planning ||
+    !validId(w.codex) ||
+    !belongsTo(c.client, w.codex, accountId(w)) ||
+    !Array.isArray(c.projects) ||
+    c.projects.filter((project) => project?.id === p.id).length !== 1 ||
+    !c.projects.includes(p) ||
+    c.projects.some(
+      (project) =>
+        !Array.isArray(project?.workers) ||
+        project.workers.some((other) => other !== w && other?.codex === w.codex),
+    )
+  )
+    return
+  const match = ownedAttempt(p, { task: run.task, attempt: run.key, turn: run.turn, worker: w.id })
+  if (!match) return
+  const { task, worker, attempt } = match
+  if (
+    worker !== w ||
+    task.worker !== w.id ||
+    !['working', 'blocked'].includes(task.status) ||
+    attempt !== task.attempts.at(-1) ||
+    attempt.status !== 'working' ||
+    attempt.endedAt != null
+  )
+    return
+  return { task: task.id, attempt: attempt.id, turn: attempt.turn, accountId: accountId(attempt) }
+}
+
+export function recordLookup(c, p, w, { value, entries }, run) {
+  const owner = lookupOwner(c, p, w, run)
   const title = value.entry
     ? 'Read a project brief entry'
     : 'Searched the project brief · ' + entries.length + (entries.length === 1 ? ' match' : ' matches')
@@ -148,5 +187,6 @@ export function recordLookup(c, p, w, { value, entries }) {
     ref: entries.length === 1 ? entries[0].id : undefined,
     detail: detail || undefined,
     lookup: { project: p.id, entries },
+    ...(owner && { lookupOwner: owner }),
   })
 }

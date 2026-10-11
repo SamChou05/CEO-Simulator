@@ -17,31 +17,25 @@ function one(rows, id) {
 // Historical attempts can belong to a different worker after reassignment.
 // Relay attempt IDs are global. Native turn IDs may repeat on different
 // accounts only when both historical workers corroborate the bindings.
-export function completedAttempt(p, scope) {
+// Check ownership only. A matching identity alone is never evidence of completion.
+export function ownedAttempt(p, scope) {
   if (p.demo || ![p.id, scope.task, scope.attempt, scope.worker, scope.turn].every(identifier)) return
   const task = one(p.tasks, scope.task)
   const worker = one(p.workers, scope.worker)
   const attempt = one(task?.attempts, scope.attempt)
-  if (
-    !worker ||
-    attempt?.status !== 'completed' ||
-    attempt.worker !== worker.id ||
-    attempt.turn !== scope.turn ||
-    attempt.recoveredAt != null ||
-    attempt.recoveredItem != null ||
-    !timestamp(attempt.startedAt) ||
-    !timestamp(attempt.endedAt) ||
-    attempt.endedAt < attempt.startedAt
-  )
-    return
+  if (!worker || attempt?.turn !== scope.turn) return
   const account = attemptAccount(attempt, worker)
   if (!account) return
   if (p.messages != null && !Array.isArray(p.messages)) return
+  let seen = false
   for (const record of [...p.tasks, ...(p.messages || [])]) {
     if (record?.attempts == null) continue
     if (!Array.isArray(record.attempts)) return
     for (const other of record.attempts) {
-      if (record === task && other === attempt) continue
+      if (!seen && record === task && other === attempt) {
+        seen = true
+        continue
+      }
       if (other?.id === attempt.id) return
       if (other?.turn !== attempt.turn) continue
       if (!identifier(other.worker) || !identifier(other.id)) return
@@ -49,7 +43,22 @@ export function completedAttempt(p, scope) {
       if (!owner || owner === account) return
     }
   }
-  return { task, worker, attempt }
+  if (seen) return { task, worker, attempt }
+}
+
+export function completedAttempt(p, scope) {
+  const match = ownedAttempt(p, scope)
+  const attempt = match?.attempt
+  if (
+    attempt?.status !== 'completed' ||
+    attempt.recoveredAt != null ||
+    attempt.recoveredItem != null ||
+    !timestamp(attempt.startedAt) ||
+    !timestamp(attempt.endedAt) ||
+    attempt.endedAt < attempt.startedAt
+  )
+    return
+  return match
 }
 
 // A send-back followed by a reassignment can produce two reviews with the

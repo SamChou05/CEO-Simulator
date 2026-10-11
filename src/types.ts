@@ -332,6 +332,7 @@ export type Note = {
   sources?: { worker: string; issue: string; source: string }[]
 }
 export type Log = {
+  lookupOwner?: { task: string; attempt: string; turn: string; accountId: string }
   lookup?: {
     project: string
     entries: {
