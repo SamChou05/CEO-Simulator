@@ -2,7 +2,8 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { resolveTurnPlan } from '../../server/turn-settings.mjs'
 import { unique } from '../records'
 import { agentLabel } from '../agentLabel'
-import type { DetailProps, Project, Worker } from '../types'
+import type { Account, DetailProps, Project, Worker } from '../types'
+import { accountMismatch, missionRestriction } from './capacityPreview.mjs'
 import type { Step } from './plan'
 
 type Change = { worker: Worker; previousName: string }
@@ -45,17 +46,19 @@ type Context = Pick<DetailProps, 'p' | 'snapshot'>
 const location = (p: Project, w: Worker) =>
   [w.cwd || p.cwd, (w.cwd ? w.branch : p.branch) || 'Branch unknown'].filter(Boolean).join(' · ')
 
-function accountLabel(w: Worker, snapshot: Context['snapshot']) {
-  const id = w.accountId ?? 'default'
-  const accounts = snapshot?.accounts ?? []
+function accountLabel(id: string, accounts: Account[], account?: Account) {
   if (id === 'default' && !accounts.length) return 'Account Default'
-  const account = unique(accounts, id)
   if (!account) return 'Account unavailable (' + id + ')'
   const duplicate = accounts.some((other) => other !== account && other.name === account.name)
   return 'Account ' + (account.name || id) + (duplicate ? ' (' + id + ')' : '')
 }
 
 function NextTurn({ p, worker, snapshot, proposed }: Context & { worker: Worker; proposed?: boolean }) {
+  const id = worker.accountId ?? 'default'
+  const accounts = snapshot?.accounts ?? []
+  const account = unique(accounts, id)
+  const issue = accountMismatch(worker, account) || missionRestriction(worker)
+  if (issue) return <span className="ms-caution">{issue}</span>
   // A proposed agent inherits only the lead's account. Existing agents already
   // have a server projection, independent of any turn currently in progress.
   const { settings, hold } = proposed
@@ -66,7 +69,7 @@ function NextTurn({ p, worker, snapshot, proposed }: Context & { worker: Worker;
       <bdi>{settings?.model || 'Model unknown'}</bdi>
       {!hold && ' · ' + (settings?.effort ? settings.effort + ' reasoning' : 'Reasoning unknown')}
       {' · '}
-      <bdi>{accountLabel(worker, snapshot)}</bdi>
+      <bdi>{accountLabel(id, accounts, account)}</bdi>
       {hold && (
         <span className="ms-caution">
           {' · '}

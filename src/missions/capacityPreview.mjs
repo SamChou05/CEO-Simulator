@@ -1,3 +1,5 @@
+import { profileConflict } from '../../server/accounts/routing.mjs'
+
 /** @typedef {import('../types').Project & { usage?: import('../usage/Usage').UsageSnapshot }} Project */
 /** @typedef {Pick<import('../types').Snapshot, 'online' | 'signedIn' | 'accounts' | 'workspaceCapacity'>} Snapshot */
 /** @typedef {{ worker: import('../types').Worker, stages: number[], busy: boolean, slot?: boolean, queued: number, issue?: import('../types').Issue, question?: import('../types').Message }} Owner */
@@ -35,6 +37,17 @@ function connection(demo, snapshot) {
   return snapshot.signedIn === true ? 'online' : 'unknown'
 }
 
+export function accountMismatch(worker, account) {
+  if (worker.threadAccountMismatch || profileConflict(worker, account))
+    return 'Thread and account do not match'
+}
+
+// This restriction applies to new mission stages only. A direct text
+// assignment already in the queue may still consume a slot.
+export function missionRestriction(owner) {
+  if (owner.provider === 'claude') return 'Claude supports independent text assignments only'
+}
+
 // Aggregate connectivity means at least one account can dispatch. Check
 // the whole roster here because older queues also compete for free slots.
 /**
@@ -51,16 +64,18 @@ function accountHolds(p, snapshot) {
   for (const account of accounts) {
     if (account?.id) byId.set(account.id, byId.has(account.id) ? undefined : account)
   }
-  for (const { id, accountId = 'default', archived, threadAccountMismatch } of p.workers) {
+  for (const worker of p.workers) {
+    const { id, accountId = 'default', archived } = worker
     if (archived) continue
-    if (threadAccountMismatch) {
-      holds.set(id, 'Thread and account do not match')
+    const account = byId.get(accountId)
+    const mismatch = accountMismatch(worker, account)
+    if (mismatch) {
+      holds.set(id, mismatch)
       continue
     }
     // Without the pool the host reports only the default connection.
     // An agent bound to a removed account must never inherit that status.
     if (accountId === 'default' && !accounts.length) continue
-    const account = byId.get(accountId)
     if (!account) {
       holds.set(id, 'Account unavailable')
       continue

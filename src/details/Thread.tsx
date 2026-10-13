@@ -41,7 +41,7 @@ import { peerLabels } from '../peerLabels'
 import { delegatedWait } from '../attention/delegatedWait.mjs'
 import { gateAction, workGate } from '../attention/workGate.mjs'
 import { useIncomingLink } from './IncomingContext'
-import { workerAccount } from './AccountSelect'
+import { threadAccount } from './AccountSelect'
 import { Checkout, EffortHold, policyEffort } from './AgentRows'
 import { LeadChatHint } from './LeadPolicy'
 import { deliveryLabel, deliveryHolds } from '../messageDelivery'
@@ -188,7 +188,10 @@ export function Thread({ w }: { w: Worker }) {
   const { p, panel, open, run, busy, foreground, snapshot } = scope
   const peers = useMemo(() => peerLabels(p.workers), [p.workers])
   const displayName = peers.name(w.id)
-  const account = workerAccount(scope, w.accountId ?? 'default')
+  const account = threadAccount(scope, w)
+  const { textOnly, mismatch } = account
+  const codex = !textOnly && !mismatch
+  const blocked = mismatch || (textOnly && !!account.problem)
   const tabs = ['Chat', 'Tasks', 'Messages', 'Activity']
   const [tab, setTab] = useState(tabs.find((v) => v.toLowerCase() === panel.tab?.toLowerCase()) || 'Chat')
   const modSend = useLocalText('relay:send').text === 'mod'
@@ -218,10 +221,14 @@ export function Thread({ w }: { w: Worker }) {
     w.run ?? (p.demo && current && active(current) ? { key: 'demo:' + current.id } : undefined)
   const running = !!activeRun
   const offline =
-    !running && !p.demo && snapshot
-      ? account && !account.selected
+    !running && !p.demo && snapshot && codex
+      ? !account.profile
         ? 'Waiting for this agent’s Codex account to be restored.'
-        : codexStatus(account?.context.snapshot ?? snapshot).queue
+        : codexStatus(
+            snapshot.accounts
+              ? { ...snapshot, online: account.profile.online, signedIn: account.profile.signedIn }
+              : snapshot,
+          ).queue
       : undefined
   const paused = w.queuePaused || p.paused
   const effortHold = policyEffort(p, w)?.hold
@@ -234,8 +241,12 @@ export function Thread({ w }: { w: Worker }) {
         : 'Project queue paused.'
       : (offline ?? (!running || position ? effortHold : undefined))
   const goal = useRef<OpenGoal>(null)
+  // Preserve local command handling even when the shortcut button is hidden.
+  // An unsupported command must never fall through as a text assignment.
+  const unsupported = (name?: string) =>
+    (!codex && (name === 'message' || name === 'profile')) || (blocked && name === 'task')
   const commands = useThreadCommands(text, draft.intentKey, !retry && !w.archived, (name, argument) => {
-    if (busy || foreground === false) return
+    if (busy || foreground === false || unsupported(name)) return
     draft.localCommand(() => {
       if (name === 'goal') return goal.current?.(argument) ?? false
       if (name === 'task' || name === 'message') open({ kind: name, worker: w.id })
@@ -250,7 +261,7 @@ export function Thread({ w }: { w: Worker }) {
   const inbox = p.messages.filter((m) => m.to === w.id || m.from === w.id)
   const byMessage = new Map(inbox.map((m) => [m.id, m]))
   const { proposals, isPlanning, chatIds, replies } = replyIndex(p, w, tasks)
-  const canFork = !running && hasForkSource(p, w)
+  const canFork = codex && !running && hasForkSource(p, w)
   const { sourceItem, warning } = useForkOrigin(w, replies)
   const reference = useReplyReference(w.id, replies, tab === 'Chat')
   const chat = [
@@ -283,16 +294,28 @@ export function Thread({ w }: { w: Worker }) {
   // assignment strip is hidden to preserve space for the conversation.
   const preview = !chat.length || wait ? front : undefined
   const transitioning = !!w.run && (!w.run.turn || w.run.checking || w.run.finishing || !!w.run.stop)
-  const unavailable = changed || (!retry && !position && (muted || transitioning || missingRun))
+  // An active text turn cannot be steered. Require an explicit queue
+  // choice rather than turning a steering draft into a new assignment.
+  const chooseQueue = textOnly && running && !position && !retry
+  const unavailable =
+    blocked ||
+    chooseQueue ||
+    (textOnly && retry === 'steer') ||
+    changed ||
+    (!retry && !position && (muted || transitioning || missingRun))
   const canAppend = running || muted || !!queued.length || position === 'last'
-  const showModes = !retry && (canAppend || changed || !!position)
+  const showModes = !blocked && !retry && (canAppend || changed || !!position)
   // An idle assignment goes to the back by default. Only an explicit
   // queue choice survives a change of turn without a fresh confirmation.
   const order = position || (!running && !muted && queued.length ? 'last' : undefined)
   const queueLabel = order === 'next' ? 'Queue next' : order === 'last' ? 'Queue last' : undefined
   const sendLabel = retry
     ? 'Retry ' + retryLabel
-    : (queueLabel ?? (running ? 'Steer now' : queueHint ? 'Queue assignment' : 'Send'))
+    : blocked
+      ? 'Check the assigned account'
+      : chooseQueue
+        ? 'Choose a queue position'
+        : (queueLabel ?? (running ? 'Steer now' : queueHint ? 'Queue assignment' : 'Send'))
   const waitingOn = w.run?.stop
     ? 'Stopping…'
     : w.run?.checking
@@ -363,7 +386,7 @@ export function Thread({ w }: { w: Worker }) {
     composer.current?.focus()
   }
   function queueNotice() {
-    if (retry || changed || (!muted && !position)) return
+    if (blocked || retry || changed || (!muted && !position)) return
     if (p.paused && !w.queuePaused) return 'Project queue paused. New tasks wait.'
     if (muted && issue?.kind !== 'budget')
       return position ? 'Queued work waits for the inbox item.' : 'Choose where to queue a separate task.'
@@ -376,12 +399,16 @@ export function Thread({ w }: { w: Worker }) {
         : 'Queue next may start immediately on its own budget. Queue last follows earlier ready tasks.'
     if (!queued.length && !offline) return 'Nothing else queued. This task may start immediately.'
   }
-  const notice = queueNotice()
+  const notice = unsupported(commands.selected)
+    ? 'This command is unavailable for this agent.'
+    : queueNotice()
   function composerHint() {
+    if (blocked) return 'Draft only · Check the assigned account…'
     if (position === 'next') return 'Add a separate task at the front of the queue…'
     if (position === 'last') return 'Add a separate task at the end of the queue…'
     if (muted) return 'Choose Queue next or Queue last…'
     if (transitioning) return waitingOn
+    if (chooseQueue) return 'Choose Queue next or Queue last…'
     if (running) return 'Steer ' + w.name + '…'
     if (queued.length) return 'Add another assignment…'
     if (queueHint) return 'Queue an assignment for ' + w.name + '…'
@@ -476,18 +503,22 @@ export function Thread({ w }: { w: Worker }) {
                       <LocateFixed size={15} />
                       Show in Office
                     </button>
-                    <button onClick={() => open({ kind: 'worker', id: w.id })}>
-                      <Pencil size={15} />
-                      Edit agent
-                    </button>
-                    <button onClick={() => open({ kind: 'worker', worker: w.id })}>
-                      <GitFork size={15} />
-                      Fork thread
-                    </button>
-                    <button onClick={compose}>
-                      <Send size={15} />
-                      Send to a teammate
-                    </button>
+                    {codex && (
+                      <>
+                        <button onClick={() => open({ kind: 'worker', id: w.id })}>
+                          <Pencil size={15} />
+                          Edit agent
+                        </button>
+                        <button onClick={() => open({ kind: 'worker', worker: w.id })}>
+                          <GitFork size={15} />
+                          Fork thread
+                        </button>
+                        <button onClick={compose}>
+                          <Send size={15} />
+                          Send to a teammate
+                        </button>
+                      </>
+                    )}
                     {!w.queuePaused && (
                       <button
                         disabled={busy}
@@ -498,7 +529,7 @@ export function Thread({ w }: { w: Worker }) {
                         Pause agent queue
                       </button>
                     )}
-                    {!p.demo && (
+                    {codex && !p.demo && (
                       <button
                         onClick={() => {
                           setMenu(false)
@@ -509,7 +540,7 @@ export function Thread({ w }: { w: Worker }) {
                         Open terminal
                       </button>
                     )}
-                    {w.codex && (
+                    {codex && w.codex && (
                       <button
                         disabled={running || busy}
                         onClick={() => {
@@ -521,19 +552,21 @@ export function Thread({ w }: { w: Worker }) {
                         Refresh from Codex
                       </button>
                     )}
-                    <button
-                      className="rd-warn"
-                      onClick={() => {
-                        setMenu(false)
-                        setConfirmArchive(true)
-                      }}
-                    >
-                      <Archive size={15} />
-                      Archive thread
-                    </button>
+                    {codex && (
+                      <button
+                        className="rd-warn"
+                        onClick={() => {
+                          setMenu(false)
+                          setConfirmArchive(true)
+                        }}
+                      >
+                        <Archive size={15} />
+                        Archive thread
+                      </button>
+                    )}
                   </>
                 )}
-                {w.archived && (
+                {codex && w.archived && (
                   <button
                     onClick={() => {
                       setMenu(false)
@@ -593,7 +626,7 @@ export function Thread({ w }: { w: Worker }) {
           </button>
         </div>
       )}
-      {confirmArchive && (
+      {codex && confirmArchive && (
         <div className="rd-strip rd-inline">
           <span className="rd-fill">
             Archive {w.name}
@@ -654,7 +687,17 @@ export function Thread({ w }: { w: Worker }) {
             {!chat.length && !running && !current && !queued.length && !issue && !teammate && !w.archived && (
               <div className="rd-empty">
                 <Avatar skin={w.skin} size={52} />
-                {paused ? (
+                {mismatch ? (
+                  <h3>Relay can’t verify this thread’s account.</h3>
+                ) : textOnly ? (
+                  <>
+                    <h3>{blocked ? 'Text assignments unavailable' : 'Text assignments only'}</h3>
+                    <p className="rd-muted">
+                      Relay checks this conversation when you send. A restart or disconnect requires a new
+                      agent.
+                    </p>
+                  </>
+                ) : paused ? (
                   <>
                     <h3>Queue an assignment</h3>
                     <p className="rd-muted">You can add tasks now. They’ll wait until the queue resumes.</p>
@@ -768,7 +811,7 @@ export function Thread({ w }: { w: Worker }) {
                         <GitFork size={15} />
                       </button>
                     )}
-                    {replies.has(c.id) && (
+                    {codex && replies.has(c.id) && (
                       <button
                         type="button"
                         className="rd-icon rd-bookmark"
@@ -897,7 +940,7 @@ export function Thread({ w }: { w: Worker }) {
         )}
         {tab === 'Tasks' && (
           <>
-            {!w.archived && (
+            {!blocked && !w.archived && (
               <button className="rd-btn" onClick={() => open({ kind: 'task', worker: w.id })}>
                 <Plus size={15} />
                 New task
@@ -921,7 +964,7 @@ export function Thread({ w }: { w: Worker }) {
         )}
         {tab === 'Messages' && (
           <>
-            {!w.archived && (
+            {codex && !w.archived && (
               <button className="rd-btn" onClick={compose}>
                 <Send size={14} />
                 New message
@@ -949,19 +992,21 @@ export function Thread({ w }: { w: Worker }) {
       {w.archived ? (
         <div className="rd-foot">
           <span className="rd-fill">Archived thread</span>
-          <button className="rd-btn" disabled={busy} onClick={() => run('restore', { id: w.id })}>
-            Restore
-          </button>
+          {codex && (
+            <button className="rd-btn" disabled={busy} onClick={() => run('restore', { id: w.id })}>
+              Restore
+            </button>
+          )}
         </div>
       ) : (
         <div className="rd-composer">
-          {incoming}
-          {retry && !busy && (
+          {codex && incoming}
+          {!blocked && retry && !busy && (
             <div className="rd-muted" role="status">
               Delivery unconfirmed. Retry the original {retryLabel} or edit to send as new.
             </div>
           )}
-          {changed && (
+          {!blocked && changed && (
             <div className="rd-muted" role="status">
               {draft.turnChanged && 'Turn changed. '}Choose how to send this draft.
               <span className="rd-ellipsis" title={running ? current?.title : undefined}>
@@ -983,7 +1028,7 @@ export function Thread({ w }: { w: Worker }) {
               {showModes && (
                 <div className="rd-inline rd-send-mode" role="group" aria-label="Send as">
                   {/* A held click or Space press must not select the next turn. */}
-                  {(running || !canAppend) && (
+                  {(running ? codex : !canAppend) && (
                     <button
                       key={JSON.stringify([activeRun?.key, activeRun?.turn])}
                       disabled={missingRun}
@@ -1075,14 +1120,17 @@ export function Thread({ w }: { w: Worker }) {
                 type="button"
                 className="rd-icon"
                 onClick={() => open({ kind: 'task', worker: w.id })}
+                disabled={blocked}
                 title="New task"
               >
                 <CirclePlus size={17} />
               </button>
-              <button type="button" className="rd-icon" onClick={compose} title="Send to a teammate">
-                <Network size={17} />
-              </button>
-              {text.trim() && !commands.active && !retry && !changed && (p.demo || p.cwd) && (
+              {codex && (
+                <button type="button" className="rd-icon" onClick={compose} title="Send to a teammate">
+                  <Network size={17} />
+                </button>
+              )}
+              {codex && text.trim() && !commands.active && !retry && !changed && (p.demo || p.cwd) && (
                 <button
                   key={'files:' + draft.intentKey}
                   type="button"
@@ -1096,7 +1144,7 @@ export function Thread({ w }: { w: Worker }) {
                   <span>Task with files</span>
                 </button>
               )}
-              {!text && (
+              {codex && !text && (
                 <button
                   type="button"
                   title="Thread commands (/)"
@@ -1121,13 +1169,13 @@ export function Thread({ w }: { w: Worker }) {
                     ? '⌘ / Ctrl + Enter'
                     : p.demo
                       ? 'Demo'
-                      : 'Codex'}
+                      : account.label}
               </span>
               {running && (
                 <button
                   className="rd-btn rd-mini"
                   type="button"
-                  disabled={busy || transitioning}
+                  disabled={busy || transitioning || mismatch}
                   onClick={() => run('interrupt', { worker: w.id, expectedTurnId: w.run?.turn ?? null })}
                 >
                   <Square size={11} fill="currentColor" />
@@ -1158,7 +1206,9 @@ export function Thread({ w }: { w: Worker }) {
                         ? undefined
                         : sendLabel
                 }
-                disabled={!text.trim() || busy || (!commands.active && unavailable)}
+                disabled={
+                  !text.trim() || busy || (commands.active ? unsupported(commands.selected) : unavailable)
+                }
               >
                 {commands.active ? (
                   <ChevronRight size={18} />

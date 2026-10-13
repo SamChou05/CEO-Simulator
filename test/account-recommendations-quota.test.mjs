@@ -175,3 +175,18 @@ test('role ordering promotes only eligible approved IDs and preserves fallback o
     ['default', 'second', 'third'],
   )
 })
+
+test('a replacement provider with the same ID and name never inherits Codex quota', async () => {
+  const original = candidate('reused')
+  const replacement = { ...original, provider: 'claude' }
+  await read(original, { codex: bucket(33) })
+  assert.ok(observedQuota(original, Date.now()).until)
+  assert.equal(observedQuota(replacement, Date.now()).text, 'Codex quota unavailable')
+  pruneQuota([replacement])
+  assert.match(observedQuota(original, Date.now()).text, /needs a new check/)
+  let calls = 0
+  const pool = { forAccount: () => ({ ...replacement, rpc: () => calls++ }) }
+  const result = await readQuota(pool, {}, { type: 'readQuota', accountId: original.id })
+  assert.deepEqual(result, { status: 'unavailable' })
+  assert.equal(calls, 0)
+})

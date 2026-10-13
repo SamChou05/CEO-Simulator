@@ -1,3 +1,6 @@
+import { hasRecoveryDecision } from '../../server/accounts/routing.mjs'
+import { turnAccounts } from '../TurnSettings'
+import { turnAccount } from '../work/threadAccount'
 import { Activity, useLayoutEffect, useRef, useState } from 'react'
 import {
   ArrowUp,
@@ -206,9 +209,19 @@ function TaskSession({ initialDecision }: { initialDecision?: DecisionRef }) {
   // reference still belongs to its source checkout when that field is empty.
   const gitReview = panel.evidenceKind === 'review'
   const checkout = panel.file || gitReview ? { owner: byId(p, panel.worker), review: gitReview } : undefined
+  const profiles = turnAccounts(snapshot)
+  const recovery = hasRecoveryDecision(p, t)
+  function canReceive(agent: Worker) {
+    if (t && agent.id === t.worker) return true
+    if (owner?.provider === 'claude' || (t && agent.provider === 'claude')) return false
+    const binding = turnAccount(agent, profiles)
+    if (recovery && snapshot && !binding.profile) return false
+    return !binding.mismatch && !binding.ambiguous
+  }
   const people = p.workers.filter(
     (x) =>
       !x.archived &&
+      canReceive(x) &&
       x.id !== parent?.worker &&
       (!checkout || (x.cwd || p.cwd) === (checkout.owner?.cwd || p.cwd)),
   )
@@ -272,7 +285,7 @@ function TaskSession({ initialDecision }: { initialDecision?: DecisionRef }) {
   if (panel.id && !t) return <Missing />
   const activeStop =
     t && p.issues.find((i) => !i.closed && i.stop?.active && i.task === t.id && i.worker === t.worker)?.id
-  if (edit) {
+  if (edit && (!t || owner?.provider !== 'claude')) {
     const editor = <TaskForm task={t} parent={parent} people={people} checkout={checkout} form={form} />
     if (!t) return editor
     // Another tab can discover activity after the user begins an owner edit.
@@ -355,6 +368,7 @@ function TaskSession({ initialDecision }: { initialDecision?: DecisionRef }) {
     setReview({ ...review, refreshId: undefined })
   }
   const repair = t.evidence?.kind === 'check'
+  const commitOwnerUnavailable = !!t.moveCommit && (!owner?.missionVersion || !!owner.threadAccountMismatch)
   const boundRecipient = !!t.moveCommit || !!t.handoff || t.evidence?.kind === 'handoff' || repair
   const paused = !!pausedMove(p, t)
   const canReassign = !boundRecipient && destinations.some((w) => w.id !== t.worker)
@@ -382,7 +396,7 @@ function TaskSession({ initialDecision }: { initialDecision?: DecisionRef }) {
     : undefined
   const cancel = review?.intent === 'cancel' && !changed
 
-  const editable = !checking && !active(t) && !done(t)
+  const editable = owner?.provider !== 'claude' && !checking && !active(t) && !done(t)
   const receipt =
     t.status === 'completed' &&
     p.issues.find(
@@ -568,14 +582,12 @@ function TaskSession({ initialDecision }: { initialDecision?: DecisionRef }) {
             {t.status === 'waiting' && (!!t.codeDeps?.length || !!t.moveCommit) && (
               <>
                 <p>Once the required commits are in this checkout, recheck to start eligible work.</p>
-                {t.moveCommit && !owner?.missionVersion && (
+                {commitOwnerUnavailable && (
                   <p role="status">Refresh the receiving agent before rechecking code.</p>
                 )}
                 <button
                   className="rd-btn rd-mini"
-                  disabled={
-                    busy || checking || !!turn?.checking || (!!t.moveCommit && !owner?.missionVersion)
-                  }
+                  disabled={busy || checking || !!turn?.checking || commitOwnerUnavailable}
                   onClick={() =>
                     run('recheck', {
                       task: t.id,
@@ -874,7 +886,7 @@ function TaskSession({ initialDecision }: { initialDecision?: DecisionRef }) {
               <div className="rd-inline rd-wrap">
                 {!moving && resume.panel}
                 {!moving && <ResumeSharing task={t} />}
-                {canReassign && (
+                {(canReassign || moving) && (
                   <button
                     className={paused && !moving ? 'rd-primary rd-mini' : 'rd-btn rd-mini'}
                     disabled={actionsBlocked}

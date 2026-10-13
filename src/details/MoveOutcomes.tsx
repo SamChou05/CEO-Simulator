@@ -1,6 +1,9 @@
+import { resumeMatches } from '../../server/accounts/routing.mjs'
 import { useState } from 'react'
 import { moveOutcomes, resumeOutcomes } from '../../server/move-outcomes.mjs'
 import type { useMoveEvidence } from './MoveEvidence'
+import { turnAccount } from '../work/threadAccount'
+import { turnAccounts } from '../TurnSettings'
 import { unique } from '../records'
 import type { Attempt, Project, Task, Worker } from '../types'
 import { usePanel } from './context'
@@ -71,10 +74,38 @@ export function useMoveOutcomes(
 }
 
 export function useResumeOutcomes(task?: Task) {
-  const { p } = usePanel()
+  const { p, snapshot } = usePanel()
   const current = task && resumeOutcomes(p, task)
+  const owner = task && unique(p.workers, task.worker)
+  const binding = owner && snapshot && turnAccount(owner, turnAccounts(snapshot))
+  const unavailable =
+    owner?.threadAccountMismatch ||
+    (binding && !binding.profile) ||
+    (owner && !resumeMatches(owner, task?.attempts?.at(-1)))
+  const hold =
+    !p.demo &&
+    task &&
+    ['interrupted', 'failed'].includes(task.status) &&
+    (owner?.provider === 'claude'
+      ? 'Review the prior work and create a new text assignment. This attempt cannot resume.'
+      : unavailable
+        ? 'Restore the original Codex account before resuming. Check the previous turn for a result first.'
+        : undefined)
   const ready = !!current && !!task?.attempts?.at(-1)?.id && unique(p.tasks, task.id) === task
-  return useOutcomeReview(task, current, 'resume', ready)
+  const review = useOutcomeReview(task, current, 'resume', ready, !!hold)
+  if (!hold) return review
+  return {
+    ...review,
+    blocked: true,
+    panel: (
+      <>
+        <p className="rd-box rd-warn" role="status">
+          {hold}
+        </p>
+        {review.panel}
+      </>
+    ),
+  }
 }
 
 function useOutcomeReview(

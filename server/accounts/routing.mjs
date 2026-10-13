@@ -27,6 +27,35 @@ export function attemptAccount(attempt, worker) {
   if (typeof id === 'string' && accountPattern.test(id) && id === accountId(worker)) return id
 }
 
+// A move that closes an interrupted run's decision needs a configured
+// recipient. Ordinary queue edits may still wait for a profile to return.
+export function hasRecoveryDecision(p, task) {
+  return (
+    !!task &&
+    !p.demo &&
+    (task.status === 'failed' || task.status === 'interrupted') &&
+    p.issues.some(
+      (i) =>
+        !i.closed &&
+        i.task === task.id &&
+        i.worker === task.worker &&
+        (i.stop || i.kind === 'interrupted' || i.kind === 'failed'),
+    )
+  )
+}
+
+// Reassignment can leave a different agent's last attempt on the task.
+// Recheck only evidence recorded for the agent that would resume it.
+export function resumeMatches(worker, attempt) {
+  if (!attempt || attempt.worker !== worker.id) return true
+  const thread = attempt.recovery?.thread
+  if (attempt.provider !== undefined && attempt.provider !== (worker.provider ?? 'codex')) return false
+  if (attempt.turn != null || attempt.accountId !== undefined || thread !== undefined) {
+    if (!attemptAccount(attempt, worker)) return false
+  }
+  return thread === undefined || thread === worker.codex
+}
+
 export function belongsTo(client, thread, id) {
   if (!client.accountOf) return id === 'default' && !String(thread).startsWith('acct:')
   try {
@@ -57,6 +86,21 @@ function conflicts(worker, actual = 'codex') {
     return false
   const { provider = 'codex' } = worker
   return (provider !== 'codex' && provider !== 'claude') || provider !== actual
+}
+
+// A snapshot can still contain a historical worker after this ID has
+// changed providers. Missing accounts are unavailable, not replacements.
+// The server separately verifies the conversation handle on every send.
+export function profileConflict(worker, account) {
+  const id = accountId(worker)
+  const { provider = 'codex' } = worker
+  return (
+    typeof id !== 'string' ||
+    !accountPattern.test(id) ||
+    (provider !== 'codex' && provider !== 'claude') ||
+    (id === 'default' && provider !== 'codex') ||
+    (!!account && (account.id !== id || conflicts(worker, account.provider)))
+  )
 }
 
 // Notification handling and snapshots need only routing metadata. Avoid

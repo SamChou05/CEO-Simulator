@@ -1,3 +1,6 @@
+import { resumeMatches } from './accounts/routing.mjs'
+import { uniqueWorker } from './worker-location.mjs'
+import { workerAccount } from './worker-profiles.mjs'
 import { writeQueue } from './queue-write.mjs'
 import { usageWaits } from './usage/budget.mjs'
 import { reviewedCancellations } from './dependency-review.mjs'
@@ -15,7 +18,7 @@ import { revisionContinuation } from './revision-input.mjs'
 import { check } from './validation.mjs'
 import { id } from './store.mjs'
 
-export function checkResume(p, t, a) {
+export function checkResume(c, p, t, a, worker = t.worker) {
   check(['interrupted', 'failed'].includes(t.status), 'Choose an interrupted or failed assignment')
   const outcomes = resumeOutcomes(p, t)
   if (outcomes || a.reviewedOutcomes !== undefined) {
@@ -32,6 +35,15 @@ export function checkResume(p, t, a) {
       'This task has a newer attempt. Review it before resuming.',
     )
   }
+  if (p.demo) return
+
+  // Configured offline accounts can queue a retry. A removed or repurposed
+  // profile must leave recovery available when the original account returns.
+  const w = uniqueWorker(p, t.worker)
+  const changed = 'The original worker no longer matches this account or thread. Review the latest turn.'
+  check(w && w.id === worker, changed)
+  workerAccount(c, w)
+  check(resumeMatches(w, t.attempts?.at(-1)), changed)
 }
 
 export function replyEvents(p, candidates) {
@@ -183,7 +195,7 @@ export function resolveQueueIssue(c, live, w, issue, a, answer) {
       if (answer === 'Dismiss') dismissStoppedQuestions(p, i)
       if (answer === 'Resume') {
         if (t) {
-          checkResume(p, t, a)
+          checkResume(c, p, t, a, i.worker)
           resumeTask(p, t)
         }
         if (!t && m && m.to === w.id && m.state !== 'acted' && !m.dismissed) {

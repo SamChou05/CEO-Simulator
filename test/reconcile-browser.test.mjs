@@ -461,3 +461,50 @@ test('a changed receipt, its replacement delivery or a stale snapshot retires th
   assert.ok(await button(inspect).isEnabled())
   assert.ok(!calls.some((c) => c.type === 'recoverResult' || c.kind))
 })
+
+for (const kind of ['task', 'issue']) {
+  test(kind + ' preserves an interruption until the original Codex account is restored', async (t) => {
+    const f = await setup(t, kind)
+    if (!f) return
+    const { p, page, issue, task, button, calls } = f
+    const primary = { id: 'default', provider: 'codex', name: 'Personal', online: true, signedIn: true }
+    const original = { ...primary, id: 'work', name: 'Work' }
+    const worker = p.workers[0]
+    worker.accountId = 'work'
+    task.attempts[0].accountId = 'work'
+    const panel = { kind, id: kind === 'task' ? task.id : issue.id }
+    const publish = (...others) =>
+      page.evaluate(
+        (args) => window.show(args),
+        [p, panel, { projects: [p], accounts: [primary, ...others], online: true, signedIn: true }],
+      )
+    const resume = button('Resume')
+    for (const profiles of [
+      [],
+      [{ ...original, provider: 'claude', name: 'Replacement' }],
+      [original, original],
+    ]) {
+      await publish(...profiles)
+      await page.getByText(/Restore the original Codex account/).waitFor()
+      assert.ok(await resume.isDisabled())
+    }
+    worker.threadAccountMismatch = true
+    await publish(original)
+    assert.ok(await resume.isDisabled())
+    delete worker.threadAccountMismatch
+    task.attempts[0].accountId = 'other'
+    await publish(original)
+    assert.ok(await resume.isDisabled())
+    task.attempts[0].accountId = worker.accountId
+    task.attempts[0].recovery = { thread: 'different-thread' }
+    await publish(original)
+    assert.ok(await resume.isDisabled())
+    task.attempts[0].recovery.thread = worker.codex
+    await publish({ ...original, online: false })
+    assert.ok(await resume.isEnabled())
+    await publish(original)
+    assert.equal(await page.getByText(/Restore the original Codex account/).count(), 0)
+    assert.ok(await resume.isEnabled())
+    assert.deepEqual(calls, [])
+  })
+}

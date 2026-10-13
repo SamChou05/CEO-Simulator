@@ -4,6 +4,7 @@ import type { ScheduleReview } from '../../server/missions/schedules.mjs'
 import { resolveCalendar } from '../../server/missions/calendar.mjs'
 import { unique } from '../records'
 import type { DetailProps, Worker } from '../types'
+import { accountMismatch, missionRestriction } from './capacityPreview.mjs'
 import type { View } from './Flow'
 import type { MissionProject, Plan } from './plan'
 import { resolveScheduleSource, type ScheduleSource } from './scheduleSource'
@@ -41,12 +42,15 @@ function StageSettings({ p, worker, snapshot }: Pick<DetailProps, 'p' | 'snapsho
   const name = account?.name || (id === 'default' ? 'Default' : id || 'unknown')
   const ambiguous = accounts.some((a) => a.id !== id && a.name === name)
   const stale = p.activityStale ? 'Stale snapshot' : p.storageHold ? 'Storage hold' : undefined
+  const mismatch = accountMismatch(worker, account)
+  if (mismatch) return <div className="ms-caution">{stale || mismatch}</div>
   let warning = stale
   if (!stale) {
     if (snapshot && !connection) warning = 'Account unavailable'
     else if (connection?.online === false) warning = 'Offline'
     else if (connection?.signedIn === false) warning = 'Signed out'
     else if (!connection?.online || !connection.signedIn) warning = 'Connection unknown'
+    else warning = missionRestriction(worker)
   }
 
   // Only show the server's projection. A running turn may predate a policy change.

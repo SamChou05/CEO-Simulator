@@ -27,6 +27,7 @@ import {
 } from 'lucide-react'
 import type { Account, Action, Panel, Project, Status, Task, Worker } from './types'
 import { displayRoster } from './agentLabel'
+import { threadAccounts } from './work/threadAccount'
 import { missionWork, type MissionScope } from './missions/scope'
 import { OfficeArt } from './OfficeArt'
 import { Desk } from './Avatar'
@@ -136,6 +137,7 @@ export function Office({
   reveal,
 }: Props) {
   const p = useMemo(() => (project.demo ? project : displayRoster(project, scope)), [project, scope])
+  const profile = useMemo(() => threadAccounts(p, accounts), [p, accounts])
   const { prefs, theme, view: saveView } = ui
   const unread = useUnreadReplies(p)
   const room = prefs.room === 'auto' ? (theme === 'dark' ? 'night' : 'day') : prefs.room
@@ -398,6 +400,8 @@ export function Office({
             const reply = unread.has(worker.id) && 'New reply'
             const queue = worker.queuePaused && 'Queue paused'
             // Reserve the desk corners for the mission mark and review button.
+            const account = profile?.(worker)
+            const textOnly = account && 'provider' in worker && worker.provider === 'claude' && 'Text only'
             const hint = modelHint(p, worker, accounts)
             const showHint = hint && (!compact || compact.deskWidth >= 88)
             const queueIconOnly = showHint || (compact && (compact.narrow || compact.deskWidth < 64))
@@ -515,6 +519,8 @@ export function Office({
                     reply,
                     worker.role,
                     title || 'No active task',
+                    account,
+                    textOnly,
                     hint?.label,
                     reason,
                     other && review,
@@ -528,6 +534,8 @@ export function Office({
                     tracing,
                     relation,
                     statuses[s],
+                    account,
+                    textOnly,
                     hint?.label,
                     reply,
                     title,
@@ -603,6 +611,7 @@ export function Office({
                     {prefs.labels === 'both' && !compact?.narrow && (
                       <small dir="auto">{title ? worker.role : 'No active task'}</small>
                     )}
+                    {account && compact?.detail !== false && <bdi className="desk-profile">{account}</bdi>}
                   </div>
                 </button>
                 {issue && (
@@ -812,6 +821,7 @@ export function Office({
       {finding && available && (
         <DeskFinder
           project={p}
+          profile={profile}
           workers={
             scope
               ? [...workers].sort(

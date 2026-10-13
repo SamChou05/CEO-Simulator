@@ -17,6 +17,8 @@ The [mixed account trial](../../../test/claude-coordinator.test.mjs) injects a [
 - A local start counts once. [Reply and interruption tests](../../../test/claude-boundary.test.mjs) verify that command-shaped replies stay text and that permission failures and interrupted invocations retire the session. Reviews can accept a result. Revisions, steering, tools, file access, handoffs, dependencies and delegation are unsupported.
 - On [disconnect or restart](../../../test/claude-restart.test.mjs), outstanding work requires inspection. A saved worker cannot reuse a replacement account or silently start elsewhere. Only local handles are persisted. A future production connection needs verified account identity and a safe, explicit way to reattach the native conversation.
 
+The [availability projection](../../../test/claude-availability.test.mjs) reports when a new worker is required or a session cannot be verified. It never grants permission to dispatch. [Offline Chromium](../../../test/mixed-thread-readiness-browser.test.mjs) checks the thread, settings and account label. The [task form](../../../test/task-text-only-browser.test.mjs) lets the user correct incompatible inputs before sending. These tests use simulated accounts.
+
 ## Interface
 
 ```js

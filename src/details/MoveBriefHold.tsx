@@ -132,10 +132,8 @@ export function MoveBriefHold({
     !record ||
     (!result && (!identifier(note?.attempt) || note?.previewMatched !== true)) ||
     !validReceipt(saved) ||
-    (guard &&
-      (!compareBrief(guard.atReview, saved) ||
-        task.handoff?.source?.project === p.id ||
-        owner.threadAccountMismatch)) ||
+    owner.threadAccountMismatch ||
+    (guard && (!compareBrief(guard.atReview, saved) || task.handoff?.source?.project === p.id)) ||
     unique(p.tasks, task.id) !== task ||
     owner.archived ||
     owner.id !== record.worker ||

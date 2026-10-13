@@ -1,10 +1,10 @@
 import { ChevronRight, FileDiff, GitBranch, Pencil } from 'lucide-react'
 import { Avatar } from '../Avatar'
-import { confirmedNext, turnAccounts, TurnSettings } from '../TurnSettings'
+import { TurnSettings } from '../TurnSettings'
 import { agentLabel, agentLabels } from '../agentLabel'
 import { unique } from '../records'
 import type { Project, Worker } from '../types'
-import { workerAccount } from './AccountSelect'
+import { threadAccount } from './AccountSelect'
 import { usePanel } from './context'
 import './checkout-account.css'
 
@@ -83,30 +83,41 @@ export function EffortHold({ reason }: { reason: string }) {
 
 export function Checkout({ worker, withModel = false }: { worker: Worker; withModel?: boolean }) {
   const scope = usePanel()
-  const { p, snapshot, open } = scope
-  const account = workerAccount(scope, worker.accountId ?? 'default')
+  const { p, open } = scope
+  const account = threadAccount(scope, worker)
+  const { textOnly, next } = account
   const policy = withModel && !p.activityStale ? policyEffort(p, worker) : undefined
-  const next = withModel ? confirmedNext(p, worker, turnAccounts(snapshot)) : undefined
   const branch = worker.branch || p.branch || 'No branch'
   const cwd = worker.cwd || p.cwd
   const id = worker.run ? worker.run.settings?.model : next?.model
   // A missing account or catalog must never borrow another account's model label.
-  const models = account ? account.selected?.models : snapshot?.models
-  const model = models?.find((m) => m.id === id)
+  const model = account.problem ? undefined : unique(account.profile?.models ?? [], id)
   return (
     <div className="rd-checkout">
-      {account && (
+      {account.visible && (
         <div className="rd-inline rd-checkout-account">
-          <span className="rd-ellipsis" title={account.selected?.name}>
-            Codex · <bdi>{account.selected?.name ?? 'Account unavailable'}</bdi>
+          <span className="rd-ellipsis" title={account.name}>
+            {account.label}
+            {account.name && (
+              <>
+                {' '}
+                · <bdi>{account.name}</bdi>
+              </>
+            )}
           </span>
-          {account.selected && account.problem && <span className="rd-warn">{account.problem}</span>}
+          {account.problem ? (
+            <span className="rd-warn" role="status">
+              {account.problem}
+            </span>
+          ) : (
+            textOnly && <span>Signed in</span>
+          )}
         </div>
       )}
       <details className="rd-fill">
-        <summary title={cwd}>
-          <GitBranch size={13} />
-          <span className="rd-ellipsis">{branch}</span>
+        <summary title={textOnly ? 'Text only · No checkout or tools' : cwd}>
+          {!textOnly && <GitBranch size={13} />}
+          <span className="rd-ellipsis">{textOnly ? 'Text only' : branch}</span>
           {withModel && (
             <span className="rd-ellipsis rd-muted">
               ·{' '}
@@ -120,13 +131,23 @@ export function Checkout({ worker, withModel = false }: { worker: Worker; withMo
           <ChevronRight size={13} />
         </summary>
         <div className="rd-stack rd-tight">
-          <span>
-            {p.demo ? 'Example checkout' : worker.cwd ? 'Isolated worktree' : 'Shared checkout'} · {branch}
-          </span>
-          {cwd && <code>{cwd}</code>}
+          {textOnly ? (
+            <span>
+              Independent text assignments only. No checkout, tools, delegation or steering. Settings show the
+              fixed request. A restart or disconnect requires a new agent.
+            </span>
+          ) : (
+            <>
+              <span>
+                {p.demo ? 'Example checkout' : worker.cwd ? 'Isolated worktree' : 'Shared checkout'} ·{' '}
+                {branch}
+              </span>
+              {cwd && <code>{cwd}</code>}
+            </>
+          )}
           {withModel && !p.demo && <TurnSettings worker={worker} next={next} />}
-          {!p.demo && worker.codex && !worker.managedDelegation && <DelegationNotice />}
-          {withModel && !worker.archived && (
+          {!textOnly && !p.demo && worker.codex && !worker.managedDelegation && <DelegationNotice />}
+          {withModel && !textOnly && !account.mismatch && !worker.archived && (
             <button className="rd-link" onClick={() => open({ kind: 'worker', id: worker.id })}>
               <Pencil size={12} />
               Edit agent
@@ -134,10 +155,12 @@ export function Checkout({ worker, withModel = false }: { worker: Worker; withMo
           )}
         </div>
       </details>
-      <button type="button" className="rd-link" onClick={() => open({ kind: 'git', worker: worker.id })}>
-        <FileDiff size={14} />
-        Git changes
-      </button>
+      {!textOnly && (
+        <button type="button" className="rd-link" onClick={() => open({ kind: 'git', worker: worker.id })}>
+          <FileDiff size={14} />
+          Git changes
+        </button>
+      )}
       {policy && next?.effort && (
         <span className="rd-checkout-policy">
           Next turn · <strong>{next.effort} reasoning</strong> · Role effort policy

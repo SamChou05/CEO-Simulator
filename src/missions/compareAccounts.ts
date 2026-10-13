@@ -1,7 +1,7 @@
 import { resolveTurnPlan } from '../../server/turn-settings.mjs'
 import { unique } from '../records'
 import type { Account, Project, Snapshot, Worker } from '../types'
-import type { capacityPreview } from './capacityPreview.mjs'
+import { accountMismatch, missionRestriction, type capacityPreview } from './capacityPreview.mjs'
 import { observedQuota } from '../usage/quotaObservation'
 
 type Info = ReturnType<typeof capacityPreview>
@@ -23,6 +23,8 @@ function compare(
   if (account.online === false) return { reason: 'Offline' }
   if (account.signedIn === false) return { reason: 'Signed out' }
   if (!account.online || !account.signedIn) return { reason: 'Connection unknown' }
+  const restriction = missionRestriction(account)
+  if (restriction) return { reason: restriction }
   // Resolve from the real profile. Injecting nextSettings.model would turn
   // an inherited model into an explicit override and mask a different role
   // choice or account default. Never propose that implicit model change.
@@ -60,6 +62,10 @@ function compare(
 
 export function accountAdvice(p: Project, worker: Worker, snapshot: Snapshot | undefined, now: number) {
   if (p.activityStale || p.storageHold) return { wait: 'Wait for a current, writable project snapshot.' }
+  const issue =
+    accountMismatch(worker, unique(snapshot?.accounts ?? [], worker.accountId ?? 'default')) ||
+    missionRestriction(worker)
+  if (issue) return { wait: issue + '. Review the selected agent’s account.' }
   const model = worker.nextSettings?.model
   if (!model) return { wait: 'Next model unknown. Review the selected agent’s model.' }
   if (!snapshot || snapshot.online === false || snapshot.signedIn === false)

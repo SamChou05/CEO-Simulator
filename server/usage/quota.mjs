@@ -58,6 +58,7 @@ export async function readQuota(client, p, a) {
   } catch {
     return unavailable
   }
+  if (client?.provider !== undefined && client.provider !== 'codex') return unavailable
   const blocked = connection(client)
   if (blocked) return blocked
   let timer

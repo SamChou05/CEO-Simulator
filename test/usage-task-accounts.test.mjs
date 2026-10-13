@@ -1,16 +1,23 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { readFile } from 'node:fs/promises'
-import { stripTypeScriptTypes } from 'node:module'
+import { fileURLToPath } from 'node:url'
+import { build } from 'esbuild'
 import test from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
 import { CodexPool } from '../server/accounts/pool.mjs'
 import { Coordinator } from '../server/coordinator.mjs'
 import { Store, id, makeProject } from '../server/store.mjs'
 
-const code = await readFile(new URL('../src/usage/taskAccounts.ts', import.meta.url), 'utf8')
+const {
+  outputFiles: [bundle],
+} = await build({
+  entryPoints: [fileURLToPath(new URL('../src/usage/taskAccounts.ts', import.meta.url))],
+  bundle: true,
+  write: false,
+  format: 'esm',
+})
 const { crossAccountTasks, taskReadings, attemptLabels } = await import(
-  'data:text/javascript,' + encodeURIComponent(stripTypeScriptTypes(code))
+  'data:text/javascript;base64,' + Buffer.from(bundle.contents).toString('base64')
 )
 
 function connection(model, effort) {
@@ -104,6 +111,27 @@ test('Coordinator keeps the original Default and Studio attempts together across
     2,
   )
   assert.deepEqual(p, before)
+
+  // Reload the same ledger under a different provider at the old Studio ID.
+  const replacement = Object.assign(connection('Replacement', 'medium'), {
+    provider: 'claude',
+    rpc: assert.fail,
+  })
+  const restarted = new Coordinator(
+    store,
+    new CodexPool([
+      { id: 'default', name: 'Default', client: connection('Alpha', 'medium') },
+      { id: 'studio', name: 'Replacement Claude', client: replacement },
+    ]),
+  ).snapshot()
+  const [saved] = restarted.projects
+  const [past] = crossAccountTasks(saved)
+  const history = attemptLabels(saved.workers, restarted.accounts)
+  assert.deepEqual(
+    past.rows.map((row) => history(row).account),
+    ['Default (implicit)', 'Codex · studio (historical)'],
+  )
+  assert.deepEqual(taskReadings(past), taskReadings(group))
 })
 
 const attempt = (id, accountId, tokens) => ({

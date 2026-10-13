@@ -279,6 +279,14 @@ test('Scheduled mission review', { timeout: 60_000 }, async (t) => {
       )
       const studio = { id: 'work', name: 'Studio', online: true, signedIn: true }
       host.snapshot = { online: true, signedIn: true, accounts: [studio], projects: [p] }
+      // A replacement provider can be signed in without owning this worker.
+      a.threadAccountMismatch = true
+      studio.provider = 'claude'
+      await mount()
+      assert.match(await rows.first().innerText(), /Thread and account do not match/)
+      assert.doesNotMatch(await rows.first().innerText(), /Signed in|Studio/)
+      delete a.threadAccountMismatch
+      delete studio.provider
       p.activityStale = true
       await mount()
       const stale = await rows.first().innerText()

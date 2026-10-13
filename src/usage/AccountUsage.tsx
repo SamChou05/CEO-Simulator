@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import type { accountUsage } from '../../server/accounts/usage.mjs'
+import { uniqueById } from '../records'
 import type { DetailProps } from '../types'
-import { observeQuota } from './quotaObservation'
+import { codexQuotaProfile, observeQuota } from './quotaObservation'
 import Quota from './Quota'
 import './AccountUsage.css'
 
@@ -13,9 +14,9 @@ function AccountQuota({ data, snapshot, act, p }: Props) {
   // Keep the choice by ID even if the account disappears. Pool-level
   // connection flags can be true when only a different account is online.
   const [selected, select] = useState('default')
-  const accounts = snapshot?.accounts ?? [
-    { id: 'default', name: 'Default', online: snapshot?.online ?? false, signedIn: snapshot?.signedIn },
-  ]
+  const accounts = snapshot?.accounts
+    ? uniqueById(snapshot.accounts).filter(codexQuotaProfile)
+    : [{ id: 'default', name: 'Default', online: snapshot?.online ?? false, signedIn: snapshot?.signedIn }]
   // An event-stream disconnect can leave the last online catalog in the UI.
   // Unmount its report while preserving the user's account selection.
   if (p.activityStale) return <p role="status">Reconnect to Relay before checking quota.</p>
@@ -76,8 +77,8 @@ export default function AccountUsage(props: Props) {
               </tr>
             </thead>
             <tbody>
-              {data.rows.map(({ id, label, active, turns, tokens, partial }) => (
-                <tr key={id ?? 'unknown:account'}>
+              {data.rows.map(({ id, historical, label, active, turns, tokens, partial }) => (
+                <tr key={JSON.stringify([id, historical && label])}>
                   <th scope="row">{label}</th>
                   <td>{active.toLocaleString()}</td>
                   <td>{turns.toLocaleString()}</td>

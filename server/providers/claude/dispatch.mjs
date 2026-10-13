@@ -3,7 +3,9 @@ import { input } from '../../codex.mjs'
 import { brief } from '../../project-brief.mjs'
 import { pinnedDecisions } from '../../project-notes.mjs'
 import { check } from '../../validation.mjs'
+import { uniqueWorker } from '../../worker-location.mjs'
 import { claudeTurnHold } from './capabilities.mjs'
+import { supportsSafeMode } from './stream.mjs'
 
 // This integration is available only to a host injecting a ClaudeClient.
 // A status probe cannot authenticate a returning account. Grant one new,
@@ -16,14 +18,29 @@ export function registerTextWorker(c, p, w) {
   owners.set(w, { project: p, account: w.accountId, connection: c.connectionFor(w) })
 }
 
-function checkOwner(c, p, w) {
+function ownsWorker(c, p, w) {
   const owner = owners.get(w)
-  check(
-    owner?.project === p && owner.account === w.accountId && owner.connection === c.connectionFor(w),
-    'Claude Code requires a fresh worker after a restart or disconnect.',
-  )
+  return owner?.project === p && owner.account === w.accountId && owner.connection === c.connectionFor(w)
+}
+
+function checkOwner(c, p, w) {
+  check(ownsWorker(c, p, w), 'Claude Code requires a fresh worker after a restart or disconnect.')
 }
 export const textOnly = 'Claude Code supports new independent text assignments only.'
+
+function acceptsText(p, w, binding) {
+  return (
+    binding &&
+    (!p.effortPolicy || p.effortPolicy === 'off') &&
+    binding.threadId === (w.codex ?? null) &&
+    binding.model === w.model &&
+    binding.effort === w.effort &&
+    !binding.retired &&
+    !w.lead &&
+    w.receiveDelegation === false &&
+    !p.messages.some((m) => m.to === w.id && !m.dismissed && m.state === 'sent')
+  )
+}
 
 export function authorizeTextTask(c, p, w, t, request) {
   check(request.type === 'task', textOnly)
@@ -31,14 +48,7 @@ export function authorizeTextTask(c, p, w, t, request) {
   const binding = c.transport(w).claudeBinding?.()
   check(
     request.worker === w.id &&
-      binding &&
-      (!p.effortPolicy || p.effortPolicy === 'off') &&
-      binding.threadId === (w.codex ?? null) &&
-      binding.model === w.model &&
-      binding.effort === w.effort &&
-      !binding.retired &&
-      !w.lead &&
-      w.receiveDelegation === false &&
+      acceptsText(p, w, binding) &&
       !t.parent &&
       !t.planOnly &&
       !t.delegation &&
@@ -50,8 +60,7 @@ export function authorizeTextTask(c, p, w, t, request) {
       !t.requireCheck &&
       !request.attachments &&
       !request.tools &&
-      !request.approvalPolicy &&
-      !p.messages.some((m) => m.to === w.id && !m.dismissed && m.state === 'sent'),
+      !request.approvalPolicy,
     textOnly,
   )
   grants.set(t, { worker: w, version: assignmentVersion(t), connection: c.connectionFor(w) })
@@ -64,16 +73,42 @@ export function authorizedTextTask(c, w, t) {
   )
 }
 
+function currentConversation(c, w, binding) {
+  return (
+    binding &&
+    !binding.retired &&
+    binding.status === 'signed-in' &&
+    binding.accountId === w.accountId &&
+    binding.threadId === (w.codex ?? null) &&
+    (w.codex ? c.loaded.has(w.codex) : w.chat.length === 0)
+  )
+}
+
+// Snapshot only. A busy conversation can still queue another independent task.
+// Never issue a grant or open a conversation to test availability.
+export function textAssignmentHold(c, p, w) {
+  if (!ownsWorker(c, p, w)) return 'new-worker'
+  try {
+    const remote = c.transport(w)
+    if (!remote.online || !remote.signedIn) return 'unverified'
+    const binding = remote.claudeBinding?.()
+    if (binding?.retired) return 'new-worker'
+    if (
+      uniqueWorker(p, w.id) !== w ||
+      !currentConversation(c, w, binding) ||
+      !supportsSafeMode(binding.version) ||
+      !acceptsText(p, w, binding)
+    )
+      return 'unverified'
+  } catch {
+    return 'unverified'
+  }
+}
+
 function idleBinding(c, w) {
   const binding = c.transport(w).claudeBinding?.()
   check(
-    binding &&
-      !binding.retired &&
-      !binding.busy &&
-      binding.status === 'signed-in' &&
-      binding.accountId === w.accountId &&
-      binding.threadId === (w.codex ?? null) &&
-      (w.codex ? c.loaded.has(w.codex) : w.chat.length === 0),
+    currentConversation(c, w, binding) && !binding.busy,
     'Claude Code cannot confirm this conversation. Review the previous work before starting another thread.',
   )
   return binding

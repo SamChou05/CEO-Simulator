@@ -58,6 +58,7 @@ export function presentProject(
   capacity,
   dispatchAfter,
   mismatch,
+  textHold,
 ) {
   const usage = usageSnapshot(project)
   workspaceWaits(project, usage, capacity, available)
@@ -93,14 +94,17 @@ export function presentProject(
     ? project.workers
     : project.workers.map((worker) => {
         const { settings: nextSettings, hold } = resolveTurnPlan(project, worker, modelDefaults)
-        return {
-          ...worker,
-          ...(worker.run && { run: { ...worker.run, activity: liveActivity(worker.run) } }),
-          nextSettings,
-          ...(queues.has(worker) && { resumeQueue: queues.get(worker) }),
-          ...(mismatch?.(worker) && { threadAccountMismatch: true }),
-          ...(hold && { effortHold: hold }),
+        const { textAssignmentHold, ...row } = worker
+        if (worker.provider === 'claude') {
+          const reason = textHold?.(worker) ?? (hold && 'unverified')
+          if (reason) row.textAssignmentHold = reason
         }
+        if (worker.run) row.run = { ...worker.run, activity: liveActivity(worker.run) }
+        row.nextSettings = nextSettings
+        if (queues.has(worker)) row.resumeQueue = queues.get(worker)
+        if (mismatch?.(worker)) row.threadAccountMismatch = true
+        if (hold) row.effortHold = hold
+        return row
       })
   let tasksById
   const issues = project.issues.map((issue) => {

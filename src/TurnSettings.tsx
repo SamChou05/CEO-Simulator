@@ -1,3 +1,5 @@
+import { resolveTurnPlan } from '../server/turn-settings.mjs'
+import { turnAccount } from './work/threadAccount'
 import { unique } from './records'
 import type { Account, Project, Snapshot, TurnSettings as Settings, Worker } from './types'
 import './turn-settings.css'
@@ -25,7 +27,9 @@ function Row({ label, settings }: { label: string; settings?: Settings }) {
 
 // Older single-account hosts report the default connection at the top level.
 // Never use that connection or catalog for a missing pool entry.
-export function turnAccounts(snapshot?: Snapshot): Account[] {
+export function turnAccounts(
+  snapshot?: Pick<Snapshot, 'accounts' | 'online' | 'signedIn' | 'models'>,
+): Account[] {
   if (!snapshot) return []
   if (snapshot.accounts) return snapshot.accounts
   return [
@@ -45,9 +49,16 @@ export function turnAccounts(snapshot?: Snapshot): Account[] {
 export function confirmedNext(p: Project, worker: Worker, accounts: Account[] = []) {
   const next = worker.nextSettings
   if (p.demo || p.activityStale || p.storageHold || worker.effortHold || !next?.model) return
-  const { accountId = 'default' } = worker
-  const profile = unique(accounts, accountId)
-  if (profile?.provider !== 'codex' || profile.online !== true || profile.signedIn !== true) return
+  const { profile, provider } = turnAccount(worker, accounts)
+  if (profile?.provider !== provider || profile.online !== true || profile.signedIn !== true) return
+  if (provider === 'claude') {
+    if (worker.textAssignmentHold) return
+    // The host offers one fixed request. A broader or changed catalog
+    // cannot confirm it, even if it still lists the old model.
+    const { settings, hold } = resolveTurnPlan(p, worker, { accounts: [profile] })
+    if (!hold && settings.model === next.model && settings.effort === next.effort) return next
+    return
+  }
   const model = unique(profile.models ?? [], next.model)
   if (!model) return
   if (next.effort && !model.efforts?.includes(next.effort)) return { model: next.model }

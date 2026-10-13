@@ -224,6 +224,38 @@ header .shortcut-inbox em {
   line-height: 13px;
 }
 
+/* Fit profile names into the existing label height, keeping the task,
+   owner and route endpoints in place. Tiny desks use the finder instead. */
+.office .desk-profile {
+  color: var(--secondary);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 11px;
+  line-height: 13px;
+}
+.office .worker-tag:has(.desk-profile) {
+  padding-block: 5px;
+  gap: 2px;
+}
+.office[data-fit] .worker-tag:has(.desk-profile) {
+  padding-block: 2px;
+  gap: 1px;
+}
+.office[data-fit] .worker-tag:has(.desk-profile) .pill {
+  padding-block: 2px;
+}
+.office[data-narrow] .worker-tag:has(.desk-profile) {
+  padding-block: 1px;
+}
+.office[data-narrow] .worker-tag:has(.desk-profile) > div {
+  gap: 0;
+}
+.office[data-narrow] .worker-tag:has(.desk-profile) .pill {
+  padding-block: 1px;
+  line-height: 10px;
+}
+
 .office-links {
   background: var(--surface);
   color: var(--ink);

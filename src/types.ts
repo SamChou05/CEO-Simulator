@@ -6,6 +6,8 @@ export type Worker = {
   imported?: boolean
   specialistFor?: { task: string; proposal: string; stage: string }
   accountId?: string
+  provider?: Account['provider']
+  textAssignmentHold?: 'new-worker' | 'unverified'
   forkPoint?: { worker: string; turn: string; item: string; digest: string; at: number }
   profileRevision?: number
   missionVersion?: string
@@ -100,6 +102,7 @@ export type TokenBreakdown = {
   reasoningTokens: number
 }
 export type Attempt = {
+  provider?: Account['provider']
   resultBrief?: ResultBrief
   resultFilter?: ResultFilter
   moveNote?: MoveNote
@@ -402,7 +405,7 @@ export type WorkspaceCapacity = {
 export type Account = {
   id: string
   name: string
-  provider: 'codex'
+  provider: 'codex' | 'claude'
   online: boolean
   signedIn: boolean
   models?: Snapshot['models']

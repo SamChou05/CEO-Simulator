@@ -25,12 +25,22 @@ function subscribe(refresh: () => void) {
 export function useQuotaUpdates() {
   useSyncExternalStore(subscribe, () => version)
 }
+// Older snapshots have only Codex. A different provider can reuse the
+// profile id and label without owning a pending or completed observation.
+export function codexQuotaProfile({ provider = 'codex' }: Account) {
+  return provider === 'codex'
+}
 export function pruneQuota(accounts?: Account[]) {
   let changed = false
   for (const [id, report] of reports) {
     if (report.status === 'refresh') continue
     const account = unique(accounts ?? [], id)
-    if (!account?.online || !account.signedIn || account.name !== report.name) {
+    if (
+      !account?.online ||
+      !account.signedIn ||
+      account.name !== report.name ||
+      !codexQuotaProfile(account)
+    ) {
       reports.set(id, { status: 'refresh' })
       changed = true
     }
@@ -78,6 +88,7 @@ export async function observeQuota({ id, name }: Pick<Account, 'id' | 'name'>, r
 }
 
 export function observedQuota(account: Account, now: number) {
+  if (!codexQuotaProfile(account)) return { skip: true, text: 'Codex quota unavailable' }
   const report = reports.get(account.id)
   if (!report) return { text: 'Quota unchecked' }
   if (report.status === 'refresh' || report.name !== account.name)
