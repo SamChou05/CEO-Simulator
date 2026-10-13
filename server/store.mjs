@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
-import { randomUUID } from 'node:crypto'
+import { createHmac, randomUUID } from 'node:crypto'
 import { dirname } from 'node:path'
 import { mkdirSync } from 'node:fs'
 
@@ -19,7 +19,19 @@ export const makeProject = (name, cwd, branch) => ({
   brief: { goals: '', constraints: '', conventions: '' },
 })
 
+// Only the project-local prefix length is encoded. Authenticate the project
+// and its last row without disclosing global sequence numbers or event data.
+function historyCursor(key, project, count, head) {
+  const tag = createHmac('sha256', key)
+    .update(JSON.stringify([project, count, head?.sequence, head?.event]))
+    .digest('base64url')
+  return Buffer.from(count + ':' + tag).toString('base64url')
+}
+
 export class Store {
+  #historyKey = randomUUID()
+  #resetKeys = new Map()
+
   constructor(path) {
     if (path !== ':memory:') {
       mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
@@ -62,6 +74,40 @@ export class Store {
       .all(p.id)
       .map((row) => JSON.parse(row.event))
   }
+  historyIncrement(p, after) {
+    const key = this.#resetKeys.get(p.id) ?? this.#historyKey
+    // The offset is only a hint. Verify the exact cursor against the current
+    // prefix before selecting any delta. Event IDs and timestamps can repeat.
+    const count =
+      typeof after === 'string' && after.length <= 256
+        ? Number.parseInt(Buffer.from(after, 'base64url').toString('ascii'), 10)
+        : NaN
+    const knownSize = Number.isSafeInteger(count) && count >= 0
+    const head =
+      knownSize && count > 0
+        ? this.db
+            .prepare('SELECT sequence, event FROM history WHERE project=? ORDER BY sequence LIMIT 1 OFFSET ?')
+            .get(p.id, count - 1)
+        : undefined
+    const valid = knownSize && (count === 0 || head) && historyCursor(key, p.id, count, head) === after
+    // A first visit uses the existing full read. The newest row and all
+    // older rows are read synchronously under Relay's single-writer lock.
+    if (!valid) {
+      const events = this.history(p)
+      const newest = this.db
+        .prepare('SELECT sequence, event FROM history WHERE project=? ORDER BY sequence DESC LIMIT 1')
+        .get(p.id)
+      return { events, cursor: historyCursor(key, p.id, events.length, newest) }
+    }
+    const rows = this.db
+      .prepare('SELECT sequence, event FROM history WHERE project=? AND sequence>? ORDER BY sequence DESC')
+      .all(p.id, head?.sequence ?? 0)
+    return {
+      events: rows.map((row) => JSON.parse(row.event)),
+      base: after,
+      cursor: rows.length ? historyCursor(key, p.id, count + rows.length, rows[0]) : after,
+    }
+  }
   // Group the entire exact scope before paging. A replay older than the
   // cursor must still disqualify its newer twin. Only the page's event
   // bodies cross into JS, without reading the project's general history.
@@ -100,6 +146,7 @@ export class Store {
       .run(revision, key, limit, Date.now())
   }
   save(p, events = [], reset = false) {
+    const nextKey = reset && randomUUID()
     this.db.exec('BEGIN IMMEDIATE')
     try {
       if (reset) this.db.prepare('DELETE FROM history WHERE project=?').run(p.id)
@@ -111,5 +158,7 @@ export class Store {
       this.db.exec('ROLLBACK')
       throw err
     }
+    // A committed reset can recycle even an identical sequence and event.
+    if (reset) this.#resetKeys.set(p.id, nextKey)
   }
 }

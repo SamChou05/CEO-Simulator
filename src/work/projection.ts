@@ -205,6 +205,16 @@ export function activityRows(
     const events = new Map<string, Log>()
     for (const e of p.events) events.set(e.id, e)
     for (const e of history[p.id] ?? []) {
+      // A damaged row must not hide the rest of the project. Keep the raw
+      // history for lookup validation, including conflicting IDs.
+      if (
+        typeof e?.id !== 'string' ||
+        !e.id ||
+        typeof e.kind !== 'string' ||
+        (e.text != null && typeof e.text !== 'string') ||
+        !Number.isFinite(e.at)
+      )
+        continue
       // A cached lookup must not replace a live receipt with a legacy
       // shortcut to the current brief, or displace another kind of event.
       const current = events.get(e.id)

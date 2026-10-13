@@ -3,6 +3,7 @@ import { useState, type ReactNode } from 'react'
 import { accountId, attemptAccount } from '../server/accounts/routing.mjs'
 import { validResultBrief } from '../server/result-brief.mjs'
 import { identifier, timestamp } from '../server/attempt-evidence.mjs'
+import { humanMessage } from '../server/message-source.mjs'
 import { sameGuidance } from '../server/move-brief-gate.mjs'
 import { formatMoveNote } from '../server/move-note.mjs'
 import { attemptReceipts, type MoveInfo } from './deferredAttachments'
@@ -14,7 +15,7 @@ import { compareBrief, MoveBriefAudit } from './details/MoveBriefAudit'
 import { InputReports } from './details/InputReports'
 import { AttemptMeter } from './details/AttemptMeter'
 import { AttemptCommands } from './details/AttemptCommands'
-import type { Attempt, DetailProps, Revision, Worker } from './types'
+import type { Attempt, DetailProps, Message, Project, Revision, Worker } from './types'
 
 const short = (hash: string) => hash.slice(0, 8)
 const when = (at: number) =>
@@ -316,6 +317,36 @@ function RunCard({ attempt, children }: { attempt: Attempt; children: ReactNode 
   )
 }
 
+// Only called after lookup has verified this message and receiving attempt.
+// Legacy receipts have no historical label. Chat prose cannot supply one.
+function attachmentAuthor(p: Project, a: Attempt, message: Message, confirmed: boolean, sender?: Worker) {
+  const authors = confirmed ? a.deferredAuthors : undefined
+  const saved =
+    Array.isArray(authors) && authors.length <= 8 ? authors.filter((row) => row?.message === message.id) : []
+  if (!sender || typeof sender.name !== 'string' || !sender.name.trim())
+    return { name: humanMessage(message) && !saved.length ? 'You' : 'Unavailable sender' }
+
+  const [author] = saved
+  if (
+    authors !== undefined &&
+    (saved.length !== 1 ||
+      author.from !== sender.id ||
+      typeof author.name !== 'string' ||
+      !author.name.trim())
+  )
+    return { name: 'Unavailable sender' }
+
+  const previous = author && author.name !== sender.name ? author.name : undefined
+  const duplicate = p.workers.some(
+    (w) => w !== sender && typeof w.name === 'string' && w.name.toLowerCase() === sender.name.toLowerCase(),
+  )
+  return {
+    name: sender.name + (duplicate || previous ? ' (' + sender.id + ')' : ''),
+    previous,
+    note: authors === undefined ? 'Current sender name only' : undefined,
+  }
+}
+
 export function AttemptHistory({ p, open, attempts, commandTask }: Props) {
   if (!attempts?.length) return null
   const recent = [...attempts].sort((a, b) => b.startedAt - a.startedAt)
@@ -339,19 +370,29 @@ export function AttemptHistory({ p, open, attempts, commandTask }: Props) {
         )
       const { message, confirmed } = link
       const sender = message.from ? owners.get(message.from) : undefined
-      const duplicate =
-        sender && p.workers.some((w) => w !== sender && w.name?.toLowerCase() === sender.name?.toLowerCase())
+      const { name, previous, note } = attachmentAuthor(p, a, message, confirmed, sender)
       return (
         <button
           key={'message-' + id}
           type="button"
+          aria-description={note}
           className="rd-row"
           onClick={() => open({ kind: 'message', id })}
         >
           <span className="rd-fill">
             {confirmed ? 'Attached' : 'Delivery unconfirmed ·'} {message.kind} from{' '}
-            <bdi>{sender ? sender.name + (duplicate ? ' (' + sender.id + ')' : '') : 'You'}</bdi> ·{' '}
-            {message.text.slice(0, 90)}
+            {previous && (
+              <>
+                <bdi>{previous}</bdi> at dispatch · now{' '}
+              </>
+            )}
+            <bdi>{name}</bdi> · {message.text.slice(0, 90)}
+            {note && (
+              <small className="rd-muted" aria-hidden>
+                {' '}
+                · {note}
+              </small>
+            )}
           </span>
           <ChevronRight size={14} />
         </button>

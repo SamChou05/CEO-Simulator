@@ -81,6 +81,7 @@ export function rememberPeerAuthor(p, run, message) {
   if (!worker) return
   if (worker.archived || !seen.ids.has(worker.id)) seen.names.set(worker.name.toLowerCase(), null)
   else rememberName(seen.names, worker)
+  return worker
 }
 
 export function rememberDelegates(p, run) {
