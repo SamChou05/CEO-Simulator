@@ -37,6 +37,7 @@ import {
 } from 'lucide-react'
 import { codexStatus } from '../codexStatus'
 import { Avatar } from '../Avatar'
+import { peerLabels } from '../peerLabels'
 import { delegatedWait } from '../attention/delegatedWait.mjs'
 import { gateAction, workGate } from '../attention/workGate.mjs'
 import { useIncomingLink } from './IncomingContext'
@@ -50,7 +51,7 @@ import { markRepliesRead } from '../office/unread'
 import { useChatDraft, useLocalText } from '../localDrafts'
 import { replyIndex } from './replyIndex'
 import { ForkHistory, hasForkSource, replyForkPanel, useForkOrigin } from './ReplyFork'
-import { blocksWorker, priorityIssue, currentTask, destination, by as byId, label as name } from '../model'
+import { blocksWorker, priorityIssue, currentTask, destination, by as byId } from '../model'
 import type { Worker, Task, Panel, Log, Project } from '../types'
 import type { UsageSnapshot } from '../usage/Usage'
 import { usePanel } from './context'
@@ -185,6 +186,8 @@ function queueWait(p: Project, task: Task, hint?: string, shown?: string) {
 export function Thread({ w }: { w: Worker }) {
   const scope = usePanel()
   const { p, panel, open, run, busy, foreground, snapshot } = scope
+  const peers = useMemo(() => peerLabels(p.workers), [p.workers])
+  const displayName = peers.name(w.id)
   const account = workerAccount(scope, w.accountId ?? 'default')
   const tabs = ['Chat', 'Tasks', 'Messages', 'Activity']
   const [tab, setTab] = useState(tabs.find((v) => v.toLowerCase() === panel.tab?.toLowerCase()) || 'Chat')
@@ -444,7 +447,12 @@ export function Thread({ w }: { w: Worker }) {
         icon={<Avatar skin={w.skin} size={39} />}
         title={
           <span className="rd-inline">
-            <span className="rd-ellipsis">{w.name}</span>
+            {/* Let a shared name wrap so its distinguishing suffix stays visible. */}
+            {displayName === w.name ? (
+              <span className="rd-ellipsis">{w.name}</span>
+            ) : (
+              <bdi>{displayName}</bdi>
+            )}
             {w.lead && <Crown size={15} color="#d19415" />}
           </span>
         }
@@ -631,10 +639,14 @@ export function Thread({ w }: { w: Worker }) {
         {tab === 'Chat' && (
           <>
             {teammate && (
-              <button className="rd-row" onClick={() => open({ kind: 'message', id: teammate.id })}>
+              <button
+                key={teammate.id}
+                className="rd-row"
+                onClick={() => open({ kind: 'message', id: teammate.id })}
+              >
                 <CircleHelp size={15} />
                 <span className="rd-fill">
-                  Waiting on {name(p, teammate.to)} · {teammate.text}
+                  Waiting on {peers.name(teammate.to)} · {teammate.text}
                 </span>
                 <ChevronRight size={14} />
               </button>
@@ -695,10 +707,10 @@ export function Thread({ w }: { w: Worker }) {
                   >
                     <Send size={13} />
                     <span>
-                      {kinds[m.kind]} to {name(p, m.to)}
+                      {kinds[m.kind]} to {peers.name(m.to)}
                       {hold(m) && ' · On hold'}
                     </span>
-                    <span className="rd-ellipsis rd-fill" data-find-text>
+                    <span className="rd-ellipsis rd-fill" style={{ minWidth: '8ch' }} data-find-text>
                       {m.text}
                     </span>
                     <ChevronRight size={13} />
@@ -712,12 +724,12 @@ export function Thread({ w }: { w: Worker }) {
                     onClick={() => open({ kind: 'message', id: m.id })}
                     key={m.id}
                   >
-                    <Avatar skin={byId(p, m.from === w.id ? m.to : m.from)?.skin} size={24} />
+                    <Avatar skin={peers.worker(m.from)?.skin} size={24} />
                     <span className="rd-fill rd-stack rd-tight">
                       <span className="rd-inline rd-wrap rd-tight">
-                        <span className="rd-name">{name(p, m.from)}</span>
+                        <span className="rd-name">{peers.sender(m)}</span>
                         <ArrowRight size={12} />
-                        <span className="rd-name">{name(p, m.to)}</span>
+                        <span className="rd-name">{peers.name(m.to)}</span>
                         <span className="rd-muted">{time(c.at)}</span>
                       </span>
                       <span className="rd-preview" data-find-text>
@@ -740,7 +752,7 @@ export function Thread({ w }: { w: Worker }) {
                 >
                   <div className="rd-inline rd-wrap">
                     {!user && <Avatar skin={w.skin} size={22} />}
-                    <span className="rd-name">{user ? 'You' : peer ? 'Incoming message' : w.name}</span>
+                    <span className="rd-name">{user ? 'You' : peer ? 'Incoming message' : displayName}</span>
                     <span className="rd-muted rd-fill" title={date(c.at)}>
                       {time(c.at)}
                     </span>
@@ -919,8 +931,8 @@ export function Thread({ w }: { w: Worker }) {
             {inbox.map((m) => (
               <button className="rd-row" key={m.id} onClick={() => open({ kind: 'message', id: m.id })}>
                 <div className="rd-stack rd-tight rd-fill">
-                  <span className="rd-inline">
-                    {name(p, m.from)} <ArrowRight size={13} /> {name(p, m.to)}
+                  <span className="rd-inline rd-wrap">
+                    <bdi>{peers.sender(m)}</bdi> <ArrowRight size={13} /> <bdi>{peers.name(m.to)}</bdi>
                   </span>
                   <span className="rd-copy">{m.text}</span>
                   <span className="rd-muted">
@@ -1036,7 +1048,7 @@ export function Thread({ w }: { w: Worker }) {
                 !issue &&
                 !chat.length
               }
-              aria-label={'Message ' + w.name}
+              aria-label={'Message ' + displayName}
               rows={2}
               placeholder={composerHint()}
               value={text}

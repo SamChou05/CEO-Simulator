@@ -1,3 +1,5 @@
+import { humanMessage } from '../../server/message-source.mjs'
+import { peerLabels } from '../peerLabels'
 import { workGate, gateAction } from '../attention/workGate.mjs'
 import { isPermission } from '../attention/signals.mjs'
 import { deliveryLabel, type DeliveryHold } from '../messageDelivery'
@@ -6,7 +8,7 @@ import type { runSelection } from '../missions/runSelection'
 import { messageTaskIds } from '../missions/scope'
 import { taskMissionNames } from '../missions/taskMissionNames'
 import { label, live, statuses } from '../model'
-import type { Log, Message, Project, Task } from '../types'
+import type { Log, Message, Project, Task, Worker } from '../types'
 import { orderedTasks, subtaskProgress, taskContext } from './tasks'
 
 type Filters = {
@@ -106,12 +108,32 @@ export function taskResults(projects: Project[], { query, filter, matchesAgent, 
   return { rows, reviews }
 }
 
-export function messageRows(projects: Project[], { query, filter, matchesAgent, selectedRuns }: Filters) {
+// Include archived agents in the display roster before filtering. Keep the
+// original project for receipt navigation, even when the picker needs labels.
+export function messageRosters(projects: Project[]) {
+  const index = new Map<Project, ReturnType<typeof peerLabels>>()
+  const choices = projects.map((p) => {
+    const peers = peerLabels(p.workers)
+    index.set(p, peers)
+    return { ...p, workers: peers.choices }
+  })
+  return { choices, find: (p: Project, id?: string) => index.get(p)?.worker(id) }
+}
+
+export function messageRows(
+  projects: Project[],
+  { query, filter, matchesAgent, selectedRuns }: Filters,
+  rosters = messageRosters(projects),
+) {
   const matches = matchQuery(query)
   const kind = ['All', 'Awaiting action'].includes(filter) ? undefined : filter.toLowerCase()
   const rows: {
     p: Project
     m: Message
+    from: string
+    to: string
+    sender?: Worker
+    human: boolean
     hold?: DeliveryHold
     mission?: string
     caption: string
@@ -132,22 +154,30 @@ export function messageRows(projects: Project[], { query, filter, matchesAgent, 
       const mission = names.get(sources?.get(m.id) ?? '')
       const links = lookup(m)
       if (!links) continue
+      const sender = rosters.find(p, m.from)
+      const human = humanMessage(m)
+      const from = sender?.name ?? (human ? 'You' : 'Unavailable sender')
+      const to = rosters.find(p, m.to)?.name ?? 'Unavailable recipient'
       const caption = messageCaption(m, links)
       const match = term ? messageSearch(m, links, [term]) : undefined
       if (
         match &&
         !match.preview &&
-        !matches(
-          label(p, m.from),
-          label(p, m.to),
-          ...match.source,
-          mission,
-          deliveryLabel(m, links.hold),
-          caption,
-        )
+        !matches(from, to, ...match.source, mission, deliveryLabel(m, links.hold), caption)
       )
         continue
-      rows.push({ p, m, hold: links.hold, mission, caption, preview: match?.preview })
+      rows.push({
+        p,
+        m,
+        from,
+        to,
+        sender,
+        human,
+        hold: links.hold,
+        mission,
+        caption,
+        preview: match?.preview,
+      })
     }
   }
   return rows.sort((a, b) => b.m.at - a.m.at)

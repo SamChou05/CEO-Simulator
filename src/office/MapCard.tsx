@@ -9,6 +9,7 @@ import {
   UsersRound,
 } from 'lucide-react'
 import { Avatar } from '../Avatar'
+import { agentTag, type DisplayWorker } from '../agentLabel'
 import { modelHint, ModelHint } from './ModelHint'
 import { workGate } from '../attention/workGate.mjs'
 import { missionWork, type MissionScope } from '../missions/scope'
@@ -19,7 +20,7 @@ import './map-card.css'
 
 type Props = {
   p: Project
-  w: Worker
+  w: DisplayWorker
   scope?: MissionScope
   selected: boolean
   compact?: boolean
@@ -90,9 +91,11 @@ export function mapPauseLabel(p: Project, w: Worker) {
 export function MapCard({ p, w, scope, selected, compact, onSelect, open }: Props) {
   const { accounts, lookup } = useContext(MapAccounts)
   const account = lookup?.(w)
+  const label = w[agentTag]
   const identity = account && 'Codex account · ' + accountText(account)
   const task = currentTask(p, w)
   const mission = scope && missionLabel(scope, w, task)
+  const stage = mission && !compact && <b title={mission}>{mission}</b>
   const state = status(p, w)
   const gate = workGate(p, task)
   const issue =
@@ -154,13 +157,19 @@ export function MapCard({ p, w, scope, selected, compact, onSelect, open }: Prop
           <Avatar skin={w.skin} size={compact ? 32 : 38} model={hint?.model} />
           <span className="map-card-identity">
             <span className="map-card-name" title={w.name}>
-              <strong dir="auto">{w.name}</strong>
+              <strong dir="auto">{label?.name ?? w.name}</strong>
+              {label && (
+                <bdi className="map-card-id" dir="ltr">
+                  {label.tag}
+                </bdi>
+              )}
               {w.lead && <Crown size={14} aria-hidden />}
-              {mission && !compact && <b title={mission}>{mission}</b>}
+              {!label && stage}
             </span>
             <span className="map-card-state">
               {attention ? <CircleAlert size={13} aria-hidden /> : <i />}
               {phase}
+              {label && stage}
             </span>
           </span>
         </span>

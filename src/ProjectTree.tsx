@@ -1,3 +1,4 @@
+import { agentLabels, agentLabel } from './agentLabel'
 import { useRef, useState, useLayoutEffect } from 'react'
 import {
   AlarmClock,
@@ -111,6 +112,12 @@ export function ProjectTree({ projects, current, page, go, nav, ui, activeThread
     view(p.id, { order })
   }
   function actions(p: Project, w?: Worker) {
+    const title = w
+      ? agentLabel(
+          p.workers.filter((other) => !other.archived),
+          w,
+        )
+      : p.name
     const pv = prefs.projectViews[p.id] || {}
     const pins = pv.pins || []
     const rows = visible(p)
@@ -170,8 +177,8 @@ export function ProjectTree({ projects, current, page, go, nav, ui, activeThread
           setMenu(undefined)
         }}
       >
-        <div className="side-popup" role="menu" aria-label={w?.name || p.name} tabIndex={-1} ref={popup}>
-          <small>{w?.name || p.name}</small>
+        <div className="side-popup" role="menu" aria-label={title} tabIndex={-1} ref={popup}>
+          <small>{title}</small>
           {item(
             isPinned ? PinOff : Pin,
             (isPinned ? 'Unpin ' : 'Pin ') + (w ? 'agent' : 'project'),
@@ -258,6 +265,7 @@ export function ProjectTree({ projects, current, page, go, nav, ui, activeThread
           const chosen = project.id === current.id
           const expanded = !v.collapsed && (!project.demo || current.demo)
           const workers = visible(project)
+          const labels = agentLabels(project.workers.filter((other) => !other.archived))
           const needs = project.issues.filter((i) => !i.closed).length
           const Icon = expanded ? FolderOpen : Folder
           const local = isProjectPage(page)
@@ -302,6 +310,7 @@ export function ProjectTree({ projects, current, page, go, nav, ui, activeThread
               {expanded && (
                 <div className="team">
                   {workers.map((w) => {
+                    const name = labels.get(w.id) ?? w.name
                     const key = threadKey(project, w.id)
                     const active = activeThread === key
                     const pinned = !!v.pins?.includes(w.id)
@@ -346,10 +355,10 @@ export function ProjectTree({ projects, current, page, go, nav, ui, activeThread
                           className="agent-main"
                           aria-current={active || undefined}
                           onClick={() => go({ kind: 'thread', id: w.id }, project)}
-                          title={w.role}
+                          title={name === w.name ? w.role : name + ' · ' + w.role}
                         >
                           <Avatar skin={w.skin} size={24} />
-                          <span>{w.name}</span>
+                          <span>{name}</span>
                           {w.lead && <Crown className="crown" size={13} />}
                           {pinned && <Pin size={12} color="var(--accent)" />}
                           <Draft project={project.id} id={w.id} />
@@ -359,7 +368,7 @@ export function ProjectTree({ projects, current, page, go, nav, ui, activeThread
                           className="tree-menu"
                           aria-haspopup="menu"
                           aria-expanded={menu?.project === project.id && menu.worker === w.id}
-                          aria-label={'Options for agent ' + w.name}
+                          aria-label={'Options for agent ' + name}
                           onClick={(e) => reveal(e.currentTarget, project, w)}
                         >
                           <Ellipsis size={15} />

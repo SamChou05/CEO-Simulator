@@ -1,10 +1,13 @@
 import { useId, useLayoutEffect, useRef } from 'react'
 import { ShieldCheck } from 'lucide-react'
+import { agentLabel } from '../agentLabel'
+import type { Worker } from '../types'
 import type { ImportOwner } from './importOwners.mjs'
 import type { parseWorkflow } from './workflowJson.mjs'
 import type { Step } from './plan'
 
 type Props = ReturnType<typeof parseWorkflow> & {
+  roster: Worker[]
   workers: ImportOwner[]
   choices: Map<string, ImportOwner>
   assign: (stage: string, worker: string) => void
@@ -43,8 +46,10 @@ function OwnerPicker({
   suggested,
   selected,
   workers,
+  labels,
   assign,
 }: Pick<Props, 'workers' | 'assign'> & {
+  labels: Map<string, string | undefined>
   index: number
   stage: string
   suggested: string
@@ -59,6 +64,7 @@ function OwnerPicker({
         <span className="ms-muted">{ownerHint(suggested, workers)}</span>
         <select
           ref={picker}
+          title={selected && !warning ? labels.get(selected.id) : undefined}
           aria-label={'Owner for stage ' + (index + 1)}
           aria-invalid={warning ? true : undefined}
           aria-describedby={warning ? hint : undefined}
@@ -71,9 +77,8 @@ function OwnerPicker({
           </option>
           {workers.map((w) => (
             <option key={w.id} value={w.id}>
-              {w.name} · {w.role}
+              {labels.get(w.id) || w.name} · {w.role}
               {w.branch && ' · ' + w.branch}
-              {workers.some((other) => other.id !== w.id && other.name === w.name) && ' · ' + w.id.slice(-6)}
             </option>
           ))}
         </select>
@@ -106,7 +111,8 @@ function OwnerPicker({
   )
 }
 
-export default function ImportPreview({ workflow, owners, workers, choices, assign }: Props) {
+export default function ImportPreview({ workflow, owners, workers, roster, choices, assign }: Props) {
+  const labels = new Map(roster.map((w) => [w.id, agentLabel(roster, w)]))
   const heading = useRef<HTMLHeadingElement>(null)
   useLayoutEffect(() => {
     heading.current?.focus()
@@ -150,6 +156,7 @@ export default function ImportPreview({ workflow, owners, workers, choices, assi
               suggested={owners[i]}
               selected={choices.get(step.id)}
               workers={workers}
+              labels={labels}
               assign={assign}
             />
           </li>

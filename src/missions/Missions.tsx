@@ -570,7 +570,13 @@ function Planner({
                 <Plus size={15} /> Add stage
               </button>
             </div>
-            <Flow stages={stages} selected={current.id} choose={edit} view={display.view} />
+            <Flow
+              workers={p.workers}
+              stages={stages}
+              selected={current.id}
+              choose={edit}
+              view={display.view}
+            />
             <p className="ms-caption ms-muted">
               {full
                 ? 'This plan has reached the 50-stage limit.'

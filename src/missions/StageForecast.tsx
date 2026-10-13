@@ -1,9 +1,12 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { agentLabel } from '../agentLabel'
+import type { Worker } from '../types'
 import type { Plan, Step } from './plan'
 import type { capacityPreview } from './capacityPreview.mjs'
 import { firstTurns, forecastInputs } from './firstTurns.mjs'
 
 type Props = {
+  workers: Worker[]
   estimate: ReturnType<typeof forecastInputs> & { current: ReturnType<typeof firstTurns> }
   steps: Step[]
   info: ReturnType<typeof capacityPreview>
@@ -17,6 +20,7 @@ const initialRows = 4
 export function StageForecast({
   estimate: { queue, scope, current },
   steps,
+  workers,
   info,
   turnLimit,
   select,
@@ -114,7 +118,7 @@ export function StageForecast({
                 <span>{step.title || 'Untitled stage'}</span>
               </button>
               <span className="ms-forecast-owner">
-                {owner?.worker.name || 'Unassigned'}
+                {agentLabel(workers, owner?.worker) || 'Unassigned'}
                 {!!owner?.queued && ' · ' + owner.queued + ' queued'}
               </span>
               <span className="ms-forecast-reason">

@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { Check, ListPlus, Pencil, Plus, Scan, Trash2 } from 'lucide-react'
 import type { DetailProps } from '../types'
-import { agentLabel } from './agentLabel'
+import { agentLabel } from '../agentLabel'
 import { feedbackContext, type Annotation, type Rect, type Viewport } from './annotations'
 
 type Note = Annotation & { selected: boolean }

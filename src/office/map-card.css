@@ -88,6 +88,7 @@
 }
 .map-card-name strong,
 .map-card-name b,
+.map-card-state b,
 .map-card-checkout span {
   white-space: nowrap;
   overflow: hidden;
@@ -97,9 +98,19 @@
   fill: light-dark(#ffdd8b, #855518);
   color: light-dark(#a45905, #ffd784);
 }
+.map-card-id {
+  flex: none;
+  font:
+    550 11px/1.3 ui-monospace,
+    monospace;
+  color: var(--active);
+}
 .map-card-name b {
   flex: none;
   max-width: calc(100% - 54px);
+}
+.map-card-name b,
+.map-card-state b {
   margin-left: auto;
   color: var(--active);
   font-size: 11px;

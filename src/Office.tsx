@@ -1,4 +1,4 @@
-import { useState, useRef, useLayoutEffect } from 'react'
+import { useState, useRef, useLayoutEffect, useMemo } from 'react'
 import type { PointerEvent } from 'react'
 import {
   Plus,
@@ -26,6 +26,7 @@ import {
   X,
 } from 'lucide-react'
 import type { Account, Action, Panel, Project, Status, Task, Worker } from './types'
+import { displayRoster } from './agentLabel'
 import { missionWork, type MissionScope } from './missions/scope'
 import { OfficeArt } from './OfficeArt'
 import { Desk } from './Avatar'
@@ -124,7 +125,7 @@ export function Pill({ value, text }: { value: Status; text?: string }) {
 }
 export function Office({
   starter,
-  p,
+  p: project,
   accounts,
   act,
   open,
@@ -134,6 +135,7 @@ export function Office({
   scope,
   reveal,
 }: Props) {
+  const p = useMemo(() => (project.demo ? project : displayRoster(project, scope)), [project, scope])
   const { prefs, theme, view: saveView } = ui
   const unread = useUnreadReplies(p)
   const room = prefs.room === 'auto' ? (theme === 'dark' ? 'night' : 'day') : prefs.room

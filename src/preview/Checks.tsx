@@ -12,7 +12,7 @@ import {
 import { checkLimit, taskLinks, type ReproCheck, type useReproChecks } from './repro'
 import { Comparison, ScreenshotPicker, useSelection } from './Screenshots'
 import { actionKey } from './linkedRetests'
-import { agentLabel } from './agentLabel'
+import { agentLabel } from '../agentLabel'
 import { ShelfFilters, ShelfFix, shelfRows, type ShelfFilter, type ShelfRow } from './RetestShelf'
 import { sameCheck, useCheckActions } from './useCheckActions'
 import './checks.css'

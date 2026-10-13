@@ -1,10 +1,18 @@
+import { agentLabels } from './agentLabel'
 import { ScheduledInbox, type ScheduledReview } from './missions/ScheduledInbox'
 import { lazy, Suspense, useState, useLayoutEffect, useRef } from 'react'
 import { arrange, type WorkspacePrefs, type ViewFilters } from './preferences'
 import { RunPicker } from './missions/RunPicker'
 import { runSelection, type RunRef } from './missions/runSelection'
 import { missionWork, type MissionScope } from './missions/scope'
-import { activityRows, taskResults, messageRows, matchQuery, type TaskRow } from './work/projection'
+import {
+  activityRows,
+  taskResults,
+  messageRosters,
+  messageRows,
+  matchQuery,
+  type TaskRow,
+} from './work/projection'
 import { otherTaskReview, taskContext, type TaskContext } from './work/tasks'
 import { projectFilter } from './work/ProjectFilter'
 import { ActivityResults } from './work/ActivityResults'
@@ -322,6 +330,10 @@ const receiptIcons = {
 function MessageItem({
   p,
   m,
+  sender,
+  human,
+  from,
+  to,
   go,
   mission,
   caption,
@@ -332,12 +344,18 @@ function MessageItem({
   const Icon = hold ? Clock3 : receiptIcons[state]
   return (
     <button className="record" onClick={() => go({ kind: 'message', id: m.id }, p)}>
-      <Face p={p} id={m.from} size={34} />
-      <div className="grow">
-        <strong className="inline">
-          {label(p, m.from)}
-          <ArrowRight size={14} />
-          {label(p, m.to)}
+      {sender ? (
+        <Avatar skin={sender.skin} size={34} />
+      ) : (
+        <span aria-hidden className="user-badge" style={{ width: 34 }}>
+          {human ? 'Y' : '?'}
+        </span>
+      )}
+      <div className="grow" style={{ flexBasis: '12rem' }}>
+        <strong className="inline" style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
+          <bdi>{from}</bdi>
+          <ArrowRight size={14} aria-label="to" role="img" style={{ flexShrink: 0 }} />
+          <bdi>{to}</bdi>
         </strong>
         <small title={[p.name, mission, caption].filter(Boolean).join(' · ')}>
           {p.name} · {mission && mission + ' · '}
@@ -353,7 +371,7 @@ function MessageItem({
               ? 'Delivery is on hold. Open the handoff to review what happened.'
               : m.reservedFor
                 ? 'Reserved for a specific assignment. Open this handoff to see the task.'
-                : 'Saved for ' + label(p, m.to) + '’s next assignment. No turn starts automatically.'
+                : 'Saved for ' + to + '’s next assignment. No turn starts automatically.'
             : undefined
         }
       >
@@ -367,6 +385,7 @@ function MessageItem({
 function threadSummary(
   { p, gateFor, waitingOn }: TaskContext,
   w: Worker,
+  display: string,
   unread: boolean,
   query: string,
   scope?: MissionScope,
@@ -399,9 +418,9 @@ function threadSummary(
   const queue = !w.archived && w.queuePaused ? 'Queue paused' : undefined
   const fields = (
     w.archived
-      ? [w.name, w.role, 'Archived', reply]
+      ? [display, w.role, 'Archived', reply]
       : [
-          w.name,
+          display,
           w.role,
           title,
           statuses[state],
@@ -428,6 +447,7 @@ function threadSummary(
   const goal = direct || reason ? undefined : matchWorkerGoal(w, query.split(/\s+/), fields)
   return {
     w,
+    display,
     t,
     why,
     title,
@@ -445,8 +465,23 @@ function threadSummary(
   }
 }
 function ThreadItem({ p, entry, go }: { p: Project; entry: ReturnType<typeof threadSummary>; go: Go }) {
-  const { w, t, why, title, state, blocker, reviewTask, other, wait, unread, queue, goal, reason, signal } =
-    entry
+  const {
+    w,
+    display,
+    t,
+    why,
+    title,
+    state,
+    blocker,
+    reviewTask,
+    other,
+    wait,
+    unread,
+    queue,
+    goal,
+    reason,
+    signal,
+  } = entry
   const reply = unread ? 'New reply' : undefined
   const marker = unread && <Mail className="reply-marker" size={13} strokeWidth={2.5} aria-hidden />
   if (w.archived)
@@ -454,7 +489,7 @@ function ThreadItem({ p, entry, go }: { p: Project; entry: ReturnType<typeof thr
       <div className="record thread-item">
         <button
           className="inline archived-thread"
-          aria-label={'Open archived thread · ' + w.name}
+          aria-label={'Open archived thread · ' + display}
           title={reply}
           aria-description={[reply, w.role, goal?.label].filter(Boolean).join(' · ')}
           onClick={() => go({ kind: 'thread', id: w.id }, p)}
@@ -463,7 +498,7 @@ function ThreadItem({ p, entry, go }: { p: Project; entry: ReturnType<typeof thr
           <div className="grow">
             <strong>
               {marker}
-              {w.name}
+              {display}
             </strong>
             <small>{w.role}</small>
             {goal && <WorkerGoalMatch match={goal} inThread />}
@@ -477,7 +512,7 @@ function ThreadItem({ p, entry, go }: { p: Project; entry: ReturnType<typeof thr
     blocker &&
     [
       isPermission(blocker) ? 'Review permission' : 'Review',
-      w.name,
+      display,
       reviewTask ? other?.label : other?.detail,
       blocker.title,
     ]
@@ -508,7 +543,7 @@ function ThreadItem({ p, entry, go }: { p: Project; entry: ReturnType<typeof thr
         <div>
           <strong>
             {marker}
-            {w.name} {w.lead && <Crown size={13} />}
+            {display} {w.lead && <Crown size={13} />}
           </strong>
           <small>{w.role}</small>
           {queue && (
@@ -526,7 +561,7 @@ function ThreadItem({ p, entry, go }: { p: Project; entry: ReturnType<typeof thr
       </button>
       <button
         className="grow"
-        aria-label={[title, w.name, why].filter(Boolean).join(' · ')}
+        aria-label={[title, display, why].filter(Boolean).join(' · ')}
         aria-description={signal?.summary}
         title={[title, why, signal?.summary].filter(Boolean).join(' · ')}
         onClick={() =>
@@ -572,7 +607,7 @@ function ThreadItem({ p, entry, go }: { p: Project; entry: ReturnType<typeof thr
         <button
           className="thread-review"
           title={wait.text}
-          aria-label={statuses[state] + ' · ' + w.name + ' · ' + wait.text}
+          aria-label={statuses[state] + ' · ' + display + ' · ' + wait.text}
           onClick={() => go(wait.target, p)}
         >
           <Pill value={state} />
@@ -582,7 +617,7 @@ function ThreadItem({ p, entry, go }: { p: Project; entry: ReturnType<typeof thr
       )}
       <button
         className="icon-btn"
-        title={'Message ' + w.name}
+        title={'Message ' + display}
         onClick={() => go({ kind: 'thread', id: w.id }, p)}
       >
         <MessagesSquare size={17} />
@@ -707,7 +742,8 @@ export function Work({
   useLayoutEffect(() => {
     if (requested?.page === page) apply(requested)
   }, [requested, page])
-  const { matches: matchesAgent, control: agentPicker } = agentFilter(set, agent, setAgent)
+  const peers = page === 'messages' ? messageRosters(set) : undefined
+  const { matches: matchesAgent, control: agentPicker } = agentFilter(peers?.choices ?? set, agent, setAgent)
   const matches = matchQuery(query)
   const options =
     page === 'inbox'
@@ -723,9 +759,10 @@ export function Work({
     const phrase = query.trim().toLowerCase()
     const tasks = taskContext(p)
     const archived = filter === 'Archived'
+    const labels = agentLabels(archived ? p.workers : p.workers.filter((w) => !w.archived))
     const entries = (archived ? p.workers : arrange(p, ui.prefs))
       .filter((w) => (!scope || scope.participants.has(w.id)) && !!w.archived === archived)
-      .map((w) => threadSummary(tasks, w, unread.has(w.id), phrase, scope))
+      .map((w) => threadSummary(tasks, w, labels.get(w.id) ?? w.name, unread.has(w.id), phrase, scope))
       .filter((entry) => entry.matches)
     return archived
       ? { rows: entries, control: null }
@@ -826,7 +863,7 @@ export function Work({
       return items
     }
     if (page === 'messages')
-      return messageRows(set, projection).map((row) => (
+      return messageRows(set, projection, peers).map((row) => (
         <MessageItem key={JSON.stringify([row.p.id, row.m.id])} {...row} go={go} />
       ))
     const rows = activityRows(set, projection, history)

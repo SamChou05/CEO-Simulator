@@ -1,5 +1,6 @@
 import { blockedByQuestion, nextDelivery } from './delivery.mjs'
 import { owner, terminal } from './scheduling.mjs'
+import { uniqueWorker } from './worker-location.mjs'
 import { checkout } from './turn-context.mjs'
 
 export const pathList = (s) =>
@@ -51,13 +52,20 @@ export function overlapOwner(p, w, t) {
 // A connecting delegate rechecks ownership before turn/start. A warning
 // sent sooner could launch a separate delivery instead of parking the task.
 export function editingPeer(p, w, t, targets, accepting) {
-  return p.tasks.find((x) => {
-    if (x.worker === w.id || x.status !== 'working') return false
-    const peer = owner(p, x.worker)
-    if (checkout(p, peer) !== checkout(p, w)) return false
-    if (pair(t, x) && !peer.run?.turn && !accepting.has(peer.run)) return false
-    return sharesFiles(x.files, targets)
-  })
+  let uncertain
+  for (const x of p.tasks) {
+    if (x.worker === w.id || x.status !== 'working' || !sharesFiles(x.files, targets)) continue
+    const peer = uniqueWorker(p, x.worker)
+    if (!peer) {
+      // Warn locally about these paths only if no shared checkout is confirmed.
+      uncertain ??= x
+      continue
+    }
+    if (checkout(p, peer) !== checkout(p, w)) continue
+    if (pair(t, x) && !peer.run?.turn && !accepting.has(peer.run)) continue
+    return x
+  }
+  return uncertain
 }
 
 // Project only actual candidates. A reply can select a different assignment

@@ -6,7 +6,8 @@ import { addReply } from './conversation.mjs'
 import { editingPeer, pathList } from './delegation-scope.mjs'
 import { guardPlanning } from './missions/planning-guard.mjs'
 import { openIssue, task } from './scheduling.mjs'
-import { checkout, nameOf, short } from './turn-context.mjs'
+import { uniqueWorker } from './worker-location.mjs'
+import { checkout, short } from './turn-context.mjs'
 import { usageEvent } from './usage/index.mjs'
 import { clearOutput, finalText, matchesTurn, visibleItem } from './turn-output.mjs'
 
@@ -132,29 +133,41 @@ export function handleCodexEvent(c, packet) {
         const scopes = new Set(pathList(t.files))
         files.forEach((f) => scopes.add(f.replace(checkout(p, w) + '/', '')))
         t.files = [...scopes].join(', ')
-        const peer = editingPeer(p, w, t, [...scopes], c.accepting)
-        if (peer && !t.warned) {
-          t.warned = true
-          const warning =
-            'Shared edits with ' +
-            nameOf(p, peer.worker) +
-            ' in ' +
-            peer.files +
-            '. Coordinate before continuing.'
-          c.activity(p, w.id, 'warning', warning, t.id)
-          c.post(
-            p,
-            {
-              kind: 'message',
-              to: peer.worker,
-              text: 'Potential overlapping edits by ' + w.name + ' in ' + t.files + '. Check before editing.',
-            },
-            w.id,
-          )
-          c.steer(p, w, warning).catch(() => {})
-        }
+        if (!t.warned) warnOverlap(c, p, w, t, [...scopes])
       }
     }
   }
   if (method === 'turn/completed' && q.turn?.id === r.turn) c.finish(p, w, q.turn)
+}
+
+function warnOverlap(c, p, w, t, targets) {
+  const peer = editingPeer(p, w, t, targets, c.accepting)
+  if (!peer) return
+
+  t.warned = true
+  const recipient = uniqueWorker(p, peer.worker)
+  const warning = recipient
+    ? 'Shared edits with ' + recipient.name + ' in ' + peer.files + '. Coordinate before continuing.'
+    : 'Possible shared edits in ' + peer.files + '. Check assignment ownership before continuing.'
+  c.activity(p, w.id, 'warning', warning, t.id)
+  if (
+    recipient &&
+    !recipient.archived &&
+    !c.archiving.has(recipient) &&
+    recipient.provider !== 'claude' &&
+    uniqueWorker(p, w.id) === w &&
+    w.provider !== 'claude'
+  )
+    c.post(
+      p,
+      {
+        kind: 'message',
+        to: recipient.id,
+        text: 'Potential overlapping edits by ' + w.name + ' in ' + t.files + '. Check before editing.',
+      },
+      w.id,
+    )
+  c.steer(p, w, warning).catch(() =>
+    c.activity(p, w.id, 'warning', 'Could not send the file overlap reminder to this turn.', t.id),
+  )
 }

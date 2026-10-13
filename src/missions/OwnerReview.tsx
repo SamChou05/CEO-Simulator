@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { resolveTurnPlan } from '../../server/turn-settings.mjs'
 import { unique } from '../records'
+import { agentLabel } from '../agentLabel'
 import type { DetailProps, Project, Worker } from '../types'
 import type { Step } from './plan'
 
@@ -89,7 +90,7 @@ function Delegation({ p, worker, snapshot }: Context & { worker: Worker }) {
           Can delegate to
           {recipients.map((w) => (
             <p key={w.id}>
-              <bdi>{w.name}</bdi> ({w.role}, {location(p, w)}) ·{' '}
+              <bdi>{agentLabel(p.workers, w)}</bdi> ({w.role}, {location(p, w)}) ·{' '}
               <NextTurn p={p} worker={w} snapshot={snapshot} />
             </p>
           ))}
@@ -158,7 +159,7 @@ export function OwnerReview({ p, snapshot, changes, id }: Context & { changes: O
       </p>
       {changes.changed.map(({ worker, previousName }) => (
         <article key={worker.id}>
-          <strong>{worker.name}</strong>
+          <strong>{agentLabel(p.workers, worker)}</strong>
           {worker.name !== previousName && ' (previously ' + previousName + ')'}
           <OwnerSettings p={p} worker={worker} snapshot={snapshot} />
         </article>

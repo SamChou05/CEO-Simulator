@@ -1,3 +1,6 @@
+import { humanMessage } from './message-source.mjs'
+import { identifier } from './attempt-evidence.mjs'
+
 // Shared by the dispatch prompt, queue preview and checkout checks.
 export function owner(p, key) {
   const worker = p.workers.find((w) => w.id === key)
@@ -5,7 +8,29 @@ export function owner(p, key) {
   return worker
 }
 
-export const nameOf = (p, key) => p.workers.find((w) => w.id === key)?.name || 'You'
+// Neither roster order nor archiving one conflicting record proves who owns
+// a persisted queue. All of its addresses are exact worker IDs.
+export function uniqueWorker(p, key) {
+  if (!identifier(key)) return
+  let match
+  for (const worker of p.workers) {
+    if (worker.id !== key) continue
+    if (match) return
+    match = worker
+  }
+  return match
+}
+
+// A saved message may outlive its sender. Never infer authorship by name,
+// roster order or archive status. Legacy human messages have no from field.
+export function messageAuthor(p, message) {
+  if (humanMessage(message)) return { name: 'You', human: true }
+  const worker = uniqueWorker(p, message.from)
+  if (worker && typeof worker.name === 'string' && worker.name.trim()) return { name: worker.name, worker }
+  return { name: 'Unavailable sender' }
+}
+
+export const nameOf = (p, key) => uniqueWorker(p, key)?.name || 'Unavailable agent'
 export const checkout = (p, w) => w?.cwd || p.cwd
 export const locationOf = (p, w) =>
   w?.cwd ? 'isolated branch ' + w.branch + ' at ' + w.cwd : 'shared checkout ' + p.branch

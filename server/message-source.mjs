@@ -1,3 +1,10 @@
+// Legacy human messages omitted both fields. A lost peer reference must
+// never make the app or an agent attribute that message to the developer.
+/** @param {{from?: string | null, createdByUser?: boolean}} message */
+export function humanMessage({ from, createdByUser }) {
+  return from == null && (createdByUser === true || createdByUser === undefined)
+}
+
 // Shared by the composer and coordinator. A question can hold the sender's
 // queue. Only attach it to an assignment the developer actually reviewed.
 /** @typedef {{project:string,worker:string,task:string|null,run:string|null,turn:string|null}} QuestionSource */
