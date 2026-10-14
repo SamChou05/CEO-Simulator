@@ -84,3 +84,17 @@
   width: fit-content;
   padding: 7px 10px;
 }
+
+.ms-history-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  flex-wrap: wrap;
+  padding: 4px var(--ms-pad);
+  border-bottom: 1px solid var(--line);
+}
+.ms-history-summary button {
+  width: auto;
+  padding: 5px 0;
+}

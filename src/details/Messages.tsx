@@ -1,4 +1,4 @@
-import { deliveryConnections } from '../messageWait'
+import { deliveryConnections, standaloneDelivery } from '../messageWait'
 import { Activity, useLayoutEffect, useRef, useState } from 'react'
 import { validDeferredId } from '../../server/deferred-messages.mjs'
 import { questionSource, sameQuestionSource, type QuestionSource } from '../../server/message-source.mjs'
@@ -336,8 +336,8 @@ export function MessageDetail({ m }: { m: Message }) {
   const delivery = deliveryState(m)
   const unanswered = unansweredMissionQuestion(m)
   const queued = delivery === 'queued'
-  const waitingQuestion = question && (delivery === 'sent' || queued) && !held && !links.paused && !result
-  const questionWait = waitingQuestion ? connection(m) : undefined
+  const pending = (delivery === 'sent' || queued) && !held && !links.paused && !result
+  const wait = pending && (question || standaloneDelivery(m)) ? connection(m) : undefined
   const withdrawn = delivery === 'withdrawn'
   const prior = priorReceipt(m)
   const names = prior
@@ -440,7 +440,7 @@ export function MessageDetail({ m }: { m: Message }) {
             <RecipientQueue worker={links.paused} message={m.replyTo && !original ? undefined : m} />
           </Context.Provider>
         )}
-        {waitingQuestion && (m.from || questionWait) && <DeliveryWait wait={questionWait} />}
+        {(wait || (pending && question && m.from)) && <DeliveryWait wait={wait} question={question} />}
         {original && returning && <DeliveryWait wait={returning} />}
         {delivery === 'retry' && !held && !links.paused && !returning && <RetryWait message={m} />}
         {queued && <Withdrawal message={m} origin={origin} />}

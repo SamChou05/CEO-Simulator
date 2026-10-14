@@ -181,7 +181,7 @@ export function RecipientQueue({
   )
 }
 
-export function DeliveryWait({ wait }: { wait: Connection }) {
+export function DeliveryWait({ wait, question = false }: { wait: Connection; question?: boolean }) {
   const { p, open } = usePanel()
   return (
     <div className="rd-box rd-stack rd-tight" role="status">
@@ -189,10 +189,15 @@ export function DeliveryWait({ wait }: { wait: Connection }) {
         {wait?.label ?? (p.activityStale ? 'Delivery status may be out of date.' : 'Waiting for delivery')}
       </strong>
       {wait && <span>{wait.detail}</span>}
-      <span>
-        {wait?.guidance ??
-          'Once delivery is confirmed, use “Answer question” here to link your answer to this request.'}
-      </span>
+      {wait?.guidance ? (
+        <span>{wait.guidance}</span>
+      ) : (
+        question && (
+          <span>
+            Once delivery is confirmed, use “Answer question” here to link your answer to this request.
+          </span>
+        )
+      )}
       {wait && (
         <button type="button" key={wait.key} className="rd-link" onClick={() => open(wait.link.panel)}>
           {wait.link.label} <ChevronRight size={13} />

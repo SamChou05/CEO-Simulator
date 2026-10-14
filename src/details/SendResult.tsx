@@ -14,7 +14,9 @@ import { DestinationContext } from './DestinationContext'
 import { Head } from './Panel'
 import { originalOffset } from './ReplyReference'
 import { usePanel } from './context'
-import { eligibleResult, priorResults } from './resultHandoff'
+import { eligibleResult } from './resultHandoff'
+import { resultIdentity } from './resultIdentity'
+import { markerInput, previousResults, useSentResult, type ResultMarker } from './useSentResult'
 import './send-result.css'
 
 type Excerpt = { identity: string; original: string; start: number; end: number }
@@ -44,33 +46,37 @@ type Review = {
   paused: boolean
 }
 type ContextChoices = { limitDeferred?: string; guardGuidance?: string }
-type Receipt = {
+type Receipt = ResultMarker & {
   limitDeferred: boolean
   guardGuidance: boolean
   project: string
   task: string
   target: Address
-  hash: string
-  intent: string
 }
 type Request = Awaited<ReturnType<typeof prepare>>
 
 // Keep only the reviewed operation's fingerprint and retry ID in this tab.
 // Neither the result nor the assignment fields belong in browser storage.
 const slot = 'relay:sendResult'
-function pendingIntent(hash: string): string | undefined {
+function readPending(): ResultMarker | undefined {
   try {
     const record = JSON.parse(sessionStorage.getItem(slot) || 'null')
-    if (record?.hash === hash && typeof record.intent === 'string' && /^[0-9a-f-]{36}$/.test(record.intent))
-      return record.intent
+    if (
+      typeof record?.hash === 'string' &&
+      /^[0-9a-f]{64}$/.test(record.hash) &&
+      typeof record.intent === 'string' &&
+      /^[0-9a-f-]{36}$/.test(record.intent)
+    )
+      return { hash: record.hash, intent: record.intent }
   } catch {
     /* In-memory retry still works. */
   }
 }
 
-function forget({ hash, payload }: Request) {
+function forget({ hash, intent }: ResultMarker) {
   try {
-    if (pendingIntent(hash) === payload.intent) sessionStorage.removeItem(slot)
+    const pending = readPending()
+    if (pending?.hash === hash && pending.intent === intent) sessionStorage.removeItem(slot)
   } catch {
     /* The receipt is authoritative. */
   }
@@ -95,7 +101,7 @@ async function prepare(reviewed: Review, { limitDeferred, guardGuidance }: Conte
   const destination = target.project
   const to = target.worker
   // Match the server's ordered receipt hash even if the transport key changes.
-  const hash = await digest(
+  const reviewHash = await digest(
     JSON.stringify([
       { project: from.project, ...source },
       destination,
@@ -110,9 +116,16 @@ async function prepare(reviewed: Review, { limitDeferred, guardGuidance }: Conte
       ...(guardGuidance ? ['guardGuidance'] : []),
     ]),
   )
-  const intent = pendingIntent(hash) ?? crypto.randomUUID()
+  const hash = await digest(markerInput(reviewHash, destination, to, { project: from.project, ...source }))
+  const pending = readPending()
+  // Older tabs can still retry an identical review. Only new markers
+  // can verify a saved destination without repeating the review.
+  const intent =
+    pending && (pending.hash === hash || pending.hash === reviewHash) ? pending.intent : crypto.randomUUID()
   return {
+    reviewHash,
     hash,
+    intent,
     payload: {
       intent,
       source,
@@ -186,8 +199,16 @@ export function SendResult() {
       : undefined
   const original = t?.result ?? ''
   const identity = JSON.stringify([
-    source,
+    source?.project,
+    source?.worker,
+    source?.path,
+    source?.checkout,
     author?.codex,
+    author?.accountId,
+    author?.provider,
+    author?.cwd,
+    attempt?.accountId,
+    attempt?.provider,
     t?.id,
     t?.title,
     t?.assignmentVersion,
@@ -234,10 +255,13 @@ export function SendResult() {
   // Capture the reviewed display name for the receipt only. The submitted
   // address continues to use the worker ID and the recipient version.
   const recipient = target && agent ? { ...address(target, agent), account: selected?.account } : undefined
-  const prior = t && target && agent && attempt ? priorResults(p, t, target, agent.id) : []
-  const ids = new Set(prior)
-  const previous = target?.tasks.filter((item) => ids.has(item.id)) ?? []
-  const ambiguous = previous.length !== prior.length || ids.size !== prior.length
+  const { prior, previous, ambiguous } = previousResults(p, t, target, agent?.id)
+  const hold =
+    p.activityStale || target?.activityStale
+      ? 'Reconnect to Relay before assigning.'
+      : p.storageHold || target?.storageHold
+        ? 'Save pending activity before assigning.'
+        : undefined
 
   const field = useRef<HTMLTextAreaElement>(null)
   const body = useRef<HTMLDivElement>(null)
@@ -252,6 +276,7 @@ export function SendResult() {
   const guidance = choice('guardGuidance')
   const pending = limit.pending || guidance.pending
   const [request, setRequest] = useState<Request>()
+  const [marker, setMarker] = useState(readPending)
   const [receipt, setReceipt] = useState<Receipt>()
   const [error, setError] = useState('')
   const [sending, setSending] = useState(false)
@@ -261,7 +286,11 @@ export function SendResult() {
   const lock = useRef(false)
   const live = useRef(true)
   const staleSource = excerpt && (!source || excerpt.original !== original || excerpt.identity !== identity)
+  const saved = useSentResult(projects, p, source ? t : undefined, receipt ?? marker)
+  const match = saved && saved !== 'checking' ? saved : undefined
   const binding = JSON.stringify([
+    source?.name,
+    source?.agent,
     recipient,
     agent?.codex,
     expectedOwner,
@@ -279,6 +308,7 @@ export function SendResult() {
     (!serialized || rejectedContext.context === serialized)
   const contextChanged = confirmation?.context !== undefined && confirmation.context !== serialized
   const complete = !!(
+    !hold &&
     !contextRejected &&
     source &&
     !staleSource &&
@@ -341,31 +371,27 @@ export function SendResult() {
     if (rejectedContext && !contextRejected) rejectContext(undefined)
     if (rejectedOwner && expectedOwner !== rejectedOwner) rejectOwner(undefined)
     if ((uncertain || sending) && confirmation && request) {
-      const matches = projects.flatMap((project) =>
-        project.tasks
-          .filter(
-            (item) =>
-              item.handoff?.source?.project === p.id && item.handoff.intent === request.payload.intent,
-          )
-          .map((task) => ({ project, task })),
-      )
-      const match = matches.length === 1 && matches[0]
+      if (saved === 'checking') return
+      const { payload } = request
       if (
         match &&
-        match.project.id === request.payload.destination &&
-        unique(match.project.id) &&
-        match.task.handoff?.hash === request.hash &&
-        match.task.handoff.to === request.payload.to &&
-        match.project.tasks.filter((item) => item.id === match.task.id).length === 1
+        match.project.id === payload.destination &&
+        match.task.worker === payload.to &&
+        match.task.handoff?.intent === payload.intent &&
+        match.task.handoff.hash === request.reviewHash &&
+        match.task.handoff.source.start === payload.source.start &&
+        match.task.handoff.source.end === payload.source.end &&
+        payload.prior.every((id) => id !== match.task.id && match.ids.has(id))
       )
         return finish(confirmation, request, match.task.id)
     }
-    if (sending) return
+    if (sending || hold) return
     // A lost response can still be recovered by replaying the exact submitted request.
     if (contextChanged && !uncertain && !changed)
       return back('Destination context changed. Review the assignment again.')
     if (changed || (destination && !target) || (to && !agent)) {
-      if (request) forget(request)
+      // A changed roster or login hold doesn't settle an uncertain POST.
+      // Only a matching receipt or definitive rejection retires its marker.
       if (staleSource) select(undefined)
       if (!target) setDestination('')
       if (!agent) {
@@ -375,11 +401,14 @@ export function SendResult() {
       back(
         staleSource
           ? 'The source result changed. Select an excerpt again.'
-          : selected?.blocked
-            ? selected.blocked + '. Review the destination account before assigning.'
-            : confirmation && agent && confirmation.expectedOwner !== expectedOwner
-              ? 'Destination agent settings changed. Review the assignment again.'
-              : 'The destination or its prior assignments changed. Review the assignment again.',
+          : confirmation &&
+              (confirmation.from.agent !== source?.agent || confirmation.from.name !== source?.name)
+            ? 'Source name changed. Review the assignment again.'
+            : selected?.blocked
+              ? selected.blocked + '. Review the destination account before assigning.'
+              : confirmation && agent && confirmation.expectedOwner !== expectedOwner
+                ? 'Destination agent settings changed. Review the assignment again.'
+                : 'The destination or its prior assignments changed. Review the assignment again.',
       )
     }
   })
@@ -469,6 +498,7 @@ export function SendResult() {
     setError('')
     try {
       const { hash, payload } = request
+      setMarker({ hash, intent: payload.intent })
       try {
         sessionStorage.setItem(slot, JSON.stringify({ hash, intent: payload.intent }))
       } catch {
@@ -484,6 +514,7 @@ export function SendResult() {
         const message = e instanceof Error ? e.message : 'Could not confirm the assignment.'
         if (message.startsWith('Destination context changed') && confirmation.context) {
           forget(request)
+          setMarker(undefined)
           // A replay can have a newer snapshot than the rejected operation.
           rejectContext({
             project: confirmation.target.project,
@@ -492,13 +523,15 @@ export function SendResult() {
           })
           back(message)
         } else if (message.startsWith('Destination account check failed.')) {
-          forget(request)
+          // A temporary sign-in hold requires a fresh selection. Keep the
+          // intent in case the same review is submitted after reconnect.
           setTo('')
           setOptions({})
           back(message)
         } else if (message.startsWith('Destination agent settings changed.')) {
           // A stale review was definitively rejected, even if SSE is late.
           forget(request)
+          setMarker(undefined)
           rejectOwner(confirmation.expectedOwner)
           back(message)
         } else {
@@ -514,16 +547,11 @@ export function SendResult() {
   if (receipt) {
     // The POST can succeed before the stream catches up, or while the
     // immediate refresh is unavailable. Keep the receipt visible either way.
-    const rows = projects
-      .find((item) => item.id === receipt.project)
-      ?.tasks.filter((task) => task.id === receipt.task)
-    const saved = rows?.length === 1 && unique(receipt.project) ? rows[0] : undefined
     const ready =
-      saved?.handoff?.intent === receipt.intent &&
-      saved.handoff.hash === receipt.hash &&
-      saved.handoff.source?.project === p.id &&
-      saved.handoff.to === receipt.target.worker &&
-      saved.worker === receipt.target.worker
+      match &&
+      match.project.id === receipt.project &&
+      match.task.id === receipt.task &&
+      match.task.worker === receipt.target.worker
     return (
       <>
         <Head title="Task assigned" icon={<CheckCircle2 size={18} />} />
@@ -560,6 +588,13 @@ export function SendResult() {
     )
   }
   const repeat = !!confirmation?.prior.length
+  const recovered =
+    !confirmation &&
+    match &&
+    (!destination || match.project.id === destination) &&
+    (!to || match.task.worker === to)
+      ? resultIdentity(match.project, turnAccounts(snapshot))(match.task, false)
+      : undefined
   return (
     <>
       <Head
@@ -569,6 +604,37 @@ export function SendResult() {
       />
       <div className="rd-form rd-send-result">
         <div className="rd-body" ref={body} tabIndex={-1}>
+          {hold && (
+            <p role="status" className="rd-warn">
+              {hold}
+            </p>
+          )}
+          {recovered && marker && match && openProjectTask && (
+            <section className="rd-box rd-success" aria-label="Saved assignment">
+              <strong>Previous assignment saved</strong>
+              <span>
+                Current destination · <bdi>{match.project.name}</bdi> · <bdi>{recovered.owner}</bdi>
+              </span>
+              {recovered.profile && <bdi>{recovered.profile}</bdi>}
+              {recovered.profileWarning && <span className="rd-warn">{recovered.profileWarning}</span>}
+              <code>
+                Task · <bdi>{match.task.id}</bdi>
+              </code>
+              <code>
+                Current checkout · <bdi>{recovered.agent?.cwd || match.project.cwd}</bdi>
+              </code>
+              <button
+                type="button"
+                className="rd-btn"
+                onClick={() => {
+                  forget(marker)
+                  openProjectTask(match.project.id, match.task.id)
+                }}
+              >
+                Open assigned task <ExternalLink size={14} />
+              </button>
+            </section>
+          )}
           {error && (
             <div className="rd-box rd-callout" role="alert">
               {error}

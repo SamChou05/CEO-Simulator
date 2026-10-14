@@ -7,7 +7,14 @@ import type { Message, Task } from '../types'
 import type { MissionProject } from './plan'
 import { messageTaskIds, taskMissions } from './scope'
 
-type Entry = { message: Message; from: string; to: string; receipt: string; kind: string }
+export type Entry = {
+  message: Message
+  from: string
+  to: string
+  receipt: string
+  kind: string
+  pending?: 'reply' | 'question' | 'delivery'
+}
 type Group = {
   task: Task
   owner: string
@@ -101,6 +108,20 @@ export function missionConversation(p: MissionProject, run: string) {
       receipt: deliveryLabel(m, pair.hold) + (pair.paused ? ' · Queue paused' : ''),
     }
     if (m.missionQuestion && !m.dismissed && !m.failed && m.state === 'acted') entry.receipt = 'Answered'
+    // Keep open exchanges in the short view, including a received question
+    // with no answer. Only a verified pair can supply a reply shortcut.
+    if (!m.dismissed && m.withdrawnAt == null && (m.failed || m.state !== 'acted')) {
+      if (pair.reply === m) entry.pending = 'reply'
+      else if (m.kind === 'question') entry.pending = 'question'
+      else if (
+        m.failed ||
+        m.replyTo ||
+        m.resume ||
+        m.deliveryHold ||
+        (m.state === 'sent' && (!m.defer || m.attempt || m.receivedAt))
+      )
+        entry.pending = 'delivery'
+    }
     group.entries.push(entry)
   }
   for (const group of groups.values()) group.entries.sort((a, b) => b.message.at - a.message.at)
