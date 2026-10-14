@@ -86,7 +86,7 @@ function resumeHold(p: Project, snapshot?: Snapshot, task?: Task, delivery?: Iss
   if (profile?.accountChanged)
     return (
       loginChange.label +
-      '. Restore the original Codex account and reconnect before resuming. Check the previous turn for a result first.'
+      '. Restore the original Codex account in Settings → Connection before resuming. Check the previous turn for a result first.'
     )
   if (owner.threadAccountMismatch || (snapshot && !profile) || !resumeMatches(owner, task?.attempts?.at(-1)))
     return 'Restore the original Codex account before resuming. Check the previous turn for a result first.'

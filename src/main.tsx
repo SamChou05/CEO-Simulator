@@ -689,6 +689,11 @@ function App() {
     )
   }
   const runtime = codexStatus(s)
+  const loginNotice = s.loginReviewError
+    ? 'Relay couldn’t save a sign-in hold. Check local storage before restarting.'
+    : s.loginReview || s.accounts?.some((account) => account.loginReview)
+      ? 'Work is on hold for a Codex account until you confirm its sign-in.'
+      : undefined
   const assignment = local && (
     <FirstAssignment
       key={p.id}
@@ -943,6 +948,13 @@ function App() {
           <div className="offline" role="status">
             <WifiOff size={16} />
             Lost connection to Relay. Showing the last known state while reconnecting…
+          </div>
+        ) : loginNotice ? (
+          <div className="offline">
+            <span role={s.loginReviewError ? 'alert' : 'status'}>{loginNotice}</span>
+            <button className="connection-guide" onClick={() => open({ kind: 'settings', tab: 'account' })}>
+              Review account
+            </button>
           </div>
         ) : p.demo ? (
           local && (

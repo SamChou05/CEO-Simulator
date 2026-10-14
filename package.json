@@ -16,7 +16,7 @@
     "test:ui": "npm run build && node test/browser.mjs && node test/workspace.mjs --built && node test/decisions.mjs --built && node test/keyboard.mjs --built && node test/checks-flow.mjs --built && node test/code-review-http.mjs --built",
     "trial:core": "node --test --test-reporter=tap --test-concurrency=1 test/goal-review.integration.mjs test/context-reuse.integration.mjs test/context-pin.integration.mjs test/workspace-capacity.integration.mjs test/overview-baseline.mjs test/repair-continuity.test.mjs",
     "trial:efficiency": "node --test --test-reporter=tap --test-concurrency=1 test/efficiency-solo.integration.mjs test/efficiency-delegated.integration.mjs test/brief-delta.integration.mjs test/instructions-delta.integration.mjs test/idle-roster.integration.mjs test/scoped-assignment.integration.mjs test/team-brief.integration.mjs test/team-brief-recovery.integration.mjs",
-    "verify": "npm run check && npm test && npm run test:cli && npm run trial:efficiency && npm run test:ui && node --test test/account-host.mjs",
+    "verify": "npm run check && npm test && npm run test:cli && npm run trial:efficiency && npm run test:ui && node --test test/account-host.mjs test/login-review-host.mjs",
     "format": "prettier --write src server test index.html vite.config.js",
     "postinstall": "node scripts/prepare-pty.mjs"
   },

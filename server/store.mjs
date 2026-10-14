@@ -52,11 +52,25 @@ export class Store {
       CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS history(sequence INTEGER PRIMARY KEY, project TEXT, event TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS history_by_project ON history(project,sequence);
+      CREATE TABLE IF NOT EXISTS codex_login_holds(account TEXT PRIMARY KEY NOT NULL);
       CREATE TABLE IF NOT EXISTS workspace_capacity(
         revision INTEGER PRIMARY KEY, request TEXT UNIQUE NOT NULL,
         slots INTEGER NOT NULL CHECK(slots BETWEEN 0 AND 50), updated INTEGER NOT NULL
       );
     `)
+  }
+  hasLoginHold(account) {
+    return !!this.db.prepare('SELECT 1 FROM codex_login_holds WHERE account=?').get(account)
+  }
+  setLoginHold(account, held) {
+    this.db
+      .prepare(
+        held
+          ? 'INSERT OR IGNORE INTO codex_login_holds(account) VALUES(?)'
+          : 'DELETE FROM codex_login_holds WHERE account=?',
+      )
+      .run(account)
+    if (this.hasLoginHold(account) !== held) throw new Error('Login hold did not persist')
   }
   close() {
     this.db.close()

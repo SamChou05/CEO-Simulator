@@ -11,6 +11,10 @@ export class CodexLogin {
   #bytes = 0
   #delegations = new Map()
 
+  get identified() {
+    return !!this.#original
+  }
+
   get changed() {
     return this.#changed
   }
