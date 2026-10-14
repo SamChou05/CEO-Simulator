@@ -532,6 +532,8 @@ If one agent has several queued tasks with the same title, **Overview** and **Re
 
 On the Map, focus a connection and press **Enter** or **Space** to jump to its first item in the inspector. Press again to open it. **Esc** or **Clear** returns focus to the original connection when it’s still available.
 
+On a busy connection, Relay shows the most important links and a count of the rest when you hover. Open the connection to see pending replies with their original questions. Use **Show more receipts** to read older completed exchanges without losing your place.
+
 In **Office**, use **All connections** to follow one agent’s messages, handoffs, delegated work and dependencies. Filter by agent, then switch between **Open** and **Acted on**. Choose a connection for its underlying receipt or task. With an agent selected, **Trace in Office** keeps those connections highlighted on the floor. Reopen the filtered list from the trace bar or press Escape to finish. Expand **Wait chain** to follow an outstanding prerequisite or child assignment through the team. A separate link opens any associated decision. When a mission is selected, **Mission connections** keeps the same controls scoped to that run.
 
 **Project brief** saves each revision of goals, constraints and conventions. When another tab updates the brief, compare your edits before saving. Unpublished edits stay in this tab until reload. **Run history → Project brief at dispatch** shows the brief and up to ten recent decisions included when Relay prepared the turn. Later edits and withdrawals leave that record intact. Required decisions are listed separately. When a recent decision is also required, Relay sends its text once with the exact required version. Both records stay visible in history.

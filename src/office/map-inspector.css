@@ -315,3 +315,8 @@
   color: var(--active);
   font-weight: 600;
 }
+.map-inspector .mi-more {
+  padding: 10px 7px;
+  color: var(--active);
+  font-weight: 600;
+}

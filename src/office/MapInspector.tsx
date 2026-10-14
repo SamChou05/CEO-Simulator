@@ -1,4 +1,13 @@
-import { Fragment, useContext, useMemo, useRef, type CSSProperties } from 'react'
+import {
+  Fragment,
+  useContext,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type Ref,
+} from 'react'
 import {
   ArrowUpRight,
   ChevronRight,
@@ -26,7 +35,7 @@ import { date } from '../details/format'
 import { deliveryLabel, deliveryHolds, type DeliveryHold } from '../messageDelivery'
 import { currentTask, priorityIssue, statuses } from '../model'
 import type { Account, Message, Panel, Project, Worker } from '../types'
-import type { Link, Pair } from './connections'
+import { acted, type Link, type Pair } from './connections'
 import { checkoutGroup, MapAccounts, mapPauseLabel } from './MapCard'
 import { deliveryConnections } from '../messageWait'
 
@@ -127,9 +136,21 @@ type Row = {
   sameRequest?: string
   replyReason?: string
   visit: () => void
+  onFocus?: () => void
+  reveal?: Ref<HTMLButtonElement>
 }
 
-function ConnectionRow({ accountWait, link, related, more = 0, sameRequest, replyReason, visit }: Row) {
+function ConnectionRow({
+  accountWait,
+  link,
+  related,
+  more = 0,
+  sameRequest,
+  replyReason,
+  visit,
+  onFocus,
+  reveal,
+}: Row) {
   const Icon = link.queuePaused ? CirclePause : icons[link.kind]
   const receipt = link.receipt?.state
   const alert =
@@ -148,6 +169,8 @@ function ConnectionRow({ accountWait, link, related, more = 0, sameRequest, repl
       data-attention={alert && !sameRequest ? 'action' : waiting ? 'wait' : undefined}
       style={{ '--mi-color': colors[link.kind] } as CSSProperties}
       title={sameRequest && 'Same request as “' + sameRequest + '”'}
+      ref={reveal}
+      onFocus={onFocus}
       onClick={visit}
     >
       <span className="mi-symbol">
@@ -182,6 +205,26 @@ function ConnectionRow({ accountWait, link, related, more = 0, sameRequest, repl
   )
 }
 
+const pageSize = 40
+
+// connectionOrder places acted receipts last. Keep every live route and
+// the original question for a pending reply, even deep in a scoped pair.
+function receiptPage(links: Link[], limit: number, focused?: string) {
+  if (links.length <= limit) return { rows: links }
+  const questions = new Set<string>()
+  let next: string | undefined
+  const rows = links.filter((link) => {
+    if (!link.message || !acted(link)) {
+      if (link.reply && link.message?.replyTo) questions.add(link.message.replyTo)
+      return true
+    }
+    if (questions.has(link.message.id) || limit-- > 0 || link.key === focused) return true
+    next ??= link.key
+    return false
+  })
+  return { rows, next }
+}
+
 function ConnectionRows({
   p,
   scope,
@@ -191,18 +234,23 @@ function ConnectionRows({
   inspect,
 }: Pick<Props, 'p' | 'scope' | 'pair' | 'pairs' | 'open' | 'inspect'>) {
   const { accounts } = useContext(MapAccounts)
-  const receipts = useMemo(() => {
-    if (!pair?.links.some((link) => link.message)) return
-    const context = receiptContext(p, accounts, scope)
-    return new Map(pair.links.map((link) => [link, link.message && context(link.message)]))
+  const context = useMemo(() => {
+    if (pair?.links.some((link) => link.message)) return receiptContext(p, accounts, scope)
   }, [p, pair, scope, accounts])
+  const [history, update] = useState<{ limit: number; reveal?: string }>({ limit: pageSize })
+  const [focused, keep] = useState<string>()
+  const reveal = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => {
+    reveal.current?.focus()
+  }, [history])
+  const page = pair && receiptPage(pair.links, history.limit, focused)
   // Multiple work links can point to one approval. Keep each route clickable
   // but highlight the decision once. Equal titles need not be the same issue.
   const seen = new Map<string, string>()
-  const rows: (Link | Pair)[] = pair?.links ?? pairs
-  return rows.map((item) => {
+  const rows: (Link | Pair)[] = page?.rows ?? pairs
+  const buttons = rows.map((item) => {
     const link = 'links' in item ? item.links[0] : item
-    const info = receipts?.get(link)
+    const info = link.message && context?.(link.message)
     const { kind, id } = link.target
     const request = id && (kind === 'issue' || kind === 'usage') ? kind + ':' + id : undefined
     const same = request && seen.get(request)
@@ -212,6 +260,8 @@ function ConnectionRows({
     return (
       <Fragment key={item.key}>
         <ConnectionRow
+          onFocus={pair ? () => keep(link.key) : undefined}
+          reveal={history.reveal === link.key ? reveal : undefined}
           accountWait={wait?.label}
           link={link}
           sameRequest={same}
@@ -235,6 +285,20 @@ function ConnectionRows({
       </Fragment>
     )
   })
+  return (
+    <>
+      {buttons}
+      {pair && page?.next && (
+        <button
+          type="button"
+          className="mi-more"
+          onClick={() => update({ limit: history.limit + pageSize, reveal: page.next })}
+        >
+          Show more receipts · {rows.length} of {pair.links.length} links shown
+        </button>
+      )}
+    </>
+  )
 }
 
 function questionStatus(m: Message, hold?: DeliveryHold) {
@@ -471,6 +535,7 @@ export function MapInspector({ p, workers, pairs, worker, pair, open, focus, ins
         )}
         <div className="mi-list" data-detail={!!pair || undefined}>
           <ConnectionRows
+            key={scope?.mission.id}
             p={p}
             scope={scope}
             pair={pair}
