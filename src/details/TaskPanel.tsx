@@ -20,7 +20,7 @@ import {
 } from 'lucide-react'
 import { hasDelegatedReview } from './prerequisites'
 import { PolicyReceipt, policyDraft } from './LeadPolicy'
-import { decisionRefs } from '../../server/decision-gates.mjs'
+import { decisionBlocks, decisionRefs } from '../../server/decision-gates.mjs'
 import { DecisionRequirements } from '../decision-gates'
 import { OpenWorker, ThreadList, Checkout, EffortHold, policyEffort } from './AgentRows'
 import { RecoveryOption } from './RecoveryOption'
@@ -378,6 +378,10 @@ function TaskSession({ initialDecision }: { initialDecision?: DecisionRef }) {
   }
   const repair = t.evidence?.kind === 'check'
   const changedOwner = !p.demo && owner && turnAccount(owner, profiles).profile?.accountChanged
+  // Recheck clears waitReason. Dispatch still waits for decision review
+  // before it can verify the receiving checkout.
+  const commitNeedsDecision =
+    !p.demo && t.status === 'waiting' && t.moveCommit && decisionBlocks(p, t).length > 0
   const commitOwnerUnavailable =
     !!t.moveCommit && (!owner?.missionVersion || !!owner.threadAccountMismatch || !!changedOwner)
   const boundRecipient = !!t.moveCommit || !!t.handoff || t.evidence?.kind === 'handoff' || repair
@@ -537,6 +541,12 @@ function TaskSession({ initialDecision }: { initialDecision?: DecisionRef }) {
         ) : t.planOnly ? (
           <span className="rd-muted">Read-only mission planning. Review is required before launch.</span>
         ) : null}
+        {commitNeedsDecision && !t.waitReason && (
+          <p role="status" className="rd-muted">
+            Commit verification pending. After you resolve the required decisions, work can start once Relay
+            verifies the commit and its files.
+          </p>
+        )}
         {!(t.proposal && t.status === 'blocked') && (
           <DecisionRequirements
             p={p}
@@ -593,7 +603,11 @@ function TaskSession({ initialDecision }: { initialDecision?: DecisionRef }) {
             </span>
             {t.status === 'waiting' && (!!t.codeDeps?.length || !!t.moveCommit) && (
               <>
-                <p>Once the required commits are in this checkout, recheck to start eligible work.</p>
+                <p>
+                  {commitNeedsDecision
+                    ? 'You can request a recheck now. Relay waits for decision review before verifying the commit.'
+                    : 'Once the required commits are in this checkout, recheck to start eligible work.'}
+                </p>
                 {commitOwnerUnavailable && (
                   <p role="status">
                     {changedOwner ? loginChange.help : 'Refresh the receiving agent before rechecking code.'}

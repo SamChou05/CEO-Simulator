@@ -60,8 +60,9 @@ export function missionRestriction(owner) {
 /**
  * @param {Project} p
  * @param {Snapshot | undefined} snapshot
+ * @param {Set<string>} queued
  */
-function accountHolds(p, snapshot) {
+function accountHolds(p, snapshot, queued) {
   /** @type {Map<string, string>} */
   const holds = new Map()
   if (p.demo || !snapshot || p.activityStale || p.storageHold) return holds
@@ -101,6 +102,10 @@ function accountHolds(p, snapshot) {
               ? 'Signed out'
               : 'Connection unknown'
       holds.set(id, (account.name || accountId) + ' · ' + reason)
+    } else if (worker.provider === 'claude' && worker.textAssignmentHold && !worker.run && queued.has(id)) {
+      // Cancelling a turn can retire its conversation while a second task
+      // still waits for capacity. That task cannot start on this session.
+      holds.set(id, worker.textAssignmentHold === 'new-worker' ? 'New agent required' : 'Session unverified')
     }
   }
   return holds
@@ -198,7 +203,9 @@ export function capacityPreview(p, steps, snapshot) {
   })
 
   // Reviews can tie up an owner without consuming a turn slot.
+  const queued = new Set()
   for (const task of p.tasks) {
+    if (task.status === 'queued') queued.add(task.worker)
     const owner = owners.get(task.worker)
     if (!owner) continue
     if (task.status === 'working' || task.status === 'blocked') owner.busy = true
@@ -218,7 +225,7 @@ export function capacityPreview(p, steps, snapshot) {
     unassigned,
     paused: !!p.paused,
     connection: connection(p.demo, snapshot),
-    accountHolds: accountHolds(p, snapshot),
+    accountHolds: accountHolds(p, snapshot, queued),
     active,
     limit,
     free,

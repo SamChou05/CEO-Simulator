@@ -99,7 +99,7 @@ test('overview keeps handoffs compact and only exposes verified source routes', 
       const digest=crypto.subtle.digest.bind(crypto.subtle)
       crypto.subtle.digest=(...args)=>{window.hashes++;return digest(...args)}
       const go=(panel,p)=>window.calls.push([p.id,panel])
-      window.show=projects=>flushSync(()=>root.render(<Overview projects={projects} go={go} />))
+      window.show=(projects,snapshot)=>flushSync(()=>root.render(<Overview projects={projects} snapshot={snapshot} go={go} />))
     `,
     },
     jsx: 'automatic',
@@ -122,7 +122,12 @@ test('overview keeps handoffs compact and only exposes verified source routes', 
   const output = (ext) => outputFiles.find((f) => f.path.endsWith(ext)).text
   await page.addStyleTag({ content: output('.css') })
   await page.addScriptTag({ content: output('.js') })
-  const show = (projects) => page.evaluate((data) => window.show(data), projects)
+  const show = (projects, accounts) =>
+    page.evaluate(
+      ([rows, profiles]) =>
+        window.show(rows, profiles && { accounts: profiles, online: true, signedIn: true }),
+      [projects, accounts],
+    )
   const area = page.getByRole('region', { name: 'Cross-project handoffs' })
   const action = (name) => area.getByRole('button', { name })
   const toggle = action(/^Cross-project handoffs/)
@@ -162,6 +167,29 @@ test('overview keeps handoffs compact and only exposes verified source routes', 
   await show(projects)
   await action(/Open destination task.*Working/).waitFor()
   assert.equal(await hashes(), used)
+  const primary = { id: 'default', name: 'Default', provider: 'codex', online: true, signedIn: true }
+  await show(projects, [primary])
+  assert.doesNotMatch(await area.innerText(), /Current profile|Default|Codex/)
+  const accounts = [
+    primary,
+    { ...primary, id: 'work', name: 'Studio' },
+    { ...primary, id: 'lab', name: 'Studio' },
+    { ...primary, id: 'hidden', name: 'Studio' },
+  ]
+  const mixed = structuredClone(projects)
+  const [source, destination] = mixed
+  source.workers[0].accountId = 'work'
+  destination.workers[0].accountId = 'lab'
+  // Names and nicknames also collide outside the visible handoff rows.
+  source.workers.push({ ...source.workers[0], id: 'peer', archived: false })
+  destination.workers.push({ ...destination.workers[0], id: 'alternate', accountId: 'work' })
+  await show(mixed, accounts)
+  const toWeb = action(/^Open destination task.*session indicator/)
+  const fromApi = original.first()
+  assert.match(await toWeb.innerText(), /Ari · same · Current profile · Codex · Studio #2/)
+  assert.match(await fromApi.innerText(), /Nia · same · Archived · Current profile · Codex · Studio #3/)
+  assert.match(await fromApi.innerText(), /Result profile differs from current profile/)
+  assert.equal(await hashes(), used)
   for (const width of [1440, 320]) {
     for (const theme of ['light', 'dark']) {
       await page.setViewportSize({ width, height: width === 320 ? 568 : 900 })
@@ -179,6 +207,55 @@ test('overview keeps handoffs compact and only exposes verified source routes', 
       )
     }
   }
+  assert.ok(
+    await area
+      .locator('.ov-handoff-identity')
+      .evaluateAll((els) => els.every((el) => el.scrollHeight <= el.clientHeight + 1)),
+  )
+  await action(/^Open destination task.*Ari · same.*Studio #2/).press('Enter')
+  await action(/^Open original task.*Nia · same.*Studio #3/)
+    .first()
+    .press('Space')
+  assert.deepEqual(await page.evaluate(() => window.calls.slice(-2)), [
+    ['web', { kind: 'task', id: 'task' }],
+    ['api', { kind: 'task', id: 'task' }],
+  ])
+  destination.workers[0].name = 'Renamed'
+  accounts[2].accountChanged = true
+  await show(mixed, accounts)
+  assert.match(await toWeb.innerText(), /Renamed.*Studio #2 · Sign-in changed/)
+  destination.activityStale = true
+  await show(mixed, accounts)
+  assert.match(await toWeb.innerText(), /Studio #2 · Last known/)
+  assert.doesNotMatch(await toWeb.innerText(), /Current profile|Sign-in changed/)
+  delete destination.activityStale
+  await show(
+    mixed,
+    accounts.filter((a) => a.id !== 'lab'),
+  )
+  assert.match(await toWeb.innerText(), /Account unavailable/)
+  assert.doesNotMatch(await toWeb.innerText(), /Studio|Default/)
+  accounts[2].provider = 'claude'
+  accounts[2].name = 'Replacement'
+  await show(mixed, accounts)
+  assert.match(await toWeb.innerText(), /Codex · Account mismatch/)
+  assert.doesNotMatch(await toWeb.innerText(), /Claude|Replacement/)
+  destination.tasks[0].worker = 'alternate'
+  accounts[1].name = 'private@example.invalid'
+  await show(mixed, accounts)
+  assert.match(await toWeb.innerText(), /Reassigned · Ari.*Unnamed profile/)
+  assert.equal(await original.count(), 3)
+  assert.doesNotMatch(
+    await area.evaluate((el) => el.outerHTML),
+    /example.invalid|secret excerpt|Unshared preface|Renamed/,
+  )
+  await toWeb.press('Enter')
+  assert.deepEqual(await page.evaluate(() => window.calls.at(-1)), ['web', { kind: 'task', id: 'task' }])
+  destination.workers.push({ ...destination.workers[1], name: 'Ambiguous' })
+  await show(mixed, accounts)
+  assert.match(await toWeb.innerText(), /Agent unavailable/)
+  assert.doesNotMatch(await toWeb.innerText(), /Ambiguous|Ari|Current profile/)
+
   api.tasks[0].result += ' changed'
   await show(projects)
   assert.equal(await original.count(), 0)

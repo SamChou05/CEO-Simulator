@@ -32,6 +32,13 @@ export function messageAuthor(p, message) {
 
 export const nameOf = (p, key) => uniqueWorker(p, key)?.name || 'Unavailable agent'
 export const checkout = (p, w) => w?.cwd || p.cwd
+// Binding still verifies the project root. Only workers with file access
+// reserve that checkout against other turns, reviewed checks and recovery.
+export const reservationCheckout = (p, w) => (w.provider === 'claude' ? null : checkout(p, w))
 export const locationOf = (p, w) =>
-  w?.cwd ? 'isolated branch ' + w.branch + ' at ' + w.cwd : 'shared checkout ' + p.branch
+  w?.provider === 'claude'
+    ? 'text only (no checkout)'
+    : w?.cwd
+      ? 'isolated branch ' + w.branch + ' at ' + w.cwd
+      : 'shared checkout ' + p.branch
 export const sameCheckout = (p, w, key) => checkout(p, w) === checkout(p, owner(p, key))

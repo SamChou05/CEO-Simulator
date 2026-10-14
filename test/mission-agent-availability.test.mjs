@@ -298,17 +298,64 @@ test('a saved thread on another account cannot become an idle suggestion', async
   assert.equal(live.workers[1].threadAccountMismatch, undefined)
   assert.equal(c.readyForTurn(live, live.workers[1]), false)
   assert.equal(c.readyForTurn(live, live.workers[2]), true)
-  await act('launchMission', {
-    missionId: 'release',
-    goal: 'Build API',
-    steps: [{ ...steps[0], worker: ben.id }],
-  })
+  await assert.rejects(
+    act('launchMission', {
+      missionId: 'release',
+      goal: 'Build API',
+      steps: [{ ...steps[0], worker: ben.id }],
+    }),
+    /thread account changed/,
+  )
+  assert.equal(live.tasks.length, 0)
+  // Ordinary assignments already queued for the conflicting owner stay held.
+  await act('task', { worker: ben.id, title: 'Build API' })
   await flush()
   assert.equal(live.tasks[0].status, 'queued')
   assert.equal(live.workers[1].run, undefined)
   assert.equal(primary.id, cam.id)
   assert.equal(primary.reason, undefined)
   assert.match(matches.get('work').find((a) => a.id === ben.id).reason, /thread.*account/i)
+})
+
+test('removing the last additional profile preserves valid mission queues without using Default', async (t) => {
+  const db = new Store(':memory:')
+  t.after(() => db.close())
+  const project = makeProject('Removed', '/fixture', 'main')
+  project.workers = owners()
+  db.save(project)
+  const calls = []
+  const client = Object.assign(new EventEmitter(), catalog, {
+    async rpc(method) {
+      calls.push(method)
+      throw Error('No route on Default')
+    },
+  })
+  const c = new Coordinator(db, client)
+  const [p] = c.projects
+  const worker = p.workers[1]
+  const launch = () =>
+    c.action({
+      project: p.id,
+      type: 'launchMission',
+      key: id(),
+      missionId: 'review',
+      goal: 'Review',
+      steps: [{ id: 'audit', worker: worker.id, title: 'Audit', files: '', deps: [], codeDeps: [] }],
+    })
+  const conflict = () => c.snapshot().projects[0].workers[1].threadAccountMismatch
+  for (const handle of ['same', 'acct:elsewhere:c2FtZQ', 'acct:work:c2FtZQ:extra', 'acct:work:c2FtZQ==']) {
+    worker.codex = handle
+    assert.equal(conflict(), true)
+    await assert.rejects(launch(), /thread account changed/)
+    assert.equal(p.tasks.length, 0)
+  }
+  worker.codex = 'acct:work:c2FtZQ'
+  assert.equal(conflict(), undefined)
+  assert.equal(c.readyForTurn(p, worker), false)
+  await launch()
+  await flush()
+  assert.equal(p.tasks[0].status, 'queued')
+  assert.deepEqual(calls, [])
 })
 
 test('preview follows the dispatch binding check even for malformed and restored native IDs', async (t) => {
@@ -474,11 +521,13 @@ test('mission advice respects saved provider ownership and independent-text rest
       steps,
       expectedOwners: [{ id: worker.id, version: worker.missionVersion }],
     })
-    if (saved === 'claude') {
-      await assert.rejects(launch, /independent text assignments/)
-      assert.equal(c.projects[0].tasks.length, 0)
-    } else {
-      await launch
+    await assert.rejects(
+      launch,
+      mismatch ? /provider or thread account changed/ : /independent text assignments/,
+    )
+    assert.equal(c.projects[0].tasks.length, 0)
+    if (saved === 'codex') {
+      await c.action({ project: p.id, type: 'task', key: id(), title: 'Audit', worker: ben.id })
       assert.equal(c.projects[0].tasks[0].status, 'queued')
       assert.equal(c.projects[0].tasks[0].worker, ben.id)
     }

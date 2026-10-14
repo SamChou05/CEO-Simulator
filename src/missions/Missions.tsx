@@ -10,7 +10,7 @@ import { useMissionDraft } from './useMissionDraft'
 import { GitHubDraft, githubDraftKey } from './GitHubDraft'
 import { GitHubSource, useGitHubSource } from './GitHubSource'
 import { Flow, ViewPicker, type View } from './Flow'
-import { useMissionOwners } from './OwnerReview'
+import { launchConflict, useMissionOwners } from './OwnerReview'
 import { agentName } from '../details/moveEndpoint'
 import { launchProject } from './firstTurns.mjs'
 import { ownerSuggestion, type OwnerSuggestion } from './ownerSuggestion'
@@ -133,6 +133,7 @@ function Planner({
   const [unsaved, setUnsaved] = useState<string>()
   const caret = useRef<number | null>(null)
   const [busy, setBusy] = useState(false)
+  const [uncertain, setUncertain] = useState<string>()
   const sending = useRef(false)
   const root = useRef<HTMLDivElement>(null)
   const { steps } = plan
@@ -206,6 +207,7 @@ function Planner({
     if (!draft.setText(text)) return conflict()
     accountPins.carry(revision, next.missionId !== plan.missionId)
     setSwitched(undefined)
+    setUncertain(undefined)
     if (!changedElsewhere) setReviewed(text)
     return true
   }
@@ -328,10 +330,29 @@ function Planner({
     const field = invalid.field ?? (!invalid.step ? 'goal' : invalid.step.title.trim() ? 'worker' : 'title')
     edit(invalid.step?.id || current.id, field)
   }
+  const request = {
+    missionId: plan.missionId,
+    goal: plan.goal,
+    steps,
+    ...(plan.turnLimit && { turnLimit: plan.turnLimit }),
+    ...(pinned && { decisionRefs: plan.decisionRefs }),
+    ...githubSource.fields,
+    ...(owners.expectedOwners && { expectedOwners: owners.expectedOwners }),
+    ...(proposal && { proposal: { task: proposal.task.id, id: proposal.original.id } }),
+    ...(proposal?.task.assignmentVersion && {
+      expectedAssignmentVersion: proposal.task.assignmentVersion,
+    }),
+  }
+  const conflict = !scheduled && !submitted ? launchConflict(p, stages, snapshot) : undefined
+  // A lost response may already have committed this exact run. Never let
+  // a changed plan or owner version borrow its retry.
+  const replay = !!conflict && !!uncertain && uncertain === JSON.stringify(request)
+  const blocked = !!conflict && !replay
   async function launch() {
-    const { missionId, goal, steps, turnLimit } = plan
+    const { missionId, turnLimit } = plan
     if (
       invalid ||
+      blocked ||
       switching ||
       decisionChanges ||
       reviewDecisions ||
@@ -357,22 +378,11 @@ function Planner({
     setBusy(true)
     setError('')
     try {
-      await act('launchMission', {
-        missionId,
-        goal,
-        steps,
-        ...(turnLimit && { turnLimit }),
-        ...(pinned && { decisionRefs: plan.decisionRefs }),
-        ...githubSource.fields,
-        ...(owners.expectedOwners && { expectedOwners: owners.expectedOwners }),
-        ...(proposal && { proposal: { task: proposal.task.id, id: proposal.original.id } }),
-        ...(proposal?.task.assignmentVersion && {
-          expectedAssignmentVersion: proposal.task.assignmentVersion,
-        }),
-      })
+      await act('launchMission', request)
       clearDraft()
       if (root.current) launched(missionId)
     } catch (e) {
+      setUncertain((e as { rejected?: boolean } | null)?.rejected ? undefined : JSON.stringify(request))
       setError(e instanceof Error ? e.message : 'Unable to launch the mission. Retry this plan.')
     } finally {
       sending.current = false
@@ -620,7 +630,9 @@ function Planner({
         }}
         p={p}
         proposal={panel.proposal}
+        conflict={conflict}
         ready={
+          !conflict &&
           !invalid &&
           !unavailable &&
           !changedElsewhere &&
@@ -656,9 +668,10 @@ function Planner({
           ) : (
             <button
               className="btn primary"
-              key="launch"
+              key={replay ? 'retry' : 'launch'}
               disabled={
                 !!invalid ||
+                blocked ||
                 !!decisionChanges ||
                 !!switching ||
                 owners.missing ||
@@ -669,7 +682,14 @@ function Planner({
               }
               onClick={launch}
             >
-              <Play size={15} /> {busy ? 'Launching…' : scheduled ? 'Review launch' : 'Launch mission'}
+              <Play size={15} />{' '}
+              {busy
+                ? 'Launching…'
+                : scheduled
+                  ? 'Review launch'
+                  : replay
+                    ? 'Retry same launch'
+                    : 'Launch mission'}
             </button>
           )
         }

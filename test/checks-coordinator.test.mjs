@@ -14,6 +14,10 @@ import { devNull, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
+import { launchQueue } from '../src/missions/firstTurns.mjs'
+import { workSignals } from '../src/overview/waits.mjs'
+import { CodexPool } from '../server/accounts/pool.mjs'
+import { team } from '../server/turn-context.mjs'
 import { Coordinator } from '../server/coordinator.mjs'
 import { observe } from '../server/handoffs.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
@@ -28,7 +32,7 @@ async function until(condition, description) {
 
 // Only synthetic inputs belong to the worktree. Keep the database, fake home and
 // execution trace outside it so a normal check leaves the checkout clean.
-function fixture(t, { isolated = false } = {}) {
+function fixture(t, { isolated = false, textClient } = {}) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'relay-check-coordinator-')))
   const cwd = join(dir, 'repo')
   mkdirSync(cwd)
@@ -115,7 +119,13 @@ function fixture(t, { isolated = false } = {}) {
       assert.equal(method, 'thread/name/set')
       return {}
     }
-    c = new Coordinator(store, client)
+    const transport = textClient
+      ? new CodexPool([
+          { id: 'default', name: 'Default', client },
+          { id: 'text', name: 'Text', client: textClient },
+        ])
+      : client
+    c = new Coordinator(store, transport)
     p = c.projects[0]
     client.emit('ready')
   }
@@ -202,6 +212,79 @@ function fixture(t, { isolated = false } = {}) {
     },
   }
 }
+
+test('text assignments and checkout checks can run together without releasing the lock for Codex', async (t) => {
+  const selection = { model: 'claude-sonnet-4-6', effort: 'medium' }
+  const binding = {
+    ...selection,
+    cwd: '/private/text',
+    threadId: null,
+    status: 'signed-in',
+    version: '2.1.169',
+    retired: false,
+    busy: false,
+  }
+  const textClient = Object.assign(new EventEmitter(), {
+    provider: 'claude',
+    online: true,
+    signedIn: true,
+    models: [{ id: selection.model, efforts: [selection.effort] }],
+    claudeBinding: () => binding,
+    async rpc(method) {
+      if (method === 'thread/start') {
+        binding.threadId = id()
+        return { thread: { id: binding.threadId } }
+      }
+      assert.equal(method, 'turn/start')
+      binding.busy = true
+      return { turn: { id: id() } }
+    },
+  })
+  const f = fixture(t, { textClient })
+  const worker = await f.act('worker', {
+    ...selection,
+    name: 'Analyst',
+    role: 'Explain',
+    receiveDelegation: false,
+    accountId: 'text',
+  })
+  const task = await f.assign()
+  const other = await f.assign('B')
+  await f.run(task, 'hold')
+  await until(() => f.commands().length, 'running check')
+  const queue = launchQueue(f.snapshot())
+  assert.equal(queue.find((row) => row.id === worker).wait, '')
+  assert.equal(queue.find((row) => row.id === 'B').wait, 'Checkout check running')
+  const editor = await f.act('task', { worker: 'B', title: 'Edit the page', files: 'index.html' })
+  assert.equal(f.task(editor).status, 'queued')
+  const text = await f.act('task', { worker, title: 'Summarize the plan' })
+  assert.equal(f.task(text).status, 'working')
+  await until(() => f.task(text).attempts?.[0]?.turn, 'text assignment during reviewed check')
+  const later = await f.act('task', { worker, title: 'Summarize the risks' })
+  assert.equal(f.task(later).status, 'queued')
+  const waits = workSignals([f.snapshot()], Date.now())
+  assert.equal(
+    waits.some((row) => row.worker === worker),
+    false,
+  )
+  assert.ok(waits.some((row) => row.label === 'Check running'))
+  assert.ok(waits.some((row) => row.panel.id === editor && row.label === 'Waiting for check'))
+  await f.act('cancel', { id: editor, worker: 'B', queuedOnly: true })
+  await assert.rejects(f.preview(other), /active turns and checks/)
+  f.release()
+  await until(() => f.task(task).attempts?.[0]?.turn, 'checked Codex assignment')
+  assert.equal(f.task(task).attempts[0].concurrent, undefined)
+  assert.equal(f.task(text).attempts[0].cwd, '')
+  assert.equal(team(f.project, true).find((row) => row.id === worker).checkout, 'text only (no checkout)')
+  await assert.rejects(f.preview(other), /active turns and checks/)
+  await f.finish('A')
+  assert.equal(f.task(text).status, 'working')
+  await f.run(other, 'pass')
+  await f.checkEnded(other, 'passed')
+  await until(() => f.task(other).attempts?.[0]?.turn, 'second Codex assignment')
+  assert.deepEqual(f.commands(), ['hold', 'pass'])
+  assert.equal(f.starts.length, 2)
+})
 
 test('preview is read-only and duplicate approval releases exactly one task and charges one turn', async (t) => {
   const f = fixture(t)

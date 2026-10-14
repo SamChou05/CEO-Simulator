@@ -97,3 +97,33 @@ test('offline queues and connecting agents outside the plan cannot take trial sl
   assert.equal(trial.restored, 0)
   assert.equal(trial.possible, 1)
 })
+
+test('a queued text task cannot take a trial slot after the previous turn retires its session', () => {
+  const p = project()
+  const [, analyst, writer] = p.workers
+  Object.assign(analyst, { provider: 'claude', accountId: 'text' })
+  const text = { ...primary, id: 'text', name: 'Text', provider: 'claude' }
+  p.usage.workers[0].active = true
+  p.tasks.push({ id: 'second', worker: analyst.id, status: 'queued' })
+  p.usage.waits = [{ worker: analyst.id, task: 'second', kind: 'capacity' }]
+  const steps = [stage(writer.id)]
+  const trial = () => forecast(p, [primary, text, work], steps, 2)
+  assert.equal(trial().ahead, 1)
+  for (const hold of ['new-worker', 'unverified']) {
+    analyst.textAssignmentHold = hold
+    assert.equal(trial().ahead, 0)
+    assert.equal(trial().possible, 1)
+  }
+
+  const reason = (profile) => forecast(p, [primary, profile, work], [stage(analyst.id)]).rows[0].reason
+  assert.equal(reason({ ...text, provider: 'codex' }), 'Thread and account do not match')
+  assert.equal(reason({ ...text, accountChanged: true }), 'Text · Sign-in changed')
+  assert.equal(reason({ ...text, online: false }), 'Text · Offline')
+
+  p.usage.workers[1].active = true
+  assert.equal(trial().possible, 0)
+  assert.equal(trial().free, 0)
+  p.usage.workers[1].active = false
+  Object.assign(analyst, { provider: 'codex', accountId: 'default' })
+  assert.equal(trial().ahead, 1)
+})

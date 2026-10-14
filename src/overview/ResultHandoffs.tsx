@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { ChevronDown, ChevronRight, CornerDownRight, FolderOutput } from 'lucide-react'
 import type { Go } from '../Work'
+import { resultIdentity } from '../details/resultIdentity'
+import { turnAccounts } from '../TurnSettings'
 import { useResultSource } from '../details/useResultSource'
 import { live, statuses } from '../model'
 import { uniqueById } from '../records'
@@ -8,7 +10,12 @@ import type { Project, Task } from '../types'
 import type { Row } from './summary.mjs'
 import './result-handoffs.css'
 
-type Props = { projects: Project[]; go: Go; priorities: Row[] }
+type Props = {
+  projects: Project[]
+  go: Go
+  priorities: Row[]
+  snapshot?: import('./accountWaits.mjs').Connections
+}
 type Assignment = { project: Project; task: Task }
 const key = (p: Project, id: string) => JSON.stringify([p.id, id])
 
@@ -36,31 +43,35 @@ function handoffs({ projects, priorities }: Props) {
     .sort((a, b) => a.rank - b.rank || b.task.at - a.task.at)
 }
 
-function identity(projects: Project[], { project, task }: Assignment) {
-  const duplicates = projects.filter((p) => p.id !== project.id && p.name === project.name)
-  const sameCheckout = duplicates.some((other) => other.cwd === project.cwd)
-  const repeated =
-    task.handoff &&
-    project.tasks.some((t) => t !== task && t.handoff && t.worker === task.worker && t.title === task.title)
-
-  const owners = project.workers.filter((w) => w.id === task.worker)
-  const worker = owners.length === 1 ? owners[0] : undefined
-  return [
-    project.name,
-    !!duplicates.length && ((!sameCheckout && project.cwd) || project.id),
-    worker?.name || 'Agent unavailable',
-    worker?.archived && 'Archived',
-    repeated && '#' + task.id.slice(0, 8),
-  ]
-    .filter(Boolean)
-    .join(' · ')
+function identities({ projects, snapshot }: Props) {
+  const accounts = turnAccounts(snapshot)
+  function roster(project: Project) {
+    const duplicates = projects.filter((p) => p.id !== project.id && p.name === project.name)
+    const sameCheckout = duplicates.some((other) => other.cwd === project.cwd)
+    return {
+      location: !!duplicates.length && ((!sameCheckout && project.cwd) || project.id),
+      identify: resultIdentity(project, accounts),
+    }
+  }
+  const cache = new Map<Project, ReturnType<typeof roster>>()
+  return ({ project, task }: Assignment, inbound = false) => {
+    const labels = cache.get(project) ?? roster(project)
+    cache.set(project, labels)
+    const { owner, profile, profileWarning } = labels.identify(task, inbound)
+    return [project.name, labels.location, owner, profile, profileWarning].filter(Boolean).join(' · ')
+  }
 }
 
-function Origin({ projects, task, go }: Pick<Props, 'projects' | 'go'> & { task: Task }) {
+function Origin({
+  projects,
+  task,
+  go,
+  identity,
+}: Pick<Props, 'projects' | 'go'> & { task: Task; identity: ReturnType<typeof identities> }) {
   const source = useResultSource(projects, task)
   if (source === 'checking') return <span className="ov-handoff-origin">Checking original…</span>
   if (!source) return <span className="ov-handoff-origin">Original unavailable or changed</span>
-  const from = identity(projects, source)
+  const from = identity(source, true)
   const label = from + ' · ' + source.task.title
   return (
     <button
@@ -71,7 +82,10 @@ function Origin({ projects, task, go }: Pick<Props, 'projects' | 'go'> & { task:
       onClick={() => go({ kind: 'task', id: source.task.id }, source.project)}
     >
       <CornerDownRight size={13} aria-hidden />
-      <span className="ov-clamp">From {label}</span>
+      <span className="ov-handoff-identity">
+        From {from}
+        <span className="ov-clamp">{source.task.title}</span>
+      </span>
     </button>
   )
 }
@@ -92,6 +106,7 @@ export function ResultHandoffs(props: Props) {
   const [more, setMore] = useState(false)
   const rows = handoffs(props)
   if (!rows.length) return null
+  const identity = open && identities(props)
   const attention = rows.filter((r) => r.rank === 0).length
   const active = rows.filter((r) => r.rank === 1).length
   const summary = attention ? attention + ' to check' : active ? active + ' open' : 'All closed'
@@ -112,10 +127,10 @@ export function ResultHandoffs(props: Props) {
           <ChevronDown size={15} aria-hidden />
         </button>
       </h2>
-      {open &&
+      {identity &&
         rows.slice(0, more ? undefined : 3).map((row) => {
           const { project, task, action, rank, id } = row
-          const recipient = identity(projects, row)
+          const recipient = identity(row)
           const state = status(task)
           const hint = action !== state && action !== 'Blocked' ? action : undefined
           return (
@@ -133,7 +148,7 @@ export function ResultHandoffs(props: Props) {
                     {state}
                     {hint && ' · ' + hint}
                   </b>
-                  <span className="ov-clamp" title={recipient}>
+                  <span className="ov-handoff-identity" title={recipient}>
                     {recipient}
                   </span>
                 </span>
@@ -142,7 +157,7 @@ export function ResultHandoffs(props: Props) {
                 </strong>
                 <ChevronRight size={15} aria-hidden />
               </button>
-              <Origin task={task} projects={projects} go={go} />
+              <Origin identity={identity} task={task} projects={projects} go={go} />
             </div>
           )
         })}

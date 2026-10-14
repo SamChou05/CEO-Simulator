@@ -10,6 +10,7 @@ import { resultContext } from './result-context.mjs'
 import { taskEvidence } from './evidence.mjs'
 import { id } from './store.mjs'
 import { check, required } from './validation.mjs'
+import { workerAccount } from './worker-profiles.mjs'
 
 const digest = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 const identifier = (s) =>
@@ -153,10 +154,15 @@ export function sendResult(coordinator, a) {
   check(!coordinator.runtimeWrites?.hold(p), 'Save pending activity in the source project before sharing.')
   const { worker, attempt, evidence } = excerpt(p, source)
   const target = one(destination.workers, a.to, 'Choose an active destination agent by ID.')
-  check(
-    target.provider !== 'claude' && !target.archived && !coordinator.archiving.has(target),
-    'Choose an active destination agent.',
-  )
+  check(!target.archived && !coordinator.archiving.has(target), 'Choose an active destination agent.')
+  // Check the route before copying an excerpt into another project. A configured
+  // Codex account can queue while offline, and a fresh agent need not have a thread yet.
+  try {
+    check(target.provider !== 'claude', 'Claude supports independent text assignments only.')
+    workerAccount(coordinator, target)
+  } catch (error) {
+    throw new Error('Destination account check failed. ' + error.message)
+  }
   checkIsolation(projects, p, destination, target, worker, attempt)
 
   // Another tab may have sent the same result under a new intent. Include

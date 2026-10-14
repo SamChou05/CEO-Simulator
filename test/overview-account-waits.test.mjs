@@ -448,6 +448,51 @@ test('a local project alias preserves the reply but stale or ambiguous project d
   assert.equal(read(alias, state)[0].reply, undefined)
 })
 
+test('a shared checkout check does not hide the text queue’s own sign-in or session wait', () => {
+  const text = { ...work, provider: 'claude' }
+  const worker = { ...agent, provider: 'claude' }
+  const run = { id: 'run', worker: 'gate', cwd: '/repo', status: 'running', name: 'lint' }
+  const p = project({
+    cwd: run.cwd,
+    workers: [worker, { id: 'gate' }, { id: 'shared' }, { id: 'isolated', cwd: '/branch' }],
+    tasks: [
+      task,
+      { ...task, worker: 'gate', id: 'lint', status: 'waiting', requireCheck: true, checkRuns: [run] },
+      { ...task, worker: 'shared', id: 'build', at: 2 },
+      { ...task, worker: 'isolated', id: 'docs' },
+    ],
+  })
+  const connected = snapshot(primary, text)
+  const checks = read(p, connected)
+  assert.deepEqual(
+    checks.map((row) => [row.panel.id, row.label]),
+    [
+      ['lint', 'Check running'],
+      ['build', 'Waiting for check'],
+    ],
+  )
+  function waiting(profile) {
+    const rows = read(p, snapshot(primary, profile)).filter((row) => row.worker === worker.id)
+    assert.equal(rows.length, 1)
+    assert.deepEqual(rows[0].panel, { kind: 'task', id: task.id })
+    return rows[0]
+  }
+  const signedOut = waiting({ ...text, signedIn: false })
+  assert.equal(signedOut.label, 'Check sign-in')
+  assert.deepEqual(signedOut.secondary.panel, { kind: 'settings', tab: 'account' })
+  worker.textAssignmentHold = 'unverified'
+  const session = waiting(text)
+  assert.equal(session.label, 'Check text session')
+  assert.deepEqual(session.secondary.panel, { kind: 'thread', id: worker.id })
+  delete worker.textAssignmentHold
+  const changed = read(p, snapshot({ ...primary, accountChanged: true }, text))
+  assert.deepEqual(
+    changed.filter((row) => !row.routine).map((row) => [row.panel.id, row.label]),
+    [['docs', 'Sign-in changed']],
+  )
+  assert.deepEqual(read(p, connected), checks)
+})
+
 test('a recycled profile cannot lend a queued worker its name or availability', () => {
   const changed = snapshot(primary, { ...work, provider: 'claude', name: 'Replacement' })
   for (const worker of [agent, mismatch]) {

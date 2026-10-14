@@ -1,4 +1,4 @@
-import { useContext, useMemo, useRef, type CSSProperties } from 'react'
+import { Fragment, useContext, useMemo, useRef, type CSSProperties } from 'react'
 import {
   ArrowUpRight,
   ChevronRight,
@@ -25,12 +25,17 @@ import { unique, uniqueById } from '../records'
 import { date } from '../details/format'
 import { deliveryLabel, deliveryHolds, type DeliveryHold } from '../messageDelivery'
 import { currentTask, priorityIssue, statuses } from '../model'
-import type { Message, Panel, Project, Worker } from '../types'
+import type { Account, Message, Panel, Project, Worker } from '../types'
 import type { Link, Pair } from './connections'
 import { checkoutGroup, MapAccounts, mapPauseLabel } from './MapCard'
+import { deliveryConnections } from '../messageWait'
+
 import { reportedTurn } from './observations'
 import { colors, icons } from './Routes'
 import './map-inspector.css'
+
+const mapMessageWait = (p: MissionProject, accounts: Account[]) =>
+  deliveryConnections(p, { accounts, online: accounts.some((a) => a.online) })
 
 type Props = {
   p: Project
@@ -52,7 +57,8 @@ function dismissReason(m?: Message) {
 
 // Only expand context for a specific receipt. The collapsed pair can
 // represent several unrelated assignments in both directions.
-function receiptContext(p: MissionProject, scope?: MissionScope) {
+function receiptContext(p: MissionProject, accounts?: Account[], scope?: MissionScope) {
+  let waits: ReturnType<typeof mapMessageWait> | undefined
   const exchange = messagePairs(p)
   const peers = new Set(
     uniqueById(p.workers)
@@ -80,15 +86,26 @@ function receiptContext(p: MissionProject, scope?: MissionScope) {
       !current ||
       !source ||
       !['message', 'question', 'handoff'].includes(m.kind) ||
-      !task ||
       !m.from ||
       !peers.has(m.from) ||
       !peers.has(m.to) ||
       (replyTargets.has(source.id) && links.question !== source) ||
+      (scope && (!scope.messages.has(m.id) || !scope.messages.has(source.id)))
+    )
+      return { replyReason }
+
+    function accountWait() {
+      if (!accounts?.length || p.demo || p.paused || m.state !== 'sent') return
+      waits ??= mapMessageWait(p, accounts)
+      return waits(m)
+    }
+    if (!source.task && !m.resume && source.at <= m.at) return { replyReason, wait: accountWait() }
+    if (
+      !task ||
       source.from !== task.worker ||
       source.task !== task.id ||
       !(task.at <= source.at && source.at <= m.at) ||
-      (scope && (!scope.messages.has(m.id) || !scope.messages.has(source.id) || !scope.tasks.has(task.id))) ||
+      (scope && !scope.tasks.has(task.id)) ||
       typeof task.title !== 'string' ||
       !task.title.trim()
     )
@@ -98,12 +115,13 @@ function receiptContext(p: MissionProject, scope?: MissionScope) {
       const run = typeof source.senderAttempt === 'string' && runs.confirmed(source.senderAttempt)
       if (!run || run.task !== task || run.attempt.worker !== source.from) return { replyReason }
     }
-    return { replyReason, related: task.title }
+    return { replyReason, related: task.title, wait: accountWait() }
   }
 }
 
 type Row = {
   link: Link
+  accountWait?: string
   related?: string
   more?: number
   sameRequest?: string
@@ -111,12 +129,13 @@ type Row = {
   visit: () => void
 }
 
-function ConnectionRow({ link, related, more = 0, sameRequest, replyReason, visit }: Row) {
+function ConnectionRow({ accountWait, link, related, more = 0, sameRequest, replyReason, visit }: Row) {
   const Icon = link.queuePaused ? CirclePause : icons[link.kind]
   const receipt = link.receipt?.state
   const alert =
     link.priority === 0 || link.priority === 1 || receipt === 'failed' || !!link.message?.deliveryHold
   const waiting =
+    accountWait ||
     link.queuePaused ||
     link.kind === 'dependency' ||
     link.waits?.some((edge) => edge.relation === 'Shared files')
@@ -140,6 +159,7 @@ function ConnectionRow({ link, related, more = 0, sameRequest, replyReason, visi
           {sameRequest ? 'Same request · ' : alert && <CircleAlert size={12} aria-hidden />}
           {link.kind === 'delegation' && 'Delegation · '}
           {link.state}
+          {accountWait && ' · ' + accountWait}
           {receipt === 'reply' && ' · Reply pending'}
         </span>
         <span className="mi-snippet">{link.detail}</span>
@@ -170,31 +190,49 @@ function ConnectionRows({
   open,
   inspect,
 }: Pick<Props, 'p' | 'scope' | 'pair' | 'pairs' | 'open' | 'inspect'>) {
-  const context = useMemo(
-    () => (pair?.links.some((link) => link.message) ? receiptContext(p, scope) : undefined),
-    [p, pair, scope],
-  )
+  const { accounts } = useContext(MapAccounts)
+  const receipts = useMemo(() => {
+    if (!pair?.links.some((link) => link.message)) return
+    const context = receiptContext(p, accounts, scope)
+    return new Map(pair.links.map((link) => [link, link.message && context(link.message)]))
+  }, [p, pair, scope, accounts])
   // Multiple work links can point to one approval. Keep each route clickable
   // but highlight the decision once. Equal titles need not be the same issue.
   const seen = new Map<string, string>()
   const rows: (Link | Pair)[] = pair?.links ?? pairs
   return rows.map((item) => {
     const link = 'links' in item ? item.links[0] : item
-    const info = link.message && context?.(link.message)
+    const info = receipts?.get(link)
     const { kind, id } = link.target
     const request = id && (kind === 'issue' || kind === 'usage') ? kind + ':' + id : undefined
     const same = request && seen.get(request)
     if (request && !same) seen.set(request, link.heading)
+    const wait = info?.wait
+    const recovery = wait?.link
     return (
-      <ConnectionRow
-        key={item.key}
-        link={link}
-        sameRequest={same}
-        related={info?.related}
-        replyReason={info?.replyReason}
-        more={'links' in item ? item.links.length - 1 : 0}
-        visit={() => (pair ? open(link.target) : inspect(item.key))}
-      />
+      <Fragment key={item.key}>
+        <ConnectionRow
+          accountWait={wait?.label}
+          link={link}
+          sameRequest={same}
+          related={info?.related}
+          replyReason={info?.replyReason}
+          more={'links' in item ? item.links.length - 1 : 0}
+          visit={() => (pair ? open(link.target) : inspect(item.key))}
+        />
+        {wait && recovery && (
+          <button
+            type="button"
+            className="mi-recovery"
+            key={wait.key}
+            aria-label={recovery.label + ' · ' + wait.owner + ' · ' + wait.label}
+            onClick={() => open(recovery.panel)}
+          >
+            {recovery.label}
+            <ChevronRight size={13} aria-hidden />
+          </button>
+        )}
+      </Fragment>
     )
   })
 }
@@ -215,6 +253,10 @@ function CurrentWork({ p, worker, scope, open }: Pick<Props, 'p' | 'scope' | 'op
       m.missionQuestion &&
       m.to === worker.id &&
       (!scope || (scope.mission.id === m.missionQuestion && scope.messages.has(m.id))),
+  )
+  const questionWait = useMemo(
+    () => (accounts?.length ? mapMessageWait(p, accounts) : undefined),
+    [p, accounts],
   )
   const task = currentTask(p, worker)
   const work = scope && missionWork(scope, worker, task)
@@ -274,7 +316,9 @@ function CurrentWork({ p, worker, scope, open }: Pick<Props, 'p' | 'scope' | 'op
             >
               <span className="mi-copy">
                 <span className="mi-state">
-                  {questionStatus(m, hold(m))} · {date(m.at)}
+                  {[questionStatus(m, hold(m)), questionWait?.(m)?.label, date(m.at)]
+                    .filter(Boolean)
+                    .join(' · ')}
                 </span>
                 <strong>{m.text.slice(0, 160)}</strong>
                 {dismissReason(m) && <span>{m.dismissReason}</span>}

@@ -46,6 +46,9 @@
 .ov-handoff-row {
   padding: 5px var(--ov-gap) 8px;
 }
+.ov-handoff-identity {
+  overflow-wrap: anywhere;
+}
 .ov-handoff-destination {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 15px;

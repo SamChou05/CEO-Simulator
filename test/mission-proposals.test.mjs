@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import test from 'node:test'
+import { CodexPool } from '../server/accounts/pool.mjs'
 import { Coordinator } from '../server/coordinator.mjs'
 import { launchMission } from '../server/missions/index.mjs'
 import { declineProposal, parseProposal, proposalSchema } from '../server/missions/proposals.mjs'
@@ -203,6 +204,49 @@ test('launch saves the review, origin and mission graph together before any sche
   })
   assert.equal(launchMission(p, a, c), a.missionId)
   assert.equal(pump.mock.callCount(), 1)
+})
+
+test('a conflicting dependent stage account preserves the proposal review and prevents partial launch', async (t) => {
+  const { db, p, a } = fixture(t)
+  p.workers.find((w) => w.id === 'web').accountId = 'studio'
+  db.save(p)
+  const connect = (profile) =>
+    new Coordinator(
+      db,
+      new CodexPool([
+        { id: 'default', name: 'Default', client: new EventEmitter() },
+        { id: 'studio', name: 'Studio', client: Object.assign(new EventEmitter(), profile) },
+      ]),
+    )
+  const view = connect({ online: true, signedIn: true }).snapshot().projects[0]
+  a.expectedAssignmentVersion = view.tasks[0].assignmentVersion
+  a.expectedOwners = a.steps.map(({ worker }) => ({
+    id: worker,
+    version: view.workers.find((w) => w.id === worker).missionVersion,
+  }))
+  const pending = db.load()
+  for (const [profile, reason, thread] of [
+    [{ online: true, signedIn: true, accountChanged: true }, /sign-in changed/i],
+    [{ provider: 'claude' }, /provider/i],
+    [{ online: true, signedIn: true }, /thread account/i, id()],
+  ]) {
+    const c = connect(profile)
+    // A native thread handle belongs to Default, not Studio.
+    if (thread) c.projects[0].workers.find((w) => w.id === 'web').codex = thread
+    const pump = t.mock.method(c, 'pump')
+    await assert.rejects(c.action(a), reason)
+    assert.deepEqual(db.load(), pending)
+    assert.equal(pump.mock.callCount(), 0)
+  }
+  // A disconnected profile can still queue. Identity changes after commit
+  // must not invalidate a retry with the original mission ID.
+  assert.equal(await connect({ online: false }).action(a), a.missionId)
+  const [committed] = db.load()
+  assert.equal(committed.issues[0].closed, 'Mission launched')
+  assert.equal(await connect({ accountChanged: true }).action({ ...a, key: id() }), a.missionId)
+  const [retried] = db.load()
+  assert.deepEqual(retried.tasks, committed.tasks)
+  assert.deepEqual(retried.missions, committed.missions)
 })
 
 test('changing an unavailable owner, goal or stage keeps the original proposal and records edits', (t) => {

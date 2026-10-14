@@ -6,7 +6,7 @@ import {
   textAssignmentHold,
   textOnly,
 } from './providers/claude/dispatch.mjs'
-import { uniqueWorker, messageAuthor } from './worker-location.mjs'
+import { uniqueWorker, messageAuthor, reservationCheckout } from './worker-location.mjs'
 import { teamSignals } from './team-signals.mjs'
 import { ThreadActivity } from './thread-activity.mjs'
 import { handleCodexEvent } from './codex-events.mjs'
@@ -120,6 +120,7 @@ import {
   waiting,
 } from './scheduling.mjs'
 import { delegatedWait } from './delegation-scope.mjs'
+import { queueAccountMismatch } from './accounts/handles.mjs'
 import { accountId, belongsTo, threadAccountMismatch, transport, catalogFor } from './accounts/routing.mjs'
 import { dispatchHead } from './queue-head.mjs'
 import { resolveTurnPlan, resolveTurnSettings } from './turn-settings.mjs'
@@ -333,7 +334,7 @@ export class Coordinator {
       uniqueWorker(p, w.id) === w &&
       (p.demo || this.readyForTurn(p, w)) &&
       !this.archiving.has(w) &&
-      !this.checks.busy(checkout(p, w))
+      !this.checks.busy(reservationCheckout(p, w))
     )
   }
   snapshot() {
@@ -355,7 +356,7 @@ export class Coordinator {
             (w) => this.workerAvailable(p, w),
             workspaceCapacity,
             this.capacity.lastWorker(p),
-            (w) => threadAccountMismatch(this.client, w),
+            (w) => queueAccountMismatch(this.client, w),
             (w) => textAssignmentHold(this, p, w),
           ),
           catalog,
@@ -730,7 +731,7 @@ export class Coordinator {
         this.archiving.has(w) ||
         uniqueWorker(p, w.id) !== w ||
         openIssue(p, w.id) ||
-        this.checks.busy(checkout(p, w))
+        this.checks.busy(reservationCheckout(p, w))
       )
         continue
       // Keep mission questions single-input until their dedicated turn ends.

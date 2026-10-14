@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
+import { CodexPool } from '../server/accounts/pool.mjs'
 import { Coordinator } from '../server/coordinator.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
 
@@ -20,13 +21,14 @@ const skip = (schedule) => ({ type: 'skipMissionSchedule', schedule })
 
 // Keep the RPC count across actual SQLite and coordinator restarts. Every
 // action gets a new key so the request cache cannot hide a duplicate decision.
-async function fixture(t, frequency = 'daily') {
+async function fixture(t, frequency = 'daily', studio) {
   let now = Date.parse('2030-06-01T08:59:00Z')
   t.mock.method(Date, 'now', () => now)
   const dir = mkdtempSync(join(tmpdir(), 'relay-schedule-'))
   const file = join(dir, 'workspace.sqlite')
   const p = makeProject('Releases', dir, 'main')
   p.workers.push({ id: worker, name: 'Ada', role: 'Engineer', chat: [], imported: true, codex: worker })
+  if (studio) p.workers.push({ id: 'qa', name: 'Bo', role: 'Tester', chat: [], accountId: 'studio' })
   let store = new Store(file)
   t.after(() => {
     store.close()
@@ -42,7 +44,13 @@ async function fixture(t, frequency = 'daily') {
       starts++
       return { turn: { id: id() } }
     }
-    c = new Coordinator(store, client, undefined, {
+    const transport = studio
+      ? new CodexPool([
+          { id: 'default', name: 'Default', client },
+          { id: 'studio', name: 'Studio', client: studio },
+        ])
+      : client
+    c = new Coordinator(store, transport, undefined, {
       observeCheckout: () => ({ branch: 'main', dirty: false, revision: 'base' }),
     })
     c.bind = async () => {}
@@ -80,11 +88,11 @@ async function fixture(t, frequency = 'daily') {
       connect()
       await flush()
     },
-    async checkWork(n) {
+    async checkWork(n, tasks = n) {
       await flush()
       const [saved] = store.load()
       assert.equal(saved.missions?.length ?? 0, n)
-      assert.equal(saved.tasks.length, n)
+      assert.equal(saved.tasks.length, tasks)
       assert.equal(saved.tasks[0]?.attempts?.length ?? 0, n)
       const events = store
         .history(saved)
@@ -214,4 +222,28 @@ test('ordinary launch never accepts a schedule review or a stripped scheduled dr
   await assert.rejects(f.act({ ...plan, type: 'launchMission', missionId: id(), schedule }))
   assert.equal(f.row().revision, schedule.revision)
   await f.checkWork(0)
+})
+
+test('a changed sign-in on a dependent stage preserves the entire scheduled review', async (t) => {
+  const studio = Object.assign(new EventEmitter(), { online: true, signedIn: true })
+  const f = await fixture(t, 'once', studio)
+  const plan = launch(await f.review())
+  plan.steps.push({ id: id(), title: 'Check results', worker: 'qa', deps: [plan.steps[0].id] })
+  const before = f.saved()
+
+  studio.accountChanged = true
+  await assert.rejects(f.act(plan), /sign-in changed/i)
+  await f.checkWork(0)
+  assert.deepEqual(f.saved(), before)
+  assert.deepEqual(f.row(), before.missionSchedules[0])
+
+  studio.accountChanged = false
+  assert.equal(await f.act(plan), plan.missionId)
+  await f.checkWork(1, 2)
+  assert.equal(f.row().state, 'completed')
+
+  // A lost response must replay the committed receipt, even if the hold returns.
+  studio.accountChanged = true
+  assert.equal(await f.act(plan), plan.missionId)
+  await f.checkWork(1, 2)
 })

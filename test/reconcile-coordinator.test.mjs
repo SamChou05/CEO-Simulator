@@ -522,6 +522,23 @@ test('acted receipts still block by task, resume or attempt, with only bounded u
   assert.deepEqual(report, expectedHold(f, links, { total: 8, hasLinked: true }))
 })
 
+test('recovery ignores an independent text turn but still rejects a shared checkout reservation', async (t) => {
+  const f = await interrupted(t)
+  const peer = {
+    id: id(),
+    name: 'Analyst',
+    provider: 'claude',
+    accountId: 'text',
+    run: { key: id(), turn: id() },
+  }
+  f.p.workers.push(peer)
+  const report = await f.preview()
+  assert.ok(report.eligible, report.reason)
+  f.p.workers.push({ id: id(), name: 'Editor', run: { key: id() } })
+  await assert.rejects(f.commit(report.review), /active work/)
+  assert.equal(f.p.tasks[0].status, 'interrupted')
+})
+
 test('reject ambiguous identity, stops, requests, delegation and peer work before reading Codex', async (t) => {
   const f = await interrupted(t)
   const c = f.coordinator

@@ -315,6 +315,83 @@ test('Scheduled mission review', { timeout: 60_000 }, async (t) => {
     },
   )
 
+  await t.test(
+    'Keyboard review blocks only conflicted stage owners and preserves Back and Skip',
+    async (t) => {
+      const { page, p, host, mount, stored, calls, read, button, opened } = await setup(t, 320)
+      const press = (name) => button(name).press('Enter')
+      const launch = button('Launch once')
+      const alert = page.getByRole('alert').filter({ hasText: 'New launch blocked' })
+      const primary = { id: 'default', name: 'Personal', provider: 'codex', online: true, signedIn: true }
+      const work = { ...primary, id: 'work', name: 'Studio', online: false, signedIn: false }
+      p.workers[1].accountId = 'work'
+      host.snapshot = { ...primary, accounts: [primary, work], projects: [p] }
+      await mount()
+      await press('Review plan')
+      await page.locator('[name=goal]').fill('Keep the edited plan')
+      const draft = await stored()
+      await press('Review launch')
+      assert.ok(await launch.isEnabled())
+      host.snapshot.accounts = [primary]
+      await mount()
+      assert.ok(await launch.isEnabled())
+      host.snapshot.accounts = [primary, { ...work, provider: 'claude' }]
+      await mount()
+      assert.ok(await launch.isDisabled())
+      assert.match(await alert.innerText(), /Stage 2.*BEA.*Thread and account do not match/s)
+      host.snapshot.accounts = [primary, { ...work, accountChanged: true }]
+      await mount()
+      assert.ok(await launch.isDisabled())
+      assert.match(await alert.innerText(), /Stage 2.*BEA.*Sign-in changed/s)
+      assert.ok(
+        await page.locator('.ms-scheduled-review').evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+      )
+      await press('Connection settings')
+      assert.deepEqual(await opened(), [{ kind: 'settings', tab: 'account' }])
+      await press('Back to plan')
+      assert.equal(await page.locator('[name=goal]').inputValue(), draft.goal)
+      await press('Back to summary')
+      await press('Skip review')
+      await press('Confirm skip')
+      await page.getByText('Review skipped').waitFor()
+      assert.deepEqual(calls, [
+        read('ari', 'bea'),
+        read(),
+        { type: 'skipMissionSchedule', data: { schedule: host.review } },
+      ])
+      assert.deepEqual(await stored(), draft)
+    },
+  )
+
+  await t.test('Only an exact uncertain launch can replay during a sign-in hold', async (t) => {
+    const { page, p, host, mount, calls, read, button, stored } = await setup(t)
+    const press = (name) => button(name).press('Enter')
+    const review = async () => {
+      await press('Review plan')
+      await press('Review launch')
+    }
+    host.reject = 'Lost response'
+    await review()
+    const request = { type: 'launchScheduledMission', data: { ...(await stored()), schedule: host.review } }
+    await press('Launch once')
+    await page.getByRole('alert').filter({ hasText: 'Lost response' }).waitFor()
+    host.reject = ''
+    host.snapshot = { online: true, signedIn: true, accountChanged: true, projects: [p] }
+    await mount()
+    const original = host.review
+    host.review = { ...original, approval: 'e'.repeat(64) + '.' + 'f'.repeat(64) }
+    await review()
+    assert.ok(await button('Launch once').isDisabled())
+    assert.equal(await button('Retry same launch').count(), 0)
+    await press('Back to plan')
+    host.review = original
+    await press('Review launch')
+    await press('Retry same launch')
+    await button('Open mission').waitFor()
+    const check = read('ari', 'bea')
+    assert.deepEqual(calls, [check, request, check, check, request])
+  })
+
   await t.test('Deleting an unreadable review draft requires a separate confirmation', async (t) => {
     const { page, mount, calls, click, button } = await setup(t, 390)
     const slot = await mount()

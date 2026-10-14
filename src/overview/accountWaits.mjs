@@ -1,4 +1,5 @@
 import { loginChange } from '../work/loginChange.mjs'
+import { reservationCheckout } from '../../server/worker-location.mjs'
 import { profileConflict } from '../../server/accounts/routing.mjs'
 import { identifier } from '../../server/attempt-evidence.mjs'
 import { comparableTask, versionedAgent } from '../details/moveEligibility.mjs'
@@ -8,7 +9,7 @@ import { queueBlockers } from '../missions/capacityPreview.mjs'
 /** @typedef {import('./waits.mjs').Reason} Reason */
 
 /** @param {Connections} snapshot @param {import('../types').Worker} worker @param {import('../types').Account[]} records @returns {Reason | undefined} */
-function accountWait(snapshot, worker, records) {
+export function accountWait(snapshot, worker, records) {
   const id = worker.accountId ?? 'default'
   // With a roster, the top-level flags describe *any* account. Without
   // one, older hosts report only Default. Never lend that status to a peer.
@@ -124,7 +125,7 @@ export function accountWaits(project, snapshot, tasks, checks, holds, reply) {
       w.queuePaused ||
       w.run ||
       blocked.has(w.id) ||
-      checks.has(w.cwd || project.cwd)
+      checks.has(reservationCheckout(project, w))
     )
       continue
     const head = deliveries.get(w.id) ?? (!senders.has(w.id) && heads.get(w.id))

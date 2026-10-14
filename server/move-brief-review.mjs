@@ -1,4 +1,4 @@
-import { threadAccountMismatch } from './accounts/routing.mjs'
+import { queueAccountMismatch } from './accounts/handles.mjs'
 import { requireAssignmentVersion } from './assignment-version.mjs'
 import { identifier } from './attempt-evidence.mjs'
 import { groupReviewSources, guidanceField, maxGuidanceGroup } from './guidance-group.mjs'
@@ -93,7 +93,7 @@ export function confirmMoveBriefs(c, p, a) {
     const row = reviewTarget(c, p, item)
     const prior = priorFor(row.t)
     check(
-      prior && !threadAccountMismatch(c.client, row.w) && (!source || sameGuidance(source, prior)),
+      prior && !queueAccountMismatch(c.client, row.w) && (!source || sameGuidance(source, prior)),
       regroup,
     )
     source ??= prior

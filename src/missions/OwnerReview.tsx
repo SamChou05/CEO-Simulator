@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { resolveTurnPlan } from '../../server/turn-settings.mjs'
 import { unique } from '../records'
+import { loginChange } from '../work/loginChange.mjs'
 import { agentLabel } from '../agentLabel'
 import type { Account, DetailProps, Project, Worker } from '../types'
 import { accountMismatch, missionRestriction } from './capacityPreview.mjs'
@@ -43,6 +44,25 @@ export function useMissionOwners(p: Project, steps: Step[]) {
 }
 
 type Context = Pick<DetailProps, 'p' | 'snapshot'>
+// A missing or offline profile may still queue. A different login or
+// conflicting thread binding cannot accept a new launch.
+function accountConflict(worker: Worker, snapshot: Context['snapshot'], account?: Account) {
+  const mismatch = accountMismatch(worker, account)
+  if (mismatch) return mismatch
+  const single = !snapshot?.accounts?.length && (worker.accountId ?? 'default') === 'default'
+  if ((single ? snapshot : account)?.accountChanged === true) return loginChange.label
+}
+
+export function launchConflict(p: Project, stages: { owner?: Worker }[], snapshot: Context['snapshot']) {
+  if (p.demo) return
+  for (const [index, { owner }] of stages.entries()) {
+    if (!owner) continue
+    const profile = unique(snapshot?.accounts ?? [], owner.accountId ?? 'default')
+    const reason = accountConflict(owner, snapshot, profile)
+    if (reason) return { stage: index + 1, name: agentLabel(p.workers, owner), reason }
+  }
+}
+
 const location = (p: Project, w: Worker) =>
   [w.cwd || p.cwd, (w.cwd ? w.branch : p.branch) || 'Branch unknown'].filter(Boolean).join(' · ')
 
@@ -57,7 +77,7 @@ function NextTurn({ p, worker, snapshot, proposed }: Context & { worker: Worker;
   const id = worker.accountId ?? 'default'
   const accounts = snapshot?.accounts ?? []
   const account = unique(accounts, id)
-  const issue = accountMismatch(worker, account) || missionRestriction(worker)
+  const issue = accountConflict(worker, snapshot, account) || missionRestriction(worker)
   if (issue) return <span className="ms-caution">{issue}</span>
   // A proposed agent inherits only the lead's account. Existing agents already
   // have a server projection, independent of any turn currently in progress.

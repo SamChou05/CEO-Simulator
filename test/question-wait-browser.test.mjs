@@ -179,3 +179,156 @@ test('only the exact fresh account wait offers its recovery route on a pending q
   }
   assert.deepEqual(await events(), [])
 })
+
+test('personal questions and taskless answers retain their receipts during a login hold and replay', async (t) => {
+  const ui = await receipt(t)
+  if (!ui) return
+  const { page, show, button, settings, events } = ui
+  const body = page.locator('.rd-body')
+  for (const reply of [false, true]) {
+    const db = new Store(':memory:')
+    t.after(() => db.close())
+    const p = project()
+    const [a, b] = p.workers
+    if (reply)
+      p.messages.push({
+        id: 'ask',
+        kind: 'question',
+        text: 'Which timezone?',
+        at: 1,
+        from: a.id,
+        to: b.id,
+        state: 'received',
+        receivedAt: 2,
+      })
+    db.save(p)
+    const starts = []
+    const client = Object.assign(new EventEmitter(), {
+      online: false,
+      signedIn: false,
+      accountChanged: true,
+      async rpc(method, params) {
+        if (method === 'turn/start') starts.push(params.threadId)
+        return { turn: { id: id() } }
+      },
+    })
+    const c = new Coordinator(db, client, undefined, { observeCheckout: () => ({ dirty: false }) })
+    c.bind = async () => {}
+    const action = {
+      key: id(),
+      project: p.id,
+      ...(reply
+        ? { type: 'ack', id: 'ask', result: 'UTC' }
+        : { type: 'message', kind: 'question', to: a.id, exactAddress: true, text: 'Which timezone?' }),
+    }
+    assert.equal(await c.action(action), action.key)
+    assert.equal(await c.action(action), action.key)
+    await flush()
+    const view = c.snapshot()
+    const [m] = view.projects[0].messages
+    assert.equal(m.state, 'sent')
+    assert.equal(m.receivedAt, undefined)
+    assert.equal(m.resume, undefined)
+    const ids = reply ? ['ask', m.id] : [m.id]
+    for (const message of ids) {
+      await show(view, message)
+      const text = await body.innerText()
+      assert.match(text, /Sign-in changed/)
+      assert.match(text, reply ? /answer is already linked/i : /Your question is queued/)
+      assert.doesNotMatch(text, /original task|Answer question|Waiting for delivery confirmation/)
+      if (message === 'ask') assert.match(text, /Reply to Ari · Sent/)
+      else assert.equal(await body.locator('.rd-track [data-reached=true]').count(), 1)
+      assert.equal(await button('Reply').count(), 0)
+      await settings.press('Enter')
+      assert.deepEqual(await events(), [{ kind: 'settings', tab: 'account' }])
+    }
+    assert.deepEqual(starts, [])
+    Object.assign(client, { online: true, signedIn: true, accountChanged: false })
+    c.pumpAll()
+    await flush()
+    assert.equal(await c.action(action), action.key)
+    await flush()
+    assert.deepEqual(starts, [a.id])
+    const restored = c.snapshot()
+    assert.equal(restored.projects[0].messages.length, ids.length)
+    assert.equal(restored.projects[0].messages[0].state, 'received')
+    for (const message of ids) {
+      await show(restored, message)
+      assert.equal(await settings.count(), 0)
+      assert.doesNotMatch(await body.innerText(), /Sign-in changed/)
+    }
+  }
+})
+
+test('only the exact queued question or verified taskless reply gets its recipient’s recovery link', async (t) => {
+  const ui = await receipt(t)
+  if (!ui) return
+  const { page, show, button, settings, events } = ui
+  const thread = button('Open thread')
+  const p = project()
+  const [a, b] = p.workers
+  a.accountId = 'work'
+  b.name = a.name
+  const home = { id: 'default', name: 'Home', provider: 'codex', online: true, signedIn: true }
+  const work = { ...home, id: 'work', name: 'Studio', online: false }
+  const pending = { id: 'new', to: a.id, state: 'sent', at: 3, createdByUser: true }
+  const question = { kind: 'question', text: 'Which timezone?' }
+  const mission = {
+    ...pending,
+    ...question,
+    missionQuestion: 'ship',
+    canWithdraw: true,
+    withdrawalVersion: 'a'.repeat(64),
+  }
+  const answer = { ...pending, kind: 'message', from: b.id, replyTo: 'ask', text: 'UTC' }
+  const source = { ...question, id: 'ask', from: a.id, to: b.id, at: 1, state: 'acted', result: 'UTC' }
+  for (const messages of [[mission], [answer, source]]) {
+    const render = (id, changes = {}, accounts = [home, work]) =>
+      show({ online: true, signedIn: true, projects: [{ ...p, messages, ...changes }], accounts }, id)
+    for (const { id } of messages) {
+      await render(id)
+      await page.getByText('Account offline', { exact: true }).waitFor()
+      if (messages[0] === mission) assert.equal(await button('Withdraw question').count(), 1)
+      await render(id, {}, [home])
+      await page.getByText('Account unavailable', { exact: true }).waitFor()
+      await settings.focus()
+      await page.keyboard.down('Space')
+      await render(id, {}, [home, { ...work, provider: 'claude', online: true }])
+      await page.keyboard.up('Space')
+      assert.deepEqual(await events(), [])
+      assert.equal(await settings.count(), 0)
+      await page.getByText('Thread account mismatch', { exact: true }).waitFor()
+      await thread.press('Enter')
+      assert.deepEqual(await events(), [{ kind: 'thread', id: a.id }])
+      await render(id, {}, [home, work, work])
+      assert.equal(await settings.count(), 0)
+      assert.equal(await thread.count(), 0)
+      const [delivery, ...rest] = messages
+      for (const changes of [
+        { activityStale: true },
+        { workers: [a, b, a] },
+        { messages: [...messages, { ...delivery }] },
+        { messages: [...messages, { ...pending, id: 'older', kind: 'message', text: 'Older', at: 0 }] },
+        ...[
+          { state: 'acted' },
+          { attempt: 'reserved' },
+          { receivedAt: 2 },
+          { failed: true },
+          { dismissed: true },
+        ].map((change) => ({ messages: [{ ...delivery, ...change }, ...rest] })),
+        ...(delivery === answer
+          ? [
+              { messages: [answer, { ...source, task: 'unverified' }] },
+              { messages: [answer, { ...source, result: 'Changed' }] },
+              { messages: [answer, source, { ...answer, id: 'another' }] },
+            ]
+          : [{ messages: [{ ...mission, createdByUser: false }] }]),
+      ]) {
+        await render(id, changes)
+        assert.equal(await settings.count(), 0, JSON.stringify(changes))
+        assert.equal(await thread.count(), 0, JSON.stringify(changes))
+      }
+    }
+  }
+  assert.deepEqual(await events(), [])
+})

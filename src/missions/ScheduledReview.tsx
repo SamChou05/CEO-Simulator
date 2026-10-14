@@ -7,6 +7,7 @@ import { unique } from '../records'
 import type { DetailProps, Worker } from '../types'
 import { accountMismatch, missionRestriction } from './capacityPreview.mjs'
 import type { View } from './Flow'
+import { launchConflict } from './OwnerReview'
 import type { MissionProject, Plan } from './plan'
 import { resolveScheduleSource, type ScheduleSource } from './scheduleSource'
 import { covers, owners, readScheduledPlan, scheduledPlan, scheduledSlot } from './scheduledDraft'
@@ -92,6 +93,7 @@ export function ScheduledReview({ p, panel, open, close, act, foreground, snapsh
   const [editingJson, setEditingJson] = useState(false)
   const [editing, setEditing] = useState(false)
   const [confirmation, setConfirmation] = useState<Confirmation>()
+  const [uncertain, setUncertain] = useState<string>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [settled, setSettled] = useState('')
@@ -177,9 +179,41 @@ export function ScheduledReview({ p, panel, open, close, act, foreground, snapsh
       setBusy(false)
     }
   }
+  const approval = confirmation?.review
+  const plan = confirmation?.plan
+  const conflict =
+    plan &&
+    !stale &&
+    launchConflict(
+      p,
+      plan.steps.map((step) => ({ owner: unique(p.workers, step.worker) })),
+      snapshot,
+    )
+  const request = plan && {
+    missionId: plan.missionId,
+    goal: plan.goal,
+    steps: plan.steps,
+    ...(plan.turnLimit && { turnLimit: plan.turnLimit }),
+    schedule: approval,
+  }
+  // The receipt covers the schedule approval as well as the plan. Only
+  // an identical, previously submitted launch can retry through a hold.
+  const retry = !!conflict && !!uncertain && uncertain === JSON.stringify(request)
+  const blocked = !!conflict && !retry
+
   async function settle() {
-    if (!confirmation || !active || !schedule || submitting.current || stale || foreground === false) return
-    const { review, plan } = confirmation
+    if (
+      !confirmation ||
+      !active ||
+      !schedule ||
+      submitting.current ||
+      stale ||
+      blocked ||
+      foreground === false
+    )
+      return
+    const { review } = confirmation
+    let submitted: string | undefined
     submitting.current = true
     setBusy(true)
     setError('')
@@ -189,14 +223,9 @@ export function ScheduledReview({ p, panel, open, close, act, foreground, snapsh
         throw new Error('The due dates or draft changed. Check the current review before confirming.')
       if (plan && (!template || store.temporary || read(key) !== store.text || !store.current()))
         throw new Error('The saved workflow changed. Check the template before launching.')
-      const result = plan
-        ? await act('launchScheduledMission', {
-            missionId: plan.missionId,
-            goal: plan.goal,
-            steps: plan.steps,
-            ...(plan.turnLimit && { turnLimit: plan.turnLimit }),
-            schedule: review,
-          })
+      if (request) submitted = JSON.stringify(request)
+      const result = request
+        ? await act('launchScheduledMission', request)
         : await act('skipMissionSchedule', { schedule: review })
       if (result !== (plan?.missionId ?? schedule.id))
         throw new Error('The receipt could not be confirmed. Refresh before retrying.')
@@ -204,6 +233,7 @@ export function ScheduledReview({ p, panel, open, close, act, foreground, snapsh
       setSettled(plan?.missionId ?? 'skip')
       setConfirmation(undefined)
     } catch (e) {
+      if (submitted) setUncertain((e as { rejected?: boolean } | null)?.rejected ? undefined : submitted)
       setConfirmation(undefined)
       setError(e instanceof Error ? e.message : 'Check the schedule before retrying.')
     } finally {
@@ -212,8 +242,6 @@ export function ScheduledReview({ p, panel, open, close, act, foreground, snapsh
     }
   }
 
-  const approval = confirmation?.review
-  const plan = confirmation?.plan
   const busyPlan = editing && template && active && !confirmation
   const showHeader = !busyPlan || !editingJson
   const range =
@@ -348,6 +376,20 @@ export function ScheduledReview({ p, panel, open, close, act, foreground, snapsh
               ) : (
                 <p>These dates will be marked skipped. No work will start.</p>
               )}
+              {conflict && (
+                <p className="ms-danger" role="alert">
+                  New launch blocked · Stage {conflict.stage} · <bdi>{conflict.name}</bdi> · {conflict.reason}
+                  . Go back to change the owner or review the account in{' '}
+                  <button
+                    className="ms-link"
+                    disabled={busy}
+                    onClick={() => open({ kind: 'settings', tab: 'account' })}
+                  >
+                    Connection settings
+                  </button>
+                  .
+                </p>
+              )}
               <div className="ms-row ms-wrap">
                 <button
                   className="btn"
@@ -360,8 +402,13 @@ export function ScheduledReview({ p, panel, open, close, act, foreground, snapsh
                 >
                   {plan ? 'Back to plan' : 'Cancel'}
                 </button>
-                <button className="btn primary" disabled={busy} onClick={settle}>
-                  {busy ? 'Saving…' : plan ? 'Launch once' : 'Confirm skip'}
+                <button
+                  key={retry ? 'retry' : 'settle'}
+                  className="btn primary"
+                  disabled={busy || blocked}
+                  onClick={settle}
+                >
+                  {busy ? 'Saving…' : retry ? 'Retry same launch' : plan ? 'Launch once' : 'Confirm skip'}
                 </button>
               </div>
             </>

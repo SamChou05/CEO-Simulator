@@ -1,4 +1,5 @@
 import { loginChange } from '../work/loginChange.mjs'
+import { reservationCheckout } from '../../server/worker-location.mjs'
 import { after } from '../../server/usage/rotation.mjs'
 import { missionRestriction, queueBlockers } from './capacityPreview.mjs'
 import { scopePreview } from './scopePreview.mjs'
@@ -183,7 +184,7 @@ export function launchQueue(p, projects = []) {
         (!p.demo && !p.activityStale && !p.storageHold && w.effortHold) ||
         (issue === 'review' ? 'Review pending' : issue ? 'Inbox decision pending' : '') ||
         (busy.has(w.id) || w.run ? 'Owner busy' : '') ||
-        (checking.has(w.cwd || p.cwd) ? 'Checkout check running' : '') ||
+        (checking.has(reservationCheckout(p, w)) ? 'Checkout check running' : '') ||
         (!mail && questions.has(w.id) ? 'Awaiting a reply' : '')
       const ahead = mail ? 'Message ahead' : queued.has(w.id) ? 'Queued work ahead' : ''
       const task = mail ? resumable.get(mail.resume) : queued.get(w.id)

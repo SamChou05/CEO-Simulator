@@ -4,7 +4,7 @@ import { ChevronDown, ChevronUp, Gauge, TriangleAlert } from 'lucide-react'
 import { agentLabel } from '../agentLabel'
 import type { DetailProps } from '../types'
 import type { Plan, Step } from './plan'
-import { OwnerReview, OwnerSettings, type OwnerChanges } from './OwnerReview'
+import { OwnerReview, OwnerSettings, type OwnerChanges, type launchConflict } from './OwnerReview'
 import { firstTurns, forecastInputs, launchProject } from './firstTurns.mjs'
 import { StageForecast } from './StageForecast'
 import type { AdviceControls } from './AccountAdvice'
@@ -24,6 +24,7 @@ type Props = Pick<DetailProps, 'p' | 'snapshot' | 'open'> & {
   ready: boolean
   busy: boolean
   ownerChanges?: OwnerChanges
+  conflict?: ReturnType<typeof launchConflict>
   launchButton: ReactNode
   children: ReactNode
 }
@@ -190,6 +191,7 @@ export default function LaunchPreview({
   ready,
   busy,
   ownerChanges,
+  conflict,
   launchButton,
   children,
 }: Props) {
@@ -228,7 +230,7 @@ export default function LaunchPreview({
   const accountWait = info.owners.find(({ worker }) => info.accountHolds.has(worker.id))
   const count = scope.conflicts.length
   const warnings = [
-    !current && accountWait && info.accountHolds.get(accountWait.worker.id),
+    !conflict && !current && accountWait && info.accountHolds.get(accountWait.worker.id),
     paused && paused + (paused === 1 ? ' agent queue paused' : ' agent queues paused'),
     count && count + (count === 1 ? ' overlap' : ' overlaps'),
     busyOwners && busyOwners + ' busy',
@@ -240,6 +242,7 @@ export default function LaunchPreview({
     .join(' · ')
   const jump: Jump = (stage, field) => {
     expand(false)
+    setReview(undefined)
     edit(steps[stage - 1].id, field)
   }
   return (
@@ -379,6 +382,19 @@ export default function LaunchPreview({
             Owner settings changed. Review before launch.
           </span>
         )}
+        {conflict && (
+          <>
+            <span className="ms-danger" role="alert">
+              New launch blocked · Stage {conflict.stage} · <bdi>{conflict.name}</bdi> · {conflict.reason}
+            </span>
+            <button className="ms-link" onClick={() => jump(conflict.stage, 'worker')}>
+              Change stage owner
+            </button>
+            <button className="ms-link" onClick={() => open({ kind: 'settings', tab: 'account' })}>
+              Connection settings
+            </button>
+          </>
+        )}
         {children}
         <span>
           {p.paused && <strong className="ms-caution">Project paused. Tasks wait for resume. </strong>}
@@ -386,7 +402,7 @@ export default function LaunchPreview({
             ? 'Reconnecting to Relay. Current capacity is unknown.'
             : !p.demo && p.storageHold
               ? 'Waiting for project changes to be saved. New work is on hold.'
-              : connection[info.connection]}
+              : !conflict && connection[info.connection]}
         </span>
       </div>
       {ownerChanges ? (
