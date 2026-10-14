@@ -1,4 +1,5 @@
 import { profileConflict } from '../../server/accounts/routing.mjs'
+import { loginChange } from '../work/loginChange.mjs'
 import { unique } from '../records'
 import type { Project, Snapshot, Worker } from '../types'
 
@@ -31,13 +32,15 @@ export function moveEndpoint(p: Project, snapshot: Snapshot | undefined, worker:
     ? 'Account unavailable'
     : p.activityStale || !connection
       ? 'Status unknown'
-      : !connection.online
-        ? 'Offline'
-        : connection.signedIn === false
-          ? 'Signed out'
-          : !connection.signedIn
-            ? 'Checking sign-in'
-            : undefined
+      : !p.demo && connection.accountChanged
+        ? loginChange.label
+        : !connection.online
+          ? 'Offline'
+          : connection.signedIn === false
+            ? 'Signed out'
+            : !connection.signedIn
+              ? 'Checking sign-in'
+              : undefined
   return {
     ...endpoint,
     account: name ? name + (ambiguous ? ' (' + id + ')' : '') : id,

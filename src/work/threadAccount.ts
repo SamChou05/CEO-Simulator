@@ -1,3 +1,4 @@
+import { loginChange } from './loginChange.mjs'
 import { accountPattern, profileConflict } from '../../server/accounts/routing.mjs'
 import type { Account, Project, Worker } from '../types'
 
@@ -56,6 +57,7 @@ function connectionProblem(
   if (ambiguous) return 'Ambiguous account'
   if (!profile) return 'Account unavailable'
   if (p.activityStale || p.storageHold) return 'Last known'
+  if (profile.accountChanged === true) return loginChange.label
   if (profile.online !== true) return 'Offline'
   if (profile.signedIn !== true) return 'Signed out'
   if (worker.textAssignmentHold === 'new-worker') return 'New agent required'
@@ -70,7 +72,7 @@ export function accountLabels(p: Project, accounts: Account[]) {
     !p.demo &&
     (mixed ||
       accounts.length > 1 ||
-      accounts.some((a) => a?.id !== 'default') ||
+      accounts.some((a) => a?.id !== 'default' || a.accountChanged === true) ||
       p.workers.some(
         (w) => w.threadAccountMismatch || (w.accountId !== undefined && w.accountId !== 'default'),
       ))

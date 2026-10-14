@@ -1,9 +1,10 @@
+import { loginChange } from '../work/loginChange.mjs'
 import { profileConflict } from '../../server/accounts/routing.mjs'
 import { identifier } from '../../server/attempt-evidence.mjs'
 import { comparableTask, versionedAgent } from '../details/moveEligibility.mjs'
 import { queueBlockers } from '../missions/capacityPreview.mjs'
 
-/** @typedef {Pick<import('../types').Snapshot,'accounts'|'online'|'signedIn'> & {projects?:import('./waits.mjs').Project[]}} Connections */
+/** @typedef {Pick<import('../types').Snapshot,'accounts'|'online'|'signedIn'|'accountChanged'> & {projects?:import('./waits.mjs').Project[]}} Connections */
 /** @typedef {import('./waits.mjs').Reason} Reason */
 
 /** @param {Connections} snapshot @param {import('../types').Worker} worker @param {import('../types').Account[]} records @returns {Reason | undefined} */
@@ -24,6 +25,9 @@ function accountWait(snapshot, worker, records) {
       detail: 'Relay can’t verify this thread for the “' + name + '” account.',
       secondary: { label: 'Open thread', panel: { kind: 'thread', id: worker.id } },
     }
+  const secondary = { label: 'Connection settings', panel: { kind: 'settings', tab: 'account' } }
+  if (status?.accountChanged === true)
+    return { label: loginChange.label, detail: loginChange.help, secondary }
   if (status?.online && status.signedIn) {
     if (!worker.textAssignmentHold) return
     return {
@@ -32,7 +36,6 @@ function accountWait(snapshot, worker, records) {
       secondary: { label: 'Open thread', panel: { kind: 'thread', id: worker.id } },
     }
   }
-  const secondary = { label: 'Connection settings', panel: { kind: 'settings', tab: 'account' } }
   if (!status)
     return {
       label: 'Account unavailable',

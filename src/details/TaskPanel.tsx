@@ -1,5 +1,7 @@
 import { hasRecoveryDecision } from '../../server/accounts/routing.mjs'
 import { turnAccounts } from '../TurnSettings'
+import { loginChange } from '../work/loginChange.mjs'
+import { moveEndpoint } from './moveEndpoint'
 import { turnAccount } from '../work/threadAccount'
 import { Activity, useLayoutEffect, useRef, useState } from 'react'
 import {
@@ -211,19 +213,26 @@ function TaskSession({ initialDecision }: { initialDecision?: DecisionRef }) {
   const checkout = panel.file || gitReview ? { owner: byId(p, panel.worker), review: gitReview } : undefined
   const profiles = turnAccounts(snapshot)
   const recovery = hasRecoveryDecision(p, t)
+  const changedLogins = new Map<string, Worker>()
   function canReceive(agent: Worker) {
     if (t && agent.id === t.worker) return true
     if (owner?.provider === 'claude' || (t && agent.provider === 'claude')) return false
     const binding = turnAccount(agent, profiles)
     if (recovery && snapshot && !binding.profile) return false
+    // A changed login blocks a move, even if the CLI reports a connection.
+    // Keep the current owner so work can still move away from that account.
+    if (t && !p.demo && binding.profile?.accountChanged) {
+      if (!t.planOnly || agent.lead) changedLogins.set(binding.profile.id, agent)
+      return false
+    }
     return !binding.mismatch && !binding.ambiguous
   }
   const people = p.workers.filter(
     (x) =>
       !x.archived &&
-      canReceive(x) &&
       x.id !== parent?.worker &&
-      (!checkout || (x.cwd || p.cwd) === (checkout.owner?.cwd || p.cwd)),
+      (!checkout || (x.cwd || p.cwd) === (checkout.owner?.cwd || p.cwd)) &&
+      canReceive(x),
   )
   const copy = unique(p.tasks, panel.task)
   const source = t || copy
@@ -368,10 +377,13 @@ function TaskSession({ initialDecision }: { initialDecision?: DecisionRef }) {
     setReview({ ...review, refreshId: undefined })
   }
   const repair = t.evidence?.kind === 'check'
-  const commitOwnerUnavailable = !!t.moveCommit && (!owner?.missionVersion || !!owner.threadAccountMismatch)
+  const changedOwner = !p.demo && owner && turnAccount(owner, profiles).profile?.accountChanged
+  const commitOwnerUnavailable =
+    !!t.moveCommit && (!owner?.missionVersion || !!owner.threadAccountMismatch || !!changedOwner)
   const boundRecipient = !!t.moveCommit || !!t.handoff || t.evidence?.kind === 'handoff' || repair
   const paused = !!pausedMove(p, t)
   const canReassign = !boundRecipient && destinations.some((w) => w.id !== t.worker)
+  const heldDestination = changedLogins.values().next().value
   const moving = review?.intent === 'move' && !changed && !boundRecipient
   // The destination selector creates a new review. Keep the choice through
   // queue updates only for the reviewed recipient and exact Relay attempt.
@@ -583,7 +595,9 @@ function TaskSession({ initialDecision }: { initialDecision?: DecisionRef }) {
               <>
                 <p>Once the required commits are in this checkout, recheck to start eligible work.</p>
                 {commitOwnerUnavailable && (
-                  <p role="status">Refresh the receiving agent before rechecking code.</p>
+                  <p role="status">
+                    {changedOwner ? loginChange.help : 'Refresh the receiving agent before rechecking code.'}
+                  </p>
                 )}
                 <button
                   className="rd-btn rd-mini"
@@ -692,6 +706,20 @@ function TaskSession({ initialDecision }: { initialDecision?: DecisionRef }) {
                 The assignment changed. Review it again.
               </span>
             )}
+            {heldDestination &&
+              !boundRecipient &&
+              (moving || !canReassign) &&
+              review?.intent !== 'cancel' && (
+                <p className="rd-warn" role="status">
+                  {loginChange.label} ·{' '}
+                  {changedLogins.size === 1 ? (
+                    <bdi>{moveEndpoint(p, snapshot, heldDestination).account}</bdi>
+                  ) : (
+                    changedLogins.size + ' accounts'
+                  )}{' '}
+                  unavailable for reassignment. {loginChange.help}
+                </p>
+              )}
             {moving && (
               <div className="rd-box">
                 <label className="rd-field">

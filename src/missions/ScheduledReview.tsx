@@ -1,3 +1,4 @@
+import { loginChange } from '../work/loginChange.mjs'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { CalendarClock, ChevronLeft, X } from 'lucide-react'
 import type { ScheduleReview } from '../../server/missions/schedules.mjs'
@@ -47,6 +48,7 @@ function StageSettings({ p, worker, snapshot }: Pick<DetailProps, 'p' | 'snapsho
   let warning = stale
   if (!stale) {
     if (snapshot && !connection) warning = 'Account unavailable'
+    else if (connection?.accountChanged === true) warning = loginChange.label
     else if (connection?.online === false) warning = 'Offline'
     else if (connection?.signedIn === false) warning = 'Signed out'
     else if (!connection?.online || !connection.signedIn) warning = 'Connection unknown'

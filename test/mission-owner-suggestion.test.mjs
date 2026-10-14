@@ -184,6 +184,19 @@ test('parallel roots never displace the selected idle primary or a higher ranked
   assert.equal(pick().to.id, ada.id)
 })
 
+test('a changed preferred account cannot be recommended or receive a switch', () => {
+  const { p, snapshot, ben, ada, pick } = fixture()
+  p.accountRecommendations.rolePreferences = { worker: 'work' }
+  snapshot.accounts[0].accountChanged = true
+  const advice = accountAdvice(p, ben, snapshot, now)
+  assert.equal(advice.preferred.reason, 'Sign-in changed')
+  assert.equal(advice.first.id, 'default')
+  assert.equal(pick().to, ada)
+  snapshot.accounts[1].accountChanged = true
+  assert.equal(accountAdvice(p, ben, snapshot, now).first, undefined)
+  assert.equal(pick(), undefined)
+})
+
 test('keeps an idle primary and follows role preference, order and same-account alternatives', () => {
   const { p, ben, ada, cam, pick } = fixture()
   ben.queuePaused = false
@@ -214,6 +227,7 @@ test('new waits, checkout conflicts, incompatible profiles and missing versions 
     (f) => (f.ada.effort = 'high'),
     (f) => (f.ada.nextSettings.model = 'B'),
     (f) => (f.snapshot.accounts[1].signedIn = false),
+    (f) => (f.snapshot.accounts[1].accountChanged = true),
     (f) => f.snapshot.accounts.push({ ...f.snapshot.accounts[1] }),
     (f) => (f.ada.missionVersion = undefined),
     (f) => (f.ben.missionVersion = ''),

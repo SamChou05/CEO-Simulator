@@ -1,3 +1,4 @@
+import { loginChange } from '../work/loginChange.mjs'
 import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ChevronDown, ChevronUp, Gauge, TriangleAlert } from 'lucide-react'
 import { agentLabel } from '../agentLabel'
@@ -33,6 +34,7 @@ const stages = (ids: number[]) => (ids.length === 1 ? 'Stage ' : 'Stages ') + id
 const cap = (n?: number) => (n === undefined ? 'unknown' : n || 'no cap')
 const connection = {
   demo: 'Demo tasks use no model calls.',
+  changed: loginChange.label + '. ' + loginChange.help,
   online: 'Live tasks can use Codex credits.',
   offline: 'Codex offline. All owners wait for reconnection.',
   'signed-out': 'Codex signed out. All owners wait for sign-in.',

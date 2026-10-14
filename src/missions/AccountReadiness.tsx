@@ -1,3 +1,4 @@
+import { loginChange } from '../work/loginChange.mjs'
 import { useState } from 'react'
 import { agentName } from '../details/moveEndpoint'
 import { unique } from '../records'
@@ -39,6 +40,7 @@ export function AccountReadiness({ p, snapshot, info, ...controls }: Props) {
     if (stale) status = stale
     else if (mismatch) status = mismatch
     else if (snapshot && !catalog) status = 'Unavailable'
+    else if (catalog?.accountChanged === true) status = loginChange.label
     else if (catalog?.online === false) status = 'Offline'
     else if (catalog?.signedIn === false) status = 'Signed out'
     else if (restriction) status = restriction

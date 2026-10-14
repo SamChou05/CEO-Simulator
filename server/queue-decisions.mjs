@@ -1,4 +1,4 @@
-import { resumeMatches } from './accounts/routing.mjs'
+import { resumeDeliveryMatches, resumeMatches } from './accounts/routing.mjs'
 import { uniqueWorker } from './worker-location.mjs'
 import { workerAccount } from './worker-profiles.mjs'
 import { writeQueue } from './queue-write.mjs'
@@ -197,6 +197,14 @@ export function resolveQueueIssue(c, live, w, issue, a, answer) {
         if (t) {
           checkResume(c, p, t, a, i.worker)
           resumeTask(p, t)
+        }
+        if (!p.demo && !t && i.message != null) {
+          // Keep the decision open until the original profile is available.
+          check(
+            uniqueWorker(p, i.worker) === w && resumeDeliveryMatches(w, i, p.messages),
+            'The original message recipient changed. Review the latest delivery.',
+          )
+          workerAccount(c, w)
         }
         if (!t && m && m.to === w.id && m.state !== 'acted' && !m.dismissed) {
           m.failed = false

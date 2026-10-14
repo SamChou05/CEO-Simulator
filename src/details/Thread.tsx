@@ -35,6 +35,7 @@ import {
   Square,
   Terminal,
 } from 'lucide-react'
+import { loginChange } from '../work/loginChange.mjs'
 import { codexStatus } from '../codexStatus'
 import { Avatar } from '../Avatar'
 import { peerLabels } from '../peerLabels'
@@ -191,6 +192,7 @@ export function Thread({ w }: { w: Worker }) {
   const account = threadAccount(scope, w)
   const { textOnly, mismatch } = account
   const codex = !textOnly && !mismatch
+  const changedLogin = !p.demo && account.profile?.accountChanged === true
   const blocked = mismatch || (textOnly && !!account.problem)
   const tabs = ['Chat', 'Tasks', 'Messages', 'Activity']
   const [tab, setTab] = useState(tabs.find((v) => v.toLowerCase() === panel.tab?.toLowerCase()) || 'Chat')
@@ -224,11 +226,7 @@ export function Thread({ w }: { w: Worker }) {
     !running && !p.demo && snapshot && codex
       ? !account.profile
         ? 'Waiting for this agent’s Codex account to be restored.'
-        : codexStatus(
-            snapshot.accounts
-              ? { ...snapshot, online: account.profile.online, signedIn: account.profile.signedIn }
-              : snapshot,
-          ).queue
+        : codexStatus(snapshot.accounts ? account.profile : snapshot).queue
       : undefined
   const paused = w.queuePaused || p.paused
   const effortHold = policyEffort(p, w)?.hold
@@ -583,6 +581,11 @@ export function Thread({ w }: { w: Worker }) {
         }
       />
       <Checkout worker={w} withModel />
+      {changedLogin && (
+        <div className="rd-strip rd-warn" role="status">
+          {loginChange.help}
+        </div>
+      )}
       {effortHold && <EffortHold reason={effortHold} />}
       {w.forkPoint && <ForkHistory worker={w} point={w.forkPoint} />}
       {warning && (

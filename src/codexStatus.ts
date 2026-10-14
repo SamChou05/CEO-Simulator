@@ -1,9 +1,15 @@
-import type { Snapshot, Worker } from './types'
+import { loginChange } from './work/loginChange.mjs'
+import type { Account, Snapshot, Worker } from './types'
 
 // Relay's event stream, the local CLI process and its account are distinct.
 type Status = { label: string; banner?: string; queue?: string; help: string }
 
-export function codexStatus(s: Snapshot, worker?: Pick<Worker, 'accountId'>): Status {
+const changed: Status = { ...loginChange, banner: loginChange.label + '. ' + loginChange.help }
+
+const ready = (a: Account) => a.online && a.signedIn && a.accountChanged !== true
+
+type Connection = Pick<Snapshot, 'accounts' | 'accountChanged' | 'online' | 'signedIn' | 'error'>
+export function codexStatus(s: Connection, worker?: Pick<Worker, 'accountId'>): Status {
   if (worker && (s.accounts || (worker.accountId && worker.accountId !== 'default'))) {
     const account = s.accounts?.find((a) => a.id === (worker.accountId ?? 'default'))
     if (!account)
@@ -13,6 +19,7 @@ export function codexStatus(s: Snapshot, worker?: Pick<Worker, 'accountId'>): St
         queue: 'Waiting for this agent’s Codex account to be restored.',
         help: 'Restore the original account configuration and restart Relay.',
       }
+    if (account.accountChanged === true) return changed
     const state = !account.online ? 'offline' : !account.signedIn ? 'signed out' : undefined
     if (state)
       return {
@@ -24,6 +31,11 @@ export function codexStatus(s: Snapshot, worker?: Pick<Worker, 'accountId'>): St
     return { label: account.name + ' connected', help: 'Connected and signed in' }
   }
 
+  // The top-level flags are aggregate when multiple profiles are present.
+  const roster = s.accounts
+  if (roster?.length) {
+    if (roster.some((a) => a.accountChanged === true) && !roster.some(ready)) return changed
+  } else if (s.accountChanged === true) return changed
   if (!s.online) {
     const missing = /^spawn .+ ENOENT$/.test(s.error || '')
     return {
@@ -52,10 +64,10 @@ export function codexStatus(s: Snapshot, worker?: Pick<Worker, 'accountId'>): St
       help: 'Waiting for Codex to confirm your account.',
     }
   if (s.accounts && s.accounts.length > 1) {
-    const ready = s.accounts.filter((a) => a.online && a.signedIn).length
+    const count = s.accounts.filter(ready).length
     return {
-      label: ready + ' of ' + s.accounts.length + ' accounts',
-      help: ready + ' Codex accounts connected',
+      label: count + ' of ' + s.accounts.length + ' accounts',
+      help: count + ' Codex accounts connected',
     }
   }
   return { label: 'Codex connected', help: 'Connected and signed in' }

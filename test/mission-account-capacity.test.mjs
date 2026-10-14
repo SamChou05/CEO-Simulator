@@ -47,6 +47,24 @@ test('each stage uses its own account and an unbound agent uses Default, even at
   )
 })
 
+test('a changed login holds only that profile even when it still reports signed in', () => {
+  const p = project()
+  p.tasks.push({ id: 'queued', worker: 'team', status: 'queued', files: 'implicit' })
+  const result = forecast(p, [primary, { ...work, accountChanged: true }], undefined, 0)
+  assert.equal(result.ahead, 0)
+  assert.deepEqual(
+    result.rows.map((row) => row.reason),
+    ['Could start', 'Could start', 'Work · Sign-in changed'],
+  )
+
+  const steps = [stage('implicit')]
+  const info = capacityPreview(p, steps, { online: true, signedIn: true, accountChanged: true })
+  const { queue, scope } = forecastInputs(p, steps, scopePreview(p, steps))
+  const single = firstTurns(queue, steps, info, scope)
+  assert.equal(single.possible, 0)
+  assert.equal(single.rows[0].reason, 'Sign-in changed')
+})
+
 test('a removed or ambiguous account cannot inherit an online host after the pool disappears', () => {
   const p = project()
   for (const accounts of [undefined, [], [primary], [primary, work, work]]) {

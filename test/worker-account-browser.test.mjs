@@ -28,6 +28,7 @@ const accounts = [
   primary,
   studio,
   { ...studio, id: 'offline', name: 'Other', online: false },
+  { ...studio, id: 'changed', name: 'Design', accountChanged: true },
   { ...studio, id: 'signed-out', name: 'Personal', signedIn: false },
 ]
 const worker = { id: 'ari', accountId: studio.id, name: 'Ari', role: 'Design', skin: 1, chat: [] }
@@ -131,14 +132,28 @@ test('agent account choices and model catalogs stay scoped to the correct thread
     return actions[0]
   }
 
+  await t.test(
+    'a changed single login blocks creation until restoration, ordinary offline setup still works',
+    async () => {
+      await show({}, [{ ...primary, accountChanged: true }])
+      await identity()
+      await page.getByText(/Sign-in changed. Restore the original sign-in/).waitFor()
+      await blocked()
+      await show({}, [{ ...primary, online: false, signedIn: false }])
+      assert.equal(await account.count(), 0)
+      assert.ok(await create.isEnabled())
+    },
+  )
+
   await t.test('only an explicit nondefault choice travels with the new agent', async () => {
     await show()
     await identity()
     assert.equal(await account.inputValue(), 'default')
     assert.deepEqual(
       await account.locator('option:disabled').evaluateAll((rows) => rows.map((row) => row.value)),
-      ['offline', 'signed-out'],
+      ['offline', 'changed', 'signed-out'],
     )
+    assert.equal(await account.locator('option[value="changed"]').textContent(), 'Design · Sign-in changed')
     await page.locator('.rd-agent-options summary').click()
     await model.selectOption('alpha')
     await effort.selectOption('high')
