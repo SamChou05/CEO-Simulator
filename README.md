@@ -370,6 +370,8 @@ Open a thread to compare its current turn with recorded events under **Activity*
 
 Press **Cmd/Ctrl+K** without typing a search to see up to three recent or active conversations with their current status. Use **Quick Open → Recent threads** to revisit conversations you opened in this tab. **Cmd/Ctrl+Shift+1** switches to the last other thread. You can change that shortcut in settings. Relay keeps up to 20 recent thread references per tab and keeps demo visits separate.
 
+Use the arrow keys to choose a result and press Enter to open it. If a filter or account change removes your selection, choose again. Quick search keeps the selection tied to the original thread even when another result moves to the top.
+
 For a longer conversation, open **Find in chat** or **Find in activity** in an agent’s thread. **Cmd/Ctrl+F** focuses the search unless you assigned the shortcut elsewhere. Enter and Shift+Enter move between matching loaded entries. Escape returns to your previous position. Activity searches the recent event details Relay has loaded, including collapsed command output.
 
 To organize multiple checkouts, set a **Project group** under **Settings → Project**. Enter a name or pick one you already use. Pinned projects stay above groups. Fold a group to see its project count and open issues, or search for its name with **Cmd/Ctrl+K**. Clear the group field to remove a project. Saving only display changes leaves agent defaults untouched. If another tab changed those defaults, **Reload defaults** preserves the unsaved group, label and color.
@@ -385,6 +387,8 @@ In **List**, search the roster and filter by status. Counts follow the current s
 Open **Correspondence** on a task to see its linked messages, questions, replies and handoffs. Select a row for the delivery receipt. An answer can be on its way back to the asker while the original exchange is still open. If a move, cancellation or interruption closes a question or dismisses a reply, the receipt records why. In **Map**, select the connection to see the original question’s status and the reason its reply was dismissed. Older exchanges may lack a recorded reason.
 
 If an agent starts a turn just to answer a teammate’s question, Relay can forward the final answer directly. An extra instruction, a permission request or a decision during that turn requires an explicit reply linked to the question. If no answer arrives, open the question in **Inbox**. Commentary stays out of the reply. A separate handoff to the asker can wait for the next assignment.
+
+If a linked reply fails to save or the recipient changes, the agent can retry using the original recipient’s ID. Relay won’t substitute the agent’s final status update for that reply. If the turn ends without a saved answer, use **Inbox** to resolve the question.
 
 If a peer question hasn’t reached its recipient, open the question in **Messages**. When the original account is offline, **Connection settings** helps you reconnect it. A thread account mismatch links to the affected thread. After receipt, use **Answer question** to record an answer on the recipient’s behalf if needed. A separate message won’t resolve the question. A reply can also be waiting for its own recipient to reconnect. Open either side of the linked exchange for the current reason, even when there’s no task to resume. You don’t need to forward the answer.
 

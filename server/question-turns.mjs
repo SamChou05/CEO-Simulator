@@ -24,6 +24,13 @@ export class QuestionTurns {
     if (this.#pending.get(run)?.question.from) this.#pending.delete(run)
   }
 
+  // An explicit answer may fail before it can be saved. Keep the question
+  // for the unlinked-send guard, but never substitute final prose for it.
+  explicitReply(run, replyTo) {
+    const pending = this.#pending.get(run)
+    if (pending?.question.from && pending.question.id === replyTo) pending.explicit = true
+  }
+
   observeInput(worker, item, turnId) {
     const run = worker.run
     const pending = this.#pending.get(run)
@@ -42,8 +49,10 @@ export class QuestionTurns {
   }
 
   allows(run, message) {
+    const pending = this.#pending.get(run)
     return (
-      this.#pending.get(run)?.question === message &&
+      pending?.question === message &&
+      !pending.explicit &&
       message.attempt === run.key &&
       (!message.missionQuestion || !!run.outputId)
     )

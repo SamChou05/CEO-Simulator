@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events'
 import test from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
 import { Coordinator } from '../server/coordinator.mjs'
+import { peerKey } from '../server/peer-command.mjs'
 import { Store, makeProject, id } from '../server/store.mjs'
 
 const handoff = { kind: 'handoff', to: 'B', text: 'Contract ready', files: 'api.ts', remaining: 'Test' }
@@ -171,8 +172,9 @@ test('a retry keeps the original recipient after a rename and avoids resending t
   assert.deepEqual(f.starts, ['A', 'B', 'A'])
 })
 
-async function dedicatedQuestion(t, imported = false) {
+async function dedicatedQuestion(t, imported = false, askerName = 'A') {
   const f = fixture(t)
+  f.p.workers[0].name = askerName
   const task = await f.task()
   const [asker, specialist] = f.p.workers
   if (imported) specialist.imported = true
@@ -466,3 +468,97 @@ test('an independent delivery on the same worker never inherits another delivery
   assert.equal(f.p.messages.filter((m) => m.from === 'A').length, 1)
   assert.deepEqual(f.starts, ['A', 'B', 'A'])
 })
+
+async function rejectedReply(t, reason) {
+  const { f, task, asker, specialist, question, finish } = await dedicatedQuestion(t, false, 'Docs')
+  await finish(asker)
+  if (reason === 'rename') {
+    await f.act('editWorker', { id: 'A', name: 'Writer', role: 'Writer' })
+    await f.act('editWorker', { id: 'C', name: 'Docs', role: 'Writer' })
+  } else {
+    f.db.db.exec(`CREATE TEMP TRIGGER reject_reply BEFORE INSERT ON history
+      BEGIN SELECT RAISE(ABORT, 'answer write failed'); END`)
+  }
+  const answer = (to) =>
+    f.tool(
+      { kind: 'message', to, text: '/profile', replyTo: question.id },
+      'answer',
+      'relay_send',
+      specialist,
+    )
+  const failure = answer('Docs')
+  if (reason !== 'rename') f.db.db.exec('DROP TRIGGER reject_reply')
+  assert.equal(failure.success, false)
+  assert.match(
+    failure.contentItems[0].text,
+    reason === 'rename' ? /recipient changed/ : /answer write failed/,
+  )
+  assert.equal(question.state, 'received')
+  const [saved] = f.db.load()
+  assert.equal(saved.messages.length, 1)
+  assert.equal(saved.calls[peerKey(specialist, 'answer')], undefined)
+  assert.deepEqual(f.starts, ['A', 'B'])
+  specialist.run.output = 'I finished checking the documentation.'
+  return { f, task, question, specialist, answer, finish }
+}
+
+for (const reason of ['write', 'rename']) {
+  test('a rejected explicit reply cannot publish status prose after ' + reason, async (t) => {
+    const { f, question, specialist, finish, task } = await rejectedReply(t, reason)
+    await finish(specialist)
+    await flush()
+    const [saved] = f.db.load()
+    assert.equal(saved.messages.find((m) => m.id === question.id).result, undefined)
+    assert.equal(saved.messages[0].state, 'received')
+    assert.equal(saved.messages.length, 1)
+    assert.deepEqual(f.starts, ['A', 'B'])
+    const issue = saved.issues.find((i) => i.peerQuestion && !i.closed && i.message === question.id)
+    assert.ok(issue)
+    f.restart()
+    await flush()
+    assert.deepEqual(f.starts, ['A', 'B'])
+    const decision = { id: issue.id, answer: '/profile', key: id() }
+    await f.act('resolve', decision)
+    await f.act('resolve', decision)
+    const [reply, original] = f.p.messages
+    assert.deepEqual(
+      [reply.replyTo, reply.to, reply.resume, original.result],
+      [question.id, 'A', task, '/profile'],
+    )
+    await finish(f.p.workers[0])
+    f.restart()
+    await f.act('resolve', decision)
+    assert.equal(f.p.messages.length, 2)
+    assert.deepEqual(f.starts, ['A', 'B', 'A'])
+    assert.deepEqual(f.steers, [])
+  })
+
+  test('retry by exact recipient ID after rejected explicit reply · ' + reason, async (t) => {
+    const { f, question, specialist, answer, finish, task } = await rejectedReply(t, reason)
+    const unlinked = f.tool(
+      { kind: 'message', to: 'A', text: 'Another update' },
+      'other',
+      'relay_send',
+      specialist,
+    )
+    assert.equal(unlinked.success, false)
+    const receipt = answer('A')
+    assert.equal(receipt.success, true)
+    assert.deepEqual(answer('A'), receipt)
+    await finish(specialist)
+    await flush()
+    const [reply] = f.p.messages
+    assert.equal(JSON.parse(receipt.contentItems[0].text).message, reply.id)
+    assert.deepEqual(
+      [reply.replyTo, reply.to, reply.resume, question.result],
+      [question.id, 'A', task, '/profile'],
+    )
+    await finish(f.p.workers[0])
+    f.restart()
+    await flush()
+    assert.equal(f.p.messages.length, 2)
+    assert.deepEqual(f.starts, ['A', 'B', 'A'])
+    assert.deepEqual(f.steers, [])
+    assert.deepEqual(f.p.calls[peerKey(specialist, 'answer')].response, receipt)
+  })
+}

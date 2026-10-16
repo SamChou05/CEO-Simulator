@@ -119,8 +119,10 @@ test('Quick search keeps mixed account labels and navigation bound to the curren
   await selected.filter({ hasText: '#1' }).waitFor()
   await input.press('ArrowDown')
   await selected.filter({ hasText: '#2' }).waitFor()
+  // Observe the reordered snapshot itself, not the old matching label.
+  west.workers[0].role = 'Release reviewer'
   await publish([...projects].reverse(), [...accounts].reverse())
-  await selected.filter({ hasText: '#2' }).waitFor()
+  await selected.filter({ hasText: /west · Release reviewer.*#2/s }).waitFor()
   assert.ok(await dialog.getByRole('listbox').evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
   assert.ok(
     await selected
@@ -134,6 +136,48 @@ test('Quick search keeps mixed account labels and navigation bound to the curren
   await input.press('Enter')
   await page.getByText('Private reply for west', { exact: true }).waitFor()
   await page.keyboard.press('Escape')
+
+  // Dispatch input and keys within one browser task. Discrete updates can
+  // commit between events while the deferred filter is still pending.
+  const rapid = async (query, move = true) => {
+    await open()
+    await filter('Recent threads')
+    return input.evaluate(
+      async (el, { query, move }) => {
+        const send = (key) =>
+          el.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, query)
+        el.dispatchEvent(new InputEvent('input', { bubbles: true }))
+        await Promise.resolve()
+        if (move) send('ArrowDown')
+        await Promise.resolve()
+        const row = document.getElementById(el.getAttribute('aria-activedescendant')).innerText
+        send('Enter')
+        return row
+      },
+      { query, move },
+    )
+  }
+  const opened = async (id) => {
+    await page.getByRole('dialog', { name: 'Thread with Morgan' }).waitFor()
+    assert.deepEqual(await page.getByText(/Private reply for/).allInnerTexts(), ['Private reply for ' + id])
+    await page.keyboard.press('Escape')
+  }
+  // West is now first. Both still match, so the highlighted east must win.
+  assert.match(await rapid('shared'), /east.*#1/s)
+  await opened('east')
+  // East is now first. The highlighted west is excluded by the new filter.
+  assert.match(await rapid('east'), /west.*#2/s)
+  await dialog.getByText(/Choose a result again/).waitFor()
+  await input.press('Enter')
+  assert.equal(await dialog.count(), 1)
+  assert.equal(await selected.count(), 0)
+  await input.press('ArrowDown')
+  await input.press('Enter')
+  await opened('east')
+  // Without a subsequent choice, fast Enter still uses the new query.
+  await rapid('west', false)
+  await opened('west')
 
   // The same project and worker ID can outlive a binding. Do not attribute
   // missing, conflicting or ambiguous profiles to an online Default.
@@ -149,9 +193,14 @@ test('Quick search keeps mixed account labels and navigation bound to the curren
   await publish()
   await dialog.getByText(/Choose a result again/).waitFor()
   assert.equal(await selected.count(), 0)
+  // A key held through a binding recovery is not a new confirmation.
+  await page.keyboard.down('Enter')
   worker.accountId = 'work'
   await publish()
   await selected.filter({ hasText: 'Studio' }).waitFor()
+  await page.keyboard.down('Enter')
+  await page.keyboard.up('Enter')
+  assert.equal(await dialog.count(), 1)
   for (const [fields, list] of [
     [{ accountId: 'missing' }, accounts],
     [{ accountId: null }, accounts],

@@ -58,6 +58,7 @@ export async function handleCodexRequest(c, { method, id: request, params: q }) 
       return respond(toolResult('Only relay_team is available during planning.', false))
   }
   if (method === 'item/tool/call') {
+    if (q.tool === 'relay_send') c.questionTurns.explicitReply(w.run, q.arguments?.replyTo)
     if (q.tool === 'relay_team') return requestContext(c, p, w, q, request)
     if (typeof q.callId !== 'string' || !q.callId.trim())
       return respond(toolResult('Missing tool call ID.', false))
