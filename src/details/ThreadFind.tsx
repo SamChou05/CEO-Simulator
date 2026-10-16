@@ -51,7 +51,17 @@ function show(body: HTMLElement, hit: Match, range: Range | undefined, jump: boo
   if (code) code.scrollLeft += rect.left - code.getBoundingClientRect().left - 16
 }
 
-function FindBar({ area, label, close }: { area: Body; label: string; close: () => void }) {
+function FindBar({
+  area,
+  label,
+  close,
+  pending,
+}: {
+  area: Body
+  label: string
+  close: () => void
+  pending: boolean
+}) {
   const { p, foreground } = usePanel()
   const field = useRef<HTMLInputElement>(null)
   const active = useRef<{ hit: Match; release: () => void } | null>(null)
@@ -65,7 +75,7 @@ function FindBar({ area, label, close }: { area: Body; label: string; close: () 
 
   function update(step = 0, fresh = false) {
     const body = area.current
-    if (!body) return
+    if (pending || !body) return
     const query = field.current?.value || ''
     const hits = matches(body, query)
     const anchor = hits.findIndex((v) => v.row === active.current?.hit.row)
@@ -99,7 +109,7 @@ function FindBar({ area, label, close }: { area: Body; label: string; close: () 
   useLayoutEffect(() => {
     if (foreground !== false) update()
     else if (active.current) CSS.highlights?.delete('thread-find')
-  }, [p, foreground])
+  }, [p, foreground, pending])
   useLayoutEffect(() => () => clear(), [])
 
   return (
@@ -118,13 +128,13 @@ function FindBar({ area, label, close }: { area: Body; label: string; close: () 
         }}
       />
       <span className="rd-muted" role="status" title="Matching items">
-        {count ?? 'No matches'}
+        {pending ? 'Loading…' : (count ?? 'No matches')}
       </span>
       <button
         className="rd-icon"
         title="Previous match (Shift + Enter)"
         aria-label="Previous match"
-        disabled={!count}
+        disabled={pending || !count}
         onClick={() => update(-1)}
       >
         <ChevronUp size={16} />
@@ -133,7 +143,7 @@ function FindBar({ area, label, close }: { area: Body; label: string; close: () 
         className="rd-icon"
         title="Next match (Enter)"
         aria-label="Next match"
-        disabled={!count}
+        disabled={pending || !count}
         onClick={() => update(1)}
       >
         <ChevronDown size={16} />
@@ -233,6 +243,7 @@ export function useThreadFind(
         <Search size={17} />
       </button>
     ),
-    bar: active && <FindBar area={area} label={label} close={close} />,
+    bar: (pending: boolean) =>
+      active && <FindBar area={area} label={label} close={close} pending={pending} />,
   }
 }

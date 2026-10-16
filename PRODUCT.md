@@ -61,6 +61,15 @@ The [Team Map trial](test/map-pair-history.mjs) uses two synthetic agents and 50
 
 These are local medians across three pages with three refreshes per page. Opening measures keydown through layout in the next animation frame. Refresh includes cloning the project, adding an unrelated event, rendering and layout. The trial checks keyboard routes and accessible labels. Screen reader use and live traffic remain untested. Open exchanges and manually expanded history still increase the number of rows.
 
+To measure a long worker conversation, run `node --test test/thread-history.mjs`. The [offline Chromium trial](test/thread-history.mjs) opens Chat from Quick search, types a draft with and without project updates, finds an old message and checks the receipt, return position and draft. Three fresh pages per size use a production build with 2% peer messages. Timings are local medians in milliseconds through layout. They exclude display paint and live inference.
+
+| 5,000 chat entries | Rows on open | Open | Key during update | Focus Find | First older match |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| All entries mounted | 5,000 | 1,806 | 1,012 | 519 | 820 |
+| Recent entries first | 60 | 321 | 15 | 2 | 1,011 |
+
+Find now takes input immediately and expands older pages on demand to search rendered Markdown. In this run the first match took about 190 ms longer from the shortcut, including the query inserted on focus. The [browser checks](test/thread-window-browser.test.mjs) also cover cancelling before history finishes loading.
+
 The [paired export trial](test/context-reuse.integration.mjs) uses identical operands and acceptance checks. In one run, B sent a question while acknowledging a separate finding and C answered in a dedicated turn. This took five tool calls and four follow-up requests. The explicit path took six calls and six follow-ups. Total serialized requests fell from 496,228 to 398,247 bytes. Both scripts verified the saved policy, direct reply, one developer decision, receipt links and final page counts. Each charged four Relay turns. The scripts choose the behavior. Live model judgment remains unverified.
 
 Before shortening the coordination instructions, the capacity trial also ran the same first assignment in a fresh direct Codex thread with the same checkout, model, reasoning and CLI policies. Serialized input took 14,928 UTF-8 bytes with Relay and 11,052 directly. Tool definitions took an additional 11,858 and 5,710 bytes respectively. Across all ten Relay turns, the developer context accounted for 27,832 of 146,322 input bytes. Scripted usage counters cannot estimate real tokens, prompt caching or cost.

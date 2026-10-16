@@ -1,0 +1,446 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { build } from 'esbuild'
+import { chromium } from 'playwright'
+
+async function thread(t) {
+  const browser = await chromium.launch().catch((error) => {
+    if (!error.message.includes("Executable doesn't exist")) throw error
+    t.skip('Install Playwright Chromium for thread history tests')
+  })
+  if (!browser) return
+  t.after(() => browser.close())
+  const page = await browser.newPage({ offline: true, viewport: { width: 320, height: 600 } })
+  const errors = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  const { outputFiles } = await build({
+    bundle: true,
+    jsx: 'automatic',
+    write: false,
+    outdir: 'memory',
+    define: { 'process.env.NODE_ENV': '"production"' },
+    stdin: {
+      resolveDir: fileURLToPath(new URL('..', import.meta.url)),
+      loader: 'tsx',
+      contents: `
+      import {createRoot} from 'react-dom/client'
+      import {flushSync} from 'react-dom'
+      import {Details} from './src/Details'
+      import {useReplyTracking} from './src/office/unread'
+      import './src/style.css'
+      import './src/workspace.css'
+      import './src/themes.css'
+      const root=createRoot(document.querySelector('.modal'))
+      const w={id:'a',codex:'thread',name:'June',role:'Engineer',skin:1,chat:[]}
+      const p={id:'cart',cwd:'/fixture',name:'Cart',workers:[w],messages:[],events:[],notes:[],issues:[],tasks:[]}
+      window.calls=[]
+      const log=(v)=>window.calls.push(v)
+      function App({project,panel,foreground}) {
+        useReplyTracking([project])
+        return <Details p={project} panel={panel} foreground={foreground} open={log} close={log} act={log}/>
+      }
+      const row=i=>({id:'r'+i,role:i%2?'user':'agent',at:i,completedReply:!(i%2),
+        text:i===2?'Ancient **blue** reply':'Step '+i+' — review the **subtotal** and delivery details.'})
+      window.project=p
+      let panel
+      window.paint=(foreground=true)=>flushSync(()=>root.render(<App project={structuredClone(p)} panel={panel} foreground={foreground}/>))
+      window.load=(count,options={})=>{
+        panel={kind:'thread',id:'a',...options}
+        w.chat=Array.from({length:count},(_,i)=>row(i))
+        const start=performance.now()
+        window.paint()
+        document.querySelector('.rd-body').scrollHeight
+        return performance.now()-start
+      }
+      window.append=(foreground=true)=>{
+        const reply=row(w.chat.length)
+        w.chat.push(reply)
+        p.events.unshift({worker:'a',kind:'reply',id:'e'+reply.at,at:reply.at,ref:reply.id})
+        window.paint(foreground)
+      }
+    `,
+    },
+  })
+  await page.route('**/*', (r) =>
+    r.fulfill({
+      contentType: 'text/html',
+      body: '<!doctype html><div class="shade drawer panel-thread"><div role="dialog" class="modal"></div></div>',
+    }),
+  )
+  await page.goto('https://relay.invalid/')
+  const output = (ext) => outputFiles.find((f) => f.path.endsWith(ext)).text
+  await page.addStyleTag({ content: output('.css') })
+  await page.addScriptTag({ content: output('.js') })
+  t.after(() => assert.deepEqual(errors, []))
+  const body = page.locator('.rd-body')
+  const composer = page.getByLabel('Message June')
+  const rows = body.locator('.rd-chat')
+  const settle = () =>
+    page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  const unread = () =>
+    page.evaluate(() => JSON.parse(localStorage.getItem('relay:reply:v1:["cart","a"]')).unread)
+  return { page, body, composer, rows, settle, unread }
+}
+
+test('a long Chat opens at the latest reply and typing keeps the rendered history bounded', async (t) => {
+  const ui = await thread(t)
+  if (!ui) return
+  const { page, body, composer, rows } = ui
+  const elapsed = await page.evaluate(() => window.load(5000))
+  const count = await rows.count()
+  await composer.focus()
+  const typing = await composer.evaluate((el) => {
+    const start = performance.now()
+    for (const key of 'draft') document.execCommand('insertText', false, key)
+    document.querySelector('.rd-body').scrollHeight
+    return performance.now() - start
+  })
+  t.diagnostic(
+    `5000 items, ${count} rendered, open ${elapsed.toFixed(1)} ms, five insertions ${typing.toFixed(1)} ms`,
+  )
+  assert.equal(await composer.inputValue(), 'draft')
+  assert.ok(count > 0 && count <= 100)
+  assert.equal(await rows.count(), count)
+  assert.match(await rows.last().innerText(), /Step 4999/)
+  assert.ok(await body.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight < 2))
+})
+
+test('keyboard paging, fresh snapshots and Find keep the scrollback anchor and draft', async (t) => {
+  const ui = await thread(t)
+  if (!ui) return
+  const { page, body, composer, rows, settle, unread } = ui
+  await page.evaluate(() => window.load(240))
+  await composer.fill('Working draft')
+  await composer.evaluate((el) => el.setSelectionRange(2, 7))
+  const older = page.getByRole('button', { name: /Show older messages/ })
+  await older.focus()
+  await settle()
+  const label = await rows.first().locator('.rd-md, .rd-chat-user').innerText()
+  const original = body.getByText(label, { exact: true })
+  const position = () =>
+    original.evaluate(
+      (el) => el.getBoundingClientRect().top - el.closest('.rd-body').getBoundingClientRect().top,
+    )
+  const start = await position()
+  const count = await rows.count()
+  await older.press('Enter')
+  await settle()
+  assert.ok((await rows.count()) > count)
+  assert.ok(await original.evaluate((el) => document.activeElement === el.closest('.rd-chat')))
+  assert.ok(Math.abs((await position()) - start) < 2)
+  assert.ok(await body.evaluate((el) => el.scrollWidth <= el.clientWidth))
+  await page.evaluate(() => window.append(false))
+  await page.evaluate(() => window.paint())
+  await settle()
+  assert.ok(Math.abs((await position()) - start) < 2)
+  assert.equal(await unread(), true)
+
+  await composer.press('ControlOrMeta+f')
+  const search = page.getByRole('textbox', { name: 'Find in chat' })
+  await search.fill('Ancient blue reply')
+  assert.equal(await page.locator('.rd-find-hit strong').innerText(), 'blue')
+  await page.evaluate(() => window.paint())
+  assert.equal(await page.locator('.rd-find-hit strong').innerText(), 'blue')
+  await search.press('Escape')
+  await settle()
+  assert.equal(await composer.inputValue(), 'Working draft')
+  assert.deepEqual(
+    await composer.evaluate((el) => [document.activeElement === el, el.selectionStart, el.selectionEnd]),
+    [true, 2, 7],
+  )
+  assert.ok(Math.abs((await position()) - start) < 2)
+  assert.equal(await unread(), true)
+  assert.equal(await body.getByText('Ancient blue reply').count(), 0)
+  await body.evaluate((el) => (el.scrollTop = el.scrollHeight))
+  await settle()
+  assert.equal(await unread(), false)
+  await page.getByRole('button', { name: 'Find in chat' }).click()
+  await search.fill('Ancient blue reply')
+  await page.getByRole('button', { name: 'Close find' }).click()
+  await settle()
+  assert.ok(await body.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight < 2))
+  assert.deepEqual(await page.evaluate(() => window.calls), [])
+})
+
+test('a verified early fork reveals its exact reply without loading the entire gap', async (t) => {
+  const ui = await thread(t)
+  if (!ui) return
+  const { page, rows, composer, settle } = ui
+  const text = 'Ancient **blue** reply'
+  const digest = createHash('sha256').update(JSON.stringify(text)).digest('hex')
+  await page.evaluate(
+    (digest) =>
+      window.load(5000, { source: 'r2', forkOrigin: { worker: 'a', turn: 't', item: 'r2', at: 10, digest } }),
+    digest,
+  )
+  const highlighted = page.locator('.rd-chat.rd-highlight')
+  await highlighted.waitFor()
+  assert.equal(await highlighted.locator('strong').innerText(), 'blue')
+  assert.ok(
+    await highlighted.evaluate((el) => {
+      const box = el.closest('.rd-body').getBoundingClientRect()
+      const top = el.getBoundingClientRect().top
+      return top >= box.top - 1 && top < box.bottom
+    }),
+  )
+  const initial = await rows.count()
+  assert.ok(initial < 200)
+  const later = page.getByRole('button', { name: /Show later messages/ })
+  await later.focus()
+  await settle()
+  const gap = await later.evaluate((el) => el.getBoundingClientRect().top)
+  await later.press('Enter')
+  await settle()
+  assert.ok((await rows.count()) > initial)
+  const inserted = await page.evaluate(() => document.activeElement.getBoundingClientRect().top)
+  assert.ok(Math.abs(inserted - gap) < 2)
+  assert.ok(await page.evaluate(() => document.activeElement.matches('.rd-chat')))
+  await composer.fill('Keep this')
+  await highlighted.getByTitle('Quote reply').click()
+  await settle()
+  assert.equal(await composer.inputValue(), 'Keep this\n\n> June wrote\n> ' + text + '\n\n')
+  assert.ok(await composer.evaluate((el) => document.activeElement === el))
+  await highlighted.getByRole('button', { name: 'New task from reply' }).click()
+  await page.waitForFunction(() => window.calls.length)
+  const [task] = await page.evaluate(() => window.calls)
+  assert.equal(task.kind, 'task')
+  assert.equal(task.contextDraft, text)
+  assert.equal(task.replySource.item, 'r2')
+  assert.equal(task.replySource.digest, digest)
+})
+
+test('closing Find keeps an old bookmark draft alive and short threads need no pagination', async (t) => {
+  const ui = await thread(t)
+  if (!ui) return
+  const { page, composer, rows } = ui
+  const older = page.getByRole('button', { name: /Show older messages/ })
+  await page.evaluate(() => window.load(12))
+  assert.equal(await rows.count(), 12)
+  assert.equal(await older.count(), 0)
+  await page.evaluate(() => window.load(220))
+  assert.equal(await older.count(), 1)
+  await composer.press('ControlOrMeta+f')
+  await page.getByRole('textbox', { name: 'Find in chat' }).fill('ancient blue')
+  await page.locator('.rd-find-hit').getByTitle('Save to project brief').click()
+  const editor = page.getByRole('textbox', { name: 'Save to project brief' })
+  await editor.fill('Unsent finding')
+  await page.getByRole('button', { name: 'Close find' }).click()
+  assert.equal(await editor.inputValue(), 'Unsent finding')
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  assert.equal(await older.count(), 1)
+  assert.deepEqual(await page.evaluate(() => window.calls), [])
+})
+
+test('a growing tail stays bounded and keeps readers, focused actions and inline drafts mounted', async (t) => {
+  const ui = await thread(t)
+  if (!ui) return
+  const { page, rows, body, composer, settle } = ui
+  const load = async (n) => {
+    await page.evaluate((n) => window.load(n), n)
+    await settle()
+  }
+  await load(0)
+  for (const n of [60, 120, 500, 1000]) {
+    await load(n)
+    assert.ok((await rows.count()) < 120)
+    assert.match(await rows.last().innerText(), new RegExp('Step ' + (n - 1)))
+    assert.ok(await body.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight < 2))
+  }
+  const first = rows.first()
+  const focused = rows.filter({ hasText: 'Step 999 —' }).getByTitle('Quote reply')
+  await focused.focus()
+  const top = await focused.evaluate((el) => el.getBoundingClientRect().top)
+  await load(1080)
+  assert.ok(await focused.evaluate((el) => el === document.activeElement))
+  assert.ok(Math.abs((await focused.evaluate((el) => el.getBoundingClientRect().top)) - top) < 2)
+  await composer.focus()
+  await body.evaluate((el) => (el.scrollTop = el.scrollHeight))
+  await settle()
+  assert.ok((await rows.count()) < 120)
+  await body.evaluate((el) => (el.scrollTop = 160))
+  await settle()
+  const before = await first.innerText()
+  await load(1200)
+  assert.equal(await first.innerText(), before)
+  assert.equal(await body.evaluate((el) => el.scrollTop), 160)
+  await first.getByTitle('Save to project brief').click()
+  const note = page.getByRole('textbox', { name: 'Save to project brief' })
+  await note.fill('Keep pending')
+  await composer.focus()
+  await body.evaluate((el) => (el.scrollTop = el.scrollHeight))
+  await settle()
+  await load(1300)
+  assert.equal(await note.inputValue(), 'Keep pending')
+})
+
+test('a late source becomes visible once and duplicate IDs cannot expand history or link peer receipts', async (t) => {
+  const ui = await thread(t)
+  if (!ui) return
+  const { page, rows, body, settle } = ui
+  await page.evaluate(() => window.load(0, { source: 'r2' }))
+  await page.evaluate(() => window.load(300, { source: 'r2' }))
+  await settle()
+  const highlighted = body.locator('.rd-highlight')
+  assert.ok(
+    await highlighted.evaluate((el) => {
+      const view = el.closest('.rd-body').getBoundingClientRect()
+      return el.getBoundingClientRect().top >= view.top - 1 && el.getBoundingClientRect().top < view.bottom
+    }),
+  )
+  await body.evaluate((el) => (el.scrollTop = 500))
+  await settle()
+  await page.evaluate(() => window.paint(false))
+  await page.evaluate(() => window.paint())
+  assert.equal(await body.evaluate((el) => el.scrollTop), 500)
+
+  await page.evaluate(() => {
+    window.load(1000, { source: 'r4' })
+    const p = window.project
+    p.workers[0].chat[1].id = 'r940'
+    const duplicate = {
+      id: 'dup',
+      from: 'a',
+      to: 'b',
+      kind: 'message',
+      state: 'acted',
+      at: 1001,
+      text: 'ambiguous peer',
+    }
+    p.messages = [
+      duplicate,
+      { ...duplicate, to: 'c' },
+      { ...duplicate, id: 'foreign' },
+      { ...duplicate, id: 'foreign', from: 'd' },
+      { ...duplicate, id: 'safe', text: 'exact peer' },
+    ]
+    window.paint()
+  })
+  assert.ok((await rows.count()) <= 120)
+  assert.equal(await body.locator('.rd-outgoing').count(), 1)
+  await page.evaluate(() => {
+    window.project.messages.at(-1).at = 3
+    window.load(1000, { source: 'safe' })
+  })
+  await settle()
+  const exact = body.getByText('exact peer')
+  assert.ok(
+    await exact.evaluate((el) => {
+      const body = el.closest('.rd-body').getBoundingClientRect()
+      const top = el.getBoundingClientRect().top
+      return top >= body.top - 1 && top < body.bottom
+    }),
+  )
+  await exact.click()
+  assert.deepEqual(await page.evaluate(() => window.calls), [{ kind: 'message', id: 'safe' }])
+})
+
+test('Find accepts early input, survives snapshots and can cancel before history mounts', async (t) => {
+  const ui = await thread(t)
+  if (!ui) return
+  const { page, composer, body, rows, settle } = ui
+  await page.evaluate(() => window.load(500))
+  await composer.fill('Unsent')
+  await body.evaluate((el) => (el.scrollTop = 640))
+  await settle()
+  const top = () => body.evaluate((el) => el.scrollTop)
+  const original = await top()
+  const visible = await rows.count()
+  const search = page.getByRole('textbox', { name: 'Find in chat' })
+  const status = page.locator('.rd-find [role=status]')
+
+  // Interact in the first commit, before React can finish the deferred render.
+  async function start(cancel) {
+    await page.evaluate((cancel) => {
+      window.early = new Promise((resolve) => {
+        document.addEventListener('focusin', function ready({ target }) {
+          if (!target.matches('.rd-find input')) return
+          document.removeEventListener('focusin', ready)
+          queueMicrotask(() => {
+            document.execCommand('insertText', false, 'review the subtotal')
+            window.paint()
+            const state = {
+              rows: document.querySelectorAll('.rd-chat').length,
+              status: document.querySelector('.rd-find [role=status]').textContent,
+              focused: document.activeElement === target,
+              disabled: document.querySelector('[aria-label="Next match"]').disabled,
+            }
+            if (cancel)
+              target.dispatchEvent(
+                new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+              )
+            resolve(state)
+          })
+        })
+      })
+    }, cancel)
+    await composer.press('ControlOrMeta+f')
+    assert.deepEqual(await page.evaluate(() => window.early), {
+      rows: visible,
+      status: 'Loading…',
+      focused: true,
+      disabled: true,
+    })
+  }
+  await start(true)
+  await settle()
+  assert.equal(await search.count(), 0)
+  assert.equal(await rows.count(), visible)
+  assert.equal(await top(), original)
+  assert.ok(await composer.evaluate((el) => el === document.activeElement))
+
+  await start(false)
+  await status.filter({ hasText: /^1 of 249$/ }).waitFor({ timeout: 4000 })
+  assert.equal(await search.inputValue(), 'review the subtotal')
+  assert.ok(await search.evaluate((el) => el === document.activeElement))
+  await search.press('Enter')
+  assert.equal(await status.innerText(), '2 of 249')
+  await page.evaluate(() => window.append())
+  assert.equal(await status.innerText(), '2 of 250')
+  assert.ok(await search.evaluate((el) => el === document.activeElement))
+  await search.press('Shift+Enter')
+  assert.equal(await status.innerText(), '1 of 250')
+  await search.press('Escape')
+  await settle()
+  assert.equal(await top(), original)
+  assert.equal(await composer.inputValue(), 'Unsent')
+  assert.deepEqual(await page.evaluate(() => window.calls), [])
+})
+
+test('returning to the bottom after repeated paging follows new arrivals again', async (t) => {
+  const ui = await thread(t)
+  if (!ui) return
+  const { page, body, rows, settle } = ui
+  await page.evaluate(() => window.load(500))
+  const older = page.getByRole('button', { name: /Show older messages/ })
+  const initial = await rows.count()
+  for (let i = 1; i <= 3; i++) {
+    await older.focus()
+    await settle()
+    await older.press('Enter')
+    await settle()
+    assert.equal(await rows.count(), initial * (i + 1))
+  }
+  const anchor = () => body.evaluate((el) => [el.scrollTop, document.activeElement.textContent])
+  const before = await anchor()
+  await page.evaluate(() => window.append(false))
+  await page.evaluate(() => window.paint())
+  await settle()
+  assert.deepEqual(await anchor(), before)
+
+  await body.evaluate((el) => (el.scrollTop = el.scrollHeight))
+  await settle()
+  await page.evaluate(() => window.append())
+  await settle()
+  assert.ok(await body.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight < 2))
+  await page.evaluate(() => window.load(1000))
+  await settle()
+  assert.ok((await rows.count()) < initial * 2)
+  assert.match(await rows.last().innerText(), /Step 999/)
+  await page.keyboard.press('ControlOrMeta+f')
+  assert.equal(await page.getByRole('textbox', { name: 'Find in chat' }).count(), 1)
+  await page.keyboard.press('Escape')
+  await settle()
+  assert.ok((await rows.count()) < initial * 2)
+})

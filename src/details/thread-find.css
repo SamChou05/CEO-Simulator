@@ -27,3 +27,10 @@
   background: #ffda76;
   color: #3a2900;
 }
+
+/* Skip layout only for offscreen action headers. Variable-height replies
+   must keep their real height for Find to scroll to the selected range. */
+.rd-find-expanded > .rd-chat:not(.rd-find-hit) > .rd-inline:first-child:not(:focus-within) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 24px;
+}

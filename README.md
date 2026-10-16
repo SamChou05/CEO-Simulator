@@ -372,7 +372,11 @@ Press **Cmd/Ctrl+K** without typing a search to see up to three recent or active
 
 Use the arrow keys to choose a result and press Enter to open it. If a filter or account change removes your selection, choose again. Quick search keeps the selection tied to the original thread even when another result moves to the top.
 
-For a longer conversation, open **Find in chat** or **Find in activity** in an agent’s thread. **Cmd/Ctrl+F** focuses the search unless you assigned the shortcut elsewhere. Enter and Shift+Enter move between matching loaded entries. Escape returns to your previous position. Activity searches the recent event details Relay has loaded, including collapsed command output.
+**Chat** opens at the latest 60 entries in a long conversation. Choose **Show older messages** to read back. Following a link to an early reply opens its surrounding messages and keeps the latest replies available. Use **Show later messages** to read across the gap.
+
+Use **Find in chat** to search the full conversation Relay has loaded, including older pages. **Cmd/Ctrl+F** focuses the search unless you assigned the shortcut elsewhere. You can start typing while the history loads. Once the matches appear, Enter and Shift+Enter move between them. Escape returns to your previous position. **Find in activity** searches the recent event details Relay has loaded, including collapsed command output.
+
+On the thread’s **Messages** tab, **Jump to pending** brings you to an outstanding exchange even if newer updates have filled the first page. Press Enter to inspect the receipt. Use **Show more messages** for older history.
 
 To organize multiple checkouts, set a **Project group** under **Settings → Project**. Enter a name or pick one you already use. Pinned projects stay above groups. Fold a group to see its project count and open issues, or search for its name with **Cmd/Ctrl+K**. Clear the group field to remove a project. Saving only display changes leaves agent defaults untouched. If another tab changed those defaults, **Reload defaults** preserves the unsaved group, label and color.
 
