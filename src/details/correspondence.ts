@@ -106,7 +106,7 @@ export function correspondence(p: Project, task: Task, lookup = messageLinks(p))
         const status =
           message.kind === 'question' && deliveryState(message) === 'acted'
             ? 'Answered'
-            : deliveryLabel(message, message === links.reply ? links.replyHold : links.hold)
+            : deliveryLabel(message, message === links.reply ? links.replyHold : links.hold, links.inbox)
         return {
           message,
           from: message.createdByUser && message.from ? 'You for ' + from : from,

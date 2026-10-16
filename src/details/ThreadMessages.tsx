@@ -53,11 +53,12 @@ class ReceiptAnchor extends Component<{ active: RefObject<HTMLButtonElement | nu
 
 type Props = {
   rows: Message[]
+  escalations: ReadonlySet<Message>
   peers: ReturnType<typeof peerLabels>
   hold: ReturnType<typeof deliveryHolds>
 }
 
-export const ThreadMessages = memo(function ThreadMessages({ rows, peers, hold }: Props) {
+export const ThreadMessages = memo(function ThreadMessages({ rows, peers, hold, escalations }: Props) {
   const { open, foreground } = usePanel()
   const { positions, pending } = useMemo(() => history(rows), [rows])
   const [page, show] = useState<{ limit: number; reveal?: string }>({ limit: pageSize })
@@ -144,7 +145,7 @@ export const ThreadMessages = memo(function ThreadMessages({ rows, peers, hold }
             </span>
             <span className="rd-copy">{m.text}</span>
             <span className="rd-muted">
-              {kinds[m.kind]} · {deliveryLabel(m, hold(m))} · {date(m.at)}
+              {kinds[m.kind]} · {deliveryLabel(m, hold(m), escalations.has(m))} · {date(m.at)}
             </span>
           </div>
           <ChevronRight size={14} />

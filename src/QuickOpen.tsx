@@ -1,3 +1,4 @@
+import { peerLabels } from './peerLabels'
 import { agentLabel, agentLabels } from './agentLabel'
 import { useState, useRef, useLayoutEffect, useDeferredValue, useMemo } from 'react'
 import {
@@ -332,6 +333,7 @@ function search(
       })
     if (section === 'All' || section === 'Messages') {
       const lookup = messageLinks(p)
+      const participants = peerLabels(p.workers)
       for (const m of p.messages) {
         const links = lookup(m)
         if (!links) continue
@@ -343,7 +345,7 @@ function search(
           detail: [
             deliveryLabel(m, links.hold),
             project,
-            label(p, m.from) + ' → ' + label(p, m.to),
+            participants.sender(m) + ' → ' + participants.name(m.to),
             messageCaption(m, links),
           ].join(' · '),
           context: hit?.label ? hit.preview : undefined,

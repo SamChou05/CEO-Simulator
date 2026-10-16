@@ -50,7 +50,7 @@ import { inboxAnswerScope, useInboxAnswerDraft } from './useInboxAnswerDraft'
 import { reviewContext, useReviewDraft } from './useReviewDraft'
 
 export function IssueDetail({ i }: { i: Issue }) {
-  const { p, foreground } = usePanel()
+  const { p, foreground, snapshot } = usePanel()
   // The issue frame survives an incoming receipt, but the keyed feedback
   // editor does not. Never borrow a receipt from a covered or reopened frame.
   const accepted = useRef<Issue | undefined>(undefined)
@@ -67,7 +67,7 @@ export function IssueDetail({ i }: { i: Issue }) {
       accepted.current = undefined
     }
   }, [foreground, i, p])
-  const scope = useMemo(() => inboxAnswerScope(p, i), [p, i])
+  const scope = useMemo(() => inboxAnswerScope(p, i, snapshot?.projects), [p, i, snapshot?.projects])
   const peer = useMemo(() => peerQuestion(p, i), [p, i])
   if (peer === null)
     return (

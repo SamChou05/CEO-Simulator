@@ -394,7 +394,7 @@ If an agent starts a turn just to answer a teammate’s question, Relay can forw
 
 If a linked reply fails to save or the recipient changes, the agent can retry using the original recipient’s ID. Relay won’t substitute the agent’s final status update for that reply.
 
-If the turn ends without a linked answer, open **Inbox**. On the Map, expand the connection and look for **Answer in Inbox** beside the received question. Check who asked, who received the question and which assignment is waiting. You have two ways to reply on the specialist’s behalf.
+If the turn ends without a linked answer, open **Inbox**. Search for **Answer in Inbox** in **Messages** or **Quick search** to find the exchange. The same cue appears on the Map’s expanded connection, in the worker’s thread and in the mission conversation. A question marked **Received** can still be waiting for the specialist. Check who asked, who received the question and which assignment is waiting. You have two ways to reply on the specialist’s behalf.
 
 - Use **Send answer** in Inbox to save the answer as a shared decision in the project brief.
 - Choose **Review message** and then **Answer question** to reply without adding a decision to the brief.
@@ -436,6 +436,8 @@ Open a result review to see the report and feedback controls beside the downstre
 For ordinary result reviews, **Request changes** keeps eligible unsent feedback in this tab for up to 30 minutes after editing. Resolution or a change in assignment, recipient or result clears the saved copy. Reloading the page clears these drafts.
 
 If the agent’s role or assignment changes while you answer an ordinary Inbox question, the editor clears. When the original request is still open, **Review outdated draft** lets you copy the old answer for up to five minutes in this tab. Permissions and sensitive requests are excluded.
+
+When you leave an open peer question in **Inbox** to check another task, you can return to the same question in this tab. Relay keeps up to 20 eligible Inbox drafts in memory for 30 minutes after editing. A peer draft stays with the reviewed assignment and both agents. The message receipt has its own editor. Reloading, resolving the question or changing the exchange clears the saved draft.
 
 ## Git review and isolation
 

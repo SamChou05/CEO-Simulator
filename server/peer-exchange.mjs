@@ -46,6 +46,13 @@ export function matchesPeerIssue(issue, q, task) {
   )
 }
 
+// The specialist can already be working on something else. Neither endpoint's
+// current turn, queue, private instructions or chat defines this exchange.
+/** @param {import('../src/types').Worker} w */
+export function peerEndpoint(w) {
+  return [w.id, w.name, w.role, w.lead, w.profileRevision, w.provider, w.accountId, w.codex, w.cwd, w.branch]
+}
+
 // Both the receipt and the Inbox must resolve the same exchange before
 // accepting an answer. Never infer either participant from a display name.
 /** @param {import('../src/types').Project} p @param {string | undefined} messageId */

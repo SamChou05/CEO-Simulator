@@ -105,7 +105,7 @@ export function missionConversation(p: MissionProject, run: string) {
             : m.kind === 'question'
               ? 'Question'
               : 'Message',
-      receipt: deliveryLabel(m, pair.hold) + (pair.paused ? ' · Queue paused' : ''),
+      receipt: deliveryLabel(m, pair.hold, pair.inbox) + (pair.paused ? ' · Queue paused' : ''),
     }
     if (m.missionQuestion && !m.dismissed && !m.failed && m.state === 'acted') entry.receipt = 'Answered'
     // Keep open exchanges in the short view, including a received question

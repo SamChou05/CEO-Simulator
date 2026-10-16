@@ -55,7 +55,7 @@ function snapshot() {
   return { projects: [p], online: true, signedIn: true, accounts: [home, office] }
 }
 
-test('Inbox follows a received peer question through renames, account changes and reload', async (t) => {
+async function workspace(t, state) {
   let browser
   try {
     browser = await chromium.launch()
@@ -64,9 +64,6 @@ test('Inbox follows a received peer question through renames, account changes an
     return t.skip('Install Playwright Chromium')
   }
   t.after(() => browser.close())
-  const state = snapshot()
-  const [p] = state.projects
-  p.workers[0].queuePaused = true
   const app = await workspaceBundle({ production: true })
   const page = await browser.newPage({ offline: true, viewport: { width: 1180, height: 760 } })
   page.setDefaultTimeout(4500)
@@ -95,6 +92,18 @@ test('Inbox follows a received peer question through renames, account changes an
     }
   }, state)
   const publish = () => page.evaluate((s) => window.publish(s), state)
+  t.after(() => assert.deepEqual(errors, []))
+  await page.goto('https://relay.invalid/')
+  return { page, publish }
+}
+
+test('Inbox follows a received peer question through renames, account changes and reload', async (t) => {
+  const state = snapshot()
+  const [p] = state.projects
+  p.workers[0].queuePaused = true
+  const ui = await workspace(t, state)
+  if (!ui) return
+  const { page, publish } = ui
   const modal = page.getByRole('dialog')
   const button = (name) => modal.getByRole('button', { name, exact: true })
   const team = modal.getByRole('group', { name: 'Peer question' })
@@ -120,7 +129,6 @@ test('Inbox follows a received peer question through renames, account changes an
       /PRIVATE FINAL|Original instructions|Research ended|Different request/,
     )
   }
-  await page.goto('https://relay.invalid/')
   await review()
   await modal.getByRole('button', { name: /Wire profile route/ }).press('Enter')
   await modal.getByRole('heading', { name: 'Wire profile route' }).waitFor()
@@ -161,7 +169,6 @@ test('Inbox follows a received peer question through renames, account changes an
   assert.equal(await button('Review message').count(), 0)
   assert.equal(await button('Send answer').count(), 0)
   assert.equal(await button('Send and resume').count(), 0)
-  assert.deepEqual(errors, [])
 })
 
 test('a drafted escalated answer is bound to the reviewed issue and requesting assignment', async (t) => {
@@ -263,3 +270,78 @@ test('a drafted escalated answer is bound to the reviewed issue and requesting a
   )
   assert.deepEqual(errors, [])
 })
+
+for (const quick of [false, true]) {
+  test(
+    (quick ? 'Quick search' : 'Messages') + ' finds only a received peer question awaiting an Inbox answer',
+    async (t) => {
+      const state = snapshot()
+      const [p] = state.projects
+      const [other, q] = p.messages
+      other.receivedAt = 8
+      other.attempt = 'separate'
+      const [issue] = p.issues
+      const cue = 'Answer in Inbox'
+      const ui = await workspace(t, state)
+      if (!ui) return
+      const { page, publish } = ui
+      await page.locator('header h1').waitFor()
+      const dialog = page.getByRole('dialog', { name: 'Quick search' })
+      const rows = quick ? dialog.getByRole('option') : page.locator('.records .record')
+      const search = quick ? dialog.getByRole('combobox') : page.locator('.work input[type=search]')
+      async function open() {
+        if (quick) {
+          await page.keyboard.press('Control+k')
+          await dialog.getByRole('button', { name: 'Messages', exact: true }).click()
+        } else
+          await page
+            .locator('nav')
+            .getByRole('button', { name: /^Messages/ })
+            .click()
+      }
+      await open()
+      const row = rows.filter({ hasText: q.text })
+      assert.match(await row.innerText(), /Received/)
+      assert.doesNotMatch(await rows.filter({ hasText: other.text }).innerText(), /Answer in Inbox/)
+      assert.ok(
+        (await row.innerText()).includes(cue),
+        'Missing Answer in Inbox on ' + (await row.innerText()),
+      )
+      await search.fill(cue)
+      await rows.filter({ hasText: other.text }).waitFor({ state: 'detached' })
+      assert.equal(await rows.count(), 1)
+      assert.match(await row.innerText(), /Received/)
+      assert.match(await row.innerText(), /API Writer · asker.*API +Writer · expert/s)
+      await row.click()
+      const receipt = page.getByRole('dialog')
+      await receipt.getByText(q.text, { exact: true }).first().waitFor()
+      await receipt.getByRole('button', { name: /Review question/ }).waitFor()
+      await page.keyboard.press('Escape')
+      await receipt.waitFor({ state: 'detached' })
+      if (quick) await open()
+      await search.fill('')
+      await row.getByText(/Answer in Inbox/).waitFor()
+      issue.closed = 'Answered'
+      await publish()
+      await row.getByText(/Answer in Inbox/).waitFor({ state: 'detached' })
+      assert.match(await row.innerText(), /Received/)
+      delete issue.closed
+      await publish()
+      await row.getByText(/Answer in Inbox/).waitFor()
+      // A linked reply suppresses a stale escalation even before its issue closes.
+      p.messages.unshift({
+        id: 'answer',
+        kind: 'message',
+        replyTo: q.id,
+        from: q.to,
+        to: q.from,
+        at: 9,
+        text: 'Use the published route',
+        state: 'sent',
+      })
+      await publish()
+      await rows.filter({ hasText: 'Use the published route' }).waitFor()
+      assert.equal(await rows.filter({ hasText: cue }).count(), 0)
+    },
+  )
+}

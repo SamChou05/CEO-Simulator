@@ -245,6 +245,23 @@ test('long mission history keeps outstanding exchanges and focused receipts reac
   assert.match(await active(), /Acted on.*Unit tests passed/s)
   assert.ok(await visible())
   assert.equal(await row('Jump to pending reply').count(), 0)
+  Object.assign(held, { from: 'web', state: 'received', receivedAt: 3 })
+  const escalation = {
+    id: 'review',
+    kind: 'question',
+    peerQuestion: true,
+    worker: 'web',
+    message: held.id,
+    task: held.task,
+    title: 'Review peer question',
+    at: 4,
+  }
+  p.issues = [escalation]
+  await render()
+  assert.match(await row(/Check pricing/).innerText(), /Received · Answer in Inbox/)
+  escalation.closed = 'Resolved'
+  await render()
+  assert.doesNotMatch(await row(/Check pricing/).innerText(), /Answer in Inbox/)
   await page.keyboard.press('Escape')
   await toggle.press('Enter')
   await feed.getByText('Ask an agent', { exact: true }).press('Enter')

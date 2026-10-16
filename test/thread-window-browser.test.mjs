@@ -104,6 +104,21 @@ test('a long Chat opens at the latest reply and typing keeps the rendered histor
   assert.ok(count > 0 && count <= 100)
   assert.equal(await rows.count(), count)
   assert.match(await rows.last().innerText(), /Step 4999/)
+  const localized = await rows
+    .last()
+    .locator('.rd-muted.rd-fill[title]')
+    .evaluate((el) => {
+      const instant = new Date(4999)
+      const clock = { hour: 'numeric', minute: '2-digit' }
+      return [
+        [el.title, el.textContent],
+        [
+          instant.toLocaleString([], { month: 'short', day: 'numeric', ...clock }),
+          instant.toLocaleTimeString([], clock),
+        ],
+      ]
+    })
+  assert.deepEqual(localized[0], localized[1])
   assert.ok(await body.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight < 2))
 })
 

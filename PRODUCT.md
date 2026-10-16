@@ -67,8 +67,9 @@ To measure a long worker conversation, run `node --test test/thread-history.mjs`
 | --- | ---: | ---: | ---: | ---: | ---: |
 | All entries mounted | 5,000 | 1,806 | 1,012 | 519 | 820 |
 | Recent entries first | 60 | 321 | 15 | 2 | 1,011 |
+| Recent entries and shared date formatters | 60 | 326 | 15 | 2 | 731 |
 
-Find now takes input immediately and expands older pages on demand to search rendered Markdown. In this run the first match took about 190 ms longer from the shortcut, including the query inserted on focus. The [browser checks](test/thread-window-browser.test.mjs) also cover cancelling before history finishes loading.
+Find takes input immediately and expands older pages on demand to search rendered Markdown. In the second run this delayed the first match by about 190 ms. Reusing two date formatters for the open thread brought that measurement below the original baseline in a follow-up run. The time includes the query inserted on focus. The longest gap between frames was still about 384 ms. The [browser checks](test/thread-window-browser.test.mjs) also cover cancelling before history finishes loading.
 
 The [paired export trial](test/context-reuse.integration.mjs) uses identical operands and acceptance checks. In one run, B sent a question while acknowledging a separate finding and C answered in a dedicated turn. This took five tool calls and four follow-up requests. The explicit path took six calls and six follow-ups. Total serialized requests fell from 496,228 to 398,247 bytes. Both scripts verified the saved policy, direct reply, one developer decision, receipt links and final page counts. Each charged four Relay turns. The scripts choose the behavior. Live model judgment remains unverified.
 
