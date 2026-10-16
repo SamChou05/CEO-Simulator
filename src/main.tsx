@@ -280,20 +280,21 @@ function App() {
         {disconnected ? 'Reconnecting to Relay…' : 'Opening Relay…'}
       </div>
     )
-  async function refreshSnapshot() {
+  async function refreshSnapshot(accept?: (snapshot: Snapshot) => boolean) {
     const before = order.serial
     try {
       const response = await fetch('/api/state', { cache: 'no-store' })
       if (!response.ok) throw new Error('Snapshot unavailable')
       const next = await response.json()
       if (!Array.isArray(next?.projects)) throw new Error('Invalid snapshot')
+      if (accept && (order.serial !== before || !accept(next))) return false
       if (order.accept(response.headers.get('X-Relay-Snapshot'), before)) {
         pruneInboxAnswerDrafts(next.projects)
         setSnapshot(next)
-      }
+      } else if (accept) return false
       return true
     } catch {
-      return order.serial !== before
+      return !accept && order.serial !== before
     }
   }
   const actionFor =
@@ -568,6 +569,7 @@ function App() {
       panel,
       parentPanel: panels[index - 1],
       act: actionFor(contextual.id),
+      refreshSnapshot,
       open,
       close,
     }

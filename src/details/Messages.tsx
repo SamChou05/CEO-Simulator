@@ -1,3 +1,4 @@
+import { usePeerAnswerCheck } from './usePeerAnswerCheck'
 import { receiptQuestion } from '../work/peerQuestion'
 import { deliveryConnections, standaloneDelivery } from '../messageWait'
 import { Activity, useLayoutEffect, useRef, useState } from 'react'
@@ -306,6 +307,8 @@ export function MessageDetail({ m }: { m: Message }) {
   const question = m.kind === 'question'
   const peer = receiptQuestion(p, m)
   const [respond, setRespond] = useState<string>()
+  const editor = useRef<HTMLTextAreaElement>(null)
+  const check = usePeerAnswerCheck(peer, () => setRespond(undefined))
   const [preparing, setPreparing] = useState(false)
   const invalid = m.defer && !validDeferredId(m.id)
   const links = !invalid && messageLinks(labels)(m)
@@ -489,10 +492,12 @@ export function MessageDetail({ m }: { m: Message }) {
             <Block label={question ? 'Answer' : 'Action taken'} text={result} />
           </div>
         ) : peer ? (
-          <p className="rd-muted">
-            No linked answer was recorded. Replies here go to <bdi>{peer.from}</bdi> without adding a decision
-            to the brief.
-          </p>
+          !check.control && (
+            <p className="rd-muted">
+              No linked answer was recorded. Replies here go to <bdi>{peer.from}</bdi> without adding a
+              decision to the brief.
+            </p>
+          )
         ) : unanswered ? (
           <div className="rd-box rd-stack rd-tight" role="status">
             <strong>{unanswered}</strong>
@@ -564,7 +569,9 @@ export function MessageDetail({ m }: { m: Message }) {
           <form
             className="rd-stack"
             onSubmit={submit((data) => {
-              if (respond !== receipt) return
+              if (busy || respond !== receipt || check.control) return
+              const field = editor.current
+              const submitted = field?.value
               run(
                 'ack',
                 {
@@ -572,8 +579,14 @@ export function MessageDetail({ m }: { m: Message }) {
                   result: value(data, 'result'),
                   ...(peer?.issue.answerVersion && { expectedAnswerVersion: peer.issue.answerVersion }),
                 },
-                close,
-              )
+                () => {
+                  // A late response must not close a newer draft.
+                  if (peer && (editor.current !== field || field?.value !== submitted)) return
+                  close()
+                },
+              ).then((ok) => {
+                if (!ok) check.unconfirmed()
+              })
             })}
           >
             {respond !== receipt && (
@@ -589,15 +602,24 @@ export function MessageDetail({ m }: { m: Message }) {
                     ? 'Reply to ' + peer.from + ' on behalf of ' + peer.to
                     : 'Answer for ' + name(labels, m.to)
                   : 'What action did ' + name(labels, m.to) + ' take?'}
-              <textarea autoFocus rows={3} required name="result" readOnly={respond !== receipt} />
+              <textarea
+                ref={editor}
+                autoFocus
+                rows={3}
+                required
+                name="result"
+                readOnly={respond !== receipt}
+              />
             </label>
             <div className="rd-inline rd-wrap">
               <button className="rd-btn" type="button" onClick={() => setRespond(undefined)}>
                 Cancel
               </button>
-              <button className="rd-primary" type="submit" disabled={busy || respond !== receipt}>
-                {question ? 'Submit answer' : 'Record action'}
-              </button>
+              {check.control || (
+                <button className="rd-primary" type="submit" disabled={busy || respond !== receipt}>
+                  {question ? 'Submit answer' : 'Record action'}
+                </button>
+              )}
             </div>
           </form>
         ) : (
@@ -612,6 +634,9 @@ export function MessageDetail({ m }: { m: Message }) {
               </button>
             )}
             <span className="rd-fill" />
+            {receipt && check.uncertain && (
+              <span className="rd-muted">Answer unconfirmed. Open the answer form to check.</span>
+            )}
             {receipt && (
               <button className="rd-primary" onClick={() => setRespond(receipt)}>
                 {question ? <Reply size={14} /> : <Check size={14} />}

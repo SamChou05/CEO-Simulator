@@ -42,10 +42,12 @@ import { dismissalNotice, recordedOutcome } from '../work/decisionRecord'
 import { DecisionImpact } from './DecisionImpact'
 import { EffortIssue } from './EffortIssue'
 import { Proposal } from './Proposal'
+import { PeerAnswerReceipt } from './PeerAnswerReceipt'
 import { ReviewReceipt } from './ReviewReceipt'
 import { PendingRevision } from './PendingRevision'
 import { isRevision, RevisionRequest, ReviewHistory } from './ReviewHistory'
 import { PermissionActions, PermissionDetails, PermissionOrigin } from './Permission'
+import { answerIdentity, usePeerAnswerCheck, type LocalAnswer } from './usePeerAnswerCheck'
 import { inboxAnswerScope, useInboxAnswerDraft } from './useInboxAnswerDraft'
 import { reviewContext, useReviewDraft } from './useReviewDraft'
 
@@ -53,6 +55,7 @@ export function IssueDetail({ i }: { i: Issue }) {
   const { p, foreground, snapshot } = usePanel()
   // The issue frame survives an incoming receipt, but the keyed feedback
   // editor does not. Never borrow a receipt from a covered or reopened frame.
+  const [local, keepLocal] = useState<LocalAnswer>()
   const accepted = useRef<Issue | undefined>(undefined)
   useLayoutEffect(() => {
     accepted.current =
@@ -69,6 +72,8 @@ export function IssueDetail({ i }: { i: Issue }) {
   }, [foreground, i, p])
   const scope = useMemo(() => inboxAnswerScope(p, i, snapshot?.projects), [p, i, snapshot?.projects])
   const peer = useMemo(() => peerQuestion(p, i), [p, i])
+  if (i.closed && i.kind === 'question' && 'peerQuestion' in i && i.peerQuestion === true)
+    return <PeerAnswerReceipt issue={i} local={local} />
   if (peer === null)
     return (
       <Head
@@ -100,19 +105,29 @@ export function IssueDetail({ i }: { i: Issue }) {
       i.reviewChanges,
       i.kind === 'input' ? i.questions : undefined,
     ])
-  return <IssueBody key={key} i={i} scope={scope} peer={peer} accepted={accepted} />
+  return <IssueBody key={key} i={i} scope={scope} peer={peer} keepLocal={keepLocal} accepted={accepted} />
 }
 
 type IssueProps = {
   i: Issue
   scope: string
+  keepLocal: (answer?: LocalAnswer) => void
   peer?: NonNullable<ReturnType<typeof peerQuestion>>
   accepted: React.RefObject<Issue | undefined>
 }
 
-function IssueBody({ i, scope, accepted, peer }: IssueProps) {
+function IssueBody({ i, scope, accepted, peer, keepLocal }: IssueProps) {
   const { p, run, open, close, busy, snapshot } = usePanel()
   const draft = useInboxAnswerDraft(scope, i)
+  const check = usePeerAnswerCheck(peer)
+  // A read can still show the question as open while the original POST
+  // is in flight. Keep tracking edits in this keyed editor until it retires.
+  const attempted = useRef(false)
+  const key = peer && scope && answerIdentity(p.id, i, peer.message)
+  useLayoutEffect(() => {
+    if (draft.pending || check.uncertain) attempted.current = true
+    keepLocal(attempted.current && key && draft.text.trim() ? { key, text: draft.text } : undefined)
+  }, [key, draft.text, draft.pending, check.uncertain, keepLocal])
   const account = peer && threadAccounts(p, turnAccounts(snapshot))
   const result = useRef<HTMLDivElement>(null)
   const [checkingOrActive, setCheckingOrActive] = useState(false)
@@ -198,7 +213,9 @@ function IssueBody({ i, scope, accepted, peer }: IssueProps) {
         deliveries: held ? i.deliveries : undefined,
       },
       close,
-    )
+    ).then((ok) => {
+      if (!ok) check.unconfirmed()
+    })
   }
   return (
     <>
@@ -260,7 +277,7 @@ function IssueBody({ i, scope, accepted, peer }: IssueProps) {
         </div>
         {permission && <PermissionOrigin issue={i} worker={agent} />}
         <h3 className="rd-title">{peer?.message.text ?? i.title}</h3>
-        {peer && <p className="rd-muted">No linked answer was recorded.</p>}
+        {peer && !check.control && <p className="rd-muted">No linked answer was recorded.</p>}
         {paused && (
           <>
             <PausedMoveNotice inbox />
@@ -451,7 +468,8 @@ function IssueBody({ i, scope, accepted, peer }: IssueProps) {
           <form
             className="rd-stack"
             onSubmit={submit(() => {
-              if (scope) void draft.send()
+              if (check.control) return
+              if (scope) void draft.send(check.unconfirmed)
               else resolve(input ? Object.values(answers).join(' · ') : draft.text.trim())
             })}
           >
@@ -513,14 +531,16 @@ function IssueBody({ i, scope, accepted, peer }: IssueProps) {
                 )}
               </label>
             )}
-            <button
-              type="submit"
-              className="rd-primary"
-              disabled={busy || draft.pending || (!input && !draft.text.trim())}
-            >
-              <Send size={14} />
-              {peer ? 'Send answer' : 'Send and resume'}
-            </button>
+            {check.control || (
+              <button
+                type="submit"
+                className="rd-primary"
+                disabled={busy || draft.pending || (!input && !draft.text.trim())}
+              >
+                <Send size={14} />
+                {peer ? 'Send answer' : 'Send and resume'}
+              </button>
+            )}
           </form>
         ) : permission ? (
           <PermissionActions issue={i} resolve={resolve} />
@@ -589,7 +609,12 @@ function IssueBody({ i, scope, accepted, peer }: IssueProps) {
 
 // Reset just this editor on replacement. Keep the linked evidence and
 // decision warnings mounted so they can explain what changed.
-function ReviewFeedback({ i, scope, accepted, recovered }: IssueProps & { recovered: boolean }) {
+function ReviewFeedback({
+  i,
+  scope,
+  accepted,
+  recovered,
+}: Pick<IssueProps, 'i' | 'scope' | 'accepted'> & { recovered: boolean }) {
   const { p, busy } = usePanel()
   const feedback = useReviewDraft(scope, i, accepted)
   const hint = useId()
