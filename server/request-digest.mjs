@@ -66,6 +66,8 @@ export function actionReceipt(request, result) {
 }
 
 export function checkActionReplay(request, receipt) {
+  if (request.type === 'resolve' && request.expectedAnswerVersion !== undefined && !receipt.actionRequest)
+    throw new Error('This request key cannot confirm the reviewed question.')
   if (pendingOmissions(request) && !receipt.actionRequest)
     throw new Error('This request key cannot confirm the pending prerequisite selection.')
   if (briefGuard(request) && !receipt.actionRequest)

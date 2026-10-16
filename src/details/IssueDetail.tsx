@@ -11,6 +11,9 @@ import {
 } from 'lucide-react'
 import { canOmitOverlap } from '../../server/overlap-report.mjs'
 import { boundHandoffTask } from '../../server/handoff-evidence.mjs'
+import { peerQuestion } from '../work/peerQuestion'
+import { threadAccounts } from '../work/threadAccount'
+import { turnAccounts } from '../TurnSettings'
 import { unique } from '../records'
 import { DecisionRequirements } from '../decision-gates'
 import { OpenWorker, Checkout } from './AgentRows'
@@ -65,6 +68,15 @@ export function IssueDetail({ i }: { i: Issue }) {
     }
   }, [foreground, i, p])
   const scope = useMemo(() => inboxAnswerScope(p, i), [p, i])
+  const peer = useMemo(() => peerQuestion(p, i), [p, i])
+  if (peer === null)
+    return (
+      <Head
+        icon={<Inbox size={18} />}
+        title="Question unavailable"
+        detail="The question, agents or assignment could not be matched."
+      />
+    )
   // This hold is derived from the queue. It has no answer or resume action.
   if (i.kind === 'effort') return <EffortIssue issue={i} />
   // A replacement request can reuse the same panel. Never carry structured
@@ -82,17 +94,26 @@ export function IssueDetail({ i }: { i: Issue }) {
       i.turn,
       'request' in i ? i.request : null,
       i.answerVersion,
+      peer?.message.id,
+      peer?.specialist.id,
+      peer?.task?.assignmentVersion,
       i.reviewChanges,
       i.kind === 'input' ? i.questions : undefined,
     ])
-  return <IssueBody key={key} i={i} scope={scope} accepted={accepted} />
+  return <IssueBody key={key} i={i} scope={scope} peer={peer} accepted={accepted} />
 }
 
-type IssueProps = { i: Issue; scope: string; accepted: React.RefObject<Issue | undefined> }
+type IssueProps = {
+  i: Issue
+  scope: string
+  peer?: NonNullable<ReturnType<typeof peerQuestion>>
+  accepted: React.RefObject<Issue | undefined>
+}
 
-function IssueBody({ i, scope, accepted }: IssueProps) {
+function IssueBody({ i, scope, accepted, peer }: IssueProps) {
   const { p, run, open, close, busy, snapshot } = usePanel()
   const draft = useInboxAnswerDraft(scope, i)
+  const account = peer && threadAccounts(p, turnAccounts(snapshot))
   const result = useRef<HTMLDivElement>(null)
   const [checkingOrActive, setCheckingOrActive] = useState(false)
   const [answers, setAnswers] = useState<Record<string, string>>({})
@@ -209,7 +230,21 @@ function IssueBody({ i, scope, accepted }: IssueProps) {
       />
       <div className="rd-body rd-issue">
         <div className="rd-inline rd-space">
-          {permission || question ? (
+          {peer ? (
+            <div className="rd-stack rd-tight rd-fill" role="group" aria-label="Peer question">
+              {[peer.asker, peer.specialist].map((w) => (
+                <div key={w.id} className="rd-inline rd-wrap permission-agent">
+                  {w === peer.asker ? 'Asked by' : 'Sent to'}
+                  <OpenWorker id={w.id} />
+                  {account && (
+                    <span className="rd-muted">
+                      Current account · <bdi>{account(w)}</bdi>
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+          ) : permission || question ? (
             <div className="rd-inline rd-wrap rd-fill permission-agent">
               <OpenWorker id={i.worker} />
               {agent?.role && <span className="rd-muted">{agent.role}</span>}
@@ -224,7 +259,8 @@ function IssueBody({ i, scope, accepted }: IssueProps) {
           )}
         </div>
         {permission && <PermissionOrigin issue={i} worker={agent} />}
-        <h3 className="rd-title">{i.title}</h3>
+        <h3 className="rd-title">{peer?.message.text ?? i.title}</h3>
+        {peer && <p className="rd-muted">No linked answer was recorded.</p>}
         {paused && (
           <>
             <PausedMoveNotice inbox />
@@ -254,7 +290,8 @@ function IssueBody({ i, scope, accepted }: IssueProps) {
           ) : (
             <RecoveryOption onHold={onHold} message={p.messages.find((m) => m.id === i.message)} />
           ))}
-        {!revision &&
+        {!peer &&
+          !revision &&
           !closedStop &&
           !closedDependency &&
           (i.kind !== 'review' || i.closed || proposal) &&
@@ -460,7 +497,14 @@ function IssueBody({ i, scope, accepted }: IssueProps) {
                   onChange={(e) => draft.edit(e.target.value)}
                 />
                 <span className="rd-muted">
-                  Sends to {name(p, i.worker)} and saves the decision in the brief.
+                  {peer ? (
+                    <>
+                      Replies to <bdi>{peer.from}</bdi> on behalf of <bdi>{peer.to}</bdi>
+                    </>
+                  ) : (
+                    <>Sends to {name(p, i.worker)}</>
+                  )}{' '}
+                  and saves the decision in the brief.
                 </span>
                 {draft.oversized && (
                   <span role="status" className="rd-muted">
@@ -475,7 +519,7 @@ function IssueBody({ i, scope, accepted }: IssueProps) {
               disabled={busy || draft.pending || (!input && !draft.text.trim())}
             >
               <Send size={14} />
-              Send and resume
+              {peer ? 'Send answer' : 'Send and resume'}
             </button>
           </form>
         ) : permission ? (

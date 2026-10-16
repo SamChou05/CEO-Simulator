@@ -517,7 +517,20 @@ for (const reason of ['write', 'rename']) {
     f.restart()
     await flush()
     assert.deepEqual(f.starts, ['A', 'B'])
-    const decision = { id: issue.id, answer: '/profile', key: id() }
+    // Another worker now owns the asker's name in the saved escalation.
+    const [asker] = f.p.workers
+    const previousName = asker.name
+    await f.act('editWorker', { id: 'A', name: 'Editor', role: 'Writer' })
+    await f.act('editWorker', { id: 'C', name: previousName, role: 'Writer' })
+    const current = f.c.snapshot().projects[0].issues.find((i) => i.id === issue.id)
+    assert.match(current.reason, /No linked answer/)
+    assert.equal(f.db.load()[0].issues.find((i) => i.id === issue.id).reason, issue.reason)
+    const decision = {
+      id: issue.id,
+      expectedAnswerVersion: current.answerVersion,
+      answer: '/profile',
+      key: id(),
+    }
     await f.act('resolve', decision)
     await f.act('resolve', decision)
     const [reply, original] = f.p.messages

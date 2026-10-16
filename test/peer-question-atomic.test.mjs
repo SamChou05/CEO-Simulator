@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import test from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
+import { requestDigest } from '../server/request-digest.mjs'
 import { Coordinator } from '../server/coordinator.mjs'
 import { questionSource } from '../server/message-source.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
@@ -60,6 +61,12 @@ async function waiting(t, { peers = ['B'], standalone = false } = {}) {
     assign,
     restart,
     requests,
+    version() {
+      return c
+        .snapshot()
+        .projects.find((row) => row.id === p.id)
+        .issues.find((i) => i.id === requests[0].id)?.answerVersion
+    },
     interruptAfterSave() {
       c.changed = () => {
         throw new Error('Lost response')
@@ -248,6 +255,206 @@ test('a standalone answer interrupted just after commit replays without another 
   assert.equal(f.p.notes.length, 1)
   assert.equal(f.p.messages.length, 2)
   assert.equal(f.p.workers[0].run.delivery, reply.id)
+  assert.deepEqual(
+    f.starts.map((s) => s.worker),
+    ['B', 'A'],
+  )
+})
+
+for (const type of ['resolve', 'ack']) {
+  function reviewed(f) {
+    const [request] = f.requests
+    const expectedAnswerVersion = f.version()
+    assert.match(expectedAnswerVersion, /^[0-9a-f]{64}$/)
+    return type === 'resolve'
+      ? { ...request, expectedAnswerVersion }
+      : { key: request.key, id: f.p.messages[0].id, result: request.answer, expectedAnswerVersion }
+  }
+
+  test(type + ' cannot confirm an answer with a legacy receipt for an unknown action', async (t) => {
+    const f = await waiting(t)
+    const request = reviewed(f)
+    f.p.calls['action:' + request.key] = { result: 'another action' }
+    f.db.save(f.p)
+    f.restart()
+    await assert.rejects(f.act(type, request), /request key/)
+    assert.equal(f.p.messages[0].state, 'received')
+    assert.equal(f.p.issues[0].closed, undefined)
+    assert.equal(f.p.notes.length, 0)
+    assert.equal(f.starts.length, 2)
+  })
+
+  test(type + ' needs a fresh review after another tab edits the asking assignment', async (t) => {
+    const f = await waiting(t)
+    const previous = reviewed(f)
+    await f.act('editTask', { id: f.task, worker: 'A', title: 'Prepare the other endpoint', deps: [] })
+    f.restart()
+    await flush()
+    await assert.rejects(f.act(type, previous), /changed/)
+    assert.equal(f.p.messages.length, 1)
+    assert.equal(f.p.messages[0].state, 'received')
+    assert.equal(f.p.notes.length, 0)
+    assert.equal(f.starts.length, 2)
+
+    const current = reviewed(f)
+    assert.notEqual(current.expectedAnswerVersion, previous.expectedAnswerVersion)
+    await f.act(type, current)
+    await f.act(type, current)
+    assert.equal(f.p.messages.length, 2)
+    assert.equal(f.p.messages[0].resume, f.task)
+    assert.deepEqual(
+      f.starts.map((s) => s.worker),
+      ['A', 'B', 'A'],
+    )
+  })
+
+  test(
+    type + ' rejects stale peer questions, endpoints and ambiguous records before any write',
+    async (t) => {
+      const f = await waiting(t)
+      const { p, db, task, starts } = f
+      const request = reviewed(f)
+      const saved = db.load()
+      const history = db.history(p)
+      const original = structuredClone(p)
+      for (const change of [
+        (q, i, a, b) => {
+          p.workers.push({ ...b, id: 'C' })
+          q.to = 'C'
+        },
+        (q) => (q.text += ' changed'),
+        (q) => (q.attempt = id()),
+        (q) => (q.senderAttempt = id()),
+        (q) => (q.dismissed = true),
+        (q) => (q.failed = true),
+        (q) => (q.state = 'sent'),
+        (q, i) => (i.task = undefined),
+        (q, i) => (i.worker = q.to),
+        (q, i) => (i.message = id()),
+        (q, i) => (i.id = id()),
+        (q, i) => (i.closed = 'dismissed'),
+        (q, i) => (i.title += ' changed'),
+        (q, i) => (i.peerQuestion = false),
+        (q, i, a) => (a.role = 'Other'),
+        (q, i, a, b) => (b.role = 'Other'),
+        (q, i, a, b) => (b.accountId = 'other'),
+        (q, i, a, b) => (b.codex = id()),
+        (q, i, a, b, task) => (task.title += ' changed'),
+        (q, i, a, b, task) => (task.worker = b.id),
+        (q, i, a, b, task) => (task.status = 'completed'),
+        (q, i, a, b, task) => (task.status = 'cancelled'),
+        (q) => p.messages.unshift({ ...q, text: 'Different question' }),
+        (q, i) => p.issues.push({ ...i }),
+        (q, i) => p.issues.push({ ...i, id: id() }),
+        (q, i, a, b, task) => p.tasks.push({ ...task }),
+        () => (p.tasks = []),
+        () => p.workers.pop(),
+        (q, i, a) => p.workers.push({ ...a }),
+        (q, i, a, b) => p.workers.push({ ...b, archived: true }),
+      ]) {
+        Object.assign(p, structuredClone(original))
+        change(
+          p.messages[0],
+          p.issues[0],
+          ...p.workers,
+          p.tasks.find((row) => row.id === task),
+        )
+        const before = structuredClone(p)
+        await assert.rejects(f.act(type, request), /changed|question|resolved|recipient/i, String(change))
+        assert.deepEqual(p, before)
+      }
+      assert.deepEqual(db.load(), saved)
+      assert.deepEqual(db.history(p), history)
+      assert.equal(starts.length, 2)
+    },
+  )
+
+  test(type + ' also refuses ambiguous escalation records for legacy clients', async (t) => {
+    const f = await waiting(t)
+    const {
+      p,
+      requests: [answer],
+    } = f
+    const request = type === 'ack' ? { id: p.messages[0].id, result: answer.answer } : answer
+    for (const rows of [p.messages, p.issues, p.tasks, p.workers]) {
+      const row = rows === p.tasks ? rows.find((t) => t.id === f.task) : rows[0]
+      rows.push({ ...row })
+      await assert.rejects(f.act(type, request), /changed|question/i)
+      rows.pop()
+    }
+    assert.equal(f.starts.length, 2)
+    assert.equal(p.messages[0].state, 'received')
+  })
+
+  test(
+    type + ' keeps reviewed peer identity through unrelated turns, pause and exact restart replay',
+    async (t) => {
+      const f = await waiting(t)
+      const request = reviewed(f)
+      await f.assign('B')
+      f.p.workers[1].chat.push({ role: 'user', id: id(), at: Date.now(), text: 'Private follow-up' })
+      await f.act('pauseWorker', { worker: 'A', paused: true, expectedRevision: 0 })
+      assert.equal(f.version(), request.expectedAnswerVersion)
+      f.fail('message')
+      await assert.rejects(f.act(type, request), /answer write failed/)
+      await f.recover()
+      assert.equal(f.p.messages.length, 1)
+      assert.equal(f.version(), request.expectedAnswerVersion)
+      const result = await f.act(type, request)
+      const [reply, question] = f.p.messages
+      assert.deepEqual(
+        [reply.from, reply.to, reply.replyTo, reply.resume, reply.state],
+        ['B', 'A', question.id, f.task, 'sent'],
+      )
+      assert.equal(reply.task, undefined)
+      assert.equal(f.p.notes.length, type === 'resolve' ? 1 : 0)
+      const receipt = f.p.calls['action:' + request.key]
+      assert.doesNotMatch(JSON.stringify(receipt), /Which endpoint|Private follow-up|\/B/)
+      assert.equal(f.p.issues[0].closed, '/B')
+      f.restart()
+      assert.equal(await f.act(type, request), result)
+      await assert.rejects(f.act(type, { ...request, expectedAnswerVersion: 'different' }))
+      assert.equal(f.p.messages.length, 2)
+      await f.act('pauseWorker', { worker: 'A', paused: false, expectedRevision: 1 })
+      assert.deepEqual(
+        f.starts.map((s) => s.worker),
+        ['A', 'B', 'B', 'A'],
+      )
+      assert.equal(f.p.messages[0].state, 'received')
+    },
+  )
+}
+
+test('a reviewed standalone receipt needs a live escalation and an exact, version-aware retry key', async (t) => {
+  const f = await waiting(t, { standalone: true })
+  const { p, act } = f
+  const q = p.messages[0]
+  const request = {
+    type: 'ack',
+    project: p.id,
+    key: id(),
+    id: q.id,
+    result: 'Reviewed',
+    expectedAnswerVersion: f.version(),
+  }
+  assert.match(request.expectedAnswerVersion, /^[0-9a-f]{64}$/)
+  const op = 'action:' + request.key
+  for (const receipt of [
+    { result: request.key },
+    { result: request.key, messageRequest: requestDigest(request) },
+  ]) {
+    p.calls[op] = receipt
+    await assert.rejects(act('ack', request), /request key/)
+  }
+  delete p.calls[op]
+  await assert.rejects(act('ack', { ...request, key: q.id }), /request key/)
+  const [issue] = p.issues.splice(0)
+  await assert.rejects(act('ack', request), /changed/)
+  assert.equal(p.messages.length, 1)
+  p.issues.push(issue)
+  assert.equal(await act('ack', request), request.key)
+  assert.equal(p.messages[0].resume, undefined)
+  assert.equal(p.messages[0].replyTo, q.id)
   assert.deepEqual(
     f.starts.map((s) => s.worker),
     ['B', 'A'],

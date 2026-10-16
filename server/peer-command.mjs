@@ -94,12 +94,19 @@ export function requestPeer(c, p, w, q, request) {
   }
 }
 
+// Older acknowledgments ignored a supplied review version. Their receipts
+// cannot attest to this check, even with the same request body.
+const reviewedAck = (a) => a.type === 'ack' && a.expectedAnswerVersion !== undefined
+const messageDigest = (a) => requestDigest(reviewedAck(a) ? ['reviewed-peer-ack-v1', a] : a)
+
 export function manualMessage(a) {
-  return { op: 'action:' + a.key.trim(), messageRequest: requestDigest(a) }
+  return { op: 'action:' + a.key.trim(), messageRequest: messageDigest(a), ack: a.type === 'ack' }
 }
 
 export function checkMessageReplay(a, receipt) {
-  if (receipt.messageRequest && receipt.messageRequest !== requestDigest(a))
+  if (reviewedAck(a) && !receipt.messageRequest)
+    throw new Error('This request key cannot confirm the reviewed question.')
+  if (receipt.messageRequest && receipt.messageRequest !== messageDigest(a))
     throw new Error(
       'This request key belongs to another message. Check the original delivery before sending again.',
     )
@@ -125,6 +132,9 @@ export function recordPeer(c, p, ticket, { send, source, result, byUser, notice 
   const acted = source && { state: 'acted', result, actedAt: event.at, actedByUser: byUser }
   const blocker =
     send && source && p.issues.find((i) => !i.closed && i.peerQuestion && i.message === source.id)
+  // A developer answering an escalation isn't reporting on the
+  // specialist's current assignment.
+  if (blocker && ticket?.ack) delete send.task
   if (ticket) {
     const receipt = ticket.messageRequest
       ? { messageRequest: ticket.messageRequest, result: send?.id ?? source.id }

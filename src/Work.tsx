@@ -57,6 +57,7 @@ import type { useFeedPrivacy } from './work/useFeedPrivacy'
 import './work/feed.css'
 import { PanelBoundary } from './PanelBoundary'
 import { proposalSearch } from './proposalSearch'
+import { peerQuestion } from './work/peerQuestion'
 import { decisionRecord } from './work/decisionRecord'
 import { matchWorkerGoal, WorkerGoalMatch } from './WorkerGoalMatch'
 import { blocksWorker, currentTask, label, elapsed, status, statuses, priorityIssue } from './model'
@@ -809,12 +810,15 @@ export function Work({
           impact,
           plan: proposals.get(p)?.(i),
           record: decisionRecord(p, i, query),
+          peer: peerQuestion(p, i),
           cue: guidance(p, i),
         }))
-        .filter(({ i, p, plan, record }) =>
-          matches(i.title, record.source, p.name, label(p, i.worker), plan?.source),
+        .filter(({ i, p, plan, record, peer }) =>
+          peer
+            ? matches(i.title, p.name, i.kind, peer.from, peer.to, peer.task?.title)
+            : matches(i.title, record.source, p.name, label(p, i.worker), plan?.source),
         )
-        .map(({ i, p, plan, impact, record, cue }) => (
+        .map(({ i, p, plan, impact, record, cue, peer }) => (
           <button
             key={JSON.stringify([p.id, i.id])}
             className="record decision-row"
@@ -823,16 +827,34 @@ export function Work({
             <Face p={p} id={i.worker} size={36} />
             <div className="grow">
               <small>
-                {p.name} · {label(p, i.worker)} ·{' '}
-                {plan && !i.closed
-                  ? i.title
-                  : (plan?.state ?? (isMoveBrief(i) ? 'shared guidance changed' : i.kind))}
+                {p.name} ·{' '}
+                {peer !== undefined ? (
+                  'Peer question'
+                ) : (
+                  <>
+                    {label(p, i.worker)} ·{' '}
+                    {plan && !i.closed
+                      ? i.title
+                      : (plan?.state ?? (isMoveBrief(i) ? 'shared guidance changed' : i.kind))}
+                  </>
+                )}
               </small>
               <strong title={plan?.title}>{plan?.title ?? i.title}</strong>
               {cue && <small className="guidance">{cue}</small>}
-              <span title={plan?.context || record.context}>
-                {plan?.context || record.context || i.closed || i.reason}
-              </span>
+              {peer === null ? (
+                <span>Question details unavailable</span>
+              ) : peer ? (
+                <>
+                  <span style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
+                    <bdi>{peer.from}</bdi> asked <bdi>{peer.to}</bdi>
+                  </span>
+                  {peer.task && <small title={peer.task.title}>Task · {peer.task.title}</small>}
+                </>
+              ) : (
+                <span title={plan?.context || record.context}>
+                  {plan?.context || record.context || i.closed || i.reason}
+                </span>
+              )}
               {!i.closed && record.context && i.reason && <small>{i.reason}</small>}
               {record.match && (
                 <small style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{record.match}</small>

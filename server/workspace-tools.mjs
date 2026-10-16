@@ -109,7 +109,17 @@ export function presentProject(
   let tasksById
   const issues = project.issues.map((issue) => {
     if (issue.closed) return issue
-    if (issue.kind === 'question') return { ...issue, answerVersion: answerVersion(project, issue) }
+    if (issue.kind === 'question') {
+      // Attention and Overview use this summary. Names saved at escalation
+      // can now point to other workers. The Inbox resolves the current IDs.
+      return {
+        ...issue,
+        ...(issue.peerQuestion && {
+          reason: 'No linked answer was recorded. Review the exchange before replying.',
+        }),
+        answerVersion: answerVersion(project, issue),
+      }
+    }
     if (issue.kind === 'dependency') {
       tasksById ??= new Map(project.tasks.map((t) => [t.id, t]))
       const task = tasksById.get(issue.task)

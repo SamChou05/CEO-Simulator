@@ -77,7 +77,7 @@ function fixture(t, pause) {
     await flush()
   }
   t.after(() => assert.deepEqual(steers, []))
-  return { c, p, db, client, author, reviewer, other, act, rename, delay, tool, finish, starts }
+  return { c, p, db, client, author, reviewer, other, act, rename, delay, tool, finish, starts, steers }
 }
 
 for (const pause of ['bind', 'observeCheckout']) {
@@ -128,7 +128,7 @@ for (const pause of ['bind', 'observeCheckout']) {
           JSON.stringify({ to, result, recipients: p.messages.map((m) => m.to) }),
         )
         assert.equal(to, 'Writer')
-        assert.match(text, /relay_send to Writer with replyTo/)
+        assert.match(text, /relay_send to="author" kind=message replyTo=ID above/)
         assert.equal(reviewer.chat.find((row) => row.id === question.id).text, text)
         if (explicit) assert.deepEqual(await tool('relay_send', answer, 'reply'), result)
         else assert.match(result.contentItems[0].text, /replyTo/)
@@ -254,3 +254,153 @@ test('a deferred finding cannot bind its archived sender’s name to a replaceme
   assert.equal(p.messages.length, 1)
   assert.equal(starts.length, 1)
 })
+
+for (const scenario of ['name reused', 'duplicate names', 'new ID collision']) {
+  test('explicit reply follows only the dispatched target · ' + scenario, async (t) => {
+    const { c, p, db, author, reviewer, other, act, rename, tool, finish, starts } = fixture(t)
+    if (scenario === 'duplicate names') other.name = 'DOCS'
+    const task = await act('task', { worker: author.id, title: 'Check endpoint', files: 'api.ts' })
+    const { message } = c.agent(p, author, 'relay_send', {
+      kind: 'question',
+      to: reviewer.id,
+      text: 'Which endpoint?',
+    })
+    await flush()
+    await finish(author, 'Waiting on review')
+    const text = starts[1].input[0].text
+    const [, replyTo, to] =
+      /^Relay question from Docs \(ID ([^)]+)\).*?Explicit reply: relay_send to="([^"]+)"/.exec(text)
+    assert.equal(replyTo, message)
+    assert.equal(to, author.id)
+    if (scenario === 'name reused') {
+      await rename(author, 'Writer')
+      await rename(other, 'Docs')
+    }
+    if (scenario === 'new ID collision') await rename(other, author.id.toUpperCase())
+    const reply = { kind: 'message', to, replyTo, text: '/profile' }
+    const result = await tool('relay_send', reply, 'response')
+    await finish(reviewer, 'Status only')
+    const saved = db.load()[0]
+    const specialist = saved.workers.find((w) => w.id === reviewer.id)
+    assert.deepEqual(
+      specialist.chat.filter((m) => m.role === 'peer').map((m) => [m.id, m.text]),
+      [[replyTo, text]],
+    )
+    assert.equal(other.run?.turn, undefined)
+    if (scenario === 'new ID collision') {
+      assert.equal(result.success, false)
+      assert.match(result.contentItems[0].text, /Ambiguous recipient/)
+      assert.equal(saved.messages.length, 1)
+      assert.equal(saved.messages[0].state, 'received')
+      assert.ok(saved.issues.some((i) => i.peerQuestion && i.message === message && !i.closed))
+      assert.equal(starts.length, 2)
+      return
+    }
+    assert.equal(result.success, true)
+    assert.deepEqual(
+      saved.messages.map((m) => [m.to, m.replyTo, m.resume, m.text]),
+      [
+        [author.id, message, task, '/profile'],
+        [reviewer.id, undefined, undefined, 'Which endpoint?'],
+      ],
+    )
+    assert.equal(author.run.task, task)
+    assert.deepEqual(
+      starts.map((s) => s.threadId),
+      [author.codex, reviewer.codex, author.codex],
+    )
+  })
+}
+
+test('a rename before the start acknowledgement keeps one peer receipt on sync', async (t) => {
+  const { p, c, author, reviewer, act, client, starts, finish, rename, db } = fixture(t)
+  await act('task', { worker: author.id, title: 'Document API' })
+  const gate = Promise.withResolvers()
+  const rpc = client.rpc
+  client.rpc = async (method, params) => {
+    const value = await rpc(method, params)
+    if (method === 'turn/start') await gate.promise
+    return value
+  }
+  const { message } = c.agent(p, author, 'relay_send', {
+    kind: 'question',
+    to: reviewer.id,
+    text: 'Which endpoint?',
+  })
+  await flush()
+  const input = starts[1].input
+  assert.ok(!reviewer.run.turn)
+  await rename(author, 'Writer')
+  gate.resolve()
+  await flush()
+  const turn = reviewer.run.turn
+  await finish(author, 'Waiting for review')
+  await finish(reviewer, '/profile')
+  client.history = async () => [{ id: turn, items: [{ type: 'userMessage', id: id(), content: input }] }]
+  await act('sync', { id: reviewer.id })
+  const saved = db.load()[0].workers.find((w) => w.id === reviewer.id)
+  assert.deepEqual(
+    saved.chat
+      .filter((row) => row.text.includes('Which endpoint?'))
+      .map((row) => [row.role, row.id, row.text]),
+    [['peer', message, input[0].text]],
+  )
+})
+
+for (const mode of ['pinned ID conflict', 'later join', 'ordinary']) {
+  test('steered questions respect the active turn roster · ' + mode, async (t) => {
+    const { c, p, db, author, reviewer, other, act, rename, tool, finish, starts, steers } = fixture(t)
+    if (mode === 'pinned ID conflict') await rename(other, author.id.toUpperCase())
+    await act('task', { worker: reviewer.id, title: 'Review API', files: 'docs/' })
+    if (mode === 'pinned ID conflict') await rename(other, 'Tests')
+    let sender = author
+    if (mode === 'later join') {
+      const key = await act('worker', { name: 'Late', role: 'Developer' })
+      sender = p.workers.find((w) => w.id === key)
+      sender.codex = 'thread-late'
+    }
+    const task = await act('task', { worker: sender.id, title: 'Build API', files: 'api.ts' })
+    const { message } = c.agent(p, sender, 'relay_send', {
+      kind: 'question',
+      to: reviewer.id,
+      text: 'Which endpoint?',
+    })
+    await flush()
+    await finish(sender, 'Waiting for review')
+    const text = steers.shift().input[0].text
+    assert.equal(
+      db
+        .load()[0]
+        .workers.find((w) => w.id === reviewer.id)
+        .chat.find((row) => row.id === message).text,
+      text,
+    )
+    const send = (to) => tool('relay_send', { to, kind: 'message', replyTo: message, text: '/profile' })
+    let to
+    if (mode === 'later join') {
+      assert.match(text, /relay_team/)
+      assert.doesNotMatch(text, /relay_send to/)
+      assert.equal((await send(sender.id)).success, false)
+      assert.equal((await send(sender.name)).success, false)
+      const roster = await tool('relay_team', { rosterOnly: true })
+      const { team } = JSON.parse(roster.contentItems[0].text)
+      to = team.find((w) => w.name === sender.name).id
+      assert.equal(to, sender.id)
+    } else if (mode === 'pinned ID conflict') {
+      to = /relay_send to (\w+) with replyTo/.exec(text)?.[1]
+      assert.equal(to, 'Docs')
+    } else {
+      to = /relay_send to="([^"]+)"/.exec(text)?.[1]
+      assert.equal(to, author.id)
+    }
+    assert.equal((await send(to)).success, true)
+    await finish(reviewer, 'Reviewed')
+    assert.equal(p.messages.length, 2)
+    const [answer] = p.messages
+    assert.deepEqual([answer.to, answer.replyTo, answer.resume], [sender.id, message, task])
+    assert.deepEqual(
+      starts.map((x) => x.threadId),
+      [reviewer.codex, sender.codex, sender.codex],
+    )
+  })
+}

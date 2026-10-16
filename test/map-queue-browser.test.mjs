@@ -150,3 +150,88 @@ test('Map keeps approval and live work visible alongside independent queue and p
   assert.equal(await card.locator('.map-card-state').textContent(), 'Queued')
   assert.doesNotMatch(await work.innerText(), /paused/i)
 })
+
+test('Map receipts distinguish an open Inbox question from specialist work without changing the target', async (t) => {
+  const ui = await fixture(t)
+  if (!ui) return
+  const { page, show } = ui
+  await page.setViewportSize({ width: 320, height: 700 })
+  const workers = ['Ada', 'Ben'].map((id, skin) => ({ id, name: id, role: 'Engineer', skin, chat: [] }))
+  const task = { id: 'task', at: 1, title: 'Prepare release', worker: 'Ada', status: 'waiting', deps: [] }
+  const q = {
+    id: 'ask',
+    from: 'Ada',
+    to: 'Ben',
+    task: task.id,
+    kind: 'question',
+    text: 'Which endpoint?',
+    state: 'received',
+    at: 2,
+    receivedAt: 3,
+    attempt: 'original',
+  }
+  const issue = {
+    id: 'issue',
+    kind: 'question',
+    peerQuestion: true,
+    message: q.id,
+    worker: 'Ada',
+    task: task.id,
+    at: 4,
+    title: 'Private question',
+    reason: 'Private reason',
+  }
+  const other = { ...q, id: 'other', attempt: 'live', text: 'Which branch?' }
+  const p = {
+    id: 'p',
+    name: 'Release',
+    workers,
+    tasks: [task],
+    issues: [issue],
+    messages: [q, other],
+    notes: [],
+    events: [],
+  }
+  const running = [workers[0], { ...workers[1], run: { key: 'live', delivery: 'other', turn: 'working' } }]
+  await show({ ...p, workers: running, issues: [] })
+  await page.locator('.team-map-link').press('Enter')
+  const row = page.locator('.mi-row').filter({ hasText: q.text })
+  const state = row.locator('.mi-state')
+  assert.match(await state.innerText(), /Received · Reply pending/)
+  await show({ ...p, workers: running })
+  assert.match(await state.innerText(), /Received · Answer in Inbox/)
+  assert.equal(await row.getAttribute('data-receipt'), 'reply')
+  assert.doesNotMatch(await row.innerText(), /Private/)
+  assert.match(
+    await page.locator('.mi-row').filter({ hasText: other.text }).innerText(),
+    /Received · Reply pending/,
+  )
+  assert.ok(await row.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+  await row.press('Enter')
+  assert.deepEqual(await page.evaluate(() => window.opened), [{ kind: 'message', id: q.id }])
+  for (const change of [
+    { issues: [{ ...issue, closed: 'Answered' }] },
+    { issues: [{ ...issue, peerQuestion: false }] },
+    { issues: [{ ...issue, at: 2 }] },
+    { issues: [{ ...issue, id: '' }] },
+    { issues: [{ ...issue, task: 'elsewhere' }] },
+    { issues: [{ ...issue, worker: 'Ben' }] },
+    { issues: [issue, { ...issue, id: 'another' }] },
+    { issues: [issue, { ...issue, closed: 'Past', message: 'other' }] },
+    { messages: [q, { ...q, from: 'missing' }] },
+    { messages: [q, { ...other, kind: 'message', from: 'Ben', to: 'Ada', replyTo: q.id }] },
+    { messages: [{ ...q, result: 'Already replied' }] },
+    { messages: [{ ...q, state: 'sent' }] },
+    { workers: [...workers, { ...workers[0], archived: true }] },
+    { tasks: [] },
+    { tasks: [{ ...task, status: 'completed' }] },
+    { tasks: [task, { ...task }] },
+    { tasks: [{ ...task, worker: 'Ben' }] },
+    { workers: [workers[0], { ...workers[1], run: { key: q.attempt, delivery: q.id, turn: 'original' } }] },
+    { activityStale: true },
+    { storageHold: { id: 'hold', since: 4 } },
+  ]) {
+    await show({ ...p, ...change })
+    assert.equal(await page.getByText(/Answer in Inbox/).count(), 0, JSON.stringify(change))
+  }
+})

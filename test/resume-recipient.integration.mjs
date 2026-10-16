@@ -25,12 +25,16 @@ async function stop(client) {
 function warehouse(root, client) {
   const path = join(root, 'trial.sqlite')
   const turns = []
+  const calls = []
   let db = new Store(path),
     relay
   db.save(makeProject('Warehouse', root, 'main'))
   const boot = () => {
     client.on('event', ({ method, params }) => {
       if (method === 'turn/started') turns.push([params.threadId, params.turn.id])
+    })
+    client.on('request', ({ method, params }) => {
+      if (method === 'item/tool/call') calls.push(params.tool)
     })
     relay = new Coordinator(db, client)
     return relay.projects[0]
@@ -43,6 +47,7 @@ function warehouse(root, client) {
   return {
     project,
     turns,
+    calls,
     act: (type, fields) => relay.action({ type, key: id(), project: project.id, ...fields }),
     view: () => relay.snapshot().projects[0],
     savedProject: () => db.load()[0],
@@ -59,10 +64,11 @@ function warehouse(root, client) {
 }
 
 test(
-  'a paused peer reply resumes the original native thread once from its current receipt after restart',
+  'a paused peer reply resumes the original native thread once after name reuse and restart',
   { timeout: 20000 },
   async (t) => {
-    const { root, c, requests } = await isolated(t, ({ input }, n) => {
+    const release = Promise.withResolvers()
+    const { root, c, requests } = await isolated(t, async ({ input }, n) => {
       const user = userText(input).at(-1)
       if (n === 1) {
         assert.equal(user, goal)
@@ -70,11 +76,14 @@ test(
       }
       if (n === 2) return 'Waiting for the box size.'
       if (n === 3) {
-        assert.match(user, /^Relay question from Shipping /)
-        assert.ok(user.endsWith(question))
-        return answer
+        // Address the reply using only the question delivered by the CLI.
+        const [, replyTo] = /^Relay question from Shipping \(ID ([^)]+)\)/.exec(user)
+        const [, to] = /relay_send to="([^"]+)"/.exec(user)
+        await release.promise
+        return tool('relay_send', { kind: 'message', to, replyTo, text: answer })
       }
-      if (n === 4) {
+      if (n === 4) return 'Answered directly.'
+      if (n === 5) {
         assert.match(user, /^Relay message from Packing /)
         assert.ok(user.endsWith(answer))
         const original = userText(input).find((text) => text === goal)
@@ -85,20 +94,45 @@ test(
       }
       throw new Error('Unexpected extra request')
     })
-    const { act, view, turns, restart, savedProject, disconnect, close, project } = warehouse(root, c)
+    const { act, view, turns, calls, restart, savedProject, disconnect, close, project } = warehouse(root, c)
     try {
       let p = project
       const shipping = await act('worker', { name: 'Shipping', role: 'Planner' })
       const packing = await act('worker', { name: 'Packing', role: 'Specialist' })
+      const other = await act('worker', { name: 'Labels', role: 'Printer' })
       // Hold the question until the original turn ends, then hold its answer.
       await act('pauseWorker', { worker: packing, paused: true, expectedRevision: 0 })
       const task = await act('task', { worker: shipping, title: goal })
       await until(() => p.tasks[0].status === 'waiting' && !p.workers[0].run, 'Shipping to wait')
       await act('pauseWorker', { worker: shipping, paused: true, expectedRevision: 0 })
+      // Hold turn/start confirmation until the provider sees the question
+      // and the original asker's name belongs to someone else.
+      const rpc = c.rpc.bind(c)
+      let started = false
+      t.mock.method(c, 'rpc', async (method, ...args) => {
+        const result = await rpc(method, ...args)
+        if (method === 'turn/start') {
+          started = true
+          await release.promise
+        }
+        return result
+      })
       await act('pauseWorker', { worker: packing, paused: false, expectedRevision: 1 })
+      await until(() => started && requests.length === 3, 'specialist prompt before acknowledgement')
+      const delivered = userText(requests[2].input).at(-1)
+      const [pending] = p.messages
+      assert.ok(delivered.startsWith(`Relay question from Shipping (ID ${pending.id})`))
+      assert.ok(delivered.includes(`relay_send to="${shipping}"`))
+      assert.ok(delivered.endsWith('\n' + question))
+      await act('editWorker', { id: shipping, name: 'Dispatch', role: 'Planner' })
+      await act('editWorker', { id: other, name: 'Shipping', role: 'Printer' })
+      assert.equal(pending.state, 'sent')
+      release.resolve()
       await until(() => p.messages.length === 2 && p.workers.every((w) => !w.run), 'paused return trip')
       const [reply, ask] = p.messages
       const [original, peer] = p.workers
+      assert.equal(ask.id, pending.id)
+      assert.deepEqual(JSON.parse(requests[3].input.at(-1).output), { message: reply.id })
       assert.deepEqual(
         [reply.to, reply.from, reply.replyTo, reply.resume, reply.text],
         [shipping, packing, ask.id, task, answer],
@@ -106,18 +140,19 @@ test(
       const inspect = () => view().messages.find((m) => m.id === reply.id)
       assert.match(inspect().resumeVersion, /^[a-f0-9]{64}$/)
       p = await restart()
+      await act('sync', { id: packing })
       const stale = inspect()
       assert.equal(stale.state, 'sent')
       assert.match(stale.resumeVersion, /^[a-f0-9]{64}$/)
       assert.equal(inspect().resumeVersion, stale.resumeVersion)
       assert.equal(savedProject().messages[0].resumeVersion, undefined)
-      // Another tab cycles the project pause while Shipping stays paused.
+      // Another tab cycles the project pause while the original asker stays paused.
       await act('pause', { paused: true, expectedRevision: 0 })
       await act('pause', { paused: false, expectedRevision: 1 })
       const fields = { worker: shipping, id: reply.id, expectedVersion: stale.resumeVersion }
       await assert.rejects(act('resumeRecipient', fields), /changed/)
       assert.equal(p.workers[0].queuePaused, true)
-      assert.equal(requests.length, 3)
+      assert.equal(requests.length, 4)
       assert.equal(turns.length, 2)
       const current = { ...fields, key: id(), expectedVersion: inspect().resumeVersion }
       assert.notEqual(current.expectedVersion, stale.resumeVersion)
@@ -132,7 +167,26 @@ test(
       const [first, last] = saved.tasks[0].attempts
       assert.equal(saved.tasks[0].result, '4 boxes.')
       assert.equal(saved.tasks[0].attempts.length, 2)
-      assert.equal(saved.messages[0].id, reply.id)
+      assert.deepEqual(
+        saved.messages.map((m) => m.id),
+        [reply.id, ask.id],
+      )
+      assert.deepEqual(
+        saved.workers[1].chat
+          .filter((row) => row.text.includes(question))
+          .map((row) => [row.role, row.id, row.text]),
+        [['peer', ask.id, delivered]],
+      )
+      assert.deepEqual(
+        saved.workers.map((w) => [w.id, w.name]),
+        [
+          [shipping, 'Dispatch'],
+          [packing, 'Packing'],
+          [other, 'Shipping'],
+        ],
+      )
+      assert.ok(!saved.workers[2].codex)
+      assert.deepEqual(calls, ['relay_send', 'relay_send'])
       assert.equal(saved.messages[0].attempt, last.id)
       assert.ok(saved.messages[0].receivedAt)
       assert.deepEqual(turns, [
@@ -140,12 +194,13 @@ test(
         [peer.codex, ask.attempts[0].turn],
         [original.codex, last.turn],
       ])
-      assert.equal(requests.length, 4)
-      assert.equal(activeMarker(requests[3].input).attempt, last.id)
-      const resumed = userText(requests[3].input)
+      assert.equal(requests.length, 5)
+      assert.equal(activeMarker(requests[4].input).attempt, last.id)
+      const resumed = userText(requests[4].input)
       assert.ok(resumed.at(-1).startsWith('Relay message from Packing (ID ' + reply.id + ')'))
       assert.equal(resumed.join('\n').split(answer).length - 1, 1)
     } finally {
+      release.resolve()
       await close()
     }
   },

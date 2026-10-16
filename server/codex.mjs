@@ -51,7 +51,7 @@ export const tools = [
   ),
   tool(
     'relay_send',
-    'Send findings, results or questions by exact thread name. End your turn after asking. No courtesy replies.',
+    'Send findings, results or questions by exact name or ID. End your turn after asking. No courtesy replies.',
     {
       to: { type: 'string' },
       kind: 'message, question or handoff',
