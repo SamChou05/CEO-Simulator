@@ -125,3 +125,50 @@ test('no pause on reserved, held, failed, in-flight or ambiguous return deliveri
   assert.ok(!edge().reply)
   assert.doesNotMatch(edge().state, /Reply/)
 })
+
+test('a verified escalation leads newer pending traffic only in its own scope', () => {
+  const { p, task, question, kestrel } = fixture()
+  const mission = { id: 'release', goal: 'Ship API', at: 1, stages: [] }
+  p.id = 'project'
+  p.missions = [mission]
+  task.at = 0
+  task.status = 'waiting'
+  kestrel.queuePaused = false
+  delete question.result
+  delete question.actedAt
+  Object.assign(question, { state: 'received', receivedAt: 2 })
+  const newer = { ...question, id: 'later', at: 4, receivedAt: 5 }
+  p.messages = [newer, question]
+  const issue = {
+    id: 'review',
+    at: 3,
+    kind: 'question',
+    peerQuestion: true,
+    message: question.id,
+    worker: question.from,
+    task: task.id,
+  }
+  p.issues = [issue]
+  const scope = { mission, tasks: new Set([task.id]), messages: new Set(p.messages.map((m) => m.id)) }
+  const pair = (filter) => connections(p, [], filter)[0].links
+  for (const [first, second] of [pair(), pair(scope)]) {
+    assert.equal(first.message, question)
+    assert.ok(first.inbox)
+    assert.equal(first.state.startsWith('Question · Received'), true)
+    assert.deepEqual(first.receipt, { state: 'reply', text: 'Answer in Inbox' })
+    assert.deepEqual(first.target, { kind: 'message', id: question.id })
+    assert.equal(second.message, newer)
+    assert.ok(!second.inbox)
+    assert.equal(second.receipt.text, 'Reply pending')
+  }
+  assert.deepEqual(connections(p, ['message']), [])
+  for (const changed of [
+    { ...scope, mission: { ...mission } },
+    { ...scope, tasks: new Set() },
+  ]) {
+    assert.ok(!pair(changed).some((l) => l.inbox))
+  }
+  issue.closed = 'Use v2'
+  assert.ok(!pair(scope).some((l) => l.inbox))
+  assert.equal(pair(scope)[0].message, newer)
+})

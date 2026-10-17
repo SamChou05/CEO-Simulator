@@ -1,4 +1,16 @@
 .attention-center {
+  .ac-reports {
+    max-height: 22%;
+    overflow: auto;
+    margin: 4px var(--pad);
+  }
+  .ac-reports button {
+    width: 100%;
+    border-radius: 6px;
+  }
+  .ac-reports button + button {
+    margin-top: 3px;
+  }
   .ac-together {
     margin: 14px 0 3px;
     padding: 12px;

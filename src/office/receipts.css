@@ -20,6 +20,25 @@
   background: #fff6df;
   color: #874200;
 }
+.office .route[data-inbox='primary'],
+.office .route[data-inbox='included'] > span {
+  background: #ffcb68;
+  color: #552906;
+  box-shadow:
+    0 0 0 1px #904815,
+    0 2px 4px #652f1633;
+}
+.office-links-list button[data-inbox] > svg:first-child {
+  background: #ffcb68;
+  color: #552906;
+  box-shadow: 0 0 0 4px #ffcb68;
+  border-radius: 3px;
+}
+.office-links-list button[data-inbox] small {
+  color: light-dark(#904411, #ffcb68);
+  font-weight: 660;
+  text-wrap: balance;
+}
 .office .route[data-caption] {
   display: flex;
   align-items: center;

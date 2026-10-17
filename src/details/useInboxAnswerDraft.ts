@@ -202,6 +202,9 @@ export function useInboxAnswerDraft(scope: string, i: Issue) {
   const sending = useRef(false)
   const active = useRef(false)
   const current = useRef(draft)
+  // A snapshot can replace a newer input with the resolved sentinel before
+  // the POST finishes. The latest edit still determines whether to close.
+  const latestEdit = useRef(draft)
 
   useLayoutEffect(() => {
     active.current = foreground !== false
@@ -214,6 +217,7 @@ export function useInboxAnswerDraft(scope: string, i: Issue) {
     if (!scope) return
     const receive = (key: string, next: Draft) => {
       if (key !== scope) return
+      if (next !== resolved) latestEdit.current = next
       current.current = next
       setDraft(next)
     }
@@ -236,7 +240,7 @@ export function useInboxAnswerDraft(scope: string, i: Issue) {
     else setDraft({ text })
   }
 
-  async function send(unconfirmed?: () => void) {
+  async function send(settled: (ok: boolean) => void) {
     if (!scope || sending.current || current.current !== draft || !draft.text.trim()) return
     sending.current = true
     setPending(true)
@@ -248,7 +252,8 @@ export function useInboxAnswerDraft(scope: string, i: Issue) {
         answer: draft.text.trim(),
         ...(i.answerVersion && { expectedAnswerVersion: i.answerVersion }),
       })
-      const unchanged = current.current === draft || current.current === resolved
+      settled(true)
+      const unchanged = latestEdit.current === draft
       if (drafts.get(scope)?.draft === draft) remember(scope, p.id, i.id, request, resolved)
       // A snapshot can invalidate the editor while this request is in flight.
       if (copies.get(request)?.draft === draft) forget(copies, request)
@@ -257,7 +262,7 @@ export function useInboxAnswerDraft(scope: string, i: Issue) {
     } catch (error) {
       // An explicit rejection can be corrected in place. A lost response
       // could mean the answer was already saved.
-      if (!(error as { rejected?: boolean })?.rejected) unconfirmed?.()
+      if (!(error as { rejected?: boolean })?.rejected) settled(false)
     } finally {
       sending.current = false
       setPending(false)

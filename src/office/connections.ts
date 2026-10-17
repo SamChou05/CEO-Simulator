@@ -3,6 +3,7 @@ import { gateAction, workGate } from '../attention/workGate.mjs'
 import { delegatedWait } from '../attention/delegatedWait.mjs'
 import { isPermission } from '../attention/signals.mjs'
 import { live, statuses } from '../model'
+import { unique } from '../records'
 import { workerWait } from '../attention/workerWait'
 import { deliveryLabel, type DeliveryHold, deliveryState, priorReceipt } from '../messageDelivery'
 import { messageLinks } from '../messageExchange'
@@ -29,6 +30,7 @@ export type Link = {
   state: string
   message?: Message
   reply?: boolean
+  inbox?: boolean
   queuePaused?: boolean
   receipt?: ReturnType<typeof receipt>
   priority?: number
@@ -37,11 +39,12 @@ export type Link = {
 }
 export type Pair = { key: string; links: Link[] }
 
-function receipt(m: Message, hold?: DeliveryHold) {
+function receipt(m: Message, hold?: DeliveryHold, inbox = false) {
   if (hold) return { state: 'held', text: deliveryLabel(m, hold) } as const
   const state = deliveryState(m)
   if (state === 'dismissed' || state === 'withdrawn') return
-  if (state === 'received' && m.kind === 'question') return { state: 'reply', text: 'Reply pending' } as const
+  if (state === 'received' && m.kind === 'question')
+    return { state: 'reply', text: inbox ? 'Answer in Inbox' : 'Reply pending' } as const
   return { state, text: deliveryLabel(m) } as const
 }
 
@@ -95,7 +98,7 @@ export function waitHint(p: Project, t?: Task, gate = t?.status === 'waiting' ? 
 }
 
 // One visual line per pair. Preserve every directed item and its own destination.
-export function connections(p: Project, hidden: string[] = [], scope?: MissionScope) {
+export function connections(p: MissionProject, hidden: string[] = [], scope?: MissionScope) {
   const agents = new Map(p.workers.filter((w) => !w.archived).map((w) => [w.id, w.name]))
   const tasks = new Map(p.tasks.map((t) => [t.id, t]))
   const pairs = new Map<string, Pair>()
@@ -179,11 +182,15 @@ export function connections(p: Project, hidden: string[] = [], scope?: MissionSc
     }
   }
   const lookup = messageLinks(p)
+  const current = !scope || unique(p.missions ?? [], scope.mission.id) === scope.mission
   for (const m of p.messages) {
     if (!m.from || m.dismissed || (scope && !scope.messages.has(m.id))) continue
     const exchange = lookup(m)
     const hold = exchange?.hold
     const reply = exchange?.reply === m
+    // A pending reply may be waiting for the receiving worker. Elevate only
+    // an escalation verified by messageLinks in this exact mission.
+    const inbox = !!exchange?.inbox && !hold && current && (!scope || !m.task || scope.tasks.has(m.task))
     // An acted question also links to the paused reply, but this arrow
     // represents only the message travelling in its own direction.
     const queuePaused = !p.activityStale && !!exchange?.paused && exchange.question !== m && !hold
@@ -197,8 +204,9 @@ export function connections(p: Project, hidden: string[] = [], scope?: MissionSc
       message: m,
       reply,
       queuePaused,
-      receipt: receipt(m, hold),
-      priority: hold ? 1 : queuePaused ? 2 : undefined,
+      ...(inbox && { inbox }),
+      receipt: receipt(m, hold, inbox),
+      priority: hold || inbox ? 1 : queuePaused ? 2 : undefined,
       state: join(
         m.kind === 'handoff' ? 'Handoff' : m.kind === 'question' ? 'Question' : !reply && 'Message',
         reply && 'Reply',

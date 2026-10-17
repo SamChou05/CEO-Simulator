@@ -584,9 +584,7 @@ export function MessageDetail({ m }: { m: Message }) {
                   if (peer && (editor.current !== field || field?.value !== submitted)) return
                   close()
                 },
-              ).then((ok) => {
-                if (!ok) check.unconfirmed()
-              })
+              ).then(check.settled)
             })}
           >
             {respond !== receipt && (
@@ -634,14 +632,20 @@ export function MessageDetail({ m }: { m: Message }) {
               </button>
             )}
             <span className="rd-fill" />
-            {receipt && check.uncertain && (
-              <span className="rd-muted">Answer unconfirmed. Open the answer form to check.</span>
-            )}
-            {receipt && (
-              <button className="rd-primary" onClick={() => setRespond(receipt)}>
-                {question ? <Reply size={14} /> : <Check size={14} />}
-                {unanswered ? 'Record answer' : question ? 'Answer question' : 'Record action'}
-              </button>
+            {receipt && check.confirmed ? (
+              <form>{check.control}</form>
+            ) : (
+              receipt && (
+                <>
+                  {check.guarding && (
+                    <span className="rd-muted">Answer unconfirmed. Open the answer form to check.</span>
+                  )}
+                  <button className="rd-primary" onClick={() => setRespond(receipt)}>
+                    {question ? <Reply size={14} /> : <Check size={14} />}
+                    {unanswered ? 'Record answer' : question ? 'Answer question' : 'Record action'}
+                  </button>
+                </>
+              )
             )}
           </div>
         )}

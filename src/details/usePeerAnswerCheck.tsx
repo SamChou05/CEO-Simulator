@@ -9,7 +9,8 @@ type Peer = NonNullable<ReturnType<typeof peerQuestion>>
 
 // Keep the guard across panel changes, including switching from Inbox to
 // the receipt. Only opaque review versions live here, never the answer.
-const unresolved = new Set<string>()
+type Status = 'unconfirmed' | 'saved'
+const unresolved = new Map<string, Status>()
 const listeners = new Set<() => void>()
 const subscribe = (listener: () => void) => {
   listeners.add(listener)
@@ -17,10 +18,12 @@ const subscribe = (listener: () => void) => {
     listeners.delete(listener)
   }
 }
-function mark(key: string, pending: boolean) {
+function mark(key: string, status?: Status) {
+  // A stale form can finish later than a successful save in another panel.
+  if (status === 'unconfirmed' && unresolved.get(key) === 'saved') return
   unresolved.delete(key)
-  if (pending) unresolved.add(key)
-  if (unresolved.size > 64) unresolved.delete(unresolved.values().next().value!)
+  if (status) unresolved.set(key, status)
+  if (unresolved.size > 64) unresolved.delete(unresolved.keys().next().value!)
   listeners.forEach((listener) => listener())
 }
 
@@ -51,27 +54,34 @@ export function usePeerAnswerCheck(peer?: Peer | null, recorded?: () => void) {
   const key = version && peer ? JSON.stringify([p.id, peer.issue.id, version]) : undefined
   const [checking, setChecking] = useState(false)
   const [notice, setNotice] = useState('')
-  const uncertain = useSyncExternalStore(subscribe, () => !!key && unresolved.has(key))
+  const status = useSyncExternalStore(subscribe, () => (key ? unresolved.get(key) : undefined))
+  const confirmed = status === 'saved'
+  const guarding = !!status
 
-  function unconfirmed() {
+  function settled(ok: boolean) {
     if (!key || !refreshSnapshot) return
     setNotice('')
-    mark(key, true)
+    mark(key, ok ? 'saved' : 'unconfirmed')
   }
 
   async function check(form: HTMLFormElement) {
-    if (!refreshSnapshot || !peer || !key || !uncertain || checking) return
+    if (!refreshSnapshot || !peer || !key || !guarding || checking) return
     setChecking(true)
     const { message, issue } = peer
     let resolved = false
-    let warning = 'Couldn’t refresh. Your draft is still here.'
+    const receiptOnly = confirmed && !form.querySelector('textarea')
+    let warning = receiptOnly
+      ? 'Couldn’t refresh the receipt. Check again.'
+      : 'Couldn’t refresh. Your draft is still here.'
     const accepted = await refreshSnapshot((snapshot) => {
       if (!form.isConnected || form.closest('[inert]')) return false
       const project = unique(snapshot.projects, p.id)
       if (!project || project.demo || project.storageHold || project.activityStale) return false
       const saved = unique(project.issues, issue.id)
       const q = unique(project.messages, message.id)
-      warning = 'The question changed. Copy your draft before reloading.'
+      warning = receiptOnly
+        ? 'The question changed. Reload to see the latest receipt.'
+        : 'The question changed. Copy your draft before reloading.'
       if (
         !saved ||
         saved.kind !== 'question' ||
@@ -82,6 +92,12 @@ export function usePeerAnswerCheck(peer?: Peer | null, recorded?: () => void) {
       )
         return false
       if (!saved.closed) {
+        // A successful POST takes precedence over an older open snapshot.
+        // Never restore Submit for a revision that was already answered.
+        if (unresolved.get(key) === 'saved') {
+          warning = 'The latest receipt is not available yet. Check again.'
+          return false
+        }
         if (
           project.messages.some((m) => m.replyTo === q.id) ||
           peerQuestion(project, saved)?.issue.answerVersion !== version
@@ -102,7 +118,7 @@ export function usePeerAnswerCheck(peer?: Peer | null, recorded?: () => void) {
         return false
       // A newer edit or a competing answer must not erase this editor.
       const draft = form.querySelector('textarea')?.value
-      if (draft === undefined || (draft && draft.trim() !== reply.text)) {
+      if ((!confirmed && draft === undefined) || (draft && draft.trim() !== reply.text)) {
         warning =
           'The saved answer differs from this draft. Copy and clear your draft, then check again to view it.'
         return false
@@ -113,14 +129,18 @@ export function usePeerAnswerCheck(peer?: Peer | null, recorded?: () => void) {
     })
     setChecking(false)
     if (!accepted) return setNotice(warning)
-    mark(key, false)
+    mark(key)
     if (resolved) recorded?.()
   }
 
-  const control = uncertain && (
+  const control = guarding && (
     <div className="rd-stack rd-tight" role="status">
       <span className="rd-muted">
-        {notice || 'Answer unconfirmed. Check the saved response before sending again.'}
+        {confirmed && 'Answer saved. '}
+        {notice ||
+          (confirmed
+            ? 'Check the receipt to see delivery.'
+            : 'Answer unconfirmed. Check the saved response before sending again.')}
       </span>
       <button
         className="rd-btn"
@@ -134,5 +154,5 @@ export function usePeerAnswerCheck(peer?: Peer | null, recorded?: () => void) {
       </button>
     </div>
   )
-  return { control, unconfirmed, uncertain }
+  return { control, settled, guarding, confirmed }
 }

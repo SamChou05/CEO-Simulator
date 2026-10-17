@@ -118,6 +118,7 @@
   pointer-events: stroke;
 }
 .team-map-link {
+  --inbox: light-dark(#884608, #ffce8e);
   transform: translate(-50%, -50%);
   font-weight: 605;
   font-size: 11.5px;
@@ -130,6 +131,15 @@
   border: 1px solid color-mix(in srgb, var(--edge) 45%, var(--surface));
   color: color-mix(in srgb, var(--edge) 69%, var(--ink));
   background: color-mix(in srgb, var(--edge) 6%, var(--surface));
+}
+.team-map-link[data-inbox='true'] {
+  --edge: light-dark(#b7650c, #ffc780);
+  background: light-dark(#fff4d9, #432f1c);
+  color: var(--inbox);
+  min-width: 30px;
+  justify-content: center;
+  font-weight: 660;
+  padding-inline: 7px;
 }
 .team-map-link b {
   display: flex;

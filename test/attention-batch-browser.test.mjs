@@ -70,7 +70,7 @@ async function bundle() {
         })
         window.render = ({projects, enabled, active}) => flushSync(() => root.render(
           <Attention p={projects[active]} snapshot={{online:true,projects}} panel={{kind:'attention'}}
-            act={actFor(projects[active].id)} actFor={enabled ? actFor : undefined} jump={() => {}} />
+            act={actFor(projects[active].id)} actFor={enabled ? actFor : undefined} jump={() => {}} close={()=>root.render(null)} />
         ))
       `,
     },
@@ -479,7 +479,7 @@ test('sharing an answer across plain questions', { timeout: 35_000 }, async (t) 
   await scenario(
     'rejects a reordered direct report and does not offer checks for an unversioned dispatch',
     2,
-    async ({ page, confirm, send, button, calls, target }) => {
+    async ({ page, confirm, send, button, calls, target, render }) => {
       await confirm()
       await send.click()
       await page.evaluate(
@@ -496,6 +496,229 @@ test('sharing an answer across plain questions', { timeout: 35_000 }, async (t) 
       await page.getByText('Delivery unconfirmed').waitFor()
       assert.equal(await button('Check saved answers').count(), 0)
       assert.equal((await calls()).length, 2)
+      await button('Done').click()
+      await render(true, 1)
+      assert.equal(await page.getByRole('button', { name: /Open report/ }).count(), 0)
+    },
+  )
+
+  await scenario(
+    'restores the original report only in its own project after closing during send and check',
+    3,
+    async ({ page, projects, target, render, calls, button, start, textbox, include, review, send }) => {
+      target.cwd = '/fixture/garden'
+      target.issues.forEach((issue, i) => (issue.answerVersion = String(i).repeat(64)))
+      await render(true, 1)
+      await start()
+      await include('Pip').uncheck()
+      await textbox.fill(answer)
+      await review.click()
+      await send.click()
+      const [post] = await calls()
+      const close = async () => {
+        await button('Close').click()
+        await button('Close').waitFor({ state: 'detached' })
+      }
+      await close()
+      await page.evaluate(() => window.fail('Lost', 'original-key'))
+      target.issues.forEach((issue) => (issue.closed = answer))
+      target.workers[0].name = 'New name'
+      projects[0].issues = [] // Reopen to Catch up with no remaining live questions.
+      const open = page.getByRole('button', { name: /Open report/ })
+      projects.push({ ...target, demo: true, id: 'sample' })
+      for (const active of [0, 2]) {
+        await render(true, active)
+        assert.equal(await open.count(), 0)
+      }
+      const replacement = { ...target, cwd: '/different' }
+      projects.push(replacement)
+      await render(true, 1)
+      assert.equal(await open.count(), 0)
+      projects.pop()
+      projects[1] = replacement
+      await render(true, 1)
+      assert.equal(await open.count(), 0)
+      projects[1] = target
+      await page.setViewportSize({ width: 320, height: 568 })
+      await render(true, 1)
+      await open.press('Enter')
+      const previous = page.getByRole('region', { name: 'Previous shared answer' })
+      assert.equal(await previous.locator('.ac-answer-copy').innerText(), answer)
+      assert.match(await previous.innerText(), /Nova[\s\S]*Fern/)
+      assert.doesNotMatch(await previous.innerText(), /Pip|New name|original-key/)
+      assert.equal(await previous.getByRole('button', { name: /Nova|Fern|Send/ }).count(), 0)
+      assert.ok(await previous.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+      assert.deepEqual(await calls(), [post])
+      const check = button('Check saved answers')
+      await check.click()
+      const read = [target.id, 'readGroupAnswer', { ...post[2], receiptKey: 'original-key' }]
+      assert.deepEqual(await calls(), [post, read])
+      await close()
+      await render(true, 1)
+      await open.click()
+      assert.equal(await check.isDisabled(), true)
+      await page.evaluate(() => window.respond(null))
+      await previous.getByText(/No saved report/).waitFor()
+      await render(true, 0)
+      assert.equal(await previous.count(), 0)
+      assert.equal(await open.count(), 0)
+      await render(true, 1)
+      await open.click()
+      await check.click()
+      await page.evaluate(([a, b]) => window.respond({ resolved: [a], remaining: [b] }), post[2].ids)
+      await previous.getByText('1 of 2 questions answered').waitFor()
+      await previous.getByText('Nova').locator('..').getByText('Answered').waitFor()
+      await button('Done').click()
+      await close()
+      await render(true, 1)
+      assert.equal(await open.count(), 0)
+      assert.deepEqual(await calls(), [post, read, read])
+      assert.doesNotMatch(
+        await page.evaluate(() => JSON.stringify([localStorage, sessionStorage])),
+        /original-key|original expiry/,
+      )
+    },
+  )
+
+  for (const check of [false, true]) {
+    await scenario(
+      'a partial ' + (check ? 'lookup' : 'delivery') + ' finishing after close stays available until Done',
+      2,
+      async ({ page, target, render, calls, button, confirm, send }) => {
+        target.issues.forEach((issue, i) => (issue.answerVersion = String(i).repeat(64)))
+        await render(true, 1)
+        await confirm()
+        await send.click()
+        if (check) {
+          await page.evaluate(() => window.fail('Lost', 'partial'))
+          await button('Check saved answers').click()
+        }
+        await button('Close').click()
+        const [a, b] = (await calls())[0][2].ids
+        await page.evaluate(
+          ([a, b]) =>
+            window.respond({
+              resolved: [a],
+              remaining: [b],
+              error: 'Delivery stopped',
+            }),
+          [a, b],
+        )
+        target.issues[0].closed = answer
+        await render(true, 1)
+        const open = page.getByRole('button', { name: /1 of 2 answered.*Open report/ })
+        await open.click()
+        const report = page.getByRole('region', { name: 'Previous shared answer' })
+        await report.getByText('Delivery stopped').waitFor()
+        assert.deepEqual(await report.locator('p.ac-line').allTextContents(), [
+          'NovaAnswered',
+          'PipRemaining',
+        ])
+        assert.equal(await button('Check saved answers').count(), 0)
+        await button('Done').click()
+        assert.equal(await open.count(), 0)
+        assert.deepEqual(
+          (await calls()).map(([, type]) => type),
+          check ? ['resolveGroup', 'readGroupAnswer'] : ['resolveGroup'],
+        )
+      },
+    )
+  }
+
+  await scenario(
+    'retains the current project save warning on both confirmed and reopened reports',
+    2,
+    async ({ page, projects, target, render, calls, button, confirm, send }) => {
+      target.issues.forEach((issue, i) => (issue.answerVersion = String(i).repeat(64)))
+      await render(true, 1)
+      await confirm()
+      await send.click()
+      target.storageHold = { id: 'held', since: Date.now() }
+      projects[0].storageHold = { id: 'other', since: Date.now() }
+      await render(true, 1)
+      await page.evaluate(() => window.fail('Lost', 'saved'))
+      await button('Done').click()
+      await page.getByRole('button', { name: /Open report/ }).click()
+      const retry = button('Retry save for ' + target.name)
+      await retry.waitFor()
+      await button('Check saved answers').click()
+      await page.evaluate(
+        (resolved) => window.respond({ resolved, remaining: [] }),
+        target.issues.map((i) => i.id),
+      )
+      await page.getByText('2 of 2 questions answered').waitFor()
+      assert.equal(await button('Retry save for elsewhere').count(), 0)
+      await retry.click()
+      assert.deepEqual((await calls())[2], [target.id, 'retryStorage', { id: 'held' }])
+      await page.evaluate(() => window.respond(true))
+      delete target.storageHold
+      await render(true, 1)
+      assert.equal(await retry.count(), 0)
+      assert.equal((await calls()).length, 3)
+    },
+  )
+
+  await scenario(
+    'keeps a replacement review separate from an earlier report until explicit dismissal',
+    2,
+    async ({ page, target, render, calls, button, confirm, start, send, textbox }) => {
+      target.issues.forEach((issue, i) => (issue.answerVersion = String(i).repeat(64)))
+      await render(true, 1)
+      await confirm()
+      await send.click()
+      await page.evaluate(() => window.fail('Lost', 'lost-key'))
+      await button('Done').click()
+      target.issues[0].answerVersion = 'f'.repeat(64)
+      target.workers[0].name = 'Replacement'
+      await render(true, 1)
+      await start()
+      assert.equal(await textbox.inputValue(), '')
+      await textbox.fill('New draft')
+      await button('Cancel').click()
+      const open = page.getByRole('button', { name: /Open report/ })
+      await open.click()
+      await page.getByText('Nova', { exact: true }).waitFor()
+      assert.equal(await textbox.count(), 0)
+      await button('Done').click()
+      await open.click()
+      await button('Dismiss report').click()
+      assert.equal(await open.count(), 0)
+      await start()
+      assert.equal(await textbox.inputValue(), 'New draft')
+      assert.equal((await calls()).length, 1)
+    },
+  )
+
+  await scenario(
+    'same-title reports stay separate across replacement questions and out-of-order checks',
+    2,
+    async ({ page, target, render, calls, button, start, send, textbox, review }) => {
+      for (const version of ['a', 'b']) {
+        target.issues.forEach((issue, i) => (issue.answerVersion = (version + i).repeat(32)))
+        await render(true, 1)
+        await start()
+        await textbox.fill('Direction ' + version)
+        await review.click()
+        await send.click()
+        await page.evaluate((key) => window.fail('Lost', key), version + '-key')
+        await button('Done').click()
+      }
+      const open = page.getByRole('button', { name: /Open report/ })
+      assert.equal(await open.count(), 2)
+      await open.last().click()
+      const copy = page.locator('.ac-answer-copy')
+      assert.equal(await copy.innerText(), 'Direction a')
+      await button('Check saved answers').click()
+      await button('Done').click()
+      await open.first().click()
+      const [first, second, read] = await calls()
+      assert.equal(second[1], 'resolveGroup')
+      assert.deepEqual(read, [target.id, 'readGroupAnswer', { ...first[2], receiptKey: 'a-key' }])
+      await page.evaluate((resolved) => window.respond({ resolved, remaining: [] }), first[2].ids)
+      assert.equal(await copy.innerText(), 'Direction b')
+      await button('Dismiss report').click()
+      await open.waitFor({ state: 'detached' })
+      assert.equal((await calls()).length, 3)
     },
   )
 

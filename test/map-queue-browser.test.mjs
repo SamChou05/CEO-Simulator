@@ -151,11 +151,7 @@ test('Map keeps approval and live work visible alongside independent queue and p
   assert.doesNotMatch(await work.innerText(), /paused/i)
 })
 
-test('Map receipts distinguish an open Inbox question from specialist work without changing the target', async (t) => {
-  const ui = await fixture(t)
-  if (!ui) return
-  const { page, show } = ui
-  await page.setViewportSize({ width: 320, height: 700 })
+function questionProject() {
   const workers = ['Ada', 'Ben'].map((id, skin) => ({ id, name: id, role: 'Engineer', skin, chat: [] }))
   const task = { id: 'task', at: 1, title: 'Prepare release', worker: 'Ada', status: 'waiting', deps: [] }
   const q = {
@@ -182,7 +178,7 @@ test('Map receipts distinguish an open Inbox question from specialist work witho
     reason: 'Private reason',
   }
   const other = { ...q, id: 'other', attempt: 'live', text: 'Which branch?' }
-  const p = {
+  return {
     id: 'p',
     name: 'Release',
     workers,
@@ -192,6 +188,88 @@ test('Map receipts distinguish an open Inbox question from specialist work witho
     notes: [],
     events: [],
   }
+}
+
+test('Map labels an escalated edge before inspection, including icon-only lanes', async (t) => {
+  const ui = await fixture(t)
+  if (!ui) return
+  const { page, show } = ui
+  const p = questionProject()
+  const [q, other] = p.messages
+  const single = { ...p, messages: [q] }
+  const edge = page.locator('.team-map-link')
+  const inbox = edge.and(
+    page.getByRole('button', { name: /Ada → Ben · Question · Received · Answer in Inbox/ }),
+  )
+  const diamond = ['Lead', 'Ada', 'Cy', 'Ben', 'Eve'].map((id, skin) => ({
+    id,
+    name: id,
+    role: 'Engineer',
+    skin,
+    chat: [],
+  }))
+  for (const [width, workers, label] of [
+    [1180, p.workers, 'Answer in Inbox'],
+    [320, p.workers, 'Answer in Inbox'],
+    [390, diamond, 'Answer'],
+    [320, diamond, ''],
+  ]) {
+    await page.setViewportSize({ width, height: 660 })
+    await show({ ...single, workers })
+    assert.ok(await inbox.locator('.lucide-inbox').isVisible())
+    assert.equal(await inbox.getAttribute('title'), 'Ada → Ben · Question · Received · Answer in Inbox')
+    assert.equal(await inbox.innerText(), label)
+    assert.ok(
+      await inbox.evaluate((el) =>
+        [el, ...el.querySelectorAll('span')].every((n) => n.scrollWidth <= n.clientWidth),
+      ),
+    )
+  }
+  await inbox.press('Enter')
+  assert.deepEqual(await page.evaluate(() => window.opened), [])
+  await page.keyboard.press('Enter')
+  assert.deepEqual(await page.evaluate(() => window.opened), [{ kind: 'message', id: q.id }])
+  await page.keyboard.press('Escape')
+  await show({ ...p, messages: [...p.messages, { ...other, id: 'third' }] })
+  assert.equal(await inbox.locator('b').innerText(), '+2')
+
+  // A permission on the same pair retains priority and its own action.
+  const [task] = p.tasks
+  const parent = { ...task, id: 'parent', worker: 'Ben', status: 'working', title: 'Parent' }
+  await show({
+    ...single,
+    tasks: [parent, { ...task, parent: parent.id }],
+    issues: [
+      ...p.issues,
+      { id: 'permit', kind: 'permission', worker: 'Ada', task: task.id, at: 7, title: 'Verify action' },
+    ],
+  })
+  assert.match(await inbox.getAttribute('title'), /^Ben delegated to Ada .*Review permission/)
+  assert.equal(await inbox.locator('span').innerText(), 'Delegated')
+  await inbox.press('Enter')
+  await page.keyboard.press('Enter')
+  assert.deepEqual(await page.evaluate(() => window.opened.pop()), { kind: 'issue', id: 'permit' })
+
+  const layers = page.getByRole('group', { name: 'Map layers' })
+  await layers.getByRole('button', { name: 'Work' }).press('Space')
+  assert.equal(await inbox.count(), 0)
+  assert.equal(await edge.locator('.lucide-inbox').count(), 0)
+  await layers.getByRole('button', { name: 'Messages' }).press('Space')
+  assert.equal(await inbox.innerText(), 'Answer in Inbox')
+})
+
+test('Map receipts distinguish an open Inbox question from specialist work without changing the target', async (t) => {
+  const ui = await fixture(t)
+  if (!ui) return
+  const { page, show } = ui
+  await page.setViewportSize({ width: 320, height: 700 })
+  const p = questionProject()
+  const {
+    workers,
+    messages: [q, other],
+    tasks: [task],
+    issues: [issue],
+  } = p
   const running = [workers[0], { ...workers[1], run: { key: 'live', delivery: 'other', turn: 'working' } }]
   await show({ ...p, workers: running, issues: [] })
   await page.locator('.team-map-link').press('Enter')
@@ -233,5 +311,6 @@ test('Map receipts distinguish an open Inbox question from specialist work witho
   ]) {
     await show({ ...p, ...change })
     assert.equal(await page.getByText(/Answer in Inbox/).count(), 0, JSON.stringify(change))
+    assert.equal(await page.locator('.team-map-link .lucide-inbox').count(), 0, JSON.stringify(change))
   }
 })
