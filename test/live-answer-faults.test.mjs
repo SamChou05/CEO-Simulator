@@ -347,3 +347,147 @@ test('a restart after only the first group reply was saved returns the last dura
   assert.ok(replay.error)
   assert.equal(next.answers.length, sent)
 })
+
+function reviewed(f, reply) {
+  const expectedAnswerVersions = f.c
+    .snapshot()
+    .projects[0].issues.filter((i) => i.title === title)
+    .map((i) => i.answerVersion)
+    .sort()
+  const { key, ...payload } = reply
+  return {
+    send: { ...reply, expectedAnswerVersions },
+    read: { ...payload, expectedAnswerVersions, receiptKey: key },
+  }
+}
+
+test('readGroupAnswer recovers only the exact saved recipients without replaying delivery', async (t) => {
+  const f = await fixture(t, 3)
+  await f.assign('B')
+  await f.assign('C')
+  const ids = ['A', 'B', 'C'].map((worker, i) => f.question(worker, i + 1).id)
+  // B informed the review but was not selected.
+  const { send, read } = reviewed(f, { ids: [ids[2], ids[0]], title, answer, key: id() })
+  assert.equal(read.expectedAnswerVersions.length, 3)
+  assert.equal(await f.act('readGroupAnswer', read), null)
+  const otherKey = id()
+  await f.act('note', { key: otherKey, text: 'An unrelated finding' })
+  const saved = await f.act('resolveGroup', send)
+  assert.deepEqual(saved, { resolved: send.ids, remaining: [] })
+  const foreign = makeProject('Other', '/fixture', 'main')
+  const op = 'action:' + send.key
+  foreign.calls[op] = f.saved().calls[op]
+  f.c.store.save(foreign)
+  const next = await f.restart()
+  const changes = () => next.c.store.db.prepare('SELECT total_changes() AS n').get().n
+  const before = changes()
+  const state = JSON.stringify(next.c.projects)
+  const rpc = t.mock.method(next.client, 'rpc')
+  const ack = t.mock.method(next.client, 'answer')
+  const ask = (fields) => next.act('readGroupAnswer', { ...read, ...fields })
+  const report = await ask()
+  assert.deepEqual(report, saved)
+  report.resolved.reverse()
+  assert.deepEqual(await ask(), saved)
+  for (const changed of [
+    { project: foreign.id },
+    { receiptKey: id() },
+    { receiptKey: otherKey },
+    { recipient: 'A' },
+    { receiptKey: undefined },
+    { key: send.key, receiptKey: 'missing' },
+    { title: title + '?' },
+    { answer: answer + ' ' },
+    { ids: send.ids.toReversed() },
+    { ids: ids.slice(0, 2) },
+    { ids: [ids[0], ids[0]] },
+    { expectedAnswerVersions: undefined },
+    { expectedAnswerVersions: read.expectedAnswerVersions.slice(1) },
+    { expectedAnswerVersions: ['0'.repeat(64), ...read.expectedAnswerVersions.slice(1)] },
+    { expectedAnswerVersions: read.expectedAnswerVersions.toReversed() },
+  ])
+    assert.equal(await ask(changed), null)
+  assert.equal(changes(), before)
+  assert.equal(JSON.stringify(next.c.projects), state)
+  assert.equal(rpc.mock.callCount(), 0)
+  assert.equal(ack.mock.callCount(), 0)
+  assert.deepEqual(
+    f.answers.map((a) => a.request),
+    [3, 1],
+  )
+})
+
+test('readGroupAnswer withholds unsaved progress and recovers the durable prefix after restart', async (t) => {
+  const { f, reply } = await group(t)
+  const { send, read } = reviewed(f, reply)
+  f.abort(
+    'history',
+    `json_extract(NEW.event,'$.kind')='decision' AND
+      (SELECT count(*) FROM history WHERE json_extract(event,'$.kind')='decision')=1`,
+  )
+  const result = await f.act('resolveGroup', send)
+  assert.deepEqual(result.resolved, reply.ids)
+  assert.ok(f.hold())
+  assert.equal(await f.act('readGroupAnswer', read), null)
+  const next = await f.restart()
+  const ask = () => next.act('readGroupAnswer', read)
+  const report = await ask()
+  const [a, b] = reply.ids
+  assert.deepEqual(report.resolved, [a])
+  assert.deepEqual(report.remaining, [b])
+  assert.ok(report.error)
+  const receipt = next.p.calls['action:' + reply.key]
+  Object.assign(receipt.result, { error: 'secret error', answer })
+  assert.deepEqual(await ask(), report)
+  for (const malformed of [
+    null,
+    { resolved: [a] },
+    { resolved: [a], remaining: [] },
+    { resolved: [b], remaining: [a] },
+    { resolved: [a], remaining: [a] },
+    { resolved: [a, b], remaining: [b] },
+  ]) {
+    receipt.result = malformed
+    assert.equal(await ask(), null)
+  }
+  receipt.result = report
+  delete receipt.actionRequest
+  assert.equal(await ask(), null)
+  assert.deepEqual(
+    f.answers.map((a) => a.request),
+    [1, 2],
+  )
+})
+
+test('a failed first delivery and failed receipt write cannot establish a saved group', async (t) => {
+  const { f, reply } = await group(t)
+  const { send, read } = reviewed(f, reply)
+  f.client.answer = () => {
+    throw new Error('Disconnected before delivery')
+  }
+  f.abort('projects', '1')
+  await assert.rejects(f.act('resolveGroup', send), /storage unavailable/)
+  assert.equal(f.saved().calls['action:' + send.key], undefined)
+  assert.equal(await f.act('readGroupAnswer', read), null)
+  assert.deepEqual(f.answers, [])
+})
+
+test('a refused second answer is never retried while reading the saved report', async (t) => {
+  const { f, reply } = await group(t)
+  const { send, read } = reviewed(f, reply)
+  const deliver = f.client.answer
+  f.client.answer = (request, result) => {
+    if (request === 2) throw new Error('Private transport failure')
+    deliver(request, result)
+  }
+  const saved = await f.act('resolveGroup', send)
+  const next = await f.restart()
+  assert.deepEqual(saved.resolved, [reply.ids[0]])
+  assert.deepEqual(saved.remaining, [reply.ids[1]])
+  assert.doesNotMatch(saved.error, /Private transport/)
+  assert.deepEqual(await next.act('readGroupAnswer', read), saved)
+  assert.deepEqual(
+    f.answers.map((row) => row.request),
+    [1],
+  )
+})

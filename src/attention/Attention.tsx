@@ -1,3 +1,4 @@
+import { unique } from '../records'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlarmClock,
@@ -417,6 +418,7 @@ function Inbox({ p, projects, visitKey, focus, panel, close, jump, actFor }: Inb
       {batch ? (
         <SharedAnswer
           original={batch}
+          liveProject={unique(projects, batch.project.id)}
           current={groups.find((g) => g.key === batch.key)}
           actFor={actFor}
           done={() => setBatch(undefined)}
