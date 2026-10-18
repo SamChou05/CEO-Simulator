@@ -1,4 +1,6 @@
 import { exactId } from './delegation-deps.mjs'
+import { identifier, ownedAttempt, timestamp } from './attempt-evidence.mjs'
+import { openPeerIssue, peerExchange, visibleEscalation } from './peer-exchange.mjs'
 import { heldByPeerGuard } from './peer-guard.mjs'
 import { confirmedStage } from './message-receipt.mjs'
 import { passingCheck } from './checks/requirements.mjs'
@@ -21,6 +23,36 @@ function turnState(run) {
   if (run.finishing) return 'finishing'
   if (run.stop || run.stopIssue || run.checkingStop) return 'stopping'
   return run.turn ? 'active' : 'preparing'
+}
+
+// An earlier receipt can survive a retry. Require the current Inbox exchange
+// and reject stale links, even if the specialist has since taken other work.
+function awaitingUser(p, m, task) {
+  if (
+    p.demo ||
+    p.activityStale ||
+    p.storageHold ||
+    !identifier(p.id) ||
+    (m.createdByUser !== undefined && typeof m.createdByUser !== 'boolean') ||
+    m.defer ||
+    m.deliveryHold ||
+    (!task && (m.task != null || m.senderAttempt !== undefined)) ||
+    !identifier(m.attempt) ||
+    !timestamp(m.at) ||
+    !timestamp(m.receivedAt ?? m.at)
+  )
+    return false
+  const exchange = peerExchange(p, m.id)
+  if (!exchange?.issue || !timestamp(exchange.issue.at)) return false
+  if (!visibleEscalation(exchange.issue, m, exchange.task, exchange.specialist)) return false
+  if (p.messages.some((other) => other.replyTo === m.id)) return false
+  if (m.senderAttempt === undefined) return true
+  const attempt = exchange.task.attempts.at(-1)
+  return (
+    timestamp(attempt.startedAt) &&
+    attempt.startedAt <= m.at &&
+    !!ownedAttempt(p, { task, worker: m.from, attempt: m.senderAttempt, turn: attempt.turn })
+  )
 }
 
 // Supplement relay_team on demand. Do not copy the graph into every turn,
@@ -55,13 +87,20 @@ export function teamSignals(p, capacity, available = () => true) {
     rows.push(item)
     return true
   }
-  const issues = new Set(p.issues.filter((i) => !i.closed).map((i) => i.worker))
+  const issues = new Set()
+  // Only open escalation candidates need the full exchange lookup.
+  let escalations
+  for (const i of p.issues) {
+    if (i.closed) continue
+    issues.add(i.worker)
+    if (openPeerIssue(i) && i.message) (escalations ??= new Set()).add(i.message)
+  }
   // Keep assignment attribution conservative. Duplicate IDs are ambiguous,
   // and legacy questions only retain the historical waiting-task link.
   const tasks = new Map()
   for (const t of p.tasks) if (exactId(t.id)) tasks.set(t.id, tasks.has(t.id) ? null : t)
   const questionTask = (m) => {
-    if (m.createdByUser === true || !exactId(m.task)) return
+    if (!exactId(m.task)) return
     const t = tasks.get(m.task)
     if (!t || t.worker !== m.from || !knownNonterminalTaskStates.has(t.status)) return
     if (m.senderAttempt !== undefined) {
@@ -108,8 +147,9 @@ export function teamSignals(p, capacity, available = () => true) {
         from,
         to,
         state,
-        ...(task && { task }),
+        ...(task && m.createdByUser !== true && { task }),
         ...(m.createdByUser === true && { createdByUser: true }),
+        ...(escalations?.has(m.id) && awaitingUser(p, m, task) && { awaitingUser: true }),
         ...(heldByPeerGuard(p, m) && { onHold: true }),
         ...(m.failed ? { failed: true } : state !== m.state ? { retryPending: true } : {}),
       })

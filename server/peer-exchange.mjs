@@ -46,6 +46,28 @@ export function matchesPeerIssue(issue, q, task) {
   )
 }
 
+// The Inbox cue is narrower than the ability to post a reply. In
+// particular, an active delivery can still return an answer on its own.
+// Both readers check uniqueness and ownership in their respective indexes.
+export function visibleEscalation(issue, m, task, recipient) {
+  const received = m.receivedAt ?? m.at
+  const deliveries = recipient?.run?.deliveries
+  return (
+    recipient &&
+    receivedQuestion(m) &&
+    !m.replyTo &&
+    !m.resume &&
+    recipient.run?.delivery !== m.id &&
+    (deliveries == null || (Array.isArray(deliveries) && !deliveries.includes(m.id))) &&
+    !(m.attempt && recipient.run?.key === m.attempt) &&
+    matchesPeerIssue(issue, m, task) &&
+    Number.isFinite(issue.at) &&
+    issue.at >= received &&
+    received >= m.at &&
+    (!task || (task.at <= m.at && !!task.title?.trim()))
+  )
+}
+
 // The specialist can already be working on something else. Neither endpoint's
 // current turn, queue, private instructions or chat defines this exchange.
 /** @param {import('../src/types').Worker} w */

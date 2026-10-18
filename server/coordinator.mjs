@@ -1142,10 +1142,13 @@ export class Coordinator {
         'Use an optional rosterOnly boolean for relay_team.',
       )
       const scope = delegationState(p, w, w.run?.task && task(p, w.run.task), () => this.slots(p))
+      const hold = this.runtimeWrites.hold(p)
       return {
         team: team(p, planning || needsPeerIds(p, w.run), scope),
-        coordination: teamSignals(p, this.capacity.snapshot(this.projects), (worker) =>
-          this.workerAvailable(p, worker),
+        coordination: teamSignals(
+          hold ? { ...p, storageHold: hold } : p,
+          this.capacity.snapshot(this.projects),
+          (worker) => this.workerAvailable(p, worker),
         ),
         ...scope,
         ...(!a?.rosterOnly && { brief: brief(p), findings: teamFindings(p) }),
