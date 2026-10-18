@@ -199,7 +199,7 @@ test('Thread Messages keeps pending receipts accessible and preserves steering d
   assert.deepEqual(errors, [])
 })
 
-test('Back keeps the exact Messages opener in view after arrivals without following foreground updates', async (t) => {
+async function threadWorkspace(t) {
   let browser
   try {
     browser = await chromium.launch()
@@ -241,6 +241,23 @@ test('Back keeps the exact Messages opener in view after arrivals without follow
     chat: [],
     role: 'Engineer',
   }))
+  const publish = () => page.evaluate((p) => window.publish(p), p)
+  await page.waitForFunction(() => !!window.publish)
+  const waitForVisibleFocus = () =>
+    page.waitForFunction(() => {
+      const el = document.activeElement
+      const b = el.closest('.rd-body')?.getBoundingClientRect()
+      const r = el.getBoundingClientRect()
+      return b && r.top >= b.top - 1 && r.bottom <= b.bottom + 1
+    })
+  t.after(() => assert.deepEqual(errors, []))
+  return { page, p, publish, waitForVisibleFocus }
+}
+
+test('Back keeps the exact Messages opener in view after arrivals without following foreground updates', async (t) => {
+  const ui = await threadWorkspace(t)
+  if (!ui) return
+  const { page, p, publish, waitForVisibleFocus } = ui
   function add() {
     const at = p.messages.length + 1
     p.messages.unshift({
@@ -256,8 +273,6 @@ test('Back keeps the exact Messages opener in view after arrivals without follow
   while (p.messages.length < 140) add()
   const pending = p.messages.at(-1)
   Object.assign(pending, { kind: 'question', state: 'sent' })
-  const publish = () => page.evaluate((p) => window.publish(p), p)
-  await page.waitForFunction(() => !!window.publish)
   await publish()
   await page.locator('header h1').waitFor()
   await page.keyboard.press('Control+k')
@@ -285,13 +300,6 @@ test('Back keeps the exact Messages opener in view after arrivals without follow
   await back.waitFor()
   await update()
   await back.press('Enter')
-  const waitForVisibleFocus = () =>
-    page.waitForFunction(() => {
-      const el = document.activeElement
-      const b = el.closest('.rd-body')?.getBoundingClientRect()
-      const r = el.getBoundingClientRect()
-      return b && r.top >= b.top - 1 && r.bottom <= b.bottom + 1
-    })
   await waitForVisibleFocus()
   assert.ok(await row.evaluate((el) => document.activeElement === el))
   // Keep a visible opener in place when returning from the chevron, too.
@@ -332,7 +340,147 @@ test('Back keeps the exact Messages opener in view after arrivals without follow
   await jump.press('Enter')
   assert.match(await body.locator('.rd-row:focus').innerText(), /Release report 2!/)
   assert.equal(await composer.inputValue(), 'Keep this draft')
-  assert.deepEqual(errors, [])
+})
+
+test('Back reveals the same Chat Find receipt after a streaming reply grows above it', async (t) => {
+  const ui = await threadWorkspace(t)
+  if (!ui) return
+  const { page, p, publish, waitForVisibleFocus } = ui
+  const [worker, peer] = p.workers
+  worker.run = { key: 'live', turn: 'turn' }
+  worker.chat = Array.from({ length: 240 }, (_, i) => ({
+    id: 'row-' + i,
+    at: i * 1000,
+    role: 'agent',
+    text: 'Update ' + i,
+  }))
+  worker.chat[3].text = 'First **release** ticket'
+  worker.chat[90].text = 'Anchor note'
+  p.messages.push({
+    id: 'peer',
+    kind: 'message',
+    text: 'Peer release ticket',
+    from: worker.id,
+    to: peer.id,
+    at: 239500,
+    state: 'received',
+    receivedAt: 239800,
+  })
+  await publish()
+  await page.locator('header h1').waitFor()
+  await page.keyboard.press('Control+k')
+  await page.getByRole('combobox', { name: 'Search workspace' }).fill('Anchor note')
+  await page.getByRole('option').filter({ hasText: 'Anchor note' }).click()
+  const panel = page.locator('.panel-thread')
+  const draft = panel.getByLabel('Message Morgan', { exact: true })
+  await draft.fill('Unsent response')
+  await draft.evaluate((el) => el.setSelectionRange(2, 8, 'backward'))
+  const top = () => panel.locator('.rd-body').evaluate((el) => el.scrollTop)
+  const original = await top()
+  const field = panel.getByRole('textbox', { name: 'Find in chat' })
+  const hit = panel.locator('.rd-find-hit')
+  await draft.press('Control+f')
+  await field.fill('release ticket')
+  await panel.getByText('1 of 2', { exact: true }).waitFor()
+  await field.press('Enter')
+  assert.match(await hit.innerText(), /Peer release ticket/)
+  await hit.press('Enter')
+  const receipt = page.getByRole('dialog', { name: 'Message details' })
+  await receipt.waitFor()
+  worker.chat.at(-1).text += '\n\nAnother release ticket\n\n' + 'More detail\n\n'.repeat(25)
+  await publish()
+  await panel.getByText('Another release ticket', { exact: true }).waitFor({ state: 'attached' })
+  await receipt.getByRole('button', { name: 'Back', exact: true }).press('Enter')
+  await panel.getByText('3 of 3', { exact: true }).waitFor()
+  await waitForVisibleFocus()
+  assert.ok(await hit.evaluate((el) => el === document.activeElement))
+  assert.match(await hit.innerText(), /Peer release ticket/)
+
+  // Another delta in the foreground must respect a reader who scrolled away.
+  await panel.locator('.rd-body').evaluate((el) => (el.scrollTop = 0))
+  worker.chat.at(-1).text += '\n\nFurther updates'
+  await publish()
+  await panel.getByText('Further updates', { exact: true }).waitFor()
+  assert.equal(await top(), 0)
+  await page.keyboard.press('Escape')
+  assert.ok(Math.abs((await top()) - original) < 2)
+  assert.deepEqual(
+    await draft.evaluate((el) => [
+      el === document.activeElement,
+      el.value,
+      el.selectionStart,
+      el.selectionEnd,
+      el.selectionDirection,
+    ]),
+    [true, 'Unsent response', 2, 8, 'backward'],
+  )
+})
+
+test('Back keeps the exact Chat receipt through a tail rollover, then releases its page at the bottom', async (t) => {
+  const ui = await threadWorkspace(t)
+  if (!ui) return
+  const { page, p, publish, waitForVisibleFocus } = ui
+  const [worker, peer] = p.workers
+  function append(count) {
+    for (let i = 0; i < count; i++) {
+      const at = worker.chat.length + 1
+      worker.chat.push({ id: 'r' + at, role: 'agent', text: 'Update ' + at, at })
+    }
+  }
+  append(120)
+  p.messages.push({
+    id: 'peer',
+    from: peer.id,
+    to: worker.id,
+    at: 120,
+    receivedAt: 120,
+    state: 'received',
+    kind: 'message',
+    text: 'Peer release notes',
+  })
+  await publish()
+  await page.locator('header h1').waitFor()
+  await page.keyboard.press('Control+k')
+  await page.getByRole('button', { name: 'Agents', exact: true }).click()
+  await page.getByRole('option').filter({ hasText: worker.name }).first().click()
+  const thread = page.locator('.panel-thread')
+  const body = thread.locator('.rd-body')
+  const draft = thread.getByLabel('Message Morgan', { exact: true })
+  await draft.fill('Keep this draft')
+  const row = body.locator('.rd-chat-message')
+  await row.focus()
+  const original = await row.elementHandle()
+  const bottom = () => body.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop < 2)
+  assert.ok(await bottom())
+  const back = page
+    .getByRole('dialog', { name: 'Message details' })
+    .getByRole('button', { name: 'Back', exact: true })
+  const update = async (count) => {
+    append(count)
+    await publish()
+    await body.getByText(worker.chat.at(-1).text, { exact: true }).waitFor({ state: 'attached' })
+  }
+  // Reopening the restored receipt must not pin the entire growing history.
+  for (const count of [60, 600]) {
+    await page.keyboard.press('Enter')
+    await back.waitFor()
+    await update(count)
+    assert.ok(await original.evaluate((el) => el.isConnected))
+    assert.ok((await body.locator('[data-find-row]').count()) <= 120)
+    await back.press('Enter')
+    await waitForVisibleFocus()
+    assert.ok(await original.evaluate((el) => el === document.activeElement))
+  }
+  assert.ok(await body.getByRole('button', { name: /Show later messages/ }).isVisible())
+
+  await draft.focus()
+  await body.evaluate((el) => (el.scrollTop = el.scrollHeight))
+  await row.waitFor({ state: 'detached' })
+  await update(61)
+  assert.ok((await body.locator('[data-find-row]').count()) < 120)
+  assert.ok(await bottom())
+  assert.ok(await draft.evaluate((el) => el === document.activeElement))
+  assert.equal(await draft.inputValue(), 'Keep this draft')
 })
 
 test('Thread Messages and Chat mark only the received question awaiting an answer in Inbox', async (t) => {

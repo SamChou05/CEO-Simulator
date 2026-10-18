@@ -177,11 +177,24 @@ async function run(browser, assets, total) {
     await hit.waitFor()
     assert.ok(await hit.evaluate(focused))
     assert.equal(await scroll(), top)
+
+    // Keep Find expanded and update the matching reply on every keystroke.
+    const field = panel.getByRole('textbox', { name: 'Find in chat' })
+    await field.fill('Latest verification')
+    const findSnapshot = []
+    for (const ch of ' update') {
+      findSnapshot.push(await measure('snapshot', () => page.keyboard.type(ch)))
+    }
+    const query = 'Latest verification update'
+    assert.equal(await field.inputValue(), query)
+    assert.ok(await field.evaluate(focused))
+    const latest = query + ' ' + (1 + snapshot.length + findSnapshot.length)
+    assert.ok((await hit.innerText()).includes(latest))
     await page.keyboard.press('Escape')
     assert.ok(await composer.evaluate(focused))
     assert.equal(await composer.inputValue(), draft)
     assert.deepEqual(errors, [])
-    return { rows, open, key, snapshot, ...find }
+    return { rows, open, key, snapshot, findSnapshot, ...find }
   } finally {
     await page.close()
   }
@@ -198,7 +211,7 @@ test(
       const runs = []
       for (let i = 0; i < 3; i++) runs.push(await run(browser, assets, total))
       const medians = {}
-      for (const name of ['open', 'key', 'snapshot', 'focus', 'firstHit', 'maxGap']) {
+      for (const name of ['open', 'key', 'snapshot', 'focus', 'firstHit', 'maxGap', 'findSnapshot']) {
         const values = runs.flatMap((r) => r[name]).sort((a, b) => a - b)
         medians[name] = +values[Math.floor(values.length / 2)].toFixed(1)
       }

@@ -459,3 +459,60 @@ test('returning to the bottom after repeated paging follows new arrivals again',
   await settle()
   assert.ok((await rows.count()) < initial * 2)
 })
+
+test('Find keeps historical actions bound to the latest draft, permissions and thread', async (t) => {
+  const ui = await thread(t)
+  if (!ui) return
+  const { page, body, composer } = ui
+  await page.evaluate(() => window.load(160))
+  await composer.press('ControlOrMeta+f')
+  await page.getByRole('textbox', { name: 'Find in chat' }).fill('Ancient')
+  const hit = body.locator('.rd-find-hit')
+  const fork = hit.getByTitle('Fork from this reply')
+  const cite = hit.getByTitle('New task from reply')
+  await fork.waitFor()
+  assert.equal(await cite.count(), 1)
+
+  await page.evaluate(() => {
+    const w = window.project.workers[0]
+    w.chat[2].text = 'Ancient **green** reply'
+    w.chat[2].completedReply = false
+    window.paint()
+  })
+  assert.equal(await hit.locator('strong').innerText(), 'green')
+  assert.equal(await fork.count(), 0)
+  assert.equal(await cite.count(), 0)
+  await page.evaluate(() => {
+    window.project.workers[0].chat[2].completedReply = true
+    window.paint()
+  })
+  await fork.waitFor()
+  // These updates leave every displayed field on the matching row unchanged.
+  await composer.fill('Keep my draft')
+  await page.evaluate(() => {
+    const w = window.project.workers[0]
+    w.codex = 'current-thread'
+    w.branch = 'review'
+    window.paint()
+  })
+  await hit.getByTitle('Quote reply').click()
+  assert.equal(await composer.inputValue(), 'Keep my draft\n\n> June wrote\n> Ancient **green** reply\n\n')
+  await fork.click()
+  assert.deepEqual(await page.evaluate(() => window.calls), [
+    {
+      kind: 'worker',
+      worker: 'a',
+      replyFork: {
+        project: 'cart',
+        worker: 'a',
+        name: 'June',
+        codex: 'current-thread',
+        cwd: '/fixture',
+        branch: 'review',
+        item: 'r2',
+        text: 'Ancient **green** reply',
+        at: 2,
+      },
+    },
+  ])
+})

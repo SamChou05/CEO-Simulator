@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   Activity,
   Archive,
@@ -6,8 +6,6 @@ import {
   ArrowRight,
   ArrowUp,
   SquareSlash,
-  BookmarkPlus,
-  Check,
   ChevronRight,
   CircleAlert,
   CircleHelp,
@@ -29,7 +27,6 @@ import {
   Pencil,
   Play,
   Plus,
-  Quote,
   RefreshCw,
   Send,
   Square,
@@ -58,7 +55,8 @@ import { blocksWorker, priorityIssue, currentTask, destination, by as byId } fro
 import type { Worker, Task, Panel, Log, Project } from '../types'
 import type { UsageSnapshot } from '../usage/Usage'
 import { usePanel } from './context'
-import { Rich, Head } from './Panel'
+import { Head } from './Panel'
+import { ChatRow, type ChatActions } from './ChatRow'
 import { WorkerGoal, type OpenGoal } from './WorkerGoal'
 import { useThreadCommands } from './ThreadCommands'
 import { threadTarget } from '../files/threadTask'
@@ -68,7 +66,7 @@ import { active, done, TaskRow, Delegation } from './TaskRows'
 import { Queue } from './Queue'
 import { NoteEditor } from './NoteEditor'
 import { chatPageSize, useChatWindow } from './useChatWindow'
-import { ThreadMessages } from './ThreadMessages'
+import { ThreadMessages, useOpenReceipt } from './ThreadMessages'
 import { useThreadFind } from './ThreadFind'
 import { useReplyReference } from './ReplyReference'
 
@@ -188,15 +186,6 @@ function queueWait(p: Project, task: Task, hint?: string, shown?: string) {
   if (hint) return { label: 'Connection settings', panel: { kind: 'settings', tab: 'account' }, hint }
 }
 
-const ChatMarkdown = memo(Rich)
-const ChatTime = memo(function ChatTime({ at, clock }: { at: number; clock: ReturnType<typeof chatClock> }) {
-  const { title, label } = clock(at)
-  return (
-    <span className="rd-muted rd-fill" title={title}>
-      {label}
-    </span>
-  )
-})
 const atBottom = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight < 48
 
 export function Thread({ w }: { w: Worker }) {
@@ -229,6 +218,12 @@ export function Thread({ w }: { w: Worker }) {
   const pinned = useRef(!panel.source)
   const [following, setFollowing] = useState(!panel.source)
   const find = useThreadFind(tab, area, composer, pinned)
+  const openReceipt = useOpenReceipt()
+  const [receipt, setReceipt] = useState<{ id: string; open: boolean }>()
+  function inspectReceipt(button: HTMLButtonElement, id: string) {
+    if (!find.active && (pinned.current || receipt?.id === id)) setReceipt({ id, open: true })
+    openReceipt(button, id)
+  }
   const tasks = useMemo(() => p.tasks.filter((t) => t.worker === w.id), [p.tasks, w.id])
   const queued = tasks.filter((t) => t.status === 'queued')
   const issue = priorityIssue(p.issues.filter((i) => i.worker === w.id))
@@ -296,12 +291,19 @@ export function Thread({ w }: { w: Worker }) {
   const canFork = codex && !running && hasForkSource(p, w)
   const { sourceItem: requested, warning } = useForkOrigin(w, replies)
   const sourceItem = useMemo(() => unique(chat, requested), [chat, requested])
+  // Back needs the original button even when a burst rolls the tail forward.
+  // Reuse the deep-link window so the intervening history can stay unmounted.
+  const retained = useMemo(() => {
+    const row = unique(chat, receipt?.id)
+    if (row?.role === 'peer' && byMessage.has(row.id) && chat.indexOf(row) < chat.length - chatPageSize)
+      return row
+  }, [chat, byMessage, receipt?.id])
   const reference = useReplyReference(w.id, replies, tab === 'Chat')
   const history = useChatWindow(
     chat,
     find.active && tab === 'Chat',
-    following,
-    sourceItem,
+    following || (foreground === false && !!receipt?.open),
+    retained ?? sourceItem,
     saving,
     reference.item,
   )
@@ -381,9 +383,18 @@ export function Thread({ w }: { w: Worker }) {
   useLayoutEffect(() => {
     const el = area.current
     if (foreground === false || find.active || tab !== 'Chat' || !el || !pinned.current) return
-    if (chat.length > chatPageSize && el.contains(document.activeElement)) pinned.current = atBottom(el)
+    if (receipt?.open || (chat.length > chatPageSize && el.contains(document.activeElement)))
+      pinned.current = atBottom(el)
     else el.scrollTop = el.scrollHeight
   }, [last?.text, chat.length, tab, foreground, preview?.id, wait?.hint, !!incoming, activityText])
+  useEffect(() => {
+    if (!receipt || foreground === false || find.active) return
+    // On Back the receipt still owns keyboard focus. Drop its extra page
+    // once the reader follows the tail again and focus has left history.
+    if (!retained || tab !== 'Chat' || (following && !area.current?.contains(document.activeElement)))
+      setReceipt(undefined)
+    else if (receipt.open) setReceipt({ ...receipt, open: false })
+  }, [receipt, retained, foreground, following, find.active, tab])
   // A covered panel stays mounted in the back stack. Mark replies only
   // when the conversation and its newest content are actually visible.
   function markVisibleReplies() {
@@ -479,7 +490,7 @@ export function Thread({ w }: { w: Worker }) {
       composer.current?.focus()
     })
   }
-  const quote = (bubble: Element | null, message: Worker['chat'][number]) => {
+  const quote: ChatActions['quote'] = (bubble, message) => {
     const selection = window.getSelection()
     const selected =
       selection &&
@@ -498,6 +509,23 @@ export function Thread({ w }: { w: Worker }) {
       if (composer.current) composer.current.scrollTop = composer.current.scrollHeight
     })
   }
+  // A memoized row's clicks must see the latest committed composer,
+  // reply index, navigation and fork binding.
+  const handlers: ChatActions = {
+    open,
+    save: setSaving,
+    quote,
+    begin: reference.begin,
+    fork(id) {
+      if (!canFork || busy || !replies.has(id)) return
+      const c = unique(w.chat, id)
+      if (c) open(replyForkPanel(p, w, c))
+    },
+  }
+  const actions = useRef(handlers)
+  useLayoutEffect(() => {
+    actions.current = handlers
+  })
   const compose = () => open({ kind: 'message', worker: w.id })
   function changeQueue(paused: boolean) {
     setMenu(false)
@@ -733,7 +761,7 @@ export function Thread({ w }: { w: Worker }) {
               <button
                 key={teammate.id}
                 className="rd-row"
-                onClick={() => open({ kind: 'message', id: teammate.id })}
+                onClick={(event) => openReceipt(event.currentTarget, teammate.id)}
               >
                 <CircleHelp size={15} />
                 <span className="rd-fill">
@@ -812,7 +840,7 @@ export function Thread({ w }: { w: Worker }) {
                     ref={link}
                     className="rd-outgoing"
                     title={m.text}
-                    onClick={() => open({ kind: 'message', id: m.id })}
+                    onClick={(event) => inspectReceipt(event.currentTarget, m.id)}
                   >
                     <Send size={13} />
                     <span>
@@ -832,7 +860,7 @@ export function Thread({ w }: { w: Worker }) {
                     data-find-row
                     ref={link}
                     className={'rd-row rd-chat-message ' + (source ? 'rd-highlight' : '')}
-                    onClick={() => open({ kind: 'message', id: m.id })}
+                    onClick={(event) => inspectReceipt(event.currentTarget, m.id)}
                     key={'chat:' + m.id}
                   >
                     <Avatar skin={peers.worker(m.from)?.skin} size={24} />
@@ -854,105 +882,61 @@ export function Thread({ w }: { w: Worker }) {
                     <ChevronRight size={15} />
                   </button>
                 )
+              const reply = replies.has(c.id)
               return (
-                <div
-                  data-find-row={proposal || !isPlanning(w, c) ? true : undefined}
-                  className={'rd-chat ' + (source ? 'rd-highlight' : '')}
-                  ref={link}
+                <ChatRow
                   key={'chat:' + c.id}
-                >
-                  <div className="rd-inline rd-wrap">
-                    {!user && <Avatar skin={w.skin} size={22} />}
-                    <span className="rd-name">{user ? 'You' : peer ? 'Incoming message' : displayName}</span>
-                    <ChatTime at={c.at} clock={clock} />
-                    {canFork && replies.has(c.id) && (
-                      <button
-                        type="button"
-                        className="rd-icon rd-bookmark"
-                        title="Fork from this reply"
-                        aria-label="Fork from this reply"
-                        disabled={busy}
-                        onClick={() => open(replyForkPanel(p, w, c))}
-                      >
-                        <GitFork size={15} />
-                      </button>
-                    )}
-                    {codex && replies.has(c.id) && (
-                      <button
-                        type="button"
-                        className="rd-icon rd-bookmark"
-                        title="New task from reply"
-                        aria-label="New task from reply"
-                        disabled={reference.item === c.id}
-                        onMouseDown={(event) => event.preventDefault()}
-                        onClick={(event) => reference.begin(c.id, event.currentTarget)}
-                      >
-                        <ListPlus size={15} />
-                      </button>
-                    )}
-                    {!w.archived && (
-                      <button
-                        type="button"
-                        className="rd-icon rd-bookmark"
-                        title="Quote reply"
-                        onMouseDown={(event) => event.preventDefault()}
-                        onClick={(event) => quote(event.currentTarget.closest('.rd-chat'), c)}
-                      >
-                        <Quote size={14} />
-                      </button>
-                    )}
-                    {saved ? (
-                      <button className="rd-link" onClick={() => open({ kind: 'brief', id: saved.id })}>
-                        <Check size={13} />
-                        In brief
-                      </button>
-                    ) : (
-                      <button
-                        className="rd-icon rd-bookmark"
-                        title="Save to project brief"
-                        onClick={() => setSaving(c.id)}
-                      >
-                        <BookmarkPlus size={15} />
-                      </button>
-                    )}
-                  </div>
-                  {reference.item === c.id && reference.picker}
-                  {user ? (
-                    <div className="rd-chat-user rd-copy" data-find-text>
-                      {c.text}
-                    </div>
-                  ) : proposal?.proposal ? (
-                    <div className="rd-box rd-stack rd-tight">
-                      <strong data-find-text>{proposal.proposal.goal}</strong>
-                      <span className="rd-muted">
-                        {proposal.proposal.steps.length === 1
-                          ? '1 stage'
-                          : proposal.proposal.steps.length + ' stages'}{' '}
-                        ·{' '}
-                        {proposal.proposal.mission
-                          ? 'Launched'
-                          : proposal.proposal.declinedAt
-                            ? 'Declined'
-                            : 'Awaiting review'}
-                      </span>
-                      <button className="rd-link" onClick={() => open({ kind: 'task', id: proposal.id })}>
-                        {proposal.status === 'blocked' ? 'Review proposal' : 'View proposal'}
-                        <ChevronRight size={14} />
-                      </button>
-                      <details>
-                        <summary>Original response</summary>
-                        <div className="rd-copy">{c.text}</div>
-                      </details>
-                    </div>
-                  ) : drafting ? (
-                    <span className="rd-muted">Drafting mission…</span>
-                  ) : (
-                    <ChatMarkdown text={c.text} />
-                  )}
-                  {saving === c.id && (
-                    <NoteEditor text={c.text} worker={w.id} source={c.id} exit={() => setSaving('')} />
-                  )}
-                </div>
+                  id={c.id}
+                  text={c.text}
+                  at={c.at}
+                  role={c.role}
+                  name={user ? 'You' : peer ? 'Incoming message' : displayName}
+                  skin={w.skin}
+                  clock={clock}
+                  source={link}
+                  searchable={!!proposal || !isPlanning(w, c)}
+                  canQuote={!w.archived}
+                  canFork={canFork && reply}
+                  canCite={codex && reply}
+                  busy={busy && canFork && reply}
+                  saved={saved ? saved.id : null}
+                  actions={actions}
+                  picking={reference.item === c.id}
+                  picker={reference.item === c.id && reference.picker}
+                  editor={
+                    saving === c.id && (
+                      <NoteEditor text={c.text} worker={w.id} source={c.id} exit={() => setSaving('')} />
+                    )
+                  }
+                  planning={
+                    proposal?.proposal ? (
+                      <div className="rd-box rd-stack rd-tight">
+                        <strong data-find-text>{proposal.proposal.goal}</strong>
+                        <span className="rd-muted">
+                          {proposal.proposal.steps.length === 1
+                            ? '1 stage'
+                            : proposal.proposal.steps.length + ' stages'}{' '}
+                          ·{' '}
+                          {proposal.proposal.mission
+                            ? 'Launched'
+                            : proposal.proposal.declinedAt
+                              ? 'Declined'
+                              : 'Awaiting review'}
+                        </span>
+                        <button className="rd-link" onClick={() => open({ kind: 'task', id: proposal.id })}>
+                          {proposal.status === 'blocked' ? 'Review proposal' : 'View proposal'}
+                          <ChevronRight size={14} />
+                        </button>
+                        <details>
+                          <summary>Original response</summary>
+                          <div className="rd-copy">{c.text}</div>
+                        </details>
+                      </div>
+                    ) : drafting ? (
+                      <span className="rd-muted">Drafting mission…</span>
+                    ) : undefined
+                  }
+                />
               )
             })}
             {preview && (
