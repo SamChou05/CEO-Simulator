@@ -44,8 +44,22 @@
   text-align: start;
   overflow-wrap: anywhere;
 }
+.rd .rd-other-size > summary {
+  color: var(--active);
+  padding-block: 4px;
+}
+.rd .rd-alternate-excerpt,
 .rd .rd-move-excerpt {
   background: var(--surface);
   border-left: 2px solid var(--rd-line);
   padding: 6px 8px;
+}
+.rd .rd-move-reports mark {
+  color: inherit;
+  background: transparent;
+}
+.rd .rd-other-size[open] mark,
+.rd .rd-other-size[open] ~ .rd-move-excerpt mark {
+  background: color-mix(in srgb, var(--rd-accent) 20%, transparent);
+  text-decoration: underline;
 }

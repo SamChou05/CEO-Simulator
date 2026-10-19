@@ -7,6 +7,7 @@ import { humanMessage } from '../server/message-source.mjs'
 import { sameGuidance } from '../server/move-brief-gate.mjs'
 import { formatMoveNote } from '../server/move-note.mjs'
 import { attemptReceipts, type MoveInfo } from './deferredAttachments'
+import { omittedMessages } from './pendingMessages'
 import { unique } from './records'
 import { attemptCheck } from './checks/attemptCheck'
 import { decisionById, textAt } from './details/decisionHistory'
@@ -80,6 +81,16 @@ function queueReceipt(attempt: Attempt) {
     return `${selected?.length ?? 0} selected · ${included} included at dispatch · ${count} left for later`
   }
   return count + (count === 1 ? ' message' : ' messages') + ' left for later at dispatch'
+}
+
+const currentDelivery = {
+  received: 'Received on another task',
+  acted: 'Acted on',
+  eligible: 'Queued',
+  held: 'On hold',
+  withdrawn: 'Withdrawn',
+  dismissed: 'Dismissed',
+  unknown: 'Receipt unavailable',
 }
 
 function MoveReceipt({
@@ -357,6 +368,36 @@ export function AttemptHistory({ p, open, attempts, commandTask }: Props) {
   const receipts = attemptReceipts(p)
   const { moveInfo, lookup } = receipts
   const history = recent.map((attempt) => ({ attempt, move: moveInfo(attempt, commandTask) }))
+  const omitted = omittedMessages(p, receipts)
+  function omissions(a: Attempt, move: MoveInfo) {
+    const rows = omitted(a, move)
+    if (!rows?.length) return null
+    return (
+      <div className="rd-box rd-stack rd-tight">
+        <strong>Selected but not included</strong>
+        <p className="rd-muted">
+          “Left for later” counts other messages queued at dispatch. These statuses are current.
+        </p>
+        <ol className="rd-selected-messages rd-stack rd-tight">
+          {rows.map(({ id, position, state, key }) => (
+            <li key={position + ':' + (key ?? id)} value={position}>
+              {currentDelivery[state]}
+              {key && (
+                <button
+                  type="button"
+                  className="rd-link"
+                  aria-label={`Open receipt ${position} · ${currentDelivery[state]}`}
+                  onClick={() => open({ kind: 'message', id })}
+                >
+                  Open receipt
+                </button>
+              )}
+            </li>
+          ))}
+        </ol>
+      </div>
+    )
+  }
   function attachments(a: Attempt) {
     if (a.deferred === undefined || a.moveNote?.skipDeferred === true) return null
     if (!Array.isArray(a.deferred)) return <span className="rd-muted">Deferred attachment unverified</span>
@@ -475,6 +516,7 @@ export function AttemptHistory({ p, open, attempts, commandTask }: Props) {
           ) : (
             a.moveNote && <MoveReceipt p={p} open={open} attempt={a} move={move} />
           )}
+          {omissions(a, move)}
           {a.goal?.text && (
             <details>
               <summary>Worker goal at dispatch · v{a.goal.revision}</summary>
