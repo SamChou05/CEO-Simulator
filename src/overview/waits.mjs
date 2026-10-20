@@ -14,7 +14,7 @@ import { pausedRecipientIndex } from '../../server/paused-recipient.mjs'
 /** @typedef {{task:string, run:import('../checks/types').CheckRun}} RunningCheck */
 /** @typedef {{kind: 'capacity'|'turns'|'peer'|'mission', reason:string, worker:string, root:string, task?:string, message?:string}} Wait */
 /** @typedef {{id:string, question:string, sender:string, byUser:boolean}} PendingReply */
-/** @typedef {{label:string, detail?:string, secondary?:{label:string, panel:Panel}, compare?: Panel, reply?:PendingReply, routine?:boolean}} Reason */
+/** @typedef {{label:string, detail?:string, secondary?:{label:string, panel:Panel}, compare?: Panel, reply?:PendingReply, peerWait?:{question:string,reply?:string,byUser?:boolean}, routine?:boolean}} Reason */
 /** @typedef {Reason & {project:Project, worker:string, panel:Panel, key:string, at:number, title:string}} WorkSignal */
 
 /** @param {Wait} hold @returns {Reason} */
@@ -99,6 +99,7 @@ function queueContext(p, claimed, holds, alerts) {
     if (!link) continue
     replies.set(m.resume, {
       id: link.id,
+      peerWait: { question: link.question, reply: link.id, byUser: link.byUser },
       detail: link.byUser ? 'You replied on behalf of ' + link.sender : 'Reply from ' + link.sender,
     })
   }
@@ -191,16 +192,19 @@ function waiting(p, task, tasks, question, hold, check, queue) {
       },
     }
   if (question) {
+    const peerWait = { question: question.id }
     const recipient = queue.paused(question)
     if (recipient)
       return {
         label: 'Recipient queue paused',
+        peerWait,
         detail: recipient.name + ' · ' + question.text,
         routine: true,
         secondary: { label: 'Open recipient', panel: { kind: 'thread', id: recipient.id } },
       }
     return {
       label: question.state === 'sent' ? 'Awaiting delivery' : 'Waiting for reply',
+      peerWait,
       detail: (queue.workers.get(question.to)?.name || 'Teammate') + ' · ' + question.text,
       routine: true,
       secondary: { label: 'Open question', panel: { kind: 'message', id: question.id } },
@@ -215,6 +219,7 @@ function waiting(p, task, tasks, question, hold, check, queue) {
         : 'Open ' + owner.name + ' to resume.'
     return {
       label: 'Agent queue paused',
+      ...(reply && { peerWait: reply.peerWait }),
       detail: detail + (p.paused ? ' The project queue is also paused.' : ''),
       routine: true,
       secondary: reply
@@ -346,6 +351,7 @@ export function workSignals(projects, now, snapshot) {
         worker: m.to,
         title: m.text,
         ...reason,
+        ...(source && reason.routine && { peerWait: { question: m.id } }),
         panel: { kind: 'message', id: m.id },
         key: JSON.stringify([project.id, 'message', m.id]),
         at: failure?.endedAt ?? m.at,

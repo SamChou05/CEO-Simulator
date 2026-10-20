@@ -1,5 +1,5 @@
 import { deliveryReport } from './group-report.mjs'
-import { plainQuestion } from './question-title.mjs'
+import { decisionText, plainQuestion } from './question-title.mjs'
 import { id } from './store.mjs'
 import { addChat, addReply } from './conversation.mjs'
 import { answerVersion } from './answer-version.mjs'
@@ -19,7 +19,7 @@ export function recordAnswer(p, w, i, answer, batch) {
       at: Date.now(),
       worker: w.id,
       source,
-      text: i.title + ' ' + answer,
+      text: decisionText(i.title, answer),
       decision: true,
       issue: i.id,
     }

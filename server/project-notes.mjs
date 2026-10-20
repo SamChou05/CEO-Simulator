@@ -1,3 +1,4 @@
+import { decisionText } from './question-title.mjs'
 import { checkGuidance } from './finding-guidance.mjs'
 import { createHash } from 'node:crypto'
 import { affectedTasks, decisionBlocks, decisionWaitReason } from './decision-gates.mjs'
@@ -208,8 +209,8 @@ export function migrateDecisionPrompts(p) {
     const note = matches.length === 1 ? matches[0] : undefined
     // A pre-versioning edit changed the note in place. Reconstruct v1 from
     // the original source, leaving the corrected text at v2 for review.
-    if (note && note.revision === undefined && note.text !== question.title + ' ' + answer) {
-      note.history = [{ revision: 1, text: question.title + ' ' + answer, at: note.at }]
+    if (note && note.revision === undefined && note.text !== decisionText(question.title, answer)) {
+      note.history = [{ revision: 1, text: decisionText(question.title, answer), at: note.at }]
       note.revision = 2
     }
     const id = note?.id || 'missing-answer:' + (question?.id || t.id)

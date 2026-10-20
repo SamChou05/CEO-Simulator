@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import { maxGuidanceGroup } from '../../server/guidance-group.mjs'
 import { Avatar } from '../Avatar'
+import { peerQuestion } from '../work/peerQuestion'
 import { by, elapsed, statuses } from '../model'
 import type { Issue, Panel, Project, Task } from '../types'
 import { answerScope, impactedTasks, nextDecision, type DecisionGroup } from './decisions.mjs'
@@ -88,12 +89,39 @@ function describe(item: Item) {
   return { Icon, label, title: first.title }
 }
 
+function PeerLabels({
+  peer,
+  project,
+  jump,
+}: {
+  peer: NonNullable<ReturnType<typeof peerQuestion>>
+  project: Project
+  jump?: Jump
+}) {
+  return (
+    <span className="ac-grow">
+      {(project.activityStale || project.storageHold) && 'Last reported · '}
+      {jump ? (
+        <button className="ac-person" onClick={() => jump(project, { kind: 'thread', id: peer.asker.id })}>
+          <strong>
+            <bdi>{peer.from}</bdi>
+          </strong>
+        </button>
+      ) : (
+        <bdi>{peer.from}</bdi>
+      )}{' '}
+      asked <bdi>{peer.to}</bdi>
+    </span>
+  )
+}
+
 function Preview({ item }: { item: Item }) {
   const { Icon, title, label } = describe(item)
   const decision = 'issues' in item
   const worker = decision ? item.issues[0].worker : item.worker
   const count = decision ? item.issues.length : 1
   const impacted = decision ? item.blocked.length : 0
+  const peer = decision && count === 1 ? peerQuestion(item.project, item.issues[0]) : undefined
   return (
     <>
       <span className="ac-line ac-meta">
@@ -109,7 +137,13 @@ function Preview({ item }: { item: Item }) {
         <code className="ac-scope ac-clamp">{item.issues[0].reason}</code>
       )}
       <span className="ac-line ac-meta">
-        <span className="ac-clip">{count > 1 ? count + ' requests' : name(item.project, worker)}</span>
+        {peer === null ? (
+          <span>Question details unavailable</span>
+        ) : peer ? (
+          <PeerLabels peer={peer} project={item.project} />
+        ) : (
+          <span className="ac-clip">{count > 1 ? count + ' requests' : name(item.project, worker)}</span>
+        )}
         {!!impacted && (
           <span className="ac-impact">
             <Waypoints size={13} />
@@ -172,6 +206,9 @@ function Request({
   jump: Jump
   guidanceTask?: Task
 }) {
+  const peer = peerQuestion(project, issue)
+  if (peer === null) return <section className="ac-request ac-muted">Question details unavailable</section>
+  const pair = peer && peer.from + ' asked ' + peer.to
   const owner = guidanceTask ? recipientName(project, issue) : name(project, issue.worker)
   const worker = by(project, issue.worker)
   const review = isPermission(issue)
@@ -188,21 +225,51 @@ function Request({
     <section
       className="ac-request"
       key={
-        guidanceTask && JSON.stringify([issue.worker, worker?.missionVersion, guidanceTask.assignmentVersion])
+        peer
+          ? JSON.stringify([
+              peer.asker.id,
+              peer.specialist.id,
+              peer.message.id,
+              issue.answerVersion,
+              pair,
+              project.activityStale,
+              project.storageHold?.id,
+            ])
+          : guidanceTask &&
+            JSON.stringify([issue.worker, worker?.missionVersion, guidanceTask.assignmentVersion])
       }
     >
       <div className="ac-line">
-        <button
-          className="ac-line ac-person"
-          disabled={!worker}
-          onClick={() => jump(project, { kind: 'thread', id: issue.worker })}
-        >
-          {worker && <Avatar skin={worker.skin} size={25} />}
-          <strong>{owner}</strong>
-        </button>
+        {peer ? (
+          <>
+            <Avatar skin={peer.asker.skin} size={25} />
+            <PeerLabels peer={peer} project={project} jump={jump} />
+          </>
+        ) : (
+          <button
+            className="ac-line ac-person"
+            disabled={!worker}
+            onClick={() => jump(project, { kind: 'thread', id: issue.worker })}
+          >
+            {worker && <Avatar skin={worker.skin} size={25} />}
+            <strong>{owner}</strong>
+          </button>
+        )}
         <Age at={issue.at} />
       </div>
-      {guidanceTask ? (
+      {peer ? (
+        <>
+          {peer.message.text !== issue.title && (
+            <details>
+              <summary className="ac-text">Read full question</summary>
+              <p className="ac-copy" dir="auto">
+                {peer.message.text}
+              </p>
+            </details>
+          )}
+          <p className="ac-copy">No linked answer was recorded. Review the exchange before replying.</p>
+        </>
+      ) : guidanceTask ? (
         <div>
           <strong dir="auto">{guidanceTask.title}</strong>
           <br />
@@ -219,7 +286,7 @@ function Request({
           <p className="ac-copy">{issue.reason}</p>
         ))
       )}
-      {issue.recommendation && (
+      {!peer && issue.recommendation && (
         <div className="ac-advice">
           <strong>Recommendation</strong>
           <p className="ac-copy">{issue.recommendation}</p>
@@ -231,7 +298,7 @@ function Request({
           aria-label={
             guidanceTask
               ? [action, owner, guidanceTask.title, guidanceTask.id].join(' · ')
-              : action + ' · ' + owner
+              : action + ' · ' + (pair ?? owner)
           }
           onClick={() => jump(project, { kind: 'issue', id: issue.id })}
         >
@@ -239,7 +306,11 @@ function Request({
           <ArrowRight size={14} />
         </button>
         {issue.message && (
-          <button className="ac-text" onClick={() => jump(project, { kind: 'message', id: issue.message })}>
+          <button
+            className="ac-text"
+            aria-label={pair && 'View message · ' + pair}
+            onClick={() => jump(project, { kind: 'message', id: issue.message })}
+          >
             View message
           </button>
         )}

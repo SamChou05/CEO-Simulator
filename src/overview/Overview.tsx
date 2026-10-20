@@ -18,7 +18,7 @@ import {
 } from 'lucide-react'
 import { identifier } from '../../server/attempt-evidence.mjs'
 import { openPeerIssue } from '../../server/peer-exchange.mjs'
-import { agentLabels } from '../agentLabel'
+import { peerLabels } from '../peerLabels'
 import { inboxQuestions } from '../inboxQuestions'
 import { uniqueById } from '../records'
 import { Avatar } from '../Avatar'
@@ -30,6 +30,7 @@ import { by, elapsed } from '../model'
 import { ProjectRecap } from '../recap/ProjectRecap'
 import type { Action, Issue, Project, Worker, WorkspaceCapacity } from '../types'
 import { assignments, capacity, decisionRows, missionProgress, reviewActivity, type Row } from './summary.mjs'
+import { cardPeers } from './cardPeers'
 import { workSignals } from './waits.mjs'
 import { GitHubChanges } from './githubChanges'
 import { ResultHandoffs } from './ResultHandoffs'
@@ -47,7 +48,7 @@ type Props = {
   act?: Action
 }
 
-type Peer = { asker: Worker; from: string; to: string; task?: string }
+type Peer = { owner: Worker; from: string; to: string; task?: string; note?: string }
 
 // inboxQuestions verifies both endpoints, task ownership and the unique open issue.
 // Index once per project, even when many escalations are expanded together.
@@ -56,8 +57,7 @@ function peerCues(projects: Project[]) {
   for (const p of uniqueById(projects)) {
     if (!identifier(p.id) || !p.issues.some(openPeerIssue)) continue
     const questions = new Map(Array.from(inboxQuestions(p), (m) => [m.id, m]))
-    const labels = agentLabels(p.workers)
-    const workers = new Map(p.workers.map((w) => [w.id, w]))
+    const peers = peerLabels(p.workers)
     const tasks = new Map(p.tasks.map((t) => [t.id, t.title]))
     for (const issue of uniqueById(p.issues)) {
       if (!openPeerIssue(issue) || !identifier(issue.id)) continue
@@ -65,13 +65,13 @@ function peerCues(projects: Project[]) {
       cues.set(issue, null)
       const m = issue.message && questions.get(issue.message)
       if (!m || !m.from) continue
-      const asker = workers.get(m.from)
-      const specialist = workers.get(m.to)
-      if (!asker?.name?.trim() || !specialist?.name?.trim()) continue
+      const asker = peers.worker(m.from)
+      const specialist = peers.worker(m.to)
+      if (!asker || !specialist) continue
       cues.set(issue, {
-        asker,
-        from: labels.get(asker.id) ?? asker.name,
-        to: labels.get(specialist.id) ?? specialist.name,
+        owner: asker,
+        from: asker.name,
+        to: specialist.name,
         task: m.task ? tasks.get(m.task) : undefined,
       })
     }
@@ -80,8 +80,11 @@ function peerCues(projects: Project[]) {
 }
 
 function Signal({ row, go, local, peer }: { row: Row; go: Go; local?: boolean; peer?: Peer | null }) {
-  const { project, worker, title, label, panel, at, secondary, compare, reply, impact } = row
-  const owner = row.peerIssue ? peer?.asker : by(project, worker)
+  const { project, worker, label, panel, at, secondary, compare, reply, impact } = row
+  const unverified = local && peer === null
+  const noReceipt = unverified && panel.kind === 'message'
+  const title = noReceipt ? 'Question details unavailable' : row.title
+  const owner = row.peerIssue || peer !== undefined ? peer?.owner : by(project, worker)
   const source = [!local && project.name, !local && project.demo && 'Demo', !peer && owner?.name]
     .filter(Boolean)
     .join(' · ')
@@ -94,7 +97,7 @@ function Signal({ row, go, local, peer }: { row: Row; go: Go; local?: boolean; p
   const route = reply
     ? { label: 'Open reply', panel: { kind: 'message', id: reply.id }, context: attribution }
     : compare && { label: 'Compare agents', panel: compare, context: owner?.name || worker }
-  const secondaryLink = secondary && (
+  const secondaryLink = !unverified && secondary && (
     <button
       key={JSON.stringify([project.id, worker, secondary.panel])}
       className="ov-secondary"
@@ -110,7 +113,7 @@ function Signal({ row, go, local, peer }: { row: Row; go: Go; local?: boolean; p
       {owner && (
         <button
           className="ov-owner"
-          title={'Open ' + (peer?.from ?? owner.name) + ' thread in ' + project.name}
+          title={'Open ' + owner.name + ' thread in ' + project.name}
           onClick={() => go({ kind: 'thread', id: owner.id }, project)}
         >
           <Avatar skin={owner.skin} size={25} />
@@ -118,11 +121,11 @@ function Signal({ row, go, local, peer }: { row: Row; go: Go; local?: boolean; p
       )}
       <button
         className="ov-main"
-        disabled={!!row.peerIssue && peer === undefined}
+        disabled={noReceipt || (!!row.peerIssue && peer === undefined)}
         onClick={() => go(panel, project)}
       >
         <span className="ov-meta">
-          <b>{label}</b>
+          <b>{unverified ? 'Exchange unverified' : label}</b>
           <span className="ov-clamp" title={source}>
             {source}
           </span>
@@ -142,6 +145,11 @@ function Signal({ row, go, local, peer }: { row: Row; go: Go; local?: boolean; p
             <span>
               <bdi>{peer.from}</bdi> → <bdi>{peer.to}</bdi>
             </span>
+            {peer.note && (
+              <span className="ov-detail ov-clamp" title={peer.note}>
+                {peer.note}
+              </span>
+            )}
             {peer.task && (
               <span className="ov-detail ov-clamp" title={peer.task}>
                 Task · {peer.task}
@@ -149,6 +157,7 @@ function Signal({ row, go, local, peer }: { row: Row; go: Go; local?: boolean; p
             )}
           </span>
         ) : (
+          !unverified &&
           detail && (
             <span className="ov-clamp ov-detail" title={detail}>
               {detail}
@@ -236,6 +245,8 @@ function ProjectSummary({ p, go, nav, signals }: Omit<Props, 'projects'> & { p: 
   const agents = p.workers.filter((w) => !w.archived).length
   const missions = missionProgress(p)
   const rows = assignments(p, signals)
+  const shown = rows.slice(0, expanded ? undefined : 1)
+  const peers = !p.demo && shown.some((r) => r.peerWait) ? cardPeers(p) : undefined
   const hidden = Math.max(0, missions.length - 1) + Math.max(0, rows.length - 1)
   const counts = ['working', 'queued', 'waiting']
     .map((state) => {
@@ -302,8 +313,8 @@ function ProjectSummary({ p, go, nav, signals }: Omit<Props, 'projects'> & { p: 
           <ChevronRight size={15} />
         </button>
       ))}
-      {rows.slice(0, expanded ? undefined : 1).map((row) => (
-        <Signal row={row} key={row.key} local go={go} />
+      {shown.map((row) => (
+        <Signal row={row} key={row.key} local go={go} peer={peers?.(row)} />
       ))}
       <div className="ov-totals recap-tools">
         <button

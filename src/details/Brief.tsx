@@ -1,9 +1,11 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { BookOpenText, CirclePlus, ExternalLink, Pencil, Share2 } from 'lucide-react'
 import { eligibleEntry } from '../../server/finding-guidance.mjs'
 import { GuidanceLink } from './GuidanceLink'
 import { FindingGuidance } from './FindingGuidance'
 import { Avatar } from '../Avatar'
+import { agentLabels } from '../agentLabel'
+import { answerSources } from './peerAnswerSource'
 import { DecisionHistory } from '../decision-gates'
 import { by as byId, label as name } from '../model'
 import { unique, uniqueById } from '../records'
@@ -23,6 +25,8 @@ export function Brief() {
 
 function ProjectBrief() {
   const { p, panel, open, snapshot, busy } = usePanel()
+  const sources = useMemo(() => answerSources(p), [p])
+  const labels = useMemo(() => agentLabels(p.workers), [p.workers])
   const shares = noteShares(p, snapshot?.projects)
   const [note, setNote] = useState<Note | 'new'>()
   const [finding, setFinding] = useState<Note>()
@@ -48,6 +52,47 @@ function ProjectBrief() {
   const cursor = useRef(panel.id)
   const jump = useRef<HTMLButtonElement>(null)
   const add = useRef<HTMLButtonElement>(null)
+
+  function issueSource(n: Note, worker: string, id: string) {
+    const issue = sources.issues.get(id)
+    const asker = sources.workers.get(worker)
+    const unavailable = (
+      <span key={id} className="rd-muted">
+        Source unavailable.
+      </span>
+    )
+    // Older notes without a chat source can still open the missing-issue
+    // placeholder. Never let an ambiguous ID resolve to the first issue.
+    if (!asker || !id || (issue ? issue.worker !== worker : sources.issues.has(id) || n.source))
+      return unavailable
+    const label = labels.get(worker) ?? asker.name
+    let caption = <bdi>{label}</bdi>
+    let key = id
+    if (issue && (('peerQuestion' in issue && issue.peerQuestion === true) || issue.message)) {
+      const { proof, note } = sources.peer(issue)
+      if (!proof || note?.id !== n.id) return unavailable
+      const { specialist, q, reply } = proof
+      key = JSON.stringify([p.id, id, q.id, q.from, q.to, q.task, reply?.id, n.source])
+      caption = (
+        <>
+          <bdi>{label}</bdi> asked <bdi>{labels.get(specialist.id) ?? specialist.name}</bdi> · You answered
+        </>
+      )
+    }
+    return (
+      <button
+        type="button"
+        key={key}
+        className="rd-link"
+        style={{ alignSelf: 'flex-start', maxWidth: '100%', textAlign: 'left' }}
+        onClick={() => open({ kind: 'issue', id })}
+      >
+        <Avatar skin={asker.skin} size={18} />
+        <span style={{ overflowWrap: 'anywhere' }}>{caption} · View source</span>
+        <ExternalLink size={12} />
+      </button>
+    )
+  }
 
   function actions(n: Note, index: number) {
     const share = shares.available.has(n)
@@ -193,36 +238,23 @@ function ProjectBrief() {
               {n.decision && n.guidanceSource && <GuidanceLink p={p} open={open} source={n.guidanceSource} />}
               {n.decision && <DecisionHistory p={p} note={n} open={open} />}
               {n.sources?.length
-                ? n.sources.map(({ worker, issue }) => (
-                    <button
-                      className="rd-link"
-                      key={issue}
-                      onClick={() => open({ kind: 'issue', id: issue })}
-                    >
-                      <Avatar skin={byId(p, worker)?.skin} size={18} />
-                      {name(p, worker)} · View source
-                      <ExternalLink size={12} />
-                    </button>
-                  ))
-                : !!n.worker && (
+                ? n.sources.map(({ worker, issue }) => issueSource(n, worker, issue))
+                : !!n.worker &&
+                  (n.issue ? (
+                    issueSource(n, n.worker, n.issue)
+                  ) : (
                     <NoteSourceGuard note={n}>
                       <button
                         className="rd-link"
                         style={{ alignSelf: 'flex-start' }}
-                        onClick={() =>
-                          open(
-                            n.issue
-                              ? { kind: 'issue', id: n.issue }
-                              : { kind: 'thread', id: n.worker, source: n.source },
-                          )
-                        }
+                        onClick={() => open({ kind: 'thread', id: n.worker, source: n.source })}
                       >
                         <Avatar skin={byId(p, n.worker)?.skin} size={18} />
                         {name(p, n.worker)} · View source
                         <ExternalLink size={12} />
                       </button>
                     </NoteSourceGuard>
-                  )}
+                  ))}
               {pending.has(n) && (
                 <details className="rd-output" id={prefix + index + '-suggestion'}>
                   <summary>Suggested rule · Pending review</summary>
