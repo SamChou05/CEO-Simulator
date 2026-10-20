@@ -93,7 +93,7 @@ async function harness() {
     <script>${output('.js')}</script>`
 }
 
-test('overview routes overlapping IDs and isolates demo history', { timeout: 25_000 }, async (t) => {
+async function setup(t) {
   let browser
   try {
     browser = await chromium.launch()
@@ -126,6 +126,97 @@ test('overview routes overlapping IDs and isolates demo history', { timeout: 25_
     ])
   }
 
+  return { page, errors, render, button, signal, follow }
+}
+
+test('overview identifies the exact escalated exchange among identical questions', async (t) => {
+  const ui = await setup(t)
+  if (!ui) return
+  const { page, errors, render, follow } = ui
+  const p = project('Garden')
+  const [asker, specialist] = p.workers
+  asker.name = 'Alex'
+  specialist.name = 'Robin'
+  p.workers.push({ ...asker, id: 'other', run: undefined }, { ...specialist, id: 'review' })
+  const task = p.tasks[1]
+  task.title = 'Publish checkout API'
+  p.tasks.push({ ...task, id: 'billing', worker: 'other', title: 'Prepare billing API' })
+  const question = {
+    id: 'ask',
+    kind: 'question',
+    state: 'received',
+    at: task.at,
+    from: asker.id,
+    to: specialist.id,
+    task: task.id,
+    text: 'Which schema version?',
+  }
+  p.messages = [question, { ...question, id: 'next', task: 'billing', from: 'other', to: 'review' }]
+  const issue = {
+    ...p.issues[0],
+    message: 'ask',
+    peerQuestion: true,
+    title: question.text,
+    reason: 'Old name',
+  }
+  p.issues = [issue, { ...issue, id: 'second', worker: 'other', message: 'next', task: 'billing' }]
+  const needs = page.getByRole('region', { name: 'Needs you' })
+  const row = needs.getByRole('button', { name: /Which schema version/ })
+  await page.setViewportSize({ width: 320, height: 740 })
+  await render([project('Harbor'), p])
+  assert.equal(await row.count(), 2)
+  const first = row.filter({ hasText: task.title })
+  assert.match(await first.innerText(), /Garden[\s\S]*1 downstream task[\s\S]*Alex · lead → Robin · qa/)
+  assert.doesNotMatch(await first.innerText(), /Old name|billing/)
+  await first.focus()
+  p.workers.reverse()
+  await render([p])
+  await page.keyboard.press('Enter')
+  assert.deepEqual(await page.evaluate(() => window.calls.splice(0)), [
+    ['go', { kind: 'issue', id: 'decision' }, p.id],
+  ])
+  await follow(needs.getByTitle('Open Alex · lead thread in Garden'), p, { kind: 'thread', id: 'lead' })
+  await follow(row.filter({ hasText: 'Alex · other → Robin · review' }), p, { kind: 'issue', id: 'second' })
+  assert.ok(await needs.evaluate((el) => el.scrollWidth <= el.clientWidth))
+  for (const overrides of [
+    { activityStale: true },
+    { tasks: p.tasks.map((t) => (t === task ? { ...t, worker: 'other' } : t)) },
+    { issues: [issue, { ...issue, id: 'also-open' }] },
+    { workers: [...p.workers, asker] },
+    { tasks: [...p.tasks, task] },
+    { messages: [...p.messages, question] },
+    { messages: [...p.messages, { ...question, id: 'response', replyTo: question.id }] },
+    { workers: p.workers.map((w) => (w === specialist ? { ...w, run: { delivery: question.id } } : w)) },
+    { issues: [{ ...issue, kind: 'permission' }] },
+  ]) {
+    await render([{ ...p, ...overrides }])
+    assert.doesNotMatch(await needs.innerText(), /Publish checkout API|Alex · lead → Robin/)
+    assert.equal(await needs.getByTitle('Open Alex · lead thread in Garden').count(), 0)
+  }
+  // Ranking uses creation time, whereas opening a panel resolves by stored ID.
+  // Change the snapshot while the safe button has keyboard focus.
+  const ordinary = { ...project('Garden').issues[0], at: issue.at - 1, worker: 'other' }
+  for (const issues of [
+    [issue, { ...issue, closed: 'answered' }],
+    [issue, ordinary],
+    [ordinary, { ...issue, at: ordinary.at - 1 }],
+  ]) {
+    await render([{ ...p, issues: [issue] }])
+    await first.focus()
+    await render([{ ...p, issues }])
+    const target = needs.getByRole('button', { name: /Which schema version|Retain Garden links/ })
+    assert.ok(await target.isDisabled())
+    assert.equal(await needs.getByRole('button', { name: /thread/ }).count(), 0)
+    await page.keyboard.press('Enter')
+    assert.deepEqual(await page.evaluate(() => window.calls.splice(0)), [])
+  }
+  assert.deepEqual(errors, [])
+})
+
+test('overview routes overlapping IDs and isolates demo history', { timeout: 25_000 }, async (t) => {
+  const ui = await setup(t)
+  if (!ui) return
+  const { page, errors, render, button, signal, follow } = ui
   const demo = { ...project('Orbit'), demo: true }
   const live = [project('Garden'), project('Harbor', 3)]
   live[1].tasks.push({

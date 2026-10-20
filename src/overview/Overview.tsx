@@ -16,6 +16,11 @@ import {
   Users,
   Waypoints,
 } from 'lucide-react'
+import { identifier } from '../../server/attempt-evidence.mjs'
+import { openPeerIssue } from '../../server/peer-exchange.mjs'
+import { agentLabels } from '../agentLabel'
+import { inboxQuestions } from '../inboxQuestions'
+import { uniqueById } from '../records'
 import { Avatar } from '../Avatar'
 import { EventRow } from '../EventRow'
 import type { Go, Nav } from '../Work'
@@ -23,7 +28,7 @@ import { downstreamLabel } from '../attention/decisions.mjs'
 import { visitTime } from '../attention/signals.mjs'
 import { by, elapsed } from '../model'
 import { ProjectRecap } from '../recap/ProjectRecap'
-import type { Action, Project, WorkspaceCapacity } from '../types'
+import type { Action, Issue, Project, Worker, WorkspaceCapacity } from '../types'
 import { assignments, capacity, decisionRows, missionProgress, reviewActivity, type Row } from './summary.mjs'
 import { workSignals } from './waits.mjs'
 import { GitHubChanges } from './githubChanges'
@@ -42,14 +47,48 @@ type Props = {
   act?: Action
 }
 
-function Signal({ row, go, local }: { row: Row; go: Go; local?: boolean }) {
+type Peer = { asker: Worker; from: string; to: string; task?: string }
+
+// inboxQuestions verifies both endpoints, task ownership and the unique open issue.
+// Index once per project, even when many escalations are expanded together.
+function peerCues(projects: Project[]) {
+  const cues = new Map<Issue, Peer | null>()
+  for (const p of uniqueById(projects)) {
+    if (!identifier(p.id) || !p.issues.some(openPeerIssue)) continue
+    const questions = new Map(Array.from(inboxQuestions(p), (m) => [m.id, m]))
+    const labels = agentLabels(p.workers)
+    const workers = new Map(p.workers.map((w) => [w.id, w]))
+    const tasks = new Map(p.tasks.map((t) => [t.id, t.title]))
+    for (const issue of uniqueById(p.issues)) {
+      if (!openPeerIssue(issue) || !identifier(issue.id)) continue
+      // A unique issue may still be inspected if the exchange has gone stale.
+      cues.set(issue, null)
+      const m = issue.message && questions.get(issue.message)
+      if (!m || !m.from) continue
+      const asker = workers.get(m.from)
+      const specialist = workers.get(m.to)
+      if (!asker?.name?.trim() || !specialist?.name?.trim()) continue
+      cues.set(issue, {
+        asker,
+        from: labels.get(asker.id) ?? asker.name,
+        to: labels.get(specialist.id) ?? specialist.name,
+        task: m.task ? tasks.get(m.task) : undefined,
+      })
+    }
+  }
+  return cues
+}
+
+function Signal({ row, go, local, peer }: { row: Row; go: Go; local?: boolean; peer?: Peer | null }) {
   const { project, worker, title, label, panel, at, secondary, compare, reply, impact } = row
-  const owner = by(project, worker)
-  const source = [!local && project.name, !local && project.demo && 'Demo', owner?.name]
+  const owner = row.peerIssue ? peer?.asker : by(project, worker)
+  const source = [!local && project.name, !local && project.demo && 'Demo', !peer && owner?.name]
     .filter(Boolean)
     .join(' · ')
   const attribution = reply && (reply.byUser ? 'You replied on behalf of ' : 'Reply from ') + reply.sender
-  const detail = [attribution, row.detail].filter(Boolean).join(' · ')
+  const detail = row.peerIssue
+    ? 'Exchange details unavailable'
+    : [attribution, row.detail].filter(Boolean).join(' · ')
   // A pending return belongs to the original conversation. Only ordinary
   // assignments can offer a comparison with a different recipient.
   const route = reply
@@ -71,19 +110,23 @@ function Signal({ row, go, local }: { row: Row; go: Go; local?: boolean }) {
       {owner && (
         <button
           className="ov-owner"
-          title={'Open ' + owner.name + ' thread in ' + project.name}
-          onClick={() => go({ kind: 'thread', id: worker }, project)}
+          title={'Open ' + (peer?.from ?? owner.name) + ' thread in ' + project.name}
+          onClick={() => go({ kind: 'thread', id: owner.id }, project)}
         >
           <Avatar skin={owner.skin} size={25} />
         </button>
       )}
-      <button className="ov-main" onClick={() => go(panel, project)}>
+      <button
+        className="ov-main"
+        disabled={!!row.peerIssue && peer === undefined}
+        onClick={() => go(panel, project)}
+      >
         <span className="ov-meta">
           <b>{label}</b>
           <span className="ov-clamp" title={source}>
             {source}
           </span>
-          {!!impact?.length && (
+          {(!row.peerIssue || peer) && !!impact?.length && (
             <span className="ov-impact" title={impact.map((t) => t.title).join('\n')}>
               <Waypoints size={13} /> {downstreamLabel(impact.length)}
             </span>
@@ -94,10 +137,23 @@ function Signal({ row, go, local }: { row: Row; go: Go; local?: boolean }) {
           {title}
         </strong>
         {row.guidance && <span className="ov-guidance">{row.guidance}</span>}
-        {detail && (
-          <span className="ov-clamp ov-detail" title={detail}>
-            {detail}
+        {peer ? (
+          <span className="ov-peer">
+            <span>
+              <bdi>{peer.from}</bdi> → <bdi>{peer.to}</bdi>
+            </span>
+            {peer.task && (
+              <span className="ov-detail ov-clamp" title={peer.task}>
+                Task · {peer.task}
+              </span>
+            )}
           </span>
+        ) : (
+          detail && (
+            <span className="ov-clamp ov-detail" title={detail}>
+              {detail}
+            </span>
+          )
         )}
         <ChevronRight size={15} />
       </button>
@@ -144,9 +200,12 @@ function More({
   )
 }
 
-function Priorities({ rows, go, decisions = false }: { rows: Row[]; go: Go; decisions?: boolean }) {
+function Priorities({ rows, go, decisionProjects }: { rows: Row[]; go: Go; decisionProjects?: Project[] }) {
   const [expanded, setExpanded] = useState(false)
   if (!rows.length) return null
+  const decisions = !!decisionProjects
+  const shown = rows.slice(0, expanded ? undefined : 3)
+  const cues = decisionProjects && shown.some((r) => r.peerIssue) ? peerCues(decisionProjects) : undefined
   const title = decisions ? 'Needs you' : 'Work to check'
   const Icon = decisions ? BellRing : TriangleAlert
   return (
@@ -154,8 +213,8 @@ function Priorities({ rows, go, decisions = false }: { rows: Row[]; go: Go; deci
       <h2>
         <Icon size={17} /> {title} <span>{rows.length}</span>
       </h2>
-      {rows.slice(0, expanded ? undefined : 3).map((row) => (
-        <Signal row={row} key={row.key} go={go} />
+      {shown.map((row) => (
+        <Signal row={row} key={row.key} go={go} peer={row.peerIssue && cues?.get(row.peerIssue)} />
       ))}
       <More
         count={Math.max(0, rows.length - 3)}
@@ -338,7 +397,7 @@ export function Overview({ projects, go, nav, capacity, act, snapshot }: Props) 
     <div className="ov" key={storageKey}>
       {decisions.length || alerts.length ? (
         <div className="ov-priority">
-          <Priorities rows={decisions} go={go} decisions />
+          <Priorities rows={decisions} go={go} decisionProjects={visible} />
           <Priorities rows={alerts} go={go} />
         </div>
       ) : (

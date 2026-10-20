@@ -108,6 +108,18 @@ test('Run history follows a selection consumed by earlier work, never the later 
   assert.deepEqual(await events(), [{ kind: 'task', id: 'ahead' }])
   await show(project)
   await page.locator('summary').filter({ hasText: 'Run history' }).press('Enter')
+  // Current names can collide after the run, even across archived threads.
+  const archived = structuredClone(project)
+  for (const w of archived.workers) Object.assign(w, { name: 'Quinn', archived: true })
+  archived.workers.reverse()
+  await show(archived)
+  assert.match(await history.innerText(), /Quinn · B · Archived.*Quinn · A · Archived/s)
+  await receipt.press('Enter')
+  assert.deepEqual(await events(), [route])
+  archived.workers.push({ ...archived.workers[0] })
+  await show(archived)
+  assert.doesNotMatch(await history.innerText(), /Quinn · B/)
+  assert.match(await history.innerText(), /Agent unavailable/)
   for (const change of [
     ({ p, m }) => p.messages.splice(p.messages.indexOf(m), 1),
     ({ p, m }) => p.messages.push({ ...m, to: 'A' }),

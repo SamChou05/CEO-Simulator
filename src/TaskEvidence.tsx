@@ -9,6 +9,7 @@ import { formatMoveNote } from '../server/move-note.mjs'
 import { attemptReceipts, type MoveInfo } from './deferredAttachments'
 import { omittedMessages } from './pendingMessages'
 import { unique } from './records'
+import { agentLabels } from './agentLabel'
 import { attemptCheck } from './checks/attemptCheck'
 import { decisionById, textAt } from './details/decisionHistory'
 import { BriefReceipt, BriefVersion, validReceipt } from './details/BriefReceipt'
@@ -363,8 +364,13 @@ export function AttemptHistory({ p, open, attempts, commandTask }: Props) {
   const recent = [...attempts].sort((a, b) => b.startedAt - a.startedAt)
   // The assignment may now belong to someone else. Never fall back to
   // "You" or to a different worker with a reused name.
+  const labels = agentLabels(p.workers)
   const owners = new Map<string, Worker | undefined>()
   for (const w of p.workers) owners.set(w.id, owners.has(w.id) ? undefined : w)
+  function ownerName(id: string) {
+    const owner = owners.get(id)
+    return owner?.name ? (labels.get(id) ?? owner.name) : 'Agent unavailable'
+  }
   const receipts = attemptReceipts(p)
   const { moveInfo, lookup } = receipts
   const history = recent.map((attempt) => ({ attempt, move: moveInfo(attempt, commandTask) }))
@@ -487,7 +493,7 @@ export function AttemptHistory({ p, open, attempts, commandTask }: Props) {
         >
           <div className="rd-inline rd-space">
             <span className="rd-name" title={a.worker}>
-              {owners.get(a.worker)?.name || 'Agent unavailable'}
+              {ownerName(a.worker)}
               {owners.get(a.worker)?.archived && ' · Archived'}
             </span>
             <span className="rd-pill" data-status={a.status}>

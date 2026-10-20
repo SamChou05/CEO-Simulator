@@ -1,3 +1,4 @@
+import { identifier } from '../server/attempt-evidence.mjs'
 import { openPeerIssue, visibleEscalation } from '../server/peer-exchange.mjs'
 import { attemptReceipts } from './deferredAttachments'
 import { uniqueById } from './records'
@@ -7,7 +8,7 @@ import type { Issue, Message, Project } from './types'
 // escalates that exact delivery. Keep this separate from the delivery state.
 export function inboxQuestions(p: Project): ReadonlySet<Message> {
   const result = new Set<Message>()
-  if (!p.id?.trim() || p.demo || p.activityStale || p.storageHold || !p.issues?.some(openPeerIssue))
+  if (!identifier(p.id) || p.demo || p.activityStale || p.storageHold || !p.issues?.some(openPeerIssue))
     return result
   const issues = new Set(uniqueById(p.issues))
   const escalations = new Map<string, Issue | undefined>()

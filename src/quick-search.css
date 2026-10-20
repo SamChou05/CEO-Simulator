@@ -52,3 +52,12 @@
     overflow-wrap: anywhere;
   }
 }
+
+#quick-results .quick-inbox {
+  color: var(--accent);
+  font-weight: 650;
+}
+
+#quick-results .quick-route {
+  display: block;
+}

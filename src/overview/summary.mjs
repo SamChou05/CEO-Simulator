@@ -1,3 +1,4 @@
+import { openPeerIssue } from '../../server/peer-exchange.mjs'
 import { maxGuidanceGroup } from '../../server/guidance-group.mjs'
 import { displayId } from '../displayId.mjs'
 import { guidanceGroups } from '../attention/guidanceGroups.mjs'
@@ -9,7 +10,7 @@ import { isPermission } from '../attention/signals.mjs'
 
 /** @typedef {import('./waits.mjs').Project} Project */
 /** @typedef {import('../types').Task} Task */
-/** @typedef {import('./waits.mjs').WorkSignal & {affected?:Task[], impact?:Task[], guidance?:string}} Row */
+/** @typedef {import('./waits.mjs').WorkSignal & {affected?:Task[], impact?:Task[], guidance?:string, peerIssue?:import('../types').Issue}} Row */
 
 const reviewKinds = new Set([
   'decision',
@@ -93,12 +94,19 @@ export function guidanceCueFor(projects) {
  */
 export function decisionRows(projects) {
   const guidance = guidanceCueFor(projects)
+  // Ranking can pick a different issue than a panel lookup when IDs collide.
+  // Guard the destination even if the ordinary issue sorts ahead of its peer.
+  const peerIds = new Map()
+  for (const p of projects) {
+    if (!p.demo) peerIds.set(p, new Set(p.issues.filter(openPeerIssue).map((i) => i.id)))
+  }
   /** @type {Row[]} */
   const decisions = []
   /** @type {Row[]} */
   const interruptions = []
   for (const { project, issue, affected, impact, recovery, key } of rankedDecisions(projects)) {
     const { id, kind, worker, at, title } = issue
+    const peerTarget = peerIds.get(project)?.has(id)
     const hold = kind === 'budget' || kind === 'exchange'
     const [task] = affected
     const detail =
@@ -117,6 +125,7 @@ export function decisionRows(projects) {
           : kinds[kind] || 'Decision',
       title,
       guidance: guidance(project, issue),
+      ...(peerTarget && { peerIssue: issue }),
       detail:
         hold && affected.length > 1
           ? [affected.length + ' directly affected tasks', detail].filter(Boolean).join(' · ')
@@ -124,7 +133,7 @@ export function decisionRows(projects) {
       affected,
       impact,
       secondary:
-        task && (recovery || (hold && affected.length === 1))
+        !peerTarget && task && (recovery || (hold && affected.length === 1))
           ? { label: 'Open task · ' + task.title, panel: { kind: 'task', id: task.id } }
           : undefined,
     })
