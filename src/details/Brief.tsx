@@ -235,6 +235,12 @@ function ProjectBrief() {
                   {n.text}
                 </p>
               )}
+              {!n.withdrawn && typeof n.text === 'string' && /[\uD800-\uDFFF]/u.test(n.text) && (
+                <p className="rd-muted">
+                  This entry has an incomplete character. Edit the text so agents can find it in project
+                  lookup.
+                </p>
+              )}
               {n.decision && n.guidanceSource && <GuidanceLink p={p} open={open} source={n.guidanceSource} />}
               {n.decision && <DecisionHistory p={p} note={n} open={open} />}
               {n.sources?.length

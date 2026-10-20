@@ -157,3 +157,31 @@ test('Brief distinguishes same-task questions by verified endpoints and develope
   assert.deepEqual(await events(), [])
   assert.deepEqual(errors, [])
 })
+
+test('a legacy split character stays traceable before and after correcting the decision', async (t) => {
+  const ui = await detailsPage(t)
+  if (!ui) return
+  const { page, errors } = ui
+  const { p, blue } = fixture()
+  const [issue] = p.issues
+  const q = p.messages[0]
+  q.text = 'x'.repeat(98) + '🧭 Which endpoint?'
+  issue.title = q.text.slice(0, 99) + '…'
+  blue.text = issue.title + ' ' + issue.closed
+  const show = () => page.evaluate((data) => window.show(data), [p, { kind: 'brief', id: blue.id }])
+  const source = page.getByRole('button', { name: 'A asked B · You answered · View source' })
+  const warning = page.getByText(/incomplete character/)
+  await show()
+  await source.waitFor()
+  await warning.waitFor()
+  const before = blue.text
+  updateNote(p, { type: 'note', id: blue.id, expectedRevision: 1, text: 'Use /blue for staging' })
+  await show()
+  await source.waitFor()
+  assert.equal(await warning.count(), 0)
+  assert.equal(blue.history[0].text, before)
+  issue.title = q.text.slice(0, 97) + '…'
+  await show()
+  assert.equal(await source.count(), 0)
+  assert.deepEqual(errors, [])
+})
