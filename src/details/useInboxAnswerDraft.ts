@@ -240,18 +240,24 @@ export function useInboxAnswerDraft(scope: string, i: Issue) {
     else setDraft({ text })
   }
 
-  async function send(settled: (ok: boolean) => void) {
+  async function send(settled: (ok: boolean) => void, mode: 'decision' | 'reply' = 'decision') {
     if (!scope || sending.current || current.current !== draft || !draft.text.trim()) return
+    if (mode === 'reply' && (!openPeerIssue(i) || !i.message || !i.answerVersion)) return
     sending.current = true
     setPending(true)
     try {
       // Panel.run skips its success callback after a search jump. A receipt
       // must still retire the submitted revision, even after unmount.
-      await act('resolve', {
-        id: i.id,
-        answer: draft.text.trim(),
-        ...(i.answerVersion && { expectedAnswerVersion: i.answerVersion }),
-      })
+      const answer = draft.text.trim()
+      if (mode === 'reply') {
+        await act('ack', { id: i.message, result: answer, expectedAnswerVersion: i.answerVersion })
+      } else {
+        await act('resolve', {
+          id: i.id,
+          answer,
+          ...(i.answerVersion && { expectedAnswerVersion: i.answerVersion }),
+        })
+      }
       settled(true)
       const unchanged = latestEdit.current === draft
       if (drafts.get(scope)?.draft === draft) remember(scope, p.id, i.id, request, resolved)

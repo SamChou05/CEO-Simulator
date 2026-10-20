@@ -4,7 +4,8 @@ import { identifier } from '../../server/attempt-evidence.mjs'
 import { agentLabel } from '../agentLabel'
 import { answerSources } from './peerAnswerSource'
 import { AttemptHistory } from '../TaskEvidence'
-import type { Issue } from '../types'
+import { unique } from '../records'
+import type { Issue, Message } from '../types'
 import { OpenWorker } from './AgentRows'
 import { usePanel } from './context'
 import { TaskRow } from './TaskRows'
@@ -22,7 +23,8 @@ export function PeerAnswerReceipt({ issue: i, local }: { issue: Issue; local?: L
         detail="The saved question ID is ambiguous."
       />
     )
-  const { proof, user, note } = sources.peer(i)
+  const source = sources.peer(i)
+  const { proof, user } = source
   const owner = proof?.task && sources.workers.get(proof.task.worker)
   const reply = proof?.reply
   const agent = reply?.createdByUser === false && proof?.q.actedByUser === false
@@ -90,24 +92,7 @@ export function PeerAnswerReceipt({ issue: i, local }: { issue: Issue; local?: L
               <textarea readOnly rows={3} value={local.text} />
             </label>
           )}
-        {note ? (
-          <div className="rd-inline rd-wrap">
-            <span className="rd-muted">
-              Project decision · {note.withdrawn ? 'Withdrawn · ' : note.version > 1 ? 'Revised · ' : ''}v
-              {note.version}
-            </span>
-            <button
-              key={note.id}
-              type="button"
-              className="rd-link"
-              onClick={() => open({ kind: 'brief', id: note.id })}
-            >
-              View decision
-            </button>
-          </div>
-        ) : (
-          user && <span className="rd-muted">No verified link to a project decision.</span>
-        )}
+        <DecisionOutcome source={source} />
         {proof?.task && owner && (
           <>
             <div className="rd-stack rd-tight">
@@ -120,4 +105,49 @@ export function PeerAnswerReceipt({ issue: i, local }: { issue: Issue; local?: L
       </div>
     </>
   )
+}
+
+type Source = ReturnType<ReturnType<typeof answerSources>['peer']>
+
+function DecisionOutcome({ source }: { source: Source }) {
+  const { p, snapshot, open } = usePanel()
+  const { outcome, note, user } = source
+  if (outcome === 'unconfirmed' || (outcome && snapshot && unique(snapshot.projects, p.id) !== p))
+    return <span className="rd-muted">Project decision status unconfirmed.</span>
+  if (outcome === 'reply')
+    return <span className="rd-muted">Reply only · No decision was added to the project brief.</span>
+  if (!note) return user ? <span className="rd-muted">No verified link to a project decision.</span> : null
+  return (
+    <div className="rd-inline rd-wrap">
+      <span className="rd-muted">
+        {outcome === 'shared' ? 'Shared as a project decision · v1' : 'Project decision'}
+        {note.version > 1
+          ? ' · ' + (note.withdrawn ? 'Withdrawn' : 'Revised') + ' · v' + note.version
+          : !outcome && ' · v1'}
+      </span>
+      <button
+        key={JSON.stringify([p.id, note.id, note.version])}
+        type="button"
+        className="rd-link"
+        onClick={() => open({ kind: 'brief', id: note.id })}
+      >
+        View decision
+      </button>
+    </div>
+  )
+}
+
+// The question and its return can also be opened outside the Inbox.
+export function MessageAnswerOutcome({ question }: { question: Message }) {
+  const { p } = usePanel()
+  const issue = p.issues.find(
+    (i) =>
+      i.message === question.id &&
+      i.closed &&
+      'peerQuestion' in i &&
+      i.peerQuestion === true &&
+      Object.hasOwn(i, 'peerReply'),
+  )
+  if (!issue) return null
+  return <DecisionOutcome source={answerSources(p).peer(issue)} />
 }

@@ -210,6 +210,7 @@ export type Task = {
   review?: boolean
 }
 export type Issue = {
+  peerReply?: { id: string; decision: string | null }
   other?: string
   answerVersion?: string
   recoveredReview?: string

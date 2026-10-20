@@ -6,6 +6,36 @@ import { id } from './store.mjs'
 import { short } from './turn-context.mjs'
 import { tagUsageMessage } from './usage/index.mjs'
 import { check } from './validation.mjs'
+import { uniqueWorker } from './worker-location.mjs'
+
+// A live request may have left its task blocked while this escalation was
+// open. Closing it can restore the asking turn, never start or revive one.
+export function restorePeerTask(p, issue, question) {
+  const { task, worker } = issue
+  if (!task || task !== question.task || worker !== question.from || openIssue(p, worker)) return
+  const asker = uniqueWorker(p, worker)
+  const run = asker?.run
+  if (
+    !run?.turn ||
+    !run.key ||
+    asker.archived ||
+    run.stop ||
+    run.finishing ||
+    run.task !== task ||
+    run.key !== question.senderAttempt
+  )
+    return
+  const [assignment, duplicate] = p.tasks.filter((t) => t.id === task)
+  if (duplicate || assignment?.worker !== worker || assignment.status !== 'blocked') return
+  const attempt = assignment.attempts?.at(-1)
+  if (
+    attempt?.status === 'working' &&
+    attempt.id === run.key &&
+    attempt.worker === worker &&
+    attempt.turn === run.turn
+  )
+    assignment.status = 'working'
+}
 
 // The specialist's turn already ended. Record the Inbox decision and its
 // reply in one transaction before either can release the asking thread.
@@ -52,10 +82,9 @@ export function answerPeerQuestion(c, p, original, a, answer) {
     for (const m of retireStaleReplies(draft, [reply]))
       log(m.to, 'message', 'Retired a reply to an unavailable assignment', m.id, m.dismissReason)
 
-    stageAnswer(p, draft, asker, issue, answer, undefined, onCommit)
-    const task = issue.task && draft.tasks.find((t) => t.id === issue.task)
-    if (task?.worker === asker.id && task.status === 'blocked' && !openIssue(draft, asker.id))
-      task.status = 'working'
+    const note = stageAnswer(p, draft, asker, issue, answer, undefined, onCommit)
+    issue.peerReply = { id: reply.id, decision: note.id }
+    restorePeerTask(draft, issue, question)
     log(asker.id, 'decision', 'Resolved “' + short(issue.title) + '”', issue.id, answer)
     onCommit(() => p.messages.unshift(reply))
   })

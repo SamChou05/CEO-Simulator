@@ -12,7 +12,8 @@ import {
 import { canOmitOverlap } from '../../server/overlap-report.mjs'
 import { boundHandoffTask } from '../../server/handoff-evidence.mjs'
 import { peerQuestion } from '../work/peerQuestion'
-import { threadAccounts } from '../work/threadAccount'
+import { threadAccounts, turnAccount } from '../work/threadAccount'
+import { inboxQuestions } from '../inboxQuestions'
 import { turnAccounts } from '../TurnSettings'
 import { unique } from '../records'
 import { DecisionRequirements } from '../decision-gates'
@@ -130,6 +131,12 @@ function IssueBody({ i, scope, accepted, peer, keepLocal }: IssueProps) {
     keepLocal(attempted.current && key && draft.text.trim() ? { key, text: draft.text } : undefined)
   }, [key, draft.text, draft.pending, check.guarding, keepLocal])
   const account = peer && threadAccounts(p, turnAccounts(snapshot))
+  const canReply = useMemo(() => {
+    if (!scope || !peer || !inboxQuestions(p).has(peer.message)) return false
+    // The linked reply posts a peer message. Both endpoints must support it.
+    const accounts = turnAccounts(snapshot)
+    return [peer.asker, peer.specialist].every((w) => turnAccount(w, accounts).profile?.provider === 'codex')
+  }, [scope, peer, p, snapshot])
   const result = useRef<HTMLDivElement>(null)
   const [checkingOrActive, setCheckingOrActive] = useState(false)
   const [answers, setAnswers] = useState<Record<string, string>>({})
@@ -218,6 +225,7 @@ function IssueBody({ i, scope, accepted, peer, keepLocal }: IssueProps) {
       close,
     ).then(check.settled)
   }
+  const answerDisabled = busy || draft.pending || (!input && !draft.text.trim())
   return (
     <>
       <Head
@@ -524,8 +532,10 @@ function IssueBody({ i, scope, accepted, peer, keepLocal }: IssueProps) {
                     </>
                   ) : (
                     <>Sends to {name(p, i.worker)}</>
-                  )}{' '}
-                  and saves the decision in the brief.
+                  )}
+                  {canReply
+                    ? '. Both choices save a visible reply in the thread. Send answer also saves the decision in the brief.'
+                    : ' and saves the decision in the brief.'}
                 </span>
                 {draft.oversized && (
                   <span role="status" className="rd-muted">
@@ -538,14 +548,22 @@ function IssueBody({ i, scope, accepted, peer, keepLocal }: IssueProps) {
               <SharedDecisionPreview peer={peer} answer={draft.text} />
             )}
             {check.control || (
-              <button
-                type="submit"
-                className="rd-primary"
-                disabled={busy || draft.pending || (!input && !draft.text.trim())}
-              >
-                <Send size={14} />
-                {peer ? 'Send answer' : 'Send and resume'}
-              </button>
+              <div className={canReply ? 'rd-inline rd-wrap' : 'rd-stack'}>
+                <button type="submit" className="rd-primary" disabled={answerDisabled}>
+                  <Send size={14} />
+                  {peer ? 'Send answer' : 'Send and resume'}
+                </button>
+                {canReply && (
+                  <button
+                    type="button"
+                    className="rd-btn"
+                    disabled={answerDisabled}
+                    onClick={() => void draft.send(check.settled, 'reply')}
+                  >
+                    Reply only
+                  </button>
+                )}
+              </div>
             )}
           </form>
         ) : permission ? (

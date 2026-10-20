@@ -10,7 +10,10 @@ import { Coordinator } from '../server/coordinator.mjs'
 import { questionSource } from '../server/message-source.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
 
-async function waiting(t, { peers = ['B'], standalone = false, text = 'Which endpoint?' } = {}) {
+async function waiting(
+  t,
+  { peers = ['B'], standalone = false, live = false, text = 'Which endpoint?' } = {},
+) {
   const db = new Store(':memory:')
   t.after(() => db.close())
   const project = makeProject('Inbox', '/fixture', 'main')
@@ -47,6 +50,7 @@ async function waiting(t, { peers = ['B'], standalone = false, text = 'Which end
     await flush()
   }
   for (const w of p.workers) {
+    if (live && w === asker) continue
     if (w.run) await c.finish(p, w, { id: w.run.turn, status: 'completed' })
     await flush()
   }
@@ -55,7 +59,22 @@ async function waiting(t, { peers = ['B'], standalone = false, text = 'Which end
     const issue = p.issues.find((i) => i.message === question.id && i.peerQuestion)
     return { key: id(), id: issue.id, answer: ' /' + peer + ' ' }
   })
-  if (!standalone) assert.equal(p.tasks.find((t) => t.id === task).status, 'waiting')
+  if (live) {
+    client.answer = () => {}
+    client.emit('request', {
+      id: 'decision',
+      method: 'item/tool/call',
+      params: {
+        threadId: asker.codex,
+        turnId: asker.run.turn,
+        tool: 'relay_decide',
+        callId: id(),
+        arguments: { question: 'Which version?', reason: 'Compatibility' },
+      },
+    })
+    await flush()
+    assert.equal(p.tasks.find((t) => t.id === task).status, 'blocked')
+  } else if (!standalone) assert.equal(p.tasks.find((t) => t.id === task).status, 'waiting')
   return {
     db,
     starts,
@@ -69,6 +88,10 @@ async function waiting(t, { peers = ['B'], standalone = false, text = 'Which end
         .snapshot()
         .projects.find((row) => row.id === p.id)
         .issues.find((i) => i.id === requests[0].id)?.answerVersion
+    },
+    async finishAsker() {
+      await c.finish(p, asker, { id: asker.run.turn, status: 'completed' })
+      await flush()
     },
     interruptAfterSave() {
       c.changed = () => {
@@ -271,8 +294,92 @@ for (const type of ['resolve', 'ack']) {
     assert.match(expectedAnswerVersion, /^[0-9a-f]{64}$/)
     return type === 'resolve'
       ? { ...request, expectedAnswerVersion }
-      : { key: request.key, id: f.p.messages[0].id, result: request.answer, expectedAnswerVersion }
+      : {
+          key: request.key,
+          id: f.p.issues.find((i) => i.id === request.id).message,
+          result: request.answer,
+          expectedAnswerVersion,
+        }
   }
+
+  test(type + ' restores the exact live assignment only after the last blocker commits', async (t) => {
+    const f = await waiting(t, { live: true, peers: ['B', 'C'] })
+    const { p, db, act, starts } = f
+    const [asker] = p.workers
+    const original = asker.run
+    const status = (project) => project.tasks.find((row) => row.id === f.task).status
+    const decision = p.issues.find((i) => i.request === 'decision')
+    const request = reviewed(f)
+    // Neither the provider answer nor one of two peer answers clears the other hold.
+    await act('resolve', { id: decision.id, answer: 'v2' })
+    assert.equal(status(p), 'blocked')
+    await act('resolve', f.requests[1])
+    assert.equal(status(p), 'blocked')
+    const live = structuredClone(p)
+    const stored = db.load()
+    f.fail('message')
+    await assert.rejects(act(type, request), /answer write failed/)
+    assert.deepEqual(p, live)
+    assert.deepEqual(db.load(), stored)
+    await f.recover()
+    await act(type, request)
+    await act(type, request)
+    assert.equal(
+      p.issues.some((i) => !i.closed),
+      false,
+    )
+    assert.equal(status(p), 'working')
+    assert.equal(status(db.load()[0]), 'working')
+    assert.equal(asker.run, original)
+    assert.equal(p.notes.length, type === 'ack' ? 2 : 3)
+    for (const project of [p, db.load()[0]]) {
+      for (const { id } of f.requests) {
+        const issue = project.issues.find((i) => i.id === id)
+        const reply = project.messages.find((m) => m.replyTo === issue.message)
+        const shared = type === 'resolve' || id === f.requests[1].id
+        const decision = project.notes.find((n) => n.issue === id)
+        assert.equal(!!decision, shared)
+        assert.deepEqual(issue.peerReply, { id: reply.id, decision: decision?.id ?? null })
+      }
+    }
+    assert.equal(starts.length, 3)
+    const replies = p.messages.filter((m) => m.resume === f.task)
+    assert.equal(replies.length, 2)
+    await f.finishAsker()
+    assert.deepEqual(
+      asker.run.deliveries,
+      replies.reverse().map((m) => m.id),
+    )
+    assert.deepEqual(
+      starts.map((s) => s.worker),
+      ['A', 'B', 'C', 'A'],
+    )
+  })
+
+  test(type + ' leaves a pending live decision in control of the original turn', async (t) => {
+    const f = await waiting(t, { live: true })
+    const task = f.p.tasks.find((row) => row.id === f.task)
+    const decision = f.p.issues.find((i) => i.request === 'decision')
+    await f.act(type, reviewed(f))
+    assert.equal(task.status, 'blocked')
+    assert.equal(f.db.load()[0].tasks.find((row) => row.id === f.task).status, 'blocked')
+    await f.act('resolve', { id: decision.id, answer: 'v2' })
+    assert.equal(task.status, 'working')
+    assert.equal(f.starts.length, 2)
+  })
+
+  test(type + ' cannot revive the interrupted asking turn after restart', async (t) => {
+    const f = await waiting(t, { live: true })
+    const decision = f.p.issues.find((i) => i.request === 'decision')
+    await f.act('resolve', { id: decision.id, answer: 'v2' })
+    f.restart()
+    await flush()
+    const task = f.p.tasks.find((row) => row.id === f.task)
+    assert.equal(task.status, 'interrupted')
+    await f.act(type, reviewed(f))
+    assert.equal(task.status, 'interrupted')
+    assert.equal(f.starts.length, 2)
+  })
 
   test(type + ' cannot confirm an answer with a legacy receipt for an unknown action', async (t) => {
     const f = await waiting(t)
@@ -413,9 +520,14 @@ for (const type of ['resolve', 'ack']) {
       assert.equal(f.p.notes.length, type === 'resolve' ? 1 : 0)
       const receipt = f.p.calls['action:' + request.key]
       assert.doesNotMatch(JSON.stringify(receipt), /Which endpoint|Private follow-up|\/B/)
-      assert.equal(f.p.issues[0].closed, '/B')
+      // Recovery can add a separate issue for the specialist's newer turn.
+      const answered = () => f.p.issues.find((i) => i.id === f.requests[0].id)
+      assert.equal(answered().closed, '/B')
+      const savedReply = { id: reply.id, decision: type === 'resolve' ? f.p.notes[0].id : null }
+      assert.deepEqual(answered().peerReply, savedReply)
       f.restart()
       assert.equal(await f.act(type, request), result)
+      assert.deepEqual(answered().peerReply, savedReply)
       await assert.rejects(f.act(type, { ...request, expectedAnswerVersion: 'different' }))
       assert.equal(f.p.messages.length, 2)
       await f.act('pauseWorker', { worker: 'A', paused: false, expectedRevision: 1 })
