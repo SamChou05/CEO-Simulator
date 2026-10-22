@@ -516,3 +516,243 @@ test('Find keeps historical actions bound to the latest draft, permissions and t
     },
   ])
 })
+
+test('Find promotes distant rendered matches and keeps search, source and editing state intact', async (t) => {
+  const ui = await thread(t)
+  if (!ui) return
+  const { page, body, composer, settle } = ui
+  await page.evaluate(() => {
+    window.load(1000, { source: 'r100' })
+    const p = window.project,
+      w = p.workers[0]
+    w.chat[30].text = 'Early **tracked** `marker`'
+    w.chat[400].text = 'Middle **tracked** `marker`'
+    w.chat[550].text = '{"draft":"tracked marker"}'
+    w.chat[600].text = '{"private":"unreviewed JSON"}'
+    p.tasks.push({
+      id: 'plan',
+      worker: 'a',
+      title: 'Plan',
+      status: 'blocked',
+      planOnly: true,
+      attempts: [{ id: 'aborted', worker: 'a', startedAt: 540, endedAt: 555 }],
+      proposal: { message: 'r600', worker: 'a', goal: 'Plan tracked marker', steps: [] },
+    })
+    p.workers.push({ id: 'b', name: 'Alex', role: 'QA', skin: 2, chat: [] })
+    p.messages.push({
+      id: 'receipt',
+      from: 'b',
+      to: 'a',
+      state: 'received',
+      kind: 'message',
+      text: 'Peer tracked marker',
+      at: 785,
+      receivedAt: 785,
+    })
+    window.paint()
+  })
+  const hit = body.locator('.rd-find-hit')
+  const search = page.getByRole('textbox', { name: 'Find in chat' })
+  const status = page.locator('.rd-find [role=status]')
+  const source = body.locator('.rd-highlight')
+  await composer.fill('My draft')
+  await composer.evaluate((el) => el.setSelectionRange(1, 5, 'backward'))
+  await source.evaluate((el) => {
+    window.sourceRow = el
+    el.scrollIntoView({ block: 'center' })
+  })
+  await settle()
+  const position = () => source.evaluate((el) => el.getBoundingClientRect().top)
+  const before = await position()
+  await composer.press('ControlOrMeta+f')
+  await search.fill('tracked marker')
+  await status.filter({ hasText: /^1 of 4$/ }).waitFor({ timeout: 4000 })
+  async function current(text, count) {
+    assert.equal(await status.innerText(), count)
+    assert.ok((await hit.innerText()).includes(text))
+    assert.ok(
+      await hit.evaluate((el) => {
+        const range = [...CSS.highlights.get('thread-find')][0]
+        const r = range.getBoundingClientRect()
+        const b = el.closest('.rd-body').getBoundingClientRect()
+        return (
+          range.toString() === 'tracked marker' &&
+          el.contains(range.startContainer) &&
+          r.bottom > b.top &&
+          r.top < b.bottom &&
+          r.width > 0 &&
+          window.sourceRow.isConnected
+        )
+      }),
+    )
+    assert.ok((await body.locator('[data-find-row]:visible').count()) < 200)
+  }
+  await current('Early', '1 of 4')
+  await search.press('Enter')
+  await current('Middle', '2 of 4')
+  await hit.getByTitle('Save to project brief').click()
+  const note = page.getByRole('textbox', { name: 'Save to project brief' })
+  await note.fill('My finding')
+  await search.press('Enter')
+  await current('Plan', '3 of 4')
+  await hit.getByText('Review proposal').press('Enter')
+  await search.press('Enter')
+  await current('Peer', '4 of 4')
+  await hit.press('Enter')
+  assert.deepEqual(await page.evaluate(() => window.calls), [
+    { kind: 'task', id: 'plan' },
+    { kind: 'message', id: 'receipt' },
+  ])
+  await page.evaluate(() => {
+    window.project.workers[0].chat.at(-1).text = 'Last tracked marker'
+    window.paint()
+  })
+  await current('Peer', '4 of 5')
+  assert.ok(await hit.evaluate((el) => el === document.activeElement))
+  await search.press('Shift+Enter')
+  await current('Plan', '3 of 5')
+  await search.press('Shift+Enter')
+  await current('Middle', '2 of 5')
+  assert.equal(await note.inputValue(), 'My finding')
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await current('Middle', '2 of 5')
+  // Selecting a formatted word invokes the plain-text excerpt picker.
+  await hit.locator('strong').evaluate((el) => window.getSelection().selectAllChildren(el))
+  await hit.getByTitle('New task from reply').click()
+  const picker = page.getByLabel('Original reply')
+  await picker.waitFor({ timeout: 3000 })
+  await search.press('Enter')
+  await current('Plan', '3 of 5')
+  await search.press('Shift+Enter')
+  await current('Middle', '2 of 5')
+  await picker.press('Escape')
+  await current('Middle', '2 of 5')
+  assert.equal(await picker.count(), 0)
+  await search.fill('unreviewed JSON')
+  assert.equal(await status.innerText(), 'No matches')
+  await search.press('Escape')
+  await settle()
+  assert.ok(Math.abs((await position()) - before) < 2)
+  assert.deepEqual(
+    await composer.evaluate((el) => [
+      el === document.activeElement,
+      el.value,
+      el.selectionStart,
+      el.selectionEnd,
+      el.selectionDirection,
+    ]),
+    [true, 'My draft', 1, 5, 'backward'],
+  )
+})
+
+test('a hidden code hit scrolls to its exact range and keyboard expansion keeps its place', async (t) => {
+  const ui = await thread(t)
+  if (!ui) return
+  const { page, composer, body, settle } = ui
+  await page.evaluate(() => {
+    window.load(600)
+    window.project.workers[0].chat[244].text = '```\n' + 'x'.repeat(120) + 'far code\n```'
+    window.paint()
+  })
+  await composer.press('ControlOrMeta+f')
+  const field = page.getByRole('textbox', { name: 'Find in chat' })
+  await field.fill('far code')
+  const pre = body.locator('.rd-find-hit pre')
+  await pre.waitFor({ timeout: 4000 })
+  assert.ok(
+    await pre.evaluate((el) => {
+      const r = [...CSS.highlights.get('thread-find')][0].getBoundingClientRect()
+      const b = el.getBoundingClientRect()
+      return el.scrollLeft > 0 && r.left >= b.left && r.right <= b.right + 1
+    }),
+  )
+  const gap = body.getByRole('button', { name: /Show full chat/ }).last()
+  await gap.focus()
+  await settle()
+  const before = await gap.evaluate((el) => el.getBoundingClientRect().top)
+  await gap.press('Enter')
+  await settle()
+  assert.equal(await gap.count(), 0)
+  assert.ok(
+    await page.evaluate((y) => {
+      const el = document.activeElement
+      return el.textContent.includes('Step 275') && Math.abs(el.getBoundingClientRect().top - y) < 2
+    }, before),
+  )
+  await page.keyboard.press('Escape')
+  await settle()
+  assert.equal(await body.locator('[data-find-row]').count(), 60)
+  assert.ok(await composer.evaluate((el) => el === document.activeElement))
+})
+
+test('a changing Find hit never unmounts the focused action on the previous page', async (t) => {
+  const ui = await thread(t)
+  if (!ui) return
+  const { page, composer, body } = ui
+  await page.evaluate(() => {
+    window.load(660)
+    const chat = window.project.workers[0].chat
+    chat[80].text = 'First target'
+    chat[480].text = 'Second target'
+    window.paint()
+  })
+  await composer.press('ControlOrMeta+f')
+  await page.getByRole('textbox', { name: 'Find in chat' }).fill('target')
+  const hit = body.locator('.rd-find-hit')
+  await hit.getByText('First target').waitFor({ timeout: 4000 })
+  await hit.getByTitle('Quote reply').focus()
+  const retained = await page.evaluate(() => {
+    const control = document.activeElement
+    window.project.workers[0].chat[80].text = 'Superseded'
+    window.paint()
+    return control.isConnected && control === document.activeElement
+  })
+  assert.ok(retained)
+  assert.equal(await hit.locator('.rd-md').innerText(), 'Second target')
+  assert.equal(await page.locator('.rd-find [role=status]').innerText(), '1 of 1')
+  await page.keyboard.press('Escape')
+  assert.ok(await composer.evaluate((el) => el === document.activeElement))
+})
+
+test('Find keeps keyboard focus when a snapshot crosses the full chat threshold or retires a gap', async (t) => {
+  const ui = await thread(t)
+  if (!ui) return
+  const { page, composer, body, settle } = ui
+  const find = page.getByRole('textbox', { name: 'Find in chat' })
+  const hit = body.locator('.rd-find-hit')
+  await page.evaluate(() => window.load(300))
+  await composer.press('ControlOrMeta+f')
+  await find.fill('Ancient')
+  await hit.getByTitle('Quote reply').focus()
+  await settle()
+  assert.ok(
+    await page.evaluate(() => {
+      const before = document.activeElement
+      window.append()
+      return before.isConnected && document.activeElement === before
+    }),
+  )
+  await page.keyboard.press('Escape')
+  await page.evaluate(() => {
+    window.load(660)
+    const chat = window.project.workers[0].chat
+    chat[80].text = 'First target'
+    chat[480].text = 'Second target'
+    window.paint()
+  })
+  await composer.press('ControlOrMeta+f')
+  await find.fill('target')
+  await hit.getByText('First target').waitFor({ timeout: 4000 })
+  await body
+    .getByRole('button', { name: /Show full chat/ })
+    .last()
+    .focus()
+  await page.evaluate(() => {
+    window.project.workers[0].chat[80].text = 'Superseded'
+    window.paint()
+  })
+  await hit.getByText('Second target').waitFor({ timeout: 4000 })
+  assert.ok(await find.evaluate((el) => el === document.activeElement))
+  await page.keyboard.press('Escape')
+  assert.ok(await composer.evaluate((el) => el === document.activeElement))
+})

@@ -34,7 +34,14 @@ export type Worker = {
   archived?: boolean
   codex?: string
   managedDelegation?: boolean
-  chat: { completedReply?: boolean; role: string; text: string; id: string; at: number }[]
+  chat: {
+    planningReply?: boolean
+    completedReply?: boolean
+    role: string
+    text: string
+    id: string
+    at: number
+  }[]
   run?: {
     activity?: {
       kind: 'command' | 'file' | 'tool' | 'search' | 'message' | 'lookup'

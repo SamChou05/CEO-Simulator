@@ -71,7 +71,16 @@ To measure a long worker conversation, run `node --test test/thread-history.mjs`
 
 Find takes input immediately and expands older pages on demand to search rendered Markdown. In the second run this delayed the first match by about 190 ms. Reusing two date formatters for the open thread brought that measurement below the original baseline in a follow-up run. The time includes the query inserted on focus. The longest gap between frames was still about 384 ms. The [browser checks](test/thread-window-browser.test.mjs) also cover cancelling before history finishes loading.
 
-A follow-up trial adds seven keystrokes in Find after visiting the older message receipt. Each keystroke also publishes a new last reply. At 5,000 entries, reusing unchanged chat rows reduced the median from 115 to 49 ms across 21 keystrokes per build in offline Chromium. At 500 entries the medians were 14 ms in both builds. The first older match at 5,000 entries took 752 ms before the change and 767 ms after. Find still loads the full rendered history, with a longest frame gap around 400 ms. These results measure typing during updates separately from the cost of opening Find. The [receipt checks](test/thread-messages-browser.test.mjs) also cover Back after a long reply grows and after 60 then 600 new chat entries.
+Reusing unchanged rows first cut the median Find keystroke during updates from 115 to 49 ms across 5,000 entries. The first older match still took 767 ms. Relay now searches rendered text across the history and opens a page around the match. Choose **Show full chat** to expand the gaps.
+
+The next [offline Chromium comparison](test/thread-history.mjs) timed the first visible highlight **and** its usable action from the Find shortcut. Run the default trial for the old receipt and `RELAY_THREAD_HIT=middle node --test test/thread-history.mjs` for a middle phrase spanning bold text and inline code. These are medians in milliseconds from three runs per query and build at 5,000 entries. Each run included seven Find edits during incoming updates. Both builds opened 60 rows.
+
+| Query | First hit before → after | Longest frame gap | Find key during update |
+| --- | ---: | ---: | ---: |
+| Old receipt | 769 → 307 | 407 → 112 | 49 → 23 |
+| Middle Markdown | 760 → 296 | 419 → 101 | 50 → 25 |
+
+The first search still processes every loaded text field. These measurements include browser scheduling and layout. They exclude live provider time and human reading time. [Receipt checks](test/thread-messages-browser.test.mjs) cover Back after a long reply grows and after 60 then 600 new chat entries. [Keyboard tests](test/thread-window-browser.test.mjs) cover focused actions, gap controls and an open editor as the match changes.
 
 The [paired export trial](test/context-reuse.integration.mjs) uses identical operands and acceptance checks. In one run, B sent a question while acknowledging a separate finding and C answered in a dedicated turn. This took five tool calls and four follow-up requests. The explicit path took six calls and six follow-ups. Total serialized requests fell from 496,228 to 398,247 bytes. Both scripts verified the saved policy, direct reply, one developer decision, receipt links and final page counts. Each charged four Relay turns. The scripts choose the behavior. Live model judgment remains unverified.
 

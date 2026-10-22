@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { ChevronDown, ChevronUp, Search, X } from 'lucide-react'
 import { read } from '../preferences'
 import { usePanel } from './context'
+import type { FindPages } from './useChatWindow'
 import './thread-find.css'
 
 type Body = RefObject<HTMLDivElement | null>
@@ -56,14 +57,17 @@ function FindBar({
   label,
   close,
   pending,
+  reveal,
 }: {
   area: Body
   label: string
   close: () => void
   pending: boolean
+  reveal?: FindPages
 }) {
   const { p, foreground } = usePanel()
   const field = useRef<HTMLInputElement>(null)
+  const requested = useRef<HTMLElement>(null)
   const active = useRef<{ hit: Match; release: () => void } | null>(null)
   const [count, setCount] = useState<string | null>('')
 
@@ -78,7 +82,9 @@ function FindBar({
     if (pending || !body) return
     const query = field.current?.value || ''
     const hits = matches(body, query)
-    const anchor = hits.findIndex((v) => v.row === active.current?.hit.row)
+    const current = requested.current ?? active.current?.hit.row
+    requested.current = null
+    const anchor = hits.findIndex((v) => v.row === current)
     const index = anchor < 0 ? 0 : (anchor + step + hits.length) % hits.length
     const hit = hits[index]
     setCount(!query ? '' : hit ? index + 1 + ' of ' + hits.length : null)
@@ -87,6 +93,21 @@ function FindBar({
       ((fresh || !!step) && !!hit?.field.closest('details:not([open])'))
     if (changed || !hit) clear()
     if (!hit) return
+    // Keep the keyed row as our anchor, then rescan its live fields after
+    // promotion. Hidden ranges have no geometry and cannot be scrolled to.
+    const hidden = hit.row.dataset.findHidden
+    if (hidden && reveal) {
+      requested.current = hit.row
+      // A streaming change can move the current match while a reader
+      // is using an action in the old page. Keep that control mounted.
+      const focused = document.activeElement
+      const keep = body.contains(focused)
+      // Expanding removes the gap buttons. Escape should still return the
+      // reader to the original position if a snapshot retires their gap.
+      if (keep && focused?.hasAttribute('data-find-gap')) field.current?.focus({ preventScroll: true })
+      reveal.show(keep ? null : hidden)
+      return
+    }
     const range = locate(hit)
     if (changed) {
       const code = range?.startContainer.parentElement?.closest('pre')
@@ -107,9 +128,9 @@ function FindBar({
   }
 
   useLayoutEffect(() => {
-    if (foreground !== false) update()
+    if (foreground !== false) update(0, !!requested.current)
     else if (active.current) CSS.highlights?.delete('thread-find')
-  }, [p, foreground, pending])
+  }, [p, foreground, pending, reveal])
   useLayoutEffect(() => () => clear(), [])
 
   return (
@@ -243,7 +264,7 @@ export function useThreadFind(
         <Search size={17} />
       </button>
     ),
-    bar: (pending: boolean) =>
-      active && <FindBar area={area} label={label} close={close} pending={pending} />,
+    bar: (pending: boolean, reveal?: FindPages) =>
+      active && <FindBar area={area} label={label} close={close} pending={pending} reveal={reveal} />,
   }
 }

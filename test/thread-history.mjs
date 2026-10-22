@@ -4,7 +4,9 @@ import test from 'node:test'
 import { chromium } from 'playwright'
 import { workspaceBundle } from './helpers/workspace-bundle.mjs'
 
-const needle = 'Harbor migration receipt 0020'
+// RELAY_THREAD_HIT=middle exercises a phrase spanning strong text and inline code.
+const middle = process.env.RELAY_THREAD_HIT === 'middle'
+const receiptText = 'Harbor migration receipt 0020'
 function sample(total) {
   const messages = []
   const chat = Array.from({ length: total }, (_, i) => {
@@ -12,7 +14,7 @@ function sample(total) {
     const id = 'row-' + i
     if (i % 50 === 20) {
       const text =
-        (i === 20 ? needle : 'Verification pass ' + i) + ' — schema checks are green. Ready for QA.'
+        (i === 20 ? receiptText : 'Verification pass ' + i) + ' — schema checks are green. Ready for QA.'
       messages.unshift({
         id,
         text,
@@ -63,7 +65,7 @@ function sample(total) {
   }
 }
 // Runs in the page. A snapshot changes the last reply at keydown before the edit.
-function install({ project, needle }) {
+function install({ project, needle, middle }) {
   window.EventSource = class {
     set onmessage(fn) {
       let tick = 0
@@ -102,9 +104,22 @@ function install({ project, needle }) {
           if (!body || (marker && !body.lastElementChild.textContent.includes(marker)))
             return requestAnimationFrame(frame)
           if (mode === 'find') {
-            const hit = body.querySelector('.rd-find-hit')?.getBoundingClientRect()
+            // Include promotion of the exact rendered range and its action in firstHit.
+            const row = body.querySelector('.rd-find-hit')
+            const action = middle ? row?.querySelector('button[title="Quote reply"]') : row
+            const [range] = CSS.highlights.get('thread-find') ?? []
             const area = body.getBoundingClientRect()
-            if (!hit || hit.top >= area.bottom || hit.bottom <= area.top) return requestAnimationFrame(frame)
+            const visible = ({ left, right, top, bottom }) =>
+              Math.min(area.bottom, bottom) > Math.max(area.top, top) &&
+              Math.min(area.right, right) > Math.max(area.left, left)
+            if (
+              !action?.matches('button:enabled') ||
+              !visible(action.getBoundingClientRect()) ||
+              range?.toString() !== needle ||
+              !row.contains(range.commonAncestorContainer) ||
+              !visible(range.getBoundingClientRect())
+            )
+              return requestAnimationFrame(frame)
           }
           body.scrollHeight
           clearTimeout(timeout)
@@ -131,7 +146,9 @@ async function run(browser, assets, total) {
     )
     await page.goto('https://relay.invalid/')
     await page.addStyleTag({ content: assets('.css') })
-    await page.evaluate(install, { project: sample(total), needle })
+    const batch = total / 2 + 1
+    const needle = middle ? 'Batch ' + batch + ' — updated src/cache.ts' : receiptText
+    await page.evaluate(install, { project: sample(total), needle, middle })
     await page.addScriptTag({ content: assets('.js') })
     await page.waitForFunction(() => !!window.publish)
     await page.evaluate(() => window.publish())
@@ -168,15 +185,21 @@ async function run(browser, assets, total) {
     assert.ok(Number.isFinite(find.focus))
     const hit = panel.locator('.rd-find-hit')
     assert.ok((await hit.innerText()).includes(needle))
-    const scroll = () => panel.locator('.rd-body').evaluate((el) => el.scrollTop)
-    const top = await scroll()
-    await hit.press('Enter')
-    const receipt = page.getByRole('dialog', { name: 'Message details' })
-    await receipt.getByText(needle, { exact: false }).first().waitFor()
-    await receipt.getByRole('button', { name: 'Back', exact: true }).press('Enter')
-    await hit.waitFor()
-    assert.ok(await hit.evaluate(focused))
-    assert.equal(await scroll(), top)
+    if (middle) {
+      assert.equal(await hit.locator('strong').innerText(), 'Batch ' + batch)
+      assert.equal(await hit.locator('code').first().innerText(), 'src/cache.ts')
+      await hit.getByTitle('Quote reply').click({ trial: true })
+    } else {
+      const scroll = () => panel.locator('.rd-body').evaluate((el) => el.scrollTop)
+      const top = await scroll()
+      await hit.press('Enter')
+      const receipt = page.getByRole('dialog', { name: 'Message details' })
+      await receipt.getByText(needle, { exact: false }).first().waitFor()
+      await receipt.getByRole('button', { name: 'Back', exact: true }).press('Enter')
+      await hit.waitFor()
+      assert.ok(await hit.evaluate(focused))
+      assert.equal(await scroll(), top)
+    }
 
     // Keep Find expanded and update the matching reply on every keystroke.
     const field = panel.getByRole('textbox', { name: 'Find in chat' })
@@ -201,7 +224,9 @@ async function run(browser, assets, total) {
 }
 
 test(
-  'offline Chat opens, edits and finds an old receipt through a long history',
+  middle
+    ? 'offline Chat finds rendered Markdown midway through a long history'
+    : 'offline Chat opens, edits and finds an old receipt through a long history',
   { timeout: 150000 },
   async (t) => {
     const assets = await workspaceBundle({ fonts: true, production: true })
@@ -215,7 +240,10 @@ test(
         const values = runs.flatMap((r) => r[name]).sort((a, b) => a - b)
         medians[name] = +values[Math.floor(values.length / 2)].toFixed(1)
       }
-      t.diagnostic('thread-history ' + JSON.stringify({ total, mounted: runs[0].rows, medians }))
+      t.diagnostic(
+        (middle ? 'thread-history middle ' : 'thread-history ') +
+          JSON.stringify({ total, mounted: runs[0].rows, medians }),
+      )
     }
   },
 )
