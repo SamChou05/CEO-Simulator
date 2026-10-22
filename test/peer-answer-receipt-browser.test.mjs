@@ -3,6 +3,7 @@ import test from 'node:test'
 import { recordAnswer } from '../server/decisions.mjs'
 import { updateNote } from '../server/project-notes.mjs'
 import { makeProject } from '../server/store.mjs'
+import { presentProject } from '../server/workspace-tools.mjs'
 import { short } from '../server/turn-context.mjs'
 import { detailsPage } from './helpers/details-page.mjs'
 
@@ -339,5 +340,78 @@ test('ambiguous exchange, invalid history and stale snapshots cannot establish a
     await uncertain(p)
   }
   assert.deepEqual(await page.evaluate(() => window.events), [])
+  assert.deepEqual(errors, [])
+})
+
+test('paused queue identifies only verified historical replies across a batch and its later pages', async (t) => {
+  const ui = await detailsPage(t)
+  if (!ui) return
+  const { page, errors } = ui
+  await page.setViewportSize({ width: 320, height: 568 })
+  const { p, issue, question, reply, note } = fixture()
+  const [asker] = p.workers
+  const [task] = p.tasks
+  task.status = 'queued'
+  asker.queuePaused = true
+  reply.state = 'sent'
+  delete reply.receivedAt
+  issue.peerReply = { id: reply.id, decision: note.id }
+  // Identical exchanges, including an ordinary reply-only answer, are distinct.
+  const notes = [note]
+  for (let n = 2; n <= 6; n++) {
+    const q = { ...question, id: 'question-' + n }
+    const m = { ...reply, id: 'reply-' + n, replyTo: q.id, at: reply.at + n }
+    const i = { ...issue, id: 'issue-' + n, message: q.id }
+    const decision = n === 2 ? null : recordAnswer(p, asker, i, i.closed)
+    i.peerReply = { id: m.id, decision: decision?.id ?? null }
+    notes.push(decision)
+    p.issues.unshift(i)
+    p.messages.unshift(m, q)
+  }
+  const show = (id) =>
+    page.evaluate(
+      ([p, panel]) => window.show([p, panel, { projects: [p] }]),
+      [presentProject(p), { kind: id === task.id ? 'task' : 'message', id }],
+    )
+  const summary = page.locator('summary').filter({ hasText: 'Review queue' })
+  const list = page.locator('details').filter({ has: summary })
+  const body = page.locator('.rd-body')
+  const resume = page.getByRole('button', { name: 'Resume agent queue' })
+  const events = () => page.evaluate(() => window.events.splice(0))
+  await show(question.id)
+  assert.doesNotMatch(await body.innerText(), /historical repl/i)
+  updateNote(p, { type: 'note', id: note.id, text: 'PRIVATE UPDATED RULE', expectedRevision: 1 })
+  updateNote(p, { type: 'deleteNote', id: notes[5].id, expectedRevision: 1 })
+  for (const id of [question.id, reply.id, task.id]) {
+    await show(id)
+    assert.ok(await resume.isEnabled())
+    assert.match(await body.innerText(), /6 replies may arrive together/)
+    assert.match(
+      await body.innerText(),
+      /2 historical replies · 1 revised decision · 1 withdrawn decision. Original text stays on record/,
+    )
+    if (!(await list.evaluate((el) => el.open))) await summary.press('Enter')
+    assert.match(await list.innerText(), /Historical reply from You for Engineer.*Decision revised · v2/)
+    const more = list.getByRole('button', { name: /Show more/ })
+    if (await more.isVisible()) await more.press('Enter')
+    assert.equal(await list.getByText(/Historical reply/).count(), 2)
+    assert.doesNotMatch(await list.textContent(), /PRIVATE UPDATED RULE|Which endpoint|Use \/profile/)
+    assert.ok(await body.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+    assert.deepEqual(await events(), [])
+    await list
+      .getByRole('button', { name: /Open receipt 6.*Historical reply.*Decision withdrawn · v2/ })
+      .press('Enter')
+    assert.deepEqual(await events(), [{ kind: 'message', id: 'reply-6' }])
+  }
+  // Missing or contradictory records cannot prove a change, even after review opened.
+  p.notes = p.notes.filter((n) => n !== notes[5])
+  await show(task.id)
+  assert.match(await body.innerText(), /1 historical reply · 1 revised decision/)
+  assert.doesNotMatch(await body.textContent(), /withdrawn/i)
+  note.history[0].text = 'Unrelated'
+  await show(task.id)
+  assert.doesNotMatch(await body.textContent(), /historical repl|decision withdrawn|decision revised/i)
+  assert.ok(await resume.isEnabled())
+  assert.deepEqual(await events(), [])
   assert.deepEqual(errors, [])
 })

@@ -7,7 +7,7 @@ import { handoffClaim } from './handoff-evidence.mjs'
 /** @typedef {import('../src/types').Task} Task */
 /** @typedef {import('../src/types').Message} Message */
 /** @typedef {{ id: string, kind: string, from: string, text: string, files?: string,
- * remaining?: string, separateCheckout?: string }} DeferredContext */
+ * remaining?: string, createdByUser?: true, separateCheckout?: string }} DeferredContext */
 
 /** @param {Project} project @param {Message[]} messages @returns {DeferredContext[]} */
 export function deferredPayload(project, messages) {
@@ -19,6 +19,7 @@ export function deferredPayload(project, messages) {
       id,
       kind,
       from: name,
+      ...(sender && message.createdByUser === true && { createdByUser: true }),
       text,
       ...(files !== undefined && { files }),
       ...(remaining !== undefined && { remaining }),

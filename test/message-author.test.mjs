@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events'
 import test from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
 import { Coordinator } from '../server/coordinator.mjs'
-import { previewDeferred } from '../server/deferred-context.mjs'
+import { deferredPayload, previewDeferred } from '../server/deferred-context.mjs'
 import { deferredFor } from '../server/deferred-messages.mjs'
 import { makeProject, Store } from '../server/store.mjs'
 import { messageText, turnContext, turnEntries } from '../server/turn-context.mjs'
@@ -144,4 +144,71 @@ test('a saved missing sender can dispatch and a duplicate sender can steer only 
     assert.match(text, /from Unavailable sender/)
     assert.ok(p.workers[0].chat.some((row) => row.role === 'peer' && row.text === text))
   }
+})
+
+test('only an explicit developer send for a verified thread adds provenance', () => {
+  const p = project()
+  const sender = p.workers[1]
+  sender.archived = false
+  const manual = { ...question, createdByUser: true }
+  const hint = " Sent by the developer on this agent's behalf."
+  const original = messageText(p, question)
+  assert.equal(messageText(p, manual), original.replace('(ID question).', '(ID question).' + hint))
+  assert.match(original, /Explicit reply: relay_send to="A" kind=message replyTo=ID above/)
+  assert.match(original, /isolated branch fix at \/old/)
+
+  const payload = (m) => deferredPayload(p, [{ ...m, kind: 'message', defer: true }])[0]
+  assert.deepEqual(payload(manual), { ...payload(question), createdByUser: true })
+  for (const createdByUser of [false, undefined, 'true', 1]) {
+    const other = { ...question, createdByUser }
+    assert.equal(messageText(p, other), original)
+    assert.ok(!('createdByUser' in payload(other)))
+  }
+  for (const from of [null, undefined, 'unknown']) {
+    const other = { ...manual, from }
+    assert.ok(!messageText(p, other).includes(hint))
+    assert.ok(!('createdByUser' in payload(other)))
+  }
+  p.workers.push({ ...sender, name: 'Another' })
+  assert.ok(!messageText(p, manual).includes(hint))
+  assert.deepEqual(payload(manual), {
+    id: 'question',
+    kind: 'message',
+    from: 'Unavailable sender',
+    text: question.text,
+  })
+})
+
+test('a full developer queue retains provenance only in the untrusted preview and dispatch payload', () => {
+  const p = project()
+  const [w, sender] = p.workers
+  Object.assign(sender, { id: 'private-worker-id', archived: false })
+  const task = { id: 'task', title: 'Check', worker: w.id, status: 'queued', deps: [] }
+  p.tasks.push(task)
+  // 8 x 2048 UTF-8 bytes, before JSON and escaping.
+  p.messages = Array.from({ length: 8 }, (_, index) => ({
+    id: 'delivery-' + index,
+    from: sender.id,
+    to: w.id,
+    kind: 'message',
+    state: 'sent',
+    text: '<🧭>'.repeat(341) + 'ab',
+    createdByUser: true,
+    defer: true,
+    at: 10 + index,
+    result: 'private-result',
+  })).reverse()
+  const preview = previewDeferred(p, w.id, task)
+  assert.equal(preview.length, 8)
+  assert.ok(preview.every((row) => row.createdByUser === true && row.from === sender.name))
+  w.run = { key: 'run', task: task.id }
+  const queued = deferredFor(p, w.id, task)
+  const entries = turnEntries(p, w, task, queued, turnContext(p, w, task, queued, 0), 0)
+  const wire = groupText(entries, 'relayDeferred')
+  assert.deepEqual(JSON.parse(wire), preview)
+  assert.doesNotMatch(wire, /private-worker-id|private-result/)
+  assert.doesNotMatch(groupText(entries), /createdByUser|🧭/)
+  assert.ok(Object.keys(entries).length <= 128)
+  p.messages[0].text += 'x'
+  assert.equal(previewDeferred(p, w.id, task), null)
 })

@@ -65,7 +65,7 @@ import {
   locationOf,
   team,
   messageText,
-  deliveryText,
+  deliveryInput,
   turnContext,
   prepareTurn,
 } from './turn-context.mjs'
@@ -975,7 +975,7 @@ export class Coordinator {
       }
       // A sender can be renamed during binding or checkout inspection. Render
       // from the same roster the turn will pin and track the exact input sent.
-      const text = m ? deliveryText(p, messages) : assignment
+      const { text, submitted } = m ? deliveryInput(p, messages) : { text: assignment }
       if (m) this.questionTurns.begin(r, messages, text)
       const {
         params,
@@ -1037,13 +1037,7 @@ export class Coordinator {
       if (proof?.moveCommit) delete t.moveCommit
       this.accepting.delete(r)
       if (!m) addChat(w, 'user', chat, r.key)
-      if (m || deferred.length)
-        this.received(
-          p,
-          w,
-          [...messages, ...deferred],
-          messages.length === 1 ? { message: m, text } : undefined,
-        )
+      if (m || deferred.length) this.received(p, w, [...messages, ...deferred], submitted)
       if (!m)
         this.observe(p, {
           id: id(),
@@ -1076,7 +1070,7 @@ export class Coordinator {
       m.receivedAt = at
       // Renames can race the RPC acknowledgement. Keep the submitted text
       // so a history sync recognizes this peer input instead of copying it.
-      addChat(w, 'peer', submitted?.message === m ? submitted.text : messageText(p, m), m.id, at)
+      addChat(w, 'peer', submitted?.get(m) ?? messageText(p, m), m.id, at)
       const text = 'Received a ' + m.kind + ' from ' + messageAuthor(p, m).name
       return { id: id(), at, worker: w.id, kind: 'message', text, ref: m.id }
     })
@@ -1099,7 +1093,7 @@ export class Coordinator {
       await this.client.rpc('turn/steer', { threadId: w.codex, expectedTurnId: r.turn, input: input(text) })
       if (m) {
         if (m.attempt !== r.key || m.failed || m.dismissed || m.state !== 'sent') return
-        this.received(p, w, [m], { message: m, text })
+        this.received(p, w, [m], new Map([[m, text]]))
         // turn/completed can arrive before the steering acknowledgement.
         // In that order the normal end-of-turn check saw only a sent message.
         if (w.run !== r) this.escalateUnanswered(p, r)
