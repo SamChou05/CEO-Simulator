@@ -777,3 +777,101 @@ for (const inbox of [true, false]) {
     },
   )
 }
+
+test('verified escalations distinguish the developer asking for an agent from the reply destination', async (t) => {
+  const state = snapshot()
+  const [p] = state.projects
+  const question = p.messages[1]
+  question.createdByUser = true
+  const ui = await workspace(t, state)
+  if (!ui) return
+  const { page, publish } = ui
+  const nav = page.locator('nav')
+  const author = 'You for API Writer · asker'
+  const pair = author + ' asked API Writer · expert'
+  await page.getByRole('button', { name: 'Overview', exact: true }).press('Enter')
+  const overview = page.getByRole('region', { name: 'Needs you' })
+  await overview.getByRole('button', { name: /You for API Writer · asker → API Writer · expert/ }).waitFor()
+  await overview.getByTitle('Open API Writer · asker thread in API').waitFor()
+  await nav.getByRole('button', { name: /^Inbox/ }).click()
+  await page.setViewportSize({ width: 320, height: 680 })
+  const row = page.locator('.decision-row').filter({ hasText: 'Which endpoint?' })
+  await row.getByText(author, { exact: true }).waitFor()
+  assert.ok((await row.innerText()).includes(pair))
+  assert.ok(await row.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+  p.messages.push({ ...question })
+  await publish()
+  await row.getByText('Question details unavailable').waitFor()
+  assert.doesNotMatch(await row.innerText(), /You for/)
+  p.messages.pop()
+  question.createdByUser = false
+  question.actedByUser = true
+  await publish()
+  await row.getByText('API Writer · asker', { exact: true }).waitFor()
+  assert.doesNotMatch(await row.innerText(), /You for/)
+  question.createdByUser = true
+  delete question.actedByUser
+  await publish()
+  await row.getByText(author, { exact: true }).waitFor()
+  await page.getByRole('button', { name: 'Attention center', exact: true }).press('Enter')
+  await page.locator('.ac-preview').filter({ hasText: pair }).press('Enter')
+  const request = page.locator('.ac-request')
+  await request.getByRole('button', { name: author, exact: true }).waitFor()
+  await request.getByRole('button', { name: 'View message · ' + pair, exact: true }).waitFor()
+  await request.getByRole('button', { name: 'Answer question · ' + pair, exact: true }).press('Enter')
+  await page
+    .getByRole('textbox', { name: 'Replies to API Writer · asker on behalf of API Writer · expert' })
+    .waitFor()
+})
+
+for (const escalated of [false, true]) {
+  test(
+    'Quick search credits a question sent on behalf of an agent ' +
+      (escalated ? 'in Inbox' : 'without escalation'),
+    async (t) => {
+      const state = snapshot()
+      const [p] = state.projects
+      const [other, q] = p.messages
+      q.createdByUser = true
+      Object.assign(other, { text: 'Alternate endpoint?', receivedAt: 8, attempt: 'separate' })
+      if (!escalated) p.issues = []
+      const ui = await workspace(t, state)
+      if (!ui) return
+      const { page, publish } = ui
+      await page.setViewportSize({ width: 320, height: 660 })
+      await page.locator('header h1').waitFor()
+      await page.keyboard.press('Control+k')
+      const dialog = page.getByRole('dialog', { name: 'Quick search' })
+      const rows = dialog.getByRole('option')
+      await dialog.getByRole('combobox').fill('endpoint')
+      const hits = rows.filter({ hasText: q.text })
+      const receipt = hits.filter({ hasText: 'Received' })
+      await receipt.waitFor()
+      p.workers[0].name = p.workers[1].name = 'Platform Writer'
+      p.workers.reverse()
+      await publish()
+      const route = 'Platform Writer · asker → Platform Writer · expert'
+      await receipt.getByText(route, { exact: false }).waitFor()
+      const agent = rows.filter({ hasText: other.text })
+      assert.match(await agent.innerText(), /Platform Writer · asker → Writer/)
+      assert.doesNotMatch(await agent.innerText(), /You for/)
+      assert.equal(await hits.count(), escalated ? 2 : 1)
+      const inbox = hits.filter({ hasText: 'Open' })
+      const routes = await hits.allInnerTexts()
+      for (const row of escalated ? [inbox, receipt] : [receipt]) {
+        assert.ok(await row.locator('.quick-text').evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+      }
+      const modal = page.getByRole('dialog')
+      if (escalated) {
+        await inbox.click()
+        await modal.getByRole('group', { name: 'Peer question' }).waitFor()
+        await modal.getByRole('button', { name: 'Review message', exact: true }).click()
+      } else await receipt.click()
+      await modal.getByText(q.text, { exact: true }).first().waitFor()
+      assert.match(await modal.innerText(), /You asked on behalf of Platform Writer (?:· asker|\(asker\))/)
+      assert.equal(await modal.getByRole('button', { name: /Review question/ }).count(), escalated ? 1 : 0)
+      assert.doesNotMatch(await modal.innerText(), /Alternate endpoint/)
+      for (const text of routes) assert.ok(text.includes('You for ' + route), text)
+    },
+  )
+}

@@ -18,6 +18,7 @@ import {
 } from 'lucide-react'
 import { identifier } from '../../server/attempt-evidence.mjs'
 import { openPeerIssue } from '../../server/peer-exchange.mjs'
+import { questionAuthor } from '../work/peerQuestion'
 import { peerLabels } from '../peerLabels'
 import { inboxQuestions } from '../inboxQuestions'
 import { uniqueById } from '../records'
@@ -70,7 +71,7 @@ function peerCues(projects: Project[]) {
       if (!asker || !specialist) continue
       cues.set(issue, {
         owner: asker,
-        from: asker.name,
+        from: questionAuthor(m, asker.name),
         to: specialist.name,
         task: m.task ? tasks.get(m.task) : undefined,
       })

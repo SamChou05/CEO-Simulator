@@ -35,7 +35,7 @@ import {
 import { loginChange } from '../work/loginChange.mjs'
 import { codexStatus } from '../codexStatus'
 import { Avatar } from '../Avatar'
-import { peerLabels } from '../peerLabels'
+import { messageLabels } from '../peerLabels'
 import { unique, uniqueById } from '../records'
 import { delegatedWait } from '../attention/delegatedWait.mjs'
 import { gateAction, workGate } from '../attention/workGate.mjs'
@@ -191,7 +191,7 @@ const atBottom = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.client
 export function Thread({ w }: { w: Worker }) {
   const scope = usePanel()
   const { p, panel, open, run, busy, foreground, snapshot } = scope
-  const peers = useMemo(() => peerLabels(p.workers), [p.workers])
+  const peers = useMemo(() => messageLabels(p), [p])
   const clock = useMemo(chatClock, [])
   const displayName = peers.name(w.id)
   const account = threadAccount(scope, w)
@@ -847,6 +847,7 @@ export function Thread({ w }: { w: Worker }) {
                     <Send size={13} />
                     <span>
                       {kinds[m.kind]} to {peers.name(m.to)}
+                      {peers.byUser(m) && ' · Sent by you'}
                       {hold(m) && ' · On hold'}
                       {escalations.has(m) && ' · Answer in Inbox'}
                     </span>
@@ -879,7 +880,6 @@ export function Thread({ w }: { w: Worker }) {
                       </span>
                       <span className="rd-muted">
                         {kinds[m.kind]} · {deliveryLabel(m, hold(m), escalations.has(m))}
-                        {m.createdByUser ? ' · Sent by you' : ''}
                       </span>
                     </span>
                     <ChevronRight size={15} />

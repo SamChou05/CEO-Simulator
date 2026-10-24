@@ -1,3 +1,4 @@
+import { developerSenders } from '../peerLabels'
 import { waitingForCode } from '../attention/codeWait.mjs'
 import { gateAction, workGate } from '../attention/workGate.mjs'
 import { delegatedWait } from '../attention/delegatedWait.mjs'
@@ -29,6 +30,7 @@ export type Link = {
   detail: string
   state: string
   message?: Message
+  byUser?: boolean
   reply?: boolean
   inbox?: boolean
   queuePaused?: boolean
@@ -182,10 +184,12 @@ export function connections(p: MissionProject, hidden: string[] = [], scope?: Mi
     }
   }
   const lookup = messageLinks(p)
+  const byUser = developerSenders(p, lookup)
   const current = !scope || unique(p.missions ?? [], scope.mission.id) === scope.mission
   for (const m of p.messages) {
     if (!m.from || m.dismissed || (scope && !scope.messages.has(m.id))) continue
     const exchange = lookup(m)
+    const personal = byUser(m)
     const hold = exchange?.hold
     const reply = exchange?.reply === m
     // A pending reply may be waiting for the receiving worker. Elevate only
@@ -199,7 +203,8 @@ export function connections(p: MissionProject, hidden: string[] = [], scope?: Mi
       b: m.to,
       kind: m.kind === 'handoff' ? 'handoff' : 'message',
       key: 'message:' + m.id,
-      heading: agents.get(m.from) + ' → ' + agents.get(m.to),
+      heading: (personal ? 'You for ' : '') + agents.get(m.from) + ' → ' + agents.get(m.to),
+      ...(personal && { byUser: true }),
       detail: m.text,
       message: m,
       reply,

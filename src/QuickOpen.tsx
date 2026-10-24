@@ -1,5 +1,5 @@
 import { inboxQuestions } from './inboxQuestions'
-import { peerLabels } from './peerLabels'
+import { messageLabels } from './peerLabels'
 import { agentLabel, agentLabels } from './agentLabel'
 import { useState, useRef, useLayoutEffect, useDeferredValue, useMemo } from 'react'
 import {
@@ -283,7 +283,7 @@ function search(
     }
     if (emptyAll) continue
     const conversations = section === 'All' || section === 'Messages'
-    const participants = conversations && roster.has(p) && peerLabels(p.workers)
+    const participants = conversations && roster.has(p) && messageLabels(p)
     const escalations = participants ? inboxQuestions(p) : new Set<Message>()
     const routes = new Map<string, string>()
     if (participants)

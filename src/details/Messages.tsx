@@ -1,11 +1,12 @@
 import { usePeerAnswerCheck } from './usePeerAnswerCheck'
+import { developerQuestion, developerSenders } from '../peerLabels'
 import { MessageAnswerOutcome } from './PeerAnswerReceipt'
 import { receiptQuestion } from '../work/peerQuestion'
 import { deliveryConnections, standaloneDelivery } from '../messageWait'
 import { Activity, useLayoutEffect, useRef, useState } from 'react'
 import { validDeferredId } from '../../server/deferred-messages.mjs'
 import { questionSource, sameQuestionSource, type QuestionSource } from '../../server/message-source.mjs'
-import { uniqueById } from '../records'
+import { unique, uniqueById } from '../records'
 import { useIntentKey } from '../useIntentKey'
 import {
   ArrowRight,
@@ -33,6 +34,7 @@ import { DeliveryWait, DeliveryReviews, RecipientQueue, ReplyReceipt } from './R
 import { HandoffAssignment } from './HandoffAssignment'
 import { Withdrawal } from './Withdrawal'
 import { deliveryLabel, deliveryState, priorReceipt, unansweredMissionQuestion } from '../messageDelivery'
+import { agentLabel } from '../agentLabel'
 import { messageLinks } from '../messageExchange'
 import { Context, usePanel } from './context'
 import { submit, value, Rich, Head, Footer, Block } from './Panel'
@@ -333,6 +335,14 @@ export function MessageDetail({ m }: { m: Message }) {
     )
   const { origin, request } = links
   const original = m.replyTo && links.question
+  const originalAsker =
+    original &&
+    developerQuestion(original) &&
+    agentLabel(labels.workers, unique(labels.workers, original.from))
+  const sender =
+    peer !== null && developerSenders(p)(m) && m.from && unique(labels.workers, m.to)
+      ? (peer?.from ?? agentLabel(labels.workers, unique(labels.workers, m.from)))
+      : undefined
   // Both receipt views use the same return delivery. Resolve its account
   // against the live project before applying display-only worker labels.
   const connection = deliveryConnections(p, panel.snapshot)
@@ -408,15 +418,29 @@ export function MessageDetail({ m }: { m: Message }) {
             </div>
           </Context.Provider>
         )}
-        {peer !== null && m.from && m.createdByUser && (
-          <p className="rd-muted">You sent this on behalf of {name(labels, m.from)}.</p>
+        {sender && (
+          <p className="rd-muted">
+            {question
+              ? 'You asked on behalf of'
+              : original
+                ? 'You answered on behalf of'
+                : 'You sent this on behalf of'}{' '}
+            <bdi>{sender}</bdi>.
+          </p>
         )}
         <div className="rd-box">
           {m.noteSource ? <SharedPassage message={m} source={m.noteSource} /> : <Rich text={m.text} />}
         </div>
         {original ? (
           <div className="rd-stack rd-tight">
-            <Block label={'Question from ' + name(labels, original.from)} text={original.text} />
+            <Block
+              label={
+                originalAsker
+                  ? 'You asked on behalf of ' + originalAsker
+                  : 'Question from ' + name(labels, original.from)
+              }
+              text={original.text}
+            />
             <button className="rd-link" onClick={() => open({ kind: 'message', id: original.id })}>
               View original question
               <ChevronRight size={13} />
