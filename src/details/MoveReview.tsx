@@ -8,6 +8,7 @@ import { usePanel } from './context'
 import { unique, uniqueById } from '../records'
 import { MoveContents } from './MoveContents'
 import { MoveDeferred, type QueueChoice } from './MoveDeferred'
+import { MoveReplies } from './MoveReplies'
 import { MoveReports, type ReportPicker } from './MoveReports'
 import { MoveCheckout, type CommitPicker } from './MoveCheckout'
 import './move-review.css'
@@ -166,6 +167,7 @@ export function MoveReview({
       <MoveContents task={task} draft={draft} feedback={feedback} />
       <MoveQuestions task={task} />
       {pendingReplies}
+      <MoveReplies task={task} from={from} to={to} />
       {sharedBrief}
       <MoveDeferred
         choice={queueChoice}

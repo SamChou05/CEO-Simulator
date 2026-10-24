@@ -255,8 +255,8 @@ export function MoveDeferred({ task, to, name, choice }: Props) {
           ) : (
             <p role="status">
               Only {selected.length} selected · Only these messages can attach on this attempt. Later arrivals
-              stay queued. Another task may receive messages first. Earlier conversation history stays
-              visible.
+              stay queued. Another task may receive messages first. The receiving agent’s own conversation
+              history stays visible.
             </p>
           )}
           <button
@@ -283,8 +283,8 @@ export function MoveDeferred({ task, to, name, choice }: Props) {
             Leave queued messages for later
             <span id={hint} className="rd-muted">
               {empty && 'None queued right now. '}Skip eligible messages for this attempt only, including
-              later arrivals before it starts. The next eligible task or resume can receive them. Earlier
-              conversation history stays visible.
+              later arrivals before it starts. The next eligible task or resume can receive them. The
+              receiving agent’s own conversation history stays visible.
             </span>
           </span>
         </label>

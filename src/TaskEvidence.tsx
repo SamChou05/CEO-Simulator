@@ -1,5 +1,5 @@
 import { CheckCircle2, ChevronRight, FileDiff, History, NotebookPen, TriangleAlert } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { accountId, attemptAccount } from '../server/accounts/routing.mjs'
 import { validResultBrief } from '../server/result-brief.mjs'
 import { identifier, timestamp } from '../server/attempt-evidence.mjs'
@@ -16,6 +16,7 @@ import { BriefReceipt, BriefVersion, validReceipt } from './details/BriefReceipt
 import { compareBrief, MoveBriefAudit } from './details/MoveBriefAudit'
 import { InputReports } from './details/InputReports'
 import { AttemptMeter } from './details/AttemptMeter'
+import { attemptReplies } from './details/attemptReplies'
 import { AttemptCommands } from './details/AttemptCommands'
 import type { Attempt, DetailProps, Message, Project, Revision, Worker } from './types'
 
@@ -60,7 +61,11 @@ function GitState({ title, value }: { title: string; value?: Revision }) {
   )
 }
 
-type Props = Pick<DetailProps, 'p' | 'open'> & { attempts?: Attempt[]; commandTask?: string }
+type Props = Pick<DetailProps, 'p' | 'open'> & {
+  attempts?: Attempt[]
+  commandTask?: string
+  moving?: boolean
+}
 
 // The task's dependencies and their reports may have changed since dispatch.
 // Only the receiving attempt records which excerpts were omitted.
@@ -359,7 +364,14 @@ function attachmentAuthor(p: Project, a: Attempt, message: Message, confirmed: b
   }
 }
 
-export function AttemptHistory({ p, open, attempts, commandTask }: Props) {
+export function AttemptHistory({ p, open, attempts, commandTask, moving }: Props) {
+  const [expanded, setExpanded] = useState(false)
+  const details = useRef<HTMLDetailsElement>(null)
+  // Task, goal usage and move evidence links focus the exact article before
+  // the native toggle fires. Keep that target in view as its siblings fill in.
+  useLayoutEffect(() => {
+    if (expanded) details.current?.querySelector(':scope > article:focus')?.scrollIntoView({ block: 'start' })
+  }, [expanded])
   if (!attempts?.length) return null
   const recent = [...attempts].sort((a, b) => b.startedAt - a.startedAt)
   // The assignment may now belong to someone else. Never fall back to
@@ -373,7 +385,10 @@ export function AttemptHistory({ p, open, attempts, commandTask }: Props) {
   }
   const receipts = attemptReceipts(p)
   const { moveInfo, lookup } = receipts
-  const history = recent.map((attempt) => ({ attempt, move: moveInfo(attempt, commandTask) }))
+  const task = commandTask ? unique(p.tasks, commandTask) : undefined
+  // Only the full task panel has the same stored sequence as Correspondence.
+  const source = !p.demo && task?.attempts === attempts ? task : undefined
+  const replies = expanded && source ? attemptReplies(p, source, receipts) : undefined
   const omitted = omittedMessages(p, receipts)
   function omissions(a: Attempt, move: MoveInfo) {
     const rows = omitted(a, move)
@@ -476,8 +491,146 @@ export function AttemptHistory({ p, open, attempts, commandTask }: Props) {
       </button>
     )
   }
+  function contents(a: Attempt) {
+    // Retain the small-history disclosures, including their nested open state.
+    if (!expanded && recent.length > 20) return null
+    const run = source && receipts.run(a.id)
+    const number = run && run.task === source && run.attempt === a ? run.index + 1 : undefined
+    const move = moveInfo(a, commandTask)
+    return (
+      <>
+        <div className="rd-inline rd-space">
+          <span>
+            {number && <>Run {number} · </>}
+            <span className="rd-name" title={a.worker}>
+              {ownerName(a.worker)}
+              {owners.get(a.worker)?.archived && ' · Archived'}
+            </span>
+          </span>
+          <span className="rd-pill" data-status={a.status}>
+            {a.status}
+          </span>
+        </div>
+        <span className="rd-muted">
+          {when(a.startedAt)}
+          {a.endedAt && ' – ' + when(a.endedAt)}
+        </span>
+        {!p.demo && <AttemptMeter attempt={a} run={owners.get(a.worker)?.run} />}
+        {a.settings && (
+          <span className="rd-muted">
+            {a.settings.model || 'Uses thread settings'}
+            {a.settings.effort && ' · ' + a.settings.effort + ' reasoning'}
+          </span>
+        )}
+        {!p.demo && a.resultBrief !== undefined && (
+          <ResultGuidanceReceipt p={p} attempt={a} commandTask={commandTask} receipts={receipts} />
+        )}
+        {a.resultFilter !== undefined ? (
+          <span className="rd-wrap">
+            Destination messages · {move.valid ? queueReceipt(a) : 'Deferred message count unavailable'}
+            {move.valid && !identifier(a.turn) && ' · Turn unconfirmed'}
+          </span>
+        ) : (
+          a.moveNote && <MoveReceipt p={p} open={open} attempt={a} move={move} />
+        )}
+        {omissions(a, move)}
+        {a.goal?.text && (
+          <details>
+            <summary>Worker goal at dispatch · v{a.goal.revision}</summary>
+            <p className="rd-copy">{a.goal.text}</p>
+          </details>
+        )}
+        {a.inputReports !== undefined && (
+          <InputReports p={p} open={open} attempt={a} receipts={receipts} commandTask={commandTask} />
+        )}
+        {replies?.get(a)?.map(({ message, from, receipt, position }) => (
+          <button
+            key={message.id}
+            className="rd-link"
+            type="button"
+            onClick={() => open({ kind: 'message', id: message.id, ...(moving && { returnToMove: true }) })}
+          >
+            <ChevronRight size={14} aria-hidden />
+            <span className="rd-wrap">
+              Reply{position && ' ' + position} · <bdi>{from}</bdi> · {receipt}
+            </span>
+          </button>
+        ))}
+        {a.brief && <BriefReceipt p={p} open={open} receipt={a.brief} />}
+        <code>{a.cwd}</code>
+        <GitState title="Before" value={a.before} />
+        <GitState title="After" value={a.after} />
+        {commandTask && <AttemptCommands task={commandTask} attempt={a} />}
+        {a.recoveredAt && (
+          <p className="rd-muted">
+            Original reply recovered {when(a.recoveredAt)}. No final checkout was observed.
+          </p>
+        )}
+        {a.reason && (
+          <p>
+            {a.recoveredAt ? 'Interruption · ' : ''}
+            {a.reason}
+          </p>
+        )}
+        {checkEvidence(a)}
+        {move.valid && attachments(a)}
+        {(a.concurrent || a.shared) && (
+          <p className="rd-muted rd-inline">
+            <TriangleAlert size={14} />
+            {a.concurrent
+              ? 'Other work overlapped in this checkout. The commit cannot serve as proof of a code dependency.'
+              : 'Shared checkout. Revisions describe the entire checkout and may include work by others.'}
+          </p>
+        )}
+        {a.decisionRefs?.map((ref) => {
+          const note = decisionById(p.notes, ref.id)
+          const text = textAt(note, ref.revision)
+          return (
+            <button
+              key={ref.id}
+              type="button"
+              className="rd-link"
+              disabled={!note}
+              onClick={() => open({ kind: 'brief', id: ref.id })}
+            >
+              <CheckCircle2 size={14} />
+              <span>
+                Decision v{ref.revision} · {text || 'Unavailable'}
+              </span>
+            </button>
+          )
+        })}
+        {a.moveCommit && (
+          <p className="rd-muted">
+            Verified reassignment commit on <bdi>{a.moveCommit.branch}</bdi> ·{' '}
+            <code className="rd-copy">{a.moveCommit.revision}</code>
+          </p>
+        )}
+        {a.verified?.map((v) => (
+          <button
+            key={v.task}
+            type="button"
+            className="rd-link"
+            title={v.revision}
+            onClick={() => open({ kind: 'task', id: v.task })}
+          >
+            <CheckCircle2 size={14} />
+            <span>
+              Verified {short(v.revision)} from {p.tasks.find((t) => t.id === v.task)?.title || v.task}
+            </span>
+          </button>
+        ))}
+        {a.turn && <span className="rd-muted">Turn {a.turn}</span>}
+        {!p.demo && owners.get(a.worker) && <CompareRun attempt={a} open={open} />}
+      </>
+    )
+  }
   return (
-    <details className="rd-deps rd-evidence">
+    <details
+      ref={details}
+      className="rd-deps rd-evidence"
+      onToggle={(e) => setExpanded(e.currentTarget.open)}
+    >
       <summary>
         <History size={16} />
         <span>Run history ({recent.length})</span>
@@ -486,118 +639,12 @@ export function AttemptHistory({ p, open, attempts, commandTask }: Props) {
         </span>
         <ChevronRight size={15} />
       </summary>
-      {history.map(({ attempt: a, move }) => (
+      {recent.map((a) => (
         <RunCard
           key={JSON.stringify([a.id, a.worker, accountId(a), attemptAccount(a, owners.get(a.worker))])}
           attempt={a}
         >
-          <div className="rd-inline rd-space">
-            <span className="rd-name" title={a.worker}>
-              {ownerName(a.worker)}
-              {owners.get(a.worker)?.archived && ' · Archived'}
-            </span>
-            <span className="rd-pill" data-status={a.status}>
-              {a.status}
-            </span>
-          </div>
-          <span className="rd-muted">
-            {when(a.startedAt)}
-            {a.endedAt && ' – ' + when(a.endedAt)}
-          </span>
-          {!p.demo && <AttemptMeter attempt={a} run={owners.get(a.worker)?.run} />}
-          {a.settings && (
-            <span className="rd-muted">
-              {a.settings.model || 'Uses thread settings'}
-              {a.settings.effort && ' · ' + a.settings.effort + ' reasoning'}
-            </span>
-          )}
-          {!p.demo && a.resultBrief !== undefined && (
-            <ResultGuidanceReceipt p={p} attempt={a} commandTask={commandTask} receipts={receipts} />
-          )}
-          {a.resultFilter !== undefined ? (
-            <span className="rd-wrap">
-              Destination messages · {move.valid ? queueReceipt(a) : 'Deferred message count unavailable'}
-              {move.valid && !identifier(a.turn) && ' · Turn unconfirmed'}
-            </span>
-          ) : (
-            a.moveNote && <MoveReceipt p={p} open={open} attempt={a} move={move} />
-          )}
-          {omissions(a, move)}
-          {a.goal?.text && (
-            <details>
-              <summary>Worker goal at dispatch · v{a.goal.revision}</summary>
-              <p className="rd-copy">{a.goal.text}</p>
-            </details>
-          )}
-          {a.inputReports !== undefined && (
-            <InputReports p={p} open={open} attempt={a} receipts={receipts} commandTask={commandTask} />
-          )}
-          {a.brief && <BriefReceipt p={p} open={open} receipt={a.brief} />}
-          <code>{a.cwd}</code>
-          <GitState title="Before" value={a.before} />
-          <GitState title="After" value={a.after} />
-          {commandTask && <AttemptCommands task={commandTask} attempt={a} />}
-          {a.recoveredAt && (
-            <p className="rd-muted">
-              Original reply recovered {when(a.recoveredAt)}. No final checkout was observed.
-            </p>
-          )}
-          {a.reason && (
-            <p>
-              {a.recoveredAt ? 'Interruption · ' : ''}
-              {a.reason}
-            </p>
-          )}
-          {checkEvidence(a)}
-          {move.valid && attachments(a)}
-          {(a.concurrent || a.shared) && (
-            <p className="rd-muted rd-inline">
-              <TriangleAlert size={14} />
-              {a.concurrent
-                ? 'Other work overlapped in this checkout. The commit cannot serve as proof of a code dependency.'
-                : 'Shared checkout. Revisions describe the entire checkout and may include work by others.'}
-            </p>
-          )}
-          {a.decisionRefs?.map((ref) => {
-            const note = decisionById(p.notes, ref.id)
-            const text = textAt(note, ref.revision)
-            return (
-              <button
-                key={ref.id}
-                type="button"
-                className="rd-link"
-                disabled={!note}
-                onClick={() => open({ kind: 'brief', id: ref.id })}
-              >
-                <CheckCircle2 size={14} />
-                <span>
-                  Decision v{ref.revision} · {text || 'Unavailable'}
-                </span>
-              </button>
-            )
-          })}
-          {a.moveCommit && (
-            <p className="rd-muted">
-              Verified reassignment commit on <bdi>{a.moveCommit.branch}</bdi> ·{' '}
-              <code className="rd-copy">{a.moveCommit.revision}</code>
-            </p>
-          )}
-          {a.verified?.map((v) => (
-            <button
-              key={v.task}
-              type="button"
-              className="rd-link"
-              title={v.revision}
-              onClick={() => open({ kind: 'task', id: v.task })}
-            >
-              <CheckCircle2 size={14} />
-              <span>
-                Verified {short(v.revision)} from {p.tasks.find((t) => t.id === v.task)?.title || v.task}
-              </span>
-            </button>
-          ))}
-          {a.turn && <span className="rd-muted">Turn {a.turn}</span>}
-          {!p.demo && owners.get(a.worker) && <CompareRun attempt={a} open={open} />}
+          {contents(a)}
         </RunCard>
       ))}
     </details>

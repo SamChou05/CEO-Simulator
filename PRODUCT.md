@@ -53,6 +53,10 @@ One local run on December 12, 2026 recorded the following observations. Timing v
 | [Overview under load](test/overview-baseline.mjs) | Chromium received 20 updates per second with six active agents. Overview displayed the highest-impact blocker in 53 ms. Programmatic acceptance updated the queue in 231 ms from opening Overview. Three requests for attention became two, and exactly one downstream task started. |
 | [Interaction latency](test/overview-baseline.mjs) | At 1440 × 940, 30 project switches measured 14.6 ms median and 15.3 ms at the 95th percentile. Across 30 Quick Open inputs those values were 11.5 and 12.6 ms. Timing ends at the first matching animation frame. |
 
+The [task history trial](test/task-history.mjs) runs separately with `node --test test/task-history.mjs`. It opens an interrupted task, changes the destination and types during incoming updates with Run history and Correspondence collapsed. In the largest fixture, all 5,000 messages belong to 2,500 question and answer pairs on one task. A development build that rendered every receipt link took 62 ms to open and 116 ms to select an agent. Loading reply links when needed and showing five recent answers first brought those medians to 5 and 10 ms. Typing during an update went from 64 to 15 ms. With 80 linked pairs out of 5,000 messages the new medians were 3, 4 and 5 ms respectively.
+
+These are three-sample medians in offline Chromium at 1280 × 810 with a production bundle. The typing measurement pools six edits per sample. They cover rendering through layout and exclude paint, transport and snapshot copying. The trial also checks the first page of receipts, the destination and the submitted draft.
+
 The [mission history trial](test/mission-history.mjs) runs separately within `npm run trial:core`. It mounts the production-mode component in offline Chromium. The final case links 5,000 messages to ten stages, with a pending reply under newer traffic on the last stage. In a December 13 comparison, opening the conversation took 408 ms before paging and 33 ms with paging. The initial view went from 5,010 article buttons to 61. From the conversation toggle, Tab and Enter moved focus to the pending reply. Enter opened the exact receipt.
 
 The same run measured 159 ms before paging and 18 ms with paging from keydown through the next animation frame when a fresh snapshot arrived during typing. This deliberately includes snapshot cloning and synchronous layout. Opening times are medians of three samples and typing times are medians of nine keys with updates. Ordinary typing is recorded separately. The timings describe a synthetic workload on one machine. They exclude network delay, physical display latency and human reading time. Many simultaneous open exchanges can still increase the number of visible rows.
@@ -113,6 +117,12 @@ The [offline memory trial](test/scoped-peer-memory.test.mjs) runs twice with a s
 | “Production uses /red” and “Staging uses /blue” | /red | 2,500 ms | /green |
 
 Both paths used eight starts, three lookups, two developer answers and zero human forwards. The check inspects the saved result, the original revision references and the updated guidance after restart. The scripted reader only recognizes the explicit production wording. Live judgment, token cost and any reduction in real questions remain unmeasured.
+
+### Revising an answer before delivery
+
+The [delayed reply trial](test/reply-revision.integration.mjs) in `npm run trial:core` pauses the asking agent before the developer answers. The answer changes from 8 to 17 labels per sheet. Ten newer decisions push it outside the recent brief. A scripted response reads the decision ID and revision from the warning, retrieves the new value and computes seven sheets for 109 labels. It acknowledges the original reply ID.
+
+The installed CLI made three starts and six local provider requests including one follow-up turn for the asker. The script performed one lookup. This checks transport, version selection and the resulting calculation. A live model’s decision to look up the change and the token cost remain unmeasured.
 
 ### Finding an older decision
 

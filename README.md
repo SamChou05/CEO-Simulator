@@ -388,7 +388,9 @@ Filter **Tasks**, **Messages**, **Activity** and **Inbox** to a project group or
 
 In **List**, search the roster and filter by status. Counts follow the current search and mission. An agent can appear under both **Working** and **Needs you**. Choose **Other task** to review a separate assignment while the current turn continues. Choose a waiting badge to see the blocker or open the title to inspect the assignment.
 
-Open **Correspondence** on a task to see its linked messages, questions, replies and handoffs. Select a row for the delivery receipt. An answer can be on its way back to the asker while the original exchange is still open. If a move, cancellation or interruption closes a question or dismisses a reply, the receipt records why. In **Map**, select the connection to see the original question’s status and the reason its reply was dismissed. Older exchanges may lack a recorded reason.
+In **Run history**, each assignment run has the same number as in **Correspondence**. Open a reply under a run to check its receipt. One run can receive several answers. The receipt shows the current status. The brief saved with the run shows the decision revisions available at dispatch.
+
+Open **Correspondence** on a task to see its linked messages, questions, replies and handoffs. Select a row for the delivery receipt. Choose **Show more exchanges** for earlier questions and their replies. An answer can be on its way back to the asker while the original exchange is still open. If a move, cancellation or interruption closes a question or dismisses a reply, the receipt records why. In **Map**, select the connection to see the original question’s status and the reason its reply was dismissed. Older exchanges may lack a recorded reason.
 
 If an agent starts a turn just to answer a teammate’s question, Relay can forward the final answer directly. An extra instruction, a permission request or a decision during that turn requires an explicit reply linked to the question. If no answer arrives, open the question in **Inbox**. Commentary stays out of the reply. A separate handoff to the asker can wait for the next assignment.
 
@@ -468,6 +470,8 @@ Open **Preview task inputs** on a queued, waiting, failed or interrupted task to
 Open a task and choose **Reassign**. When the account or checkout changes, review the source and destination before choosing **Reassign task**. Inspect earlier attempts for commands that may have completed. If a destination is offline, its queue waits. Relay never silently picks a different account.
 
 **Reassign** and **Edit** show how many unanswered questions the move will dismiss, even when both agents share a checkout. Open a question to see who received it. If you still need their answer, keep the current owner. Moving the task also closes its open requests.
+
+If a previous owner received a **Reply only** answer, **Reassign** and **Edit** link to that receipt before you move the task. The five most recent answers appear first. Use **Show more answers** to reach earlier ones. Relay leaves the answer in the original conversation. Open the receipt and include any details the next agent needs. Use **Back** or **Close** on the receipt to return to your unfinished move.
 
 If a teammate’s answer is still waiting for delivery, expand **Review pending replies** in **Reassign** or **Edit**. **Interrupt** keeps an undelivered answer with the original assignment. Choose **Resume** to let that thread receive it, even after a restart. To move the task, confirm dismissal of the listed replies. They remain in **Correspondence**. Relay won’t forward them to the new owner. If a new answer arrives while the original turn is stopping, Relay pauses the move and keeps the task with its original owner for a fresh review.
 
