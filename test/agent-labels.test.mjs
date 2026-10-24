@@ -9,7 +9,7 @@ const { outputFiles } = await build({
   format: 'esm',
   write: false,
 })
-const { agentLabels, displayRoster } = await import(
+const { agentLabels, agentTag, displayRoster } = await import(
   'data:text/javascript,' + encodeURIComponent(outputFiles[0].text)
 )
 
@@ -64,4 +64,32 @@ test('a mission cannot reuse another agent’s compact label when the colliding 
       all.workers.find((x) => x.id === w.id),
     )
   }
+})
+
+test('visible duplicates keep history labels across archived names and suffixes', () => {
+  const workers = [
+    { id: 'agent-111111', name: 'Morgan' },
+    { id: 'agent-222222', name: 'Morgan' },
+    { id: 'solo', name: 'Kai' },
+    { id: 'reserved', name: 'Morgan · 111111', archived: true },
+    { id: 'old-222222', name: 'Morgan', archived: true },
+    { id: 'former', name: 'Kai', archived: true },
+  ]
+  const project = { workers }
+  const history = agentLabels(workers)
+  const both = { participants: new Set(workers.slice(0, 2).map((w) => w.id)) }
+  for (const view of [displayRoster(project), displayRoster({ workers: [...workers].reverse() }, both)]) {
+    for (const w of view.workers) {
+      if (w.archived || w.id === 'solo') assert.ok(workers.includes(w))
+      else {
+        assert.equal(w.name, 'Morgan · ' + w.id)
+        assert.equal(w.name, history.get(w.id))
+        assert.deepEqual(w[agentTag], { name: 'Morgan', tag: w.id.slice(-6) })
+      }
+    }
+  }
+  assert.equal(displayRoster(project, { participants: new Set(['agent-111111', 'solo']) }), project)
+  const demo = displayRoster({ ...project, demo: true })
+  assert.equal(demo.workers[0].name, 'Morgan · 111111')
+  assert.equal(demo.workers[0][agentTag], undefined)
 })

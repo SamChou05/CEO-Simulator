@@ -87,17 +87,18 @@ export function displayRoster(p: Project, scope?: MissionScope) {
   // for names that still need a qualifier in this view.
   const local = scope && agentLabels(p.workers.filter(visible))
   if (local && !local.size) return p
-  const labels = agentLabels(
-    p.workers.filter((w) => !w.archived),
-    p.demo ? undefined : tags,
-  )
+  const active = p.workers.filter((w) => !w.archived)
+  const labels = agentLabels(active, p.demo ? undefined : tags)
   if (!labels.size) return p
+  // Archived names and suffixes still reserve labels in message history.
+  // Match that spelling only for visible duplicates, keeping active card tags.
+  const history = !p.demo && active.length !== p.workers.length ? agentLabels(p.workers) : undefined
   return {
     ...p,
     workers: p.workers.map((w) => {
       const name = labels.get(w.id)
       if (!name || !visible(w) || (local && !local.has(w.id))) return w
-      const copy: DisplayWorker = { ...w, name }
+      const copy: DisplayWorker = { ...w, name: history?.get(w.id) ?? name }
       const tag = tags.get(w.id)
       if (tag) copy[agentTag] = { name: w.name, tag }
       return copy
