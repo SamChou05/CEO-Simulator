@@ -103,6 +103,7 @@ for (const editing of [false, true]) {
       await page.getByRole('combobox', { name: editing ? /^Assign to/ : 'Reassign to' }).selectOption('next')
       assert.match(await box.innerText(), /won’t forward this reply-only answer to Sky · next/)
       assert.doesNotMatch(await box.innerText(), /coral|Which route/)
+      if (editing) assert.equal(await box.locator('summary').count(), 0)
       assert.ok(await box.evaluate((el) => el.scrollWidth <= el.clientWidth))
       await box.getByRole('button', { name: 'Review your answer to Sky · owner · Run 2' }).press('Enter')
       assert.deepEqual(await events(), [{ kind: 'message', id: 'answer-id', returnToMove: true }])
@@ -323,5 +324,170 @@ test('A large review starts with the latest five one-time answers and pages back
   assert.deepEqual(await page.evaluate(() => window.events), [
     { kind: 'message', id: 'answer-id', returnToMove: true },
   ])
+  assert.deepEqual(errors, [])
+})
+
+test('Inspect, append and review one exact answer as editable Remaining work', async (t) => {
+  const ui = await detailsPage(t)
+  if (!ui) return
+  const { page, errors } = ui
+  await page.setViewportSize({ width: 320, height: 640 })
+  await page.locator('.shade').evaluate((el) => (el.className = 'shade panel-task'))
+  const p = project()
+  p.workers[0].chat.push({ id: 'private', role: 'user', text: 'Personal history', at: 2 })
+  const [reply, question] = p.messages
+  const task = p.tasks[0]
+  task.attempts[1].deliveries = [reply.id, 'second']
+  p.messages.push(
+    { ...reply, id: 'second', replyTo: 'q2', text: 'Leave this behind' },
+    { ...question, id: 'q2', result: 'Leave this behind' },
+  )
+  p.issues.push({
+    ...p.issues[0],
+    id: 'issue2',
+    message: 'q2',
+    closed: 'Leave this behind',
+    peerReply: { id: 'second', decision: null },
+  })
+  const show = () =>
+    page.evaluate((s) => window.show([s.projects[0], { kind: 'task', id: 'guide' }, s]), snapshot(p))
+  const button = (name) => page.getByRole('button', { name, exact: true })
+  const picker = page.getByRole('combobox', { name: 'Reassign to' })
+  const box = review(page)
+  const inspect = box.locator('summary').filter({ hasText: '1. Sky · owner' })
+  const insert = button('Insert in Remaining work')
+  const remaining = page.getByRole('textbox', { name: 'Remaining work' })
+  const check = page.getByRole('checkbox', { name: /I reviewed the continuation note for Sky · next/ })
+  const save = button('Reassign task')
+  const events = () => page.evaluate(() => window.events.splice(0))
+  await show()
+  await button('Reassign').click()
+  await picker.selectOption('next')
+  assert.equal(await insert.count(), 0)
+  await inspect.press('Enter')
+  await insert.waitFor()
+  assert.match(await box.innerText(), /Original question.*Which route\?.*Your answer.*Use \/coral-471/s)
+  assert.doesNotMatch(await box.innerText(), /Personal history|Leave this behind/)
+  await page.getByText('Add continuation note', { exact: true }).click()
+  await remaining.fill('x'.repeat(1999))
+  assert.equal(await insert.count(), 0)
+  assert.match(await box.innerText(), /won’t fit/)
+  await remaining.fill('Verify the tests.')
+  // A replaced answer must close inspection, even mid-keystroke.
+  await insert.focus()
+  await page.keyboard.down('Space')
+  reply.text = question.result = p.issues[0].closed = 'Use /revised'
+  await show()
+  await page.keyboard.up('Space')
+  assert.equal(await remaining.inputValue(), 'Verify the tests.')
+  assert.equal(await insert.count(), 0)
+  await inspect.press('Enter')
+  await insert.press('Enter')
+  assert.ok(await remaining.evaluate((el) => document.activeElement === el))
+  const merged = 'Verify the tests.\n\nUse /revised'
+  assert.equal(await remaining.inputValue(), merged)
+  assert.equal(await insert.count(), 0)
+  assert.match(await box.innerText(), /Already in Remaining work/)
+  assert.ok(await save.isDisabled())
+  await check.check()
+  assert.ok(await save.isEnabled())
+  await remaining.fill(merged + ' for this build.')
+  assert.match(await box.innerText(), /Already inserted/)
+  assert.doesNotMatch(await box.innerText(), /Already in Remaining work/)
+  assert.equal(await insert.count(), 0)
+  assert.equal(await check.isChecked(), false)
+  assert.ok(await save.isDisabled())
+  assert.deepEqual(await events(), [])
+  await check.check()
+  await save.click()
+  const sent = await events()
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].type, 'reassign')
+  assert.equal(sent[0].data.worker, 'next')
+  assert.deepEqual(sent[0].data.moveNote, { attempt: 'delivery', remaining: merged + ' for this build.' })
+  assert.doesNotMatch(JSON.stringify(sent), /Personal history|Leave this behind|Which route|answer-id|coral/)
+  assert.deepEqual(errors, [])
+})
+
+test('An inserted answer is reviewed again after stale evidence or a profile refresh and never follows a new recipient', async (t) => {
+  const ui = await detailsPage(t)
+  if (!ui) return
+  const { page, errors } = ui
+  const p = project()
+  const show = () =>
+    page.evaluate((s) => window.show([s.projects[0], { kind: 'task', id: 'guide' }, s]), snapshot(p))
+  const button = (name) => page.getByRole('button', { name, exact: true })
+  const picker = page.getByRole('combobox', { name: 'Reassign to' })
+  const check = page.getByRole('checkbox', { name: /I reviewed the continuation note/ })
+  const save = button('Reassign task')
+  const remaining = page.getByRole('textbox', { name: 'Remaining work' })
+  await show()
+  await button('Reassign').click()
+  await picker.selectOption('next')
+  await review(page).locator('summary').press('Enter')
+  await button('Insert in Remaining work').press('Enter')
+  // A temporary blank is not a new draft. Undo must bring back the review
+  // requirement even if the snapshot goes stale while the input is blank.
+  const erase = async () => {
+    await remaining.press('ControlOrMeta+a')
+    await remaining.press('Backspace')
+    assert.equal(await remaining.inputValue(), '')
+    assert.equal(await check.count(), 0)
+  }
+  await check.check()
+  await erase()
+  await remaining.press('ControlOrMeta+z')
+  assert.equal(await remaining.inputValue(), p.messages[0].text)
+  assert.equal(await check.isChecked(), false)
+  assert.ok(await save.isDisabled())
+  await check.check()
+  await erase()
+  p.activityStale = true
+  await show()
+  await remaining.press('ControlOrMeta+z')
+  assert.equal(await remaining.inputValue(), p.messages[0].text)
+  assert.ok(await save.isDisabled())
+  p.activityStale = false
+  await show()
+  assert.equal(await check.isChecked(), false)
+  assert.ok(await save.isDisabled())
+  await check.check()
+  p.activityStale = true
+  await show()
+  assert.ok(await save.isDisabled())
+  assert.equal(await review(page).count(), 0)
+  p.activityStale = false
+  await show()
+  assert.equal(await check.isChecked(), false)
+  await check.check()
+  p.messages.push({ ...p.messages[0] })
+  await show()
+  assert.ok(await save.isDisabled())
+  assert.ok(await page.getByText(/An inserted answer can no longer be verified/).isVisible())
+  assert.equal(await remaining.inputValue(), p.messages[0].text)
+  p.messages.pop()
+  await show()
+  await check.check()
+  p.workers[2].missionVersion = 'new-profile'
+  await show()
+  assert.equal(await picker.inputValue(), '')
+  await picker.selectOption('next')
+  assert.ok(await save.isDisabled())
+  await button('Restore draft').click()
+  assert.equal(await remaining.inputValue(), p.messages[0].text)
+  assert.equal(await check.isChecked(), false)
+  await button('Remove note').click()
+  await page.getByText('Add continuation note', { exact: true }).click()
+  await remaining.press('ControlOrMeta+z')
+  assert.equal(await remaining.inputValue(), '')
+  await review(page).locator('summary').press('Enter')
+  await button('Insert in Remaining work').press('Enter')
+  assert.ok(await save.isDisabled())
+  await picker.selectOption('api')
+  assert.equal(await check.count(), 0)
+  await page.getByText('Add continuation note', { exact: true }).click()
+  assert.equal(await remaining.inputValue(), '')
+  assert.equal(await page.getByRole('region', { name: 'Continuation note preview' }).count(), 0)
+  assert.deepEqual(await page.evaluate(() => window.events), [])
   assert.deepEqual(errors, [])
 })

@@ -483,6 +483,10 @@ Changing the owner through **Edit → Assign to** also shows the review. Even wh
 
 For an interrupted or failed assignment, choose **Reassign → Add continuation note** when the current agent made the last attempt. Describe any completed steps, remaining work or possible side effects. Review the exact note before submitting. Leave any field blank to omit it. Relay adds the note to the new agent’s first task prompt. The project brief and other shared context are assembled separately when work starts.
 
+To reuse a one-time answer, choose **Reassign**, select the destination and expand **Preview for Remaining work**. Check the original question and your answer. **Insert in Remaining work** appends only the answer to the editable continuation note. No message goes out when you insert it. Edit the note, check the named recipient, confirm your review and choose **Reassign task**. Changing recipients clears the draft.
+
+If the receipt changes, review the text again. Relay keeps your draft even if the source becomes unavailable. You can remove the note or deliberately share the text as your own. The destination receives the note on its first start and may retain it in its conversation. Other answers and permissions stay behind.
+
 In **Reassign** or **Edit**, use **Attach prior checks or revisions** to select up to six historical records from the task. Review the exact summaries. Relay leaves out command output, local paths and private conversations. These observations describe the earlier work. They cannot substitute for checking the receiving checkout.
 
 If **Unconfirmed actions** appears, inspect the original conversation, files and any external effects before moving the task or resuming it on the same thread. Relay can flag observed commands and file changes with no final result, including a one-time permission followed by a disconnect. An earlier client or a different tool may have left no record. Confirmation acknowledges your review and grants no new permission.

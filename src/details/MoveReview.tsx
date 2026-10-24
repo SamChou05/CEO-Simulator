@@ -8,7 +8,7 @@ import { usePanel } from './context'
 import { unique, uniqueById } from '../records'
 import { MoveContents } from './MoveContents'
 import { MoveDeferred, type QueueChoice } from './MoveDeferred'
-import { MoveReplies } from './MoveReplies'
+import { MoveReplies, useMoveReplies } from './MoveReplies'
 import { MoveReports, type ReportPicker } from './MoveReports'
 import { MoveCheckout, type CommitPicker } from './MoveCheckout'
 import './move-review.css'
@@ -148,6 +148,7 @@ export function MoveReview({
 }: Props) {
   const { p, snapshot } = usePanel()
   const review = useRef<HTMLElement>(null)
+  const replies = useMoveReplies(task, draft ? to : undefined)
   const pending = !!draft && !!task.moveNote
   useLayoutEffect(() => {
     // In Edit the pending note warning sits between the selector and this card.
@@ -167,7 +168,7 @@ export function MoveReview({
       <MoveContents task={task} draft={draft} feedback={feedback} />
       <MoveQuestions task={task} />
       {pendingReplies}
-      <MoveReplies task={task} from={from} to={to} />
+      {draft && <MoveReplies replies={replies} to={to} />}
       {sharedBrief}
       <MoveDeferred
         choice={queueChoice}
