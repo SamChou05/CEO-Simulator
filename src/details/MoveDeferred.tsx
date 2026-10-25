@@ -171,7 +171,7 @@ function Queue({
 
 // Unlike a move review, a saved task must never render the excluded rows,
 // even inside a collapsed preview. Match the dispatch and reservation checks.
-export function TaskDeferred({ task, to }: Pick<Props, 'task' | 'to'>) {
+export function TaskDeferred({ task, to, name }: Pick<Props, 'task' | 'to' | 'name'>) {
   const { p } = usePanel()
   const result = task.resultFilter !== undefined
   const note = result ? pendingResultFilter(p, task) : task.moveNote
@@ -183,17 +183,6 @@ export function TaskDeferred({ task, to }: Pick<Props, 'task' | 'to'>) {
   if (result && note?.worker !== to.id) return invalid
   const rows = previewDeferred(p, to.id, task)
   if (!rows) return <p className="rd-warn">Queued messages unverified. Wait for a fresh project snapshot.</p>
-
-  // A peer answer can resume its own assignment outside the ordinary task
-  // path. Resume also retries failed answers and unfinished questions.
-  const peerPending = p.messages.some(
-    (m) =>
-      !m.dismissed &&
-      ((m.resume === task.id && m.to === to.id && m.state === 'sent') ||
-        (m.kind === 'question' && m.from === to.id && m.task === task.id && m.state !== 'acted')),
-  )
-  if (peerPending)
-    return <p className="rd-muted">Queued messages not previewed while a peer reply is pending.</p>
 
   const selected = note?.onlyDeferred
   if (selected !== undefined && !validDeferredSelection(selected)) return invalid
@@ -219,7 +208,7 @@ export function TaskDeferred({ task, to }: Pick<Props, 'task' | 'to'>) {
           this attempt.
         </p>
       )}
-      <Queue rows={deferred} to={to} name={to.name} taskPreview />
+      <Queue rows={deferred} to={to} name={name} taskPreview />
     </>
   )
 }

@@ -467,7 +467,7 @@ For an ordinary dependency, task completion and any requested review release the
 
 ### Move an assignment between agents
 
-Open **Preview task inputs** on a queued, waiting, failed or interrupted task to see its current shared guidance, prerequisite excerpts and eligible queued findings. This read-only preview follows the saved choices for the next attempt, including excluded reports. A pending peer reply can take a different path, so Relay withholds the queued findings preview in that case. New information and other assignments can change what reaches the agent before work starts.
+Open **Preview task inputs** on a queued, waiting, failed or interrupted task to see its current shared guidance, prerequisite excerpts and eligible queued findings. This read-only preview follows the saved choices for the next attempt, including excluded reports. Expand **New message to Codex** to check the user message, including any pending revision feedback and continuation note. The thread may still contain earlier notes. Relay sends role instructions and shared context separately. While a peer reply is pending, Relay hides the new message and queued findings because the reply can resume the assignment directly. New information and other assignments can change what reaches the agent before work starts.
 
 Open a task and choose **Reassign**. When the account or checkout changes, review the source and destination before choosing **Reassign task**. Inspect earlier attempts for commands that may have completed. If a destination is offline, its queue waits. Relay never silently picks a different account.
 
