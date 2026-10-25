@@ -104,7 +104,8 @@ function MoveReceipt({
   open,
   attempt,
   move,
-}: Pick<Props, 'p' | 'open'> & { attempt: Attempt; move: MoveInfo }) {
+  ownerName,
+}: Pick<Props, 'p' | 'open'> & { attempt: Attempt; move: MoveInfo; ownerName: (id: string) => string }) {
   const note = attempt.moveNote
   if (!note) return null
   const { source, queue, valid } = move
@@ -175,7 +176,7 @@ function MoveReceipt({
         <span className="rd-muted">
           {source ? (
             <>
-              Source attempt · <bdi title={source.worker}>{owner?.name || 'Agent unavailable'}</bdi>
+              Source attempt · <bdi title={source.worker}>{ownerName(source.worker)}</bdi>
               {owner?.archived && ' · Archived'} ·{' '}
               <time dateTime={new Date(source.startedAt).toISOString()}>{when(source.startedAt)}</time>
             </>
@@ -531,7 +532,7 @@ export function AttemptHistory({ p, open, attempts, commandTask, moving }: Props
             {move.valid && !identifier(a.turn) && ' · Turn unconfirmed'}
           </span>
         ) : (
-          a.moveNote && <MoveReceipt p={p} open={open} attempt={a} move={move} />
+          a.moveNote && <MoveReceipt p={p} open={open} attempt={a} move={move} ownerName={ownerName} />
         )}
         {omissions(a, move)}
         {a.goal?.text && (

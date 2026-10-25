@@ -335,3 +335,24 @@ test('a mismatched item page, record or item hides all evidence, including earli
     assert.equal(result.reply, invalid ? undefined : 'Private reply')
   }
 })
+
+test('Check turn never surfaces hidden files or private and tool-directed replies', async () => {
+  for (const flags of [
+    { hidden: true },
+    { visibility: 'private' },
+    { delivery: 'tool' },
+    { visible: false },
+  ]) {
+    const f = fixture()
+    f.items.length = 0
+    f.items.push(
+      f.entry({ ...f.final('private final'), ...flags }),
+      f.entry({ type: 'agentMessage', text: 'private legacy', ...flags }),
+      f.entry({ type: 'fileChange', changes: [{ path: 'secret.ts' }], status: 'completed', ...flags }),
+    )
+    const result = await f.read()
+    assert.equal(result.state, 'completed')
+    assert.equal(result.reply, undefined)
+    assert.deepEqual(result.files, [])
+  }
+})

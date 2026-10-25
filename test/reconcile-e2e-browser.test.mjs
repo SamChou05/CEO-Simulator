@@ -170,6 +170,10 @@ async function tab(t, browser, files, f) {
     const issue = f.pending()
     await dialog.getByText(issue.title, { exact: true }).waitFor()
     await dialog.getByText(/Final section 🧭/).waitFor()
+    const evidence = await region('Verification').innerText()
+    assert.match(evidence, /Reply recovered from the original Codex turn for attempt 1\./)
+    assert.match(evidence, /No final checkout was observed\. Commit diff unavailable\./)
+    assert.doesNotMatch(evidence, /could not be matched|Compare commits|Final revision|Clean at finish/)
     assert.ok(await button(send).isHidden())
   }
   return { page, button, open, checkTurn, inspect, review, publish, dialog }

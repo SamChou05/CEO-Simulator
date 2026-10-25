@@ -4,7 +4,6 @@ import { saveDraft } from '../runtime-writes.mjs'
 import { id } from '../store.mjs'
 import { short } from '../turn-context.mjs'
 import { check } from '../validation.mjs'
-import { withMoveNote } from '../move-note.mjs'
 import { readOriginalAnswer, RecoveryHistoryError } from './reconcile-history.mjs'
 import {
   checkChat,
@@ -54,6 +53,7 @@ function version(p, { hold, attempt, w, cwd, before, connection, thread }) {
     hold.id,
     hold.at,
     attempt.id,
+    attempt.recovery.revision,
     attempt.startedAt,
     attempt.endedAt,
     // A message can arrive and be resolved in another tab between inspection
@@ -67,13 +67,14 @@ function version(p, { hold, attempt, w, cwd, before, connection, thread }) {
 async function inspect(c, p, a) {
   const scope = recoveryScope(c, p, a)
   const original = version(p, scope)
-  const { thread, cwd, t } = scope
+  const { thread, cwd, prompt, previous } = scope
   const answer = await readOriginalAnswer(c.transport(scope.w), {
     thread,
     cwd,
     attempt: a.attempt,
     turn: a.turn,
-    prompt: withMoveNote(t.title, scope.attempt.moveNote),
+    prompt,
+    previous,
   })
   requireRecovery(version(p, recoveryScope(c, p, a)) === original, stale)
   const checkout = cleanCheckout(await c.observeCheckout(cwd))
@@ -98,7 +99,7 @@ export async function reviewRecovery(c, p, action) {
   const request = target(p, a, false)
   try {
     const evidence = await inspect(c, p, a)
-    const { thread } = verified(c, p, a, evidence)
+    const { thread, attempt } = verified(c, p, a, evidence)
     const {
       checkout,
       answer: { item, reply },
@@ -114,6 +115,7 @@ export async function reviewRecovery(c, p, action) {
     cache.set(review, { request, signature: digest(evidence), checkedAt, expiresAt })
     return {
       eligible: true,
+      ...(attempt.recovery.revision && { revisionProof: attempt.recovery.revision }),
       review,
       task: a.task,
       worker: a.worker,

@@ -1,5 +1,6 @@
 import { isAbsolute } from 'node:path'
 import { identifier, matchesItem, matchesThread } from './identity.mjs'
+import { visibleItem } from '../turn-output.mjs'
 import { batchIntro } from '../conversation.mjs'
 
 const maxTurns = 25
@@ -58,7 +59,7 @@ function singlePage(page, limit, itemOf) {
   })
 }
 
-async function latestTurn(client, threadId, turnId) {
+async function latestTurn(client, threadId, turnId, previousTurn) {
   const page = await read(client, 'thread/turns/list', {
     threadId,
     sortDirection: 'desc',
@@ -71,6 +72,11 @@ async function latestTurn(client, threadId, turnId) {
   })
   requireHistory(older.every((row) => ['completed', 'failed', 'interrupted'].includes(row.status)))
   requireHistory(turn?.id === turnId, changed)
+  if (previousTurn !== undefined)
+    requireHistory(
+      older[0]?.id === previousTurn && older[0].status === 'completed' && older[0].error == null,
+      changed,
+    )
   requireHistory(turn.itemsView === undefined || turn.itemsView === 'notLoaded')
   requireHistory(turn.items === undefined || (Array.isArray(turn.items) && !turn.items.length))
   requireHistory(
@@ -94,6 +100,7 @@ function answerFrom(page, thread, turn, attempt, prompt) {
   const first = items.at(-1)
   requireHistory(
     first?.type === 'userMessage' &&
+      visibleItem(first) &&
       first.clientId === attempt &&
       Array.isArray(first.content) &&
       first.content.length === 1 &&
@@ -108,7 +115,7 @@ function answerFrom(page, thread, turn, attempt, prompt) {
     final.type === 'agentMessage' &&
       final.id !== attempt &&
       final.phase === 'final_answer' &&
-      final.delivery == null,
+      visibleItem(final),
     'Codex did not record a final answer for this turn.',
   )
   const reply = final.text
@@ -138,8 +145,18 @@ function answerFrom(page, thread, turn, attempt, prompt) {
   return { item: final.id, reply, input: first.id }
 }
 
+async function readAnswer(client, thread, { turn, attempt, prompt }) {
+  const page = await read(client, 'thread/items/list', {
+    threadId: thread,
+    turnId: turn,
+    sortDirection: 'desc',
+    limit: maxItems,
+  })
+  return answerFrom(page, thread, turn, attempt, prompt)
+}
+
 export async function readOriginalAnswer(client, scope) {
-  const { thread, turn, attempt, cwd, prompt } = scope ?? {}
+  const { thread, turn, attempt, cwd, prompt, previous } = scope ?? {}
   requireHistory(
     [thread, turn, attempt].every(identifier) &&
       typeof cwd === 'string' &&
@@ -148,15 +165,20 @@ export async function readOriginalAnswer(client, scope) {
       prompt.trim(),
   )
   const state = await threadState(client, thread, cwd)
-  const timing = await latestTurn(client, thread, turn)
-  const page = await read(client, 'thread/items/list', {
-    threadId: thread,
-    turnId: turn,
-    sortDirection: 'desc',
-    limit: maxItems,
-  })
-  const answer = answerFrom(page, thread, turn, attempt, prompt)
-  requireHistory((await latestTurn(client, thread, turn)) === timing, changed)
+  const timing = await latestTurn(client, thread, turn, previous?.turn)
+  const answer = await readAnswer(client, thread, scope)
+  if (previous) {
+    // Some clients report an edit or steer only in the completed turn.
+    // Check both full transcripts, even when the checkout is clean again.
+    const prior = await readAnswer(client, thread, previous)
+    requireHistory(
+      prior.reply === previous.reply &&
+        new Set([prior.input, prior.item, answer.input, answer.item]).size === 4,
+      changed,
+    )
+    answer.previous = { item: prior.item, input: prior.input }
+  }
+  requireHistory((await latestTurn(client, thread, turn, previous?.turn)) === timing, changed)
   requireHistory((await threadState(client, thread, cwd)) === state, changed)
   // Bind the original input item and turn timing across preview and commit.
   // These extra identifiers stay internal to the review signature.

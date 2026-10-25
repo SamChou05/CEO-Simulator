@@ -1,9 +1,9 @@
 import { ChevronRight, FileDiff } from 'lucide-react'
-import { completedAttempt, timestamp } from '../../server/attempt-evidence.mjs'
+import { completedAttempt, identifier, ownedAttempt, timestamp } from '../../server/attempt-evidence.mjs'
 import { attemptCheck } from '../checks/attemptCheck'
 import type { CheckRun } from '../checks/types'
 import { unique } from '../records'
-import type { Attempt, Issue, Project, Revision, Task } from '../types'
+import type { Attempt, Issue, Project, Revision, Task, Worker } from '../types'
 import { AttemptCommands } from './AttemptCommands'
 import { usePanel } from './context'
 import { date } from './format'
@@ -11,9 +11,11 @@ import { GoalUsage } from './GoalUsage'
 
 // A pending review has no attempt ID. Only its final recorded turn can
 // supply evidence, even if an earlier attempt produced identical text.
-export function reviewedAttempt(p: Project, task: Task, issue: Issue) {
+function reviewEvidence(p: Project, task: Task, issue: Issue) {
   const last = task.attempts?.at(-1)
-  const match = completedAttempt(p, {
+  const sources = p.issues.filter((row) => row.recoveredReview === issue.id)
+  const recovery = sources.length > 0 || last?.recoveredAt != null || last?.recoveredItem != null
+  const match = (recovery ? ownedAttempt : completedAttempt)(p, {
     task: issue.task,
     worker: issue.worker,
     attempt: last?.id,
@@ -44,7 +46,42 @@ export function reviewedAttempt(p: Project, task: Task, issue: Issue) {
     last.endedAt > issue.at
   )
     return
-  return last
+  if (!recovery) return { attempt: last }
+
+  // Recovery proves a reply, never a checkout or commands at completion.
+  // Require the original interruption, turn binding and exact final item.
+  const [source] = sources
+  const worker: Worker = match.worker
+  const reply = unique(worker.chat, last.recoveredItem)
+  if (
+    sources.length === 1 &&
+    unique(p.issues, source.id) === source &&
+    source.kind === 'interrupted' &&
+    source.closed === 'Recovered for review' &&
+    source.task === task.id &&
+    source.worker === worker.id &&
+    timestamp(source.at) &&
+    source.at >= last.endedAt &&
+    source.at <= issue.at &&
+    last.status === 'completed' &&
+    timestamp(last.startedAt) &&
+    timestamp(last.endedAt) &&
+    last.startedAt <= last.endedAt &&
+    last.recoveredAt === issue.at &&
+    !last.after?.revision &&
+    (worker.provider ?? 'codex') === 'codex' &&
+    (last.provider ?? 'codex') === 'codex' &&
+    identifier(worker.codex) &&
+    last.recovery?.task === task.id &&
+    last.recovery.thread === worker.codex &&
+    last.recovery.version === task.assignmentVersion &&
+    identifier(last.recoveredItem) &&
+    reply?.role === 'agent' &&
+    reply.completedReply === true &&
+    !reply.planningReply &&
+    reply.text === issue.result
+  )
+    return { recovered: true }
 }
 
 function commit(value?: Revision) {
@@ -134,8 +171,10 @@ const statuses = {
   passed: 'Unverified for this attempt',
 }
 
-export function ResultEvidence({ task, attempt }: { task: Task; attempt?: Attempt }) {
-  const { open } = usePanel()
+export function ResultEvidence({ task, issue }: { task: Task; issue: Issue }) {
+  const { p, open } = usePanel()
+  const evidence = reviewEvidence(p, task, issue)
+  const attempt = evidence?.attempt
   const runs = task.checkRuns ?? []
   const linked = unique(runs, attempt?.checkRunId)
   const latest = runs.at(-1)
@@ -158,6 +197,11 @@ export function ResultEvidence({ task, attempt }: { task: Task; attempt?: Attemp
     <div className="rd-stack rd-tight">
       {attempt ? (
         <CheckoutEvidence task={task} attempt={attempt} />
+      ) : evidence?.recovered ? (
+        <p className="rd-muted">
+          Reply recovered from the original Codex turn for attempt {task.attempts?.length}. No final checkout
+          was observed. Commit diff unavailable.
+        </p>
       ) : (
         <p className="rd-muted">
           This review could not be matched to a completed attempt. Commit diff unavailable.

@@ -16,6 +16,7 @@ export type OriginalTask = { target: Target; thread: string; name: string; title
 
 type Preview = Omit<Target, 'expectedAssignmentVersion'> & {
   eligible: true
+  revisionProof?: string
   review: string
   thread: string
   item: string
@@ -68,7 +69,7 @@ export function OriginalResult({ source, children }: { source: OriginalTask; chi
 
   // Only link records that match the inspection and live workspace. Both
   // sides use the same ordered, bounded projection, never message bodies.
-  const peers = preview || blocked ? reviewPeers(p, source) : undefined
+  const peers = preview || blocked ? reviewPeers(p, source, preview?.revisionProof) : undefined
   const held = blocked && peers && JSON.stringify(peers) === blocked ? peers : undefined
   const changed = (!!blocked && !held) || (!!preview && peers !== undefined)
   useLayoutEffect(() => {

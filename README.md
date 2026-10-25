@@ -82,6 +82,8 @@ Your first prompt stays in memory as you switch views or projects. Once submitte
 
 Choose **Set up import** to review the agent name, role and thread ID, then confirm **Import thread**. Relay rechecks the checkout and excludes conversations that another worker already owns. Only conversations for this exact folder are listed. Open the appropriate checkout if the thread belongs to another worktree.
 
+Choose **Refresh from Codex** in an idle thread’s menu to update its conversation. If a message ID is missing, invalid or conflicts with another entry, Relay stops the import or refresh and keeps the saved history unchanged. Check the original conversation in Codex before retrying.
+
 Choose **Add agent** to name an agent, set a purpose, use an isolated checkout or resume an existing conversation. A new agent connects to a persistent Codex thread on its first assignment. To reuse one member of a team, select **Use a role preset**, review the instructions and model, then **Apply role**. Check the name, lead permissions and checkout before creating the agent.
 
 Before dispatch, Relay checks for a known active turn on the destination thread. If another Codex session is using it, wait for that work to finish. A separate app server may keep its writer lock until you close that session. Inspect the conversation before choosing **Resume** in Relay. Activity checks rely on the Codex notifications and thread state available to this connection.
@@ -485,6 +487,8 @@ Changing the owner through **Edit → Assign to** also shows the review. Even wh
 
 For an interrupted or failed assignment, choose **Reassign → Add continuation note** when the current agent made the last attempt. Describe any completed steps, remaining work or possible side effects. Review the exact note before submitting. Leave any field blank to omit it. Relay adds the note to the new agent’s first task prompt. The project brief and other shared context are assembled separately when work starts.
 
+If a task returns to an earlier agent, expand **Earlier note received by** to inspect that agent’s most recent confirmed note for this task. The draft starts empty. If the receiving run stops, Task and Inbox show a reminder beside **Resume**. Open it to read the note from that run. Relay won’t resend it automatically, and the model may no longer have it in context. A pause for changes to guidance also applies only to the first submission.
+
 To reuse a one-time answer, choose **Reassign**, select the destination and expand **Preview for Remaining work**. Check the original question and your answer. **Insert in Remaining work** appends only the answer to the editable continuation note. No message goes out when you insert it. Edit the note, check the named recipient, confirm your review and choose **Reassign task**. Changing recipients clears the draft.
 
 If the receipt changes, review the text again. Relay keeps your draft even if the source becomes unavailable. You can remove the note or deliberately share the text as your own. The destination receives the note on its first start and may retain it in its conversation. Other answers and permissions stay behind.
@@ -687,6 +691,8 @@ For an already received handoff, assigning a follow-up leaves the original deliv
 A steering draft stays with the run you were viewing. If that run ends, choose a new target before sending. Retrying an unchanged submission checks the original receipt. If Relay can’t confirm delivery, inspect the original conversation before creating a new message. A new submission can repeat an instruction Codex already received.
 
 When a connection drops, open the interrupted assignment and choose **Check turn**. If Codex finished, **Review original result** can show the exact answer and the clean checkout observed now. **Send to result review** checks both again and opens a separate decision without starting a new turn. Check the recovered reply against your checkout before accepting, or request changes there. Recovery never certifies a code change or bypasses a check.
+
+If the first **Send back** finished while Relay was disconnected, use the same steps. Relay checks the original answer, your feedback and the revised turn against the original review. Both turns must be on the same clean branch and revision. The original start must still be in recent activity. Edits, transfers, additional retries and unresolved exchanges can require manual inspection. The earlier review stays intact and you still decide whether to accept the revision.
 
 If **Review original result** is blocked by messages, choose **Open receipt** to see the exchange. Relay shows up to five verified links, with messages linked to this task or turn first. Opening a receipt does not send, dismiss or resume anything. For pending messages, resolve the exchange and inspect the result again. If a message is linked to this task or turn, replying or dismissing it leaves that link in place. Choose **Open original conversation** and review the work manually. New messages can invalidate an open inspection even when another tab resolves them.
 

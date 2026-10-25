@@ -141,6 +141,46 @@ test('result card compares only the reviewed commits and keeps older checks sepa
   assert.equal(await button('Open task').count(), 0)
   assert.equal(await card.getByText('Goal token usage').count(), 0)
 
+  await t.test('recovery requires the exact interruption, assignment and final reply', async () => {
+    const hold = {
+      id: 'hold',
+      task: task.id,
+      worker: worker.id,
+      kind: 'interrupted',
+      at: run.endedAt,
+      closed: 'Recovered for review',
+      recoveredReview: issue.id,
+    }
+    const reply = { id: 'item', role: 'agent', completedReply: true, text: issue.result }
+    const owner = { ...worker, codex: 'thread', chat: [reply] }
+    const recovered = {
+      ...run,
+      concurrent: false,
+      after: undefined,
+      recovery: { task: task.id, thread: owner.codex, version: task.assignmentVersion },
+      recoveredAt: issue.at,
+      recoveredItem: reply.id,
+    }
+    const data = { ...attempts(recovered), workers: [owner], issues: [issue, hold] }
+    await show(data)
+    assert.match(await card.innerText(), /Reply recovered .* attempt 2\./)
+    assert.equal(await diff.count(), 0)
+    for (const update of [
+      { issues: [issue] },
+      { issues: [issue, hold, { ...hold, id: 'duplicate' }] },
+      { workers: [{ ...owner, codex: 'replacement' }] },
+      { workers: [{ ...owner, chat: [{ ...reply, id: 'same-text' }] }] },
+      { workers: [{ ...owner, chat: [reply, reply] }] },
+      attempts({ ...recovered, recoveredAt: issue.at - 1 }),
+      attempts({ ...recovered, after }),
+      attempts(run),
+    ]) {
+      await show({ ...data, ...update })
+      assert.match(await card.innerText(), /could not be matched/)
+      assert.equal(await diff.count(), 0)
+    }
+  })
+
   await t.test(
     'review shows whole-goal usage on demand across owners without exposing message text',
     async () => {

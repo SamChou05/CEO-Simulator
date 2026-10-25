@@ -1,5 +1,6 @@
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { identifier, matchesItem, matchesThread } from './identity.mjs'
+import { finalText, visibleItem } from '../turn-output.mjs'
 import { accountId } from '../accounts/routing.mjs'
 
 const fields = new Set(['type', 'key', 'project', 'worker', 'task', 'message', 'attempt'])
@@ -156,7 +157,8 @@ async function evidence(client, { threadId, turnId, cwd }) {
     if (entry?.turnId !== turnId) continue
     const item = entry.item
     if (!matchesItem(entry, threadId, turnId)) throw new Error()
-    if (item?.type === 'agentMessage' && typeof item.text === 'string') {
+    if (!visibleItem(item)) continue
+    if (item.type === 'agentMessage' && finalText(item)) {
       if (item.phase === 'final_answer') final ??= item.text
       if (item.phase == null) legacy ??= item.text
     }
