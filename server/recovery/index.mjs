@@ -1,5 +1,6 @@
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { identifier, matchesItem, matchesThread } from './identity.mjs'
+import { missingStart } from './missing-start.mjs'
 import { finalText, visibleItem } from '../turn-output.mjs'
 import { accountId } from '../accounts/routing.mjs'
 
@@ -234,7 +235,7 @@ async function inspect(client, scope, onActive) {
   }
 }
 
-export async function readRecovery(client, p, a, onActive) {
+export async function readRecovery(client, p, a, onActive, coordinator) {
   const scope = binding(p, a)
   const recheck = () => {
     const current = binding(p, a)
@@ -251,12 +252,18 @@ export async function readRecovery(client, p, a, onActive) {
   let result,
     active = false
   try {
-    result = await inspect(client, scope, () => {
-      // A later history error cannot erase direct evidence of activity.
-      recheck()
-      active = true
-      onActive?.(scope)
-    })
+    const confirm =
+      coordinator && a.task && scope.turnId === undefined && scope.attempt.recovery
+        ? await missingStart(coordinator, p, a, scope)
+        : undefined
+    result =
+      confirm?.() ??
+      (await inspect(client, scope, () => {
+        // A later history error cannot erase direct evidence of activity.
+        recheck()
+        active = true
+        onActive?.(scope)
+      }))
   } catch {
     result = {
       summary: 'Codex turn history is unavailable. Reconnect or check again later.',

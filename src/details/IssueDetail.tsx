@@ -190,7 +190,7 @@ function IssueBody({ i, scope, accepted, peer, keepLocal }: IssueProps) {
   const stopping = !i.closed && 'request' in i && i.request != null && !!agent?.run?.stop
   const reviewing = review && !stopping
   const stop = stopping && p.issues.find((v) => v.worker === i.worker && v.task === i.task && liveStop(p, v))
-  const onHold = i.stop ? setCheckingOrActive : undefined
+  const onHold = i.stop || (t && !t.attempts?.at(-1)?.turn) ? setCheckingOrActive : undefined
   const outcome = recordedOutcome(i)
   const delivery = i.kind === 'delivery' && !i.closed ? unique(p.messages, i.message) : undefined
   const assigned =

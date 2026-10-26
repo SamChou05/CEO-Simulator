@@ -1,9 +1,74 @@
 import { ChevronRight } from 'lucide-react'
 import Recovery, { PreviousActivity } from '../recovery/Recovery'
 import { by as byId } from '../model'
-import type { Task, Message, Issue } from '../types'
-import { usePanel } from './context'
+import { submissionHold } from '../../server/recovery/submission.mjs'
+import { attemptReceipts } from '../deferredAttachments'
+import { unique } from '../records'
+import { turnAccounts } from '../TurnSettings'
+import { turnAccount } from '../work/threadAccount'
+import type { Attempt, Task, Message, Issue, Worker } from '../types'
+import { usePanel, type Scope } from './context'
 import { holdsQuestion } from './StopReview'
+
+// Only a saved dispatch reservation can distinguish a lost turn/start
+// acknowledgement from a failure before submission. Never guess from chat.
+function submissionKey(
+  { p, panel, snapshot, foreground }: Scope,
+  task: Task,
+  owner: Worker,
+  attempt: Attempt,
+) {
+  const binding = attempt.recovery
+  if (
+    !binding ||
+    attempt.turn !== undefined ||
+    !snapshot ||
+    snapshot.online === false ||
+    foreground === false ||
+    p.activityStale ||
+    p.storageHold ||
+    unique(snapshot.projects, p.id) !== p ||
+    unique(p.tasks, task.id) !== task
+  )
+    return
+  const hold = submissionHold(p, task, owner, attempt, task.assignmentVersion)
+  if (!hold || (panel.kind !== 'task' && (panel.kind !== 'issue' || hold.id !== panel.id))) return
+  const { provider, profile } = turnAccount(owner, turnAccounts(snapshot))
+  if (
+    provider !== 'codex' ||
+    profile?.online !== true ||
+    profile.signedIn !== true ||
+    profile.accountChanged ||
+    profile.loginReview ||
+    unique(p.workers, owner.id) !== owner ||
+    p.workers.some((w) => w.run?.task === task.id || w.run?.key === attempt.id) ||
+    p.messages.some((m) => m.attempt === attempt.id) ||
+    snapshot.projects.some((project) =>
+      project.workers.some((w) => w !== owner && w.codex === owner.codex),
+    ) ||
+    attemptReceipts(p).run(attempt.id)?.attempt !== attempt
+  )
+    return
+
+  // Remount on a changed binding, including while the read is in flight.
+  return JSON.stringify([
+    p.id,
+    task.id,
+    binding.version,
+    hold.id,
+    hold.at,
+    owner.id,
+    owner.codex,
+    profile.id,
+    owner.profileRevision,
+    owner.missionVersion,
+    attempt.cwd,
+    attempt.id,
+    attempt.status,
+    attempt.startedAt,
+    attempt.endedAt,
+  ])
+}
 
 export function RecoveryOption({
   task,
@@ -16,7 +81,8 @@ export function RecoveryOption({
   onHold?: (hold: boolean) => void
   held?: boolean
 }) {
-  const { p, act, panel, busy, foreground } = usePanel()
+  const scope = usePanel()
+  const { p, act, panel, busy, foreground } = scope
   if (p.demo) return null
   // A message can reference the sender's task. Its recipient's turn has
   // a separate recovery and must never inherit the sender's stop evidence.
@@ -79,6 +145,8 @@ export function RecoveryOption({
           cwd: attempt.cwd,
         }
       : undefined
+  const submission =
+    task && !message && !stop && !attempt.turn ? submissionKey(scope, task, owner, attempt) : undefined
   return (
     <>
       <Recovery
@@ -87,10 +155,11 @@ export function RecoveryOption({
             ? JSON.stringify([p.id, issue?.id, owner?.accountId, attempt.accountId, original])
             : review?.id
         }
+        submissionKey={submission}
         original={original}
         locked={busy}
         act={act}
-        onHold={stop ? onHold : undefined}
+        onHold={stop || !attempt.turn ? onHold : undefined}
         direct={direct}
         stop={stop}
         attempt={attempt}

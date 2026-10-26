@@ -9,7 +9,8 @@ import { decisionWaitReason } from '../decision-gates.mjs'
 import { validResultBrief } from '../result-brief.mjs'
 import { validResultFilter } from '../result-filter.mjs'
 import { matchesDeferredChoice } from '../deferred-messages.mjs'
-import { accountId, belongsTo } from '../accounts/routing.mjs'
+import { conflicts, requestOnOtherAccount } from './ownership.mjs'
+import { accountId } from '../accounts/routing.mjs'
 import { reservationCheckout } from '../worker-location.mjs'
 import { workerKey } from '../usage/budget.mjs'
 import { identifier, isCleanCheckout } from './identity.mjs'
@@ -43,45 +44,6 @@ export function cleanCheckout(state) {
     'Recovery requires a recorded clean checkout and a current clean checkout on the same branch and revision.',
   )
   return { branch: state.branch, revision: state.revision, dirty: false }
-}
-
-// Native turn IDs are local to an account. Ignore a collision only when
-// the other worker and its routed thread agree on a different account.
-function otherAccount(c, w, owner, thread) {
-  return (
-    !!owner &&
-    identifier(owner.id) &&
-    identifier(thread) &&
-    owner.codex === thread &&
-    accountId(owner) !== accountId(w) &&
-    belongsTo(c.client, thread, accountId(owner))
-  )
-}
-
-function conflicts(c, p, w, attempt, other) {
-  // Relay attempt IDs must remain unique across accounts.
-  if (other.id === attempt.id) return true
-  if (other.turn !== attempt.turn) return false
-  const [owner, duplicate] = p.workers.filter((row) => row.id === other.worker)
-  return (
-    !identifier(other.id) ||
-    !owner ||
-    !!duplicate ||
-    accountId(other) !== accountId(owner) ||
-    (other.recovery?.thread !== undefined && other.recovery.thread !== owner.codex) ||
-    !otherAccount(c, w, owner, owner.codex)
-  )
-}
-
-function requestOnOtherAccount(c, w, request) {
-  const { w: owner, run, thread, turn, issue } = request
-  return (
-    owner?.run === run &&
-    run?.turn === turn &&
-    identifier(run.key) &&
-    issue?.worker === owner.id &&
-    otherAccount(c, w, owner, thread)
-  )
 }
 
 function noPendingWork(c, p, w, t, attempt, cwd, revision) {
