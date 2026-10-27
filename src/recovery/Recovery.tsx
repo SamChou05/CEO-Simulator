@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type MouseEvent } from 'react'
 import {
   Activity,
   CircleCheck,
@@ -23,6 +23,7 @@ type Props = {
   task?: string
   message?: string
   submissionKey?: string
+  openConversation?: () => void
   original?: OriginalTask
   locked?: boolean
 }
@@ -83,8 +84,12 @@ export function PreviousActivity({
   )
 }
 
-function Check({ act, worker, attempt, task, message, onHold, stop, direct, original, locked }: Props) {
+function Check(props: Props) {
+  const { act, worker, attempt, task, message, onHold, stop, direct, original, locked } = props
   const submission = !attempt.turn
+  const summaryId = useId()
+  const conversation = useRef<HTMLButtonElement>(null)
+  const checkedFromButton = useRef(false)
   const [latest, setLatest] = useState<{ report?: Report; afterActivity: boolean }>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -97,8 +102,9 @@ function Check({ act, worker, attempt, task, message, onHold, stop, direct, orig
   const observed = !!stop && (!!stop.active || active || !!latest?.afterActivity)
   const previous = observed && !active && (!report || report.state === 'unknown')
   useHold(busy || active || previous, onHold)
-  async function check() {
+  async function check(event: MouseEvent<HTMLButtonElement>) {
     if (busy) return
+    checkedFromButton.current = event.currentTarget === document.activeElement
     setBusy(true)
     setLatest({ afterActivity: observed })
     setError('')
@@ -121,7 +127,8 @@ function Check({ act, worker, attempt, task, message, onHold, stop, direct, orig
           typeof result.summary !== 'string' ||
           !Number.isSafeInteger(result.checkedAt) ||
           (result.threadActive !== undefined && typeof result.threadActive !== 'boolean') ||
-          (result.threadActive && result.startMatch !== undefined) ||
+          typeof result.truncated !== 'boolean' ||
+          ((result.threadActive || result.truncated) && result.startMatch !== undefined) ||
           (result.startMatch !== undefined &&
             !['completed', 'failed', 'interrupted'].includes(result.startMatch)))
       )
@@ -135,6 +142,13 @@ function Check({ act, worker, attempt, task, message, onHold, stop, direct, orig
   }
   const [title, Icon] = report ? labels[report.state] : (['Codex history', History] as const)
   const checkLabel = submission ? 'Check submission' : 'Check turn'
+  const limited = submission && report?.truncated && !active
+  // The limit replaces the focused check button. Leaving focus on the
+  // document would send Tab back to the start of the dialog.
+  useLayoutEffect(() => {
+    if (limited && checkedFromButton.current && document.activeElement === document.body)
+      conversation.current?.focus()
+  }, [limited])
   const heading = !submission
     ? title
     : report?.startMatch
@@ -144,7 +158,7 @@ function Check({ act, worker, attempt, task, message, onHold, stop, direct, orig
         : 'Start not acknowledged'
   const history = report && (
     <>
-      <p>{report.summary}</p>
+      <p id={summaryId}>{report.summary}</p>
       {active && stop && (
         <p className="rd-name">
           {report.state !== 'active' && 'The thread was active at this check. '}
@@ -168,7 +182,9 @@ function Check({ act, worker, attempt, task, message, onHold, stop, direct, orig
           ))}
         </details>
       )}
-      {report.truncated && <span className="rd-muted">Some history details are unavailable or omitted.</span>}
+      {!submission && report.truncated && (
+        <span className="rd-muted">Some history details are unavailable or omitted.</span>
+      )}
       <span className="rd-muted">
         {report.completedAt
           ? 'Ended ' + date(report.completedAt) + ' · '
@@ -177,6 +193,20 @@ function Check({ act, worker, attempt, task, message, onHold, stop, direct, orig
             : ''}
         Checked {date(report.checkedAt)}
       </span>
+      {submission && props.openConversation && (
+        <div>
+          <button
+            type="button"
+            className="rd-link"
+            ref={conversation}
+            aria-describedby={summaryId}
+            disabled={locked}
+            onClick={props.openConversation}
+          >
+            Open original conversation
+          </button>
+        </div>
+      )}
     </>
   )
   return (
@@ -191,14 +221,16 @@ function Check({ act, worker, attempt, task, message, onHold, stop, direct, orig
           <Icon aria-hidden size={15} />
           {heading}
         </span>
-        <button type="button" className="rd-btn rd-mini" onClick={check} disabled={busy || locked}>
-          {busy ? (
-            <LoaderCircle className="rd-spin" aria-hidden size={13} />
-          ) : (
-            <RefreshCw aria-hidden size={13} />
-          )}
-          {busy ? 'Checking…' : report || error ? 'Check again' : checkLabel}
-        </button>
+        {!limited && (
+          <button type="button" className="rd-btn rd-mini" onClick={check} disabled={busy || locked}>
+            {busy ? (
+              <LoaderCircle className="rd-spin" aria-hidden size={13} />
+            ) : (
+              <RefreshCw aria-hidden size={13} />
+            )}
+            {busy ? 'Checking…' : report || error ? 'Check again' : checkLabel}
+          </button>
+        )}
       </div>
       {submission && (
         <p>

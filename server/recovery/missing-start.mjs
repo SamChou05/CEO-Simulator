@@ -12,21 +12,26 @@ import { submissionScope } from './submission.mjs'
 import { visibleItem } from '../turn-output.mjs'
 
 const limit = 25
+const maxItems = 100
+const incomplete = {
+  truncated: true,
+  summary: `Relay needs complete history within ${limit} turns and ${maxItems} items per turn. This attempt may have run. Inspect the original conversation and checkout before retrying.`,
+}
 const ended = new Set(['completed', 'failed', 'interrupted'])
 const supported = new Set(['agentMessage', 'reasoning', 'commandExecution', 'fileChange'])
 
 // A client message ID is not an idempotency key. Require one complete
 // history, never just a matching prefix, and its latest initial input.
 function latest(page, threadId, cwd, key, prompt) {
+  if (!matchesThread(page, threadId) || !Array.isArray(page?.data) || !page.data.length) return
+  if (page.data.length > limit) return incomplete
   if (
-    !matchesThread(page, threadId) ||
-    page?.nextCursor !== null ||
-    page.truncated ||
-    !Array.isArray(page.data) ||
-    !page.data.length ||
-    page.data.length > limit
+    page.data.some((turn) => !matchesThread(turn, threadId) || (turn?.cwd !== undefined && turn.cwd !== cwd))
   )
     return
+  if (page.truncated === true || (typeof page.nextCursor === 'string' && page.nextCursor.trim()))
+    return incomplete
+  if (page.nextCursor !== null || page.truncated) return
   const ids = new Set()
   function claim(id) {
     if (!identifier(id) || ids.has(id)) return false
@@ -36,17 +41,15 @@ function latest(page, threadId, cwd, key, prompt) {
   for (const turn of page.data) {
     if (
       !claim(turn?.id) ||
-      !matchesThread(turn, threadId) ||
-      (turn.cwd !== undefined && turn.cwd !== cwd) ||
       !ended.has(turn.status) ||
       (turn.status === 'completed' && turn.error != null) ||
       turn.itemsView !== 'full' ||
-      turn.truncated ||
       !Array.isArray(turn.items) ||
-      !turn.items.length ||
-      turn.items.length > 100
+      !turn.items.length
     )
       return
+    if (turn.truncated === true || turn.items.length > maxItems) return incomplete
+    if (turn.truncated) return
     for (const item of turn.items) {
       if (
         !claim(item?.id) ||
@@ -239,14 +242,19 @@ export async function missingStart(c, p, a, scope) {
   const state = threadState(await metadata(), threadId, cwd)
   if (!state || !current()) return
   if (state.type === 'active') return active
+  // Never follow cursors or present a partial page as evidence of a start.
+  const limited = () => (current() ? incomplete : undefined)
   const turn = await history()
+  if (turn === incomplete) return limited
   if (!turn || !current(turn.id)) return
   const again = threadState(await metadata(), threadId, cwd)
   if (again?.type === 'active') return active
   if (!isDeepStrictEqual(again, state) || !current(turn.id)) return
   // updatedAt can have second precision. Another start can finish between
   // reads without changing it. Recheck uniqueness only for a positive match.
-  if (!isDeepStrictEqual(await history(), turn)) return
+  const confirmation = await history()
+  if (confirmation === incomplete) return limited
+  if (!isDeepStrictEqual(confirmation, turn)) return
   // Recheck synchronously in the caller, after the last async boundary.
   return () => {
     if (!current(turn.id)) return

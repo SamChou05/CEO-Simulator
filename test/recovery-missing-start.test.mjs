@@ -526,3 +526,67 @@ test('a confirmed manual interrupt has no prior issue and requires the exact ori
     assert.equal(calls.length, 0)
   }
 })
+
+test('only complete history within both limits can identify an unacknowledged submission', async (t) => {
+  const f = await lost(t, { pooled: true })
+  const { page, calls, db, p, attempt } = f
+  const saved = db.load()
+  const before = structuredClone(p)
+  const [first] = page.data
+  const old = () => ({ ...first, id: id(), items: [{ ...first.items[0], id: id(), clientId: id() }] })
+  page.data.push(...Array.from({ length: 24 }, old))
+  while (first.items.length < 100) first.items.push({ id: id(), type: 'reasoning' })
+  assert.equal((await f.read()).startMatch, 'completed')
+
+  async function limited(expectedReads = 1) {
+    calls.length = 0
+    const result = await f.read()
+    assert.equal(result.truncated, true)
+    assert.equal(result.state, 'unknown')
+    assert.equal(result.startMatch, undefined)
+    assert.equal(result.turn, undefined)
+    assert.equal(result.reply, undefined)
+    assert.deepEqual(result.files, [])
+    assert.match(result.summary, /25 turns.*100 items.*original conversation.*checkout/)
+    assert.doesNotMatch(JSON.stringify(result), /private|remote-|native/)
+    assert.equal(calls.filter((c) => c.method === 'thread/turns/list').length, expectedReads)
+    assert.ok(calls.every((c) => ['thread/read', 'thread/turns/list'].includes(c.method) && !c.params.cursor))
+  }
+
+  // A duplicate on the unseen page must invalidate even a perfect first match.
+  const duplicate = old()
+  duplicate.items[0].clientId = attempt.id
+  const all = [...page.data, duplicate]
+  f.hooks.history = () => {
+    page.data = all.slice(0, 25)
+    page.nextCursor = all.length > 25 ? 'private cursor' : null
+  }
+  await limited()
+  delete f.hooks.history
+  page.nextCursor = null
+  page.data = all
+  await limited()
+  page.data.pop()
+  first.items.push({ id: id(), type: 'reasoning' })
+  await limited()
+  first.items.pop()
+
+  let reads = 0
+  f.hooks.history = () => {
+    if (++reads === 2) page.nextCursor = 'private late cursor'
+  }
+  await limited(2)
+  assert.deepEqual(p, before)
+  assert.deepEqual(db.load(), saved)
+
+  // Untrusted or stale metadata must not be promoted to a limit diagnosis.
+  f.hooks.history = () => {
+    page.threadId = 'different'
+  }
+  assert.equal((await f.read()).truncated, false)
+  delete page.threadId
+  f.hooks.history = () => {
+    f.remote.accountChanged = true
+  }
+  assert.equal((await f.read()).truncated, false)
+})
