@@ -4,6 +4,7 @@ import { matchesDeferredChoice, reserveDeferred } from './deferred-messages.mjs'
 import { pendingResultBrief } from './move-brief-gate.mjs'
 import { pendingMoveNote } from './move-note.mjs'
 import { validResultFilter } from './result-filter.mjs'
+import { moveSubmission } from './recovery/move-submission.mjs'
 import { revisionBinding } from './recovery/revision.mjs'
 import { requestDigest } from './request-digest.mjs'
 import { runCharge, workerKey } from './usage/budget.mjs'
@@ -70,7 +71,8 @@ export function saveDispatch(c, p, w, submission) {
         throw new Error('The destination guidance no longer matches this assignment.')
       // Commit consumption with the attempt. A failed bind leaves the note
       // pending. A lost turn/start reply must never cause automatic replay.
-      if (task?.moveNote) {
+      const queued = task?.moveNote
+      if (queued) {
         if (task.moveNote.worker !== w.id) throw new Error('The continuation note targets a different agent.')
         // Consume even a dormant omission, but keep the complete selection
         // for rollback if the reservation cannot be persisted.
@@ -91,6 +93,12 @@ export function saveDispatch(c, p, w, submission) {
       if (skippedDeferred !== undefined) attempt.skippedDeferred = skippedDeferred
       if (task && w.provider !== 'claude' && w.codex && !attempt.planning && !attempt.deferred) {
         attempt.recovery = { thread: w.codex, task: task.id, version: assignmentVersion(task) }
+        // A dropped omission can leave identical text. Only bind a plain
+        // note supplied as such, never a simplified dispatch projection.
+        if (queued && queued === attempt.moveNote) {
+          const proof = moveSubmission(p, task, w, attempt)
+          if (proof) attempt.recovery.moveSubmission = proof
+        }
         const revision = revisionBinding(p, task, attempt)
         if (revision) attempt.recovery.revision = revision.digest
         if (skippedDeferred !== undefined) attempt.recovery.skippedDeferred = skippedDeferred

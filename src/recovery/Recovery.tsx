@@ -202,7 +202,9 @@ function Check({ act, worker, attempt, task, message, onHold, stop, direct, orig
       </div>
       {submission && (
         <p>
-          Relay didn’t receive a turn ID. Resume could repeat work. Inspect the checkout before retrying.
+          {attempt.moveNote
+            ? 'Check whether Codex recorded the assignment and note together.'
+            : 'Relay didn’t receive a turn ID. Resume could repeat work. Inspect the checkout before retrying.'}
           {report?.startMatch && ' This history match doesn’t change the task or verify its result.'}
         </p>
       )}
