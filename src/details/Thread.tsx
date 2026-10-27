@@ -490,6 +490,18 @@ export function Thread({ w }: { w: Worker }) {
       composer.current?.focus()
     })
   }
+  // Place the caret with the quoted draft. A later frame can overwrite a
+  // selection or reclaim focus after the user has moved on.
+  const quotedText = useRef<string | undefined>(undefined)
+  useLayoutEffect(() => {
+    const quoted = quotedText.current
+    quotedText.current = undefined
+    const input = composer.current
+    if (!input || quoted !== text || foreground === false) return
+    input.focus()
+    input.setSelectionRange(input.value.length, input.value.length)
+    input.scrollTop = input.scrollHeight
+  }, [text, foreground])
   const quote: ChatActions['quote'] = (bubble, message) => {
     const selection = window.getSelection()
     const selected =
@@ -502,12 +514,8 @@ export function Thread({ w }: { w: Worker }) {
     const source = message.role === 'user' ? 'You' : w.name
     const snippet = (selected || message.text).replace(/^/gm, '> ')
     const next = (text ? text.trimEnd() + '\n\n' : '') + '> ' + source + ' wrote\n' + snippet + '\n\n'
+    quotedText.current = next
     setText(next)
-    requestAnimationFrame(() => {
-      composer.current?.focus()
-      composer.current?.setSelectionRange(next.length, next.length)
-      if (composer.current) composer.current.scrollTop = composer.current.scrollHeight
-    })
   }
   // A memoized row's clicks must see the latest committed composer,
   // reply index, navigation and fork binding.

@@ -39,7 +39,7 @@ async function thread(t) {
       const log=(v)=>window.calls.push(v)
       function App({project,panel,foreground}) {
         useReplyTracking([project])
-        return <Details p={project} panel={panel} foreground={foreground} open={log} close={log} act={log}/>
+        return <Details p={project} panel={panel} foreground={foreground} open={log} close={log} act={(type,data)=>log({type,data})}/>
       }
       const row=i=>({id:'r'+i,role:i%2?'user':'agent',at:i,completedReply:!(i%2),
         text:i===2?'Ancient **blue** reply':'Step '+i+' — review the **subtotal** and delivery details.'})
@@ -177,6 +177,50 @@ test('keyboard paging, fresh snapshots and Find keep the scrollback anchor and d
   await settle()
   assert.ok(await body.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight < 2))
   assert.deepEqual(await page.evaluate(() => window.calls), [])
+})
+
+test('Quote reply places the caret on commit and leaves later selection and focus alone', async (t) => {
+  const ui = await thread(t)
+  if (!ui) return
+  const { page, composer, rows, settle } = ui
+  await page.evaluate(() => {
+    window.project.workers[0].run = { key: 'active', turn: 'turn-id' }
+    window.load(3)
+  })
+  const quote = rows.last().getByTitle('Quote reply')
+  const text = '> June wrote\n> Ancient **blue** reply\n\n'
+  // Select all as fill() does, after React commits the click but before the next frame.
+  const initial = await quote.evaluate(async (button) => {
+    button.focus()
+    button.click()
+    await Promise.resolve()
+    const input = document.querySelector('textarea[aria-label="Message June"]')
+    const state = [document.activeElement === input, input.value, input.selectionStart, input.selectionEnd]
+    input.focus()
+    input.select()
+    return state
+  })
+  await settle()
+  assert.deepEqual(await composer.evaluate((el) => [el.selectionStart, el.selectionEnd]), [0, text.length])
+  assert.deepEqual(initial, [true, text, text.length, text.length])
+  const steer = text + 'Keep the existing field labels.'
+  await page.keyboard.insertText(steer)
+  assert.equal(await composer.inputValue(), steer)
+  await composer.press('Enter')
+  await page.waitForFunction(() => window.calls.length === 1)
+  const [{ type, data }] = await page.evaluate(() => window.calls)
+  assert.equal(type, 'chat')
+  assert.equal(data.text, steer)
+  assert.equal(data.expectedTurnId, 'turn-id')
+  assert.equal(await composer.inputValue(), '')
+
+  await quote.evaluate(async (button) => {
+    button.click()
+    await Promise.resolve()
+    button.focus()
+  })
+  await settle()
+  assert.ok(await quote.evaluate((button) => document.activeElement === button))
 })
 
 test('a verified early fork reveals its exact reply without loading the entire gap', async (t) => {
