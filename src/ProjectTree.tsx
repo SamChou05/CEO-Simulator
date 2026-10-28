@@ -27,6 +27,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { ProjectGroups } from './ProjectGroups'
+import { projectTags } from './projectLabels'
 import { Avatar } from './Avatar'
 import { isProjectPage, type Go, type Nav, type Page } from './Work'
 import type { Account, Project, Worker } from './types'
@@ -64,6 +65,8 @@ type Props = {
 type Menu = { project: string; worker?: string; anchor: HTMLElement }
 export function ProjectTree({ projects, current, page, go, nav, ui, activeThread, accounts }: Props) {
   const { prefs, view } = ui
+  const tags = projectTags(projects)
+  const projectTitle = (p: Project) => (tags.has(p.id) ? p.name + ' · ' + tags.get(p.id) : p.name)
   const focus = useAttention(projects)
   const hiddenCount = attentionScope(projects, current, focus).quiet.size
   const visible = (p: Project) => arrange(p, prefs).filter((w) => !focus.hidden(p, w))
@@ -119,7 +122,7 @@ export function ProjectTree({ projects, current, page, go, nav, ui, activeThread
           p.workers.filter((other) => !other.archived),
           w,
         )
-      : p.name
+      : projectTitle(p)
     const pv = prefs.projectViews[p.id] || {}
     const pins = pv.pins || []
     const rows = visible(p)
@@ -180,7 +183,7 @@ export function ProjectTree({ projects, current, page, go, nav, ui, activeThread
         }}
       >
         <div className="side-popup" role="menu" aria-label={title} tabIndex={-1} ref={popup}>
-          <small>{title}</small>
+          <small data-qualified={(!w && tags.has(p.id)) || undefined}>{title}</small>
           {item(
             isPinned ? PinOff : Pin,
             (isPinned ? 'Unpin ' : 'Pin ') + (w ? 'agent' : 'project'),
@@ -264,6 +267,7 @@ export function ProjectTree({ projects, current, page, go, nav, ui, activeThread
       >
         {(project) => {
           const v = prefs.projectViews[project.id] || {}
+          const tag = tags.get(project.id)
           const chosen = project.id === current.id
           const expanded = !v.collapsed && (!project.demo || current.demo)
           const workers = visible(project)
@@ -276,6 +280,7 @@ export function ProjectTree({ projects, current, page, go, nav, ui, activeThread
           return (
             <div key={project.id} className="side-project">
               <div
+                data-qualified={tag ? true : undefined}
                 className={'project-title ' + (chosen && local ? 'selected' : '')}
                 onContextMenu={(e) => {
                   e.preventDefault()
@@ -297,6 +302,7 @@ export function ProjectTree({ projects, current, page, go, nav, ui, activeThread
                     color={v.color ? colors[v.color][ui.theme === 'dark' ? 1 : 0] : undefined}
                   />
                   <strong>{project.name}</strong>
+                  {tag && <bdi>· {tag}</bdi>}
                   {v.pin && <Pin size={12} />}
                   {project.demo ? <small>Demo</small> : !!needs && <em>{needs}</em>}
                 </button>
@@ -304,7 +310,7 @@ export function ProjectTree({ projects, current, page, go, nav, ui, activeThread
                   className="tree-menu"
                   aria-haspopup="menu"
                   aria-expanded={menu?.project === project.id && !menu.worker}
-                  aria-label={'Options for project ' + project.name}
+                  aria-label={'Options for project ' + projectTitle(project)}
                   onClick={(e) => reveal(e.currentTarget, project)}
                 >
                   <Ellipsis size={15} />

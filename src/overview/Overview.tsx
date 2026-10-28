@@ -21,6 +21,7 @@ import { openPeerIssue } from '../../server/peer-exchange.mjs'
 import { questionAuthor } from '../work/peerQuestion'
 import { peerLabels } from '../peerLabels'
 import { inboxQuestions } from '../inboxQuestions'
+import { projectTags } from '../projectLabels'
 import { uniqueById } from '../records'
 import { Avatar } from '../Avatar'
 import { EventRow } from '../EventRow'
@@ -80,13 +81,26 @@ function peerCues(projects: Project[]) {
   return cues
 }
 
-function Signal({ row, go, local, peer }: { row: Row; go: Go; local?: boolean; peer?: Peer | null }) {
+function Signal({
+  row,
+  go,
+  local,
+  peer,
+  tag,
+}: {
+  row: Row
+  go: Go
+  local?: boolean
+  peer?: Peer | null
+  tag?: string
+}) {
   const { project, worker, label, panel, at, secondary, compare, reply, impact } = row
   const unverified = local && peer === null
   const noReceipt = unverified && panel.kind === 'message'
   const title = noReceipt ? 'Question details unavailable' : row.title
   const owner = row.peerIssue || peer !== undefined ? peer?.owner : by(project, worker)
-  const source = [!local && project.name, !local && project.demo && 'Demo', !peer && owner?.name]
+  const projectName = tag ? project.name + ' · ' + tag : project.name
+  const source = [!local && projectName, !local && project.demo && 'Demo', !peer && owner?.name]
     .filter(Boolean)
     .join(' · ')
   const attribution = reply && (reply.byUser ? 'You replied on behalf of ' : 'Reply from ') + reply.sender
@@ -114,7 +128,7 @@ function Signal({ row, go, local, peer }: { row: Row; go: Go; local?: boolean; p
       {owner && (
         <button
           className="ov-owner"
-          title={'Open ' + owner.name + ' thread in ' + project.name}
+          title={'Open ' + owner.name + ' thread in ' + projectName}
           onClick={() => go({ kind: 'thread', id: owner.id }, project)}
         >
           <Avatar skin={owner.skin} size={25} />
@@ -127,7 +141,7 @@ function Signal({ row, go, local, peer }: { row: Row; go: Go; local?: boolean; p
       >
         <span className="ov-meta">
           <b>{unverified ? 'Exchange unverified' : label}</b>
-          <span className="ov-clamp" title={source}>
+          <span className={tag && !local ? 'ov-qualified' : 'ov-clamp'} title={source}>
             {source}
           </span>
           {(!row.peerIssue || peer) && !!impact?.length && (
@@ -174,7 +188,7 @@ function Signal({ row, go, local, peer }: { row: Row; go: Go; local?: boolean; p
             key={JSON.stringify([project.id, worker, owner?.accountId, panel.id, route.panel, reply])}
             type="button"
             className="ov-secondary"
-            aria-label={[route.label, route.context, title, project.name, route.panel.id].join(' · ')}
+            aria-label={[route.label, route.context, title, projectName, route.panel.id].join(' · ')}
             onClick={() => go(route.panel, project)}
           >
             {route.label}
@@ -210,7 +224,17 @@ function More({
   )
 }
 
-function Priorities({ rows, go, decisionProjects }: { rows: Row[]; go: Go; decisionProjects?: Project[] }) {
+function Priorities({
+  rows,
+  go,
+  tags,
+  decisionProjects,
+}: {
+  rows: Row[]
+  go: Go
+  tags: Map<string, string>
+  decisionProjects?: Project[]
+}) {
   const [expanded, setExpanded] = useState(false)
   if (!rows.length) return null
   const decisions = !!decisionProjects
@@ -224,7 +248,13 @@ function Priorities({ rows, go, decisionProjects }: { rows: Row[]; go: Go; decis
         <Icon size={17} /> {title} <span>{rows.length}</span>
       </h2>
       {shown.map((row) => (
-        <Signal row={row} key={row.key} go={go} peer={row.peerIssue && cues?.get(row.peerIssue)} />
+        <Signal
+          row={row}
+          key={row.key}
+          go={go}
+          tag={tags.get(row.project.id)}
+          peer={row.peerIssue && cues?.get(row.peerIssue)}
+        />
       ))}
       <More
         count={Math.max(0, rows.length - 3)}
@@ -236,7 +266,14 @@ function Priorities({ rows, go, decisionProjects }: { rows: Row[]; go: Go; decis
   )
 }
 
-function ProjectSummary({ p, go, nav, signals }: Omit<Props, 'projects'> & { p: Project; signals: Row[] }) {
+function ProjectSummary({
+  p,
+  go,
+  nav,
+  signals,
+  tag,
+}: Omit<Props, 'projects'> & { p: Project; signals: Row[]; tag?: string }) {
+  const name = tag ? p.name + ' · ' + tag : p.name
   const [expanded, setExpanded] = useState(false)
   const [reviewing, setReviewing] = useState(false)
   const reviewId = useId()
@@ -258,16 +295,16 @@ function ProjectSummary({ p, go, nav, signals }: Omit<Props, 'projects'> & { p: 
   const open = p.issues.filter((i) => !i.closed).length
   if (open) counts.push(open + (open === 1 ? ' open request' : ' open requests'))
   return (
-    <article aria-label={p.name}>
+    <article aria-label={name}>
       <div className="ov-project">
         <button
           className="ov-name"
           onClick={() => nav('office', p)}
-          aria-label={'Open ' + p.name + ' office' + (p.paused ? ', queue paused' : '')}
-          title={p.cwd || p.name}
+          aria-label={'Open ' + name + ' office' + (p.paused ? ', queue paused' : '')}
+          title={p.cwd || name}
         >
           <Folder size={17} />
-          <strong className="ov-truncate">{p.name}</strong>
+          <strong className={tag ? 'ov-qualified' : 'ov-truncate'}>{name}</strong>
           {p.paused && (
             <b title="New work and deliveries are paused. Open the office for queue controls.">
               <Pause size={12} /> Paused
@@ -279,11 +316,11 @@ function ProjectSummary({ p, go, nav, signals }: Omit<Props, 'projects'> & { p: 
           </span>
         </button>
         <div className="ov-tools">
-          <button onClick={() => nav('list', p)} title={'Agent list for ' + p.name}>
+          <button onClick={() => nav('list', p)} title={'Agent list for ' + name}>
             <Users size={14} /> {agents} {agents === 1 ? 'agent' : 'agents'}
           </button>
           <button
-            aria-label={'Usage & limits for ' + p.name + ', ' + turns}
+            aria-label={'Usage & limits for ' + name + ', ' + turns}
             onClick={() => go({ kind: 'usage' }, p)}
             title={limit === 0 ? 'No project concurrency limit' : 'Usage & limits'}
             data-full={!!limit && active >= limit}
@@ -292,7 +329,7 @@ function ProjectSummary({ p, go, nav, signals }: Omit<Props, 'projects'> & { p: 
           </button>
           <button
             title="Project brief"
-            aria-label={'Project brief for ' + p.name}
+            aria-label={'Project brief for ' + name}
             onClick={() => go({ kind: 'brief' }, p)}
           >
             <BookOpen size={15} />
@@ -315,12 +352,12 @@ function ProjectSummary({ p, go, nav, signals }: Omit<Props, 'projects'> & { p: 
         </button>
       ))}
       {shown.map((row) => (
-        <Signal row={row} key={row.key} local go={go} peer={peers?.(row)} />
+        <Signal row={row} key={row.key} local tag={tag} go={go} peer={peers?.(row)} />
       ))}
       <div className="ov-totals recap-tools">
         <button
           className="recap-toggle"
-          aria-label={'Since last review for ' + p.name}
+          aria-label={'Since last review for ' + name}
           aria-expanded={reviewing}
           aria-controls={reviewing ? reviewId : undefined}
           onClick={() => setReviewing(!reviewing)}
@@ -402,6 +439,7 @@ export function Overview({ projects, go, nav, capacity, act, snapshot }: Props) 
         .sort()
         .join(',')
     : 'relay:read'
+  const tags = projectTags(visible)
   const { decisions, interruptions } = decisionRows(visible)
   const signals = workSignals(visible, Date.now(), snapshot)
   const alerts = [...interruptions, ...signals.filter((row) => !row.routine)]
@@ -409,8 +447,8 @@ export function Overview({ projects, go, nav, capacity, act, snapshot }: Props) 
     <div className="ov" key={storageKey}>
       {decisions.length || alerts.length ? (
         <div className="ov-priority">
-          <Priorities rows={decisions} go={go} decisionProjects={visible} />
-          <Priorities rows={alerts} go={go} />
+          <Priorities tags={tags} rows={decisions} go={go} decisionProjects={visible} />
+          <Priorities tags={tags} rows={alerts} go={go} />
         </div>
       ) : (
         <div className="ov-clear">
@@ -428,7 +466,7 @@ export function Overview({ projects, go, nav, capacity, act, snapshot }: Props) 
         </div>
         <div className="ov-card">
           {visible.map((p) => (
-            <ProjectSummary key={p.id} p={p} nav={nav} go={go} signals={signals} />
+            <ProjectSummary tag={tags.get(p.id)} key={p.id} p={p} nav={nav} go={go} signals={signals} />
           ))}
           {!visible.length && <div className="blank">Open a repository to see work here.</div>}
         </div>

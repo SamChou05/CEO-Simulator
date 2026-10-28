@@ -35,8 +35,9 @@ import { HandoffAssignment } from './HandoffAssignment'
 import { Withdrawal } from './Withdrawal'
 import { deliveryLabel, deliveryState, priorReceipt, unansweredMissionQuestion } from '../messageDelivery'
 import { agentLabel } from '../agentLabel'
+import { ProjectName } from '../ProjectName'
 import { messageLinks } from '../messageExchange'
-import { Context, usePanel } from './context'
+import { Context, usePanel, useProjectTag } from './context'
 import { submit, value, Rich, Head, Footer, Block } from './Panel'
 import { date, time, kinds } from './format'
 import { TaskRow } from './TaskRows'
@@ -305,6 +306,17 @@ function receiptLabels(p: Project) {
 export function MessageDetail({ m }: { m: Message }) {
   const panel = usePanel()
   const { p, run, open, close, busy } = panel
+  const tag = useProjectTag()
+  const detail = tag ? (
+    <>
+      <ProjectName name={p.name} tag={tag} />
+      <span style={{ display: 'block' }}>{date(m.at)}</span>
+    </>
+  ) : m.noteSource ? (
+    p.name + ' · ' + date(m.at)
+  ) : (
+    date(m.at)
+  )
   const labels = receiptLabels(p)
   const display = { ...panel, p: labels }
   const question = m.kind === 'question'
@@ -326,7 +338,7 @@ export function MessageDetail({ m }: { m: Message }) {
   if (m.updateId && p.workers.filter((w) => w.id === m.to).length !== 1)
     return (
       <>
-        <Head icon={<UsersRound size={18} />} title="Team update" detail={date(m.at)} />
+        <Head icon={<UsersRound size={18} />} title="Team update" detail={detail} />
         <div className="rd-body">
           <p className="rd-muted">This recipient is unavailable or ambiguous.</p>
           <TeamReceipts current={m} />
@@ -396,7 +408,7 @@ export function MessageDetail({ m }: { m: Message }) {
           )
         }
         title={m.noteSource ? 'Shared passage' : kinds[m.kind] || 'Message'}
-        detail={m.noteSource ? p.name + ' · ' + date(m.at) : date(m.at)}
+        detail={detail}
       />
       <div className="rd-body">
         {/* Shared passages show the ID separately. Escalations keep the Inbox labels. */}

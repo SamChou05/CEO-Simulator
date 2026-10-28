@@ -1,4 +1,5 @@
 import { unique } from '../records'
+import { projectTags } from '../projectLabels'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlarmClock,
@@ -329,6 +330,7 @@ function Inbox({ p, projects, visitKey, focus, panel, close, jump, actFor }: Inb
   const snooze = useProjectSnoozes(projects, focus)
   const threadsTab = useRef<HTMLButtonElement>(null)
   const [manageProject, setManageProject] = useState<string>()
+  const tags = useMemo(() => projectTags(projects), [projects])
   const groups = useMemo(() => decisionGroups(projects), [projects])
   const permissions = groups.filter(permission)
   const needs = groups.reduce((n, group) => n + group.issues.length, focus.urgent.length)
@@ -435,7 +437,7 @@ function Inbox({ p, projects, visitKey, focus, panel, close, jump, actFor }: Inb
                 {report.result.receipt
                   ? 'Unconfirmed answer'
                   : report.result.resolved?.length + ' of ' + report.payload.ids.length + ' answered'}{' '}
-                · {projectLabel(p)}
+                · {projectLabel(p, tags.get(p.id))}
                 {reports.length > 1 && ' · #' + report.id}
                 <span className="ac-clip">
                   {report.names.join(', ')} · {report.payload.title}
@@ -449,6 +451,7 @@ function Inbox({ p, projects, visitKey, focus, panel, close, jump, actFor }: Inb
       {restored && reportProject ? (
         <PreviousAnswer
           project={reportProject}
+          tag={tags.get(reportProject.id)}
           report={restored}
           actFor={actFor}
           done={() => setPrevious(undefined)}
@@ -456,6 +459,7 @@ function Inbox({ p, projects, visitKey, focus, panel, close, jump, actFor }: Inb
       ) : batch ? (
         <SharedAnswer
           original={batch}
+          tag={tags.get(batch.project.id)}
           liveProject={unique(projects, batch.project.id)}
           current={groups.find((g) => g.key === batch.key)}
           actFor={actFor}
@@ -465,6 +469,7 @@ function Inbox({ p, projects, visitKey, focus, panel, close, jump, actFor }: Inb
       ) : view === 'review' ? (
         <Review
           groups={groups}
+          tags={tags}
           urgent={focus.urgent}
           jump={jump}
           selected={selected}

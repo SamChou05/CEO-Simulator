@@ -1,3 +1,4 @@
+import { projectTags } from '../projectLabels'
 import { groupName } from '../ProjectGroups'
 import type { ProjectView } from '../preferences'
 import type { Project } from '../types'
@@ -45,8 +46,13 @@ export function projectFilter(
       : undefined
   // Use the same checkout label for duplicate names in project, agent and
   // mission options and matching rows. Scheduled reviews show their own path.
-  const display = (p: Project) =>
-    names.get(p.name)! > 1 ? { ...p, name: p.name + ' · ' + (p.cwd || p.id) } : p
+  const tags = projectTags(projects)
+  const display = (p: Project) => {
+    // An alias can differ only by spaces or case. Give it the same tag
+    // as the receipt without making a new checkout path visible.
+    const qualifier = names.get(p.name)! > 1 ? p.cwd || p.id : tags.get(p.id)
+    return qualifier ? { ...p, name: p.name + ' · ' + qualifier } : p
+  }
   const catalog = projects.map(display)
   const set = value === 'all' ? catalog : members.map(display)
   const grouped = groups.size > 0 || hasPins
@@ -98,5 +104,5 @@ export function projectFilter(
       {grouped ? <optgroup label="Projects">{options}</optgroup> : options}
     </select>
   )
-  return { set, members, catalog, subject, unavailable, control }
+  return { set, members, catalog, subject, unavailable, control, tags }
 }

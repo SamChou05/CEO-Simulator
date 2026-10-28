@@ -76,6 +76,8 @@ Use the mission filter to focus on one run. On narrow screens, select a worker o
 
 Choose **Open repository** and paste a local Git folder path or a local file URL. You can also pick one of the five most recently active repositories. Relay checks that the folder still belongs to the selected project.
 
+If two projects have the same display name, use the short ID beside the name to follow a question from **Overview** or **Needs you** to **Messages**, **Map** and the worker’s conversation. Search for the ID in **Quick search** to check the repository path before replying. You can also give each project a distinct local name in its settings.
+
 In an empty shared checkout, type a goal in **Office**, **Map** or **List** and choose **Start task** or press **Cmd/Ctrl+Enter**. Relay creates one Codex developer with the project defaults, saves the assignment and opens the conversation. **Queue task** saves the same work for later if Codex is unavailable or the queue is paused. To inspect the result, open **Git changes** in the thread.
 
 For the first task or a handoff, use **Add expected result** to describe the checks or evidence you want. Request a review to see the expected result alongside the worker’s report in **Inbox** before marking the task complete. Changing the review choice for one assignment keeps the project default intact.

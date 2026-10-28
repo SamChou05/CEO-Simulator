@@ -32,6 +32,9 @@
   font-size: 12px;
   overflow-wrap: anywhere;
 }
+.ov-qualified {
+  overflow-wrap: anywhere;
+}
 .ov-clamp {
   display: -webkit-box;
   -webkit-box-orient: vertical;

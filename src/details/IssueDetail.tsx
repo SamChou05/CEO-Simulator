@@ -4,6 +4,7 @@ import {
   ArrowRight,
   Check,
   ChevronRight,
+  Folder,
   Inbox,
   Lightbulb,
   Send,
@@ -33,7 +34,7 @@ import { AttemptHistory } from '../TaskEvidence'
 import { ResultReview } from './ResultReview'
 import { by as byId, label as name } from '../model'
 import type { Issue } from '../types'
-import { usePanel } from './context'
+import { usePanel, useProjectTag } from './context'
 import { submit, Head, Block } from './Panel'
 import { date } from './format'
 import { TaskRow, resumeTarget } from './TaskRows'
@@ -53,8 +54,28 @@ import { PermissionActions, PermissionDetails, PermissionOrigin } from './Permis
 import { answerIdentity, usePeerAnswerCheck, type LocalAnswer } from './usePeerAnswerCheck'
 import { inboxAnswerScope, useInboxAnswerDraft } from './useInboxAnswerDraft'
 import { reviewContext, useReviewDraft } from './useReviewDraft'
+import './issue-project.css'
 
 export function IssueDetail({ i }: { i: Issue }) {
+  const { p } = usePanel()
+  const tag = useProjectTag()
+  return (
+    <>
+      {tag && (
+        <div className="rd-issue-project">
+          <Folder size={14} aria-hidden />
+          <bdi className="rd-ellipsis" title={p.name}>
+            {p.name}
+          </bdi>
+          <bdi> · {tag}</bdi>
+        </div>
+      )}
+      <IssueContent i={i} />
+    </>
+  )
+}
+
+function IssueContent({ i }: { i: Issue }) {
   const { p, foreground, snapshot } = usePanel()
   // The issue frame survives an incoming receipt, but the keyed feedback
   // editor does not. Never borrow a receipt from a covered or reopened frame.

@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { pruneInboxAnswerDrafts } from './details/useInboxAnswerDraft'
 import { codexStatus } from './codexStatus'
 import { unique } from './records'
+import { projectTags } from './projectLabels'
 import { useScheduledReviews, ReviewCount } from './missions/ScheduledInbox'
 import { StorageAlert } from './StorageAlert'
 import { SnapshotOrder } from './snapshotOrder.mjs'
@@ -159,6 +160,7 @@ function App() {
         Number(!!a.demo) - Number(!!b.demo),
     )
   useReplyTracking(projects)
+  const tags = projectTags(projects)
   const real = projects.filter((x) => !x.demo)
   const all = real.length ? real : projects
   const due = useScheduledReviews(all)
@@ -854,7 +856,17 @@ function App() {
             </button>
           )}
           <div className="workspace-heading">
-            <h1 title={local ? p.cwd : undefined}>{local ? p.name : titles[page]}</h1>
+            <h1
+              title={local ? p.cwd : undefined}
+              aria-label={local && tags.has(p.id) ? p.name + ' · ' + tags.get(p.id) : undefined}
+            >
+              {local ? p.name : titles[page]}
+            </h1>
+            {local && tags.has(p.id) && (
+              <bdi className="project-tag" title={p.cwd}>
+                {tags.get(p.id)}
+              </bdi>
+            )}
             {p.demo && (
               <span className="demo-scope" title="Example project">
                 Demo
@@ -878,7 +890,7 @@ function App() {
               <span className="branch">{all.length + (all.length === 1 ? ' project' : ' projects')}</span>
             )
           )}
-          <OverviewReturn page={page} project={p} projects={projects} nav={nav} />
+          <OverviewReturn page={page} project={p} projects={projects} tags={tags} nav={nav} />
           <div className="spacer" />
           {(!sidebar || focusMode) && (openIssues.length > 0 || due.length > 0) && page !== 'inbox' && (
             <button

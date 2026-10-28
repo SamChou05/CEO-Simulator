@@ -22,9 +22,9 @@ function readVisit(): Visit | undefined {
   }
 }
 
-type Props = { page: Page; project: Project; projects: Project[]; nav: Nav }
+type Props = { page: Page; project: Project; projects: Project[]; tags: Map<string, string>; nav: Nav }
 
-export function OverviewReturn({ page, project, projects, nav }: Props) {
+export function OverviewReturn({ page, project, projects, tags, nav }: Props) {
   const [last, remember] = useState(readVisit)
   const { id, demo } = project
   useLayoutEffect(() => {
@@ -44,7 +44,8 @@ export function OverviewReturn({ page, project, projects, nav }: Props) {
   const target = unique(projects, last.id)
   if (!target || !!target.demo !== (last.demo ?? !!demo)) return null
   const view = titles[last.page]
-  const label = 'Back to ' + target.name + ' · ' + view
+  const tag = tags.get(target.id)
+  const label = ['Back to ' + target.name, tag, view].filter(Boolean).join(' · ')
   return (
     <button
       type="button"
@@ -54,7 +55,8 @@ export function OverviewReturn({ page, project, projects, nav }: Props) {
       onClick={() => nav(last.page, target)}
     >
       <ArrowLeft size={15} aria-hidden />
-      Back to <strong>{target.name}</strong> · {view}
+      Back to <strong>{target.name}</strong>
+      {tag && <bdi className="project-tag">{tag}</bdi>} · {view}
     </button>
   )
 }
