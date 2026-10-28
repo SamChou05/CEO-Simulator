@@ -38,7 +38,7 @@ function destinationResult(resultFilter, resultBrief) {
 // The transport can later report completion even though Relay lost the turn.
 async function interrupted(
   t,
-  { restart = true, review = false, moveNote, deferred, resultFilter, resultBrief } = {},
+  { restart = true, review = false, moveNote, deferred, resultFilter, resultBrief, extra } = {},
 ) {
   const db = new Store(':memory:')
   t.after(() => db.close())
@@ -145,6 +145,9 @@ async function interrupted(
   }
   assert.equal(c.projects[0].workers[0].run?.turn, turn)
   assert.equal(c.projects[0].usage.roots['task:' + task].total, starts)
+  // Exercise the exact dispatched input, including any reviewed move note.
+  c.route({ method: 'item/completed', params: { threadId: thread, turnId: turn, item: input } })
+  if (extra) c.route({ method: 'item/started', params: { threadId: thread, turnId: turn, item: extra } })
   if (restart) connect()
   else {
     c.client.online = false
@@ -190,6 +193,22 @@ async function interrupted(
     },
   }
 }
+
+test('an ordinary interrupted assignment cannot lose conflicting evidence on restart', async (t) => {
+  for (const extra of [
+    { id: id(), type: 'userMessage', content: [{ type: 'text', text: 'PRIVATE_INPUT' }] },
+    { id: id(), type: 'commandExecution', status: 'inProgress', command: 'true' },
+  ]) {
+    const f = await interrupted(t, { extra })
+    const before = f.calls.length
+    const preview = await f.preview()
+    assert.equal(preview.eligible, false)
+    assert.equal(preview.reply, undefined)
+    assert.equal(f.calls.length, before)
+    assert.doesNotMatch(JSON.stringify({ project: f.p, preview }), /PRIVATE_INPUT/)
+    assert.equal(f.p.tasks[0].status, 'interrupted')
+  }
+})
 
 test('Check turn recovers an interrupted reassignment only with the exact dispatched continuation note', async (t) => {
   const moveNote = { completed: 'Updated the catalog.', remaining: 'Check the links.' }

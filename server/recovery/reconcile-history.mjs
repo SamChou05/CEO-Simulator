@@ -1,10 +1,9 @@
 import { isAbsolute } from 'node:path'
 import { identifier, matchesItem, matchesThread } from './identity.mjs'
-import { visibleItem } from '../turn-output.mjs'
+import { allowedIntermediate, assignmentMessage, finalMessage, maxItems } from './reconcile-items.mjs'
 import { batchIntro } from '../conversation.mjs'
 
 const maxTurns = 25
-const maxItems = 40
 const maxReply = 32_768
 const incomplete = 'Codex history is incomplete or ambiguous. Inspect the original thread in Codex.'
 const changed = 'The original thread or its latest turn changed. Check the turn again.'
@@ -99,25 +98,13 @@ function answerFrom(page, thread, turn, attempt, prompt) {
   })
   const first = items.at(-1)
   requireHistory(
-    first?.type === 'userMessage' &&
-      visibleItem(first) &&
-      first.clientId === attempt &&
-      Array.isArray(first.content) &&
-      first.content.length === 1 &&
-      first.content[0]?.type === 'text' &&
-      first.content[0].text === prompt &&
+    assignmentMessage(first, attempt, prompt) &&
       !prompt.startsWith(batchIntro) &&
       !/^Relay (?:message|question|handoff) from /.test(prompt),
     'The original input does not match this assignment and attempt.',
   )
   const final = items[0]
-  requireHistory(
-    final.type === 'agentMessage' &&
-      final.id !== attempt &&
-      final.phase === 'final_answer' &&
-      visibleItem(final),
-    'Codex did not record a final answer for this turn.',
-  )
+  requireHistory(finalMessage(final, attempt), 'Codex did not record a final answer for this turn.')
   const reply = final.text
   requireHistory(
     typeof reply === 'string' &&
@@ -132,13 +119,7 @@ function answerFrom(page, thread, turn, attempt, prompt) {
   // prompt, another final answer, an approval or a peer tool is not eligible.
   for (const item of items.slice(1, -1)) {
     requireHistory(
-      item.type === 'reasoning' ||
-        (item.type === 'agentMessage' &&
-          item.phase === 'commentary' &&
-          item.delivery == null &&
-          typeof item.text === 'string' &&
-          !item.text.includes('RELAY_')) ||
-        (item.type === 'commandExecution' && item.status === 'completed' && item.exitCode === 0),
+      allowedIntermediate(item),
       'This turn has extra input, tools or other activity that requires manual review.',
     )
   }

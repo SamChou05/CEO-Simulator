@@ -1,5 +1,6 @@
 import { actionStarted, actionFinished } from './action-observations.mjs'
 import { commandCompleted } from './attempt-commands.mjs'
+import { observeRecoveryEvent } from './recovery/reconcile-items.mjs'
 import { observeItem } from './live-items.mjs'
 import { updatePatch } from './codex-approvals.mjs'
 import { addReply } from './conversation.mjs'
@@ -19,6 +20,7 @@ export function handleCodexEvent(c, packet) {
     if (usageEvent(p, w, { method, params: q })) c.observe(p)
     return
   }
+  if (w?.run?.turn && observeRecoveryEvent(w.run, method, q)) c.observe(p)
   // The CLI can keep its source cache after removing the corresponding
   // history. Republish even unchanged groups on this worker's next turn.
   if (w && method === 'item/completed' && q.item?.type === 'contextCompaction') {

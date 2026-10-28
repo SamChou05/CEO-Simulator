@@ -13,6 +13,7 @@ import { handleCodexEvent } from './codex-events.mjs'
 import { actionDecision, actionFinished } from './action-observations.mjs'
 import { attemptCommands } from './attempt-commands.mjs'
 import { handleCodexRequest, reviewDenied } from './codex-requests.mjs'
+import { watchRecovery, observeRecoveryTurn } from './recovery/reconcile-items.mjs'
 import { recoverResult, reviewRecovery } from './recovery/reconcile.mjs'
 import { dispatchChoice, saveDispatch } from './turn-write.mjs'
 import { RuntimeWrites } from './runtime-writes.mjs'
@@ -1026,6 +1027,7 @@ export class Coordinator {
       if (!claude) this.planning.accepted(w.codex, t, policy)
       r.turn = turn.id
       attempt.turn = turn.id
+      watchRecovery(r, attempt, text, turn)
       if (deferredAuthors.length && w.codex === threadId && !threadAccountMismatch(this.client, w))
         attempt.deferredAuthors = deferredAuthors
       // Bind the original selection only once Codex confirms this turn.
@@ -1311,6 +1313,7 @@ export class Coordinator {
     const r = w.run
     if (!r || r.finishing || (turn.id && turn.id !== r.turn)) return
     r.finishing = true
+    if (turn.status === 'completed' && observeRecoveryTurn(r, turn)) this.observe(p)
     confirmOutput(w, turn)
     if (turn.id === r.turn && Array.isArray(turn.items)) {
       for (const item of turn.items) {

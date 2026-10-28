@@ -197,6 +197,10 @@ export function recoveryScope(c, p, a) {
       'Could not verify the original review and unchanged checkout for this revision. Inspect the conversation and checkout manually.',
     )
   noPendingWork(c, p, w, t, attempt, cwd, revision)
+  requireRecovery(
+    !attempt.recoveryConflict && !attempt.unconfirmed?.length,
+    'This turn has extra input, tools or other activity that requires manual review.',
+  )
   const before = cleanCheckout(attempt.before)
   // Re-create the pre-dispatch input. Including this interruption would
   // incorrectly prepend Resume instructions to the historical revision.

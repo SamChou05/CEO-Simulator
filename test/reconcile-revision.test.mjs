@@ -12,7 +12,9 @@ const reply = 'Verified both response shapes.'
 const assignment = { worker: 'dev', title, review: true, expected: 'Report findings', files: 'src/list.ts' }
 const clean = { branch: 'main', revision: 'a'.repeat(40), dirty: false }
 
-async function interruptedRevision(t, { deferred, steer, before, after, revision, edit, moved } = {}) {
+async function interruptedRevision(t, options = {}) {
+  const { deferred, steer, before, after, revision, edit, moved } = options
+  const { events, summary, restartAtReview, interruptedEvents } = options
   let checkout = { ...clean, ...before }
   const db = new Store(':memory:')
   t.after(() => db.close())
@@ -88,17 +90,26 @@ async function interruptedRevision(t, { deferred, steer, before, after, revision
       c.route({ method, params: { threadId: dev.codex, turnId: dev.run.turn, item: { ...item, status } } })
     assert.ok(original.events.some((e) => e.kind === 'file'))
   }
+  for (const [method, params] of events?.(starts[0]) ?? [])
+    c.route({ method, params: { threadId: dev.codex, turnId: dev.run.turn, ...params } })
   checkout = { ...clean, ...after }
   const item = { id: id(), type: 'agentMessage', phase: 'final_answer', text: 'Verified the first response.' }
   c.route({ method: 'item/completed', params: { threadId: dev.codex, turnId: dev.run.turn, item } })
   assert.equal(dev.run.output, item.text)
   priorItems.push(item, starts[0])
-  await c.finish(original, dev, { id: dev.run.turn, status: 'completed' })
+  // The later history RPC returns only the prompt and answer, even if Relay
+  // observed other activity in the first turn's notifications or summary.
+  const turn = { id: dev.run.turn, status: 'completed' }
+  if (summary) turn.items = [starts[0], ...summary(starts[0]), item]
+  c.route({ method: 'turn/completed', params: { threadId: dev.codex, turn } })
   await flush()
+  if (restartAtReview) restart()
+  const review = c.projects[0].issues.find((i) => i.kind === 'review')
+  assert.equal(review.result, item.text)
   checkout = { ...clean, ...revision }
   if (moved) await act('pause', { paused: true })
   await act('resolve', {
-    id: original.issues.find((i) => i.kind === 'review').id,
+    id: review.id,
     revise: true,
     answer: feedback,
   })
@@ -107,6 +118,23 @@ async function interruptedRevision(t, { deferred, steer, before, after, revision
     await act('pause', { paused: false })
   }
   assert.equal(starts.length, 2)
+  // No other save between the last notification and a process restart.
+  const writes = t.mock.method(db, 'save')
+  const send = (method, params) =>
+    c.route({ method, params: { threadId: 'thread', turnId: turns[0].id, ...params } })
+  send('item/started', { item: starts[1] })
+  send('item/completed', { item: starts[1] })
+  send('turn/diff/updated', { diff: 'PRIVATE_DIFF', turnId: turns[1].id })
+  send('turn/diff/updated', { diff: 'PRIVATE_DIFF', threadId: 'other-thread' })
+  assert.equal(writes.mock.callCount(), 0)
+  if (interruptedEvents) {
+    const before = db.load()[0]
+    for (const [method, params] of interruptedEvents(starts[1])) send(method, params)
+    assert.equal(writes.mock.callCount(), 1)
+    before.tasks[0].attempts[1].recoveryConflict = true
+    assert.deepEqual(db.load()[0], before)
+  }
+  writes.mock.restore()
   restart()
   const [p] = c.projects
   const [row] = p.tasks
@@ -224,6 +252,7 @@ test('legacy or contradictory revision evidence is rejected before history reads
     ({ a }) => delete a.recovery.revision,
     ({ prior }) => delete prior.recovery,
     ({ prior }) => (prior.recovery.thread = id()),
+    ({ prior }) => (prior.recoveryConflict = true),
     ({ prior }) => (prior.recovery.version = 'a'.repeat(32)),
     ({ prior }) => (prior.unconfirmed = [{ kind: 'file' }]),
     ({ prior, p }) => (p.calls.extra = { steer: { attempt: prior.id, state: 'uncertain' } }),
@@ -298,6 +327,115 @@ test('a clean revision checkout cannot erase original checkout drift or file edi
     assert.equal(calls.length, before)
     assert.equal(row.status, 'interrupted')
   }
+})
+
+const toolMessage = () => ({
+  type: 'agentMessage',
+  id: id(),
+  phase: 'final_answer',
+  delivery: { type: 'tool' },
+  text: 'PRIVATE_TOOL',
+})
+
+test('a conflict on the interrupted revision persists once before the dropped completion', async (t) => {
+  const steer = { id: id(), type: 'userMessage', content: [{ type: 'text', text: 'PRIVATE_STEER' }] }
+  for (const interruptedEvents of [
+    () => [
+      ['item/started', { item: steer }],
+      ['item/completed', { item: steer }],
+    ],
+    () => [
+      ['turn/diff/updated', { diff: 'PRIVATE_DIFF' }],
+      ['turn/diff/updated', { diff: '' }],
+    ],
+    () => [['item/started', { item: toolMessage() }]],
+    (input) => [['item/completed', { item: { ...input, content: [{ type: 'text', text: title }] } }]],
+    (input) => [['item/completed', { item: { ...input, id: id() } }]],
+    (input) => [['item/completed', { item: { ...input, turnId: 'wrong-turn' } }]],
+    (input) => [['item/completed', { item: { ...input, threadId: 'wrong-thread' } }]],
+  ]) {
+    const { act, target, calls, row, starts } = await interruptedRevision(t, { interruptedEvents })
+    assert.ok(row.attempts[1].recovery.revision)
+    const before = calls.length
+    const preview = await act('reviewRecovery', target)
+    assert.equal(preview.eligible, false)
+    assert.equal(preview.reply, undefined)
+    assert.equal(calls.length, before)
+    assert.equal(row.status, 'interrupted')
+    assert.equal(row.result, undefined)
+    assert.equal(starts.length, 2)
+  }
+})
+
+test('a later clean transcript cannot erase activity observed before Send back', async (t) => {
+  const edit = {
+    id: id(),
+    type: 'fileChange',
+    status: 'completed',
+    changes: [{ path: '/fixture/src/list.ts', diff: 'PRIVATE_PATCH' }],
+  }
+  const steer = { id: id(), type: 'userMessage', content: [{ type: 'text', text: 'PRIVATE_INPUT' }] }
+  for (const options of [
+    { summary: () => [edit] },
+    { summary: () => [steer] },
+    { summary: (first) => [{ ...first, id: id() }] },
+    { summary: (first) => [first] },
+    { summary: () => [{ id: id(), type: 'agentMessage', phase: 'final_answer', text: 'PRIVATE_ANSWER' }] },
+    { summary: () => [{ id: id(), type: 'commandExecution', status: 'completed', exitCode: 1 }] },
+    { summary: () => [{ id: id(), type: 'dynamicToolCall', arguments: 'PRIVATE_ARGUMENTS' }] },
+    { events: () => [['item/started', { item: steer }]] },
+    { events: () => [['item/started', { item: toolMessage() }]] },
+    { events: () => [['item/completed', { item: steer }]] },
+    {
+      events: (first) => [
+        ['item/started', { item: first }],
+        ['item/completed', { item: { ...first, id: id() } }],
+      ],
+    },
+    { events: () => [['item/fileChange/patchUpdated', { itemId: edit.id, changes: edit.changes }]] },
+    { events: () => [['turn/diff/updated', { diff: 'PRIVATE_PATCH' }]] },
+    { events: () => [['item/completed', { item: { id: id(), type: 'contextCompaction' } }]] },
+  ]) {
+    const { act, target, calls, row, starts, p } = await interruptedRevision(t, {
+      ...options,
+      restartAtReview: true,
+    })
+    const before = calls.length
+    const preview = await act('reviewRecovery', target)
+    assert.equal(preview.eligible, false)
+    assert.equal(preview.reply, undefined)
+    assert.equal(row.attempts[0].recoveryConflict, true)
+    assert.equal(row.attempts[1].recovery.revision, undefined)
+    assert.equal(row.status, 'interrupted')
+    assert.equal(row.result, undefined)
+    assert.equal(calls.length, before)
+    assert.equal(starts.length, 2)
+    assert.doesNotMatch(JSON.stringify({ p, preview }), /PRIVATE_/)
+  }
+})
+
+test('repeated notifications for the original input and successful commands remain eligible', async (t) => {
+  const command = { id: id(), type: 'commandExecution', command: 'true', status: 'completed', exitCode: 0 }
+  const { act, target, starts, row } = await interruptedRevision(t, {
+    restartAtReview: true,
+    events: (first) => [
+      ['item/started', { item: first }],
+      ['item/completed', { item: first }],
+      ['item/completed', { turnId: 'another', item: { ...first, id: id() } }],
+      ['item/started', { item: { ...command, status: 'inProgress', exitCode: null } }],
+      ['item/completed', { item: command }],
+    ],
+    summary: () => [
+      { type: 'reasoning', id: id() },
+      { type: 'agentMessage', id: id(), phase: 'commentary', text: 'Checking' },
+      command,
+    ],
+  })
+  const preview = await act('reviewRecovery', target)
+  assert.ok(preview.eligible, preview.reason)
+  await act('recoverResult', { ...target, review: preview.review })
+  assert.equal(row.result, reply)
+  assert.equal(starts.length, 2)
 })
 
 test('recovery rechecks the current checkout and original observations after async reads', async (t) => {
