@@ -3,12 +3,13 @@ import { Avatar } from '../Avatar'
 import { TurnSettings } from '../TurnSettings'
 import { agentLabel, agentLabels } from '../agentLabel'
 import { unique } from '../records'
-import type { Project, Worker } from '../types'
+import { receiptThread } from './receiptThread'
+import type { Message, Project, Worker } from '../types'
 import { threadAccount } from './AccountSelect'
 import { usePanel } from './context'
 import './checkout-account.css'
 
-export function OpenWorker({ id, source }: { id: string; source?: string }) {
+export function OpenWorker({ id, source, message }: { id: string; source?: string; message?: Message }) {
   const { p, open } = usePanel()
   const w = unique(p.workers, id)
   if (!w) return null
@@ -17,7 +18,7 @@ export function OpenWorker({ id, source }: { id: string; source?: string }) {
     <button
       type="button"
       className="rd-identity"
-      onClick={() => open({ kind: 'thread', id, source })}
+      onClick={() => open(message ? receiptThread(p, id, message) : { kind: 'thread', id, source })}
       title={'Open ' + name}
     >
       <Avatar skin={w.skin} size={21} />

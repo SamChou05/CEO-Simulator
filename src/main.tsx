@@ -38,6 +38,7 @@ import {
   TriangleAlert,
 } from 'lucide-react'
 import { MissionFilter } from './missions/MissionFilter'
+import { mapMessage, type MapRequest } from './office/mapMessage'
 import { missionScope } from './missions/scope'
 import { Office } from './Office'
 import { turnAccounts } from './TurnSettings'
@@ -123,6 +124,7 @@ function App() {
   const privacy = useFeedPrivacy()
   const { prefs, update: setPrefs } = ui
   const [requested, setRequested] = useState<ViewFilters & { page: Page }>()
+  const [mapRequest, setMapRequest] = useState<MapRequest>()
   const [desk, setDesk] = useState<{ project: string; worker: string }>()
   const [missionIds, setMissionIds] = useState<Record<string, string>>({})
   const [searching, setSearching] = useState(false)
@@ -410,6 +412,7 @@ function App() {
   }
   const nav: Nav = (next, project) => {
     close()
+    setMapRequest(undefined)
     setDesk(undefined)
     setRequested(undefined)
     setPage(next)
@@ -552,10 +555,43 @@ function App() {
     const inspecting =
       index > 0 && (panel.kind === 'incoming' || panels[index - 1].kind === 'incoming' || panel.returnToMove)
     const dismiss = inspecting ? back : close
+    // Map navigation closes all panels. Never offer it over a hidden draft.
+    const foreground = depth === panels.length && (layer === 'panel' || layer === 'dock')
+    const message =
+      foreground &&
+      !index &&
+      panel.kind === 'message' &&
+      panel.id &&
+      unique(projects, contextual.id) === contextual
+        ? mapMessage(contextual, panel.id)
+        : undefined
+    const filter = message && missionScope(contextual, missionIds[contextual.id])
+    const clearMission = !!message && !!filter && !filter.messages.has(message.id)
     const detail = {
       // A late success should retire its own form without closing a newer one.
       retire: () => setPanels((stack) => stack.filter((entry) => entry.frameId !== panel.frameId)),
-      foreground: depth === panels.length && (layer === 'panel' || layer === 'dock'),
+      foreground,
+      mapLink: message?.from
+        ? {
+            clearMission,
+            open: () => {
+              const { id, from, to, at, kind } = message
+              if (!from) return
+              if (clearMission) setMissionIds((ids) => ({ ...ids, [contextual.id]: '' }))
+              nav('map', contextual)
+              setMapRequest({
+                project: contextual.id,
+                demo: !!contextual.demo,
+                frame: panel.frameId,
+                id,
+                from,
+                to,
+                at,
+                kind,
+              })
+            },
+          }
+        : undefined,
       p: contextual,
       activityHistory: panel.lookupEvent ? history[contextual.id] : undefined,
       // The panel stack shares a project. Replace it when following a
@@ -1045,8 +1081,13 @@ function App() {
               }
             >
               <TeamMap
+                request={mapRequest}
+                onRequestHandled={(found) => {
+                  setMapRequest(undefined)
+                  if (!found) notify('This connection is no longer available on the Map.')
+                }}
                 accounts={turnAccounts(s)}
-                key={JSON.stringify([p.id, scope?.mission.id])}
+                key={JSON.stringify([p.id, !!p.demo, scope?.mission.id])}
                 p={p}
                 open={go}
                 scope={scope}

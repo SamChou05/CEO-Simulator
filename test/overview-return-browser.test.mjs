@@ -36,6 +36,19 @@ test('Overview returns to the last project view even with the sidebar hidden', a
   page.setDefaultTimeout(4000)
   const south = project('south', 'South')
   const north = project('north', 'North')
+  for (const project of [north, south]) {
+    // Deliberately reuse both worker IDs across repositories.
+    project.workers.push({ id: 'peer', name: 'Rio', role: 'Test', skin: 2, chat: [] })
+    project.messages.push({
+      id: 'question',
+      from: 'agent',
+      to: 'peer',
+      at: Date.now(),
+      kind: 'question',
+      text: 'Confirm the ' + project.name + ' build?',
+      state: 'sent',
+    })
+  }
   const origin = 'https://relay.invalid/'
   await page.route('**/*', (route) => {
     const request = route.request()
@@ -97,6 +110,12 @@ test('Overview returns to the last project view even with the sidebar hidden', a
   }
   await publish([south, north])
   await at(north, 'Map')
+  const layer = (name) =>
+    page.getByRole('group', { name: 'Map layers' }).getByRole('button', { name, exact: true })
+  const edge = page.locator('.team-map-link')
+  await layer('Messages').click()
+  await edge.click()
+  await button('Clear selection').waitFor()
   await overview()
   // Three busy projects can have years of history. Opening Overview should use
   // only the snapshot, even when a selected event falls out of that window.
@@ -136,6 +155,25 @@ test('Overview returns to the last project view even with the sidebar hidden', a
   await back(north, 'Map').press('Enter')
   await at(north, 'Map')
 
+  assert.equal(await layer('Messages').getAttribute('aria-pressed'), 'true')
+  assert.equal(await edge.getAttribute('aria-pressed'), 'true')
+  await button('Clear selection').waitFor()
+  assert.doesNotMatch(await page.evaluate(() => JSON.stringify(sessionStorage)), /Confirm the North build/)
+  // A vanished link must stop filtering the map, even if it reappears later.
+  await publish([south, { ...north, messages: [] }])
+  await edge.waitFor({ state: 'detached' })
+  await publish([south, north])
+  assert.equal(await edge.getAttribute('aria-pressed'), 'false')
+  await button('Focus Luna').click()
+  await overview()
+  await publish([south, { ...north, workers: [{ ...north.workers[0], name: 'Sky' }, north.workers[1]] }])
+  await back(north, 'Map').click()
+  assert.equal(await button('Focus Sky').getAttribute('aria-pressed'), 'true')
+  await button('Clear selection').click()
+  await button('List').click()
+  await button('Map').click()
+  assert.equal(await button('Focus Sky').getAttribute('aria-pressed'), 'false')
+
   await page.evaluate(() => {
     const save = Storage.prototype.setItem
     Storage.prototype.setItem = function (key, data) {
@@ -157,6 +195,10 @@ test('Overview returns to the last project view even with the sidebar hidden', a
   await page.setViewportSize({ width: 320, height: 640 })
   await button('Open South office').tap()
   await at(south, 'Office')
+  await button('Map').click()
+  assert.equal(await layer('All').getAttribute('aria-pressed'), 'true')
+  assert.equal(await edge.getAttribute('aria-pressed'), 'false')
+  await button('Office').click()
   await overview()
   const long = {
     ...south,

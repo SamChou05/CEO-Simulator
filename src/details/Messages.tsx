@@ -407,14 +407,25 @@ export function MessageDetail({ m }: { m: Message }) {
         ) : (
           <Context.Provider value={m.noteSource || peer ? panel : display}>
             <div className="rd-inline rd-wrap">
-              {m.from ? <OpenWorker id={m.from} /> : <span className="rd-name">You</span>}
+              {m.from ? <OpenWorker id={m.from} message={m} /> : <span className="rd-name">You</span>}
               <ArrowRight size={15} />
               {m.noteSource && p.workers.filter((w) => w.id === m.to).length !== 1 ? (
                 <span>Recipient unavailable</span>
               ) : (
-                <OpenWorker id={m.to} />
+                <OpenWorker id={m.to} message={m} />
               )}
               {m.noteSource && <bdi className="rd-muted">{m.to}</bdi>}
+              {panel.mapLink && !respond && !preparing && !busy && !check.guarding && (
+                <button
+                  key={JSON.stringify([p.id, m.id, m.from, m.to, m.at, m.kind, panel.mapLink.clearMission])}
+                  type="button"
+                  className="rd-link"
+                  onClick={panel.mapLink.open}
+                >
+                  <Network size={14} aria-hidden />
+                  {panel.mapLink.clearMission ? 'Show on Map · All missions' : 'Show on Map'}
+                </button>
+              )}
             </div>
           </Context.Provider>
         )}
