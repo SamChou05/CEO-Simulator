@@ -1,0 +1,45 @@
+.reply-follow,
+.reply-follow [role='status'] {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 7px;
+}
+.reply-follow {
+  padding: 3px 16px;
+  background: var(--tint);
+  color: var(--active);
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+.reply-follow [role='status'] {
+  flex: 1;
+}
+.reply-follow bdi {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.reply-follow svg,
+.reply-follow strong,
+.reply-follow .reply-project-tag,
+.reply-follow button {
+  flex-shrink: 0;
+}
+.reply-follow .link {
+  min-height: 32px;
+  padding-inline: 5px;
+}
+@container workspace (max-width: 620px) {
+  .reply-follow {
+    padding: 7px 12px 3px;
+    flex-wrap: wrap;
+    row-gap: 1px;
+  }
+  .reply-follow [role='status'] {
+    flex-basis: 100%;
+  }
+  .reply-follow .icon-btn {
+    margin-left: auto;
+  }
+}

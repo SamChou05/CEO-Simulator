@@ -41,7 +41,7 @@ export function restorePeerTask(p, issue, question) {
 // reply in one transaction before either can release the asking thread.
 export function answerPeerQuestion(c, p, original, a, answer) {
   const asker = c.pick(p, original.worker)
-  writeQueue(c, p, a, (draft, log, onCommit) => {
+  const replyId = writeQueue(c, p, a, (draft, log, onCommit) => {
     const issue = draft.issues.find((i) => i.id === original.id)
     const question = draft.messages.find((m) => m.id === issue.message)
     check(
@@ -87,6 +87,8 @@ export function answerPeerQuestion(c, p, original, a, answer) {
     restorePeerTask(draft, issue, question)
     log(asker.id, 'decision', 'Resolved “' + short(issue.title) + '”', issue.id, answer)
     onCommit(() => p.messages.unshift(reply))
+    return reply.id
   })
   c.pump(p)
+  return replyId
 }

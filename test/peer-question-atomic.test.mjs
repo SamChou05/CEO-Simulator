@@ -519,6 +519,8 @@ for (const type of ['resolve', 'ack']) {
       assert.equal(reply.task, undefined)
       assert.equal(f.p.notes.length, type === 'resolve' ? 1 : 0)
       const receipt = f.p.calls['action:' + request.key]
+      assert.equal(result, reply.id)
+      assert.equal(receipt.result, reply.id)
       assert.doesNotMatch(JSON.stringify(receipt), /Which endpoint|Private follow-up|\/B/)
       // Recovery can add a separate issue for the specialist's newer turn.
       const answered = () => f.p.issues.find((i) => i.id === f.requests[0].id)

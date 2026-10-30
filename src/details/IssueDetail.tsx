@@ -255,6 +255,7 @@ function IssueBody({ i, scope, accepted, peer, keepLocal }: IssueProps) {
             ? 'Decision needed'
             : 'Review needed'
   function resolve(answer: string) {
+    if (!check.begin()) return
     run(
       'resolve',
       {
@@ -269,7 +270,7 @@ function IssueBody({ i, scope, accepted, peer, keepLocal }: IssueProps) {
       close,
     ).then(check.settled)
   }
-  const answerDisabled = busy || draft.pending || (!input && !draft.text.trim())
+  const answerDisabled = busy || draft.pending || check.pending || (!input && !draft.text.trim())
   return (
     <>
       <Head
@@ -331,7 +332,7 @@ function IssueBody({ i, scope, accepted, peer, keepLocal }: IssueProps) {
         </div>
         {permission && <PermissionOrigin issue={i} worker={agent} />}
         <h3 className="rd-title">{peer?.message.text ?? i.title}</h3>
-        {peer && !check.control && <p className="rd-muted">No linked answer was recorded.</p>}
+        {peer && !check.guarding && <p className="rd-muted">No linked answer was recorded.</p>}
         {paused && (
           <>
             <PausedMoveNotice inbox />
@@ -525,7 +526,7 @@ function IssueBody({ i, scope, accepted, peer, keepLocal }: IssueProps) {
             className="rd-stack"
             onSubmit={submit(() => {
               if (check.control) return
-              if (scope) void draft.send(check.settled)
+              if (scope) void draft.send(check)
               else resolve(input ? Object.values(answers).join(' · ') : draft.text.trim())
             })}
           >
@@ -589,7 +590,8 @@ function IssueBody({ i, scope, accepted, peer, keepLocal }: IssueProps) {
                 )}
               </label>
             )}
-            {peer && !check.control && !draft.pending && (
+            {check.progress}
+            {peer && !check.guarding && !draft.pending && (
               <SharedDecisionPreview peer={peer} answer={draft.text} />
             )}
             {check.control || (
@@ -603,7 +605,7 @@ function IssueBody({ i, scope, accepted, peer, keepLocal }: IssueProps) {
                     type="button"
                     className="rd-btn"
                     disabled={answerDisabled}
-                    onClick={() => void draft.send(check.settled, 'reply')}
+                    onClick={() => void draft.send(check, 'reply')}
                   >
                     Reply only
                   </button>

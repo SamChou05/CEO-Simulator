@@ -875,3 +875,120 @@ for (const escalated of [false, true]) {
     },
   )
 }
+
+test('one in-flight peer answer across reopened Inbox and receipt editors', async (t) => {
+  const state = snapshot()
+  const [p] = state.projects
+  const [issue] = p.issues
+  const version = 'a'.repeat(64)
+  issue.answerVersion = version
+  p.tasks[0].assignmentVersion = '1'.repeat(64)
+  const other = p.messages[0]
+  other.receivedAt = 8
+  p.issues.push({
+    ...issue,
+    id: 'other-issue',
+    message: other.id,
+    title: other.text,
+    at: 9,
+    answerVersion: 'f'.repeat(64),
+  })
+  const ui = await workspace(t, state)
+  if (!ui) return
+  const { page, publish } = ui
+  const requests = []
+  const gates = Array.from({ length: 4 }, () => Promise.withResolvers())
+  await page.route('**/api/action', async (route) => {
+    const index = requests.push(route.request().postDataJSON()) - 1
+    await gates[index]?.promise
+    if (index === 0) return route.fulfill({ status: 409, json: { error: 'Rejected answer' } })
+    if (index === 1) return route.abort()
+    return route.fulfill({ json: { result: 'saved-reply' } })
+  })
+  await page.route('**/api/state', (route) => route.fulfill({ json: state }))
+  await page
+    .locator('nav')
+    .getByRole('button', { name: /^Inbox/ })
+    .click()
+  const row = page.locator('.decision-row').filter({ hasText: issue.title })
+  const modal = page.getByRole('dialog')
+  const button = (name) => modal.getByRole('button', { name, exact: true })
+  const draft = modal.getByLabel(/Your decision/)
+  const pending = modal.getByText('Sending answer…')
+  const send = button('Send answer')
+  const reply = button('Reply only')
+  const check = button('Check saved answer')
+  const submit = (control) => Promise.all([page.waitForRequest('**/api/action'), control.press('Enter')])
+  async function reopen() {
+    await button('Close').click()
+    await row.press('Enter')
+    await pending.waitFor()
+    assert.ok(await send.isDisabled())
+    assert.ok(await reply.isDisabled())
+    assert.equal(await check.count(), 0)
+    await draft.evaluate((el) => el.form.requestSubmit())
+    await button('Review message').click()
+    await pending.waitFor()
+    assert.equal(await button('Answer question').count(), 0)
+    await button('Back').click()
+  }
+  await row.press('Enter')
+  await draft.fill('Initial answer')
+  await submit(send)
+  await button('Close').click()
+  await page.locator('.decision-row').filter({ hasText: other.text }).press('Enter')
+  assert.equal(await draft.inputValue(), '')
+  await draft.fill('Unrelated draft')
+  assert.ok(await send.isEnabled())
+  await reopen()
+  assert.equal(await draft.inputValue(), 'Initial answer')
+  await draft.fill('Newer edit')
+  gates[0].resolve()
+  await page.getByText('Rejected answer').waitFor()
+  assert.equal(await draft.inputValue(), 'Newer edit')
+  assert.ok(await reply.isEnabled())
+
+  await submit(reply)
+  await reopen()
+  gates[1].resolve()
+  await check.click()
+  await send.waitFor()
+  assert.equal(await draft.inputValue(), 'Newer edit')
+
+  await button('Review message').click()
+  await button('Answer question').click()
+  await modal.locator('textarea[name=result]').fill('From receipt')
+  await submit(button('Submit answer'))
+  await button('Back').click()
+  await reopen()
+  assert.equal(await draft.inputValue(), 'Newer edit')
+  gates[2].resolve()
+  await check.waitFor()
+  assert.match(await modal.innerText(), /Answer saved/)
+  assert.equal(await send.count(), 0)
+  assert.equal(await draft.inputValue(), 'Newer edit')
+  assert.deepEqual(
+    requests.map((r) => [r.type, r.id, r.expectedAnswerVersion, r.answer ?? r.result]),
+    [
+      ['resolve', issue.id, version, 'Initial answer'],
+      ['ack', issue.message, version, 'Newer edit'],
+      ['ack', issue.message, version, 'From receipt'],
+    ],
+  )
+  issue.answerVersion = 'b'.repeat(64)
+  await publish()
+  await send.waitFor()
+  assert.equal(await draft.inputValue(), '')
+  await draft.fill('Different version')
+  await submit(send)
+  issue.answerVersion = 'c'.repeat(64)
+  await publish()
+  await pending.waitFor({ state: 'detached' })
+  assert.equal(await draft.inputValue(), '')
+  await draft.fill('Replacement version')
+  assert.ok(await send.isEnabled())
+  await Promise.all([page.waitForResponse('**/api/state'), Promise.resolve().then(gates[3].resolve)])
+  assert.equal(await draft.inputValue(), 'Replacement version')
+  assert.ok(await send.isEnabled())
+  assert.equal(requests.length, 4)
+})

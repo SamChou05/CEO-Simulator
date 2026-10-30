@@ -47,7 +47,8 @@ import { unique } from '../records'
 import { workSignals } from '../overview/waits.mjs'
 import type { DecisionRef, Task, Worker } from '../types'
 import { gateAction, workGate } from '../attention/workGate.mjs'
-import { usePanel } from './context'
+import { ProjectName } from '../ProjectName'
+import { usePanel, useProjectTag } from './context'
 import { useReplyDismissal } from './ReplyDismissal'
 import { Rich, Head, Block, Missing } from './Panel'
 import { TaskInputs } from './TaskInputs'
@@ -127,6 +128,7 @@ function PinnedTask() {
 
 function TaskSession({ initialDecision }: { initialDecision?: DecisionRef }) {
   const { p, snapshot, panel, parentPanel, run, act, open, close, busy } = usePanel()
+  const tag = useProjectTag()
   const t = unique(p.tasks, panel.id)
   const parent = unique(p.tasks, t ? t.parent : panel.source)
   const [edit, setEdit] = useState<{ checkedStop?: string } | null>(
@@ -430,7 +432,7 @@ function TaskSession({ initialDecision }: { initialDecision?: DecisionRef }) {
       <Head
         icon={<ClipboardList size={18} />}
         title="Task details"
-        detail={p.demo ? 'Demo · ' + p.name : p.name}
+        detail={tag ? <ProjectName name={p.name} tag={tag} /> : p.demo ? 'Demo · ' + p.name : p.name}
         actions={
           <>
             {!repair && (

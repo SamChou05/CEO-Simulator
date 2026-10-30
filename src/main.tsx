@@ -5,6 +5,7 @@ import { codexStatus } from './codexStatus'
 import { unique } from './records'
 import { projectTags } from './projectLabels'
 import { useScheduledReviews, ReviewCount } from './missions/ScheduledInbox'
+import { ReplyFollowUp, useReplyFollowUp } from './ReplyFollowUp'
 import { StorageAlert } from './StorageAlert'
 import { SnapshotOrder } from './snapshotOrder.mjs'
 import { request } from './request'
@@ -204,6 +205,9 @@ function App() {
     (docked && 'dock') ||
     null
   const focus = useModalFocus(layer, current)
+  const follow = useReplyFollowUp(
+    layer === 'panel' && current?.kind === 'issue' && panels.length === 1 ? current.frameId : undefined,
+  )
   const first = useFirstAssignment(p, local && !layer, (id) => go({ kind: 'thread', id }))
   const threads = useRecentThreads(
     s && projects,
@@ -419,6 +423,7 @@ function App() {
     if (projectView?.collapsed) ui.view(id, { collapsed: false })
   }
   const nav: Nav = (next, project) => {
+    follow.clear()
     close()
     setMapRequest(undefined)
     setDesk(undefined)
@@ -585,6 +590,7 @@ function App() {
       foreground,
       activeMission:
         filteredRun && scope ? { name: filteredRun.name, participants: scope.participants } : undefined,
+      peerAnswered: follow.forProject(contextual),
       mapLink: message?.from
         ? {
             clearMission,
@@ -1056,6 +1062,16 @@ function App() {
               Resume queue
             </button>
           </div>
+        )}
+        {follow.target && (
+          <ReplyFollowUp
+            key={JSON.stringify([follow.target.project, follow.target.reply])}
+            target={follow.target}
+            projects={projects}
+            tags={tags}
+            go={go}
+            clear={follow.clear}
+          />
         )}
         {local && (
           <MissionFilter

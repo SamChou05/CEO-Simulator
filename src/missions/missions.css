@@ -68,6 +68,12 @@
 .ms-head {
   gap: 11px;
 }
+.ms-head .ms-project {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 0.3em;
+  white-space: nowrap;
+}
 .ms-head h2 {
   font-size: 16px;
 }
