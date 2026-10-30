@@ -10,7 +10,7 @@ import { workspaceBundle } from './helpers/workspace-bundle.mjs'
 const question = 'Which endpoint?'
 const answer = 'Use /me.'
 
-async function twinQuestions(t) {
+async function twinQuestions(t, withDependency) {
   const db = new Store(':memory:')
   t.after(() => db.close())
   for (const key of ['landing', 'west', 'east']) {
@@ -31,9 +31,11 @@ async function twinQuestions(t) {
     }))
     db.save(p)
   }
-  const turns = []
+  const turns = [],
+    rpc = []
   const client = Object.assign(new EventEmitter(), { online: true, signedIn: true })
   client.rpc = async (method, args) => {
+    rpc.push(method)
     if (method === 'turn/start') {
       turns.push(args.threadId)
       return { turn: { id: id() } }
@@ -50,7 +52,20 @@ async function twinQuestions(t) {
   const project = (key) => c.projects.find((p) => p.id === key)
   for (const p of [project('west'), project('east')]) {
     const [asker, expert] = p.workers
-    await c.action({ type: 'task', key: id(), project: p.id, worker: asker.id, title: 'Wire profile route' })
+    const work = { worker: asker.id, title: 'Wire profile route' }
+    if (withDependency) {
+      await c.action({
+        type: 'launchMission',
+        key: id(),
+        project: p.id,
+        missionId: 'ship',
+        goal: 'Release profile',
+        steps: [
+          { ...work, id: 'wire', deps: [] },
+          { id: 'verify', worker: 'backup', title: 'Verify profile route', deps: ['wire'] },
+        ],
+      })
+    } else await c.action({ type: 'task', key: id(), project: p.id, ...work })
     await flush()
     c.agent(p, asker, 'relay_send', { to: expert.id, kind: 'question', text: question })
     await flush()
@@ -71,7 +86,37 @@ async function twinQuestions(t) {
       expectedAnswerVersion: issue.answerVersion,
     }
   }
-  return { c, turns, project, ack }
+  return { c, turns, project, ack, rpc }
+}
+
+// Script a successful command only on the dependent thread. Each checkout
+// returns a distinct result even though both completion titles match.
+async function finishStages(c, p) {
+  for (const worker of ['asker', 'backup']) {
+    const w = p.workers.find((w) => w.id === worker)
+    const { turn } = w.run
+    const deliver = (item) =>
+      c.route({
+        method: 'item/completed',
+        params: { turnId: turn, threadId: w.codex, item: { id: id(), ...item } },
+      })
+    if (worker === 'backup')
+      deliver({
+        type: 'commandExecution',
+        command: 'npm test',
+        exitCode: 0,
+        status: 'completed',
+        aggregatedOutput: p.id + ' verification passed',
+      })
+    deliver({
+      type: 'agentMessage',
+      phase: 'final_answer',
+      text: worker === 'backup' ? 'Verified route' : 'Wired /me',
+    })
+    await c.finish(p, w, { id: turn, status: 'completed' })
+    await flush()
+  }
+  assert.ok(p.tasks.every((t) => t.status === 'completed'))
 }
 
 // Verify the distinguishing text actually fits inside the phone and any clipping parents.
@@ -104,7 +149,7 @@ for (const mode of ['Reply only', 'Send answer']) {
         return t.skip('Install Playwright Chromium')
       }
       t.after(() => browser.close())
-      const { c, turns, project, ack } = await twinQuestions(t)
+      const { c, turns, project, ack, rpc } = await twinQuestions(t, share)
       const expected = ack('east')
       if (share) {
         const [issue] = project('east').issues
@@ -114,6 +159,7 @@ for (const mode of ['Reply only', 'Send answer']) {
       const app = await workspaceBundle({ production: true, fonts: true })
       const page = await browser.newPage({ offline: true, viewport: { width: 390, height: 720 } })
       page.setDefaultTimeout(5000)
+      let commands
       const calls = [],
         errors = []
       page.on('pageerror', (e) => errors.push(e.message))
@@ -126,7 +172,9 @@ for (const mode of ['Reply only', 'Send answer']) {
         if (path === '/api/action') {
           const action = route.request().postDataJSON()
           calls.push(action)
-          return route.fulfill({ json: { result: await c.action(action) } })
+          const result = await c.action(action)
+          if (action.type === 'attemptCommands') commands = result.commands
+          return route.fulfill({ json: { result } })
         }
         errors.push(path)
         return route.abort()
@@ -154,7 +202,7 @@ for (const mode of ['Reply only', 'Send answer']) {
       await questions.first().waitFor()
       await page.evaluate(() => document.fonts.ready)
       for (const key of ['west', 'east'])
-        await tag(questions.filter({ hasText: key }).locator('.ov-qualified'), 'Atlas · ' + key)
+        await tag(questions.filter({ hasText: key }).locator('.ov-meta .ov-qualified'), 'Atlas · ' + key)
       await questions.filter({ hasText: 'east' }).press('Enter')
       await tag(dialog.locator('.rd-issue-project bdi:last-child'), '· east')
       await dialog.getByRole('textbox').fill(answer)
@@ -173,13 +221,14 @@ for (const mode of ['Reply only', 'Send answer']) {
       const [reply, original] = east.messages
       assert.equal(original.id, east.issues[0].message)
       assert.equal(original.state, 'acted')
-      assert.equal(original.task, east.tasks[0].id)
+      const requesting = east.tasks.find((t) => t.worker === 'asker')
+      assert.equal(original.task, requesting.id)
       assert.deepEqual([reply.from, reply.to, reply.text], ['expert', 'asker', answer])
       assert.equal(reply.createdByUser, true)
       assert.equal(reply.replyTo, original.id)
       assert.equal(reply.resume, original.task)
       assert.equal(reply.state, 'received')
-      assert.equal(reply.attempt, east.tasks[0].attempts.at(-1).id)
+      assert.equal(reply.attempt, requesting.attempts.at(-1).id)
       assert.equal(east.workers[0].chat.filter((row) => row.id === reply.id && row.role === 'peer').length, 1)
 
       // A second operator posts identical text in the other project. The newest match is wrong.
@@ -236,6 +285,50 @@ for (const mode of ['Reply only', 'Send answer']) {
         'east-asker',
         'west-asker',
       ])
+      if (share) {
+        await page.keyboard.press('Escape')
+        await page.keyboard.press('Escape')
+        await dialog.waitFor({ state: 'detached' })
+        await page.getByTitle('Show sidebar', { exact: true }).press('Enter')
+        await button(page.locator('nav'), 'Overview').press('Enter')
+        await finishStages(c, east)
+        await finishStages(c, project('west'))
+        assert.deepEqual(turns.slice(6), ['east-backup', 'west-backup'])
+        const before = rpc.length
+        await page.evaluate((s) => window.publish(s), c.snapshot())
+        const completions = page
+          .getByRole('region', { name: 'Review activity' })
+          .locator('.event-row')
+          .filter({ hasText: 'Completed “Verify profile route”' })
+        await completions.nth(1).waitFor()
+        const completion = completions.filter({ hasText: '· east' })
+        assert.match(await completion.innerText(), /QA · backup/)
+        assert.match(await completion.innerText(), /Release profile/)
+        await completion.press('Enter')
+        await receiptTag()
+        await dialog.locator('summary').filter({ hasText: 'Run history' }).press('Enter')
+        await button(dialog, 'View commands').press('Enter')
+        await dialog.locator('summary').filter({ hasText: 'npm test' }).press('Enter')
+        await dialog.getByText('east verification passed', { exact: true }).waitFor()
+        const task = east.tasks.find((t) => t.worker === 'backup')
+        assert.deepEqual(task.deps, [requesting.id])
+        assert.equal(task.attempts.length, 1)
+        assert.deepEqual(
+          calls.map((a) => a.type),
+          ['resolve', 'attemptCommands'],
+        )
+        const read = calls[1]
+        assert.equal(read.project, east.id)
+        assert.equal(read.task, task.id)
+        assert.equal(read.attempt, task.attempts[0].id)
+        assert.equal(read.turn, task.attempts[0].turn)
+        const saved = east.events.find((e) => e.commandReceipt?.task === task.id)
+        assert.equal(commands.length, 1)
+        assert.equal(commands[0].id, saved.id)
+        assert.equal(commands[0].ref, saved.ref)
+        assert.deepEqual(commands[0].commandReceipt, saved.commandReceipt)
+        assert.equal(rpc.length, before)
+      }
       assert.deepEqual(errors, [])
     },
   )

@@ -1066,6 +1066,7 @@ function App() {
         {follow.target && (
           <ReplyFollowUp
             key={JSON.stringify([follow.target.project, follow.target.reply])}
+            active={!layer}
             target={follow.target}
             projects={projects}
             tags={tags}

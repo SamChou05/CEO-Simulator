@@ -11,6 +11,8 @@ import {
 } from 'lucide-react'
 import { observation } from './office/observations'
 import { commandPreview } from './work/sidebarEvents'
+import type { activityLabels } from './work/activityLabels'
+import { ProjectName } from './ProjectName'
 import { Avatar } from './Avatar'
 import { by, destination, elapsed, label } from './model'
 import type { Log, Project } from './types'
@@ -52,17 +54,49 @@ export function FeedTime({ at }: { at: number }) {
   return <time title={new Date(at).toLocaleString()}>{elapsed(at)}</time>
 }
 
+export function fullEventRows(labels: ReturnType<typeof activityLabels>, go: Go) {
+  return ({ p, e }: { p: Project; e: Log }) => {
+    const project = labels.project(p)
+    return (
+      <EventRow
+        key={JSON.stringify([p.id, e.id])}
+        p={p}
+        e={e}
+        go={go}
+        full
+        projectName={
+          project?.tag ? (
+            <ProjectName name={project.name} tag={project.tag} />
+          ) : (
+            (project?.name ?? 'Project unavailable')
+          )
+        }
+        assignment={labels.assignment(p, e)}
+        workerName={labels.worker(p, e.worker)}
+      />
+    )
+  }
+}
+
+const readable = { whiteSpace: 'normal', overflowWrap: 'anywhere', maxWidth: '100%' } as const
+
 export function EventRow({
   p,
   e,
   go,
   full = false,
+  projectName,
+  workerName,
+  assignment,
   hideDetails = false,
 }: {
   p: Project
   e: Log
   go: Go
   full?: boolean
+  projectName?: React.ReactNode
+  workerName?: string
+  assignment?: string
   hideDetails?: boolean
 }) {
   if (hideDetails) {
@@ -81,12 +115,13 @@ export function EventRow({
     <button className="event-row" onClick={() => go(destination(p, e), p)}>
       <Face p={p} id={e.worker} size={25} />
       <div>
-        <div className="inline">
-          <strong>{label(p, e.worker)}</strong>
-          {full && <small>{p.name}</small>}
+        <div className="inline" style={full ? { flexWrap: 'wrap', rowGap: 2 } : undefined}>
+          <strong style={full ? readable : undefined}>{workerName ?? label(p, e.worker)}</strong>
+          {full && <small style={readable}>{projectName ?? p.name}</small>}
           <time title={new Date(e.at).toLocaleString()}>{elapsed(e.at)}</time>
         </div>
         <span>{e.text}</span>
+        {assignment && <small style={readable}>{assignment}</small>}
         {e.detail && (
           <code title={e.detail}>{!full && e.kind === 'command' ? commandPreview(e.detail) : e.detail}</code>
         )}

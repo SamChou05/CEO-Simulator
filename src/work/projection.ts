@@ -1,4 +1,5 @@
 import { humanMessage } from '../../server/message-source.mjs'
+import type { activityLabels } from './activityLabels'
 import { peerLabels } from '../peerLabels'
 import { workGate, gateAction } from '../attention/workGate.mjs'
 import { isPermission } from '../attention/signals.mjs'
@@ -195,6 +196,7 @@ export function activityRows(
   projects: Project[],
   { query, filter, matchesAgent }: Filters,
   history: Record<string, Log[]>,
+  labels?: ReturnType<typeof activityLabels>,
 ) {
   const matches = matchQuery(query)
   const kinds = activityKinds(filter)
@@ -203,7 +205,13 @@ export function activityRows(
     // History replaces a duplicate ID in place. Equal timestamps preserve
     // the supplied project order, then insertion order within each project.
     const events = new Map<string, Log>()
-    for (const e of p.events) events.set(e.id, e)
+    const recent = new Set<string>()
+    const historicalStarts = new Map<string, string>()
+    const ambiguous = new Set<string>()
+    for (const e of p.events) {
+      events.set(e.id, e)
+      recent.add(e.id)
+    }
     for (const e of history[p.id] ?? []) {
       // A damaged row must not hide the rest of the project. Keep the raw
       // history for lookup validation, including conflicting IDs.
@@ -218,13 +226,51 @@ export function activityRows(
       // A cached lookup must not replace a live receipt with a legacy
       // shortcut to the current brief, or displace another kind of event.
       const current = events.get(e.id)
+      // Outside the live window neither copy can settle a disputed start.
+      // Exclude only ambiguous links, without changing raw receipt history.
+      if (!recent.has(e.id)) {
+        if (current && (current.startedAttempt || e.startedAttempt)) ambiguous.add(e.id)
+        if (e.kind === 'task' && e.startedAttempt) {
+          const previous = historicalStarts.get(e.startedAttempt)
+          if (previous) {
+            ambiguous.add(previous)
+            ambiguous.add(e.id)
+          }
+          historicalStarts.set(e.startedAttempt, e.id)
+        }
+      }
       if (current && (current.kind === 'lookup' || e.kind === 'lookup')) continue
+      // A stale history row must not redirect a live assignment to a
+      // different mission, nor turn an unrelated event into a task link.
+      if (
+        current &&
+        (current.kind === 'task' || e.kind === 'task') &&
+        (current.ref || e.ref) &&
+        (current.kind !== e.kind ||
+          current.ref !== e.ref ||
+          current.worker !== e.worker ||
+          current.startedAttempt !== e.startedAttempt ||
+          (current.startedAttempt && current.at !== e.at))
+      )
+        continue
       events.set(e.id, e)
     }
     for (const e of events.values()) {
+      if (ambiguous.has(e.id)) continue
       if (kinds && !kinds.includes(e.kind)) continue
       if (!matchesAgent(p, e.worker)) continue
-      if (query && !matches(label(p, e.worker), e.kind, e.text, e.detail)) continue
+      if (
+        query &&
+        !matches(
+          labels?.worker(p, e.worker) ?? label(p, e.worker),
+          e.kind,
+          e.text,
+          e.detail,
+          labels?.project(p)?.display,
+          labels?.assignment(p, e),
+        )
+      )
+        continue
       rows.push({ p, e })
     }
   }

@@ -57,7 +57,7 @@ function project(id, version) {
   return p
 }
 
-test('Overview keeps a same-name project identifiable through peer review and the saved receipt', async (t) => {
+async function overview(t, immediate = false) {
   let browser
   try {
     browser = await chromium.launch()
@@ -82,6 +82,7 @@ test('Overview keeps a same-name project identifiable through peer review and th
     if (path === '/relay.svg') return route.fulfill({ status: 204 })
     if (path === '/api/action') {
       posts.push(req.postDataJSON())
+      if (immediate) recordReply(east, posts[0].result)
       return route.fulfill({ json: { result: 'reply' } })
     }
     if (path === '/api/state') return route.fulfill({ json: state })
@@ -107,6 +108,45 @@ test('Overview keeps a same-name project identifiable through peer review and th
   const dialog = page.getByRole('dialog')
   const submit = dialog.getByRole('button', { name: 'Reply only', exact: true })
   const fits = (el) => el.scrollWidth <= el.clientWidth + 1
+  return { page, state, east, west, errors, posts, publish, needs, row, dialog, submit, fits }
+}
+
+function recordReply(east, result) {
+  const [issue] = east.issues
+  issue.closed = result
+  issue.peerReply = { id: 'reply', decision: null }
+  delete issue.answerVersion
+  Object.assign(east.messages[0], { state: 'acted', actedByUser: true, result, actedAt: 6 })
+  east.messages.unshift({
+    id: 'reply',
+    kind: 'message',
+    replyTo: 'question',
+    from: 'expert',
+    to: 'asker',
+    text: result,
+    resume: 'task',
+    at: 6,
+    state: 'sent',
+    createdByUser: true,
+  })
+  return issue
+}
+
+async function openByKeyboard(page, follow, dialog) {
+  const view = follow.getByRole('button', { name: 'View reply', exact: true })
+  assert.equal(await view.getAttribute('aria-keyshortcuts'), 'Alt+J')
+  await page.keyboard.press('Alt+j')
+  await dialog.getByText('· east0001', { exact: true }).first().waitFor()
+  await dialog.getByRole('button', { name: 'View original question' }).waitFor()
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'detached' })
+  assert.ok(await view.evaluate((el) => document.activeElement === el))
+}
+
+test('Overview keeps a same-name project identifiable through peer review and the saved receipt', async (t) => {
+  const ui = await overview(t)
+  if (!ui) return
+  const { page, state, east, west, errors, posts, publish, needs, row, dialog, submit, fits } = ui
   await row('west0002').waitFor()
   assert.doesNotMatch(await needs.innerText(), /private/)
   assert.ok(await needs.evaluate(fits))
@@ -147,30 +187,34 @@ test('Overview keeps a same-name project identifiable through peer review and th
   const follow = page.getByRole('region', { name: 'Last peer reply' })
   // The successful POST identifies the reply. Wait for matching durable evidence.
   assert.equal(await follow.count(), 0)
-  const [issue] = east.issues
-  issue.closed = result
-  issue.peerReply = { id: 'reply', decision: null }
-  delete issue.answerVersion
-  Object.assign(east.messages[0], { state: 'acted', actedByUser: true, result, actedAt: 6 })
-  east.messages.unshift({
-    id: 'reply',
-    kind: 'message',
-    replyTo: 'question',
-    from: 'expert',
-    to: 'asker',
-    text: result,
-    resume: 'task',
-    at: 6,
-    state: 'sent',
-    createdByUser: true,
-  })
+  await row('west0002').focus()
+  // A key held before verification must not become a fresh activation.
+  await page.keyboard.down('Alt')
+  await page.keyboard.down('j')
+  const issue = recordReply(east, result)
   await publish()
   await row('east0001').waitFor({ state: 'detached' })
   await row('west0002').waitFor()
   await follow.getByText('· east0001').waitFor()
+  await page.keyboard.down('j')
+  await page.keyboard.up('j')
+  await page.keyboard.up('Alt')
+  assert.equal(await dialog.count(), 0)
   assert.ok(await follow.evaluate(fits))
   assert.match(await follow.innerText(), /Reply · Sent/)
+  assert.ok(await row('west0002').evaluate((el) => el === document.activeElement))
   const [reply] = east.messages
+  const asker = east.workers.find((w) => w.id === reply.to)
+  asker.queuePaused = true
+  east.tasks[0].status = 'queued'
+  await publish()
+  await follow.getByText('Reply · Queue paused').waitFor()
+  assert.ok(await follow.evaluate(fits))
+  for (const label of ['API', '· east0001', '→ Sam · asker']) {
+    assert.ok(await follow.getByText(label, { exact: true }).evaluate(fits), label)
+  }
+  assert.ok(await row('west0002').evaluate((el) => el === document.activeElement))
+  await openByKeyboard(page, follow, dialog)
   for (const override of [
     { messages: [...east.messages, { ...reply }] },
     { issues: [{ ...issue, peerReply: { id: 'other', decision: null } }] },
@@ -188,6 +232,8 @@ test('Overview keeps a same-name project identifiable through peer review and th
   await follow.waitFor({ state: 'detached' })
   await publish()
   assert.equal(await follow.count(), 0)
+  await page.keyboard.press('Alt+j')
+  assert.equal(await dialog.count(), 0)
   await page.keyboard.press('Control+k')
   await page.getByRole('combobox', { name: 'Search workspace' }).fill('east endpoint')
   await page.getByRole('option').filter({ hasText: 'Resolved' }).click()
@@ -195,6 +241,28 @@ test('Overview keeps a same-name project identifiable through peer review and th
   assert.match(await dialog.innerText(), /API\s+· east0001/)
   assert.doesNotMatch(await dialog.innerText(), /west0002|private/)
   assert.ok(await dialog.evaluate(fits))
+  assert.equal(posts.length, 1)
+  assert.deepEqual(errors, [])
+})
+
+test('immediately verified reply shortcut respects newer panels and drafts', async (t) => {
+  const ui = await overview(t, true)
+  if (!ui) return
+  const { page, row, dialog, submit, posts, errors } = ui
+  await row('east0001').press('Enter')
+  await dialog.getByRole('textbox').fill('Use east')
+  await submit.press('Enter')
+  await dialog.waitFor({ state: 'detached' })
+  const follow = page.getByRole('region', { name: 'Last peer reply' })
+  await follow.waitFor()
+  await openByKeyboard(page, follow, dialog)
+  await row('west0002').press('Enter')
+  const draft = dialog.getByRole('textbox')
+  await draft.fill('West answer in progress')
+  await submit.focus()
+  await page.keyboard.press('Alt+j')
+  assert.ok(await submit.evaluate((el) => el === document.activeElement))
+  assert.equal(await draft.inputValue(), 'West answer in progress')
   assert.equal(posts.length, 1)
   assert.deepEqual(errors, [])
 })

@@ -1,7 +1,8 @@
 import { agentLabels } from './agentLabel'
+import { projectTags } from './projectLabels'
 import { ProjectName } from './ProjectName'
 import { ScheduledInbox, type ScheduledReview } from './missions/ScheduledInbox'
-import { lazy, Suspense, useState, useLayoutEffect, useRef } from 'react'
+import { lazy, Suspense, useMemo, useState, useLayoutEffect, useRef } from 'react'
 import { arrange, type WorkspacePrefs, type ViewFilters } from './preferences'
 import { RunPicker } from './missions/RunPicker'
 import { runSelection, type RunRef } from './missions/runSelection'
@@ -16,6 +17,7 @@ import {
 } from './work/projection'
 import { otherTaskReview, taskContext, type TaskContext } from './work/tasks'
 import { projectFilter } from './work/ProjectFilter'
+import { activityLabels } from './work/activityLabels'
 import { ActivityResults } from './work/ActivityResults'
 import { agentFilter } from './AgentFilter'
 import { SavedViews } from './SavedViews'
@@ -58,7 +60,7 @@ import type { useFeedPrivacy } from './work/useFeedPrivacy'
 import './work/feed.css'
 import { PanelBoundary } from './PanelBoundary'
 import { proposalSearch } from './proposalSearch'
-import { peerAssignments } from './work/peerAssignments'
+import { assignmentLabels } from './work/assignmentLabels'
 import { peerQuestion } from './work/peerQuestion'
 import { decisionRecord } from './work/decisionRecord'
 import { matchWorkerGoal, WorkerGoalMatch } from './WorkerGoalMatch'
@@ -738,6 +740,11 @@ export function Work({
   const filterable = page === 'list' || page === 'overview' ? [] : projects
   const project = projectFilter(filterable, ui.prefs.projectViews, selection, chooseProject, projectMenu)
   const { unavailable } = project
+  // Typing and paging change the view, not the project snapshot.
+  const activity = useMemo(
+    () => (page === 'activity' ? activityLabels(projects, projectTags(projects)) : undefined),
+    [page, projects],
+  )
   // Share the full project roster (including archived names) with Messages.
   // Keep ambiguous records in the row data so receipt checks still see them.
   const peers = messageRosters(project.set)
@@ -815,10 +822,10 @@ export function Work({
     if (page === 'inbox') {
       const guidance = guidanceCueFor(filter === 'Resolved' ? [] : set)
       const proposals = new Map(set.map((p) => [p, proposalSearch(p, query)]))
-      const labels = new Map<Project, ReturnType<typeof peerAssignments>>()
+      const labels = new Map<Project, ReturnType<typeof assignmentLabels>>()
       const assignment = (p: Project, id?: string) => {
         if (!id) return
-        if (!labels.has(p)) labels.set(p, peerAssignments(p))
+        if (!labels.has(p)) labels.set(p, assignmentLabels(p))
         return labels.get(p)!(id)
       }
       return inboxRows(set, filter === 'Resolved')
@@ -949,9 +956,18 @@ export function Work({
         />
       ))
     }
-    const rows = activityRows(set, projection, history)
+    if (!activity) return []
+    const rows = activityRows(set, projection, history, activity)
     return rows.length
-      ? [<ActivityResults key="activity" scope={JSON.stringify(filters)} rows={rows} go={go} />]
+      ? [
+          <ActivityResults
+            labels={activity}
+            key="activity"
+            scope={JSON.stringify(filters)}
+            rows={rows}
+            go={go}
+          />,
+        ]
       : []
   }
   function empty() {

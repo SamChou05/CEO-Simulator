@@ -42,11 +42,13 @@ import { TaskCorrespondence } from './TaskCorrespondence'
 import { useTaskDraft } from '../useTaskDraft'
 import { delegatedWait } from '../attention/delegatedWait.mjs'
 import { by as byId } from '../model'
+import { startedRuns } from '../work/startedRuns'
 import { attemptReceipts } from '../deferredAttachments'
 import { unique } from '../records'
 import { workSignals } from '../overview/waits.mjs'
 import type { DecisionRef, Task, Worker } from '../types'
 import { gateAction, workGate } from '../attention/workGate.mjs'
+import { AssignmentIdentity } from './AssignmentIdentity'
 import { ProjectName } from '../ProjectName'
 import { usePanel, useProjectTag } from './context'
 import { useReplyDismissal } from './ReplyDismissal'
@@ -151,13 +153,20 @@ function TaskSession({ initialDecision }: { initialDecision?: DecisionRef }) {
   const history = useRef<HTMLDivElement>(null)
   // A linked report opens its original run once, even after reassignment.
   // Never jump to the latest attempt when a historical reference goes stale.
+  const start = panel.startedEvent
   const report =
-    panel.tab === 'attempt' && panel.source ? attemptReceipts(p).confirmed(panel.source) : undefined
+    panel.tab !== 'attempt' || !panel.source
+      ? undefined
+      : !start
+        ? attemptReceipts(p).confirmed(panel.source)
+        : start.project === p.id && snapshot && unique(snapshot.projects, p.id) === p && panel.expectedRun
+          ? startedRuns(p)({ ...start, ref: panel.id, worker: panel.worker, startedAttempt: panel.source })
+          : undefined
   const reportTarget =
     report &&
     report.task === t &&
     report.attempt.worker === panel.worker &&
-    report.attempt.status === 'completed' &&
+    (start || report.attempt.status === 'completed') &&
     (panel.expectedRun === undefined ||
       (panel.expectedRun.turn === report.attempt.turn &&
         panel.expectedRun.accountId === accountId(report.attempt)))
@@ -165,7 +174,11 @@ function TaskSession({ initialDecision }: { initialDecision?: DecisionRef }) {
       : undefined
   const openedReport = useRef(false)
   useLayoutEffect(() => {
-    if (openedReport.current || !reportTarget) return
+    if (!reportTarget) {
+      openedReport.current = false
+      return
+    }
+    if (openedReport.current) return
     openedReport.current = true
     const item = history.current?.querySelector<HTMLElement>(
       '[data-attempt="' + CSS.escape(reportTarget) + '"]',
@@ -325,6 +338,17 @@ function TaskSession({ initialDecision }: { initialDecision?: DecisionRef }) {
       </>
     )
   }
+  if (start && !reportTarget)
+    return (
+      <>
+        <Head icon={<ClipboardList size={18} />} title="Task details" detail={p.name} />
+        <div className="rd-body">
+          <p role="alert" className="rd-warn">
+            The linked attempt is unavailable.
+          </p>
+        </div>
+      </>
+    )
   if (!t) return <Missing />
 
   const gate = workGate(p, t)
@@ -462,6 +486,7 @@ function TaskSession({ initialDecision }: { initialDecision?: DecisionRef }) {
           <Status task={t} />
         </div>
         <h3 className="rd-title">{t.title}</h3>
+        <AssignmentIdentity task={t} />
         {paused && <PausedMoveNotice unavailable={!canReassign || checking || stopHeld} />}
         {effortHold && <EffortHold reason={effortHold} />}
         {owner?.queuePaused && (t.status === 'queued' || t.status === 'waiting') && (
@@ -653,7 +678,7 @@ function TaskSession({ initialDecision }: { initialDecision?: DecisionRef }) {
         <TaskPath task={t} highlighted={action ? gate?.issue.id : undefined} />
         {t.result && (
           <div className="rd-box">
-            <span className="rd-name">Result</span>
+            <span className="rd-name">{start ? 'Current task result' : 'Result'}</span>
             <Rich text={t.result} />
             {receipt && (
               <button
@@ -686,7 +711,14 @@ function TaskSession({ initialDecision }: { initialDecision?: DecisionRef }) {
         )}
         {!!t.attempts?.length && (
           <div ref={history} key={panel.expectedRun && !reportTarget ? 'unavailable' : 'history'}>
-            <AttemptHistory p={p} open={open} attempts={t.attempts} commandTask={t.id} moving={moving} />
+            <AttemptHistory
+              p={p}
+              open={open}
+              attempts={t.attempts}
+              commandTask={t.id}
+              moving={moving}
+              linkedStart={start && reportTarget}
+            />
           </div>
         )}
         {!p.demo && <GoalUsage key={JSON.stringify([p.id, t.id])} taskId={t.id} />}

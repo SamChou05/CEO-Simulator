@@ -1,3 +1,4 @@
+import { startedRuns } from './work/startedRuns'
 import type { Issue, Project, Status, Worker, Task, Panel, Log } from './types'
 import { isPermission } from './attention/signals.mjs'
 export const statuses: Record<Status, string> = {
@@ -49,6 +50,7 @@ export function elapsed(at: number) {
         ? Math.floor(s / 3600) + 'h'
         : Math.floor(s / 86400) + 'd'
 }
+
 export function destination(p: Project, e: Log): Panel {
   const id = e.ref
   if (e.kind === 'lookup') {
@@ -58,6 +60,16 @@ export function destination(p: Project, e: Log): Panel {
     return {
       kind: 'brief',
       lookupEvent: { project: e.lookup?.project, id: e.id, at: e.at, worker: e.worker },
+    }
+  }
+  if (e.kind === 'task' && e.startedAttempt !== undefined && id) {
+    const run = startedRuns(p)(e)
+    return {
+      kind: 'task',
+      id,
+      tab: 'attempt',
+      startedEvent: { project: p.id, id: e.id, at: e.at },
+      ...(run && { source: run.attempt.id, worker: run.attempt.worker, expectedRun: run.expectedRun }),
     }
   }
   if (e.kind === 'mission' && id) return { kind: 'missions', id }
