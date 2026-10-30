@@ -61,7 +61,7 @@ From **Overview**, use **Back to** in the header to return to the last project a
 
 From **Messages**, open a peer receipt and choose **Show on Map** to focus that exact exchange, even in a long history. **Show on Map · All missions** clears the current project’s mission filter when it would hide the exchange. The shortcut stays hidden while you answer, prepare a handoff or inspect a receipt inside another panel.
 
-On a message receipt, select the sender or recipient to open their side of the exchange. The sender’s thread shows the outgoing message. The recipient’s thread can jump to the recorded delivery once it arrives. If Relay cannot locate a unique entry, it opens the conversation without highlighting one.
+On a message receipt, select the sender or recipient to open their side of the exchange. Press Escape to return to the receipt. The sender’s thread shows the outgoing message. The recipient’s thread can jump to the recorded delivery once it arrives. If Relay cannot locate a unique entry, it opens the conversation without highlighting one.
 
 - **All** shows each agent’s assignment and status. Select a card to trace its connections, review a blocker or draft a message. The chat icon opens the thread directly. Press Escape to clear the selection.
 - **Work** shows active delegation from lead to worker and dependencies from prerequisite to dependent. In Orbit, Bolt’s session API blocks Pip’s tests. Select their connection to find the question holding them up.
@@ -70,7 +70,7 @@ On a message receipt, select the sender or recipient to open their side of the e
 
 When a saved project has workers with the same name, look for the ID beside each name on the Map and in the conversation header. When the usual suffixes match, Map cards show a distinguishing tag. Open the thread to see the longer ID. You can also search **Messages** by the displayed name and ID. Selecting a worker still opens that worker’s own thread and account.
 
-Use the mission filter to focus on one run. On narrow screens, select a worker or open the connections panel below the map. When labels would overlap, the panel still lists every connection.
+Use the mission filter to focus on one run. Office, Map and List remember it for each project when you reload this tab. **Clear mission filter** shows all work again. A new standalone task stays outside the mission. Check **Assign to** before sending, since the list includes agents outside the filter. On narrow screens, select a worker or open the connections panel below the map. When labels would overlap, the panel still lists every connection.
 
 ## Work in a repository
 

@@ -503,6 +503,7 @@ export type Action = (type: string, data?: Record<string, unknown>) => Promise<a
 export type DetailProps = {
   refreshSnapshot?: (accept: (snapshot: Snapshot) => boolean) => Promise<boolean>
   activityHistory?: Log[]
+  activeMission?: { name: string; participants: ReadonlySet<string> }
   mapLink?: { open: () => void; clearMission: boolean }
   openNoteLink?: (projectId: string, kind: 'brief' | 'message', id: string) => void
   openProjectTask?: (projectId: string, taskId: string) => void

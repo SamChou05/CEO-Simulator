@@ -7,7 +7,9 @@ export type Selection = { worker?: string; pair?: string }
 type Visit = Selection & { layer: Layer; expanded: boolean }
 
 export function mapVisitKey(p: Project, scope?: MissionScope) {
-  return 'relay:map:v1:' + JSON.stringify([p.id, !!p.demo, scope?.mission.id])
+  // Keep existing unfiltered visits, but never restore a pair from a different launch.
+  const run = scope ? [scope.mission.id, scope.mission.at] : [null]
+  return 'relay:map:v1:' + JSON.stringify([p.id, !!p.demo, ...run])
 }
 
 export function readMapVisit(key: string): Visit {
