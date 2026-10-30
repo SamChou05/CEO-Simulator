@@ -58,6 +58,7 @@ import type { useFeedPrivacy } from './work/useFeedPrivacy'
 import './work/feed.css'
 import { PanelBoundary } from './PanelBoundary'
 import { proposalSearch } from './proposalSearch'
+import { peerAssignments } from './work/peerAssignments'
 import { peerQuestion } from './work/peerQuestion'
 import { decisionRecord } from './work/decisionRecord'
 import { matchWorkerGoal, WorkerGoalMatch } from './WorkerGoalMatch'
@@ -736,7 +737,17 @@ export function Work({
   const projectMenu = useRef<HTMLSelectElement>(null)
   const filterable = page === 'list' || page === 'overview' ? [] : projects
   const project = projectFilter(filterable, ui.prefs.projectViews, selection, chooseProject, projectMenu)
-  const { set, unavailable } = project
+  const { unavailable } = project
+  // Share the full project roster (including archived names) with Messages.
+  // Keep ambiguous records in the row data so receipt checks still see them.
+  const peers = messageRosters(project.set)
+  const set =
+    page === 'messages'
+      ? project.set
+      : project.set.map((p) => ({
+          ...p,
+          workers: p.workers.map((w) => peers.find(p, w.id) ?? w),
+        }))
   const canFilterRuns = page === 'tasks' || page === 'messages'
   const [runs, setRuns] = useState<RunRef[]>([])
   const selectedRuns = canFilterRuns ? runSelection(projects, runs) : undefined
@@ -761,8 +772,7 @@ export function Work({
   useLayoutEffect(() => {
     if (requested?.page === page) apply(requested)
   }, [requested, page])
-  const peers = page === 'messages' ? messageRosters(set) : undefined
-  const { matches: matchesAgent, control: agentPicker } = agentFilter(peers?.choices ?? set, agent, setAgent)
+  const { matches: matchesAgent, control: agentPicker } = agentFilter(peers.choices, agent, setAgent)
   const matches = matchQuery(query)
   const options =
     page === 'inbox'
@@ -805,6 +815,12 @@ export function Work({
     if (page === 'inbox') {
       const guidance = guidanceCueFor(filter === 'Resolved' ? [] : set)
       const proposals = new Map(set.map((p) => [p, proposalSearch(p, query)]))
+      const labels = new Map<Project, ReturnType<typeof peerAssignments>>()
+      const assignment = (p: Project, id?: string) => {
+        if (!id) return
+        if (!labels.has(p)) labels.set(p, peerAssignments(p))
+        return labels.get(p)!(id)
+      }
       return inboxRows(set, filter === 'Resolved')
         .filter(({ project, issue }) => matchesAgent(project, issue.worker))
         .map(({ project: p, issue: i, impact }) => ({
@@ -816,12 +832,13 @@ export function Work({
           peer: peerQuestion(p, i),
           cue: guidance(p, i),
         }))
-        .filter(({ i, p, plan, record, peer }) =>
+        .map((row) => ({ ...row, work: assignment(row.p, row.peer?.task?.id) }))
+        .filter(({ i, p, plan, record, peer, work }) =>
           peer
-            ? matches(i.title, p.name, i.kind, peer.author, peer.to, peer.task?.title)
+            ? matches(i.title, p.name, i.kind, peer.author, peer.to, work?.label, work?.mission)
             : matches(i.title, record.source, p.name, label(p, i.worker), plan?.source),
         )
-        .map(({ i, p, plan, impact, record, cue, peer }) => (
+        .map(({ i, p, plan, impact, record, cue, peer, work }) => (
           <button
             key={JSON.stringify([p.id, i.id])}
             className="record decision-row"
@@ -851,7 +868,8 @@ export function Work({
                   <span style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
                     <bdi>{peer.author}</bdi> asked <bdi>{peer.to}</bdi>
                   </span>
-                  {peer.task && <small title={peer.task.title}>Task · {peer.task.title}</small>}
+                  {work?.mission && <small title={work.mission}>Mission · {work.mission}</small>}
+                  {work && <small title={work.label}>Task · {work.label}</small>}
                 </>
               ) : (
                 <span title={plan?.context || record.context}>

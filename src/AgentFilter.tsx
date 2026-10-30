@@ -24,6 +24,8 @@ export function agentFilter(projects: Project[], value: Selection, change: (valu
   const control = (
     <select
       aria-label="Filter by agent"
+      title={selected?.label}
+      style={selected ? { maxWidth: 'min(100%, 18rem)' } : undefined}
       value={selected ? key(selected) : value.agent ? 'missing' : ''}
       onChange={(e) => {
         const row = choices.find((w) => key(w) === e.target.value)
