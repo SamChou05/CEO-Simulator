@@ -3,6 +3,7 @@ export type Status =
 export type TurnSettings = { model?: string; effort?: string }
 export type WorkerGoal = import('../server/worker-goals.mjs').WorkerGoal
 export type Worker = {
+  parentThread?: string
   imported?: boolean
   specialistFor?: { task: string; proposal: string; stage: string }
   accountId?: string
@@ -147,7 +148,7 @@ export type Attempt = {
   concurrent?: boolean
   reason?: string
   moveCommit?: { attempt: string; revision: string; base: string; branch: string }
-  verified?: { task: string; revision: string }[]
+  verified?: { task: string; revision: string; integratedRevision?: string }[]
   inputReports?: { id: string; task: string; worker: string; attempt: string; truncated: boolean }[]
   delegatedReports?: { task: string; worker: string; attempt: string }[]
 }
@@ -177,7 +178,41 @@ export type ResultSource = {
 export type Delegation =
   | { mode: 'project' | 'existing' | 'off'; limit?: number }
   | { mode: 'shortlist'; recipients: string[]; limit?: number }
+export type SubagentRoute = {
+  key: string
+  provider: 'gemini' | 'claude' | 'codex'
+  account: string
+  model: string
+  label: string
+  effort?: string
+}
+export type SubagentAccount = Pick<SubagentRoute, 'provider' | 'account'> & {
+  state: string
+  choices: SubagentRoute[]
+}
 export type Task = {
+  subagentGrant?: { worker: string; version: string; routes: SubagentRoute[] }
+  subagents?: (SubagentRoute & {
+    id: string
+    name: string
+    goal: string
+    role: string
+    expected: string
+    context: string
+    status: string
+    result?: string
+  })[]
+  trackedRepair?: string
+  claudePatch?: { base: { branch: string; revision: string }; paths: string[]; account: string }
+  ciRepair?: { issue: string; name: string; fingerprint: string; revision: string; branch: string }
+  reviewedText?: { issue: string; attempt: string; fromAccount: string; toAccount: string }
+  mission?: string
+  completionUpdate?:
+    | { mode: 'off' }
+    | ({ mode: 'once' } & Pick<
+        CompletionRule,
+        'id' | 'from' | 'to' | 'fromAccount' | 'toAccount' | 'note' | 'defer' | 'includeResult'
+      >)
   resumeQueueVersion?: string
   pendingReplyVersion?: string
   resultBrief?: ResultBrief
@@ -219,6 +254,7 @@ export type Task = {
   review?: boolean
 }
 export type Issue = {
+  claudeChange?: { cwd: string; branch: string; revision: string; attempt: string; paths: string[] }
   peerReply?: { id: string; decision: string | null }
   other?: string
   answerVersion?: string
@@ -255,16 +291,45 @@ export type Issue = {
   closed?: string
   result?: string
   reviewChanges?: DecisionRef[]
+  /** Final checks on this review only. Starting checks belong to the task. */
+  checkRuns?: import('./checks/types').CheckRun[]
   revisionReceipt?: {
     at: number
     expected: string
     attempt?: string
     turn?: string
   }
+  secondOpinion?: {
+    id: string
+    account: string
+    attempt: string
+    status: 'running' | 'completed' | 'cancelled' | 'interrupted'
+    question?: string
+    text?: string
+  }
+  ci?: {
+    id: string
+    state: 'watching' | 'repairing' | 'expired' | 'stopped' | 'review' | 'held' | 'passed'
+    owner: string
+    number: number
+    task?: string
+    expires: number
+  }
+  delivery?: {
+    repo: string
+    number: number
+    head: string
+    base: string
+    revision: string
+    state: 'published' | 'merged'
+    at: number
+    mergeCommit?: string
+  }
   acceptance?: {
     at: number
     attempt?: string
     revision?: string
+    finalCheck?: string
     decisions: {
       id: string
       pinnedRevision: number
@@ -282,6 +347,14 @@ export type Issue = {
   message?: string
 }
 export type Message = {
+  /** Snapshot-only approval for a still-deferred automatic update. */
+  separateDeliveryVersion?: string
+  /** When the user changed this update to a dedicated turn. */
+  separateDeliveryAt?: number
+  oneTime?: boolean
+  completionRule?: string
+  fromAccount?: string
+  toAccount?: string
   missionQuestion?: string
   noteSource?: {
     project: string
@@ -346,6 +419,15 @@ export type Note = {
   sources?: { worker: string; issue: string; source: string }[]
 }
 export type Log = {
+  /** The task and sender remain in ref and worker. No report or rule note is copied here. */
+  completionSkip?: {
+    rule: string
+    origin: string
+    to: string
+    fromAccount: string
+    toAccount: string
+    reason: 'archive' | 'recipient' | 'account-changed' | 'accounts' | 'queue-full' | 'queue'
+  }
   lookupOwner?: { task: string; attempt: string; turn: string; accountId: string }
   lookup?: {
     project: string
@@ -368,7 +450,44 @@ export type Log = {
   ref?: string
   detail?: string
 }
+export type CompletionRule = {
+  id: string
+  fromAccount: string
+  toAccount: string
+  /** The first saved version identifies this connection's receipts across edits. */
+  origin?: string
+  titleContains?: string
+  paused?: boolean
+  from: string
+  to: string
+  defer: boolean
+  includeResult: boolean
+  note: string
+}
+export type CompletionRuleCreate = Pick<
+  CompletionRule,
+  'from' | 'to' | 'note' | 'includeResult' | 'defer'
+> & {
+  endpoints: string[][]
+  expectedRule: null
+  titleContains?: string | null
+}
 export type Project = {
+  trackedRepairs?: {
+    id: string
+    repo: string
+    number: number
+    oid: string
+    event: string
+    count: number
+    owner: string
+    profile: string
+    account: string
+    cwd: string
+    branch: string
+    task?: string
+  }[]
+  completionRules?: CompletionRule[]
   /** Last agent granted a slot under the workspace limit, for live queue previews. */
   dispatchAfter?: string
   /** Local to the browser when its update stream is interrupted. */
@@ -413,6 +532,7 @@ export type WorkspaceCapacity = {
   connecting: number
 }
 export type Account = {
+  defaultHomeChanged?: boolean
   accountChanged?: boolean
   loginReview?: string
   id: string
@@ -424,6 +544,10 @@ export type Account = {
   defaultModel?: string
 }
 export type Snapshot = {
+  deskRevision?: number
+  subagentAccounts?: SubagentAccount[]
+  antigravity?: { account: string; binding: string }
+  defaultHomeChanged?: boolean
   loginReviewError?: string
   accountChanged?: boolean
   loginReview?: string
@@ -436,7 +560,26 @@ export type Snapshot = {
   defaultModel?: string
   projects: Project[]
 }
+export type FirstLaunch = {
+  id: string
+  pair: import('./pairPlan').PairPlan
+  request: string
+  status: 'sending' | 'retry'
+}
+
 export type Panel = {
+  parentThread?: string
+  pairPlan?: import('./pairPlan').PairPlan
+  fromBlankComposer?: true
+  connectionReview?: string
+  split?: { left: string; right: string; address: string }
+  rolePreset?: import('./teams/presets.mjs').Preset
+  presetPreview?: import('./teams/quickPresets').PresetPreview
+  messageDraft?: { text: string; command: string; key?: string; ruleAddress?: string }
+  ruleSuggestion?: Pick<CompletionRule, 'note' | 'defer' | 'includeResult' | 'titleContains'>
+  taskTemplate?: { id: string; name: string }
+  taskRule?: { title: string; cwd?: string; version: string | null }
+  returnToRule?: boolean
   lookupEvent?: Pick<Log, 'id' | 'at' | 'worker'> & { project: string }
   decisionPin?: DecisionRef & { project: string }
   compareMove?: { project: string; worker: string; owner: string; assignment: string; revision: number }
@@ -457,7 +600,10 @@ export type Panel = {
   focusComposer?: boolean
   proposal?: { task: string; id: string }
   previewCheck?: { key: string; current: () => boolean; created: (id: string) => void }
+  claudeProfile?: string
   terminalCheckout?: { root: string; cwd: string }
+  filePin?: import('./files/quickPins').QuickPin
+  replyPath?: { target: string; address: string; receipt?: { id: string; identity: string } }
   terminalLocation?: {
     target: string
     branch: string
@@ -485,12 +631,27 @@ export type Panel = {
   expectedRun?: { turn: string; accountId: string }
   expectedParentAttempt?: string
   tab?: string
+  layoutPrompt?: { text: string }
+  focusStarter?: { name: import('./workspaceLayoutsStore').Starter }
   target?: string
   task?: string
   file?: string
   contextDraft?: string
   evidenceKind?: TaskEvidence['kind']
   replySource?: import('../server/evidence.mjs').ReplySource
+  replyReview?: { sender: string; at: number; attempts: Map<string, string> }
+  firstDraft?: {
+    cwd: string
+    title: string
+    expected: string
+    review: boolean
+    attempts: Map<string, string>
+    plans: Map<string, string>
+    retry?: string
+    markLaunch: (pending?: FirstLaunch) => void
+    current: () => boolean
+    created: () => void
+  }
   reviewDraft?: {
     title: string
     context: string
@@ -502,11 +663,22 @@ export type Panel = {
 }
 export type Action = (type: string, data?: Record<string, unknown>) => Promise<any>
 export type DetailProps = {
+  chatView?: { main: boolean; toggle: () => void; sidebar?: () => void; navigate: (id: string) => void }
+  splitPane?: boolean
+  splitReceipts?: ReadonlySet<Message>
+  dockFiles?: () => void
+  filesDocked?: boolean
+  returnToFilesDock?: () => void
+  openTeamMap?: () => void
   refreshSnapshot?: (accept: (snapshot: Snapshot) => boolean) => Promise<boolean>
   activityHistory?: Log[]
   activeMission?: { name: string; participants: ReadonlySet<string> }
   peerAnswered?: (issue: Issue, reply: string, mode: 'reply' | 'decision') => void
-  mapLink?: { open: () => void; clearMission: boolean }
+  mapLink?: { open: (view?: 'sequence') => void; clearMission: boolean }
+  taskMapLink?: { key: string; open: () => void; clearMission: boolean; follow: boolean }
+  missionMapLink?: (
+    mission: import('./missions/plan').Mission,
+  ) => { key: string; open: () => void } | undefined
   openNoteLink?: (projectId: string, kind: 'brief' | 'message', id: string) => void
   openProjectTask?: (projectId: string, taskId: string) => void
   retire?: () => void
