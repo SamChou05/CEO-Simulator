@@ -1,3 +1,4 @@
+import { workspaceLink } from './helpers/workspace-nav.mjs'
 // Uses dist by default. Pass --dev to run with Vite. No model calls are allowed.
 import { chromium } from 'playwright'
 import { execFileSync } from 'node:child_process'
@@ -175,7 +176,7 @@ async function preferencesAndDrafts() {
     (await projectState()).workers[1].instructions,
     'Check the existing tests before changing them.',
   )
-  assert.equal(await agents.first().textContent(), 'Lead')
+  assert.equal(await agents.first().locator('.tree-topic span').textContent(), 'Lead')
   await sage.hover()
   await button('Options for agent Sage').click()
   await page.getByRole('menuitem', { name: 'Pin agent' }).click()
@@ -404,7 +405,7 @@ try {
   await idle()
   assert.equal((await state()).projects[0].messages[0].state, 'acted')
   assert.equal((await state()).projects[0].messages[0].task, (await state()).projects[0].tasks[2].id)
-  await button('Messages').click()
+  await (await workspaceLink(page, 'Messages')).click()
   await button('Handoffs').click()
   await page.getByText('The contract is ready.').waitFor()
   await demoComposer()
@@ -412,6 +413,7 @@ try {
   await modal.getByPlaceholder('~/Projects/my-app').fill(repo)
   await press('Open repository')
   await idle()
+  await page.locator('.first-toolbar').getByRole('button', { name: 'More actions' }).click()
   await page.locator('.empty-office').getByRole('button', { name: 'Add agent', exact: true }).click()
   await modal.getByLabel('Agent name').fill('Lead')
   await modal.getByLabel('Role or purpose').fill('Engineering')
@@ -429,20 +431,20 @@ try {
   await press('Assign task')
   await idle()
   await button('List').click()
-  await page.getByText('Plan migration', { exact: true }).waitFor()
+  await page.locator('main').getByText('Plan migration', { exact: true }).waitFor()
   const project = (await state()).projects[1]
   assert.equal(project.workerLimit, 3)
   assert.equal(project.tasks[0].status, 'queued')
   assert.equal(project.tasks[0].review, true)
   assert.match(project.tasks[0].context, /relay_delegate/)
   await relay.restart(page)
-  await page.getByText('Plan migration', { exact: true }).waitFor()
+  await page.locator('main').getByText('Plan migration', { exact: true }).waitFor()
   assert.equal((await state()).projects[1].tasks[0].id, project.tasks[0].id)
   await button('Overview').click()
   await page.getByText('Since your last review').waitFor()
   await page.setViewportSize({ width: 390, height: 844 })
   await page.reload()
-  await page.getByText('Plan migration', { exact: true }).waitFor()
+  await page.locator('main').getByText('Plan migration', { exact: true }).waitFor()
   await page.getByTitle('Show sidebar').click()
   await button('Tasks').click()
   await page.locator('.task-item').click()

@@ -131,6 +131,8 @@ async function mobile() {
   await press('Shift+Tab')
   await focused(button('Codex offline'))
   await press('Tab')
+  await focused(button('Switch workspace'))
+  await press('Tab')
   await focused(button('Hide sidebar'))
   await page.locator('.agent-main').filter({ hasText: 'Nova' }).press('Enter')
   assert.equal(await dialog('Thread with Nova').getAttribute('aria-modal'), 'true')
