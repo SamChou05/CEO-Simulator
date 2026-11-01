@@ -3,7 +3,7 @@ import { UserRound } from 'lucide-react'
 import { unique, uniqueById } from '../records'
 import { accountLabels } from '../work/threadAccount'
 import { confirmedNext, turnAccounts } from '../TurnSettings'
-import type { Account, Worker } from '../types'
+import type { Worker } from '../types'
 import type { Scope } from './context'
 
 // Existing threads can belong to a provider that the creation picker

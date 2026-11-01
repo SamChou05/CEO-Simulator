@@ -30,6 +30,12 @@ export function primaryDirectory(env = process.env) {
   return directory(env.CODEX_HOME || join(env.HOME || homedir(), '.codex'), true)
 }
 
+// A canonical folder has the same identity whether configured as Default
+// or as a named profile. Keep the actual path inside the transport.
+export function homeId(home) {
+  return 'codex_' + createHash('sha256').update(home).digest('hex').slice(0, 24)
+}
+
 export function configuredAccounts(env = process.env) {
   const raw = env.RELAY_CODEX_ACCOUNTS
   if (raw === undefined) return []
@@ -61,7 +67,7 @@ export function configuredAccounts(env = process.env) {
       invalid('Each name and home must be unique, including the default account.')
     names.add(name.toLowerCase())
     homes.add(key)
-    const id = 'codex_' + createHash('sha256').update(home).digest('hex').slice(0, 24)
+    const id = homeId(home)
     return { id, name, home }
   })
 }

@@ -136,6 +136,7 @@ createInterface({input:process.stdin}).on('line',line=>{
       symlinkSync(homes[1].home,initial)
       await assert.rejects(clients[0].refreshAccount(),/home changed/)
       await assert.rejects(clients[0].rpc('turn/start',{}),/home changed/)
+      await assert.rejects(clients[0].rpc('turn/steer',{}),/home changed/)
       const stoppedDefault=once(clients[0].proc,'exit')
       clients[0].close()
       await stoppedDefault

@@ -65,11 +65,20 @@ function fixture(t, pooled = false) {
     else process.env.CODEX_BIN = previous
     rmSync(root, { recursive: true, force: true })
   })
-  return async () => {
+  return async (moved = false) => {
     await stop()
     db = new Store(join(root, 'db'))
     if (!db.load().length) db.save(makeProject('Fixture', '/fixture', 'main'))
-    entries = accounts.map((name) => ({ id: name, name, client: new Codex({ home: join(root, name) }) }))
+    const alternate = join(root, 'moved')
+    if (moved) {
+      mkdirSync(alternate, { recursive: true })
+      writeFileSync(join(alternate, 'mode'), 'original')
+    }
+    entries = accounts.map((name) => ({
+      id: name,
+      name,
+      client: new Codex({ home: moved && name === 'default' ? alternate : join(root, name) }),
+    }))
     client = pooled ? new CodexPool(entries) : entries[0].client
     const c = new Coordinator(db, client)
     const status = () => (pooled ? c.snapshot().accounts.find((a) => a.id === accountId) : c.snapshot())
@@ -84,6 +93,47 @@ function fixture(t, pooled = false) {
     return { db, c, status, review, mode, reads, reconnect }
   }
 }
+
+test('migrating an older workspace and moving Default both preserve a separate login hold through a failed release', async (t) => {
+  const boot = fixture(t)
+  const first = await boot()
+  first.mode('different')
+  await assert.rejects(first.reconnect(), /different login/)
+  assert.ok(first.db.hasLoginHold('default'))
+  first.mode('original')
+  // Simulate a database from before Relay remembered the Default folder.
+  first.db.db.exec('DROP TABLE codex_default_home')
+  const migrated = await boot()
+  const original = migrated.db.defaultHome()
+  assert.match(original, /^codex_[a-f0-9]{24}$/)
+  assert.ok(migrated.status().loginReview)
+  assert.equal(migrated.status().defaultHomeChanged, undefined)
+  const moved = await boot(true)
+  assert.equal(moved.status().defaultHomeChanged, true)
+  assert.equal(moved.status().online, false)
+  assert.ok(!JSON.stringify(moved.status()).includes(original))
+  moved.db.db.exec(
+    "CREATE TRIGGER fail BEFORE DELETE ON codex_login_holds BEGIN SELECT RAISE(ABORT,'private'); END",
+  )
+  const action = moved.review()
+  await assert.rejects(moved.c.action(action), /clear the Codex login hold/)
+  assert.equal(moved.db.defaultHome(), original)
+  assert.equal(moved.db.hasLoginHold('default'), true)
+  assert.equal(moved.status().online, false)
+  assert.equal(moved.status().loginReview, action.expectedLoginReview)
+  assert.equal(moved.status().defaultHomeChanged, true)
+  assert.doesNotMatch(JSON.stringify(moved.status()), /private|@fixture|relay-review-/)
+  moved.db.db.exec('DROP TRIGGER fail')
+  const restored = await boot()
+  assert.equal(restored.status().defaultHomeChanged, undefined)
+  assert.equal(restored.status().online, false)
+  assert.ok(restored.status().loginReview)
+  await assert.rejects(restored.c.action(action), /no longer current/)
+  await restored.c.action(restored.review())
+  assert.equal(restored.status().signedIn, true)
+  assert.equal(restored.db.defaultHome(), original)
+  assert.equal(restored.db.hasLoginHold('default'), false)
+})
 
 test('a different login leaves only a profile marker across restarts; confirmation is scoped and replay safe', async (t) => {
   const boot = fixture(t, true)

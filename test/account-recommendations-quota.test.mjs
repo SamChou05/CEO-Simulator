@@ -12,7 +12,7 @@ const {
     resolveDir: fileURLToPath(new URL('..', import.meta.url)),
     contents: `
     export * from './src/usage/quotaObservation'
-    export {accountAdvice} from './src/missions/compareAccounts'
+    export {accountAdvice,draftAccountAdvice} from './src/missions/compareAccounts'
   `,
   },
   bundle: true,
@@ -20,7 +20,7 @@ const {
   format: 'esm',
   minify: true,
 })
-const { pruneQuota, observeQuota, observedQuota, accountAdvice } = await import(
+const { pruneQuota, observeQuota, observedQuota, accountAdvice, draftAccountAdvice } = await import(
   'data:text/javascript;base64,' + Buffer.from(bundle.contents).toString('base64')
 )
 
@@ -189,4 +189,44 @@ test('a replacement provider with the same ID and name never inherits Codex quot
   const result = await readQuota(pool, {}, { type: 'readQuota', accountId: original.id })
   assert.deepEqual(result, { status: 'unavailable' })
   assert.equal(calls, 0)
+})
+
+test('role draft advice excludes exhausted, expired, changed, incompatible or unapproved profiles', async () => {
+  const profile = (id) => ({ ...candidate(id), name: id, provider: 'codex' })
+  const primary = profile('default'),
+    work = profile('worker'),
+    other = profile('unapproved')
+  const accounts = [primary, work, other]
+  const p = {
+    id: 'p',
+    workers: [],
+    model: 'A',
+    effort: 'medium',
+    accountRecommendations: {
+      order: [primary, work].map(({ id, name }) => ({ id, name })),
+      rolePreferences: { worker: work.id },
+    },
+  }
+  const draft = { accountId: 'default' }
+  const advice = (now = Date.now()) => draftAccountAdvice(p, draft, { projects: [p], accounts }, now)
+  assert.equal(advice().first.id, work.id)
+  await read(work, { codex: bucket(100) })
+  assert.equal(advice().first.id, 'default')
+  await read(work, { codex: bucket(4) })
+  assert.equal(advice().first.id, work.id)
+  assert.equal(advice(Date.now() + 301000).first.id, 'default')
+  work.accountChanged = true
+  primary.provider = 'claude'
+  assert.equal(advice().first, undefined)
+  primary.provider = 'codex'
+  work.accountChanged = false
+  accounts.push({ ...work })
+  assert.equal(advice().first.id, 'default')
+  accounts.pop()
+  work.models[0].efforts = ['low']
+  assert.equal(advice().first.id, 'default')
+  work.models[0].efforts = ['medium']
+  work.name = 'renamed'
+  assert.equal(advice().first.id, 'default')
+  assert.deepEqual(draft, { accountId: 'default' })
 })

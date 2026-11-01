@@ -153,8 +153,18 @@ test('a restart hold requires explicit review of the exact Codex profile in Conn
   await button('Reconnect').waitFor()
   assert.equal(await review('Default').count(), 0)
   state.loginReview = 'opaque-single'
+  state.defaultHomeChanged = true
   await publish()
+  await panel.getByText(/Restore the original CODEX_HOME/).waitFor()
+  await panel.getByText(/Confirming will use the new folder/).waitFor()
   await review('Default').press('Enter')
+  await check.press('Space')
+  // Do not carry consent between a folder change and an ordinary sign-in hold.
+  delete state.defaultHomeChanged
+  await publish()
+  await submit.waitFor({ state: 'detached' })
+  await review('Default').press('Enter')
+  assert.ok(!(await check.isChecked()))
   await check.press('Space')
   await Promise.all([page.waitForResponse('**/api/state'), button('Reconnect').press('Enter')])
   await submit.waitFor({ state: 'detached' })

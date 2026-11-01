@@ -16,6 +16,7 @@ function provider(model, effort) {
     accountDefault: model,
     models: [{ id: model, efforts: [effort], defaultEffort: effort }],
     answers,
+    send: ({ id, error }) => answers.set(id, { success: !error }),
     sent: (method) => calls.filter((x) => x.method === method).map((x) => x.params),
     answer: (key, result) => answers.set(key, result),
     async rpc(method, params) {
@@ -47,10 +48,10 @@ function connect(db) {
     await flush()
     return result
   }
-  return { p, act, primary, studio, spare, pool }
+  return { c, p, act, primary, studio, spare, pool }
 }
 
-async function fixture(t) {
+async function fixture(t, configure = () => ({})) {
   const db = new Store(':memory:')
   t.after(() => db.close())
   const seed = makeProject('Delegation', temporaryRepository(t), 'main')
@@ -59,7 +60,7 @@ async function fixture(t) {
   const f = connect(db)
   const lead = await f.act('worker', { name: 'Lead', role: 'Plan', lead: true, accountId: 'studio' })
   const reviewer = await f.act('worker', { name: 'Reviewer', role: 'Test' })
-  const parent = await f.act('task', { worker: lead, title: 'Coordinate the API release' })
+  const parent = await f.act('task', { worker: lead, title: 'Coordinate the API release', ...configure(f) })
   const [{ threadId }] = f.studio.sent('turn/start')
   const turnId = f.p.workers[0].run.turn
   async function delegate(args, callId = id()) {
@@ -70,6 +71,8 @@ async function fixture(t) {
       params: { threadId, turnId, tool: 'relay_delegate', arguments: args, callId },
     })
     await flush()
+    for (let i = 0; i < 50 && !f.studio.answers.has(key); i++)
+      await new Promise((done) => setTimeout(done, 5))
     return f.studio.answers.get(key)
   }
   return { ...f, db, delegate, parent, reviewer }
@@ -140,4 +143,120 @@ test('delegation tools cannot select a third account or replace an existing bind
   assert.equal(studio.sent('thread/start').length, 1)
   assert.deepEqual(primary.sent('thread/start'), [])
   assert.deepEqual(spare.sent('thread/start'), [])
+})
+
+test('a selected route creates a Codex worker with the approved account and model, only for a new name', async (t) => {
+  let route
+  const { p, delegate, spare, primary, studio } = await fixture(t, ({ c }) => {
+    route = c.snapshot().subagentAccounts.find((a) => a.account === 'spare').choices[0].key
+    return { subagentKeys: [route] }
+  })
+  assert.ok(JSON.stringify(studio.sent('turn/start')).includes(route))
+  assert.equal((await delegate({ ...review, route })).success, false)
+  assert.equal((await delegate({ ...build, route: 'unknown' })).success, false)
+  assert.equal((await delegate({ ...build, route })).success, true)
+  assert.equal(p.workers.at(-1).accountId, 'spare')
+  assert.equal(spare.sent('turn/start')[0].model, 'Spare')
+  assert.equal(primary.sent('turn/start').length, 0)
+})
+
+function google(c) {
+  c.subagents.google.push({
+    profile: { accountId: 'studio-google' },
+    state: 'Ready',
+    models: [{ id: 'gemini-helium', name: 'Helium', efforts: ['low', 'high'] }],
+  })
+  return c.snapshot().subagentAccounts.at(-1).choices
+}
+
+test('one approved Google call counts against the lead limit, replays once, and cannot select another level', async (t) => {
+  let low,
+    high,
+    answers = 0
+  const { p, delegate, db, c, parent } = await fixture(t, ({ c }) => {
+    ;[low, high] = google(c)
+    return { subagentKeys: [low.key], delegation: { mode: 'project', limit: 1 } }
+  })
+  c.subagents.answer = async (route, prompt, job, confirm) => {
+    confirm()
+    answers++
+    assert.equal(route.model, low.model)
+    assert.equal(route.effort, 'low')
+    assert.equal(prompt.includes('Coordinate the API release'), false)
+    return 'Checked.'
+  }
+  const args = { ...build, route: low.key }
+  for (const bad of [
+    { route: high.key },
+    { files: 'app.ts' },
+    { context: 'token="sensitive-example-value"' },
+    { accountId: 'default' },
+  ])
+    assert.equal((await delegate({ ...args, ...bad })).success, false)
+  const key = id()
+  const result = await delegate(args, key)
+  assert.equal(result.success, true)
+  assert.equal(JSON.parse(result.contentItems[0].text).answer, 'Checked.')
+  assert.deepEqual(await delegate(args, key), result)
+  assert.equal((await delegate({ ...args, to: 'Second' })).success, false)
+  assert.equal((await delegate(review)).success, false)
+  assert.equal(answers, 1)
+  assert.equal(p.usage.roots['task:' + parent].total, 2)
+  assert.equal(db.load()[0].tasks[0].subagents[0].result, 'Checked.')
+  const cold = connect(db)
+  google(cold.c)
+  assert.deepEqual(cold.c.subagents.routes(cold.p.workers[0], cold.p.tasks[0]), [])
+})
+
+test('no external selection by default and no bypass of a lifetime ceiling, stop or changed model', async (t) => {
+  for (const mode of ['unapproved', 'ceiling', 'removed', 'stop', 'stale']) {
+    let route
+    const { p, delegate, c } = await fixture(t, ({ c }) => {
+      route = google(c)[0].key
+      if (mode === 'unapproved') return {}
+      return { subagentKeys: [route], ...(mode === 'ceiling' && { turnCeiling: 1 }) }
+    })
+    let calls = 0
+    c.subagents.answer = async () => {
+      calls++
+      return 'unexpected'
+    }
+    if (mode === 'removed') c.subagents.google[0].models = []
+    if (mode === 'stop') p.workers[0].run.stop = true
+    if (mode === 'stale') p.tasks[0].title = 'Different brief'
+    assert.equal((await delegate({ ...build, route })).success, false, mode)
+    assert.equal(calls, 0)
+  }
+})
+
+test('a running text call uses a workspace slot, survives duplicate requests and interrupts on cold start', async (t) => {
+  let route
+  const { c, p, delegate, db } = await fixture(t, ({ c }) => {
+    route = google(c)[0]
+    return { subagentKeys: [route.key] }
+  })
+  let calls = 0
+  const gate = Promise.withResolvers()
+  c.subagents.answer = async (_route, _prompt, _job, confirm) => {
+    confirm()
+    calls++
+    return gate.promise
+  }
+  const key = id()
+  const run = delegate({ ...build, route: route.key }, key)
+  await flush()
+  assert.equal(c.snapshot().workspaceCapacity.occupied, 2)
+  const retry = delegate({ ...build, route: route.key }, key)
+  const copy = new Store(':memory:')
+  t.after(() => copy.close())
+  copy.save(db.load()[0])
+  const cold = connect(copy)
+  assert.equal(cold.p.tasks[0].subagents[0].status, 'interrupted')
+  gate.resolve('Approval received')
+  const [first, second] = await Promise.all([run, retry])
+  assert.equal(first.success, true)
+  assert.deepEqual(first, second)
+  assert.equal(calls, 1)
+  assert.equal(c.snapshot().workspaceCapacity.occupied, 1)
+  assert.equal(p.tasks[0].subagents.length, 1)
 })
