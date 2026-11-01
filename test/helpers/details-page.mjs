@@ -27,7 +27,10 @@ export async function detailsPage(t) {
         const root=createRoot(document.querySelector('.modal'))
         window.events=[]
         const open=panel=>window.events.push(panel)
-        const act=async(type,data)=>window.events.push({type,data})
+        const act=async(type,data)=>{
+          const count=window.events.push({type,data})
+          return window.responses?.[type] ?? count
+        }
         window.show=([p,panel,snapshot])=>flushSync(()=>root.render(
           <Details p={p} panel={panel} snapshot={snapshot} open={open} act={act} close={()=>{}}/>
         ))

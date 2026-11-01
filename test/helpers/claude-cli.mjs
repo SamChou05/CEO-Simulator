@@ -18,7 +18,22 @@ async function fake() {
   const args = process.argv.slice(2)
   const mode = fs.readFileSync(home + '/mode', 'utf8')
   const log = (row) => console.log(JSON.stringify(row))
-  if (args[0] === '--version') return console.log('2.1.251 (Claude Code)')
+  const bare = mode.startsWith('bare')
+  const version = bare ? '2.1.286' : '2.1.251'
+  if (args[0] === '--version') {
+    if (process.env.ANTHROPIC_API_KEY) process.exit(3)
+    return console.log(version + ' (Claude Code)')
+  }
+  if (
+    bare &&
+    (!args.includes('--bare') ||
+      args.includes('--safe-mode') ||
+      process.env.ANTHROPIC_API_KEY !== 'sk-ant-api-fixture' ||
+      process.env.CODEX_HOME ||
+      process.env.RELAY_CLAUDE_ACCOUNTS ||
+      process.env.RELAY_DB)
+  )
+    process.exit(4)
   if (args.join(' ') === 'auth status') {
     if (mode === 'out') process.exitCode = 1
     return log({
@@ -42,7 +57,8 @@ async function fake() {
     subtype: 'init',
     cwd,
     session_id,
-    claude_code_version: '2.1.251',
+    claude_code_version: version,
+    ...(bare && { apiKeySource: mode === 'bare-wrong' ? 'other' : 'ANTHROPIC_API_KEY' }),
     permissionMode: 'default',
     tools: [],
     mcp_servers: [],
@@ -57,7 +73,20 @@ async function fake() {
     is_error: false,
     num_turns: 1,
     stop_reason: 'end_turn',
-    result: 'Answer to ' + text,
+    ...(mode === 'bare-code' && {
+      usage: {
+        input_tokens: 21,
+        output_tokens: 7,
+        cache_read_input_tokens: 5,
+        cache_creation_input_tokens: 2,
+      },
+    }),
+    result:
+      mode === 'bare-key'
+        ? process.env.ANTHROPIC_API_KEY
+        : mode === 'bare-code'
+          ? fs.readFileSync(home + '/proposal', 'utf8')
+          : 'Answer to ' + text,
     permission_denials: [],
   })
 }
