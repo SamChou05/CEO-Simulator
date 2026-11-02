@@ -1,0 +1,32 @@
+.rd .rd-code-proposal {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.rd .rd-code-proposal summary {
+  color: var(--rd-accent);
+  cursor: pointer;
+  font-weight: 560;
+}
+.rd .rd-code-proposal[open] > summary {
+  margin-bottom: 10px;
+}
+.rd .rd-code-proposal pre {
+  margin: 4px 0 8px;
+  white-space: pre-wrap;
+  overflow: auto;
+  max-height: 260px;
+  overflow-wrap: anywhere;
+  font:
+    12px/1.5 ui-monospace,
+    monospace;
+  border: 1px solid var(--rd-line);
+  border-radius: 6px;
+  padding: 8px;
+}
+.rd .rd-code-proposal .rd-code-remove {
+  background: rgb(210 60 50 / 10%);
+}
+.rd .rd-code-proposal .rd-code-add {
+  background: rgb(50 170 85 / 12%);
+}
