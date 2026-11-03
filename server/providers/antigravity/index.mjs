@@ -1,3 +1,4 @@
+import { geminiCatalog, selectGemini } from './models.mjs'
 import { spawn } from 'node:child_process'
 import { isAbsolute } from 'node:path'
 import { failure, identifier, record, stdio } from './stdio.mjs'
@@ -6,7 +7,16 @@ const stopReasons = new Set(['end_turn', 'max_tokens', 'max_turn_requests', 'ref
 const absolute = (path) =>
   typeof path === 'string' && path.length <= 4096 && isAbsolute(path) && !path.includes('\0')
 const duration = (ms) => Number.isSafeInteger(ms) && ms > 0 && ms <= 3600000
-const options = new Set(['executable', 'accountId', 'home', 'cwd', 'launch', 'timeoutMs', 'promptTimeoutMs'])
+const options = new Set([
+  'executable',
+  'accountId',
+  'home',
+  'cwd',
+  'launch',
+  'timeoutMs',
+  'promptTimeoutMs',
+  'textOnly',
+])
 
 // Never opt into auto-approval, including a mode restored with a session.
 // The CLI's own permission rules still apply even in default mode.
@@ -75,7 +85,7 @@ export async function connectAntigravity(config) {
   } catch {
     throw failure('unsupported_client')
   }
-  let session, turn, features, closing
+  let session, turn, features, closing, setup
   let started = false
   const rpc = stdio(child, timeoutMs, update, deny)
   try {
@@ -95,6 +105,10 @@ export async function connectAntigravity(config) {
     if (!session || params?.sessionId !== session.sessionId) return
     const delta = params.update
     if (delta && !supportedMode(delta)) return rpc.close('unsupported')
+    if (config.textOnly && ['tool_call', 'tool_call_update'].includes(delta?.sessionUpdate)) {
+      rpc.cancel(session.sessionId)
+      return rpc.close('unsupported')
+    }
     if (!prompting || delta?.sessionUpdate !== 'agent_message_chunk') return
     const { type, text } = delta.content ?? {}
     if (type !== 'text') return rpc.close('unsupported')
@@ -133,6 +147,7 @@ export async function connectAntigravity(config) {
       throw failure('protocol')
     }
     if (rpc.closed) throw failure('closed')
+    setup = result
     session = Object.freeze({ provider: 'antigravity', accountId, cwd, sessionId })
     return session
   }
@@ -155,6 +170,20 @@ export async function connectAntigravity(config) {
       return rpc.closed
     },
     newSession: () => open(),
+    models: () => (setup ? geminiCatalog(setup) : []),
+    async select(model, effort) {
+      if (!session || turn || closing) throw failure('session_required')
+      const configOptions = await selectGemini(setup, model, effort, async (configId, value) => {
+        const result = await rpc.request('session/set_config_option', {
+          sessionId: session.sessionId,
+          configId,
+          value,
+        })
+        if (!supportedMode(result) || !Array.isArray(result.configOptions)) throw failure('unsupported')
+        return result.configOptions
+      })
+      setup = { ...setup, configOptions }
+    },
     async resumeSession(binding) {
       if (!features.resumeSession) throw failure('unsupported')
       if (
