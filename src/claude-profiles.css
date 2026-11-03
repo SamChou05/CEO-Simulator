@@ -1,0 +1,56 @@
+.claude-profiles {
+  display: grid;
+  min-width: 0;
+  gap: 9px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.preferences .claude-profiles {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px;
+  margin: 6px 0 12px;
+}
+.claude-profiles small {
+  color: var(--secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.claude-profiles small:empty {
+  display: none;
+}
+.claude-choices,
+.claude-choices form {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.claude-choices :is(input, select) {
+  font-size: 13px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 7px 10px;
+  border-radius: 7px;
+}
+.claude-profiles .btn {
+  justify-self: start;
+  font-size: 12px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.claude-profiles details {
+  font-size: 12px;
+}
+.claude-profiles summary {
+  cursor: pointer;
+}
+.claude-profiles code {
+  user-select: all;
+}
+.claude-profiles details code {
+  display: block;
+  margin: 7px 0;
+}
