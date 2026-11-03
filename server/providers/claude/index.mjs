@@ -33,10 +33,10 @@ function selectionArgs(selection) {
   return ['--model', model, ...(effort === undefined ? [] : ['--effort', effort])]
 }
 
-function args(id, resume, selection) {
+function args(id, resume, selection, bare) {
   return [
     '--print',
-    '--safe-mode',
+    bare ? '--bare' : '--safe-mode',
     '--setting-sources',
     'user',
     '--permission-mode',
@@ -63,7 +63,7 @@ function args(id, resume, selection) {
 
 // One trusted executable and private home per conversation. No auth flow,
 // inherited credentials, provider discovery, or concurrent account routing.
-export function createClaudeAdapter(config) {
+export function createClaudeAdapter(config, apiKey) {
   options(config, ['executable', 'home', 'timeoutMs', 'selection'])
   const { executable, timeoutMs = 120_000 } = config
   const home = directory(config.home)
@@ -107,22 +107,24 @@ export function createClaudeAdapter(config) {
     if (sessionId !== session?.id || (session && cwd !== session.cwd))
       throw new ClaudeError('SESSION_MISMATCH')
     const id = sessionId ?? randomUUID()
+    const key = apiKey?.()
     let child
     try {
-      child = spawn(executable, args(id, !!session, selection), {
+      child = spawn(executable, args(id, !!session, selection, !!apiKey), {
         cwd,
         shell: false,
         windowsHide: true,
         stdio: ['pipe', 'pipe', 'pipe'],
-        env,
+        env: apiKey ? { ...env, ANTHROPIC_API_KEY: key } : env,
       })
     } catch {
       throw new ClaudeError('UNAVAILABLE')
     }
     active = true
-    const turn = run(child, prompt, id, cwd, timeoutMs)
+    const turn = run(child, prompt, id, cwd, timeoutMs, !!apiKey)
     const result = turn.result
       .then((reply) => {
+        if (key && reply.text.includes(key)) throw new ClaudeError('INVALID_STREAM')
         session = { id, cwd }
         return reply
       })
@@ -132,11 +134,17 @@ export function createClaudeAdapter(config) {
     return { result, interrupt: turn.interrupt }
   }
   // Explicit diagnostic only. It neither signs in nor authorizes routing.
-  return { startTurn, checkStatus: () => checkClaudeStatus(executable, env, timeoutMs) }
+  return {
+    startTurn,
+    checkStatus: () => {
+      apiKey?.()
+      return checkClaudeStatus(executable, env, timeoutMs, !!apiKey)
+    },
+  }
 }
 
-function run(child, prompt, id, cwd, timeoutMs) {
-  const stream = resultStream(id, cwd)
+function run(child, prompt, id, cwd, timeoutMs, bare) {
+  const stream = resultStream(id, cwd, bare)
   const { promise, resolve, reject } = Promise.withResolvers()
   let failure
   let done = false

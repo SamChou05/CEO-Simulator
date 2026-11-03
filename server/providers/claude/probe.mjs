@@ -10,7 +10,7 @@ function probe(executable, env, timeoutMs, args) {
       executable,
       args,
       {
-        cwd: env.HOME,
+        cwd: env.CLAUDE_CODE_SAFE_MODE ? env.CLAUDE_CONFIG_DIR : env.HOME,
         env,
         timeout: Math.min(timeoutMs, 20_000),
         killSignal: 'SIGKILL',
@@ -25,7 +25,7 @@ function probe(executable, env, timeoutMs, args) {
 
 // The native CLI reports authMethod rather than the SDK's tokenSource.
 // Only recognize a direct subscription login. A successful exit alone is insufficient.
-function nativeAuth({ code, stdout }, configDir) {
+function nativeAuth({ code, stdout }, configDir, onIdentity) {
   let row
   try {
     row = JSON.parse(stdout)
@@ -42,17 +42,22 @@ function nativeAuth({ code, stdout }, configDir) {
     (row.apiKeySource != null && row.apiKeySource !== 'none')
   )
     return 'unsupported-auth'
+  onIdentity?.(row.email, row.orgId, row.subscriptionType)
   return 'signed-in'
 }
 
-export async function checkClaudeStatus(executable, env, timeoutMs) {
+export async function checkClaudeStatus(executable, env, timeoutMs, bare = false, onIdentity) {
   const result = await probe(executable, env, timeoutMs, ['--version'])
   // Never mistake a wrapper's failed version diagnostic for a usable CLI.
   if (result.code !== 0) return { version: null, status: result.code === 'ENOENT' ? 'missing' : 'unknown' }
   const version =
     (result.stdout + '\n' + result.stderr).trim().match(/^v?(\d+\.\d+\.\d+)(?: \(Claude Code\))?$/)?.[1] ??
     null
-  if (!supportsSafeMode(version)) return { version, status: 'unsupported-version' }
+  if (!supportsSafeMode(version, bare)) return { version, status: 'unsupported-version' }
+  // Automated dispatch uses only a locally validated API key and --bare. Never
+  // query a subscription login or send the key to a diagnostic subprocess.
+  // As with the native status probe, this does not test remote access.
+  if (bare) return { version, status: 'signed-in' }
   const auth = await probe(executable, env, timeoutMs, ['auth', 'status'])
-  return { version, status: nativeAuth(auth, env.CLAUDE_CONFIG_DIR) }
+  return { version, status: nativeAuth(auth, env.CLAUDE_CONFIG_DIR, onIdentity) }
 }

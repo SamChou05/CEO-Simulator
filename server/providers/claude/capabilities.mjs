@@ -18,7 +18,7 @@ const bindingFields = 'accountId cwd model effort threadId status version busy r
 
 // Fail closed on new task modes without restricting unrelated worker metadata.
 const ordinary = [
-  ...'id worker title context expected review status at attempts'.split(' '),
+  ...'id worker title context expected review status at attempts reviewedText claudePatch'.split(' '),
   ...'files deps codeDeps decisionRefs github evidence parent requireCheck planOnly allowOverlap'.split(' '),
 ]
 const unsupported = [

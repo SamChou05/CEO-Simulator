@@ -45,17 +45,17 @@ function empty(value) {
   return Array.isArray(value) && value.length === 0
 }
 
-// The CLI introduced --safe-mode in 2.1.169. This
-// post-launch observation cannot replace a trusted, validated executable.
-export function supportsSafeMode(version) {
+// Safe mode starts at 2.1.169. Require the full bare-mode restrictions
+// introduced in 2.1.286 for an API key. Always use a trusted executable.
+export function supportsSafeMode(version, bare = false) {
   if (typeof version !== 'string' || !/^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(version)) return false
   const [major, minor, patch] = version.split('.').map(Number)
-  return major > 2 || (major === 2 && (minor > 1 || (minor === 1 && patch >= 169)))
+  return major > 2 || (major === 2 && (minor > 1 || (minor === 1 && patch >= (bare ? 286 : 169))))
 }
 
 // One --print invocation owns one init and one terminal result. Intermediate
 // assistant text can repeat the result and carry private reasoning. Never relay it.
-export function resultStream(sessionId, cwd) {
+export function resultStream(sessionId, cwd, bare = false) {
   const rootModels = new Set()
   let initialized = false
   let result
@@ -78,7 +78,8 @@ export function resultStream(sessionId, cwd) {
     if (row.type === 'system' && row.subtype === 'init') {
       if (initialized) throw new ClaudeError('INVALID_STREAM')
       if (row.session_id !== sessionId || row.cwd !== cwd) throw new ClaudeError('SESSION_MISMATCH')
-      if (!supportsSafeMode(row.claude_code_version)) throw new ClaudeError('UNSUPPORTED')
+      if (bare && row.apiKeySource !== 'ANTHROPIC_API_KEY') throw new ClaudeError('SESSION_MISMATCH')
+      if (!supportsSafeMode(row.claude_code_version, bare)) throw new ClaudeError('UNSUPPORTED')
       if (row.permissionMode !== 'default' || !empty(row.tools) || !empty(row.mcp_servers))
         throw new ClaudeError('PERMISSION')
       initialized = true

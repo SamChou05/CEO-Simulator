@@ -29,6 +29,18 @@ export function claudeEvent(packet) {
   if (!exact(packet, ['method', 'params'])) return false
   const { method, params } = packet
   if (!localId(params?.threadId)) return false
+  if (method === 'thread/tokenUsage/updated') {
+    const usage = params.tokenUsage
+    return (
+      exact(params, ['threadId', 'turnId', 'tokenUsage']) &&
+      localId(params.turnId) &&
+      exact(usage, ['total', 'last']) &&
+      [usage.total, usage.last].every(
+        (row) => exact(row, ['totalTokens']) && Number.isSafeInteger(row.totalTokens) && row.totalTokens >= 0,
+      ) &&
+      usage.last.totalTokens <= usage.total.totalTokens
+    )
+  }
   if (method === 'item/completed')
     return (
       exact(params, ['threadId', 'turnId', 'item']) && localId(params.turnId) && finalMessage(params.item)

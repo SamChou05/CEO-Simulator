@@ -72,7 +72,7 @@ function prompt(input) {
   return item.text
 }
 
-// Offline prototype. One client owns one local thread. Claude's session UUID
+// One client owns one local thread. Claude's session UUID
 // never leaves the adapter boundary as an addressable Relay thread or turn.
 // In particular a local turn/start acknowledgement means submitted locally,
 // not that a remote service accepted it.
@@ -87,7 +87,7 @@ export class ClaudeClient extends EventEmitter {
   #thread
   #active
 
-  constructor(config) {
+  constructor(config, apiKey) {
     super()
     fields(config, ['executable', 'home', 'timeoutMs', 'workspace', 'selection'])
     const { executable, home, timeoutMs, workspace, selection } = config
@@ -98,12 +98,15 @@ export class ClaudeClient extends EventEmitter {
       if (!this.#workspace || !selection.effort) unsupported()
       this.#selection = Object.freeze({ model: selection.model, effort: selection.effort })
     }
-    this.#adapter = createClaudeAdapter({
-      executable,
-      home: this.#home.cwd,
-      timeoutMs,
-      selection: this.#selection,
-    })
+    this.#adapter = createClaudeAdapter(
+      {
+        executable,
+        home: this.#home.cwd,
+        timeoutMs,
+        selection: this.#selection,
+      },
+      apiKey,
+    )
   }
 
   get provider() {
@@ -273,6 +276,22 @@ export class ClaudeClient extends EventEmitter {
       }
     } else {
       this.#thread.session = reply.sessionId
+      // The CLI reports per-invocation usage. Publish a local watermark only
+      // for complete readings. Cache writes have distinct pricing, so never
+      // reuse a Codex price breakdown or add up the session's reported cost.
+      const usage = reply.turnUsage
+      if (usage?.usageStatus === 'complete') {
+        const tokens = usage.inputTokens + usage.outputTokens
+        const total = (this.#thread.tokens ?? 0) + tokens
+        if (Number.isSafeInteger(total)) {
+          this.#thread.tokens = total
+          const tokenUsage = { total: { totalTokens: total }, last: { totalTokens: tokens } }
+          this.emit('event', {
+            method: 'thread/tokenUsage/updated',
+            params: { threadId, turnId: id, tokenUsage },
+          })
+        }
+      }
       const item = { type: 'agentMessage', id: randomUUID(), phase: 'final_answer', text: reply.text }
       turn = { id, status: 'completed', items: [item] }
       this.emit('event', { method: 'item/completed', params: { threadId, turnId: id, item } })
