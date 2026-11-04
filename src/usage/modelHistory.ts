@@ -1,11 +1,14 @@
-import type { Attempt, Project } from '../types'
+import type { Attempt, Project, Task, Message } from '../types'
 
 export type Totals = { runs: number; tokens?: number | null; partial: boolean }
 type Source = { kind: 'task' | 'message'; id: string; title: string; at: number }
-export type Selection = { model?: string; effort?: string }
+type Origin = 'task' | 'peer' | 'requested' | 'message'
+export type Selection = { model?: string; effort?: string; origin?: Origin }
 export type RunFilter = Selection & { days: 0 | 1 | 7; order: 'tokens' | 'newest' }
 export type ModelRun = {
   source: Source
+  origin: Origin
+  sender?: string
   number: number
   attempt: Attempt
   model: string
@@ -19,13 +22,21 @@ const totals = (): Totals => ({ runs: 0, partial: false })
 const tokens = (n?: number) => (n != null && Number.isSafeInteger(n) && n >= 0 ? n : undefined)
 export const validStart = (at: number) => Number.isSafeInteger(at) && at >= 0 && at <= 8_640_000_000_000_000
 
+// A reply that resumes an assignment has a task-owned attempt. Only the
+// message's own history proves a dedicated start, even for a task-linked update.
+function runOrigin(kind: Source['kind'], row: Task | Message): Origin {
+  if (kind === 'task') return 'task'
+  if ('separateDeliveryAt' in row && row.separateDeliveryAt != null) return 'requested'
+  return 'from' in row && text(row.from) && !row.createdByUser ? 'peer' : 'message'
+}
+
 function add(row: Totals, attempt: Attempt) {
   row.runs++
   const meter = attempt.meter
   const n = tokens(meter?.tokens)
   if (n == null) {
     row.partial = true
-    return
+    return false
   }
   // A sum outside the safe integer range stays unknown.
   if (row.tokens !== null) {
@@ -33,6 +44,7 @@ function add(row: Totals, attempt: Attempt) {
     row.tokens = Number.isSafeInteger(sum) ? sum : null
   }
   if (meter?.partial || meter?.timePartial || attempt.status === 'working') row.partial = true
+  return true
 }
 
 // Task and message histories own attempts. Delivery IDs, deferred messages and
@@ -52,6 +64,7 @@ export function modelHistory({ tasks, messages }: Pick<Project, 'tasks' | 'messa
   }
 
   let confirmed = 0,
+    peerRuns = 0,
     named = 0,
     unconfirmed = 0,
     ambiguous = 0
@@ -60,6 +73,7 @@ export function modelHistory({ tasks, messages }: Pick<Project, 'tasks' | 'messa
     const owners = new Map<string, number>()
     for (const row of records) owners.set(row.id, (owners.get(row.id) ?? 0) + 1)
     for (const row of records) {
+      const origin = runOrigin(kind, row)
       let number = 0
       for (const a of row.attempts ?? []) {
         number++
@@ -74,6 +88,7 @@ export function modelHistory({ tasks, messages }: Pick<Project, 'tasks' | 'messa
           continue
         }
         confirmed++
+        if (origin === 'peer') peerRuns++
         const name = text(a.settings?.model)
         const level = text(a.settings?.effort)
         if (name) named++
@@ -100,14 +115,17 @@ export function modelHistory({ tasks, messages }: Pick<Project, 'tasks' | 'messa
         }
         if (validStart(latest.at) && (!validStart(effort.latest.at) || latest.at > effort.latest.at))
           effort.latest = latest
-        if (includeRuns) runs.push({ source: latest, number, attempt: a, model: key, effort: level })
+        if (includeRuns) {
+          const sender = origin === 'peer' && 'from' in row ? row.from : undefined
+          runs.push({ source: latest, origin, sender, number, attempt: a, model: key, effort: level })
+        }
         add(model, a)
         add(effort, a)
       }
     }
   }
   const rows = [...models].sort(([, a], [, b]) => b.runs - a.runs || a.name.localeCompare(b.name))
-  return { confirmed, named, unconfirmed, ambiguous, rows, runs }
+  return { confirmed, peerRuns, named, unconfirmed, ambiguous, rows, runs }
 }
 
 // Filter by the start of the run. Its readings cover the entire recorded
@@ -116,7 +134,8 @@ function matchingRuns(runs: ModelRun[], filter: Omit<RunFilter, 'order'>, now: n
   const span = filter.days * 86_400_000
   let wakeAt = Infinity
   let undated = 0
-  const matches = runs.filter(({ model, effort, source: { at } }) => {
+  const matches = runs.filter(({ model, effort, origin, source: { at } }) => {
+    if (filter.origin !== undefined && filter.origin !== origin) return false
     if (filter.model !== undefined && filter.model !== model) return false
     if (filter.effort !== undefined && filter.effort !== effort) return false
     if (!span) return true
@@ -128,19 +147,22 @@ function matchingRuns(runs: ModelRun[], filter: Omit<RunFilter, 'order'>, now: n
     wakeAt = Math.min(wakeAt, at > now ? at : at + span + 1)
     return at <= now
   })
-  return { matches, wakeAt, undated }
+  const summary = totals()
+  let reported = 0
+  for (const { attempt } of matches) {
+    if (add(summary, attempt)) reported++
+  }
+  return { matches, wakeAt, undated, summary, reported }
 }
 
 // Use the same meters and start boundaries as the drilldown without sorting its rows.
 export function summarizeRuns(runs: ModelRun[], days: RunFilter['days'], now: number) {
-  const { matches, wakeAt, undated } = matchingRuns(runs, { days }, now)
-  const summary = totals()
-  for (const { attempt } of matches) add(summary, attempt)
+  const { summary, wakeAt, undated } = matchingRuns(runs, { days }, now)
   return { ...summary, wakeAt, undated }
 }
 
 export function selectRuns(runs: ModelRun[], filter: RunFilter, now: number) {
-  const { matches, wakeAt } = matchingRuns(runs, filter, now)
+  const { matches, wakeAt, summary, reported } = matchingRuns(runs, filter, now)
   matches.sort((a, b) => {
     if (filter.order === 'tokens') {
       const delta = (tokens(b.attempt.meter?.tokens) ?? -1) - (tokens(a.attempt.meter?.tokens) ?? -1)
@@ -150,5 +172,5 @@ export function selectRuns(runs: ModelRun[], filter: RunFilter, now: number) {
     const right = validStart(b.source.at) ? b.source.at : -1
     return right - left || a.attempt.id.localeCompare(b.attempt.id)
   })
-  return { matches, wakeAt }
+  return { matches, wakeAt, summary, reported }
 }

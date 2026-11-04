@@ -19,7 +19,9 @@ export function measured({ tokens, breakdown }: Reading) {
     return breakdown
 }
 
-export function TokenMix({ workers, total }: { workers: Reading[]; total: number }) {
+export function tokenMix(workers: Reading[], total?: number) {
+  if (total == null || !count(total)) return
+  let reported = false
   let input = 0,
     output = 0,
     cached = 0,
@@ -27,15 +29,32 @@ export function TokenMix({ workers, total }: { workers: Reading[]; total: number
   for (const worker of workers) {
     const row = measured(worker)
     if (!row) continue
+    reported = true
     input += row.inputTokens
     output += row.outputTokens
     cached += row.cachedInputTokens
     reasoning += row.reasoningTokens
   }
   const covered = input + output
-  if (!covered || !count(total) || covered > total) return null
+  if (!reported || covered > total || (!covered && total)) return
+  return { input, cached, output, reasoning, covered, total }
+}
+
+export function TokenMix({ workers, total, label }: { workers: Reading[]; total: number; label?: string }) {
+  return <TokenCategories mix={tokenMix(workers, total)} label={label} />
+}
+
+export function TokenCategories({
+  mix,
+  label = 'Token breakdown',
+}: {
+  mix: ReturnType<typeof tokenMix>
+  label?: string
+}) {
+  if (!mix?.covered) return null
+  const { input, cached, output, reasoning, covered, total } = mix
   return (
-    <section className="usage-mix" aria-label="Token breakdown">
+    <section className="usage-mix" aria-label={label}>
       <div aria-hidden="true">
         <span style={{ flex: input }} />
         <span style={{ flex: output }} />

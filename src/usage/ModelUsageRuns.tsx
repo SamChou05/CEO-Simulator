@@ -3,6 +3,7 @@ import { ChevronLeft, MessagesSquare, Network } from 'lucide-react'
 import { useWakeAt } from '../attention/useAttention'
 import { AttemptMeter } from '../details/AttemptMeter'
 import type { DetailProps, Worker } from '../types'
+import { TokenMix } from './TokenMix'
 import {
   selectRuns,
   validStart,
@@ -13,6 +14,12 @@ import {
 } from './modelHistory'
 
 const pageSize = 6
+const origins = {
+  task: 'Task',
+  peer: 'Peer message',
+  requested: 'Requested separate update',
+  message: 'Other message',
+}
 
 type Props = Pick<DetailProps, 'open'> & {
   rows: [string, Model][]
@@ -74,7 +81,10 @@ export function ModelUsageRuns({ rows, workers, runs, initial, open, back }: Pro
   }
   if (filter.effort !== undefined) levels.add(filter.effort)
   const now = filter.days ? Date.now() : 0
-  const { matches, wakeAt } = useMemo(() => selectRuns(runs, filter, now), [runs, filter, now])
+  const { matches, wakeAt, summary, reported } = useMemo(
+    () => selectRuns(runs, filter, now),
+    [runs, filter, now],
+  )
   useWakeAt(wakeAt)
   const current = Math.min(page, Math.max(0, Math.ceil(matches.length / pageSize) - 1))
   const first = current * pageSize
@@ -91,6 +101,20 @@ export function ModelUsageRuns({ rows, workers, runs, initial, open, back }: Pro
         Model summary
       </button>
       <div className="model-run-filters">
+        <label>
+          Run source
+          <select
+            value={filter.origin ?? ''}
+            onChange={(e) => update({ origin: (e.target.value || undefined) as RunFilter['origin'] })}
+          >
+            <option value="">All sources</option>
+            {Object.entries(origins).map(([key, label]) => (
+              <option key={key} value={key}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
         <label>
           Model
           <select
@@ -144,7 +168,33 @@ export function ModelUsageRuns({ rows, workers, runs, initial, open, back }: Pro
           </select>
         </label>
       </div>
-      <p>Reported tokens and time are per run. Partial counts may be low.</p>
+      {filter.origin === 'peer' && (
+        <p>
+          Includes retries for messages from agents. Requested separate updates have their own filter. Replies
+          that resume a task count under Task. Attached messages add no runs.
+        </p>
+      )}
+      {summary.runs > 0 && (
+        <div className="model-run-total">
+          <strong>
+            {summary.tokens == null
+              ? 'Token total unknown'
+              : summary.tokens.toLocaleString() + ' reported ' + (summary.tokens === 1 ? 'token' : 'tokens')}
+            {summary.tokens != null && summary.partial && ' (partial)'}
+          </strong>
+          <p>
+            Token reports from {reported.toLocaleString()} of {summary.runs.toLocaleString()} matching{' '}
+            {summary.runs === 1 ? 'run' : 'runs'}.
+          </p>
+          {summary.tokens != null && (
+            <TokenMix
+              label="Matching run token breakdown"
+              workers={matches.map(({ attempt }) => attempt.meter ?? {})}
+              total={summary.tokens}
+            />
+          )}
+        </div>
+      )}
       <div className="model-run-pages">
         <p role="status">{rangeLabel(first, matches.length)}</p>
         {matches.length > pageSize && (
@@ -163,7 +213,7 @@ export function ModelUsageRuns({ rows, workers, runs, initial, open, back }: Pro
         )}
       </div>
       <ol start={first + 1}>
-        {shown.map(({ source, attempt, number, model, effort }) => {
+        {shown.map(({ source, origin, sender, attempt, number, model, effort }) => {
           const { kind, id, title, at } = source
           const owner = agent(attempt.worker)
           const Icon = kind === 'task' ? Network : MessagesSquare
@@ -179,7 +229,7 @@ export function ModelUsageRuns({ rows, workers, runs, initial, open, back }: Pro
                 <span title={title}>{title}</span>
               </button>
               <p>
-                Run {number} ·{' '}
+                {origins[origin]} · Run {number} ·{' '}
                 {validStart(at) ? (
                   <time dateTime={new Date(at).toISOString()}>{date.format(at)}</time>
                 ) : (
@@ -189,6 +239,7 @@ export function ModelUsageRuns({ rows, workers, runs, initial, open, back }: Pro
                 {attempt.recoveredAt != null && ' (recovered)'}
               </p>
               <div>
+                {sender && <span title={sender}>{agent(sender).name} → </span>}
                 <span title={attempt.worker}>{owner.name}</span> · {group.name} ·{' '}
                 {group.efforts.get(effort)!.name} effort
               </div>

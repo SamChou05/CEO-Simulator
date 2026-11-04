@@ -3,7 +3,7 @@ import { nextDelivery } from '../delivery.mjs'
 import { dispatchHead } from '../queue-head.mjs'
 import { openIssue } from '../scheduling.mjs'
 import { check } from '../validation.mjs'
-import { charge, pendingStart } from './budget.mjs'
+import { activeHelpers, charge, pendingStart } from './budget.mjs'
 
 // A reservation starts before the first await in Coordinator.start. Count every
 // one here, even while an agent pause or a checkout change is still settling.
@@ -12,6 +12,7 @@ function occupancy(projects) {
   let connecting = 0
   for (const p of projects) {
     if (p.demo) continue
+    occupied += activeHelpers(p).length
     for (const w of p.workers) {
       if (!w.run) continue
       occupied++

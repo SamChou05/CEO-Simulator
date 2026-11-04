@@ -110,7 +110,7 @@ function Breakdown({ p, open }: Props) {
       origin.current = null
     }
   }, [selection])
-  const { confirmed, named, unconfirmed, ambiguous, rows, runs } = useMemo(
+  const { confirmed, peerRuns, named, unconfirmed, ambiguous, rows, runs } = useMemo(
     () => modelHistory({ tasks: p.tasks, messages: p.messages }, !!selection),
     [p.tasks, p.messages, selection],
   )
@@ -157,6 +157,16 @@ function Breakdown({ p, open }: Props) {
             >
               Inspect all runs <ChevronRight size={14} aria-hidden />
             </button>
+            {peerRuns > 0 && (
+              <button
+                type="button"
+                className="usage-inspect-all"
+                onClick={(e) => inspect({ origin: 'peer' }, e.currentTarget)}
+              >
+                Inspect {peerRuns.toLocaleString()} peer message {peerRuns === 1 ? 'run' : 'runs'}
+                <ChevronRight size={14} aria-hidden />
+              </button>
+            )}
             <table aria-label="Usage by recorded model">
               <thead>
                 <tr>
