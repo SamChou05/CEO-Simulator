@@ -71,8 +71,11 @@ export const limitsOf = (p) => p.usage?.limits ?? { concurrent: 0, turns: 0, pee
 // A paused connection can resume while a sibling is still connecting.
 // Count submitted turns first, then reserve only the remaining allowances
 // in queue order. This projection never grants a right to dispatch.
+export function activeHelpers(p) {
+  return (p.tasks ?? []).flatMap((t) => t.subagents?.filter((x) => x.status === 'running') ?? [])
+}
 export function turnSlots(p, includePending = true) {
-  const active = new Set()
+  const active = new Set(activeHelpers(p))
   const pending = new Map()
   const slots = { active, pending }
   for (const w of p.workers) {
