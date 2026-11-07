@@ -42,7 +42,7 @@ test('literal project lookup returns a bounded current excerpt and detects chang
   assert.throws(() => page(first.next), /cursor/)
 })
 
-test('only one complete short decision includes its premise when a literal match comes late', () => {
+test('a mixed search includes the premise only for a lone short decision on a late match', () => {
   const query = 'North / 🧭'
   const text = 'Reserve 17. '.padEnd(384 - query.length, '·') + query
   const rule = note(text, { decision: true, history: ['PRIVATE'], revision: 2 })
@@ -60,12 +60,49 @@ test('only one complete short decision includes its premise when a literal match
   assert.deepEqual(search('decision'), [match])
   rule.text = 'X' + text
   rule.revision++
-  const [long] = search('decision')
+  p.notes.pop()
+  const [long] = search()
   assert.ok(long.truncated && long.text.endsWith(query) && long.text.isWellFormed())
   assert.throws(() => lookupNotes(p, { id: match.id, revision: match.revision }), /changed/)
   assert.equal(lookupNotes(p, { id: long.id, revision: long.revision }).entry.text, rule.text)
   rule.withdrawn = true
   assert.deepEqual(search('decision'), [])
+})
+
+test('one literal decision can use the full search page without leaking history or mixing scopes', async (t) => {
+  const query = 'North / 🧭'
+  const text = 'Reserve 17 units. '.padEnd(1920 - query.length, '·') + query
+  const rule = note(text, { decision: true, revision: 2, history: [{ text: 'RETIRED' }] })
+  const { lookup, replies, live } = liveLookup(t, [
+    rule,
+    note(query + ' PRIVATE', { decision: true, withdrawn: true }),
+    note(query + ' PRIVATE'),
+  ])
+  const args = { kind: 'decision', query }
+  await lookup(args)
+  const fields = { id: rule.id, kind: 'decision', at: rule.at, revision: 2, truncated: false }
+  assert.deepEqual(JSON.parse(replies[0].contentItems[0].text), { matches: [{ ...fields, text }] })
+  assert.deepEqual(live.events[0].lookup.entries, [fields])
+
+  const current = live.notes[0]
+  current.text = 'X' + text
+  current.revision++
+  const [overBudget] = lookupNotes(live, args).matches
+  assert.equal(overBudget.text, text.slice(-(96 + query.length)))
+  assert.equal(overBudget.truncated, true)
+  assert.throws(() => lookupNotes(live, { id: rule.id, revision: 2 }), /changed/)
+  assert.equal(lookupNotes(live, { id: rule.id, revision: 3 }).entry.text, current.text)
+
+  // Even a lone result on the last page has competing scopes.
+  const p = project(...Array.from({ length: 6 }, () => note(text, { decision: true })))
+  const first = lookupNotes(p, args)
+  const last = lookupNotes(p, { ...args, cursor: first.next })
+  assert.equal(first.matches.length, 5)
+  assert.equal(last.matches.length, 1)
+  for (const row of [...first.matches, ...last.matches]) {
+    assert.equal(row.truncated, true)
+    assert.equal(row.text, overBudget.text)
+  }
 })
 
 test('exact reads preserve whole Unicode code points and never include history or private source fields', () => {

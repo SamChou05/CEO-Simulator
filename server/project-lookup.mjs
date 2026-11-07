@@ -124,10 +124,14 @@ export function prepareLookup(p, a) {
     )
     start = Number(m[2])
   }
-  // A lone decision that fits can include its premise even on a late match.
+  // A decision-only search with one hit can spend the page's text budget
+  // on that entire rule. Keep the small excerpt if an exact read is still
+  // needed, or if the search may be comparing several candidate rules.
+  const wholeLimit = filter === 'decision' ? pageSize * maxExcerpt : maxExcerpt
   const matches = rows.slice(start, start + pageSize).map(({ n, start }) => {
-    const whole = rows.length === 1 && n.decision === true && n.text.length <= maxExcerpt
-    return excerpt(n, whole ? 0 : start, maxExcerpt, entries)
+    if (rows.length === 1 && n.decision === true && n.text.length <= wholeLimit)
+      return excerpt(n, 0, wholeLimit, entries)
+    return excerpt(n, start, maxExcerpt, entries)
   })
   const end = start + matches.length
   const value = { matches, ...(end < rows.length && { next: version + '.' + end }) }

@@ -3,6 +3,7 @@ import { reviewIntegration } from './integration-review.mjs'
 import { replyDismissals } from './reply-dismissal.mjs'
 import { recipientReview } from './recipient-resume.mjs'
 import { presentMessages } from './withdraw-message.mjs'
+import { withSeparateDeliveries } from './separate-delivery.mjs'
 import { answerVersion } from './answer-version.mjs'
 import { assignmentVersion } from './assignment-version.mjs'
 import { dependencyReview } from './dependency-review.mjs'
@@ -85,7 +86,7 @@ export function presentProject(
   }
   const { queues, messages, taskVersions } = recipientReview(
     project,
-    presentMessages(project),
+    withSeparateDeliveries(project, presentMessages(project), modelDefaults, mismatch),
     modelDefaults,
     mismatch,
   )

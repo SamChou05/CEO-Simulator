@@ -3,7 +3,7 @@ import { CodexLogin } from './accounts/codex-login.mjs'
 import { createInterface } from 'node:readline'
 import { EventEmitter } from 'node:events'
 import { codexPages } from './codex-pages.mjs'
-import { accountDirectory, primaryDirectory } from './accounts/config.mjs'
+import { accountDirectory, homeId, primaryDirectory } from './accounts/config.mjs'
 
 const tool = (name, description, fields, required = Object.keys(fields)) => ({
   type: 'function',
@@ -121,6 +121,8 @@ export const tools = [
     'Lead only. Queue one distinct task by exact agent name. Returns task ID. Keep goals short. Require receiveDelegation and, on shortlists, canDelegateTo. New agents need a unique name, free slot and role.',
     {
       to: { type: 'string' },
+      route:
+        'Optional approved subagent route key for a new name only. Gemini and Claude return a text answer inline.',
       role: { type: 'string' },
       goal: { type: 'string' },
       context: { type: 'string' },
@@ -171,8 +173,9 @@ export const input = (text) => [{ type: 'text', text, text_elements: [] }]
 
 export { contextEntries } from './context-entries.mjs'
 
-function verifyHome(directory) {
-  if (directory && accountDirectory(directory.home).key !== directory.key)
+function verifyHome(directory, inherited) {
+  const current = inherited ? primaryDirectory(inherited) : directory && accountDirectory(directory.home)
+  if (current?.key !== directory?.key)
     throw new Error('The configured Codex home changed. Review the account and restart Relay.')
 }
 
@@ -209,6 +212,7 @@ export class Codex extends EventEmitter {
   #noticeChecks = []
   #directory
   #primary
+  #inheritedHome
   online = false
   constructor({ home, pinDefault = false } = {}) {
     super()
@@ -216,8 +220,27 @@ export class Codex extends EventEmitter {
     if (pinDefault) this.#directory = primaryDirectory()
     else if (home !== undefined) this.#directory = accountDirectory(home)
   }
+  #checkAccountHome() {
+    // A first-run CLI can create its own folder. Until the next launch it
+    // still uses the path it inherited, including any parent symlinks.
+    if (this.#inheritedHome && !this.#directory) {
+      this.#directory = primaryDirectory(this.#inheritedHome)
+      this.#primary = !!this.#directory
+    } else verifyHome(this.#directory, this.#inheritedHome)
+  }
   watchLogins(register, id = 'default') {
-    this.#review = register(id, () => this.#connect())
+    if (id === 'default' && !this.#directory && !this.#primary) {
+      const { CODEX_HOME, HOME } = process.env
+      this.#inheritedHome = { CODEX_HOME, HOME }
+      try {
+        this.#checkAccountHome()
+      } catch {
+        // Keep the workspace available without launching an inaccessible Default.
+        this.#primary = true
+      }
+    }
+    const identifyHome = () => this.#directory && homeId(this.#directory.home)
+    this.#review = register(id, () => this.#connect(), id === 'default' ? identifyHome : undefined)
     if (this.#review.token && this.proc) this.#dropAccount('Check the original login in Codex.')
   }
   get accountChanged() {
@@ -244,6 +267,9 @@ export class Codex extends EventEmitter {
     if (this.connecting) return this.connecting
     // A failed confirmation must not pin the attempted replacement identity.
     if (this.#review?.token) this.#login = new CodexLogin()
+    // Sign-in may have created a missing home since the previous attempt.
+    if (!this.#primary && this.#inheritedHome) this.#checkAccountHome()
+    if (this.#primary) this.#inheritedHome = undefined
     // In multi-account mode, only start a default CLI on a known home.
     // Secondary accounts can still connect while the default is unconfigured.
     if (this.#primary && !this.#directory) throw new Error('Set up the default Codex home and restart Relay.')
@@ -322,6 +348,8 @@ export class Codex extends EventEmitter {
         }
         if (this.#review?.token && (!this.#login.identified || !this.signedIn))
           throw new Error('Check the original ChatGPT login in Codex.')
+        // The CLI handshake may have outlived the directory we reviewed.
+        this.#checkAccountHome()
         this.#review?.save(false)
         this.online = true
         this.emit('ready')
@@ -333,7 +361,19 @@ export class Codex extends EventEmitter {
       })
     return this.connecting
   }
+  #requestHome() {
+    try {
+      verifyHome(this.#directory, this.#inheritedHome)
+      return true
+    } catch (err) {
+      // A stale request cannot safely run a tool or wait for a human reply.
+      // Close its pipe so any pending approvals expire with that session.
+      this.#dropAccount(err.message)
+      return false
+    }
+  }
   #notify(packet) {
+    if (!this.proc || (packet.id != null && !this.#requestHome())) return
     this.#login.observe(packet)
     this.emit(packet.id == null ? 'event' : 'request', packet)
   }
@@ -409,14 +449,15 @@ export class Codex extends EventEmitter {
     this.#login.hold()
     let result
     try {
-      verifyHome(this.#directory)
+      this.#checkAccountHome()
       result = await this.rpc('account/read', { refreshToken: false })
+      if (revision !== this.#accountRevision) return
+      this.#checkAccountHome()
     } catch (err) {
       if (revision === this.#accountRevision && this.#login.holding)
         throw this.#dropAccount('Could not check the Codex account. Reconnect to check the original login.')
       throw err
     }
-    if (revision !== this.#accountRevision) return
     const { account, requiresOpenaiAuth } = result ?? {}
     const problem = this.#login.check(account)
     if (problem) {
@@ -431,13 +472,21 @@ export class Codex extends EventEmitter {
       (packet) => this.#notify(packet),
       (packet) => this.send(packet),
     )
-    if (account?.type === 'chatgpt') {
-      const catalog = await this.#readCatalog(revision)
-      if (revision !== this.#accountRevision) return
-      if (catalog) {
-        this.models = catalog.models
-        this.accountDefault = catalog.accountDefault
+    const catalog = account?.type === 'chatgpt' ? await this.#readCatalog(revision) : undefined
+    if (revision !== this.#accountRevision) return
+    // Startup does this before releasing the login hold. On refresh the
+    // home may have changed mid-read or appeared during native sign-in.
+    if (this.online) {
+      try {
+        if (account?.type === 'chatgpt') this.#checkAccountHome()
+        if (this.#inheritedHome && this.#directory) this.#review.save(false)
+      } catch (err) {
+        throw this.#dropAccount(err.message)
       }
+    }
+    if (catalog) {
+      this.models = catalog.models
+      this.accountDefault = catalog.accountDefault
     }
     this.signedIn = Boolean(account || requiresOpenaiAuth === false)
   }
@@ -466,22 +515,23 @@ export class Codex extends EventEmitter {
   }
   send(packet) {
     if (!this.proc?.stdin.writable) throw new Error('Codex is offline')
-    if (
-      this.#review?.held &&
-      !['initialize', 'initialized', 'account/read', 'config/read', 'model/list'].includes(packet.method)
+    const setup = ['initialize', 'initialized', 'account/read', 'config/read', 'model/list'].includes(
+      packet.method,
     )
-      throw new Error('Check the original login in Codex.')
+    if (this.#review?.held && !setup) throw new Error('Check the original login in Codex.')
+    // Every turn, title, thread operation and reply crosses this boundary.
+    // Keep Stop available even if the active session's home has moved.
+    if (packet.method == null) {
+      if (!this.#requestHome()) {
+        const error = new Error('Codex is offline')
+        error.code = 'CODEX_HOME_CHANGED'
+        throw error
+      }
+    } else if (!setup && packet.method !== 'turn/interrupt') verifyHome(this.#directory, this.#inheritedHome)
     if (this.#login.defer(packet)) return
     this.proc.stdin.write(JSON.stringify(packet) + '\n')
   }
   rpc(method, params) {
-    if (['thread/start', 'thread/resume', 'thread/fork', 'turn/start'].includes(method)) {
-      try {
-        verifyHome(this.#directory)
-      } catch (err) {
-        return Promise.reject(err)
-      }
-    }
     // Reply-point forks verify the exact prefix and the returned copy in fork-point.mjs.
     if (method === 'thread/fork' && params.threadId && !params.lastTurnId) return this.#fork(params)
     return this.#request(method, params)
@@ -491,7 +541,6 @@ export class Codex extends EventEmitter {
     const turns = await this.history(params.threadId)
     if (proc !== this.proc) throw new Error('Reconnect and review the source thread before forking.')
     checkForkHistory(turns)
-    verifyHome(this.#directory)
     // Check the new copy as well. Its source can advance during pagination.
     const result = await this.#request('thread/fork', { ...params, excludeTurns: false })
     try {

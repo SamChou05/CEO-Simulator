@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { prepareLookup } from '../server/project-lookup.mjs'
 import { detailsPage } from './helpers/details-page.mjs'
 
 test('brief lookups show only verified returned versions, independent of current brief text', async (t) => {
@@ -96,6 +97,13 @@ test('brief lookups show only verified returned versions, independent of current
   const results = (entries) => ({ ...p, events: [{ ...event, lookup: { project: p.id, entries } }] })
   assert.match(await show(results([])), /No matches returned/)
   const single = results([decision])
+  // Preserve the entire decision returned at lookup time, even after a revision.
+  const query = 'Harbor dispatch'
+  const original = { ...rule, text: 'Pack 17 units. '.padEnd(1920 - query.length, 'x') + query }
+  const lookup = prepareLookup({ ...p, notes: [original] }, { kind: 'decision', query })
+  await show({ ...results(lookup.entries), notes: [{ ...edit, history: [original] }] })
+  assert.equal(await rows.locator('.rd-copy').textContent(), original.text)
+  assert.ok(await page.locator('.rd-body').evaluate((el) => el.scrollWidth <= el.clientWidth))
   const prefix = 'PRIVATE 🌕'
   const passage = '🌱 Exact <i>passage</i>\n文🍎'
   const historical = { ...rule, text: prefix + passage + ' PRIVATE' }

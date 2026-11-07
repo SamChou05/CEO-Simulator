@@ -217,3 +217,66 @@ test(
     assert.equal(requests.length, 6)
   },
 )
+
+// The mixed search gives the same bounded excerpt as a decision search
+// used to return. No competing finding matches this query in either case.
+test('a decision-only search replaces an exact read when both ends of an older rule matter', async (t) => {
+  const query = 'North manifest cutoff'
+  const current = [
+    'Reserve 17 labels per manifest.',
+    ...Array.from(
+      { length: 14 },
+      (_, i) => 'Dock ' + (i + 1) + ' signs its own copy and archives the previous manifest.',
+    ),
+    'On Saturday add 4 labels. ' + query,
+  ].join('\n')
+  const results = []
+  for (const scoped of [false, true]) {
+    await t.test(scoped ? 'decisions only' : 'mixed search', { timeout: 20000 }, async (t) => {
+      const { root, c, requests } = await isolated(t, ({ input }, step) => {
+        if (step === 1) return tool('relay_lookup', scoped ? { query, kind: 'decision' } : { query })
+        const result = JSON.parse(input.at(-1).output)
+        const rule = result.entry ?? result.matches[0]
+        if (rule.truncated) return tool('relay_lookup', { id: rule.id, revision: rule.revision })
+        const base = Number(rule.text.match(/Reserve (\d+) labels/)[1])
+        const extra = Number(rule.text.match(/On Saturday add (\d+) labels/)[1])
+        return 'Revision ' + rule.revision + ' requires ' + (base + extra) + ' labels.'
+      })
+      const db = new Store(':memory:')
+      t.after(() => db.close())
+      db.save(makeProject('Manifests', root, 'main'))
+      const relay = new Coordinator(db, c)
+      const [p] = relay.projects
+      const act = (type, data) => relay.action({ type, key: id(), project: p.id, ...data })
+      const worker = await act('worker', { name: 'Reader', role: 'Reviewer' })
+      const decision = await act('note', { decision: true, text: query + ' RETIRED' })
+      await act('note', { id: decision, expectedRevision: 1, text: current })
+      for (let i = 0; i < 10; i++) await act('note', { decision: true, text: 'Convention ' + i })
+      await act('task', { worker, title: 'How many labels on Saturday under the ' + query + '?' })
+      await until(() => p.tasks[0].status === 'completed' || p.issues.length, 'label count')
+      assert.equal(p.tasks[0].result, 'Revision 2 requires 21 labels.')
+      assert.equal(p.tasks[0].attempts.length, 1)
+      assert.doesNotMatch(JSON.stringify(requests), /RETIRED/)
+      assert.doesNotMatch(JSON.stringify(requests[0]), /Reserve 17|add 4 labels/)
+      const [hit] = JSON.parse(requests[1].input.at(-1).output).matches
+      assert.equal(hit.id, decision)
+      assert.equal(hit.truncated, !scoped)
+      assert.equal(hit.text, scoped ? current : current.slice(-(96 + query.length)))
+      assert.equal(requests.length, scoped ? 2 : 3)
+      const total = (select) => requests.reduce((n, q) => n + Buffer.byteLength(JSON.stringify(select(q))), 0)
+      const inputBytes = total((q) => q.input)
+      const requestBytes = total((q) => q)
+      // If the Saturday surcharge alone answered the question, both paths
+      // could stop at the second request. Measure that upfront expense too.
+      const throughSearch = requests
+        .slice(0, 2)
+        .reduce((n, q) => n + Buffer.byteLength(JSON.stringify(q.input)), 0)
+      results.push({ inputBytes, requestBytes, throughSearch })
+      t.diagnostic(JSON.stringify({ requests: requests.length, inputBytes, requestBytes, throughSearch }))
+    })
+  }
+  assert.equal(results.length, 2)
+  assert.ok(results[1].throughSearch > results[0].throughSearch)
+  assert.ok(results[1].inputBytes < results[0].inputBytes)
+  assert.ok(results[1].requestBytes < results[0].requestBytes)
+})

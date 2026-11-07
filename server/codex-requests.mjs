@@ -35,11 +35,14 @@ export async function handleCodexRequest(c, { method, id: request, params: q }) 
   if (w?.provider === 'claude') return
   // The pipe can close before the offline notification. Losing a delegation
   // reply doesn't roll back its durable child or authorize another dispatch.
+  let disconnected = false
   const deliver = (write) => {
+    if (disconnected) return
     try {
       return write()
     } catch (error) {
-      if (method !== 'item/tool/call' || error?.message !== 'Codex is offline') throw error
+      if (error?.code === 'CODEX_HOME_CHANGED') disconnected = true
+      else if (method !== 'item/tool/call' || error?.message !== 'Codex is offline') throw error
     }
   }
   const respond = (result, id = request) => deliver(() => c.client.answer(id, result))
