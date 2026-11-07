@@ -28,7 +28,8 @@ function inspect(input) {
   assert.doesNotMatch(body, /Units per carton|Reserve per carton|Samples per order/)
   assert.ok(shared.startsWith('Shared brief: '))
   const brief = JSON.parse(shared.slice('Shared brief: '.length))
-  return { active, brief, body }
+  const job = active.groups.relayAssignment && JSON.parse(read('relayAssignment'))
+  return { active, brief, body, job }
 }
 
 function respond({ input, tools }) {
@@ -82,7 +83,7 @@ for (const solo of [false, true]) {
       await until(() => task.status === 'completed' || project().issues.some((i) => !i.closed), title)
       assert.equal(requests.length, before + 1)
       const { input } = requests.at(-1)
-      const { active, brief, body } = inspect(input)
+      const { active, brief, body, job } = inspect(input)
       assert.equal(task.status, 'completed', project().issues[0]?.reason)
       assert.equal(task.attempts.length, 1)
       const [attempt] = task.attempts
@@ -91,10 +92,19 @@ for (const solo of [false, true]) {
         decisions: [{ id: decision, revision: decisionRevision }],
       })
       if (files) {
-        assert.equal(body.match(/^File scope: (.+)$/m)[1], files)
         const team = JSON.parse(body.match(/^Team and file ownership: (.+)$/m)[1])
         assert.equal(team.length, 1)
-        assert.deepEqual(team[0].assignments, [{ id: key, goal: title, status: 'working', files }])
+        const assignment = { id: key, goal: title, status: 'working', files }
+        if (job) {
+          assert.match(body, /^File scope: use the current relayAssignment\.assignment\.files$/m)
+          assert.deepEqual(team[0].assignments, [
+            { status: 'working', assignmentRef: 'relayAssignment.assignment' },
+          ])
+          assert.deepEqual(job.assignment, assignment)
+        } else {
+          assert.equal(body.match(/^File scope: (.+)$/m)[1], files)
+          assert.deepEqual(team[0].assignments, [assignment])
+        }
       }
       assert.deepEqual([active.task, active.worker, active.attempt], [key, worker, attempt.id])
       assert.deepEqual(brief, {
@@ -125,6 +135,7 @@ for (const solo of [false, true]) {
     for (const marker of ['PRIVATE_ORDER', 'PRIVATE_TOTAL', 'PRIVATE_POLICY'])
       assert.ok(history.includes(marker))
     const repeat = await assign(reader, 5, 3)
+    assert.equal(!!repeat.active.groups.relayAssignment, solo)
     assert.deepEqual(repeat.ref, edited.ref)
     assert.equal(repeat.fresh, 0)
 
@@ -158,6 +169,7 @@ for (const solo of [false, true]) {
     await c.connect()
     relay = new Coordinator(db, c)
     const resumed = await assign(reader, 11, 3, 2)
+    assert.equal(resumed.active.groups.relayAssignment, undefined)
     assert.equal(packets('thread/resume').at(-1).threadId, threadId)
     assert.deepEqual(resumed.ref, latest.ref)
     peer ??= await addPeer()

@@ -35,9 +35,14 @@ const briefGuard = (request) =>
 // A note edit accepts only new text at a pinned revision. Old clients can
 // resend the original source fields, but an edit never replaces that source.
 export function actionDigest(request) {
+  if (request.claudePatch !== undefined) return requestDigest(['claude-patch-v1', request])
+  if (request.reviewedText !== undefined) return requestDigest(['reviewed-text-v1', request])
+  if (request.finalReview !== undefined || request.finalCheck !== undefined)
+    return requestDigest(['final-review-check-v1', request])
   // Older servers hashed unknown fields even when they ignored them. Their
   // receipts cannot confirm that the corresponding checks actually ran.
   // Newer choices take precedence, including when combined with a brief guard.
+  if (request.completionUpdate !== undefined) return requestDigest(['task-completion-update-v1', request])
   if (Object.hasOwn(request, 'expectedReplyDismissal'))
     return requestDigest(['move-dismiss-replies-v1', request])
   if (pendingOmissions(request)) return requestDigest(['move-pending-results-v1', request])
@@ -66,6 +71,19 @@ export function actionReceipt(request, result) {
 }
 
 export function checkActionReplay(request, receipt) {
+  if (request.type === 'applyClaudePatch' && !receipt.actionRequest)
+    throw new Error('This request key cannot confirm a reviewed Claude branch.')
+  if ((request.finalReview !== undefined || request.finalCheck !== undefined) && !receipt.actionRequest)
+    throw new Error('This request key cannot confirm a final check.')
+  if (request.type === 'deliverSeparately' && !receipt.actionRequest)
+    throw new Error('This request key cannot confirm a separate delivery.')
+  if (request.completionUpdate !== undefined && !receipt.actionRequest)
+    throw new Error('This request key cannot confirm the assignment’s completion update.')
+  if (
+    (request.type === 'completionRule' || request.type === 'createCompletionRules') &&
+    !receipt.actionRequest
+  )
+    throw new Error('This request key cannot confirm a completion rule.')
   if (request.type === 'resolve' && request.expectedAnswerVersion !== undefined && !receipt.actionRequest)
     throw new Error('This request key cannot confirm the reviewed question.')
   if (pendingOmissions(request) && !receipt.actionRequest)

@@ -33,7 +33,7 @@ function priorChild(p, parent, response, args) {
   )
 }
 
-// Only isolated delegation can outlive the request that began it. A retry
+// Isolated preparation and provider calls can outlive their request. A retry
 // shares preparation only with the same operation on the same active run.
 export async function requestDelegation(c, p, w, q, request, reply) {
   const run = w.run
@@ -58,9 +58,13 @@ export async function requestDelegation(c, p, w, q, request, reply) {
     .digest('hex')
   const conflict = 'This call ID was used for different work. Check the current team before retrying.'
   const saved = p.calls[op]
-  if (saved) return saved.signature === signature ? reply(saved.response) : denied(conflict)
+  if (saved && !c.pendingTools.has(key))
+    return saved.signature === signature ? reply(saved.response) : denied(conflict)
   const prior = p.calls['tool:' + w.id + ':' + q.callId]
-  if (prior) return !list && priorChild(p, run.task, prior, args) ? reply(prior) : denied(conflict)
+  if (prior)
+    return args.route === undefined && !list && priorChild(p, run.task, prior, args)
+      ? reply(prior)
+      : denied(conflict)
   const pending = c.pendingTools.get(key)
   if (pending) {
     if (pending.run !== run || pending.signature !== signature || !pending.requests.size)

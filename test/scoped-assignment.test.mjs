@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { newTask } from '../server/assignments.mjs'
 import { handleCodexEvent } from '../server/codex-events.mjs'
+import { assignmentLayoutForTurn } from '../server/context-entries.mjs'
 import { decisionWaitReason } from '../server/decision-gates.mjs'
 import { assignmentInput } from '../server/revision-input.mjs'
 import { makeProject } from '../server/store.mjs'
@@ -204,14 +205,47 @@ test('the last available context part falls back to the complete inline body', (
   assert.throws(dispatch, /context is too large/)
 })
 
-test('a scoped solo dispatch keeps the original inline body and marker byte for byte', () => {
+test('solo file assignments reuse the surrounding guidance only while it stays current', () => {
   const { p, w, task, dispatch } = fixture()
   p.workers = [w]
-  const control = turnContext(p, w, task, [])
-  const { wire, roster, body } = dispatch()
-  assert.deepEqual(roster, team(p))
-  assert.equal(body, control)
-  assert.deepEqual(wire, turnEntries(p, w, task, [], control))
+  const note = { id: 'policy', decision: true, revision: 1, text: 'Use cents' }
+  p.notes.push(note)
+  let previous
+  function submit(split) {
+    const { instructions, signature } = assignmentLayoutForTurn(dispatch().prompt, previous)
+    previous = signature
+    const wire = turnEntries(p, w, task, [], instructions)
+    const body = groupText(wire)
+    assert.equal(!!JSON.parse(wire.relayActive.value).groups.relayAssignment, split)
+    if (split) {
+      const job = JSON.parse(groupText(wire, 'relayAssignment'))
+      assert.deepEqual(job.assignment, team(p)[0].assignments[0])
+      assert.equal(job.context, task.context || '')
+      assert.ok(!body.includes(task.files))
+    } else {
+      assert.deepEqual(wire, turnEntries(p, w, task, [], turnContext(p, w, task, [])))
+    }
+    return body
+  }
+  submit(false)
+  task.files = 'src/fees.ts'
+  task.context = 'Deduct the refund'
+  const first = submit(true)
+  assert.match(first, /Use cents/)
+  task.files = 'src/tax.ts'
+  task.context = ''
+  assert.equal(submit(true), first)
+  note.revision++
+  note.text = 'Use mills'
+  assert.doesNotMatch(submit(false), /Use cents/)
+  assert.match(submit(true), /Use mills/)
+  note.withdrawn = true
+  assert.doesNotMatch(submit(false), /Use mills/)
+  p.issues.push({ worker: w.id, kind: 'permission' })
+  submit(false)
+  p.issues = []
+  submit(false)
+  submit(true)
 })
 
 test('a full marker restores only the assignment while keeping instructions and brief independent', () => {

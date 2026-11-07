@@ -92,9 +92,9 @@ function measure(rows) {
 
 // Use a new CLI and scripted server for each arm. That resets native response
 // numbering too, so history doesn't grow from msg_9 to msg_10 in just one arm.
-async function run(t, owners, goals, candidate, changing) {
+async function run(t, owners, goals, candidate, changing, guidance) {
   const workers = owners.length
-  const split = candidate && workers > 1 && !changing
+  const split = candidate && !changing
   const delivered = []
   const { root, c, requests } = await isolated(t, ({ input }) => {
     const turn = read(input)
@@ -125,16 +125,29 @@ async function run(t, owners, goals, candidate, changing) {
   const names = owners.map((_, i) => (i ? 'Peer ' + i : 'Analyst'))
   const act = (type, fields) => relay.action({ type, project: p.id, ...fields })
   for (const [i, key] of owners.entries()) await act('worker', { key, name: names[i], role: 'Reviewer' })
+  if (guidance) {
+    await act('brief', {
+      key: id(),
+      goals: 'Reconcile each batch independently.',
+      constraints: Array.from(
+        { length: 40 },
+        (_, i) => 'Ledger ' + (i + 1) + ' accepts positive sales and negative adjustments.',
+      ).join('\n'),
+      conventions: 'Report refunds with the matching batch.',
+      expectedRevision: 1,
+    })
+    await act('note', { key: id(), decision: true, text: 'Subtract refunds in cents.' })
+  }
   const owner = p.workers.find((w) => w.id === owners[0])
   for (const [i, job] of goals.entries()) {
     // Alternate the source of drift. Neither a new team member name nor
     // edited guidance should trigger an extra group on that assignment.
     if (changing) {
-      if (i % 2 === 0) {
+      if (workers === 1 || i % 2 === 0) {
         await act('brief', {
           key: id(),
           goals: 'Report for week ' + i,
-          constraints: '',
+          constraints: p.brief.constraints || '',
           conventions: '',
           expectedRevision: p.briefRevision ?? 1,
         })
@@ -173,6 +186,10 @@ async function run(t, owners, goals, candidate, changing) {
       names,
     )
     if (changing) assert.ok(inline.includes(p.brief.goals))
+    if (guidance) {
+      const brief = JSON.parse(inline.match(/^Shared brief: (.+)$/m)[1])
+      assert.deepEqual(brief, { ...p.brief, decisions: ['Subtract refunds in cents.'] })
+    }
     assert.equal(request.model, 'gpt-5.2')
     assert.equal(request.reasoning.effort, 'medium')
     assert.deepEqual(request.tools, requests[0].tools)
@@ -191,12 +208,13 @@ async function run(t, owners, goals, candidate, changing) {
   return { metrics: measure(requests), controls, tools: requests[0].tools }
 }
 
-for (const [workers, changing] of [
-  [1, false],
-  [10, false],
-  [10, true],
+for (const [label, workers, changing, guidance = false] of [
+  ['no peers or guidance', 1, false],
+  ['stable solo guidance', 1, false, true],
+  ['changing solo guidance', 1, true, true],
+  ['9 idle peers', 10, false],
+  ['changing guidance and roster', 10, true],
 ]) {
-  const label = changing ? 'changing guidance and roster' : workers - 1 + ' idle peers'
   test('eight changing file scopes with ' + label, { timeout: 30000 }, async (t) => {
     const owners = Array.from({ length: workers }, () => id())
     const goals = Array.from({ length: 8 }, (_, i) => ({
@@ -212,7 +230,7 @@ for (const [workers, changing] of [
     const arms = []
     for (const candidate of [false, true]) {
       await t.test(candidate ? 'candidate' : 'inline', async (sub) => {
-        arms.push(await run(sub, owners, goals, candidate, changing))
+        arms.push(await run(sub, owners, goals, candidate, changing, guidance))
       })
     }
     if (arms.length !== 2) return // The failing subtest reports its own assertion.
@@ -236,14 +254,15 @@ for (const [workers, changing] of [
           goals: goals.length,
           callsPerAttempt: 1,
           changing,
-          split: workers > 1 && !changing,
+          guidance,
+          split: !changing,
           inline,
           candidate,
           cumulativeSavedBytes,
         }),
     )
     assert.equal(candidate.schemaBytes, inline.schemaBytes)
-    if (workers === 1 || changing) assert.deepEqual(candidate.perCallInputBytes, inline.perCallInputBytes)
+    if (changing) assert.deepEqual(candidate.perCallInputBytes, inline.perCallInputBytes)
     else {
       assert.equal(candidate.perCallInputBytes[0], inline.perCallInputBytes[0])
       assert.ok(candidate.inputBytes < inline.inputBytes)

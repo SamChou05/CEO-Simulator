@@ -72,7 +72,11 @@ async function run(t, split) {
   let inline
   t.mock.method(relay, 'context', (...args) => {
     inline = context(...args.slice(0, 4))
-    return split ? context(...args) : inline
+    if (!split) return inline
+    // Isolate instruction reuse. Keep the same inline assignment in both
+    // arms, as in the separate brief comparison.
+    const prompt = context(...args)
+    return prompt.assignment ? { ...prompt, assignment: undefined, body: prompt.inlineAssignment() } : prompt
   })
   const starts = []
   c.on('event', ({ method, params }) => {

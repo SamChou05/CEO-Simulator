@@ -99,7 +99,7 @@ function allowance(p, task) {
     )
   }
   if (limit === undefined) return scope
-  let used = 0
+  let used = task.subagents?.length ?? 0
   for (const child of p.tasks) {
     if (child.parent === task.id && child.delegatedByLead !== false) used++
   }
@@ -123,12 +123,16 @@ function decisionHold(p, task, run) {
 
 // Caller checks the live role, turn and review authority. Recompute before
 // registering an isolated worker, since another call can commit meanwhile.
-export function checkDelegation(p, task, target, run) {
+export function checkDelegation(p, task, target, run, reserved) {
   const hold = decisionHold(p, task, run)
   check(!hold, hold)
   const scope = allowance(p, task)
   check(scope.mode !== 'off', 'Automatic delegation is disabled for this assignment.')
-  check(scope.remaining !== 0, 'This assignment has reached its lifetime delegation limit.')
+  check(
+    scope.remaining !== 0 ||
+      (reserved && task.subagents?.includes(reserved) && reserved.status === 'running'),
+    'This assignment has reached its lifetime delegation limit.',
+  )
   check(target || scope.mode === 'project', 'This assignment can delegate only to existing workers.')
   if (scope.mode === 'shortlist')
     check(
