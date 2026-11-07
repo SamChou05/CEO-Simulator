@@ -3,7 +3,8 @@ import { ArrowDown, ArrowUp, ArrowUpDown, ChartNoAxesColumn, ChevronRight, X } f
 import { Avatar } from '../Avatar'
 import { accountUsage } from '../../server/accounts/usage.mjs'
 import type { MissionProject } from '../missions/plan'
-import { TokenMix } from './TokenMix'
+import { TokenCategories, tokenMix } from './TokenMix'
+import { TokenPrices } from './TokenPrices'
 import type { DetailProps, Project, TokenBreakdown } from '../types'
 import { LimitForm, type Limits } from './Limits'
 import BudgetProgress, { BudgetSource } from './BudgetProgress'
@@ -238,6 +239,7 @@ export default function Usage({ p, act, open, close, snapshot, panel }: DetailPr
       ? workers.reduce((sum, w) => sum + (w.tokens ?? 0), 0)
       : undefined
   const partial = workers.some((w) => w.partial || (w.turns > 0 && w.tokens == null))
+  const mix = tokenMix(workers, tokens)
 
   return (
     <div className="usage">
@@ -282,7 +284,10 @@ export default function Usage({ p, act, open, close, snapshot, panel }: DetailPr
                 <dd>{tokenCount(tokens, turns, p.demo)}</dd>
               </div>
             </dl>
-            {tokens != null && <TokenMix workers={workers} total={tokens} />}
+            <TokenCategories mix={mix} />
+            {!p.demo && (
+              <TokenPrices key={'prices:' + p.id} project={p.id} mix={mix} partial={partial || active > 0} />
+            )}
             {p.demo ? (
               <p>
                 Demo tasks use simulated slots. Only new starts count toward budgets. No Codex calls or

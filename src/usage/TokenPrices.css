@@ -1,0 +1,106 @@
+.token-prices {
+  display: grid;
+  gap: 6px;
+}
+.token-prices > button,
+.token-price-clear {
+  justify-self: start;
+  min-height: 24px;
+  gap: 5px;
+  color: var(--active);
+  font-size: 12px;
+  font-weight: 560;
+}
+.token-prices > button:hover,
+.token-price-clear:hover {
+  text-decoration: underline;
+}
+.token-prices > button[aria-expanded='true'] {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+.token-prices:has(dl, form, p) {
+  background: var(--subtle);
+  border-radius: 9px;
+  padding: 10px 12px;
+}
+.token-prices:has(dl) {
+  grid-template-columns: 1fr auto;
+}
+.token-prices:has(dl) > button {
+  grid-area: 1 / 2;
+  align-self: start;
+}
+.token-prices > p {
+  grid-column: 1 / -1;
+}
+.token-prices dl {
+  display: grid;
+  align-items: end;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+.token-prices dd {
+  font-size: 16px;
+  font-weight: 620;
+  margin: 1px 0 0;
+}
+.token-prices form {
+  display: grid;
+  gap: 6px;
+}
+.token-price-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-block: 3px;
+}
+.token-price-fields label {
+  font-size: 12px;
+  font-weight: 540;
+}
+.token-price-fields input[type='number'] {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  margin-top: 4px;
+}
+.token-prices form .inline {
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 3px;
+}
+.token-prices .btn {
+  min-height: 32px;
+  padding-inline: 10px;
+  font-size: 12px;
+}
+.token-price-clear {
+  margin-left: auto;
+}
+@media (max-width: 500px) {
+  .token-prices:has(dl) {
+    grid-template-columns: 1fr;
+  }
+  .token-prices:has(dl) > button {
+    grid-area: auto;
+    order: 1;
+  }
+  .token-prices dl {
+    grid-template-columns: 2fr 3fr;
+  }
+  .token-price-fields {
+    grid-template-columns: 1fr;
+  }
+  .token-price-fields label {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .token-price-fields input[type='number'] {
+    width: 45%;
+    margin-top: 0;
+  }
+}
