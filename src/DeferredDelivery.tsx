@@ -1,24 +1,60 @@
 import { ChevronRight } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { type ReactNode, useState } from 'react'
+import { usePanel } from './details/context'
+import { unique } from './records'
 import { handoffClaim } from '../server/handoff-evidence.mjs'
 import { deferredAttachments } from './deferredAttachments'
 import { pendingAssignment } from './messageDelivery'
 import { pendingFilters } from './pendingMessages'
 import { label } from './model'
 import type { DetailProps, Message } from './types'
+import './delivery-timing.css'
 
-export function DeliveryTiming({ onChange }: { onChange: (defer: boolean) => void }) {
+export function DeliveryTiming({
+  deferred,
+  onChange,
+}: {
+  deferred: boolean
+  onChange: (defer: boolean) => void
+}) {
   return (
     <label className="rd-check">
-      <input type="checkbox" name="defer" onChange={(e) => onChange(e.target.checked)} />
+      <input type="checkbox" name="defer" checked={deferred} onChange={(e) => onChange(e.target.checked)} />
       <span className="rd-fill rd-stack rd-tight">
         <span>Deliver with next assignment</span>
         <span className="rd-muted">
-          Save this for the recipient’s next eligible task or resume. It won’t interrupt work or start a
-          separate turn.
+          {deferred
+            ? 'Wait for the recipient’s next eligible task or resume.'
+            : 'Currently set to deliver as soon as possible.'}
         </span>
       </span>
     </label>
+  )
+}
+
+// Keep the selected timing beside Send, including when a long handoff or
+// an account warning has scrolled the delivery controls out of sight.
+export function DeliveryCost({
+  deferred,
+  queuePaused,
+  peerQuestion,
+}: {
+  deferred: boolean
+  queuePaused?: boolean
+  peerQuestion?: boolean
+}) {
+  const { p } = usePanel()
+  return (
+    <span className="rd-muted delivery-cost" aria-live="polite" aria-atomic="true">
+      {p.paused ? 'Project paused. ' : queuePaused ? 'Recipient queue paused. ' : ''}
+      {p.demo
+        ? 'Simulation only. No live turn.'
+        : deferred
+          ? 'Next assignment. No extra turn.'
+          : peerQuestion
+            ? 'The question and reply may each start a turn.'
+            : 'Delivery may start a turn or interrupt work.'}
+    </span>
   )
 }
 
@@ -88,13 +124,124 @@ function PendingDelivery({ p, message, open }: Pick<Props, 'p' | 'message' | 'op
   )
 }
 
+function DeliveryActions({
+  p,
+  message: m,
+  busy,
+  dismiss,
+  version,
+  children,
+}: Omit<Props, 'open'> & { version?: string; children: ReactNode }) {
+  const { run, foreground } = usePanel()
+  const [review, setReview] = useState<'idle' | 'dismiss' | 'separate' | 'saved' | 'unknown'>('idle')
+  async function confirm() {
+    if (!version || busy || review !== 'separate') return
+    const saved = await run('deliverSeparately', { id: m.id, expectedVersion: version })
+    setReview(saved ? 'saved' : 'unknown')
+  }
+  if (foreground === false) return children
+  if (review === 'saved')
+    return <span role="status">Separate delivery saved. Waiting for the updated receipt.</span>
+  if (review === 'separate' || review === 'dismiss') {
+    const separate = review === 'separate'
+    const target = unique(p.workers, m.to)
+    return (
+      <div
+        className="rd-stack rd-tight"
+        role="group"
+        aria-label={separate ? 'Review separate delivery' : 'Review dismissal'}
+      >
+        {separate ? (
+          <>
+            <strong>
+              Queue a separate turn for <bdi>{target?.name}</bdi>?
+            </strong>
+            <span className="rd-muted">
+              <bdi>{label(p, m.from)}</bdi> ({m.fromAccount}) → <bdi>{target?.name}</bdi> ({m.toAccount})
+            </span>
+            <p>
+              This update leaves the next assignment. A separate turn uses tokens and counts toward the
+              original task’s turn and peer limits. Other work may wait.
+            </p>
+            <p className="rd-muted">
+              {p.paused || target?.queuePaused
+                ? 'The queue stays paused. Delivery waits for resume and any other holds to clear.'
+                : 'Delivery may start immediately. Pauses, account holds and budget limits still apply.'}
+            </p>
+          </>
+        ) : (
+          <p>This keeps the record here and removes it from the delivery queue.</p>
+        )}
+        <div className="rd-inline rd-wrap">
+          <button
+            type="button"
+            autoFocus
+            className="rd-btn rd-mini"
+            disabled={busy}
+            onClick={() => setReview('idle')}
+          >
+            Keep queued
+          </button>
+          <button
+            type="button"
+            className={separate ? 'rd-primary rd-mini' : 'rd-danger rd-mini'}
+            disabled={busy}
+            onClick={separate ? confirm : dismiss}
+          >
+            {separate ? 'Confirm separate turn' : 'Confirm dismissal'}
+          </button>
+        </div>
+      </div>
+    )
+  }
+  return (
+    <>
+      {children}
+      {review === 'unknown' && (
+        <span role="alert">Delivery change unconfirmed. Check the latest receipt before retrying.</span>
+      )}
+      <div className="rd-inline rd-wrap">
+        {version && (
+          <button
+            type="button"
+            className="rd-btn rd-mini"
+            disabled={busy}
+            onClick={() => setReview('separate')}
+          >
+            Deliver separately
+          </button>
+        )}
+        <button
+          type="button"
+          className="rd-link rd-warn"
+          disabled={busy}
+          onClick={() => setReview('dismiss')}
+        >
+          Dismiss delivery
+        </button>
+      </div>
+    </>
+  )
+}
+
 export function DeferredReceipt({ p, open, message: m, busy, dismiss, preparing }: Props) {
-  const [confirm, setConfirm] = useState(false)
+  const { foreground, panel, snapshot, p: project } = usePanel()
+  const version =
+    !p.demo &&
+    !p.storageHold &&
+    !p.activityStale &&
+    foreground !== false &&
+    panel.id === m.id &&
+    !preparing &&
+    (!snapshot || unique(snapshot.projects, p.id) === project) &&
+    m.kind === 'message' &&
+    m.completionRule &&
+    m.separateDeliveryVersion &&
+    /^[a-f0-9]{64}$/.test(m.separateDeliveryVersion)
+      ? m.separateDeliveryVersion
+      : undefined
   const { task: assignment, ambiguous } = handoffClaim(p, m)
   const cancelled = assignment?.status === 'cancelled'
-  useEffect(() => {
-    setConfirm(false)
-  }, [m.id, assignment?.id, cancelled, ambiguous])
   if (!m.defer || m.dismissed || m.failed) return null
   if (ambiguous)
     return <span className="rd-warn">Delivery on hold. The handoff has conflicting task links.</span>
@@ -117,39 +264,29 @@ export function DeferredReceipt({ p, open, message: m, busy, dismiss, preparing 
   if (pendingAssignment(m))
     return (
       <div className="rd-box rd-stack rd-tight">
-        {cancelled ? (
-          <>
-            <span className="rd-name">Needs a new assignment</span>
-            <p className="rd-muted">
-              Delivery to the cancelled task was never confirmed. Check {label(p, m.to)}’s thread, then
-              prepare a new assignment or dismiss delivery. Other tasks won’t receive this handoff.
-            </p>
-          </>
-        ) : (
-          <>
-            <span className="rd-name">Waiting for the next assignment</span>
-            {!preparing && <PendingDelivery p={p} message={m} open={open} />}
-          </>
-        )}
-        {confirm ? (
-          <div className="rd-stack rd-tight">
-            <p>This keeps the record here and removes it from the delivery queue.</p>
-            <div className="rd-inline rd-wrap">
-              <button className="rd-btn rd-mini" onClick={() => setConfirm(false)}>
-                Keep queued
-              </button>
-              <button className="rd-danger rd-mini" disabled={busy} onClick={dismiss}>
-                Confirm dismissal
-              </button>
-            </div>
-          </div>
-        ) : (
-          <div>
-            <button className="rd-link rd-warn" disabled={busy} onClick={() => setConfirm(true)}>
-              Dismiss delivery
-            </button>
-          </div>
-        )}
+        <DeliveryActions
+          key={JSON.stringify([p.id, m.id, version, assignment?.id, cancelled, foreground])}
+          p={p}
+          message={m}
+          busy={busy}
+          dismiss={dismiss}
+          version={version}
+        >
+          {cancelled ? (
+            <>
+              <span className="rd-name">Needs a new assignment</span>
+              <p className="rd-muted">
+                Delivery to the cancelled task was never confirmed. Check {label(p, m.to)}’s thread, then
+                prepare a new assignment or dismiss delivery. Other tasks won’t receive this handoff.
+              </p>
+            </>
+          ) : (
+            <>
+              <span className="rd-name">Waiting for the next assignment</span>
+              {!preparing && <PendingDelivery p={p} message={m} open={open} />}
+            </>
+          )}
+        </DeliveryActions>
       </div>
     )
   if (m.state === 'sent')

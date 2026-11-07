@@ -1,4 +1,5 @@
 import { identifier } from './attempt-evidence.mjs'
+import { automaticDeliveryCheck } from './completion-address.mjs'
 import { handoffClaim } from './handoff-evidence.mjs'
 
 // Bound the queue on send. Every eligible finding can then fit in a single
@@ -73,6 +74,8 @@ function bytes(m) {
   return size
 }
 
+export class DeferredQueueLimit extends Error {}
+
 export function checkDeferred(project, to, input) {
   if (input.defer === undefined || input.defer === false) return
   if (input.defer !== true) throw new Error('defer must be a boolean.')
@@ -86,10 +89,10 @@ export function checkDeferred(project, to, input) {
     const limit = 'The next assignment can receive up to 8 deferred messages totaling 16 KiB.'
     const matches = messageIndex(project, queued)
     if (queued.some((m) => matches.get(m.id) !== m))
-      throw new Error(
+      throw new DeferredQueueLimit(
         limit + ' Messages with invalid or duplicate IDs are on hold and count toward this limit.',
       )
-    throw new Error(limit + ' Shorten the message or review the queue.')
+    throw new DeferredQueueLimit(limit + ' Shorten the message or review the queue.')
   }
 }
 
@@ -98,11 +101,13 @@ const totalBytes = (messages) => messages.reduce((total, m) => total + bytes(m),
 
 // A queued task's immutable handoff reference owns the delivery until it
 // starts or is cancelled. Queue order alone cannot identify that assignment.
-function ordered(project, rows, task, matches = messageIndex(project, rows)) {
+function ordered(project, rows, task, matches = messageIndex(project, rows), mismatch = undefined) {
   if (!rows.length) return []
+  const deliveryMatches = automaticDeliveryCheck(project, mismatch)
   return rows
     .filter((m) => {
       if (!available(m) || matches.get(m.id) !== m) return false
+      if (!deliveryMatches(m)) return false
       const { task: bound, ambiguous } = handoffClaim(project, m)
       return !ambiguous && (!bound || bound === task)
     })
@@ -127,8 +132,8 @@ export function deferredQueue(project, to, task = undefined) {
 
 // These are context for an assignment, never the reason it started. Keep
 // them separate from the initiating delivery and its peer turn allowance.
-export function deferredFor(project, to, task) {
-  return ordered(project, pendingFor(project, to), task)
+export function deferredFor(project, to, task, mismatch) {
+  return ordered(project, pendingFor(project, to), task, undefined, mismatch)
 }
 
 export function reserveDeferred(attempt, messages) {

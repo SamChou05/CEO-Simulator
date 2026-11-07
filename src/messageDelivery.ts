@@ -1,6 +1,11 @@
 import { unsentQuestion } from '../server/message-source.mjs'
+import { automaticDeliveryCheck } from '../server/completion-address.mjs'
 import { uniqueById } from './records'
 import type { Issue, Message, Project } from './types'
+
+export function completionLabel(m: Message) {
+  return m.oneTime === true ? 'One-time update' : 'Automatic update'
+}
 
 function pendingDelivery(m: Message) {
   return m.state === 'sent' && !m.attempt && !m.defer && !m.failed && !m.dismissed
@@ -27,11 +32,12 @@ export function pendingExchangeMember(issue: Issue, m: Message) {
   )
 }
 
-export type DeliveryHold = 'effort' | 'exchange' | 'stop'
+export type DeliveryHold = 'effort' | 'exchange' | 'stop' | 'accounts'
 
 // Index one project snapshot per list. A hold describes a pending delivery,
 // never the recipient's whole queue or the history of a previous attempt.
 export function deliveryHolds(p: Project) {
+  const matches = automaticDeliveryCheck(p)
   const effort = new Map<string, Issue>()
   const exchanges = new Map<string, Issue>()
   const stopped = new Map<string, Issue>()
@@ -45,6 +51,7 @@ export function deliveryHolds(p: Project) {
   for (const w of uniqueById(p.workers)) if (w.run?.stop && w.run.task) stopping.set(w.id, w.run.task)
   return (m: Message): DeliveryHold | undefined => {
     if (m.state !== 'sent' || m.dismissed || m.failed) return
+    if (!m.attempt && !matches(m)) return 'accounts'
     const alert = effort.get(m.id)
     if (alert && effortHoldsDelivery(alert, m)) return 'effort'
     const exchange = exchanges.get(m.id)

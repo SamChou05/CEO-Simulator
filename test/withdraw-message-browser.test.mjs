@@ -195,3 +195,111 @@ test('withdraw only the queued delivery that was explicitly reviewed', async (t)
   assert.equal(await button('Withdraw message').count(), 1)
   assert.deepEqual(errors, [])
 })
+
+test('a deferred automatic receipt requires a fresh, explicit separate-turn review', async (t) => {
+  const ui = await mount(t)
+  if (!ui) return
+  const { page, errors } = ui
+  const receipt = {
+    id: 'm',
+    task: 'source',
+    from: 'a',
+    to: 'b',
+    at: 1234,
+    kind: 'message',
+    state: 'sent',
+    text: 'Automatic update · Completed “Build”',
+    completionRule: 'rule',
+    defer: true,
+    fromAccount: 'default',
+    toAccount: 'work',
+    separateDeliveryVersion: 'a'.repeat(64),
+  }
+  const p = {
+    id: 'project',
+    name: 'Atlas',
+    paused: true,
+    issues: [],
+    events: [],
+    notes: [],
+    tasks: [{ id: 'source', title: 'Build', worker: 'a', status: 'completed', deps: [] }],
+    workers: [
+      { id: 'a', name: 'Rio', chat: [] },
+      { id: 'b', name: 'Scout', accountId: 'work', chat: [] },
+    ],
+  }
+  const show = (change = {}, mode = 'detail', fields = {}) =>
+    page.evaluate(
+      (data) => window.show(data),
+      [{ ...p, ...fields, messages: [{ ...receipt, ...change }] }, mode],
+    )
+  const button = (name) => page.getByRole('button', { name, exact: true })
+  const ask = button('Deliver separately')
+  const confirm = button('Confirm separate turn')
+  const review = page.getByRole('group', { name: 'Review separate delivery' })
+  const actions = () => page.evaluate(() => window.actions)
+  await show()
+  await ask.press('Enter')
+  await review.waitFor()
+  assert.match(
+    await review.innerText(),
+    /Rio \(default\).*Scout \(work\)[\s\S]*turn and peer limits[\s\S]*queue stays paused/,
+  )
+  assert.equal(await button('Keep queued').evaluate((button) => document.activeElement === button), true)
+  assert.ok(await review.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+  await button('Keep queued').click()
+  assert.equal(await confirm.count(), 0)
+  await ask.click()
+  await show({ separateDeliveryVersion: 'b'.repeat(64) })
+  assert.equal(await confirm.count(), 0)
+  await ask.click()
+  await show({}, 'background')
+  await show()
+  assert.equal(await confirm.count(), 0)
+  for (const [change, fields] of [
+    [{ separateDeliveryVersion: undefined }],
+    [{ completionRule: undefined }],
+    [{ attempt: 'reserved' }],
+    [{ state: 'received' }],
+    [{}, { activityStale: true }],
+    [{}, { demo: true }],
+  ]) {
+    await show(change, 'detail', fields)
+    assert.equal(await ask.count(), 0)
+  }
+  assert.deepEqual(await actions(), [])
+  await page.setViewportSize({ width: 1280, height: 810 })
+  await show({}, 'detail', { paused: false })
+  await ask.click()
+  assert.match(await review.innerText(), /may start immediately/)
+  await confirm.press('Enter')
+  assert.equal(await confirm.isDisabled(), true)
+  assert.deepEqual(await actions(), [
+    { type: 'deliverSeparately', data: { id: 'm', expectedVersion: receipt.separateDeliveryVersion } },
+  ])
+  await page.evaluate(() => window.respond(false))
+  await page.getByText(/Delivery change unconfirmed/).waitFor()
+  assert.equal(await confirm.count(), 0)
+  await ask.click()
+  await confirm.click()
+  await page.evaluate(() => window.respond(true))
+  await page.getByText(/Separate delivery saved/).waitFor()
+  assert.equal(await ask.count(), 0)
+  await show({
+    defer: undefined,
+    separateDeliveryVersion: undefined,
+    separateDeliveryAt: 3210,
+    canWithdraw: true,
+    withdrawalVersion: 'reviewed',
+  })
+  await page.getByText(/Separate turn requested/).waitFor()
+  assert.equal(await button('Dismiss delivery').count(), 0)
+  await button('Withdraw message').click()
+  await button('Confirm withdrawal').click()
+  assert.deepEqual((await actions()).at(-1), {
+    type: 'withdrawMessage',
+    data: { id: 'm', expectedVersion: 'reviewed' },
+  })
+  await page.evaluate(() => window.respond(true))
+  assert.deepEqual(errors, [])
+})

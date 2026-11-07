@@ -5,7 +5,7 @@ import { accountWait, type Connections } from './overview/accountWaits.mjs'
 import { workSignals, type WorkSignal } from './overview/waits.mjs'
 import { unique, uniqueById } from './records'
 import { turnAccounts } from './TurnSettings'
-import type { Message, Project, Snapshot, Worker } from './types'
+import type { Message, Project, Snapshot, Task, Worker } from './types'
 import { accountLabels } from './work/threadAccount'
 
 // A draft has no queue position. Check just the selected recipient and never
@@ -53,6 +53,36 @@ export function standaloneDelivery(m: Message) {
     m.noteSource == null &&
     m.missionQuestion == null
   )
+}
+
+// A standing rule can change or disappear after a completion. A one-time
+// update must still match the exact choice on the completed assignment.
+export function completionSource(m: Message, task?: Task) {
+  if (
+    m.kind !== 'message' ||
+    m.createdByUser ||
+    ('peerSent' in m && m.peerSent) ||
+    !standaloneDelivery(m) ||
+    !identifier(m.completionRule) ||
+    !identifier(m.task) ||
+    ![m.fromAccount, m.toAccount].every((id) => typeof id === 'string' && accountPattern.test(id)) ||
+    task?.status !== 'completed' ||
+    task.id !== m.task ||
+    task.worker !== m.from
+  )
+    return
+  const choice = task.completionUpdate
+  if (m.oneTime === undefined && choice === undefined) return 'Standing'
+  if (
+    m.oneTime === true &&
+    choice?.mode === 'once' &&
+    choice.id === m.completionRule &&
+    choice.from === m.from &&
+    choice.to === m.to &&
+    choice.fromAccount === m.fromAccount &&
+    choice.toAccount === m.toAccount
+  )
+    return 'OneTime'
 }
 
 // Use one Overview projection per open panel, only if a pending message

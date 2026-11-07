@@ -1,0 +1,15 @@
+.rd .rd-foot:has(.delivery-cost) {
+  justify-content: flex-end;
+}
+.rd .rd-foot .delivery-cost {
+  flex: 1 1 164px;
+  line-height: 1.4;
+}
+.rd .rd-foot .delivery-cost + .rd-fill {
+  display: none;
+}
+@media (max-width: 470px) {
+  .rd .rd-foot .delivery-cost {
+    flex-basis: 100%;
+  }
+}

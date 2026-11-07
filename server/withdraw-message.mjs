@@ -8,7 +8,7 @@ import { check } from './validation.mjs'
 // A steer has no message attempt history. Resume clears its reservation,
 // and another bind can remove it entirely. Keep even closed reviews as
 // contrary evidence. Derived budget alerts are not delivery attempts.
-function eligible(p) {
+export function firstDispatch(p, deferredUpdates = false) {
   const reserved = new Set()
   const recipients = new Set()
   for (const { id, archived, run } of p.workers) {
@@ -20,21 +20,32 @@ function eligible(p) {
     if (issue.message) reserved.add(issue.message)
     for (const key of issue.deliveries || []) reserved.add(key)
   }
+  // A resumed assignment may have cleared the message's own reservation.
+  // Its attempt still records the deferred IDs sent with the original turn.
+  if (deferredUpdates)
+    for (const task of p.tasks)
+      for (const attempt of task.attempts ?? []) for (const key of attempt.deferred ?? []) reserved.add(key)
   const available = new Map()
   for (const m of p.messages) {
-    // Historical automatic file warnings are indistinguishable from a
-    // peer send. Only explicit developer or verified tool sends qualify.
+    const automatic = m.completionRule && m.kind === 'message' && !m.createdByUser && !m.peerSent
+    // An explicitly requested separate delivery can be withdrawn. Ordinary
+    // automatic notices and legacy file warnings cannot be recalled.
+    if (deferredUpdates) {
+      if (!automatic || m.defer !== true || m.separateDeliveryAt !== undefined) continue
+    } else if (
+      m.defer ||
+      !(m.createdByUser === true || m.peerSent === true || (automatic && m.separateDeliveryAt))
+    )
+      continue
     if (
       typeof m.id === 'string' &&
       m.id &&
       recipients.has(m.to) &&
-      (m.createdByUser === true || m.peerSent === true) &&
       (m.kind === 'message' ||
         m.kind === 'handoff' ||
         // A direct mission question has no asking thread or blocked assignment.
         (m.kind === 'question' && m.missionQuestion && m.createdByUser === true && !m.from && !m.task)) &&
       m.state === 'sent' &&
-      !m.defer &&
       !m.resume &&
       !m.replyTo &&
       !m.dismissed &&
@@ -45,7 +56,7 @@ function eligible(p) {
       m.receivedAt == null &&
       m.actedAt == null &&
       !reserved.has(m.id) &&
-      !heldByPeerGuard(p, m)
+      !heldByPeerGuard(p, deferredUpdates ? { ...m, defer: false } : m)
     )
       available.set(m.id, m)
   }
@@ -78,6 +89,9 @@ function version(p, m) {
         m.remaining,
         m.createdByUser,
         m.peerSent,
+        ...(m.separateDeliveryAt
+          ? [m.separateDeliveryAt, m.completionRule, m.fromAccount, m.toAccount, m.usageRoot]
+          : []),
         ...(m.missionQuestion ? [m.missionQuestion, m.usageRoot] : []),
       ]),
     )
@@ -85,7 +99,7 @@ function version(p, m) {
 }
 
 export function presentMessages(p) {
-  const available = eligible(p)
+  const available = firstDispatch(p)
   // Assignment evidence owns the reservation. Project it onto receipts only
   // for display so a cancellation or delivery cannot leave a stored flag.
   const candidates = new Set()
@@ -115,7 +129,7 @@ export function withdrawMessage(coordinator, p, a, op) {
     )
     return previous.result
   }
-  const m = eligible(p).get(a.id)
+  const m = firstDispatch(p).get(a.id)
   check(
     m && a.expectedVersion === version(p, m),
     'This message changed or is no longer waiting for its first dispatch. Review the latest receipt.',
