@@ -1,4 +1,5 @@
 import { discussionUrl } from '../../server/github/ref.mjs'
+import { failedIdentities } from '../../server/github/tracked-repairs.mjs'
 import { stateOf, label, type Detail } from './model'
 import { ambiguousChecks, changes, failedCheck, observedBase, type Watch } from './watch'
 
@@ -118,7 +119,13 @@ export function observedFollowUp(item: Detail, watch: Watch) {
   // A personal read marker does not change the evidence being drafted.
   const source = [watch.worker, baseline, current]
   const version = [source, item.url, item.oid, item.base, item.head, item.truncated, checks, reviews]
-  return { text, legacyText, legacyChecks, version }
+  return {
+    text,
+    legacyText,
+    legacyChecks,
+    version,
+    failed: checksChanged ? failedIdentities(item) : undefined,
+  }
 }
 
 // Never infer an inline selection from the PR's general review summary. A

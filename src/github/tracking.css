@@ -90,6 +90,14 @@
   background: var(--bg);
   border-bottom: 1px solid var(--line);
 }
+.gh-monitor {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 5px 0;
+  color: var(--ink);
+  cursor: pointer;
+}
 .gh-tracked-hint strong {
   color: var(--ink);
   font-size: 13px;

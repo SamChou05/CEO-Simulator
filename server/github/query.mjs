@@ -257,6 +257,19 @@ export function resultFor(repo, action, data) {
     const node = action.kind === 'issue' ? data.issue : data.pullRequest
     if (node?.number !== action.number)
       throw new Error('This issue or pull request is unavailable. Refresh the list and try again.')
+    if (action.trackedRepair) {
+      const commit = node.commits?.nodes?.[0]?.commit
+      const statuses = commit?.statusCheckRollup?.contexts
+      if (
+        node.isDraft !== false ||
+        !validOid(node.headRefOid) ||
+        node.headRefOid !== commit?.oid ||
+        statuses?.pageInfo?.hasNextPage !== false ||
+        !Array.isArray(statuses.nodes) ||
+        statuses.nodes.some((row) => !row || (row.conclusion && row.status !== 'COMPLETED'))
+      )
+        throw new Error('Refresh the pull request and review its complete check results.')
+    }
     return { repo, item: itemFor(repo, action.kind, node, true) }
   }
   const { issues, pullRequests } = data

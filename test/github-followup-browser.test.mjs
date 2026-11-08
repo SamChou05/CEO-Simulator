@@ -91,6 +91,8 @@ test('tracked PR follow-up confirms exactly the reviewed evidence and guards lat
         window.calls = []
         async function act(type, args) {
           window.calls.push({ type, ...args })
+          if (type === 'saveTrackedRepair') return 'saved'
+          if (type === 'launchTrackedRepair') return 'repair-task'
           if (type !== 'githubDetail') throw Error('Unexpected action')
           if (window.fail) {
             window.fail = false
@@ -281,5 +283,46 @@ test('tracked PR follow-up confirms exactly the reviewed evidence and guards lat
   ])
   assert.equal(await storage(), unacknowledged, 'Opening a draft must not acknowledge the change')
   assert.doesNotMatch(unacknowledged, /regression|comment|description/i)
+  const current = detail('e'.repeat(40), true)
+  current.truncated = false
+  current.draft = false
+  current.checks.forEach((row, i) => {
+    row.id = 'job' + i
+  })
+  const repairProject = {
+    ...project,
+    workers: project.workers.map((w) => ({ ...w, missionVersion: 'profile-' + w.id })),
+    tasks: [],
+  }
+  await show(github, repairProject)
+  await setItem(current)
+  await press('Refresh from GitHub')
+  await review()
+  const save = page.getByRole('button', { name: 'Save repair draft' })
+  assert.equal(await save.isDisabled(), true)
+  await page.getByLabel('Repair owner').selectOption('profile-two')
+  await save.click()
+  const saved = await page.evaluate(() => window.calls.at(-1))
+  assert.equal(saved.type, 'saveTrackedRepair')
+  assert.deepEqual(saved.failed, ['job0'])
+  assert.equal(saved.owner, 'two')
+  assert.doesNotMatch(JSON.stringify(saved), /comment|regression|Private/i)
+  const row = {
+    ...saved,
+    id: 'saved',
+    event: 'digest',
+    account: 'default',
+    branch: 'main',
+    cwd: project.cwd,
+    count: 1,
+  }
+  await show(github, { ...repairProject, trackedRepairs: [row] })
+  await press('Cancel')
+  await press('Start one-turn repair')
+  const launch = await page.evaluate(() => window.calls.at(-1))
+  assert.equal(launch.type, 'launchTrackedRepair')
+  assert.equal(launch.draft, 'saved')
+  assert.equal(launch.event, 'digest')
+  assert.deepEqual((await drafts()).at(-1), { kind: 'task', id: 'repair-task' })
   assert.deepEqual(errors, [])
 })

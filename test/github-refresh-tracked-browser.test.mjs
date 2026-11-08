@@ -67,7 +67,7 @@ async function bundle() {
   return (ext) => outputFiles.find((file) => file.path.endsWith(ext)).text
 }
 
-test('manual refresh of locally tracked GitHub items', async (t) => {
+test('manual and automatic refresh of locally tracked GitHub items', async (t) => {
   let browser
   try {
     browser = await chromium.launch()
@@ -173,6 +173,82 @@ test('manual refresh of locally tracked GitHub items', async (t) => {
     }
     return { ...(await tab(true)), other: () => tab(false) }
   }
+
+  const monitoring = async (f) => {
+    await f.page.clock.install()
+    const checkbox = f.page.getByRole('checkbox', { name: /Check every 2 minutes/ })
+    assert.ok(!(await checkbox.isChecked()))
+    await f.page.clock.fastForward(240000)
+    assert.deepEqual(f.details(), [])
+    await checkbox.check()
+    return checkbox
+  }
+
+  await t.test('automatic refresh is opt-in, serialized, paginated and stops when hidden', async (t) => {
+    const f = await fixture(t, [18, 42, 20, 21, 22, 23], { hold: [42] })
+    const checkbox = await monitoring(f)
+    const tick = () => f.page.clock.fastForward(120000)
+    await tick()
+    await f.wait(42)
+    await tick()
+    assert.deepEqual(f.details(), [42])
+    await f.release()
+    await f.button('Refresh next').waitFor()
+    assert.deepEqual(f.details(), [42, 20, 21, 22])
+    await f.button(/Pull request #42.*Checks.*Passed.*Failed/).waitFor()
+    assert.equal((await f.stored())[1].baseline.checksState, 'SUCCESS')
+    await tick()
+    await f.button('Refresh tracked').waitFor()
+    assert.deepEqual(f.details(), [42, 20, 21, 22, 23, 18])
+    await f.page.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true })
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await tick()
+    assert.ok(!(await checkbox.isChecked()))
+    assert.equal(f.details().length, 6)
+  })
+
+  await t.test('automatic failure stops the queue and requires fresh consent', async (t) => {
+    const f = await fixture(t, [42, 21], { fail: 42 })
+    const checkbox = await monitoring(f)
+    await f.page.clock.fastForward(120000)
+    await f.page.getByText(/Automatic refresh stopped/).waitFor()
+    assert.ok(!(await checkbox.isChecked()))
+    await f.page.clock.fastForward(480000)
+    assert.deepEqual(f.details(), [42])
+  })
+
+  await t.test('a changed origin stops monitoring before the next read', async (t) => {
+    const f = await fixture(t, [42, 21], { mismatch: true })
+    const before = await f.stored()
+    const checkbox = await monitoring(f)
+    await f.page.clock.fastForward(120000)
+    await f.page.getByText(/Repository or item changed/).waitFor()
+    assert.ok(await checkbox.isDisabled())
+    await f.page.clock.fastForward(240000)
+    assert.deepEqual(f.details(), [42])
+    assert.deepEqual(await f.stored(), before)
+  })
+
+  await t.test(
+    'turning off monitoring ignores late responses and waits for the pending read to settle',
+    async (t) => {
+      const f = await fixture(t, [42, 21], { hold: [42] })
+      const before = await f.stored()
+      const checkbox = await monitoring(f)
+      await f.page.clock.fastForward(120000)
+      await f.wait(42)
+      await checkbox.uncheck()
+      await f.page.getByText(/Cancelled/).waitFor()
+      assert.ok(await checkbox.isDisabled())
+      assert.ok(await f.button('Refresh tracked').isDisabled())
+      await f.release()
+      await f.page.clock.fastForward(240000)
+      assert.deepEqual(f.details(), [42])
+      assert.deepEqual(await f.stored(), before)
+    },
+  )
 
   await t.test('checks off-page items first in bounded batches and isolates read failures', async (t) => {
     const f = await fixture(t, [18, 42, 20, 21, 22, 23], { fail: 20, partial: 22 })

@@ -10,6 +10,7 @@ const notices = {
   origin: 'Repository or item changed. Use Refresh from GitHub to check the origin.',
   limited: 'Rate limit reached. Wait before refreshing again.',
   cancelled: 'Cancelled',
+  stopped: 'Automatic refresh stopped. Review the results before restarting.',
 }
 type Outcome = 'checked' | 'partial' | 'failed' | 'skipped'
 type Batch = {
@@ -17,6 +18,7 @@ type Batch = {
   total: number
   results: Record<number, Outcome>
   notice?: keyof typeof notices
+  automatic?: boolean
 }
 
 function stopReason(error: unknown): Batch['notice'] {
@@ -33,22 +35,53 @@ export function useTrackedRefresh(
   active: boolean,
 ) {
   const [batch, setBatch] = useState<Batch>({ queue: [], total: 0, results: {} })
-  const { queue, total, results, notice } = batch
+  const { queue, total, results, notice, automatic } = batch
+  const [monitoring, setMonitoring] = useState(false)
+  const [visible, setVisible] = useState(() => document.visibilityState === 'visible')
+  const [waiting, setWaiting] = useState(false)
   const next = queue[0]
   const remaining = tracking.records.filter((row) => !results[row.number])
   const stale = notice === 'origin'
   const more = !stale && remaining.length > 0 && Object.keys(results).length > 0
 
-  function start() {
+  const permitted = active && visible && !stale && !tracking.conflict && !!tracking.records.length
+  function start(auto = false) {
+    if (waiting || next || !permitted || document.visibilityState !== 'visible') return
     const listed = new Set(items.map((item) => item.number))
     const plan = [...(more ? remaining : tracking.records)]
       .sort((a, b) => Number(listed.has(a.number)) - Number(listed.has(b.number)))
       .slice(0, limit)
-    setBatch({ queue: plan, total: plan.length, results: more ? results : {} })
+    setBatch({ queue: plan, total: plan.length, results: more ? results : {}, automatic: auto })
+  }
+  function monitor(on: boolean) {
+    if (!on && next && automatic) cancel()
+    else setMonitoring(on)
   }
   function cancel() {
+    setMonitoring(false)
     setBatch((prior) => ({ ...prior, queue: [], notice: 'cancelled' }))
   }
+
+  // Opt in for this view only. Schedule exactly one bounded page after
+  // the previous read settles. Snapshot renders never postpone the timer.
+  useLayoutEffect(() => {
+    function visibility() {
+      setVisible(document.visibilityState === 'visible')
+    }
+    document.addEventListener('visibilitychange', visibility)
+    return () => document.removeEventListener('visibilitychange', visibility)
+  }, [])
+  const poll = useEffectEvent(() => start(true))
+  useLayoutEffect(() => {
+    if (!monitoring) return
+    if (!permitted) {
+      monitor(false)
+      return
+    }
+    if (next || waiting) return
+    const timer = window.setTimeout(() => poll(), 120_000)
+    return () => window.clearTimeout(timer)
+  }, [monitoring, permitted, next, waiting])
 
   // A watch can be removed and re-added with identical metadata while gh reads.
   // Invalidate the old queue entry even after the new watch appears.
@@ -64,7 +97,7 @@ export function useTrackedRefresh(
     currentWatch(row) ? readDetail(act, { repo, kind: row.kind, number: row.number }) : undefined,
   )
   const finish = useEffectEvent((row: Watch, item?: Detail, error?: unknown) => {
-    const stop = stopReason(error)
+    let stop = stopReason(error)
     if (stop === 'origin') tracking.originUnavailable()
     let result: Outcome = error ? 'failed' : 'skipped'
     if (item && currentWatch(row)) {
@@ -72,7 +105,12 @@ export function useTrackedRefresh(
       const signals = item.truncated ? { ...item, checks: undefined, reviews: undefined } : item
       if (tracking.observe([signals])) result = item.truncated || item.threadsPartial ? 'partial' : 'checked'
     }
+    if (automatic && result !== 'checked') {
+      setMonitoring(false)
+      stop ??= 'stopped'
+    } else if (stop) setMonitoring(false)
     setBatch({
+      automatic,
       total,
       queue: stop ? [] : queue.slice(1),
       results: { ...results, [row.number]: result },
@@ -81,25 +119,28 @@ export function useTrackedRefresh(
   })
   useLayoutEffect(() => {
     if (!next) return
-    if (!active) {
+    if (!active || !visible || (automatic && !permitted)) {
       cancel()
       return
     }
     let current = true
     queueMicrotask(async () => {
-      if (!current) return
+      if (!current || document.visibilityState !== 'visible') return
+      setWaiting(true)
       try {
         const response = await read(next)
-        if (current) finish(next, response?.item)
+        if (current && document.visibilityState === 'visible') finish(next, response?.item)
       } catch (error) {
-        if (current) finish(next, undefined, error)
+        if (current && document.visibilityState === 'visible') finish(next, undefined, error)
+      } finally {
+        setWaiting(false)
       }
     })
     // The existing reader cannot abort gh. Discard its result and issue no more reads.
     return () => {
       current = false
     }
-  }, [next, active, repo])
+  }, [next, active, visible, repo, automatic, automatic && permitted])
 
   const outcomes = Object.values(results)
   const partial = outcomes.filter((value) => value === 'partial').length
@@ -121,7 +162,11 @@ export function useTrackedRefresh(
     status,
     results,
     label: next ? 'Cancel refresh' : more ? 'Refresh next' : 'Refresh tracked',
-    click: next ? cancel : start,
+    click: next ? cancel : () => start(monitoring),
+    monitor,
+    monitoring,
+    monitorDisabled: !monitoring && (!permitted || !!next || waiting),
+    waiting,
     running: !!next,
     stale,
     limit,

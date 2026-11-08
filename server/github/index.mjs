@@ -8,7 +8,7 @@ const checkoutHint = 'Open a local Git checkout at its current path to read GitH
 const originHint =
   'Use a GitHub.com origin such as https://github.com/owner/repo.git or git@github.com:owner/repo.git.'
 
-function environment(cli) {
+export function environment(cli) {
   // Keep the host's gh account, but no repository, checkout or endpoint overrides.
   const auth = cli === 'gh' ? ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_CONFIG_DIR'] : []
   const env = Object.fromEntries(
@@ -29,7 +29,7 @@ function environment(cli) {
   }
 }
 
-async function origin(cwd, run) {
+export async function origin(cwd, run = execute) {
   const env = environment('git')
   async function git(args, hint) {
     try {

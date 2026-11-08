@@ -88,13 +88,22 @@ export function WatchList({
           <button
             type="button"
             className="btn"
-            disabled={refresh.stale || (tracking.conflict && !refresh.running)}
+            disabled={refresh.stale || (!refresh.running && (tracking.conflict || refresh.waiting))}
             onClick={refresh.click}
           >
             {refresh.running ? <X size={14} /> : <RefreshCw size={14} />}
             {refresh.label}
           </button>
         </div>
+        <label className="gh-monitor">
+          <input
+            type="checkbox"
+            checked={refresh.monitoring}
+            disabled={refresh.monitorDisabled}
+            onChange={(e) => refresh.monitor(e.target.checked)}
+          />
+          Check every 2 minutes while Tracked is visible
+        </label>
         <p role="status">
           {refresh.status ||
             `Read up to ${refresh.limit} items from GitHub at a time. Items outside the current results come first.`}
