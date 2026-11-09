@@ -1,0 +1,111 @@
+.component-permission {
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: clamp(14px, 4vw, 22px);
+  width: min(490px, calc(100vw - 20px));
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  font-size: 14px;
+  box-shadow: 0 20px 90px #10112338;
+}
+.component-permission[open] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.component-permission::backdrop {
+  background: #10112366;
+}
+.component-permission h2 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.35;
+}
+.component-permission svg {
+  color: var(--active);
+  flex: none;
+}
+.component-permission p {
+  margin: 4px 0 0;
+  color: var(--secondary);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.component-permission dl {
+  margin: 0;
+  background: var(--bg);
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  max-height: max(38dvh, calc(100dvh - 280px));
+  overflow: auto;
+}
+.component-permission dt {
+  font-size: 12px;
+  color: var(--secondary);
+}
+.component-permission dl div + div {
+  margin-top: 10px;
+}
+.component-permission dd {
+  margin: 3px 0 0;
+  line-height: 1.45;
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  unicode-bidi: plaintext;
+}
+.component-permission summary {
+  cursor: pointer;
+  color: var(--active);
+  font-weight: 550;
+}
+.component-permission pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 2;
+  font:
+    12px/1.5 ui-monospace,
+    monospace;
+  margin: 10px 0 0;
+}
+.permission-controls {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.component-permission .btn {
+  font-size: 13px;
+  height: 36px;
+}
+.component-receipt {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--secondary);
+  padding: 6px 14px;
+  overflow-wrap: anywhere;
+  background: var(--bg);
+  border-top: 1px solid var(--line);
+}
+
+@media (min-width: 480px) {
+  .component-permission dl div {
+    display: grid;
+    grid-template-columns: 106px minmax(0, 1fr);
+    align-items: baseline;
+    gap: 6px;
+  }
+  .component-permission dd {
+    margin: 0;
+  }
+}
