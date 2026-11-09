@@ -1,0 +1,111 @@
+.component-view {
+  min-width: 0;
+  padding: 10px 14px;
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  contain: layout paint;
+  isolation: isolate;
+}
+.component-view * {
+  min-width: 0;
+  max-width: 100%;
+}
+.component-view :is(.cv-row, .cv-column, .cv-chart, .cv-field, .cv-toggle) {
+  display: flex;
+  gap: 8px;
+}
+.component-view .cv-row {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.component-view :is(.cv-column, .cv-chart, .cv-field) {
+  flex-direction: column;
+}
+.component-view :is(.cv-plot, .cv-progress) {
+  flex: 1 1 140px;
+}
+.component-view .cv-column > :is(.cv-plot, .cv-progress) {
+  flex-basis: auto;
+}
+.component-view .cv-chart {
+  gap: 2px;
+}
+.component-view .cv-chart svg {
+  display: block;
+  width: 100%;
+  height: 60px;
+  color: inherit;
+}
+.component-view .cv-progress {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 8px;
+  font-variant-numeric: tabular-nums;
+}
+.component-view .cv-progress progress {
+  display: block;
+  grid-column: 1/-1;
+  width: 100%;
+  height: 8px;
+}
+.component-view .cv-text {
+  white-space: pre-wrap;
+}
+.component-view .cv-toggle {
+  align-items: center;
+}
+.component-view .cv-field {
+  gap: 3px;
+}
+.component-view .cv-field > span {
+  font-size: 0.92em;
+  font-weight: 550;
+}
+.component-view .cv-field :is(input[type='text'], select) {
+  width: 100%;
+  color: var(--ink);
+  padding: 6px 8px;
+  min-height: 32px;
+  border: 1px solid var(--control);
+  border-radius: 7px;
+  background: var(--surface);
+}
+.component-view .cv-toggle input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+.component-view :is(progress, input[type='checkbox']) {
+  accent-color: var(--accent);
+}
+.component-view button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 6px 11px;
+  min-height: 32px;
+  background: var(--tint);
+  color: var(--active);
+  border-radius: 8px;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.component-view button.cv-link {
+  color: inherit;
+  background: transparent;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.component-view button:not(:disabled):hover {
+  filter: brightness(0.93);
+}
+.component-view :is(input, select, button):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
