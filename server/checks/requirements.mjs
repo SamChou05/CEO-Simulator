@@ -26,6 +26,12 @@ export function setCheckRequirement(p, t, enabled) {
 // change or reassignment cannot fall back to an older successful run.
 export function passingCheck(p, t) {
   if (!t?.requireCheck || t.checkReason) return
+  return passingRun(p, t, t.checkGeneration)
+}
+
+// Starting checks belong to a task. Final checks belong to a single review.
+// Never search the other history for a successful command.
+export function passingRun(p, t, generation, codeCheckout) {
   const last = latestCheck(t)
   const worker = p.workers.find((w) => w.id === t.worker)
   if (
@@ -52,9 +58,9 @@ export function passingCheck(p, t) {
     !last.revision ||
     !last.fingerprint ||
     last.worker !== t.worker ||
-    last.cwd !== (worker.cwd || p.cwd) ||
-    !t.checkGeneration ||
-    last.generation !== t.checkGeneration
+    last.cwd !== (codeCheckout || worker.cwd || p.cwd) ||
+    !generation ||
+    last.generation !== generation
   )
     return
   return last
@@ -108,11 +114,11 @@ export function checkAlerts(p, pending = pendingReportChecks(p)) {
 
 export function recoverChecks(p) {
   let changed = false
-  for (const task of p.tasks) {
+  for (const task of [...p.tasks, ...(p.issues ?? []).filter((i) => i.kind === 'review')]) {
     if (!checkPending(task)) continue
     const reason = 'Relay restarted during the check. Inspect the checkout before trying again.'
     Object.assign(task.checkRuns.at(-1), { status: 'interrupted', reason, endedAt: Date.now() })
-    task.checkReason = reason
+    if (task.kind !== 'review') task.checkReason = reason
     changed = true
   }
   return changed

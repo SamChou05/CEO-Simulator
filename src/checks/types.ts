@@ -2,6 +2,8 @@ import type { ProjectAction } from '../ProjectActions'
 
 export type CheckRun = {
   id: string
+  finalReview?: string
+  finalAttempt?: string
   worker: string
   cwd: string
   branch: string
@@ -22,6 +24,8 @@ export type CheckAction = ProjectAction & { purpose?: 'check' }
 
 export type CheckPreview = {
   review: string
+  finalReview?: string
+  finalAttempt?: string
   worker: string
   cwd: string
   branch: string

@@ -2,13 +2,19 @@ import { randomUUID } from 'node:crypto'
 import { reservationCheckout } from '../worker-location.mjs'
 import { actionCatalog } from '../terminal/actions.mjs'
 import { checkCheckout } from './checkout.mjs'
+import { checkFinalRevision, checkRepairRevision, finalPass, finalTarget } from './final.mjs'
 import { runCheck } from './runner.mjs'
 import { checkPending, latestCheck, passingCheck, pendingReportChecks } from './requirements.mjs'
 
 const invalid = 'This review is out of date. Review the task and commands again.'
 const same = (a, b) => ['identity', 'cwd', 'branch', 'revision'].every((k) => a[k] && a[k] === b[k])
 const target = (p, id) => p.tasks.find((t) => t.id === id)
-const generation = (t) => JSON.stringify([t.worker, t.checkGeneration, t.decisionRefs, latestCheck(t)?.id])
+function subject(p, t, ref) {
+  if (ref.finalReview !== undefined || ref.finalAttempt !== undefined) return finalTarget(p, t, ref)
+  return { record: t, generation: t?.checkGeneration }
+}
+const versionOf = ({ record, generation }) =>
+  JSON.stringify([record.worker, generation, record.decisionRefs, latestCheck(record)?.id])
 const sameAction = (row, action) =>
   row.source === action.source && row.name === action.name && row.fingerprint === action.fingerprint
 async function inspect(p, cwd) {
@@ -30,26 +36,27 @@ export class TaskChecks {
   }
 
   busy(cwd) {
-    return this.jobs.has(cwd)
+    return this.jobs.has(cwd) || !!this.coordinator.integrations?.writes.has(cwd)
   }
 
-  scope(p, t) {
+  scope(p, t, ref) {
+    const binding = subject(p, t, ref)
+    const { record } = binding
     if (
       this.closing ||
       p.demo ||
       !p.cwd ||
-      !t?.requireCheck ||
-      !t.checkGeneration ||
+      !t ||
+      (record === t && (!t.requireCheck || !t.checkGeneration || t.status !== 'waiting')) ||
       target(p, t.id) !== t ||
-      (t.checkRuns !== undefined && !Array.isArray(t.checkRuns)) ||
-      t.status !== 'waiting' ||
-      checkPending(t)
+      (record.checkRuns !== undefined && !Array.isArray(record.checkRuns)) ||
+      checkPending(record)
     )
       throw new Error('Choose a task waiting for a project check.')
-    if (t.checkAfterDelegation && pendingReportChecks(p).has(t.id))
+    if (record === t && t.checkAfterDelegation && pendingReportChecks(p).has(t.id))
       throw new Error('Wait for delegated results before reviewing the project check.')
     const w = p.workers.find((x) => x.id === t.worker && !x.archived)
-    const cwd = w && reservationCheckout(p, w)
+    const cwd = w && (binding.codeCheckout || reservationCheckout(p, w))
     if (!cwd) throw new Error('The check needs an active agent with a checkout.')
     if (
       this.busy(cwd) ||
@@ -60,15 +67,24 @@ export class TaskChecks {
       throw new Error('Wait for active turns and checks in this checkout to finish.')
     if (this.terminalBusy(cwd))
       throw new Error('Stop active terminals in this checkout before running a check.')
-    return cwd
+    return { ...binding, cwd, version: versionOf(binding) }
   }
 
   async preview(p, a) {
     const t = target(p, a.task)
-    const cwd = this.scope(p, t)
-    const version = generation(t)
+    const binding = this.scope(p, t, a)
+    const { cwd, version } = binding
     const { data, state } = await inspect(p, cwd)
-    if (this.scope(p, t) !== cwd || version !== generation(t)) throw new Error(invalid)
+    const current = this.scope(p, t, a)
+    if (current.cwd !== cwd || current.version !== version) throw new Error(invalid)
+    checkFinalRevision(current, state)
+    if (binding.finalReview && t.ciRepair) {
+      data.actions = data.actions.filter((action) => action.fingerprint === t.ciRepair.fingerprint)
+      if (!data.actions.length) throw new Error('The approved CI repair command changed or was removed.')
+    }
+    const final = binding.finalReview
+      ? { finalReview: binding.finalReview, finalAttempt: binding.finalAttempt }
+      : {}
     const review = randomUUID()
     if (this.reviews.size >= 100) this.reviews.delete(this.reviews.keys().next().value)
     this.reviews.set(review, {
@@ -77,13 +93,22 @@ export class TaskChecks {
       worker: t.worker,
       version,
       state,
+      ...final,
       expires: Date.now() + 300000,
       fingerprints: data.actions.map((x) => x.fingerprint),
     })
-    return { review, worker: t.worker, cwd, branch: state.branch, revision: state.revision, ...data }
+    return {
+      review,
+      worker: t.worker,
+      cwd,
+      branch: state.branch,
+      revision: state.revision,
+      ...final,
+      ...data,
+    }
   }
 
-  async start(p, a) {
+  async start(p, a, permit) {
     const review = this.reviews.get(a.review)
     const t = target(p, a.task)
     if (
@@ -92,18 +117,27 @@ export class TaskChecks {
       review.project !== p.id ||
       review.task !== t.id ||
       review.worker !== t.worker ||
-      review.version !== generation(t) ||
+      review.finalReview !== a.finalReview ||
+      (a.finalAttempt !== undefined && a.finalAttempt !== review.finalAttempt) ||
+      review.version !== versionOf(subject(p, t, review)) ||
       !review.fingerprints.includes(a.fingerprint)
     )
       throw new Error(invalid)
     this.reviews.delete(a.review)
-    const cwd = this.scope(p, t)
+    const { cwd } = this.scope(p, t, review)
     const { data: catalog, state } = await inspect(p, cwd)
     const action = catalog.actions.find((x) => x.fingerprint === a.fingerprint)
     if (!action) throw new Error('The command changed. Review the available checks again.')
+    if (review.finalReview && t.ciRepair) {
+      if (a.fingerprint !== t.ciRepair.fingerprint) throw new Error('Choose the approved CI repair check.')
+      await checkRepairRevision(t, state)
+    }
+    if (permit && !permit()) throw new Error(invalid)
+    const binding = this.scope(p, t, review)
+    const { record, generation, finalReview, finalAttempt } = binding
     if (
-      this.scope(p, t) !== cwd ||
-      review.version !== generation(t) ||
+      binding.cwd !== cwd ||
+      review.version !== binding.version ||
       review.expires < Date.now() ||
       !same(state, review.state)
     )
@@ -112,7 +146,8 @@ export class TaskChecks {
       id: randomUUID(),
       worker: t.worker,
       ...state,
-      generation: t.checkGeneration,
+      generation,
+      ...(finalReview && { finalReview, finalAttempt }),
       source: action.source,
       name: action.name,
       fingerprint: action.fingerprint,
@@ -121,23 +156,27 @@ export class TaskChecks {
     }
     const job = { row, controller: new AbortController() }
     this.jobs.set(cwd, job)
-    t.checkRuns ??= []
-    t.checkRuns.push(row)
-    delete t.checkReason
+    record.checkRuns ??= []
+    record.checkRuns.push(row)
+    if (!finalReview) delete t.checkReason
     try {
-      this.coordinator.log(p, t.worker, 'task', 'Started check “' + row.name + '”', t.id)
+      const label = finalReview ? 'Started final check' : 'Started check'
+      this.coordinator.log(p, t.worker, 'task', label + ' “' + row.name + '”', t.id)
     } catch (error) {
       this.jobs.delete(cwd)
-      t.checkRuns.pop()
-      t.checkReason = 'Could not record the check. Review it again.'
+      record.checkRuns.pop()
+      if (!finalReview) t.checkReason = 'Could not record the check. Review it again.'
       throw error
     }
-    job.done = this.execute(p, t, job, action, generation(t))
+    job.done = this.execute(p, t, job, action, versionOf(binding))
       .catch(() => {
         // Do not release work from an uncommitted success.
         row.status = 'interrupted'
-        row.reason = t.checkReason = 'Could not save the check result. Inspect the checkout.'
-        t.status = 'waiting'
+        row.reason = 'Could not save the check result. Inspect the checkout.'
+        if (!finalReview) {
+          t.checkReason = row.reason
+          t.status = 'waiting'
+        }
       })
       .finally(() => {
         this.jobs.delete(cwd)
@@ -149,15 +188,16 @@ export class TaskChecks {
   async execute(p, t, { row, controller }, action, version) {
     const stillCurrent = async () => {
       const { state, data } = await inspect(p, row.cwd)
+      if (row.finalReview && t.ciRepair) await checkRepairRevision(t, state)
       const worker = p.workers.find((w) => w.id === row.worker && !w.archived)
+      const binding = subject(p, t, row)
       return (
         target(p, t.id) === t &&
         !!worker &&
-        reservationCheckout(p, worker) === row.cwd &&
-        t.status === 'waiting' &&
-        t.requireCheck === true &&
-        latestCheck(t) === row &&
-        generation(t) === version &&
+        (binding.codeCheckout || reservationCheckout(p, worker)) === row.cwd &&
+        (binding.record !== t || (t.status === 'waiting' && t.requireCheck === true)) &&
+        latestCheck(binding.record) === row &&
+        versionOf(binding) === version &&
         same(row, state) &&
         data.actions.some((a) => sameAction(row, a))
       )
@@ -181,14 +221,26 @@ export class TaskChecks {
     }
     if (controller.signal.aborted) Object.assign(result, { status: 'cancelled', reason: 'Check cancelled.' })
     Object.assign(row, result, { endedAt: Date.now() })
-    if (row.status !== 'passed')
+    if (!row.finalReview && row.status !== 'passed')
       t.checkReason = row.reason || 'The check did not pass. Review it before trying again.'
-    this.coordinator.log(p, row.worker, 'task', 'Check “' + row.name + '” · ' + row.status, t.id, row.reason)
+    const label = row.finalReview ? 'Final check' : 'Check'
+    this.coordinator.log(
+      p,
+      row.worker,
+      'task',
+      label + ' “' + row.name + '” · ' + row.status,
+      t.id,
+      row.reason,
+    )
   }
 
   stop(p, a) {
     const t = target(p, a.task)
-    const row = latestCheck(t)
+    const record =
+      a.finalReview === undefined
+        ? t
+        : p.issues.find((i) => i.kind === 'review' && i.id === a.finalReview && i.task === t?.id)
+    const row = latestCheck(record)
     const job = row && this.jobs.get(row.cwd)
     if (!job || row.id !== a.run || job.row !== row || row.status !== 'running')
       throw new Error('This check is no longer running.')
@@ -200,6 +252,18 @@ export class TaskChecks {
   async matches(p, row) {
     const { data, state } = await inspect(p, row.cwd)
     if (same(row, state) && data.actions.some((x) => sameAction(row, x))) return state
+  }
+
+  // An approval refers to the last run the developer saw. Recheck the
+  // checkout, command and open review at acceptance, including after restart.
+  async verifyFinal(p, issue, id, accept) {
+    const t = target(p, issue.task)
+    const ref = { finalReview: issue.id, finalAttempt: latestCheck(issue)?.finalAttempt }
+    const current = () => finalPass(p, this.scope(p, t, ref), id)
+    const row = current()
+    if (!(await this.matches(p, row)) || current() !== row)
+      throw new Error('The checkout or final check changed. Review the result and run the check again.')
+    return accept(row)
   }
 
   // Re-read last, after binding and code verification have yielded. The
@@ -221,6 +285,9 @@ export class TaskChecks {
     this.closing = true
     const pending = [...this.jobs.values()]
     for (const job of pending) job.controller.abort()
-    await Promise.allSettled(pending.map((job) => job.done))
+    await Promise.allSettled([
+      ...pending.map((job) => job.done),
+      ...(this.coordinator.integrations?.writes.values() ?? []),
+    ])
   }
 }

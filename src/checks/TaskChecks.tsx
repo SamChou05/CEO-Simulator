@@ -1,23 +1,32 @@
 import { ActionCommands, ActionOptions, ActionPurpose } from '../ProjectActions'
 import { useId, useRef, useState } from 'react'
 import { FileCheck2, LoaderCircle, Play, Square, TriangleAlert } from 'lucide-react'
-import type { Action, Project, Task, DetailProps } from '../types'
+import type { Action, Attempt, Issue, Project, Task, DetailProps } from '../types'
 import { by } from '../model'
+import { finalCheck } from './attemptCheck'
 import { CheckRepair } from './CheckRepair'
 import { RunHistory } from './RunHistory'
 import type { CheckAction, CheckPreview } from './types'
 import './checks.css'
 
-type Props = { p: Project; task: Task; act: Action }
+type Final = { issue: Issue; attempt: Attempt; busy: boolean }
+type Props = { p: Project; task: Task; act: Action; final?: Final }
 
 function validText(value: unknown) {
   return typeof value === 'string' && !!value.trim()
 }
 
 // The review must identify one complete command for each selectable fingerprint.
-function validate(data: CheckPreview, worker: string, cwd?: string) {
+function validate(data: CheckPreview, worker: string, cwd?: string, final?: Final) {
+  const revision = final?.issue.claudeChange || final?.attempt.after
   if (data?.worker !== worker || (cwd && data.cwd !== cwd))
     throw new Error('The assigned checkout changed. Review checks again.')
+  if (
+    data.finalReview !== final?.issue.id ||
+    data.finalAttempt !== final?.attempt.id ||
+    (final && (data.revision !== revision?.revision || data.branch !== revision?.branch))
+  )
+    throw new Error('The result or revision changed. Review checks again.')
   if (
     ![data.review, data.cwd, data.branch, data.revision].every(validText) ||
     !Array.isArray(data.actions) ||
@@ -100,7 +109,10 @@ function Review({
             <TriangleAlert size={15} aria-hidden />
             <p>
               This runs on your host and may change files or other data. Dependencies and ignored files are
-              unverified. A pass can start work.
+              unverified.{' '}
+              {preview.finalReview
+                ? 'Once you run a check, the latest run must pass before you can accept this result.'
+                : 'A pass can start work.'}
             </p>
           </div>
           <button
@@ -119,32 +131,47 @@ function Review({
   )
 }
 
-function Controls({ p, task, act }: Props) {
+function Controls({ p, task, act, final }: Props) {
   const [preview, setPreview] = useState<CheckPreview>()
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
   const [receipt, setReceipt] = useState('')
   const lock = useRef(false)
   const owner = by(p, task.worker)
-  const latest = task.checkRuns?.at(-1)
+  const latest = (final ? final.issue : task).checkRuns?.at(-1)
   const running = latest?.status === 'running'
-  const reason = task.checkReason || 'This task requires a passing check in the assigned checkout.'
+  const disabled = pending || !!final?.busy
+  const reason = !final
+    ? task.checkReason || 'This task requires a passing check in the assigned checkout.'
+    : !latest
+      ? 'Optional. Review the command before running it.'
+      : finalCheck(p, final.issue, final.attempt)
+        ? 'Passed. Relay will check the revision and command again when you accept.'
+        : final.issue.claudeChange
+          ? 'Run a passing check to accept this result, or cancel this task before another proposal.'
+          : 'Run a passing check to accept this result, or send it back for changes.'
   // The parent remounts these controls when the assignment or latest run
   // changes. A late response belongs to its old review only.
   async function request(action: 'review' | 'stop' | CheckAction) {
-    if (lock.current || receipt) return
+    if (lock.current || receipt || disabled) return
     lock.current = true
     setPending(true)
     setError('')
+    const target = { task: task.id, ...(final && { finalReview: final.issue.id }) }
     try {
       if (action === 'stop' && running) {
-        await act('stopCheck', { task: task.id, run: latest.id })
+        await act('stopCheck', { ...target, run: latest.id })
         setReceipt('Stop requested. Waiting for the check to finish.')
       } else if (action === 'review' && !running) {
-        const result = await act('checkPreview', { task: task.id })
-        setPreview(validate(result, task.worker, owner?.cwd || p.cwd))
+        const result = await act('checkPreview', {
+          ...target,
+          ...(final && { finalAttempt: final.attempt.id }),
+        })
+        setPreview(
+          validate(result, task.worker, final?.issue.claudeChange?.cwd || owner?.cwd || p.cwd, final),
+        )
       } else if (typeof action !== 'string' && preview && !running) {
-        await act('runCheck', { task: task.id, review: preview.review, fingerprint: action.fingerprint })
+        await act('runCheck', { ...target, review: preview.review, fingerprint: action.fingerprint })
         setPreview(undefined)
         setReceipt('Check requested. Waiting for the project to update.')
       }
@@ -162,7 +189,7 @@ function Controls({ p, task, act }: Props) {
       <div className="rd-inline rd-space rd-wrap">
         <span className="rd-inline rd-name">
           <FileCheck2 size={16} />
-          Required check
+          {final ? 'Final check' : 'Required check'}
         </span>
         {!receipt &&
           (running ? (
@@ -170,7 +197,7 @@ function Controls({ p, task, act }: Props) {
               type="button"
               className="rd-danger rd-mini"
               onClick={() => request('stop')}
-              disabled={pending}
+              disabled={disabled}
             >
               <Square size={12} /> {pending ? 'Stopping…' : 'Stop check'}
             </button>
@@ -178,7 +205,7 @@ function Controls({ p, task, act }: Props) {
             <button
               type="button"
               className="rd-link"
-              disabled={pending}
+              disabled={disabled}
               onClick={() => setPreview(undefined)}
             >
               Close review
@@ -189,10 +216,10 @@ function Controls({ p, task, act }: Props) {
               className="rd-btn rd-mini"
               title="Read available commands without running them"
               onClick={() => request('review')}
-              disabled={pending}
+              disabled={disabled}
             >
               {pending && <LoaderCircle className="rd-spin" size={14} />}
-              {pending ? 'Reading…' : 'Review checks'}
+              {pending ? 'Reading…' : final ? 'Verify final revision' : 'Review checks'}
             </button>
           ))}
       </div>
@@ -201,7 +228,12 @@ function Controls({ p, task, act }: Props) {
           {receipt}
         </p>
       ) : (
-        !running && reason !== latest?.reason && <p className="rd-muted">{reason}</p>
+        !running &&
+        reason !== latest?.reason && (
+          <p className="rd-muted" role={final ? 'status' : undefined}>
+            {reason}
+          </p>
+        )
       )}
       {error && (
         <p className="rd-warn" role="alert">
@@ -209,7 +241,7 @@ function Controls({ p, task, act }: Props) {
         </p>
       )}
       {preview && (
-        <Review preview={preview} agent={owner?.name || preview.worker} starting={pending} run={request} />
+        <Review preview={preview} agent={owner?.name || preview.worker} starting={disabled} run={request} />
       )}
     </>
   )
@@ -219,14 +251,15 @@ export function TaskChecks({
   p,
   task,
   act,
+  final,
   focusRun,
   open,
 }: Props & { focusRun?: string; open?: DetailProps['open'] }) {
-  const runs = task.checkRuns || []
+  const runs = (final ? final.issue : task).checkRuns || []
   const latest = runs.at(-1)
-  const waiting = task.requireCheck && task.status === 'waiting'
+  const waiting = !final && task.requireCheck && task.status === 'waiting'
   const owner = by(p, task.worker)
-  const controls = !p.demo && (waiting || latest?.status === 'running')
+  const controls = !p.demo && (final || waiting || latest?.status === 'running')
   const waitingForReports = waiting && task.checkWaitingForReports && latest?.status !== 'running'
   if (!controls && !runs.length) return null
   const scope = JSON.stringify([
@@ -245,26 +278,45 @@ export function TaskChecks({
     task.codeDeps,
     task.decisionRefs,
     task.checkReason,
+    final && [
+      task.assignmentVersion,
+      final.issue.id,
+      final.issue.at,
+      final.issue.result,
+      final.issue.claudeChange?.revision,
+      final.attempt.id,
+      final.attempt.turn,
+      final.attempt.after?.branch,
+      final.attempt.after?.revision,
+    ],
     latest?.id,
     latest?.status,
   ])
   return (
-    <section className="rd-box rd-outline tc-checks" aria-label="Task checks">
+    <section
+      className="rd-box rd-outline tc-checks"
+      aria-label={final ? 'Final revision checks' : 'Task checks'}
+    >
       {controls && waitingForReports ? (
         <p className="rd-muted" role="status">
           Waiting for delegated work to finish. You can review and run the required check when the reports
           arrive.
         </p>
       ) : controls ? (
-        <Controls key={scope} p={p} task={task} act={act} />
+        <Controls key={scope} p={p} task={task} act={act} final={final} />
       ) : (
         <span className="rd-inline rd-name">
           <FileCheck2 size={16} />
           Check history
         </span>
       )}
-      <RunHistory key={JSON.stringify([p.id, task.id, focusRun])} p={p} runs={runs} focusRun={focusRun}>
-        {open && <CheckRepair p={p} task={task} act={act} open={open} />}
+      <RunHistory
+        key={JSON.stringify([p.id, task.id, focusRun, final?.issue.id])}
+        p={p}
+        runs={runs}
+        focusRun={focusRun}
+      >
+        {!final && open && <CheckRepair p={p} task={task} act={act} open={open} />}
       </RunHistory>
     </section>
   )
