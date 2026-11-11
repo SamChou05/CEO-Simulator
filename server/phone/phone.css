@@ -1,0 +1,157 @@
+:root {
+  color-scheme: light dark;
+  font:
+    16px/1.5 system-ui,
+    sans-serif;
+  background: light-dark(#f5f5fb, #161620);
+  color: light-dark(#212334, #f3f3ff);
+  --line: light-dark(#dcdce8, #404151);
+  --surface: light-dark(white, #232430);
+}
+* {
+  box-sizing: border-box;
+}
+[hidden] {
+  display: none;
+}
+body,
+h1,
+h2,
+p {
+  margin: 0;
+}
+main {
+  max-width: 38rem;
+  margin: auto;
+  padding: 16px 18px 40px;
+  overflow-wrap: anywhere;
+}
+header,
+.tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+header {
+  min-height: 58px;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 12px;
+}
+header strong {
+  font-size: 20px;
+  letter-spacing: -0.5px;
+}
+small {
+  color: light-dark(#5742ca, #b6adff);
+  font-weight: 600;
+  margin-left: 3px;
+}
+h1 {
+  font-size: 26px;
+  letter-spacing: -0.8px;
+  margin: 24px 0 14px;
+}
+h2 {
+  font-size: 19px;
+}
+p {
+  font-size: 15px;
+  color: light-dark(#585b70, #c0c1d4);
+  margin: 12px 0;
+}
+#status:empty {
+  display: none;
+}
+#status {
+  font-weight: 600;
+  color: light-dark(#5140c1, #c1baff);
+}
+label,
+h3 {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  margin: 18px 0 6px;
+}
+input,
+button {
+  font: inherit;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  min-height: 44px;
+  padding: 8px 14px;
+}
+input {
+  width: 100%;
+  margin-bottom: 10px;
+}
+button {
+  font-weight: 550;
+  cursor: pointer;
+  font-size: 15px;
+}
+button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.primary {
+  background: #5c48d7;
+  color: white;
+  border-color: transparent;
+  width: 100%;
+}
+article {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  margin: 14px 0;
+  padding: 18px;
+}
+article button {
+  width: 100%;
+  margin-top: 8px;
+}
+#details p {
+  white-space: pre-wrap;
+  color: inherit;
+  margin: 0;
+}
+#details code {
+  font-size: 14px;
+}
+#back {
+  margin-top: 16px;
+}
+#queue {
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  padding: 16px 0;
+  margin: 18px 0;
+}
+#remaining {
+  margin: 3px 0 10px;
+}
+#results > div {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 0;
+}
+#results strong {
+  font-size: 15px;
+}
+#results button {
+  flex: none;
+  max-width: 60%;
+  color: light-dark(#5140c1, #c1baff);
+}
+#results button:focus {
+  outline: 3px solid light-dark(#5140c1, #c1baff);
+}
+#next {
+  margin-top: 14px;
+  width: 100%;
+}

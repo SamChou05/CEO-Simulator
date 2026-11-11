@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Relay · Phone</title>
+    <link rel="stylesheet" href="/phone.css" />
+    <script src="/phone.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <strong>Relay <small>Phone</small></strong>
+        <button id="disconnect" hidden>Disconnect</button>
+      </header>
+      <p id="status" role="status"></p>
+      <section id="pair">
+        <h1>Pair this device</h1>
+        <p>
+          Open this page through your private tunnel. Type <code>pair</code> in the Relay terminal on your
+          computer and enter the code within two minutes.
+        </p>
+        <label for="code">One-time code</label>
+        <input
+          id="code"
+          type="password"
+          autocomplete="one-time-code"
+          autocapitalize="off"
+          spellcheck="false"
+          maxlength="32"
+        />
+        <button id="connect" class="primary">Pair for 15 minutes</button>
+        <p>Keep this tab open. Reloading it clears the session on this device.</p>
+      </section>
+      <section id="overview" hidden>
+        <h1>Workspace</h1>
+        <div class="tools">
+          <button id="refresh">Refresh</button>
+          <button id="alerts" hidden>Enable alerts</button>
+        </div>
+        <p id="timing"></p>
+        <section id="queue" aria-labelledby="queue-title" hidden>
+          <h2 id="queue-title">Ready for review</h2>
+          <p id="remaining"></p>
+          <div id="results"></div>
+        </section>
+        <h2>Projects</h2>
+        <div id="projects"></div>
+        <p>
+          Only results with a passing final check can be reviewed here. Use your computer for other decisions
+          and to resume paused work.
+        </p>
+      </section>
+      <section id="review" hidden>
+        <button id="back">Back to projects</button>
+        <article id="details" tabindex="-1"></article>
+        <p id="consequences"></p>
+        <button id="confirm" class="primary"></button>
+        <button id="next" hidden></button>
+      </section>
+    </main>
+  </body>
+</html>
