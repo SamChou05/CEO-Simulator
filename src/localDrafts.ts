@@ -24,6 +24,8 @@ function read(key: string) {
   }
 }
 
+export { read as readLocalText }
+
 function write(key: string, text: string) {
   try {
     if (text) localStorage.setItem(key, text)
@@ -35,10 +37,21 @@ function write(key: string, text: string) {
   listeners.forEach((fn) => fn())
 }
 
+// A list only needs presence. Keep the selection and the draft icons in sync
+// with one subscription, without rerendering the list on every keystroke.
+export function useDraftPresence(keys: string[]) {
+  return useSyncExternalStore(subscribe, () => keys.map((key) => (read(key) ? '1' : '0')).join(''))
+}
+
 export function useLocalText(key: string) {
   const raw = useSyncExternalStore(subscribe, () => read(key))
   const text = key.startsWith('relay:draft:') ? (parseDraft(raw)?.text ?? raw) : raw
-  return { text, setText: (text: string) => write(key, text), temporary: temporary.has(key) }
+  return {
+    text,
+    setText: (text: string) => write(key, text),
+    updateText: (update: (latest: string) => string) => write(key, update(read(key))),
+    temporary: temporary.has(key),
+  }
 }
 
 export const draftKey = (project: string, worker: string) => 'relay:draft:' + project + ':' + worker
@@ -51,25 +64,60 @@ type ChatDraft = {
   runKey?: string
   turn?: string
   submitted?: boolean
+  literal?: true
 }
 
 // Store the text and its request identity in one write. The prefix keeps
 // legacy drafts (including pasted JSON) readable without guessing their format.
 const prefix = '\u001frelay-chat-v1:'
-const encode = (draft: ChatDraft) => prefix + JSON.stringify(draft)
-function parseDraft(raw: string): ChatDraft | undefined {
+// Store the editor and the other drafts together. A switch is one storage
+// write, including the original run identity and queue position on each side.
+function encode(active: ChatDraft | undefined, parked: ChatDraft[]) {
+  if (!parked.length) return active ? prefix + JSON.stringify(active) : ''
+  return (
+    prefix +
+    JSON.stringify({
+      ...active,
+      text: active?.text ?? '',
+      key: active?.key ?? '',
+      mode: active?.mode ?? 'assign',
+      parked,
+    })
+  )
+}
+
+function valid(entry: ChatDraft) {
+  return (
+    typeof entry?.text === 'string' &&
+    typeof entry.key === 'string' &&
+    ['queue', 'assign', 'steer'].includes(entry.mode)
+  )
+}
+
+function parseDraft(raw: string): (ChatDraft & { parked?: ChatDraft[] }) | undefined {
   if (!raw.startsWith(prefix)) return
   try {
     const draft = JSON.parse(raw.slice(prefix.length))
     if (
-      typeof draft?.text === 'string' &&
-      typeof draft.key === 'string' &&
-      ['queue', 'assign', 'steer'].includes(draft.mode)
+      valid(draft) &&
+      (draft.parked === undefined ||
+        (Array.isArray(draft.parked) &&
+          draft.parked.every(
+            (item: ChatDraft) =>
+              valid(item) && item.key && item.text && !item.submitted && !('parked' in item),
+          )))
     )
       return draft
   } catch {
     // Keep even an unreadable draft editable.
   }
+}
+
+function unpack(raw: string) {
+  const data = parseDraft(raw)
+  if (!data) return { text: raw, saved: undefined, parked: [] as ChatDraft[] }
+  const { parked = [], ...entry } = data
+  return { text: entry.text, saved: entry.text ? entry : undefined, parked }
 }
 
 type Target = Pick<ChatDraft, 'mode' | 'runKey' | 'turn' | 'append'>
@@ -86,8 +134,7 @@ const identified = (value?: string) => typeof value === 'string' && !!value.trim
 export function useChatDraft(project: string, worker: string, run?: Run, demo = false) {
   const storage = draftKey(project, worker)
   const raw = useSyncExternalStore(subscribe, () => read(storage))
-  const saved = parseDraft(raw)
-  const text = saved?.text ?? raw
+  const { text, saved, parked } = unpack(raw)
   const [position, setPosition] = useState<Position>(() => {
     if (saved) return placement(saved)
     if (read('relay:composeMode:' + project + ':' + worker) === 'queue') return 'next'
@@ -114,14 +161,31 @@ export function useChatDraft(project: string, worker: string, run?: Run, demo = 
       saved.append !== current.append ||
       differentTurn)
 
-  function update(value: string, scope: Target) {
-    write(storage, value ? encode({ text: value, key: newIntentKey(), ...scope }) : '')
+  function update(value: string, scope: Target, literal: boolean | undefined = saved?.literal) {
+    const keepLiteral = literal && value.trimStart().startsWith('/') ? { literal: true as const } : {}
+    write(
+      storage,
+      encode(value ? { text: value, key: newIntentKey(), ...scope, ...keepLiteral } : undefined, parked),
+    )
+  }
+  function switchDraft(item?: ChatDraft) {
+    if (saved?.submitted || read(storage) !== raw || (item ? !parked.includes(item) : !text.trim()))
+      return false
+    const others = parked.filter((d) => d !== item)
+    if (text) others.unshift(saved ?? { text, key: newIntentKey(), mode: 'steer' })
+    beforeTyping.current = false
+    setPosition(item ? placement(item) : undefined)
+    write(storage, encode(item, others))
+    return true
   }
   function edit(value: string) {
+    if (read(storage) !== raw) return
     // Typing, pasting or quoting a reply edits the text, never its target.
     // Treat legacy plain text like a steer with no known run until chosen.
     const { mode, runKey, turn, append }: Target = saved ?? (text ? { mode: 'steer' } : current)
-    update(value, { mode, runKey, turn, append })
+    const unchangedCommand =
+      saved?.literal && text.trimStart().split(/\s/, 1)[0] === value.trimStart().split(/\s/, 1)[0]
+    update(value, { mode, runKey, turn, append }, unchangedCommand ? true : false)
   }
   useLayoutEffect(() => {
     // The run exists before its first turn ID. Pin only that run's first
@@ -133,7 +197,7 @@ export function useChatDraft(project: string, worker: string, run?: Run, demo = 
       identified(run?.turn) &&
       read(storage) === raw
     )
-      write(storage, encode({ ...saved, turn: run?.turn }))
+      write(storage, encode({ ...saved, turn: run?.turn }, parked))
     // Reset after work drains, except when a user has just chosen a queue
     // position and the worker goes idle before the first keystroke.
     if (text) beforeTyping.current = false
@@ -152,13 +216,36 @@ export function useChatDraft(project: string, worker: string, run?: Run, demo = 
     if (retry) return saved
     if (saved.mode === 'steer' && !demo && !identified(saved.turn)) return
     const attempt = { ...saved, submitted: true }
-    write(storage, encode(attempt))
+    write(storage, encode(attempt, parked))
     return attempt
   }
   return {
     text,
     temporary: temporary.has(storage),
     intentKey: saved?.key,
+    parked,
+    switchDraft,
+    canSwitch: !saved?.submitted,
+    literal: saved?.literal,
+    // Expanding a saved command is an edit. Preserve the original turn and
+    // queue position, even if another turn started while filling the fields.
+    insertPrompt(value: string) {
+      if (!value.trim() || saved?.submitted || read(storage) !== raw) return false
+      const { mode, runKey, turn, append }: Target = saved ?? (text ? { mode: 'steer' } : current)
+      update(value, { mode, runKey, turn, append }, true)
+      return true
+    },
+    discard(item: ChatDraft) {
+      if (read(storage) !== raw || !parked.includes(item) || saved?.submitted) return false
+      write(
+        storage,
+        encode(
+          saved,
+          parked.filter((d) => d !== item),
+        ),
+      )
+      return true
+    },
     setText: edit,
     // A file-backed assignment is a copy. Recheck storage at click time without
     // consuming the message, changing its queue position or marking it as sent.
@@ -187,6 +274,7 @@ export function useChatDraft(project: string, worker: string, run?: Run, demo = 
 export function clearSentDraft(project: string, worker: string, original: string, request?: string) {
   const key = draftKey(project, worker)
   const raw = read(key)
-  const saved = parseDraft(raw)
-  if (saved ? saved.key === request && saved.text === original : raw === original) write(key, '')
+  const { saved, parked } = unpack(raw)
+  if (saved ? saved.key === request && saved.text === original : raw === original)
+    write(key, encode(undefined, parked))
 }

@@ -9,7 +9,13 @@ export function standaloneTask(panel: Panel) {
     Object.entries(panel).every(
       ([key, value]) =>
         value === undefined ||
-        ['kind', 'project', 'frameId', panel.decisionPin ? 'decisionPin' : 'worker'].includes(key),
+        (key === 'tab' && value === 'updates' && !!panel.worker && !panel.decisionPin && !panel.firstDraft) ||
+        [
+          'kind',
+          'project',
+          'frameId',
+          ...(panel.decisionPin ? ['decisionPin'] : ['worker', 'firstDraft', 'taskTemplate']),
+        ].includes(key),
     )
   )
 }
@@ -19,6 +25,7 @@ export function ownsDraft(p: Project, panel: Panel, snapshot?: Snapshot) {
     !p.demo &&
     !!p.id?.trim() &&
     standaloneTask(panel) &&
+    (!panel.firstDraft || panel.firstDraft.cwd === p.cwd) &&
     (!panel.decisionPin || panel.decisionPin.project === p.id) &&
     (!('project' in panel) || panel.project === p.id) &&
     (!snapshot || (Array.isArray(snapshot.projects) && unique(snapshot.projects, p.id) === p))
