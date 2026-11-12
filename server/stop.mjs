@@ -167,6 +167,7 @@ export function applyTaskStop(project, task, kind, move) {
     return
   }
   if (task.requireCheck) setCheckRequirement(project, task, true)
+  if (task.completionUpdate?.mode === 'once') task.completionUpdate = { mode: 'off' }
   task.worker = move
   if (task.delegationOrigin) task.delegationOrigin = { ...task.delegationOrigin, reassigned: true }
   task.status = 'queued'

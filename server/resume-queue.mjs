@@ -12,16 +12,22 @@ function unique(rows) {
 
 // Group once in stored order. A collision anywhere in history invalidates a
 // link, but unrelated turns and receipts never enter the review digest.
-export function resumeQueues(p, onlyWorker) {
+export function resumeQueues(p, onlyWorker, recipients) {
   const workers = unique(p.workers)
   const queues = new Map()
   for (const w of workers.values()) {
     if (onlyWorker !== undefined && w?.id !== onlyWorker) continue
-    if (w?.queuePaused === true && !w.archived && identifier(w.id))
+    if (
+      (recipients ? recipients.has(w?.id) : w?.queuePaused === true) &&
+      w &&
+      !w.archived &&
+      identifier(w.id)
+    )
       queues.set(w.id, { worker: w, tasks: [], messages: [], questions: [] })
   }
   if (!queues.size) return queues
   const tasks = unique(p.tasks)
+  for (const rows of queues.values()) rows.sources = tasks
   for (const t of p.tasks) {
     const rows = queues.get(t.worker)
     if (!rows || (t.status !== 'queued' && t.status !== 'waiting')) continue
@@ -51,7 +57,7 @@ export function resumeQueues(p, onlyWorker) {
   return queues
 }
 
-export function queueReview(p, { worker, tasks, messages, questions }) {
+export function queueReview(p, { worker, tasks, messages, questions, sources }, mismatch) {
   const queue = { tasks: tasks.map((t) => t.id), messages: [], deferred: [] }
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i]
@@ -63,7 +69,7 @@ export function queueReview(p, { worker, tasks, messages, questions }) {
   // Other scheduler gates still apply before a turn can start.
   if (!worker.run && queue.messages.length) {
     const scope = { ...p, tasks, messages }
-    const head = nextDelivery(scope, worker.id)
+    const head = nextDelivery(scope, worker.id, { mismatch, sources })
     if (head) queue.next = deliveryBatch(scope, head).map((m) => m.id)
   }
   const version = requestDigest([

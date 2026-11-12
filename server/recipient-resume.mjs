@@ -1,4 +1,5 @@
 import { queueAccountMismatch } from './accounts/handles.mjs'
+import { automaticDeliveryCheck } from './completion-address.mjs'
 import { identifier } from './attempt-evidence.mjs'
 import { missionVersion } from './missions/authority.mjs'
 import { pausedRecipientIndex } from './paused-recipient.mjs'
@@ -40,7 +41,7 @@ function resumeVersions(p, catalog, mismatch, target) {
   for (const rows of resumeQueues(p, target?.worker).values()) {
     const { worker, messages } = rows
     if (mismatch?.(worker)) continue
-    const { queue, version } = queueReview(p, rows)
+    const { queue, version } = queueReview(p, rows, mismatch)
     queues.set(worker, queue)
     let recipient
     const scope = () =>
@@ -61,9 +62,11 @@ function resumeVersions(p, catalog, mismatch, target) {
       }
     }
     if (target?.task) continue
+    const matches = automaticDeliveryCheck(p, mismatch, rows.sources)
     for (const message of messages) {
       if (target && message.id !== target.message) continue
       if (paused(message) !== worker || heldByPeerGuard(p, message)) continue
+      if (!matches(message)) continue
       versions.set(message.id, requestDigest(['resume-recipient-v2', scope(), message.id]))
     }
   }

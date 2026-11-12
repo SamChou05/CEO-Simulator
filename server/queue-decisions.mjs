@@ -2,10 +2,14 @@ import { resumeDeliveryMatches, resumeMatches } from './accounts/routing.mjs'
 import { uniqueWorker } from './worker-location.mjs'
 import { workerAccount } from './worker-profiles.mjs'
 import { writeQueue } from './queue-write.mjs'
+import { completionMessages } from './completion-rules.mjs'
+import { mayShareResult } from './completion-address.mjs'
 import { usageWaits } from './usage/budget.mjs'
 import { reviewedCancellations } from './dependency-review.mjs'
 import { reviewReceipt } from './project-notes.mjs'
 import { revisionReceipt } from './attempt-evidence.mjs'
+import { checkedCodeChange } from './providers/claude/code-proof.mjs'
+import { checkPending, latestCheck } from './checks/requirements.mjs'
 import { resumeOutcomes } from './move-outcomes.mjs'
 import { canOmitOverlap } from './overlap-report.mjs'
 import { checkAssignmentVersion, requireAssignmentVersion } from './assignment-version.mjs'
@@ -17,6 +21,7 @@ import { nameOf, short } from './turn-context.mjs'
 import { revisionContinuation } from './revision-input.mjs'
 import { check } from './validation.mjs'
 import { id } from './store.mjs'
+import { phoneConfirmation } from './phone/guard.mjs'
 
 export function checkResume(c, p, t, a, worker = t.worker) {
   check(['interrupted', 'failed'].includes(t.status), 'Choose an interrupted or failed assignment')
@@ -113,7 +118,9 @@ export function dismissRetry(c, live, a) {
   return result
 }
 
-export function resolveQueueIssue(c, live, w, issue, a, answer) {
+export function resolveQueueIssue(c, live, w, issue, a, answer, verified) {
+  if (a[phoneConfirmation])
+    check(verified && a[phoneConfirmation](), 'The paired review has expired. Inspect the result again.')
   if (w.provider === 'claude') {
     check(
       (issue.kind === 'review' && !a.revise && answer === 'Accept result') ||
@@ -139,6 +146,7 @@ export function resolveQueueIssue(c, live, w, issue, a, answer) {
       return
     }
     if (i.kind === 'review') {
+      check(!i.closed && !checkPending(i), 'Wait for the final check to finish or stop it first.')
       check(!t?.planOnly && !i.proposalId, 'Open the proposal to launch or decline this mission.')
       check(t?.status === 'blocked', 'Review is no longer pending')
       check(
@@ -152,7 +160,23 @@ export function resolveQueueIssue(c, live, w, issue, a, answer) {
         delete t.result
       } else {
         check(answer === 'Accept result', 'Choose whether to accept this result')
+        if (t.ciRepair)
+          check(
+            verified &&
+              verified.fingerprint === t.ciRepair.fingerprint &&
+              verified.revision !== t.ciRepair.revision &&
+              verified.branch === t.ciRepair.branch &&
+              verified.identity === t.ciRepair.identity,
+            'Run the approved CI repair check on the new commit before accepting.',
+          )
+        if (i.checkRuns?.length || verified)
+          check(
+            verified && verified === latestCheck(i) && verified.id === a.finalCheck,
+            'Review the latest final check. It must pass before you can accept this result.',
+          )
         i.acceptance = reviewReceipt(p, t, a.reviewChanges)
+        if (t.claudePatch && i.claudeChange) i.acceptance.revision = checkedCodeChange(p, t, i).revision
+        if (verified) i.acceptance.finalCheck = verified.id
         t.status = 'completed'
       }
     } else if (i.kind === 'dependency') {
@@ -243,8 +267,14 @@ export function resolveQueueIssue(c, live, w, issue, a, answer) {
     if (i.kind === 'review' && t.status === 'completed') {
       const replies = p.messages.filter((m) => m.resume === t.id)
       for (const e of replyEvents(p, replies)) log(e.worker, e.kind, e.text, e.ref, e.detail)
+      const messages = mayShareResult(p, t, w, i.result, log) ? completionMessages(c, p, t, log) : []
+      if (messages.length) {
+        p.messages.unshift(...messages)
+        onCommit(() => live.messages.unshift(...messages))
+      }
     }
     if (t?.status === 'blocked' && !openIssue(p, w.id)) t.status = 'working'
-    log(w.id, 'decision', 'Resolved “' + short(i.title) + '”', i.id, i.closed)
+    const source = a[phoneConfirmation] ? ' from paired phone' : ''
+    log(w.id, 'decision', 'Resolved “' + short(i.title) + '”' + source, i.id, i.closed)
   })
 }

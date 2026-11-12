@@ -3,6 +3,7 @@ import { requestDigest } from './request-digest.mjs'
 import { saveDraft } from './runtime-writes.mjs'
 import { id } from './store.mjs'
 import { check } from './validation.mjs'
+import { phoneConfirmation } from './phone/guard.mjs'
 
 // Commit the queue, event and receipt synchronously. A failed resume must
 // leave the original queue paused even if Codex reconnects immediately.
@@ -92,6 +93,7 @@ export function pauseQueue(coordinator, p, a, key) {
   }
 
   const fields = { [field]: paused, queueRevision: revision + 1 }
+  if (a[phoneConfirmation]) check(paused && !individual && a[phoneConfirmation](), stale)
   const event = {
     id: id(),
     at: Date.now(),
@@ -101,7 +103,7 @@ export function pauseQueue(coordinator, p, a, key) {
     text: worker
       ? (paused ? 'Paused' : 'Resumed') + ' ' + worker.name + '’s queue'
       : paused
-        ? 'Paused new work and message delivery'
+        ? 'Paused new work and message delivery' + (a[phoneConfirmation] ? ' from paired phone' : '')
         : 'Resumed project queue',
   }
   draft.events = [event, ...p.events].slice(0, 200)

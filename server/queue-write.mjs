@@ -4,6 +4,22 @@ import { prunePeerGuards } from './peer-guard.mjs'
 import { schedule } from './scheduling.mjs'
 import { id } from './store.mjs'
 
+// Completion and human acceptance commit the same Activity record shape.
+export function queueLog(events) {
+  return (worker, kind, text, ref, detail, completionSkip) => {
+    events.push({
+      id: id(),
+      at: Date.now(),
+      worker,
+      kind,
+      text,
+      ref,
+      detail,
+      ...(completionSkip && { completionSkip }),
+    })
+  }
+}
+
 // Queue decisions can release several assignments, including work on other
 // threads. Do not expose any change to the pump until the whole decision,
 // its history and its replay receipt have been accepted by SQLite.
@@ -23,9 +39,7 @@ export function writeQueue(c, p, a, change) {
   }
   const events = []
   const publish = []
-  function log(worker, kind, text, ref, detail) {
-    events.push({ id: id(), at: Date.now(), worker, kind, text, ref, detail })
-  }
+  const log = queueLog(events)
   // Draft rows are shallow. Replace nested data on write, and register
   // publication of additional rows (such as a question's sender attempt).
   const result = change(draft, log, (commit) => publish.push(commit))
