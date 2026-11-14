@@ -215,6 +215,117 @@ test('a lost response replays only the original first prompt, even after a setti
   assert.deepEqual(calls, [])
 })
 
+for (const mode of ['pair', 'lead']) {
+  test(
+    'first ' + mode + ' launch saves the complete queue once and replays after a lost response',
+    async (t) => {
+      const { db, request, boot, calls } = fixture(t, { workerLimit: 0, paused: true })
+      const action = { ...request, mode, expected: '  Verify keyboard entry.  ' }
+      const c = boot()
+      c.changed = () => {
+        throw new Error('Response lost after commit')
+      }
+      await assert.rejects(c.action(action), /after commit/)
+      const recovered = boot(true)
+      const [p] = recovered.projects
+      const result = { worker: p.workers[0].id, task: request.key }
+      assert.deepEqual(await recovered.action(action), result)
+      await assert.rejects(recovered.action(request), /different action/)
+      await assert.rejects(
+        recovered.action({ ...action, mode: mode === 'lead' ? 'pair' : 'lead' }),
+        /different action/,
+      )
+      await assert.rejects(recovered.action({ ...action, key: id() }), /already exists/)
+      assert.equal(p.tasks[0].expected, action.expected.trim())
+      assert.equal(p.tasks[0].id, request.key)
+      assert.equal(p.tasks[0].worker, result.worker)
+      assert.equal(p.tasks[0].status, 'queued')
+      assert.ok(p.workers.every((w) => !w.cwd && !w.accountId && !w.model && !w.effort))
+      assert.equal(p.completionRules, undefined)
+      assert.equal(p.messages.length, 0)
+      if (mode === 'pair') {
+        assert.deepEqual(
+          p.workers.map((w) => w.name),
+          ['Rio', 'Scout'],
+        )
+        assert.deepEqual(
+          p.tasks.map((task) => task.review),
+          [false, true],
+        )
+        assert.equal(p.tasks[1].worker, p.workers[1].id)
+        assert.equal(p.tasks[1].status, 'waiting')
+        assert.deepEqual(p.tasks[1].deps, [request.key])
+        assert.equal(p.missions.length, 1)
+        const [mission] = p.missions
+        assert.equal(mission.goal, request.text.trim())
+        assert.deepEqual(
+          mission.steps,
+          p.tasks.map((task) => ({ id: task.step, task: task.id })),
+        )
+        assert.ok(p.tasks.every((task) => task.mission === mission.id))
+        assert.equal(db.history(p).length, 5)
+      } else {
+        assert.deepEqual(
+          p.workers.map((w) => w.name),
+          ['Luna'],
+        )
+        assert.equal(p.workers[0].lead, true)
+        assert.equal(p.tasks.length, 1)
+        assert.equal(p.tasks[0].planOnly, true)
+        assert.equal(p.tasks[0].review, true)
+        assert.equal(p.missions, undefined)
+        assert.equal(db.history(p).length, 2)
+      }
+      assert.deepEqual(calls, [])
+    },
+  )
+}
+
+test('a rejected first mission publishes no partial workers, assignments, history or starts', async (t) => {
+  const { db, request, project, boot, calls } = fixture(t)
+  const c = boot(true)
+  const action = { ...request, mode: 'pair' }
+  db.db.exec(`CREATE TEMP TRIGGER reject BEFORE INSERT ON history
+    WHEN json_extract(NEW.event, '$.kind') = 'mission'
+    BEGIN SELECT RAISE(ABORT, 'mission write failed'); END`)
+  await assert.rejects(c.action(action), /mission write failed/)
+  db.db.exec('DROP TRIGGER reject')
+  c.client.emit('ready')
+  await flush()
+  assert.deepEqual(c.projects[0], project)
+  assert.deepEqual(db.load(), [project])
+  assert.deepEqual(db.history(project), [])
+  assert.deepEqual(calls, [])
+})
+
+test('team launches refuse changed settings, sign-ins, pending worktrees and extra authority', async (t) => {
+  const { db, request, project, boot, calls } = fixture(t)
+  const c = boot(true)
+  const launch = (mode, extra) => c.action({ ...request, mode, ...extra })
+  for (const mode of ['solo', 'custom', '', null, {}, []]) await assert.rejects(launch(mode))
+  await assert.rejects(launch('pair', { text: 'a'.repeat(4001) }), /4000/)
+  for (const mode of ['pair', 'lead']) {
+    for (const extra of [
+      { review: true },
+      { review: false },
+      { worker: id() },
+      { steps: [] },
+      { planOnly: false },
+      { expectedDefaults: { ...request.expectedDefaults, workerLimit: 7 } },
+    ])
+      await assert.rejects(launch(mode, extra))
+    c.preparing.set(c.projects[0], new Set([mode === 'pair' ? 'scout' : 'luna']))
+    await assert.rejects(launch(mode), /already being prepared/)
+    c.preparing.clear()
+    c.client.accountChanged = true
+    await assert.rejects(launch(mode), /sign-in changed/)
+    c.client.accountChanged = false
+  }
+  assert.deepEqual(db.load(), [project])
+  assert.deepEqual(c.projects[0], project)
+  assert.deepEqual(calls, [])
+})
+
 test('only a current empty shared project accepts a first prompt with its exact reviewed defaults', async (t) => {
   const { request, boot, db, project } = fixture(t)
   const c = boot()

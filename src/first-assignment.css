@@ -1,96 +1,254 @@
-/* Keep the editor independent of the room's saved zoom and scroll position. */
+/* Keep the prompt outside the office's pan and zoom transform. */
 .first-office {
   position: absolute;
-  inset: 0 0 64px;
-  padding: clamp(12px, calc(100dvh - 730px), 70px) 14px 16px;
+  inset: 0 0 59px;
   display: flex;
+  padding: 18px clamp(12px, 3vw, 38px);
   overflow: auto;
   user-select: text;
+  pointer-events: none;
+}
+.first-office:has(.first-options),
+.first-office:has(.first-criteria) {
+  pointer-events: auto;
 }
 .empty-office.first-assignment {
+  container: first-assignment / inline-size;
   position: static;
   transform: none;
+  width: 100%;
+  min-width: 0;
+  max-width: 640px;
+  margin: auto auto 0;
+  padding: 0;
+  color: var(--ink);
+  background: var(--surface);
+  box-shadow:
+    0 8px 28px #51352114,
+    0 2px 6px #402d1614;
+  border: 1px solid var(--control);
+  border-radius: 19px;
   text-align: left;
   justify-items: stretch;
-  width: 100%;
-  max-width: 512px;
-  padding: clamp(16px, 2.2vw, 24px);
-  background: var(--surface);
-  border: 1px solid var(--line);
-  color: var(--ink);
-  gap: 17px;
-  margin: auto;
-  min-width: 0;
+  gap: 0;
   grid-template-columns: minmax(0, 1fr);
-  box-shadow:
-    0 10px 32px #51352118,
-    0 2px 6px #402d1621;
+  pointer-events: auto;
+}
+.first-assignment[data-position='center'] {
+  margin-block: auto;
+}
+.first-assignment[data-position='top'] {
+  margin-block: 0 auto;
 }
 .work .first-assignment {
   box-shadow: none;
-  margin: clamp(8px, 8vh, 100px) auto 0;
+  margin: clamp(12px, 8vh, 100px) auto 0;
+}
+.empty-office.first-assignment:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--line));
+}
+.first-composer textarea,
+.first-composer textarea:focus {
+  display: block;
+  width: 100%;
+  min-height: 62px;
+  max-height: 30dvh;
+  padding: 16px 19px 5px;
+  resize: none;
+  field-sizing: content;
+  line-height: 1.5;
+  color: var(--ink);
+  font: inherit;
+  font-size: 15px;
+  background: transparent;
+  border: 0;
+  outline: none;
+  box-shadow: none;
+  border-radius: 18px;
+}
+.first-toolbar,
+.first-toolbar button,
+.first-toolbar label,
+.first-options button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.first-toolbar {
+  padding: 7px 12px 11px;
+  gap: 3px;
+}
+.first-toolbar button,
+.first-toolbar label,
+.first-options button {
+  position: relative;
+  min-height: 34px;
+  min-width: 34px;
+  justify-content: center;
+  border-radius: 9px;
+  padding: 5px 8px;
+  color: var(--secondary);
+  font-size: 13px;
+  font-weight: 500;
+}
+.first-toolbar :is(button, label):hover,
+.first-options button:hover {
+  background: var(--panel);
+  color: var(--ink);
+}
+.first-toolbar label:focus-within {
+  outline: 2px solid var(--accent);
+}
+.first-toolbar .first-mode {
+  color: var(--ink);
+  font-weight: 580;
+  white-space: nowrap;
+}
+.first-mode select,
+.first-review input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  cursor: pointer;
+}
+.first-toolbar label:has(:disabled) {
+  opacity: 0.65;
+}
+.first-toolbar .first-review:has(:checked),
+.first-toolbar button[aria-expanded='true'] {
+  color: var(--active);
+  background: var(--tint);
+}
+.first-toolbar button.first-send {
+  margin-left: auto;
+  border-radius: 22px;
+  color: white;
+  background: var(--primary, var(--accent));
+}
+.first-toolbar .first-send:disabled {
+  opacity: 0.52;
+}
+.first-toolbar .first-send:not(:disabled):hover {
+  filter: brightness(1.12);
+}
+.first-context,
+.first-assignment > p {
+  padding: 0 18px 11px;
+  overflow-wrap: anywhere;
+  color: var(--secondary);
+  font-size: 12px;
+  margin: 0;
+}
+.first-assignment .link {
+  display: inline-flex;
 }
 .first-options {
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 7px;
+  border-top: 1px solid var(--line);
 }
-.first-heading,
-.first-options,
-.first-composer > div,
+.first-options button {
+  justify-content: flex-start;
+  text-align: left;
+  line-height: 1.35;
+}
+.first-options button svg {
+  flex: none;
+  color: var(--muted);
+}
+.first-options .mode-advice {
+  grid-column: 1/-1;
+  color: var(--secondary);
+  padding: 6px 8px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.mode-advice summary {
+  cursor: pointer;
+}
+.first-criteria {
+  display: block;
+  min-width: 0;
+  color: var(--secondary);
+  font-size: 12px;
+}
+.first-composer .first-criteria {
+  border-top: 1px solid var(--line);
+  padding: 9px 0 0;
+}
+.first-composer .first-criteria span {
+  margin-inline: 18px;
+  font-weight: 550;
+}
+.first-composer .first-criteria textarea {
+  min-height: 42px;
+  padding-block: 5px;
+}
+@container first-assignment (max-width:440px) {
+  .first-toolbar {
+    padding-inline: 8px;
+    gap: 1px;
+  }
+  .first-toolbar label,
+  .first-toolbar button {
+    padding: 4px;
+    font-size: 12px;
+    gap: 4px;
+  }
+  .first-toolbar .first-review span,
+  .first-send span,
+  .first-send svg + svg {
+    display: none;
+  }
+  .first-options button {
+    font-size: 12px;
+    padding: 6px;
+  }
+}
+@container first-assignment (max-width:300px) {
+  .first-toolbar .first-mode canvas {
+    display: none;
+  }
+  .first-toolbar {
+    flex-wrap: wrap;
+  }
+}
+@media (pointer: coarse) {
+  .first-composer textarea,
+  .first-composer .first-criteria textarea {
+    font-size: 16px;
+  }
+  .first-toolbar label,
+  .first-toolbar button,
+  .first-options button {
+    min-height: 40px;
+    min-width: 40px;
+  }
+}
+@media (max-height: 650px) {
+  .first-office {
+    padding-block: 8px;
+    inset-block-end: 54px;
+  }
+}
 .first-recovery,
 .first-recovery > div {
   display: flex;
   align-items: center;
   gap: 12px;
 }
-.first-heading h2 {
-  font-size: 18px;
-  line-height: 1.3;
-  font-weight: 640;
-  letter-spacing: -0.025em;
-  margin: 0 0 2px;
-}
-.first-options,
-.first-composer > div,
 .first-recovery {
   color: var(--muted);
   font-size: 12px;
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
-.first-assignment .btn:not(.primary),
-.first-recovery .btn {
+.first-recovery .btn:not(.primary) {
   color: var(--ink);
-}
-.first-composer > div {
-  justify-content: space-between;
-  padding: 2px 10px 10px 14px;
-}
-.first-composer {
-  container-type: inline-size;
-  border-radius: 13px;
-  border: 1px solid var(--control);
-  background: var(--surface);
-  cursor: text;
-}
-.first-composer:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
-}
-.first-composer textarea,
-.first-composer textarea:focus {
-  width: 100%;
-  display: block;
-  resize: vertical;
-  min-height: 82px;
-  max-height: 30vh;
-  padding: 14px;
-  line-height: 1.55;
-  border-radius: inherit;
-  border: 0;
-  box-shadow: none;
-}
-.first-assignment .link {
-  display: inline-flex;
 }
 .first-recovery {
   padding: 10px 16px;
@@ -105,84 +263,53 @@
   min-width: 0;
   color: var(--ink);
 }
-@media (max-width: 600px), (max-height: 730px) {
-  .first-office {
-    padding: 12px;
-    inset-block-end: 55px;
-  }
-  .empty-office.first-assignment {
-    gap: 12px;
-    padding: 14px;
-  }
-  .first-heading h2 {
-    font-size: 16px;
-  }
-  .first-assignment .btn {
-    padding: 0 10px;
-    min-height: 40px;
-  }
-  .first-composer textarea {
-    font-size: 16px;
-  }
+.first-recovery > div {
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: 100%;
 }
-.first-heading {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.first-review {
-  min-height: 36px;
+.first-toggle {
   display: flex;
-  gap: 6px;
   align-items: center;
-  color: var(--ink);
-  cursor: pointer;
+  gap: 4px;
+  min-height: 32px;
+  max-width: 100%;
+  white-space: nowrap;
 }
-.first-review input {
-  margin: 0;
-  accent-color: var(--accent);
-  width: 15px;
-  height: 15px;
-  flex-shrink: 0;
+.first-toggle:hover,
+.first-toggle:focus-visible {
+  color: var(--accent);
 }
-.first-composer textarea.first-expected {
-  border-radius: 0;
-  min-height: 53px;
+.first-toggle[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+.first-recovery[data-collapsed='true'] {
   padding-block: 4px;
 }
-.first-assignment .first-review-hint {
-  margin-block-start: -6px;
-  font-size: 12px;
+.first-recovery[data-collapsed='true'] > :not(.first-toggle) {
+  display: none;
 }
-
-.first-criteria {
-  display: block;
-  font-size: 12px;
-  color: var(--muted);
-  min-width: 0;
-}
-.first-composer .first-criteria {
-  border-top: 1px solid var(--line);
-  padding-top: 9px;
-}
-.first-composer .first-criteria span {
-  margin-inline: 14px;
+.first-toggle bdi {
   font-weight: 550;
-}
-.first-composer .first-criteria textarea {
-  font-size: max(14px, 1rem);
   color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-inline-start: 6px;
 }
-.first-show-criteria {
-  margin-right: auto;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  min-height: 36px;
-  color: var(--muted);
+.first-recovery .first-pair {
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  max-width: min(220px, 100%);
+  height: auto;
+  padding: 6px 12px;
 }
-.first-show-criteria:hover {
-  color: var(--accent);
+.first-pair span:last-child {
+  max-width: 100%;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  font-size: 11px;
+  font-weight: 500;
 }
 .first-recovery .first-criteria {
   flex: 1 1 200px;
@@ -190,52 +317,4 @@
 .first-recovery .first-criteria textarea {
   width: 100%;
   display: block;
-}
-@container (max-width:410px) {
-  .first-composer > div {
-    gap: 5px;
-    padding-inline: 8px;
-  }
-  .first-show-criteria {
-    min-width: 32px;
-  }
-  .first-show-criteria span {
-    display: none;
-  }
-  .first-composer .btn.primary {
-    padding: 0 8px;
-  }
-}
-@container (max-width:272px) {
-  .first-composer > div {
-    flex-wrap: wrap;
-  }
-  .first-composer .btn.primary {
-    flex: 1;
-  }
-  .first-show-criteria span {
-    display: inline;
-  }
-}
-@media (max-height: 680px) {
-  .first-composer > textarea {
-    height: 82px;
-    padding-block: 8px;
-  }
-  .first-office .first-assignment {
-    gap: 10px;
-    padding: 12px;
-  }
-  .work .first-assignment {
-    margin-top: 12px;
-  }
-}
-@media (pointer: coarse) {
-  .first-composer .first-criteria textarea {
-    font-size: 16px;
-  }
-  .first-show-criteria {
-    min-width: 38px;
-    min-height: 42px;
-  }
 }

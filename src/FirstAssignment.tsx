@@ -1,70 +1,152 @@
-import { useState, type KeyboardEvent } from 'react'
-import { ArrowUp, Copy, ListChecks, MessagesSquare, Plus } from 'lucide-react'
+import { DesignSlot } from './design/WorkspaceDesign'
+import { useId, useState, type KeyboardEvent } from 'react'
+import {
+  ArrowUp,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  ListChecks,
+  MessagesSquare,
+  Plus,
+  UsersRound,
+  UserRoundPlus,
+  Workflow,
+  SlidersHorizontal,
+  GitPullRequest,
+  X,
+  Clock3,
+} from 'lucide-react'
 import { matchesDefaults, projectDefaults } from '../server/project-defaults.mjs'
+import { builder, lead, reviewer } from '../server/first-roles.mjs'
 import { roleModel } from '../server/turn-settings.mjs'
-import type { Action, Project } from './types'
-import type { useFirstAssignment } from './useFirstAssignment'
+import type { Account, Action, Panel, Project } from './types'
+import { turnAccount } from './work/threadAccount'
+import { uniqueById } from './records'
+import { agentLabel } from './agentLabel'
+import { pairPlan } from './pairPlan'
+import { ruleAccountsMatch } from '../server/completion-address.mjs'
+import type { FirstMode, useFirstAssignment } from './useFirstAssignment'
 import { Avatar } from './Avatar'
+import { onDemand } from './onDemand'
+import type { Prefs } from './preferences'
+import { starters } from './teams/presets.mjs'
 import './first-assignment.css'
+
+const ModeAdvice = onDemand(async () => ({ default: (await import('./ModeAdvice')).ModeAdvice }))
+const trio = starters.find((template) => template.id === 'trio')
+const modes = [
+  ['solo', 'Codex'],
+  ['pair', 'Build and review'],
+  ['lead', 'Lead plans'],
+] as const
 
 type Props = {
   p: Project
+  prefs: Prefs
   act: Action
   state: ReturnType<typeof useFirstAssignment>
   queue?: string
   account?: string
   add: () => void
+  accounts?: Account[]
+  customize: (text: string) => void
+  assign?: (panel: Panel) => void
   discover?: () => void
+  teams?: (preset?: string) => void
 }
 
-export function FirstAssignment({ p, act, state, queue, account, add, discover }: Props) {
-  const { eligible, draft, update, submit, input } = state
+export function FirstAssignment({
+  p,
+  prefs,
+  act,
+  state,
+  queue,
+  account,
+  add,
+  discover,
+  teams,
+  customize,
+  assign,
+  accounts,
+}: Props) {
+  const { eligible, draft, update, submit, input, pending } = state
+  const [open, setOpen] = useState<boolean>()
+  const expanded = open ?? prefs.composerTools
+  const tools = useId()
   const [copied, setCopied] = useState(false)
   const [showCriteria, setShowCriteria] = useState(false)
+  const [collapsed, collapse] = useState(false)
   const text = draft?.text ?? ''
   const expected = draft?.expected ?? ''
+  const mode = draft?.mode
   const defaults = draft?.expectedDefaults ?? projectDefaults(p)
   const review = draft?.review ?? defaults.defaultReview
-  const criteriaVisible = review || showCriteria || !!expected
+  const criteriaVisible = (!mode && review) || showCriteria || !!expected
   const changed = !!draft && !matchesDefaults(p, draft.expectedDefaults)
-  const busy = draft?.status === 'sending' || draft?.status === 'saved'
-  const disabled = busy || changed || !text.trim() || !!p.activityStale || !!p.storageHold
-  const action = draft?.status === 'retry' ? 'Retry' : p.paused || queue ? 'Queue task' : 'Start task'
-  const status =
-    draft?.status === 'saved'
+  const busy = state.launching || draft?.status === 'sending' || draft?.status === 'saved'
+  const tooLong = mode === 'pair' && text.trim().length > 4000
+  const disabled = busy || changed || tooLong || !text.trim() || !!p.activityStale || !!p.storageHold
+  const queued = p.paused || queue
+  const designRequest = !draft?.key && /^\/ui(?:\s|$)/i.test(text)
+  const action = designRequest
+    ? 'Customize Relay'
+    : draft?.status === 'retry'
+      ? 'Retry'
+      : mode === 'lead'
+        ? queued
+          ? 'Queue plan'
+          : 'Ask for plan'
+        : (queued ? 'Queue ' : 'Start ') + (mode === 'pair' ? 'pair' : 'task')
+  const status = state.launching
+    ? 'Launching mission…'
+    : draft?.status === 'saved'
       ? 'Task saved. Waiting for the workspace to refresh…'
       : draft?.status === 'sending'
         ? 'Sending assignment…'
         : draft?.error
-  function edit(change: { text?: string; expected?: string; review?: boolean }) {
-    if (draft?.key) return
+  function edit(change: { text?: string; expected?: string; review?: boolean; mode?: FirstMode }) {
+    if (draft?.key || pending) return
     setCopied(false)
-    const next = { text, expected, review, ...change }
+    const next = { text, expected, review, mode, ...change }
     const override = next.review !== defaults.defaultReview
     update(
-      next.text || next.expected || override
+      next.text || next.expected || override || next.mode
         ? {
             text: next.text,
             expected: next.expected,
+            mode: next.mode,
             expectedDefaults: defaults,
             review: override ? next.review : undefined,
           }
         : undefined,
     )
   }
+  function send() {
+    if (disabled) return
+    if (designRequest) {
+      customize(text.slice(3).trim())
+      edit({ text: '' })
+    } else void submit(act)
+  }
   function shortcut(e: KeyboardEvent<HTMLTextAreaElement>) {
-    if (!eligible || e.key !== 'Enter' || !(e.metaKey || e.ctrlKey) || e.nativeEvent.isComposing) return
+    if (
+      !eligible ||
+      e.key !== 'Enter' ||
+      !(e.metaKey || e.ctrlKey || (designRequest && !e.shiftKey)) ||
+      e.nativeEvent.isComposing
+    )
+      return
     e.preventDefault()
-    if (!e.repeat && !disabled) void submit(act)
+    if (!e.repeat) send()
   }
   const field = (
     <textarea
       ref={input}
       aria-label="First assignment"
       value={text}
-      placeholder="Describe the task and what you want back…"
-      rows={eligible ? 4 : 2}
-      readOnly={!!draft?.key}
+      placeholder="Message Codex…"
+      rows={2}
+      readOnly={!!draft?.key || !!pending}
       onChange={(e) => edit({ text: e.target.value })}
       onKeyDown={shortcut}
     />
@@ -73,13 +155,13 @@ export function FirstAssignment({ p, act, state, queue, account, add, discover }
     <label className="first-criteria">
       <span>Expected result</span>
       <textarea
-        autoFocus={showCriteria && !review && !expected}
+        autoFocus={showCriteria && (mode !== undefined || !review) && !expected}
         className="first-expected"
         aria-label="Expected result"
         rows={2}
         value={expected}
-        readOnly={!!draft?.key}
-        placeholder="Optional · What should Codex verify or deliver?"
+        readOnly={!!draft?.key || !!pending}
+        placeholder="Checks or deliverables…"
         onChange={(e) => {
           setShowCriteria(true)
           edit({ expected: e.target.value })
@@ -94,17 +176,94 @@ export function FirstAssignment({ p, act, state, queue, account, add, discover }
     </button>
   )
   if (!eligible && !text && !expected) return null
+  const people =
+    !eligible && !draft?.key && !p.activityStale && !p.storageHold
+      ? uniqueById(p.workers).filter((worker) => {
+          const profile = turnAccount(worker, accounts ?? [])
+          return !worker.archived && !profile.mismatch && !profile.ambiguous
+        })
+      : []
+  const owner = people.find((worker) => worker.lead) ?? people[0]
+  const offerTask = !busy && !pending && !!assign && !!owner && !!(text.trim() || expected.trim())
+  const connected =
+    offerTask && !state.attempted && !!text.trim() && text.trim().split('\n', 1)[0].length <= 4000
+      ? uniqueById(p.completionRules ?? []).flatMap((rule) => {
+          if (rule.paused || rule.titleContains !== undefined) return []
+          const from = people.find((w) => w.id === rule.from)
+          const to = people.find((w) => w.id === rule.to)
+          if (!from || !to || !ruleAccountsMatch(rule, from, to)) return []
+          const plan = pairPlan(p, from.id, to.id)
+          return plan ? [{ plan, from, to }] : []
+        })
+      : []
+  const pair = connected.length === 1 ? connected[0] : undefined
+  const expandable = offerTask && !status
   if (!eligible)
     return (
-      <div className="first-recovery">
-        <span role="status">
-          {draft?.status === 'retry'
-            ? 'Delivery unconfirmed. Check Tasks before sending this draft elsewhere.'
-            : status || 'Project changed. This draft hasn’t been assigned.'}
-        </span>
+      <div className="first-recovery" data-collapsed={expandable && collapsed}>
+        {expandable ? (
+          <button
+            type="button"
+            className="first-toggle"
+            aria-label={(collapsed ? 'Expand' : 'Collapse') + ' first draft'}
+            title={collapsed ? 'Expand first draft' : 'Collapse first draft'}
+            aria-expanded={!collapsed}
+            onClick={() => collapse(!collapsed)}
+          >
+            <ChevronRight size={15} /> Unassigned draft
+            {collapsed && <bdi>{text || expected}</bdi>}
+          </button>
+        ) : (
+          <span role="status">
+            {pending?.status === 'retry'
+              ? 'Launch unconfirmed. Discarding this draft won’t cancel accepted work.'
+              : draft?.status === 'retry'
+                ? 'Delivery unconfirmed. Check Tasks before sending this draft elsewhere.'
+                : status || 'Project changed. This draft hasn’t been assigned.'}
+          </span>
+        )}
         {field}
         {expected && criteria}
         <div>
+          {pending?.status === 'retry' && assign && (
+            <button
+              type="button"
+              className="btn primary"
+              onClick={() => {
+                const firstDraft = state.taskDraft()
+                if (firstDraft) assign({ kind: 'missions', tab: 'plan', pairPlan: pending.pair, firstDraft })
+              }}
+            >
+              Check launch
+            </button>
+          )}
+          {offerTask && pair && (
+            <button
+              type="button"
+              className="btn primary first-pair"
+              onClick={() => {
+                const firstDraft = state.taskDraft()
+                if (firstDraft) assign({ ...pair.plan, firstDraft })
+              }}
+            >
+              <span>Use draft · Build and review</span>
+              <span>
+                <bdi>{agentLabel(p.workers, pair.from)}</bdi> → <bdi>{agentLabel(p.workers, pair.to)}</bdi>
+              </span>
+            </button>
+          )}
+          {offerTask && (
+            <button
+              className={pair ? 'btn' : 'btn primary'}
+              type="button"
+              onClick={() => {
+                const next = state.taskDraft()
+                if (next) assign({ kind: 'task', worker: owner.id, firstDraft: next })
+              }}
+            >
+              Use in new task
+            </button>
+          )}
           <button
             className="btn"
             type="button"
@@ -126,76 +285,129 @@ export function FirstAssignment({ p, act, state, queue, account, add, discover }
         </div>
       </div>
     )
+  const context = [
+    mode === 'pair'
+      ? builder.name + ' + ' + reviewer.name + ' · shared checkout'
+      : mode === 'lead'
+        ? lead.name + ' · plan only'
+        : '',
+    account && account + ' account',
+    roleModel(p, { lead: mode === 'lead' }) || p.model,
+    p.effortPolicy && p.effortPolicy !== 'off' ? 'Role effort policy' : p.effort,
+  ]
+    .filter(Boolean)
+    .join(' · ')
   return (
     <form
       className="empty-office first-assignment"
+      data-position={prefs.composerPosition}
+      aria-label="New thread"
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && expanded && !e.nativeEvent.isComposing) {
+          e.preventDefault()
+          e.stopPropagation()
+          setOpen(false)
+          input.current?.focus()
+        }
+      }}
       onSubmit={(e) => {
         e.preventDefault()
-        void submit(act)
+        send()
       }}
     >
-      <div className="first-heading">
-        <Avatar size={40} />
-        <div>
-          <h2>What should Codex work on?</h2>
-          <p>
-            {[
-              'New thread in this checkout',
-              account && account + ' account',
-              roleModel(p, {}) || p.model,
-              p.effortPolicy && p.effortPolicy !== 'off' ? 'Role effort policy' : p.effort,
-            ]
-              .filter(Boolean)
-              .join(' · ')}
-          </p>
-        </div>
-      </div>
+      <DesignSlot location="abovePrompt" />
       <div className="first-composer">
         {field}
         {criteriaVisible && criteria}
-        <div>
-          <label
-            className="first-review"
-            title="Send the result to your inbox before marking this task complete"
+        <div className="first-toolbar">
+          <button
+            type="button"
+            title="More actions"
+            aria-label="More actions"
+            aria-expanded={expanded}
+            aria-controls={expanded ? tools : undefined}
+            onClick={() => setOpen(!expanded)}
           >
-            <input
-              type="checkbox"
-              checked={review}
-              disabled={!!draft?.key || changed}
-              onChange={(e) => edit({ review: e.target.checked })}
+            {expanded ? <X size={17} /> : <Plus size={18} />}
+          </button>
+          <label className="first-mode">
+            <Avatar
+              size={23}
+              skin={mode === 'pair' ? builder.skin : mode === 'lead' ? lead.skin : undefined}
             />
-            Review result
+            {modes.find(([value]) => value === (mode ?? 'solo'))?.[1]}
+            <ChevronDown size={13} />
+            <select
+              aria-label="Assignment mode"
+              value={mode ?? 'solo'}
+              disabled={!!draft?.key || changed}
+              onChange={(e) =>
+                edit({ mode: e.target.value === 'solo' ? undefined : (e.target.value as FirstMode) })
+              }
+            >
+              {modes.map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
           </label>
+          {!mode && (
+            <label className="first-review" title="Review result in Inbox before completion">
+              <input
+                type="checkbox"
+                aria-label="Review result"
+                checked={review}
+                disabled={!!draft?.key || changed}
+                onChange={(e) => edit({ review: e.target.checked })}
+              />
+              <GitPullRequest size={15} />
+              <span>Review</span>
+            </label>
+          )}
           {!criteriaVisible && !draft?.key && (
             <button
               type="button"
-              className="first-show-criteria"
               title="Add expected result"
               aria-label="Add expected result"
               onClick={() => setShowCriteria(true)}
             >
-              <ListChecks size={16} />
-              <span>Add expected result</span>
+              <ListChecks size={17} />
             </button>
           )}
-          <button className="btn primary" disabled={disabled} title={action + ' (⌘/Ctrl + Enter)'}>
-            {action} <ArrowUp size={16} />
+          <button
+            className="first-send"
+            aria-label={action}
+            disabled={disabled}
+            title={action + ' (⌘/Ctrl + Enter)'}
+          >
+            {designRequest ? (
+              <SlidersHorizontal size={15} />
+            ) : draft?.status === 'retry' ? (
+              'Retry'
+            ) : queued ? (
+              <>
+                <Clock3 size={15} />
+                <span>Queue</span>
+              </>
+            ) : null}
+            <ArrowUp size={18} />
           </button>
         </div>
+        {context && <div className="first-context">{context}</div>}
       </div>
-      {review && !changed && (
-        <p className="first-review-hint">You’ll review the result in Inbox before this task is complete.</p>
-      )}
+      {tooLong && <p role="alert">Shorten the goal to 4,000 characters for Build and review.</p>}
       {changed && !busy ? (
         <p role="status">
-          Project defaults changed. {p.defaultReview ? 'Review will be on.' : 'Review will be off.'}{' '}
+          Project defaults changed.{' '}
+          {!mode && (p.defaultReview ? 'Review will be on.' : 'Review will be off.')}{' '}
           {draft.key ? (
             <>Check Tasks before trying a new assignment. {discard}</>
           ) : (
             <button
               className="link"
               type="button"
-              onClick={() => update({ text, expected, expectedDefaults: projectDefaults(p) })}
+              onClick={() => update({ text, expected, mode, expectedDefaults: projectDefaults(p) })}
             >
               Use current settings
             </button>
@@ -209,20 +421,58 @@ export function FirstAssignment({ p, act, state, queue, account, add, discover }
         )
       )}
       {draft?.temporary && <p role="status">Tab storage is unavailable. Check Tasks if you reload.</p>}
-      <div className="first-options">
-        <button type="button" className="btn" onClick={add} disabled={busy}>
-          <Plus size={15} />
-          Add agent
-        </button>
-        {discover && !p.demo ? (
-          <button type="button" className="btn" onClick={discover} disabled={busy}>
-            <MessagesSquare size={15} />
-            Find Codex threads
+      {expanded && (
+        <div id={tools} className="first-options" role="group" aria-label="Composer actions">
+          <button type="button" onClick={add} disabled={busy}>
+            <UserRoundPlus size={15} />
+            Add agent
           </button>
-        ) : (
-          <span>Customize or resume a thread</span>
-        )}
-      </div>
+          {discover && (
+            <button type="button" onClick={discover} disabled={busy}>
+              <MessagesSquare size={15} />
+              Find Codex threads
+            </button>
+          )}
+          {teams && (
+            <button type="button" onClick={() => teams()} disabled={busy}>
+              <UsersRound size={15} />
+              Team templates
+            </button>
+          )}
+          {teams && trio && (
+            <button
+              type="button"
+              aria-label={'Preview ' + trio.name}
+              onClick={() => teams(trio.id)}
+              disabled={busy}
+            >
+              <GitPullRequest size={15} />
+              {trio.name}
+            </button>
+          )}
+          {assign && (
+            <>
+              <button
+                type="button"
+                onClick={() => assign({ kind: 'missions', tab: 'builder' })}
+                disabled={busy}
+              >
+                <Workflow size={15} />
+                Visual workflow builder
+              </button>
+              <button
+                type="button"
+                onClick={() => assign({ kind: 'settings', tab: 'workspace' })}
+                disabled={busy}
+              >
+                <SlidersHorizontal size={15} />
+                Customize Relay
+              </button>
+            </>
+          )}
+          {text.trim() && !draft?.key && !changed && <ModeAdvice p={p} text={text} mode={mode} />}
+        </div>
+      )}
     </form>
   )
 }
