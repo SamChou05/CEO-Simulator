@@ -1,0 +1,59 @@
+.quick-start,
+.quick-start-tools,
+.quick-start-tools button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+}
+.quick-start-tools button {
+  min-height: 32px;
+  padding-inline: 8px;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 550;
+  border-radius: 7px;
+}
+.quick-start-tools svg {
+  color: var(--active);
+}
+.quick-start-tools button:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--active);
+}
+.quick-start[data-expanded='true'] .quick-toggle {
+  width: 32px;
+}
+.quick-start[data-expanded='true'] .quick-toggle svg {
+  color: var(--secondary);
+}
+.demo-note.demo-intro {
+  container: demo-intro / inline-size;
+  padding-block: 3px;
+}
+.demo-intro .link.demo-start {
+  min-height: 32px;
+  border-radius: 7px;
+  padding-inline: 8px;
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+}
+@container demo-intro (max-width: 490px) {
+  .quick-start,
+  .quick-start-tools {
+    gap: 2px;
+  }
+  .quick-start-tools button,
+  .demo-intro .demo-start {
+    padding-inline: 4px;
+  }
+  .quick-long {
+    display: none;
+  }
+}
+@container demo-intro (max-width: 375px) {
+  .quick-start button:not(.quick-toggle) svg {
+    display: none;
+  }
+}
