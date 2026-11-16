@@ -7,7 +7,7 @@ import { conversation, receiptBatches, reconcileChat } from './conversation.mjs'
 import { forkAtReply } from './fork-point.mjs'
 import { dispatchBranches, verifyCheckout } from './git.mjs'
 import { addSpecialist } from './specialist.mjs'
-import { registerWorker } from './profile-write.mjs'
+import { registerWorker, threadParent } from './profile-write.mjs'
 import { saveDraft } from './runtime-writes.mjs'
 import { owner } from './scheduling.mjs'
 import { resumeThread } from './thread-activity.mjs'
@@ -105,6 +105,7 @@ export async function isolatedWorker(c, p, a, register) {
 }
 
 export async function addWorker(c, p, a) {
+  threadParent(c, p, a)
   if (Object.hasOwn(a, 'specialistFor')) return addSpecialist(c, p, a, isolatedWorker)
   const accountId = validateWorkerAccount(c, p, a)
   const fields = { ...workerFields(p, a, c.modelCatalog({ accountId })), accountId }

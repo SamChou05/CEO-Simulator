@@ -29,6 +29,10 @@ export function assignmentVersion(task) {
     handoffSource: evidence?.kind === 'handoff' ? handoffSourceTuple(evidence.source) : undefined,
     replySource: evidence?.kind === 'reply' ? replySourceTuple(evidence.source) : undefined,
     resultSource: task.handoff ? resultSourceTuple(task.handoff) : undefined,
+    ciRepair: task.ciRepair,
+    trackedRepair: task.trackedRepair,
+    reviewedText: task.reviewedText,
+    claudePatch: task.claudePatch,
     review: task.review ?? false,
     checkAfterDelegation: task.checkAfterDelegation,
     requireCheck: task.requireCheck ?? false,
@@ -41,6 +45,7 @@ export function assignmentVersion(task) {
     resultFilter: task.resultFilter,
     resultBrief: task.resultBrief,
     moveCommit: task.moveCommit,
+    completionUpdate: task.completionUpdate,
   })
   // Compare immutable strings directly to avoid copying or hashing long
   // instructions on each snapshot. Never cache a mutable text value by identity.

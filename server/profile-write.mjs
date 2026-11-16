@@ -1,3 +1,4 @@
+import { uniqueWorker } from './worker-location.mjs'
 import { requestDigest as signature } from './request-digest.mjs'
 import { revokeLead } from './delegation-policy.mjs'
 import { matchesDefaults } from './project-defaults.mjs'
@@ -91,7 +92,10 @@ export function checkProfileReplay(a, receipt, run) {
       a.type === 'archive' ||
       a.type === 'restore' ||
       (a.type === 'editWorker' && a.expectedProfileRevision !== undefined)
-    check(!a.forkPoint && !guarded && !(run && isProfileWrite(a.type)), conflict)
+    check(
+      !a.forkPoint && a.parentThread === undefined && !guarded && !(run && isProfileWrite(a.type)),
+      conflict,
+    )
   }
 }
 
@@ -310,13 +314,34 @@ function writeWorker(c, p, a, worker, fields, events) {
   return worker
 }
 
+// A fresh subthread is a separate conversation. The link only groups it
+// in navigation. Validate again after any asynchronous worktree creation.
+export function threadParent(c, p, a) {
+  if (a.parentThread === undefined) return
+  const parent = uniqueWorker(p, a.parentThread)
+  check(
+    a.type === 'worker' &&
+      !a.fork &&
+      !a.forkPoint &&
+      !a.importId &&
+      !a.specialistFor &&
+      parent &&
+      !parent.archived &&
+      !c.archiving.has(parent),
+    'Choose one active parent thread in this project.',
+  )
+  return parent
+}
+
 export function registerWorker(c, p, a, extra, isolated = false) {
+  const parent = threadParent(c, p, a)
   const accountId = validateWorkerAccount(c, p, a)
   const catalog = c.modelCatalog({ accountId })
   if (catalog.provider === 'claude')
     check(!isolated && !Object.keys(extra ?? {}).length, 'Claude agents require a new text-only thread.')
   const worker = newWorker(p, a, catalog, {
     ...extra,
+    ...((a.fork || parent) && { parentThread: a.fork || parent.id }),
     ...((a.accountId || accountId !== 'default') && { accountId }),
   })
   workerAccount(c, worker)
@@ -324,7 +349,9 @@ export function registerWorker(c, p, a, extra, isolated = false) {
     ? 'Forked from ' + owner(p, a.fork).name
     : a.importId
       ? 'Imported Codex thread'
-      : 'Joined the project'
+      : parent
+        ? 'Started a subthread of ' + parent.name
+        : 'Joined the project'
   const events = [event(worker.id, text)]
   if (isolated) events.push(event(worker.id, 'Created isolated checkout ' + worker.branch, worker.cwd))
   return writeWorker(c, p, a, worker, worker, events)
@@ -448,16 +475,38 @@ export async function setArchived(c, p, a) {
   if (demotion && w.lead && p.workers.some((x) => x !== w && x.lead && !x.archived))
     Object.assign(fields, demotion)
   const change = event(w.id, archive ? 'Archived thread' : 'Restored thread')
+  // A later restore must not silently re-enable automatic sharing.
+  const rules =
+    archive && p.completionRules
+      ? { completionRules: p.completionRules.filter((r) => r.from !== w.id && r.to !== w.id) }
+      : {}
+  // An override covers the assignment's other standing rules too. Keep it
+  // explicitly off after revocation. Active turns retain their task objects.
+  const revoked = new Set()
+  if (archive)
+    for (const task of p.tasks) {
+      const choice = task.completionUpdate
+      if (!terminal(task) && choice?.mode === 'once' && (choice.from === w.id || choice.to === w.id))
+        revoked.add(task)
+    }
+  function publish() {
+    Object.assign(w, fields)
+    Object.assign(p, rules)
+    for (const task of revoked) task.completionUpdate = { mode: 'off' }
+  }
   if (threadId) {
     // Acknowledged Codex state cannot be rolled back. Retain the receipt
     // under the project's storage hold until the full observation is saved.
-    Object.assign(w, fields)
+    publish()
     p.calls['action:' + a.key.trim()] = profileReceipt(a, w.id)
     c.observe(p, change)
   } else {
     const workers = p.workers.map((row) => (row === w ? { ...row, ...fields } : row))
-    commit(c, p, a, w.id, { workers }, [change])
-    Object.assign(w, fields)
+    const changes = { workers, ...rules }
+    if (revoked.size)
+      changes.tasks = p.tasks.map((t) => (revoked.has(t) ? { ...t, completionUpdate: { mode: 'off' } } : t))
+    commit(c, p, a, w.id, changes, [change])
+    publish()
     c.changed()
   }
   return w.id

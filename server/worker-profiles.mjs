@@ -113,6 +113,11 @@ export function validateWorkerAccount(c, p, a) {
     if (editing) return accountId
   }
   const client = accountTransport(c, accountId)
+  if (Object.hasOwn(a, 'expectedProvider'))
+    check(
+      explicit && a.expectedProvider === (client.provider ?? 'codex'),
+      'The provider for this account changed. Review the connection.',
+    )
   if (explicit || importing) check(!client.accountChanged, accountChangedNotice)
   if (explicit || accountId !== 'default' || (importing && c.client.forAccount))
     check(client?.online && client.signedIn, unavailable)

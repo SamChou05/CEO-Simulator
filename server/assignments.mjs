@@ -89,6 +89,10 @@ export function newTask(p, w, a, repair) {
 // A shared result or incoming handoff names a specific recipient. Protect this before
 // initiating an asynchronous stop as well as when editing a queued task.
 export function checkResultUpdate(t, next, a) {
+  check(
+    !(t.ciRepair || t.trackedRepair) || !['reassign', 'editTask'].includes(a.type),
+    'This CI repair belongs to the approved agent and check. Cancel it before creating another task.',
+  )
   checkRepairUpdate(t, next, a)
   checkHandoffUpdate(t, next, a)
   const message = 'This result is bound to its recipient. Share it again from the source for another agent.'
