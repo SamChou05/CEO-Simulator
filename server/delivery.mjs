@@ -1,6 +1,7 @@
 import { terminal, waiting } from './scheduling.mjs'
 import { heldByStop } from './stop.mjs'
 import { heldByPeerGuard } from './peer-guard.mjs'
+import { automaticDeliveryCheck, automaticUpdate } from './completion-address.mjs'
 import { resumeInstruction, revisionFeedback } from './revision-input.mjs'
 
 export const sent = (p, key) =>
@@ -64,11 +65,18 @@ export function retireStaleReplies(p, candidates = p.messages) {
 
 // Replies can arrive before their task has finished, failed, or reached a
 // dependency gate. They must never consume a standalone turn in that gap.
-export function nextDelivery(p, workerId, { steerOnly = false } = {}) {
+export function nextDelivery(
+  p,
+  workerId,
+  { steerOnly = false, mismatch = undefined, holdAutomatic = false, sources = undefined } = {},
+) {
+  const matches = automaticDeliveryCheck(p, mismatch, sources)
   const first = sent(p, workerId).findLast((m) => {
     if (m.defer || m.attempt || heldByPeerGuard(p, m) || heldByStop(p, m)) return false
-    // Keep the developer's mission question out of unrelated active turns.
-    if (m.missionQuestion && steerOnly) return false
+    if (holdAutomatic && automaticUpdate(m)) return false
+    if (!matches(m)) return false
+    // A dedicated update cannot be steered into a task that omitted it.
+    if ((m.missionQuestion || m.separateDeliveryAt) && steerOnly) return false
     if (!m.resume) return true
     // Keep assignment-bound replies queued without hiding later messages
     // that can be steered into the current turn.

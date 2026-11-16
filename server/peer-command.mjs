@@ -98,7 +98,11 @@ export function requestPeer(c, p, w, q, request) {
 // Older acknowledgments ignored a supplied review version. Their receipts
 // cannot attest to this check, even with the same request body.
 const reviewedAck = (a) => a.type === 'ack' && a.expectedAnswerVersion !== undefined
-const messageDigest = (a) => requestDigest(reviewedAck(a) ? ['reviewed-peer-ack-v1', a] : a)
+function messageDigest(a) {
+  if (a.type === 'message' && Object.hasOwn(a, 'expectedReply'))
+    return requestDigest(['reviewed-reply-message-v1', a])
+  return requestDigest(reviewedAck(a) ? ['reviewed-peer-ack-v1', a] : a)
+}
 
 export function manualMessage(a) {
   return { op: 'action:' + a.key.trim(), messageRequest: messageDigest(a), ack: a.type === 'ack' }
