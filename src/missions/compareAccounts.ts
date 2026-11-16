@@ -13,7 +13,7 @@ type Check = { reason: string; match?: boolean; until?: number }
 // must never make an incompatible choice look like a match.
 function compare(
   p: Project,
-  worker: Worker,
+  worker: Pick<Worker, 'accountId' | 'lead' | 'effortHold' | 'model' | 'effort' | 'nextSettings'>,
   model: string,
   accounts: Account[],
   choice: Candidate,
@@ -109,4 +109,73 @@ export function capacityEvidence(info: Info) {
         ? 'workspace slots unknown'
         : info.workspace.free + (info.workspace.free === 1 ? ' workspace slot free' : ' workspace slots free')
   return (info.paused ? 'Project paused · ' : '') + project + ' · ' + workspace
+}
+
+export type AccountDraft = Pick<Worker, 'accountId' | 'provider' | 'model' | 'effort' | 'lead'>
+
+// A new role has no owner queue or historical settings. Resolve the same
+// model and reasoning intent as the draft, then apply the mission comparison
+// to approved profiles only. Never substitute a different provider.
+export function draftAccountAdvice(
+  project: Project,
+  draft: AccountDraft,
+  snapshot: Snapshot | undefined,
+  now: number,
+) {
+  const accounts = snapshot?.accounts
+  const p = snapshot && unique(snapshot.projects, project.id)
+  if (
+    !p ||
+    !accounts ||
+    p.demo ||
+    project.demo ||
+    draft.provider === 'claude' ||
+    !p.accountRecommendations?.order.length ||
+    !accounts.some((a) => a.id !== 'default')
+  )
+    return
+  const { order, rolePreferences } = p.accountRecommendations
+  if (p.activityStale || p.storageHold || project.activityStale || project.storageHold)
+    return { wait: 'Wait for a current, writable project snapshot.' }
+  const current = unique(accounts, draft.accountId ?? 'default')
+  const request = { ...draft, model: draft.model?.trim(), effort: draft.effort?.trim() }
+  const { settings } = resolveTurnPlan(p, request, { ...current, accounts })
+  const model = settings.model
+  if (!model) return { wait: 'Choose a model to compare approved accounts.' }
+  const owner = { ...request, nextSettings: { model, effort: request.effort || settings.effort } }
+  const preferred = rolePreferences?.[draft.lead ? 'lead' : 'worker']
+  const load = new Map<string, number>()
+  for (const other of snapshot.projects) {
+    if (other.demo) continue
+    for (const w of other.workers) {
+      if (!w.run || w.archived) continue
+      const id = w.accountId ?? 'default'
+      load.set(id, (load.get(id) ?? 0) + 1)
+    }
+  }
+  const checks = order.map((candidate) => {
+    const account = unique(accounts, candidate.id)
+    const result: Check = !unique(order, candidate.id)
+      ? { reason: 'Ambiguous approval' }
+      : account && !['codex', 'claude'].includes(account.provider)
+        ? { reason: 'Unsupported provider' }
+        : compare(p, owner, model, accounts, candidate, now)
+    // Creation also validates the saved override before policy can cap it.
+    if (
+      result.match &&
+      request.effort &&
+      !account?.models?.find((m) => m.id === model)?.efforts?.includes(request.effort)
+    ) {
+      result.match = false
+      result.reason = request.effort + ' reasoning not listed'
+    }
+    return { ...candidate, ...result, active: load.get(candidate.id) ?? 0 }
+  })
+  const matches = checks.filter((c) => c.match)
+  const first = matches.find((c) => c.id === preferred) ?? matches[0]
+  // A running turn is workload, not a per-account cap. Keep the approved
+  // order and surface a lighter option separately when one is available.
+  const lighter =
+    first && matches.filter((c) => c.active < first.active).sort((a, b) => a.active - b.active)[0]
+  return { checks, first, lighter, preferred }
 }

@@ -1,3 +1,4 @@
+import { workspaceLink } from './helpers/workspace-nav.mjs'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import test from 'node:test'
@@ -136,7 +137,7 @@ test('What if tracks review release by stage, then explains a tighter project ca
   if (!app) return
   const { page, refresh, actions, errors } = app
   const button = (name) => page.getByRole('button', { name, exact: true })
-  await page.getByTitle('Missions in Capacity').click()
+  await (await workspaceLink(page, 'Missions')).and(page.getByTitle('Missions in Capacity')).click()
   await button('Launch preview').click()
   const forecast = page.getByRole('region', { name: 'First turn estimate' })
   const trial = forecast.getByLabel('Try a concurrent turn cap')

@@ -7,7 +7,8 @@ const { outputFiles } = await build({
   stdin: {
     resolveDir: fileURLToPath(new URL('../src/missions', import.meta.url)),
     contents: `
-      export { reuseStageLayout } from './reuseStages'
+      export { reuseStageLayout, acceptedLayout } from './reuseStages'
+      export * from './process'
       export { instantiate, problem, readPlan } from './plan'
     `,
   },
@@ -15,9 +16,16 @@ const { outputFiles } = await build({
   format: 'esm',
   write: false,
 })
-const { reuseStageLayout, instantiate, problem, readPlan } = await import(
-  'data:text/javascript,' + encodeURIComponent(outputFiles[0].text)
-)
+const {
+  reuseStageLayout,
+  acceptedLayout,
+  startProcess,
+  readProcesses,
+  processProblem,
+  instantiate,
+  problem,
+  readPlan,
+} = await import('data:text/javascript,' + encodeURIComponent(outputFiles[0].text))
 
 const ref = { project: 'alpha', mission: 'prior-run' }
 const privateText = 'Private issue text'
@@ -198,4 +206,69 @@ test('a full 50-stage join is preserved and an oversized run is never truncated'
   )
   assert.deepEqual(join.deps, join.codeDeps)
   blocked(make(51))
+})
+
+test('accepted process uses only sanitized graph, editable new goals and fresh requirements', () => {
+  const p = project()
+  const [builder, , verify] = p.tasks
+  const attempt = builder.attempts[0]
+  Object.assign(attempt, {
+    id: 'old-attempt',
+    worker: 'old',
+    status: 'completed',
+    accountId: 'old-account',
+    turn: 'old-turn',
+  })
+  Object.assign(p.issues[0], {
+    kind: 'review',
+    worker: 'old',
+    closed: 'Accept result',
+    turn: attempt.turn,
+    acceptance: { at: 100, attempt: attempt.id, finalCheck: 'old-check' },
+  })
+  p.missions[0].decisionRefs = [{ id: 'old-note', revision: 6 }]
+  verify.requireCheck = true
+  assert.equal(reuseStageLayout(p, ref).ok, false)
+  const shape = acceptedLayout(p, ref)
+  assert.deepEqual(shape, {
+    decisions: true,
+    stages: [
+      { deps: ['stage-3', 'stage-2'], codeDeps: ['stage-2'], check: true, review: true, title: '' },
+      { deps: [], codeDeps: [], check: true, review: true, title: '' },
+      { deps: [], codeDeps: [], check: false, review: false, title: '' },
+    ],
+  })
+  const saved = { id: crypto.randomUUID(), name: 'Test and fix', ...shape }
+  saved.stages[0].title = 'Reproduce and verify'
+  assert.deepEqual(readProcesses(JSON.stringify([saved])), [saved])
+  for (const changed of [
+    { ...saved, accountId: 'no' },
+    { ...saved, name: 'token = "private-example"' },
+    { ...saved, stages: [{ ...saved.stages[0], worker: 'old' }, ...saved.stages.slice(1)] },
+    { ...saved, stages: [{ ...saved.stages[1], review: false }] },
+    { ...saved, stages: [{ ...saved.stages[1], deps: ['stage-1'] }] },
+  ])
+    assert.equal(readProcesses(JSON.stringify([changed])), undefined)
+  const draft = startProcess(saved)
+  assert.equal(draft.steps[0].title, 'Reproduce and verify')
+  assert.ok(draft.steps.every((s) => !s.worker && !s.files && !s.expected && !s.context))
+  assert.doesNotMatch(JSON.stringify(draft), /private|old|approval|decision|turnLimit|source|account/i)
+  assert.notEqual(startProcess(saved).steps[0].id, draft.steps[0].id)
+  assert.match(processProblem(saved, draft), /turn limit/)
+  draft.turnLimit = 6
+  assert.match(processProblem(saved, draft), /decisions/)
+  draft.decisionRefs = [{ id: 'new', revision: 1 }]
+  assert.match(processProblem(saved, draft), /success criteria/)
+  draft.steps[0].expected = draft.steps[1].expected = 'Run checks'
+  assert.equal(processProblem(saved, draft), undefined)
+  draft.steps[0].review = false
+  assert.match(processProblem(saved, draft), /required stage or review/)
+  verify.status = 'waiting'
+  assert.equal(acceptedLayout(p, ref), undefined)
+  verify.status = 'completed'
+  p.issues[0].acceptance.attempt = 'other'
+  assert.equal(acceptedLayout(p, ref), undefined)
+  p.issues[0].acceptance.attempt = attempt.id
+  p.tasks[0].deps = ['external']
+  assert.equal(acceptedLayout(p, ref), undefined)
 })

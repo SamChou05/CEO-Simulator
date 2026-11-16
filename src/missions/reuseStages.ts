@@ -1,6 +1,6 @@
 import type { Task } from '../types'
 import { uniqueById } from './missionChoices'
-import { stageLimit, validWorkflow, type MissionProject, type Step, type Workflow } from './plan'
+import { stageLimit, validPins, validWorkflow, type MissionProject, type Step, type Workflow } from './plan'
 import type { RunRef } from './runSelection'
 
 // The coordinator includes both backlinks on stage assignments.
@@ -27,12 +27,72 @@ function edges(keys: string[], byTask: Map<string, string>) {
  * Only instantiate this workflow on explicit creation of a separate draft.
  */
 export function reuseStageLayout(p: MissionProject, ref: RunRef): Layout {
+  return stageLayout(p, ref, false)
+}
+
+// Only the accepted-process editor can convert decision/check requirements
+// into explicit reconfiguration prompts. Ordinary layout reuse still refuses.
+export function acceptedLayout(p: MissionProject, ref: RunRef) {
+  const layout = stageLayout(p, ref, true)
+  if (!layout.ok || p.demo) return
+  const run = p.missions!.find((m) => m.id === ref.mission)!
+  const tasks = new Map(p.tasks.map((t) => [t.id, t]))
+  let decisions = !!run.decisionRefs?.length
+  let accepted = false
+  const stages = []
+  for (const [index, step] of layout.workflow.steps.entries()) {
+    const task = tasks.get(run.steps[index].task)!
+    if (task.status !== 'completed') return
+    const reviews = p.issues.filter(
+      (i) => i.task === task.id && i.kind === 'review' && i.closed === 'Accept result',
+    )
+    const review = reviews.at(0)
+    if (task.review || reviews.length) {
+      const last = task.attempts?.at(-1)
+      if (
+        !review ||
+        reviews.length !== 1 ||
+        review.worker !== task.worker ||
+        !review.acceptance?.at ||
+        !last?.id ||
+        last.status !== 'completed' ||
+        last.worker !== task.worker ||
+        review.acceptance.attempt !== last.id ||
+        (review.turn && review.turn !== last.turn)
+      )
+        return
+      accepted = true
+    }
+    if (task.decisionRefs?.length) decisions = true
+    const check = !!(
+      task.requireCheck ||
+      task.checkRuns?.length ||
+      review?.checkRuns?.length ||
+      review?.acceptance?.finalCheck ||
+      task.moveCommit ||
+      task.attempts?.some((a) => a.checkRunId)
+    )
+    stages.push({
+      deps: step.deps,
+      codeDeps: step.codeDeps,
+      review: step.review || !!review || check,
+      check,
+      title: '',
+    })
+  }
+  if (accepted) return { decisions, stages }
+}
+
+function stageLayout(p: MissionProject, ref: RunRef, reconfigure: boolean): Layout {
   const runs = p?.missions ?? []
   const run = uniqueById(runs).find((m) => m.id === ref?.mission)
   if (!run || !validId(run.id) || typeof p.id !== 'string' || !p.id.trim() || ref.project !== p.id)
     return unavailable('Choose a single available mission in this project.')
 
-  if (run.decisionRefs !== undefined && (!Array.isArray(run.decisionRefs) || run.decisionRefs.length))
+  if (
+    run.decisionRefs !== undefined &&
+    (reconfigure ? !validPins(run.decisionRefs) : !Array.isArray(run.decisionRefs) || run.decisionRefs.length)
+  )
     return unavailable(
       'This mission required decisions at launch. Start a new manual plan to choose current decisions.',
     )
@@ -77,8 +137,12 @@ export function reuseStageLayout(p: MissionProject, ref: RunRef): Layout {
     if (task.status === 'cancelled')
       return unavailable(label + ' was cancelled. Other stages may have skipped it as a prerequisite.')
     if (
-      (task.requireCheck !== undefined && task.requireCheck !== false) ||
-      (task.decisionRefs !== undefined && (!Array.isArray(task.decisionRefs) || task.decisionRefs.length)) ||
+      (task.requireCheck !== undefined &&
+        (reconfigure ? typeof task.requireCheck !== 'boolean' : task.requireCheck !== false)) ||
+      (task.decisionRefs !== undefined &&
+        (reconfigure
+          ? !validPins(task.decisionRefs)
+          : !Array.isArray(task.decisionRefs) || task.decisionRefs.length)) ||
       (task.review !== undefined && typeof task.review !== 'boolean')
     )
       return unavailable(label + ' has requirements the planner cannot reproduce.')

@@ -1,3 +1,4 @@
+import { workspaceLink } from './helpers/workspace-nav.mjs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { chromium } from 'playwright'
@@ -133,7 +134,7 @@ test('tab-local mission scope restores its Map pair through Overview and retires
   await page.reload()
   await button('Back to North · Office').click()
   assert.equal(await filter('North').inputValue(), '')
-  await button('Messages', page.locator('nav')).click()
+  await (await workspaceLink(page, 'Messages')).click()
   await page.locator('button.record').filter({ hasText: 'South note outside' }).click()
   await button('Show on Map · All missions').click()
   await page.locator('.mi-row:focus').filter({ hasText: 'South note outside' }).waitFor()

@@ -1,12 +1,15 @@
-import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { BookmarkPlus, FileJson, LayoutTemplate, Trash2 } from 'lucide-react'
+import type { Project } from '../types'
+import { ReviewStarter } from './ReviewStarter'
 import { useMissionText } from './useMissionText'
 import { draftLimit, instantiate, readTemplates, validTurnLimit, type Plan, type Template } from './plan'
 
 type Props = {
+  process?: ReactNode
   decisions?: ReactNode
   schedule?: (templateId?: string) => void
-  project: string
+  project: Project
   proposal: boolean
   plan: Plan
   update: (next: Plan, input?: string) => boolean
@@ -36,6 +39,7 @@ function promptFor(mode: Mode, selected?: Template) {
 }
 
 export default function Templates({
+  process,
   decisions,
   schedule,
   project,
@@ -46,7 +50,8 @@ export default function Templates({
   reset,
   editJson,
 }: Props) {
-  const store = useMissionText('relay:missions:templates:' + project)
+  const goalInput = useRef<HTMLInputElement>(null)
+  const store = useMissionText('relay:missions:templates:' + project.id)
   const templates = useMemo(() => readTemplates(store.text), [store.text])
   const [panel, setPanel] = useState<{ mode: Mode; plan: Plan; template?: Template }>()
   const pinned = !!plan.decisionRefs?.length
@@ -114,6 +119,7 @@ export default function Templates({
       <label className="ms-field ms-fill">
         Mission goal
         <input
+          ref={goalInput}
           autoFocus
           required
           maxLength={4000}
@@ -138,27 +144,32 @@ export default function Templates({
             onChange={(e) => update({ ...plan, turnLimit: draftLimit(e.target.value) }, e.target.value)}
           />
         </label>
-        <button
-          type="button"
-          className="btn"
-          data-workflow-json
-          disabled={pinned}
-          title="Edit, import or export workflow JSON"
-          onClick={editJson}
-        >
-          <FileJson size={15} /> JSON
-        </button>
-        <button
-          disabled={pinned}
-          className="btn"
-          aria-expanded={!!mode}
-          onClick={() => show(mode ? undefined : 'browse')}
-        >
-          <LayoutTemplate size={15} /> Templates{templates.length ? ' (' + templates.length + ')' : ''}
-        </button>
+        {!process && (
+          <>
+            <button
+              type="button"
+              className="btn"
+              data-workflow-json
+              disabled={pinned}
+              title="Edit, import or export workflow JSON"
+              onClick={editJson}
+            >
+              <FileJson size={15} /> JSON
+            </button>
+            <button
+              disabled={pinned}
+              className="btn"
+              aria-expanded={!!mode}
+              onClick={() => show(mode ? undefined : 'browse')}
+            >
+              <LayoutTemplate size={15} /> Templates{templates.length ? ' (' + templates.length + ')' : ''}
+            </button>
+          </>
+        )}
         {decisions}
       </div>
-      {pinned && (
+      {process}
+      {!process && pinned && (
         <p className="ms-muted ms-limit-hint">
           Remove required decisions before using workflow JSON, templates or scheduled reviews.
         </p>
@@ -209,6 +220,16 @@ export default function Templates({
                     )}
                   </>
                 )}
+                <ReviewStarter
+                  p={project}
+                  plan={plan}
+                  update={update}
+                  current={current}
+                  applied={() => {
+                    show()
+                    queueMicrotask(() => goalInput.current?.focus())
+                  }}
+                />
                 <button className="btn" onClick={() => show('save')}>
                   <BookmarkPlus size={14} /> Save as template
                 </button>

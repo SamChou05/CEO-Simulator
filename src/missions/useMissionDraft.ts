@@ -61,16 +61,19 @@ function publish(slot: string, previous: string, text: string) {
   if (before && before !== id) localStorage.removeItem(copy(slot, before))
 }
 
-export function useMissionDraft(slot: string) {
-  const text = useSyncExternalStore(subscribe, () => read(slot))
+export function useMissionDraft(slot: string, scratch?: Map<string, string>) {
+  // A first prompt lives only as long as its draft in this tab. Keep its
+  // paired plan and account pins separate from normal saved missions.
+  const readCurrent = () => (scratch ? (scratch.get(slot) ?? '') : read(slot))
+  const text = useSyncExternalStore(subscribe, readCurrent)
   const latest = useRef(text)
   latest.current = text
-  const current = () => latest.current === text && read(slot) === text
+  const current = () => latest.current === text && readCurrent() === text
   // A preference can change without rotating the run ID. During publish,
   // another tab may see the new copy before the primary value changes.
   function currentWithCopy(run: string) {
     if (!current()) return false
-    if (memory.has(slot)) return true
+    if (scratch || memory.has(slot)) return true
     try {
       const saved = localStorage.getItem(copy(slot, run))
       return saved === null || saved === text || revision(saved) !== run
@@ -82,7 +85,8 @@ export function useMissionDraft(slot: string) {
   function setText(next: string, temporaryOnly = false) {
     if (!current()) return false
     try {
-      if (temporaryOnly || memory.has(slot)) memory.set(slot, next)
+      if (scratch) scratch.set(slot, next)
+      else if (temporaryOnly || memory.has(slot)) memory.set(slot, next)
       else publish(slot, text, next)
     } catch {
       // A receipt for an edit that only reached memory must never remove an
@@ -95,11 +99,12 @@ export function useMissionDraft(slot: string) {
   // A dependent preference write needs the outcome of setText before the next render.
   return {
     text,
+    scratch,
     setText,
     current,
     currentWithCopy,
     get temporary() {
-      return memory.has(slot)
+      return !scratch && memory.has(slot)
     },
   }
 }

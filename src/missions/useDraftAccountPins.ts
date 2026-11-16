@@ -39,7 +39,7 @@ export function useDraftAccountPins(
   draft: ReturnType<typeof useMissionDraft>,
   disabled: boolean,
 ) {
-  const store = useMissionDraft('relay:missions:account-pins:v1:' + slot)
+  const store = useMissionDraft('relay:missions:account-pins:v1:' + slot, draft.scratch)
   const valid = bindings(p, plan)
   const saved = read(store.text, plan.missionId)
   const pinned = [...valid].filter((key) => saved.includes(key))

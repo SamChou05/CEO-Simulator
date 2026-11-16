@@ -46,6 +46,10 @@ function readStep(step, index) {
     label + ' cannot set an assignment ceiling. Choose a turn limit for the mission.',
   )
   check(
+    step.completionUpdate === undefined,
+    label + ' cannot override completion updates. Use a standalone assignment.',
+  )
+  check(
     step.delegation === undefined &&
       step.expectedDelegates === undefined &&
       step.checkAfterDelegation === undefined,
@@ -162,7 +166,7 @@ function pendingProposal(p, source, coordinator) {
 
 // Keep createTask's validation and defaults, but isolate its immediate log and pump.
 // Only steps in this batch can be prerequisites, so no existing tasks are needed.
-function stage(p, mission, order, coordinator) {
+function stage(p, mission, order, coordinator, log) {
   // The full linked work was reviewed before staging. Existing runs without
   // their tasks would otherwise look like unavailable stages in this draft.
   const draft = { ...p, tasks: [], missions: [] }
@@ -186,6 +190,7 @@ function stage(p, mission, order, coordinator) {
       return owner
     },
     log(_project, worker, kind, text, ref, detail) {
+      if (log) return log(worker, kind, text, ref, detail)
       events.push({ id: randomUUID(), at: Date.now(), worker, kind, text, ref, detail })
     },
     pump() {},
@@ -214,6 +219,32 @@ function stage(p, mission, order, coordinator) {
   }
   batch.log(draft, null, 'mission', 'Launched mission “' + mission.goal + '”', mission.id)
   return { tasks: draft.tasks, events }
+}
+
+function missionRecord(id, goal, steps, options = {}, review) {
+  const digest = createHash('sha256')
+    .update(JSON.stringify({ goal, steps, ...options, review }))
+    .digest('hex')
+  return {
+    id,
+    goal,
+    ...options,
+    digest,
+    at: Date.now(),
+    steps: steps.map((s) => ({ id: s.id, task: 'mission:' + id + ':' + s.id })),
+  }
+}
+
+// The first-prompt queue transaction owns the new workers, tasks, history
+// and receipt together. Keep its request key on the initial assignment so
+// a browser can recover that assignment even if the response is lost.
+export function stageFirstMission(p, coordinator, plan, key, log) {
+  const { goal, steps, order } = normalizePlan(plan)
+  const mission = missionRecord(randomUUID(), goal, steps)
+  mission.steps[0].task = key
+  const { tasks } = stage(p, mission, order, coordinator, log)
+  p.missions = [mission, ...(p.missions || [])]
+  p.tasks.push(...tasks)
 }
 
 export function launchMission(p, a, coordinator) {
@@ -297,12 +328,10 @@ function launch(p, a, coordinator, scheduled) {
   // Omit unset options to preserve legacy receipts. Compare the original
   // launch plan even if Usage has since increased the live limit.
   const options = { ...(turnLimit && { turnLimit }), ...missionDecisions(p, a, origin) }
-  const digest = createHash('sha256')
-    .update(JSON.stringify({ goal, steps, ...options, ...origin, review: scheduled?.review }))
-    .digest('hex')
+  const mission = missionRecord(id, goal, steps, { ...options, ...origin }, scheduled?.review)
   const prior = p.missions?.find((m) => m.id === id)
   if (prior) {
-    check(prior.digest === digest, 'This mission ID has already been used for a different plan')
+    check(prior.digest === mission.digest, 'This mission ID has already been used for a different plan')
     return id
   }
   // The launch itself changes the reviewed scope. Check new work only, against
@@ -321,15 +350,6 @@ function launch(p, a, coordinator, scheduled) {
   }
   if (options.decisionRefs) decisionRefs(p, options.decisionRefs)
   if (!scheduled) checkMissionOwners(p, steps, a.expectedOwners, coordinator)
-  const mission = {
-    id,
-    goal,
-    ...options,
-    ...origin,
-    digest,
-    at: Date.now(),
-    steps: steps.map((s) => ({ id: s.id, task: 'mission:' + id + ':' + s.id })),
-  }
   const keys = new Set(mission.steps.map((s) => s.task))
   check(!p.tasks.some((t) => keys.has(t.id)), 'A mission task already exists')
   const { tasks, events } = stage(p, mission, order, coordinator)
