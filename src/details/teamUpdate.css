@@ -28,6 +28,10 @@
   font-weight: 430;
   color: var(--rd-muted);
 }
+.rd .rd-team .rd-team-id {
+  margin-inline-start: 7px;
+  unicode-bidi: isolate;
+}
 .rd .rd-team .rd-choices {
   max-height: min(27dvh, 215px);
 }
@@ -37,6 +41,12 @@
 .rd .rd-team-person {
   padding: 8px;
   border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+.rd .rd-team-person > :is(.rd-muted, .rd-warn) {
+  max-width: 38%;
+  text-align: end;
+  font-size: 12px;
 }
 .rd button.rd-team-person:hover {
   background: var(--hover);

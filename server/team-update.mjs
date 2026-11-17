@@ -4,6 +4,7 @@ import { saveDraft } from './runtime-writes.mjs'
 import { id } from './store.mjs'
 import { tagUsageMessage } from './usage/index.mjs'
 import { check, required } from './validation.mjs'
+import { workerAccount } from './worker-profiles.mjs'
 
 const exact = (value, fields) =>
   value &&
@@ -94,6 +95,9 @@ export function sendUpdate(coordinator, p, a, op) {
       text: a.text,
     }
     try {
+      // A profile can disappear or enter a login hold after review. A
+      // configured but offline account may still wait for its next turn.
+      workerAccount(coordinator, worker)
       checkDeferred(p, worker.id, m)
     } catch (cause) {
       throw new Error('Could not queue the update for ' + label + '. ' + cause.message, { cause })
