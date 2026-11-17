@@ -4,7 +4,7 @@ import { dispatchBranches } from './git.mjs'
 import { checkoutIssue } from './handoff-files.mjs'
 import { matchesRequiredCheckout } from './move-checkout-git.mjs'
 import { moveDifferences, moveRequirement } from './move-inspection.mjs'
-import { checkRequiredRevision, handoffProof } from './handoffs.mjs'
+import { checkRequiredRevision, handoffProof, reviewedMerge } from './handoffs.mjs'
 
 const unavailable = 'Restore the registered checkout on a local branch and check its Git state, then refresh.'
 const limited = 'Review limit reached. Inspect this prerequisite separately.'
@@ -15,7 +15,7 @@ const validId = (id) =>
 const invalid = (reason) => ({ status: 'unverifiable', reason })
 let active = 0
 
-function requirement(t, id) {
+export function requirement(t, id) {
   const row = { task: id }
   if (!t) return { row, error: 'The required assignment is unavailable. Review its dependencies.' }
   const last = t.attempts?.at(-1)
@@ -74,7 +74,15 @@ function select(p, a) {
   }
   const refs = ids.map((id) => {
     if (!validId(id)) throw new Error('Invalid prerequisite ID.')
-    return requirement(tasks.get(id), id)
+    const item = requirement(tasks.get(id), id)
+    if (item.ref) {
+      for (const group of groups.values()) {
+        if (group.dependents.length !== 1) continue
+        const integration = reviewedMerge(tasks.get(group.dependents[0]), tasks.get(id), item.ref)
+        if (integration) group.integration = integration
+      }
+    }
+    return item
   })
   if (requirements && anchor.moveCommit) refs.unshift(moveRequirement(anchor))
   const versions = [...new Set([...receiving, ...ids.map((id) => tasks.get(id))])]
@@ -123,6 +131,11 @@ async function inspectItem(target, ref, budget) {
           : 'Cannot confirm the files on disk. Check file types, modes and ignored paths.',
       )
     budget.footprints.push(files)
+    if (ref.integration?.revision === target.revision)
+      return {
+        status: 'present',
+        reason: 'This prerequisite was integrated in the reviewed merge at the current revision.',
+      }
     return { status: 'present', reason: 'The required commit is in history and its affected paths match.' }
   } catch {
     return invalid(
@@ -131,7 +144,7 @@ async function inspectItem(target, ref, budget) {
   }
 }
 
-async function reviewTarget({ root, refs }, { cwd, workers, dependents }, budget) {
+async function reviewTarget({ root, refs }, { cwd, workers, dependents, integration }, budget) {
   const result = { project: cwd === root, workers, dependents, items: [] }
   const skip = budget.checkouts-- <= 0 || performance.now() > budget.until
   const state = !skip && (await inspectTarget(root, cwd))
@@ -147,7 +160,10 @@ async function reviewTarget({ root, refs }, { cwd, workers, dependents }, budget
         'The reviewed worktree, branch or Git history could not be confirmed. Restore it and refresh.',
       )
     else {
-      outcome = await inspectItem(state, ref, budget)
+      const receipt = integration?.producer === row.task && !pin ? integration : undefined
+      outcome = await inspectItem(state, { ...ref, integration: receipt }, budget)
+      if (receipt && receipt.revision === state.revision && outcome.status === 'present')
+        budget.pins.push({ state, pin: receipt })
       if (pin) {
         const differences = await moveDifferences(state, requirement, outcome.status, budget)
         if (differences) outcome.differences = differences

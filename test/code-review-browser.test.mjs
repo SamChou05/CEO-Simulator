@@ -143,7 +143,11 @@ test('read-only code inspection keeps checkouts distinct and invalidates late an
           const panel = {kind:'codeReview',id:tab==='consumer'?'tests':'api',tab}
           const act = (type,data) => new Promise((resolve,reject) => window.reads.push({type,data,resolve,reject}))
           flushSync(() => root.render(
-            <Context.Provider value={{p,panel,act,open}}>
+            <Context.Provider value={{p,panel,act,open,run:async (type,data,done)=>{
+              window.events.push({type,data})
+              done()
+              return true
+            }}}>
               <div className="rd rd-modal"><CodeReview /></div>
             </Context.Provider>
           ))
@@ -357,8 +361,100 @@ test('read-only code inspection keeps checkouts distinct and invalidates late an
   split.workers[3].cwd = '/fixture/other'
   await show(split, 'producer')
   await refresh()
-  await reply(next, complete)
+  await reply(next++, complete)
   await page.getByRole('alert').waitFor()
   assert.equal(await page.locator('.cr-task').count(), 0)
+
+  // Previewing or cancelling never authorizes a checkout update. A divergent
+  // target exposes overlapping files but no action, even on a narrow panel.
+  await show(project())
+  await reply(next++, requirements)
+  const inspect = () => button('Preview integration').press('Enter')
+  const approve = button('Approve fast-forward')
+  await inspect()
+  const preview = {
+    source: { branch: 'feature/api', revision: sha },
+    target: { branch: 'qa', revision: head },
+    base,
+    files: ['api.ts'],
+    diff: '+export const answer = 42',
+  }
+  await reply(next++, { ...preview, reason: 'Integrate manually.', overlaps: ['api.ts'] })
+  await page.getByText('Changed on both branches · api.ts').waitFor()
+  assert.equal(await approve.count(), 0)
+  await button('Cancel').press('Enter')
+  await inspect()
+  const merge = button('Approve merge')
+  const editor = page.getByRole('textbox', { name: 'Resolve api.ts' })
+  const submit = button('Preview resolution')
+  const marked = '<<<<<<< Destination\nlocal\n=======\nincoming\n>>>>>>> Incoming\n'
+  await reply(next++, {
+    ...preview,
+    reason: 'Resolve conflicts manually.',
+    overlaps: ['api.ts'],
+    conflictReview: 'conflict',
+    conflicts: [{ path: 'api.ts', text: marked }],
+  })
+  await editor.waitFor()
+  assert.equal(await editor.inputValue(), marked)
+  assert.equal(await submit.isDisabled(), true)
+  assert.equal(await merge.count(), 0)
+  await fits()
+  const text = 'local\nincoming\n'
+  await editor.fill(text)
+  await submit.press('Enter')
+  const resolved = {
+    ...preview,
+    overlaps: ['api.ts'],
+    resolved: ['api.ts'],
+    tree: 'f'.repeat(40),
+    combinedDiff: ' local\n+incoming',
+    overlapDiff: '+local\n+incoming',
+    review: 'merge-approved',
+  }
+  await reply(next++, resolved)
+  assert.deepEqual((await requests()).at(-1).data.resolutions, [{ path: 'api.ts', text }])
+  assert.equal((await requests()).at(-1).data.conflictReview, 'conflict')
+  await page.getByLabel('Combined changes').waitFor()
+  assert.equal(await page.getByLabel('Merged files compared with base').innerText(), resolved.overlapDiff)
+  await fits()
+  await button('Edit resolution').press('Enter')
+  assert.equal(await editor.inputValue(), text)
+  assert.equal(await merge.count(), 0)
+  await submit.press('Enter')
+  await reply(next++, { ...resolved, review: 'final' })
+  assert.deepEqual(await events(), [])
+  await merge.press('Enter')
+  assert.deepEqual(await events(), [
+    { type: 'integrateCommit', data: { task: 'tests', review: 'final' } },
+    { kind: 'task', id: 'tests', tab: 'checks' },
+  ])
+  await refresh()
+  await reply(next++, { ...requirements, targets: [{ ...qa, revision: base }] })
+  await inspect()
+  const reviewed = { ...preview, target: { ...preview.target, revision: base }, review: 'approved' }
+  await reply(next++, reviewed)
+  await page.getByText(preview.diff).waitFor()
+  await fits()
+  await button('Cancel').press('Enter')
+  assert.deepEqual(await events(), [])
+  await inspect()
+  await reply(next++, reviewed)
+  assert.deepEqual((await requests()).at(-1), {
+    type: 'previewIntegration',
+    data: {
+      task: 'tests',
+      producer: 'api',
+      attempt: 'a2',
+      sourceRevision: sha,
+      branch: 'qa',
+      revision: base,
+    },
+  })
+  await approve.press('Enter')
+  assert.deepEqual(await events(), [
+    { type: 'integrateCommit', data: { task: 'tests', review: 'approved' } },
+    { kind: 'task', id: 'tests', tab: 'checks' },
+  ])
   assert.deepEqual(errors, [])
 })

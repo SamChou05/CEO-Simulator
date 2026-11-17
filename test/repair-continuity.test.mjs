@@ -77,6 +77,8 @@ test('reviewed account recovery preserves an interrupted edit and gates QA on th
     db?.close()
     rmSync(root, { recursive: true, force: true })
   })
+  git(main, ['config', 'user.name', 'Fixture'])
+  git(main, ['config', 'user.email', 'fixture@example.invalid'])
   const base = paymentRevision(main)
   function checkout(name) {
     const cwd = join(root, name)
@@ -89,7 +91,7 @@ test('reviewed account recovery preserves an interrupted edit and gates QA on th
   const qa = checkout('qa')
   const seed = makeProject('Payment', main, 'main')
   seed.workers = [
-    { id: 'lead', name: 'Lead', role: 'Captain', lead: true, chat: [], ...fix },
+    { id: 'lead', name: 'Lead', role: 'Captain', lead: true, chat: [], ...qa },
     {
       id: 'eng',
       name: 'Engineer',
@@ -261,19 +263,53 @@ test('reviewed account recovery preserves an interrupted edit and gates QA on th
   const hold = await verifyHandoff(p, task(verify), qa.cwd)
   assert.ok(hold.reason?.includes(revision.slice(0, 12)), hold.reason)
   assert.equal(task(verify).attempts?.length ?? 0, 0)
-  const stale = await preview(base)
-  git(qa.cwd, ['merge', '--ff-only', '-q', revision])
-  await inspect('present', revision)
+  // QA independently documented the same line. Resolve the overlap without
+  // losing either the note, the repaired formula or the interrupted edit.
+  const qaFile = join(qa.cwd, 'checkout.cjs')
+  const note = ' // amount in cents'
+  writeFileSync(qaFile, readFileSync(qaFile, 'utf8') + note)
+  git(qa.cwd, ['add', '--', 'checkout.cjs'])
+  git(qa.cwd, ['commit', '-qm', 'Document payment units'])
+  const local = git(qa.cwd, ['rev-parse', 'HEAD'])
+  const stale = await preview(local)
+  const request = {
+    task: verify,
+    producer: repair,
+    attempt: second.id,
+    sourceRevision: revision,
+    branch: qa.branch,
+    revision: local,
+  }
+  const conflict = await act('previewIntegration', request)
+  assert.equal(conflict.review, undefined)
+  assert.match(conflict.conflicts[0].text, /amount in cents/)
+  const text = 'module.exports=(price,count)=>price*count' + note
+  const review = await act('previewIntegration', {
+    ...request,
+    conflictReview: conflict.conflictReview,
+    resolutions: [{ path: 'checkout.cjs', text }],
+  })
+  assert.ok(review.combinedDiff.includes('+' + text))
+  const approval = { task: verify, review: review.review, key: id() }
+  const result = await act('integrateCommit', approval)
+  const merged = result.revision
+  assert.equal(git(qa.cwd, ['rev-list', '--parents', '-n', '1', 'HEAD']), [merged, local, revision].join(' '))
+  assert.equal(readFileSync(qaFile, 'utf8'), text)
+  await inspect('present', merged)
   await assert.rejects(act('runCheck', stale), /out of date/)
-  const current = await preview(revision)
+  await c.checks.close()
+  boot()
+  assert.deepEqual(await act('integrateCommit', approval), result)
+  await inspect('present', merged)
+  const current = await preview(merged)
   assert.equal(current.fingerprint, first.fingerprint)
-  const passed = await run(current, revision, 0, 21)
+  const passed = await run(current, merged, 0, 21)
   await running('qa')
   assert.equal(task(verify).checkRuns.length, 2)
   const [checked] = task(verify).attempts
   assert.deepEqual(
     [checked.checkRunId, checked.before.revision, checked.verified],
-    [passed, revision, [{ task: repair, revision }]],
+    [passed, merged, [{ task: repair, revision, integratedRevision: merged }]],
   )
   await finish('qa', reports[1])
   await running('lead')
@@ -313,7 +349,7 @@ test('reviewed account recovery preserves an interrupted edit and gates QA on th
     )
   }
   const receipt = saved.issues.find((i) => i.id === accept.id).acceptance
-  assert.deepEqual([receipt.attempt, receipt.revision], [starts.at(-1).clientUserMessageId, revision])
+  assert.deepEqual([receipt.attempt, receipt.revision], [starts.at(-1).clientUserMessageId, merged])
   const accepted = attempts.find((a) => a.id === receipt.attempt)
   assert.deepEqual(accepted.delegatedReports, [
     { task: repair, worker: 'backup', attempt: second.id },
@@ -336,7 +372,14 @@ test('reviewed account recovery preserves an interrupted edit and gates QA on th
     )
     const evidence = page.getByRole('region', { name: 'Delegated evidence' })
     const text = await evidence.innerText()
-    for (const fact of [revision, checked.id, second.id, 'Engineer', 'File change completion unconfirmed'])
+    for (const fact of [
+      revision,
+      merged,
+      checked.id,
+      second.id,
+      'Engineer',
+      'File change completion unconfirmed',
+    ])
       assert.ok(text.includes(fact), fact)
     assert.doesNotMatch(text, /PRIVATE|UNFINISHED/)
     assert.deepEqual(await page.evaluate(() => window.events), [])
@@ -350,6 +393,7 @@ test('reviewed account recovery preserves an interrupted edit and gates QA on th
     'relay-repair ' +
       JSON.stringify({
         revision,
+        merged,
         attempts: starts.map((s) => s.clientUserMessageId),
         checks: [failed, passed],
         review: accept.id,

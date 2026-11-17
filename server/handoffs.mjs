@@ -1,5 +1,5 @@
 import { inspectCheckout } from './checks/checkout.mjs'
-import { requiredCheckout } from './move-checkout-git.mjs'
+import { matchesRequiredCheckout, requiredCheckout } from './move-checkout-git.mjs'
 import { dispatchBranches, git, inspect } from './git.mjs'
 import { addFootprint, changedPaths, checkoutIssue } from './handoff-files.mjs'
 
@@ -180,9 +180,55 @@ export function targetIssue(state, expected) {
   if (expected?.files) return checkoutIssue(expected.files)
 }
 
+// A reviewed merge may legitimately combine both branches in one file.
+// Its exception belongs to one prerequisite, receiver and check generation.
+// Never accept a later edit, another branch or a merely similar merge.
+export function reviewedMerge(t, dep, proof) {
+  const receipt = t.integration
+  if (
+    receipt &&
+    t.requireCheck &&
+    !t.moveCommit &&
+    receipt.task === t.id &&
+    receipt.worker === t.worker &&
+    receipt.generation &&
+    receipt.generation === t.checkGeneration &&
+    receipt.producer === dep.id &&
+    receipt.attempt === dep.attempts?.at(-1)?.id &&
+    receipt.source === proof.revision &&
+    receipt.base === proof.base &&
+    sha(receipt.parent) &&
+    sha(receipt.revision)
+  )
+    return receipt
+}
+
+async function matchesMerge(target, receipt) {
+  if (!receipt || target.revision !== receipt.revision || !(await matchesRequiredCheckout(target, receipt)))
+    return false
+  const parents = await git(target.cwd, [
+    '--no-replace-objects',
+    '-c',
+    'core.commitGraph=false',
+    'rev-list',
+    '--parents',
+    '-n',
+    '1',
+    receipt.revision,
+    '--',
+  ])
+  return parents === [receipt.revision, receipt.parent, receipt.source].join(' ') + '\n'
+}
+
 // The read-only review continues with the next requirement after a failure.
 // Dispatch combines all footprints and stops at the first failed proof.
-export async function checkRequiredRevision(cwd, { dep, base, revision, intervals }, target, files, review) {
+export async function checkRequiredRevision(
+  cwd,
+  { dep, base, revision, intervals, integration },
+  target,
+  files,
+  review,
+) {
   const label = revision.slice(0, 12) + ' from ' + title(dep)
   for (const [from, to] of intervals) {
     if (review && performance.now() > review.until) return { status: 'limit' }
@@ -209,7 +255,7 @@ export async function checkRequiredRevision(cwd, { dep, base, revision, interval
     const newer = await changedPaths(cwd, revision, target.revision)
     if (review && newer.size > 8192) return { status: 'limit' }
     const changed = [...paths.keys()].find((path) => newer.has(path))
-    if (changed)
+    if (changed && !(await matchesMerge(target, integration)))
       return {
         status: 'changed',
         reason: changed + ' differs from ' + label + '. Review the changes and recheck.',
@@ -233,7 +279,7 @@ export async function verifyHandoff(p, t, cwd) {
       const dep = p.tasks.find((x) => x.id === key)
       const proof = handoffProof(dep)
       if (proof.reason) return { reason: proof.reason }
-      refs.push({ dep, ...proof })
+      refs.push({ dep, ...proof, integration: reviewedMerge(t, dep, proof) })
     }
     const pin = t.moveCommit
     if (pin) {
@@ -243,7 +289,8 @@ export async function verifyHandoff(p, t, cwd) {
       refs.push({ dep: t, base, revision, intervals: [[base, revision]] })
     }
     dispatchBranches(p.cwd, cwd)
-    const target = pin ? await requiredCheckout(p.cwd, cwd, pin) : await observe(cwd)
+    const binding = pin || refs.find((ref) => ref.integration)?.integration
+    const target = binding ? await requiredCheckout(p.cwd, cwd, binding) : await observe(cwd)
     const reason = targetIssue(target)
     if (reason) return { reason }
     const verified = []
@@ -251,7 +298,12 @@ export async function verifyHandoff(p, t, cwd) {
     for (const ref of refs) {
       const issue = await checkRequiredRevision(cwd, ref, target, files)
       if (issue) return { reason: issue.reason }
-      if (ref.dep !== t) verified.push({ task: ref.dep.id, revision: ref.revision })
+      if (ref.dep !== t)
+        verified.push({
+          task: ref.dep.id,
+          revision: ref.revision,
+          ...(ref.integration?.revision === target.revision && { integratedRevision: target.revision }),
+        })
     }
     const issue = checkoutIssue(files)
     if (issue) return { reason: issue }

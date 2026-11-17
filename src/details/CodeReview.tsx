@@ -13,6 +13,7 @@ import {
 import type { Project, Task } from '../types'
 import { taskMissionNames } from '../missions/taskMissionNames'
 import { usePanel } from './context'
+import { IntegrateCommit } from './IntegrateCommit'
 import { matchesMove, MoveInspection, type CommitEvidence } from './MoveInspection'
 import { Head, Missing } from './Panel'
 import './code-review.css'
@@ -390,6 +391,33 @@ function Checkout({
               ) : (
                 <Recorded item={row} />
               )}
+              {!task.moveCommit &&
+                row.status === 'missing' &&
+                row.attempt &&
+                commit(row.base) &&
+                commit(row.revision) &&
+                target.branch &&
+                commit(target.revision) && (
+                  <IntegrateCommit
+                    key={JSON.stringify([
+                      task.id,
+                      row.attempt,
+                      row.base,
+                      row.revision,
+                      target.branch,
+                      target.revision,
+                    ])}
+                    base={row.base}
+                    request={{
+                      task: task.id,
+                      producer: row.task,
+                      attempt: row.attempt,
+                      sourceRevision: row.revision,
+                      branch: target.branch,
+                      revision: target.revision,
+                    }}
+                  />
+                )}
             </div>
           ))}
     </section>
@@ -426,7 +454,10 @@ function Inspection({ task, view }: { task: Task; view: Review['view'] }) {
         <div className="rd-stack rd-tight">
           <h3>{task.title}</h3>
           <p className="rd-muted">
-            Read-only. Refresh after Git changes. This inspection never changes files or starts tasks.
+            Inspection is read-only. Refresh after Git changes.
+            {!producer &&
+              !task.moveCommit &&
+              ' Preview missing commits before approving a local fast-forward.'}
           </p>
           {producer && <Recorded item={data?.targets[0]?.items[0]} />}
         </div>

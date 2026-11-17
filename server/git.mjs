@@ -22,7 +22,7 @@ const diffOptions = [
 
 // Do not let the launching shell redirect Git to another index or checkout.
 // Literal pathspecs matter even for legitimate names such as '[id].tsx'.
-function gitEnvironment() {
+export function gitEnvironment() {
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')))
   return Object.assign(env, {
     LC_ALL: 'C',
