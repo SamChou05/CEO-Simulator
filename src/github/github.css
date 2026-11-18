@@ -557,3 +557,29 @@
     display: none;
   }
 }
+
+.gh-repair,
+.gh-repair > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.gh-repair {
+  margin: 12px 0;
+  border: 1px solid currentColor;
+  padding: 12px;
+  border-radius: 9px;
+  font-size: 13px;
+}
+.gh-repair select {
+  display: block;
+  width: 100%;
+  padding: 6px;
+  margin-top: 4px;
+}
+.gh-repair > div > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}

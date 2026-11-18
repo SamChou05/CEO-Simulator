@@ -1,0 +1,19 @@
+.pr-delivery {
+  overflow-wrap: anywhere;
+  min-width: 0;
+  font-size: 13px;
+}
+.pr-delivery button {
+  max-width: 100%;
+  white-space: normal;
+  height: auto;
+}
+.pr-delivery pre {
+  max-height: 18rem;
+  overflow: auto;
+  font-size: 12px;
+  white-space: pre;
+}
+.pr-delivery .primary {
+  padding: 8px 12px;
+}

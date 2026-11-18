@@ -119,8 +119,23 @@ function Tracker(props: GitHubProps) {
             <TrackingButton tracking={tracking} active={tracked} toggle={() => setTracked(!tracked)} />
           )}
         </Heading>
+        {tracked &&
+          value &&
+          p.trackedRepairs
+            ?.filter((r) => !r.task && r.repo.toLowerCase() === value.repo.toLowerCase())
+            .map((r) => (
+              <button
+                key={r.id}
+                className="btn"
+                type="button"
+                onClick={(e) => choose({ kind: 'pr', number: r.number }, e.currentTarget)}
+              >
+                Review saved repair · #{r.number} · {r.oid.slice(0, 8)}
+              </button>
+            ))}
         {tracked && value && (
           <WatchList
+            key={tracking.key}
             act={act}
             repo={value.repo}
             active={!selected && props.foreground !== false}

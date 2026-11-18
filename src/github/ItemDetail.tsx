@@ -11,6 +11,7 @@ import { ambiguousChecks, changes, refreshWatch, type Signals } from './watch'
 import { observedFollowUp, threadFollowUp } from './followUp'
 import { originFailure, readDetail } from './readDetail'
 import { InlineReviews } from './InlineReviews'
+import { TrackedRepair } from './TrackedRepair'
 import type { Target, Tracking } from './useWatches'
 
 function Evidence({ item, ref }: { item: Detail; ref: Ref<HTMLElement> }) {
@@ -218,6 +219,7 @@ function CheckSnapshot({
 function FollowUp({
   item,
   checkSnapshot,
+  act,
   p,
   panel,
   open,
@@ -322,6 +324,21 @@ function FollowUp({
   // An empty project has an Add agent step in the task form. Never silently
   // substitute another agent if the selected owner goes away.
   const needsOwner = !owner && (!!watch || people.length > 0)
+  const repair = (failed?: string[]) => (
+    <TrackedRepair
+      key={JSON.stringify([p.id, repo, item.number, item.oid, failed])}
+      p={p}
+      repo={repo}
+      item={item}
+      act={act}
+      open={open}
+      failed={failed}
+      scope={scope}
+      synchronized={tracking.synchronized}
+      inactive={busy || !!staleChecks || foreground === false || tracking.conflict}
+      separate={!!(unfinished.length || work.activeMissions.length || work.staleMissions.length)}
+    />
+  )
   const links = (
     <RelatedTasks
       work={work}
@@ -353,6 +370,7 @@ function FollowUp({
               </div>
             )}
             {links}
+            {!review.thread && repair(tracked?.failed)}
             <pre>{change.text}</pre>
           </div>
         </div>
@@ -424,6 +442,7 @@ function FollowUp({
               worker={worker}
               choose={setChosen}
             />
+            {repair()}
             {watch && item.kind === 'pr' && checkSnapshot && (
               <PersonalReview
                 item={item}

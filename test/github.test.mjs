@@ -381,3 +381,22 @@ test('GitHub CLI failures return recovery guidance without exposing stderr or co
     })
   }
 })
+
+test('a remote merge into a different destination cannot receive a tested delivery receipt', async () => {
+  const { verifyMerge } = await import('../server/github/delivery.mjs')
+  const view = { repo, base: 'main', baseOid: 'a'.repeat(40), revision: 'b'.repeat(40), number: 12 }
+  const sha = 'c'.repeat(40)
+  const pr = {
+    merged: true,
+    baseRefName: view.base,
+    headRefOid: view.revision,
+    mergeCommit: { oid: sha, parents: { nodes: [{ oid: view.baseOid }, { oid: view.revision }] } },
+  }
+  const read = async () => ({ data: { repository: { nameWithOwner: repo, pullRequest: pr } } })
+  await verifyMerge(read, view, sha)
+  pr.baseRefName = 'other'
+  await assert.rejects(verifyMerge(read, view, sha), /may have completed/)
+  pr.baseRefName = view.base
+  pr.mergeCommit.parents.nodes[0].oid = 'd'.repeat(40)
+  await assert.rejects(verifyMerge(read, view, sha), /may have completed/)
+})
