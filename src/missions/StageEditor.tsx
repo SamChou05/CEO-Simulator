@@ -10,6 +10,8 @@ type Props = Pick<DetailProps, 'p' | 'open'> & {
   step: Step
   change: (data: Partial<Step>) => void
   remove: () => void
+  requiredStage?: boolean
+  requiredReview?: boolean
 }
 
 function toggle(ids: string[], id: string) {
@@ -75,7 +77,16 @@ function Prerequisites({ steps, step, change, p }: Omit<Props, 'remove' | 'open'
   )
 }
 
-export default function StageEditor({ p, open, steps, step, change, remove }: Props) {
+export default function StageEditor({
+  p,
+  open,
+  steps,
+  step,
+  change,
+  remove,
+  requiredStage,
+  requiredReview,
+}: Props) {
   const [confirming, setConfirming] = useState<Step[]>()
   const owners = p.workers.filter((w) => !w.archived)
   const owner = owners.find((w) => w.id === step.worker)
@@ -84,7 +95,7 @@ export default function StageEditor({ p, open, steps, step, change, remove }: Pr
     <aside className="ms-side ms-editor" aria-label="Stage editor">
       <div className="ms-row">
         <h3 className="ms-fill">Stage {steps.indexOf(step) + 1}</h3>
-        {steps.length > 1 && (
+        {steps.length > 1 && !requiredStage && (
           <button
             className="icon-btn"
             aria-label="Remove stage"
@@ -173,7 +184,12 @@ export default function StageEditor({ p, open, steps, step, change, remove }: Pr
         />
       </label>
       <label className="ms-row ms-check">
-        <input type="checkbox" checked={step.review} onChange={() => change({ review: !step.review })} />
+        <input
+          type="checkbox"
+          disabled={requiredReview}
+          checked={step.review}
+          onChange={() => change({ review: !step.review })}
+        />
         Require my review before completion
       </label>
       <label className="ms-field">
