@@ -1,3 +1,4 @@
+import { workspaceLink } from './helpers/workspace-nav.mjs'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import test from 'node:test'
@@ -178,7 +179,7 @@ test('mission focus across the workspace', async (t) => {
     await page.getByRole('heading', { name: 'Harbor', exact: true }).waitFor()
     await local.selectOption('launch')
     const selected = page.locator('.ms-goals select')
-    await page.getByTitle('Missions in Harbor').click()
+    await (await workspaceLink(page, 'Missions')).and(page.getByTitle('Missions in Harbor')).click()
     assert.equal(await selected.inputValue(), 'launch')
     await page.keyboard.press('Escape')
     await selected.waitFor({ state: 'hidden' })

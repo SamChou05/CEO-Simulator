@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react'
-import { CirclePause, GitFork, List, ShieldCheck, UserRound } from 'lucide-react'
+import { CirclePause, GitFork, List, ShieldCheck, UserRound, Waypoints } from 'lucide-react'
 import { Avatar } from '../Avatar'
 import { statuses } from '../model'
 import { agentLabel } from '../agentLabel'
@@ -18,13 +18,36 @@ export type Stage = Vertex & {
 }
 export type View = 'graph' | 'list'
 
-export function ViewPicker({ view, change }: { view: View; change: (v: View) => void }) {
+export function ViewPicker({
+  view,
+  change,
+  builder,
+  changeBuilder,
+}: {
+  view: View
+  change: (v: View) => void
+  builder?: boolean
+  changeBuilder?: (show: boolean) => void
+}) {
+  const switchView = (v: View) => {
+    changeBuilder?.(false)
+    change(v)
+  }
   return (
     <div role="group" aria-label="Workflow view" className="ms-switch">
-      <button aria-pressed={view === 'graph'} onClick={() => change('graph')}>
+      {changeBuilder && (
+        <button
+          aria-pressed={!!builder}
+          title="Arrange stages and draw handoffs"
+          onClick={() => changeBuilder(true)}
+        >
+          <Waypoints size={15} /> Builder
+        </button>
+      )}
+      <button aria-pressed={!builder && view === 'graph'} onClick={() => switchView('graph')}>
         <GitFork size={14} /> Graph
       </button>
-      <button aria-pressed={view === 'list'} onClick={() => change('list')}>
+      <button aria-pressed={!builder && view === 'list'} onClick={() => switchView('list')}>
         <List size={14} /> List
       </button>
     </div>

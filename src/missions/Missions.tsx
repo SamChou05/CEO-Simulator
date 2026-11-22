@@ -1,8 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { GitFork, Play, Plus, Target, X } from 'lucide-react'
+import { Waypoints, GitFork, Play, Plus, Target, X } from 'lucide-react'
 import type { DetailProps } from '../types'
 import { ProjectName } from '../ProjectName'
 import { projectTags } from '../projectLabels'
+import { unique } from '../records'
+import { pairDraftKey, pairPlan } from '../pairPlan'
+import { ReviewStarter } from './ReviewStarter'
+import { buildReview } from './buildReview'
 import { decisionBlocks, readableDecision } from '../../server/decision-gates.mjs'
 import { MissionDecisions } from './MissionDecisions'
 import { SpecialistReview } from './SpecialistReview'
@@ -18,9 +22,14 @@ import { launchProject } from './firstTurns.mjs'
 import { ownerSuggestion, type OwnerSuggestion } from './ownerSuggestion'
 import LaunchPreview from './LaunchPreview'
 import Progress from './Progress'
+import Processes from './Processes'
+import { processProblem, processSlot, type SavedProcess } from './process'
 import ReuseLayout, { layoutKey, standalonePlan } from './ReuseLayout'
 import ProposalOrigin from './ProposalOrigin'
 import { copyProposal, proposalKey, resolveProposal, type ProposalState } from './proposal'
+import WorkflowBuilder from './WorkflowBuilder'
+import { BuilderInspector, handoff, type Edge } from './BuilderInspector'
+import { linkSteps } from './builderLayout'
 import WorkflowEditor from './WorkflowEditor'
 import StageEditor from './StageEditor'
 import Templates from './Templates'
@@ -57,6 +66,7 @@ function Planner({
   setEditingJson,
   exitDraft,
   layoutSlot,
+  process,
   scheduled,
 }: Props & {
   display: Display
@@ -66,28 +76,38 @@ function Planner({
   setEditingJson: (open: boolean) => void
   exitDraft?: () => void
   layoutSlot?: string
+  process?: SavedProcess
   scheduled?: PlannerSession
 }) {
+  const pair = panel.pairPlan
+  const first = pair && panel.firstDraft
+  const pairChanged =
+    pair &&
+    ((snapshot && unique(snapshot.projects, p.id) !== p) ||
+      pairPlan(p, pair.from, pair.to)?.pairPlan?.address !== pair.address)
   const slot =
     scheduled?.slot ??
+    (process && processSlot(p.id, process.id)) ??
     layoutSlot ??
+    (pair ? pairDraftKey(pair) : undefined) ??
     (panel.github
       ? githubDraftKey(p.id, panel.github)
       : panel.proposal
         ? proposalKey(p.id, panel.proposal)
         : 'relay:missions:draft:' + p.id)
-  const draft = useMissionDraft(slot)
+  const draft = useMissionDraft(slot, first?.plans)
   // The current storage value can be newer than the plan the user saw when
   // they focused Launch. Local typing must not acknowledge a foreign change.
   const [reviewed, setReviewed] = useState(draft.text)
   const changedElsewhere = reviewed !== draft.text
   const proposal = source?.kind === 'review' ? source : undefined
-  const freshPlan = () => (proposal ? copyProposal(proposal.original) : newPlan(p, panel.worker))
+  const freshPlan = () =>
+    proposal ? copyProposal(proposal.original) : pair ? buildReview(p, pair, first) : newPlan(p, panel.worker)
   const [empty] = useState(freshPlan)
-  // Persist even an untouched proposal so a reload or retry keeps its run ID.
+  // Even an untouched proposal or first prompt needs a stable run ID.
   // Seed only on entry. A removal in another tab can be a successful launch.
   useLayoutEffect(() => {
-    if (!proposal || draft.text || !draft.current()) return
+    if ((!proposal && !first) || draft.text || !draft.current()) return
     const text = JSON.stringify(empty)
     setReviewed(text)
     draft.setText(text)
@@ -119,6 +139,12 @@ function Planner({
               : undefined
   const githubSource = useGitHubSource(p, panel.github, plan)
   const [selection, select] = useState('')
+  const [builder, showBuilder] = useState(panel.tab === 'builder')
+  const [edge, inspect] = useState<Edge>()
+  const typingSession = useRef(0)
+  const [trail, setTrail] = useState<{ at: string; past: Step[][]; future: Step[][]; field?: string }>()
+  const history = builder && trail?.at === plan.missionId && !changedElsewhere ? trail : undefined
+  const link = builder ? handoff(plan.steps, edge) : undefined
   const [switching, reviewSwitch] = useState<string>()
   const [switched, setSwitched] = useState<string>()
   const switchNotice = useRef<HTMLSpanElement>(null)
@@ -135,14 +161,22 @@ function Planner({
   const [unsaved, setUnsaved] = useState<string>()
   const caret = useRef<number | null>(null)
   const [busy, setBusy] = useState(false)
-  const [uncertain, setUncertain] = useState<string>()
+  const [uncertain, setUncertain] = useState<string>(first?.retry ?? '')
   const sending = useRef(false)
   const root = useRef<HTMLDivElement>(null)
   const { steps } = plan
   const current = steps.find((s) => s.id === selection) || steps[0]
   const owners = useMissionOwners(p, steps)
   const invalid = problem(plan, p.workers)
+  const processIssue =
+    process && (!savedPlan ? 'This draft changed. Return to saved processes.' : processProblem(process, plan))
+  const processStage = process?.stages[steps.indexOf(current)]
   const stages = steps.map((s) => ({ ...s, owner: p.workers.find((w) => w.id === s.worker && !w.archived) }))
+  const canSwap =
+    pair &&
+    stages.length === 2 &&
+    stages[0].worker !== stages[1].worker &&
+    stages.every((s) => s.worker === pair.from || s.worker === pair.to)
   const full = steps.length >= stageLimit
   const submitted = p.missions?.some((m) => m.id === plan.missionId)
 
@@ -171,13 +205,21 @@ function Planner({
   // Recover from a lost response only for the exact revision that launched.
   useEffect(() => {
     if (!panel.proposal && !scheduled && submitted && !busy && !editingJson && draft.current()) {
-      clearDraft()
+      if (clearDraft()) first?.created()
       launched(plan.missionId)
     }
   }, [submitted, busy, plan.missionId, editingJson])
 
-  function update(next: Plan, input?: string) {
+  function update(next: Plan, input?: string, travel?: 'past' | 'future') {
     if (unavailable || (panel.proposal && !proposal)) return false
+    if (
+      process &&
+      (!savedPlan ||
+        process.stages.some(
+          (stage, i) => next.steps[i]?.id !== plan.steps[i]?.id || (stage.review && !next.steps[i]?.review),
+        ))
+    )
+      return false
     function conflict() {
       // Keep a paste or keystroke that raced a storage event available for
       // copying. Its destination may no longer exist in the updated plan.
@@ -208,10 +250,41 @@ function Planner({
     const text = JSON.stringify(revision)
     if (!draft.setText(text)) return conflict()
     accountPins.carry(revision, next.missionId !== plan.missionId)
+    // The history is limited to stages in the same draft. Never bring back
+    // a launch ID, undo a pin or replace another tab's revision.
+    if (builder && next.missionId === plan.missionId && !changedElsewhere) {
+      const at = revision.missionId
+      const past = history?.past || [],
+        future = history?.future || []
+      if (travel === 'past') setTrail({ at, past: past.slice(0, -1), future: [...future, steps] })
+      else if (travel === 'future') setTrail({ at, past: [...past, steps], future: future.slice(0, -1) })
+      else if (next.steps !== steps) {
+        const field =
+          input === undefined
+            ? undefined
+            : JSON.stringify([
+                typingSession.current,
+                current.id,
+                (document.activeElement as HTMLInputElement)?.name,
+              ])
+        setTrail({
+          at,
+          past: field && field === history?.field ? past : [...past.slice(-29), steps],
+          future: [],
+          field,
+        })
+      } else setTrail({ at, past, future })
+    } else setTrail(undefined)
     setSwitched(undefined)
-    setUncertain(undefined)
+    setUncertain('')
     if (!changedElsewhere) setReviewed(text)
     return true
+  }
+  function travel(direction: 'past' | 'future') {
+    const previous = history?.[direction].at(-1)
+    if (!previous || !update({ ...plan, steps: previous }, undefined, direction)) return
+    inspect(undefined)
+    if (!previous.some((s) => s.id === current.id)) select(previous[0].id)
   }
   function change(data: Partial<Step>) {
     // A stacked worker form can call back after a different tab replaced
@@ -238,8 +311,9 @@ function Planner({
     root.current?.querySelector<HTMLElement>(selector)?.focus()
   })
   function edit(id: string, field = 'title') {
+    inspect(undefined)
     const selector = '[name="' + field + '"]'
-    if (id === selection && !editingJson) root.current?.querySelector<HTMLElement>(selector)?.focus()
+    if (id === selection && !editingJson && !link) root.current?.querySelector<HTMLElement>(selector)?.focus()
     else focus.current = selector
     select(id)
   }
@@ -348,12 +422,13 @@ function Planner({
   const conflict = !scheduled && !submitted ? launchConflict(p, stages, snapshot) : undefined
   // A lost response may already have committed this exact run. Never let
   // a changed plan or owner version borrow its retry.
-  const replay = !!conflict && !!uncertain && uncertain === JSON.stringify(request)
-  const blocked = !!conflict && !replay
+  const replay = !!uncertain && uncertain === JSON.stringify(request)
+  const blocked = !!pairChanged || ((!!conflict || (!!first && !!uncertain)) && !replay)
   async function launch() {
     const { missionId, turnLimit } = plan
     if (
       invalid ||
+      processIssue ||
       blocked ||
       switching ||
       decisionChanges ||
@@ -376,20 +451,55 @@ function Planner({
       scheduled.review(plan)
       return
     }
+    if (first && !first.current()) return
+    const pending = first && { id: missionId, pair, request: JSON.stringify(request) }
+    if (pending) first.markLaunch({ ...pending, status: 'sending' })
     sending.current = true
     setBusy(true)
     setError('')
     try {
       await act('launchMission', request)
-      clearDraft()
+      if (clearDraft()) first?.created()
+      first?.markLaunch()
       if (root.current) launched(missionId)
     } catch (e) {
-      setUncertain((e as { rejected?: boolean } | null)?.rejected ? undefined : JSON.stringify(request))
+      const rejected = (e as { rejected?: boolean } | null)?.rejected
+      const retry = !rejected || (!!first && replay)
+      setUncertain(retry ? JSON.stringify(request) : '')
+      if (pending) first.markLaunch(retry ? { ...pending, status: 'retry' } : undefined)
       setError(e instanceof Error ? e.message : 'Unable to launch the mission. Retry this plan.')
     } finally {
       sending.current = false
       setBusy(false)
     }
+  }
+  if (first && uncertain) {
+    const changed =
+      blocked || invalid || owners.missing || owners.changed.length || decisionChanges || changedElsewhere
+    return (
+      <div ref={root} className="ms-empty">
+        <h3>Launch unconfirmed</h3>
+        <strong>{plan.goal}</strong>
+        <p className="ms-muted">
+          {stages.map((s) => (s.owner ? agentName(p, s.owner) : 'Unavailable agent')).join(' → ')}
+        </p>
+        <p role="status">
+          {changed
+            ? 'This plan or its owners changed. Check Missions for the original run before starting new work.'
+            : 'This mission may already be running. Retrying checks the same launch and only creates missing work.'}
+        </p>
+        {error && (
+          <p role="alert" className="ms-danger">
+            {error}
+          </p>
+        )}
+        {!changed && (
+          <button className="btn primary" disabled={busy || submitted} onClick={launch}>
+            {busy ? 'Checking…' : 'Retry same launch'}
+          </button>
+        )}
+      </div>
+    )
   }
   if (editingJson) {
     return (
@@ -470,7 +580,50 @@ function Planner({
     )
   return (
     <>
-      <div ref={root} className="ms-plan" inert={busy}>
+      <div ref={root} className="ms-plan" inert={busy} onFocusCapture={() => typingSession.current++}>
+        {pair && (
+          <div className="ms-pair-draft ms-row ms-wrap">
+            {pairChanged ? (
+              <span role="alert" className="ms-danger">
+                This pair or its checkout is unavailable. Check the agents before reopening the draft.
+              </span>
+            ) : (
+              <>
+                <span className="ms-fill">
+                  {canSwap && stages[0].owner && stages[1].owner && stages[1].deps.includes(stages[0].id) ? (
+                    <>
+                      <strong>
+                        <bdi>{agentName(p, stages[0].owner)}</bdi> →{' '}
+                        <bdi>{agentName(p, stages[1].owner)}</bdi>
+                      </strong>
+                      {' · '}
+                      {stages[1].codeDeps.includes(stages[0].id)
+                        ? 'Review waits for the code in the second checkout.'
+                        : 'The second agent receives the first result.'}
+                    </>
+                  ) : (
+                    'Separate draft for this pair. Each stage receives the mission goal.'
+                  )}
+                </span>
+                {canSwap && (
+                  <button
+                    type="button"
+                    className="ms-link"
+                    disabled={changedElsewhere}
+                    onClick={() =>
+                      update({
+                        ...plan,
+                        steps: steps.map((s, i) => ({ ...s, worker: steps[1 - i].worker })),
+                      })
+                    }
+                  >
+                    Swap agents
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+        )}
         {proposal && <ProposalOrigin p={p} open={open} task={proposal.task} draft />}
         {proposal &&
           specialist.offer &&
@@ -498,7 +651,17 @@ function Planner({
             <p className="ms-muted">The suggested specialist’s stage is no longer in this draft.</p>
           ))}
         <Templates
-          project={p.id}
+          project={p}
+          process={
+            process && (
+              <p className="ms-muted ms-limit-hint">
+                <bdi>{process.name}</bdi> · Enter the new issue or goal, select owners and choose a turn
+                limit.
+                {processStage?.check &&
+                  ' Reconfigure this stage’s check. Add new success criteria and verify them during review.'}
+              </p>
+            )
+          }
           decisions={
             manual ? (
               <MissionDecisions
@@ -512,7 +675,7 @@ function Planner({
             ) : undefined
           }
           schedule={
-            !manual || pinned
+            !manual || pinned || process
               ? undefined
               : (templateId) => open({ kind: 'missions', tab: 'schedules', source: templateId })
           }
@@ -563,7 +726,14 @@ function Planner({
         <div className="ms-body">
           <section className="ms-workflow" aria-label="Plan stages">
             <div className="ms-toolbar ms-row ms-wrap">
-              <ViewPicker {...display} />
+              <ViewPicker
+                {...display}
+                builder={builder}
+                changeBuilder={(next) => {
+                  inspect(undefined)
+                  showBuilder(next)
+                }}
+              />
               <span className="ms-fill" />
               <button
                 className="btn"
@@ -582,33 +752,90 @@ function Planner({
                 <Plus size={15} /> Add stage
               </button>
             </div>
-            <Flow
-              workers={p.workers}
-              stages={stages}
-              selected={current.id}
-              choose={edit}
-              view={display.view}
-            />
-            <p className="ms-caption ms-muted">
-              {full
-                ? 'This plan has reached the 50-stage limit.'
-                : steps.length === 1
-                  ? 'Add a stage to wait for this one, or add a parallel stage with the same prerequisites.'
-                  : 'Select a stage to edit it. Stages with the same owner run one at a time.'}
-              {display.view === 'graph' &&
-                steps.some((s) => s.codeDeps.length) &&
-                ' Dashed arrows require code in the receiving checkout.'}
-            </p>
+            {builder ? (
+              <WorkflowBuilder
+                key={slot}
+                p={p}
+                steps={steps}
+                selected={current}
+                slot={slot}
+                revision={draft.text}
+                review={
+                  !process &&
+                  !pinned && <ReviewStarter p={p} plan={plan} update={update} current={draft.current} />
+                }
+                choose={select}
+                edit={edit}
+                inspect={inspect}
+                edge={link ? edge : undefined}
+                commit={(next) => update({ ...plan, steps: next })}
+                starter={
+                  !proposal &&
+                  !pair &&
+                  !scheduled &&
+                  !layoutSlot &&
+                  !process &&
+                  !panel.github &&
+                  steps.length === 1 &&
+                  !current.worker &&
+                  !current.title &&
+                  !current.context &&
+                  !current.files &&
+                  !current.expected &&
+                  current.review === !!p.defaultReview
+                }
+                undo={history?.past.length ? () => travel('past') : undefined}
+                redo={history?.future.length ? () => travel('future') : undefined}
+              />
+            ) : (
+              <>
+                <Flow
+                  workers={p.workers}
+                  stages={stages}
+                  selected={current.id}
+                  choose={edit}
+                  view={display.view}
+                />
+                <p className="ms-caption ms-muted">
+                  {full
+                    ? 'This plan has reached the 50-stage limit.'
+                    : steps.length === 1
+                      ? 'Add a stage to wait for this one, or add a parallel stage with the same prerequisites.'
+                      : 'Select a stage to edit it. Stages with the same owner run one at a time.'}
+                  {display.view === 'graph' &&
+                    steps.some((s) => s.codeDeps.length) &&
+                    ' Dashed arrows require code in the receiving checkout.'}
+                </p>
+              </>
+            )}
           </section>
-          <StageEditor
-            key={current.id}
-            step={current}
-            steps={steps}
-            p={p}
-            open={open}
-            change={change}
-            remove={remove}
-          />
+          {link ? (
+            <BuilderInspector
+              edge={link}
+              p={p}
+              plan={plan}
+              back={() => inspect(undefined)}
+              change={(mode) => {
+                if (
+                  update({ ...plan, steps: linkSteps(steps, link.from.id, link.to.id, mode) }) &&
+                  mode === 'remove'
+                )
+                  inspect(undefined)
+              }}
+            />
+          ) : (
+            <StageEditor
+              key={current.id}
+              step={current}
+              requiredStage={!!processStage}
+              requiredReview={processStage?.review}
+              steps={steps}
+              p={p}
+              open={open}
+              change={change}
+              remove={remove}
+            />
+          )}
         </div>
       </div>
       <LaunchPreview
@@ -670,9 +897,10 @@ function Planner({
           ) : (
             <button
               className="btn primary"
-              key={replay ? 'retry' : 'launch'}
+              key={conflict && replay ? 'retry' : 'launch'}
               disabled={
                 !!invalid ||
+                !!processIssue ||
                 blocked ||
                 !!decisionChanges ||
                 !!switching ||
@@ -689,7 +917,7 @@ function Planner({
                 ? 'Launching…'
                 : scheduled
                   ? 'Review launch'
-                  : replay
+                  : conflict && replay
                     ? 'Retry same launch'
                     : 'Launch mission'}
             </button>
@@ -747,6 +975,7 @@ function Planner({
             Refresh to check the current owners before launching.
           </p>
         )}
+        {!invalid && processIssue && <span role="status">{processIssue}</span>}
         {invalid && (
           <button className="ms-link" onClick={focusProblem}>
             {invalid.message}
@@ -757,6 +986,7 @@ function Planner({
             {plan.turnLimit.toLocaleString()}-turn limit
           </button>
         )}
+        {first && <span>Draft kept in this tab until reload.</span>}
         {draft.temporary && (
           <span className="ms-danger">
             Draft storage unavailable. Changes stay in this tab until reload. Other tabs may show an earlier
@@ -807,13 +1037,15 @@ function Workspace(
       : props.source
   const missions = p.missions || []
   const [planning, setPlanning] = useState(
-    !initialRun && (!!source || !!panel.github || panel.tab === 'plan' || !missions.length),
+    !initialRun &&
+      (!!source || !!panel.github || panel.tab === 'plan' || panel.tab === 'builder' || !missions.length),
   )
   const [run, setRun] = useState(initialRun || missions[0]?.id)
   const consumed = source?.kind === 'launched' ? source.mission : undefined
   const [launched, setLaunched] = useState(consumed)
   const [view, change] = useState<View>('graph')
   const [editingJson, setEditingJson] = useState(false)
+  const [library, setLibrary] = useState<{ run: string; saving: boolean; process?: SavedProcess }>()
   const [layout, setLayout] = useState<{ run: string; editing: boolean }>()
   const restoring = useRef(false)
   const scroller = useRef<HTMLDivElement>(null)
@@ -821,10 +1053,10 @@ function Workspace(
   // Unapplied JSON lives only in the editor. Let the user copy it and
   // leave explicitly. A separate layout draft keeps its own navigation.
   useLayoutEffect(() => {
-    if (!consumed || launched === consumed || (editingJson && !layout)) return
+    if (library || !consumed || launched === consumed || (editingJson && !layout)) return
     setLaunched(consumed)
     if (!layout) show(initialRun || consumed)
-  }, [consumed, launched, layout, initialRun, editingJson])
+  }, [consumed, launched, layout, initialRun, editingJson, library])
   // The phone layout scrolls the entire panel. Only reset when switching
   // views or runs, so returning from a stacked task panel keeps its position.
   useLayoutEffect(() => {
@@ -833,7 +1065,7 @@ function Workspace(
       restoring.current = false
       scroller.current?.querySelector<HTMLButtonElement>('[data-reuse-layout]')?.focus()
     }
-  }, [planning, run, layout])
+  }, [planning, run, layout, library])
   // On return from JSON the planner has already focused and revealed the
   // first unassigned owner. A second scroll reset would hide that control.
   useLayoutEffect(() => {
@@ -846,9 +1078,50 @@ function Workspace(
     show(layout.run)
   }
   function show(id: string) {
+    setLibrary(undefined)
     setLayout(undefined)
     setRun(id)
     setPlanning(false)
+  }
+  if (library) {
+    const back = () => show(library.run)
+    const list = () => setLibrary({ run: library.run, saving: false })
+    return (
+      <div className="missions" ref={scroller}>
+        <div className="ms-row ms-head">
+          <div className="ms-fill">
+            <h2>{library.process ? 'Process draft' : 'Saved processes'}</h2>
+            <p className="ms-muted ms-truncate">{p.name}</p>
+          </div>
+          <button className="btn ms-layout-back" onClick={library.process ? list : back}>
+            {library.process ? 'Back to processes' : 'Back to progress'}
+          </button>
+          <button className="icon-btn" onClick={close} aria-label="Close">
+            <X size={18} />
+          </button>
+        </div>
+        {library.process ? (
+          <Planner
+            {...props}
+            panel={{ kind: 'missions' }}
+            display={display}
+            process={library.process}
+            editingJson={false}
+            setEditingJson={setEditingJson}
+            launched={show}
+            exitDraft={list}
+          />
+        ) : (
+          <Processes
+            p={p}
+            run={library.run}
+            saving={library.saving}
+            back={back}
+            edit={(process) => setLibrary({ ...library, process })}
+          />
+        )}
+      </div>
+    )
   }
   return (
     <div className="missions" ref={scroller}>
@@ -858,10 +1131,20 @@ function Workspace(
       {!editingJson && (
         <div className="ms-row ms-head">
           <span className="ms-symbol">
-            <Target size={20} />
+            {panel.tab === 'builder' && planning ? <Waypoints size={20} /> : <Target size={20} />}
           </span>
           <div className="ms-fill">
-            <h2>{layout ? (layout.editing ? 'Separate draft' : 'Reuse stage layout') : 'Missions'}</h2>
+            <h2>
+              {layout
+                ? layout.editing
+                  ? 'Separate draft'
+                  : 'Reuse stage layout'
+                : panel.pairPlan && planning
+                  ? 'Build and review'
+                  : panel.tab === 'builder' && planning
+                    ? 'Workflow builder'
+                    : 'Missions'}
+            </h2>
             <p className={tag ? 'ms-muted ms-project' : 'ms-muted ms-truncate'}>
               {tag ? <ProjectName name={p.name} tag={tag} /> : p.name} · {p.demo ? 'Demo' : 'Live'}
             </p>
@@ -911,7 +1194,7 @@ function Workspace(
           launched={(id) => {
             if (layout) return show(id)
             if (props.onGitHubLaunch) return props.onGitHubLaunch(id)
-            if (source) setLaunched(id)
+            if (source || panel.firstDraft) setLaunched(id)
             show(id)
           }}
           display={display}
@@ -927,6 +1210,7 @@ function Workspace(
           display={display}
           plan={() => setPlanning(true)}
           reuse={(id) => setLayout({ run: id, editing: false })}
+          processes={(run, saving) => setLibrary({ run, saving })}
         />
       )}
     </div>
@@ -976,6 +1260,6 @@ export default function Missions(props: DetailProps) {
   const ref = panel.proposal
   const source = ref && resolveProposal(p, ref)
   const initialRun = panel.id || (source?.kind === 'launched' ? source.mission : undefined)
-  const key = JSON.stringify([p.id, ref?.task, ref?.id, panel.tab, panel.id])
+  const key = JSON.stringify([p.id, ref?.task, ref?.id, panel.tab, panel.id, panel.pairPlan?.address])
   return <Workspace key={key} {...props} source={source} initialRun={initialRun} />
 }

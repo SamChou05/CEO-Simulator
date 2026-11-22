@@ -1,5 +1,5 @@
 import { prerequisiteReview } from '../attention/codeWait.mjs'
-import { ChevronRight, CopyPlus, Plus } from 'lucide-react'
+import { ChevronRight, CopyPlus, Network, Plus } from 'lucide-react'
 import type { DetailProps, Panel, Project, Task, Worker } from '../types'
 import { codexStatus } from '../codexStatus'
 import { blocksWorker, statuses } from '../model'
@@ -16,6 +16,7 @@ import { missionChoices } from './missionChoices'
 import { Flow, ViewPicker, type Stage, type View } from './Flow'
 import { missionTurns } from './missionUsage.mjs'
 import MissionReport from './MissionReport'
+import { ProcessButtons } from './Processes'
 import ProposalOrigin from './ProposalOrigin'
 import { decisionNotice, type Mission } from './plan'
 
@@ -246,12 +247,13 @@ function stagesFor(
   })
 }
 
-type Props = Pick<DetailProps, 'p' | 'open' | 'snapshot' | 'act'> & {
+type Props = Pick<DetailProps, 'p' | 'open' | 'snapshot' | 'act' | 'missionMapLink'> & {
   missions: Mission[]
   run?: string
   show: (id: string) => void
   plan: () => void
   reuse: (id: string) => void
+  processes?: (run: string, save: boolean) => void
   display: { view: View; change: (v: View) => void }
 }
 
@@ -260,11 +262,13 @@ export default function Progress({
   act,
   snapshot,
   open,
+  missionMapLink,
   missions,
   run,
   show,
   plan,
   reuse,
+  processes,
   display,
 }: Props) {
   const choices = missionChoices(missions)
@@ -308,6 +312,7 @@ export default function Progress({
   const limit = mission.turnLimit
   const used = limit ? missionTurns(p, mission) : undefined
   const receipt = mission.schedule
+  const map = missionMapLink?.(mission)
   const task = (id: string) => open({ kind: 'task', id })
   return (
     <>
@@ -391,6 +396,11 @@ export default function Progress({
             </button>
           </div>
         )}
+        {map && (
+          <button key={map.key} type="button" className="btn" onClick={map.open}>
+            <Network size={15} aria-hidden /> Show on Map
+          </button>
+        )}
       </div>
       <div className="ms-body" key={JSON.stringify([p.id, mission.id, mission.at])}>
         <section className="ms-workflow" aria-label="Mission progress">
@@ -403,6 +413,9 @@ export default function Progress({
               <>
                 <ViewPicker {...display} />
                 <MissionReport p={p} run={mission.id} offline={offline} />
+                {processes && (
+                  <ProcessButtons p={p} run={mission.id} open={(save) => processes(mission.id, save)} />
+                )}
                 {mission.steps.length > 1 && (
                   <button className="btn" data-reuse-layout onClick={() => reuse(mission.id)}>
                     <CopyPlus size={14} aria-hidden="true" /> Reuse stage layout

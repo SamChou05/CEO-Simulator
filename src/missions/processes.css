@@ -1,0 +1,27 @@
+.missions .ms-process-content {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.ms-process-list {
+  display: grid;
+  gap: 12px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.ms-process-list > li {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.ms-process-list ol {
+  padding-inline-start: 18px;
+}
+.ms-process-list .ms-field {
+  min-width: 0;
+}
