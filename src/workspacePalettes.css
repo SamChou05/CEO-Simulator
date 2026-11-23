@@ -1,0 +1,75 @@
+.workspace-palettes {
+  container: palettes / inline-size;
+}
+.palette-heading,
+.palette-override,
+.palette-choices span,
+.workspace-palettes .link {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.palette-heading,
+.palette-choices span {
+  justify-content: space-between;
+  font-weight: 515;
+}
+.palette-heading {
+  margin: 4px 0 8px;
+}
+.workspace-palettes .link {
+  min-height: 26px;
+  font-size: 12px;
+}
+.workspace-palettes .link:disabled {
+  color: var(--muted);
+  opacity: 1;
+}
+.palette-choices {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 9px;
+}
+.palette-choices button {
+  border-radius: 9px;
+  border: 1px solid var(--control);
+  overflow: hidden;
+}
+.palette-choices button:hover {
+  background: var(--hover);
+  border-color: var(--accent);
+}
+.palette-choices button[aria-pressed='true'] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+  color: var(--active);
+  background: var(--tint);
+}
+.palette-sample {
+  display: block;
+  width: 100%;
+  background: var(--surface);
+}
+.palette-choices span {
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  padding: 7px 9px;
+}
+.palette-override {
+  margin-top: 4px;
+  color: var(--secondary);
+  font-size: 12px;
+  flex-wrap: wrap;
+}
+@container palettes (max-width: 385px) {
+  .palette-choices {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .palette-sample {
+    height: 52px;
+  }
+}
+/* Scrolled layout buttons should never cover the settings close control. */
+.preferences:has(.workspace-palettes) .pref-close {
+  z-index: 1;
+}

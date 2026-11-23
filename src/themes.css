@@ -109,3 +109,97 @@
   transition: none !important;
   scroll-behavior: auto !important;
 }
+
+/* The same tokens paint the workspace and the miniature previews. */
+.palette-sample[data-palette='Classic'],
+.layout-preview[data-palette='Classic'] {
+  --surface: light-dark(#fff, #1d1e27);
+  --bg: light-dark(#fafafc, #171820);
+  --ink: light-dark(#22232d, #f4f3fa);
+  --muted: light-dark(#777684, #a4a6ba);
+  --subtle: light-dark(#f7f7fa, #22242f);
+}
+:root[data-palette='Fjord'],
+.palette-sample[data-palette='Fjord'],
+.layout-preview[data-palette='Fjord'] {
+  --surface: light-dark(#fafdff, #151f2c);
+  --bg: light-dark(#eaf2fc, #0d1622);
+  --ink: light-dark(#142d4c, #edf6ff);
+  --text: light-dark(#294360, #d3e3f6);
+  --secondary: light-dark(#405879, #b6cce6);
+  --muted: light-dark(#4d6481, #a0b5ce);
+  --line: light-dark(#d6e2f1, #2c4057);
+  --control: light-dark(#c1d2e7, #40556e);
+  --panel: light-dark(#e3edfb, #202f43);
+  --subtle: light-dark(#eff6fe, #192637);
+  --hover: light-dark(#dceafa, #27374c);
+}
+:root[data-palette='Grove'],
+.palette-sample[data-palette='Grove'],
+.layout-preview[data-palette='Grove'] {
+  --surface: light-dark(#f9fdf9, #15231f);
+  --bg: light-dark(#e7f3ec, #0d1916);
+  --ink: light-dark(#17382c, #e8faf2);
+  --text: light-dark(#29493f, #d0e8df);
+  --secondary: light-dark(#3f6054, #b6d3c8);
+  --muted: light-dark(#4c685d, #9fbfb3);
+  --line: light-dark(#d5e6dc, #2b4039);
+  --control: light-dark(#bbd4c7, #3a584e);
+  --panel: light-dark(#dfeee6, #20332c);
+  --subtle: light-dark(#f0f8f3, #1a2b24);
+  --hover: light-dark(#daece1, #243b33);
+}
+:root[data-palette='Clay'],
+.palette-sample[data-palette='Clay'],
+.layout-preview[data-palette='Clay'] {
+  --surface: light-dark(#fffbf6, #261e1b);
+  --bg: light-dark(#f8ece0, #1b1513);
+  --ink: light-dark(#40271b, #fff3e7);
+  --text: light-dark(#583d31, #efdcd0);
+  --secondary: light-dark(#705042, #dec1b3);
+  --muted: light-dark(#795c4a, #c8aa9b);
+  --line: light-dark(#eeded0, #44332c);
+  --control: light-dark(#e0c9b6, #5d473d);
+  --panel: light-dark(#f6e7d9, #382a24);
+  --subtle: light-dark(#fcf2e9, #2e231f);
+  --hover: light-dark(#f4e2d1, #403029);
+}
+
+/* Simple is independent of spacing, saved layouts and Map card settings.
+   Keep status, account warnings, pins and unique agent labels in both modes. */
+:root[data-ui-mode='simple'] {
+  .sidebar .open-search kbd,
+  .sidebar .agent-main > canvas,
+  .rd-chat > .rd-inline > canvas,
+  .team-map-top h2 > svg {
+    display: none;
+  }
+  .team .agent-main[data-qualified] > .tree-identity {
+    padding-inline-start: 0;
+  }
+  .team-map-node .map-card-account[data-warning='false'] {
+    color: var(--secondary);
+  }
+  .rd-chat .rd-bookmark:focus-visible {
+    opacity: 1;
+  }
+  @container board (width >= 685px) {
+    .team-map-tabs button svg {
+      display: none;
+    }
+  }
+}
+
+/* Keep touch controls in place, including on hybrid devices. Revealing
+   buttons in place avoids reflow when tabbing or selecting reply text. */
+@media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
+  :root[data-ui-mode='simple'] {
+    .projects-title:not(:hover, :focus-within) > button,
+    .project-title:not(:hover, :focus-within) > .tree-menu[aria-expanded='false'],
+    .rd-chat:not(:hover, :focus-within) > .rd-inline > .rd-bookmark,
+    .team-map-node:not(:hover, :focus-within, :has(.map-card[data-selected='true']))
+      > :is(.map-arrange-grip[data-moving='false'], .map-connect-port:not([data-mode])) {
+      opacity: 0;
+    }
+  }
+}

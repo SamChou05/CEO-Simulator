@@ -1,0 +1,68 @@
+.workspace-accent,
+.accent-editor {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: space-between;
+}
+.accent-options,
+.accent-inputs,
+.accent-preview {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.accent-options {
+  gap: 15px;
+}
+.accent-custom.btn {
+  min-height: 30px;
+  padding: 4px 9px;
+  font-size: 12px;
+}
+.accent-custom i {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  border: 1px solid var(--control);
+}
+.accent-custom[data-active='true'] {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--tint);
+}
+.accent-editor {
+  flex-basis: 100%;
+  align-items: center;
+  font-size: 12px;
+}
+.workspace-accent .accent-inputs input {
+  max-width: none;
+  width: 85px;
+  height: 34px;
+  font-family: ui-monospace, monospace;
+  text-transform: uppercase;
+  border-color: var(--control);
+}
+.workspace-accent .accent-inputs input[type='color'] {
+  width: 36px;
+  padding: 1px 3px;
+  cursor: pointer;
+}
+.workspace-accent .accent-inputs input:focus {
+  border-color: var(--accent);
+}
+.accent-preview span {
+  padding: 7px 9px;
+  color: var(--accent);
+  border-radius: 7px;
+  background: var(--tint);
+}
+.accent-preview span + span {
+  background: var(--primary);
+  color: white;
+}
+.accent-editor small {
+  flex-basis: 100%;
+  margin: 0;
+}
