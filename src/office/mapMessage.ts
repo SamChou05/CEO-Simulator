@@ -2,6 +2,30 @@ import { identifier, timestamp } from '../../server/attempt-evidence.mjs'
 import { unique } from '../records'
 import type { MissionProject } from '../missions/plan'
 import type { MissionScope } from '../missions/scope'
+import type { Message } from '../types'
+
+// A batch can create several receipts in the same millisecond. Give the
+// Map, Replay and Matrix a single chronological order across refreshes.
+export function compareMessageTime(a: Message, b: Message) {
+  return a.at - b.at || a.id.localeCompare(b.id)
+}
+
+// Used after identity and mission checks, for both a single receipt and
+// an indexed history. Do not walk the full message list for each record.
+export function directedMessage(m: Message) {
+  return !!(
+    identifier(m.id) &&
+    m.from &&
+    identifier(m.from) &&
+    identifier(m.to) &&
+    m.from !== m.to &&
+    timestamp(m.at) &&
+    !m.dismissed &&
+    m.withdrawnAt == null &&
+    ['message', 'question', 'handoff'].includes(m.kind) &&
+    ['sent', 'received', 'acted'].includes(m.state)
+  )
+}
 
 // Only messages with a directed, active connection have a receipt on Map.
 export function mapMessage(p: MissionProject, id: string, scope?: MissionScope) {
@@ -9,19 +33,7 @@ export function mapMessage(p: MissionProject, id: string, scope?: MissionScope) 
   if (scope && (!scope.messages.has(id) || unique(p.missions ?? [], scope.mission.id) !== scope.mission))
     return
   const m = unique(p.messages, id)
-  if (
-    !m ||
-    !m.from ||
-    !identifier(m.from) ||
-    !identifier(m.to) ||
-    m.from === m.to ||
-    !timestamp(m.at) ||
-    m.dismissed ||
-    m.withdrawnAt != null ||
-    !['message', 'question', 'handoff'].includes(m.kind) ||
-    !['sent', 'received', 'acted'].includes(m.state)
-  )
-    return
+  if (!m || !directedMessage(m)) return
   const from = unique(p.workers, m.from)
   const to = unique(p.workers, m.to)
   if (!from || from.archived || !to || to.archived) return
@@ -32,6 +44,7 @@ export type MapRequest = {
   project: string
   demo: boolean
   frame: string
+  sequence?: boolean
   id: string
   from: string
   to: string
