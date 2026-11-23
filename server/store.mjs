@@ -49,10 +49,26 @@ export class Store {
     this.db.exec(`
       PRAGMA journal_mode = WAL;
       PRAGMA busy_timeout = 3000;
+      PRAGMA foreign_keys = ON;
       CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY, data TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS component_api_data(
+        project TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        component TEXT NOT NULL, api TEXT NOT NULL, revision INTEGER NOT NULL,
+        data TEXT NOT NULL, PRIMARY KEY(project,component,api)
+      );
+      CREATE TABLE IF NOT EXISTS component_api_calls(
+        project TEXT NOT NULL, component TEXT NOT NULL, api TEXT NOT NULL,
+        revision INTEGER NOT NULL, request TEXT NOT NULL, digest TEXT NOT NULL, result TEXT,
+        PRIMARY KEY(project,request), UNIQUE(project,component,api,revision),
+        FOREIGN KEY(project,component,api) REFERENCES component_api_data(project,component,api)
+          ON DELETE CASCADE
+      );
       CREATE TABLE IF NOT EXISTS history(sequence INTEGER PRIMARY KEY, project TEXT, event TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS history_by_project ON history(project,sequence);
       CREATE TABLE IF NOT EXISTS codex_login_holds(account TEXT PRIMARY KEY NOT NULL);
+      CREATE TABLE IF NOT EXISTS codex_default_home(
+        slot INTEGER PRIMARY KEY CHECK(slot = 1), profile TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS workspace_capacity(
         revision INTEGER PRIMARY KEY, request TEXT UNIQUE NOT NULL,
         slots INTEGER NOT NULL CHECK(slots BETWEEN 0 AND 50), updated INTEGER NOT NULL
@@ -61,6 +77,22 @@ export class Store {
   }
   hasLoginHold(account) {
     return !!this.db.prepare('SELECT 1 FROM codex_login_holds WHERE account=?').get(account)
+  }
+  defaultHome() {
+    return this.db.prepare('SELECT profile FROM codex_default_home WHERE slot=1').get()?.profile
+  }
+  bindDefaultHome(profile, previous) {
+    this.db.exec('SAVEPOINT default_home')
+    try {
+      if (!profile || this.defaultHome() !== previous) throw new Error('Check the Default Codex home.')
+      this.db.prepare('INSERT OR REPLACE INTO codex_default_home VALUES(1, ?)').run(profile)
+      if (this.defaultHome() !== profile) throw new Error('Default home did not persist')
+      if (previous !== undefined) this.setLoginHold('default', false)
+      this.db.exec('RELEASE default_home')
+    } catch (error) {
+      this.db.exec('ROLLBACK TO default_home; RELEASE default_home')
+      throw error
+    }
   }
   setLoginHold(account, held) {
     this.db
@@ -163,8 +195,14 @@ export class Store {
     const nextKey = reset && randomUUID()
     this.db.exec('BEGIN IMMEDIATE')
     try {
-      if (reset) this.db.prepare('DELETE FROM history WHERE project=?').run(p.id)
-      this.db.prepare('INSERT OR REPLACE INTO projects VALUES(?,?)').run(p.id, JSON.stringify(p))
+      if (reset) {
+        this.db.prepare('DELETE FROM history WHERE project=?').run(p.id)
+        this.db.prepare('DELETE FROM component_api_data WHERE project=?').run(p.id)
+      }
+      // REPLACE would delete the parent row, cascading into component data.
+      this.db
+        .prepare('INSERT INTO projects(id,data) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data')
+        .run(p.id, JSON.stringify(p))
       const insert = this.db.prepare('INSERT INTO history(project,event) VALUES(?,?)')
       for (const e of events) insert.run(p.id, JSON.stringify(e))
       this.db.exec('COMMIT')

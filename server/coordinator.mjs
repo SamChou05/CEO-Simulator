@@ -6,6 +6,7 @@ import {
   textAssignmentHold,
   textOnly,
 } from './providers/claude/dispatch.mjs'
+import { ClaudeChanges } from './providers/claude/code.mjs'
 import { uniqueWorker, messageAuthor, reservationCheckout } from './worker-location.mjs'
 import { teamSignals } from './team-signals.mjs'
 import { ThreadActivity } from './thread-activity.mjs'
@@ -34,9 +35,22 @@ import { writeContext } from './context-write.mjs'
 import { checkResultUpdate, editFields, newTask } from './assignments.mjs'
 import { pauseQueue } from './queue-pause.mjs'
 import { sendUpdate } from './team-update.mjs'
+import {
+  changeCompletionRule,
+  completionMessages,
+  createCompletionRules,
+  reviewCompletionUpdate,
+} from './completion-rules.mjs'
+import {
+  automaticDeliveryCheck,
+  automaticDeliveryMatches,
+  automaticUpdate,
+  mayShareResult,
+} from './completion-address.mjs'
 import { checkAssignmentReplay, startFirstTask, writeAssignment } from './assignment-write.mjs'
 import { checkRepairReplay, createCheckRepair, isCheckRepair } from './checks/repair-write.mjs'
 import { checkReplyDismissal, replyDismissals } from './reply-dismissal.mjs'
+import { checkReplyMessage } from './reply-message.mjs'
 import { actionDigest, actionReceipt, checkActionReplay } from './request-digest.mjs'
 import { moveQueued } from './queue-order.mjs'
 import {
@@ -50,6 +64,7 @@ import {
 } from './profile-write.mjs'
 import { verifyFinding } from './finding-evidence.mjs'
 import { withdrawMessage } from './withdraw-message.mjs'
+import { deliverSeparately } from './separate-delivery.mjs'
 import { shareNote } from './share-note.mjs'
 import { sendResult } from './send-result.mjs'
 import { assignmentInput } from './revision-input.mjs'
@@ -148,7 +163,8 @@ import {
   releaseStop,
 } from './stop-uncertain.mjs'
 import { checkAssignmentVersion, requireAssignmentVersion } from './assignment-version.mjs'
-import { writeQueue } from './queue-write.mjs'
+import { queueLog, writeQueue } from './queue-write.mjs'
+import { Integrations } from './integration.mjs'
 import {
   resolveQueueIssue,
   replyEvents,
@@ -156,6 +172,17 @@ import {
   checkResume,
   dismissRetry,
 } from './queue-decisions.mjs'
+import { Subagents } from './providers/subagents.mjs'
+import { activeHelpers } from './usage/budget.mjs'
+import { AntigravityReviews } from './providers/antigravity/review.mjs'
+import { CIRepairs } from './github/repairs.mjs'
+import {
+  saveTrackedRepair,
+  discardTrackedRepair,
+  launchTrackedRepair,
+  verifyTrackedRepair,
+} from './github/tracked-service.mjs'
+import { PullDelivery } from './github/delivery.mjs'
 import { TaskChecks } from './checks/service.mjs'
 import { checkPending, recoverChecks } from './checks/requirements.mjs'
 import { createReaders, presentProject } from './workspace-tools.mjs'
@@ -208,14 +235,33 @@ export class Coordinator {
     store,
     client,
     changed = () => {},
-    { worktreeRoot, observeCheckout = observe, terminalBusy, prepareWorktree = createWorktree } = {},
+    {
+      antigravity,
+      subagents,
+      worktreeRoot,
+      observeCheckout = observe,
+      terminalBusy,
+      prepareWorktree = createWorktree,
+    } = {},
   ) {
     this.store = store
     this.loginReviews = new LoginReviews(store, client)
     this.capacity = new WorkspaceCapacity(store)
     this.client = client
+    this.queueMismatch = (worker) => queueAccountMismatch(this.client, worker)
     this.checks = new TaskChecks(this, { terminalBusy })
+    this.integrations = new Integrations(this)
     this.readers = createReaders(client)
+    this.claudeChanges = new ClaudeChanges()
+    this.readers.set('previewClaudeCode', (p, a) => this.claudeChanges.preview(this, p, a))
+    this.readers.set('previewClaudePatch', (p, a) => this.claudeChanges.review(this, p, a))
+    this.delivery = new PullDelivery(this)
+    this.ci = new CIRepairs(this)
+    this.antigravity = new AntigravityReviews(this, antigravity)
+    this.subagents = new Subagents(this, subagents)
+    this.readers.set('loginGemini', (_p, a) => this.subagents.login(a.account))
+    this.readers.set('refreshSubagents', () => this.subagents.refresh())
+    this.readers.set('previewPullDelivery', (p, a) => this.delivery.preview(p, a))
     // An acknowledged provider answer can be ahead of the last saved prefix.
     this.readers.set('readGroupAnswer', (p, a) => (this.runtimeWrites.hold(p) ? null : readGroupAnswer(p, a)))
     this.readers.set('readMoveCheckout', (p, a) => readMoveCheckout(this, p, a))
@@ -229,6 +275,7 @@ export class Coordinator {
     this.readers.set('previewThread', (p, a) => previewThread(this, p, a))
     this.readers.set('reviewMissionSchedule', (p, a) => reviewMissionSchedule(p, a, this))
     this.readers.set('checkPreview', (p, a) => this.checks.preview(p, a))
+    this.readers.set('previewIntegration', (p, a) => this.integrations.preview(p, a))
     this.changed = changed
     this.loaded = new Set()
     this.threadActivity = new ThreadActivity()
@@ -261,7 +308,9 @@ export class Coordinator {
       for (const w of p.workers) if (w.run) usageEnded(p, w, null)
       if (!p.demo) {
         const recovered = recoverChecks(p)
-        if (migrateDecisionPrompts(p) || recovered) this.save(p)
+        const interruptedReview = this.antigravity.recover(p)
+        const interruptedHelper = this.subagents.recover(p)
+        if (migrateDecisionPrompts(p) || recovered || interruptedReview || interruptedHelper) this.save(p)
       }
     }
     if (!this.projects.length) this.reset()
@@ -345,6 +394,8 @@ export class Coordinator {
     const workspaceCapacity = this.capacity.snapshot(this.projects)
     return {
       workspaceCapacity,
+      subagentAccounts: this.subagents.snapshot(),
+      ...(this.antigravity.label && { antigravity: this.antigravity.label }),
       online: this.client.online,
       signedIn: this.client.signedIn,
       ...(!catalog.accounts && this.client.accountChanged === true && { accountChanged: true }),
@@ -359,7 +410,7 @@ export class Coordinator {
             (w) => this.workerAvailable(p, w),
             workspaceCapacity,
             this.capacity.lastWorker(p),
-            (w) => queueAccountMismatch(this.client, w),
+            this.queueMismatch,
             (w) => textAssignmentHold(this, p, w),
           ),
           catalog,
@@ -594,6 +645,10 @@ export class Coordinator {
       )
     }
     const t = newTask(p, w, a, repair)
+    if (request.subagentKeys !== undefined) this.subagents.authorize(p, w, t, request)
+    if (a.completionUpdate !== undefined) t.completionUpdate = reviewCompletionUpdate(this, p, t, w, a)
+    if (request.reviewedText !== undefined || request.claudePatch !== undefined)
+      check(w.provider === 'claude', 'Choose a new Claude agent for a reviewed text assignment.')
     if (w.provider === 'claude') authorizeTextTask(this, p, w, t, request)
     writeAssignment(this, p, a, t, undefined, request)
     this.pump(p)
@@ -658,7 +713,11 @@ export class Coordinator {
       remaining: a.remaining || '',
       at: Date.now(),
       state: 'sent',
-      task: origin?.id || (from && (kind === 'question' ? (asking?.task ?? undefined) : active(p, from)?.id)),
+      // A verified excerpt can predate the sender's current work. It has
+      // its own receipt and budget, independent of that assignment.
+      task: ticket?.reviewedReply
+        ? undefined
+        : origin?.id || (from && (kind === 'question' ? (asking?.task ?? undefined) : active(p, from)?.id)),
       replyTo: source?.id,
       resume: source?.task,
       createdByUser,
@@ -737,11 +796,21 @@ export class Coordinator {
         this.checks.busy(reservationCheckout(p, w))
       )
         continue
-      // Keep mission questions single-input until their dedicated turn ends.
+      // Keep explicitly dedicated deliveries single-input until the turn ends.
       // Direct user steering remains explicit and invalidates prose attribution.
       const activeDelivery = w.run?.delivery
-      if (activeDelivery && p.messages.some((m) => m.id === activeDelivery && m.missionQuestion)) continue
-      const m = nextDelivery(p, w.id, { steerOnly: !!w.run })
+      if (
+        activeDelivery &&
+        p.messages.some((m) => m.id === activeDelivery && (m.missionQuestion || m.separateDeliveryAt))
+      )
+        continue
+      const m = nextDelivery(p, w.id, {
+        steerOnly: !!w.run,
+        mismatch: this.queueMismatch,
+        // A refresh keeps a live turn steerable. Leave automatic reports
+        // queued without hiding a manual instruction behind them.
+        holdAutomatic: !!w.run && !this.connected(w),
+      })
       if (w.provider === 'claude' && (w.run || m || p.demo)) continue
       if (w.run) {
         // A reply resumes its own assignment. Never steer it into another
@@ -753,7 +822,9 @@ export class Coordinator {
         continue
       }
       if (p.demo) {
-        for (const note of sent(p, w.id).reverse()) if (!note.defer) this.received(p, w, [note])
+        const matches = automaticDeliveryCheck(p, this.queueMismatch)
+        for (const note of sent(p, w.id).reverse())
+          if (!note.defer && matches(note)) this.received(p, w, [note])
       }
       if (active(p, w.id)) continue
       const head = dispatchHead(p, w, m, this.readyForTurn(p, w))
@@ -786,7 +857,7 @@ export class Coordinator {
         usageStarted(p, w, { demoTask: t })
         t.status = 'working'
         addChat(w, 'user', t.title)
-        const deferred = deferredFor(p, w.id, t)
+        const deferred = deferredFor(p, w.id, t, this.queueMismatch)
         if (deferred.length) this.received(p, w, deferred)
         this.log(p, w.id, 'task', 'Started “' + short(t.title) + '”', t.id)
         continue
@@ -811,12 +882,13 @@ export class Coordinator {
   prepareCodexTurn(p, w, r, t, attempt, text, settings, policy) {
     // Freeze the eligible set after binding and checkout checks. Only
     // a regular assignment consumes a pending queue choice.
-    const queued = t && !r.planning ? deferredFor(p, w.id, t) : []
+    const queued = t && !r.planning ? deferredFor(p, w.id, t, this.queueMismatch) : []
     const choice = dispatchChoice(t, w, attempt)
     const { deferred, skippedDeferred } = selectDeferred(queued, choice)
     // Bind the role and recipients before awaiting turn/start. Promoting a
     // subtask's owner cannot grant a fresh delegation allowance.
     if (t && !t.parent && w.lead && !r.planning) r.leadGrant = true
+    if (r.leadGrant && t.subagentGrant) r.subagentRoutes = this.subagents.routes(w, t)
     rememberDelegationScope(p, r)
     const version = this.contextVersions.get(w)
     const { instructions, hint } = briefLayoutForTurn(
@@ -888,7 +960,10 @@ export class Coordinator {
       !this.readyForTurn(p, w) ||
       openIssue(p, w.id) ||
       moveBriefWaitReason(p, t) ||
-      messages.some((item) => item.dismissed || heldByStop(p, item))
+      messages.some(
+        (item) =>
+          item.dismissed || heldByStop(p, item) || !automaticDeliveryMatches(p, item, this.queueMismatch),
+      )
     try {
       saveDispatch(this, p, w)
       const proof = needsCode && (await verifyHandoff(p, t, cwd))
@@ -912,6 +987,14 @@ export class Coordinator {
         }
         if (w.run !== r) return
         if (issue) return this.deferStart(p, w, t, messages, issue)
+      }
+      if (t?.ciRepair && !t.attempts?.some((attempt) => attempt.turn)) {
+        await this.ci.verify(p, t)
+        if (w.run !== r) return
+      }
+      if (t?.trackedRepair && !t.attempts?.some((attempt) => attempt.turn)) {
+        await verifyTrackedRepair(this, p, t)
+        if (w.run !== r) return
       }
       const checked = t?.requireCheck ? await this.checks.verify(p, t, cwd) : undefined
       if (w.run !== r) return
@@ -1086,8 +1169,16 @@ export class Coordinator {
       r?.turn && !r.stop && !r.steering && !r.finishing,
       'Wait for the current request to finish connecting',
     )
+    // The pool routes a steer by its thread handle. Reject a conflicting handle
+    // before reserving either a peer delivery or a developer's steering request.
+    check(
+      w.codex && !threadAccountMismatch(this.client, w),
+      'This thread does not belong to the selected Codex account.',
+    )
     check(!this.transport(w).accountChanged, accountChangedNotice)
     if (action) return directSteer(this, p, w, action, text)
+    if (m && automaticUpdate(m) && !this.connected(w)) return
+    if (m && (m.separateDeliveryAt || !automaticDeliveryMatches(p, m, this.queueMismatch))) return
     if (uniqueWorker(p, w.id) !== w || !reservePeerSteer(this, p, w, m)) return
     if (m) rememberPeerAuthor(p, r, m)
     this.questionTurns.steer(r)
@@ -1121,7 +1212,7 @@ export class Coordinator {
     return {}
   }
   slots(p) {
-    return availableSlots(p, this.preparing.get(p)?.size || 0)
+    return availableSlots(p, (this.preparing.get(p)?.size || 0) + activeHelpers(p).length)
   }
   agent(p, w, tool, a, request, ticket) {
     check(w.provider !== 'claude', textOnly)
@@ -1147,6 +1238,8 @@ export class Coordinator {
           (worker) => this.workerAvailable(p, worker),
         ),
         ...scope,
+        ...(scope.delegate &&
+          w.run?.subagentRoutes && { subagentRoutes: this.subagents.routes(w, task(p, w.run.task)) }),
         ...(!a?.rosterOnly && { brief: brief(p), findings: teamFindings(p) }),
       }
     }
@@ -1193,7 +1286,7 @@ export class Coordinator {
       const finalLine = w.imported && run.finishing && request == null
       const name = required(a.to, 'Recipient')
       const targets = p.workers.filter((x) => !x.archived && x.name.toLowerCase() === name.toLowerCase())
-      const authorize = () => {
+      const authorize = (reserved) => {
         check(
           w.run === run && !run.stop && (!run.finishing || finalLine) && turnLead(w),
           'Delegation is no longer active',
@@ -1204,7 +1297,7 @@ export class Coordinator {
           parent.worker === w.id && parent.status === 'working' && !parent.planOnly,
           'Choose an active lead assignment',
         )
-        return checkDelegation(p, parent, targets[0], run)
+        return checkDelegation(p, parent, targets[0], run, reserved)
       }
       const decisionRefs = authorize()
       const goal = required(a.goal, 'Goal')
@@ -1244,19 +1337,30 @@ export class Coordinator {
       }
       check(targets.length <= 1, 'Choose an unambiguous worker name.')
       checkToolTarget(p, run, name, targets[0])
+      check(!targets.length || a.route === undefined, 'Use a unique new name with a subagent route.')
       if (targets.length) return delegate(targets[0])
       check(this.slots(p) > 0, 'Choose an existing worker. There are no authorized slots for a new worker.')
-      const fields = { name, role: required(a.role, 'New worker role') }
+      const parent = task(p, run.task)
+      const route = a.route === undefined ? undefined : this.subagents.choice(w, parent, a.route)
+      if (route && route.provider !== 'codex')
+        return this.subagents.consult(p, w, parent, route, a, ticket, authorize)
+      const destination = route ?? w
+      const fields = { name, role: required(a.role, 'New worker role'), ...(route && { model: route.model }) }
       const register = (worktree) => {
         authorize()
         recheck()
         // This request reserved a slot. Recheck the latest capacity, name
         // and prerequisite graph before committing either object.
-        check(p.workers.filter((x) => !x.archived).length < p.workerLimit, 'No worker slot remains.')
+        check(
+          p.workers.filter((x) => !x.archived).length + activeHelpers(p).length < p.workerLimit,
+          'No worker slot remains.',
+        )
+        if (route) this.subagents.choice(w, parent, a.route)
         return delegate(
-          newWorker(p, fields, this.modelCatalog(w), {
+          newWorker(p, fields, this.modelCatalog(destination), {
             ...worktree,
-            ...(w.accountId && { accountId: w.accountId }),
+            ...(destination.accountId &&
+              destination.accountId !== 'default' && { accountId: destination.accountId }),
           }),
           true,
         )
@@ -1561,6 +1665,13 @@ export class Coordinator {
     }
   }
   complete(p, w, t, result) {
+    // A repeat observation cannot replace a pending review or apply a
+    // rule that was enabled only after this assignment ended.
+    if (
+      terminal(t) ||
+      (t.status === 'blocked' && p.issues.some((i) => !i.closed && i.kind === 'review' && i.task === t.id))
+    )
+      return this.observe(p)
     t.result = result
     const decisionChange = decisionWaitReason(p, t)
     if (t.review || t.proposal || decisionChange) {
@@ -1582,7 +1693,12 @@ export class Coordinator {
       this.activity(p, w.id, 'issue', i.title, i.id)
     } else {
       t.status = 'completed'
-      this.activity(p, w.id, 'task', 'Completed “' + short(t.title) + '”', t.id)
+      const events = []
+      const log = queueLog(events)
+      log(w.id, 'task', 'Completed “' + short(t.title) + '”', t.id)
+      const messages = mayShareResult(p, t, w, result, log) ? completionMessages(this, p, t, log) : []
+      if (messages.length) p.messages.unshift(...messages)
+      this.observe(p, ...events)
     }
   }
   resolve(p, i, a, batch) {
@@ -1597,6 +1713,17 @@ export class Coordinator {
     const w = owner(p, i.worker)
     const t = i.task && task(p, i.task)
     let answer = required(a.answer, 'Answer')
+    check(!this.claudeChanges.writes.has(i.id), 'Wait for the reviewed branch operation to finish.')
+    if (a.finalCheck !== undefined) {
+      check(
+        i.kind === 'review' && !i.stop && !a.revise && answer === 'Accept result',
+        'Choose the latest passing check on an open result review.',
+      )
+      return this.checks.verifyFinal(p, i, a.finalCheck, (verified) => {
+        resolveQueueIssue(this, p, w, i, a, answer, verified)
+        this.pump(p)
+      })
+    }
     if (i.kind === 'stop') return resolveStopReview(this, p, w, i, a)
     if (!['permission', 'input', 'question'].includes(i.kind)) {
       resolveQueueIssue(this, p, w, i, a, answer)
@@ -1727,7 +1854,16 @@ export class Coordinator {
     check(a.moveCommit === undefined || commit, 'Review the required commit in Reassign.')
     const t = task(p, a.id)
     const w = owner(p, t.worker)
+    check(
+      !this.integrations.writes.has(reservationCheckout(p, w)),
+      'Wait for the approved checkout update before changing this assignment.',
+    )
     const next = a.worker && this.pick(p, a.worker)
+    if (t.claudePatch)
+      check(
+        !p.issues.some((i) => i.task === t.id && this.claudeChanges.writes.has(i.id)),
+        'Wait for the reviewed branch operation to finish.',
+      )
     if (w.provider === 'claude' || next?.provider === 'claude')
       check(['cancel', 'interrupt'].includes(a.type), textOnly)
     if (next && t.evidence?.kind === 'reply') check(next.id === a.worker, 'Choose an active recipient by ID.')
@@ -1744,7 +1880,10 @@ export class Coordinator {
     )
     if (t.planOnly && next && ['editTask', 'reassign'].includes(a.type))
       check(next.lead, 'Choose the project lead to draft a mission.')
-    check(!checkPending(t), 'Stop the running check before changing this assignment.')
+    check(
+      !checkPending(t) && !p.issues.some((i) => i.task === t.id && i.kind === 'review' && checkPending(i)),
+      'Stop the running check before changing this assignment.',
+    )
     if (a.type === 'cancel' && a.queuedOnly)
       check(
         t.status === 'queued' && t.worker === a.worker,
@@ -1755,6 +1894,10 @@ export class Coordinator {
       check(next.id !== task(p, t.parent).worker, 'Choose a different worker than the delegating lead')
     if (a.type === 'editTask') {
       const fields = editFields(p, t, next, a)
+      if (a.completionUpdate !== undefined)
+        fields.completionUpdate = reviewCompletionUpdate(this, p, t, next, a)
+      else if (fields.worker !== t.worker && t.completionUpdate?.mode === 'once')
+        fields.completionUpdate = { mode: 'off' }
       if (a.moveNote !== undefined) fields.moveNote = reviewedMoveNote(p, t, a)
       writeAssignment(this, p, a, t, fields)
     } else if (a.type === 'resume') {
@@ -1823,6 +1966,10 @@ export class Coordinator {
   }
   async dispatch(p, a) {
     switch (a.type) {
+      case 'createCompletionRules':
+        return createCompletionRules(this, p, a)
+      case 'completionRule':
+        return changeCompletionRule(this, p, a)
       case 'declineProposal':
         return declineProposal(p, a, this)
       case 'launchMission':
@@ -1850,6 +1997,10 @@ export class Coordinator {
         return saveGoal(this, p, a)
       case 'archive':
       case 'restore':
+        check(
+          !this.integrations.writes.has(reservationCheckout(p, owner(p, a.id))),
+          'Wait for the approved checkout update before changing this agent.',
+        )
         return setArchived(this, p, a)
       case 'sync': {
         const w = owner(p, a.id)
@@ -1868,6 +2019,26 @@ export class Coordinator {
         this.save(p)
         return
       }
+      case 'startAntigravityReview':
+        return this.antigravity.start(p, a)
+      case 'stopAntigravityReview':
+        return this.antigravity.stop(p, a)
+      case 'armCIRepair':
+        return this.ci.arm(p, a)
+      case 'saveTrackedRepair':
+        return saveTrackedRepair(this, p, a)
+      case 'discardTrackedRepair':
+        return discardTrackedRepair(this, p, a)
+      case 'launchTrackedRepair':
+        return launchTrackedRepair(this, p, a)
+      case 'stopCIRepair':
+        return this.ci.stop(p, a)
+      case 'confirmPullDelivery':
+        return this.delivery.confirm(p, a)
+      case 'integrateCommit':
+        return this.integrations.apply(p, a)
+      case 'applyClaudePatch':
+        return this.claudeChanges.apply(this, p, a)
       case 'runCheck':
         return this.checks.start(p, a)
       case 'stopCheck':
@@ -1991,7 +2162,9 @@ export class Coordinator {
         checkReviewedMove(this, p, a)
         return update(commit)
       }
-      case 'message':
+      case 'message': {
+        const reviewedReply = Object.hasOwn(a, 'expectedReply')
+        if (reviewedReply) checkReplyMessage(this, p, a)
         if (a.kind === 'missionQuestion') return askMission(this, p, a)
         if (Object.hasOwn(a, 'exactAddress')) {
           check(a.exactAddress === true, 'Invalid message address')
@@ -1999,9 +2172,13 @@ export class Coordinator {
           // A matching request receipt already replayed before dispatch.
           check(!p.messages.some((m) => m.id === a.key), 'Use a new request key for this message.')
         }
-        return this.post(p, a, a.from ? this.pick(p, a.from).id : undefined, true, manualMessage(a))
+        const ticket = { ...manualMessage(a), reviewedReply }
+        return this.post(p, a, a.from ? this.pick(p, a.from).id : undefined, true, ticket)
+      }
       case 'dismissRetry':
         return dismissRetry(this, p, a)
+      case 'deliverSeparately':
+        return deliverSeparately(this, p, a)
       case 'dismissDeferred': {
         return writeQueue(this, p, a, (draft, log) => {
           const m = dismissDeferred(draft, a.id)
@@ -2064,6 +2241,14 @@ export class Coordinator {
   }
   async action(a) {
     const key = required(a.key, 'Request key')
+    check(
+      a.completionUpdate === undefined || a.type === 'editTask' || (a.type === 'task' && !isCheckRepair(a)),
+      'Choose completion updates on a standalone assignment.',
+    )
+    check(
+      a.subagentKeys === undefined || a.type === 'task',
+      'Approve subagent models on a new lead assignment.',
+    )
     if (a.type === 'confirmLogin') return this.loginReviews.confirm(a, key)
     check(
       a.type === 'worker' || !Object.hasOwn(a, 'specialistFor'),
@@ -2209,6 +2394,8 @@ export class Coordinator {
       return scheduleAction(p, a, this, op)
     }
     if (!sync && p.calls[op]) {
+      if (a.type === 'integrateCommit')
+        check(p.calls[op].actionRequest, 'This request key cannot confirm a reviewed integration.')
       checkAssignmentReplay(a, p.calls[op])
       checkRepairReplay(a, p.calls[op])
       checkProfileReplay(a, p.calls[op])
@@ -2239,9 +2426,13 @@ export class Coordinator {
       if (replay) return replay.result
     }
     // Single sends and question replies use their request key as a message
-    // ID. An update copy has a separate ID and cannot confirm either send.
+    // ID. Team copies and automatic updates use generated IDs and cannot
+    // confirm either send, even for older clients without exactAddress.
     if (a.type === 'message' || a.type === 'ack')
-      check(!p.messages.some((m) => m.id === key && m.updateId), 'Use a new request key for this message.')
+      check(
+        !p.messages.some((m) => m.id === key && (m.updateId || automaticUpdate(m))),
+        'Use a new request key for this message.',
+      )
     // Sync writes chat history but must never consume a mutation key. Only
     // coalesce concurrent refreshes for the same project, worker and request.
     const flight = JSON.stringify(sync ? [p.id, 'sync', a.id, key] : [p.id, key])

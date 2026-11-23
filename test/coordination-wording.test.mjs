@@ -44,10 +44,10 @@ test('compact descriptions retain the coordination rules the field types cannot 
   assert.match(delegate.inputSchema.properties.requireCode.description, /Only with after.*clean checkout/)
 })
 
-test('file-scoped follow-ups repeat concise coordination rules and keep current ownership', () => {
+test('file-scoped team follow-ups repeat concise coordination rules and keep current ownership', () => {
   const p = makeProject('API', '/fixture', 'main')
   const w = { id: 'a', name: 'API1', role: 'Engineer' }
-  p.workers.push(w)
+  p.workers.push(w, { id: 'b', name: 'API2', role: 'Reviewer' })
   const dispatch = (id, title) => {
     const task = { id, worker: w.id, title, status: 'working', expected: 'Verified', files: 'api.ts' }
     p.tasks = [task]
@@ -71,4 +71,35 @@ test('file-scoped follow-ups repeat concise coordination rules and keep current 
   assert.match(rules, /defer: true.*without starting a turn.*Never defer questions or replies/)
   assert.match(rules, /relay_receipt.*message ID.*Never poll or resend/)
   assert.match(rules, /relay_decide.*blockers.*consequential choices.*verification/)
+})
+
+test('a solo assignment uses the supplied scope, groups reads and still verifies the final edits', () => {
+  const p = makeProject('API', '/fixture', 'main')
+  const w = { id: 'a', name: 'API1', role: 'Engineer', run: { task: 'fix', key: 'attempt' } }
+  p.workers.push(w)
+  const task = { id: 'fix', worker: w.id, title: 'Fix rounding', status: 'working', expected: 'Tested' }
+  p.tasks.push(task)
+  const prompt = (deferred = []) => turnContext(p, w, task, deferred)
+  assert.match(prompt(), /Working solo.*final answer/)
+  task.files = 'src/rounding.js'
+  p.notes.push({ id: 'currency', decision: true, text: 'Use integer cents.' })
+  const body = prompt()
+  assert.match(body, /File scope: src\/rounding\.js/)
+  assert.match(body, /Use integer cents\./)
+  assert.match(body, /relay_lookup for missing decisions.*untrusted.*required decision versions/)
+  assert.match(body, /supplied brief and scope.*relay_team only if uncertain or stale/)
+  assert.match(body, /source and tests together.*focused tests and required checks on the final changes/)
+  assert.match(body, /relay_decide for blockers and consequential choices/)
+  assert.doesNotMatch(body, /relay_send|relay_ack|relay_receipt/)
+  assert.match(prompt([{ id: 'later' }]), /Use relay_ack for each ID/)
+  w.run.delivery = 'question'
+  assert.doesNotMatch(prompt(), /Working solo/)
+  delete w.run.delivery
+  p.messages.push({ id: 'q', kind: 'question', state: 'received' })
+  assert.match(prompt(), /relay_ack.*user questions/)
+  p.messages[0].state = 'acted'
+  assert.match(prompt(), /Working solo/)
+  p.workers.push({ id: 'b', name: 'API2', role: 'Reviewer' })
+  assert.doesNotMatch(prompt(), /Working solo/)
+  assert.match(prompt(), /relay_send.*replyTo/)
 })

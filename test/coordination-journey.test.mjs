@@ -1,3 +1,4 @@
+import { workspaceLink } from './helpers/workspace-nav.mjs'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import test from 'node:test'
@@ -254,7 +255,7 @@ for (const mode of ['Reply only', 'Send answer']) {
         // The existing global history stays available after leaving the current view.
         await page.keyboard.press('Escape')
         await page.getByTitle('Show sidebar', { exact: true }).press('Enter')
-        await button(page.locator('nav'), 'Messages').press('Enter')
+        await (await workspaceLink(page, 'Messages')).press('Enter')
         const answers = page.locator('button.record').filter({ hasText: answer })
         for (const key of ['west', 'east'])
           await tag(answers.filter({ hasText: key }).locator('.message-project bdi:last-child'), '· ' + key)
