@@ -25,6 +25,7 @@
 }
 .term-heading select {
   margin-left: auto;
+  min-width: 0;
   max-width: 52%;
   padding: 8px;
   font-size: 12px;
@@ -149,6 +150,9 @@
   border: none;
   box-shadow: none;
   padding: 0;
+}
+.term-host .xterm .xterm-viewport {
+  background-color: #161720;
 }
 .term-host .xterm {
   height: 100%;
@@ -283,4 +287,271 @@
   .term-host {
     left: 6px;
   }
+}
+
+/* The dock shares main's column with the workspace. Only the contents
+   scroll when the user expands reviews or lists of running shells. */
+.terminal-dock {
+  position: relative;
+  flex: none;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+  container: terminal / inline-size;
+}
+.term-divider {
+  position: absolute;
+  top: -5px;
+  inset-inline: 0;
+  height: 10px;
+  cursor: row-resize;
+  display: grid;
+  place-items: center;
+  z-index: 3;
+  touch-action: none;
+  user-select: none;
+}
+.term-divider::before {
+  content: '';
+  width: 40px;
+  height: 3px;
+  border-radius: 4px;
+  background: var(--control);
+}
+.term-divider:is(:hover, :focus-visible, [data-dragging='true'])::before {
+  background: var(--accent);
+}
+.term-divider:focus-visible {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.term-dock-content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.term-dock-content > * {
+  flex-shrink: 0;
+}
+.terminal-dock :is(.term-heading, .term-controls, .term-foot) {
+  gap: 6px;
+  padding: 4px 11px;
+  min-height: 34px;
+  flex-wrap: nowrap;
+}
+.terminal-dock .term-heading {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--surface);
+}
+.terminal-dock .term-heading h2 {
+  font-size: 13px;
+  font-weight: 620;
+  margin: 0 8px 0 0;
+}
+.terminal-dock .term-heading > svg {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.terminal-dock .term-heading select {
+  min-width: 0;
+  width: min(56%, 300px);
+  margin-left: 0;
+  padding: 4px;
+}
+.terminal-dock .term-placement {
+  margin-left: auto;
+}
+.terminal-dock .icon-btn {
+  width: 27px;
+  height: 27px;
+}
+.terminal-dock :is(.term-heading, .term-controls, .term-foot) .btn {
+  min-height: 27px;
+  padding: 0 8px;
+  font-size: 12px;
+  gap: 5px;
+  border-radius: 7px;
+}
+.terminal-dock .term-actions select {
+  height: 27px;
+  padding-block: 3px;
+}
+.terminal-dock .term-indicator {
+  flex: none;
+}
+.terminal-dock .term-tabs:empty {
+  display: none;
+}
+.terminal-dock .term-tabs button {
+  padding: 5px 12px;
+}
+.terminal-dock .term-screen {
+  min-height: 86px;
+}
+.terminal-dock .term-host {
+  inset: 7px 7px 5px 11px;
+}
+.terminal-dock .term-empty {
+  padding: 8px 12px;
+  gap: 5px;
+  justify-content: safe center;
+}
+.terminal-dock .term-empty strong {
+  font-size: 13px;
+}
+.terminal-dock .term-empty small {
+  max-width: 560px;
+  line-height: 1.4;
+}
+.terminal-dock .term-empty > svg {
+  display: none;
+}
+.terminal-dock .term-foot small {
+  min-width: 0;
+}
+.terminal-dock .term-info {
+  padding: 6px 11px;
+  gap: 4px;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.terminal-dock .term-project {
+  max-height: 160px;
+}
+@container terminal (width < 680px) {
+  .terminal-dock .term-branch,
+  .terminal-dock .term-overview span {
+    display: none;
+  }
+}
+@container terminal (width < 550px) {
+  .terminal-dock :is(.term-preview, .term-files, .term-attach, .term-placement) span,
+  .terminal-dock .term-indicator {
+    display: none;
+  }
+  .terminal-dock .term-actions {
+    flex: 1;
+  }
+  .terminal-dock .term-actions select {
+    width: 100%;
+    max-width: none;
+  }
+  .terminal-dock .term-running {
+    flex-wrap: wrap;
+  }
+}
+@container terminal (width < 395px) {
+  .terminal-dock .term-heading h2,
+  .terminal-dock .term-controls .primary span {
+    display: none;
+  }
+  .terminal-dock :is(.term-heading, .term-controls, .term-foot) {
+    gap: 4px;
+    padding-inline: 6px;
+  }
+}
+
+.term-tab,
+.term-pane-bar,
+.term-pane-bar button {
+  display: flex;
+  align-items: center;
+}
+.term-tab {
+  flex: none;
+}
+.term-tabs .term-split {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--secondary);
+  padding: 4px 7px;
+  margin: 0 9px 0 -5px;
+  border-radius: 6px;
+  font-size: 11px;
+  gap: 5px;
+}
+.term-tabs .term-split:hover,
+.term-pane-bar button:hover {
+  color: var(--accent);
+  background: var(--tint);
+}
+.terminal-dock .term-tabs .term-split {
+  padding: 2px 5px;
+}
+.term-panes {
+  container: panes / inline-size;
+  display: flex;
+  flex: 1 0 auto;
+  background: #414353;
+  gap: 1px;
+}
+.term-pane {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.term-pane-bar {
+  background: var(--bg);
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  padding-right: 9px;
+}
+.term-pane[data-active='true'] .term-pane-bar {
+  box-shadow: inset 0 -2px var(--accent);
+  background: var(--tint);
+  color: var(--accent);
+}
+.term-pane-bar button {
+  gap: 7px;
+  color: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.term-pane-bar .term-focus {
+  padding: 0 14px;
+  height: 38px;
+  min-width: 0;
+  flex: 1;
+  font-weight: 580;
+}
+.terminal-dock .term-focus {
+  height: 33px;
+}
+.term-focus bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.term-focus small {
+  color: inherit;
+  font-size: 11px;
+  font-weight: 450;
+}
+.term-pane-bar .term-only {
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-size: 11px;
+  color: var(--secondary);
+}
+@container panes (width < 670px) {
+  .term-panes .term-only span {
+    display: none;
+  }
+  .term-pane-bar .term-focus {
+    padding-inline: 9px;
+  }
+}
+@container panes (width < 480px) {
+  .term-panes .term-only span {
+    display: inline;
+  }
+  .term-panes[data-split='true'] .term-pane {
+    flex: 1 0 100%;
+  }
+}
+.term-panes[data-split='true'] {
+  flex-wrap: wrap;
 }

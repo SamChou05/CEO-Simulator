@@ -3,6 +3,7 @@ import { lstatSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { createRequire } from 'node:module'
 import { dispatchBranches } from '../git.mjs'
+import { interactiveLaunch } from '../providers/claude/interactive.mjs'
 import { actionCatalog } from './actions.mjs'
 
 const require = createRequire(import.meta.url)
@@ -32,7 +33,16 @@ function dimensions({ cols, rows }) {
   return { cols, rows }
 }
 
-function launchShell(cwd, action, size) {
+function launchShell(cwd, action, size, interactive) {
+  if (interactive) {
+    const { executable, args, env } = interactive
+    return require('node-pty').spawn(executable, args, {
+      name: 'xterm-256color',
+      cwd,
+      env: { ...env, COLORTERM: 'truecolor', TERM_PROGRAM: 'Relay' },
+      ...size,
+    })
+  }
   const shell = isAbsolute(process.env.SHELL || '') ? process.env.SHELL : '/bin/sh'
   const args = action ? ['-c', action.launch] : ['-i']
   const env = Object.fromEntries(
@@ -189,8 +199,20 @@ export class Terminals {
       const identity = checkoutIdentity(scope.cwd)
       const catalog = await actionCatalog(scope.cwd)
       if (disposed) return
-      review = { branch, identity, offered: new Set(catalog.actions.map((a) => a.fingerprint)) }
-      send({ type: 'catalog', root: scope.root, cwd: scope.cwd, branch, ...catalog })
+      review = {
+        branch,
+        identity,
+        checkout: randomUUID(),
+        offered: new Set(catalog.actions.map((a) => a.fingerprint)),
+      }
+      send({
+        type: 'catalog',
+        checkout: review.checkout,
+        root: scope.root,
+        cwd: scope.cwd,
+        branch,
+        ...catalog,
+      })
       list()
     }
     const handle = async (message) => {
@@ -200,18 +222,32 @@ export class Terminals {
       switch (type) {
         case 'refresh':
           return refresh()
+        case 'startClaude':
         case 'start': {
           const size = dimensions(message)
-          let action
+          let action, interactive
           const branch = validate()
-          if (message.fingerprint !== undefined) {
+          if (type === 'startClaude' || message.fingerprint !== undefined) {
             checkAvailable()
             const approved = review
-            if (!approved?.offered.has(message.fingerprint))
-              throw new Error('This action changed. Refresh and review the new command.')
-            const { actions } = await actionCatalog(scope.cwd)
-            action = actions.find((a) => a.fingerprint === message.fingerprint)
-            if (!action) throw new Error('This action changed. Refresh and review the new command.')
+            if (type === 'startClaude') {
+              if (
+                !approved ||
+                message.checkout !== approved.checkout ||
+                Object.keys(message).some(
+                  (key) => !['type', 'name', 'review', 'checkout', 'cols', 'rows'].includes(key),
+                )
+              )
+                throw new Error('Refresh and review the Claude Code checkout again.')
+              interactive = await interactiveLaunch(message)
+              action = { name: 'Claude · ' + message.name, launch: 'Claude Code · ' + message.name }
+            } else {
+              if (!approved?.offered.has(message.fingerprint))
+                throw new Error('This action changed. Refresh and review the new command.')
+              const { actions } = await actionCatalog(scope.cwd)
+              action = actions.find((a) => a.fingerprint === message.fingerprint)
+              if (!action) throw new Error('This action changed. Refresh and review the new command.')
+            }
             if (
               approved !== review ||
               branch !== approved.branch ||
@@ -226,7 +262,13 @@ export class Terminals {
             throw new Error('Close an unused terminal before starting another.')
           // A check can start during the catalog read. Keep this guard and registration synchronous.
           checkAvailable()
-          const pty = this.launch(scope.cwd, action, size)
+          let pty
+          try {
+            pty = this.launch(scope.cwd, action, size, interactive)
+          } catch (error) {
+            if (interactive) throw new Error('Could not start Claude Code. Check your local installation.')
+            throw error
+          }
           const s = new Session(scope, pty, action, changed)
           this.sessions.set(s.id, s)
           attach(s)

@@ -1,5 +1,5 @@
 import { validCheckoutId } from '../../server/files/scope.mjs'
-import { parseLocation } from '../files/location'
+import { locationProblem, parseLocation } from '../files/location'
 import type { Action, Panel, Project } from '../types'
 
 type Catalog = { root?: string; cwd: string; branch: string }
@@ -47,14 +47,8 @@ export async function terminalFile(
   if (!validCheckoutId(list?.checkoutId) || list.branch !== branch)
     throw new Error('The terminal checkout changed. Refresh actions and select the location again.')
 
-  // Never resolve an address to a different path, even if it is the only
-  // match. A capped listing might be hiding a literal filename or prefix.
-  const names = new Set([input, ...candidates.map((c) => c.path)])
-  const matches = list.files.filter(({ path }: { path: string }) => names.has(path))
-  if (list.truncated !== false || matches.length > 1 || (matches.length && matches[0].path !== location.path))
-    throw new Error('This location is ambiguous. Choose the exact file in Files and use Go to line.')
-  if (!matches.length)
-    throw new Error('File unavailable. Check the path and capitalization in this checkout.')
+  const problem = locationProblem(list, input, location.path, candidates)
+  if (problem) throw new Error(problem)
   return {
     kind: 'files',
     worker: worker || undefined,

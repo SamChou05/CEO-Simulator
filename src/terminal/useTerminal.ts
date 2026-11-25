@@ -3,10 +3,19 @@ import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import type { ProjectAction } from '../ProjectActions'
+import { unique } from '../records'
+import { splitTarget, type SplitTarget } from './split'
 import { terminalAddress } from './location'
 
-type Catalog = { actions: ProjectAction[]; warnings: string[]; root?: string; cwd: string; branch: string }
-type Session = {
+type Catalog = {
+  checkout?: string
+  actions: ProjectAction[]
+  warnings: string[]
+  root?: string
+  cwd: string
+  branch: string
+}
+export type Session = {
   id: string
   title: string
   openedAt: number
@@ -46,11 +55,16 @@ function remember(key: string, id: string) {
   }
 }
 
+export type TerminalSource = { initialSession?: string | null; target?: SplitTarget }
+
 export function useTerminal(
   project: string,
   worker: string,
-  initialSession?: string | null,
+  source: TerminalSource | undefined,
+  focused: boolean,
+  pinned: SplitTarget | undefined,
   foreground = true,
+  docked = false,
 ) {
   const host = useRef<HTMLDivElement>(null)
   // A changed checkout remounts Shell. Don't connect to the replacement
@@ -60,6 +74,19 @@ export function useTerminal(
   // Keep the socket and scrollback while covered. Even passive output can
   // make xterm send a query response, and replay must not steal focus.
   const visible = useRef(foreground)
+  const currentPane = useRef(focused)
+  const targetPane = useRef(pinned)
+  const choice = useRef<string | undefined>(undefined)
+  const search = new URLSearchParams({ project, worker }).toString()
+  const key = 'relay.terminal.selection.v1.' + search
+  useLayoutEffect(() => {
+    currentPane.current = focused
+    targetPane.current = pinned
+    if (focused && choice.current !== undefined) remember(key, choice.current)
+    return () => {
+      currentPane.current = false
+    }
+  }, [focused, pinned, key])
   useLayoutEffect(() => {
     visible.current = foreground
     return () => {
@@ -77,9 +104,13 @@ export function useTerminal(
   const send = useRef<Send>(() => {})
   const display = useRef<Terminal | null>(null)
   useEffect(() => {
-    if (startup === 'defer') return
-    const search = new URLSearchParams({ project, worker }).toString()
-    const key = 'relay.terminal.selection.v1.' + search
+    if (!source || startup === 'defer') return
+    // Each socket restores its own confirmed choice. Only the focused pane
+    // updates the single selection restored when Terminal is reopened.
+    function choose(id: string) {
+      choice.current = id
+      if (currentPane.current) remember(key, id)
+    }
     const url = 'ws://' + location.host + '/api/terminal?' + search
     const el = host.current!
     const term = new Terminal({
@@ -109,7 +140,8 @@ export function useTerminal(
       disposed = false,
       retry = 0,
       selected = '',
-      target = startup === 'detached' ? null : initialSession,
+      target = startup === 'detached' && !source.target ? null : source.initialSession,
+      initialTarget = source.target,
       revision = 0,
       selectionRevision = 0,
       replaying = false,
@@ -156,7 +188,16 @@ export function useTerminal(
       })
     })
     term.onData((data) => {
-      if (disposed || !visible.current || coveredWrites || !selected || replaying || readOnly) return
+      if (
+        disposed ||
+        !visible.current ||
+        !currentPane.current ||
+        coveredWrites ||
+        !selected ||
+        replaying ||
+        readOnly
+      )
+        return
       for (let i = 0; i < data.length; i += 16384)
         transmit({ type: 'input', id: selected, data: data.slice(i, i + 16384) })
     })
@@ -172,21 +213,24 @@ export function useTerminal(
       setAttachment(undefined)
       term.options.disableStdin = true
       term.reset()
-      remember(key, '')
+      choose('')
     }
     function connect() {
       let restore = true
       // Reconnection may span a trip to Preview and back.
-      let focusRequested = revision === 0 || el.contains(document.activeElement)
+      let focusRequested =
+        (!docked && revision === 0 && !targetPane.current) || el.contains(document.activeElement)
       let listed: Session[] = []
+      let scope: Catalog | undefined
       requested = undefined
       socket = new WebSocket(url, 'relay.terminal.v1')
       send.current = (packet) => {
-        if (packet.type === 'start' || packet.type === 'attach') {
+        if (packet.type === 'start' || packet.type === 'startClaude' || packet.type === 'attach') {
           focusRequested = true
           // If the acknowledgement is lost, never fall back to the old process.
           requested = typeof packet.id === 'string' ? packet.id : ''
           target = undefined
+          initialTarget = undefined
           if (!requested || requested !== selected) detach()
           else clearLocation()
         } else if (
@@ -198,18 +242,33 @@ export function useTerminal(
         }
         transmit(packet)
       }
-      function restoreSelection(items: Session[]) {
+      function restoreSelection(items: Session[], live: RunningShell[]) {
         // Opening the overview alone preserves the earlier choice.
         if (target === null) return
-        const last = target ?? preference(key)
-        if (last === '') return
+        const last = target ?? choice.current ?? preference(key)
+        if (last === '') {
+          if (targetPane.current) setError('Session unavailable. Return to one pane and choose a tab.')
+          return
+        }
         // A first visit or an explicit overview choice stays detached until confirmed.
-        if (last === undefined || target !== undefined) remember(key, '')
+        if (last === undefined || target !== undefined) choose('')
         target = undefined
         const id = last ?? (items.length === 1 ? items[0].id : undefined)
         if (!id) return
+        const pin = initialTarget ?? targetPane.current
+        if (
+          pin &&
+          (id !== pin.id ||
+            scope?.root !== pin.root ||
+            scope?.cwd !== pin.cwd ||
+            splitTarget(items, live, id, pin.root, pin.cwd)?.openedAt !== pin.openedAt)
+        ) {
+          choose('')
+          setError('This session is no longer available in this checkout.')
+          return
+        }
         if (!items.some((item) => item.id === id)) {
-          remember(key, '')
+          choose('')
           setError('That shell is unavailable. Choose a terminal tab or start a new shell.')
           return
         }
@@ -229,6 +288,7 @@ export function useTerminal(
           case 'catalog':
             clearLocation()
             setError('')
+            scope = message
             setCatalog(message)
             break
           case 'error':
@@ -241,9 +301,17 @@ export function useTerminal(
             listed = message.items
             setSessions(listed)
             setRunning(message.running || [])
-            if (restore && !selected && requested === undefined) restoreSelection(listed)
+            if (restore && !selected && requested === undefined)
+              restoreSelection(listed, message.running || [])
             restore = false
+            const pin = initialTarget ?? targetPane.current
             const current = listed.find((x) => x.id === selected)
+            if (pin && (selected || requested) && unique(listed, pin.id)?.openedAt !== pin.openedAt) {
+              requested = undefined
+              detach()
+              setError('This session is no longer available in this checkout.')
+              break
+            }
             if (previous && (previous.openedAt !== current?.openedAt || current.stopping)) clearLocation()
             if ((selected && !current) || (requested && !listed.some((x) => x.id === requested))) {
               requested = undefined
@@ -255,8 +323,10 @@ export function useTerminal(
           }
           case 'removed':
             if (message.id === selected || message.id === requested) {
+              initialTarget = undefined
               requested = undefined
               detach()
+              if (targetPane.current) setError('Session removed.')
             }
             break
           case 'attached': {
@@ -268,14 +338,15 @@ export function useTerminal(
             setPending(false)
             setError('')
             clearLocation()
+            initialTarget = undefined
             selected = message.id
             target = undefined
-            remember(key, selected)
+            choose(selected)
             readOnly = message.readOnly
             replaying = true
             term.options.disableStdin = true
             const current = ++revision
-            const focus = focusRequested && visible.current
+            const focus = focusRequested && visible.current && currentPane.current
             // xterm parses writes asynchronously. Flush old output before
             // resetting, and suppress terminal query replies during replay.
             term.write('', () => {
@@ -288,16 +359,25 @@ export function useTerminal(
               setAttachment({ id: selected, readOnly: message.readOnly })
               resize()
               transmit({ type: 'resize', id: selected, cols: term.cols, rows: term.rows })
-              if (focus && visible.current) term.focus()
+              // Dock restores and delayed replies must leave a map selection
+              // or a chat draft focused. Only follow an explicit shell action
+              // while the user is still interacting with this terminal.
+              if (
+                focus &&
+                currentPane.current &&
+                visible.current &&
+                (!docked || el.closest('.terminal-dock')?.contains(document.activeElement))
+              )
+                term.focus()
             })
             break
           }
           case 'data':
             if (message.id !== selected) break
-            if (visible.current) term.write(message.data)
+            if (visible.current && currentPane.current) term.write(message.data)
             else {
-              // Parsing can finish after Back. Suppress responses until all
-              // writes queued under the covering panel have drained.
+              // Parsing can finish after Back or a pane switch. Suppress
+              // responses until writes queued while inactive have drained.
               coveredWrites++
               term.write(message.data, () => coveredWrites--)
             }
@@ -327,14 +407,29 @@ export function useTerminal(
       observer.disconnect()
       term.dispose()
       display.current = null
+      choice.current = undefined
+      send.current = () => {}
+      setSessions([])
+      setRunning([])
+      setCatalog(undefined)
+      setAttachment(undefined)
+      setLocationSelection(undefined)
+      setConnected(false)
+      setPending(false)
+      setError('')
     }
-  }, [project, worker, initialSession, startup])
-  const start = (fingerprint?: string) => {
+  }, [key, search, source, startup, docked])
+  const start = (fingerprint?: string, claude?: { name: string; review: string }) => {
     const t = display.current
     if (!connected || !t || pending) return
     setPending(true)
     setError('')
-    send.current({ type: 'start', cols: t.cols, rows: t.rows, fingerprint })
+    const size = { cols: t.cols, rows: t.rows }
+    send.current(
+      claude
+        ? { type: 'startClaude', ...size, ...claude, checkout: catalog?.checkout }
+        : { type: 'start', ...size, fingerprint },
+    )
   }
   const active = attachment?.id ?? ''
   const session = sessions.find((s) => s.id === active)
@@ -348,6 +443,8 @@ export function useTerminal(
     session.stopping === false
   return {
     host,
+    focus: () => display.current?.focus(),
+    writable: attachment?.readOnly === false,
     active,
     session,
     liveDevelopment,
