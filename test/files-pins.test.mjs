@@ -9,7 +9,7 @@ const { outputFiles } = await build({
   bundle: true,
   write: false,
 })
-const { fileScope, relativeFile, restoredFiles } = await import(
+const { fileScope, relativeFile, restoredFiles, restoredLines } = await import(
   'data:text/javascript,' + encodeURIComponent(outputFiles[0].text)
 )
 
@@ -55,6 +55,25 @@ test('file shortcut storage rejects damaged and non-relative paths without rewri
   const many = Array.from({ length: 35 }, (_, i) => 'folder/' + i)
   assert.deepEqual(restoredFiles(JSON.stringify(many), 'pins'), many.slice(0, 8))
   assert.deepEqual(restoredFiles(JSON.stringify(many), 'recent'), many.slice(0, 6))
+})
+
+test('line pins keep literal paths and verified coordinates only', () => {
+  const pin = { path: 'src/file name:9#L4', start: 2, end: 4, hash: 'f'.repeat(64) }
+  const malformed = [
+    null,
+    { ...pin, path: 'private/.env.local' },
+    { ...pin, hash: 'not a digest' },
+    { ...pin, start: 0 },
+    { ...pin, end: 1 },
+    { ...pin, start: 1.5 },
+    { ...pin, end: '4' },
+    { ...pin, end: Number.MAX_SAFE_INTEGER + 1 },
+  ]
+  assert.deepEqual(restoredLines(JSON.stringify([...malformed, { ...pin, text: 'discard' }, pin])), [pin])
+  for (const raw of ['[', 'null', '{}', ' '.repeat(65536) + JSON.stringify([pin])])
+    assert.deepEqual(restoredLines(raw), [])
+  const many = Array.from({ length: 12 }, (_, i) => ({ ...pin, end: i + 4 }))
+  assert.deepEqual(restoredLines(JSON.stringify(many)), many.slice(0, 8))
 })
 
 test('shortcut identity distinguishes branch, checkout location, owner, project and demo', () => {

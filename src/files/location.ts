@@ -52,6 +52,21 @@ export function lineTarget(
 }
 
 export type Lookup = (query: string) => Promise<{ files: { path: string }[]; truncated: boolean }>
+
+// References in a reply or terminal are untrusted. Do not guess between
+// a literal Git name, a line or a column, even when the list was capped.
+export function locationProblem(
+  list: Awaited<ReturnType<Lookup>>,
+  address: string,
+  path: string,
+  candidates: FileLocation[],
+) {
+  const names = new Set([address, ...candidates.map((c) => c.path)])
+  const matches = list.files.filter((file) => names.has(file.path))
+  if (list.truncated !== false || matches.length > 1 || (matches.length && matches[0].path !== path))
+    return 'This location is ambiguous. Choose the exact file in Files and use Go to line.'
+  if (!matches.length) return 'File unavailable. Check the path and capitalization in this checkout.'
+}
 type Resolution = { path: string; location?: FileLocation } | { options: FileLocation[] }
 
 // A filtered listing covers all three possible names, including a literal

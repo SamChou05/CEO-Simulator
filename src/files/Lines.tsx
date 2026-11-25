@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
+import { filesTarget } from './paneFocus'
 
 // Only Go requests include a range. Find and manual edits keep their own focus.
 export type Target = { line: number; from?: number; to?: number; rangeStart?: number }
@@ -51,7 +52,8 @@ export default function Lines({ lines, start, end, cursor, choose, target }: Pro
   useLayoutEffect(() => {
     if (!inView || scrolled.current === target) return
     hit.current?.scrollIntoView({ block: 'nearest', inline: 'center' })
-    destination.current?.focus({ preventScroll: true })
+    if (destination.current && filesTarget(destination.current))
+      destination.current.focus({ preventScroll: true })
     scrolled.current = target
   }, [target, inView])
 
