@@ -3,18 +3,23 @@ import { digest } from '../digest'
 import type { Project } from '../types'
 
 type Group = 'pins' | 'recent'
+export type LinePin = { path: string; start: number; end: number; hash: string }
 export const pinLimit = 8
 const limits = { pins: pinLimit, recent: 6 }
 const memory = new Map<string, string>()
 const listeners = new Set<() => void>()
+
+// A truncated label or detached HEAD can identify different checkouts.
+export function stableFileBranch(branch?: string): branch is string {
+  return !!branch && branch.length < 256 && !/^[0-9a-f]{8}$/.test(branch)
+}
 
 // Persist no checkout locations, branch names, source or previews. The server
 // checkout ID is bound to one process and is still required for every read.
 export function fileScope(p: Project, worker: string, list: { branch: string; checkoutId: string }) {
   const cwd = worker ? p.workers.find((w) => w.id === worker)?.cwd : p.cwd
   const branch = list.branch
-  // A truncated label or detached HEAD can identify different checkouts.
-  const ambiguous = !branch || branch.length >= 256 || /^[0-9a-f]{8}$/.test(branch) || (!p.demo && !cwd)
+  const ambiguous = !stableFileBranch(branch) || (!p.demo && !cwd)
   return JSON.stringify([p.id, !!p.demo, p.cwd, worker, cwd, branch, ambiguous ? list.checkoutId : null])
 }
 
@@ -68,7 +73,39 @@ export function restoredFiles(raw: string, group: Group): string[] {
   return []
 }
 
-function subscribe(refresh: () => void) {
+export function sameRange(a: LinePin, b: Omit<LinePin, 'hash'>) {
+  return a.path === b.path && a.start === b.start && a.end === b.end
+}
+
+export function restoredLines(raw: string): LinePin[] {
+  if (!raw || raw.length > 65536) return []
+  try {
+    const items = JSON.parse(raw)
+    if (!Array.isArray(items)) return []
+    const pins: LinePin[] = []
+    for (const item of items) {
+      if (!item || !relativeFile(item.path)) continue
+      const { path, start, end, hash } = item
+      if (
+        !Number.isSafeInteger(start) ||
+        !Number.isSafeInteger(end) ||
+        start < 1 ||
+        end < start ||
+        typeof hash !== 'string' ||
+        !/^[a-f0-9]{64}$/.test(hash) ||
+        pins.some((pin) => sameRange(pin, item))
+      )
+        continue
+      pins.push({ path, start, end, hash })
+      if (pins.length === pinLimit) break
+    }
+    return pins
+  } catch {
+    return []
+  }
+}
+
+export function subscribeShortcuts(refresh: () => void) {
   listeners.add(refresh)
   window.addEventListener('storage', refresh)
   return () => {
@@ -77,9 +114,9 @@ function subscribe(refresh: () => void) {
   }
 }
 
-function usePaths(group: Group, scope?: string) {
+function storageFor(group: Group | 'lines', scope?: string) {
   const key = scope && 'relay:files:' + group + ':v1:' + scope
-  const storage = () => (group === 'pins' ? localStorage : sessionStorage)
+  const storage = () => (group === 'recent' ? sessionStorage : localStorage)
   function read() {
     if (!key) return ''
     if (memory.has(key)) return memory.get(key)!
@@ -89,17 +126,9 @@ function usePaths(group: Group, scope?: string) {
       return ''
     }
   }
-  const raw = useSyncExternalStore(subscribe, read)
-  const paths = useMemo(() => restoredFiles(raw, group), [raw, group])
-  function change(path: string, add: boolean) {
-    if (!key || !relativeFile(path)) return
-    const current = restoredFiles(read(), group)
-    const next = current.filter((p) => p !== path)
-    if (add) {
-      if (group === 'pins' && next.length >= pinLimit) return
-      next.unshift(path)
-    }
-    const value = next.length ? JSON.stringify(next.slice(0, limits[group])) : ''
+  function save(items: string[] | LinePin[]) {
+    if (!key) return
+    const value = items.length ? JSON.stringify(items) : ''
     try {
       // After a failed write don't overwrite newer edits made in another tab.
       if (memory.has(key)) memory.set(key, value)
@@ -112,7 +141,43 @@ function usePaths(group: Group, scope?: string) {
     }
     listeners.forEach((refresh) => refresh())
   }
-  return { paths, change, temporary: !!key && memory.has(key) }
+  return { read, save, temporary: !!key && memory.has(key) }
+}
+
+export function readPins(scope: string) {
+  return {
+    paths: restoredFiles(storageFor('pins', scope).read(), 'pins'),
+    lines: restoredLines(storageFor('lines', scope).read()),
+  }
+}
+
+function usePaths(group: Group, scope?: string) {
+  const { read, save, temporary } = storageFor(group, scope)
+  const raw = useSyncExternalStore(subscribeShortcuts, read)
+  const paths = useMemo(() => restoredFiles(raw, group), [raw, group])
+  function change(path: string, add: boolean) {
+    if (!scope || !relativeFile(path)) return
+    const next = restoredFiles(read(), group).filter((p) => p !== path)
+    if (add) {
+      if (group === 'pins' && next.length >= pinLimit) return
+      next.unshift(path)
+    }
+    save(next.slice(0, limits[group]))
+  }
+  return { paths, change, temporary }
+}
+
+function useLines(scope?: string) {
+  const { read, save, temporary } = storageFor('lines', scope)
+  const raw = useSyncExternalStore(subscribeShortcuts, read)
+  const items = useMemo(() => restoredLines(raw), [raw])
+  function change(item: LinePin, add: boolean) {
+    const current = restoredLines(read())
+    if (add) {
+      if (current.length < pinLimit && !current.some((pin) => sameRange(pin, item))) save([item, ...current])
+    } else save(current.filter((pin) => !sameRange(pin, item) || pin.hash !== item.hash))
+  }
+  return { items, change, temporary }
 }
 
 export function useFileShortcuts(p: Project, worker: string, list?: { branch: string; checkoutId: string }) {
@@ -135,5 +200,6 @@ export function useFileShortcuts(p: Project, worker: string, list?: { branch: st
   const key = scope && identity?.scope === scope && identity.fallback === fallback ? identity.key : undefined
   const pins = usePaths('pins', key)
   const recent = usePaths('recent', key)
-  return { ready: !!key, pins, recent }
+  const lines = useLines(key)
+  return { ready: !!key, pins, recent, lines }
 }

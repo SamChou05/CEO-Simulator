@@ -1,0 +1,143 @@
+.file-tabs {
+  display: flex;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: thin;
+  flex: none;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+}
+.file-tabs > div {
+  flex: none;
+  display: flex;
+  align-items: center;
+  border-right: 1px solid var(--line);
+  color: var(--secondary);
+}
+.file-tabs > [data-current='true'] {
+  color: var(--active);
+  background: var(--surface);
+  box-shadow: inset 0 -2px currentColor;
+}
+.file-tabs button {
+  display: grid;
+  place-items: center;
+  color: inherit;
+  padding: 0 8px;
+  min-height: 32px;
+  outline-offset: -3px;
+}
+.file-tabs button:first-child {
+  padding: 0 2px 0 12px;
+  font-size: 12px;
+  font-weight: 530;
+}
+.file-tabs bdi {
+  display: block;
+  max-width: min(204px, 52cqw);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.file-tabs button:is(:hover, :focus-visible) {
+  background: var(--tint);
+  color: var(--active);
+}
+.files-head {
+  position: relative;
+}
+.file-tab-picker .icon-btn[aria-expanded='true'],
+.file-tab-menu button:is(:hover, :focus-visible) {
+  background: var(--tint);
+  color: var(--active);
+}
+.file-tab-picker .icon-btn span {
+  display: none;
+}
+@container project-files (min-width: 580px) {
+  .file-tab-picker .icon-btn {
+    width: auto;
+    padding-inline: 7px;
+    gap: 5px;
+    font-size: 12px;
+  }
+  .file-tab-picker .icon-btn span {
+    display: inline;
+  }
+}
+@container project-files (max-width: 400px) {
+  .files-view .files-head:has(.file-tab-picker) select {
+    min-width: 0;
+    width: 27%;
+  }
+  .files-head:has(.file-tab-picker) .files-heading h2 {
+    font-size: 13px;
+    text-overflow: ellipsis;
+    overflow: hidden;
+  }
+}
+.file-tab-menu {
+  position: absolute;
+  z-index: 6;
+  right: 10px;
+  top: calc(100% + 4px);
+  width: min(318px, 100cqw - 20px);
+  max-height: min(364px, 58dvh);
+  padding: 5px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding: 5px;
+  border-radius: 12px;
+  border: 1px solid var(--control);
+  box-shadow: var(--popup);
+  color: var(--ink);
+  background: var(--surface);
+}
+.file-tab-menu > div {
+  padding: 7px 10px 4px;
+  color: var(--secondary);
+  font-size: 11px;
+  font-weight: 600;
+}
+.file-tab-menu button {
+  display: flex;
+  width: 100%;
+  min-height: 34px;
+  align-items: center;
+  text-align: start;
+  padding: 7px 10px;
+  gap: 8px;
+  border-radius: 7px;
+}
+.file-tab-menu button[aria-current='true'] {
+  color: var(--active);
+  font-weight: 610;
+}
+.file-tab-menu button span {
+  flex: 1;
+  min-width: 0;
+}
+.file-tab-menu bdi {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.file-tab-menu small {
+  font-size: 11px;
+  color: var(--muted);
+}
+.file-tab-menu button + div {
+  margin-top: 5px;
+  border-top: 1px solid var(--line);
+}
+.file-tab-menu .file-tab-close {
+  position: relative;
+  margin-top: 9px;
+}
+.file-tab-close::before {
+  content: '';
+  position: absolute;
+  inset: -5px 0 auto;
+  border-top: 1px solid var(--line);
+}

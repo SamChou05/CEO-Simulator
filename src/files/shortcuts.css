@@ -11,10 +11,53 @@
   font-weight: 600;
 }
 .files-quick {
+  display: flex;
+  flex-direction: column;
   max-height: 34%;
+  min-height: 0;
+  margin-inline: 8px;
+}
+.files-quick-list {
   overflow: auto;
   overscroll-behavior: contain;
-  margin-inline: 8px;
+}
+.files-quick[data-grouped='true'] {
+  max-height: 42%;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 4px;
+}
+.files-quick[data-grouped='true'] h3 {
+  display: none;
+}
+.files-quick[data-grouped='true'] section {
+  border-bottom: none;
+  margin-bottom: 0;
+}
+.files-shortcut-groups,
+.files-shortcut-groups button {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.files-shortcut-groups {
+  flex: none;
+  margin-bottom: 3px;
+}
+.files-shortcut-groups button {
+  flex: 1;
+  justify-content: center;
+  padding: 8px 3px;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--secondary);
+  border-radius: 7px;
+}
+.files-shortcut-groups button:hover {
+  background: var(--hover);
+}
+.files-shortcut-groups button[aria-pressed='true'] {
+  background: var(--tint);
+  color: var(--active);
 }
 .files-quick section {
   border-bottom: 1px solid var(--line);
@@ -60,6 +103,20 @@
 .files-quick .files-jump small {
   max-width: 43%;
 }
+.files-quick .files-jump .files-pinned-range > * {
+  display: block;
+  max-width: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.files-quick .files-jump small:has(bdi) {
+  direction: rtl;
+  text-align: left;
+}
+.files-quick .files-pinned-range + small {
+  flex: none;
+  margin-left: auto;
+}
 .files-quick .files-jump:enabled:hover {
   background: var(--hover);
 }
@@ -74,7 +131,7 @@
   width: 27px;
   height: 27px;
 }
-@media (max-width: 740px) {
+@container project-files (max-width: 740px) {
   .files-quick .files-jump,
   .files-quick .icon-btn,
   .files-view .files-pin {
