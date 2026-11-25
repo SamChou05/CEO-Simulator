@@ -1,3 +1,8 @@
+import { deskAssistant } from './desk-assistant.mjs'
+import { readDesks, writeDesk, deskRevision } from './desk-store.mjs'
+import { componentApi, testComponentApi } from './component-api.mjs'
+import { componentAction, componentOrigin } from './component-actions.mjs'
+import { workspaceDesigner, InvalidDesignOutput } from './workspace-design.mjs'
 import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -5,27 +10,52 @@ import { join } from 'node:path'
 import { Store } from './store.mjs'
 import { Codex } from './codex.mjs'
 import { configuredAccounts } from './accounts/config.mjs'
+import { configuredGemini } from './providers/antigravity/profiles.mjs'
+import { configuredAntigravity } from './providers/antigravity/review.mjs'
+import { claudeProfiles } from './providers/claude/interactive.mjs'
+import { configuredClaudeAccounts } from './providers/claude/config.mjs'
 import { Coordinator } from './coordinator.mjs'
 import { createEventStream, snapshotCursor } from './events.mjs'
 import { mountTerminals } from './terminal/socket.mjs'
+import { startPhone } from './phone/index.mjs'
 
 const port = Number(process.env.PORT || 4321)
+const phonePort = process.env.RELAY_PHONE_PORT
+const phoneTailscale = process.env.RELAY_PHONE_TAILSCALE
+delete process.env.RELAY_PHONE_PORT
+delete process.env.RELAY_PHONE_TAILSCALE
 const accounts = configuredAccounts()
+const antigravity = configuredAntigravity(process.env.RELAY_ANTIGRAVITY, accounts)
+delete process.env.RELAY_ANTIGRAVITY
+const reserved = antigravity
+  ? [...accounts, { home: antigravity.home, name: antigravity.accountId }]
+  : accounts
+const gemini = configuredGemini(reserved)
+delete process.env.RELAY_GEMINI_ACCOUNTS
+const textAccounts = configuredClaudeAccounts([
+  ...reserved,
+  ...gemini.map(({ home, accountId }) => ({ home, name: accountId })),
+])
 // This is startup configuration for Relay alone. Don't pass the list of
 // private home paths to Git, package scripts or any other child process.
 delete process.env.RELAY_CODEX_ACCOUNTS
+delete process.env.RELAY_CLAUDE_ACCOUNTS
 async function createClient() {
-  if (!accounts.length) return new Codex()
+  if (!accounts.length && !textAccounts.length) return new Codex()
   const { CodexPool } = await import('./accounts/pool.mjs')
   return new CodexPool([
     { id: 'default', name: 'Default', client: new Codex({ pinDefault: true }) },
     ...accounts.map(({ id, name, home }) => ({ id, name, client: new Codex({ home }) })),
+    ...textAccounts,
   ])
 }
 const codex = await createClient()
 let workspace, store, vite
 const cursor = snapshotCursor()
-const events = createEventStream(() => workspace.snapshot(), cursor)
+// Broadcast only an invalidation cursor. Documents never enter coding
+// snapshots, provider context, the phone API or generated component inputs.
+const desktopSnapshot = () => ({ ...workspace.snapshot(), deskRevision: deskRevision(store.db) })
+const events = createEventStream(desktopSnapshot, cursor)
 
 function json(res, status, data) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
@@ -36,23 +66,90 @@ async function api(req, res, path) {
   if (req.method === 'GET') {
     if (path === '/api/terminal-count') return json(res, 200, { active: terminals.count() })
     if (path === '/api/cwd') return json(res, 200, { cwd: process.cwd() })
+    if (path === '/api/desks') return json(res, 200, readDesks(store.db))
     if (path === '/api/state') {
       res.setHeader('X-Relay-Snapshot', cursor())
-      return json(res, 200, workspace.snapshot())
+      return json(res, 200, desktopSnapshot())
     }
     if (path === '/api/events') return events.subscribe(res)
   }
-  if (path === '/api/action' && req.method === 'POST') {
+  const claude = path === '/api/claude-profiles'
+  const desks = path === '/api/desks' || path === '/api/desks/assist'
+  const designing = path === '/api/workspace-design'
+  const generated = path === '/api/component-api' || path === '/api/component-api/test'
+  const component = path === '/api/component-action' || path === '/api/component-origin'
+  if (
+    (path === '/api/action' || claude || designing || generated || component || desks) &&
+    req.method === 'POST'
+  ) {
     if (req.headers['content-type']?.split(';')[0] !== 'application/json')
       return json(res, 415, { error: 'Expected JSON' })
     const chunks = []
     let length = 0
     for await (const chunk of req) {
       length += chunk.length
+      if (claude && length > 1024) return json(res, 413, { error: 'Profile request too large.' })
+      if (desks && length > 448 * 1024) return json(res, 413, { error: 'Workspace request too large.' })
+      if (generated && length > 256 * 1024) return json(res, 413, { error: 'API definition too large.' })
+      if (component && length > 48 * 1024) return json(res, 413, { error: 'Component request too large.' })
+      if (designing && length > 1600 * 1024) return json(res, 413, { error: 'Design request too large.' })
       if (length > 2 * 1024 * 1024) return json(res, 413, { error: 'The request exceeds 2 MB.' })
       chunks.push(chunk)
     }
     const body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    if (claude) {
+      const controller = new AbortController()
+      res.once('close', () => controller.abort())
+      return json(res, 200, await claudeProfiles(body, controller.signal))
+    }
+    if (path === '/api/desks') {
+      try {
+        const result = writeDesk(store.db, body)
+        events.publish()
+        return json(res, 200, { result })
+      } catch (error) {
+        if (error.status === 409 || error.status === 400)
+          return json(res, error.status, { error: error.message })
+        return json(res, 500, { error: 'Workspace storage unavailable. Retry your save.' })
+      }
+    }
+    if (path === '/api/desks/assist') {
+      const controller = new AbortController()
+      res.once('close', () => controller.abort())
+      return json(res, 200, { result: await askDesk(body, controller.signal) })
+    }
+    if (generated) {
+      const controller = new AbortController()
+      res.once('close', () => controller.abort())
+      const result =
+        path === '/api/component-api/test'
+          ? await testComponentApi(body, controller.signal)
+          : await componentApi(workspace, body, controller.signal)
+      return json(res, 200, { result })
+    }
+    if (path === '/api/component-origin') {
+      if (!body || typeof body.project !== 'string' || Object.keys(body).length !== 1)
+        return json(res, 400, { error: 'Expected a project ID.' })
+      const repo = await componentOrigin(workspace, body.project)
+      return json(res, 200, { repo })
+    }
+    if (component) {
+      const result = await componentAction(workspace, body)
+      return json(res, 200, { result })
+    }
+    if (designing) {
+      const controller = new AbortController()
+      res.once('close', () => controller.abort())
+      let design
+      try {
+        design = await generateDesign(body, controller.signal)
+      } catch (error) {
+        if (error instanceof InvalidDesignOutput)
+          return json(res, 422, { error: error.message, repairable: true })
+        throw error
+      }
+      return json(res, 200, body.review === true ? { review: design } : { design })
+    }
     const result = await workspace.action(body)
     return json(res, 200, { result: result ?? null })
   }
@@ -108,15 +205,25 @@ if (process.argv.includes('--dev')) {
 const mask = process.umask(0o077)
 store = new Store(process.env.RELAY_DB || join(homedir(), '.relay', 'workspace.sqlite'))
 process.umask(mask)
-workspace = new Coordinator(store, codex, events.publish, { terminalBusy: (cwd) => terminals.busy(cwd) })
+workspace = new Coordinator(store, codex, events.publish, {
+  antigravity,
+  subagents: { gemini, claude: textAccounts },
+  terminalBusy: (cwd) => terminals.busy(cwd),
+})
+const askDesk = deskAssistant(workspace)
+const generateDesign = workspaceDesigner(workspace)
 const terminals = mountTerminals(
   server,
   port,
   () => workspace.projects,
   (cwd) => workspace.checks.busy(cwd),
 )
+let phone
 server.listen(port, '127.0.0.1', () => {
   console.log('Relay available at http://127.0.0.1:' + port)
+  workspace.ci.start()
+  if (gemini.length) void workspace.subagents.refresh()
+  phone = startPhone(workspace, phonePort, port, phoneTailscale)
   codex
     .connect()
     .catch((err) =>
@@ -127,10 +234,12 @@ server.listen(port, '127.0.0.1', () => {
     )
 })
 async function close() {
+  workspace.ci.close()
+  phone?.close()
   server.close()
   events.close()
   terminals.close()
-  await workspace.checks.close()
+  await Promise.all([workspace.checks.close(), workspace.antigravity.close(), workspace.subagents.close()])
   codex.close()
   store.close()
   process.exit(0)

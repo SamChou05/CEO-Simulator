@@ -5,7 +5,10 @@ import { ArrowUpRight } from 'lucide-react'
 import { uniqueById } from './records'
 import type { Project, Snapshot, Worker } from './types'
 
-export function connectionState(profile: Pick<Snapshot, 'online' | 'signedIn' | 'accountChanged'>) {
+export function connectionState(
+  profile: Pick<Snapshot, 'online' | 'signedIn' | 'accountChanged' | 'defaultHomeChanged'>,
+) {
+  if (profile.accountChanged && profile.defaultHomeChanged) return 'Default home changed'
   if (profile.accountChanged === true) return 'Sign-in changed'
   if (profile.online === false) return 'Offline'
   if (profile.online !== true) return 'Unknown'
@@ -13,10 +16,14 @@ export function connectionState(profile: Pick<Snapshot, 'online' | 'signedIn' | 
   return profile.signedIn === true ? 'Online' : 'Unknown'
 }
 
-export const reviewHelp =
-  'Relay restarted with a sign-in change on hold. Reconnecting alone won’t release it.'
+export function reviewHelp(profile: Pick<Snapshot, 'defaultHomeChanged'>) {
+  return profile.defaultHomeChanged
+    ? 'Restore the original CODEX_HOME and restart Relay. If you moved the same ChatGPT account, review its sign-in below.'
+    : 'Relay restarted with a sign-in change on hold. Reconnecting alone won’t release it.'
+}
 
 const recovery = {
+  'Default home changed': 'Restore the original CODEX_HOME and restart Relay.',
   'Sign-in changed': loginChange.help,
   Offline:
     'Check that Relay can access the Codex CLI and the original Codex home, then retry the connection.',
@@ -103,7 +110,11 @@ function affectedProfiles(snapshot: Snapshot) {
   for (const [index, profile] of roster.entries()) {
     const { id, name, loginReview } = profile
     if (profile.accountChanged !== true || loginReview === undefined) continue
-    const group: Group = groups.get(id) ?? { name, state: 'Sign-in changed', projects: new Map() }
+    const group: Group = groups.get(id) ?? {
+      name,
+      state: profile.defaultHomeChanged ? 'Default home changed' : 'Sign-in changed',
+      projects: new Map(),
+    }
     groups.set(id, group)
     group.review = null
     if (
@@ -144,6 +155,7 @@ function affectedProfiles(snapshot: Snapshot) {
       scope: JSON.stringify([
         !!snapshot.accounts,
         !!snapshot.loginReviewError,
+        !!profile.defaultHomeChanged,
         id,
         name,
         loginReview,
@@ -250,6 +262,12 @@ export function ConnectionRecovery({
           <strong>
             <bdi>{name}</bdi> · {state}
           </strong>
+          {state === 'Default home changed' && review && (
+            <p>
+              Confirming will use the new folder for all Default agents. For a different account or an API
+              key, restore the original Codex home and restart Relay.
+            </p>
+          )}
           {review === undefined ? (
             <p>{recovery[state]}</p>
           ) : !review ? (

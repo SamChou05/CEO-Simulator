@@ -3,6 +3,8 @@ import { digest } from './digest'
 
 const callerKeys = new Set([
   'message',
+  'completionRule',
+  'createCompletionRules',
   'sendUpdate',
   'shareNote',
   'task',
@@ -14,15 +16,28 @@ const callerKeys = new Set([
 ])
 
 export async function request(type: string, project: string, data: Record<string, unknown> = {}) {
+  // A slash command stays in its original chat until delivery is confirmed.
+  // Reopening it after a lost reply must address the same receipt. A fresh
+  // draft or any change to the reviewed payload starts a separate request.
+  if (type === 'message' && typeof data.commandKey === 'string') {
+    const { commandKey, ...fields } = data
+    const key = 'message-' + (await digest(JSON.stringify([project, type, commandKey, fields])))
+    data = { ...fields, key }
+  }
   // All task, owner and guidance versions belong to the reviewed selection.
   // A manual retry after a lost reply can recover just that receipt, even
   // after a reload. Changing the selection creates a different request.
   const group = type === 'confirmMoveBriefs'
-  const key = group
-    ? 'guidance-' + (await digest(JSON.stringify([project, type, data])))
-    : callerKeys.has(type) && typeof data.key === 'string'
-      ? data.key
-      : crypto.randomUUID()
+  // The server version already identifies this project, receipt and queue.
+  // Retrying the same review after a lost response cannot create a second turn.
+  const key =
+    type === 'deliverSeparately' && typeof data.expectedVersion === 'string'
+      ? 'separate-' + data.expectedVersion
+      : group
+        ? 'guidance-' + (await digest(JSON.stringify([project, type, data])))
+        : callerKeys.has(type) && typeof data.key === 'string'
+          ? data.key
+          : crypto.randomUUID()
   const action = { ...data, type, project, key }
   const reviewed = type === 'resolveGroup' && Array.isArray(data.expectedAnswerVersions)
   let json
@@ -47,6 +62,17 @@ export async function request(type: string, project: string, data: Record<string
       rows.some((row, i) => !row?.task || ids[i] !== row.task)
     )
       throw new Error('The confirmation receipt does not match the selected assignments.')
+  }
+  if (type === 'createCompletionRules') {
+    const ids = json?.result
+    if (
+      !Array.isArray(data.rules) ||
+      !Array.isArray(ids) ||
+      ids.length !== data.rules.length ||
+      new Set(ids).size !== ids.length ||
+      ids.some((id) => typeof id !== 'string' || !id.trim())
+    )
+      throw new Error('The saved rule receipt does not match the reviewed connections.')
   }
   return json.result
 }
