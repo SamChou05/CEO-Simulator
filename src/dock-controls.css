@@ -1,0 +1,113 @@
+.dock-controls,
+.dock-actions,
+.dock-grip {
+  display: flex;
+  flex: none;
+  align-items: center;
+  color: var(--secondary);
+}
+.dock-controls {
+  gap: 6px;
+  min-width: 0;
+  padding: 3px 10px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+.dock-grip {
+  align-self: stretch;
+  gap: 5px;
+  padding: 2px 5px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 550;
+}
+.dock-grip[tabindex],
+.dock-resize {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.dock-grip[tabindex]:active {
+  cursor: grabbing;
+}
+.dock-grip:focus-visible,
+.dock-actions button:focus-visible,
+.dock-resize:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.dock-actions {
+  gap: 2px;
+  margin-left: auto;
+}
+.dock-actions button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 26px;
+  border-radius: 6px;
+}
+.dock-actions button:is(:hover, :focus-visible),
+.dock-grip[tabindex]:is(:hover, :focus-visible, :active) {
+  background: var(--tint);
+  color: var(--active);
+}
+.dock-actions button[aria-pressed='true'] {
+  background: var(--tint);
+  color: var(--active);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 20%, transparent);
+}
+.pins-bar[data-floating='true'],
+.app > .files-docked > .modal:has(.files-bar[data-floating='true']) {
+  position: fixed;
+  z-index: 8;
+  border: 1px solid var(--control);
+  border-radius: 12px;
+  box-shadow:
+    0 10px 32px #11163221,
+    0 2px 6px #11163210;
+}
+.pins-bar[data-floating='true']:focus-within,
+.app > .files-docked > .modal:has(.files-bar[data-floating='true']):focus-within {
+  z-index: 9;
+}
+.dock-preview {
+  position: fixed;
+  z-index: 10;
+  display: grid;
+  place-items: center;
+  border: 2px solid var(--accent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  pointer-events: none;
+}
+.dock-preview span {
+  color: var(--active);
+  background: var(--tint);
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 7px;
+  padding: 5px 10px;
+  box-shadow: 0 2px 6px #11163218;
+}
+.dock-resize {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 13px;
+  height: 100%;
+  cursor: ew-resize;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+}
+.dock-resize::after {
+  content: '';
+  height: 15px;
+  width: 3px;
+  border-radius: 4px;
+  background: var(--control);
+}
+.dock-resize:is(:hover, :focus-visible, :active)::after {
+  background: var(--accent);
+}

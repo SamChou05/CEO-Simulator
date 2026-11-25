@@ -1,0 +1,156 @@
+.shade > .modal:has(> .tool-dock) {
+  position: relative;
+  overflow: hidden;
+}
+.shade > .modal:has(> .tool-dock:not([data-mode='float'])) {
+  height: 100%;
+  width: 100%;
+  max-height: none;
+  border-radius: 0;
+}
+.shade > .modal:has(> .tool-dock[data-mode='left']) {
+  margin-right: auto;
+  padding-right: 9px;
+}
+.shade > .modal:has(> .tool-dock[data-mode='right']) {
+  margin-left: auto;
+  padding-left: 9px;
+}
+
+.tool-dock {
+  flex: none;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  color: var(--secondary);
+  background: var(--subtle);
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  font-weight: 520;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+.modal > .back:has(+ .tool-dock) {
+  position: absolute;
+  top: 0;
+  width: 78px;
+  height: 39px;
+  padding: 0 13px;
+  border-bottom: 0;
+  color: var(--text);
+}
+.modal > .back + .tool-dock {
+  padding-left: 84px;
+}
+.tool-dock > span,
+.tool-dock-grip {
+  flex: 1;
+  min-width: 0;
+  padding-left: 5px;
+}
+.tool-dock-grip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  cursor: grab;
+  border-radius: 5px;
+  touch-action: none;
+}
+.tool-dock-grip:hover {
+  color: var(--ink);
+}
+.tool-dock-grip:active {
+  cursor: grabbing;
+}
+.tool-dock button {
+  display: grid;
+  place-items: center;
+  height: 29px;
+  width: 31px;
+  border-radius: 6px;
+}
+.tool-dock button:hover {
+  color: var(--ink);
+  background: var(--hover);
+}
+.tool-dock button[aria-pressed='true'] {
+  color: var(--active);
+  background: var(--tint);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 20%, transparent);
+}
+.tool-dock :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 0;
+}
+
+.tool-dock-divider {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: 9px;
+  display: grid;
+  place-items: center;
+  background: var(--subtle);
+  border-left: 1px solid var(--line);
+  cursor: col-resize;
+  touch-action: none;
+}
+.tool-dock[data-mode='right'] .tool-dock-divider {
+  left: 0;
+  right: auto;
+  border: 0;
+  border-right: 1px solid var(--line);
+}
+.tool-dock-divider::before {
+  content: '';
+  width: 3px;
+  height: 44px;
+  border-radius: 3px;
+  background: var(--control);
+}
+.tool-dock-divider:is(:hover, :focus-visible, :active)::before {
+  background: var(--accent);
+}
+.tool-dock .tool-dock-divider:focus-visible {
+  outline-offset: -2px;
+}
+
+.tool-dock:not([data-mode='float']) ~ :is(.usage, .relay-teams) {
+  flex: 1;
+  max-height: none;
+}
+.tool-dock:not([data-mode='float']) ~ .usage .usage-body {
+  flex: 1;
+}
+/* Usage normally stacks columns based on viewport width. A narrow side
+   panel on a wide screen needs the same reading order and one scrollbar. */
+.tool-dock ~ .usage {
+  container: tool-usage / inline-size;
+}
+@container tool-usage (max-width: 795px) {
+  .usage .usage-body {
+    display: flex;
+    flex-direction: column;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  .usage :is(.usage-monitor, .usage-limits) {
+    flex: none;
+    overflow: visible;
+    padding: 16px;
+  }
+  .usage .usage-limits {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+}
+/* Leave room for all three roles and the connection selector on short phones. */
+@media (max-height: 620px) and (max-width: 600px) {
+  .panel-teams > .modal:has(.rt-trio) > .tool-dock[data-mode='float'] {
+    display: none;
+  }
+}
