@@ -1,0 +1,153 @@
+.relay-teams .rt-no-links {
+  padding-top: 10px;
+}
+.relay-teams .rt-flow {
+  margin-top: 6px;
+  border-radius: 10px;
+  border: 1px solid var(--rd-line);
+  background: var(--subtle);
+  container: team-flow / inline-size;
+}
+.relay-teams .rt-flow-toggle {
+  padding: 8px 12px;
+  width: 100%;
+  color: var(--active);
+  font-size: 12px;
+  font-weight: 580;
+}
+.relay-teams .rt-flow-toggle:hover {
+  background: var(--hover);
+}
+.rt-flow-toggle > svg:last-child {
+  margin-left: auto;
+}
+.rt-flow-toggle[aria-expanded='true'] > svg:last-child,
+.rt-flow-notice [aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+.rt-flow-notice {
+  padding-top: 7px;
+}
+.rt-flow-notice > span {
+  flex-basis: 240px;
+}
+.rt-flow-notice button {
+  min-height: 26px;
+}
+.rt-flow-body {
+  padding: 2px 12px 10px;
+  max-width: 570px;
+  margin-inline: auto;
+}
+.rt-flow-labels,
+.rt-flow-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(36px, 22cqw, 136px) minmax(0, 1fr);
+  align-items: center;
+}
+.rt-flow-labels {
+  color: var(--rd-muted);
+  font-size: 11px;
+  font-weight: 550;
+  text-align: center;
+  margin-bottom: 4px;
+}
+.rt-flow-labels svg {
+  justify-self: center;
+}
+.rt-flow-grid > div {
+  display: flex;
+  gap: 8px;
+  flex-direction: column;
+}
+.rt-flow-grid > svg {
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: var(--rd-accent);
+  stroke-width: 1.5px;
+  stroke-dasharray: 4 3;
+}
+.rt-flow-grid path {
+  vector-effect: non-scaling-stroke;
+}
+.rt-flow-target {
+  position: relative;
+}
+.rt-flow-target > svg {
+  position: absolute;
+  top: 11px;
+  right: calc(100% - 2px);
+  color: var(--rd-accent);
+}
+.relay-teams .rt-flow-person {
+  background: var(--surface);
+  border: 1px solid var(--control);
+  display: flex;
+  align-items: center;
+  justify-content: start;
+  gap: 7px;
+  width: 100%;
+  padding: 0 10px;
+  border-radius: 9px;
+  font-size: 12px;
+  font-weight: 560;
+  height: 36px;
+  min-width: 0;
+}
+.rt-flow-person canvas {
+  flex-shrink: 0;
+}
+.rt-flow-person :is(small, svg) {
+  margin-left: auto;
+  color: var(--rd-muted);
+}
+.relay-teams .rt-flow-person.rt-flow-linked,
+.relay-teams button.rt-flow-person:enabled:hover {
+  border-color: color-mix(in srgb, var(--rd-accent) 55%, var(--rd-line));
+}
+.relay-teams .rt-flow-person[aria-pressed='true'] {
+  color: var(--active);
+  background: var(--tint);
+  box-shadow: inset 0 0 0 1px var(--rd-accent);
+}
+.rt-flow-pager {
+  justify-content: flex-end;
+}
+.rt-flow-step {
+  padding-top: 6px;
+  min-height: 33px;
+}
+.rt-flow-step > span {
+  flex-basis: 142px;
+}
+.rt-flow-choose {
+  margin: 6px 0;
+}
+.relay-teams .rt-flow-choose select {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  padding: 5px;
+}
+.rt-rules [data-recipient]:focus {
+  outline: 2px solid var(--rd-accent);
+  outline-offset: 2px;
+}
+@container team-flow (max-width: 380px) {
+  .rt-flow-body {
+    padding-inline: 8px;
+  }
+  .rt-flow-labels,
+  .rt-flow-grid {
+    grid-template-columns: minmax(0, 1fr) 36px minmax(0, 1fr);
+  }
+  .relay-teams .rt-flow-person {
+    padding-inline: 5px;
+    gap: 4px;
+  }
+  .rt-flow-person canvas {
+    max-width: 18px;
+    object-fit: contain;
+  }
+}
