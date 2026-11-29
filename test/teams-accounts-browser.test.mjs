@@ -25,7 +25,7 @@ test('a mixed-account team waits for the selected connection and resumes without
         import './src/themes.css'
         const root = createRoot(document.querySelector('.modal'))
         const primary = { id:'default', name:'Default', provider:'codex', online:true, signedIn:true,
-          models:[{ id:'standard', name:'Standard' }], defaultModel:'standard' }
+          models:[{ id:'standard', name:'Standard', efforts:['medium'],defaultEffort:'medium' }], defaultModel:'standard' }
         let workers = [], online = true
         window.calls = []
         function render() {
@@ -33,7 +33,9 @@ test('a mixed-account team waits for the selected connection and resumes without
             models:online ? [{ id:'studio', name:'Studio', efforts:['xhigh'] },
               { id:'work-only', name:'Work only', efforts:['medium','high','xhigh'] }] : [],
             defaultModel:online ? 'studio' : undefined }
-          const p = { id:'p', name:'Garden', workers, effortPolicy:window.policy }
+          const p = { id:'p', name:'Garden', workers, effortPolicy:window.policy, tasks:[], messages:[],issues:[],
+            accountRecommendations:{revision:1,order:[{id:'work',name:'Work'},{id:'default',name:'Default'}],
+              rolePreferences:{worker:'work'}} }
           const snapshot = { ...primary, accounts:[primary, work], projects:[p] }
           root.render(<Teams p={p} panel={{kind:'teams'}} snapshot={snapshot} act={act}/>)
         }
@@ -89,6 +91,12 @@ test('a mixed-account team waits for the selected connection and resumes without
   const original = await template()
   assert.equal(JSON.parse(original).preset.name, 'Feature squad')
   await button('Preview').click()
+  const echo = page.locator('.rt-member').filter({ has: account('Echo') })
+  const advice = echo.locator('.rd-account-advice')
+  await advice.locator('summary').press('Enter')
+  assert.match(await advice.innerText(), /Selected match · Default/)
+  assert.match(await advice.innerText(), /Worker preference · Would use studio instead of standard/)
+  assert.equal(await account('Echo').inputValue(), 'default')
   await account('Rio').selectOption('work')
   await account('Echo').selectOption('work')
   assert.equal(await account('Luna').inputValue(), 'default')
@@ -108,9 +116,7 @@ test('a mixed-account team waits for the selected connection and resumes without
     .getByText(/Next turn on hold/)
     .waitFor()
   await page.evaluate(() => window.previewPolicy('off'))
-  await row('Rio')
-    .getByText(/xhigh reasoning/)
-    .waitFor()
+  await row('Rio').getByText('· xhigh reasoning', { exact: true }).waitFor()
   assert.deepEqual(await calls(), [])
 
   await button('Create 4 agents').click()

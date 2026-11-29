@@ -1,0 +1,17 @@
+.rd .rd-account-advice {
+  flex: 1 0 100%;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--rd-muted);
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.rd .rd-account-advice summary {
+  cursor: pointer;
+  font-weight: 550;
+  color: var(--text);
+}
+.rd .rd-account-advice div {
+  padding-top: 4px;
+}
