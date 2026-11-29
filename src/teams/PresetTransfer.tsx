@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { ArrowRight, Check, Download, FileJson } from 'lucide-react'
 import type { Project } from '../types'
 import { MemberSummary } from './Member'
+import { TeamRules } from './TeamRules'
 import { validatePreset, type Preset } from './presets.mjs'
 import { exportPreset, importPreset, MAX_TRANSFER_BYTES } from './transfer.mjs'
 
@@ -120,6 +121,7 @@ export function PresetTransfer({ source, library, p, onSave, onCancel }: Props) 
               </p>
             )}
           </div>
+          <TeamRules preset={preset} />
           {preset.members.map((member, i) => (
             <MemberSummary key={i} member={member} p={p} portable />
           ))}
@@ -164,7 +166,7 @@ export function PresetTransfer({ source, library, p, onSave, onCancel }: Props) 
               <button className="rd-btn" disabled={reading} onClick={() => input.current?.click()}>
                 <FileJson size={15} /> {reading ? 'Reading…' : 'Choose JSON file'}
               </button>
-              <span className="rd-muted">One Relay role or team · Version 1 · Up to 512 KiB</span>
+              <span className="rd-muted">One Relay role or team · Version 1 or 2 · Up to 512 KiB</span>
             </div>
             <p>Choose a file or paste JSON below. You can review the preset before saving.</p>
           </>
@@ -174,6 +176,7 @@ export function PresetTransfer({ source, library, p, onSave, onCancel }: Props) 
             <p>
               Check the instructions and settings for private information before sharing. Agent IDs, chats and
               checkout paths are excluded.
+              {!!source.rules?.length && ' Version 2 includes completion rules and their notes.'}
             </p>
           </>
         )}

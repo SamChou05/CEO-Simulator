@@ -23,10 +23,13 @@ function persisted(key) {
  * @param {{text: string, temporary: boolean, setText: (value: string) => void}} store
  * @param {Preset | undefined} expected Original version for edit or delete.
  * @param {Preset | undefined} next New version, or undefined for delete.
+ * @param {() => boolean} [sourceCurrent] Recheck a capture after waiting for the storage lock.
  * @returns {Promise<void>}
  */
-export async function commitLibrary(key, store, expected, next) {
+export async function commitLibrary(key, store, expected, next, sourceCurrent) {
   function commit() {
+    if (sourceCurrent && !sourceCurrent())
+      throw new Error('The capture changed while saving. Review the agents and rules before trying again.')
     const latest = persisted(key)
     const pending = temporary.get(key)
     if ((pending && latest !== pending.base) || (!pending && store.temporary))

@@ -1,10 +1,13 @@
-import { uniqueName, validatePreset } from './presets.mjs'
+import { ruleFields, uniqueName, validatePreset } from './presets.mjs'
 
 /** @typedef {import('./presets.mjs').Preset} Preset */
 
 export const MAX_TRANSFER_BYTES = 512 * 1024
 const format = 'relay.team-preset'
-const version = 1
+// Version 1 files keep their exact schema. Only teams with rules need v2.
+const ruleKeys = ['from', 'to', 'note', 'includeResult', 'defer']
+// Older readers reject unknown fields instead of silently losing a restriction.
+const filterKeys = [...ruleKeys, 'titleContains']
 const envelopeFields = ['format', 'version', 'preset']
 const presetFields = ['kind', 'name', 'members']
 const roleFields = ['name', 'role', 'instructions', 'skin', 'lead', 'model', 'effort', 'isolated']
@@ -33,8 +36,8 @@ function exactFields(value, keys, label) {
 
 // JSON.parse keeps only the last value for a repeated key. Once the exact schema
 // is known, every extra colon outside strings reveals a shadowed key.
-/** @param {string} raw @param {number} members */
-function checkDuplicates(raw, members) {
+/** @param {string} raw @param {number} members @param {import('./presets.mjs').TemplateRule[]} rules */
+function checkDuplicates(raw, members, rules) {
   let quoted = false
   let keys = 0
   for (let i = 0; i < raw.length; i++) {
@@ -42,7 +45,10 @@ function checkDuplicates(raw, members) {
     else if (quoted && raw[i] === '\\') i++
     else if (!quoted && raw[i] === ':') keys++
   }
-  if (keys !== envelopeFields.length + presetFields.length + members * roleFields.length)
+  const added = rules.length
+    ? 1 + rules.length * ruleKeys.length + rules.filter((r) => r.titleContains !== undefined).length
+    : 0
+  if (keys !== envelopeFields.length + presetFields.length + members * roleFields.length + added)
     throw new Error('Duplicate JSON fields are not allowed.')
 }
 
@@ -61,6 +67,10 @@ function portable(preset, incoming) {
   }
   const issue = validatePreset(preset, [])
   if (issue) throw new Error(issue)
+  if (incoming)
+    preset.rules?.forEach((r, i) =>
+      exactFields(r, r.titleContains !== undefined ? filterKeys : ruleKeys, 'Completion rule ' + (i + 1)),
+    )
   return {
     kind: preset.kind,
     name: singleLine(preset.name, 'The preset name'),
@@ -74,12 +84,13 @@ function portable(preset, incoming) {
       effort: singleLine(member.effort, 'The reasoning effort'),
       isolated: member.isolated,
     })),
+    ...(preset.rules?.length && { rules: preset.rules.map(ruleFields) }),
   }
 }
 
 /** @param {Preset} preset */
 export function exportPreset(preset) {
-  const document = { format, version, preset: portable(preset, false) }
+  const document = { format, version: preset.rules?.length ? 2 : 1, preset: portable(preset, false) }
   const pretty = JSON.stringify(document, null, 2) + '\n'
   if (!tooLarge(pretty)) return pretty
   // A compact file at the byte limit still needs to round-trip.
@@ -107,11 +118,15 @@ export function importPreset(raw, library, id) {
   }
   exactFields(data, envelopeFields, 'The file')
   if (data.format !== format) throw new Error('This file is not a Relay team preset.')
-  if (data.version !== version) throw new Error('Unsupported preset version. Choose a version 1 file.')
+  if (![1, 2].includes(data.version))
+    throw new Error('Unsupported preset version. Choose a version 1 or 2 file.')
   const source = data.preset
-  exactFields(source, presetFields, 'The preset')
+  const withRules = data.version === 2
+  exactFields(source, withRules ? [...presetFields, 'rules'] : presetFields, 'The preset')
+  if (withRules && (!Array.isArray(source.rules) || !source.rules.length))
+    throw new Error('A version 2 team needs completion rules.')
   const copy = portable({ ...source, id }, true)
-  checkDuplicates(raw, copy.members.length)
+  checkDuplicates(raw, copy.members.length, copy.rules ?? [])
   if (library.some((item) => item.id === id)) throw new Error('The new preset ID is already in use.')
   const name = uniqueName(
     copy.name,
