@@ -17,7 +17,13 @@ export function matchWorkerGoal(worker: Worker, terms: string[], fields: string)
     ? phrase
     : missing.reduce((best, word) => (word.length > best.length ? word : best), '')
   if (!focus) return
-  const start = folded.indexOf(focus)
+  return matchExcerpt(text, focus, 'Goal')
+}
+
+export function matchExcerpt(source: string, focus: string, field: string) {
+  const text = source.trim().replace(/\s+/g, ' ')
+  const start = text.toLowerCase().indexOf(focus)
+  if (start < 0) return
 
   // Folded offsets can differ from the original (e.g. İ). Count the original
   // characters so clipping either side of a match also keeps emoji intact.
@@ -38,7 +44,7 @@ export function matchWorkerGoal(worker: Worker, terms: string[], fields: string)
   const hit = chars.slice(first, Math.min(last, right)).join('')
   const suffix = chars.slice(last, right).join('')
   const after = right < chars.length ? suffix.replace(/\s+\S*$/, '') + '…' : suffix
-  return { before, hit, after, label: 'Goal · ' + before + hit + after }
+  return { field, before, hit, after, label: field + ' · ' + before + hit + after }
 }
 
 export function WorkerGoalMatch({
@@ -50,7 +56,7 @@ export function WorkerGoalMatch({
 }) {
   return (
     <small className="worker-goal-match" title={match.label} aria-hidden={inThread}>
-      Goal · {match.before}
+      {match.field} · {match.before}
       <mark>{match.hit}</mark>
       {match.after}
     </small>

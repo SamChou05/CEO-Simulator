@@ -1,13 +1,15 @@
+import { RoleAccountAdvice } from '../teams/RoleAccountAdvice'
 import { useMemo, useState } from 'react'
 import { ArrowLeft, Check, Library } from 'lucide-react'
 import { resolveTurnPlan, roleModel } from '../../server/turn-settings.mjs'
 import { useLocalText } from '../localDrafts'
-import { readPresets, resolveNames, starters, type Role } from '../teams/presets.mjs'
+import { readPresets, resolveNames, starters, type Preset, type Role } from '../teams/presets.mjs'
 import type { Project, Snapshot } from '../types'
 import { usePanel } from './context'
 import './role-picker.css'
 
 export type RoleDraft = Pick<Role, 'name' | 'role' | 'model' | 'effort' | 'instructions'>
+type RoleSelection = RoleDraft & { isolated: boolean }
 
 const defaultLabel = (accountDefault?: boolean, role?: string) =>
   role ? 'Role default' : accountDefault ? 'Account default' : 'Project default'
@@ -65,44 +67,56 @@ export function roleSettings(
   return { model, effort, warning: '' }
 }
 
+function option(preset: Preset, index: number, saved: boolean) {
+  const member = preset.members[index]
+  return {
+    id: JSON.stringify([preset.id, index]),
+    label: preset.name + ' · ' + member.name,
+    member,
+    saved,
+  }
+}
+
 export function RolePicker({
+  initial,
   draft,
+  allowCheckout,
   accountId,
   lead,
   accountDefault,
   apply,
   back,
 }: {
-  draft: RoleDraft
+  initial?: Preset
+  draft: RoleSelection
+  allowCheckout: boolean
   accountId?: string
   lead?: boolean
   accountDefault?: boolean
-  apply: (values: RoleDraft) => void
+  apply: (values: RoleSelection) => void
   back: () => void
 }) {
   const { p, snapshot, busy } = usePanel()
   const { text } = useLocalText(p.demo ? 'relay:teams:v1:demo' : 'relay:teams:v1')
   const choices = useMemo(() => {
-    const saved = readPresets(text)
+    const saved = readPresets(text, true)
     return [...saved, ...starters].flatMap((preset, i) =>
-      preset.members.map((member, j) => ({
-        id: JSON.stringify([preset.id, j]),
-        label: preset.name + ' · ' + member.name,
-        member,
-        saved: i < saved.length,
-      })),
+      preset.members.map((_, j) => option(preset, j, i < saved.length)),
     )
   }, [text])
   // A cross-tab save can replace a member at the same index. Require a
   // fresh selection instead of silently applying that member's replacement.
-  const [selected, select] = useState(choices[0])
+  const [selected, select] = useState(() => (initial ? option(initial, 0, true) : choices[0]))
   const current = choices.find((c) => c.id === selected.id)
   const stale = JSON.stringify(current) !== JSON.stringify(selected)
   const { member } = selected
+  const [useCheckout, setUseCheckout] = useState(false)
+  const differs =
+    !p.demo && allowCheckout && typeof member.isolated === 'boolean' && member.isolated !== draft.isolated
   const { model, effort, warning, chooseModel } = roleSettings(member, p, snapshot, accountDefault, lead)
   const { settings: effective, hold } = resolveTurnPlan(p, { model, effort, accountId, lead }, snapshot)
   const managed = p.effortPolicy && p.effortPolicy !== 'off'
-  const values: RoleDraft = {
+  const values: RoleSelection = {
     name: draft.name.trim()
       ? draft.name
       : resolveNames([{ ...member, name: member.name.replace(/[\r\n]+/g, ' ') }], p.workers)[0].name,
@@ -110,6 +124,7 @@ export function RolePicker({
     instructions: member.instructions.replace(/\r\n?/g, '\n'),
     model,
     effort,
+    isolated: differs && useCheckout ? !!member.isolated : draft.isolated,
   }
   const replacing = (['role', 'instructions', 'model', 'effort'] as const).some(
     (key) => draft[key] && draft[key] !== values[key],
@@ -155,6 +170,7 @@ export function RolePicker({
                 const choice = choices.find((c) => c.id === e.target.value)
                 if (choice) {
                   select(choice)
+                  setUseCheckout(false)
                   confirm('')
                 }
               }}
@@ -217,6 +233,12 @@ export function RolePicker({
                     </>
                   )}
                 </dl>
+                <RoleAccountAdvice
+                  p={p}
+                  snapshot={snapshot}
+                  preview
+                  draft={{ lead, accountId, model: member.model, effort: member.effort }}
+                />
                 {warning && (
                   <p className="rd-box rd-callout" role="status">
                     {warning}
@@ -227,10 +249,34 @@ export function RolePicker({
                   <p className="rd-copy">{values.instructions || 'None'}</p>
                 </div>
               </section>
+              {differs && (
+                <label className="rd-field">
+                  Checkout
+                  <select
+                    aria-label="Checkout preference"
+                    value={useCheckout ? 'preset' : 'draft'}
+                    onChange={(e) => setUseCheckout(e.target.value === 'preset')}
+                  >
+                    <option value="draft">
+                      Keep draft · {draft.isolated ? 'New isolated worktree' : 'Shared checkout'}
+                    </option>
+                    <option value="preset">
+                      Use preset · {member.isolated ? 'New isolated worktree' : 'Shared checkout'}
+                    </option>
+                  </select>
+                  {useCheckout && (
+                    <span className="rd-muted">
+                      {member.isolated
+                        ? 'Starts from the latest commit. Uncommitted changes stay in the shared checkout.'
+                        : 'This agent will work in your shared checkout, including uncommitted changes.'}
+                    </span>
+                  )}
+                </label>
+              )}
               <p className="rd-muted">
                 {p.demo
-                  ? 'Appearance and team lead stay as set. Demo agents do not use model settings.'
-                  : 'Appearance, team lead and checkout stay as set.'}{' '}
+                  ? 'Team permissions stay as set. Demo agents do not use model settings.'
+                  : 'Account and team permissions stay as set.'}{' '}
                 You can edit the draft before creating the agent.
               </p>
               {needsConfirmation && (

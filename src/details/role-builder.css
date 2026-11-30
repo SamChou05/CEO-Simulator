@@ -1,0 +1,113 @@
+[data-theme='dark'] .rd .rd-agent-form {
+  --rd-accent: color-mix(in srgb, var(--accent) 63%, white);
+}
+.rd .rd-agent-form .rd-body {
+  container-type: inline-size;
+}
+.rd .rd-agent-form .rd-tabs {
+  margin-top: -8px;
+}
+.rd .rd-shortcuts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+.rd .rd-shortcuts button {
+  padding: 9px 4px;
+  font-size: 12px;
+  gap: 6px;
+}
+.rd .rd-shortcuts svg {
+  color: var(--rd-accent);
+}
+.rd .rd-shortcuts button[aria-pressed='true'] {
+  background: var(--tint);
+  color: var(--rd-accent);
+  border-color: var(--rd-accent);
+}
+.rd .rd-agent-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 10px;
+}
+.rd .rd-agent-fields > * {
+  min-width: 0;
+}
+.rd .rd-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.rd .rd-checks button {
+  background: var(--rd-soft);
+  color: var(--rd-muted);
+  font-size: 12px;
+  padding: 5px 8px;
+  gap: 3px;
+  border-radius: 6px;
+}
+.rd .rd-checks button:hover,
+.rd .rd-checks button[aria-pressed='true'] {
+  background: var(--tint);
+  color: var(--rd-accent);
+}
+.rd .rd-agent-form .rd-box.rd-access {
+  gap: 6px;
+  padding: 10px 12px;
+}
+.rd .rd-access .rd-check {
+  font-size: 12px;
+  gap: 6px;
+  min-height: 24px;
+}
+.rd .rd-agent-options summary {
+  min-height: 28px;
+}
+.rd .rd-agent-checkout {
+  flex-direction: row;
+  align-items: center;
+  gap: 14px;
+}
+.rd .rd-agent-checkout select {
+  flex: 1;
+}
+.rd .rd-agent-form .rd-foot {
+  container-type: inline-size;
+}
+.rd .rd-save-role {
+  min-height: 32px;
+}
+@container (max-width: 382px) {
+  .rd .rd-save-role span {
+    display: none;
+  }
+  .rd .rd-save-role {
+    width: 28px;
+  }
+  .rd .rd-agent-form .rd-foot :is(.rd-btn, .rd-primary) {
+    padding-inline: 8px;
+  }
+}
+.rd .rd-agent-form textarea[name='instructions'] {
+  field-sizing: content;
+  min-height: calc(3lh + 20px);
+  max-height: calc(6lh + 20px);
+}
+.rd .rd-yaml textarea {
+  font:
+    12px/1.6 ui-monospace,
+    monospace;
+  background: var(--rd-soft);
+}
+@container (max-width: 380px) {
+  .rd .rd-shortcuts button {
+    flex-direction: column;
+    gap: 4px;
+  }
+  .rd .rd-agent-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rd .rd-checks button {
+    padding: 6px;
+  }
+}

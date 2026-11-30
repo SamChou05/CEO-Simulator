@@ -1,3 +1,4 @@
+import { RoleAccountAdvice } from '../teams/RoleAccountAdvice'
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { resolveTurnPlan, resolveTurnSettings, roleModel } from '../../server/turn-settings.mjs'
 import { useIntentKey } from '../useIntentKey'
@@ -11,22 +12,28 @@ import {
   GitFork,
   Inbox,
   Library,
-  Pencil,
+  FileCode2,
+  BookmarkPlus,
   Plus,
   RefreshCw,
   SlidersHorizontal,
-  UserRoundPlus,
+  Undo2,
 } from 'lucide-react'
 import { Avatar } from '../Avatar'
 import { by as byId } from '../model'
-import { uniqueById } from '../records'
+import { unique, uniqueById } from '../records'
 import type { Panel, Worker } from '../types'
 import { Context, usePanel } from './context'
 import { AccountSelect, workerAccount } from './AccountSelect'
 import { submit, value, Head, Footer, Missing } from './Panel'
-import { RolePicker, roleSettings } from './RolePicker'
+import { onDemand } from '../onDemand'
+import { RoleShortcuts, RoleInstructions } from './RoleBuilder'
+import { RolePicker, roleSettings, type RoleDraft } from './RolePicker'
+import { SaveRolePreset } from './SaveRolePreset'
 import { ProfileChanges, type Profile } from './ProfileChanges'
 import { ReplyBoundary, sameReply, useReplyFork } from './ReplyFork'
+
+const AgentYaml = onDemand(() => import('./AgentYaml'), 'Opening agent YAML…')
 
 type Draft = Profile & {
   fromPreset?: boolean
@@ -37,6 +44,8 @@ type Draft = Profile & {
 }
 
 function AgentSettings({
+  creating,
+  plan,
   source,
   allowCheckout,
   accountId,
@@ -44,6 +53,8 @@ function AgentSettings({
   draft,
   change,
 }: {
+  creating: boolean
+  plan: ReturnType<typeof resolveTurnPlan>
   source?: Pick<Worker, 'cwd' | 'branch'>
   allowCheckout: boolean
   accountId?: string
@@ -60,13 +71,12 @@ function AgentSettings({
   const choices = selected?.efforts || []
   const owner = { model, accountId, lead: draft.lead }
   const defaultEffort = resolveTurnSettings(p, owner, snapshot).effort
-  const plan =
-    p.effortPolicy && p.effortPolicy !== 'off' && resolveTurnPlan(p, { ...owner, effort }, snapshot)
+  const summary = [plan.settings.model, plan.settings.effort].filter(Boolean).join(' · ')
   return (
     <>
       {!p.demo && allowCheckout && (
         <div className="rd-stack rd-tight">
-          <label className="rd-field">
+          <label className="rd-field rd-agent-checkout">
             Checkout
             <select
               aria-label="Checkout"
@@ -95,81 +105,94 @@ function AgentSettings({
           <span className="rd-muted">{source?.cwd || p.cwd}</span>
         </div>
       )}
-      <details
-        className="rd-deps rd-agent-options"
-        onToggle={(e) => {
-          if (e.currentTarget.open) e.currentTarget.scrollIntoView({ block: 'nearest' })
-        }}
-      >
-        <summary>
-          <SlidersHorizontal size={15} />
-          {p.demo ? 'Custom instructions' : 'Model, reasoning & instructions'}
-          <ChevronRight size={14} />
-        </summary>
-        <div className="rd-stack">
-          {!p.demo && (
-            <>
-              <label className="rd-field">
-                Model
-                <select
-                  aria-label="Model"
-                  name="model"
-                  value={model}
-                  onChange={(e) => change({ model: e.target.value, effort: '' })}
-                >
-                  <option value="">
-                    {role ? 'Role default' : accountDefault ? 'Account default' : 'Project default'}
-                    {defaultId ? ' · ' + defaultId : ''}
-                  </option>
-                  {model && !models.some((m) => m.id === model) && (
-                    <option value={model}>{model} · saved</option>
-                  )}
-                  {models.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.name || m.id}
+      {(!creating || !p.demo) && (
+        <details
+          className="rd-deps rd-agent-options"
+          onToggle={(e) => {
+            if (e.currentTarget.open) e.currentTarget.scrollIntoView({ block: 'nearest' })
+          }}
+        >
+          <summary>
+            <SlidersHorizontal size={15} />
+            {creating
+              ? 'Model & reasoning'
+              : p.demo
+                ? 'Custom instructions'
+                : 'Model, reasoning & instructions'}
+            {creating && (
+              <span className="rd-fill rd-muted rd-ellipsis" title={summary}>
+                {summary || 'Default'}
+              </span>
+            )}
+            <ChevronRight size={14} />
+          </summary>
+          <div className="rd-stack">
+            {!p.demo && (
+              <>
+                <label className="rd-field">
+                  Model
+                  <select
+                    aria-label="Model"
+                    name="model"
+                    value={model}
+                    onChange={(e) => change({ model: e.target.value, effort: '' })}
+                  >
+                    <option value="">
+                      {role ? 'Role default' : accountDefault ? 'Account default' : 'Project default'}
+                      {defaultId ? ' · ' + defaultId : ''}
                     </option>
-                  ))}
-                </select>
-              </label>
+                    {model && !models.some((m) => m.id === model) && (
+                      <option value={model}>{model} · saved</option>
+                    )}
+                    {models.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name || m.id}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="rd-field">
+                  Reasoning effort
+                  <select
+                    aria-label="Reasoning effort"
+                    name="effort"
+                    value={effort}
+                    onChange={(e) => change({ effort: e.target.value })}
+                  >
+                    <option value="">Default{defaultEffort ? ' · ' + defaultEffort : ''}</option>
+                    {effort && !choices.includes(effort) && <option value={effort}>{effort} · saved</option>}
+                    {choices.map((v) => (
+                      <option key={v} value={v}>
+                        {v === 'xhigh' ? 'Extra high' : v.charAt(0).toUpperCase() + v.slice(1)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {!models.length && (
+                  <span className="rd-muted">Connect to Codex to choose from your account’s models.</span>
+                )}
+              </>
+            )}
+            {!creating && (
               <label className="rd-field">
-                Reasoning effort
-                <select
-                  aria-label="Reasoning effort"
-                  name="effort"
-                  value={effort}
-                  onChange={(e) => change({ effort: e.target.value })}
-                >
-                  <option value="">Default{defaultEffort ? ' · ' + defaultEffort : ''}</option>
-                  {effort && !choices.includes(effort) && <option value={effort}>{effort} · saved</option>}
-                  {choices.map((v) => (
-                    <option key={v} value={v}>
-                      {v === 'xhigh' ? 'Extra high' : v.charAt(0).toUpperCase() + v.slice(1)}
-                    </option>
-                  ))}
-                </select>
+                Custom instructions
+                <textarea
+                  rows={3}
+                  aria-label="Custom instructions"
+                  name="instructions"
+                  value={draft.instructions}
+                  onChange={(e) => change({ instructions: e.target.value })}
+                  placeholder="e.g. Keep API changes backward compatible and test error cases."
+                />
+                <span className="rd-muted">
+                  {p.demo ? 'Saved in this demo only.' : 'Applies to new assignments for this agent.'}
+                </span>
               </label>
-              {!models.length && (
-                <span className="rd-muted">Connect to Codex to choose from your account’s models.</span>
-              )}
-            </>
-          )}
-          <label className="rd-field">
-            Custom instructions
-            <textarea
-              rows={3}
-              aria-label="Custom instructions"
-              name="instructions"
-              value={draft.instructions}
-              onChange={(e) => change({ instructions: e.target.value })}
-              placeholder="e.g. Keep API changes backward compatible and test error cases."
-            />
-            <span className="rd-muted">
-              {p.demo ? 'Saved in this demo only.' : 'Applies to new assignments for this agent.'}
-            </span>
-          </label>
-        </div>
-      </details>
-      {plan && (
+            )}
+          </div>
+        </details>
+      )}
+      {p.effortPolicy && p.effortPolicy !== 'off' && (
         <span className={plan.hold ? 'rd-warn' : 'rd-muted'} role="status">
           {plan.hold
             ? 'Next turn on hold. ' + plan.hold
@@ -207,7 +230,7 @@ export function WorkerForm() {
   const { p, panel, snapshot } = scope
   const w = byId(p, panel.id),
     fork = byId(p, panel.worker)
-  const [choice, chooseCreate] = useState('default')
+  const [choice, chooseCreate] = useState(() => unique(p.workers, panel.parentThread)?.accountId ?? 'default')
   const [importChoice, chooseImport] = useState(panel.importThread?.accountId ?? 'default')
   const [importing, setImporting] = useState(!!panel.importThread)
   const account = workerAccount(scope, importing ? importChoice : ((w || fork)?.accountId ?? choice))
@@ -252,6 +275,14 @@ function WorkerFields({
   const reply = useReplyFork(fork)
   const { selection } = reply
   const forking = !!panel.worker
+  const parent = unique(p.workers, panel.parentThread)
+  function childName() {
+    if (!parent) return ''
+    const used = new Set(p.workers.map((w) => w.name.toLowerCase()))
+    let n = 1
+    while (used.has((parent.name + ' · ' + n).toLowerCase())) n++
+    return parent.name + ' · ' + n
+  }
   const keyboardSubmit = useRef(false)
   const delegationHint = useId()
   const [discovery] = useState(() => panel.importThread && { ...panel.importThread })
@@ -259,16 +290,22 @@ function WorkerFields({
   const prefillName = useRef(false)
   const [listing, setListing] = useState<ThreadListing>()
   const [importId, setImportId] = useState<string | null>('')
-  const [picking, setPicking] = useState(false)
+  const [picking, setPicking] = useState<boolean | NonNullable<Panel['rolePreset']>>(
+    panel.rolePreset ?? false,
+  )
+  const presetButton = useRef<HTMLButtonElement>(null)
+  const [roleUndo, setRoleUndo] = useState<Partial<Draft>>()
+  const [savingRole, setSavingRole] = useState(false)
+  const [yaml, setYaml] = useState(false)
   const [confirmArchive, setConfirmArchive] = useState(false)
   const currentLead = p.workers.find((x) => x.lead && !x.archived)
   const otherLead = currentLead !== w ? currentLead : undefined
   const source = w || fork
   const savedDelegation = w?.receiveDelegation === undefined || w.receiveDelegation === true
   const initial: Draft = {
-    name: w?.name || (fork ? fork.name + ' fork' : ''),
+    name: w?.name || (fork ? fork.name + ' fork' : childName()),
     skin: w?.skin ?? p.workers.length % 6,
-    role: source?.role || '',
+    role: source?.role || parent?.role || '',
     model: source?.model || '',
     effort: source?.effort || '',
     instructions: source?.instructions || '',
@@ -328,10 +365,24 @@ function WorkerFields({
   function change(patch: Partial<Draft>) {
     const update = importing ? setImportDraft : setCreateDraft
     update((prev) => ({ ...prev, ...patch }))
+    // Never undo subsequent typing or put one model's effort on another
+    // model. Changing account also resets this pair, even to blank values.
+    if (!importing && roleUndo) {
+      const remaining = { ...roleUndo }
+      for (const key of Object.keys(patch) as (keyof Draft)[]) delete remaining[key]
+      if ('model' in patch || 'effort' in patch) {
+        delete remaining.model
+        delete remaining.effort
+        delete remaining.fromPreset
+      }
+      setRoleUndo(Object.keys(remaining).some((key) => key !== 'fromPreset') ? remaining : undefined)
+    }
   }
   const creating = !panel.id && !panel.worker && !importing
+  const allowCheckout = creating && !panel.file && panel.evidenceKind !== 'review'
   const choosingAccount = creating || importing
   const settings = roleSettings(draft, p, snapshot, account?.useAccountDefault, lead)
+  const plan = resolveTurnPlan(p, { ...draft, accountId: account?.id }, snapshot)
   const unavailable =
     choosingAccount &&
     !account?.problem &&
@@ -466,6 +517,7 @@ function WorkerFields({
         ...data,
         ...(choosingAccount && account && account.id !== 'default' && { accountId: account.id }),
         fork: fork?.id,
+        ...(parent && { parentThread: parent.id }),
         ...(reply.point && { forkPoint: reply.point }),
         importId: importing ? selected?.id : undefined,
       }
@@ -496,29 +548,94 @@ function WorkerFields({
       })
     }
   }
-  if (invalidDiscovery) return <Missing />
+  if (invalidDiscovery || (panel.parentThread && (!parent || parent.archived))) return <Missing />
   if (('replyFork' in panel || selection) && (!selection || !panel.worker || panel.id)) return <Missing />
   if ((panel.id && !w) || (panel.worker && !fork && !selection)) return <Missing />
+  const canCapture =
+    w &&
+    !profileBlocked &&
+    (w.provider ?? 'codex') === 'codex' &&
+    !w.threadAccountMismatch &&
+    unique(p.workers, panel.id) === w
+  function applyRole(values: RoleDraft & { isolated?: boolean }, shortcut = false) {
+    const undo: Partial<Draft> = {}
+    if (draft.name !== values.name) {
+      undo.name = draft.name
+      undo.nameEdited = draft.nameEdited
+    }
+    for (const key of ['role', 'instructions'] as const)
+      if (draft[key] !== values[key]) undo[key] = draft[key]
+    if (values.isolated !== undefined && draft.isolated !== values.isolated) undo.isolated = draft.isolated
+    if (draft.model !== values.model || draft.effort !== values.effort) {
+      undo.model = draft.model
+      undo.effort = draft.effort
+    }
+    if (Object.keys(undo).length) setRoleUndo({ ...undo, fromPreset: draft.fromPreset })
+    setCreateDraft({
+      ...draft,
+      ...values,
+      fromPreset: true,
+      ...(draft.name !== values.name && { nameEdited: !shortcut }),
+    })
+    setPicking(false)
+    setYaml(false)
+  }
+  if ((creating || w) && savingRole)
+    return (
+      <SaveRolePreset
+        draft={draft}
+        creating={creating}
+        blocked={!creating && !canCapture}
+        back={() => setSavingRole(false)}
+      />
+    )
+  if (yaml && (creating || canCapture))
+    return <AgentYaml draft={draft} back={() => setYaml(false)} apply={creating ? applyRole : undefined} />
   if (creating && picking)
     return (
       <RolePicker
+        initial={typeof picking === 'object' ? picking : undefined}
         draft={draft}
+        allowCheckout={allowCheckout}
         accountId={account?.id}
         lead={lead}
         accountDefault={account?.useAccountDefault}
         back={() => setPicking(false)}
-        apply={(values) => {
-          change({ ...values, fromPreset: true })
-          setPicking(false)
-        }}
+        apply={applyRole}
       />
     )
   const forkTitle = selection ? 'Fork from this reply' : fork && 'Fork ' + fork.name
   return (
     <>
       <Head
-        icon={forking ? <GitFork size={19} /> : w ? <Pencil size={18} /> : <UserRoundPlus size={18} />}
-        title={w ? 'Edit agent' : forkTitle || (importing ? 'Import a thread' : 'Add agent')}
+        icon={
+          forking ? (
+            <GitFork size={19} />
+          ) : (
+            <Avatar skin={skin} size={40} {...(!p.demo && !plan.hold && plan.settings)} />
+          )
+        }
+        title={
+          parent
+            ? 'New subthread'
+            : w
+              ? 'Edit agent'
+              : forkTitle || (importing ? 'Import a thread' : 'Add agent')
+        }
+        actions={
+          (creating || canCapture) && (
+            <button
+              type="button"
+              className="rd-btn rd-mini"
+              aria-label="Agent YAML"
+              title="Agent YAML"
+              disabled={busy}
+              onClick={() => setYaml(true)}
+            >
+              <FileCode2 size={14} /> YAML
+            </button>
+          )
+        }
         detail={p.demo ? p.name + ' · Demo' : p.name}
       />
       {selection && reply.warning && (
@@ -529,7 +646,19 @@ function WorkerFields({
       <form
         aria-label={selection ? 'Fork from this reply' : undefined}
         onSubmit={submit(save)}
-        className="rd-form"
+        className="rd-form rd-agent-form"
+        onKeyDown={(event) => {
+          // Apply role remounts the focused name field. A held Enter there
+          // must not turn a preview into a request to create the agent.
+          if (
+            creating &&
+            event.repeat &&
+            event.key === 'Enter' &&
+            !event.nativeEvent.isComposing &&
+            (event.target instanceof HTMLInputElement || event.target instanceof HTMLButtonElement)
+          )
+            event.preventDefault()
+        }}
         onClickCapture={(event) => {
           // Native keyboard activation (including implicit Enter) has no
           // click count. Touch creation should not open the software keyboard.
@@ -564,7 +693,13 @@ function WorkerFields({
               )}
             </div>
           )}
-          {!p.demo && !w && !forking && (
+          {parent && (
+            <div className="rd-box">
+              Under <strong>{parent.name}</strong> · Starts with an empty conversation. Use Fork thread
+              instead to copy chat history.
+            </div>
+          )}
+          {!p.demo && !w && !forking && !parent && (
             <div className="rd-tabs">
               <button type="button" aria-pressed={!importing} onClick={() => setImporting(false)}>
                 Create
@@ -579,6 +714,13 @@ function WorkerFields({
               account={account}
               mode={w ? 'edit' : forking ? 'fork' : importing ? 'import' : 'create'}
               choose={changeAccount}
+            />
+          )}
+          {creating && account && (
+            <RoleAccountAdvice
+              p={p}
+              snapshot={snapshot}
+              draft={{ lead, accountId: account.id, model: draft.model, effort: draft.effort }}
             />
           )}
           {importing && (
@@ -662,68 +804,114 @@ function WorkerFields({
               The new thread inherits {fork.name}’s conversation. Its assignments stay separate.
             </div>
           )}
-          <div className="rd-stack rd-tight">
-            <div className="rd-inline rd-space rd-wrap">
-              <span className="rd-name">Appearance</span>
-              {creating && (
-                <button type="button" className="rd-link" disabled={busy} onClick={() => setPicking(true)}>
-                  <Library size={14} /> Use a role preset
-                </button>
-              )}
+          {creating && (
+            <div className="rd-stack rd-tight">
+              <div className="rd-inline rd-space rd-wrap">
+                <span className="rd-name">Start from</span>
+                <div className="rd-inline rd-wrap">
+                  {roleUndo && (
+                    <button
+                      type="button"
+                      className="rd-link"
+                      title="Undo the last role preset and keep later edits"
+                      disabled={busy}
+                      onClick={() => {
+                        setCreateDraft({ ...draft, ...roleUndo })
+                        setRoleUndo(undefined)
+                        presetButton.current?.focus()
+                      }}
+                    >
+                      <Undo2 size={14} /> Undo role
+                    </button>
+                  )}
+                  <button
+                    ref={presetButton}
+                    type="button"
+                    className="rd-link"
+                    disabled={busy}
+                    onClick={() => setPicking(true)}
+                  >
+                    <Library size={14} /> Use a role preset
+                  </button>
+                </div>
+              </div>
+              <RoleShortcuts draft={draft} apply={(values) => applyRole(values, true)} />
             </div>
-            <div className="rd-avatars">
-              {Array.from({ length: 6 }, (_, i) => (
-                <button
-                  type="button"
-                  key={i}
-                  aria-pressed={skin === i}
-                  aria-label={'Appearance ' + (i + 1)}
-                  onClick={() => change({ skin: i })}
-                >
-                  <Avatar skin={i} size={34} />
-                </button>
-              ))}
-            </div>
-          </div>
-          <label className="rd-field">
-            Agent name
-            <input
-              required
-              autoFocus={!importing && !selection}
-              value={workerName}
-              onChange={(e) => change({ name: e.target.value, nameEdited: !!e.target.value.trim() })}
-              placeholder="e.g. Nova"
-              autoComplete="off"
-            />
-          </label>
-          <label className="rd-field">
-            Role or purpose
-            <input
-              name="role"
-              required
-              value={draft.role}
-              onChange={(e) => change({ role: e.target.value })}
-              placeholder="e.g. Frontend development"
-            />
-          </label>
-          <div className="rd-box">
-            <label className="rd-check">
+          )}
+          <div className="rd-agent-fields">
+            <label className="rd-field">
+              Agent name
               <input
-                type="checkbox"
-                checked={lead}
-                onChange={(e) => change({ lead: e.target.checked, expectedLeadId: currentLead?.id ?? null })}
+                required
+                autoFocus={!importing && !selection}
+                value={workerName}
+                onChange={(e) => change({ name: e.target.value, nameEdited: !!e.target.value.trim() })}
+                placeholder="e.g. Nova"
+                autoComplete="off"
               />
-              <Crown size={15} />
-              <span className="rd-name">Team lead</span>
             </label>
-            <p className="rd-muted">
-              {lead && otherLead ? 'Replaces ' + otherLead.name + ' as lead. ' : ''}Leads can delegate tasks
-              to agents who accept them.
-              {lead &&
-                (extra
+            <label className="rd-field">
+              Role or purpose
+              <input
+                name="role"
+                required
+                value={draft.role}
+                onChange={(e) => change({ role: e.target.value })}
+                placeholder="e.g. Frontend development"
+              />
+            </label>
+          </div>
+          {creating && (
+            <RoleInstructions
+              value={draft.instructions}
+              change={(instructions) => change({ instructions })}
+            />
+          )}
+          <AgentSettings
+            creating={creating}
+            plan={plan}
+            accountId={account?.id}
+            source={selection || source}
+            accountDefault={account?.useAccountDefault}
+            draft={draft}
+            change={change}
+            allowCheckout={allowCheckout}
+          />
+          <div className="rd-box rd-access">
+            <div className="rd-inline rd-wrap rd-space">
+              <label className="rd-check">
+                <input
+                  type="checkbox"
+                  checked={lead}
+                  onChange={(e) =>
+                    change({ lead: e.target.checked, expectedLeadId: currentLead?.id ?? null })
+                  }
+                />
+                <Crown size={15} />
+                <span className="rd-name">Team lead</span>
+              </label>
+              <label className="rd-check">
+                <input
+                  type="checkbox"
+                  name="receiveDelegation"
+                  aria-describedby={delegationHint}
+                  checked={receiveDelegation}
+                  disabled={delegationChanged}
+                  onChange={(e) => change({ receiveDelegation: e.target.checked })}
+                />
+                <Inbox size={15} />
+                <span className="rd-name">Receive assignments from lead</span>
+              </label>
+            </div>
+            {lead && (
+              <p className="rd-muted">
+                {otherLead ? 'Replaces ' + otherLead.name + ' as lead. ' : ''}Leads can delegate tasks to
+                agents who accept them.
+                {extra
                   ? ' This project has room for ' + extra + ' more agents.'
-                  : ' The lead can only use existing agents.')}
-            </p>
+                  : ' The lead can only use existing agents.'}
+              </p>
+            )}
             {!profileBlocked && leadChanged && (
               <div className="rd-warn" role="alert">
                 {currentLead
@@ -749,19 +937,7 @@ function WorkerFields({
                 <ChevronRight size={13} />
               </button>
             )}
-            <label className="rd-check">
-              <input
-                type="checkbox"
-                name="receiveDelegation"
-                aria-describedby={delegationHint}
-                checked={receiveDelegation}
-                disabled={delegationChanged}
-                onChange={(e) => change({ receiveDelegation: e.target.checked })}
-              />
-              <Inbox size={15} />
-              <span className="rd-name">Receive assignments from lead</span>
-            </label>
-            <p id={delegationHint} className="rd-muted">
+            <p id={delegationHint} hidden={receiveDelegation} className="rd-muted">
               Only applies to new tasks delegated by the lead. Existing work, direct assignments, manual
               missions and messages are unaffected.
             </p>
@@ -780,14 +956,6 @@ function WorkerFields({
               </div>
             )}
           </div>
-          <AgentSettings
-            accountId={account?.id}
-            source={selection || source}
-            accountDefault={account?.useAccountDefault}
-            draft={draft}
-            change={change}
-            allowCheckout={creating && !panel.file && panel.evidenceKind !== 'review'}
-          />
           {unavailable && (
             <div className="rd-box rd-callout" role="alert">
               {settings.warning}
@@ -844,9 +1012,31 @@ function WorkerFields({
         </div>
         <Footer
           disabled={blocked || !workerName.trim() || (importing && !canImport)}
-          label={w ? 'Save changes' : forking ? 'Fork thread' : importing ? 'Import thread' : 'Create agent'}
+          label={
+            parent
+              ? 'Create subthread'
+              : w
+                ? 'Save changes'
+                : forking
+                  ? 'Fork thread'
+                  : importing
+                    ? 'Import thread'
+                    : 'Create agent'
+          }
           icon={w ? <Check size={15} /> : forking ? <GitFork size={15} /> : <Plus size={16} />}
         >
+          {(creating || canCapture) && (
+            <button
+              type="button"
+              className="rd-link rd-save-role"
+              aria-label="Save as role preset"
+              title="Save as role preset"
+              disabled={busy || !workerName.trim() || !draft.role.trim()}
+              onClick={() => setSavingRole(true)}
+            >
+              <BookmarkPlus size={16} /> <span>Save as role preset</span>
+            </button>
+          )}
           {profileBlocked && !busy && (
             <button type="button" className="rd-btn rd-mini" onClick={() => profileNotice.current?.focus()}>
               {w?.archived ? 'Agent archived' : 'Review changes'}

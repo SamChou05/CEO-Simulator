@@ -168,7 +168,7 @@ test('thread goals are explicit, versioned and independent of the active turn', 
   worker.archived = true
   await publish()
   await page.getByText('Saved goal').click()
-  await page.getByText('New direction').waitFor()
+  await page.locator('.rd-worker-goal').getByText('New direction').waitFor()
   assert.equal(await button('Edit goal').count(), 0)
   elsewhere('')
   await publish()

@@ -114,6 +114,266 @@ test('Add agent role presets', async (t) => {
     apply = 'Apply role',
     create = 'Create agent'
   await scenario(
+    'compose a specialist, save the draft and use its downloaded YAML without sharing permissions',
+    async ({ page, button, field, click }) => {
+      const yaml = 'Agent YAML'
+      const instructions = field('Custom instructions')
+      const events = () => page.evaluate(() => window.calls)
+      const sprite = () => page.locator('.rd-head canvas').evaluate((el) => el.toDataURL())
+      assert.equal(await page.getByRole('button', { name: /^Appearance/ }).count(), 0)
+      await page.evaluate(() => {
+        window.props.snapshot.models.push({ id: 'gpt-5.4', efforts: ['low', 'high'], defaultEffort: 'low' })
+        window.props.p.workers.push({ id: 'scout', name: 'Scout', skin: 1 })
+        window.render()
+      })
+      await click('Code review')
+      assert.equal(await field('Agent name').inputValue(), 'Scout 2')
+      assert.match(await instructions.inputValue(), /without editing/)
+      await click('Security')
+      await click('Implement')
+      assert.equal(await field('Agent name').inputValue(), 'Rio')
+      assert.match(await instructions.inputValue(), /agreed scope.*\nCheck input validation/)
+      await field('Agent name').fill('Audit')
+      await click('Write tests')
+      assert.equal(await field('Agent name').inputValue(), 'Audit')
+      assert.match(await instructions.inputValue(), /focused test/)
+      await click('Undo role')
+      await click('Code review')
+      await click('Performance')
+      await click('Security')
+      const brief = await instructions.inputValue()
+      assert.doesNotMatch(brief, /input validation/)
+      assert.match(brief, /costly operations/)
+      await instructions.fill(brief + '\nCheck the cache.')
+      await click('Implement')
+      await click('Keep edits')
+      assert.equal(await instructions.inputValue(), brief + '\nCheck the cache.')
+      await field('Team lead').check()
+      await field('Receive assignments from lead').uncheck()
+      await field('Checkout').selectOption('isolated')
+      await page.locator('.rd-agent-options summary').click()
+      const initial = await sprite()
+      await field('Model').selectOption('gpt-5.4')
+      const model = await sprite()
+      assert.notEqual(model, initial)
+      await field('Reasoning effort').selectOption('high')
+      assert.notEqual(await sprite(), model)
+      await click('Save as role preset')
+      await field('Preset name').fill('Performance review')
+      await click('Save preset')
+      await page.getByRole('heading', { name: 'Role preset saved' }).waitFor()
+      const saved = await page.evaluate((key) => JSON.parse(localStorage.getItem(key))[0], key)
+      assert.equal(saved.members[0].lead, false)
+      assert.equal(saved.members[0].instructions, brief + '\nCheck the cache.')
+      await click('Back to draft')
+      await click(yaml)
+      const pending = page.waitForEvent('download')
+      await click('Download YAML')
+      const download = await pending
+      assert.equal(download.suggestedFilename(), 'audit.agent.yaml')
+      const file = await download.path()
+      assert.doesNotMatch(
+        await field('Agent definition').inputValue(),
+        /lead|checkout|isolated|accountId|skin/,
+      )
+      await click('Back to draft')
+      await field('Agent name').fill('Draft')
+      await field('Checkout').selectOption('shared')
+      await field('Team lead').uncheck()
+      await field('Receive assignments from lead').check()
+      await instructions.fill('My draft')
+      await click(yaml)
+      await page.locator('input[type=file]').setInputFiles(file)
+      await click('Apply YAML')
+      assert.equal(await field('Agent name').inputValue(), 'Audit')
+      assert.equal(await instructions.inputValue(), brief + '\nCheck the cache.')
+      assert.equal(await button('Performance').getAttribute('aria-pressed'), 'true')
+      assert.equal(await field('Checkout').inputValue(), 'shared')
+      assert.equal(await field('Team lead').isChecked(), false)
+      assert.equal(await field('Receive assignments from lead').isChecked(), true)
+      assert.deepEqual(await events(), [])
+      await click(create)
+      const [sent] = await events()
+      assert.equal(sent.instructions, brief + '\nCheck the cache.')
+      assert.equal(sent.model, 'gpt-5.4')
+      assert.equal(sent.effort, 'high')
+    },
+  )
+  await scenario(
+    'YAML errors, incompatible models, undo and explicit creation on a phone',
+    async ({ page, field, click, button }) => {
+      await page.setViewportSize({ width: 320, height: 568 })
+      const fits = async () =>
+        assert.ok(
+          await page
+            .locator('.rd-body,.rd-foot')
+            .evaluateAll((rows) => rows.every((el) => el.scrollWidth <= el.clientWidth + 1)),
+        )
+      await click('Implement')
+      await fits()
+      await click('Agent YAML')
+      const editor = field('Agent definition')
+      await editor.fill('name: Ari\nrole: Review\nlead: true')
+      await click('Apply YAML')
+      await page.getByRole('alert').waitFor()
+      await fits()
+      await editor.fill('name: Ari\nrole: Review\nmodel: removed')
+      await click('Apply YAML')
+      assert.equal(await field('Agent name').inputValue(), 'Ari 2')
+      assert.ok(await button(create).isDisabled())
+      await click('Use defaults')
+      await field('Agent name').fill('Later edit')
+      await click('Undo role')
+      assert.equal(await field('Agent name').inputValue(), 'Later edit')
+      assert.equal(await field('Role or purpose').inputValue(), 'Implement the feature')
+      assert.deepEqual(await page.evaluate(() => window.calls), [])
+      await fits()
+    },
+    true,
+  )
+  for (const mobile of [false, true]) {
+    await scenario(
+      'opt in to a saved role checkout and undo without losing draft edits on ' +
+        (mobile ? 'phone' : 'desktop'),
+      async ({ page, button, field, click }) => {
+        const preset = {
+          id: 'release',
+          name: 'Release reviewer',
+          kind: 'role',
+          members: [{ ...role, instructions: 'Check release notes.' }],
+        }
+        await page.evaluate(
+          ([key, items]) => localStorage.setItem(key, JSON.stringify(items)),
+          [key, [preset, team]],
+        )
+        await field('Agent name').fill('Draft agent')
+        await field('Role or purpose').fill('My role')
+        await page.locator('.rd-agent-options summary').click()
+        await field('Custom instructions').fill('Keep my draft\nincluding this line.')
+        await field('Reasoning effort').selectOption('low')
+        await click(start)
+        const checkout = field('Checkout preference')
+        assert.equal(await checkout.inputValue(), 'draft')
+        await checkout.selectOption('preset')
+        await click('Back to draft')
+        assert.equal(await field('Checkout').inputValue(), 'shared')
+        assert.equal(await field('Role or purpose').inputValue(), 'My role')
+        await click(start)
+        assert.equal(await checkout.inputValue(), 'draft')
+        await checkout.selectOption('preset')
+        assert.ok(await button(apply).isDisabled())
+        await page.getByRole('checkbox', { name: /Replace my role/ }).check()
+        assert.ok(await page.locator('.rd-body').evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+        if (mobile) await button(apply).tap()
+        else await button(apply).press('Enter')
+        assert.equal(await field('Agent name').inputValue(), 'Draft agent')
+        assert.equal(await field('Checkout').inputValue(), 'isolated')
+        assert.equal(await field('Custom instructions').inputValue(), 'Check release notes.')
+        assert.equal(await field('Reasoning effort').inputValue(), 'high')
+        assert.ok(await page.locator('.rd-body').evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+        await field('Agent name').fill('Later name')
+        await field('Receive assignments from lead').uncheck()
+        if (mobile) await button('Undo role').tap()
+        else await button('Undo role').press('Enter')
+        assert.equal(await button('Undo role').count(), 0)
+        assert.equal(await field('Agent name').inputValue(), 'Later name')
+        assert.equal(await page.locator('.rd-head canvas').count(), 1)
+        assert.equal(await field('Receive assignments from lead').isChecked(), false)
+        assert.equal(await field('Role or purpose').inputValue(), 'My role')
+        assert.equal(await field('Checkout').inputValue(), 'shared')
+        assert.equal(await field('Custom instructions').inputValue(), 'Keep my draft\nincluding this line.')
+        assert.equal(await field('Model').inputValue(), '')
+        assert.equal(await field('Reasoning effort').inputValue(), 'low')
+        assert.deepEqual(await page.evaluate(() => window.calls), [])
+      },
+      mobile,
+    )
+  }
+  await scenario(
+    'later edits, including a model and effort pair, survive undo and do not leak across Import',
+    async ({ page, button, field, click, choose }) => {
+      await field('Role or purpose').fill('Original purpose')
+      await click(start)
+      const checkout = field('Checkout preference')
+      await checkout.selectOption('preset')
+      await choose(1)
+      assert.equal(await checkout.inputValue(), 'draft')
+      await choose(0)
+      await page.getByRole('checkbox', { name: /Replace my role/ }).check()
+      await click(apply)
+      await field('Agent name').fill('Manually chosen')
+      await page.locator('.rd-agent-options summary').click()
+      await field('Custom instructions').fill('After applying')
+      await field('Reasoning effort').selectOption('low')
+      await click('Import from Codex')
+      assert.equal(await button('Undo role').count(), 0)
+      await click('Create')
+      await click('Undo role')
+      assert.equal(await field('Role or purpose').inputValue(), 'Original purpose')
+      assert.equal(await field('Agent name').inputValue(), 'Manually chosen')
+      assert.equal(await field('Custom instructions').inputValue(), 'After applying')
+      assert.equal(await field('Model').inputValue(), 'fast')
+      assert.equal(await field('Reasoning effort').inputValue(), 'low')
+      assert.deepEqual(await page.evaluate(() => window.calls.map((c) => c.type)), ['listThreads'])
+    },
+  )
+  await scenario('a file review cannot opt into a different checkout', async ({ page, field, click }) => {
+    await page.evaluate(() => {
+      window.props.panel = { kind: 'worker', evidenceKind: 'review', file: 'foo.ts' }
+      window.render()
+    })
+    await click(start)
+    assert.equal(await field('Checkout preference').count(), 0)
+    await click(apply)
+    assert.equal(await field('Checkout').count(), 0)
+    await click(create)
+    assert.equal(await page.evaluate(() => window.calls[0].isolated), false)
+  })
+  await scenario('holding Enter on Apply cannot create an agent', async ({ page, button, click, field }) => {
+    await click(start)
+    await button(apply).focus()
+    await page.keyboard.down('Enter')
+    await field('Agent name').waitFor()
+    await page.keyboard.down('Enter')
+    await page.keyboard.up('Enter')
+    assert.deepEqual(await page.evaluate(() => window.calls), [])
+    await field('Agent name').press('Enter')
+    assert.deepEqual(await page.evaluate(() => window.calls.map((c) => c.type)), ['worker'])
+  })
+  await scenario(
+    'Undo never restores model settings from a previous account',
+    async ({ page, field, click, choose }) => {
+      await page.evaluate(() => {
+        const { snapshot } = window.props
+        const primary = {
+          ...snapshot,
+          id: 'default',
+          name: 'Default',
+          provider: 'codex',
+          signedIn: true,
+          online: true,
+        }
+        snapshot.accounts = [primary, { ...primary, id: 'studio', name: 'Studio' }]
+        window.render()
+      })
+      await field('Role or purpose').fill('My role')
+      await page.locator('.rd-agent-options summary').click()
+      await field('Model').selectOption('fast')
+      await field('Reasoning effort').selectOption('high')
+      await click(start)
+      await choose(1)
+      await page.getByRole('checkbox', { name: /Replace my role/ }).check()
+      await click(apply)
+      await field('Codex account').selectOption('studio')
+      await click('Undo role')
+      assert.equal(await field('Codex account').inputValue(), 'studio')
+      assert.equal(await field('Role or purpose').inputValue(), 'My role')
+      assert.equal(await field('Model').inputValue(), '')
+      assert.equal(await field('Reasoning effort').inputValue(), '')
+      assert.deepEqual(await page.evaluate(() => window.calls), [])
+    },
+  )
+  await scenario(
     'preview and apply just one member, then create explicitly',
     async ({ page, button, field, click }) => {
       await click(start)
@@ -160,7 +420,6 @@ test('Add agent role presets', async (t) => {
       await field('Role or purpose').fill('My role')
       await field('Team lead').check()
       await field('Checkout').selectOption('isolated')
-      await click('Appearance 4')
       await page.locator('.rd-agent-options summary').click()
       await field('Custom instructions').fill('My instructions')
       await field('Model').selectOption('fast')
@@ -194,7 +453,7 @@ test('Add agent role presets', async (t) => {
       assert.equal(await field('Agent name').inputValue(), 'My agent')
       assert.equal(await field('Team lead').isChecked(), true)
       assert.equal(await field('Checkout').inputValue(), 'isolated')
-      assert.equal(await button('Appearance 4').getAttribute('aria-pressed'), 'true')
+      assert.equal(await page.locator('.rd-head canvas').count(), 1)
       assert.equal(await field('Custom instructions').inputValue(), team.members[1].instructions)
       assert.equal(await field('Model').inputValue(), '')
       assert.equal(await field('Reasoning effort').inputValue(), '')

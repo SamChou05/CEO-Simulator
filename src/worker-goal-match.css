@@ -40,3 +40,21 @@
     width: 100%;
   }
 }
+.rd .task-suggestion {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px;
+  border-radius: 10px;
+  padding: 9px 12px;
+  background: var(--rd-soft);
+}
+.rd .task-suggestion .rd-inline > svg {
+  color: var(--rd-accent);
+}
+.rd .task-suggestion button {
+  flex-shrink: 0;
+}
+.rd .task-suggestion .worker-goal-match {
+  color: var(--rd-muted);
+  font-size: 12px;
+}
