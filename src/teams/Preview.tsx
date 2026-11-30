@@ -1,28 +1,56 @@
-import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { flushSync } from 'react-dom'
-import { Check, ChevronRight, LoaderCircle, Pencil, UserRoundPlus } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, LoaderCircle, Network, Pencil, UserRoundPlus } from 'lucide-react'
 import type { DetailProps } from '../types'
 import { MemberFields, MemberSummary } from './Member'
 import { TeamAccount } from './TeamAccount'
+import { StarterConnection, TeamRules } from './TeamRules'
+import { teamConnections } from './teamConnections'
+import { ReviewTeamRules } from './ReviewTeamRules'
 import { createMembers } from './create.mjs'
 import { previewBatch, reconcileRows, type Row } from './batch.mjs'
 import { hasAccountPool, roleFields, validateMembers, type DraftRole, type Preset } from './presets.mjs'
 
-type Props = DetailProps & { preset: Preset; latest?: Preset; back: () => void }
+type Props = DetailProps & { preset: Preset; latest?: Preset; current?: () => boolean; back: () => void }
 
-export function Preview({ preset, latest, p, snapshot, act, back, close, open }: Props) {
+export function Preview({
+  preset,
+  latest,
+  current: checkPreset,
+  p,
+  snapshot,
+  act,
+  back,
+  close,
+  open,
+  openTeamMap,
+  foreground,
+}: Props) {
   const [batch] = useState(() => previewBatch(p, preset, snapshot))
   const stored = useSyncExternalStore(batch.subscribe, batch.read)
+  const rules = useSyncExternalStore(batch.subscribe, batch.readRules)
+  const [details, showDetails] = useState(false)
   const rows = reconcileRows(stored, p.workers)
   useLayoutEffect(() => {
     if (rows !== stored) batch.update(rows)
   }, [batch, rows, stored])
-  const stale = latest !== batch.preset && JSON.stringify(latest) !== JSON.stringify(batch.preset)
+  const [scope] = useState({ id: p.id, cwd: p.cwd, demo: !!p.demo })
+  const [retired, retire] = useState(false)
+  const stale =
+    retired ||
+    scope.id !== p.id ||
+    scope.cwd !== p.cwd ||
+    scope.demo !== !!p.demo ||
+    (latest !== batch.preset && JSON.stringify(latest) !== JSON.stringify(batch.preset))
+  const [review, setReview] = useState(false)
+  const [notice, setNotice] = useState('')
   const [editing, setEditing] = useState<Row>()
   const [consent, setConsent] = useState('')
   const busy = rows.some((r) => r.result.status === 'creating')
   const [leadChanged, setLeadChanged] = useState(false)
   const body = useRef<HTMLDivElement>(null)
+  const primary = useRef<HTMLButtonElement>(null)
+  const advance = useRef(false)
   const mounted = useRef(true)
   const lock = useRef(false)
   useLayoutEffect(() => {
@@ -35,6 +63,7 @@ export function Preview({ preset, latest, p, snapshot, act, back, close, open }:
   const pending = rows.filter((r) => r.result.status !== 'created' && r.result.status !== 'found')
   const found = rows.filter((r) => r.result.status === 'found')
   const created = rows.filter((r) => r.result.status === 'created')
+  const showMap = batch.preset.kind === 'team' && !found.length && openTeamMap
   const failed = pending.find((r) => r.result.status === 'failed')
   // Account for confirmed workers even if the next snapshot has not arrived yet.
   const occupied = [
@@ -60,13 +89,15 @@ export function Preview({ preset, latest, p, snapshot, act, back, close, open }:
   const isolated = !p.demo && pending.some(({ member }) => member.isolated ?? p.isolated)
 
   async function create() {
-    if (!ready || lock.current) return
+    if (!ready || lock.current || foreground === false) return
+    if (checkPreset && !checkPreset()) return retire(true)
     lock.current = true
     body.current?.scrollTo(0, 0)
     setLeadChanged(false)
     batch.update(
       rows.map((r) => (r.result.status === 'failed' ? { ...r, result: { status: 'pending' } } : r)),
     )
+    let remaining = pending.length
     try {
       await createMembers(
         pending.map((r) => r.member),
@@ -75,6 +106,7 @@ export function Preview({ preset, latest, p, snapshot, act, back, close, open }:
         (index, result) => {
           const { slot, member } = pending[index]
           if (member.lead && result.status === 'failed' && mounted.current) setConsent('')
+          if (result.status === 'created' && --remaining === 0) advance.current = true
           // Commit the preceding response before checking the latest roster for the next request.
           flushSync(() =>
             batch.update(
@@ -82,7 +114,13 @@ export function Preview({ preset, latest, p, snapshot, act, back, close, open }:
                 .read()
                 .map((r) =>
                   r.slot === slot
-                    ? { ...r, result, attemptedName: member.name, attemptedAccountId: member.accountId }
+                    ? {
+                        ...r,
+                        result,
+                        attemptedName: member.name,
+                        attemptedAccountId: member.accountId,
+                        attemptedProvider: member.provider,
+                      }
                     : r,
                 ),
             ),
@@ -90,6 +128,10 @@ export function Preview({ preset, latest, p, snapshot, act, back, close, open }:
         },
         () => {
           if (!mounted.current) return false
+          if (checkPreset && !checkPreset()) {
+            retire(true)
+            return false
+          }
           // Another client may have installed a different lead while a worktree was being prepared.
           const check = latestCheck.current
           if (check.replacement === replacement) return !check.stale && !check.invalid
@@ -103,6 +145,43 @@ export function Preview({ preset, latest, p, snapshot, act, back, close, open }:
     }
   }
 
+  const trio = batch.preset.id === 'trio'
+  const choosing = trio && !stale && rows.every((row) => row.result.status === 'pending')
+  // Skipping either end drops the suggestion. Never redirect it to whoever
+  // now occupies the same position in the shorter list.
+  const linked = rows.filter((r) => r.member.provider !== 'claude')
+  const allowed = (slot: number) =>
+    linked.some((r) => r.slot === slot) || (!trio && !rows.some((r) => r.slot === slot))
+  const plan = {
+    ...batch.preset,
+    rules: rules?.filter(({ from, to }) => allowed(from) && allowed(to)),
+  }
+  const links = teamConnections(plan, rows, p, snapshot)
+  const reviewNext = !stale && links.suggestions.length > 0
+  // The create button and a saved rule's opener disappear. Let modal focus
+  // restore surviving openers first, and respect a user's move during a wait.
+  useEffect(() => {
+    if (!advance.current || foreground === false || review) return
+    const target = primary.current
+    if (!target || target.disabled) return
+    advance.current = false
+    const active = document.activeElement
+    if (active === document.body || active === target.closest('[role="dialog"]')) target.focus()
+  })
+  if (review)
+    return (
+      <ReviewTeamRules
+        current={stale ? [] : links.suggestions}
+        act={act}
+        attempts={batch.ruleAttempts}
+        foreground={foreground}
+        back={(saved) => {
+          advance.current = true
+          setNotice(saved ?? '')
+          setReview(false)
+        }}
+      />
+    )
   if (editing) {
     const next = editing.member
     const edit = (member: DraftRole) => setEditing({ ...editing, member })
@@ -162,7 +241,7 @@ export function Preview({ preset, latest, p, snapshot, act, back, close, open }:
 
   return (
     <>
-      <div className="rt-scroll rt-page" ref={body}>
+      <div className={'rt-scroll rt-page' + (trio ? ' rt-trio' : '')} ref={body}>
         <div className="rd-stack rd-tight">
           {stale && pending.length > 0 && (
             <p className="rd-box rd-callout" role="alert">
@@ -185,18 +264,24 @@ export function Preview({ preset, latest, p, snapshot, act, back, close, open }:
                 <strong>
                   {created.length === 1 ? 'Agent created' : created.length + ' agents created'} in {p.name}.
                 </strong>
-                <span>No tasks started. Open an agent to give it an assignment.</span>
+                <span>
+                  No tasks started.
+                  {!reviewNext &&
+                    (showMap ? ' Open Map to see your team.' : ' Open an agent to give it an assignment.')}
+                </span>
               </div>
             )
           ) : (
             <>
-              <p>
-                {p.demo
-                  ? 'Adds demo agents only. No model calls or worktrees.'
-                  : hasAccountPool(snapshot)
-                    ? 'Account choices apply only to these agents. No tasks start and the team size limit stays unchanged.'
-                    : 'Adds agents without starting tasks or changing the team size limit.'}
-              </p>
+              {(!trio || p.demo || hasAccountPool(snapshot) || details) && (
+                <p>
+                  {p.demo
+                    ? 'Adds demo agents only. No model calls or worktrees.'
+                    : hasAccountPool(snapshot)
+                      ? 'Account choices apply only to these agents. No tasks start and the team size limit stays unchanged.'
+                      : 'Adds agents without starting tasks or changing the team size limit.'}
+                </p>
+              )}
               {isolated && (
                 <p className="rd-muted">
                   Each new worktree starts on a new branch at the latest commit. Uncommitted changes stay in
@@ -208,7 +293,7 @@ export function Preview({ preset, latest, p, snapshot, act, back, close, open }:
                   The project lead changed. Review the remaining agents before continuing.
                 </span>
               )}
-              {proposed && !current && (
+              {proposed && !current && !trio && (
                 <span className="rd-muted">
                   {proposed.name} will be able to delegate to teammates as team lead.
                 </span>
@@ -245,12 +330,55 @@ export function Preview({ preset, latest, p, snapshot, act, back, close, open }:
             </>
           )}
         </div>
+        {notice && (
+          <p role="status" className="rd-box rd-success">
+            {notice}
+          </p>
+        )}
+        {!choosing && (
+          <TeamRules
+            preset={plan}
+            preview={{
+              ...links,
+              rows,
+              stale,
+              next: reviewNext ? { primary, skip: showMap ? 'Open Map' : 'Done' } : undefined,
+              open: (panel) => {
+                setNotice('')
+                advance.current = true
+                open(panel)
+              },
+              review: () => setReview(true),
+            }}
+          />
+        )}
+        {trio && (
+          <div className="rd-inline rd-wrap rt-trio-head">
+            <h3 className="rd-name">Your team</h3>
+            {choosing && !details && !p.demo && !hasAccountPool(snapshot) && (
+              <span className="rd-muted">· No tasks start</span>
+            )}
+            <button
+              type="button"
+              className="rd-link"
+              aria-expanded={details}
+              onClick={() => showDetails(!details)}
+            >
+              {details ? 'Hide details' : 'Show details'}
+              <ChevronDown size={14} aria-hidden />
+            </button>
+          </div>
+        )}
         {rows.map((row) => {
           const { member, result, slot } = row
           const done = result.status === 'created' || result.status === 'found'
           const worker = done && p.workers.find((w) => w.id === result.id)
           const shown = worker
-            ? { ...roleFields(worker, !!worker.cwd), accountId: worker.accountId ?? 'default' }
+            ? {
+                ...roleFields(worker, !!worker.cwd),
+                provider: worker.provider,
+                accountId: worker.accountId ?? 'default',
+              }
             : member
           function chooseAccount(member: DraftRole) {
             if (!busy && !done) batch.update(rows.map((r) => (r.slot === slot ? { ...r, member } : r)))
@@ -263,6 +391,7 @@ export function Preview({ preset, latest, p, snapshot, act, back, close, open }:
               p={p}
               snapshot={snapshot}
               member={shown}
+              compact={trio && !details}
               account={
                 <TeamAccount
                   p={p}
@@ -320,6 +449,9 @@ export function Preview({ preset, latest, p, snapshot, act, back, close, open }:
                 </>
               }
             >
+              {trio && details && !done && shown.lead && !current && (
+                <span className="rd-muted">Can delegate tasks.</span>
+              )}
               {done && !worker && <span className="rd-muted">Waiting for the roster to update.</span>}
               {worker && worker.name !== member.name && (
                 <span className="rd-muted">Requested as {member.name}</span>
@@ -336,17 +468,27 @@ export function Preview({ preset, latest, p, snapshot, act, back, close, open }:
             </MemberSummary>
           )
         })}
+        {choosing && linked.length > 1 && (
+          <StarterConnection
+            rows={linked}
+            suggested={batch.preset.rules?.[0]}
+            details={details}
+            selected={plan.rules?.[0]}
+            choose={batch.chooseRule}
+          />
+        )}
       </div>
-      <div className="rd-foot">
+      <div className="rd-foot rt-preview-actions">
         <button
           className="rd-btn"
           disabled={busy}
+          aria-label="Back to presets"
           onClick={() => {
             if (!pending.length || stale) batch.dismiss()
             back()
           }}
         >
-          Back to presets
+          Back<span>to presets</span>
         </button>
         <span role="status" className="rd-muted rd-fill">
           {busy
@@ -376,16 +518,35 @@ export function Preview({ preset, latest, p, snapshot, act, back, close, open }:
                   : 'Create ' + pending.length + ' agents'}
           </button>
         ) : (
-          <button
-            className="rd-primary"
-            onClick={(event) => {
-              if (event.detail > 1) return
-              batch.dismiss()
-              close()
-            }}
-          >
-            Done
-          </button>
+          <>
+            <button
+              ref={!reviewNext && !showMap ? primary : undefined}
+              className={showMap || reviewNext ? 'rd-btn' : 'rd-primary'}
+              onClick={(event) => {
+                if (event.detail > 1) return
+                batch.dismiss()
+                close()
+              }}
+            >
+              Done
+            </button>
+            {showMap && (
+              <button
+                ref={!reviewNext ? primary : undefined}
+                className={reviewNext ? 'rd-btn' : 'rd-primary'}
+                disabled={
+                  !created.every(({ result }) => p.workers.some((w) => w.id === result.id && !w.archived))
+                }
+                onClick={(event) => {
+                  if (event.detail > 1) return
+                  batch.dismiss()
+                  showMap()
+                }}
+              >
+                <Network size={15} /> Open Map
+              </button>
+            )}
+          </>
         )}
       </div>
     </>

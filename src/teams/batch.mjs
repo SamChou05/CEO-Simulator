@@ -6,7 +6,7 @@ import { hasAccountPool, portablePreset, resolveNames } from './presets.mjs'
  * @typedef {import('./presets.mjs').Preset} Preset
  * @typedef {import('./presets.mjs').DraftRole} DraftRole
  * @typedef {import('./create.mjs').Creation | {status:'found', id:string, error?:never}} Result
- * @typedef {{slot:number,member:DraftRole,result:Result,attemptedName?:string,attemptedAccountId?:string}} Row
+ * @typedef {{slot:number,member:DraftRole,result:Result,attemptedName?:string,attemptedAccountId?:string,attemptedProvider?:DraftRole['provider']}} Row
  */
 
 // A closed modal stops dispatch, but the current worker request can still finish.
@@ -19,6 +19,9 @@ function batch(project, preset, key, snapshot) {
   /** @type {Set<() => void>} */
   const listeners = new Set()
   const pooled = !project.demo && hasAccountPool(snapshot)
+  // Keep the proposed connection with this attempt across retries and
+  // reopenings. The original preset still identifies the library revision.
+  let rules = preset.rules
   /** @type {Row[]} */
   let rows = resolveNames(preset.members, project.workers).map((member, slot) => ({
     slot,
@@ -27,7 +30,14 @@ function batch(project, preset, key, snapshot) {
   }))
   return {
     preset,
+    ruleAttempts: /** @type {Map<string,string>} */ (new Map()),
     read: () => rows,
+    readRules: () => rules,
+    /** @param {import('./presets.mjs').TemplateRule | undefined} rule */
+    chooseRule(rule) {
+      rules = rule ? [rule] : []
+      for (const listener of listeners) listener()
+    },
     /** @param {() => void} listener */
     subscribe(listener) {
       listeners.add(listener)
@@ -50,7 +60,7 @@ function batch(project, preset, key, snapshot) {
 /** @param {Project} project @param {Preset} source @param {Snapshot} [snapshot] */
 export function previewBatch(project, source, snapshot) {
   const preset = portablePreset(source)
-  const key = JSON.stringify([project.id, preset.id])
+  const key = JSON.stringify([project.id, project.cwd, !!project.demo, preset.id])
   const previous = attempts.get(key)
   if (
     previous &&
@@ -75,7 +85,15 @@ export function reconcileRows(rows, workers) {
   const attempted = Object.hasOwn(failed, 'attemptedAccountId')
     ? failed.attemptedAccountId
     : failed.member.accountId
+  const provider = Object.hasOwn(failed, 'attemptedProvider')
+    ? failed.attemptedProvider
+    : failed.member.provider
   const [match] = matches
-  if (matches.length !== 1 || (match.accountId ?? 'default') !== (attempted ?? 'default')) return rows
+  if (
+    matches.length !== 1 ||
+    (match.provider ?? 'codex') !== (provider ?? 'codex') ||
+    (match.accountId ?? 'default') !== (attempted ?? 'default')
+  )
+    return rows
   return rows.map((row) => (row === failed ? { ...row, result: { status: 'found', id: match.id } } : row))
 }

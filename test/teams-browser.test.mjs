@@ -19,11 +19,16 @@ async function fixture() {
         const root = createRoot(document.querySelector('.modal'))
         const sage = { id:'sage', name:'Sage', role:'Plan', lead:true, skin:1 }
         window.calls = []
-        let workers = [sage], closed = false
+        let workers = [sage], completionRules = [], closed = false
+        window.publish = (project) => {
+          workers = project.workers
+          completionRules = project.completionRules
+          window.render()
+        }
         function close() { closed = true; root.render(null) }
         window.render = () => {
           closed = false
-          root.render(<Teams p={{id:'p', name:'Garden', workers}} panel={{kind:'teams'}} close={close} act={act} />)
+          root.render(<Teams p={{id:'p', name:'Garden', workers, completionRules}} panel={{kind:'teams'}} close={close} act={act} />)
         }
         async function act(type, fields) {
           window.calls.push({ type, ...fields })
@@ -79,6 +84,181 @@ test('team creation retries and confirmations', async (t) => {
       assert.deepEqual(errors, [])
     })
   }
+  await scenario(
+    'capture a filtered roster with edits, stale sources and only internal rules',
+    async ({ page, button, click, submitted }) => {
+      const workers = ['Ari', 'Bob', 'Cam', 'Dee', 'Eve', 'Former'].map((name, i) => ({
+        name,
+        id: 'worker-private-' + i,
+        role: i === 1 || i === 3 ? 'Review code' : 'Build',
+        skin: i,
+        accountId: 'private-account',
+        cwd: '/private-path',
+        archived: i === 5,
+        chat: [{ text: 'private-chat' }],
+      }))
+      const rule = (from, to, note, extra = {}) => ({
+        from: workers[from].id,
+        to: workers[to].id,
+        note,
+        fromAccount: 'private-account',
+        toAccount: 'private-account',
+        includeResult: false,
+        defer: true,
+        ...extra,
+      })
+      const completionRules = [
+        rule(1, 3, 'Required checks', { titleContains: 'Sign-in' }),
+        rule(3, 1, 'Private paused', { paused: true }),
+        rule(2, 3, 'Private crossing'),
+        rule(5, 3, 'Private archived'),
+        rule(3, 1, 'Private mismatch', { fromAccount: 'other' }),
+      ]
+      const publish = () => page.evaluate((p) => window.publish(p), { workers, completionRules })
+      const include = (name) => page.getByRole('checkbox', { name: 'Include ' + name })
+      const title = page.getByLabel('Team template name')
+      const role = page.getByLabel('Role or purpose')
+      const apply = button('Apply selection')
+      await publish()
+      await click('Capture team')
+      await title.fill('Review pair')
+      await click('Choose agents')
+      assert.equal(await include('Former').count(), 0)
+      await click('None')
+      assert.ok(await apply.isDisabled())
+      const filter = page.getByRole('searchbox', { name: 'Filter agents' })
+      await filter.fill('review')
+      await click('All matches')
+      await filter.clear()
+      assert.ok(await include('Bob').isChecked())
+      assert.ok(await include('Dee').isChecked())
+      assert.ok(!(await include('Cam').isChecked()))
+      await page.getByText('2 of 5 selected · 1 rule').waitFor()
+      await apply.click()
+      assert.equal(await title.inputValue(), 'Review pair')
+      await page.getByText('Notify Dee').waitFor()
+      await role.fill('Manual review')
+      workers[1].chat.push({ text: 'More activity' })
+      await publish()
+      assert.ok(await button('Save team').isEnabled())
+      await click('Choose agents')
+      await include('Bob').uncheck()
+      assert.ok(await apply.isDisabled())
+      await click('Cancel')
+      assert.equal(await role.inputValue(), 'Manual review')
+      await click('Choose agents')
+      const bob = workers[1]
+      bob.accountId = 'changed'
+      await publish()
+      await button('Refresh choices').waitFor()
+      assert.ok(await apply.isDisabled())
+      await click('Refresh choices')
+      await page.getByText('2 of 5 selected · 0 rules').waitFor()
+      completionRules[0].fromAccount = 'changed'
+      completionRules[0].note = 'Revised checks'
+      workers.reverse()
+      await publish()
+      await click('Refresh choices')
+      await page.getByText('2 of 5 selected · 1 rule').waitFor()
+      await page.setViewportSize({ width: 320, height: 640 })
+      assert.ok(await page.locator('.rt-capture').evaluate((el) => el.scrollWidth <= el.clientWidth))
+      await apply.click()
+      await page.getByLabel('Agent to edit').selectOption('1')
+      assert.equal(await page.getByLabel('Agent name').inputValue(), 'Bob')
+      assert.equal(await role.inputValue(), 'Manual review')
+      assert.equal(await page.getByLabel('Note to recipient').inputValue(), 'Revised checks')
+      // Simulate another tab writing at the same time. A check performed
+      // only at click time would persist the old rule after the lock opens.
+      await page.evaluate(async () => {
+        const gate = Promise.withResolvers()
+        window.unlock = gate.resolve
+        await new Promise((ready) =>
+          navigator.locks.request('relay:teams:v1', () => {
+            ready()
+            return gate.promise
+          }),
+        )
+      })
+      await click('Save team')
+      completionRules[0].includeResult = true
+      await publish()
+      await page.getByText(/Choose agents again/).waitFor()
+      await page.evaluate(() => window.unlock())
+      await page.getByText(/capture changed while saving/).waitFor()
+      assert.equal(await page.evaluate(() => localStorage.getItem('relay:teams:v1')), null)
+      await click('Dismiss save error')
+      assert.ok(await button('Save team').isDisabled())
+      await click('Choose agents')
+      await apply.click()
+      await click('Save team')
+      await page.getByText('Team template saved.').waitFor()
+      const raw = await page.evaluate(() => localStorage.getItem('relay:teams:v1'))
+      assert.doesNotMatch(raw, /private|changed|Private|More activity/)
+      const [saved] = JSON.parse(raw)
+      assert.equal(saved.name, 'Review pair')
+      assert.deepEqual(
+        saved.members.map((m) => [m.name, m.role]),
+        [
+          ['Dee', 'Review code'],
+          ['Bob', 'Manual review'],
+        ],
+      )
+      assert.deepEqual(saved.rules, [
+        {
+          from: 1,
+          to: 0,
+          note: 'Revised checks',
+          includeResult: true,
+          defer: true,
+          titleContains: 'Sign-in',
+        },
+      ])
+      assert.deepEqual(await submitted(), [])
+    },
+  )
+  await scenario(
+    'capture excludes ambiguous identities and explicitly reviews lost rule edits',
+    async ({ page, button, click }) => {
+      const workers = ['Ari', 'Dee', 'Cam', 'Extra', 'Hidden'].map((name, skin) => ({
+        id: 'agent-' + (skin === 4 ? 3 : skin),
+        name,
+        role: 'Engineer',
+        skin,
+        archived: skin === 4,
+      }))
+      const completionRules = [
+        {
+          from: 'agent-0',
+          to: 'agent-1',
+          fromAccount: 'default',
+          toAccount: 'default',
+          note: 'Initial',
+          includeResult: false,
+          defer: true,
+        },
+      ]
+      await page.evaluate((p) => window.publish(p), { workers, completionRules })
+      await click('Capture team')
+      await page.getByLabel('Note to recipient').fill('Manual note')
+      await click('Add agent')
+      await page.getByLabel('Agent name').fill('Local')
+      await page.getByLabel('Role or purpose').fill('Plan')
+      await click('Choose agents')
+      assert.equal(await page.getByRole('checkbox', { name: 'Include Extra' }).count(), 0)
+      await page.getByRole('checkbox', { name: 'Include Dee' }).uncheck()
+      assert.ok(await button('Apply selection').isDisabled())
+      await page.getByRole('checkbox', { name: /Replace my edited rules/ }).check()
+      await click('Apply selection')
+      await click('Save team')
+      await page.getByText('Team template saved.').waitFor()
+      const [saved] = await page.evaluate(() => JSON.parse(localStorage.getItem('relay:teams:v1')))
+      assert.deepEqual(
+        saved.members.map((m) => m.name),
+        ['Ari', 'Cam', 'Local'],
+      )
+      assert.equal(saved.rules?.length ?? 0, 0)
+    },
+  )
   await scenario(
     'double-clicking overlapping buttons cannot start or repeat a request',
     async ({ page, button, click, submitted }) => {

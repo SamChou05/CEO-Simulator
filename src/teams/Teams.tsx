@@ -8,7 +8,11 @@ import { MemberSummary } from './Member'
 import { Preview } from './Preview'
 import { PresetTransfer } from './PresetTransfer'
 import { commitLibrary } from './library.mjs'
-import { captureTeam, emptyRole, readPresets, starters, uniqueName, type Preset } from './presets.mjs'
+import { captureRoster } from './capture'
+import { unique, uniqueById } from '../records'
+import { presetKey, previewScope } from './quickPresets'
+import { emptyRole, readPresets, starters, uniqueName, type Preset } from './presets.mjs'
+import { TeamRules } from './TeamRules'
 import '../details.css'
 import './teams.css'
 
@@ -74,11 +78,19 @@ function Library({
 
 function TeamLibrary(props: DetailProps) {
   const { p, snapshot, panel, close } = props
-  const key = p.demo ? 'relay:teams:v1:demo' : 'relay:teams:v1'
+  const key = presetKey(p)
   const store = useLocalText(key)
   const writing = useRef(false)
   const [writeError, setWriteError] = useState('')
-  const saved = useMemo(() => readPresets(store.text), [store.text])
+  const [preview, setPreview] = useState<Preset | undefined>(
+    () =>
+      panel.presetPreview?.preset ??
+      (panel.tab === 'preview' && !p.demo
+        ? starters.find((item) => item.id === panel.id && item.kind === 'team')
+        : undefined),
+  )
+  const direct = panel.presetPreview && preview === panel.presetPreview.preset
+  const saved = useMemo(() => readPresets(store.text, !!direct), [store.text, direct])
   const library = [...saved, ...starters]
   const [selectedId, setSelectedId] = useState(panel.id)
   const selected =
@@ -88,10 +100,31 @@ function TeamLibrary(props: DetailProps) {
   const custom = saved.includes(selected)
   const [deleting, setDeleting] = useState<Preset>()
   const [draft, setDraft] = useState<Draft>()
-  const [preview, setPreview] = useState<Preset>()
+  const sameProject =
+    !direct ||
+    (panel.presetPreview?.scope === previewScope(p) &&
+      !p.activityStale &&
+      !p.storageHold &&
+      (!snapshot || unique(snapshot.projects, p.id) === p))
+  const latest = preview && sameProject ? library.find((item) => item.id === preview.id) : undefined
+  // Storage events can arrive after a pointer press. Check at dispatch too.
+  function current() {
+    if (!preview || !sameProject) return false
+    if (starters.includes(preview) || store.temporary) return true
+    try {
+      const raw = localStorage.getItem(key) ?? ''
+      if (raw === store.text) return true
+      return (
+        JSON.stringify(readPresets(raw, true).find((item) => item.id === preview.id)) ===
+        JSON.stringify(preview)
+      )
+    } catch {
+      return false
+    }
+  }
   const [transfer, setTransfer] = useState<'import' | Preset>()
   const [message, setMessage] = useState('')
-  const available = p.workers.some((w) => !w.archived)
+  const available = uniqueById(p.workers).some((w) => !w.archived)
 
   function choose(id?: string) {
     setSelectedId(id)
@@ -100,7 +133,9 @@ function TeamLibrary(props: DetailProps) {
   }
   function start(kind: Preset['kind'], source?: Preset, capture = false) {
     const title = source ? source.name + ' copy' : capture ? p.name + ' team' : ''
-    const members = source?.members ?? (capture ? captureTeam(p) : [emptyRole()])
+    const roster = capture ? captureRoster(p) : undefined
+    const members = source?.members ?? roster?.rows.map((row) => row.member) ?? [emptyRole()]
+    const rules = roster?.rules ?? source?.rules
     setDraft({
       preset: {
         id: crypto.randomUUID(),
@@ -110,18 +145,19 @@ function TeamLibrary(props: DetailProps) {
           library.map((item) => item.name),
         ),
         members,
+        ...(rules?.length && { rules }),
       },
-      capture,
+      capture: roster,
     })
     setDeleting(undefined)
   }
-  async function save(next?: Preset) {
+  async function save(next?: Preset, current?: () => boolean) {
     if (writing.current) return
     writing.current = true
     setWriteError('')
     try {
       const expected = next ? (draft?.original?.id === next.id ? draft.original : undefined) : deleting
-      await commitLibrary(key, store, expected, next)
+      await commitLibrary(key, store, expected, next, current)
       setDraft(undefined)
       setTransfer(undefined)
       choose(next?.id)
@@ -217,7 +253,8 @@ function TeamLibrary(props: DetailProps) {
         <Preview
           {...props}
           preset={preview}
-          latest={library.find((item) => item.id === preview.id)}
+          latest={latest}
+          current={direct ? current : undefined}
           back={() => setPreview(undefined)}
         />
       ) : (
@@ -270,6 +307,7 @@ function TeamLibrary(props: DetailProps) {
                   </div>
                 </div>
               )}
+              <TeamRules preset={selected} />
               {selected.members.map((member, i) => (
                 <MemberSummary key={i} member={member} p={p} snapshot={snapshot} />
               ))}

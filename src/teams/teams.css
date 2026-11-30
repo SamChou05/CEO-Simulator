@@ -304,3 +304,263 @@
     object-fit: contain;
   }
 }
+@container relay-teams (max-width: 355px) {
+  .relay-teams .rd-head h2 {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+  .relay-teams .rt-preview-actions > button:first-child span {
+    display: none;
+  }
+}
+.rt-rules {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.rt-rules h4 {
+  font-size: 13px;
+  margin: 0 0 5px;
+}
+.rt-rules h4 svg {
+  color: var(--rd-accent);
+}
+.rt-rule {
+  border-radius: 9px;
+  background: var(--subtle);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 9px;
+  padding: 10px 12px;
+  gap: 10px;
+}
+.rt-rule > div {
+  flex: 1 1 215px;
+  min-width: 0;
+}
+.rt-rule:has(.rd-primary) > div {
+  flex-basis: 180px;
+}
+@container relay-teams (max-width: 350px) {
+  .rt-rule .rd-primary,
+  .rt-rules .rt-review-all {
+    width: 100%;
+  }
+}
+.rt-rule strong svg {
+  vertical-align: middle;
+  margin-inline: 6px;
+  color: var(--rd-muted);
+}
+.rt-rule p {
+  white-space: pre-wrap;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.relay-teams .rt-capture {
+  padding: 19px 23px;
+  gap: 12px;
+}
+.relay-teams .rt-capture h3 {
+  margin: 0 0 4px;
+}
+.relay-teams .rt-select-actions input {
+  flex: 1 1 215px;
+  min-width: 0;
+}
+.relay-teams .rt-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr));
+  align-content: start;
+  overflow-y: auto;
+  min-height: 98px;
+  padding: 3px;
+  gap: 8px;
+}
+.relay-teams .rt-options label,
+.relay-teams .rt-confirm {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 10px;
+  border-radius: 9px;
+  border: 1px solid var(--rd-line);
+  cursor: pointer;
+}
+.relay-teams .rt-options label:hover {
+  background: var(--hover);
+}
+.relay-teams .rt-options label:has(:checked) {
+  background: var(--tint);
+  border-color: color-mix(in srgb, var(--accent) 46%, var(--line));
+}
+.relay-teams .rt-capture input[type='checkbox'] {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+}
+.relay-teams .rt-options .rd-muted {
+  display: block;
+}
+.relay-teams .rt-connections summary {
+  color: var(--active);
+  font-weight: 570;
+}
+.relay-teams .rt-connections > div {
+  margin-top: 7px;
+}
+.relay-teams .rt-confirm {
+  background: var(--bg);
+}
+@container relay-teams (max-width: 610px) {
+  .relay-teams .rt-capture {
+    padding: 14px 15px;
+  }
+  .relay-teams .rt-select-actions input {
+    flex-basis: 100%;
+  }
+  .relay-teams .rt-select-actions button {
+    flex: 1;
+  }
+}
+
+.relay-teams .rt-review-all {
+  margin-top: 10px;
+}
+.rt-rule-review {
+  overflow-wrap: anywhere;
+}
+.rt-rule-review .rd-title:focus-visible {
+  outline: 2px solid var(--rd-accent);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+.rt-rule-review > p {
+  margin-block: 6px 12px;
+}
+.rt-rule-check {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  margin-top: 10px;
+  padding: 14px;
+  border: 1px solid var(--rd-line);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.rt-rule-check:hover {
+  background: var(--subtle);
+}
+.rt-rule-check:has(:checked) {
+  border-color: color-mix(in srgb, var(--rd-accent) 42%, var(--line));
+  background: color-mix(in srgb, var(--rd-accent) 5%, var(--surface));
+}
+.rt-rule-check .rd-stack {
+  flex: 1;
+  min-width: 0;
+}
+.rt-rule-address {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 16px minmax(0, 1fr);
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 3px;
+}
+.rt-rule-address > svg {
+  color: var(--rd-accent);
+}
+.rt-party {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.rt-party .rd-muted {
+  display: block;
+}
+.rt-review-note {
+  white-space: pre-wrap;
+}
+@container relay-teams (max-width: 530px) {
+  .rt-rule-address {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+  .rt-rule-address > svg {
+    transform: rotate(90deg);
+    margin-left: 6px;
+  }
+  .rt-rule-check {
+    padding: 10px;
+    gap: 8px;
+  }
+}
+
+.relay-teams .rt-trio-head {
+  margin-top: 14px;
+}
+.rt-trio-head h3 {
+  font-size: 14px;
+}
+.relay-teams .rt-trio-head button {
+  margin-left: auto;
+  min-height: 26px;
+}
+.rt-trio-head [aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+.relay-teams .rt-starter-connection {
+  margin-top: 12px;
+  padding: 16px;
+}
+.rt-starter-connection label svg {
+  color: var(--rd-accent);
+}
+.relay-teams .rt-starter-connection select {
+  flex: 1 1 170px;
+  max-width: 300px;
+  margin-left: auto;
+}
+@container relay-teams (max-width: 610px) {
+  .relay-teams .rt-trio {
+    padding-block: 8px;
+  }
+  .relay-teams .rt-trio .rt-member {
+    padding-block: 6px;
+  }
+  .relay-teams .rt-trio .rt-member-head {
+    row-gap: 0;
+  }
+  .relay-teams .rt-trio .rt-purpose {
+    font-size: 12px;
+  }
+  .relay-teams .rt-trio .rt-runtime {
+    margin: 0;
+  }
+  .relay-teams .rt-trio .rt-defaults {
+    display: none;
+  }
+  .relay-teams .rt-trio-head {
+    margin-top: 0;
+    gap: 6px;
+  }
+  .relay-teams .rt-starter-connection {
+    margin-top: 6px;
+    padding: 10px;
+    font-size: 12px;
+    gap: 5px;
+  }
+  .rt-starter-connection label strong {
+    flex: 1;
+  }
+  .relay-teams .rt-starter-connection select {
+    flex: 0 0 52%;
+  }
+}

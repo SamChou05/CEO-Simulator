@@ -24,6 +24,7 @@ export function workerPayload(member, p) {
   return {
     ...fields,
     ...(member.accountId !== undefined && { accountId: member.accountId }),
+    ...(member.provider === 'claude' && { expectedProvider: 'claude', receiveDelegation: false }),
     model: member.model.trim(),
     effort: member.effort.trim(),
     isolated: member.isolated ?? p.isolated ?? false,
