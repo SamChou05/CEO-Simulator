@@ -5,6 +5,7 @@ import { currentDraftProject, draftOwner, standaloneTask } from './taskDraftScop
 import type { TaskContent } from './TaskTemplates'
 
 type Draft = {
+  completionUpdate?: import('./details/taskUpdateChoice').UpdateChoice
   worker: string
   content: TaskContent
   deps: string[]
@@ -38,6 +39,7 @@ type Draft = {
 export type SavedDraft = Draft & {
   attempts: Map<string, string>
   reviewedOwner?: ReturnType<typeof draftOwner> | null
+  created?: () => void
 }
 const drafts = new WeakMap<Panel, Map<string, SavedDraft>>()
 
@@ -79,6 +81,9 @@ export function useTaskDraft(
   initial: Draft,
 ) {
   const [key] = useState(() => (parent ? draftKey(panel) : ''))
+  // A visit back to a source tool can reopen a cached, already edited draft.
+  // Compare against the original source, not the contents of that cache.
+  const [source] = useState(() => ({ content: initial.content, evidence: initial.evidence?.text }))
   // Only opening the form or choosing an agent reviews its authority.
   // Typing, policy resets and restoring a saved draft must not refresh it.
   function reviewOwner(worker: string) {
@@ -89,7 +94,8 @@ export function useTaskDraft(
     () =>
       (key && parent && drafts.get(parent)?.get(key)) || {
         ...initial,
-        attempts: new Map(),
+        attempts: panel.firstDraft?.attempts ?? new Map(),
+        created: panel.firstDraft?.created,
         reviewedOwner: reviewOwner(initial.worker),
       },
   )
@@ -131,11 +137,20 @@ export function useTaskDraft(
     initial.assignmentVersion !== draft.assignmentVersion ||
     initial.revision?.original !== draft.revision?.original
   const recovery = useTaskRecovery(project, panel, draft, set, snapshot)
+  const changedSource =
+    !panel.id &&
+    draft.reviewedOwner === undefined &&
+    (draft.content.title !== source.content.title ||
+      draft.content.context !== source.content.context ||
+      draft.content.files !== source.content.files ||
+      draft.content.expected !== source.content.expected ||
+      draft.evidence?.text !== source.evidence)
   return {
     ...draft,
     draft,
     stale,
     recovery,
+    changedSource,
     ownerChanged,
     confirmSettings,
     reload,

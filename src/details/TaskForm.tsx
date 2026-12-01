@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowRight, Check, ChevronRight, Link2, ListChecks, Plus } from 'lucide-react'
 import { codexStatus } from '../codexStatus'
+import { SubagentPicker, useSubagents } from './Subagents'
 import { Avatar } from '../Avatar'
 import { decisionBlocks } from '../../server/decision-gates.mjs'
 import { recipientKey } from '../../server/delegation-target.mjs'
@@ -35,6 +36,9 @@ import { useFindingPicker, useFindingStatus } from './FindingReference'
 import { hasDelegatedReview, prerequisiteChoices } from './prerequisites'
 import { UnsentTasks } from './UnsentTasks'
 import { useIncomingLink } from './IncomingContext'
+import { TaskUpdates } from './TaskUpdates'
+import { TaskSuggestion } from './TaskSuggestion'
+import { useTaskUpdateChoice } from './taskUpdateChoice'
 import { usePanel } from './context'
 import { currentDraftProject } from '../taskDraftScope'
 import { useReplyDismissal } from './ReplyDismissal'
@@ -154,6 +158,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
   const revision = t && !p.demo ? form.revision : undefined
   const revisionHint = useId()
   const missionHint = useId()
+  const recipient = useRef<HTMLSelectElement>(null)
   const feedback = revision?.goalOnly ? null : revision?.text.trim()
   const blankFeedback = feedback === ''
   const delegating = !t && !!panel.source
@@ -241,10 +246,31 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
     form.planOnly ? 'plan' : 'task',
   )
   const repair = t?.evidence?.kind === 'check'
+  const updates = useTaskUpdateChoice(
+    p,
+    snapshot,
+    assigned,
+    t,
+    !form.planOnly &&
+      !repair &&
+      !parent &&
+      !delegating &&
+      !textOnly &&
+      form.evidence?.kind !== 'result' &&
+      form.evidence?.kind !== 'check',
+    form.completionUpdate,
+  )
   const fixedReview = form.planOnly || repair
   const policy = leadPolicy(p, assigned, form, t, delegating || !!t?.parent || repair)
   const delegatedReview = hasDelegatedReview(p.tasks, t)
   const check = useDelegationCheck(form, policy, !t && !parent)
+  const helpers = useSubagents(
+    !t && !parent && policy.editable && form.policy.mode === 'project' && !assigned?.imported
+      ? assigned?.id
+      : undefined,
+    !!check?.checked,
+    policy.slots,
+  )
   const copied = useCopiedDirection(form, !p.demo && !t && !delegating && !!panel.task, assigned)
   const needsLead = form.planOnly && !assigned?.lead
   const blankGoal = !!content.title && !content.title.trim()
@@ -269,8 +295,30 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
     !form.ownerChanged &&
     form.reviewedOwner.version !== assigned.missionVersion
   const uncertainProject = standalone && !currentDraftProject(p, panel, snapshot)
+  // A shortcut must not reset an explicit delegation policy, displace a
+  // one-time sender or confirm a changed owner on the developer's behalf.
+  const suggestAgent =
+    !t &&
+    !delegating &&
+    !parent &&
+    !form.planOnly &&
+    !form.delegate &&
+    !helpers.keys.length &&
+    !('delegation' in policy.fields) &&
+    form.completionUpdate?.mode !== 'once' &&
+    !changedRecipient &&
+    !changedSettings &&
+    !uncertainProject &&
+    !textHold &&
+    people.length > 1 &&
+    !!content.title.trim()
   const mission =
-    standalone && !uncertainProject && !panel.decisionPin && !form.planOnly && !form.delegate
+    !helpers.keys.length &&
+    standalone &&
+    !uncertainProject &&
+    !panel.decisionPin &&
+    !form.planOnly &&
+    !form.delegate
       ? scope.activeMission
       : undefined
   // An edit can retain a previously accepted pin while the task waits.
@@ -284,6 +332,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
   const blocked =
     busy ||
     uncertainProject ||
+    updates.blocked ||
     !!textHold ||
     changedSettings ||
     staleDecision ||
@@ -292,6 +341,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
     (moving && !!t.moveCommit && !removeCommit) ||
     (repair && (assigned.id !== t.worker || !content.expected.trim())) ||
     needsLead ||
+    helpers.blocked ||
     policy.blocked ||
     copied.blocked ||
     scopePending ||
@@ -376,8 +426,10 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
       ...githubAssignment.fields,
       ...(linkedDraft && githubOwner !== undefined && { expectedGitHubOwner: githubOwner }),
       ...policy.fields,
+      ...(helpers.keys.length && { subagentKeys: helpers.keys }),
       ...(check?.checked && { checkAfterDelegation: true }),
       review: fixedReview || fields.has('review'),
+      ...updates.fields,
       ...(turnCeiling != null && { turnCeiling }),
       ...(!t && form.planOnly && { planOnly: true }),
     }
@@ -453,7 +505,12 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
           </button>
         </div>
       ) : (
-        <form className="rd-form" onSubmit={submit(save)} aria-busy={busy}>
+        <form
+          className="rd-form"
+          onSubmit={submit(save)}
+          aria-busy={busy}
+          data-workspace-draft={form.changedSource ? 'task' : undefined}
+        >
           <div className="rd-body">
             <fieldset disabled={busy} style={{ display: 'contents' }}>
               {previewChanged && form.evidence?.kind === 'preview' && (
@@ -485,6 +542,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
               <UnsentTasks recovery={form.recovery} />
               <TaskTemplates
                 key={'templates:' + form.assignmentVersion}
+                initial={panel.taskTemplate}
                 project={p.id}
                 content={content}
                 scopePending={scopePending}
@@ -553,6 +611,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                 <span className="rd-inline">
                   <Avatar skin={assigned?.skin} size={30} />
                   <select
+                    ref={recipient}
                     disabled={!!t?.handoff || t?.evidence?.kind === 'handoff' || repair}
                     aria-describedby={mission ? missionHint : undefined}
                     value={changedRecipient ? '' : assigned?.id || ''}
@@ -594,6 +653,17 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                   </span>
                 )}
               </label>
+              {suggestAgent && assigned && (
+                <TaskSuggestion
+                  people={people}
+                  assigned={assigned}
+                  content={content}
+                  choose={(id) => {
+                    chooseWorker(id)
+                    recipient.current?.focus()
+                  }}
+                />
+              )}
               {mission && (
                 <p className="rd-muted" id={missionHint} role="status">
                   This task is separate from the filtered mission “<bdi>{mission.name}</bdi>”.
@@ -604,7 +674,10 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
               )}
               {textOnly && (
                 <div className="rd-stack rd-tight rd-muted" role={textHold ? 'alert' : 'status'}>
-                  <span>Claude Code accepts independent text tasks only. No checkout or tools.</span>
+                  <span>
+                    This form sends an independent text task. No checkout or tools. For reviewed file edits,
+                    open Propose code changes in a fresh Claude thread.
+                  </span>
                   {textHold && <span className="rd-warn">{textHold}</span>}
                 </div>
               )}
@@ -718,7 +791,53 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                 </div>
               )}
               {incoming}
+              {assigned && !changedRecipient && !textOnly && !form.planOnly && !t?.proposal && !locked && (
+                <TaskUpdates
+                  key={assigned.id}
+                  settings={updates}
+                  change={(completionUpdate) => form.update({ completionUpdate })}
+                  sender={assigned}
+                  title={content.title}
+                  review={fixedReview || content.review}
+                />
+              )}
               <LeadPolicy form={form} task={t} assigned={assigned} policy={policy} check={check} />
+              {!t &&
+                !p.demo &&
+                !parent &&
+                !delegating &&
+                !form.planOnly &&
+                assigned &&
+                !assigned.lead &&
+                !assigned.imported &&
+                !textOnly &&
+                !people.some((person) => person.lead) &&
+                helpers.accounts.some((a) => a.provider !== 'codex') && (
+                  <div className="rd-box rd-stack rd-tight">
+                    <strong>Use subagent models</strong>
+                    <span className="rd-muted">
+                      Enable Team lead for this agent to let it choose helpers across providers. Set the team
+                      size limit above your current agent count.
+                    </span>
+                    <div className="rd-inline rd-wrap">
+                      <button
+                        type="button"
+                        className="rd-link"
+                        onClick={() => open({ kind: 'worker', id: assigned.id })}
+                      >
+                        Edit agent
+                      </button>
+                      <button
+                        type="button"
+                        className="rd-link"
+                        onClick={() => open({ kind: 'settings', tab: 'project' })}
+                      >
+                        Agent limits
+                      </button>
+                    </div>
+                  </div>
+                )}
+              <SubagentPicker picker={helpers} />
               {canSetCeiling && (
                 <TaskCeiling text={form.turnCeiling} change={(turnCeiling) => form.update({ turnCeiling })} />
               )}

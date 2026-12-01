@@ -1,3 +1,4 @@
+import { UpdateAddress } from './UpdateAddress'
 import { hasRecoveryDecision } from '../../server/accounts/routing.mjs'
 import { turnAccounts } from '../TurnSettings'
 import { loginChange } from '../work/loginChange.mjs'
@@ -12,6 +13,7 @@ import {
   ClipboardList,
   Clock3,
   GitBranch,
+  Workflow as TaskMapIcon,
   Pencil,
   Play,
   RefreshCw,
@@ -19,6 +21,7 @@ import {
   Square,
 } from 'lucide-react'
 import { hasDelegatedReview } from './prerequisites'
+import { SubagentReceipt } from './Subagents'
 import { PolicyReceipt, policyDraft } from './LeadPolicy'
 import { decisionBlocks, decisionRefs } from '../../server/decision-gates.mjs'
 import { DecisionRequirements } from '../decision-gates'
@@ -57,6 +60,7 @@ import { TaskInputs } from './TaskInputs'
 import { TaskPath } from './TaskPath'
 import { TaskForm } from './TaskForm'
 import { currentDraftProject } from '../taskDraftScope'
+import { initialChoice } from './taskUpdateChoice'
 import { CommitFiles, type CommitChoice } from './MoveCheckout'
 import { moveRequest } from './moveRequest'
 import { reviewQueue, type QueueFilter } from './MoveDeferred'
@@ -129,7 +133,7 @@ function PinnedTask() {
 }
 
 function TaskSession({ initialDecision }: { initialDecision?: DecisionRef }) {
-  const { p, snapshot, panel, parentPanel, run, act, open, close, busy } = usePanel()
+  const { p, snapshot, panel, parentPanel, run, act, open, close, busy, taskMapLink } = usePanel()
   const tag = useProjectTag()
   const t = unique(p.tasks, panel.id)
   const parent = unique(p.tasks, t ? t.parent : panel.source)
@@ -258,6 +262,7 @@ function TaskSession({ initialDecision }: { initialDecision?: DecisionRef }) {
   // Editing and reassignment are independent. A cancelled move must
   // never preselect a different assignee in the editor or on a later move.
   const form = useTaskDraft(parentPanel, panel, p, snapshot, {
+    completionUpdate: initialChoice(p, t),
     worker: panel.previewCheck
       ? panel.worker || ''
       : t?.worker || panel.worker || copy?.worker || people[0]?.id || '',
@@ -298,12 +303,13 @@ function TaskSession({ initialDecision }: { initialDecision?: DecisionRef }) {
     content: {
       title:
         source?.title ||
+        panel.firstDraft?.title ||
         draft?.title ||
         (gitReview ? 'Review Git changes' : panel.file && !excerpt ? 'Review changes to ' + panel.file : ''),
       context: source?.context || draft?.context || (!panel.evidenceKind && panel.contextDraft) || '',
       files: source?.files || draft?.files || panel.file || '',
-      expected: source?.expected || draft?.expected || '',
-      review: source ? !!source.review : !!p.defaultReview,
+      expected: source?.expected || panel.firstDraft?.expected || draft?.expected || '',
+      review: source ? !!source.review : (panel.firstDraft?.review ?? !!p.defaultReview),
     },
   })
   if (panel.id && !t) return <Missing />
@@ -367,7 +373,9 @@ function TaskSession({ initialDecision }: { initialDecision?: DecisionRef }) {
         !!gate.issue.proposalId
       : p.tasks.some((child) => child.parent === t.id && child.id === gate.issue.task))
   const action = !shared && gate && !inline && gateAction(p, gate)
-  const checking = t.checkRuns?.at(-1)?.status === 'running'
+  const finalRunning =
+    gate?.direct && gate.issue.kind === 'review' && gate.issue.checkRuns?.at(-1)?.status === 'running'
+  const checking = finalRunning || t.checkRuns?.at(-1)?.status === 'running'
   const effortHold =
     owner && (t.status === 'queued' || t.status === 'waiting') ? policyEffort(p, owner)?.hold : undefined
   const turn = owner?.run
@@ -403,6 +411,7 @@ function TaskSession({ initialDecision }: { initialDecision?: DecisionRef }) {
     setReview({ ...review, refreshId: undefined })
   }
   const repair = t.evidence?.kind === 'check'
+  const fixedRepair = !!(t.trackedRepair || t.ciRepair)
   const changedOwner = !p.demo && owner && turnAccount(owner, profiles).profile?.accountChanged
   // Recheck clears waitReason. Dispatch still waits for decision review
   // before it can verify the receiving checkout.
@@ -410,7 +419,8 @@ function TaskSession({ initialDecision }: { initialDecision?: DecisionRef }) {
     !p.demo && t.status === 'waiting' && t.moveCommit && decisionBlocks(p, t).length > 0
   const commitOwnerUnavailable =
     !!t.moveCommit && (!owner?.missionVersion || !!owner.threadAccountMismatch || !!changedOwner)
-  const boundRecipient = !!t.moveCommit || !!t.handoff || t.evidence?.kind === 'handoff' || repair
+  const boundRecipient =
+    !!t.moveCommit || !!t.handoff || t.evidence?.kind === 'handoff' || repair || fixedRepair
   const paused = !!pausedMove(p, t)
   const canReassign = !boundRecipient && destinations.some((w) => w.id !== t.worker)
   const heldDestination = changedLogins.values().next().value
@@ -438,7 +448,7 @@ function TaskSession({ initialDecision }: { initialDecision?: DecisionRef }) {
     : undefined
   const cancel = review?.intent === 'cancel' && !changed
 
-  const editable = owner?.provider !== 'claude' && !checking && !active(t) && !done(t)
+  const editable = !fixedRepair && owner?.provider !== 'claude' && !checking && !active(t) && !done(t)
   const receipt =
     t.status === 'completed' &&
     p.issues.find(
@@ -459,7 +469,7 @@ function TaskSession({ initialDecision }: { initialDecision?: DecisionRef }) {
         detail={tag ? <ProjectName name={p.name} tag={tag} /> : p.demo ? 'Demo · ' + p.name : p.name}
         actions={
           <>
-            {!repair && (
+            {!repair && !fixedRepair && (
               <button className="rd-btn rd-mini" onClick={() => open({ kind: 'task', task: t.id })}>
                 Reuse task
               </button>
@@ -508,7 +518,9 @@ function TaskSession({ initialDecision }: { initialDecision?: DecisionRef }) {
             <CircleAlert size={15} />
             <span className="rd-fill rd-stack rd-tight">
               <span className="rd-name">{action.label}</span>
-              <span>{action.hint}</span>
+              <span>
+                {finalRunning ? 'Final check running. Open the review to inspect or stop it.' : action.hint}
+              </span>
             </span>
             <ChevronRight size={14} />
           </button>
@@ -547,7 +559,14 @@ function TaskSession({ initialDecision }: { initialDecision?: DecisionRef }) {
           </div>
         )}
         {byId(p, t.worker) && <Checkout worker={byId(p, t.worker)!} />}
+        {t.trackedRepair && (
+          <span className="rd-muted">
+            Tracked PR repair · One approved turn. The owner and assignment are fixed. Review the result
+            before publishing any changes.
+          </span>
+        )}
         <PolicyReceipt p={p} task={t} />
+        <SubagentReceipt task={t} />
         {!p.demo && !done(t) && !t.requireCheck && t.checkAfterDelegation === true && (
           <span className="rd-muted">
             <strong>Check after delegation</strong> ·{' '}
@@ -663,6 +682,7 @@ function TaskSession({ initialDecision }: { initialDecision?: DecisionRef }) {
         {t.evidence?.kind !== 'result' && <Reference evidence={t.evidence} />}
         {t.context && <Block label="Context" text={t.context} />}
         {t.expected && <Block label="Expected result" text={t.expected} />}
+        <UpdateAddress task={t} moving={moving} />
         <PendingRevision task={t} />
         {!moving && !cancel && <TaskInputs key={t.id} task={t} />}
         <PendingContinuationNote task={t} reviewGuidance={!moving && !cancel} />
@@ -730,6 +750,13 @@ function TaskSession({ initialDecision }: { initialDecision?: DecisionRef }) {
           >
             <Send size={14} />
             Hand off result
+          </button>
+        )}
+        {taskMapLink && !moving && !busy && (
+          <button type="button" key={taskMapLink.key} className="rd-btn" onClick={taskMapLink.open}>
+            <TaskMapIcon size={15} aria-hidden />
+            {taskMapLink.follow ? 'Follow messages on Map' : 'Replay messages on Map'}
+            {taskMapLink.clearMission && ' · All missions'}
           </button>
         )}
         <TaskCorrespondence task={t} moving={moving} />

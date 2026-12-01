@@ -73,11 +73,12 @@ function remember(entry: Entry) {
 // this version without deleting a subsequent edit of the restored draft.
 export function pendingTaskReceipt(panel: Panel) {
   const entry = current.get(panel)
-  if (!entry) return
+  if (!entry) return panel.firstDraft?.created
   return () => {
     accepted.add(entry.draft)
     const stored = saved.find((row) => row.draft === entry.draft)
     if (stored) forget(stored)
+    entry.draft.created?.()
   }
 }
 
@@ -174,7 +175,8 @@ export function useTaskRecovery(
   // reviewed decision with an unrelated saved assignment.
   if (!scope || !p || p.storageHold || p.activityStale) return
   const pristine = draft === first.current
-  const available = pin ? [] : rows.filter((row) => row.scope === scope && row.draft !== draft)
+  const available =
+    pin || panel.firstDraft ? [] : rows.filter((row) => row.scope === scope && row.draft !== draft)
   const valid = (row: Entry) => row.binding && row.binding === binding(p, row.draft)
   return {
     pristine,

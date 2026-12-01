@@ -1,87 +1,38 @@
 import { useMemo, useState } from 'react'
 import { BookmarkPlus, ChevronRight, LayoutTemplate, Pencil, RefreshCw, Trash2 } from 'lucide-react'
 import { useLocalText } from './localDrafts'
+import { readSaved, starters, type TaskContent } from './taskTemplateChoices'
+import type { Panel } from './types'
 
-export type TaskContent = {
-  title: string
-  context: string
-  files: string
-  expected: string
-  review: boolean
-}
-type Template = TaskContent & { id: string; name: string }
+export type { TaskContent } from './taskTemplateChoices'
+
 type Action = 'save' | 'update' | 'rename' | 'delete' | 'replace'
-
-const starters: Omit<Template, 'files' | 'review'>[] = [
-  {
-    id: 'review',
-    name: 'Review changes',
-    title: 'Review the current changes for likely regressions.',
-    context:
-      'Inspect the diff and related tests. Prioritize behavior changes and missing coverage. Leave the code unchanged.',
-    expected: 'Findings ordered by impact, with file references, verification steps and suggested fixes.',
-  },
-  {
-    id: 'bug',
-    name: 'Fix a bug',
-    title: 'Reproduce and fix the reported bug.',
-    context: 'Confirm the failure first. Keep the fix focused and add a regression test.',
-    expected: 'Root cause, minimal fix, and test results from before and after the change.',
-  },
-  {
-    id: 'coverage',
-    name: 'Add test coverage',
-    title: 'Add tests for the most important uncovered behaviors.',
-    context:
-      'Follow existing test conventions. Cover edge cases and failure paths. Avoid changes to production behavior.',
-    expected: 'Focused tests, the commands used to verify them, and a short summary of remaining gaps.',
-  },
-  {
-    id: 'plan',
-    name: 'Plan a feature',
-    title: 'Break the feature into independently verifiable tasks.',
-    context:
-      'Read the project brief and inspect existing patterns. Identify dependencies, ownership, affected files, and decisions that need my input. Do not edit files or start work.',
-    expected: 'A proposed sequence of tasks with acceptance criteria and a test plan.',
-  },
-]
-
-function readSaved(raw: string): Template[] {
-  if (!raw) return []
-  try {
-    const rows = JSON.parse(raw)
-    return Array.isArray(rows)
-      ? rows.filter(
-          (row) =>
-            row &&
-            typeof row.review === 'boolean' &&
-            ['name', 'id', 'title', 'files', 'expected', 'context'].every(
-              (field) => typeof row[field] === 'string',
-            ),
-        )
-      : []
-  } catch {
-    return []
-  }
-}
 
 export function TaskTemplates({
   project,
+  initial,
   content,
   apply,
   scopePending = false,
 }: {
   project: string
+  initial?: Panel['taskTemplate']
   content: TaskContent
   apply: (next: TaskContent) => void
   scopePending?: boolean
 }) {
   const store = useLocalText('relay:templates:' + project)
   const saved = useMemo(() => readSaved(store.text), [store.text])
-  const [choice, setChoice] = useState('')
+  const [choice, setChoice] = useState(() => {
+    if (!initial) return ''
+    const matches = [...saved, ...starters].filter((row) => row.id === initial.id)
+    return matches.length === 1 && matches[0].name === initial.name ? initial.id : ''
+  })
   const [action, setAction] = useState<Action>()
   const [name, setName] = useState('')
-  const [feedback, setFeedback] = useState('')
+  const [feedback, setFeedback] = useState(
+    initial && !choice ? 'Template changed. Choose a template again.' : '',
+  )
   const custom = saved.find((t) => t.id === choice)
   const builtIn = starters.find((t) => t.id === choice)
   const selected = custom || (builtIn ? { ...builtIn, files: '', review: content.review } : undefined)
@@ -189,6 +140,7 @@ export function TaskTemplates({
           </button>
         )}
       </div>
+      {initial && selected && !action && <span className="rd-muted">{selected.title}</span>}
       {selected && !action && (
         <div className="rd-inline rd-wrap">
           <button type="button" className="rd-link" disabled={scopePending} onClick={() => start('save')}>
