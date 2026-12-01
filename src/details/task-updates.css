@@ -1,0 +1,50 @@
+.rd .task-updates summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--active);
+  list-style: none;
+  min-height: 26px;
+  overflow-wrap: anywhere;
+}
+.rd .task-updates summary > svg {
+  flex-shrink: 0;
+}
+.rd .task-updates summary::-webkit-details-marker {
+  display: none;
+}
+.rd .task-updates summary strong {
+  display: inline-block;
+  color: var(--text);
+  background: var(--panel);
+  margin-inline-start: 6px;
+  border-radius: 5px;
+  padding: 1px 5px;
+  line-height: 1.5;
+  font-size: 12px;
+}
+.rd .task-updates[open] summary svg:last-child {
+  transform: rotate(90deg);
+}
+.rd .task-updates .rd-box {
+  margin-top: 6px;
+}
+.task-update-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  border-block-start: 1px solid var(--line);
+  padding-top: 8px;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.task-update-row > div {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.task-update-row button {
+  flex-shrink: 0;
+}
