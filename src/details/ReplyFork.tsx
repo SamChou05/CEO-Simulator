@@ -39,7 +39,7 @@ export function replyForkPanel(p: Project, w: Worker & { codex: string }, row: W
 }
 
 // A late hash must never authorize a different snapshot's text.
-function useReplyDigest(text?: string) {
+export function useReplyDigest(text?: string) {
   const [proof, setProof] = useState<{ text: string; digest: string }>()
   useEffect(() => {
     if (!text) return

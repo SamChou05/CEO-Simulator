@@ -218,21 +218,16 @@ export function ReplyReceipt({
   paused?: Worker
   hold?: DeliveryHold
 }) {
-  const { p, open } = usePanel()
+  const { p } = usePanel()
   const recipient = label(p, reply.to)
   const prior = priorReceipt(reply)
   const at =
     reply.state === 'acted' ? reply.actedAt : reply.state === 'received' ? reply.receivedAt : undefined
   return (
     <div className="rd-box rd-stack rd-tight">
-      <div className="rd-inline rd-space rd-wrap">
-        <strong>
-          Reply to {recipient} · {deliveryLabel(reply, hold)}
-        </strong>
-        <button className="rd-link" type="button" onClick={() => open({ kind: 'message', id: reply.id })}>
-          View reply <ChevronRight size={13} />
-        </button>
-      </div>
+      <strong>
+        Reply to {recipient} · {deliveryLabel(reply, hold)}
+      </strong>
       {prior && <span className="rd-muted">Previously received · {date(prior)}</span>}
       {reply.dismissed ? (
         <p className="rd-muted">{reply.dismissReason || 'Delivery was dismissed.'}</p>

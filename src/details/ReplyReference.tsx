@@ -1,6 +1,7 @@
 import { useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { taskEvidence } from '../../server/evidence.mjs'
 import { replyDigest } from '../digest'
+import type { Panel } from '../types'
 import { usePanel } from './context'
 
 type Span = { start: number; end: number }
@@ -11,12 +12,13 @@ type Capture = {
   text: string
   span?: Span
   reason?: string
+  review?: Panel['replyReview']
+  whole?: boolean
 }
 
 // A Markdown selection need not be a contiguous slice of the original. Only
 // accept an exact, unambiguous selection inside one plain paragraph.
-function selectedSpan(button: HTMLElement, text: string): Span | undefined {
-  const selection = window.getSelection()
+function selectedSpan(button: HTMLElement, text: string, selection: Selection | null): Span | undefined {
   if (!selection || selection.isCollapsed) return { start: 0, end: text.length }
   if (selection.rangeCount !== 1) return
   const body = button.closest('.rd-chat')?.querySelector(':scope > .rd-md')
@@ -67,39 +69,64 @@ function splitsPair(text: string, i: number) {
 }
 
 // One in-flight choice per thread. Unrelated project snapshots leave it alone.
-export function useReplyReference(worker: string, replies: Map<string, string>, visible: boolean) {
+export function useReplyReference(
+  worker: string,
+  replies: Map<string, string>,
+  visible: boolean,
+  sender?: string,
+) {
   const { p, open, foreground } = usePanel()
   const [capture, setCapture] = useState<Capture>()
+  const [attempts] = useState(() => new Map<string, string>())
   const field = useRef<HTMLTextAreaElement>(null)
+  const source = (id: string) => p.workers.find((w) => w.id === worker)?.chat.find((row) => row.id === id)
   const current =
     capture &&
     visible &&
     foreground !== false &&
     p.id === capture.project &&
     worker === capture.worker &&
+    (!capture.review ||
+      (capture.review.sender === sender && source(capture.item)?.at === capture.review.at)) &&
     replies.get(capture.item) === capture.text
 
-  function begin(item: string, button: HTMLElement) {
+  function begin(item: string, button: HTMLElement, share = false) {
     const text = replies.get(item)
-    if (!text) return
-    const span = selectedSpan(button, text)
+    if (!text || !visible || foreground === false) return
+    const at = share ? source(item)?.at : undefined
+    const review =
+      share && sender && at !== undefined && Number.isSafeInteger(at) ? { sender, at, attempts } : undefined
+    if (share && !review) return
+    // Without a selection, sharing the entire reply requires a separate
+    // choice. Ambiguous selections only allow a fresh, exact selection.
+    const selection = window.getSelection()
+    const whole = share && selection?.isCollapsed === true
+    const span = share && (!selection || whole) ? undefined : selectedSpan(button, text, selection)
     setCapture({
       project: p.id,
       worker,
       item,
       text,
       span,
+      review,
+      whole,
       reason: span
         ? undefined
-        : 'The selection could not be matched uniquely. Select the exact text to attach below.',
+        : whole
+          ? 'Select text below or use the whole reply. You’ll choose who gets it before sending.'
+          : 'The selection could not be matched uniquely. Select the exact text to attach below.',
     })
   }
 
   const finish = useEffectEvent((digest: string) => {
     if (!current || !capture?.span) return
     const { project, worker, item, text, span } = capture
-    const replySource = { project, worker, item, ...span, digest }
-    const contextDraft = text.slice(span.start, span.end)
+    // The message transport trims outer whitespace. Adjust the source offsets
+    // before review so the displayed text and stored message agree exactly.
+    const selected = text.slice(span.start, span.end)
+    const contextDraft = capture.review ? selected.trim() : selected
+    const start = span.start + (capture.review ? selected.length - selected.trimStart().length : 0)
+    const replySource = { project, worker, item, start, end: start + contextDraft.length, digest }
     try {
       // Apply the same escaped JSON byte limit as the final task submission.
       taskEvidence({ kind: 'reply', text: contextDraft, edited: false, source: replySource })
@@ -107,11 +134,19 @@ export function useReplyReference(worker: string, replies: Map<string, string>, 
       setCapture({
         ...capture,
         span: undefined,
-        reason: error instanceof Error ? error.message : 'Select a shorter passage.',
+        reason: capture.review
+          ? 'Could not verify this excerpt. Choose a shorter passage or reopen the chat.'
+          : error instanceof Error
+            ? error.message
+            : 'Select a shorter passage.',
       })
       return
     }
     setCapture(undefined)
+    if (capture.review) {
+      open({ kind: 'message', worker, contextDraft, replySource, replyReview: capture.review })
+      return
+    }
     open({ kind: 'task', worker, evidenceKind: 'reply', contextDraft, replySource })
   })
 
@@ -156,7 +191,7 @@ export function useReplyReference(worker: string, replies: Map<string, string>, 
     if (!capture || !input) return
     const start = originalOffset(capture.text, input.selectionStart)
     const end = originalOffset(capture.text, input.selectionEnd)
-    setCapture({ ...capture, span: { start, end } })
+    setCapture({ ...capture, whole: false, span: { start, end } })
   }
 
   const cancel = () => setCapture(undefined)
@@ -187,6 +222,17 @@ export function useReplyReference(worker: string, replies: Map<string, string>, 
         <button type="button" className="rd-btn rd-mini" onClick={cancel}>
           Cancel
         </button>
+        {capture.whole && (
+          <button
+            type="button"
+            className="rd-btn rd-mini"
+            onClick={() =>
+              setCapture({ ...capture, whole: false, span: { start: 0, end: capture.text.length } })
+            }
+          >
+            Use whole reply
+          </button>
+        )}
         <button
           type="button"
           className="rd-primary rd-mini"
