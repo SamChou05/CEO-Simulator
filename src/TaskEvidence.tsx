@@ -614,12 +614,13 @@ export function AttemptHistory({ p, open, attempts, commandTask, moving, linkedS
             key={v.task}
             type="button"
             className="rd-link"
-            title={v.revision}
+            title={v.integratedRevision ? v.revision + ' → ' + v.integratedRevision : v.revision}
             onClick={() => open({ kind: 'task', id: v.task })}
           >
             <CheckCircle2 size={14} />
             <span>
               Verified {short(v.revision)} from {p.tasks.find((t) => t.id === v.task)?.title || v.task}
+              {v.integratedRevision && ' in reviewed merge ' + short(v.integratedRevision)}
             </span>
           </button>
         ))}

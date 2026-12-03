@@ -1,11 +1,17 @@
 import { useId } from 'react'
 import { CheckCircle2, ExternalLink, GitCommitHorizontal } from 'lucide-react'
+import { PullDelivery } from '../github/PullDelivery'
+import { finalCheck } from '../checks/attemptCheck'
+import { RunHistory } from '../checks/RunHistory'
 import { AttemptHistory } from '../TaskEvidence'
 import type { Issue } from '../types'
 import { decisionById, textAt, validRevision as valid } from './decisionHistory'
 import { DelegatedEvidence } from './DelegatedEvidence'
 import { usePanel } from './context'
 import { Block, Rich } from './Panel'
+import { AntigravityReview } from './AntigravityReview'
+import { ReviewedText } from './ReviewedText'
+import { CodeBranch } from './ClaudeCode'
 import { ReviewHistory } from './ReviewHistory'
 
 type RecordedDecision = NonNullable<Issue['acceptance']>['decisions'][number]
@@ -78,6 +84,7 @@ export function ReviewReceipt({ issue }: { issue: Issue }) {
     (!revision || !runs[0].after?.revision || runs[0].after.revision === revision)
       ? runs[0]
       : undefined
+  const checked = receipt.finalCheck && finalCheck(p, issue, run)
   return (
     <section className="rd-stack" aria-label="Review receipt">
       <div className="rd-box rd-success rd-tight">
@@ -97,6 +104,25 @@ export function ReviewReceipt({ issue }: { issue: Issue }) {
           'Acceptance time unavailable'
         )}
       </div>
+      {checked ? (
+        <section className="rd-box rd-outline tc-checks" aria-label="Accepted final check">
+          <strong className="rd-name">Final check passed at acceptance</strong>
+          <RunHistory p={p} runs={[checked]} />
+        </section>
+      ) : (
+        !p.demo && (
+          <p className="rd-muted">
+            {receipt.finalCheck
+              ? 'Final check evidence unavailable.'
+              : 'No final check recorded at acceptance.'}
+          </p>
+        )
+      )}
+      {issue.claudeChange ? (
+        <CodeBranch issue={issue} />
+      ) : (
+        checked && <PullDelivery key={issue.id + ':' + checked.id} issue={issue} />
+      )}
       <div className="rd-stack rd-tight">
         <span>Attempt {attempt ? <code>{attempt}</code> : 'not recorded'}</span>
         <span>
@@ -116,6 +142,12 @@ export function ReviewReceipt({ issue }: { issue: Issue }) {
         </details>
       ) : (
         <p className="rd-muted">Reviewed result unavailable.</p>
+      )}
+      {run && issue.result && (
+        <ReviewedText key={JSON.stringify([p.id, issue.id, run.id, issue.result])} issue={issue} />
+      )}
+      {run && issue.result && (
+        <AntigravityReview key={JSON.stringify([issue.id, run.id, issue.result])} issue={issue} />
       )}
       {run && <DelegatedEvidence issue={issue} run={run} />}
       {tasks.length === 1 && <ReviewHistory task={tasks[0]} />}

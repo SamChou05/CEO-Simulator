@@ -18,6 +18,9 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
+.rd .rd-result-evidence .tc-checks code {
+  white-space: pre-wrap;
+}
 .rd .rd-result-evidence .rd-link {
   min-width: 0;
   white-space: normal;

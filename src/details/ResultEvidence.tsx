@@ -1,6 +1,7 @@
 import { ChevronRight, FileDiff } from 'lucide-react'
 import { completedAttempt, identifier, ownedAttempt, timestamp } from '../../server/attempt-evidence.mjs'
 import { attemptCheck } from '../checks/attemptCheck'
+import { TaskChecks } from '../checks/TaskChecks'
 import type { CheckRun } from '../checks/types'
 import { unique } from '../records'
 import type { Attempt, Issue, Project, Revision, Task, Worker } from '../types'
@@ -46,7 +47,7 @@ function reviewEvidence(p: Project, task: Task, issue: Issue) {
     last.endedAt > issue.at
   )
     return
-  if (!recovery) return { attempt: last }
+  if (!recovery) return { attempt: last, worker: match.worker as Worker }
 
   // Recovery proves a reply, never a checkout or commands at completion.
   // Require the original interruption, turn binding and exact final item.
@@ -172,9 +173,21 @@ const statuses = {
 }
 
 export function ResultEvidence({ task, issue }: { task: Task; issue: Issue }) {
-  const { p, open } = usePanel()
+  const { p, open, act, run, busy } = usePanel()
   const evidence = reviewEvidence(p, task, issue)
   const attempt = evidence?.attempt
+  const final =
+    attempt &&
+    issue.kind === 'review' &&
+    !issue.proposalId &&
+    !task.planOnly &&
+    !task.proposal &&
+    !evidence.worker.archived &&
+    (evidence.worker.provider ?? 'codex') === 'codex' &&
+    (attempt.provider ?? 'codex') === 'codex' &&
+    attempt.after?.dirty === false &&
+    attempt.after.branch &&
+    commit(attempt.after)
   const runs = task.checkRuns ?? []
   const linked = unique(runs, attempt?.checkRunId)
   const latest = runs.at(-1)
@@ -236,6 +249,32 @@ export function ResultEvidence({ task, issue }: { task: Task; issue: Issue }) {
       {latest && latest !== linked && !separate && <p className="rd-warn">Latest check unavailable.</p>}
       {(linked || separate || task.requireCheck) && (
         <p className="rd-muted">Starting checks do not verify the finished result.</p>
+      )}
+      {task.ciRepair && (
+        <p className="rd-muted">
+          CI repair · Acceptance requires {task.ciRepair.name} to pass on a new commit on{' '}
+          {task.ciRepair.branch}.
+        </p>
+      )}
+      {final && (
+        <TaskChecks
+          p={p}
+          task={task}
+          final={{ issue, attempt, busy: busy || !!p.activityStale || !!p.storageHold }}
+          act={async (type, data) => {
+            if (type === 'checkPreview') return act(type, data)
+            // A start or stop shares the panel lock with Accept and Send back.
+            if (!(await run(type, data))) throw new Error('Check request unconfirmed. Review the latest run.')
+          }}
+        />
+      )}
+      {!final && !!issue.checkRuns?.length && (
+        <p className="rd-warn">Final check unavailable. Review the assignment and its checkout.</p>
+      )}
+      {!final && !issue.checkRuns?.length && attempt?.after?.dirty && (
+        <p className="rd-muted">
+          Verify these edits manually. A final check needs a clean commit recorded when the attempt ends.
+        </p>
       )}
       {attempt && <AttemptCommands task={task.id} attempt={attempt} />}
       <GoalUsage taskId={task.id} />

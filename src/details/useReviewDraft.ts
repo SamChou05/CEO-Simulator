@@ -1,9 +1,12 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { unique } from '../records'
+import { finalCheck } from '../checks/attemptCheck'
 import type { Issue, Project } from '../types'
 import { usePanel } from './context'
 
-const fields = new Set('id kind worker task title reason at closed result turn reviewChanges'.split(' '))
+const fields = new Set(
+  'id kind worker task title reason at closed result turn reviewChanges checkRuns'.split(' '),
+)
 const maxLength = 16_384
 const lifetime = 30 * 60 * 1000
 const maxDrafts = 20
@@ -152,6 +155,7 @@ function sameAcceptance(p: Project, i: Issue, receipt?: Issue) {
     receipt.task === i.task &&
     receipt.turn === i.turn &&
     receipt.result === i.result &&
+    receipt.acceptance?.finalCheck === i.checkRuns?.at(-1)?.id &&
     !!attempt?.id &&
     attempt.worker === i.worker &&
     attempt.status === 'completed' &&
@@ -161,6 +165,9 @@ function sameAcceptance(p: Project, i: Issue, receipt?: Issue) {
 
 export function useReviewDraft(scope: string, i: Issue, accepted: React.RefObject<Issue | undefined>) {
   const { p, run, close, foreground, retire } = usePanel()
+  const checked = finalCheck(p, i, unique(p.tasks, i.task)?.attempts?.at(-1))
+  const checking = i.checkRuns?.at(-1)?.status === 'running'
+  const checkRequired = (!!i.checkRuns?.length || !!unique(p.tasks, i.task)?.ciRepair) && !checked
   const request = JSON.stringify([p.id, !!p.demo, i.id])
   const [draft, setDraft] = useState<Draft>(() => {
     const entry = drafts.get(scope)
@@ -207,6 +214,7 @@ export function useReviewDraft(scope: string, i: Issue, accepted: React.RefObjec
 
   async function submit(choice: 'revise' | 'accept') {
     const revise = choice === 'revise'
+    if (checking || (!revise && checkRequired)) return
     if (pending.has(request) || current.current !== draft || (revise && !draft.text.trim())) return
     edited.current = false
     pending.add(request)
@@ -214,7 +222,12 @@ export function useReviewDraft(scope: string, i: Issue, accepted: React.RefObjec
     try {
       const data = revise
         ? { id: i.id, revise: true, answer: draft.text }
-        : { id: i.id, answer: 'Accept result', reviewChanges: i.reviewChanges }
+        : {
+            id: i.id,
+            answer: 'Accept result',
+            reviewChanges: i.reviewChanges,
+            ...(checked && { finalCheck: checked.id }),
+          }
       if (!(await run('resolve', data))) return
       // A receipt can arrive after a search jump or after another edit
       // (even to identical text). Retire only the submitted revision.
@@ -238,6 +251,8 @@ export function useReviewDraft(scope: string, i: Issue, accepted: React.RefObjec
     edit,
     submit,
     sending,
+    checking,
+    checkRequired,
     localOnly: !scope || draft.text.length > maxLength || sensitive(draft.text),
   }
 }

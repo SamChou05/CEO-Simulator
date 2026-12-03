@@ -109,6 +109,7 @@ test('result card compares only the reviewed commits and keeps older checks sepa
     after.revision,
     'Overlapping work',
     'Excludes local edits',
+    'A final check needs a clean commit',
     'Separate task check · Unverified',
     'No linked Preview checks',
   ])

@@ -6,6 +6,7 @@ import { usePanel } from './context'
 import { reviewReason } from './format'
 import { Block, Rich } from './Panel'
 import { ResultEvidence } from './ResultEvidence'
+import { ClaudePatch } from './ClaudeCode'
 import './ResultEvidence.css'
 
 export function ResultReview({ issue }: { issue: Issue }) {
@@ -30,7 +31,12 @@ export function ResultReview({ issue }: { issue: Issue }) {
         />
         <div className="rd-stack rd-tight">
           <span className="rd-name">Worker report</span>
-          {issue.result ? (
+          {issue.result && task?.claudePatch ? (
+            <details className="rd-code-proposal">
+              <summary>Raw proposal</summary>
+              <pre>{issue.result}</pre>
+            </details>
+          ) : issue.result ? (
             <Rich text={issue.result} />
           ) : (
             <span className="rd-muted">No result reported.</span>
@@ -40,6 +46,8 @@ export function ResultReview({ issue }: { issue: Issue }) {
           <strong className="rd-name">Verification</strong>
           {p.demo ? (
             <p className="rd-muted">Demo only. No real checkout was checked.</p>
+          ) : task?.claudePatch ? (
+            <ClaudePatch key={issue.id} task={task} issue={issue} />
           ) : task ? (
             <ResultEvidence task={task} issue={issue} />
           ) : (

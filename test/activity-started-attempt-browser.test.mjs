@@ -1,3 +1,4 @@
+import { workspaceLink } from './helpers/workspace-nav.mjs'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { setImmediate as flush } from 'node:timers/promises'
@@ -115,7 +116,7 @@ test('Activity follows the recorded start through two revisions and retires stal
   }, c.snapshot())
   await page.addStyleTag({ content: app('.css') })
   await page.addScriptTag({ content: app('.js') })
-  await page.locator('nav').getByRole('button', { name: 'Activity', exact: true }).click()
+  await (await workspaceLink(page, 'Activity')).click()
   const dialog = page.getByRole('dialog')
   const startsForTask = page.locator('.records .event-row').filter({ hasText: 'Started “Check API”' })
   const row = (n) => startsForTask.filter({ hasText: 'Task run ' + n })

@@ -1,3 +1,4 @@
+import { workspaceLink } from './helpers/workspace-nav.mjs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { chromium } from 'playwright'
@@ -128,7 +129,7 @@ test('390px: Overview and filtered Activity distinguish the exact project and ag
   await openEast()
   assert.deepEqual(reads, [])
   await page.getByTitle('Show sidebar', { exact: true }).press('Enter')
-  await page.locator('nav').getByRole('button', { name: 'Activity', exact: true }).press('Enter')
+  await (await workspaceLink(page, 'Activity')).press('Enter')
   const filter = page.getByLabel('Filter by project', { exact: true })
   await filter.waitFor()
   await visible('west', 'owner')
