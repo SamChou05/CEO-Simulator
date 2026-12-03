@@ -249,7 +249,12 @@ export function useManualDelegation(form: Form, parent: Task | undefined, delega
 function usage(p: Project, task: Task) {
   const children = p.tasks.filter((t) => t.parent === task.id && t.delegatedByLead !== false)
   const legacy = children.some((t) => t.delegatedByLead === undefined)
-  return children.length + ' used' + (legacy ? ' including older subtasks with unknown origin' : '')
+  return (
+    children.length +
+    (task.subagents?.length ?? 0) +
+    ' used' +
+    (legacy ? ' including older subtasks with unknown origin' : '')
+  )
 }
 
 export function PolicyReceipt({ p, task, selected }: { p: Project; task: Task; selected?: DecisionRef[] }) {

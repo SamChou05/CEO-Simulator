@@ -97,6 +97,25 @@ export function DelegatedEvidence({ issue, run }: { issue: Issue; run: Attempt }
       return unavailable
 
     const check = identifier(attempt.checkRunId) && attemptCheck(task, attempt)
+    const merged =
+      !!check &&
+      Array.isArray(attempt.verified) &&
+      attempt.verified.filter((entry) => {
+        if (!entry || entry.integratedRevision !== check.revision || entry.task === task.id) return false
+        const linked = reports.filter((row) => row?.task === entry.task)
+        if (linked.length !== 1) return false
+        const origin = unique(p.tasks, entry.task)
+        const source = unique(origin?.attempts ?? [], linked[0].attempt)
+        return (
+          origin?.parent === issue.task &&
+          source &&
+          attempts.has(source) &&
+          source.worker === linked[0].worker &&
+          source.status === 'completed' &&
+          finishedBy(source, attempt.startedAt) &&
+          source.after?.revision === entry.revision
+        )
+      })
     const prior = history
       .slice(0, history.indexOf(attempt))
       .reverse()
@@ -127,6 +146,12 @@ export function DelegatedEvidence({ issue, run }: { issue: Issue; run: Attempt }
             <div className="rd-muted">
               Checked revision <code>{check.revision}</code>
             </div>
+            {merged &&
+              merged.map((entry, i) => (
+                <div key={i} className="rd-muted">
+                  Reviewed merge includes <code>{entry.revision}</code>
+                </div>
+              ))}
           </div>
         ) : (
           attempt.checkRunId && <span className="rd-muted">Check record unavailable for this attempt.</span>

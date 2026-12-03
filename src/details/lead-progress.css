@@ -51,3 +51,35 @@
   padding: 5px 10px;
   background: var(--tint);
 }
+.rd .rd-team-reports {
+  min-width: 0;
+  gap: 9px;
+}
+.rd .rd-team-reports :is(select, input) {
+  min-width: 0;
+  width: 100%;
+  font-size: 13px;
+}
+.rd .rd-team-reports [aria-pressed='true'] {
+  color: var(--rd-accent);
+  border-color: currentColor;
+  background: var(--tint);
+}
+.rd .rd-team-report {
+  font-size: 12px;
+  padding: 0 10px 9px;
+}
+.rd .rd-team-report summary {
+  cursor: pointer;
+  color: var(--rd-accent);
+  font-weight: 580;
+}
+.rd .rd-team-report p {
+  margin: 7px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.rd .rd-thread-tabs:has(button:nth-child(5)) {
+  gap: 5px;
+  flex-wrap: wrap;
+}

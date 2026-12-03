@@ -8,7 +8,7 @@ import './lead-progress.css'
 
 type Row = ReturnType<typeof leadReports>['rows'][number]
 
-function Child({ row }: { row: Row }) {
+export function Child({ row, fullReport = false }: { row: Row; fullReport?: boolean }) {
   const { open } = usePanel()
   const label = useId()
   const { task, owner, actions, outcome, links, panel } = row
@@ -37,7 +37,7 @@ function Child({ row }: { row: Row }) {
           <span className="rd-muted rd-ellipsis" title={task.files}>
             {task.files ? 'Files · ' + task.files : 'No file scope'}
           </span>
-          {outcome && (
+          {outcome && !fullReport && (
             <span className="rd-lead-outcome">
               {outcome.length > 240 ? outcome.slice(0, 240).replace(/[\uD800-\uDBFF]$/, '') + '…' : outcome}
             </span>
@@ -46,6 +46,12 @@ function Child({ row }: { row: Row }) {
         </span>
         <ChevronRight size={14} />
       </button>
+      {fullReport && outcome && (
+        <details className="rd-team-report">
+          <summary>{task.status === 'completed' ? 'Read result' : 'Details'}</summary>
+          <p>{outcome}</p>
+        </details>
+      )}
       {links.map(({ label: action, panel, hint }) => (
         <button
           type="button"

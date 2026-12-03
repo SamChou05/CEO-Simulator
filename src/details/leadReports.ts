@@ -206,14 +206,16 @@ export function leadReports(project: Project, parent: Task) {
       ? owner.name + (duplicate ? ' · ' + owner.id : '') + (owner.archived ? ' · Archived' : '')
       : 'Unavailable agent'
     const gates = Array.from(byTask.get(task.id)?.values() ?? [])
-    return { task, owner: name, ...childState(p, parent, task, owner, gates) }
+    const row = { task, owner: name, ...childState(p, parent, task, owner, gates) }
+    // Keep shared holds on every affected row even after deduplicating their links.
+    return { ...row, attention: needsAttention(row) }
   })
   // Keep unresolved requests at the top and preserve assignment order within each group.
   const priority = (row: ChildRow) => (needsAttention(row) ? 0 : live(row.task) ? 1 : 2)
   rows.sort((a, b) => priority(a) - priority(b))
   const completed = rows.filter(({ task }) => task.status === 'completed').length
   const cancelled = rows.filter(({ task }) => task.status === 'cancelled').length
-  const held = rows.filter(needsAttention).length
+  const held = rows.filter((row) => row.attention).length
   const seen = external
   for (const row of rows) {
     row.links = row.links.filter(({ panel }) => {
