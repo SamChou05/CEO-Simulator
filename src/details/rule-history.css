@@ -1,0 +1,34 @@
+.rule-history-actions {
+  justify-content: space-between;
+}
+.rule-history-actions .rd-link {
+  min-height: 26px;
+  gap: 4px;
+}
+.rule-history {
+  display: grid;
+  gap: 4px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.rd .rule-history-row {
+  padding: 8px 10px;
+  background: var(--surface);
+  border: 1px solid var(--rd-line);
+  min-width: 0;
+}
+.rd .rule-history-row:hover {
+  border-color: var(--rd-accent);
+}
+.rule-history-row svg {
+  color: var(--rd-muted);
+}
+.rule-history-row .rd-muted {
+  display: block;
+  margin-top: 3px;
+}
+.rule-history-row strong {
+  font-weight: 550;
+}
+.rule-history .rd-link {
+  min-height: 30px;
+}
