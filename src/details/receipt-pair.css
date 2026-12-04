@@ -1,0 +1,49 @@
+.receipt-pair {
+  border-radius: 11px;
+  border: 1px solid var(--rd-line);
+  overflow-wrap: anywhere;
+}
+.receipt-pair-heading,
+.receipt-pair-author {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+.receipt-pair-heading {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: 6px 12px;
+}
+.receipt-pair-heading strong,
+.receipt-pair-author {
+  font-weight: 600;
+}
+.receipt-pair-author {
+  color: var(--rd-muted);
+  margin-bottom: 4px;
+}
+.receipt-pair-author svg {
+  flex: none;
+}
+.receipt-pair-author button {
+  flex: none;
+  margin-left: auto;
+}
+.rd .receipt-pair .rd-link {
+  min-height: 26px;
+  gap: 4px;
+}
+.receipt-pair-part {
+  padding: 10px 12px;
+  border-top: 1px solid var(--rd-line);
+}
+.receipt-pair-part:last-child {
+  border-radius: 0 0 10px 10px;
+}
+.receipt-pair-part[aria-current='true'] {
+  background: var(--rd-soft);
+}
+.receipt-pair-part[aria-current='true'] .receipt-pair-author {
+  color: var(--rd-accent);
+}

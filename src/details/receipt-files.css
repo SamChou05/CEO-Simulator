@@ -1,0 +1,15 @@
+.rd .receipt-files button {
+  color: var(--active);
+  max-width: 100%;
+  text-align: left;
+  overflow-wrap: anywhere;
+  padding-block: 3px;
+}
+.rd .receipt-files button svg {
+  margin-inline-end: 4px;
+  vertical-align: -2px;
+}
+.rd .receipt-files button:is(:focus-visible, :hover) bdi {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
