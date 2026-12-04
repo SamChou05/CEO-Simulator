@@ -20,7 +20,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-@media (min-width: 476px) {
+@container project-files (min-width: 476px) {
   .files-thread-branch {
     display: none;
   }
@@ -101,7 +101,7 @@
 }
 .files-context pre {
   white-space: pre-wrap;
-  font: 12.5px/1.6 var(--code-font);
+  font: var(--code-font-size, 12.5px)/1.6 var(--code-font);
   tab-size: 2;
   margin: 0;
   padding: 12px;
@@ -117,7 +117,7 @@
   color: var(--ink);
   margin-right: 6px;
 }
-@media (max-width: 740px) {
+@container project-files (max-width: 740px) {
   .files-review {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, auto) minmax(38%, 1fr) auto;
@@ -151,7 +151,7 @@
     gap: 5px;
   }
 }
-@media (max-width: 415px) {
+@container project-files (max-width: 415px) {
   .files-actions .btn svg {
     display: none;
   }

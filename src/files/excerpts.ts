@@ -1,4 +1,5 @@
 import type { Action } from '../types'
+import type { DropTarget } from './agentDrop'
 import { checkoutChanged, validCheckoutId } from '../../server/files/scope.mjs'
 
 export type Preview = { path: string; text: string; binary: boolean; size: number; truncated: boolean }
@@ -10,7 +11,7 @@ export type Excerpt = {
   citation: string
   context: string
 }
-export type Selection = { excerpt: Excerpt; add: boolean }
+export type Selection = { excerpt: Excerpt; add: boolean; target?: DropTarget }
 
 export const excerptLimit = 6
 export const contextLimit = 12000
@@ -25,14 +26,18 @@ export function citationFor(path: string, start: number, end: number) {
   return path + '#L' + start + (end > start ? '-L' + end : '')
 }
 
-export function cite(source: Preview, start: number, end: number, snippet: string): Excerpt {
-  const citation = citationFor(source.path, start, end)
+export function fenced(snippet: string) {
   // A longer fence keeps snippets containing fenced code blocks intact.
   let length = 3
   for (const run of snippet.matchAll(/~+/g)) length = Math.max(length, run[0].length + 1)
   const fence = '~'.repeat(length)
-  const label = 'Source excerpt from ' + citation
-  return { source, start, end, snippet, citation, context: [label, fence, snippet, fence].join('\n') }
+  return [fence, snippet, fence].join('\n')
+}
+
+export function cite(source: Preview, start: number, end: number, snippet: string): Excerpt {
+  const citation = citationFor(source.path, start, end)
+  const context = 'Source excerpt from ' + citation + '\n' + fenced(snippet)
+  return { source, start, end, snippet, citation, context }
 }
 
 export function combine(excerpts: Excerpt[]) {

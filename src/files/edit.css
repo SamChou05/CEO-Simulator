@@ -1,0 +1,210 @@
+/* Leave selections, search and virtual scroll intact beneath the editor. */
+.files-source[data-editing='true'] {
+  position: relative;
+}
+.files-source[data-editing='true'] > :not(.files-editor) {
+  visibility: hidden;
+}
+.files-view .files-actions {
+  flex-wrap: wrap;
+  justify-content: end;
+}
+.files-editor {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+  font-size: 12px;
+  --edit-add: light-dark(#13734f, #87e6ba);
+  --edit-remove: light-dark(#b12c30, #ff9a94);
+}
+.files-editor-tools,
+.files-edit-discard,
+.files-edit-foot,
+.files-edit-options,
+.files-edit-options label,
+.files-edit-counts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  color: var(--secondary);
+}
+.files-editor-tools,
+.files-edit-discard,
+.files-edit-foot {
+  padding: 7px 12px;
+  flex: none;
+}
+.files-editor-tools {
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+}
+.files-editor-tools [aria-pressed='true'] {
+  background: var(--tint);
+  color: var(--active);
+}
+.files-editor-tools strong,
+.files-edit-info strong {
+  color: var(--ink);
+  font-size: 13px;
+}
+.files-editor-tools > span:first-of-type,
+.files-edit-foot small {
+  margin-right: auto;
+}
+.files-edit-discard {
+  color: var(--active);
+  background: var(--tint);
+}
+.files-edit-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 175px;
+}
+.files-edit-buffer,
+.files-edit-diff {
+  flex: 1;
+  min-height: 78px;
+  overflow: hidden;
+  font: var(--code-font-size, 12.5px)/23px var(--code-font);
+}
+.files-edit-buffer:not([hidden]) {
+  display: flex;
+}
+.files-edit-buffer > div {
+  flex: none;
+  overflow: hidden;
+  padding: 10px 9px 36px;
+  min-width: 6ch;
+  font-size: 11.5px;
+  background: var(--bg);
+  color: var(--muted);
+  text-align: right;
+  white-space: pre;
+  border-right: 1px solid var(--line);
+}
+.files-edit-buffer textarea {
+  min-width: 0;
+  flex: 1;
+  resize: none;
+  border: none;
+  border-radius: 0;
+  padding: 10px 12px;
+  box-shadow: none;
+  overscroll-behavior: contain;
+  tab-size: inherit;
+}
+.files-edit-buffer textarea:focus {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.files-edit-buffer textarea:disabled {
+  color: var(--edit-remove);
+  text-decoration: line-through;
+}
+.files-edit-diff {
+  overflow: auto;
+  outline-offset: -2px;
+}
+.files-edit-diff > div {
+  width: max-content;
+  min-width: 100%;
+  padding-block: 6px;
+}
+.files-edit-diff [data-sign] {
+  display: flex;
+  min-height: 23px;
+  align-items: center;
+  padding-right: 12px;
+}
+.files-edit-diff span,
+.files-edit-diff b {
+  width: 6ch;
+  flex: none;
+  color: var(--muted);
+  user-select: none;
+  text-align: right;
+  font-size: 11.5px;
+}
+.files-edit-diff b {
+  width: 4ch;
+  text-align: center;
+  font-size: 14px;
+}
+.files-edit-diff code {
+  font: inherit;
+  white-space: pre;
+}
+.files-edit-diff small {
+  margin-left: 12px;
+}
+.files-edit-diff [data-sign='+'] {
+  background: color-mix(in srgb, var(--edit-add) 10%, var(--surface));
+}
+.files-edit-diff [data-sign='-'] {
+  background: color-mix(in srgb, var(--edit-remove) 10%, var(--surface));
+}
+.files-edit-diff [data-sign='+'] b,
+.files-edit-counts b:first-child {
+  color: var(--edit-add);
+}
+.files-edit-diff [data-sign='-'] b,
+.files-edit-counts b:last-child {
+  color: var(--edit-remove);
+}
+.files-edit-info {
+  display: grid;
+  gap: 7px;
+  padding: 9px 12px;
+  color: var(--secondary);
+  line-height: 1.5;
+  flex: none;
+  max-height: 54%;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  border-top: 1px solid var(--line);
+}
+.files-edit-info textarea {
+  min-width: 0;
+  resize: vertical;
+  padding: 7px 9px;
+}
+.files-edit-options {
+  justify-content: space-between;
+}
+.files-edit-options label {
+  gap: 4px;
+}
+.files-edit-options input {
+  accent-color: var(--accent);
+}
+.files-edit-options select {
+  padding: 6px;
+  color: var(--ink);
+  font-weight: 530;
+}
+.files-edit-foot {
+  justify-content: end;
+  border-top: 1px solid var(--line);
+}
+@container files-source (max-width: 436px) {
+  .files-editor-tools,
+  .files-edit-info,
+  .files-edit-foot {
+    padding: 6px 8px;
+    gap: 5px;
+  }
+  .files-editor-tools .btn,
+  .files-edit-foot .btn {
+    padding: 0 7px;
+  }
+  .files-edit-foot small {
+    flex-basis: 100%;
+  }
+  .files-edit-foot .btn svg {
+    display: none;
+  }
+}

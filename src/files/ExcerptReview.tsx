@@ -1,6 +1,7 @@
-import { useEffect, useEffectEvent, useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, Files, Plus, X } from 'lucide-react'
 import type { Action } from '../types'
+import { useDockedHandoff } from '../useDockedHandoff'
 import { checkExcerpts, combine, contextLimit, excerptLimit, type Excerpt } from './excerpts'
 import './excerpts.css'
 
@@ -64,6 +65,8 @@ export function ExcerptReview({
 }: ReviewProps) {
   const { paths, context } = combine(excerpts)
   const [checking, setChecking] = useState<'preview' | 'draft' | undefined>('preview')
+  const review = useRef<HTMLElement>(null)
+  const handoff = useDockedHandoff(review, checking === 'draft')
   const [stale, setStale] = useState<string[]>([])
   const invalid = excerpts.some((item) => stale.includes(item.citation))
   // Revalidate on entering review and again at handoff. Use the current
@@ -73,7 +76,7 @@ export function ExcerptReview({
     setChecking(undefined)
     setStale(failed.map((item) => item.citation))
     if (failed.length) invalidate(failed)
-    else if (checking === 'draft' && !archived) draft()
+    else if (checking === 'draft' && !archived && handoff.current) draft()
   })
   useEffect(() => {
     if (!checking) return
@@ -87,7 +90,7 @@ export function ExcerptReview({
   }, [checking, worker, excerpts])
 
   return (
-    <section className="files-review" aria-label="Selected excerpts">
+    <section className="files-review" aria-label="Selected excerpts" ref={review}>
       <div className="files-picks">
         <h3>Selected excerpts</h3>
         {excerpts.map((item) => (

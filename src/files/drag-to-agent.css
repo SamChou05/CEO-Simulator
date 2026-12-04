@@ -1,0 +1,43 @@
+.files-drag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  cursor: grab;
+  user-select: none;
+  border-radius: 6px;
+  background: var(--tint);
+  color: var(--active);
+  font-size: 12px;
+  font-weight: 550;
+  padding: 7px 8px 7px 4px;
+  white-space: nowrap;
+}
+.files-drag:active {
+  cursor: grabbing;
+}
+.files-drag:hover {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.team-map .map-card[data-file-drop] {
+  outline: 2px dashed var(--accent);
+  outline-offset: 2px;
+}
+.team-map .map-card[data-file-drop]::before {
+  content: attr(data-file-drop);
+  position: absolute;
+  width: auto;
+  inset: auto 4px 4px;
+  z-index: 4;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--primary);
+  color: white;
+  border-radius: 9px;
+  padding: 8px 4px;
+  pointer-events: none;
+}
+.team-map .map-card[data-file-drop='Unavailable for this checkout']::before {
+  color: var(--secondary);
+  background: var(--bg);
+}
