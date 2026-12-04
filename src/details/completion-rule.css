@@ -1,0 +1,86 @@
+.rd .rule-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 28px;
+}
+.rule-pair > div {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  position: relative;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+.rule-pair > div > span {
+  min-width: 0;
+  display: grid;
+}
+.rule-direction {
+  position: absolute;
+  left: -23px;
+  color: var(--rd-accent);
+}
+.rd .rule-remove {
+  color: light-dark(#b63840, #fbaaab);
+  align-self: flex-start;
+}
+.rd .rd-tabs.compose-tabs {
+  gap: clamp(9px, 4vw, 22px);
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+
+.rule-preview > summary {
+  cursor: pointer;
+  color: var(--rd-accent);
+  font-weight: 570;
+}
+.rule-preview[open] > summary {
+  margin-bottom: 8px;
+}
+.rule-preview select {
+  width: 100%;
+  text-overflow: ellipsis;
+}
+.rule-preview-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+  background: var(--rd-soft);
+  padding: 10px 12px;
+  border-radius: 9px;
+  max-height: min(240px, 35vh);
+  overflow: auto;
+}
+
+.rule-recipients {
+  overflow-wrap: anywhere;
+}
+.rule-recipients > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--rd-accent);
+  cursor: pointer;
+  font-weight: 560;
+  min-height: 30px;
+}
+.rule-recipients > summary::-webkit-details-marker {
+  display: none;
+}
+.rule-recipients > summary svg {
+  flex-shrink: 0;
+}
+.rule-recipients[open] > summary svg:first-child {
+  transform: rotate(90deg);
+}
+.rule-recipients > :not(summary) {
+  margin-top: 6px;
+}
+.rule-recipients .rd-check .rd-muted {
+  display: block;
+}
+.completion-rule .rule-scope {
+  flex: 1 0 192px;
+  font-size: 12px;
+}

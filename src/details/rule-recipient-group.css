@@ -1,0 +1,36 @@
+.rule-recipients > select {
+  width: 100%;
+  text-overflow: ellipsis;
+}
+.rule-group-preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+  font-size: 12px;
+}
+.rd .rule-group-preview .rd-choices {
+  max-height: min(31dvh, 256px);
+}
+@media (max-height: 640px) {
+  .rd .rule-group-preview .rd-choices {
+    max-height: 26dvh;
+  }
+}
+.rule-group-preview [role='listitem'] {
+  padding: 6px 8px;
+  flex-shrink: 0;
+}
+.rule-group-preview .rd-fill .rd-muted {
+  display: block;
+}
+.rule-group-preview [role='listitem'] > :last-child {
+  max-width: 38%;
+  text-align: end;
+}
+.rule-group-new {
+  color: var(--rd-accent);
+  font-weight: 550;
+}
+.rule-group-preview .rd-link {
+  min-height: 30px;
+}
