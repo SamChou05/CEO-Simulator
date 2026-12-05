@@ -1,0 +1,58 @@
+.git-ask,
+.git-ask-actions {
+  position: sticky;
+  left: 8px;
+  align-items: center;
+  gap: 6px;
+  font:
+    540 12px/1.4 'Inter Variable',
+    sans-serif;
+}
+.git-ask {
+  display: inline-flex;
+  color: var(--accent);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 4px 8px;
+  margin-right: 10px;
+  vertical-align: middle;
+  white-space: nowrap;
+  user-select: none;
+}
+.git-ask:is(:hover, :focus-visible, [aria-expanded='true']) {
+  border-color: var(--accent);
+}
+.git-ask-actions {
+  display: flex;
+  width: calc(100cqw - 30px);
+  flex-wrap: wrap;
+  color: var(--ink);
+  margin-top: 6px;
+}
+.git-ask-actions span {
+  margin-right: auto;
+  flex: 1 1 170px;
+}
+.git-ask-actions .btn {
+  min-height: 29px;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+.git-line[data-ask] {
+  box-shadow: inset 3px 0 var(--accent);
+}
+.git-line[data-ask] > .git-text {
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+}
+@container (max-width: 400px) {
+  .git-ask-actions span:not([role='alert']) {
+    flex-basis: 100%;
+  }
+  .git-ask-actions .btn {
+    flex: 1;
+  }
+  .git-ask {
+    padding-block: 6px;
+  }
+}

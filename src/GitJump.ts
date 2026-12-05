@@ -144,6 +144,41 @@ export function canJump(
   )
 }
 
+export type GitScope = Pick<Changes, 'cwd' | 'branch' | 'revision' | 'comparison'>
+
+// Both a file jump and a review draft must still refer to the same patch,
+// even if the file names, branch and line counts have stayed the same.
+export async function livePatch(
+  scope: GitScope,
+  file: ChangedFile,
+  act: Action,
+  worker: string,
+  base: string,
+) {
+  const { comparison } = scope
+  const stale = new Error('The checkout or diff changed. Refresh Changes and try again.')
+  const live: Changes = await act('changes', { worker, base, target: '' })
+  if (
+    live.cwd !== scope.cwd ||
+    live.branch !== scope.branch ||
+    live.revision !== scope.revision ||
+    live.comparison?.revision !== comparison?.revision ||
+    live.comparison?.kind !== comparison?.kind ||
+    live.comparison?.name !== comparison?.name ||
+    live.comparison?.target ||
+    !safeEntry(live, file)
+  )
+    throw stale
+  const patch: Diff = await act('diff', {
+    worker,
+    path: file.path,
+    base: comparison?.revision || base,
+    target: '',
+  })
+  if (!patch.diff || patch.binary || patch.truncated) throw stale
+  return patch.diff
+}
+
 // Git has no checkout token. Verify the literal file and bind the Files panel
 // to that token, then compare the live working diff with the reviewed copy.
 export async function jumpPanel(
@@ -161,7 +196,7 @@ export async function jumpPanel(
   if (!target || !canJump(p, owner, state, file, patch, base, '', line)) throw stale
   const worker = p.workers.find((w) => w.id === owner)?.cwd ? owner : ''
   const { path } = file
-  const { branch, comparison } = state
+  const { branch } = state
   const list = await act('listFiles', { worker, query: path })
   if (
     !validCheckoutId(list?.checkoutId) ||
@@ -170,20 +205,7 @@ export async function jumpPanel(
     list.files.filter((item: { path: string }) => item.path === path).length !== 1
   )
     throw new Error('This file is unavailable in the current checkout. Refresh Changes.')
-  const live: Changes = await act('changes', { worker, base, target: '' })
-  if (
-    live.cwd !== state.cwd ||
-    live.branch !== branch ||
-    live.revision !== state.revision ||
-    live.comparison?.revision !== comparison?.revision ||
-    live.comparison?.kind !== comparison?.kind ||
-    live.comparison?.name !== comparison?.name ||
-    live.comparison?.target ||
-    !safeEntry(live, file)
-  )
-    throw stale
-  const current: Diff = await act('diff', { worker, path, base: comparison?.revision || base, target: '' })
-  if (current.binary || current.truncated || current.diff !== patch.diff) throw stale
+  if ((await livePatch(state, file, act, worker, base)) !== patch.diff) throw stale
   return {
     kind: 'files',
     worker: owner || undefined,
