@@ -186,6 +186,11 @@ test('the source selector is independent of the assignee and cannot follow a mov
     return { path: 'a', text: 'linked', size: 6, binary: false, truncated: false }
   }
   assert.equal((await checkFileEvidence(read, p, 'peer', info)).status, 'current')
+  for (const id of ['source', 'peer']) {
+    p.workers.push({ id, cwd: '/other' })
+    assert.equal((await checkFileEvidence(read, p, 'peer', info)).status, 'checkout')
+    p.workers.pop()
+  }
   p.workers[0].cwd = '/other'
   assert.equal((await checkFileEvidence(read, p, 'peer', info)).status, 'checkout')
   p.workers.shift()

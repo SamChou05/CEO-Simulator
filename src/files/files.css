@@ -17,9 +17,21 @@
   min-width: 0;
 }
 .files-view {
+  container: project-files / inline-size;
+  outline-offset: -2px;
   --code-font: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 13px;
   background: var(--surface);
+}
+.files-view[data-files-docked='true'] {
+  overflow: hidden;
+}
+.files-view[data-files-docked='true'] .files-head {
+  padding: 8px 14px;
+}
+.files-view[data-files-docked='true'] .files-dock-toggle {
+  background: var(--tint);
+  color: var(--active);
 }
 .files-view
   :is(
@@ -381,6 +393,8 @@
 }
 .files-line code {
   font: inherit;
+  /* Lines virtualizes the 23px rows. Keep the gutter and line height fixed. */
+  font-size: var(--code-font-size, inherit);
   padding: 0 14px;
   white-space: pre;
 }
@@ -456,7 +470,7 @@
 .files-markdown code,
 .files-markdown pre {
   background: var(--panel);
-  font: 12.5px/1.6 var(--code-font);
+  font: var(--code-font-size, 12.5px)/1.6 var(--code-font);
   border-radius: 5px;
   padding: 2px 4px;
 }
@@ -482,7 +496,7 @@
     animation: files-spin 1s linear infinite;
   }
 }
-@media (max-width: 740px) {
+@container project-files (max-width: 740px) {
   .files-body {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -533,7 +547,7 @@
     padding: 16px;
   }
 }
-@media (max-width: 475px) {
+@container project-files (max-width: 475px) {
   .files-view .files-heading > div {
     gap: 4px;
   }
@@ -543,6 +557,19 @@
   }
   .files-head select {
     font-size: 11px;
+  }
+  .files-view .files-head:has(.files-dock-toggle) {
+    gap: 3px;
+  }
+  .files-head:has(.files-dock-toggle) .files-heading h2 {
+    font-size: 13px;
+  }
+  .files-head:has(.files-dock-toggle) select {
+    min-width: 0;
+    width: 32%;
+  }
+  .files-head:has(.files-dock-toggle) .icon-btn {
+    width: 28px;
   }
 }
 @container files-source (max-width: 640px) {

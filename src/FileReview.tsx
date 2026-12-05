@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { checkFileEvidence, type FileEvidenceCheck } from './files/provenance'
+import { unique } from './records'
 import type { Project, Action } from './types'
 import type { useTaskDraft } from './useTaskDraft'
 
@@ -10,12 +11,17 @@ type Review = { result: FileEvidenceCheck; send: () => void }
 // one checkout. A late read must never submit an edited or abandoned form.
 export function useFileReview(p: Project, form: Form, act: Action, foreground = true) {
   const reference = form.evidence
-  const evidence = reference === undefined || reference?.kind === 'files' ? form.fileEvidence : undefined
+  const evidence =
+    reference === undefined ||
+    reference?.kind === 'files' ||
+    (reference?.kind === 'review' && form.fileEvidence?.verifyDiff)
+      ? form.fileEvidence
+      : undefined
   const [review, setReview] = useState<Review>()
   const [reading, setReading] = useState(false)
   const active = useRef<symbol | undefined>(undefined)
-  const selected = p.workers.find((w) => w.id === form.worker)
-  const source = evidence && p.workers.find((w) => w.id === evidence.worker)
+  const selected = unique(p.workers, form.worker)
+  const source = evidence && unique(p.workers, evidence.worker)
   const location =
     evidence &&
     JSON.stringify([
@@ -28,6 +34,9 @@ export function useFileReview(p: Project, form: Form, act: Action, foreground = 
       source?.id,
       source?.cwd,
       source?.archived,
+      // Files invalidates its checkout lifetime and reports a mismatch.
+      // Only a Git question also relies on the current diff's branch.
+      evidence.verifyDiff && [selected?.branch, source?.branch, p.branch],
     ])
   useLayoutEffect(() => {
     // Removing a reference must also dismiss a pending read or Keep action.
@@ -69,7 +78,7 @@ export function useFileReview(p: Project, form: Form, act: Action, foreground = 
   }
   const notice = reading ? (
     <p role="status" className="rd-muted">
-      Checking cited lines…
+      {evidence?.verifyDiff ? 'Checking the Git change…' : 'Checking cited lines…'}
     </p>
   ) : (
     review && (
@@ -103,8 +112,12 @@ function SourceReview({
   }, [])
   return (
     <div ref={region} tabIndex={-1} className="rd-box rd-callout" role="alert">
-      <strong>Review source excerpts</strong>
-      <span>{message}</span>
+      <strong>{form.fileEvidence?.verifyDiff ? 'Review Git change' : 'Review source excerpts'}</strong>
+      <span>
+        {form.fileEvidence?.verifyDiff && result.status === 'checkout'
+          ? 'The checkout no longer matches the selected agent. Refresh Changes before drafting again.'
+          : message}
+      </span>
       {refresh && (
         <details>
           <summary>Preview refreshed {field}</summary>

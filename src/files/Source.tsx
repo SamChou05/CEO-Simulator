@@ -9,6 +9,7 @@ import {
   Eye,
   Hash,
   ListPlus,
+  PencilLine,
   Plus,
   Search,
   TriangleAlert,
@@ -16,9 +17,17 @@ import {
 } from 'lucide-react'
 import { chord, displayKey, read } from '../preferences'
 import GoToLine from './GoToLine'
+import { DragToAgent } from './DragToAgent'
+import type { DropScope } from './agentDrop'
+import EditLines, { type EditTools } from './EditLines'
+import { editWarning, type Edit } from './edit'
 import { lineTarget, type FileLocation } from './location'
 import Lines, { type Target } from './Lines'
+import { filesTarget, selectField } from './paneFocus'
+import { PinLines } from './LinePins'
+import type { useFileShortcuts } from './shortcuts'
 import type { SearchHit } from './RepositorySearch'
+import type { Reading } from './FileTabs'
 import { excerpt } from '../../server/files/excerpt.mjs'
 import {
   addWarning,
@@ -33,6 +42,10 @@ import {
 
 type Props = {
   source: Preview
+  prior?: Reading
+  priorEdit?: Edit
+  reading?: React.RefObject<Reading | null>
+  shortcuts?: ReturnType<typeof useFileShortcuts>
   foreground: boolean
   reviewFirst?: boolean
   excerpts: Excerpt[]
@@ -41,6 +54,8 @@ type Props = {
   archived: boolean
   checking: boolean
   draft: (selection: Selection) => void
+  tools?: EditTools
+  drop?: DropScope
 }
 
 const hitLimit = 10000
@@ -110,6 +125,10 @@ function selectionWarning(path: string, archived: boolean, partial: boolean, len
 
 export default function Source({
   source,
+  prior,
+  priorEdit,
+  reading,
+  shortcuts,
   foreground,
   reviewFirst,
   excerpts,
@@ -118,18 +137,26 @@ export default function Source({
   archived,
   checking,
   draft,
+  tools,
+  drop,
 }: Props) {
   const { path, text, truncated } = source
   const lines = useMemo(() => sourceLines(text), [text])
-  const [rendered, setRendered] = useState(false)
-  const [term, setTerm] = useState('')
-  const [index, setIndex] = useState(0)
+  const [restored] = useState(() => (prior && unchanged(source, prior.source) ? prior : undefined))
+  const [rendered, setRendered] = useState(restored?.rendered ?? false)
+  const [edit, setEdit] = useState<Edit | undefined>(() =>
+    priorEdit && unchanged(source, priorEdit.pick.source) ? priorEdit : restored?.edit,
+  )
+  const [editing, setEditing] = useState(false)
+  const editButton = useRef<HTMLButtonElement>(null)
+  const [term, setTerm] = useState(restored?.term ?? '')
+  const [index, setIndex] = useState(restored?.index ?? 0)
   const partialLine = truncated && !/[\r\n]$/.test(text)
   const [initial] = useState(() =>
     location ? lineTarget(location, lines, partialLine) : locate(lines, partialLine, hit),
   )
-  const [anchor, setAnchor] = useState(initial?.rangeStart || initial?.line || 0)
-  const [cursor, setCursor] = useState(initial?.line || 0)
+  const [anchor, setAnchor] = useState(restored?.anchor ?? initial?.rangeStart ?? initial?.line ?? 0)
+  const [cursor, setCursor] = useState(restored?.cursor ?? initial?.line ?? 0)
   const [jump, setJump] = useState<Target | undefined>(initial)
   const input = useRef<HTMLInputElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -140,6 +167,25 @@ export default function Source({
   )
   const restore = useRef<() => void>(null)
   const root = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (restored)
+      root.current?.querySelector('.files-code, .files-markdown')?.scrollTo(restored.left, restored.top)
+  }, [restored])
+  useLayoutEffect(() => {
+    if (!reading) return
+    const pane = root.current?.querySelector('.files-code, .files-markdown')
+    reading.current = {
+      source,
+      edit,
+      rendered,
+      term,
+      index,
+      anchor,
+      cursor,
+      top: pane?.scrollTop ?? 0,
+      left: pane?.scrollLeft ?? 0,
+    }
+  }, [reading, source, rendered, term, index, anchor, cursor, edit])
   const hits = useMemo(() => search(lines, term), [lines, term])
   const count = Math.min(hits.length, hitLimit)
   const start = Math.min(anchor, cursor)
@@ -155,6 +201,18 @@ export default function Source({
     pick && excerpts.some((item) => item.citation === pick.citation && unchanged(source, item.source))
   const reason = pick && !added ? addWarning(excerpts, pick) : warning
   const directWarning = reviewFirst ? reason : warning
+  // Reuse the excerpt contract for small whole files. A missing selection
+  // never means "send the first page" of a longer or partial file.
+  const drag = useMemo(() => {
+    if (!drop || warning) return
+    if (start) return pick
+    if (!truncated && text.length <= contextLimit) return cite(source, 1, lines.length, lines.join('\n'))
+  }, [!!drop, start, pick, source, text, lines, truncated, warning])
+  const editReason = edit
+    ? ''
+    : pick
+      ? editWarning(pick)
+      : warning || 'Select line numbers to propose an edit.'
   const markdown = /\.(md|markdown|mdown|mkd|mdx)$/i.test(path)
   const canRender = markdown && !truncated && text.length <= 65536
 
@@ -200,6 +258,9 @@ export default function Source({
     setGoing(false)
   }
   function go(start: number, end: number) {
+    // The Go input unmounts before the virtual line buttons render.
+    // Retain ownership of the user's request without moving outside Files.
+    if (root.current?.closest('[data-files-docked="true"]')) root.current.focus({ preventScroll: true })
     dismissLine()
     setRendered(false)
     changeTerm('')
@@ -216,7 +277,7 @@ export default function Source({
   }, [going])
 
   useEffect(() => {
-    if (!foreground || checking) return
+    if (!foreground || checking || editing) return
     function shortcut(event: KeyboardEvent) {
       if (event.defaultPrevented || event.isComposing || document.hidden) return
       const escape = going && event.key === 'Escape'
@@ -224,6 +285,7 @@ export default function Source({
       if (!escape && key !== 'mod+f' && key !== 'mod+g') return
       const host = root.current
       if (!host?.getClientRects().length || host.closest('[inert], [hidden], [aria-hidden="true"]')) return
+      if (!filesTarget(host, event.target)) return
       if (!escape && reserved(key)) return
       event.preventDefault()
       if (escape) setGoing(false)
@@ -231,18 +293,33 @@ export default function Source({
         if (going) host.querySelector<HTMLInputElement>('.files-go input')?.select()
         else openLine(document.activeElement)
       } else {
+        if (going && host.closest('[data-files-docked="true"]')) host.focus({ preventScroll: true })
         dismissLine()
         setRendered(false)
-        requestAnimationFrame(() => input.current?.select())
+        requestAnimationFrame(() => selectField(input.current))
       }
     }
     // Escape belongs to the prompt even if a click moved focus to the document.
     window.addEventListener('keydown', shortcut, going)
     return () => window.removeEventListener('keydown', shortcut, going)
-  }, [foreground, checking, going])
+  }, [foreground, checking, going, editing])
 
   return (
-    <div className="files-source" ref={root} inert={checking} aria-busy={checking}>
+    <div
+      className="files-source"
+      data-editing={editing}
+      ref={root}
+      tabIndex={-1}
+      inert={checking}
+      aria-busy={checking}
+      onScrollCapture={(event) => {
+        const pane = event.target
+        if (reading?.current && pane instanceof HTMLElement && pane.matches('.files-code,.files-markdown')) {
+          reading.current.top = pane.scrollTop
+          reading.current.left = pane.scrollLeft
+        }
+      }}
+    >
       <div className="files-toolbar">
         {!rendered && (
           <div className="files-find">
@@ -355,6 +432,11 @@ export default function Source({
           </button>
         )}
       </div>
+      {prior && !restored && !start && (
+        <div role="status" className="files-warning">
+          <TriangleAlert size={14} /> The file changed since you opened this tab. Select lines again.
+        </div>
+      )}
       {location && !initial && !start && (
         <div role="alert" className="files-warning">
           <TriangleAlert size={14} />
@@ -403,6 +485,15 @@ export default function Source({
               />
               <span>–</span>
               <LineInput name="End line" line={end} max={lines.length} change={(n) => editRange('end', n)} />
+              {shortcuts && (
+                <PinLines
+                  key={start + ':' + end}
+                  start={start}
+                  end={end}
+                  source={source}
+                  shortcuts={shortcuts}
+                />
+              )}
               <button
                 className="icon-btn"
                 aria-label="Clear selection"
@@ -413,12 +504,35 @@ export default function Source({
               </button>
             </div>
           )}
+          {drop && drag && drag.context.length <= contextLimit && !editing && foreground && !checking && (
+            <DragToAgent scope={drop} pick={drag} whole={!start} draft={draft} />
+          )}
           {reason && (
             <span role="status" className="files-limit">
               {reason}
             </span>
           )}
           <div className="files-actions">
+            {tools && (
+              <button
+                className="btn files-edit-button"
+                ref={editButton}
+                disabled={!!editReason}
+                title={
+                  editReason ||
+                  (edit ? 'Resume ' + edit.pick.citation : 'Propose an edit or ask an agent for suggestions')
+                }
+                aria-label={edit ? 'Resume edit' : 'Edit lines'}
+                onClick={() => {
+                  if (!edit && pick)
+                    setEdit({ pick, text: pick.snippet, note: '', remove: false, apply: false })
+                  setEditing(true)
+                }}
+              >
+                <PencilLine size={14} />
+                {edit ? 'Resume edit' : 'Edit lines'}
+              </button>
+            )}
             <button
               className={'btn' + (excerpts.length && !added ? ' primary' : '')}
               aria-label="Add excerpt"
@@ -462,6 +576,24 @@ export default function Source({
             )}
           </div>
         </div>
+      )}
+      {editing && edit && tools && (
+        <EditLines
+          tools={tools}
+          edit={edit}
+          change={setEdit}
+          foreground={foreground && !checking}
+          close={(discard) => {
+            if (root.current?.closest('[data-files-docked="true"]'))
+              root.current.focus({ preventScroll: true })
+            if (discard) setEdit(undefined)
+            setEditing(false)
+            requestAnimationFrame(() => {
+              if (editButton.current?.getClientRects().length && filesTarget(editButton.current))
+                editButton.current.focus({ preventScroll: true })
+            })
+          }}
+        />
       )}
     </div>
   )

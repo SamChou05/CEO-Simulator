@@ -1,4 +1,6 @@
 import { digest } from '../digest'
+import { lineFingerprint } from './lineFingerprint'
+import { unique } from '../records'
 import type { Action, Project } from '../types'
 import {
   checkedRead,
@@ -29,6 +31,12 @@ export type FileEvidence = {
   // Local only. Retire even a response that left the server before a checkout switch.
   [checkoutLifetime]?: AbortSignal
   ranges: Range[]
+  // A local edit is reviewed against a single complete file, including
+  // surrounding lines. Never relocate or refresh just one side of an edit.
+  editHash?: string
+  // A working-tree review also depends on the original base and removed lines.
+  // The verifier lives only in this tab, never in the task or its evidence.
+  verifyDiff?: (act: Action, p: Project, worker: string) => Promise<boolean>
 }
 export type CapturedExcerpt = Excerpt & { range: Range }
 export type FileEvidenceCheck = {
@@ -45,8 +53,8 @@ export async function captureRange({ source, start, end, snippet }: Excerpt): Pr
 function sameCheckout(p: Project, worker: string, evidence: FileEvidence) {
   if (evidence[checkoutLifetime]?.aborted || p.id !== evidence.project || typeof evidence.worker !== 'string')
     return false
-  const owner = p.workers.find((w) => w.id === worker)
-  const original = p.workers.find((w) => w.id === evidence.worker)
+  const owner = unique(p.workers, worker)
+  const original = unique(p.workers, evidence.worker)
   if (!owner || owner.archived || (evidence.worker && !original)) return false
   if (p.demo) return evidence.cwd === ''
   return !!p.cwd && (original?.cwd || p.cwd) === evidence.cwd && (owner.cwd || p.cwd) === evidence.cwd
@@ -108,6 +116,11 @@ const unavailable: FileEvidenceCheck = {
   status: 'unavailable',
   message: 'Could not verify all source excerpts. Reopen Files to check the original lines.',
 }
+const changedDiff: FileEvidenceCheck = {
+  status: 'changed',
+  message:
+    'The Git change could not be verified. Return to Changes, refresh the diff and select the lines again.',
+}
 
 export async function checkFileEvidence(
   act: Action,
@@ -120,6 +133,13 @@ export async function checkFileEvidence(
   const { ranges } = evidence
   if (!Array.isArray(ranges) || !ranges.length || ranges.length > excerptLimit || !ranges.every(validRange))
     return unavailable
+  if (evidence.verifyDiff) {
+    try {
+      if (!evidence.checkoutId || !(await evidence.verifyDiff(act, p, worker))) return changedDiff
+    } catch {
+      return changedDiff
+    }
+  }
   // An identity mismatch must disable Keep, even if another cited file is
   // missing. Only older, in-memory drafts lack a listing identity.
   let expired = false
@@ -136,6 +156,20 @@ export async function checkFileEvidence(
   )
   if (expired || !sameCheckout(p, worker, evidence)) return wrongCheckout
   try {
+    if (evidence.editHash !== undefined) {
+      const source = sources.get(ranges[0].path)
+      if (
+        !evidence.checkoutId ||
+        ranges.length !== 1 ||
+        !source ||
+        source.truncated ||
+        (await lineFingerprint(ranges[0], source)) !== evidence.editHash
+      )
+        return {
+          status: 'changed',
+          message: 'The file changed or is unavailable. Refresh Files and review the edit again.',
+        }
+    }
     // If every preview failed, distinguish a missing file from an unreachable
     // server before allowing an override. Keep never bypasses checkout identity.
     if (evidence.checkoutId && !sources.size) {
@@ -159,9 +193,12 @@ export async function checkFileEvidence(
       return { source, rows, text: rows.slice(start - 1, end).join('\n') }
     })
     const result = citations.every((item) => item !== undefined)
-      ? await compare(citations, evidence, context)
+      ? await compare(citations, evidence, evidence.verifyDiff ? undefined : context)
       : unavailable
     if (result.status === 'current') return sameCheckout(p, worker, evidence) ? result : wrongCheckout
+    // Refreshing only current lines would leave the old side of a diff stale.
+    if (evidence.editHash !== undefined) return unavailable
+    if (evidence.verifyDiff) return changedDiff
     // Bind Keep to the observed lines and any proposed moves, even when the
     // draft was edited and no refresh is available. Never retain raw previews.
     const reviewId = await digest(

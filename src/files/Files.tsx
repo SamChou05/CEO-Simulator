@@ -6,22 +6,33 @@ import {
   FolderOpen,
   GitBranch,
   LoaderCircle,
+  LayoutPanelLeft,
+  PanelsTopLeft,
   RefreshCw,
   Search,
   X,
 } from 'lucide-react'
 import type { Action, DetailProps } from '../types'
+import { useDockedHandoff } from '../useDockedHandoff'
 import { checkoutChanged, validCheckoutId } from '../../server/files/scope.mjs'
 import Navigator, { type FileEntry } from './Navigator'
-import type { FileLocation } from './location'
+import { filesTarget, selectField } from './paneFocus'
+import { locationProblem, type FileLocation } from './location'
+import { receiptPaths } from './receiptPath'
+import { replyCheckout, replyPath } from './replyPath'
 import RepositorySearch, { type SearchHit, type SearchOptions } from './RepositorySearch'
 import Source from './Source'
+import { FileTabMenu, FileTabs, useFileTabs, type Reading } from './FileTabs'
 import { threadTarget } from './threadTask'
 import { terminalTarget } from '../terminal/location'
 import { FileIntroduction, PinFile, QuickFiles } from './QuickFiles'
-import { relativeFile, useFileShortcuts } from './shortcuts'
+import { relativeFile, useFileShortcuts, type LinePin } from './shortcuts'
+import { pinTarget } from './quickPins'
+import { useVerifiedLines } from './LinePins'
 import { ExcerptBar, ExcerptReview } from './ExcerptReview'
 import { checkedRead, combine, unchanged, type Preview, type Selection } from './excerpts'
+import { assignment, editReference, type Edit } from './edit'
+import { currentDrop } from './agentDrop'
 import { captureRange, checkoutLifetime, type CapturedExcerpt, type FileEvidence } from './provenance'
 import './files.css'
 
@@ -112,6 +123,20 @@ function CopyPath({ path }: { path: string }) {
   )
 }
 
+const receiptSource = {
+  back: 'Back to receipt',
+  lost: 'The message or checkout changed. Reopen the path from the receipt.',
+  stale: 'The checkout changed. Reopen the path from the receipt.',
+  title: 'These files may have changed since the message.',
+}
+const threadSource = {
+  back: 'Back to thread',
+  lost: 'This thread’s checkout changed or the agent is unavailable. Reopen Files from the thread.',
+  stale: 'The checkout changed. Reopen the path from the thread.',
+  title: 'Showing the current files in this agent’s checkout. They may have changed since the reply.',
+}
+const fileSource = (panel: DetailProps['panel']) => (panel.replyPath?.receipt ? receiptSource : threadSource)
+
 export default function Files(props: DetailProps) {
   const { p, panel } = props
   // A direct file request belongs only to the initially requested checkout.
@@ -120,8 +145,28 @@ export default function Files(props: DetailProps) {
   // A lost source target must never fall back to another agent,
   // even if a later snapshot brings back an identical path.
   const destination = panel.diffLocation || panel.terminalLocation
+  const checkout = panel.replyPath && replyCheckout(p, panel.worker)
+  const address = panel.replyPath && checkout && replyPath(panel.replyPath.address, checkout.root)
+  const origin = panel.replyPath?.receipt
+  const receipt = origin && receiptPaths(p, origin.id)
+  const pin = panel.filePin
   const mismatch =
+    (!!panel.replyPath &&
+      (!checkout ||
+        checkout.target !== panel.replyPath.target ||
+        (origin &&
+          (!receipt ||
+            receipt.receipt.identity !== origin.identity ||
+            receipt.sender !== panel.worker ||
+            !receipt.parts.some((part) => part.ref?.address === panel.replyPath?.address))) ||
+        !address ||
+        address.path !== panel.file ||
+        (props.snapshot && props.snapshot.projects.filter((item) => item.id === p.id).length !== 1))) ||
     (!!panel.threadTask && panel.threadTask.target !== threadTarget(p, panel.worker)) ||
+    (!!pin &&
+      (pin.scope !== pinTarget(p, panel.worker)?.scope ||
+        pin.path !== panel.file ||
+        (props.snapshot && props.snapshot.projects.filter((item) => item.id === p.id).length !== 1))) ||
     (!!destination &&
       (destination.target !== terminalTarget(p, panel.worker) ||
         (panel.diffLocation?.path || destination.location?.path) !== panel.file ||
@@ -131,57 +176,131 @@ export default function Files(props: DetailProps) {
   useLayoutEffect(() => {
     if (mismatch) setLost(true)
   }, [mismatch])
-  if (mismatch || ((panel.threadTask || destination) && lost))
+  if (mismatch || ((panel.threadTask || destination || pin || panel.replyPath) && lost))
     return (
       <section className="files-view">
         <div className="files-notice" role="alert">
-          {panel.diffLocation
-            ? 'This checkout changed. Return to Changes and refresh.'
-            : panel.terminalLocation
-              ? 'The terminal checkout changed or is unavailable. Select the location again.'
-              : 'This thread’s checkout changed or the agent is unavailable. Reopen Files from the thread.'}
-          <button className="btn" aria-label="Close project files" onClick={props.close}>
-            {panel.diffLocation
-              ? 'Back to Changes'
+          {pin
+            ? 'This pinned checkout changed or is unavailable. Reopen Files to select a checkout.'
+            : panel.diffLocation
+              ? 'This checkout changed. Return to Changes and refresh.'
               : panel.terminalLocation
-                ? 'Back to terminal'
-                : 'Back to thread'}
+                ? 'The terminal checkout changed or is unavailable. Select the location again.'
+                : fileSource(panel).lost}
+          <button className="btn" aria-label="Close project files" onClick={props.close}>
+            {pin
+              ? 'Close files'
+              : panel.diffLocation
+                ? 'Back to Changes'
+                : panel.terminalLocation
+                  ? 'Back to terminal'
+                  : fileSource(panel).back}
           </button>
         </div>
       </section>
     )
+  if (checkout && address) return <ReplyFiles {...props} checkout={checkout} address={address} />
   return <ProjectFiles key={JSON.stringify([p.id, panel.worker, panel.file])} {...props} initial={initial} />
 }
 
-function ProjectFiles(props: DetailProps & { initial?: string }) {
-  const { p, panel } = props
-  const [worker, setWorker] = useState(() => {
-    const initial = p.workers.find((w) => w.id === panel.worker)
-    return initial && !initial.cwd ? '' : panel.worker || ''
-  })
-  const cwd = p.workers.find((w) => w.id === worker)?.cwd
+type ReplySource = { branch: string; checkoutId: string; location?: FileLocation }
+
+function ReplyFiles({
+  checkout,
+  address,
+  ...props
+}: DetailProps & {
+  checkout: NonNullable<ReturnType<typeof replyCheckout>>
+  address: NonNullable<ReturnType<typeof replyPath>>
+}) {
+  const source = fileSource(props.panel)
+  const result = useRead<Listing>(props.act, 'listFiles', checkout.source, 0, address.path)
+  const list = result?.value
+  const problem =
+    list &&
+    (list.branch !== checkout.branch || !validCheckoutId(list.checkoutId)
+      ? source.stale
+      : locationProblem(list, address.address, address.path, address.candidates))
+  if (!list || problem)
+    return (
+      <section className="files-view">
+        <Notice
+          message={problem || result?.error || 'Checking file in ' + checkout.branch + '…'}
+          busy={!result}
+          retry={props.close}
+          retryLabel={source.back}
+        />
+      </section>
+    )
   return (
-    <Checkout
+    <ProjectFiles
       {...props}
-      key={JSON.stringify([worker, cwd, p.cwd, p.demo])}
-      worker={worker}
-      choose={setWorker}
+      initial={address.path}
+      reply={{
+        checkoutId: list.checkoutId,
+        branch: list.branch,
+        location: address.candidates[0],
+      }}
     />
   )
 }
 
+function ProjectFiles(props: DetailProps & { initial?: string; reply?: ReplySource }) {
+  const { p, panel } = props
+  function bind(worker: string) {
+    const owners = worker ? p.workers.filter((w) => w.id === worker) : []
+    const key = JSON.stringify([p.id, worker, owners[0]?.cwd, p.cwd, p.demo])
+    return { worker, key, ambiguous: owners.length > 1 }
+  }
+  const [selection, choose] = useState(() => {
+    const initial = p.workers.filter((w) => w.id === panel.worker)
+    return bind(initial.length === 1 && !initial[0].cwd ? '' : panel.worker || '')
+  })
+  const { worker } = selection
+  const current = bind(worker)
+  const [lost, setLost] = useState(false)
+  const pinned = props.filesDocked || !!props.returnToFilesDock
+  const changed = pinned && (selection.key !== current.key || current.ambiguous)
+  useLayoutEffect(() => {
+    if (changed) setLost(true)
+    // A regular modal can already have followed a checkout change before
+    // the user explicitly docks the current view.
+    else if (!pinned && current.key !== selection.key) choose(current)
+  }, [changed, pinned, current.key, selection.key])
+  // Do not issue a new listing for a replacement checkout while the user
+  // is working in a different pane. Reopening requires an explicit choice.
+  if (changed || lost)
+    return (
+      <section className="files-view">
+        <div className="files-notice" role="alert">
+          This checkout changed or is unavailable. Reopen Files to choose a checkout.
+          <button className="btn" aria-label="Close project files" onClick={props.close}>
+            Close files
+          </button>
+        </div>
+      </section>
+    )
+  return <Checkout {...props} key={current.key} worker={worker} choose={(id) => choose(bind(id))} />
+}
+
 function Checkout({
   p,
+  snapshot,
   panel,
   open,
   close,
   act,
   initial,
+  reply,
   foreground,
+  dockFiles,
+  filesDocked,
+  returnToFilesDock,
   worker,
   choose,
 }: DetailProps & {
   initial?: string
+  reply?: ReplySource
   worker: string
   choose: (id: string) => void
 }) {
@@ -192,7 +311,8 @@ function Checkout({
     path: string
     checkoutId: string
     revision: number
-    location?: FileLocation
+    location?: FileLocation | LinePin
+    prior?: Reading
   }>()
   const [searching, setSearching] = useState(false)
   const [search, setSearch] = useState<SearchOptions>({ query: '', scope: '', caseSensitive: false })
@@ -207,8 +327,9 @@ function Checkout({
   const searchField = useRef<HTMLInputElement>(null)
   const [showFile, setShowFile] = useState(false)
   const thread = panel.threadTask
-  const destination = panel.diffLocation || panel.terminalLocation
-  const locked = !!thread || !!destination
+  const pinned = filesDocked || !!returnToFilesDock
+  const destination = panel.diffLocation || panel.terminalLocation || reply
+  const locked = !!thread || !!destination || !!panel.filePin
   const selected = p.workers.find((w) => w.id === worker)
   const expectedBranch = selected?.cwd ? selected.branch : p.branch
   // The task editor can be waiting on a successful read when this checkout
@@ -232,7 +353,9 @@ function Checkout({
   }
   function refresh() {
     setDiscovered([])
-    if (!showFile && window.matchMedia('(max-width: 740px)').matches) clearPreview()
+    // After a checkout mismatch, Refresh only renews the listing. Require
+    // a new choice even if the original checkout has since returned.
+    if (stale || (!showFile && (view.current?.clientWidth ?? 0) <= 740)) clearPreview()
     setReviewing(false)
     setPending(undefined)
     setHit(undefined)
@@ -252,7 +375,7 @@ function Checkout({
     unavailable ? undefined : '',
   )
   const [origin, setOrigin] = useState<string | undefined>(destination?.checkoutId)
-  const expected = destination?.branch || (thread && !p.demo && expectedBranch)
+  const expected = destination?.branch || panel.filePin?.branch || (thread && !p.demo && expectedBranch)
   const replaced = !!(
     result?.value &&
     ((origin && origin !== result.value.checkoutId) || (expected && expected !== result.value.branch))
@@ -264,7 +387,7 @@ function Checkout({
   const previousCheckout = useRef<string>(undefined)
   useLayoutEffect(() => {
     if (!list) return
-    if (thread && !origin) setOrigin(list.checkoutId)
+    if ((thread || panel.filePin) && !origin) setOrigin(list.checkoutId)
     // A refresh can discover a different checkout at the identical path.
     if (previousCheckout.current && previousCheckout.current !== list.checkoutId) {
       clearPreview()
@@ -276,18 +399,21 @@ function Checkout({
         path: request.current,
         checkoutId: list.checkoutId,
         revision,
-        location: destination?.location,
+        location: destination?.location || panel.filePin?.lines,
       })
       request.current = undefined
       setShowFile(true)
     }
-  }, [list, revision, thread, destination, origin])
+  }, [list, revision, thread, destination, origin, panel.filePin])
   const query = filter.trim()
   const remote = !searching && !reviewing && list?.truncated && query ? query : undefined
   const matches = useRead<Listing>(readHere, 'listFiles', worker, revision, remote, 160)
   const branch = list?.branch
 
-  const shortcuts = useFileShortcuts(p, worker, list)
+  const ambiguous =
+    (worker && p.workers.filter((w) => w.id === worker).length !== 1) ||
+    (snapshot && snapshot.projects.filter((item) => item.id === p.id).length !== 1)
+  const shortcuts = useFileShortcuts(p, worker, ambiguous ? undefined : list)
   // Never read a default or remembered file. Even Refresh cannot transfer
   // the selected path to a replacement checkout with the same location.
   const path = list && selection?.checkoutId === list.checkoutId ? selection.path : undefined
@@ -304,6 +430,8 @@ function Checkout({
   )
   const source = read?.value?.path === path ? read?.value : undefined
   const location = selection?.revision === revision ? selection.location : undefined
+  const pinnedLines = location && 'hash' in location ? location : undefined
+  const verification = useVerifiedLines(source, pinnedLines)
   // Validate the bytes returned to the viewer, not only the earlier patch.
   // A later manual Files navigation has its own location and validation.
   const lineChanged = useMemo(
@@ -317,6 +445,12 @@ function Checkout({
     [source, location, panel.diffLocation],
   )
   const preview = lineChanged ? undefined : source
+  const tabs = useFileTabs(
+    ambiguous || stale
+      ? null
+      : list && JSON.stringify([p.id, !!p.demo, worker, list.branch, list.checkoutId]),
+    preview,
+  )
   // A late preview must not move the cursor after the user leaves the filter.
   const browsing = foreground !== false && !searching && !reviewing
   useLayoutEffect(() => {
@@ -346,10 +480,18 @@ function Checkout({
     }
     shortcuts.recent.change(preview.path, true)
   }, [shortcuts, selection, preview, foreground, showFile, reviewing])
-  function draft(items: CapturedExcerpt[]) {
-    if (!list || (thread && (foreground === false || assignee?.id !== panel.worker))) return
+  function draft(
+    items: CapturedExcerpt[],
+    proposal?: { edit: Edit; hash: string },
+    recipient = assignee?.id,
+  ) {
+    if (!list || ((pinned || thread) && foreground === false) || (thread && assignee?.id !== panel.worker))
+      return
     const { paths, context } = combine(items)
     const file = paths.join(', ')
+    const reviewDraft = proposal
+      ? assignment(proposal.edit, thread?.goal)
+      : thread && { title: thread.goal, key: thread.key, context: '', files: file, expected: '' }
     const fileEvidence: FileEvidence = {
       project: p.id,
       [checkoutLifetime]: lifetime.current?.signal,
@@ -357,16 +499,15 @@ function Checkout({
       worker,
       cwd: p.demo ? '' : selected?.cwd || p.cwd || '',
       ranges: items.map(({ range }) => ({ ...range })),
+      ...(proposal && { editHash: proposal.hash }),
     }
     open({
       kind: 'task',
-      worker: assignee?.id,
+      worker: recipient,
       file,
-      ...(thread && {
-        reviewDraft: { title: thread.goal, key: thread.key, context: '', files: file, expected: '' },
-      }),
+      ...(reviewDraft && { reviewDraft }),
       evidenceKind: 'files',
-      contextDraft: context,
+      contextDraft: proposal ? editReference(proposal.edit) : context,
       fileEvidence,
     })
   }
@@ -375,6 +516,19 @@ function Checkout({
   const checkedPath = pending?.excerpt.source.path
   const changed = pending && failed === pending
   const checking = !!pending && !changed
+  const handoff = useDockedHandoff(view, checking && !pending?.add)
+  const drop =
+    filesDocked && !ambiguous && !locked && !archived && foreground !== false
+      ? { project: p, cwd: selected?.cwd || p.cwd }
+      : undefined
+  const [dropChanged, setDropChanged] = useState(false)
+  const lostTarget = pending?.target && (!drop || !currentDrop(drop, pending.target))
+  useLayoutEffect(() => {
+    if (lostTarget) {
+      setDropChanged(true)
+      setPending(undefined)
+    } else if (pending) setDropChanged(false)
+  }, [lostTarget, pending])
   const capture = useEffectEvent(async ({ excerpt, add }: Selection, active: () => boolean) => {
     // Leave the checked read until last, even if computing the digest stalls.
     const range = await captureRange(excerpt)
@@ -387,6 +541,11 @@ function Checkout({
   })
   const accept = useEffectEvent((choice: Selection, item?: CapturedExcerpt) => {
     if (!list || pending !== choice) return
+    if (choice.target && (!drop || !currentDrop(drop, choice.target))) {
+      setDropChanged(true)
+      setPending(undefined)
+      return
+    }
     if (!item) return setFailed(choice)
     setPending(undefined)
     if (archived) return
@@ -394,7 +553,7 @@ function Checkout({
     else if (thread) {
       setExcerpts([item])
       setReviewing(true)
-    } else draft([item])
+    } else if (handoff.current) draft([item], undefined, choice.target?.id)
   })
   useEffect(() => {
     setFailed(undefined)
@@ -417,43 +576,73 @@ function Checkout({
     // A direct task draft, however, should never open after leaving its file.
     if (!pending?.add || !checking) setPending(undefined)
   }
-  function select(path: string, match?: SearchHit, location?: FileLocation) {
+  function select(path: string, match?: SearchHit, location?: FileLocation | LinePin, prior?: Reading) {
     if (!list) return
+    // A narrow pane hides the navigator when showing a file. Keep a
+    // keyboard target in this pane until its preview arrives.
+    if (filesDocked && view.current && view.current.clientWidth <= 740)
+      view.current.focus({ preventScroll: true })
     leaveFile()
     // Recheck permissions and line contents even for a match in the open file.
     setReadVersion((n) => n + 1)
     setHit(match)
-    setSelection({ path, checkoutId: list.checkoutId, revision, location })
+    setSelection({ path, checkoutId: list.checkoutId, revision, location, prior })
     setShowFile(true)
   }
+  function openTab(name: string, prior?: Reading) {
+    if (foreground === false || reviewing || ambiguous || (name === path && preview && showFile)) return
+    select(name, undefined, undefined, prior)
+  }
+  function closeTab(name: string) {
+    tabs.remove(name)
+    if (name === path) {
+      leaveFile()
+      clearPreview()
+    }
+  }
   function openSearch() {
+    if (filesDocked) view.current?.focus({ preventScroll: true })
     setPending((choice) => (choice?.add ? choice : undefined))
     setReviewing(false)
     setSearching(true)
     setShowFile(false)
-    requestAnimationFrame(() => searchField.current?.select())
+    requestAnimationFrame(() => selectField(searchField.current))
   }
 
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
       if (!(event.metaKey || event.ctrlKey) || !event.shiftKey || event.key.toLowerCase() !== 'f') return
-      if (event.altKey || event.defaultPrevented || !view.current?.getClientRects().length) return
+      if (
+        event.altKey ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        !view.current?.getClientRects().length ||
+        !filesTarget(view.current, event.target)
+      )
+        return
       event.preventDefault()
       openSearch()
     }
     if (foreground === false) return
     window.addEventListener('keydown', shortcut)
     return () => window.removeEventListener('keydown', shortcut)
-  }, [foreground])
+  }, [foreground, filesDocked])
 
   return (
-    <section className="files-view" ref={view}>
+    <section
+      className="files-view"
+      ref={view}
+      data-files-docked={!!filesDocked}
+      tabIndex={filesDocked ? -1 : undefined}
+    >
       <div className="files-head">
         <span className="files-icon">
           <FolderOpen size={19} />
         </span>
         <div className="files-heading">
-          <h2>Project files</h2>
+          <h2 title={reply ? fileSource(panel).title : undefined}>
+            {reply ? 'Current checkout' : 'Project files'}
+          </h2>
           <div title={unavailable ? undefined : selected?.cwd || p.cwd}>
             {p.demo && <strong>Demo</strong>}
             <span>{p.name}</span>
@@ -483,6 +672,16 @@ function Checkout({
               </option>
             ))}
         </select>
+        {list && !reviewing && (tabs.tabs.length > 0 || tabs.closed.length > 0) && (
+          <FileTabMenu
+            tabs={tabs.tabs}
+            closed={tabs.closed}
+            current={path}
+            open={openTab}
+            close={closeTab}
+            foreground={foreground}
+          />
+        )}
         <button
           className="icon-btn"
           title="Refresh files"
@@ -492,7 +691,23 @@ function Checkout({
         >
           <RefreshCw size={16} className={busy ? 'files-busy' : ''} />
         </button>
-        <button className="icon-btn" title="Close" aria-label="Close project files" onClick={close}>
+        {dockFiles && (
+          <button
+            type="button"
+            className="icon-btn files-dock-toggle"
+            title={pinned ? 'Undock files' : 'Dock files'}
+            aria-label={pinned ? 'Undock files' : 'Dock files'}
+            onClick={dockFiles}
+          >
+            {pinned ? <PanelsTopLeft size={16} /> : <LayoutPanelLeft size={16} />}
+          </button>
+        )}
+        <button
+          className="icon-btn"
+          title={returnToFilesDock ? 'Close and keep files pinned' : 'Close'}
+          aria-label="Close project files"
+          onClick={returnToFilesDock || close}
+        >
           <X size={18} />
         </button>
       </div>
@@ -505,7 +720,27 @@ function Checkout({
           <span>Your draft stays in chat. This won’t steer the agent.</span>
         </div>
       )}
-      {list && (shortcuts.pins.temporary || shortcuts.recent.temporary) && (
+      {list && !reviewing && (
+        <FileTabs
+          tabs={tabs.tabs}
+          current={path}
+          open={openTab}
+          close={closeTab}
+          fallback={() => {
+            const host = view.current
+            if (!host) return
+            const items = host.querySelectorAll<HTMLElement>(
+              '.files-code button[tabindex="0"], .files-find input, .files-nav input, .files-head button',
+            )
+            const focus = Array.from(items).filter(
+              (b) => b.getClientRects().length && !b.matches(':disabled'),
+            )
+            const next = focus.find((b) => !b.closest('.files-head')) || focus[0]
+            next?.focus({ preventScroll: true })
+          }}
+        />
+      )}
+      {list && (shortcuts.pins.temporary || shortcuts.recent.temporary || shortcuts.lines.temporary) && (
         <div className="files-warning" role="status">
           Browser storage unavailable. File shortcuts may be lost on reload.
         </div>
@@ -514,6 +749,14 @@ function Checkout({
         <div className="files-warning" role="status">
           <span>Could not add {pending.excerpt.citation}. The file changed or is unavailable.</span>
           <button className="icon-btn" aria-label="Dismiss warning" onClick={() => setPending(undefined)}>
+            <X size={14} />
+          </button>
+        </div>
+      )}
+      {dropChanged && list && (
+        <div className="files-warning" role="status">
+          <span>The agent or checkout changed. Choose an agent again.</span>
+          <button className="icon-btn" aria-label="Dismiss warning" onClick={() => setDropChanged(false)}>
             <X size={14} />
           </button>
         </div>
@@ -546,15 +789,25 @@ function Checkout({
       )}
       {unavailable ? (
         <Notice message="This checkout is unavailable. Choose an agent in this project or select the shared checkout." />
+      ) : panel.filePin && stale ? (
+        <Notice
+          message="This pinned checkout changed or is unavailable. Reopen Files to select a checkout."
+          retry={close}
+          retryLabel="Close files"
+        />
       ) : destination && stale ? (
         <Notice
           message={
             panel.diffLocation
               ? 'The checkout changed. Return to Changes and refresh.'
-              : 'The terminal checkout changed. Select the location again.'
+              : reply
+                ? fileSource(panel).stale
+                : 'The terminal checkout changed. Select the location again.'
           }
           retry={close}
-          retryLabel={panel.diffLocation ? 'Back to Changes' : 'Back to terminal'}
+          retryLabel={
+            panel.diffLocation ? 'Back to Changes' : reply ? fileSource(panel).back : 'Back to terminal'
+          }
         />
       ) : replaced ? (
         <Notice
@@ -589,7 +842,12 @@ function Checkout({
             </div>
             <Navigator
               shortcuts={
-                <QuickFiles shortcuts={shortcuts} available={available} select={select} path={path} />
+                <QuickFiles
+                  shortcuts={shortcuts}
+                  available={available}
+                  select={(path, pin) => select(path, undefined, pin)}
+                  path={path}
+                />
               }
               files={filtered?.files}
               total={filtered?.total}
@@ -638,6 +896,7 @@ function Checkout({
                   aria-label="Back to files"
                   onClick={() => {
                     leaveFile()
+                    if (filesDocked) view.current?.focus({ preventScroll: true })
                     setShowFile(false)
                   }}
                 >
@@ -657,7 +916,14 @@ function Checkout({
                   </small>
                 )}
               </div>
-              {lineChanged ? (
+              {verification === 'changed' && (
+                <div className="files-warning" role="status">
+                  The file changed or the pin could not be verified. Select the lines again.
+                </div>
+              )}
+              {verification === 'checking' ? (
+                <Notice message="Checking pinned lines…" busy />
+              ) : lineChanged ? (
                 <Notice
                   message="This line changed or is outside the loaded preview. Return to Changes and refresh."
                   retry={close}
@@ -684,14 +950,30 @@ function Checkout({
               ) : (
                 <Source
                   source={preview}
+                  reading={tabs.reading}
+                  priorEdit={tabs.edit}
+                  prior={selection?.revision === revision ? selection.prior : undefined}
+                  shortcuts={shortcuts}
                   reviewFirst={!!thread}
                   foreground={foreground !== false && !reviewing}
                   excerpts={excerpts}
                   hit={hit}
-                  location={browsing && showFile ? location : undefined}
+                  location={browsing && showFile && verification !== 'changed' ? location : undefined}
                   archived={archived}
                   checking={checking}
                   draft={setPending}
+                  drop={drop}
+                  tools={{
+                    goal: thread?.goal,
+                    unavailable: !!ambiguous || archived,
+                    read: async () => {
+                      const signal = lifetime.current?.signal
+                      const current = await readHere('readFile', { worker, path })
+                      if (!signal || signal.aborted) throw new Error(checkoutChanged)
+                      return current
+                    },
+                    draft: (item, proposal) => draft([item], proposal),
+                  }}
                 />
               )}
             </section>
