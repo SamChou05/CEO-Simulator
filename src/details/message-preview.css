@@ -1,0 +1,45 @@
+.rd .message-compose .rd-body {
+  gap: 12px;
+  padding-block: 10px 15px;
+}
+.message-compose .message-edit:not([hidden]) {
+  display: contents;
+}
+.rd .message-compose .rd-field {
+  gap: 5px;
+}
+.rd .message-compose .rd-foot .delivery-cost {
+  flex-basis: 130px;
+}
+.rd .message-compose .rd-foot .rd-fill {
+  display: none;
+}
+.rd .message-preview-toggle {
+  min-height: 34px;
+  gap: 5px;
+  margin-right: 4px;
+}
+.rd .message-preview:focus {
+  outline: none;
+}
+.rd .message-direction {
+  font-size: 15px;
+  line-height: 1.35;
+}
+.message-direction svg {
+  color: var(--rd-accent);
+}
+.message-preview .rd-copy {
+  unicode-bidi: plaintext;
+}
+@media (max-width: 490px) {
+  .rd .message-compose .rd-foot .delivery-cost {
+    flex-basis: 100%;
+  }
+  .rd .message-preview-toggle {
+    margin-right: auto;
+  }
+  .rd .message-compose .rd-foot :is(.rd-primary, .rd-btn) {
+    padding-inline: 8px;
+  }
+}

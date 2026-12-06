@@ -1,0 +1,35 @@
+.rd .draft-context {
+  font-size: 12px;
+  font-weight: 420;
+  overflow-wrap: anywhere;
+}
+.rd .draft-context .rd-link {
+  min-height: 26px;
+  gap: 5px;
+  padding: 3px 5px;
+  border-radius: 6px;
+}
+.rd .draft-context .rd-link[aria-expanded='true'] {
+  background: var(--tint);
+}
+.rd .draft-context .rd-box {
+  padding: 11px;
+  scroll-margin: 10px;
+}
+.rd .draft-context .rd-copy {
+  color: var(--rd-ink);
+  background: var(--rd-soft);
+  border-radius: 6px;
+  padding: 8px;
+  unicode-bidi: plaintext;
+  max-height: clamp(78px, 19dvh, 180px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  line-height: 1.5;
+}
+.rd .draft-context strong {
+  font-variant-numeric: tabular-nums;
+}
+.rd .draft-context :is(input, select) {
+  padding: 7px 9px;
+}
