@@ -1,3 +1,4 @@
+import { workspaceLink } from './helpers/workspace-nav.mjs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { chromium } from 'playwright'
@@ -47,7 +48,7 @@ async function workspace(t, projects) {
   }, projects)
   await page.addStyleTag({ content: output('.css') })
   await page.addScriptTag({ content: output('.js') })
-  const nav = (name) => page.locator('nav').getByRole('button', { name, exact: true }).click()
+  const nav = async (name) => (await workspaceLink(page, name)).click()
   const rows = page.locator('.records .event-row')
   const publish = (projects) => page.evaluate((projects) => window.publish(projects), projects)
   let count = 0

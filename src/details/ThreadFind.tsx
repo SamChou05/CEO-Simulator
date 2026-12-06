@@ -42,9 +42,7 @@ function locate({ field, offset, length }: Match) {
   }
 }
 
-function show(body: HTMLElement, hit: Match, range: Range | undefined, jump: boolean) {
-  if (range && CSS.highlights) CSS.highlights.set('thread-find', new Highlight(range))
-  if (!jump) return
+function show(body: HTMLElement, hit: Match, range: Range | undefined) {
   const rect = range?.getBoundingClientRect() ?? hit.field.getBoundingClientRect()
   const box = body.getBoundingClientRect()
   body.scrollTop += rect.top - box.top - (body.clientHeight - rect.height) / 2
@@ -69,12 +67,26 @@ function FindBar({
   const field = useRef<HTMLInputElement>(null)
   const requested = useRef<HTMLElement>(null)
   const active = useRef<{ hit: Match; release: () => void } | null>(null)
+  const marked = useRef<Range | undefined>(undefined)
   const [count, setCount] = useState<string | null>('')
+
+  // The CSS registry belongs to the whole document. Each visible Find bar
+  // owns only its current range, even when both chats have a match.
+  function highlight(range?: Range) {
+    if (!CSS.highlights) return
+    const marks = CSS.highlights.get('thread-find')
+    if (marked.current) marks?.delete(marked.current)
+    if (range) {
+      if (marks) marks.add(range)
+      else CSS.highlights.set('thread-find', new Highlight(range))
+    } else if (!marks?.size) CSS.highlights.delete('thread-find')
+    marked.current = range
+  }
 
   function clear() {
     active.current?.release()
     active.current = null
-    CSS.highlights?.delete('thread-find')
+    highlight()
   }
 
   function update(step = 0, fresh = false) {
@@ -124,12 +136,13 @@ function FindBar({
         },
       }
     }
-    show(body, hit, range, fresh || changed || !!step)
+    highlight(range)
+    if (fresh || changed || step) show(body, hit, range)
   }
 
   useLayoutEffect(() => {
     if (foreground !== false) update(0, !!requested.current)
-    else if (active.current) CSS.highlights?.delete('thread-find')
+    else highlight()
   }, [p, foreground, pending, reveal])
   useLayoutEffect(() => () => clear(), [])
 
@@ -176,18 +189,27 @@ function FindBar({
   )
 }
 
-function bookmark(el: HTMLElement, tab: string, pinned: boolean) {
+export function bookmark(el: HTMLElement, tab: string, pinned: boolean) {
   const top = el.scrollTop
   const y = el.getBoundingClientRect().top
-  const anchor = Array.from(el.querySelectorAll<HTMLElement>('[data-find-row]')).find(
-    (item) => item.getBoundingClientRect().bottom > y,
-  )
+  const rows = () =>
+    Array.from(
+      el.querySelectorAll<HTMLElement>(tab === 'Messages' ? '[data-thread-receipt]' : '[data-find-row]'),
+    )
+  const anchor = rows().find((item) => item.getBoundingClientRect().bottom > y)
   const offset = anchor ? anchor.getBoundingClientRect().top - y : 0
   return () => {
     if (tab === 'Chat' && pinned) el.scrollTop = el.scrollHeight
-    else if (anchor && el.contains(anchor))
-      el.scrollTop += anchor.getBoundingClientRect().top - el.getBoundingClientRect().top - offset
-    else el.scrollTop = top
+    else if (anchor) {
+      // Filtering a thread's mailbox can temporarily remove the reading anchor.
+      const restored = el.contains(anchor)
+        ? anchor
+        : tab === 'Messages' &&
+          rows().find((row) => row.dataset.threadReceipt === anchor.dataset.threadReceipt)
+      if (restored)
+        el.scrollTop += restored.getBoundingClientRect().top - el.getBoundingClientRect().top - offset
+      else el.scrollTop = top
+    } else el.scrollTop = top
   }
 }
 
@@ -201,13 +223,15 @@ export function useThreadFind(
   const [session, setSession] = useState('')
   const toggle = useRef<HTMLButtonElement>(null)
   const restore = useRef<(() => void) | null>(null)
-  const available = tab === 'Chat' || tab === 'Activity'
+  const available = tab === 'Chat' || tab === 'Activity' || tab === 'Messages'
   const active = available && session === tab
   const label = 'Find in ' + tab.toLowerCase()
   function start() {
     if (!area.current) return
     if (active) {
-      area.current.closest('.rd')?.querySelector<HTMLInputElement>('.rd-find input')?.select()
+      const field = area.current.closest('.rd')?.querySelector<HTMLInputElement>('.rd-find input')
+      field?.select()
+      field?.scrollIntoView({ block: 'nearest' })
       return
     }
     restore.current = bookmark(area.current, tab, pinned.current)
@@ -231,7 +255,9 @@ export function useThreadFind(
 
   useLayoutEffect(() => {
     const host =
-      area.current?.closest<HTMLElement>('[role="dialog"]') ?? area.current?.closest<HTMLElement>('.rd')
+      area.current?.closest<HTMLElement>('[data-split-chat]') ??
+      area.current?.closest<HTMLElement>('[role="dialog"]') ??
+      area.current?.closest<HTMLElement>('.rd')
     if (!host || !available || foreground === false) return
     function key(e: KeyboardEvent) {
       if (e.defaultPrevented || e.isComposing || e.repeat) return
@@ -251,6 +277,7 @@ export function useThreadFind(
 
   return {
     active,
+    close,
     dismiss,
     button: available && (
       <button
@@ -265,6 +292,9 @@ export function useThreadFind(
       </button>
     ),
     bar: (pending: boolean, reveal?: FindPages) =>
-      active && <FindBar area={area} label={label} close={close} pending={pending} reveal={reveal} />,
+      active &&
+      tab !== 'Messages' && (
+        <FindBar area={area} label={label} close={close} pending={pending} reveal={reveal} />
+      ),
   }
 }

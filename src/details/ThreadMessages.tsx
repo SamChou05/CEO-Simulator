@@ -1,8 +1,8 @@
 import { Component, memo, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ArrowRight, ChevronRight } from 'lucide-react'
+import { ArrowRight, ChevronRight, Star } from 'lucide-react'
 import { deliveryLabel, pendingAssignment, type deliveryHolds } from '../messageDelivery'
 import type { peerLabels } from '../peerLabels'
-import type { Message } from '../types'
+import type { Message, Project } from '../types'
 import { usePanel } from './context'
 import { date, kinds } from './format'
 
@@ -51,11 +51,17 @@ class ReceiptAnchor extends Component<{ active: RefObject<HTMLButtonElement | nu
   }
 }
 
-type Props = {
+export type ReceiptList = {
   rows: Message[]
   escalations: ReadonlySet<Message>
   peers: ReturnType<typeof peerLabels>
   hold: ReturnType<typeof deliveryHolds>
+}
+
+type Props = ReceiptList & {
+  previews: ReadonlyMap<Message, string>
+  empty?: string
+  starred: (p: Project, m: Message) => boolean
 }
 
 export function useOpenReceipt() {
@@ -76,8 +82,16 @@ export function useOpenReceipt() {
   }
 }
 
-export const ThreadMessages = memo(function ThreadMessages({ rows, peers, hold, escalations }: Props) {
-  const { foreground } = usePanel()
+export const ThreadMessages = memo(function ThreadMessages({
+  rows,
+  peers,
+  hold,
+  escalations,
+  previews,
+  empty,
+  starred,
+}: Props) {
+  const { p, foreground } = usePanel()
   const openReceipt = useOpenReceipt()
   const { positions, pending } = useMemo(() => history(rows), [rows])
   const [page, show] = useState<{ limit: number; reveal?: string }>({ limit: pageSize })
@@ -90,7 +104,12 @@ export const ThreadMessages = memo(function ThreadMessages({ rows, peers, hold, 
     reveal.current?.focus()
   }, [page])
 
-  if (!rows.length) return <p className="rd-muted">Messages and handoffs will appear here.</p>
+  if (!rows.length)
+    return (
+      <p className="rd-muted" role="status">
+        {empty ?? 'Messages and handoffs will appear here.'}
+      </p>
+    )
   const shown = rows.slice(0, page.limit)
   const extras = new Set(pending.slice(0, page.limit))
   // A burst of arrivals or an answer resolving must not unmount the
@@ -136,6 +155,7 @@ export const ThreadMessages = memo(function ThreadMessages({ rows, peers, hold, 
         <button
           type="button"
           className="rd-row"
+          data-thread-receipt={m.id}
           key={m.id}
           ref={m === target ? jump : m.id === page.reveal ? reveal : undefined}
           onFocus={(event) => {
@@ -149,9 +169,12 @@ export const ThreadMessages = memo(function ThreadMessages({ rows, peers, hold, 
         >
           <div className="rd-stack rd-tight rd-fill">
             <span className="rd-inline rd-wrap">
+              {starred(p, m) && (
+                <Star role="img" aria-label="Starred" size={13} color="var(--active)" fill="var(--active)" />
+              )}
               <bdi>{peers.sender(m)}</bdi> <ArrowRight size={13} /> <bdi>{peers.name(m.to)}</bdi>
             </span>
-            <span className="rd-copy">{m.text}</span>
+            <span className="rd-copy">{previews.get(m) ?? m.text}</span>
             <span className="rd-muted">
               {kinds[m.kind]} · {deliveryLabel(m, hold(m), escalations.has(m))} · {date(m.at)}
             </span>

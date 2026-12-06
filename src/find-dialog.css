@@ -1,0 +1,63 @@
+.map-account-dialog {
+  width: min(380px, 92vw);
+  padding: 0;
+  border: 1px solid var(--control);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--popup);
+}
+.map-account-dialog::backdrop {
+  background: #17172750;
+}
+.map-account-query {
+  display: flex;
+  align-items: center;
+  padding: 10px;
+  border-bottom: 1px solid var(--line);
+  gap: 6px;
+}
+.map-account-query input {
+  flex: 1;
+  min-width: 0;
+}
+.map-account-results {
+  max-height: min(52dvh, 370px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 6px;
+}
+/* Outrank the fixed-height Map toolbar buttons even when a different
+   picker loaded these shared styles before the Map. */
+.map-account-dialog .map-account-results button {
+  width: 100%;
+  height: auto;
+  padding: 8px 10px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  line-height: 17px;
+  text-align: start;
+  white-space: nowrap;
+}
+.map-account-results strong,
+.map-account-results bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.map-account-results strong {
+  color: var(--ink);
+}
+.map-account-results span {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.map-account-results span[data-warning='true'] {
+  color: light-dark(#935013, #ffc780);
+}
+.map-account-results p {
+  color: var(--secondary);
+  font-size: 13px;
+  padding: 12px;
+}

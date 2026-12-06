@@ -270,6 +270,33 @@ test('chat retries, shared drafts and queue confirmations', async (t) => {
     })
   }
 
+  await t.test(
+    'a retried assignment sends only the active draft and leaves its sibling intact',
+    async (t) => {
+      const { tab, network, actions, p } = await workspace(t, browser, output, true)
+      const a = await tab()
+      await a.field.fill('Private second task')
+      await a.click('New draft')
+      await a.field.fill('First reviewed task')
+      network.lose = true
+      await a.click('Send')
+      await a.page.getByText(/Delivery unconfirmed/).waitFor()
+      assert.ok(await a.button('New draft').isDisabled())
+      await a.click('Send')
+      await a.text('')
+      assert.equal(actions.length, 2)
+      assert.equal(actions[0].key, actions[1].key)
+      assert.doesNotMatch(JSON.stringify(actions), /Private second task/)
+      assert.deepEqual(
+        p.tasks.map((t) => t.title),
+        ['First reviewed task'],
+      )
+      await a.click('Drafts · 1')
+      await a.page.getByRole('button', { name: /Private second task/ }).click()
+      await a.text('Private second task')
+    },
+  )
+
   const prefix = '\u001frelay-chat-v1:'
   const storageKey = (p) => 'relay:draft:' + p.id + ':June'
   async function savedDraft(a, p) {
@@ -863,7 +890,7 @@ test('chat retries, shared drafts and queue confirmations', async (t) => {
     assert.ok(actions[0].expectedAssignmentVersion)
     assert.equal(p.tasks[0].status, 'queued')
     await a.publish()
-    await a.modal.getByText('New goal', { exact: true }).waitFor()
+    await a.modal.locator('.rd-queued-row').getByText('New goal', { exact: true }).waitFor()
     assert.equal(await a.button('Confirm cancellation').count(), 0)
     await a.click('Cancel')
     await a.click('Confirm cancellation')
