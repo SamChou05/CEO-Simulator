@@ -1,0 +1,197 @@
+.sp-dialog {
+  color: var(--ink);
+  width: min(550px, calc(100vw - 24px));
+  background: var(--surface);
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: 0 20px 90px #10112338;
+  max-height: calc(100dvh - 36px);
+  overscroll-behavior: contain;
+}
+.sp-dialog::backdrop {
+  background: #10112355;
+}
+.sp-shell,
+.sp-shell form {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.sp-shell {
+  padding: 22px;
+  font-size: 14px;
+}
+.sp-title,
+.sp-tools,
+.sp-name,
+.sp-tools label,
+.sp-shell .sp-check,
+.sp-buttons,
+.sp-row,
+.sp-shell button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.sp-title > svg,
+.sp-row strong,
+.sp-shell button[aria-pressed='true'] {
+  color: var(--active);
+}
+.sp-title h2 {
+  font-size: 18px;
+  letter-spacing: -0.4px;
+  margin: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.sp-shell p,
+.sp-empty,
+.sp-summary span {
+  color: var(--secondary);
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.sp-shell [role='alert'],
+.sp-shell [role='status'] {
+  padding: 10px 12px;
+  background: var(--tint);
+  border-radius: 10px;
+  color: var(--ink);
+}
+.sp-empty {
+  text-align: center;
+  border: 1px dashed var(--line);
+  padding: 25px 12px;
+  border-radius: 10px;
+}
+.sp-shell button {
+  min-height: 34px;
+  justify-content: center;
+  border-radius: 8px;
+  padding: 7px;
+  font-weight: 500;
+  font-size: 13px;
+  color: var(--secondary);
+}
+.sp-shell button:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.sp-shell button.sp-primary {
+  background: var(--primary);
+  color: white;
+  padding: 8px 14px;
+}
+.sp-shell button.sp-primary:hover {
+  filter: brightness(0.94);
+}
+.sp-shell form label {
+  font-size: 13px;
+  font-weight: 550;
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sp-shell input:not([type='checkbox']),
+.sp-shell textarea,
+.sp-tools label,
+.sp-name,
+.sp-shell select {
+  padding: 10px 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--bg);
+  min-width: 0;
+  width: 100%;
+  font-weight: 400;
+  font-size: 14px;
+}
+.sp-shell textarea {
+  resize: vertical;
+  min-height: 88px;
+  max-height: 42dvh;
+  line-height: 1.5;
+}
+.sp-shell :is(.sp-tools label, .sp-name) input {
+  border: 0;
+  outline: 0;
+  padding: 0;
+  background: none;
+}
+.sp-tools label {
+  flex: 1;
+  color: var(--secondary);
+}
+.sp-name span {
+  font-weight: 600;
+  color: var(--active);
+}
+.sp-shell :is(.sp-name, .sp-tools label):focus-within,
+.sp-shell :is(textarea, form > label > input:not([type='checkbox'])):focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.sp-buttons {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.sp-row {
+  flex-wrap: wrap;
+  gap: 3px;
+  border-top: 1px solid var(--line);
+  padding-block: 7px;
+}
+.sp-row .sp-buttons {
+  flex-basis: 100%;
+}
+.sp-row .sp-summary {
+  min-width: 0;
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  text-align: left;
+  gap: 3px;
+}
+.sp-row strong {
+  overflow-wrap: anywhere;
+}
+.sp-summary span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 400;
+}
+.sp-shell pre {
+  font: inherit;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--bg);
+  max-height: 30dvh;
+  overflow: auto;
+}
+@media (max-width: 500px) {
+  .sp-shell {
+    padding: 14px;
+    gap: 12px;
+  }
+  .sp-tools {
+    flex-wrap: wrap;
+  }
+  .sp-tools label {
+    flex-basis: 130px;
+  }
+  .sp-shell button.sp-primary {
+    padding-inline: 9px;
+  }
+}

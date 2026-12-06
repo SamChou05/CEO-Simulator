@@ -1,0 +1,39 @@
+.rd .message-draft > .rd-inline .rd-link {
+  gap: 4px;
+  min-height: 24px;
+  margin-block: -4px;
+}
+.message-draft [aria-expanded='true'] svg:last-child {
+  transform: rotate(180deg);
+}
+.rd .message-templates {
+  font-weight: 420;
+  padding: 12px;
+  gap: 10px;
+  border: 1px solid var(--rd-line);
+  scroll-margin: 10px;
+}
+.rd .message-templates :is(select, input) {
+  font-size: 12px;
+  padding: 7px 9px;
+}
+.message-templates .template-preview {
+  max-height: clamp(74px, 17dvh, 150px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  color: var(--rd-ink);
+}
+.message-templates .template-preview strong {
+  font-weight: 600;
+}
+.rd .message-templates .rd-link {
+  min-height: 28px;
+  gap: 4px;
+}
+.rd .message-templates .rd-wrap {
+  gap: 4px 13px;
+}
+.rd .message-templates .rd-link:last-child {
+  margin-inline-start: auto;
+}
