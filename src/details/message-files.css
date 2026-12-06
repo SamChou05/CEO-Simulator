@@ -1,0 +1,50 @@
+.rd .message-files-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.rd .message-files-title .rd-link {
+  font-size: 12px;
+}
+.message-path-head {
+  padding: 15px 14px 2px;
+  display: grid;
+  gap: 3px;
+  font-size: 12px;
+  color: var(--secondary);
+  overflow-wrap: anywhere;
+  font-weight: 400;
+}
+.message-path-head strong {
+  font-size: 15px;
+  color: var(--ink);
+}
+.rd .map-account-results button.message-path-choice {
+  display: flex;
+  align-items: center;
+  flex-direction: row;
+  justify-content: flex-start;
+  min-height: 38px;
+  gap: 7px;
+  border-radius: 7px;
+  font-size: 13px;
+}
+.rd .message-path-choice svg {
+  color: var(--active);
+  flex: none;
+}
+.rd .message-path-choice bdi {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.rd .map-account-results .message-path-choice:is(:hover, :focus-visible) {
+  background: var(--tint);
+}
+.rd .map-account-query button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+}

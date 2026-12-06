@@ -1,0 +1,20 @@
+.rd .rd-path-popup .rd-command-hint {
+  overflow-wrap: anywhere;
+}
+.rd .rd-path-popup button {
+  grid-template-columns: 16px minmax(0, 1fr);
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+.rd .rd-path-popup bdi {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.rd .rd-path-popup [role='listbox'] {
+  max-height: min(220px, 23dvh);
+}
+.rd .rd-path-popup .rd-command-help {
+  padding-inline: 5px;
+}
