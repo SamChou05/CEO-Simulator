@@ -321,6 +321,9 @@
   white-space: pre;
   padding-right: 14px;
 }
+.git-line:not(.git-note, .git-hunk) > .git-text {
+  font-size: var(--code-font-size, inherit);
+}
 .git-wrap .git-text {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -573,11 +576,11 @@
   margin-left: auto;
 }
 .git-compare .btn[aria-pressed='true'],
-.git-compare .btn span {
+.git-compare .btn:not(.git-worktrees) span {
   color: var(--accent);
   background: var(--git-accent-bg);
 }
-.git-compare .btn span {
+.git-compare .btn:not(.git-worktrees) span {
   padding: 1px 5px;
   border-radius: 4px;
 }
@@ -748,5 +751,20 @@
   }
   .git-view .git-footer {
     font-size: 10.5px;
+  }
+}
+
+.git-view[hidden] {
+  display: none;
+}
+.git-compare .git-worktrees + .btn {
+  margin-left: 0;
+}
+@media (max-width: 600px) {
+  .git-worktrees span {
+    display: none;
+  }
+  .git-compare .git-worktrees {
+    padding-inline: 7px;
   }
 }

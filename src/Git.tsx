@@ -5,6 +5,7 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleCheck,
+  Columns2,
   Copy,
   FileCode2,
   FileDiff,
@@ -30,6 +31,11 @@ import { Avatar } from './Avatar'
 import { InlineReview, ReviewBoard, useReview } from './GitReview'
 import { quote, safeReviewPath } from './gitReviewDraft'
 import { canJump, jumpPanel, type CurrentLine } from './GitJump'
+import { useGitAsk } from './GitAsk'
+import { WorktreeComparison } from './WorktreeComparison'
+import { questionDraft, type ChangeLine, type Question } from './gitQuestion'
+import { terminalTarget } from './terminal/location'
+import { relativeFile } from './files/shortcuts'
 import './git.css'
 import './GitJump.css'
 
@@ -162,12 +168,6 @@ function Notice({
   )
 }
 
-type ChangeLine = {
-  kind: 'hunk' | 'add' | 'remove' | 'context' | 'note'
-  text: string
-  before?: number
-  after?: number
-}
 function readPatch(diff: string) {
   const rows: ChangeLine[] = []
   let before = 0,
@@ -204,8 +204,10 @@ function Patch({
   wrap,
   review,
   jump,
+  ask,
 }: {
   jump?: (line: CurrentLine) => void
+  ask?: (question: Question) => void
   value: Diff
   file: ChangedFile
   wrap: boolean
@@ -213,15 +215,25 @@ function Patch({
 }) {
   const rows = useMemo(() => readPatch(value.diff), [value.diff])
   const [limit, setLimit] = useState(800)
+  const question = useGitAsk(rows, limit, ask)
   if (!rows.length && !value.truncated)
     return (
       <Notice title="No text changes" hint="This file may be empty, moved, or have different permissions." />
     )
   return (
-    <div className={'git-diff' + (wrap ? ' git-wrap' : '')} tabIndex={0} aria-label={'Diff for ' + file.path}>
+    <div
+      className={'git-diff' + (wrap ? ' git-wrap' : '')}
+      tabIndex={0}
+      aria-label={'Diff for ' + file.path}
+      onKeyDown={question.escape}
+    >
       <div className="git-lines">
         {rows.slice(0, limit).map((line, index) => (
-          <div key={index} className={'git-line git-' + line.kind}>
+          <div
+            key={index}
+            className={'git-line git-' + line.kind}
+            data-ask={question.includes(index) || undefined}
+          >
             {line.kind !== 'hunk' && line.kind !== 'note' && (
               <>
                 <span className="git-before" aria-hidden="true">
@@ -246,7 +258,11 @@ function Patch({
                 </span>
               </>
             )}
-            <span className="git-text">{line.text}</span>
+            {line.kind === 'hunk' && question.header(index)}
+            <span className="git-text" data-row={(line.before || line.after) && index}>
+              {line.text}
+            </span>
+            {line.kind === 'hunk' && question.options(index)}
             {(line.after || line.before) && (
               <InlineReview
                 review={review}
@@ -287,6 +303,8 @@ function stage(file: ChangedFile, comparing = false) {
 }
 
 export function Git({ p, panel, act, close, open, snapshot, foreground }: DetailProps) {
+  const [comparing, setComparing] = useState(false)
+  const compareButton = useRef<HTMLButtonElement>(null)
   const initial = p.workers.find((w) => w.id === panel.worker)
   const [worker, setWorker] = useState(initial?.cwd ? initial.id : '')
   // Shared Git reads use '', but a jump from an agent's review still belongs to that agent.
@@ -380,7 +398,19 @@ export function Git({ p, panel, act, close, open, snapshot, foreground }: Detail
   )
   const available =
     eligible && (!snapshot || snapshot.projects.filter((item) => item.id === p.id).length === 1)
-  const [jumpStatus, setJumpStatus] = useState<{ pending?: number | 'file'; error?: string }>()
+  const candidate =
+    !jumpOwner && assignee?.provider === 'claude' ? shared.find((w) => w.provider !== 'claude') : assignee
+  const reviewer =
+    available &&
+    changes &&
+    candidate &&
+    candidate.provider !== 'claude' &&
+    safeReviewPath(file.path) &&
+    (!file.oldPath || relativeFile(file.oldPath)) &&
+    terminalTarget(p, candidate.id, { root: p.cwd, cwd: changes.cwd, branch: changes.branch })
+      ? candidate.id
+      : undefined
+  const [jumpStatus, setJumpStatus] = useState<{ pending?: number | string; error?: string }>()
   const request = useRef(0)
   // A project update may recreate act. Only a real change of destination
   // or leaving the review should retire a pending navigation.
@@ -389,9 +419,23 @@ export function Git({ p, panel, act, close, open, snapshot, foreground }: Detail
     return () => {
       request.current++
     }
-  }, [available, foreground, p.id, p.cwd, worker, changes, diff, file, base, target, review.board])
-  async function jump(line?: CurrentLine) {
-    const pending = line?.after ?? 'file'
+  }, [
+    available,
+    comparing,
+    foreground,
+    p.id,
+    p.cwd,
+    worker,
+    changes,
+    diff,
+    file,
+    base,
+    target,
+    review.board,
+    reviewer,
+  ])
+  async function jump(line?: CurrentLine, question?: Question) {
+    const pending = question ? question.mode + ':' + question.line.after : (line?.after ?? 'file')
     if (!available || !changes || !file || !diff || foreground === false || jumpStatus?.pending === pending)
       return
     // A second destination wins even if the first lookup is still pending.
@@ -401,20 +445,29 @@ export function Git({ p, panel, act, close, open, snapshot, foreground }: Detail
     setJumpStatus({ pending })
     let error: string | undefined
     try {
-      const next = await jumpPanel(
+      const read: Action = (type, data) => {
+        if (!current()) throw new Error()
+        return act(type, data)
+      }
+      const next = await jumpPanel(p, jumpOwner, changes, file, diff, read, line, base)
+      if (!current()) return
+      if (!question) return open(next)
+      if (!reviewer) return
+      const task = await questionDraft(
+        read,
         p,
-        jumpOwner,
-        changes,
-        file,
-        diff,
-        (type, data) => {
-          if (!current()) throw new Error()
-          return act(type, data)
+        {
+          worker,
+          assignee: reviewer,
+          state: changes,
+          file,
+          base,
+          patch: diff.diff,
+          verified: next,
         },
-        line,
-        base,
+        question,
       )
-      if (current()) open(next)
+      if (current()) open(task)
     } catch (reason) {
       if (current())
         error =
@@ -478,8 +531,9 @@ export function Git({ p, panel, act, close, open, snapshot, foreground }: Detail
       <Counts {...totals} />
     </span>
   )
-  return (
-    <section className="git-view">
+  // Keep the review mounted, including any unfinished inline comment and scroll position.
+  const reviewView = (
+    <section className="git-view" hidden={comparing}>
       <div className="git-head">
         <span className="git-symbol">
           <GitCompare size={19} />
@@ -591,6 +645,18 @@ export function Git({ p, panel, act, close, open, snapshot, foreground }: Detail
         <span className="git-scope" title={scope}>
           {changes && (base ? scope : 'Staged, unstaged and untracked files')}
         </span>
+        {!p.demo && p.cwd && isolated.some((w) => w.cwd !== p.cwd) && (
+          <button
+            className="btn git-worktrees"
+            aria-label="Compare worktrees"
+            title="Compare current files in two worktrees"
+            ref={compareButton}
+            onClick={() => setComparing(true)}
+          >
+            <Columns2 size={15} aria-hidden="true" />
+            <span>Worktrees</span>
+          </button>
+        )}
         <button
           className="btn"
           disabled={!changes && !review.board}
@@ -774,6 +840,7 @@ export function Git({ p, panel, act, close, open, snapshot, foreground }: Detail
                     wrap={wrap}
                     review={review}
                     jump={available ? jump : undefined}
+                    ask={reviewer ? (question) => jump(question.line, question) : undefined}
                   />
                 )
               )}
@@ -823,5 +890,23 @@ export function Git({ p, panel, act, close, open, snapshot, foreground }: Detail
         </div>
       )}
     </section>
+  )
+  return (
+    <>
+      {reviewView}
+      {comparing && (
+        <WorktreeComparison
+          p={p}
+          act={act}
+          worker={worker}
+          initialPath={file?.path}
+          close={close}
+          back={() => {
+            setComparing(false)
+            requestAnimationFrame(() => compareButton.current?.focus({ preventScroll: true }))
+          }}
+        />
+      )}
+    </>
   )
 }
