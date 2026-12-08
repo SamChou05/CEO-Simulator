@@ -1,0 +1,44 @@
+.rd .rd-mail-tools {
+  container: mail-tools / inline-size;
+  gap: 5px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.rd .rd-mail-tools select {
+  flex: 1 1 92px;
+  min-width: 0;
+  padding: 7px 5px;
+  font-size: 12px;
+}
+.rd .rd-mail-tools .rd-btn {
+  padding-inline: 9px;
+}
+.rd .rd-mail-tools .rd-icon {
+  width: 30px;
+  height: 32px;
+}
+.rd .rd-mail-tools .rd-icon[aria-pressed='true'] {
+  background: var(--tint);
+  color: var(--active);
+}
+.rd .rd-find.rd-mail-find {
+  padding: 0;
+  border: 0;
+}
+.rd .rd-mail-find input {
+  min-width: 0;
+}
+.rd .rd-mail-rule span {
+  display: none;
+}
+@container mail-tools (min-width:344px) {
+  .rd .rd-mail-tools .rd-mail-rule {
+    width: auto;
+    padding: 0 7px;
+    gap: 4px;
+    font-size: 12px;
+  }
+  .rd .rd-mail-rule span {
+    display: inline;
+  }
+}
