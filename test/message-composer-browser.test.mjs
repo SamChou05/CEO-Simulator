@@ -1,3 +1,4 @@
+import { workspaceLink } from './helpers/workspace-nav.mjs'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import test from 'node:test'
@@ -81,10 +82,14 @@ async function fixture(t, browser, output, viewport) {
   const button = (name) => dialog.getByRole('button', { name, exact: true })
   const field = (name) => dialog.getByRole('textbox', { name, exact: true })
   const defer = dialog.getByRole('checkbox', { name: /Deliver with next assignment/ })
-  const handoff = async (name) => {
+  const handoff = async (name, { discard = false } = {}) => {
     await page.keyboard.press('ControlOrMeta+k')
     await page.getByRole('combobox', { name: 'Search workspace' }).fill(name + ' schema')
     await page.getByRole('option', { name: new RegExp(name + ' schema') }).click()
+    if (discard) {
+      await dialog.getByText(/discard your unsaved handoff/).waitFor()
+      await button('Discard and continue').click()
+    }
     await button('Hand off result').click()
     await field('Result').waitFor()
   }
@@ -107,7 +112,7 @@ test('message drafts, receipts and retries stay with the intended assignment', a
       width: 1366,
       height: 768,
     })
-    await page.locator('nav').getByRole('button', { name: 'Messages', exact: true }).click()
+    await (await workspaceLink(page, 'Messages')).click()
     await page.getByTitle('New message', { exact: true }).click()
     await dialog.getByRole('button', { name: /Catalog/ }).click()
     await field('Message').fill('   ')
@@ -198,7 +203,7 @@ test('message drafts, receipts and retries stay with the intended assignment', a
         output,
         { width: 1230, height: 780 },
       )
-      await page.locator('nav').getByRole('button', { name: 'Messages', exact: true }).click()
+      await (await workspaceLink(page, 'Messages')).click()
       await page.getByTitle('New message', { exact: true }).click()
       await dialog.getByRole('button', { name: /Catalog/ }).click()
       await field('Message').fill('Only for Ari')
@@ -250,7 +255,7 @@ test('message drafts, receipts and retries stay with the intended assignment', a
       await handoff('Catalog')
       await defer.check()
       await field('Remaining work').fill('Private catalog draft')
-      await handoff('Search')
+      await handoff('Search', { discard: true })
       assert.equal(await field('Result').inputValue(), 'Search ready')
       assert.equal(await field('Relevant files').inputValue(), 'Search.ts')
       assert.equal(await field('Remaining work').inputValue(), '')

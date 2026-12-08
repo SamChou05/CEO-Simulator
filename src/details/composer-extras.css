@@ -1,0 +1,71 @@
+.rd-extras {
+  grid-column: 1 / -1;
+  min-width: 0;
+  font-size: 12px;
+  margin-bottom: 4px;
+}
+.rd-extras button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 6px;
+  color: var(--secondary);
+  min-width: 0;
+  border-radius: 5px;
+  font: inherit;
+}
+.rd-extras button:hover,
+.rd-extras [aria-expanded='true'] {
+  background: var(--tint);
+  color: var(--active);
+}
+.rd-extras svg,
+.rd-extras kbd {
+  flex: none;
+}
+.rd-extras section {
+  overflow-y: auto;
+  max-height: min(200px, 24dvh);
+  padding: 5px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+}
+.rd-extras section .rd-inline + .rd-inline {
+  border-top: 1px solid var(--line);
+}
+.rd-extras .rd-draft-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  flex: 1;
+  text-align: start;
+  color: var(--ink);
+}
+.rd-extras small {
+  color: var(--secondary);
+  font-size: 11px;
+}
+.rd-extras .rd-suggest {
+  flex: 1;
+  color: var(--active);
+  text-align: left;
+}
+.rd-extras .rd-suggest kbd {
+  margin-left: auto;
+}
+.rd-extras .rd-suggest span,
+.rd-extras .rd-draft-entry span {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+@media (pointer: coarse) {
+  .rd-extras button {
+    min-height: 36px;
+    min-width: 36px;
+  }
+}

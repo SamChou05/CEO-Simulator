@@ -42,3 +42,44 @@
   padding: 6px 5px 1px;
   font-size: 11px;
 }
+.rd .rd-command-hint {
+  border-bottom: 1px solid var(--rd-line);
+  padding: 4px 6px 7px;
+  font-size: 12px;
+  color: var(--rd-muted);
+}
+.rd .rd-command-hint strong {
+  color: var(--accent);
+}
+.rd .rd-command-hint [role='status'] {
+  color: var(--rd-ink);
+  margin-top: 4px;
+}
+.rd .rd-command-popup .rd-command-peer {
+  grid-template-columns: 24px minmax(0, 1fr) 16px;
+  gap: 10px;
+}
+.rd-command-peer > span {
+  display: grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.rd-command-peer svg {
+  visibility: hidden;
+}
+.rd-command-peer[aria-selected='true'] svg,
+.rd-command-peer:hover svg {
+  visibility: visible;
+}
+.rd .rd-command-popup button:not([aria-selected='true']):hover {
+  background: var(--hover);
+}
+
+.rd .rd-command-popup .rd-command-saved {
+  grid-template-columns: 16px minmax(0, 1fr);
+  row-gap: 2px;
+}
+.rd-command-saved span {
+  grid-column: 2;
+  font-size: 11px;
+}

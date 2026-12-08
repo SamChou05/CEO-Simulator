@@ -1,0 +1,77 @@
+.rd .rd-writing {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  min-width: 0;
+}
+.rd .rd-writing textarea {
+  flex: 1;
+}
+.rd .rd-writing .rd-icon {
+  align-self: flex-start;
+}
+
+/* Let the transcript and the editor share only space left after warnings,
+   queue controls and the toolbar. Short panes can scroll to reach both. */
+.rd-drawer:not([data-split-chat] > *):has(> .rd-composer),
+.split-columns > [data-split-chat] {
+  overflow-y: auto;
+}
+.rd-drawer:has(> .rd-composer[data-expanded]) > .rd-body {
+  min-height: 80px;
+  overscroll-behavior-y: auto;
+}
+.rd .rd-composer[data-expanded],
+.rd .rd-composer[data-expanded] form.rd-command-host {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  flex: 1 0 auto;
+}
+.rd .rd-composer[data-expanded] .rd-writing {
+  flex: 1 0 auto;
+}
+.rd .rd-composer[data-expanded] .rd-writing textarea {
+  /* Keep the user's native drag-resize height intact for Restore. */
+  height: auto !important;
+  min-height: clamp(110px, 20dvh, 180px);
+  max-height: none;
+  resize: none;
+}
+.rd .rd-composer:is([data-expanded], :has(> [role='status'])) .rd-command-popup {
+  position: static;
+  grid-column: 1 / -1;
+  flex: none;
+  margin-bottom: 6px;
+  box-shadow: none;
+}
+.rd .rd-composer:is([data-expanded], :has(> [role='status'])) .rd-command-popup [role='listbox'] {
+  max-height: min(180px, 18dvh);
+}
+
+@media (max-height: 660px) {
+  .split-columns .rd-drawer:has(> .rd-composer[data-expanded]) {
+    .rd-head,
+    .rd-checkout {
+      padding-block: 4px;
+    }
+    .rd-worker-goal:has(.rd-goal-summary) {
+      min-height: 30px;
+      padding-block: 0;
+    }
+    .rd-thread-tabs button {
+      padding-block: 6px;
+    }
+    > .rd-body {
+      min-height: 58px;
+      padding-block: 6px;
+    }
+    .rd-composer {
+      padding-block: 4px max(6px, env(safe-area-inset-bottom));
+    }
+    .rd-command-host {
+      padding: 5px;
+    }
+  }
+}
