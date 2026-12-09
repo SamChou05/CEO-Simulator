@@ -1,0 +1,126 @@
+.pinned-chats,
+.pinned-chats > div,
+.pinned-chats button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.pins-bar[data-side='bottom'][data-floating='false'] {
+  order: 1;
+  border-top: 1px solid var(--line);
+  border-bottom: none;
+}
+.pins-bar[data-floating='true'] {
+  padding-right: 15px;
+  container: floating-pins / inline-size;
+}
+.pinned-chats {
+  flex: 1;
+  min-width: 0;
+}
+.pinned-chats > div {
+  flex: 1;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  min-width: 0;
+  scrollbar-width: thin;
+  gap: 3px;
+}
+.pinned-chats button {
+  flex: none;
+  max-width: min(220px, 85%);
+  min-height: 29px;
+  padding: 3px 9px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 520;
+  outline-offset: -2px;
+  color: var(--ink);
+}
+.pinned-chats button:hover {
+  background: var(--hover);
+}
+.pinned-chats button[aria-current='true'] {
+  background: var(--tint);
+  color: var(--active);
+}
+.pinned-chats button > span {
+  display: flex;
+  align-items: center;
+  position: relative;
+  flex: none;
+}
+.pinned-chats .dot {
+  position: absolute;
+  right: -1px;
+  bottom: 0;
+  width: 6px;
+  height: 6px;
+  box-shadow: 0 0 0 1px var(--surface);
+}
+.pinned-chats bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pinned-chats bdi + bdi {
+  color: var(--secondary);
+  flex-shrink: 0;
+  max-width: min(108px, 40vw);
+}
+.pinned-chats button svg {
+  flex: none;
+  color: var(--active);
+}
+@container workspace (max-width: 540px) {
+  .pins-bar {
+    padding-inline: 6px;
+    gap: 2px;
+  }
+  .pins-bar .dock-grip span {
+    display: none;
+  }
+  .pinned-chats button {
+    padding-inline: 6px;
+  }
+  /* Show both namesakes and their qualifiers side by side on a phone. */
+  .pinned-chats button:has(bdi + bdi) {
+    display: grid;
+    max-width: calc(50% - 2px);
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-rows: auto auto;
+    gap: 0 4px;
+    text-align: start;
+  }
+  .pinned-chats button:has(bdi + bdi) > span {
+    grid-row: 1 / 3;
+  }
+  .pinned-chats button:has(bdi + bdi) > bdi {
+    grid-column: 2;
+  }
+  .pinned-chats button:has(bdi + bdi) > svg {
+    grid-column: 3;
+    grid-row: 1 / 3;
+  }
+  .pinned-chats bdi + bdi {
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+  }
+  .pinned-chats bdi + bdi > span {
+    display: none;
+  }
+}
+
+@container floating-pins (max-width: 430px) {
+  .pins-bar .dock-grip span,
+  .pins-bar .dock-grip .lucide-pin {
+    display: none;
+  }
+  .pinned-chats button {
+    max-width: 100%;
+    padding-inline: 4px;
+  }
+  .pinned-chats bdi + bdi {
+    max-width: 62%;
+  }
+}
