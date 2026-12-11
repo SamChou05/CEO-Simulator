@@ -492,10 +492,8 @@ test('task and agent submissions survive lost receipts and navigation', async (t
   )
 
   await t.test('Resume requires a fresh view after a context-only edit', async (t) => {
-    const { quick, dialog, act, submit, actions, turns, publish, snapshot, saved } = await setup(
-      t,
-      'interrupted',
-    )
+    const { page, quick, dialog, button, act, submit, actions, turns, publish, snapshot, saved } =
+      await setup(t, 'interrupted')
     const [old] = snapshot().tasks
     await quick(parentTitle)
     const context = 'Include a rollback plan'
@@ -508,6 +506,24 @@ test('task and agent submissions survive lost receipts and navigation', async (t
     assert.equal(turns.length, 1)
     await publish()
     await dialog.getByText(context, { exact: true }).waitFor()
+    // A retry must be available while the rejection is still on screen,
+    // without clicking through the warning or waiting for its timeout.
+    const resume = button('Resume')
+    for (const viewport of [
+      { width: 390, height: 844 },
+      { width: 1366, height: 768 },
+    ]) {
+      await page.setViewportSize(viewport)
+      await resume.scrollIntoViewIfNeeded()
+      assert.ok(await page.locator('.toast').isVisible())
+      assert.ok(
+        await resume.evaluate((button) => {
+          const { x, y, width, height } = button.getBoundingClientRect()
+          return button.contains(document.elementFromPoint(x + width / 2, y + height / 2))
+        }),
+        'Resume is reachable at ' + viewport.width,
+      )
+    }
     await submit('Resume')
     await dialog.waitFor({ state: 'hidden' })
     assert.equal(actions[1].expectedAssignmentVersion, snapshot().tasks[0].assignmentVersion)

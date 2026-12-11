@@ -1,0 +1,113 @@
+.replay-evidence,
+.replay-evidence-jumps,
+.replay-evidence button,
+.replay-paths {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  white-space: nowrap;
+}
+.replay-evidence {
+  color: var(--secondary);
+  font-size: 12px;
+}
+.replay-evidence button {
+  height: 28px;
+  padding: 0 7px;
+  border-radius: 6px;
+  font-weight: 520;
+  color: color-mix(in srgb, var(--active) 78%, var(--ink));
+}
+.replay-evidence button:focus-visible {
+  outline-offset: -2px;
+}
+.replay-evidence button:hover:not([aria-disabled='true']) {
+  background: var(--tint);
+}
+.replay-evidence svg,
+.replay-evidence-jumps {
+  flex: none;
+}
+.replay-evidence bdi,
+.replay-evidence > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.replay-evidence-jumps {
+  gap: 2px;
+  padding-right: 6px;
+  margin-right: 4px;
+  border-right: 1px solid var(--line);
+}
+.replay-evidence-jumps button {
+  justify-content: center;
+  width: 27px;
+  color: var(--secondary);
+}
+.replay-evidence-jumps button[aria-disabled='true'] {
+  opacity: 0.4;
+  cursor: default;
+}
+.replay-paths {
+  flex: 1;
+  container: replay-paths / inline-size;
+}
+.replay-paths .replay-more {
+  min-width: 26px;
+  justify-content: center;
+  flex: none;
+  font-weight: 600;
+}
+@container replay-paths (width >= 385px) {
+  .replay-paths .replay-more[data-visible='1'] {
+    display: none;
+  }
+}
+@container replay-paths (width < 385px) {
+  .replay-paths .replay-second-path,
+  .replay-paths .replay-more[data-visible='2'] {
+    display: none;
+  }
+}
+.replay-paths bdi {
+  font-family: ui-monospace, monospace;
+  font-weight: 450;
+}
+@container replay-paths (width < 560px) {
+  .replay-paths bdi span {
+    display: none;
+  }
+}
+.replay-evidence .replay-check {
+  max-width: 44%;
+  background: var(--panel);
+  color: var(--ink);
+}
+.replay-check span {
+  font-weight: 600;
+}
+.replay-check[data-status='passed'] :is(svg, span) {
+  color: light-dark(#176f52, #77d9bf);
+}
+.replay-check[data-status='failed'] :is(svg, span) {
+  color: light-dark(#ac382f, #ff9797);
+}
+@container board (width < 650px) {
+  .replay-evidence-jumps strong,
+  .replay-paths + .replay-check bdi {
+    display: none;
+  }
+  .replay-evidence-jumps {
+    margin-right: 0;
+    padding-right: 2px;
+  }
+}
+@container replay-paths (width < 225px) {
+  .replay-paths > span {
+    display: none;
+  }
+  .replay-paths button {
+    padding-inline: 3px;
+  }
+}

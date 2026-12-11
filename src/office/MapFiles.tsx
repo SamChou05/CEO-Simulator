@@ -3,18 +3,33 @@ import { FolderGit2, GitFork, MessageSquareText, UsersRound } from 'lucide-react
 import type { MissionScope } from '../missions/scope'
 import type { Panel, Project, Worker } from '../types'
 import { checkoutGroup, checkoutPath, MapCard } from './MapCard'
+import type { ActivityViewer } from './MapCardLive'
+import type { CardSettings } from './mapCardSettings'
 import './map-files.css'
 
 type Props = {
   p: Project
   workers: Worker[]
-  focus: (id: string) => void
+  activity?: ActivityViewer
+  settings?: (id: string) => CardSettings | undefined
+  focus: (id: string, origin?: HTMLButtonElement) => void
+  inspectorId?: string
   selected?: string
   open: (panel: Panel) => void
   scope?: MissionScope
 }
 
-export function MapFiles({ p, workers, focus, selected, open, scope }: Props) {
+export function MapFiles({
+  p,
+  workers,
+  focus,
+  selected,
+  open,
+  scope,
+  inspectorId,
+  settings,
+  activity,
+}: Props) {
   const current = useRef<HTMLDivElement>(null)
   const active = workers.find((w) => w.id === selected)
   const selectedPath = active && checkoutPath(p, active)
@@ -98,9 +113,12 @@ export function MapFiles({ p, workers, focus, selected, open, scope }: Props) {
                     <MapCard
                       p={p}
                       w={w}
+                      activity={activity}
                       scope={scope}
+                      settings={settings?.(w.id)}
                       selected={selected === w.id}
-                      onSelect={() => focus(w.id)}
+                      inspectorId={inspectorId}
+                      onSelect={(worker, origin) => focus(worker.id, origin)}
                       open={open}
                     />
                   </div>
