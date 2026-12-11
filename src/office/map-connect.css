@@ -1,0 +1,159 @@
+.map-connect-port {
+  position: absolute;
+  top: calc(-12px + (var(--wire-size, 1) - 1) * 10px);
+  scale: var(--wire-size, 1);
+  right: 9px;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  touch-action: none;
+  user-select: none;
+  cursor: crosshair;
+  color: var(--active);
+  background: var(--surface);
+  border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--control));
+  box-shadow: 0 2px 5px #15103a12;
+}
+.map-connect-port[data-mode] {
+  background: var(--tint);
+  border-color: var(--accent);
+}
+.map-connect-port[data-mode='source'] {
+  cursor: pointer;
+}
+.map-connect-port:is(:hover, :focus-visible, [data-mode='source'], [data-hover='true']) {
+  color: white;
+  background: var(--primary, var(--accent));
+  border-color: var(--primary, var(--accent));
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 17%, transparent);
+}
+.map-connect-port[data-mode='target'] {
+  scale: calc(var(--wire-size, 1) * 1.1);
+  box-shadow: 0 0 0 3px var(--surface);
+}
+.map-connect-port[data-hover='true'] {
+  scale: calc(var(--wire-size, 1) * 1.2);
+  box-shadow:
+    0 0 0 2px var(--surface),
+    0 0 0 4px var(--accent);
+}
+.map-connect-port[data-hover='true'] svg {
+  stroke-width: 2.8;
+}
+.team-map-node:has(> .map-connect-port[data-mode]) .map-card-focus {
+  cursor: crosshair;
+}
+.team-map-node:has(> .map-connect-port[data-mode='source']) .map-card,
+.team-map-node:has(> .map-connect-port[data-mode='pick']):is(:hover, :focus-within) .map-card {
+  border-color: var(--accent);
+  box-shadow:
+    0 0 0 1px var(--accent),
+    0 0 0 5px color-mix(in srgb, var(--accent) 15%, transparent);
+}
+.team-map-node:has(> .map-connect-port[data-hover='true']) .map-card {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+  box-shadow:
+    0 0 0 calc(2px * var(--wire-size, 1)) var(--accent),
+    0 0 0 calc(7px * var(--wire-size, 1)) color-mix(in srgb, var(--accent) 19%, transparent);
+}
+.team-map-stage:has(.map-connect-preview[data-dragging='true']) .map-connect-port[data-mode='source'] {
+  cursor: crosshair;
+}
+.team-map-stage:has(.map-connect-port[data-mode='source'])
+  :is(.team-map-lines, .team-map-link:not(:hover, :focus-visible)) {
+  opacity: 0.38;
+}
+.team-map-stage:has(.map-connect-port[data-mode='source']) .map-card-focus[aria-disabled='true'] {
+  cursor: not-allowed;
+}
+.team-map-viewport {
+  position: relative;
+}
+.map-connect-pair {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  width: max-content;
+  max-width: calc(100% - 12px);
+  gap: 8px;
+  padding: 6px 11px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--control));
+  box-shadow: 0 3px 12px #15103a1f;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+.map-connect-pair svg {
+  color: var(--active);
+  stroke-width: 2.4;
+}
+.map-connect-pair bdi:last-child {
+  color: var(--active);
+}
+.map-connect-preview {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  color: var(--active);
+  z-index: 2;
+}
+.map-connect-preview > path {
+  stroke-width: calc(3px * var(--wire-size, 1));
+  filter: drop-shadow(0 0 2px var(--surface));
+}
+
+.map-connect-preview[data-snapped='false'] > path {
+  stroke-width: calc(2.5px * var(--wire-size, 1));
+  stroke-dasharray: calc(6px * var(--wire-size, 1)) calc(4px * var(--wire-size, 1));
+}
+
+/* Keep search within the active connection step, beside Cancel. On a fitted
+   map this can be the only full-size way to pick a distant agent. */
+.map-edit-bar button.map-wire-find {
+  background: var(--tint);
+  color: var(--active);
+}
+.map-wire-find bdi bdi {
+  display: none;
+}
+.map-wire-status {
+  order: -1;
+  padding-right: 6px;
+}
+.map-wire-address {
+  display: flex;
+  align-items: baseline;
+}
+.map-wire-address > span {
+  flex: none;
+  white-space: pre;
+}
+@container board (width < 715px) {
+  .map-wire-find bdi bdi {
+    display: inline;
+  }
+  .map-wire-address > .map-wire-direction {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .map-wire-address::before {
+    content: 'From' / '';
+    margin-inline-end: 4px;
+    font-weight: 450;
+    color: var(--secondary);
+  }
+}

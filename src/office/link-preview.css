@@ -1,0 +1,97 @@
+.map-link-preview {
+  position: fixed;
+  z-index: 10;
+  width: min(318px, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--control);
+  background: var(--surface);
+  box-shadow: var(--popup);
+  border-radius: 13px;
+  font-size: 13px;
+  color: var(--ink);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.map-link-preview.map-inspector {
+  width: min(392px, calc(100vw - 16px));
+  height: 460px;
+  --mi-head-height: 44px;
+}
+.map-link-preview:not([role='dialog']) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.map-link-preview [role='tooltip'] {
+  padding: 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.map-link-preview [role='tooltip'] > div + div {
+  margin-top: 6px;
+}
+.map-link-preview [role='tooltip'] > div {
+  padding: 8px 10px;
+  margin-right: 16px;
+  border-radius: 3px 11px 11px 11px;
+  background: var(--subtle);
+}
+.map-link-preview [role='tooltip'] > [data-side='right'] {
+  margin-inline: 16px 0;
+  border-radius: 11px 3px 11px 11px;
+  background: var(--tint);
+}
+.map-link-preview [role='tooltip'] > div > div {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+}
+.map-link-preview [role='tooltip'] strong {
+  font-size: 12px;
+  font-weight: 640;
+  color: var(--active);
+}
+.map-link-preview time {
+  margin-left: auto;
+  flex: none;
+}
+.map-link-preview time,
+.map-link-preview small {
+  color: var(--secondary);
+  font-size: 11px;
+}
+.map-link-preview [role='tooltip'] :is(p, strong, small) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.map-link-preview p {
+  margin-block: 4px;
+}
+.map-link-expand {
+  display: flex;
+  flex: none;
+  align-items: center;
+  width: 100%;
+  gap: 7px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--active);
+  font-size: 12px;
+  font-weight: 600;
+}
+.map-link-expand:hover {
+  background: var(--hover);
+}
+.map-link-expand kbd {
+  margin-left: auto;
+  display: flex;
+  border: 1px solid var(--control);
+  padding: 2px;
+  border-radius: 4px;
+  color: var(--secondary);
+}
