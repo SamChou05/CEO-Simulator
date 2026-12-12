@@ -55,7 +55,18 @@ One local run on December 12, 2026 recorded the following observations. Timing v
 
 The capacity trial also ran the same first assignment in a fresh direct Codex thread with the same checkout, model, reasoning and CLI policies. Serialized input took 14,928 UTF-8 bytes with Relay and 11,052 directly. Tool definitions took an additional 11,858 and 5,710 bytes respectively. Across all ten Relay turns, the developer context accounted for 27,832 of 146,322 input bytes. Scripted usage counters cannot estimate real tokens, prompt caching or cost.
 
-The first run exposed an unnecessary assignment edit before checking delegated results and an occasional extra dismissal after accepting a review. Opening Overview also fetched all three project archives. [Overview now reads the snapshot](test/overview-return-browser.test.mjs), reducing those archive requests to zero in the same scenario. An open event stays readable as the window advances.
+A [second comparison](test/helpers/capacity-baseline.mjs) kept both threads open for the same follow-up after identical scripted replies. The second row includes history. Values are serialized UTF-8 bytes. The context and other input columns split the difference in input size. Tool schemas are separate from input.
+
+| Request | Relay input | Direct input | Extra wrapped Relay context | Other input difference | Extra tool schemas |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| First assignment | 14,928 | 11,052 | 3,509 | 367 | 6,148 |
+| Follow-up with history | 18,377 | 11,330 | 6,681 | 366 | 6,148 |
+
+The follow-up added 3,320 input bytes in Relay and 148 directly. The 3,172-byte difference came from the new context and its JSON wrapping. Of 1,811 decoded instruction-line bytes in the new body, 1,185 matched earlier lines exactly, excluding line breaks. Each request carried the same tool schema overhead. These counts alone cannot predict latency or billed tokens.
+
+In a separate [offline test with one overlapping decision](test/pinned-context-cost.test.mjs), a 2,000-byte decision appeared in the recent brief and was also pinned. Keeping the exact text once under required decisions reduced serialized `turn/start` context from 7,007 to 5,002 bytes. Both receipts still identified the included version. The API1 comparison above had no pinned decisions.
+
+The initial run exposed a second assignment edit, an occasional extra dismissal and three unnecessary archive requests. A repeat with the [check chosen up front](test/after-delegation-check-browser.test.mjs) recorded one check, one acceptance and four starts without editing the goal. In [offline Chromium](test/overview-baseline.mjs), acceptance returned directly to the queue and [Overview requested no archives](test/overview-return-browser.test.mjs). The acceptance button was below the visible dialog after expanding downstream work. The scripted click scrolls automatically, so measure that step separately with a person.
 
 For the human comparison, give the same developer equivalent tasks and checkouts with and without Relay. Record the first correct blocker selection and decision time, manual forwards, avoidable interruptions, revisions requested, defects found after acceptance and actual usage. The under-one-minute target applies to this human trial. The scripted run measures UI response, message delivery and evidence handling.
 

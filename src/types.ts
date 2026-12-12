@@ -141,6 +141,8 @@ export type Task = {
   planOnly?: boolean
   proposal?: MissionProposal
   assignmentVersion?: string
+  checkAfterDelegation?: boolean
+  checkWaitingForReports?: boolean
   requireCheck?: boolean
   checkGeneration?: string
   checkRuns?: import('./checks/types').CheckRun[]

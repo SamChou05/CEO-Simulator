@@ -19,6 +19,7 @@ type Draft = {
   github?: Panel['github']
   linked: boolean
   requireCheck: boolean
+  checkAfterDelegationFor?: string
   checkGeneration: string | null
   policy: {
     mode: Delegation['mode']

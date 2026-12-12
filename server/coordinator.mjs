@@ -79,6 +79,7 @@ import { manualLead } from './manual-delegation.mjs'
 import { checkDelegation, delegationState, turnLead } from './delegation-policy.mjs'
 import {
   includeReadyReports,
+  retainPeerReports,
   isChildReview,
   owner,
   openIssue,
@@ -764,6 +765,10 @@ export class Coordinator {
       }
       const checked = t?.requireCheck ? await this.checks.verify(p, t, cwd) : undefined
       if (w.run !== r) return
+      // A peer answer can become the review during bind. Park the entire
+      // delivery before spending usage, even if a base check just passed.
+      if (m?.resume && t.checkAfterDelegation && includeReadyReports(p, t, m))
+        return this.deferStart(p, w, t, messages)
       if (checked && (checked.reason || before.dirty !== false || before.revision !== checked.revision)) {
         t.checkReason = checked.reason || 'The checkout changed before dispatch. Run the check again.'
         return this.deferStart(p, w, t, messages)
@@ -802,7 +807,7 @@ export class Coordinator {
       if (hold) return this.deferStart(p, w, t, messages)
       const turnCwd = checkout(p, w)
       // The last child may have finished during checkout verification.
-      if (m?.resume) includeReadyReports(p, t, m)
+      if (m?.resume && !t.checkAfterDelegation) includeReadyReports(p, t, m)
       const attempt = recordAttempt(p, w, r, t || m, before, proof?.verified)
       if (r.planning) attempt.planning = true
       if (checked) attempt.checkRunId = checked.id
@@ -994,6 +999,7 @@ export class Coordinator {
       return { acted: true }
     }
     if (tool === 'relay_delegate') {
+      check(a.checkAfterDelegation === undefined, 'Only a developer can request a check after delegation.')
       check(w.lead && w.run?.task, 'Only the lead can delegate during an assignment')
       const run = w.run
       // Imported threads can request a final-line action inside finish(). A
@@ -1420,6 +1426,7 @@ export class Coordinator {
     if (!batch) this.pump(p)
   }
   closeTaskIssues(p, t, why) {
+    retainPeerReports(p, t)
     const retired = new Set()
     for (const m of p.messages) {
       const question = m.task === t.id && m.kind === 'question' && m.state !== 'acted'
@@ -1784,6 +1791,10 @@ export class Coordinator {
     check(
       a.type === 'editTask' || !Object.hasOwn(a, 'revisionFeedback'),
       'Edit the pending revision on its task.',
+    )
+    check(
+      a.checkAfterDelegation === undefined || a.type === 'task',
+      'Set a check after delegation only when creating a lead assignment.',
     )
     check(
       a.turnCeiling === undefined || a.type === 'task',

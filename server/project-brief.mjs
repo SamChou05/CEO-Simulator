@@ -12,9 +12,19 @@ function recent(p) {
 
 // Only current text goes on the wire. The history and internal record IDs
 // belong to the workspace and must stay out of Codex's background context.
-export function brief(p) {
+export function brief(p, required = []) {
   const { goals, constraints, conventions } = p.brief || {}
-  return { goals, constraints, conventions, decisions: recent(p).map((n) => n.text) }
+  // Choose the same ten as the preview and receipt first. A required
+  // revision is still included in the turn, just on its own line.
+  const decisions = recent(p)
+    .filter(
+      (n) =>
+        !required.some(
+          (pin) => pin.id === n.id && pin.revision === decisionRevision(n) && pin.text === n.text,
+        ),
+    )
+    .map((n) => n.text)
+  return { goals, constraints, conventions, decisions }
 }
 
 // Store references once per attempt. Revisions are retained even when a

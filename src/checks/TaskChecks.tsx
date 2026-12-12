@@ -227,6 +227,7 @@ export function TaskChecks({
   const waiting = task.requireCheck && task.status === 'waiting'
   const owner = by(p, task.worker)
   const controls = !p.demo && (waiting || latest?.status === 'running')
+  const waitingForReports = waiting && task.checkWaitingForReports && latest?.status !== 'running'
   if (!controls && !runs.length) return null
   const scope = JSON.stringify([
     p.id,
@@ -249,7 +250,12 @@ export function TaskChecks({
   ])
   return (
     <section className="rd-box rd-outline tc-checks" aria-label="Task checks">
-      {controls ? (
+      {controls && waitingForReports ? (
+        <p className="rd-muted" role="status">
+          Waiting for delegated work to finish. You can review and run the required check when the reports
+          arrive.
+        </p>
+      ) : controls ? (
         <Controls key={scope} p={p} task={task} act={act} />
       ) : (
         <span className="rd-inline rd-name">

@@ -186,6 +186,7 @@ test(
       worker: lead,
       title: goal,
       review: true,
+      checkAfterDelegation: true,
       delegation: { mode: 'existing', limit: 2 },
     })
     assert.equal(await relay.action(submit), goalId)
@@ -213,21 +214,17 @@ test(
     )
     assert.equal(done.result, reports[1])
 
-    // Explicitly require a check on the lead's waiting continuation. No new
-    // assignment or pasted report, and no pre-delegation check of the base.
+    // Linking both child reports arms the check without a task edit.
     const snapshot = relay.snapshot().projects[0]
     const pending = snapshot.tasks.find((t) => t.id === goalId)
     const version = snapshot.issues.find((i) => i.id === issue.id).answerVersion
-    assert.ok(version && pending.assignmentVersion)
-    const gate = action('editTask', {
-      id: goalId,
-      worker: lead,
-      title: goal,
-      expected: pending.expected,
-      expectedAssignmentVersion: pending.assignmentVersion,
-      requireCheck: true,
-    })
-    assert.equal(await relay.action(gate), goalId)
+    assert.ok(version && pending.checkAfterDelegation && pending.requireCheck && pending.checkGeneration)
+    assert.ok(pending.checkWaitingForReports)
+    assert.equal(
+      snapshot.issues.some((i) => i.kind === 'check' && i.task === goalId),
+      false,
+    )
+    assert.equal(pending.checkRuns?.length ?? 0, 0)
     const respond = action('resolve', { id: issue.id, answer, expectedAnswerVersion: version })
     await relay.action(respond)
     await until(() => blocked.status === 'completed' && p.workers.every((w) => !w.run), 'both reports')
@@ -237,8 +234,8 @@ test(
     assert.notEqual(revision, repo.base)
     assert.equal(revision, repo.revision())
 
-    // Cold restart with no outstanding provider request. Replay the goal,
-    // gate and answer with the original keys as if their receipts were lost.
+    // Cold restart with no outstanding provider request. Replay the goal
+    // and answer with the original keys as if their receipts were lost.
     await relay.checks.close()
     const offline = once(c, 'offline')
     c.close()
@@ -249,10 +246,13 @@ test(
     await c.connect()
     boot()
     assert.equal(await relay.action(submit), goalId)
-    assert.equal(await relay.action(gate), goalId)
+    assert.equal(task(goalId).checkGeneration, pending.checkGeneration)
     await relay.action(respond)
     assert.equal(task(goalId).status, 'waiting')
     assert.deepEqual(task(goalId).deps, delegated)
+    const ready = relay.snapshot().projects[0]
+    assert.equal(ready.tasks.find((t) => t.id === goalId).checkWaitingForReports, undefined)
+    assert.equal(ready.issues.filter((i) => i.kind === 'check' && i.task === goalId).length, 1)
     const preview = await act('checkPreview', { task: goalId })
     assert.deepEqual([preview.worker, preview.branch, preview.revision], [lead, 'main', revision])
     const [check] = preview.actions
@@ -290,6 +290,7 @@ test(
     )
     const [initial, final] = parent.attempts
     assert.equal(initial.before.revision, repo.base)
+    assert.equal(initial.checkRunId, undefined)
     assert.deepEqual(
       [final.checkRunId, final.before.revision, final.after.revision],
       [run, revision, revision],

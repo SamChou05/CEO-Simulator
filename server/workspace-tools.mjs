@@ -5,7 +5,7 @@ import { answerVersion } from './answer-version.mjs'
 import { assignmentVersion } from './assignment-version.mjs'
 import { dependencyReview } from './dependency-review.mjs'
 import { delegatedWaits } from './delegation-scope.mjs'
-import { checkAlerts } from './checks/requirements.mjs'
+import { checkAlerts, pendingReportChecks } from './checks/requirements.mjs'
 import { decisionWaitReason, proposalReviewReason } from './decision-gates.mjs'
 import { peerGuardIssues } from './peer-guard.mjs'
 import { decisionAlerts, reviewChanges } from './project-notes.mjs'
@@ -52,6 +52,7 @@ export function presentProject({ calls, ...project }, modelDefaults, available, 
   const usage = usageSnapshot(project)
   workspaceWaits(project, usage, capacity, available)
   const waits = delegatedWaits(project, available)
+  const pendingChecks = pendingReportChecks(project)
   const holds = new Map()
   for (const wait of usage.waits) {
     if (wait.kind === 'capacity' || holds.has(wait.root)) continue
@@ -111,6 +112,7 @@ export function presentProject({ calls, ...project }, modelDefaults, available, 
     tasks: project.tasks.map((task) => {
       const { delegatedWait, ...row } = task
       row.assignmentVersion = assignmentVersion(task)
+      if (pendingChecks.has(task.id)) row.checkWaitingForReports = true
       if (waits.has(task)) row.delegatedWait = waits.get(task)
       return row
     }),
@@ -121,7 +123,7 @@ export function presentProject({ calls, ...project }, modelDefaults, available, 
       ...effortAlerts(project, workers, usage),
       ...decisionAlerts(project),
       ...peerGuardIssues(project),
-      ...checkAlerts(project),
+      ...checkAlerts(project, pendingChecks),
       ...issues,
     ],
   }

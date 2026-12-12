@@ -60,10 +60,37 @@ export function passingCheck(p, t) {
   return last
 }
 
-export function checkAlerts(p) {
+// A lead can be waiting on work in another checkout. A clean local
+// revision alone cannot prove those reports were ready when a check ran.
+export function pendingReportChecks(p) {
+  const pending = new Set()
+  const parents = new Map()
+  for (const t of p.tasks)
+    if (t.checkAfterDelegation && t.requireCheck && t.status === 'waiting' && t.deps.length)
+      parents.set(t.id, new Set(t.deps))
+  if (parents.size) {
+    for (const child of p.tasks)
+      if (
+        child.status !== 'completed' &&
+        child.status !== 'cancelled' &&
+        parents.get(child.parent)?.has(child.id)
+      )
+        pending.add(child.parent)
+  }
+  return pending
+}
+
+export function checkAlerts(p, pending = pendingReportChecks(p)) {
   const items = []
   for (const t of p.tasks) {
-    if (!t.requireCheck || t.status !== 'waiting' || checkPending(t) || passingCheck(p, t)) continue
+    if (
+      !t.requireCheck ||
+      t.status !== 'waiting' ||
+      pending.has(t.id) ||
+      checkPending(t) ||
+      passingCheck(p, t)
+    )
+      continue
     const last = latestCheck(t)
     items.push({
       kind: 'check',

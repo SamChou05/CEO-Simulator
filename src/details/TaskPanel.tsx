@@ -13,6 +13,7 @@ import {
   Send,
   Square,
 } from 'lucide-react'
+import { hasDelegatedReview } from './prerequisites'
 import { PolicyReceipt, policyDraft } from './LeadPolicy'
 import { DecisionRequirements } from '../decision-gates'
 import { OpenWorker, ThreadList, Checkout, EffortHold, policyEffort } from './AgentRows'
@@ -346,6 +347,14 @@ export function TaskPanel() {
         )}
         {byId(p, t.worker) && <Checkout worker={byId(p, t.worker)!} />}
         <PolicyReceipt p={p} task={t} />
+        {!p.demo && !done(t) && !t.requireCheck && t.checkAfterDelegation === true && (
+          <span className="rd-muted">
+            <strong>Check after delegation</strong> ·{' '}
+            {hasDelegatedReview(p.tasks, t)
+              ? 'No check required for this review. New delegated work will require a check.'
+              : 'If the lead delegates, review waits for a passing check. No command runs automatically.'}
+          </span>
+        )}
         <TaskChecks
           p={p}
           task={t}

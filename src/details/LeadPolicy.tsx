@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { ChevronRight, Network } from 'lucide-react'
 import { manualLead } from '../../server/manual-delegation.mjs'
 import { shortlistAvailable } from '../../server/delegation-target.mjs'
@@ -186,6 +186,28 @@ export function leadPolicy(p: Project, assigned: Worker | undefined, form: Form,
   }
 }
 
+// Keep the choice with this unsent assignment, outside reusable template content.
+export function useDelegationCheck(form: Form, policy: ReturnType<typeof leadPolicy>, creating: boolean) {
+  const { p, panel } = usePanel()
+  const { checkAfterDelegationFor } = form.draft
+  const eligible =
+    creating &&
+    policy.editable &&
+    !policy.staleCopy &&
+    form.policy.mode !== 'off' &&
+    panel.evidenceKind !== 'check'
+  const scope = eligible ? JSON.stringify([p.id, form.worker]) : undefined
+  const checked = !!scope && checkAfterDelegationFor === scope
+  function change(value: boolean) {
+    form.update({ checkAfterDelegationFor: value ? scope : undefined })
+  }
+  useLayoutEffect(() => {
+    if (checkAfterDelegationFor && !checked) change(false)
+  }, [checkAfterDelegationFor, checked])
+  // A temporary loss of teammates shouldn't silently drop a requested safeguard.
+  return checked || (eligible && policy.canAsk) ? { checked, change } : undefined
+}
+
 // Sibling work can change assignmentVersion without changing this review.
 // Keep the draft tied to the original lead, attempt and exact requirements.
 export function useManualDelegation(form: Form, parent: Task | undefined, delegating: boolean) {
@@ -255,13 +277,16 @@ export function LeadPolicy({
   task,
   assigned,
   policy,
+  check,
 }: {
   form: Form
   task?: Task
   assigned?: Worker
   policy: ReturnType<typeof leadPolicy>
+  check: ReturnType<typeof useDelegationCheck>
 }) {
   const { p, open } = usePanel()
+  const help = useId()
   const { mode, limit, selected } = form.policy
   const { slots, canAsk, invalid, available, shortlist } = policy
   const needsTeam = !task && !canAsk && mode !== 'off' && !shortlist
@@ -311,6 +336,7 @@ export function LeadPolicy({
           <Network size={15} />
           <span className="rd-fill">
             Automatic delegation · {invalid ? 'Check limit' : describe(form.policy)}
+            {check?.checked && ' · Check before review'}
             {shortlist && selected.length > 0 && (
               <span className="rd-muted rd-ellipsis">{selected.map((pin) => pin.name).join(', ')}</span>
             )}
@@ -347,6 +373,24 @@ export function LeadPolicy({
               <span className="rd-muted">
                 The limit counts automatic subtasks across retries, including failed and cancelled work.
               </span>
+              {check && (
+                <>
+                  <label className="rd-check">
+                    <input
+                      type="checkbox"
+                      name="checkAfterDelegation"
+                      checked={check.checked}
+                      aria-describedby={help}
+                      onChange={(e) => check.change(e.target.checked)}
+                    />
+                    <span>Require a check before reviewing delegated work</span>
+                  </label>
+                  <span className="rd-muted" id={help}>
+                    If the lead delegates, a check must pass before they review the results. No command runs
+                    automatically. A check before starting is separate.
+                  </span>
+                </>
+              )}
               {!shortlist && !needsTeam && (
                 <div className="rd-inline rd-wrap">
                   <span className="rd-fill rd-muted">

@@ -36,6 +36,21 @@ export function newTask(p, w, a, repair) {
   const codeDeps = codeDependencies(p, deps, a.codeDeps)
   check(a.planOnly === undefined || typeof a.planOnly === 'boolean', 'Invalid planning mode')
   if (a.planOnly) check(!p.demo && w.lead && !a.parent, 'Choose the project lead to draft a mission.')
+  if (a.checkAfterDelegation !== undefined)
+    check(
+      typeof a.checkAfterDelegation === 'boolean' &&
+        a.type === 'task' &&
+        !p.demo &&
+        p.cwd &&
+        !repair &&
+        !a.parent &&
+        !a.planOnly &&
+        w.lead &&
+        !w.archived &&
+        w.id === a.worker &&
+        p.workers.filter((x) => x.id === w.id).length === 1,
+      'Choose the current lead by ID on a new top-level assignment to check after delegation.',
+    )
   if (a.parent) {
     const parent = task(p, a.parent)
     check(
@@ -63,6 +78,7 @@ export function newTask(p, w, a, repair) {
     ...(a.parent && { delegatedByLead: false }),
     ...(repair ? { delegation: { mode: 'off' } } : delegationFields(p, w, a)),
     ...(a.planOnly && { planOnly: true }),
+    ...(a.checkAfterDelegation && { checkAfterDelegation: true }),
     review: !!(a.planOnly || (a.review ?? p.defaultReview)),
   }
   check(!p.tasks.some((x) => x.id === t.id), 'Task already exists')
