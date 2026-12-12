@@ -6,6 +6,7 @@ import { input } from '../server/codex.mjs'
 import { Coordinator } from '../server/coordinator.mjs'
 import { proposalSchema } from '../server/missions/proposals.mjs'
 import { Store, id, makeProject } from '../server/store.mjs'
+import { activeMarker } from './helpers/context-groups.mjs'
 import { isolated, tool, until } from './helpers/codex-loopback.mjs'
 
 async function reconnect(c) {
@@ -112,6 +113,11 @@ test(
     assert.deepEqual(turns, [planning])
     assert.deepEqual(answers, [JSON.stringify(draft)])
     assert.equal(requests.length, 5)
+    const plan = activeMarker(requests[1].input)
+    assert.equal(plan.mode, 'plan')
+    assert.equal(plan.lead, true)
+    assert.equal(plan.delegate, false)
+    assert.equal(plan.mission, null)
     for (const body of requests.slice(1)) {
       assert.equal(body.text.format.type, 'json_schema')
       assert.equal(body.text.format.strict, true)
@@ -143,6 +149,12 @@ test(
     assert.equal(requests.length, 6)
     assert.equal(requests[5].input.findLast((x) => x.role === 'user').content[0].text, title)
     assert.equal(requests[5].text?.format, undefined)
+    const current = activeMarker(requests[5].input)
+    assert.equal(current.mode, 'assignment')
+    assert.equal(current.mission, missionId)
+    assert.equal(current.step, 'one')
+    assert.equal(current.task, execution.id)
+    assert.equal(current.delegate, true)
     assert.deepEqual(turns, [planning, ordinary])
   },
 )

@@ -4,6 +4,7 @@ import test from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
 import { Coordinator } from '../server/coordinator.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
+import { groupText } from './helpers/context-groups.mjs'
 
 // Exercise action dispatch, usage, event routing and SQLite recovery. Only
 // the connection, thread binding and checkout observation are synthetic.
@@ -179,7 +180,7 @@ for (const path of ['task', 'inbox']) {
       f.charges(2)
       assert.equal(f.starts[1].input[0].text, 'Build revised feature')
       assert.deepEqual(f.task().attempts.at(-1).decisionRefs, [{ id: decision, revision: 2 }])
-      assert.match(f.starts[1].additionalContext.relay.value, /Use v2/)
+      assert.match(groupText(f.starts[1].additionalContext), /Use v2/)
     },
   )
 

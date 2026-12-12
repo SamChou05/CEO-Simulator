@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import {
   ArrowRight,
   ArrowUp,
@@ -181,13 +181,11 @@ export function TaskPanel() {
     },
   })
   const intent = useIntentKey(form.attempts)
-  const fileReview = useFileReview(p, form, act, foreground)
   const github = edit ? form.github : savedLink
   const githubAssignment = useGitHubAssignment(p, panel, form.linked)
   const { worker, setWorker, content, setContent } = form
   const stale = !!t && t.assignmentVersion !== form.assignmentVersion
   const locked = !!t && (active(t) || done(t) || t.checkRuns?.at(-1)?.status === 'running')
-  if (panel.id && !t) return <Missing />
   const assigned = people.find((w) => w.id === worker)
   const slots = Math.max(0, (p.workerLimit || 0) - p.workers.filter((w) => !w.archived).length)
   const needsLead = form.planOnly && !assigned?.lead
@@ -204,20 +202,37 @@ export function TaskPanel() {
       const producer = p.tasks.find((v) => v.id === id)
       return producer?.planOnly || producer?.status === 'cancelled'
     })
+  const { dependencies, unavailable } = edit
+    ? prerequisiteChoices(p.tasks, form.deps, t?.id, parent?.id)
+    : { dependencies: [], unavailable: [] }
+  const blocked =
+    busy ||
+    !assigned ||
+    needsLead ||
+    scopePending ||
+    referenceBlocked ||
+    invalidCodeGate ||
+    unavailable.length > 0 ||
+    blankGoal ||
+    stale ||
+    locked ||
+    githubAssignment.blocked
+  // A live update can invalidate the assignment without a local edit.
+  // Revoke both an outstanding file read and a previously offered override.
+  const fileReview = useFileReview(p, form, act, foreground !== false && !blocked)
+  const submittedFrom = useRef<HTMLElement | null>(null)
+  useLayoutEffect(() => {
+    if (busy) return
+    const target = submittedFrom.current
+    submittedFrom.current = null
+    // Re-enable keyboard retry after a failed save, without taking focus
+    // back from someone who has navigated elsewhere.
+    if (foreground !== false && target?.isConnected && document.activeElement === document.body)
+      target.focus({ preventScroll: true })
+  }, [busy, foreground])
+  if (panel.id && !t) return <Missing />
   function save(fields: FormData) {
-    if (
-      !assigned ||
-      needsLead ||
-      scopePending ||
-      referenceBlocked ||
-      invalidCodeGate ||
-      unavailable.length ||
-      stale ||
-      locked ||
-      githubAssignment.blocked ||
-      !value(fields, 'title')
-    )
-      return
+    if (blocked || fileReview.blocked || !value(fields, 'title')) return
     if (panel.previewCheck && !panel.previewCheck.current()) {
       setPreviewChanged(true)
       return
@@ -249,6 +264,7 @@ export function TaskPanel() {
     fileReview.verify(() => {
       const payload = { ...data, id: t?.id, parent: parent?.id }
       const request = t ? payload : { ...payload, key: intent.keyFor(payload) }
+      submittedFrom.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
       run(t ? 'editTask' : 'task', request, () => {
         intent.clear()
         if (parent) open({ kind: 'task', id: parent.id })
@@ -256,9 +272,6 @@ export function TaskPanel() {
       })
     })
   }
-  const { dependencies, unavailable } = edit
-    ? prerequisiteChoices(p.tasks, form.deps, t?.id, parent?.id)
-    : { dependencies: [], unavailable: [] }
   if (edit)
     return (
       <>
@@ -295,287 +308,286 @@ export function TaskPanel() {
             </button>
           </div>
         ) : (
-          <form className="rd-form" onSubmit={submit(save)}>
+          <form className="rd-form" onSubmit={submit(save)} aria-busy={busy}>
             <div className="rd-body">
-              {previewChanged && (
-                <p className="rd-box rd-callout" role="alert">
-                  This preview check changed. Go back and review it before assigning.
-                </p>
-              )}
-              {stale && (
-                <div role="alert" className="rd-box rd-callout">
-                  This assignment changed in another tab. Your draft is still here. Reloading replaces it with
-                  the latest assignment.
-                  <button type="button" className="rd-btn rd-mini" onClick={form.reload}>
-                    Reload assignment
-                  </button>
-                </div>
-              )}
-              {locked && (
-                <p className="rd-muted" role="status">
-                  This assignment is no longer available to edit. Your draft is still here.
-                </p>
-              )}
-              <TaskTemplates
-                key={'templates:' + form.assignmentVersion}
-                project={p.id}
-                defaultReview={!!p.defaultReview}
-                content={content}
-                scopePending={scopePending}
-                apply={setContent}
-              />
-              <label className="rd-field">
-                Goal
-                <textarea
-                  autoFocus
-                  required
-                  name="title"
-                  rows={2}
-                  placeholder="What should the agent accomplish?"
-                  value={content.title}
-                  onChange={(e) => setContent({ ...content, title: e.target.value })}
-                  aria-invalid={blankGoal}
-                />
-                {blankGoal && (
-                  <span className="rd-muted" role="alert">
-                    Enter a goal before assigning this task.
-                  </span>
+              <fieldset disabled={busy} style={{ display: 'contents' }}>
+                {previewChanged && (
+                  <p className="rd-box rd-callout" role="alert">
+                    This preview check changed. Go back and review it before assigning.
+                  </p>
                 )}
-              </label>
-              <label className="rd-field">
-                Assign to
-                <span className="rd-inline">
-                  <Avatar skin={assigned?.skin} size={30} />
-                  <select value={assigned?.id || ''} required onChange={(e) => setWorker(e.target.value)}>
-                    {!assigned && (
-                      <option value="" disabled>
-                        Agent unavailable · Choose another
-                      </option>
-                    )}
-                    <ThreadList workers={people} />
-                  </select>
-                </span>
-                {checkoutOnly && (
-                  <span className="rd-muted">
-                    Showing agents in {assigned?.branch || p.branch || 'this checkout'}.
-                  </span>
-                )}
-              </label>
-              {!p.demo && !parent && (form.planOnly || (!t && assigned?.lead)) && (
-                <div className="rd-stack rd-tight">
-                  <label className="rd-check">
-                    <input
-                      type="checkbox"
-                      checked={form.planOnly}
-                      disabled={!!t}
-                      onChange={(e) => form.update({ planOnly: e.target.checked, delegate: false })}
-                    />
-                    <span>Draft a mission for my review</span>
-                  </label>
-                  {form.planOnly && (
-                    <span className="rd-muted">
-                      The lead gets one read-only planning turn. You can edit the proposed stages and choose
-                      when to launch.
-                    </span>
-                  )}
-                  {form.planOnly && assigned?.codex && !assigned.managedDelegation && <DelegationNotice />}
-                  {needsLead && (
-                    <span role="alert" className="rd-muted">
-                      Choose the project lead to draft this mission.
-                    </span>
-                  )}
-                </div>
-              )}
-              {!t && assigned?.lead && !p.demo && !form.planOnly && (
-                <div className="rd-stack rd-tight">
-                  <label className="rd-check">
-                    <input
-                      type="checkbox"
-                      name="delegate"
-                      checked={form.delegate}
-                      onChange={(e) => form.update({ delegate: e.target.checked })}
-                      disabled={people.length === 1 && !slots}
-                    />
-                    <span>Ask {assigned.name} to plan and delegate this work</span>
-                  </label>
-                  <div className="rd-inline rd-wrap">
-                    <span className="rd-muted rd-fill">
-                      {slots
-                        ? 'Can add up to ' + slots + ' more agent' + (slots === 1 ? '' : 's') + '.'
-                        : people.length > 1
-                          ? 'Can assign to existing teammates.'
-                          : 'Raise the limit or add another agent first.'}
-                    </span>
-                    <button className="rd-link" type="button" onClick={() => open({ kind: 'settings' })}>
-                      Agent limits
-                      <ChevronRight size={13} />
+                {stale && !busy && (
+                  <div role="alert" className="rd-box rd-callout">
+                    This assignment changed in another tab. Your draft is still here. Reloading replaces it
+                    with the latest assignment.
+                    <button type="button" className="rd-btn rd-mini" onClick={form.reload}>
+                      Reload assignment
                     </button>
                   </div>
-                </div>
-              )}
-              {github && (
-                <label className="rd-check">
-                  <input
-                    type="checkbox"
-                    checked={form.linked}
-                    onChange={(e) => form.update({ linked: e.target.checked })}
+                )}
+                {locked && !busy && (
+                  <p className="rd-muted" role="status">
+                    This assignment is no longer available to edit. Your draft is still here.
+                  </p>
+                )}
+                <TaskTemplates
+                  key={'templates:' + form.assignmentVersion}
+                  project={p.id}
+                  defaultReview={!!p.defaultReview}
+                  content={content}
+                  scopePending={scopePending}
+                  apply={setContent}
+                />
+                <label className="rd-field">
+                  Goal
+                  <textarea
+                    autoFocus
+                    required
+                    name="title"
+                    rows={2}
+                    placeholder="What should the agent accomplish?"
+                    value={content.title}
+                    onChange={(e) => setContent({ ...content, title: e.target.value })}
+                    aria-invalid={blankGoal}
                   />
-                  <span className="rd-fill rd-stack rd-tight">
-                    <span>
-                      Link to {github.repo} · {github.kind === 'pr' ? 'PR' : 'Issue'} #{github.number}
+                  {blankGoal && (
+                    <span className="rd-muted" role="alert">
+                      Enter a goal before assigning this task.
                     </span>
-                    <span className="rd-muted">Changing the link leaves your context text intact.</span>
-                  </span>
+                  )}
                 </label>
-              )}
-              {githubAssignment.notice}
+                <label className="rd-field">
+                  Assign to
+                  <span className="rd-inline">
+                    <Avatar skin={assigned?.skin} size={30} />
+                    <select value={assigned?.id || ''} required onChange={(e) => setWorker(e.target.value)}>
+                      {!assigned && (
+                        <option value="" disabled>
+                          Agent unavailable · Choose another
+                        </option>
+                      )}
+                      <ThreadList workers={people} />
+                    </select>
+                  </span>
+                  {checkoutOnly && (
+                    <span className="rd-muted">
+                      Showing agents in {assigned?.branch || p.branch || 'this checkout'}.
+                    </span>
+                  )}
+                </label>
+                {!p.demo && !parent && (form.planOnly || (!t && assigned?.lead)) && (
+                  <div className="rd-stack rd-tight">
+                    <label className="rd-check">
+                      <input
+                        type="checkbox"
+                        checked={form.planOnly}
+                        disabled={!!t}
+                        onChange={(e) => form.update({ planOnly: e.target.checked, delegate: false })}
+                      />
+                      <span>Draft a mission for my review</span>
+                    </label>
+                    {form.planOnly && (
+                      <span className="rd-muted">
+                        The lead gets one read-only planning turn. You can edit the proposed stages and choose
+                        when to launch.
+                      </span>
+                    )}
+                    {form.planOnly && assigned?.codex && !assigned.managedDelegation && <DelegationNotice />}
+                    {needsLead && (
+                      <span role="alert" className="rd-muted">
+                        Choose the project lead to draft this mission.
+                      </span>
+                    )}
+                  </div>
+                )}
+                {!t && assigned?.lead && !p.demo && !form.planOnly && (
+                  <div className="rd-stack rd-tight">
+                    <label className="rd-check">
+                      <input
+                        type="checkbox"
+                        name="delegate"
+                        checked={form.delegate}
+                        onChange={(e) => form.update({ delegate: e.target.checked })}
+                        disabled={people.length === 1 && !slots}
+                      />
+                      <span>Ask {assigned.name} to plan and delegate this work</span>
+                    </label>
+                    <div className="rd-inline rd-wrap">
+                      <span className="rd-muted rd-fill">
+                        {slots
+                          ? 'Can add up to ' + slots + ' more agent' + (slots === 1 ? '' : 's') + '.'
+                          : people.length > 1
+                            ? 'Can assign to existing teammates.'
+                            : 'Raise the limit or add another agent first.'}
+                      </span>
+                      <button className="rd-link" type="button" onClick={() => open({ kind: 'settings' })}>
+                        Agent limits
+                        <ChevronRight size={13} />
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {github && (
+                  <label className="rd-check">
+                    <input
+                      type="checkbox"
+                      checked={form.linked}
+                      onChange={(e) => form.update({ linked: e.target.checked })}
+                    />
+                    <span className="rd-fill rd-stack rd-tight">
+                      <span>
+                        Link to {github.repo} · {github.kind === 'pr' ? 'PR' : 'Issue'} #{github.number}
+                      </span>
+                      <span className="rd-muted">Changing the link leaves your context text intact.</span>
+                    </span>
+                  </label>
+                )}
+                {githubAssignment.notice}
+              </fieldset>
               <ReferenceEditor
+                disabled={busy}
                 evidence={form.evidence}
                 onChange={(evidence) =>
                   form.update({ evidence, ...(!evidence && { fileEvidence: undefined }) })
                 }
               />
-              <label className="rd-field">
-                Context
-                <textarea
-                  name="context"
-                  rows={2}
-                  placeholder="Constraints, links, or details for this task"
-                  value={content.context}
-                  onChange={(e) => setContent({ ...content, context: e.target.value })}
-                />
-              </label>
-              <label className="rd-field">
-                Expected result
-                <input
-                  name="expected"
-                  placeholder="Verified changes and a summary"
-                  value={content.expected}
-                  onChange={(e) => setContent({ ...content, expected: e.target.value })}
-                />
-              </label>
-              <label className="rd-field">
-                File scope
-                <input
-                  name="files"
-                  placeholder="src/auth, tests/session.test.ts"
-                  value={content.files}
-                  onChange={(e) => setContent({ ...content, files: e.target.value })}
-                />
-                <span className="rd-muted">
-                  Separate files or folders with commas to flag overlapping work.
-                </span>
-              </label>
-              {confirmScope && (
-                <label className="rd-check">
-                  <input
-                    type="checkbox"
-                    name="confirmScope"
-                    checked={!scopePending}
-                    onChange={(e) =>
-                      form.update({ confirmedScope: e.target.checked ? content.files : undefined })
-                    }
+              <fieldset disabled={busy} style={{ display: 'contents' }}>
+                <label className="rd-field">
+                  Context
+                  <textarea
+                    name="context"
+                    rows={2}
+                    placeholder="Constraints, links, or details for this task"
+                    value={content.context}
+                    onChange={(e) => setContent({ ...content, context: e.target.value })}
                   />
-                  Use these paths as the assignment’s file scope and share them with the team
                 </label>
-              )}
-              <label className="rd-check">
-                <input
-                  type="checkbox"
-                  name="review"
-                  disabled={form.planOnly}
-                  checked={form.planOnly || content.review}
-                  onChange={(e) => setContent({ ...content, review: e.target.checked })}
-                />
-                <span>
-                  {form.planOnly
-                    ? 'Mission proposals always require your review'
-                    : 'Ask me to review the result before marking this task complete'}
-                </span>
-              </label>
-              {!p.demo && (
-                <>
+                <label className="rd-field">
+                  Expected result
+                  <input
+                    name="expected"
+                    placeholder="Verified changes and a summary"
+                    value={content.expected}
+                    onChange={(e) => setContent({ ...content, expected: e.target.value })}
+                  />
+                </label>
+                <label className="rd-field">
+                  File scope
+                  <input
+                    name="files"
+                    placeholder="src/auth, tests/session.test.ts"
+                    value={content.files}
+                    onChange={(e) => setContent({ ...content, files: e.target.value })}
+                  />
+                  <span className="rd-muted">
+                    Separate files or folders with commas to flag overlapping work.
+                  </span>
+                </label>
+                {confirmScope && (
                   <label className="rd-check">
                     <input
                       type="checkbox"
-                      name="requireCheck"
-                      checked={form.requireCheck}
-                      onChange={(e) => form.update({ requireCheck: e.target.checked })}
+                      name="confirmScope"
+                      checked={!scopePending}
+                      onChange={(e) =>
+                        form.update({ confirmedScope: e.target.checked ? content.files : undefined })
+                      }
                     />
-                    <span>Require a passing check before starting</span>
+                    Use these paths as the assignment’s file scope and share them with the team
                   </label>
-                  {form.requireCheck && (
-                    <span className="rd-muted">
-                      After saving, open the task or Inbox to review and run a command in the assigned agent’s
-                      clean Git checkout. Editing this task requires a fresh check.
-                    </span>
-                  )}
-                </>
-              )}
-              <DecisionChooser
-                key={'decisions:' + form.assignmentVersion}
-                p={p}
-                selected={form.decisionRefs}
-                onChange={(decisionRefs) => form.update({ decisionRefs })}
-              />
-              {unavailable.map(({ id, title, reason }) => (
-                <div className="rd-box rd-stack rd-tight" key={id} role="alert">
-                  <strong>Prerequisite unavailable</strong>
+                )}
+                <label className="rd-check">
+                  <input
+                    type="checkbox"
+                    name="review"
+                    disabled={form.planOnly}
+                    checked={form.planOnly || content.review}
+                    onChange={(e) => setContent({ ...content, review: e.target.checked })}
+                  />
                   <span>
-                    {title} · {form.codeDeps.includes(id) ? 'Code present' : 'Result available'}
+                    {form.planOnly
+                      ? 'Mission proposals always require your review'
+                      : 'Ask me to review the result before marking this task complete'}
                   </span>
-                  <span className="rd-muted">
-                    {reason} Remove this prerequisite or wait for the dependency to change.
-                  </span>
-                  <button
-                    type="button"
-                    className="rd-btn rd-mini"
-                    onClick={() => form.select(id, false, false)}
-                  >
-                    Remove prerequisite
-                  </button>
-                </div>
-              ))}
-              {invalidCodeGate && !unavailable.length && (
-                <span role="alert" className="rd-muted">
-                  A selected prerequisite cannot provide code. Choose Result available to continue.
-                </span>
-              )}
-              {dependencies.length > 0 && (
-                <details className="rd-deps" open={!!form.deps.length}>
-                  <summary>
-                    <Link2 size={15} />
-                    Start after…
-                    <ChevronRight size={14} />
-                  </summary>
-                  <div className="rd-choices">
-                    {dependencies.map((v) => (
-                      <DependencyChoice key={v.id} task={v} form={form} assigned={assigned} />
-                    ))}
+                </label>
+                {!p.demo && (
+                  <>
+                    <label className="rd-check">
+                      <input
+                        type="checkbox"
+                        name="requireCheck"
+                        checked={form.requireCheck}
+                        onChange={(e) => form.update({ requireCheck: e.target.checked })}
+                      />
+                      <span>Require a passing check before starting</span>
+                    </label>
+                    {form.requireCheck && (
+                      <span className="rd-muted">
+                        After saving, open the task or Inbox to review and run a command in the assigned
+                        agent’s clean Git checkout. Editing this task requires a fresh check.
+                      </span>
+                    )}
+                  </>
+                )}
+                <DecisionChooser
+                  key={'decisions:' + form.assignmentVersion}
+                  p={p}
+                  selected={form.decisionRefs}
+                  onChange={(decisionRefs) => form.update({ decisionRefs })}
+                />
+                {unavailable.map(({ id, title, reason }) => (
+                  <div className="rd-box rd-stack rd-tight" key={id} role="alert">
+                    <strong>Prerequisite unavailable</strong>
+                    <span>
+                      {title} · {form.codeDeps.includes(id) ? 'Code present' : 'Result available'}
+                    </span>
+                    <span className="rd-muted">
+                      {reason} Remove this prerequisite or wait for the dependency to change.
+                    </span>
+                    <button
+                      type="button"
+                      className="rd-btn rd-mini"
+                      onClick={() => form.select(id, false, false)}
+                    >
+                      Remove prerequisite
+                    </button>
                   </div>
-                </details>
-              )}
-              {fileReview.notice}
+                ))}
+                {invalidCodeGate && !unavailable.length && (
+                  <span role="alert" className="rd-muted">
+                    A selected prerequisite cannot provide code. Choose Result available to continue.
+                  </span>
+                )}
+                {dependencies.length > 0 && (
+                  <details className="rd-deps" open={!!form.deps.length}>
+                    <summary>
+                      <Link2 size={15} />
+                      Start after…
+                      <ChevronRight size={14} />
+                    </summary>
+                    <div className="rd-choices">
+                      {dependencies.map((v) => (
+                        <DependencyChoice key={v.id} task={v} form={form} assigned={assigned} />
+                      ))}
+                    </div>
+                  </details>
+                )}
+                {fileReview.notice}
+              </fieldset>
             </div>
             <Footer
-              disabled={
-                !assigned ||
-                needsLead ||
-                unavailable.length > 0 ||
-                scopePending ||
-                referenceBlocked ||
-                invalidCodeGate ||
-                blankGoal ||
-                stale ||
-                locked ||
-                githubAssignment.blocked ||
-                fileReview.blocked
-              }
+              disabled={blocked || fileReview.blocked}
               label={
                 t ? 'Save changes' : form.planOnly ? 'Request plan' : parent ? 'Delegate task' : 'Assign task'
               }
               icon={t ? <Check size={15} /> : <ArrowRight size={15} />}
-            />
+            >
+              {busy && (
+                <span className="rd-muted" role="status">
+                  Saving…
+                </span>
+              )}
+            </Footer>
           </form>
         )}
       </>
@@ -594,11 +606,7 @@ export function TaskPanel() {
   // Keep the recipient and individual message visible while delivery is held.
   const peers = p.messages.filter(
     (m) =>
-      m.task === t.id &&
-      m.from === t.worker &&
-      m.kind === 'question' &&
-      m.state !== 'acted' &&
-      !m.dismissed,
+      m.task === t.id && m.from === t.worker && m.kind === 'question' && m.state !== 'acted' && !m.dismissed,
   )
   const deps = p.tasks.filter((v) => t.deps.includes(v.id) && v.parent !== t.id)
   const checking = t.checkRuns?.at(-1)?.status === 'running'

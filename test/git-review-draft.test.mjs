@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { stripTypeScriptTypes } from 'node:module'
 import test from 'node:test'
-import { evidenceEntries } from '../server/evidence.mjs'
+import { evidenceEntries } from '../server/context-entries.mjs'
 
 const source = await readFile(new URL('../src/gitReviewDraft.ts', import.meta.url), 'utf8')
 const { gitReviewDraft } = await import(

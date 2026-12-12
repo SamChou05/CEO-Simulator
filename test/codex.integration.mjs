@@ -8,6 +8,7 @@ import { setTimeout as wait } from 'node:timers/promises'
 import { options, input, tools, toolResult, contextEntries } from '../server/codex.mjs'
 import { Coordinator } from '../server/coordinator.mjs'
 import { Store, id, makeProject } from '../server/store.mjs'
+import { activeMarker, providerGroup } from './helpers/context-groups.mjs'
 import { isolated, tool, until } from './helpers/codex-loopback.mjs'
 
 test(
@@ -85,9 +86,13 @@ test(
             })
           case 2:
             return 'Waiting for the backend worker.'
-          case 3:
+          case 3: {
+            const active = activeMarker(body.input)
+            assert.equal(active.mode, 'continuation')
+            assert.equal(active.delegate, false)
             assert.match(JSON.stringify(body.input), /seven-day expiry/)
             return 'Reviewed the session result.'
+          }
         }
       }
       if (latest.includes('Build sessions')) {
@@ -103,6 +108,10 @@ test(
         switch (++questionCalls) {
           case 1:
             await until(() => p.tasks[1].status === 'waiting', 'the worker to wait')
+            const active = activeMarker(body.input)
+            assert.equal(active.mode, 'message')
+            assert.equal(active.task, null)
+            assert.equal(active.delegate, false)
             const q = p.messages.find((m) => m.kind === 'question')
             assert.ok(latest.includes(q.id))
             return tool('relay_send', { to: 'Worker', kind: 'message', text: 'Use /session', replyTo: q.id })
@@ -216,18 +225,7 @@ function deferredReferences(body) {
   const entries = body.input
     .filter((item) => item.role === 'user')
     .flatMap((item) => item.content.map((part) => part.text))
-    .filter((text) => text?.startsWith('<external_relayDeferred'))
-  assert.ok(entries.length > 0)
-  const parts = entries.map((text, i) => {
-    const key = 'external_relayDeferred' + String(i).padStart(3, '0')
-    const start = '<' + key + '>'
-    const end = '</' + key + '>'
-    assert.ok(text.startsWith(start) && text.endsWith(end))
-    const data = text.slice(start.length, -end.length)
-    assert.doesNotMatch(data, /[<>]/)
-    return data
-  })
-  return JSON.parse(parts.join(''))
+  return JSON.parse(providerGroup(entries, 'relayDeferred'))
 }
 
 test(

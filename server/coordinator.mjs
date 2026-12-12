@@ -132,6 +132,7 @@ export class Coordinator {
     this.readers.set('checkPreview', (p, a) => this.checks.preview(p, a))
     this.changed = changed
     this.loaded = new Set()
+    this.contextVersions = new WeakMap()
     this.connection = 0
     this.planning = new Planning()
     this.inflight = new Map()
@@ -715,7 +716,7 @@ export class Coordinator {
       const extra = this.context(p, w, t, deferred)
       // Keep references out of developer instructions, chat and peer receipts.
       // Validate all channels before reserving deliveries or charging usage.
-      const additionalContext = turnEntries(p, t, deferred, extra)
+      const additionalContext = turnEntries(p, w, t, deferred, extra, this.contextVersions.get(w))
       reserveDeferred(attempt, deferred)
       usageStarted(p, w, { fresh })
       this.save(p)
@@ -1027,6 +1028,12 @@ export class Coordinator {
     const { p, w } = this.find(q?.threadId)
     if (method === 'thread/tokenUsage/updated') {
       if (usageEvent(p, w, { method, params: q })) this.save(p)
+      return
+    }
+    // The CLI can keep its source cache after removing the corresponding
+    // history. Republish even unchanged groups on this worker's next turn.
+    if (w && method === 'item/completed' && q.item?.type === 'contextCompaction') {
+      this.contextVersions.set(w, (this.contextVersions.get(w) ?? 0) + 1)
       return
     }
     if (method === 'thread/closed') {

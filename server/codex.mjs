@@ -96,7 +96,7 @@ export const options = (cwd) => ({
 })
 export const input = (text) => [{ type: 'text', text, text_elements: [] }]
 
-export { contextEntries } from './evidence.mjs'
+export { contextEntries } from './context-entries.mjs'
 
 // One JSON-RPC transport. No scheduling, persistence, or UI policy here.
 export class Codex extends EventEmitter {

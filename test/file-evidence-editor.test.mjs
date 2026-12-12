@@ -309,6 +309,68 @@ test('Files evidence follows the editable assignment through final review', asyn
     await ui.keep.click()
     await ui.sent(reference(original), edited)
   })
+
+  await t.test(
+    'changing goal, scope and reference during verification requires a fresh submit',
+    async (t) => {
+      const ui = await editor(t, context, script, { [one]: 'first' })
+      const scope = ui.page.locator('[name=files]')
+      await ui.title.fill(goal)
+      await ui.page.evaluate(() => {
+        window.delay = true
+      })
+      await ui.submit()
+      await ui.page.waitForFunction(() => !!window.release)
+      await ui.title.fill('Inspect the updated scope')
+      await scope.fill(two)
+      await ui.draft.fill('Inspect the new entry point.')
+      await ui.page.evaluate(() => window.release())
+      assert.ok(await ui.assign.isDisabled())
+      assert.equal(await ui.confirm.isChecked(), false)
+      assert.deepEqual(ui.tasks, [])
+      await ui.submit()
+      await ui.title.waitFor({ state: 'detached' })
+      assert.equal(ui.reads.length, 2)
+      assert.equal(ui.tasks.length, 1)
+      assert.equal(ui.tasks[0].title, 'Inspect the updated scope')
+      assert.equal(ui.tasks[0].files, two)
+      assert.deepEqual(ui.tasks[0].evidence, reference('Inspect the new entry point.', true))
+    },
+  )
+
+  for (const changed of [false, true]) {
+    const stage = changed ? 'during source review' : 'during a source read'
+    await t.test('cancelling a prerequisite prevents submission ' + stage, async (t) => {
+      const ui = await editor(t, context, script, { [one]: changed ? 'changed' : 'first' })
+      const task = { id: 'api', title: 'Design API', deps: [], worker: 'Bea', at: 1 }
+      const publish = (status) =>
+        ui.page.evaluate((p) => window.update(p), { ...project, tasks: [{ ...task, status }] })
+      await publish('queued')
+      await ui.page.getByText('Start after…', { exact: true }).click()
+      await ui.page.locator('[name=deps]').check()
+      await ui.title.fill(goal)
+      if (!changed)
+        await ui.page.evaluate(() => {
+          window.delay = true
+        })
+      await ui.submit()
+      if (changed) await ui.keep.waitFor()
+      else await ui.page.waitForFunction(() => !!window.release)
+      await publish('cancelled')
+      await ui.button('Remove prerequisite').waitFor()
+      if (!changed) await ui.page.evaluate(() => window.release())
+      await ui.page.getByText('Checking cited lines…').waitFor({ state: 'hidden' })
+      assert.deepEqual(ui.tasks, [])
+      assert.equal(await ui.keep.count(), 0)
+      assert.ok(await ui.assign.isDisabled())
+      await ui.button('Remove prerequisite').click()
+      await ui.submit()
+      if (changed) await ui.keep.click()
+      await ui.sent(reference(original))
+      assert.deepEqual(ui.tasks[0].deps, [])
+      assert.equal(ui.reads.length, 2)
+    })
+  }
   for (const pending of [true, false]) {
     const stage = pending ? 'during a pending read' : 'with Keep open'
     await t.test('removing the reference cancels review ' + stage, async (t) => {

@@ -1,5 +1,5 @@
 import { batchIntro } from './conversation.mjs'
-import { contextEntries, evidenceEntries } from './evidence.mjs'
+import { activeEntries, contextEntries, evidenceEntries } from './context-entries.mjs'
 import { attemptOf } from './handoffs.mjs'
 import { pinnedDecisions } from './project-notes.mjs'
 import { owner, task, terminal } from './scheduling.mjs'
@@ -58,7 +58,7 @@ export const messageText = (p, m) => {
 
 // Application context becomes developer instructions. Keep peer-authored
 // data in a distinct, untrusted channel, including sender-controlled names.
-function deferredEntries(p, messages) {
+function deferredEntries(p, messages, version) {
   if (!messages.length) return {}
   const data = messages.map(({ id, kind, from, to, text, files, remaining }) => {
     const sender = from && owner(p, from)
@@ -68,6 +68,8 @@ function deferredEntries(p, messages) {
   return contextEntries(
     JSON.stringify(data).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e'),
     'untrusted',
+    'relayDeferred',
+    version,
   )
 }
 
@@ -83,6 +85,8 @@ export function deliveryText(p, messages) {
 const resultOf = (t) =>
   t.status === 'cancelled' ? 'Cancelled by developer. Do not repeat: ' + t.title : t.result || t.title
 
+const mayDelegate = (w, t) => !!(w.lead && t && !t.planOnly && !t.continuation)
+
 export function turnContext(p, w, t, deferred, availableSlots) {
   const planning = t?.planOnly
   const lines = [
@@ -92,7 +96,7 @@ export function turnContext(p, w, t, deferred, availableSlots) {
       w.name +
       ' — ' +
       w.role +
-      (w.lead && !planning ? ' (lead, can delegate scoped tasks to named teammates)' : ''),
+      (mayDelegate(w, t) ? ' (lead, can delegate scoped tasks to named teammates)' : ''),
     w.instructions && 'Instructions for this worker: ' + w.instructions,
     workerGoalContext(w),
     planning
@@ -100,10 +104,7 @@ export function turnContext(p, w, t, deferred, availableSlots) {
       : 'Your workspace is the ' +
         locationOf(p, w) +
         '. Edit only this workspace. Work on other checkouts is separate. Report cross-checkout dependencies and do not merge, remove or overwrite another checkout.',
-    w.lead &&
-      t &&
-      !planning &&
-      !t.continuation &&
+    mayDelegate(w, t) &&
       'You may use relay_delegate to create up to ' +
         availableSlots() +
         ' additional workers by specifying a unique name and role. New workers use ' +
@@ -148,12 +149,29 @@ export function turnContext(p, w, t, deferred, availableSlots) {
   return lines.filter(Boolean).join('\n')
 }
 
-// Assemble all three channels before the coordinator reserves a message
-// or charges a turn. Only application instructions belong in the first.
-export function turnEntries(p, t, deferred, instructions) {
-  return {
-    ...contextEntries(instructions),
-    ...deferredEntries(p, deferred),
-    ...evidenceEntries(t?.evidence),
+// Bind the current authority and group selection to this attempt, including
+// turns after a role change, a goal clear or a fork with copied history.
+export function turnEntries(p, w, t, deferred, instructions, version) {
+  const mode = !t ? 'message' : t.planOnly ? 'plan' : t.continuation ? 'continuation' : 'assignment'
+  const current = {
+    attempt: w.run.key,
+    worker: w.id,
+    task: t?.id ?? null,
+    mission: t?.mission ?? null,
+    step: t?.step ?? null,
+    mode,
+    lead: !!w.lead,
+    delegate: mayDelegate(w, t),
+    checkout: w.cwd ? 'isolated' : 'shared',
+    goal: {
+      revision: w.goal?.revision ?? 0,
+      state: workerGoalContext(w) ? 'active' : w.goal ? 'cleared' : 'none',
+    },
   }
+  return activeEntries(
+    current,
+    contextEntries(instructions, 'application', 'relay', version),
+    deferredEntries(p, deferred, version),
+    evidenceEntries(t?.evidence, version),
+  )
 }

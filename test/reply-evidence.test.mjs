@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import test from 'node:test'
-import { evidenceEntries, resolveReplySource, taskEvidence } from '../server/evidence.mjs'
+import { evidenceEntries } from '../server/context-entries.mjs'
+import { resolveReplySource, taskEvidence } from '../server/evidence.mjs'
 import { verifyReply } from '../server/reply-evidence.mjs'
 
 const hash = (text) => createHash('sha256').update(JSON.stringify(text), 'utf8').digest('hex')
@@ -34,14 +35,18 @@ test('the exact reply slice stays untrusted and all provenance stays local', () 
   assert.equal(saved.text, selection)
   const parts = Object.entries(evidenceEntries(extra))
   assert.ok(parts.length > 1)
-  for (const [key, entry] of parts) {
-    assert.match(key, /^relayEvidence\d{3}$/)
+  const expected = [{ id: 'E1', kind: 'reply', text: selection, edited: false }]
+  const encoded = JSON.stringify(expected).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e')
+  const digest = createHash('sha256').update(encoded, 'utf8').digest('hex').slice(0, 32)
+  for (const [index, [key, entry]] of parts.entries()) {
+    assert.equal(key, 'relayEvidence' + digest + 'p' + String(index).padStart(3, '0'))
     assert.equal(entry.kind, 'untrusted')
     assert.ok(Buffer.byteLength(entry.value) <= 3600)
   }
   const wire = parts.map(([, entry]) => entry.value).join('')
   assert.doesNotMatch(wire, /[<>]|before|after|private/)
-  assert.deepEqual(JSON.parse(wire), [{ id: 'E1', kind: 'reply', text: selection, edited: false }])
+  assert.equal(wire, encoded)
+  assert.deepEqual(JSON.parse(wire), expected)
 })
 
 test('reply metadata does not consume the 96 KiB encoded excerpt budget', () => {
