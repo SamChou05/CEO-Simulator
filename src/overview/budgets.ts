@@ -16,6 +16,25 @@ function counter(label: Counter['label'], used: number, cap?: number): Counter[]
   return used >= cap || nearLimit(used, cap) ? [{ label, used, cap }] : []
 }
 
+function capacityWaits(projects: Source[]) {
+  const workspace = new Set<string>()
+  let waiting = 0
+  for (const p of projects) {
+    if (p.demo) continue
+    // The server selects ready workers. Task and delivery waits can share a worker.
+    for (const wait of p.usage?.waits ?? []) {
+      if (wait.kind !== 'capacity') continue
+      if ('workspace' in wait && wait.workspace === true) workspace.add(JSON.stringify([p.id, wait.worker]))
+      else waiting++
+    }
+  }
+  return { waiting, workspaceWaiting: workspace.size }
+}
+
+export function workspaceWaiting(projects: Project[]): number {
+  return capacityWaits(projects).workspaceWaiting
+}
+
 // A mission can still have work after its last stage closes, including a
 // delegated assignment or a peer delivery charged to the original task.
 function missionOwners(p: Source) {
@@ -60,7 +79,6 @@ function projectBudget(p: Source) {
     }
   }
   const waits = usage?.waits ?? []
-  const waiting = waits.filter((w) => w.kind === 'capacity').length
   // Usage groups current waits by allowance, even if several owners are
   // waiting. Work roots and synthetic issues only suppress advisories.
   const groups = new Map<string, UsageSnapshot['waits']>()
@@ -136,7 +154,7 @@ function projectBudget(p: Source) {
     }
   }
   rows.sort((a, b) => Number(b.atLimit) - Number(a.atLimit))
-  return { project: p, active, limit, connecting, unreserved, waiting, holds, rows }
+  return { project: p, active, limit, connecting, unreserved, ...capacityWaits([p]), holds, rows }
 }
 
 export function budgetOverview(projects: Project[]) {

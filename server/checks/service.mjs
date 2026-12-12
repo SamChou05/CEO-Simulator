@@ -138,7 +138,7 @@ export class TaskChecks {
       })
       .finally(() => {
         this.jobs.delete(cwd)
-        if (!this.closing) for (const project of this.coordinator.projects) this.coordinator.pump(project)
+        if (!this.closing) this.coordinator.pumpAll()
       })
     return row.id
   }

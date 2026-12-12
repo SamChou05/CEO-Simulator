@@ -1,0 +1,73 @@
+// An installed Codex app-server, three disposable repositories and a local
+// model endpoint. No user workspace, credentials or real model calls.
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { join } from 'node:path'
+import test from 'node:test'
+import { Coordinator } from '../server/coordinator.mjs'
+import { Store, id } from '../server/store.mjs'
+import { isolated, until } from './helpers/codex-loopback.mjs'
+
+test(
+  'ten threads in three repositories share capacity and resume once per assignment',
+  { timeout: 30000 },
+  async (t) => {
+    const first = Promise.withResolvers()
+    const second = Promise.withResolvers()
+    const { c, root, requests } = await isolated(t, async (_, n) => {
+      if (n === 1) await first.promise
+      if (n === 2) await second.promise
+      return 'Complete ' + n
+    })
+    const db = new Store(':memory:')
+    t.after(() => db.close())
+    const relay = new Coordinator(db, c)
+    const act = (type, data) => relay.action({ type, key: id(), ...data })
+    const assignments = []
+    for (const [name, count] of [
+      ['API', 4],
+      ['Web', 3],
+      ['QA', 3],
+    ]) {
+      const cwd = join(root, name)
+      execFileSync('git', ['init', '--quiet', '-b', 'main', cwd])
+      const project = await act('open', { cwd })
+      for (let i = 1; i <= count; i++) {
+        const worker = await act('worker', { project, role: 'Engineer', name: name + i })
+        assignments.push({ project, worker, title: 'Assignment ' + name + i })
+      }
+    }
+    const live = () => relay.projects.filter((p) => !p.demo)
+    const ready = () => relay.snapshot().projects.flatMap((p) => p.usage.waits.filter((w) => w.workspace))
+    const tasks = () => live().flatMap((p) => p.tasks)
+    const cap = (limit, expectedRevision) => act('workspaceCapacity', { limit, expectedRevision })
+    try {
+      await cap(1, 0)
+      for (const a of assignments) await act('task', a)
+      await until(() => requests.length === 1, 'first reserved turn')
+      assert.equal(ready().length, 9)
+      assert.match(JSON.stringify(requests[0].input), /Assignment API1/)
+      await cap(2, 1)
+      await until(() => requests.length === 2, 'second repository')
+      assert.match(JSON.stringify(requests[1].input), /Assignment Web1/)
+      assert.equal(ready().length, 8)
+      await cap(1, 2)
+      first.resolve()
+      await until(() => tasks().some((t) => t.status === 'completed'), 'first completion')
+      assert.equal(relay.snapshot().workspaceCapacity.occupied, 1)
+      assert.equal(ready().length, 8)
+      second.resolve()
+      for (let n = 2; n <= assignments.length; n++)
+        await until(() => tasks().filter((t) => t.status === 'completed').length >= n, 'completion ' + n)
+    } finally {
+      first.resolve()
+      second.resolve()
+    }
+    assert.equal(requests.length, 10)
+    assert.match(JSON.stringify(requests[2].input), /Assignment QA1/)
+    assert.equal(new Set(live().flatMap((p) => p.workers.map((w) => w.codex))).size, 10)
+    assert.ok(tasks().every((t) => t.attempts.length === 1 && t.attempts[0].turn))
+    assert.equal(ready().length, 0)
+    assert.equal(relay.snapshot().workspaceCapacity.occupied, 0)
+  },
+)

@@ -26,6 +26,7 @@ type Root = { root: string; task?: string; message?: string; turns: number; peer
 type Wait = Pick<Root, 'root' | 'task' | 'message'> & {
   worker: string
   kind: 'capacity' | 'turns' | 'peer' | 'mission'
+  workspace?: boolean
   mission?: string
   workRoot?: string
   turnLimit?: number
@@ -270,6 +271,13 @@ export default function Usage({ p, act, open, close, snapshot, panel }: DetailPr
               </p>
             ) : (
               <p>Turns include unconfirmed start requests. Steering adds no turns.</p>
+            )}
+            {!p.demo && !!snapshot?.workspaceCapacity?.limit && (
+              <p>
+                <strong>Workspace turns</strong> · {snapshot.workspaceCapacity.occupied} /{' '}
+                {snapshot.workspaceCapacity.limit} slots in use across all projects. Edit this limit in
+                Overview.
+              </p>
             )}
             <MissionBudgets missions={usage.missions} open={open} />
             <Waits p={p} open={open} usage={usage} act={act} rows={rows} target={target} />

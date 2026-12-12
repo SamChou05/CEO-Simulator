@@ -23,14 +23,16 @@ import { downstreamLabel } from '../attention/decisions.mjs'
 import { visitTime } from '../attention/signals.mjs'
 import { by, elapsed } from '../model'
 import { ProjectRecap } from '../recap/ProjectRecap'
-import type { Project } from '../types'
+import type { Action, Project, WorkspaceCapacity } from '../types'
 import { assignments, capacity, decisionRows, missionProgress, reviewActivity, type Row } from './summary.mjs'
 import { workSignals } from './waits.mjs'
 import { ResultHandoffs } from './ResultHandoffs'
 import { TurnBudgets } from './TurnBudgets'
+import { WorkspaceTurns } from './WorkspaceTurns'
+import { workspaceWaiting } from './budgets'
 import './overview.css'
 
-type Props = { projects: Project[]; go: Go; nav: Nav }
+type Props = { projects: Project[]; go: Go; nav: Nav; capacity?: WorkspaceCapacity; act?: Action }
 
 function Signal({ row, go, local }: { row: Row; go: Go; local?: boolean }) {
   const { project, worker, title, label, panel, at, detail, secondary, impact } = row
@@ -174,7 +176,7 @@ function ProjectSummary({ p, go, nav, signals }: Omit<Props, 'projects'> & { p: 
           <button
             aria-label={'Usage & limits for ' + p.name + ', ' + turns}
             onClick={() => go({ kind: 'usage' }, p)}
-            title={limit === 0 ? 'No concurrency limit' : 'Usage & limits'}
+            title={limit === 0 ? 'No project concurrency limit' : 'Usage & limits'}
             data-full={!!limit && active >= limit}
           >
             <Gauge size={15} /> {turns}
@@ -280,7 +282,7 @@ function Activity({ projects, go, storageKey }: Pick<Props, 'projects' | 'go'> &
   )
 }
 
-export function Overview({ projects, go, nav }: Props) {
+export function Overview({ projects, go, nav, capacity, act }: Props) {
   const real = projects.filter((p) => !p.demo)
   const visible = real.length ? real : projects
   const demo = !!visible[0]?.demo
@@ -307,6 +309,9 @@ export function Overview({ projects, go, nav }: Props) {
         </div>
       )}
       <ResultHandoffs projects={visible} go={go} priorities={[...decisions, ...alerts]} />
+      {capacity && real.length > 0 && (
+        <WorkspaceTurns capacity={capacity} waiting={workspaceWaiting(real)} act={act} />
+      )}
       <TurnBudgets projects={real} go={go} />
       <section aria-label="Projects">
         <div className="ov-heading">

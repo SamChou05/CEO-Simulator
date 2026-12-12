@@ -208,6 +208,17 @@ test('Overview opens the right Usage panel by keyboard without quota reads or du
   assert.equal(await hold(/Review hold for Harbor Docs/).count(), 0)
   assert.match(await hold(/Open Usage for Harbor Docs/).innerText(), /1 waiting for capacity/)
   assert.match(await toggle.innerText(), /1 hold · 1 at limit · 2 near limit/)
+  const slots = hold(/Open Usage for Harbor Docs/)
+  harbor.usage.limits.concurrent = 2
+  harbor.usage.waits[0].reason = 'Waiting for a turn to finish connecting.'
+  await show(portfolio)
+  assert.match(await slots.innerText(), /1 waiting for a connection/)
+  harbor.usage.waits[0].workspace = true
+  harbor.usage.waits[0].reason = 'Waiting for a workspace turn slot.'
+  await show(portfolio)
+  assert.match(await slots.innerText(), /1 waiting for a workspace slot/)
+  assert.doesNotMatch(await slots.innerText(), /waiting for a connection|waiting for capacity/)
+  assert.ok(await fits())
   assert.deepEqual(await calls(), [])
   assert.deepEqual(errors, [])
 })

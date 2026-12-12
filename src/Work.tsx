@@ -43,7 +43,7 @@ import { proposalSearch } from './proposalSearch'
 import { decisionRecord } from './work/decisionRecord'
 import { matchWorkerGoal, WorkerGoalMatch } from './WorkerGoalMatch'
 import { blocksWorker, currentTask, label, elapsed, status, statuses, priorityIssue } from './model'
-import type { Panel, Project, Log, Worker } from './types'
+import type { Action, Panel, Project, Log, Worker, WorkspaceCapacity } from './types'
 import './office/thread-list.css'
 export type Page = 'office' | 'inbox' | 'messages' | 'tasks' | 'overview' | 'activity' | 'list'
 export const titles = {
@@ -519,6 +519,8 @@ function rosterFilter(
 }
 
 export function Work({
+  capacity,
+  act,
   due = [],
   ui,
   scope,
@@ -530,6 +532,8 @@ export function Work({
   nav,
   history,
 }: {
+  capacity?: WorkspaceCapacity
+  act?: Action
   ui: WorkspacePrefs
   scope?: MissionScope
   requested?: ViewFilters & { page: Page }
@@ -753,7 +757,7 @@ export function Work({
     <section className="work">
       <div className="work-inner">
         {page === 'overview' ? (
-          <Overview projects={projects} go={go} nav={nav} />
+          <Overview projects={projects} go={go} nav={nav} capacity={capacity} act={act} />
         ) : (
           <>
             {page === 'inbox' && (

@@ -55,26 +55,28 @@ export function StageForecast({
   )
   const owners = new Map(info.owners.map((owner) => [owner.worker.id, owner]))
   const { rows, possible, free, ahead, restored } = forecast
+  const workspace = info.workspace !== undefined
+  const uncapped = !n && info.workspace !== null && !info.workspace?.limit
+  const availability = uncapped
+    ? 'no slot cap'
+    : free === undefined
+      ? 'free slots unknown'
+      : free + (free === 1 ? ' free slot' : ' free slots')
   const status = !input
-    ? 'Preview only. Enter 0 for no cap.'
-    : !valid
-      ? 'Use a whole number of 0 or more.'
-      : 'Preview only · ' +
-        (!n
-          ? 'no slot cap'
-          : free === undefined
-            ? 'free slots unknown'
-            : free + (free === 1 ? ' free slot' : ' free slots'))
+    ? 'Preview only. Enter 0 for no ' + (workspace ? 'project cap.' : 'cap.')
+    : valid
+      ? 'Preview only · ' + availability
+      : 'Use a whole number of 0 or more.'
   return (
     <section className="ms-forecast" aria-label="First turn estimate">
       <div className="ms-forecast-controls">
         <h3>What if?</h3>
         <label>
-          Concurrency
+          {workspace ? 'Project cap' : 'Concurrency'}
           <input
             ref={field}
             type="text"
-            aria-label="Try a concurrent turn cap"
+            aria-label={workspace ? 'Try a concurrent turn cap (project cap)' : 'Try a concurrent turn cap'}
             inputMode="numeric"
             placeholder={info.limit === 0 ? 'No cap' : String(info.limit ?? '?')}
             value={input}
@@ -155,10 +157,11 @@ export function StageForecast({
         )}
         <p className="ms-muted">
           Estimate in worker order.{' '}
+          {info.workspace?.limit ? 'Projects rotate. No workspace slot is reserved by this estimate. ' : ''}
           {restored > 0 &&
             (restored === 1
-              ? 'One connecting agent would reserve a slot. '
-              : restored + ' connecting agents would reserve slots. ')}
+              ? 'One connecting agent would reserve a ' + (workspace ? 'project slot. ' : 'slot. ')
+              : restored + ' connecting agents would reserve ' + (workspace ? 'project slots. ' : 'slots. '))}
           {ahead > 0 &&
             'Assumes ' + ahead + ' existing ' + (ahead === 1 ? 'queue uses a slot. ' : 'queues use slots. ')}
           {turnLimit === undefined

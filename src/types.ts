@@ -263,7 +263,14 @@ export type Project = {
   isolated?: boolean
   defaultReview?: boolean
 }
+export type WorkspaceCapacity = {
+  limit: number
+  revision: number
+  occupied: number
+  connecting: number
+}
 export type Snapshot = {
+  workspaceCapacity?: WorkspaceCapacity
   online: boolean
   signedIn?: boolean
   error?: string

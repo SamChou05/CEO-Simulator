@@ -40,6 +40,10 @@ export class Store {
       CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS history(sequence INTEGER PRIMARY KEY, project TEXT, event TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS history_by_project ON history(project,sequence);
+      CREATE TABLE IF NOT EXISTS workspace_capacity(
+        revision INTEGER PRIMARY KEY, request TEXT UNIQUE NOT NULL,
+        slots INTEGER NOT NULL CHECK(slots BETWEEN 0 AND 50), updated INTEGER NOT NULL
+      );
     `)
   }
   close() {
@@ -57,6 +61,17 @@ export class Store {
       .prepare('SELECT event FROM history WHERE project = ? ORDER BY sequence DESC')
       .all(p.id)
       .map((row) => JSON.parse(row.event))
+  }
+  // One SQLite statement commits the limit, history and retry receipt together.
+  capacity(key) {
+    const sql = 'SELECT revision, slots AS "limit" FROM workspace_capacity'
+    if (key !== undefined) return this.db.prepare(sql + ' WHERE request = ?').get(key)
+    return this.db.prepare(sql + ' ORDER BY revision DESC LIMIT 1').get()
+  }
+  saveCapacity(key, revision, limit) {
+    this.db
+      .prepare('INSERT INTO workspace_capacity(revision,request,slots,updated) VALUES(?,?,?,?)')
+      .run(revision, key, limit, Date.now())
   }
   save(p, events = [], reset = false) {
     this.db.exec('BEGIN IMMEDIATE')

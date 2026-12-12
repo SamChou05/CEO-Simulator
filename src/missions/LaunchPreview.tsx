@@ -32,7 +32,17 @@ const connection = {
   unknown: 'Codex connection unknown. Live tasks can use credits.',
 }
 
-function slots({ free, limit }: Capacity) {
+function slots({ free, limit, workspace }: Capacity) {
+  if (workspace === null) return 'Workspace slots unknown'
+  const projectFree = limit === 0 ? Infinity : (free ?? 0)
+  if (workspace?.free !== undefined && workspace.free <= projectFree)
+    return (
+      workspace.free +
+      ' of ' +
+      workspace.limit +
+      ' workspace ' +
+      (workspace.limit === 1 ? 'slot free' : 'slots free')
+    )
   if (limit === 0) return 'No project slot cap'
   if (free === undefined) return 'Free slots unknown'
   return free + ' of ' + limit + (limit === 1 ? ' slot free' : ' slots free')
@@ -60,7 +70,9 @@ function Owners({
           </button>
           {worker.lead && ' · Team lead'}
           {busy && ' · Busy'}
-          {worker.run && slot === false && ' · No slot held now'}
+          {worker.run &&
+            slot === false &&
+            (info.workspace ? ' · Workspace slot only' : ' · No slot held now')}
           {!!queued && ' · ' + queued + ' queued'}
           {ids.length > 1 && ' · One at a time'}
           {worker.queuePaused && (
@@ -259,8 +271,26 @@ export default function LaunchPreview({
             <h3>Project capacity</h3>
             <p>
               {info.active === undefined ? 'Active turns unknown' : info.active + ' active'} ·{' '}
-              {info.limit === 0 ? 'No slot cap' : 'Slot cap ' + cap(info.limit)}
+              {info.limit === 0 ? 'No project slot cap' : 'Slot cap ' + cap(info.limit)}
             </p>
+            {info.workspace !== undefined && (
+              <p>
+                {info.workspace ? (
+                  <>
+                    Workspace · {info.workspace.occupied} occupied ({info.workspace.connecting} connecting)
+                    {' · '}
+                    {info.workspace.limit ? 'Cap ' + info.workspace.limit : 'No workspace cap'}
+                    {!!info.workspace.limit &&
+                      info.workspace.occupied > info.workspace.limit &&
+                      '. Submitted turns keep their slots.'}
+                  </>
+                ) : (
+                  'Workspace capacity unknown'
+                )}
+                <br />
+                Change the workspace limit in Overview.
+              </p>
+            )}
             <p>
               Limits per root task
               <br />

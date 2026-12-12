@@ -49,7 +49,7 @@ export function runCharge(p, run) {
 }
 
 export const workerKey = (w) => 'worker:' + w.id
-const pendingStart = (p, w) =>
+export const pendingStart = (p, w) =>
   !!w.run?.key && !w.run.turn && p.usage?.workers[workerKey(w)]?.key !== w.run.key
 
 export function activeWorker(p, w) {

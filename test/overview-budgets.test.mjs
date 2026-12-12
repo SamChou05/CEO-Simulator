@@ -10,7 +10,7 @@ const { outputFiles } = await build({
   bundle: true,
   write: false,
 })
-const { budgetOverview } = await import(
+const { budgetOverview, workspaceWaiting } = await import(
   'data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64')
 )
 
@@ -33,6 +33,27 @@ function project() {
 }
 const snapshot = (p) => ({ ...p, usage: usageSnapshot(p) })
 const overview = (p) => budgetOverview([snapshot(p)])[0]
+
+test('workspace waits count ready workers once per real project, separately from local waits', () => {
+  const live = snapshot(project())
+  const wait = {
+    kind: 'capacity',
+    workspace: true,
+    worker: 'Ada',
+    reason: 'Waiting for a workspace turn slot.',
+  }
+  live.usage.waits = [
+    { ...wait, root: 'task:docs', task: 'docs' },
+    { ...wait, root: 'message:ping', message: 'ping' },
+    { kind: 'capacity', worker: 'Ben', root: 'task:tests', task: 'tests' },
+  ]
+  const [row] = budgetOverview([live])
+  assert.deepEqual([row.workspaceWaiting, row.waiting, row.holds.length], [1, 1, 0])
+  const other = { ...live, id: 'api', paused: true, workers: [] }
+  const demo = { ...live, id: 'demo', demo: true }
+  assert.equal(workspaceWaiting([live, live, other, demo, { id: 'empty' }]), 2)
+  assert.equal(workspaceWaiting([demo]), 0)
+})
 
 test('reservations, capacity and charged starts follow the server even across pauses', () => {
   const p = project()

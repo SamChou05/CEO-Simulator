@@ -1,0 +1,83 @@
+.ov-capacity {
+  color: var(--secondary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.ov-cap-summary {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 5px 14px;
+  padding: 8px var(--ov-gap);
+  min-height: 46px;
+}
+.ov .ov-cap-summary h2,
+.ov-cap-controls,
+.ov-cap-controls label,
+.ov-capacity [role='alert'] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ov .ov-cap-summary h2 {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 610;
+}
+.ov-cap-summary svg {
+  color: var(--active);
+}
+.ov-cap-summary [data-waiting] {
+  white-space: nowrap;
+}
+.ov-cap-summary [data-waiting='true'],
+.ov-capacity [data-invalid='true'],
+.ov-capacity [role='alert'] {
+  color: var(--ov-amber);
+  font-weight: 550;
+}
+.ov-capacity form {
+  padding: 12px var(--ov-gap);
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: 5px;
+}
+.ov-cap-controls,
+.ov-capacity [role='alert'] {
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+.ov-capacity [role='alert'] .link {
+  min-height: 32px;
+  padding-inline: 4px;
+}
+.ov-cap-controls label {
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--ink);
+}
+.ov-cap-controls input {
+  width: 65px;
+  text-align: center;
+}
+.ov-cap-controls .btn {
+  margin-left: auto;
+}
+@container overview (max-width: 560px) {
+  .ov-cap-summary {
+    grid-template-columns: 1fr auto;
+  }
+  .ov-cap-summary p {
+    grid-column: 1 / -1;
+  }
+  .ov-cap-summary .btn {
+    grid-area: 1 / 2;
+  }
+  .ov-cap-controls label {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .ov-cap-controls input {
+    font-size: 16px;
+  }
+}

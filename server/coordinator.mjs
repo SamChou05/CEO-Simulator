@@ -106,6 +106,7 @@ import { TaskChecks } from './checks/service.mjs'
 import { checkPending, recoverChecks } from './checks/requirements.mjs'
 import { createReaders, presentProject } from './workspace-tools.mjs'
 import { commitBudget, isBudgetAction } from './usage/settings.mjs'
+import { WorkspaceCapacity } from './usage/workspace.mjs'
 import {
   canStartTurn,
   hasUsageLimits,
@@ -163,6 +164,7 @@ export class Coordinator {
     { worktreeRoot, observeCheckout = observe, terminalBusy, prepareWorktree = createWorktree } = {},
   ) {
     this.store = store
+    this.capacity = new WorkspaceCapacity(store)
     this.client = client
     this.checks = new TaskChecks(this, { terminalBusy })
     this.readers = createReaders(client)
@@ -210,7 +212,7 @@ export class Coordinator {
       this.connectionError = ''
       for (const p of this.projects) this.runtimeWrites.retry(p)
       this.changed()
-      this.projects.forEach((p) => this.pump(p))
+      this.pumpAll()
     })
     client.on('offline', (reason) => {
       this.connectionError = reason
@@ -251,7 +253,9 @@ export class Coordinator {
   }
   snapshot() {
     const catalog = this.modelCatalog()
+    const workspaceCapacity = this.capacity.snapshot(this.projects)
     return {
+      workspaceCapacity,
       online: this.client.online,
       signedIn: this.client.signedIn,
       error: this.connectionError,
@@ -265,6 +269,7 @@ export class Coordinator {
               (p.demo || (this.client.online && this.client.signedIn)) &&
               !this.archiving.has(w) &&
               !this.checks.busy(checkout(p, w)),
+            workspaceCapacity,
           ),
           catalog,
         ),
@@ -395,7 +400,10 @@ export class Coordinator {
     p.issues.unshift(i)
     this.escalateUnanswered(p, w, r)
     this.activity(p, w.id, 'issue', i.title, i.id, review.reason)
-    if ((releasedDelegation || r.checking || hasUsageLimits(p)) && this.client.online)
+    if (
+      (releasedDelegation || r.checking || hasUsageLimits(p) || this.capacity.settings.limit) &&
+      this.client.online
+    )
       queueMicrotask(() => this.pump(p))
   }
   repairReplies(p, candidates) {
@@ -608,9 +616,19 @@ export class Coordinator {
       this.save(p)
     }
   }
+  pumpAll(includeDemo = true) {
+    if (this.capacity.settings.limit) this.capacity.pump(this)
+    for (const project of this.projects) {
+      if (project.demo ? includeDemo : !this.capacity.settings.limit) this.pump(project)
+    }
+  }
   pump(p) {
+    if (!p.demo && this.capacity.settings.limit) return this.capacity.pump(this)
+    this.pumpProject(p)
+  }
+  pumpProject(p, reserve, workers = p.workers) {
     if (p.paused) return
-    for (const w of p.workers) {
+    for (const w of workers) {
       if (this.runtimeWrites.hold(p)) return
       if (
         w.queuePaused ||
@@ -668,7 +686,7 @@ export class Coordinator {
         this.log(p, w.id, 'task', 'Started “' + short(t.title) + '”', t.id)
         continue
       }
-      this.start(p, w, t, delivery)
+      if (!reserve || reserve(w)) this.start(p, w, t, delivery)
     }
   }
   context(p, w, t, deferred = []) {
@@ -731,7 +749,8 @@ export class Coordinator {
         blocked() ||
         (t?.decisionRefs?.length && decisionWaitReason(p, t)) ||
         delegatedWait(p, w, t) ||
-        !canStartTurn(p, w)
+        !canStartTurn(p, w) ||
+        !this.capacity.canSubmit(this.projects)
       )
         return this.deferStart(p, w, t, messages)
       if (r.checking) {
@@ -1726,6 +1745,7 @@ export class Coordinator {
   }
   async action(a) {
     const key = required(a.key, 'Request key')
+    if (a.type === 'workspaceCapacity') return this.capacity.set(this, key, a)
     if (a.type === 'sendResult') return sendResult(this, a)
     if (a.type === 'open') {
       const spec = repository(a.cwd)
@@ -1743,7 +1763,7 @@ export class Coordinator {
     if (a.type === 'reconnect') {
       if (this.client.online) await this.client.refreshAccount()
       else await this.client.connect()
-      this.projects.forEach((p) => this.pump(p))
+      this.pumpAll()
       this.changed()
       return
     }

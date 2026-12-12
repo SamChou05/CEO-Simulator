@@ -19,14 +19,17 @@ function amount({ label, used, cap }: Counter) {
   return used.toLocaleString() + ' / ' + cap.toLocaleString() + ' ' + label
 }
 
-function occupancy({ project, active, limit, connecting, unreserved, waiting, holds }: Entry) {
+function occupancy(entry: Entry) {
+  const { project, active, limit, connecting, unreserved, waiting, workspaceWaiting, holds } = entry
   const use =
     active === undefined
       ? 'Slot use unknown'
       : limit
         ? active + ' / ' + limit + ' slots in use'
-        : active + (active === 1 ? ' slot in use' : ' slots in use') + (limit === 0 ? ' · No slot cap' : '')
-  // When slots remain, a capacity wait is for a shared allowance
+        : active +
+          (active === 1 ? ' slot in use' : ' slots in use') +
+          (limit === 0 ? ' · No project slot cap' : '')
+  // When project slots remain, a local wait is for a shared allowance
   // temporarily reserved by another connecting turn.
   const hasRoom = limit === 0 || (active !== undefined && limit !== undefined && active < limit)
   return [
@@ -36,6 +39,7 @@ function occupancy({ project, active, limit, connecting, unreserved, waiting, ho
     unreserved &&
       unreserved + (unreserved === 1 ? ' connection without a slot' : ' connections without a slot'),
     waiting && waiting + (hasRoom ? ' waiting for a connection' : ' waiting for capacity'),
+    workspaceWaiting && workspaceWaiting + ' waiting for a workspace slot',
     project.paused && 'Queue paused',
   ]
     .filter(Boolean)

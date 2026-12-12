@@ -287,6 +287,14 @@ test('advisory launch preview in an isolated planner', async (t) => {
       p.workers[2].queuePaused = false
       await refresh(p, online)
       await row(2).getByText('All slots in use').waitFor()
+      await row(2).getByRole('button', { name: 'Usage & limits' }).waitFor()
+      p.usage.waits[0].workspace = true
+      p.usage.waits[0].reason = 'Waiting for a workspace turn slot.'
+      await refresh(p, online)
+      await row(2)
+        .getByText(/Waiting for a workspace turn slot.*Overview/)
+        .waitFor()
+      assert.equal(await row(2).getByRole('button', { name: 'Usage & limits' }).count(), 0)
       assert.deepEqual(await page.evaluate(() => window.sent), [])
     },
   )

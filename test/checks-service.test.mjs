@@ -61,7 +61,7 @@ function fixture(t, { ignored = false } = {}) {
     log(_project, ...event) {
       events.push(event)
     },
-    pump() {},
+    pumpAll() {},
   }
   let terminal = false
   const checks = new TaskChecks(coordinator, { terminalBusy: () => terminal })

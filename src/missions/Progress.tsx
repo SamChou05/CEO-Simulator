@@ -15,7 +15,7 @@ import type { Mission } from './plan'
 type Summary = ReturnType<typeof missionStalls>
 type Link = { label: string; panel: Panel }
 type Row = Stage & { links: Link[]; priority: number; number: number }
-type UsageWait = { task?: string; worker: string; kind: string; reason: string }
+type UsageWait = { workspace?: boolean; task?: string; worker: string; kind: string; reason: string }
 
 function pausedQueue({ id, name }: Worker): Link {
   return { label: 'Queue paused · Open ' + name + ' to resume', panel: { kind: 'thread', id } }
@@ -90,6 +90,8 @@ function describe(
     status === 'queued' &&
     Array.isArray(waits) &&
     waits.find((wait) => wait.kind === 'capacity' && wait.task === id && wait.worker === worker)
+  if (held && held.workspace && !p.demo)
+    return { priority: 1, hint: held.reason + ' Manage the workspace limit in Overview.', links: [] }
   if (held)
     return {
       priority: 1,
