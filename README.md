@@ -2,6 +2,8 @@
 
 Relay is a local workspace for a solo developer managing Codex threads across Git repositories. Each agent represents a persistent conversation. Assign work, open a thread from the office or list, and use one inbox for decisions across projects.
 
+For proposed features and the next end-to-end trial, see the [Relay roadmap](ROADMAP.md).
+
 ## Start
 
 Use Node 22.13 or newer, Git, and a signed-in Codex CLI on your path.
