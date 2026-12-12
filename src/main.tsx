@@ -104,10 +104,16 @@ const localReads = new Set([
   'reviewRecovery',
   'searchFiles',
 ])
-type Frame = Panel & { project: string; frameId: string }
+type Frame = Panel & { project: string; frameId: string; eventText?: string }
 // Frames retain their identity when the stack evicts its oldest entry.
 // A hidden tool must not restart a read simply because its index changed.
-const frame = (panel: Panel, project: string): Frame => ({ ...panel, project, frameId: crypto.randomUUID() })
+const frame = (panel: Panel, project: Project): Frame => ({
+  ...panel,
+  project: project.id,
+  frameId: crypto.randomUUID(),
+  // Keep only the open event when a newer snapshot rolls it out of the window.
+  ...(panel.kind === 'event' && { eventText: project.events.find((row) => row.id === panel.id)?.text }),
+})
 async function request(type: string, project: string, data: Record<string, unknown> = {}) {
   const response = await fetch('/api/action', {
     method: 'POST',
@@ -269,14 +275,17 @@ function App() {
   }, [openIssues.length, p?.name])
   useDesktopNotifications(s, (project, issue) => jump(project, { kind: 'issue', id: issue.id }))
   useEffect(() => {
-    if (!s || !['activity', 'overview'].includes(page)) return
+    // Overview only displays recent events already in the snapshot.
+    if (!s || page !== 'activity') return
     let ignore = false
     for (const a of all)
       request('history', a.id)
         .then((events) => {
           if (!ignore) setHistory((x) => ({ ...x, [a.id]: events }))
         })
-        .catch((e) => notify(e.message))
+        .catch((e) => {
+          if (!ignore) notify(e.message)
+        })
     return () => {
       ignore = true
     }
@@ -372,13 +381,13 @@ function App() {
       scope
     )
       panel = { ...panel, id: scope.mission.id }
-    setPanels([frame(panel, project.id)])
+    setPanels([frame(panel, project)])
     setFeedOverlay(false)
     if (window.innerWidth < 1010) setSidebar(false)
   }
   const open = (panel: Panel) => {
     if (panel.kind === 'desk') return go(panel, contextual)
-    const next = frame(panel, contextual.id)
+    const next = frame(panel, contextual)
     setPanels((stack) => {
       const top = stack.at(-1)
       const sent = current?.kind === 'message' && !current.id && panel.kind === 'message' && panel.id
@@ -692,10 +701,10 @@ function App() {
                       <X size={18} />
                     </button>
                   </h2>
-                  {
-                    [...contextual.events, ...(history[contextual.id] || [])].find((e) => e.id === panel.id)
-                      ?.text
-                  }
+                  {contextual.events.find((e) => e.id === panel.id)?.text ??
+                    panel.eventText ??
+                    history[contextual.id]?.find((e) => e.id === panel.id)?.text ??
+                    'This activity is no longer available.'}
                 </div>
               ) : (
                 <Details {...detail} close={panel.onWorkerCreated ? back : dismiss} />

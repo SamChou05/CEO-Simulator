@@ -31,6 +31,7 @@ test('Overview returns to the last project view even with the sidebar hidden', a
   const bundle = await workspaceBundle({ fonts: true, production: true })
   const page = await browser.newPage({ offline: true, hasTouch: true })
   const errors = []
+  const historyReads = []
   page.on('pageerror', (error) => errors.push(error.message))
   page.setDefaultTimeout(4000)
   const south = project('south', 'South')
@@ -45,8 +46,17 @@ test('Overview returns to the last project view even with the sidebar hidden', a
         body: '<!doctype html><meta name="viewport" content="width=device-width"><body style="margin:0"><div id="root"></div>',
       })
     if (path === 'relay.svg') return route.fulfill({ status: 204 })
-    if (path === 'api/action' && request.postDataJSON().type === 'history')
-      return route.fulfill({ json: { result: [] } })
+    if (path === 'api/action' && request.postDataJSON().type === 'history') {
+      const { project } = request.postDataJSON()
+      historyReads.push(project)
+      return route.fulfill({
+        json: {
+          result: [
+            { id: 'archived', kind: 'warning', text: 'Archive for ' + project, at: Date.now() - 5000 },
+          ],
+        },
+      })
+    }
     errors.push(request.url())
     return route.abort()
   })
@@ -88,6 +98,28 @@ test('Overview returns to the last project view even with the sidebar hidden', a
   await publish([south, north])
   await at(north, 'Map')
   await overview()
+  // Three busy projects can have years of history. Opening Overview should use
+  // only the snapshot, even when a selected event falls out of that window.
+  const third = project('third', 'Third')
+  const warning = { id: 'shared', kind: 'warning', text: 'Review South changes', at: Date.now() }
+  await publish([third, north, { ...south, events: [warning] }])
+  await page.getByText(warning.text, { exact: true }).click()
+  const activity = page.getByRole('button', { name: 'Close activity', exact: true })
+  await activity.waitFor()
+  await publish([third, { ...north, events: [{ ...warning, text: 'Other project' }] }, south])
+  await page.getByText('Other project', { exact: true }).waitFor()
+  assert.match(await page.locator('.utility').innerText(), /Review South changes/)
+  await activity.click()
+  assert.deepEqual(historyReads, [])
+  await page.getByTitle('Show sidebar').click()
+  await button('Activity').click()
+  for (const p of [north, south, third])
+    await page.getByText('Archive for ' + p.id, { exact: true }).waitFor()
+  assert.deepEqual(historyReads.slice().sort(), ['north', 'south', 'third'])
+  await button('Overview').click()
+  await page.locator('.ov').waitFor()
+  if (await page.getByTitle('Hide sidebar').isVisible()) await page.getByTitle('Hide sidebar').click()
+  await publish([south, north])
   await button('Project brief for South').click()
   await button('Close').click()
   assert.equal(await page.evaluate(() => localStorage.getItem('relay:project')), south.id)
@@ -164,5 +196,6 @@ test('Overview returns to the last project view even with the sidebar hidden', a
   }
   await target.tap()
   await at(long, 'Office')
+  assert.equal(historyReads.length, 3)
   assert.deepEqual(errors, [])
 })
