@@ -8,10 +8,12 @@ export function RecoveryOption({
   task,
   message,
   onHold,
+  held,
 }: {
   task?: Task
   message?: Message
   onHold?: (hold: boolean) => void
+  held?: boolean
 }) {
   const { p, act, panel } = usePanel()
   if (p.demo) return null
@@ -24,7 +26,8 @@ export function RecoveryOption({
     return message && !i.task && i.message === message.id && i.worker === message.to
   })
   const stop = review?.stop
-  const unavailable = stop?.active ? <PreviousActivity unavailable /> : null
+  const direct = panel.kind === 'task'
+  const unavailable = stop?.active ? <PreviousActivity unavailable direct={direct} onHold={onHold} /> : null
   const attempt = (task || message)?.attempts?.at(-1)
   if (!attempt || !['failed', 'interrupted'].includes(attempt.status)) return unavailable
   if (task && (task.worker !== attempt.worker || !['failed', 'interrupted'].includes(task.status)))
@@ -47,14 +50,15 @@ export function RecoveryOption({
       <Recovery
         key={review?.id}
         act={act}
-        onHold={onHold}
+        onHold={stop ? onHold : undefined}
+        direct={direct}
         stop={stop}
         attempt={attempt}
         worker={owner.id}
         task={task?.id}
         message={message?.id}
       />
-      {review && stop && panel.kind === 'task' && (
+      {review && stop && direct && !held && (
         <p className="rd-muted">
           Resume can {p.messages.some((m) => holdsQuestion(p, review, m)) && 'release held questions and '}
           start queued work.

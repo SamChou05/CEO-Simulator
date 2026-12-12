@@ -133,7 +133,7 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
           ))}
         {!closedStop &&
           i.reason &&
-          (!i.closed && i.stop?.active ? (
+          (!i.closed && i.stop ? (
             <details className="rd-output">
               <summary>
                 Original request ·{' '}
@@ -361,13 +361,12 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
           </form>
         ) : (
           <div className="rd-inline rd-wrap">
-            {i.stop && (
+            {i.stop && !checkingOrActive && (
               <p className="rd-muted" style={{ flexBasis: '100%' }}>
                 Dismiss and Resume can both start queued work for {name(p, i.worker)}.
-                {i.stop.active
-                  ? p.messages.some((m) => holdsQuestion(p, i, m)) &&
-                    ' Resume releases held questions. Dismiss retires them.'
-                  : ' Verify the turn has stopped first.'}
+                {!i.stop.active && ' Verify the turn has stopped first.'}
+                {p.messages.some((m) => holdsQuestion(p, i, m)) &&
+                  ' Resume releases held questions. Dismiss retires them.'}
               </p>
             )}
             <button

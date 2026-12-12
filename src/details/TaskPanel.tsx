@@ -42,6 +42,8 @@ export function TaskPanel() {
   const parent = p.tasks.find((x) => x.id === (t?.parent || panel.source))
   const [edit, setEdit] = useState(!panel.id || panel.tab === 'edit')
   const [review, setReview] = useState<{ intent: 'move' | 'cancel'; target: string }>()
+  const [stopHeld, setStopHeld] = useState(false)
+  const actionsBlocked = busy || stopHeld
   // A diff can describe uncommitted files found in this checkout only.
   // An unusual filename may be unsafe in comma-separated scope. The
   // reference still belongs to its source checkout when that field is empty.
@@ -138,10 +140,13 @@ export function TaskPanel() {
     expectedTurnId: turn?.task === t.id ? (turn.turn ?? null) : null,
   }
   const reviewed = JSON.stringify(target)
-  const changed = !!review && (stopping || review.target !== reviewed)
-  // A status change permanently invalidates an open confirmation, even if
-  // the same worker or queue position is restored in a later snapshot.
-  if (changed && review.target) setReview({ ...review, target: '' })
+  const changed = !!review && review.target !== reviewed
+  // Do not revive an earlier cancellation or agent selection when the
+  // stop check finishes. Other assignment changes still need a notice.
+  if (review && (stopping || stopHeld)) {
+    if (review.intent === 'move') setWorker(t.worker)
+    setReview(undefined)
+  } else if (changed && review.target) setReview({ ...review, target: '' })
   const destinations = t.planOnly ? people.filter((w) => w.lead) : people
   const moving = review?.intent === 'move' && !changed
   const cancel = review?.intent === 'cancel' && !changed
@@ -173,6 +178,7 @@ export function TaskPanel() {
             {editable && (
               <button
                 className="rd-btn rd-mini"
+                disabled={actionsBlocked}
                 onClick={() => {
                   form.reload()
                   setEdit(true)
@@ -380,7 +386,7 @@ export function TaskPanel() {
         <LinkedChecks p={p} task={t} open={open} />
         <ResultLinks task={t} />
         <AttemptHistory p={p} open={open} attempts={t.attempts} />
-        <RecoveryOption task={t} />
+        <RecoveryOption task={t} onHold={setStopHeld} held={stopHeld} />
         {t.status === 'completed' && t.result && !byId(p, t.worker)?.archived && (
           <button
             className="rd-btn"
@@ -443,7 +449,7 @@ export function TaskPanel() {
                 )}
                 <button
                   className="rd-primary"
-                  disabled={busy || !assigned || needsLead || t.worker === worker}
+                  disabled={actionsBlocked || !assigned || needsLead || t.worker === worker}
                   onClick={() => run('reassign', { ...target, worker }, close)}
                 >
                   Reassign task
@@ -459,7 +465,7 @@ export function TaskPanel() {
                   </button>
                   <button
                     className="rd-danger rd-mini"
-                    disabled={busy}
+                    disabled={actionsBlocked}
                     onClick={() => run('cancel', target, close)}
                   >
                     Confirm cancellation
@@ -471,6 +477,7 @@ export function TaskPanel() {
                 {!t.handoff && destinations.some((w) => w.id !== t.worker) && (
                   <button
                     className="rd-btn rd-mini"
+                    disabled={actionsBlocked}
                     onClick={() => setReview(moving ? undefined : { intent: 'move', target: reviewed })}
                   >
                     {moving ? 'Keep assignee' : 'Reassign'}
@@ -488,6 +495,7 @@ export function TaskPanel() {
                 )}
                 <button
                   className="rd-link rd-warn"
+                  disabled={actionsBlocked}
                   onClick={() => setReview({ intent: 'cancel', target: reviewed })}
                 >
                   Cancel task
@@ -506,7 +514,7 @@ export function TaskPanel() {
                 {['failed', 'interrupted'].includes(t.status) && (
                   <button
                     className="rd-primary rd-mini"
-                    disabled={busy}
+                    disabled={actionsBlocked}
                     onClick={() => run('resume', { id: t.id, ...resumeTarget(t) }, close)}
                   >
                     <Play size={13} />
