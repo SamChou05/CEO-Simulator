@@ -5,6 +5,7 @@ import type { Issue } from '../types'
 import { decisionById, textAt, validRevision as valid } from './decisionHistory'
 import { usePanel } from './context'
 import { Block, Rich } from './Panel'
+import { ReviewHistory } from './ReviewHistory'
 
 type RecordedDecision = NonNullable<Issue['acceptance']>['decisions'][number]
 function Decision({ entry }: { entry: RecordedDecision }) {
@@ -115,6 +116,7 @@ export function ReviewReceipt({ issue }: { issue: Issue }) {
       ) : (
         <p className="rd-muted">Reviewed result unavailable.</p>
       )}
+      {tasks.length === 1 && <ReviewHistory task={tasks[0]} />}
       <div className="rd-stack rd-tight dg-required">
         <h4 className="rd-name">Decisions at acceptance</h4>
         {!Array.isArray(decisions) ? (

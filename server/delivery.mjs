@@ -1,6 +1,7 @@
 import { terminal, waiting } from './scheduling.mjs'
 import { heldByStop } from './stop.mjs'
 import { heldByPeerGuard } from './peer-guard.mjs'
+import { resumeInstruction, revisionFeedback } from './revision-input.mjs'
 
 export const sent = (p, key) =>
   p.messages.filter((m) => m.to === key && m.state === 'sent' && !m.failed && !m.dismissed)
@@ -81,6 +82,9 @@ export function nextDelivery(p, workerId, { steerOnly = false } = {}) {
 // A failed asking turn may not have reached its normal transition to peer
 // waiting. Both Resume controls must retain its questions and pending answers.
 export function resumeTask(p, t) {
+  // Both Task and Inbox resume the same pending revision. Do not rebuild
+  // instructions from a closed review that could have since been changed.
+  if (!revisionFeedback(t)) t.continuation = resumeInstruction
   t.status = 'queued'
   if (waiting(p, t.worker).some((m) => m.task === t.id)) t.peer = true
   for (const m of p.messages) {

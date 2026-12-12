@@ -11,6 +11,8 @@ type Draft = {
   decisionRefs: DecisionRef[]
   acceptedRefs: DecisionRef[]
   assignmentVersion?: string
+  // Edit-only. Keep the user's text when toggling goal-only, and out of reusable TaskContent.
+  revision?: { original: string; text: string; goalOnly: boolean }
   fileEvidence?: Panel['fileEvidence']
   evidence?: TaskEvidence | null
   confirmedScope?: string
@@ -92,6 +94,9 @@ export function useTaskDraft(parent: Panel | undefined, panel: Panel, project: P
   // Reading a task is not the start of an edit session. Begin or reload
   // from the latest *entire* assignment, leaving a live draft alone.
   const reload = () => set({ ...initial, attempts: draft.attempts })
+  const stale =
+    initial.assignmentVersion !== draft.assignmentVersion ||
+    initial.revision?.original !== draft.revision?.original
   const recovery = useTaskRecovery(project, panel, draft, set)
-  return { ...draft, draft, recovery, reload, update, select, setWorker, setContent }
+  return { ...draft, draft, stale, recovery, reload, update, select, setWorker, setContent }
 }

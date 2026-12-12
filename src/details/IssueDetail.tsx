@@ -19,6 +19,7 @@ import { dismissalNotice, recordedOutcome } from '../work/decisionRecord'
 import { DecisionImpact } from './DecisionImpact'
 import { Proposal } from './Proposal'
 import { ReviewReceipt } from './ReviewReceipt'
+import { PendingRevision } from './PendingRevision'
 import { isRevision, RevisionRequest, ReviewHistory } from './ReviewHistory'
 import { PermissionActions, PermissionDetails, PermissionOrigin } from './Permission'
 import { inboxAnswerScope, useInboxAnswerDraft } from './useInboxAnswerDraft'
@@ -152,6 +153,9 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
             )}
             {t && <AttemptHistory p={p} open={open} attempts={t.attempts} />}
           </>
+        )}
+        {!i.closed && !i.stop && t && t.worker === i.worker && ['failed', 'interrupted'].includes(i.kind) && (
+          <PendingRevision task={t} />
         )}
         {!i.closed &&
           (i.kind === 'failed' || i.kind === 'interrupted' || i.kind === 'delivery') &&

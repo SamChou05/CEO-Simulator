@@ -23,9 +23,18 @@ function feedback(issue: Issue) {
   return issue.closed!.slice(prefix.length)
 }
 
+function attemptLabel(match: ReturnType<typeof revisionAttempt>) {
+  if (!match) return null
+  return (
+    <>
+      <strong className="rd-name">Attempt {match.number}</strong> ·{' '}
+    </>
+  )
+}
+
 export function ReviewHistory({ task }: { task: Task }) {
   const { p, open } = usePanel()
-  if (unique(p.tasks, task.id) !== task) return null
+  if (task.planOnly || task.proposal || unique(p.tasks, task.id) !== task) return null
   // The project already lists newest issues first. Keep that order when
   // two requests have the same timestamp or identical reports.
   const previous = uniqueById(p.issues).filter((i) => i.task === task.id && isRevision(i))
@@ -47,11 +56,14 @@ export function ReviewHistory({ task }: { task: Task }) {
             onClick={() => open({ kind: 'issue', id: i.id })}
           >
             <span className="rd-fill">
+              <span className="rd-ellipsis">
+                {attemptLabel(revisionAttempt(p, i))}
+                <bdi>{feedback(i)}</bdi>
+              </span>
               <span className="rd-muted">
-                {unique(p.workers, i.worker)?.name || 'Agent unavailable'} ·{' '}
+                <bdi>{unique(p.workers, i.worker)?.name || 'Agent unavailable'}</bdi> ·{' '}
                 {i.revisionReceipt ? 'Sent back ' + date(i.revisionReceipt.at) : 'Opened ' + date(i.at)}
               </span>
-              <span className="rd-ellipsis">{feedback(i)}</span>
             </span>
             <ChevronRight size={15} />
           </button>
@@ -65,15 +77,16 @@ export function ReviewHistory({ task }: { task: Task }) {
 // reconstruct an earlier review. A reassigned task retains its original run.
 function revisionAttempt(p: Project, issue: Issue) {
   const receipt = issue.revisionReceipt
-  if (!receipt?.attempt || !receipt.turn || !issue.task || unique(p.issues, issue.id) !== issue) return
-  const run = completedAttempt(p, {
+  if (!receipt?.attempt || !receipt.turn || !issue.task) return
+  const match = completedAttempt(p, {
     task: issue.task,
     worker: issue.worker,
     attempt: receipt.attempt,
     turn: receipt.turn,
-  })?.attempt
+  })
+  if (!match) return
+  const { task, attempt: run } = match
   if (
-    !run ||
     (issue.turn != null && issue.turn !== run.turn) ||
     !timestamp(issue.at) ||
     !timestamp(receipt.at) ||
@@ -82,25 +95,35 @@ function revisionAttempt(p: Project, issue: Issue) {
       (other) =>
         other !== issue &&
         other.task === issue.task &&
-        isRevision(other) &&
-        other.revisionReceipt?.attempt === run.id,
+        other.kind === 'review' &&
+        (other.revisionReceipt?.attempt === run.id ||
+          other.revisionReceipt?.turn === run.turn ||
+          other.acceptance?.attempt === run.id),
     )
   )
     return
-  return run
+  // Use the stored run itself, counting failed and unreviewed attempts too.
+  return { run, number: task.attempts.indexOf(run) + 1 }
 }
 
 export function RevisionRequest({ issue }: { issue: Issue }) {
   const { p, open } = usePanel()
+  if (unique(p.issues, issue.id) !== issue)
+    return <p className="rd-muted">This revision request is ambiguous.</p>
   const receipt = issue.revisionReceipt
-  const run = revisionAttempt(p, issue)
+  const match = revisionAttempt(p, issue)
   const expected = receipt?.expected
   const reason = reviewReason(issue.reason, expected)
   return (
     <section className="rd-stack" aria-label="Revision request">
       <div className="rd-box">
         <Block label="Changes requested" text={feedback(issue)} />
-        {receipt && <span className="rd-muted">Sent back {date(receipt.at)}</span>}
+        {receipt && (
+          <span className="rd-muted">
+            {attemptLabel(match)}
+            Sent back {date(receipt.at)}
+          </span>
+        )}
       </div>
       {reason && <Block label="Original request" text={reason} />}
       {typeof expected === 'string' && (
@@ -110,8 +133,8 @@ export function RevisionRequest({ issue }: { issue: Issue }) {
         <span className="rd-name">Worker report</span>
         {issue.result ? <Rich text={issue.result} /> : <span className="rd-muted">No result reported.</span>}
       </div>
-      {run ? (
-        <AttemptHistory p={p} open={open} attempts={[run]} commandTask={issue.task} />
+      {match ? (
+        <AttemptHistory p={p} open={open} attempts={[match.run]} commandTask={issue.task} />
       ) : (
         <p className="rd-muted">The original run could not be confirmed.</p>
       )}

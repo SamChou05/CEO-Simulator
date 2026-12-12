@@ -151,6 +151,7 @@ test('a revision request keeps its own outcome, report, feedback and command evi
       await summary.press('Enter')
       const rows = summary.locator('..').getByRole('button')
       assert.equal(await rows.count(), 2)
+      assert.deepEqual(await rows.getByText(/^Attempt \d+$/).allTextContents(), ['Attempt 2', 'Attempt 1'])
       assert.ok(await fits())
       await rows.filter({ hasText: selected.feedback }).click()
       const panel = issuePanel(selected.issue)
@@ -158,6 +159,7 @@ test('a revision request keeps its own outcome, report, feedback and command evi
       await show(panel)
       const text = await receipt.innerText()
       for (const label of [
+        selected === first ? 'Attempt 1' : 'Attempt 2',
         'Expected outcome',
         'Worker report',
         'Changes requested',
@@ -213,14 +215,27 @@ test('a revision request keeps its own outcome, report, feedback and command evi
       withAttempts({ ...attempt, turn: 'another-turn' }, latest),
       withAttempts({ ...attempt, status: 'interrupted' }, latest),
       withAttempts({ ...attempt, recoveredAt: at }, latest),
+      withAttempts({ ...attempt, recoveredItem: 'old-reply' }, latest),
       withIssue({ turn: latest.turn }),
       withIssue({ at: attempt.endedAt - 1 }),
       withIssue({ revisionReceipt: { ...issue.revisionReceipt, at: at - 1 } }),
       withIssue({ revisionReceipt: { ...issue.revisionReceipt, turn: undefined } }),
       { issues: [...project.issues, { ...issue, id: 'duplicate-claim' }] },
+      {
+        issues: [
+          ...project.issues,
+          {
+            ...pending,
+            id: 'claimed',
+            closed: 'Accept result',
+            acceptance: { attempt: attempt.id, at, decisions: [] },
+          },
+        ],
+      },
     ]) {
       await show(issuePanel(issue), { ...project, ...changes })
       assert.ok((await receipt.innerText()).includes(feedback))
+      assert.doesNotMatch(await receipt.innerText(), /Attempt \d+/)
       assert.equal(await runHistory.count(), 0)
       assert.equal(await commands.count(), 0)
       assert.doesNotMatch(await body.textContent(), /Output for|current-turn/)
@@ -235,6 +250,7 @@ test('a revision request keeps its own outcome, report, feedback and command evi
       await show(issuePanel(issue), { ...project, issues: [pending, issue] })
       const text = await receipt.innerText()
       for (const value of [issue.reason, issue.result, first.feedback]) assert.ok(text.includes(value))
+      assert.doesNotMatch(text, /Attempt \d+/)
       assert.ok(!text.includes(task.expected))
       assert.ok(!text.includes(task.result))
       assert.equal(await runHistory.count(), 0)
@@ -242,5 +258,89 @@ test('a revision request keeps its own outcome, report, feedback and command evi
       assert.deepEqual(await calls(), [])
     },
   )
+  await t.test('four identical requests on the accepted result keep the original run numbers', async () => {
+    const feedback = 'Retest the offset.'
+    const rounds = ['a', 'b', 'd', 'e'].map((id) => revision(id, 'Check case ' + id, feedback))
+    // Earlier turns can fail or finish without producing a review.
+    const attempts = [
+      rounds[0].attempt,
+      { ...first.attempt, id: 'failed', turn: 'failed-turn', status: 'failed' },
+      rounds[1].attempt,
+      rounds[2].attempt,
+      { ...first.attempt, id: 'waiting', turn: 'peer-turn' },
+      rounds[3].attempt,
+      latest,
+    ]
+    const accepted = {
+      ...pending,
+      closed: 'Accept result',
+      acceptance: { at: pending.at + 100, attempt: latest.id, decisions: [] },
+    }
+    const data = {
+      ...project,
+      tasks: [{ ...task, attempts, status: 'completed' }],
+      issues: [
+        accepted,
+        ...rounds.map((r) => r.issue).reverse(),
+        { ...first.issue, id: 'other-task', task: 'other' },
+        { ...second.issue, id: 'other-kind', kind: 'question' },
+      ],
+    }
+    await show(issuePanel(accepted), data)
+    const summary = page.locator('summary').filter({ hasText: 'Review history (4)' })
+    await summary.press('Enter')
+    const rows = summary.locator('..').getByRole('button')
+    assert.equal(await rows.filter({ hasText: feedback }).count(), 4)
+    const labels = rows.getByText(/^Attempt \d+$/)
+    assert.deepEqual(await labels.allTextContents(), ['Attempt 6', 'Attempt 4', 'Attempt 3', 'Attempt 1'])
+    assert.ok(await fits())
+    assert.ok(
+      await labels.evaluateAll((nodes) =>
+        nodes.every((node) => {
+          const label = node.getBoundingClientRect()
+          const row = node.closest('button').getBoundingClientRect()
+          return label.width > 0 && label.left >= row.left && label.right <= row.right
+        }),
+      ),
+    )
+    assert.doesNotMatch(await body.textContent(), /Cover midnight|Check the repeated hour/)
+    assert.deepEqual(await calls(), [])
+    await rows.filter({ hasText: 'Attempt 3' }).press('Enter')
+    const target = issuePanel(rounds[1].issue)
+    assert.deepEqual(await calls(), [target])
+    await show(target, data)
+    await receipt.getByText('Attempt 3', { exact: true }).waitFor()
+    assert.match(await receipt.innerText(), /Check case b/)
+    assert.doesNotMatch(await receipt.innerText(), /Check case [ade]|Latest report/)
+    assert.deepEqual(await calls(), [])
+  })
+
+  await t.test('unverified rows keep their feedback private to one unambiguous issue', async () => {
+    const panel = { kind: 'task', id: task.id }
+    const legacy = { ...first.issue, revisionReceipt: undefined }
+    const recovered = { ...second.attempt, recoveredAt: at }
+    const data = {
+      ...project,
+      tasks: [{ ...task, attempts: [first.attempt, recovered, latest] }],
+      issues: [pending, second.issue, legacy],
+    }
+    await show(panel, data)
+    const summary = page.locator('summary').filter({ hasText: 'Review history (2)' })
+    await summary.press('Enter')
+    const rows = summary.locator('..').getByRole('button')
+    assert.equal(await rows.count(), 2)
+    assert.equal(await rows.getByText(/^Attempt \d+$/).count(), 0)
+    await rows.filter({ hasText: first.feedback }).press('Enter')
+    assert.deepEqual(await calls(), [issuePanel(legacy)])
+    // The selected ID now also identifies an unrelated task's review.
+    const duplicate = { ...second.issue, id: legacy.id, task: 'other' }
+    const conflicted = { ...data, issues: [pending, legacy, duplicate] }
+    await show(issuePanel(legacy), conflicted)
+    await page.getByText(/revision request is ambiguous/).waitFor()
+    assert.doesNotMatch(await body.textContent(), /Cover midnight|Check the repeated hour/)
+    await show(panel, conflicted)
+    assert.equal(await page.locator('summary').filter({ hasText: 'Review history' }).count(), 0)
+    assert.deepEqual(await calls(), [])
+  })
   assert.deepEqual(errors, [])
 })

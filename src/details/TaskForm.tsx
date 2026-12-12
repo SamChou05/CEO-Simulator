@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowRight, Check, ChevronRight, Link2, ListChecks, Plus } from 'lucide-react'
 import { codexStatus } from '../codexStatus'
 import { Avatar } from '../Avatar'
@@ -125,12 +125,16 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
   const githubAssignment = useGitHubAssignment(p, panel, form.linked)
   const watchReview = useWatchReview(p.id, panel, form.linked || form.evidence?.kind === 'github', open)
   const { worker, setWorker, content, setContent } = form
-  const stale = !!t && t.assignmentVersion !== form.assignmentVersion
+  const revision = t && !p.demo ? form.revision : undefined
+  const revisionHint = useId()
+  const feedback = revision?.goalOnly ? null : revision?.text.trim()
+  const blankFeedback = feedback === ''
   const delegating = !t && !!panel.source
   const canSetCeiling = !p.demo && !t && !parent && !delegating && !form.planOnly
   const turnCeiling = canSetCeiling ? parseTurnCeiling(form.turnCeiling) : undefined
   const manual = useManualDelegation(form, parent, delegating)
   const locked = !!t && (active(t) || done(t) || t.checkRuns?.at(-1)?.status === 'running')
+  const stale = !!t && !locked && form.stale
   const assigned = people.find((w) => w.id === worker)
   const [expectedRecipient, setExpectedRecipient] = useState(() =>
     delegating ? recipientKey(p, assigned) : undefined,
@@ -177,6 +181,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
     invalidCodeGate ||
     unavailable.length > 0 ||
     blankGoal ||
+    blankFeedback ||
     stale ||
     manual.blocked ||
     changedRecipient ||
@@ -222,6 +227,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
       decisionRefs: form.decisionRefs,
       expectedDecisionRefs: t && form.acceptedRefs,
       expectedAssignmentVersion: t && form.assignmentVersion,
+      ...(revision && feedback !== revision.original.trim() && { revisionFeedback: feedback }),
       ...(!p.demo && { requireCheck: form.requireCheck, expectedCheckGeneration: t && form.checkGeneration }),
       ...(github ? { github: form.linked ? github : null } : {}),
       ...githubAssignment.fields,
@@ -351,6 +357,43 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                   </span>
                 )}
               </label>
+              {revision && (
+                <div className="rd-stack rd-tight">
+                  <label className="rd-field">
+                    Revision feedback
+                    <textarea
+                      name="revisionFeedback"
+                      rows={3}
+                      required={!revision.goalOnly}
+                      disabled={revision.goalOnly}
+                      aria-invalid={blankFeedback}
+                      aria-describedby={revisionHint}
+                      aria-errormessage={blankFeedback ? revisionHint + '-error' : undefined}
+                      value={revision.text}
+                      onChange={(e) => form.update({ revision: { ...revision, text: e.target.value } })}
+                    />
+                  </label>
+                  <label className="rd-check">
+                    <input
+                      type="checkbox"
+                      checked={revision.goalOnly}
+                      onChange={(e) => form.update({ revision: { ...revision, goalOnly: e.target.checked } })}
+                    />
+                    Use goal only
+                  </label>
+                  <span id={revisionHint} className="rd-muted">
+                    {revision.goalOnly
+                      ? 'The agent will receive the goal without this feedback.'
+                      : 'The agent will receive this feedback after the goal.'}{' '}
+                    The original review stays unchanged.
+                  </span>
+                  {blankFeedback && (
+                    <span id={revisionHint + '-error'} className="rd-warn" role="alert">
+                      Enter feedback or select Use goal only.
+                    </span>
+                  )}
+                </div>
+              )}
               <label className="rd-field">
                 Assign to
                 <span className="rd-inline">
