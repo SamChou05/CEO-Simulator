@@ -1,0 +1,43 @@
+.rd .rd-send-result .rd-body:focus,
+.rd .rd-send-result:focus {
+  outline: none;
+}
+.rd .rd-send-result.rd-body {
+  overflow: auto;
+}
+.rd .rd-send-result .rd-send-endpoint {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.rd .rd-send-result code {
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.rd .rd-send-route > :last-child {
+  border-top: 1px solid var(--rd-line);
+  padding-top: 8px;
+}
+.rd .rd-send-selection {
+  margin: 0;
+  max-height: min(220px, 28vh);
+  overflow: auto;
+  background: var(--rd-soft);
+  padding: 11px;
+  border-radius: 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font:
+    12px/1.55 ui-monospace,
+    monospace;
+}
+.rd .rd-send-selection:focus-visible {
+  outline: 2px solid var(--rd-accent);
+}
+.rd .rd-send-result .rd-link {
+  align-self: flex-start;
+  min-height: 30px;
+}
+.rd .rd-send-result .rd-field {
+  min-width: 0;
+}

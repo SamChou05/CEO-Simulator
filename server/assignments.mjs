@@ -13,6 +13,10 @@ import { check, required } from './validation.mjs'
 export function newTask(p, w, a) {
   const title = required(a.title, 'Goal')
   const evidence = verifyReply(p, a.evidence)
+  check(
+    a.handoff === undefined && evidence?.kind !== 'result',
+    'Share a result from the completed source task.',
+  )
   if (evidence?.kind === 'reply') check(a.worker === w.id, 'Choose an active recipient by ID.')
   const deps = validateDeps(p, a.deps || [], a.key)
   const codeDeps = codeDependencies(p, deps, a.codeDeps)
@@ -48,6 +52,29 @@ export function newTask(p, w, a) {
   check(!p.tasks.some((x) => x.id === t.id), 'Task already exists')
   if (a.requireCheck !== undefined) setCheckRequirement(p, t, a.requireCheck)
   return t
+}
+
+// A cross-project share names a specific recipient. Protect this before
+// initiating an asynchronous stop as well as when editing a queued task.
+export function checkResultUpdate(t, next, a) {
+  const message = 'This result is bound to its recipient. Share it again from the source for another agent.'
+  check(a.handoff === undefined, message)
+  if (!t.handoff && t.evidence?.kind !== 'result') {
+    check(a.evidence?.kind !== 'result', message)
+    return
+  }
+  check(a.type !== 'reassign', message)
+  if (a.type === 'editTask') {
+    check(t.handoff?.to === t.worker && a.worker === t.worker && next?.id === t.worker, message)
+    if (a.evidence !== undefined)
+      check(
+        t.evidence?.kind === 'result' &&
+          a.evidence?.kind === 'result' &&
+          a.evidence.edited === false &&
+          a.evidence.text === t.evidence.text,
+        message,
+      )
+  }
 }
 
 // Validate an edit without changing the current owner, issues or check state.

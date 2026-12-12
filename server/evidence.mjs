@@ -1,7 +1,7 @@
 // Shared with the task editor. Keep this module independent of the Node transport.
 /** @typedef {{project: string, worker: string, item: string, start: number, end: number, digest: string}} ReplySource */
 /** @typedef {{kind: 'reply', text: string, edited: false, source: ReplySource}} ReplyEvidence */
-/** @typedef {{kind: 'github' | 'files' | 'terminal' | 'review', text: string, edited: boolean} | ReplyEvidence} TaskEvidence */
+/** @typedef {{kind: 'github' | 'files' | 'terminal' | 'review', text: string, edited: boolean} | ReplyEvidence | {kind: 'result', text: string, edited: false}} TaskEvidence */
 
 const encoder = new TextEncoder()
 const limit = 96 * 1024
@@ -58,6 +58,13 @@ export function replySourceTuple(source) {
   return [source.project, source.worker, source.item, source.start, source.end, source.digest]
 }
 
+/** @param {import('../src/types').Task['handoff']} handoff */
+export function resultSourceTuple(handoff) {
+  if (!handoff?.source) return []
+  const s = handoff.source
+  return [s.project, s.task, s.worker, s.attempt, s.version, s.digest, s.start, s.end, handoff.to]
+}
+
 /** @param {unknown} value */
 function prepare(value) {
   // Only copy own data fields. Never serialize provider metadata, getters or
@@ -67,8 +74,13 @@ function prepare(value) {
   const text = field(data, 'text')
   const edited = field(data, 'edited')
   if (
-    (kind !== 'github' && kind !== 'files' && kind !== 'terminal' && kind !== 'review' && kind !== 'reply') ||
-    (kind === 'reply' && edited !== false) ||
+    (kind !== 'github' &&
+      kind !== 'files' &&
+      kind !== 'terminal' &&
+      kind !== 'review' &&
+      kind !== 'reply' &&
+      kind !== 'result') ||
+    ((kind === 'reply' || kind === 'result') && edited !== false) ||
     typeof text !== 'string' ||
     typeof edited !== 'boolean'
   )
@@ -80,8 +92,10 @@ function prepare(value) {
   const evidence =
     kind === 'reply'
       ? { kind, text, edited: false, source: replySource(field(data, 'source'), text) }
-      : { kind, text, edited }
-  // Reply provenance stays local. Only the reviewed excerpt travels.
+      : kind === 'result'
+        ? { kind, text, edited: false }
+        : { kind, text, edited }
+  // Reply and result provenance stays local. Only the reviewed excerpt travels.
   // Codex wraps each chunk in external tags. Escape after JSON encoding so
   // decoding restores the exact selection, including literal backslashes.
   const wire = JSON.stringify([{ id: 'E1', kind, text, edited }])

@@ -559,7 +559,14 @@ function App() {
       retire: () => setPanels((stack) => stack.filter((entry) => entry.frameId !== panel.frameId)),
       foreground: depth === panels.length && (layer === 'panel' || layer === 'dock'),
       p: contextual,
-      snapshot: s,
+      // The panel stack shares a project. Replace it when following a
+      // project result so hidden forms cannot change their action target.
+      openProjectTask: (projectId: string, taskId: string) => {
+        const matches = projects.filter((project) => project.id === projectId)
+        if (matches.length === 1 && matches[0].tasks.filter((t) => t.id === taskId).length === 1)
+          go({ kind: 'task', id: taskId }, matches[0])
+      },
+      snapshot: { ...s, projects },
       panel,
       parentPanel: panels[index - 1],
       act: actionFor(contextual.id),

@@ -24,6 +24,7 @@ const sources = {
   terminal: 'Terminal',
   review: 'Git review',
   reply: 'Reply',
+  result: 'Project result',
 }
 
 function Source({ evidence: { kind, edited } }: { evidence: TaskEvidence }) {
@@ -98,6 +99,7 @@ export function ReferenceEditor({
   if (evidence == null) return null
   const error = referenceError(evidence)
   const reply = evidence.kind === 'reply'
+  const result = evidence.kind === 'result'
   return (
     <div className="rd-output rd-stack rd-tight">
       <div className="rd-inline rd-wrap">
@@ -107,15 +109,17 @@ export function ReferenceEditor({
         <span className="rd-fill" id={id + '-source'}>
           <Source evidence={evidence} />
         </span>
-        <button
-          type="button"
-          className="rd-link"
-          aria-label="Remove reference"
-          disabled={disabled}
-          onClick={() => onChange(null)}
-        >
-          Remove
-        </button>
+        {!result && (
+          <button
+            type="button"
+            className="rd-link"
+            aria-label="Remove reference"
+            disabled={disabled}
+            onClick={() => onChange(null)}
+          >
+            Remove
+          </button>
+        )}
       </div>
       <textarea
         id={id}
@@ -123,16 +127,19 @@ export function ReferenceEditor({
         rows={4}
         spellCheck={false}
         disabled={disabled}
-        readOnly={reply}
+        readOnly={reply || result}
         aria-describedby={id + '-source ' + id + '-hint' + (error ? ' ' + id + '-error' : '')}
         aria-invalid={!!error}
         value={typeof evidence.text === 'string' ? evidence.text : ''}
         onChange={
-          reply ? undefined : (e) => onChange({ kind: evidence.kind, text: e.target.value, edited: true })
+          reply || result
+            ? undefined
+            : (e) => onChange({ kind: evidence.kind, text: e.target.value, edited: true })
         }
       />
       {reply && !error && <ReplyCitation evidence={evidence} />}
       <p className="rd-muted" id={id + '-hint'}>
+        {result && 'Read-only. To change the excerpt or recipient, assign again from the original task. '}
         {reply && 'Read-only. '}Sent separately from Context. Templates omit references.
       </p>
       {error && (

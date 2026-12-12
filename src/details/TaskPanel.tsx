@@ -24,6 +24,7 @@ import { DecisionChooser, DecisionRequirements } from '../decision-gates'
 import { TaskTemplates } from '../TaskTemplates'
 import { OpenWorker, ThreadList, Checkout, DelegationNotice } from './AgentRows'
 import { RecoveryOption } from './RecoveryOption'
+import { ResultLinks } from './ResultLinks'
 import { AttemptHistory } from '../TaskEvidence'
 import { Proposal } from './Proposal'
 import { ReferenceEditor, Reference, referenceError } from './Reference'
@@ -156,12 +157,14 @@ export function TaskPanel() {
     github: savedLink,
     fileEvidence: panel.fileEvidence,
     evidence: source
-      ? source.evidence
+      ? !t && source.evidence?.kind === 'result'
+        ? undefined
+        : source.evidence
       : panel.evidenceKind === 'reply'
         ? panel.replySource && panel.contextDraft
           ? { kind: 'reply', text: panel.contextDraft, edited: false, source: panel.replySource }
           : undefined
-        : panel.evidenceKind && panel.contextDraft
+        : panel.evidenceKind && panel.evidenceKind !== 'result' && panel.contextDraft
           ? { kind: panel.evidenceKind, text: panel.contextDraft, edited: false }
           : undefined,
     linked: !!savedLink,
@@ -360,7 +363,12 @@ export function TaskPanel() {
                   Assign to
                   <span className="rd-inline">
                     <Avatar skin={assigned?.skin} size={30} />
-                    <select value={assigned?.id || ''} required onChange={(e) => setWorker(e.target.value)}>
+                    <select
+                      disabled={!!t?.handoff}
+                      value={assigned?.id || ''}
+                      required
+                      onChange={(e) => setWorker(e.target.value)}
+                    >
                       {!assigned && (
                         <option value="" disabled>
                           Agent unavailable · Choose another
@@ -762,7 +770,7 @@ export function TaskPanel() {
             )}
           </div>
         )}
-        <Reference evidence={t.evidence} />
+        {t.evidence?.kind !== 'result' && <Reference evidence={t.evidence} />}
         {t.context && <Block label="Context" text={t.context} />}
         {t.expected && <Block label="Expected result" text={t.expected} />}
         {t.review && <span className="rd-muted">Requires your review before dependent tasks can start.</span>}
@@ -810,6 +818,7 @@ export function TaskPanel() {
             )}
           </div>
         )}
+        <ResultLinks task={t} />
         <AttemptHistory p={p} open={open} attempts={t.attempts} />
         <RecoveryOption task={t} />
         {t.status === 'completed' && t.result && !byId(p, t.worker)?.archived && (
@@ -885,7 +894,7 @@ export function TaskPanel() {
               </div>
             ) : (
               <div className="rd-inline rd-wrap">
-                {destinations.some((w) => w.id !== t.worker) && (
+                {!t.handoff && destinations.some((w) => w.id !== t.worker) && (
                   <button
                     className="rd-btn rd-mini"
                     onClick={() => setReview(moving ? undefined : { intent: 'move', target: reviewed })}

@@ -53,7 +53,7 @@ function selectedSpan(button: HTMLElement, text: string): Span | undefined {
 
 // Textareas expose LF line endings even when the original has CRLF. Count
 // UTF-16 positions in the display and the original without normalizing the copy.
-function originalOffset(text: string, position: number) {
+export function originalOffset(text: string, position: number) {
   let offset = 0
   for (let i = 0; i < position; i++) {
     if (text[offset] === '\r' && text[offset + 1] === '\n') offset++
