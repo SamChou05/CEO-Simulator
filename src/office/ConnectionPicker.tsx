@@ -11,11 +11,14 @@ import {
   type ConnectionStatus,
   type Pair,
 } from './connections'
+import type { WaitSource } from './waitGraph'
+import { WaitChain } from './WaitChain'
 import type { Trace } from './ConnectionTrace'
 import { colors, icons } from './Routes'
 
 type Agent = Pick<Worker, 'id' | 'name'>
 type Props = {
+  work: WaitSource
   pairs: Pair[]
   workers?: Agent[]
   initial?: Trace
@@ -42,7 +45,7 @@ function ExchangeAge({ message }: { message: Message }) {
   )
 }
 
-export function ConnectionPicker({ pairs, workers, close, open, initial, trace }: Props) {
+export function ConnectionPicker({ work, pairs, workers, close, open, initial, trace }: Props) {
   const ref = useRef<HTMLDialogElement>(null)
   const select = useRef<HTMLSelectElement>(null)
   const list = useRef<HTMLDivElement>(null)
@@ -162,54 +165,59 @@ export function ConnectionPicker({ pairs, workers, close, open, initial, trace }
             )}
           </div>
         )}
-        <div className="office-links-list" ref={list}>
-          {!visible.length && (
-            <div className="office-links-empty">
-              <p>
-                {!agent
-                  ? 'No visible connections.'
-                  : !scoped.length
-                    ? 'No visible connections for ' + (current || agent).name + '.'
-                    : filter === 'Open'
-                      ? 'No open connections.'
-                      : 'No acted-on exchanges.'}
-              </p>
-              {agent && (
-                <button
-                  className="link"
-                  onClick={() => {
-                    choose()
-                    select.current?.focus()
-                  }}
-                >
-                  Show all connections
-                </button>
-              )}
-            </div>
+        <div className="office-links-scroll" ref={list}>
+          {current && filter !== 'Acted on' && (
+            <WaitChain key={current.id} work={work} agent={current.id} links={links} visit={visit} />
           )}
-          {visible.map((l) => {
-            const Icon = l.receipt?.state === 'deferred' ? Clock3 : icons[l.kind]
-            const exchange = l.message
-            const outgoing = agent?.id === l.a
-            const peer = agent && exchange && people.get(outgoing ? l.b : l.a)
-            return (
-              <button key={l.key} onClick={() => visit(l.target)}>
-                <Icon size={16} color={colors[l.kind]} />
-                <span>
-                  <strong>
-                    {peer ? (outgoing ? 'To ' : 'From ') + peer.name : l.heading}
-                    {exchange && <ExchangeAge message={exchange} />}
-                  </strong>
-                  <small data-receipt={l.receipt?.state}>
-                    {l.state}
-                    {l.receipt?.state === 'reply' && ' · ' + l.receipt.text}
-                  </small>
-                  <span>{l.detail}</span>
-                </span>
-                <ChevronRight size={14} />
-              </button>
-            )
-          })}
+          <div className="office-links-list">
+            {!visible.length && (
+              <div className="office-links-empty">
+                <p>
+                  {!agent
+                    ? 'No visible connections.'
+                    : !scoped.length
+                      ? 'No visible connections for ' + (current || agent).name + '.'
+                      : filter === 'Open'
+                        ? 'No open connections.'
+                        : 'No acted-on exchanges.'}
+                </p>
+                {agent && (
+                  <button
+                    className="link"
+                    onClick={() => {
+                      choose()
+                      select.current?.focus()
+                    }}
+                  >
+                    Show all connections
+                  </button>
+                )}
+              </div>
+            )}
+            {visible.map((l) => {
+              const Icon = l.receipt?.state === 'deferred' ? Clock3 : icons[l.kind]
+              const exchange = l.message
+              const outgoing = agent?.id === l.a
+              const peer = agent && exchange && people.get(outgoing ? l.b : l.a)
+              return (
+                <button key={l.key} onClick={() => visit(l.target)}>
+                  <Icon size={16} color={colors[l.kind]} />
+                  <span>
+                    <strong>
+                      {peer ? (outgoing ? 'To ' : 'From ') + peer.name : l.heading}
+                      {exchange && <ExchangeAge message={exchange} />}
+                    </strong>
+                    <small data-receipt={l.receipt?.state}>
+                      {l.state}
+                      {l.receipt?.state === 'reply' && ' · ' + l.receipt.text}
+                    </small>
+                    <span>{l.detail}</span>
+                  </span>
+                  <ChevronRight size={14} />
+                </button>
+              )
+            })}
+          </div>
         </div>
       </div>
     </dialog>

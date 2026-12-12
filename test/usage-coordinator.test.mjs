@@ -119,7 +119,7 @@ test('queued peer ping-pong stops without marking a message delivered, then rest
   assert.equal(view().usage.waits[0].kind, 'peer')
   assert.equal(view().usage.roots[0].peer, 1)
   await act('pause', { paused: true })
-  await act('usageLimits', { concurrent: 1, turns: 0, peer: 2 })
+  await act('usageLimits', { expectedRevision: view().usage.limitRevision, concurrent: 1, turns: 0, peer: 2 })
   assert.equal(view().issues.length, 0)
   assert.equal(turns.length, 2)
   await act('pause', { paused: false })

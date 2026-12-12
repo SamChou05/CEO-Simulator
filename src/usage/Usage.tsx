@@ -322,7 +322,7 @@ export default function Usage({ p, act, open, close, snapshot, panel }: DetailPr
               <Agents p={p} open={open} usage={usage} />
             )}
           </section>
-          <LimitForm limits={usage.limits} act={act} />
+          <LimitForm key={p.id} p={p} usage={usage} rows={rows} act={act} />
         </div>
       ) : (
         <p className="usage-monitor">Usage data is unavailable for this project.</p>

@@ -904,9 +904,9 @@ export class Coordinator {
           parent.worker === w.id && parent.status === 'working' && !parent.planOnly,
           'Choose an active lead assignment',
         )
-        checkDelegation(p, parent, targets[0])
+        return checkDelegation(p, parent, targets[0], run)
       }
-      authorize()
+      const decisionRefs = authorize()
       const goal = required(a.goal, 'Goal')
       const { deps, codeDeps, recheck } = delegationPrerequisites(p, run, a)
       const delegate = (target, fresh = false) => {
@@ -937,6 +937,7 @@ export class Coordinator {
             files: a.files,
             deps,
             codeDeps,
+            decisionRefs,
           },
           { run, fresh, ticket },
         )

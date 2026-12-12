@@ -316,7 +316,12 @@ for (const paused of [true, false]) {
       const release = holdNewBindings(f)
       await f.launch([step('api', a), step('docs', b)])
       assert.equal(f.snapshot().usage.workers.filter((w) => w.active).length, 2)
-      await f.act('usageLimits', { concurrent: 1, turns: 1, peer: 0 })
+      await f.act('usageLimits', {
+        expectedRevision: f.snapshot().usage.limitRevision,
+        concurrent: 1,
+        turns: 1,
+        peer: 0,
+      })
       if (paused) await f.act('pause', { paused: true })
       release()
       await flush()
@@ -352,7 +357,12 @@ test('a lead cannot exceed a reduced turn allowance during delegated binding', a
     context: 'Sign-in',
     expected: 'Review',
   })
-  await f.act('usageLimits', { concurrent: 2, turns: 1, peer: 0 })
+  await f.act('usageLimits', {
+    expectedRevision: f.snapshot().usage.limitRevision,
+    concurrent: 2,
+    turns: 1,
+    peer: 0,
+  })
   release()
   await flush()
   await f.finish(lead)
@@ -360,7 +370,12 @@ test('a lead cannot exceed a reduced turn allowance during delegated binding', a
   assert.equal(f.snapshot().usage.waits[0].kind, 'turns')
   assert.equal(f.snapshot().usage.waits[0].task, task)
   assert.equal(f.snapshot().usage.roots[0].total, 1)
-  await f.act('usageLimits', { concurrent: 2, turns: 3, peer: 0 })
+  await f.act('usageLimits', {
+    expectedRevision: f.snapshot().usage.limitRevision,
+    concurrent: 2,
+    turns: 3,
+    peer: 0,
+  })
   await flush()
   await f.finish(web)
   await f.finish(lead)
@@ -385,7 +400,12 @@ test('cancelling a step retires its budget-held peer reply across restart and al
   assert.equal(f.snapshot().messages[0].dismissed, true)
   assert.equal(f.snapshot().messages[1].result, '/login')
   await assert.rejects(f.act('usageRenew', { root, total: 2 }), /budget has changed/)
-  await f.act('usageLimits', { concurrent: 1, turns: 0, peer: 0 })
+  await f.act('usageLimits', {
+    expectedRevision: f.snapshot().usage.limitRevision,
+    concurrent: 1,
+    turns: 0,
+    peer: 0,
+  })
   await flush()
   assert.equal(f.starts().length, 2)
   assert.equal(f.step('page').status, 'cancelled')

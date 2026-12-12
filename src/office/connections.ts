@@ -11,6 +11,11 @@ import type { Message, Panel, Project, Task } from '../types'
 
 export const kinds = ['message', 'handoff', 'dependency', 'delegation'] as const
 export type Kind = (typeof kinds)[number]
+export type TaskEdge = {
+  from: Task
+  to: Task
+  relation: 'Prerequisite' | 'External prerequisite' | 'Delegated work' | 'Shared files'
+}
 export type Link = {
   a: string
   b: string
@@ -23,6 +28,7 @@ export type Link = {
   receipt?: ReturnType<typeof receipt>
   priority?: number
   target: Panel
+  waits?: TaskEdge[]
 }
 export type Pair = { key: string; links: Link[] }
 
@@ -56,7 +62,7 @@ export function connectionOrder(a: Link, b: Link) {
 
 const join = (...parts: (string | undefined | false)[]) => parts.filter(Boolean).join(' · ')
 
-function missionLabels(p: MissionProject) {
+export function missionLabels(p: MissionProject) {
   const names = taskMissionNames(p)
   // A reused stage ID is local to its run. Never attach a stage number
   // to an ambiguous claim or a task excluded by the mission index.
@@ -147,6 +153,15 @@ export function connections(p: Project, hidden: string[] = [], scope?: MissionSc
         a: pre.worker,
         b: t.worker,
         kind: 'dependency',
+        waits: live(pre)
+          ? [
+              {
+                from: t,
+                to: pre,
+                relation: scope?.prerequisites.has(id) ? 'External prerequisite' : 'Prerequisite',
+              },
+            ]
+          : undefined,
         key: JSON.stringify([t.id, id]),
         heading: cancelled
           ? agents.get(t.worker) + ' needs a replacement for ' + agents.get(pre.worker) + '’s task'
@@ -185,10 +200,19 @@ export function connections(p: Project, hidden: string[] = [], scope?: MissionSc
       const review = action(t)
       const wait = shared.get(t.id)
       const waiter = wait?.blocker === parent ? t : parent
+      // A lead can still be working while the child waits to use the
+      // same files. Preserve both facts without inventing a dependency.
+      const waits: TaskEdge[] = []
+      if (live(parent)) {
+        if (wait) waits.push({ from: waiter, to: wait.blocker, relation: 'Shared files' })
+        if ((!wait || waiter === t) && (!scope || scope.tasks.has(parent.id)))
+          waits.push({ from: parent, to: t, relation: 'Delegated work' })
+      }
       add({
         a: parent.worker,
         b: t.worker,
         kind: 'delegation',
+        waits,
         key: 'delegation:' + t.id,
         heading: wait
           ? join(agents.get(waiter.worker), wait.text)

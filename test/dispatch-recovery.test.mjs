@@ -321,7 +321,7 @@ test('a strict move wakes the queue only after saving the previous completion', 
 for (const [type, data] of [
   ['task', { worker: 'B', title: 'Later' }],
   ['pause', { paused: true }],
-  ['usageLimits', limits],
+  ['usageLimits', { ...limits, expectedRevision: 1 }],
 ]) {
   test(type + ' commits a held completion before its own event across restart', async (t) => {
     const { f, held, completion } = await pendingCompletion(t)

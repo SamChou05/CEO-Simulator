@@ -141,6 +141,8 @@ function matchesReview(issue: Issue, task: Task, last: Attempt) {
     Number.isSafeInteger(end) &&
     end > 0 &&
     end >= last.startedAt &&
+    (last.recoveredAt === undefined ||
+      (Number.isSafeInteger(last.recoveredAt) && last.recoveredAt >= end && last.recoveredAt <= issue.at)) &&
     end <= issue.at
   )
 }
@@ -176,6 +178,7 @@ export function resolveRetest(
   if (!last || unique(attempts, last.id) !== last || last.status !== 'completed' || last.worker !== owner.id)
     return
   const review = task.status === 'blocked' ? pendingReview(p, task, last) : undefined
+  if (task.status === 'completed' && openReviews(p, task).length) return
   if (task.status !== 'completed' && !review) return
   const after = last.after?.error ? undefined : last.after
   const receipt = parseTaskReceipt({
@@ -223,20 +226,28 @@ export function taskReceiptState(
   receipt?: TaskReceipt,
 ): 'current' | 'historical' | 'unlinked' {
   if (!receipt && !check.taskId && !check.earlierTaskIds?.length) return 'unlinked'
-  if (receipt?.review && check.result && check.result.at < receipt.review.at) return 'historical'
+  const task = receipt && unique(p.tasks, receipt.task)
+  const last = Array.isArray(task?.attempts) ? task.attempts.at(-1) : undefined
+  // Dates can rule out a match, never establish one. A recovered turn's
+  // original end time can predate the recovery that made it reviewable.
+  const observed = check.result?.at
+  if (
+    observed !== undefined &&
+    [last?.startedAt, last?.endedAt, last?.recoveredAt, receipt?.review?.at].some(
+      (time) => time !== undefined && time > observed,
+    )
+  )
+    return 'historical'
   // A closed review invalidates any in-flight consent. An already saved
   // verdict can still match the exact attempt the server accepted.
-  const task = receipt?.review && unique(p.tasks, receipt.task)
   if (task && task.status === 'completed' && receipt?.review) {
     const { review, ...run } = receipt
     const issue = unique(p.issues ?? [], review.id)
-    const last = Array.isArray(task.attempts) && task.attempts.at(-1)
     if (
       issue?.closed === 'Accept result' &&
       issue.at === review.at &&
       last &&
       matchesReview(issue, task, last) &&
-      !openReviews(p, task).length &&
       issue.acceptance?.attempt === run.attempt &&
       (issue.acceptance.at === undefined ||
         (Number.isSafeInteger(issue.acceptance.at) &&

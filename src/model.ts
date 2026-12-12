@@ -51,6 +51,7 @@ export function elapsed(at: number) {
 }
 export function destination(p: Project, e: Log): Panel {
   const id = e.ref
+  if (e.kind === 'lookup') return { kind: 'brief', id }
   if (e.kind === 'mission' && id) return { kind: 'missions', id }
   if (p.messages.some((x) => x.id === id)) return { kind: 'message', id }
   if (p.issues.some((x) => x.id === id)) return { kind: 'issue', id }

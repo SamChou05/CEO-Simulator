@@ -163,7 +163,7 @@ test('failed limit lift cannot dispatch another worker while a bind is pending',
   const notices = []
   c.changed = () => notices.push(db.load()[0])
   const pump = t.mock.method(c, 'pump')
-  const lift = { key: id(), concurrent: 2, turns: 3, peer: 1 }
+  const lift = { key: id(), expectedRevision: 1, concurrent: 2, turns: 3, peer: 1 }
   db.db.exec(`CREATE TEMP TRIGGER fail_settings BEFORE INSERT ON history
     WHEN json_extract(NEW.event, '$.kind') = 'settings'
     BEGIN SELECT RAISE(ABORT, 'settings unavailable'); END`)
@@ -208,7 +208,7 @@ test('first limits, settings event and receipt are inseparable and retries survi
   const save = t.mock.method(db, 'save')
   await Promise.all([c.action(request), c.action(request)])
   assert.equal(save.mock.callCount(), 1)
-  await c.action({ ...request, key: id(), concurrent: 1 })
+  await c.action({ ...request, key: id(), expectedRevision: 1, concurrent: 1 })
   const before = db.load()
   const restored = connect()
   await restored.action(request)
@@ -244,7 +244,7 @@ test('a later queue warning failure reports that the budget was already saved', 
   await act('task', { worker: 'Lead', title: 'Coordinate' })
   c.agent(p, p.workers[0], 'relay_send', { to: 'QA', kind: 'message', text: 'Review' })
   assert.equal(c.snapshot().projects[0].usage.waits[0].kind, 'capacity')
-  const change = { key: id(), concurrent: 1, turns: 1, peer: 0 }
+  const change = { key: id(), expectedRevision: 1, concurrent: 1, turns: 1, peer: 0 }
   db.db.exec(`CREATE TEMP TRIGGER fail_warning BEFORE INSERT ON history
     WHEN json_extract(NEW.event, '$.usage.action') = 'hold'
     BEGIN SELECT RAISE(ABORT, 'warning unavailable'); END`)

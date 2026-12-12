@@ -1,79 +1,101 @@
-import { useState } from 'react'
-import type { Issue, Project } from '../types'
+import { useId, useState } from 'react'
+import type { Project } from '../types'
 import { CheckObservations } from './Checks'
-import type { ReproCheck } from './repro'
-import { resolveRetest, taskReceiptState, recordedRun, type TaskReceipt } from './taskReceipt'
+import { actionKey, type LinkedRetest } from './linkedRetests'
+import { recordedRun } from './taskReceipt'
 import './preview.css'
 
 type Props = {
   p: Project
-  issue: Issue
-  checks: ReproCheck[]
+  links: LinkedRetest[]
   foreground?: boolean
-  stale: () => boolean
-  temporary: boolean
-  follow: (check: ReproCheck, target: TaskReceipt | null) => void
+  follow: (row: LinkedRetest) => void
 }
 
-export default function ReviewChecks({ p, issue, checks, foreground, stale, temporary, follow }: Props) {
-  // Retain the selected ID across Back. Do not switch to a different check
-  // on a reorder, even if it has the same label, address and viewport.
-  const [selected, select] = useState(checks[0]?.id)
+const labels = {
+  due: 'Retest due',
+  pass: 'Passed',
+  fail: 'Failed',
+  unverified: 'Unverified',
+  earlier: 'Earlier',
+}
+
+function reviewVerdict({ check: { result }, status }: LinkedRetest) {
+  if (!result) return status === 'due' ? 'Manual retest due' : 'Not retested'
+  if (status === 'pass' || status === 'fail') return 'Manual ' + status + ' · Matches the recorded attempt'
+  const prior = 'Previous manual ' + result.status + ' · Unverified for this attempt'
+  return status === 'due' ? 'Retest due · ' + prior : prior
+}
+
+export default function ReviewChecks({ p, links, foreground, follow }: Props) {
+  const label = useId()
+  // Start with outstanding work. Preserve this exact ID across Back and
+  // reorders, even if another check has the same label, address and viewport.
+  const [selected, select] = useState(
+    () =>
+      (links.find((row) => row.status === 'due') ?? links.find((row) => row.status === 'fail') ?? links[0])
+        .check.id,
+  )
   if (foreground === false) return null
-  if (stale())
-    return <p role="status">Preview checks changed. Reopen this review to inspect the latest evidence.</p>
-  const check = checks.find((row) => row.id === selected)
-  const { receipt: candidate, conflict } = (check && resolveRetest(p, check)) ?? {}
-  const target =
-    candidate?.review && candidate.review.id === issue.id && candidate.review.at === issue.at
-      ? candidate
-      : null
+  const row = links.find(({ check }) => check.id === selected)
+  const check = row?.check
   const run = check && recordedRun(p, check)
-  const matches = target && check && taskReceiptState(p, check, run) === 'current'
+  const matches = row?.status === 'pass' || row?.status === 'fail'
 
   return (
     <div className="rd-stack rd-tight">
-      {(checks.length > 1 || !check) && (
+      {(links.length > 1 || !row) && (
         <label className="rd-field">
           Preview check
           <select value={check?.id ?? ''} onChange={(e) => select(e.target.value)}>
-            {!check && (
+            {!row && (
               <option value="" disabled>
                 Check no longer linked
               </option>
             )}
-            {checks.map((row, index) => (
-              <option key={row.id} value={row.id}>
-                {index + 1}. {row.annotation.label} · {row.annotation.viewport.name}
+            {links.map(({ check, status }, index) => (
+              <option key={check.id} value={check.id}>
+                {index + 1}. {labels[status]} · {check.annotation.label} · {check.annotation.viewport.name}
               </option>
             ))}
           </select>
         </label>
       )}
-      {check && (
+      {row && check && (
         <>
           <div className="rd-inline rd-wrap">
-            <strong className="rd-fill">{check.annotation.label}</strong>
-            <button type="button" className="rd-btn rd-mini" onClick={() => follow(check, target)}>
-              Open check
+            <strong id={label} className="rd-fill">
+              {check.annotation.label}
+            </strong>
+            <button
+              key={actionKey(row)}
+              type="button"
+              className="rd-btn rd-mini"
+              aria-describedby={label}
+              onClick={() => follow(row)}
+            >
+              {row.status === 'due' ? 'Retest fix' : 'Open check'}
             </button>
           </div>
-          <p className={check.result && !matches ? 'rd-name rd-warn' : 'rd-name'}>
-            {check.result ? (matches ? 'Manual ' : 'Previous manual ') + check.result.status : 'Not retested'}
-            {check.result && (matches ? ' · Matches the recorded attempt' : ' · Unverified for this attempt')}
+          <p className={check.result && row.status !== 'pass' ? 'rd-name rd-warn' : 'rd-name'}>
+            {reviewVerdict(row)}
           </p>
+          {row.target && !matches && (
+            <p className="rd-muted">
+              Current attempt · <bdi>{row.target.attempt}</bdi>
+            </p>
+          )}
           {run && (
             <p className="rd-muted">
               Recorded attempt · <bdi>{run.attempt}</bdi>
             </p>
           )}
-          {!target && (
+          {!row.target && (
             <p className="rd-muted">
-              {conflict || 'This review has no identifiable completed attempt.'} A retest will stay with the
-              check only.
+              {row.conflict || 'This review has no identifiable completed attempt.'} A retest will stay with
+              the check only.
             </p>
           )}
-          {temporary && <p role="status">These checks are in memory only.</p>}
           <CheckObservations key={check.id} p={p} check={check} expanded />
         </>
       )}
