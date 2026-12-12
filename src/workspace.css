@@ -890,3 +890,34 @@ main {
 .shortcut-inbox:hover em {
   outline: 1px solid currentColor;
 }
+
+.demo-note {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  padding: 4px 8px;
+  font-size: 12px;
+  color: var(--secondary);
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+.demo-note .link {
+  margin: 0;
+  min-height: 26px;
+  font-size: inherit;
+  color: var(--active);
+}
+
+.offline .connection-guide {
+  white-space: nowrap;
+  color: inherit;
+}
+.pref-content .connection-details {
+  margin-bottom: 10px;
+  overflow-wrap: anywhere;
+}
+.pref-content .connection-details summary {
+  cursor: pointer;
+}

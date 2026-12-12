@@ -21,6 +21,14 @@ import {
 import { confirmDecision, decisionWaitReason, proposalReviewReason } from './decision-gates.mjs'
 import { reviewReceipt, updateNote, migrateDecisionPrompts, decisionContinuation } from './project-notes.mjs'
 import { setWorkerGoal } from './worker-goals.mjs'
+import {
+  availableSlots,
+  checkLead,
+  newWorker,
+  pickActive,
+  projectPreferences,
+  workerFields,
+} from './worker-profiles.mjs'
 import { addChat, addReply, conversation, receiptBatches, reconcileChat } from './conversation.mjs'
 import { resolveGroup } from './decisions.mjs'
 import {
@@ -214,20 +222,20 @@ export class Coordinator {
     this.changed()
     return p.id
   }
+  modelCatalog() {
+    return { models: this.client.models, defaultModel: this.client.accountDefault }
+  }
   snapshot() {
+    const catalog = this.modelCatalog()
     return {
       online: this.client.online,
       signedIn: this.client.signedIn,
       error: this.connectionError,
-      models: this.client.models,
-      defaultModel: this.client.accountDefault,
+      ...catalog,
       projects: this.projects.map((p) =>
         presentProject(
           p,
-          {
-            models: this.client.models,
-            defaultModel: this.client.accountDefault,
-          },
+          catalog,
           (w) =>
             (p.demo || (this.client.online && this.client.signedIn)) &&
             !this.archiving.has(w) &&
@@ -387,13 +395,8 @@ export class Coordinator {
     p.issues.unshift(i)
     this.log(p, w.id, 'issue', i.title, i.id)
   }
-  pick(p, s) {
-    // Never redirect a stale ID to a different agent with that display name.
-    const worker =
-      p.workers.find((w) => w.id === s) ||
-      p.workers.find((w) => !w.archived && w.name.toLowerCase() === String(s).toLowerCase())
-    const w = worker && !worker.archived && !this.archiving.has(worker) && worker
-    return check(w, 'Choose an active thread')
+  pick(p, key) {
+    return pickActive(p, key, this.archiving)
   }
   createTask(p, a) {
     const w = this.pick(p, a.worker)
@@ -504,10 +507,7 @@ export class Coordinator {
     })
   }
   config(p, w) {
-    const settings = resolveTurnSettings(p, w, {
-      models: this.client.models,
-      defaultModel: this.client.accountDefault,
-    })
+    const settings = resolveTurnSettings(p, w, this.modelCatalog())
     return { cwd: checkout(p, w), ...settings }
   }
   async bind(p, w) {
@@ -837,10 +837,7 @@ export class Coordinator {
     return {}
   }
   slots(p) {
-    return Math.max(
-      0,
-      (p.workerLimit || 0) - p.workers.filter((w) => !w.archived).length - (this.preparing.get(p)?.size || 0),
-    )
+    return availableSlots(p, this.preparing.get(p)?.size || 0)
   }
   agent(p, w, tool, a, request, ticket) {
     check(!w.run?.stop, 'This turn is stopping.')
@@ -952,7 +949,7 @@ export class Coordinator {
         // This request reserved a slot. Recheck the latest capacity, name
         // and prerequisite graph before committing either object.
         check(p.workers.filter((x) => !x.archived).length < p.workerLimit, 'No worker slot remains.')
-        return delegate(this.newWorker(p, fields, worktree), true)
+        return delegate(newWorker(p, fields, this.modelCatalog(), worktree), true)
       }
       return p.isolated && !p.demo ? this.isolatedWorker(p, fields, register) : register()
     }
@@ -1589,62 +1586,8 @@ export class Coordinator {
     }
     if (!batch) this.pump(p)
   }
-  preferences(p, a, existing = {}, project = false) {
-    const model = a.model ?? existing.model ?? ''
-    const effort = a.effort ?? existing.effort ?? ''
-    check(typeof model === 'string' && typeof effort === 'string', 'Model and effort must be text')
-    const selected = this.client.models?.find(
-      (x) => x.id === (model || (!project && p.model) || this.client.accountDefault),
-    )
-    check(!model || selected || existing.model === model, 'Choose a model from the current Codex account')
-    check(
-      !effort ||
-        selected?.efforts?.includes(effort) ||
-        (effort === existing.effort && model === existing.model),
-      'Choose a supported reasoning effort',
-    )
-    return { model, effort }
-  }
-  checkLead(p, a) {
-    if (a.expectedLeadId === undefined) return
-    const current = p.workers.find((w) => w.lead && !w.archived)
-    check(
-      (current?.id ?? null) === a.expectedLeadId,
-      'The project lead changed. Review the current lead before saving.',
-    )
-  }
-  workerFields(p, a, except) {
-    // Called both before asynchronous setup and at insertion. A different
-    // tab may have installed a new lead while a thread was being prepared.
-    this.checkLead(p, a)
-    const name = required(a.name, 'Name')
-    check(
-      !p.workers.some(
-        (x) => x !== except && !x.archived && (x.name.toLowerCase() === name.toLowerCase() || x.id === name),
-      ),
-      'A worker with this name already exists',
-    )
-    const role = required(a.role, 'Responsibility')
-    const skin = Number(a.skin ?? p.workers.length % 5)
-    check(Number.isInteger(skin) && skin >= 0 && skin < 256, 'Choose an avatar')
-    const instructions = a.instructions ?? except?.instructions ?? ''
-    check(typeof instructions === 'string', 'Instructions must be text')
-    return {
-      name,
-      role,
-      skin,
-      lead: !!a.lead,
-      ...this.preferences(p, a, except),
-      instructions: instructions.trim(),
-    }
-  }
-  newWorker(p, a, extra = {}) {
-    const w = { ...this.workerFields(p, a), id: a.key || id(), chat: [], ...extra }
-    check(!p.workers.some((x) => x.id === w.id), 'Worker already exists')
-    return w
-  }
   addWorker(p, a, extra) {
-    const w = this.newWorker(p, a, extra)
+    const w = newWorker(p, a, this.modelCatalog(), extra)
     if (w.lead) p.workers.forEach((x) => (x.lead = false))
     p.workers.push(w)
     this.log(
@@ -1661,7 +1604,7 @@ export class Coordinator {
     return w
   }
   async isolatedWorker(p, a, register) {
-    const fields = this.workerFields(p, a)
+    const fields = workerFields(p, a, this.modelCatalog())
     const pending = this.preparing.get(p) || new Set()
     this.preparing.set(p, pending)
     const name = fields.name.toLowerCase()
@@ -1703,7 +1646,7 @@ export class Coordinator {
     }
   }
   async worker(p, a) {
-    const fields = this.workerFields(p, a)
+    const fields = workerFields(p, a, this.modelCatalog())
     check(!this.preparing.get(p)?.has(fields.name.toLowerCase()), 'This worktree is already being prepared')
     check(!a.fork || !a.importId, 'Choose either fork or import')
     if (!a.fork && !a.importId && !p.demo && (a.isolated ?? p.isolated))
@@ -1912,7 +1855,7 @@ export class Coordinator {
         return
       case 'limits':
         check(Number.isSafeInteger(a.workerLimit) && a.workerLimit >= 0, 'Enter a nonnegative worker limit')
-        Object.assign(p, this.preferences(p, a, p, true))
+        Object.assign(p, projectPreferences(p, a, this.modelCatalog()))
         if (a.isolated !== undefined) p.isolated = !p.demo && !!a.isolated
         if (a.defaultReview !== undefined) p.defaultReview = !!a.defaultReview
         p.workerLimit = a.workerLimit
@@ -1946,10 +1889,10 @@ export class Coordinator {
       }
       case 'editWorker': {
         const w = owner(p, a.id)
-        const fields = this.workerFields(p, a, w)
+        const fields = workerFields(p, a, this.modelCatalog(), w)
         if (w.codex && w.name !== fields.name)
           await this.client.rpc('thread/name/set', { threadId: w.codex, name: fields.name })
-        this.checkLead(p, a)
+        checkLead(p, a)
         if (fields.lead) p.workers.forEach((x) => (x.lead = false))
         Object.assign(w, fields)
         this.log(p, w.id, 'worker', 'Updated worker profile', w.id)
@@ -1980,7 +1923,7 @@ export class Coordinator {
               ),
             'Resolve outstanding messages first.',
           )
-        } else this.workerFields(p, w, w)
+        } else workerFields(p, w, this.modelCatalog(), w)
         if (w.codex) {
           check(!this.archiving.has(w), 'Thread is already being updated')
           this.archiving.add(w)

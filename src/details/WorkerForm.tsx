@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useLayoutEffect, useState } from 'react'
 import { resolveTurnSettings } from '../../server/turn-settings.mjs'
 import { useIntentKey } from '../useIntentKey'
 import { DelegationNotice } from './AgentRows'
@@ -25,6 +25,7 @@ import { RolePicker, roleSettings, type RoleDraft } from './RolePicker'
 
 type Draft = RoleDraft & {
   fromPreset?: boolean
+  nameEdited?: boolean
   skin: number
   isolated: boolean
   lead: boolean
@@ -156,14 +157,16 @@ function AgentSettings({
   )
 }
 
+type ImportThread = { id: string; name: string; preview: string }
+
 export function WorkerForm() {
-  const { p, panel, run, open, close, busy, snapshot } = usePanel()
+  const { p, panel, run, open, close, busy, snapshot, foreground } = usePanel()
   const w = byId(p, panel.id),
     fork = byId(p, panel.worker)
   const intent = useIntentKey()
   const [importing, setImporting] = useState(false)
-  const [items, setItems] = useState<{ id: string; name: string; preview: string }[]>()
-  const [importId, setImportId] = useState('')
+  const [listing, setListing] = useState<{ cwd?: string; items?: ImportThread[] }>()
+  const [importId, setImportId] = useState<string | null>('')
   const [picking, setPicking] = useState(false)
   const [confirmArchive, setConfirmArchive] = useState(false)
   const currentLead = p.workers.find((x) => x.lead && !x.archived)
@@ -197,15 +200,33 @@ export function WorkerForm() {
   const leadChanged = changingLead && (currentLead?.id ?? null) !== expectedLeadId
   const currentCount = p.workers.filter((x) => !x.archived).length + (w ? 0 : 1)
   const extra = Math.max((p.workerLimit || 0) - currentCount, 0)
+
+  // Another tab can claim a thread while the list is open or still in flight.
+  const owned = new Set<string>()
+  if (listing) {
+    for (const project of [p, ...(snapshot?.projects ?? [])]) {
+      for (const worker of project.workers) if (worker.codex) owned.add(worker.codex)
+    }
+  }
+  const sameCheckout = listing && listing.cwd === p.cwd && !p.demo
+  const items = sameCheckout ? listing.items?.filter((row) => row.id && !owned.has(row.id)) : undefined
+  const selected = items?.find((row) => row.id === importId)
+  const canImport = !!selected && !busy && foreground !== false
+  const lostSelection = !!importId && (!sameCheckout || owned.has(importId) || (!busy && !selected))
+  useLayoutEffect(() => {
+    // A later refresh must not silently reselect a thread that disappeared.
+    if (lostSelection) setImportId(null)
+  }, [lostSelection])
+
   function getItems() {
+    const { cwd } = p
     setImporting(true)
-    setItems(undefined)
-    run('listThreads', {}, (list) =>
-      setItems(list.filter((i: { id: string }) => !p.workers.some((x) => x.codex === i.id))),
-    )
+    setListing({ cwd })
+    run('listThreads', {}, (items) => setListing({ cwd, items }))
   }
   function save(fields: FormData) {
     if (leadChanged || unavailable) return
+    if (importing && (!canImport || fields.get('importId') !== selected.id)) return
     const data = {
       name: workerName.trim(),
       role: value(fields, 'role'),
@@ -219,7 +240,7 @@ export function WorkerForm() {
     }
     if (w) run('editWorker', { ...data, id: w.id }, () => open({ kind: 'thread', id: w.id }))
     else {
-      const payload = { ...data, fork: fork?.id, importId: importing ? importId : undefined }
+      const payload = { ...data, fork: fork?.id, importId: importing ? selected?.id : undefined }
       run('worker', { ...payload, key: intent.keyFor(payload) }, (id) => {
         intent.clear()
         if (panel.onWorkerCreated) {
@@ -279,7 +300,7 @@ export function WorkerForm() {
               <button type="button" aria-pressed={!importing} onClick={() => setImporting(false)}>
                 Create
               </button>
-              <button type="button" aria-pressed={importing} onClick={getItems}>
+              <button type="button" aria-pressed={importing} disabled={busy} onClick={getItems}>
                 Import from Codex
               </button>
             </div>
@@ -298,29 +319,52 @@ export function WorkerForm() {
                   <RefreshCw size={14} />
                 </button>
               </div>
+              <span className="rd-muted rd-copy" dir="ltr">
+                {p.cwd}
+              </span>
               <DelegationNotice />
               {busy && !items ? (
-                <div className="rd-muted">Reading Codex threads…</div>
+                <div className="rd-muted" role="status">
+                  Reading Codex threads…
+                </div>
+              ) : !sameCheckout ? (
+                <div className="rd-muted" role="status">
+                  Checkout changed. Refresh to load its threads.
+                </div>
               ) : items?.length ? (
-                <select
-                  required
-                  aria-label="Codex thread"
-                  value={importId}
-                  onChange={(e) => {
-                    const selected = items.find((it) => it.id === e.target.value)
-                    setImportId(e.target.value)
-                    change({ name: (selected?.name || selected?.preview || '').slice(0, 28) })
-                  }}
-                >
-                  <option value="">Select a thread</option>
-                  {items.map((it) => (
-                    <option key={it.id} value={it.id}>
-                      {it.name || it.preview || it.id}
-                    </option>
-                  ))}
-                </select>
+                <>
+                  {importId === null && (
+                    <span className="rd-warn" role="status">
+                      Selection cleared. Choose a thread to continue.
+                    </span>
+                  )}
+                  <select
+                    required
+                    name="importId"
+                    aria-label="Codex thread"
+                    value={selected?.id ?? ''}
+                    onChange={(e) => {
+                      const next = items.find((it) => it.id === e.target.value)
+                      const name = (next?.name || next?.preview || '').slice(0, 28)
+                      setImportId(e.target.value)
+                      if (!draft.nameEdited) change({ name })
+                    }}
+                  >
+                    <option value="">Select a thread</option>
+                    {items.map((it) => (
+                      <option key={it.id} value={it.id}>
+                        {(it.name || it.preview || 'Untitled').slice(0, 80)} · {it.id.slice(-8)}
+                      </option>
+                    ))}
+                  </select>
+                  {selected && (
+                    <span className="rd-muted rd-copy" dir="ltr">
+                      Thread ID · {selected.id}
+                    </span>
+                  )}
+                </>
               ) : (
-                <div className="rd-muted">
+                <div className="rd-muted" role="status">
                   {items
                     ? 'No other Codex threads found here.'
                     : 'Could not load threads. Refresh to try again.'}
@@ -362,7 +406,7 @@ export function WorkerForm() {
               required
               autoFocus={!importing}
               value={workerName}
-              onChange={(e) => change({ name: e.target.value })}
+              onChange={(e) => change({ name: e.target.value, nameEdited: !!e.target.value.trim() })}
               placeholder="e.g. Nova"
               autoComplete="off"
             />
@@ -482,7 +526,7 @@ export function WorkerForm() {
           )}
         </div>
         <Footer
-          disabled={leadChanged || unavailable || !workerName.trim() || (importing && !importId)}
+          disabled={leadChanged || unavailable || !workerName.trim() || (importing && !canImport)}
           label={w ? 'Save changes' : fork ? 'Fork thread' : importing ? 'Import thread' : 'Create agent'}
           icon={w ? <Check size={15} /> : fork ? <GitFork size={15} /> : <Plus size={16} />}
         />

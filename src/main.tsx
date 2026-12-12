@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { pruneInboxAnswerDrafts } from './details/useInboxAnswerDraft'
+import { codexStatus } from './codexStatus'
 import { SnapshotOrder } from './snapshotOrder.mjs'
 import '@fontsource-variable/inter/index.css'
 import './style.css'
@@ -688,7 +689,7 @@ function App() {
       </div>
     )
   }
-  const online = s.online && s.signedIn && !disconnected
+  const runtime = codexStatus(s)
   return (
     <div className="app" {...focus}>
       {sidebar && !focusMode && (
@@ -755,8 +756,8 @@ function App() {
               </button>
               <button className="connection" onClick={() => go({ kind: 'settings', tab: 'account' })}>
                 <SquareTerminal size={16} />
-                {online ? 'Codex connected' : 'Codex offline'}
-                <i className={'dot ' + (online ? 'working' : 'blocked')} />
+                {disconnected ? 'Relay reconnecting' : runtime.label}
+                <i className={'dot ' + (disconnected || runtime.queue ? 'blocked' : 'working')} />
               </button>
             </div>
           </aside>
@@ -902,14 +903,30 @@ function App() {
             Browser storage is full or unavailable. Workspace preferences may be lost on reload.
           </div>
         )}
-        {(disconnected || (!online && !p.demo)) && (
-          <div className="offline">
+        {disconnected ? (
+          <div className="offline" role="status">
             <WifiOff size={16} />
-            {disconnected
-              ? 'Connection lost. Reconnecting…'
-              : 'Codex is offline. Assignments will stay queued.'}
-            <button onClick={() => act('reconnect').catch(() => {})}>Reconnect</button>
+            Lost connection to Relay. Reconnecting…
           </div>
+        ) : p.demo ? (
+          local && (
+            <div className="demo-note">
+              Demo agents are simulated.
+              <button className="link" onClick={() => go({ kind: 'repo' })}>
+                Open a repository
+              </button>
+            </div>
+          )
+        ) : (
+          runtime.banner && (
+            <div className="offline">
+              <WifiOff size={16} />
+              <span role="status">{runtime.banner}</span>
+              <button className="connection-guide" onClick={() => open({ kind: 'settings', tab: 'account' })}>
+                How to connect
+              </button>
+            </div>
+          )
         )}
         {p.paused && (
           <div className="offline">

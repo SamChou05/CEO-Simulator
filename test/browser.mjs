@@ -418,7 +418,7 @@ try {
   await modal.getByLabel('Team size limit').fill('3')
   await press('Save settings')
   await press('Create agent')
-  await page.getByText('Ready for an assignment').waitFor()
+  await page.getByText('Queue an assignment').waitFor()
   await press('Close')
   await button('New task').click()
   await modal.locator('[name=title]').fill('Plan migration')
