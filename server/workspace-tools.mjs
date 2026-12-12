@@ -8,12 +8,25 @@ import { readRecovery } from './recovery/index.mjs'
 import { readQuota } from './usage/quota.mjs'
 import { filesAction } from './files/index.mjs'
 import { githubAction } from './github/index.mjs'
+import { demoChanges, demoDiff } from './demo.mjs'
+import { changes, diff } from './git.mjs'
+import { owner } from './scheduling.mjs'
 import { usageSnapshot } from './usage/index.mjs'
 
-// Reads are deliberately excluded from the persisted request log. They can
+function gitReader(p, a) {
+  const worker = a.worker ? owner(p, a.worker) : undefined
+  if (p.demo && (a.base || a.target)) throw new Error('Branch comparison requires a local repository.')
+  if (p.demo) return a.type === 'changes' ? demoChanges() : demoDiff(a.path)
+  const cwd = worker?.cwd || p.cwd
+  return a.type === 'changes' ? changes(cwd, a.base, a.target) : diff(cwd, a.path, a.base, a.target)
+}
+
+// Reads bypass both in-flight mutations and the persisted request log. They can
 // contain local source code, patches or details from private remote repositories.
 export function createReaders(client) {
   return new Map([
+    ['changes', gitReader],
+    ['diff', gitReader],
     ['listFiles', filesAction],
     ['readFile', filesAction],
     ['searchFiles', filesAction],

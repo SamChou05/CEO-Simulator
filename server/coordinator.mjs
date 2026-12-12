@@ -62,8 +62,8 @@ import {
   usageStarted,
 } from './usage/index.mjs'
 import { id, makeProject } from './store.mjs'
-import { demo, demoChanges, demoDiff } from './demo.mjs'
-import { changes, diff, createWorktree, verifyCheckout, dispatchBranches } from './git.mjs'
+import { demo } from './demo.mjs'
+import { createWorktree, verifyCheckout, dispatchBranches } from './git.mjs'
 import {
   attemptOf,
   codeDependencies,
@@ -205,6 +205,8 @@ export class Coordinator {
     this.client = client
     this.checks = new TaskChecks(this, { terminalBusy })
     this.readers = createReaders(client)
+    this.readers.set('history', (p) => this.store.history(p))
+    this.readers.set('listThreads', (p) => this.listThreads(p))
     this.readers.set('checkPreview', (p, a) => this.checks.preview(p, a))
     this.changed = changed
     this.loaded = new Set()
@@ -1959,16 +1961,6 @@ export class Coordinator {
         this.log(p, null, 'settings', usageAction(p, a))
         this.pump(p)
         return
-      case 'changes':
-      case 'diff': {
-        const w = a.worker ? owner(p, a.worker) : undefined
-        const cwd = checkout(p, w)
-        if (p.demo && (a.base || a.target)) throw new Error('Branch comparison requires a local repository.')
-        if (p.demo) return a.type === 'changes' ? demoChanges() : demoDiff(a.path)
-        return a.type === 'changes' ? changes(cwd, a.base, a.target) : diff(cwd, a.path, a.base, a.target)
-      }
-      case 'history':
-        return this.store.history(p)
       case 'pause':
         p.paused = !!a.paused
         this.log(
@@ -1979,8 +1971,6 @@ export class Coordinator {
         )
         this.pump(p)
         return
-      case 'listThreads':
-        return this.listThreads(p)
       case 'limits':
         check(Number.isSafeInteger(a.workerLimit) && a.workerLimit >= 0, 'Enter a nonnegative worker limit')
         Object.assign(p, this.preferences(p, a, p, true))
@@ -2247,14 +2237,15 @@ export class Coordinator {
     )
     const reader = this.readers.get(a.type)
     if (reader) return reader(p, a)
+    const sync = a.type === 'sync'
     const op = 'action:' + key
-    if (p.calls[op]) return p.calls[op].result
-    // A repeated transport key is local to this project. Another repository
-    // must never receive this request's result, even while both are in flight.
-    const flight = JSON.stringify([p.id, key])
+    if (!sync && p.calls[op]) return p.calls[op].result
+    // Sync writes chat history but must never consume a mutation key. Only
+    // coalesce concurrent refreshes for the same project, worker and request.
+    const flight = JSON.stringify(sync ? [p.id, 'sync', a.id, key] : [p.id, key])
     if (this.inflight.has(flight)) return this.inflight.get(flight)
     const exec = async () => {
-      if (['history', 'listThreads', 'sync', 'changes', 'diff'].includes(a.type)) return this.dispatch(p, a)
+      if (sync) return this.dispatch(p, a)
       if (a.type === 'reset') {
         check(p.demo, 'Only the demo can be reset.')
         this.reset()
