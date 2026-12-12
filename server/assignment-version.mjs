@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { replySourceTuple, resultSourceTuple } from './evidence.mjs'
+import { findingSourceTuple, replySourceTuple, resultSourceTuple } from './evidence.mjs'
 
 // One entry per live task. Rebuild the small fields on every read because
 // prerequisites and decision references can change in place.
@@ -17,6 +17,7 @@ export function assignmentVersion(task) {
     github: github == null ? github : [github.repo, github.kind, github.number],
     // Preserve the original hash input for assignments without evidence.
     evidence: evidence == null ? undefined : [evidence.kind, evidence.edited],
+    findingSource: evidence?.kind === 'finding' ? findingSourceTuple(evidence.source) : undefined,
     replySource: evidence?.kind === 'reply' ? replySourceTuple(evidence.source) : undefined,
     resultSource: task.handoff ? resultSourceTuple(task.handoff) : undefined,
     review: task.review ?? false,

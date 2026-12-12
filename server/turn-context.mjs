@@ -2,6 +2,7 @@ import { batchIntro } from './conversation.mjs'
 import { activeEntries, contextEntries, evidenceEntries } from './context-entries.mjs'
 import { attemptOf } from './handoffs.mjs'
 import { pinnedDecisions } from './project-notes.mjs'
+import { brief } from './project-brief.mjs'
 import { prerequisiteInfo, resultEntries } from './prerequisite-results.mjs'
 import { isChildReview, owner, terminal } from './scheduling.mjs'
 import { workerGoalContext } from './worker-goals.mjs'
@@ -12,14 +13,6 @@ export const checkout = (p, w) => w?.cwd || p.cwd
 export const locationOf = (p, w) =>
   w?.cwd ? 'isolated branch ' + w.branch + ' at ' + w.cwd : 'shared checkout ' + p.branch
 export const sameCheckout = (p, w, key) => checkout(p, w) === checkout(p, owner(p, key))
-
-export const brief = (p) => ({
-  ...p.brief,
-  decisions: p.notes
-    .filter((n) => n.decision && !n.withdrawn)
-    .slice(0, 10)
-    .map((n) => n.text),
-})
 
 export const team = (p, includeIds = false) =>
   p.workers

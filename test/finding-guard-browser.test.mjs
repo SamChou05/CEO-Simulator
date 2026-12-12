@@ -56,6 +56,7 @@ test('two tabs keep the reviewed Chat source and finding revision', async (t) =>
   p.brief.goals = 'Test a bookmark'
   const row = { id: 'item', role: 'agent', text: 'Original answer', at: 123, completedReply: true }
   p.workers.push({ id: 'ari', name: 'Ari', role: 'Review', skin: 1, chat: [row] })
+  let gate
   const calls = [],
     errors = []
   const context = await browser.newContext({ offline: true })
@@ -68,7 +69,8 @@ test('two tabs keep the reviewed Chat source and finding revision', async (t) =>
   for (const tab of [one, two]) {
     tab.on('pageerror', (error) => errors.push(error.message))
     tab.setDefaultTimeout(4000)
-    await tab.exposeFunction('request', (type, data) => {
+    await tab.exposeFunction('request', async (type, data) => {
+      if (gate) await gate.promise
       calls.push({ type, ...data })
       const { note } = updateNote(p, { type, ...data, key: 'request-' + calls.length })
       return { project: p, id: note.id }
@@ -111,7 +113,12 @@ test('two tabs keep the reviewed Chat source and finding revision', async (t) =>
   await field(two).fill('Keep this local draft')
   await two.getByTitle('Delete note').click()
   await field(one).fill('Corrected finding')
+  gate = Promise.withResolvers()
   await button(one, 'Save').click()
+  assert.ok(await field(one).evaluate((el) => el.readOnly))
+  assert.ok(await button(one, 'Cancel').isDisabled())
+  gate.resolve()
+  gate = undefined
   await one.getByText('Corrected finding', { exact: true }).waitFor()
   assert.equal(calls[1].expectedRevision, 1)
   await render(two, 'brief')
@@ -153,5 +160,22 @@ test('two tabs keep the reviewed Chat source and finding revision', async (t) =>
   assert.ok(await button(one, 'Save').isDisabled())
   assert.equal(calls[2].expectedRevision, 2)
   assert.equal(p.notes.length, 0)
+
+  // The next bookmark can open in the same thread while a save is in
+  // flight. Its form belongs to a different reply.
+  p.workers[0].chat.push({ ...row, id: 'second', text: 'Next answer' })
+  await render(one, 'thread')
+  await one.getByTitle('Save to project brief').first().click()
+  gate = Promise.withResolvers()
+  await button(one, 'Save').click()
+  assert.ok(await one.getByRole('checkbox', { name: /Record as a decision/ }).isDisabled())
+  await one.getByTitle('Save to project brief').last().click()
+  await field(one).fill('Draft for the second reply')
+  gate.resolve()
+  await button(one, 'In brief').waitFor()
+  await one.getByRole('button', { name: 'Save', exact: true, disabled: false }).waitFor()
+  assert.equal(await field(one).inputValue(), 'Draft for the second reply')
+  assert.equal(p.notes.length, 1)
+  assert.equal(p.notes[0].source, row.id)
   assert.deepEqual(errors, [])
 })

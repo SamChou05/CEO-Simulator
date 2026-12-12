@@ -6,6 +6,7 @@ import {
   type TaskEvidence,
 } from '../../server/evidence.mjs'
 import { replyDigest } from '../digest'
+import { FindingCitation, type FindingStatus } from './FindingReference'
 import { usePanel } from './context'
 
 type Props = { evidence?: TaskEvidence | null }
@@ -25,6 +26,7 @@ const sources = {
   review: 'Git review',
   preview: 'Preview',
   reply: 'Reply',
+  finding: 'Finding',
   result: 'Project result',
 }
 
@@ -94,13 +96,19 @@ function ReplyCitation({ evidence }: { evidence: ReplyEvidence }) {
 export function ReferenceEditor({
   evidence,
   onChange,
+  findingStatus,
   disabled = false,
-}: Props & { onChange: (value: TaskEvidence | null) => void; disabled?: boolean }) {
+}: Props & {
+  onChange: (value: TaskEvidence | null) => void
+  disabled?: boolean
+  findingStatus?: FindingStatus
+}) {
   const id = useId()
   if (evidence == null) return null
   const error = referenceError(evidence)
   const reply = evidence.kind === 'reply'
   const result = evidence.kind === 'result'
+  const finding = evidence.kind === 'finding'
   return (
     <div className="rd-output rd-stack rd-tight">
       <div className="rd-inline rd-wrap">
@@ -128,20 +136,21 @@ export function ReferenceEditor({
         rows={4}
         spellCheck={false}
         disabled={disabled}
-        readOnly={reply || result}
+        readOnly={reply || finding || result}
         aria-describedby={id + '-source ' + id + '-hint' + (error ? ' ' + id + '-error' : '')}
         aria-invalid={!!error}
         value={typeof evidence.text === 'string' ? evidence.text : ''}
         onChange={
-          reply || result
+          reply || finding || result
             ? undefined
             : (e) => onChange({ kind: evidence.kind, text: e.target.value, edited: true })
         }
       />
       {reply && !error && <ReplyCitation evidence={evidence} />}
+      {finding && !error && <FindingCitation evidence={evidence} status={findingStatus} />}
       <p className="rd-muted" id={id + '-hint'}>
         {result && 'Read-only. To change the excerpt or recipient, assign again from the original task. '}
-        {reply && 'Read-only. '}Sent separately from Context. Templates omit references.
+        {(reply || finding) && 'Read-only. '}Sent separately from Context. Templates omit references.
       </p>
       {error && (
         <p className="rd-warn" id={id + '-error'} role="alert">
@@ -168,6 +177,7 @@ export function Reference({ evidence }: Props) {
         </code>
       )}
       {evidence.kind === 'reply' && !error && <ReplyCitation evidence={evidence} />}
+      {evidence.kind === 'finding' && !error && <FindingCitation evidence={evidence} />}
     </details>
   )
 }

@@ -57,7 +57,7 @@ function DetailView(props: DetailProps) {
   }, [props.foreground])
   const drawer = panel.kind === 'thread' || panel.kind === 'brief'
   const run: Scope['run'] = async (type, data, done) => {
-    if (lock.current) return
+    if (lock.current) return false
     lock.current = true
     setBusy(true)
     try {
@@ -96,11 +96,15 @@ function DetailView(props: DetailProps) {
           // A browser storage restriction does not affect the saved task.
         }
       }
-      if (!live.current) return
+      // The request can succeed after this panel has closed. Report the
+      // acknowledgement separately from the live panel's navigation.
+      if (!live.current) return true
       if (!foreground.current && (creating || type === 'editTask')) props.retire?.()
       else done?.(result)
+      return true
     } catch {
       /* The app presents API errors in a toast. */
+      return false
     } finally {
       lock.current = false
       if (live.current) setBusy(false)

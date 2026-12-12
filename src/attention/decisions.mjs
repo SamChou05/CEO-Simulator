@@ -1,5 +1,5 @@
 import { deadline, isPermission } from './signals.mjs'
-import { replySourceTuple, resultSourceTuple } from '../../server/evidence.mjs'
+import { findingSourceTuple, replySourceTuple, resultSourceTuple } from '../../server/evidence.mjs'
 
 /** @typedef {import('../overview/waits.mjs').Project} Project */
 /** @typedef {import('../types').Task} Task */
@@ -191,6 +191,7 @@ function taskFields(t) {
     [...(t.codeDeps || [])].sort(),
     deadline(t),
     ...(evidence == null ? [] : [evidence.kind, evidence.edited, evidence.text]),
+    ...(evidence?.kind === 'finding' ? [findingSourceTuple(evidence.source)] : []),
     ...(evidence?.kind === 'reply' ? [replySourceTuple(evidence.source)] : []),
     ...(t.handoff ? [resultSourceTuple(t.handoff)] : []),
   ]

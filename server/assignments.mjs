@@ -3,6 +3,7 @@ import { decisionRefs } from './decision-gates.mjs'
 import { githubRef } from './github/ref.mjs'
 import { githubAssignment } from './github/related.mjs'
 import { codeDependencies } from './handoffs.mjs'
+import { verifyFinding } from './finding-evidence.mjs'
 import { verifyReply } from './reply-evidence.mjs'
 import { owner, revisedDeps, task, validateDeps } from './scheduling.mjs'
 import { id } from './store.mjs'
@@ -13,6 +14,7 @@ import { check, required } from './validation.mjs'
 export function newTask(p, w, a) {
   const title = required(a.title, 'Goal')
   const evidence = verifyReply(p, a.evidence)
+  verifyFinding(p, evidence, w, a.worker)
   check(
     a.handoff === undefined && evidence?.kind !== 'result',
     'Share a result from the completed source task.',
@@ -96,6 +98,7 @@ export function editFields(p, t, next, a) {
     )
   const refs = decisionRefs(p, a.decisionRefs, t.decisionRefs)
   const evidence = verifyReply(p, a.evidence, t.evidence)
+  verifyFinding(p, evidence === undefined ? t.evidence : evidence, next, a.worker, t)
   if (evidence?.kind === 'reply') check(a.worker === next?.id, 'Choose an active recipient by ID.')
   if (a.github !== undefined && a.github !== null) {
     const link = githubRef(a.github)
