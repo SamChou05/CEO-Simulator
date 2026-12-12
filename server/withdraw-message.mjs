@@ -1,0 +1,125 @@
+import { createHash } from 'node:crypto'
+import { heldByPeerGuard } from './peer-guard.mjs'
+import { id } from './store.mjs'
+import { check } from './validation.mjs'
+
+// A steer has no message attempt history. Resume clears its reservation,
+// and another bind can remove it entirely. Keep even closed reviews as
+// contrary evidence. Derived budget alerts are not delivery attempts.
+function eligible(p) {
+  const reserved = new Set()
+  const recipients = new Set()
+  for (const { id, archived, run } of p.workers) {
+    if (!archived) recipients.add(id)
+    if (run?.delivery) reserved.add(run.delivery)
+    for (const key of run?.deliveries || []) reserved.add(key)
+  }
+  for (const issue of p.issues) {
+    if (issue.message) reserved.add(issue.message)
+    for (const key of issue.deliveries || []) reserved.add(key)
+  }
+  const available = new Map()
+  for (const m of p.messages) {
+    // Historical automatic file warnings are indistinguishable from a
+    // peer send. Only explicit developer or verified tool sends qualify.
+    if (
+      typeof m.id === 'string' &&
+      m.id &&
+      recipients.has(m.to) &&
+      (m.createdByUser === true || m.peerSent === true) &&
+      (m.kind === 'message' || m.kind === 'handoff') &&
+      m.state === 'sent' &&
+      !m.defer &&
+      !m.resume &&
+      !m.replyTo &&
+      !m.dismissed &&
+      m.withdrawnAt == null &&
+      m.failed === undefined &&
+      m.attempt === undefined &&
+      !m.attempts?.length &&
+      m.receivedAt == null &&
+      m.actedAt == null &&
+      !reserved.has(m.id) &&
+      !heldByPeerGuard(p, m)
+    )
+      available.set(m.id, m)
+  }
+  // Do not index the entire message history. A pending record sharing
+  // an ID with any other record, even a historic receipt, is ambiguous.
+  if (available.size) {
+    const seen = new Set()
+    for (const { id } of p.messages) {
+      if (!available.has(id)) continue
+      if (seen.has(id)) available.delete(id)
+      seen.add(id)
+    }
+  }
+  return available
+}
+
+function version(p, m) {
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        p.id,
+        m.id,
+        m.at,
+        m.from,
+        m.to,
+        m.task,
+        m.kind,
+        m.text,
+        m.files,
+        m.remaining,
+        m.createdByUser,
+        m.peerSent,
+      ]),
+    )
+    .digest('hex')
+}
+
+export function presentMessages(p) {
+  const available = eligible(p)
+  if (!available.size) return p.messages
+  return p.messages.map((m) =>
+    available.has(m.id) ? { ...m, canWithdraw: true, withdrawalVersion: version(p, m) } : m,
+  )
+}
+
+// Commit the dismissal, history event and idempotency receipt together.
+// Never wake the queue or change the live message on a failed write.
+export function withdrawMessage(coordinator, p, a, op) {
+  const previous = p.calls[op]
+  if (previous) {
+    check(
+      previous.result === a.id && previous.withdrawal && previous.withdrawal === a.expectedVersion,
+      'This request key already belongs to a different action.',
+    )
+    return previous.result
+  }
+  const m = eligible(p).get(a.id)
+  check(
+    m && a.expectedVersion === version(p, m),
+    'This message changed or is no longer waiting for its first dispatch. Review the latest receipt.',
+  )
+  const at = Date.now()
+  const fields = { dismissed: true, withdrawnAt: at, dismissReason: 'Withdrawn before dispatch.' }
+  const event = {
+    id: id(),
+    at,
+    worker: m.to,
+    kind: 'message',
+    ref: m.id,
+    text: 'Withdrew a queued ' + m.kind + ' before dispatch',
+  }
+  const messages = p.messages.map((item) => (item === m ? { ...m, ...fields } : item))
+  const receipt = { result: m.id, withdrawal: a.expectedVersion }
+  const events = [event, ...p.events].slice(0, 200)
+  coordinator.store.save({ ...p, messages, events, calls: { ...p.calls, [op]: receipt } }, [event])
+  Object.assign(m, fields)
+  p.calls[op] = receipt
+  p.events = events
+  coordinator.changed()
+  coordinator.pump(p)
+  return m.id
+}

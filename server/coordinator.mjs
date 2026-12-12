@@ -6,6 +6,7 @@ import { brief, briefReceipt, updateBrief } from './project-brief.mjs'
 import { checkResultUpdate, editFields, newTask } from './assignments.mjs'
 import { moveQueued } from './queue-order.mjs'
 import { verifyFinding } from './finding-evidence.mjs'
+import { withdrawMessage } from './withdraw-message.mjs'
 import { sendResult } from './send-result.mjs'
 import { check, required } from './validation.mjs'
 import {
@@ -493,6 +494,7 @@ export class Coordinator {
       resume: source?.task,
       createdByUser,
     }
+    if (ticket && !source && kind !== 'question' && !a.defer) m.peerSent = true
     if (a.defer) m.defer = true
     tagUsageMessage(p, m)
     recordPeer(this, p, ticket, {
@@ -2199,6 +2201,10 @@ export class Coordinator {
     if (reader) return reader(p, a)
     const sync = a.type === 'sync'
     const op = 'action:' + key
+    if (a.type === 'withdrawMessage') {
+      check(!this.inflight.has(JSON.stringify([p.id, key])), 'Another action is using this request key.')
+      return withdrawMessage(this, p, a, op)
+    }
     if (!sync && p.calls[op]) return p.calls[op].result
     // Sync writes chat history but must never consume a mutation key. Only
     // coalesce concurrent refreshes for the same project, worker and request.

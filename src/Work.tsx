@@ -212,6 +212,8 @@ function TaskItem({ p, t, go, mission, child, detail }: TaskRow & { go: Go }) {
   )
 }
 const receiptIcons = {
+  queued: Clock3,
+  withdrawn: CircleX,
   dismissed: CircleX,
   failed: CircleAlert,
   deferred: Clock3,
