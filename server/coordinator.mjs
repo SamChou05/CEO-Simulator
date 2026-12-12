@@ -4,6 +4,7 @@ import { requestContext, saveFinding } from './context-tools.mjs'
 import { QuestionTurns } from './question-turns.mjs'
 import { brief, briefReceipt, updateBrief } from './project-brief.mjs'
 import { checkResultUpdate, editFields, newTask } from './assignments.mjs'
+import { pauseQueue } from './queue-pause.mjs'
 import { moveQueued } from './queue-order.mjs'
 import { matchesDefaults } from './project-defaults.mjs'
 import { verifyFinding } from './finding-evidence.mjs'
@@ -1847,34 +1848,6 @@ export class Coordinator {
         this.pump(p)
         return
       }
-      case 'pauseWorker': {
-        const matches = p.workers.filter((w) => w.id === a.worker)
-        check(matches.length === 1, 'Choose one active agent by ID.')
-        const [w] = matches
-        check(!w.archived && !this.archiving.has(w), 'Restore the agent before changing its queue.')
-        check(typeof a.paused === 'boolean', 'Choose whether to pause this agent’s queue.')
-        const revision = w.queueRevision ?? 0
-        check(
-          a.expectedRevision === revision && Number.isSafeInteger(revision + 1),
-          'This agent’s queue changed. Review its current state before trying again.',
-        )
-        if (a.paused === !!w.queuePaused) return w.id
-        w.queuePaused = a.paused
-        w.queueRevision = revision + 1
-        this.log(p, w.id, 'settings', (a.paused ? 'Paused' : 'Resumed') + ' ' + w.name + '’s queue', w.id)
-        this.pump(p)
-        return w.id
-      }
-      case 'pause':
-        p.paused = !!a.paused
-        this.log(
-          p,
-          null,
-          'settings',
-          p.paused ? 'Paused new work and message delivery' : 'Resumed project queue',
-        )
-        this.pump(p)
-        return
       case 'limits':
         check(
           a.expectedDefaults === undefined || matchesDefaults(p, a.expectedDefaults),
@@ -2146,6 +2119,9 @@ export class Coordinator {
     )
     const reader = this.readers.get(a.type)
     if (reader) return reader(p, a)
+    if (a.type === 'pause' || a.type === 'pauseWorker') return pauseQueue(this, p, a, key)
+    if (a.type !== 'sync' && p.calls['action:' + key]?.pauseRequest)
+      throw new Error('This request key already belongs to a queue action.')
     const sync = a.type === 'sync'
     const op = 'action:' + key
     if (a.type === 'withdrawMessage') {

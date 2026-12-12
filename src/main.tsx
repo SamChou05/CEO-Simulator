@@ -865,7 +865,9 @@ function App() {
             <button
               className="icon-btn"
               title={p.paused ? 'Resume project queue' : 'Pause new assignments and deliveries'}
-              onClick={() => act('pause', { paused: !p.paused }).catch(() => {})}
+              onClick={() =>
+                act('pause', { paused: !p.paused, expectedRevision: p.queueRevision ?? 0 }).catch(() => {})
+              }
             >
               {p.paused ? <Play size={17} /> : <Pause size={17} />}
             </button>
@@ -938,7 +940,13 @@ function App() {
         {p.paused && (
           <div className="offline">
             New assignments and messages are paused in {p.name}. Active turns continue.
-            <button onClick={() => act('pause', { paused: false }).catch(() => {})}>Resume queue</button>
+            <button
+              onClick={() =>
+                act('pause', { paused: false, expectedRevision: p.queueRevision ?? 0 }).catch(() => {})
+              }
+            >
+              Resume queue
+            </button>
           </div>
         )}
         {local && (
