@@ -26,6 +26,7 @@ import type { Project } from '../types'
 import { assignments, capacity, decisionRows, missionProgress, reviewActivity, type Row } from './summary.mjs'
 import { workSignals } from './waits.mjs'
 import { ResultHandoffs } from './ResultHandoffs'
+import { TurnBudgets } from './TurnBudgets'
 import './overview.css'
 
 type Props = { projects: Project[]; go: Go; nav: Nav }
@@ -305,6 +306,7 @@ export function Overview({ projects, go, nav }: Props) {
         </div>
       )}
       <ResultHandoffs projects={visible} go={go} priorities={[...decisions, ...alerts]} />
+      <TurnBudgets projects={real} go={go} />
       <section aria-label="Projects">
         <div className="ov-heading">
           <h2>{demo ? 'Demo projects' : 'Projects'}</h2>

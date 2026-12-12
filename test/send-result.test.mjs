@@ -460,3 +460,87 @@ test('checkout aliases use directory identity under the local volume’s case ru
     assert.equal(sendResult(c, a).project, target.id)
   }
 })
+
+async function holdCompletion(f, project) {
+  const p = f.get(project)
+  const worker = p.workers[0]
+  await f.c.action({ type: 'pause', project, key: id(), paused: false })
+  const taskId = await f.c.action({ type: 'task', project, key: id(), worker: worker.id, title: 'Report' })
+  await flush()
+  const db = f.c.store.db
+  db.exec(`CREATE TEMP TRIGGER reject_completion BEFORE INSERT ON history
+    WHEN json_extract(NEW.event, '$.ref') = '${taskId}'
+    BEGIN SELECT RAISE(ABORT, 'unsaved completion'); END`)
+  worker.run.output = 'Pending report'
+  await f.c.finish(p, worker, { id: worker.run.turn, status: 'completed' })
+  await flush()
+  const hold = f.c.snapshot().projects.find((item) => item.id === project).storageHold
+  assert.ok(hold?.id)
+  const task = p.tasks.find((item) => item.id === taskId)
+  assert.equal(task.status, 'completed')
+  const completion = p.events[0]
+  assert.equal(completion.ref, taskId)
+  assert.ok(!f.c.store.history(p).some((event) => event.id === completion.id))
+  return { task, hold, completion, restore: () => db.exec('DROP TRIGGER reject_completion') }
+}
+
+test('a source with unsaved work can replay receipts but cannot send a new result', async (t) => {
+  const f = fixture(t, true)
+  const previous = { ...f.a, destination: 'third', intent: id(), key: id() }
+  const receipt = await f.c.action(previous)
+  await f.c.action({ type: 'pause', project: 'target', key: id(), paused: false })
+  const { task, hold, restore } = await holdCompletion(f, 'source')
+  const send = {
+    ...f.a,
+    source: {
+      task: task.id,
+      worker: task.worker,
+      attempt: task.attempts.at(-1).id,
+      version: assignmentVersion(task),
+      digest: digest(task.result),
+      start: 0,
+      end: task.result.length,
+    },
+  }
+  assert.deepEqual(await f.c.action({ ...previous, key: id() }), receipt)
+  await assert.rejects(f.c.action(send), /save.*source project/i)
+  await flush()
+  assert.equal(f.get('target').tasks.length, 1)
+  assert.deepEqual(
+    f.starts.map((rpc) => rpc.threadId),
+    ['codex-source'],
+  )
+  restore()
+  await f.c.action({ type: 'retryStorage', project: 'source', key: id(), id: hold.id })
+  const sent = await f.c.action(send)
+  await flush()
+  f.restart()
+  assert.equal(f.get('source').tasks.find((item) => item.id === task.id).result, task.result)
+  assert.equal(f.get('target').tasks.find((item) => item.id === sent.task).evidence.text, task.result)
+  assert.deepEqual(await f.c.action({ ...send, key: id() }), sent)
+  assert.deepEqual(
+    f.starts.map((rpc) => rpc.threadId),
+    ['codex-source', 'codex-target'],
+  )
+})
+
+test('a destination commits its pending completion before accepting a result', async (t) => {
+  const f = fixture(t, true)
+  const { completion, restore } = await holdCompletion(f, 'target')
+  await assert.rejects(f.c.action(f.a), /unsaved completion/)
+  assert.equal(f.get('target').tasks.length, 2)
+  assert.equal(f.starts.length, 1)
+  restore()
+  const receipt = await f.c.action(f.a)
+  await flush()
+  assert.equal(f.starts.length, 2)
+  f.restart()
+  const target = f.get('target')
+  const history = f.c.store.history(target)
+  assert.deepEqual(history, target.events)
+  const index = history.findIndex((event) => event.id === completion.id)
+  assert.ok(index > 0)
+  assert.equal(history[index - 1].ref, receipt.task)
+  assert.deepEqual(await f.c.action({ ...f.a, key: id() }), receipt)
+  assert.equal(f.starts.length, 2)
+})
