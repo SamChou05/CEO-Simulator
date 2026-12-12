@@ -358,6 +358,8 @@ Open **Overview → Since last review** on any project to catch up on finished w
 
 Unsent chat drafts stay with their thread. Drafts, templates, saved views, shortcuts and visual preferences use browser storage. Clearing site data removes those local choices. Project runtime settings, assignments, history and agent instructions live in SQLite. Relay leaves your CLI configuration unchanged.
 
+Open a result review to see the report and feedback controls beside the downstream work on large screens. On a phone, **Evidence** jumps directly to the report. You can inspect it without accepting the result.
+
 For ordinary result reviews, **Request changes** keeps eligible unsent feedback in this tab for up to 30 minutes after editing. Resolution or a change in assignment, recipient or result clears the saved copy. Reloading the page clears these drafts.
 
 If the agent’s role or assignment changes while you answer an ordinary Inbox question, the editor clears. When the original request is still open, **Review outdated draft** lets you copy the old answer for up to five minutes in this tab. Permissions and sensitive requests are excluded.
@@ -387,6 +389,8 @@ In **Reassign** or **Edit**, use **Attach prior checks or revisions** to select 
 If **Unconfirmed actions** appears, inspect the original conversation, files and any external effects before confirming the move. Relay can flag observed commands and file changes with no final result, including a one-time permission followed by a disconnect. An earlier client or a different tool may have left no record. Confirmation acknowledges your review and grants no new permission.
 
 If the agent is offline, the note stays on the task. Cancelling or changing the owner again removes it. After submission, expand **Run history → Continuation note** to check the original attempt and delivery status. **Delivery unconfirmed** means Relay could not confirm that Codex started the turn. Check the recipient’s conversation before retrying. Relay won’t resend that note automatically.
+
+For a confirmed continuation note, open **Compare shared context** to see which version of the brief was saved at reassignment and which went to the recipient. **Shared context changed** flags edits to the brief or its ten recent decisions while work waited. Ordinary edits do not stop the queue. Required decision versions still have their own checks. Older notes may lack the comparison.
 
 If the selected agent’s profile changes during **Reassign**, choose that agent again to restore or discard your typed note. The draft only lasts while the review is open. Review attachments, commit choices and confirmations again. Switching agents clears the draft.
 
@@ -469,6 +473,8 @@ Optionally set **Subtask limit** from 1 to 50. Each automatic assignment counts 
 
 Turn off **Receive assignments from lead** in agent settings to reserve that agent for work you assign. The lead can see who accepts delegation via `relay_team`. Manual assignments, reviewed missions, messages and current tasks continue. This setting controls future Relay delegation. It does not change shell permissions or isolate files.
 
+The lead receives a roster with the assignment. Relay asks it to handle small tasks itself unless you request delegation. For independent work it can send separate `relay_delegate` calls to different existing agents in a single response. Each assignment has its own receipt and can succeed or fail independently. The lead can refresh with `relay_team` when a recipient changes. If the tool supports `rosterOnly: true`, the refresh skips the brief and recent findings while keeping ownership, permissions to delegate and waits.
+
 On demand, `relay_team` returns a coordination summary alongside the roster. It shows observed turns, project and workspace capacity waits, unanswered peer questions, pending prerequisites and file conflicts between related assignments. It omits question text, private chats and permission prompts. Each list is capped at 32 entries and the coordination summary at 16 KiB. A missing entry does not guarantee availability.
 
 A lead can use `relay_delegate` with up to 50 task IDs in `deps`. A subset in `codeDeps` also needs the prerequisite commits in the receiving checkout. The lead can refresh open task IDs with `relay_team`. Older Codex conversations may still expose only the single-prerequisite form.
@@ -517,7 +523,7 @@ Relay uses the [Codex App Server](https://developers.openai.com/codex/app-server
 
 ## Verify
 
-`npm run trial:efficiency` compares [completed tasks and request sizes](PRODUCT.md#efficiency-per-correct-result) against direct Codex. Run it with the installed CLI. The trials use a local scripted endpoint. They count helper work and native tool calls. The same subtotal task runs in direct Codex, solo Relay and Relay with two helpers. Actual tokens and cost remain unknown. For small tasks, start with one agent. On simple solo assignments, Relay keeps the exact goal in the message and lets Codex reuse unchanged instructions. File scopes and team assignments keep the full ownership list. Under **Automatic delegation**, choose **Off** to keep a lead working solo.
+`npm run trial:efficiency` compares [completed tasks and request sizes](PRODUCT.md#efficiency-per-correct-result) against direct Codex. Run it with the installed CLI. The trials use a local scripted endpoint. They count helper work and native tool calls. The same subtotal task runs in direct Codex, solo Relay and two delegation scenarios with the same helpers. See the [24-batch comparison](PRODUCT.md#efficiency-per-correct-result) to measure long sessions with and without explicit compaction. Actual tokens and cost remain unknown. For small tasks, start with one agent. On simple solo assignments, Relay keeps the exact goal in the message and lets Codex reuse unchanged instructions. File scopes and team assignments keep the full ownership list. Under **Automatic delegation**, choose **Off** to keep a lead working solo.
 
 `npm run trial:core` repeats the [coordination and responsiveness baseline](PRODUCT.md#coordination-and-responsiveness-baseline). It uses the installed Codex CLI with scripted responses, disposable Git repositories and local Chromium. The payment repair scenario uses simulated accounts, real Git checkouts and a local test command. It records the original failure, a reviewed transfer and the final revision. Each of the five scenarios prints JSON alongside its test results. Run this separately from busy test suites for comparable timing.
 

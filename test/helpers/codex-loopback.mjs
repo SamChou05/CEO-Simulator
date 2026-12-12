@@ -42,37 +42,43 @@ export async function isolated(t, respond, dynamicTools = tools) {
     }
     res.writeHead(200, { 'content-type': 'text/event-stream' })
     const responseId = 'resp_' + count
-    const item =
-      typeof answer === 'string'
+    // Arrays script multiple output items in one Responses stream. Preserve
+    // the old single-item IDs used by existing transcript assertions.
+    const output = (Array.isArray(answer) ? answer : [answer]).map((part, index) => {
+      const suffix = index ? count + '_' + index : count
+      return typeof part === 'string'
         ? {
             type: 'message',
-            id: 'msg_' + count,
+            id: 'msg_' + suffix,
             status: 'completed',
             role: 'assistant',
-            content: [{ type: 'output_text', text: answer, annotations: [] }],
+            content: [{ type: 'output_text', text: part, annotations: [] }],
             phase: 'final_answer',
           }
         : {
             type: 'function_call',
-            id: 'fn_' + count,
-            ...answer,
-            call_id: 'call_' + count,
+            id: 'fn_' + suffix,
+            ...part,
+            call_id: 'call_' + suffix,
             status: 'completed',
           }
+    })
     function send(type, data) {
       res.write('data: ' + JSON.stringify({ type, ...data }) + '\n\n')
     }
     send('response.created', { response: { id: responseId, status: 'in_progress' } })
-    send('response.output_item.added', {
-      output_index: 0,
-      item: { ...item, status: 'in_progress', content: [] },
-    })
-    send('response.output_item.done', { output_index: 0, item })
+    for (const [output_index, item] of output.entries()) {
+      send('response.output_item.added', {
+        output_index,
+        item: { ...item, status: 'in_progress', content: [] },
+      })
+      send('response.output_item.done', { output_index, item })
+    }
     send('response.completed', {
       response: {
         id: responseId,
         status: 'completed',
-        output: [item],
+        output,
         usage: { input_tokens: 3, output_tokens: 1, total_tokens: 4 },
       },
     })

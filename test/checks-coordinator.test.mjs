@@ -293,7 +293,11 @@ test('a shared commit never carries check approval to a reassigned task in anoth
       ['B', next],
     ],
   )
-  assert.deepEqual(f.task(key).attempts[1].moveNote, { ...moveNote, worker: to.id })
+  assert.deepEqual(f.task(key).attempts[1].moveNote, {
+    ...moveNote,
+    worker: to.id,
+    atMove: { revision: 1, decisions: [] },
+  })
   assert.equal(f.task(key).moveNote, undefined)
 })
 

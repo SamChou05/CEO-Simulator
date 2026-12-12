@@ -653,6 +653,92 @@ test('an old roster cannot silently create a replacement or redirect to a reused
   assert.equal(f.p.tasks.length, 2)
 })
 
+test('a roster-only refresh confirms an edited recipient without repeating project memory', async (t) => {
+  const f = fixture(t)
+  const text = 'Use ISO dates'
+  await f.act('note', { text, decision: true })
+  await f.act('task', { ...assignment, delegation: limited })
+  const context = groupText(f.starts[0].additionalContext)
+  assert.match(context, /small tasks yourself unless asked to delegate/)
+  assert.match(context, /this roster.*eligible idle peers.*relay_team if uncertain or stale/)
+  assert.match(context, /independent relay_delegate calls to distinct existing peers.*Check each result/)
+  assert.doesNotMatch(context, /Check relay_team before delegating/)
+  assert.ok(context.includes(text))
+  await f.act('editWorker', { id: f.builder.id, name: f.builder.name, role: 'Writer' })
+  denied(await f.delegate(existing), /relay_team/)
+  for (const args of [{ rosterOnly: 'true' }, { rosterOnly: false, extra: true }, []])
+    denied(await f.tool('relay_team', args), /rosterOnly/)
+  denied(await f.delegate(existing), /relay_team/)
+  const read = async (args) => JSON.parse((await f.tool('relay_team', args)).contentItems[0].text)
+  const roster = await read({ rosterOnly: true })
+  assert.ok(!JSON.stringify(roster).includes(text))
+  assert.equal(roster.team.find((w) => w.name === 'Builder').role, 'Writer')
+  assert.equal(roster.delegation.remaining, 1)
+  const receipt = await f.delegate(existing, 'once')
+  assert.equal(receipt.success, true)
+  assert.deepEqual(await f.delegate(existing, 'once'), receipt)
+  assert.equal(f.p.tasks.length, 2)
+  assert.equal(f.starts.length, 2)
+  const { brief, findings, ...after } = await f.team()
+  assert.deepEqual(brief.decisions, [text])
+  assert.equal(findings[0].text, text)
+  assert.equal(after.delegation.remaining, 0)
+  assert.deepEqual(await read({ rosterOnly: true }), after)
+  assert.deepEqual(await read({ rosterOnly: false }), { ...after, brief, findings })
+})
+
+test('team findings exclude both sides of an ambiguous ID even if one was withdrawn', async (t) => {
+  const f = fixture(t)
+  await f.act('task', assignment)
+  const [a, b] = ['a', 'b'].map((id) => ({ id, text: 'Private ' + id, at: 1 }))
+  f.p.notes = [
+    a,
+    { ...a, withdrawn: true },
+    { ...b, decision: true },
+    { ...b, text: 'Also private' },
+    { id: 'valid', text: 'Only current text', at: 2, suggestedGuidance: 'Private rule' },
+  ]
+  const full = await f.team()
+  assert.deepEqual(full.brief.decisions, [])
+  assert.deepEqual(full.findings, [{ id: 'valid', text: 'Only current text', at: 2 }])
+  assert.doesNotMatch(JSON.stringify(full), /private/i)
+})
+
+test('a ten-agent routing query keeps every assignment without repeating ten long decisions', async (t) => {
+  const f = fixture(t)
+  f.p.workerLimit = 10
+  for (let i = 2; i < 10; i++) await f.act('worker', { name: 'Agent ' + i, role: 'Engineer' })
+  f.p.notes = Array.from({ length: 10 }, (_, i) => ({
+    id: 'decision-' + i,
+    decision: true,
+    text: ('Policy ' + i).padEnd(2000, '.'),
+    at: 100 - i,
+  }))
+  for (const w of f.p.workers.slice(1)) {
+    await f.act('pauseWorker', { worker: w.id, paused: true, expectedRevision: 0 })
+    await f.act('task', { worker: w.id, title: 'Check ' + w.name, files: w.id + '.ts' })
+  }
+  await f.act('task', assignment)
+  const full = await f.team()
+  const compact = JSON.parse((await f.tool('relay_team', { rosterOnly: true })).contentItems[0].text)
+  const { brief, findings, ...routing } = full
+  assert.deepEqual(
+    brief.decisions,
+    f.p.notes.map((row) => row.text),
+  )
+  assert.equal(findings.length, 10)
+  assert.deepEqual(compact, routing)
+  assert.equal(compact.coordination.threads.length, 10)
+  assert.deepEqual(
+    compact.team.flatMap((w) => w.assignments.map((a) => a.id)).sort(),
+    f.p.tasks.map((a) => a.id).sort(),
+  )
+  assert.equal(f.starts.length, 1)
+  const bytes = (v) => Buffer.byteLength(JSON.stringify(v))
+  assert.ok(bytes(full) - bytes(compact) >= 20000)
+  t.diagnostic('Team response bytes ' + JSON.stringify({ full: bytes(full), rosterOnly: bytes(compact) }))
+})
+
 test('a newly occupied name cannot silently convert worker creation to assignment', async (t) => {
   const f = fixture(t)
   await f.act('task', assignment)

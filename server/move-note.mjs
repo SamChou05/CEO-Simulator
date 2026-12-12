@@ -1,6 +1,7 @@
 import { identifier } from './attempt-evidence.mjs'
 import { reviewedMoveEvidence } from './move-evidence.mjs'
 import { moveSourceAttempt } from './move-source.mjs'
+import { briefReceipt } from './project-brief.mjs'
 
 // Only developer-authored text and explicitly selected task history belong here.
 // Keep this module safe to import in the browser for the exact preview.
@@ -103,5 +104,8 @@ export function reviewedMoveNote(p, task, action) {
   if (Object.hasOwn(note, 'evidence')) fields.evidence = reviewedMoveEvidence(task, note.evidence)
   if (Object.hasOwn(note, 'omitResults')) fields.omitResults = reviewedOmissions(p, task, note.omitResults)
   if (!Object.keys(fields).length) throw new Error('Add text or remove the empty continuation note.')
-  return { attempt, worker: action.worker, ...fields }
+  // The final validation runs synchronously with the move write. Record the
+  // shared versions then, independently of what the developer saw or what
+  // the next attempt receives. Only the note fields above enter the prompt.
+  return { attempt, worker: action.worker, atMove: briefReceipt(p), ...fields }
 }

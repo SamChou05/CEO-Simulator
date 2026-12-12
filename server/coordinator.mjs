@@ -17,6 +17,7 @@ import { QuestionTurns } from './question-turns.mjs'
 import { releaseStoppedQuestion } from './question-reservation.mjs'
 import { directSteer, recoverSteers, replaySteer } from './direct-steer.mjs'
 import { brief, briefReceipt } from './project-brief.mjs'
+import { teamFindings } from './project-lookup.mjs'
 import { writeContext } from './context-write.mjs'
 import { checkResultUpdate, editFields, newTask } from './assignments.mjs'
 import { pauseQueue } from './queue-pause.mjs'
@@ -253,6 +254,18 @@ export class Coordinator {
       pending &&
       (packet.params?.turnId || packet.params?.turn?.id || packet.method === 'serverRequest/resolved')
     ) {
+      // A retired tool call must not create work on replay. Remove only
+      // earlier calls in this run, preserving later ID reuse and the normal
+      // request/resolution history for approvals.
+      if (packet.id == null && packet.method === 'serverRequest/resolved') {
+        const { requestId, turnId } = packet.params
+        for (let i = pending.length - 1; i >= 0; i--) {
+          const request = pending[i]
+          if (request.id == null || request.id !== requestId || request.method !== 'item/tool/call') continue
+          if (turnId != null && request.params.turnId !== turnId) continue
+          pending.splice(i, 1)
+        }
+      }
       pending.push(packet)
       return
     }
@@ -951,6 +964,13 @@ export class Coordinator {
     const planning = w.run?.planning
     check(!planning || tool === 'relay_team', 'Only relay_team is available while drafting a mission.')
     if (tool === 'relay_team') {
+      check(
+        a == null ||
+          (typeof a === 'object' &&
+            !Array.isArray(a) &&
+            Object.keys(a).every((key) => key === 'rosterOnly' && typeof a[key] === 'boolean')),
+        'Use an optional rosterOnly boolean for relay_team.',
+      )
       const scope = delegationState(p, w, w.run?.task && task(p, w.run.task), () => this.slots(p))
       return {
         team: team(p, planning, scope),
@@ -958,20 +978,7 @@ export class Coordinator {
           this.workerAvailable(p, worker),
         ),
         ...scope,
-        brief: brief(p),
-        findings: p.notes
-          .filter((n) => !n.withdrawn)
-          .slice(0, 10)
-          // Unreviewed guidance, source metadata and history stay in the developer's workspace.
-          .map(({ id, worker, text, at, decision, revision, updatedAt }) => ({
-            id,
-            worker,
-            text,
-            at,
-            decision,
-            revision,
-            updatedAt,
-          })),
+        ...(!a?.rosterOnly && { brief: brief(p), findings: teamFindings(p) }),
       }
     }
     if (tool === 'relay_note') return saveFinding(this, p, w, a, ticket)

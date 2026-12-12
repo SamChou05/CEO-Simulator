@@ -10,6 +10,7 @@ import { isolated, tool, until } from './helpers/codex-loopback.mjs'
 
 // A cold resume can retain the dynamic tools the CLI saved at thread creation.
 const oldTools = structuredClone(tools)
+delete oldTools.find((x) => x.name === 'relay_team').inputSchema.properties.rosterOnly
 const old = oldTools.find((x) => x.name === 'relay_delegate').inputSchema.properties
 delete old.deps
 delete old.codeDeps
@@ -44,11 +45,23 @@ for (const legacy of [false, true]) {
       t,
       (body, n) => {
         if (legacy && n === 1) return 'Seed complete.'
-        if (n === 1 + Number(legacy)) return tool('relay_team', {})
+        if (n === 1 + Number(legacy)) return tool('relay_team', legacy ? {} : { rosterOnly: true })
         if (!deps) {
           // Use only assignment IDs returned through the actual tool response.
           const roster = JSON.parse(body.input.at(-1).output)
           const { team } = roster
+          assert.equal(roster.delegate, true)
+          assert.deepEqual(
+            team.filter((w) => w.canDelegateTo).map((w) => w.name),
+            ['QA'],
+          )
+          if (legacy) {
+            assert.deepEqual(roster.brief.decisions, ['Keep the event format stable.'])
+            assert.equal(roster.findings[0].text, roster.brief.decisions[0])
+          } else {
+            assert.ok(!Object.hasOwn(roster, 'brief') && !Object.hasOwn(roster, 'findings'))
+            assert.doesNotMatch(JSON.stringify(roster), /Keep the event format stable/)
+          }
           coordination = roster.coordination
           deps = ['API', 'UI'].map((name) => team.find((w) => w.name === name).assignments[0].id)
           if (legacy) return tool('relay_delegate', { ...assignment, after: deps[0], requireCode: true })
@@ -105,6 +118,9 @@ for (const legacy of [false, true]) {
       { thread: 'UI', queuePaused: true },
     ])
     const schema = requests[Number(legacy)].tools.find((x) => x.name === 'relay_delegate').parameters
+    const teamSchema = requests[Number(legacy)].tools.find((x) => x.name === 'relay_team').parameters
+    assert.equal(teamSchema.properties.rosterOnly?.type, legacy ? undefined : 'boolean')
+    assert.ok(!teamSchema.required.includes('rosterOnly'))
     assert.equal(schema.properties.after.type, 'string')
     assert.equal(schema.properties.requireCode.type, 'boolean')
     if (!legacy)

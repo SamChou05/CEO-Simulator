@@ -140,7 +140,12 @@ test('Check turn recovers an interrupted reassignment only with the exact dispat
   const [remote] = f.input.content
   const prompt = withMoveNote(task.title, moveNote)
   assert.equal(task.moveNote, undefined)
-  assert.deepEqual(attempt.moveNote, { attempt: source.id, worker: 'June', ...moveNote })
+  assert.deepEqual(attempt.moveNote, {
+    attempt: source.id,
+    worker: 'June',
+    ...moveNote,
+    atMove: { revision: 1, decisions: [] },
+  })
   assert.equal(local.text, prompt)
   assert.equal(remote.text, prompt)
   const { worker, attempt: key } = f.scope
