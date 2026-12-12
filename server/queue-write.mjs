@@ -1,3 +1,4 @@
+import { actionReceipt } from './request-digest.mjs'
 import { saveDraft } from './runtime-writes.mjs'
 import { prunePeerGuards } from './peer-guard.mjs'
 import { schedule } from './scheduling.mjs'
@@ -31,7 +32,7 @@ export function writeQueue(c, p, a, change) {
   prunePeerGuards(draft)
   schedule(draft)
   const op = a.key && 'action:' + a.key.trim()
-  if (op) draft.calls = { ...p.calls, [op]: { result } }
+  if (op) draft.calls = { ...p.calls, [op]: actionReceipt(a, result) }
   draft.events = [...events].reverse().concat(p.events).slice(0, 200)
   saveDraft(c, p, draft, events)
 
