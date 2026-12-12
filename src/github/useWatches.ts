@@ -1,19 +1,19 @@
 import { useEffectEvent, useLayoutEffect, useMemo, useRef } from 'react'
 import { useLocalText } from '../localDrafts'
-import type { Item, List } from './model'
+import type { Item } from './model'
 import { decodeWatches, refreshWatch, watchLimit, type Watch } from './watch'
 
 export type Target = Pick<Item, 'kind' | 'number'>
 export type Tracking = ReturnType<typeof useWatches>
 
-export function useWatches(project: string, list: List | undefined, loading: boolean) {
+export function useWatches(project: string, repo?: string, items?: Item[], loading = false) {
   const prefix = 'relay:github-watch:v1:' + encodeURIComponent(project) + ':'
-  const key = prefix + (list?.repo.toLowerCase() || '')
+  const key = prefix + (repo?.toLowerCase() || '')
   const { text, setText, temporary } = useLocalText(key)
   const records = useMemo(() => decodeWatches(text), [text])
 
   function save(next: Watch[]) {
-    if (list) setText(next.length ? JSON.stringify(next) : '')
+    if (repo) setText(next.length ? JSON.stringify(next) : '')
   }
 
   function put(record: Watch) {
@@ -44,7 +44,7 @@ export function useWatches(project: string, list: List | undefined, loading: boo
   const outstanding = useRef(new Map<string, Watch[]>())
   useLayoutEffect(() => {
     if (!loading) {
-      if (list) compare(list.items, outstanding.current.get(key))
+      if (items) compare(items, outstanding.current.get(key))
       outstanding.current.clear()
       return
     }
@@ -56,7 +56,7 @@ export function useWatches(project: string, list: List | undefined, loading: boo
     }
     window.addEventListener('storage', remember)
     return () => window.removeEventListener('storage', remember)
-  }, [list, key, prefix, loading])
+  }, [items, key, prefix, loading])
 
   return {
     records,

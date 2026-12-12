@@ -186,7 +186,7 @@ function FollowUp({
                 'Add an agent in the task form to continue with this context.'
               )}
             </p>
-            <p>Keep the GitHub heading and URL together in the context to link this task.</p>
+            <p>You can edit the context without losing the GitHub link.</p>
             {links}
             <pre>{contextDraft}</pre>
           </div>
@@ -218,7 +218,14 @@ function FollowUp({
           tasks={tasks}
           owner={owner}
           disabled={needsOwner}
-          draft={() => open({ kind: 'task', worker, contextDraft })}
+          draft={() =>
+            open({
+              kind: 'task',
+              worker,
+              contextDraft,
+              github: { repo, kind: item.kind, number: item.number },
+            })
+          }
         />
       </div>
     </>
@@ -228,14 +235,20 @@ function FollowUp({
 export function ItemDetail(props: ItemProps & { back: () => void }) {
   const { act, close, selected, repo, back, tracking } = props
   const { number, kind } = selected
-  const url = `https://github.com/${repo}/${kind === 'pr' ? 'pull' : 'issues'}/${number}`
   const { value, busy, error, reload } = useRead(async () => {
     const before = tracking.records
     const response = await act('githubDetail', { repo, kind, number })
     const item: Detail = response?.item
-    if (response?.repo !== repo || item?.kind !== kind || item.number !== number || item.url !== url)
-      throw new Error('The item or repository changed. Return to the list and refresh GitHub.')
-    return { item, before }
+    const origin = response?.repo
+    if (
+      typeof origin !== 'string' ||
+      origin.toLowerCase() !== repo.toLowerCase() ||
+      item?.kind !== kind ||
+      item.number !== number ||
+      item.url !== `https://github.com/${origin}/${kind === 'pr' ? 'pull' : 'issues'}/${number}`
+    )
+      throw new Error('The item or repository changed. Check the project origin and refresh GitHub.')
+    return { item, before, origin }
   })
   const watch = tracking.find(selected)
   const compare = useEffectEvent(() => {
@@ -251,11 +264,13 @@ export function ItemDetail(props: ItemProps & { back: () => void }) {
       <div className="gh-actions">
         <button autoFocus onClick={back}>
           <ArrowLeft size={14} />
-          Back to list
+          {props.panel.github ? 'Back to task' : 'Back to list'}
         </button>
-        <a href={url} target="_blank" rel="noopener noreferrer">
-          Open on GitHub <ExternalLink size={13} />
-        </a>
+        {value && (
+          <a href={value.item.url} target="_blank" rel="noopener noreferrer">
+            Open on GitHub <ExternalLink size={13} />
+          </a>
+        )}
       </div>
       {busy ? (
         <Notice title={'Loading #' + number + '…'} loading />
@@ -268,7 +283,7 @@ export function ItemDetail(props: ItemProps & { back: () => void }) {
           retry={reload}
         />
       ) : null}
-      <FollowUp {...props} item={stale ? undefined : value?.item} />
+      <FollowUp {...props} repo={value?.origin ?? repo} item={stale ? undefined : value?.item} />
     </>
   )
 }

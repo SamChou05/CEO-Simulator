@@ -33,6 +33,7 @@ export type Revision = {
   dirty?: boolean
   error?: string
 }
+export type GitHubRef = { repo: string; kind: 'issue' | 'pr'; number: number }
 export type DecisionRef = { id: string; revision: number }
 export type Attempt = {
   deliveries?: string[]
@@ -53,6 +54,7 @@ export type Attempt = {
   verified?: { task: string; revision: string }[]
 }
 export type Task = {
+  github?: GitHubRef | null
   id: string
   title: string
   worker: string
@@ -165,6 +167,7 @@ export type Snapshot = {
   projects: Project[]
 }
 export type Panel = {
+  github?: GitHubRef
   onWorkerCreated?: (id: string) => void
   kind: string
   id?: string

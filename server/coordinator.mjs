@@ -6,8 +6,17 @@ import {
   migrateDecisionPrompts,
   decisionContinuation,
 } from './project-notes.mjs'
+import { githubRef } from './github/ref.mjs'
 import { resolveGroup } from './decisions.mjs'
-import { deliveryBatch, includesDelivery, nextDelivery, resumeTask, sent } from './delivery.mjs'
+import {
+  blockedByQuestion,
+  deliveryBatch,
+  includesDelivery,
+  nextDelivery,
+  resumeTask,
+  sent,
+} from './delivery.mjs'
+import { claimPeerSteer, peerGuardIssues, prunePeerGuards, resolvePeerGuard } from './peer-guard.mjs'
 import { launchMission } from './missions/index.mjs'
 import { owner, schedule, task, terminal, validateDeps, waitForChildren, waiting } from './scheduling.mjs'
 import { resolveTurnSettings } from './turn-settings.mjs'
@@ -217,6 +226,7 @@ export class Coordinator {
     }
   }
   save(p, ...events) {
+    prunePeerGuards(p)
     schedule(p)
     for (const e of events) p.events.unshift(e)
     p.events = p.events.slice(0, 200)
@@ -363,6 +373,7 @@ export class Coordinator {
       deps,
       codeDeps,
       decisionRefs: decisionRefs(p, a.decisionRefs),
+      github: githubRef(a.github) ?? null,
       status: 'queued',
       at: Date.now(),
       parent: a.parent,
@@ -523,17 +534,21 @@ export class Coordinator {
       const manual = w.chat.filter((c) => !known.has(c.id))
       const merged = messages.map((c) => {
         if (previous.has(c.id)) return previous.get(c.id)
-        const n = manual.findIndex((x) => x.text === c.text)
+        // Codex records peer instructions as user input. An agent echoing
+        // the developer's decision is a separate authored message.
+        const n = manual.findIndex(
+          (x) => x.text === c.text && (x.role === c.role || (x.role === 'peer' && c.role === 'user')),
+        )
         return n < 0 ? c : manual.splice(n, 1)[0]
       })
-      // Decisions and peer messages may have no corresponding user item.
-      for (const c of w.chat) {
-        if (
-          !merged.some((m) => m.id === c.id) &&
-          (c.role === 'peer' || p.notes.some((n) => n.source === c.id))
-        )
-          merged.push(c)
+      // A grouped answer creates one local source per thread, but Codex
+      // can omit the developer's answer from each thread's visible history.
+      const sources = new Set()
+      for (const note of p.notes) {
+        if (note.source && (!note.worker || note.worker === w.id)) sources.add(note.source)
+        for (const s of note.sources || []) if (s.worker === w.id) sources.add(s.source)
       }
+      for (const c of manual) if (c.role === 'peer' || sources.has(c.id)) merged.push(c)
       w.chat = merged.sort((a, b) => a.at - b.at)
     }
     this.save(p)
@@ -593,7 +608,7 @@ export class Coordinator {
       const t = delivery
         ? delivery.resume && task(p, delivery.resume)
         : p.tasks.find((x) => x.worker === w.id && x.status === 'queued')
-      if (!delivery && (!t || waiting(p, w.id).length)) continue
+      if (!delivery && (!t || blockedByQuestion(p, t))) continue
       if (!p.demo && (!this.client.online || !this.client.signedIn)) continue
       if (t?.files && !t.allowOverlap) {
         const targets = pathList(t.files)
@@ -813,6 +828,14 @@ export class Coordinator {
       r?.turn && !r.stop && !r.steering && !r.finishing,
       'Wait for the current request to finish connecting',
     )
+    const hold = claimPeerSteer(p, m)
+    if (hold) {
+      this.log(p, w.id, 'message', hold.title, hold.message, hold.reason)
+      // The oldest message just became ineligible. Other senders and direct
+      // interventions behind it can still reach this turn.
+      queueMicrotask(() => this.pump(p))
+      return
+    }
     r.steering = true
     if (m) m.attempt = r.key
     this.save(p)
@@ -1312,6 +1335,19 @@ export class Coordinator {
     const w = owner(p, i.worker)
     const t = i.task && task(p, i.task)
     const answer = required(a.answer, 'Answer')
+    if (i.kind === 'exchange') {
+      const stopped = resolvePeerGuard(p, { ...i, deliveries: a.deliveries }, answer)
+      const pair = nameOf(p, i.peer) + ' and ' + w.name
+      const event = stopped.length
+        ? 'Stopped automatic messages between '
+        : 'Allowed six more automatic messages between '
+      const count = i.deliveries.length
+      const detail =
+        (stopped.length ? 'Dismissed ' : 'Released ') + count + (count === 1 ? ' message.' : ' messages.')
+      this.log(p, w.id, 'message', event + pair, i.message, detail)
+      this.pump(p)
+      return
+    }
     if (i.kind === 'review') {
       check(t?.status === 'blocked', 'Review is no longer pending')
       if (a.revise) {
@@ -1649,6 +1685,13 @@ export class Coordinator {
           'The required decisions changed in another tab. Reopen this assignment.',
         )
       const refs = decisionRefs(p, a.decisionRefs, t.decisionRefs)
+      if (a.github !== undefined && a.github !== null) {
+        const link = githubRef(a.github)
+        check(
+          link.repo === t.github?.repo && link.kind === t.github.kind && link.number === t.github.number,
+          'The GitHub link changed. Reopen the task to review it.',
+        )
+      }
       check(next, 'Choose a worker')
       if (t.worker !== next.id) this.closeTaskIssues(p, t, 'Reassigned')
       for (const issue of p.issues)
@@ -1659,6 +1702,7 @@ export class Coordinator {
         deps,
         codeDeps,
         decisionRefs: refs,
+        ...(a.github === null ? { github: null } : {}),
         waitReason: undefined,
         worker: next.id,
         context: a.context || '',
@@ -1925,7 +1969,7 @@ export class Coordinator {
       case 'resolve':
         return this.resolve(
           p,
-          p.issues.find((i) => i.id === a.id),
+          p.issues.find((i) => i.id === a.id) || peerGuardIssues(p).find((i) => i.id === a.id),
           a,
         )
       case 'brief':

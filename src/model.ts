@@ -1,4 +1,4 @@
-import type { Project, Status, Worker, Task, Panel, Log } from './types'
+import type { Issue, Project, Status, Worker, Task, Panel, Log } from './types'
 export const statuses: Record<Status, string> = {
   idle: 'Idle',
   working: 'Working',
@@ -16,8 +16,11 @@ export function assignment(p: Project, w: Worker) {
     .map((s) => p.tasks.find((t) => t.worker === w.id && t.status === s))
     .find(Boolean)
 }
+// These reviews hold one exchange or assignment. Other work can continue.
+export const blocksWorker = (issue: Issue) =>
+  !issue.closed && !['exchange', 'check', 'decision change'].includes(issue.kind)
 export function status(p: Project, w: Worker): Status {
-  if (p.issues.some((i) => !i.closed && i.worker === w.id)) return 'blocked'
+  if (p.issues.some((i) => i.worker === w.id && blocksWorker(i))) return 'blocked'
   if (w.run) return 'working'
   return assignment(p, w)?.status || 'idle'
 }

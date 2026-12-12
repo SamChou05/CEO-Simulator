@@ -8,6 +8,7 @@ type Draft = {
   deps: string[]
   codeDeps: string[]
   decisionRefs: DecisionRef[]
+  linked: boolean
   delegate: boolean
 }
 
@@ -18,7 +19,7 @@ const drafts = new WeakMap<Panel, Map<string, Draft>>()
 export function useTaskDraft(parent: Panel | undefined, panel: Panel, initial: Draft) {
   const [key] = useState(() =>
     parent && !panel.id && (panel.contextDraft || panel.reviewDraft)
-      ? JSON.stringify([panel.worker, panel.file, panel.contextDraft, panel.reviewDraft])
+      ? JSON.stringify([panel.worker, panel.file, panel.contextDraft, panel.reviewDraft, panel.github])
       : '',
   )
   const [draft, set] = useState(() => (key && parent && drafts.get(parent)?.get(key)) || initial)

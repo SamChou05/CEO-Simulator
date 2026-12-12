@@ -63,8 +63,8 @@ async function fixture(t, browser) {
         const root = createRoot(document.querySelector('.modal'))
         window.drafts = []
         window.opened = []
-        window.show = (p, navigate) => root.render(<StrictMode>
-          <GitHub p={p} panel={{kind:'github',worker:'one'}} act={(type,data)=>window.read({type,...data})}
+        window.show = (p, navigate, github) => root.render(<StrictMode>
+          <GitHub p={p} panel={{kind:'github',worker:'one',github}} act={(type,data)=>window.read({type,...data})}
             onOpenTask={navigate ? id=>window.opened.push(id) : undefined}
             open={draft=>window.drafts.push(draft)} close={()=>root.render(null)}/>
         </StrictMode>)
@@ -113,8 +113,12 @@ async function fixture(t, browser) {
   const press = (name) => button(name).click()
   const storage = () => page.evaluate(() => JSON.stringify(localStorage))
   const project = { id: 'first', cwd: '/fixture', name: 'Picker', workers, tasks: [] }
-  const render = (changes = {}, navigate = false) =>
-    page.evaluate(({ p, navigate }) => window.show(p, navigate), { p: { ...project, ...changes }, navigate })
+  const render = (changes = {}, navigate = false, github) =>
+    page.evaluate(({ p, navigate, github }) => window.show(p, navigate, github), {
+      p: { ...project, ...changes },
+      navigate,
+      github,
+    })
   async function delayedRefresh() {
     // Hold one response after capturing its data, not the provider's next state.
     await page.evaluate(() => {
@@ -151,6 +155,77 @@ test('local GitHub tracking in an offline browser', async (t) => {
     return t.skip('Install Playwright Chromium for browser tests')
   }
   t.after(() => browser.close())
+  await t.test('returning to the list restores focus before the next search edit', async (t) => {
+    const { page, button, press } = await fixture(t, browser)
+    const search = page.getByLabel('Search GitHub items')
+    await search.fill('#18')
+    await press(/Private issue title/)
+    await button('Draft task').waitFor()
+    // Start editing as soon as React reveals the list. Simulate a frame
+    // between selecting text and sending the Delete key, as in locator.clear.
+    const focus = await button('Back to list').evaluate(async (back) => {
+      back.click()
+      await Promise.resolve()
+      const input = document.querySelector('[aria-label="Search GitHub items"]')
+      const restored = document.activeElement.textContent
+      input.focus()
+      input.select()
+      await new Promise((resolve) => requestAnimationFrame(resolve))
+      return { restored, editing: document.activeElement === input }
+    })
+    assert.match(focus.restored, /Private issue title/)
+    assert.equal(focus.editing, true)
+    await page.keyboard.press('Delete')
+    assert.equal(await search.inputValue(), '')
+    await button(/Private pull request/).waitFor()
+  })
+
+  await t.test(
+    'a linked issue retains its tracked owner and a late read cannot overwrite another link',
+    async (t) => {
+      const { page, source, button, press, render, storage, calls, delayedRefresh } = await fixture(
+        t,
+        browser,
+      )
+      await press(/Private issue title/)
+      await page.getByLabel('Tracking owner').selectOption('two')
+      await press('Track locally')
+      await button('Stop tracking').waitFor()
+      const saved = await storage()
+      await press('Draft task')
+      const { github } = await page.evaluate(() => window.drafts[0])
+      const task = {
+        id: 'a',
+        at: 1,
+        worker: 'one',
+        status: 'completed',
+        title: 'Earlier fix',
+        github,
+        context: '',
+      }
+      await render({ tasks: [task] }, true, github)
+      await button('Back to task').waitFor()
+      await button(/Earlier fix.*Ari/).waitFor()
+      assert.equal(await page.getByLabel('Tracking owner').inputValue(), 'two')
+      await press('Draft task')
+      const draft = await page.evaluate(() => window.drafts.at(-1))
+      assert.deepEqual(draft.github, github)
+      assert.equal(draft.worker, 'two')
+
+      source.items = [{ ...issue, state: 'CLOSED' }, pr]
+      const release = await delayedRefresh()
+      const other = { repo, kind: 'pr', number: 42 }
+      await render({ tasks: [task] }, true, other)
+      await page.getByRole('heading', { name: /Private pull request/ }).waitFor()
+      await release()
+      await press('Draft task')
+      assert.deepEqual(await page.evaluate(() => window.drafts.at(-1).github), other)
+      assert.equal(await button(/Earlier fix/).count(), 0)
+      assert.equal(await storage(), saved)
+      assert.deepEqual(calls, ['githubList', 'githubDetail', 'githubDetail', 'githubDetail', 'githubDetail'])
+    },
+  )
+
   await t.test(
     'a fresh task snapshot links actual owners and guards separate work from the preview',
     async (t) => {
@@ -164,6 +239,7 @@ test('local GitHub tracking in an offline browser', async (t) => {
       await press('Draft task')
       const [draft] = await page.evaluate(() => window.drafts)
       assert.match(draft.contextDraft, /Tracked changes/)
+      assert.deepEqual(draft.github, { repo, kind: 'pr', number: 42 })
       // The saved task was reassigned after the draft opened. The watch still belongs to Ari.
       const task = {
         id: 'fix',
@@ -171,7 +247,8 @@ test('local GitHub tracking in an offline browser', async (t) => {
         title: 'Fix picker focus',
         status: 'working',
         at: 2,
-        context: draft.contextDraft,
+        context: 'User replaced the entire preview.',
+        github: draft.github,
       }
       const done = {
         ...task,
@@ -215,7 +292,8 @@ test('local GitHub tracking in an offline browser', async (t) => {
       await press(/Private issue title/)
       await press('Track locally')
       await press('Draft task')
-      const context = await page.evaluate(() => window.drafts[0].contextDraft)
+      const { contextDraft: context, github } = await page.evaluate(() => window.drafts[0])
+      assert.deepEqual(github, { repo, kind: 'issue', number: 18 })
       const task = {
         id: 'audit',
         worker: 'one',

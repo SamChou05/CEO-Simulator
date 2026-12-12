@@ -28,6 +28,38 @@ const issue = { ...pr, kind: 'issue', url: pr.url.replace('/pull/', '/issues/') 
 const include = { description: true, checks: false, reviews: false }
 const marker = 'GitHub pull request #42 · Open\n' + pr.url
 const task = (context, at = 0) => ({ id: 'task-' + at, at, context, worker: 'alice', status: 'queued' })
+const ref = { repo: 'orchard/WEB.APP', kind: 'pr', number: 42 }
+
+test('saved GitHub references survive context replacement and take precedence over other sources', () => {
+  const edited = { ...task('', 1), github: ref }
+  const legacy = task(marker, 2)
+  const differentSource = { ...task(draftContext(issue, include), 3), github: ref }
+  const fork = { ...task(marker, 4), github: { ...ref, repo: 'fork/web.app' } }
+  const bug = { ...task(marker, 5), github: { ...ref, kind: 'issue' } }
+  const other = { ...task(marker, 6), github: { ...ref, number: 420 } }
+  const tasks = Object.freeze([edited, legacy, differentSource, fork, bug, other])
+  assert.deepEqual(relatedTasks(tasks, repo, pr), [differentSource, legacy, edited])
+  assert.deepEqual(relatedTasks(tasks, 'fork/web.app', pr), [fork])
+  assert.deepEqual(relatedTasks(tasks, repo, issue), [bug])
+  assert.deepEqual(relatedTasks(tasks, repo, { ...pr, number: 420 }), [other])
+})
+
+test('only missing GitHub references can use the legacy marker, never removed or malformed links', () => {
+  const legacy = { ...task(marker), github: undefined }
+  const invalid = [
+    null,
+    false,
+    '',
+    [],
+    {},
+    { ...ref, repo: 42 },
+    { ...ref, repo: repo + '/' },
+    { ...ref, kind: 'pull' },
+    { ...ref, number: '42' },
+  ]
+  const tasks = invalid.map((github, i) => ({ ...task(marker, i + 1), github }))
+  assert.deepEqual(relatedTasks([legacy, ...tasks], repo, pr), [legacy])
+})
 
 test('GitHub links survive status changes, edits around a source and reassignment without reordering tasks', () => {
   const updated = { ...pr, state: 'MERGED', checksState: 'FAILURE' }
