@@ -19,9 +19,11 @@ async function workspace(t, browser, output, paused = false) {
   db.save(seed)
   const client = Object.assign(new EventEmitter(), { online: true, signedIn: true })
   const calls = []
+  const network = {}
   client.rpc = async (method) => {
     if (method === 'thread/name/set') return {}
     calls.push(method)
+    if (method === 'turn/start' && network.connecting) await network.connecting
     return method === 'turn/start' ? { turn: { id: id() } } : {}
   }
   const relay = new Coordinator(db, client, undefined, {
@@ -37,7 +39,6 @@ async function workspace(t, browser, output, paused = false) {
   const context = await browser.newContext({ offline: true, viewport: { width: 1366, height: 768 } })
   t.after(() => context.close())
   const actions = []
-  const network = {}
   const errors = []
   t.after(() => assert.deepEqual(errors, []))
   await context.route('**/*', async (route) => {
@@ -278,6 +279,192 @@ test('chat retries, shared drafts and queue confirmations', async (t) => {
       assert.deepEqual(calls, [])
     })
   }
+
+  const prefix = '\u001frelay-chat-v1:'
+  const storageKey = (p) => 'relay:draft:' + p.id + ':June'
+  async function savedDraft(a, p) {
+    const raw = await a.page.evaluate((key) => localStorage.getItem(key), storageKey(p))
+    return JSON.parse(raw.slice(prefix.length))
+  }
+
+  await t.test('a connecting draft keeps its request key when its own turn arrives', async (t) => {
+    const { tab, act, p, network, actions, calls } = await workspace(t, browser, output)
+    const started = Promise.withResolvers()
+    network.connecting = started.promise
+    await act('task', { title: 'Prepare migration' })
+    await flush()
+    const a = await tab()
+    await a.field.fill('Check compatibility')
+    assert.ok(await a.button('Send').isDisabled())
+    const draft = await savedDraft(a, p)
+    assert.ok(draft.key && !draft.turn)
+    assert.equal(draft.runKey, p.workers[0].run.key)
+    started.resolve()
+    await flush()
+    await a.publish()
+    await a.button('June is working…').waitFor()
+    assert.deepEqual(await savedDraft(a, p), { ...draft, turn: p.workers[0].run.turn })
+    await a.field.press('Enter')
+    await a.text('')
+    assert.equal(actions.length, 1)
+    assert.equal(actions[0].key, draft.key)
+    assert.ok(p.workers[0].run.turn)
+    assert.equal(actions[0].expectedTurnId, p.workers[0].run.turn)
+    assert.deepEqual(calls, ['turn/start', 'turn/steer'])
+  })
+
+  for (const observeFirst of [true, false]) {
+    const timing = observeFirst
+      ? 'after the first turn connects'
+      : 'when the first turn ends between snapshots'
+    await t.test('a connecting draft needs a new target ' + timing, async (t) => {
+      const { tab, act, p, network, finish, actions, calls } = await workspace(t, browser, output)
+      const [worker] = p.workers
+      const first = Promise.withResolvers()
+      network.connecting = first.promise
+      await act('task', { title: 'Prepare migration' })
+      await flush()
+      const a = await tab(observeFirst ? undefined : { width: 320, height: 568 })
+      const initial = worker.run.key
+      assert.ok(initial && !worker.run.turn)
+      const draft = 'Restart the migration'
+      const send = a.button('Send')
+      const steer = a.button('Steer now')
+      const warning = a.modal.getByText(/Choose how to send this draft/)
+      await a.field.fill(draft)
+      assert.ok(await send.isDisabled())
+      first.resolve()
+      await flush()
+      assert.equal(worker.run.key, initial)
+      assert.ok(worker.run.turn)
+      if (observeFirst) {
+        await a.publish()
+        await a.button('June is working…').waitFor()
+        assert.ok(await send.isEnabled())
+        assert.equal(await steer.getAttribute('aria-pressed'), 'true')
+      }
+
+      const second = Promise.withResolvers()
+      network.connecting = second.promise
+      await act('task', { title: 'Inspect an outage' })
+      await finish()
+      await flush()
+      assert.notEqual(worker.run.key, initial)
+      assert.equal(worker.run.turn, undefined)
+      await a.publish()
+      await warning.waitFor()
+      assert.match(await warning.innerText(), /Inspect an outage/)
+      assert.ok(await send.isDisabled())
+      second.resolve()
+      await flush()
+      await a.publish()
+      await a.button('June is working…').waitFor()
+      assert.ok(await send.isDisabled(), 'a different active turn cannot inherit this draft')
+      await a.text(draft)
+      assert.equal(await steer.getAttribute('aria-pressed'), 'false')
+      assert.equal(await a.button('Queue next').getAttribute('aria-pressed'), 'false')
+      await a.field.press('End')
+      await a.field.press('!')
+      await a.field.press('Enter')
+      await a.text(draft + '!')
+      assert.ok(await send.isDisabled())
+      await a.page.reload()
+      await a.open()
+      await warning.waitFor()
+      await a.text(draft + '!')
+      assert.ok(await send.isDisabled())
+      if (observeFirst) await steer.click()
+      else {
+        // Holding Enter during selection must not submit from the refocused textarea.
+        await steer.focus()
+        await a.page.keyboard.down('Enter')
+        assert.ok(await a.field.evaluate((el) => el === document.activeElement))
+        await a.page.keyboard.down('Enter')
+        await a.page.keyboard.up('Enter')
+        assert.ok(!(await savedDraft(a, p)).submitted)
+      }
+      assert.equal(await steer.getAttribute('aria-pressed'), 'true')
+      assert.deepEqual(actions, [])
+      await a.field.press('Enter')
+      await a.text('')
+      assert.equal(actions.length, 1)
+      assert.equal(actions[0].type, 'chat')
+      assert.equal(actions[0].text, draft + '!')
+      assert.equal(actions[0].expectedTurnId, worker.run.turn)
+      assert.deepEqual(calls, ['turn/start', 'turn/start', 'turn/steer'])
+    })
+  }
+
+  await t.test('neither a matching turn nor a matching run alone authorizes steering', async (t) => {
+    const { tab, act, p, snapshot, actions } = await workspace(t, browser, output)
+    await act('task', { title: 'Review compatibility' })
+    await flush()
+    const a = await tab()
+    await a.field.fill('Check migrations')
+    const draft = await savedDraft(a, p)
+    const steer = a.button('Steer now')
+    async function replace(scope, title) {
+      const state = snapshot()
+      const [project] = state.projects
+      Object.assign(project.workers[0].run, scope)
+      project.tasks[0].title = title
+      await a.publish(state)
+      await a.modal.getByText('Current turn · ' + title).waitFor()
+      assert.ok(await a.button('Send').isDisabled())
+    }
+    await replace({ turn: id() }, 'New turn')
+    await steer.focus()
+    await a.page.keyboard.down('Space')
+    await replace({ key: id() }, 'New run')
+    await a.page.keyboard.up('Space')
+    assert.equal(await steer.getAttribute('aria-pressed'), 'false')
+    await a.field.press('Enter')
+    assert.deepEqual(await savedDraft(a, p), draft)
+    assert.deepEqual(actions, [])
+  })
+
+  await t.test('older unbound drafts never inherit the current turn on restore', async (t) => {
+    const { p, tab, act, actions, calls } = await workspace(t, browser, output)
+    await act('task', { title: 'Inspect an outage' })
+    await flush()
+    const a = await tab()
+    const text = 'Finish the earlier assignment'
+    const saved = (scope) => prefix + JSON.stringify({ text, key: id(), mode: 'steer', ...scope })
+    const { turn } = p.workers[0].run
+    for (const value of [text, saved({}), saved({ turn }), saved({ submitted: true })]) {
+      await a.page.evaluate(([key, raw]) => localStorage.setItem(key, raw), [storageKey(p), value])
+      await a.page.reload()
+      await a.open()
+      await a.text(text)
+      assert.ok(await a.button('Send').isDisabled())
+      await a.modal.getByText(/Choose how to send this draft/).waitFor()
+      await a.field.press('Enter')
+    }
+    assert.deepEqual(actions, [])
+    assert.deepEqual(calls, ['turn/start'])
+  })
+
+  await t.test('Queue next remains a separate assignment when the active run changes', async (t) => {
+    const { tab, act, finish, actions, calls } = await workspace(t, browser, output)
+    await act('task', { title: 'First task' })
+    await flush()
+    const a = await tab({ width: 320, height: 568 })
+    await a.click('Queue next')
+    await a.field.fill('Audit billing')
+    await act('task', { title: 'Second task' })
+    await finish()
+    await flush()
+    await a.publish()
+    await a.modal.getByText('Second task', { exact: true }).last().waitFor()
+    assert.equal(await a.button('Queue next').getAttribute('aria-pressed'), 'true')
+    await a.field.press('Enter')
+    await a.text('')
+    assert.equal(actions.length, 1)
+    assert.equal(actions[0].type, 'task')
+    assert.equal(actions[0].title, 'Audit billing')
+    assert.equal(actions[0].next, true)
+    assert.deepEqual(calls, ['turn/start', 'turn/start'])
+  })
 
   await t.test('lost responses retry the original action across reload and turn boundaries', async (t) => {
     const { p, tab, network, actions, calls, finish } = await workspace(t, browser, output)

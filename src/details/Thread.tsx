@@ -157,13 +157,16 @@ export function Thread({ w }: { w: Worker }) {
   const teammate = p.messages.find(
     (m) => m.from === w.id && m.kind === 'question' && m.state !== 'acted' && !m.dismissed,
   )
-  const running = !!w.run || !!(p.demo && current && active(current))
+  // Demo assignments have no provider turn. Keep each tied to its own task.
+  const activeRun =
+    w.run ?? (p.demo && current && active(current) ? { key: 'demo:' + current.id } : undefined)
+  const running = !!activeRun
   const offline = !running && !p.demo && snapshot ? codexStatus(snapshot).queue : undefined
   const paused = w.queuePaused || p.paused
   const queueHint =
     !running && paused ? (w.queuePaused ? 'Agent queue paused.' : 'Project queue paused.') : offline
-  const draft = useChatDraft(p.id, w.id, running, w.run?.turn)
-  const { text, setText, temporary, queueNext, retry, changed } = draft
+  const draft = useChatDraft(p.id, w.id, activeRun, p.demo)
+  const { text, setText, temporary, queueNext, retry, changed, missingRun } = draft
   const retryLabel = retry === 'steer' ? 'steering message' : retry === 'queue' ? 'queued task' : 'assignment'
   const inbox = p.messages.filter((m) => m.to === w.id || m.from === w.id)
   const byMessage = new Map(inbox.map((m) => [m.id, m]))
@@ -211,7 +214,7 @@ export function Thread({ w }: { w: Worker }) {
   // assignment strip is hidden to preserve space for the conversation.
   const preview = !chat.length || wait ? front : undefined
   const transitioning = !!w.run && (!w.run.turn || w.run.checking || w.run.finishing || !!w.run.stop)
-  const unavailable = changed || (!retry && !queueNext && (muted || transitioning))
+  const unavailable = changed || (!retry && !queueNext && (muted || transitioning || missingRun))
   const waitingOn = w.run?.stop
     ? 'Stopping…'
     : w.run?.checking
@@ -787,15 +790,25 @@ export function Thread({ w }: { w: Worker }) {
           )}
           {changed && (
             <div className="rd-muted" role="status">
-              The turn or send mode changed. Choose how to send this draft.
+              {draft.turnChanged && 'Turn changed. '}Choose how to send this draft.
+              <span className="rd-ellipsis" title={running ? current?.title : undefined}>
+                {missingRun
+                  ? 'Waiting for the active turn to be identified.'
+                  : running
+                    ? 'Current turn · ' + (current?.title || (w.run?.delivery ? 'Message' : w.name))
+                    : 'No active turn. Send as a new assignment.'}
+              </span>
             </div>
           )}
           {(running || changed || queueNext || !!queued.length) && (
             <div className="rd-inline rd-wrap rd-send-options">
               {!retry && (running || changed || queueNext) && (
                 <div className="rd-inline rd-send-mode" role="group" aria-label="Send as">
+                  {/* A held click or Space press must not select the next turn. */}
                   <button
-                    aria-pressed={!changed && !queueNext}
+                    key={JSON.stringify([activeRun?.key, activeRun?.turn])}
+                    disabled={missingRun}
+                    aria-pressed={!missingRun && !changed && !queueNext}
                     title={running ? 'Change direction during the current turn' : 'Add an assignment'}
                     onClick={() => {
                       draft.choose(false)
@@ -875,7 +888,8 @@ export function Thread({ w }: { w: Worker }) {
                   (!modSend || e.metaKey || e.ctrlKey)
                 ) {
                   e.preventDefault()
-                  send()
+                  // Choosing a target with Enter moves focus here before keyup.
+                  if (!e.repeat) send()
                 }
               }}
             />

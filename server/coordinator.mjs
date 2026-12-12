@@ -1,9 +1,10 @@
 import { saveDispatch } from './turn-write.mjs'
 import { RuntimeWrites } from './runtime-writes.mjs'
 import { questionSource, sameQuestionSource } from './message-source.mjs'
-import { peerKey, recordPeer, requestPeer } from './peer-command.mjs'
+import { peerKey, recordPeer, requestPeer, reservePeerSteer } from './peer-command.mjs'
 import { requestContext, saveFinding } from './context-tools.mjs'
 import { QuestionTurns } from './question-turns.mjs'
+import { directSteer, recoverSteers, replaySteer } from './direct-steer.mjs'
 import { brief, briefReceipt, updateBrief } from './project-brief.mjs'
 import { checkResultUpdate, editFields, newTask } from './assignments.mjs'
 import { pauseQueue } from './queue-pause.mjs'
@@ -50,7 +51,7 @@ import {
   sent,
 } from './delivery.mjs'
 import { checkDeferred, deferredFor, dismissDeferred } from './deferred-messages.mjs'
-import { claimPeerSteer, peerGuardIssues, prunePeerGuards, resolvePeerGuard } from './peer-guard.mjs'
+import { peerGuardIssues, prunePeerGuards, resolvePeerGuard } from './peer-guard.mjs'
 import { launchMission, declineProposal } from './missions/index.mjs'
 import { isScheduleAction, scheduleAction } from './missions/schedules.mjs'
 import { presentScheduleVersions, reviewMissionSchedule } from './missions/schedule-review.mjs'
@@ -296,6 +297,7 @@ export class Coordinator {
   recover(why) {
     this.requests.clear()
     for (const p of this.projects.filter((p) => !p.demo)) {
+      recoverSteers(this, p)
       const stale = p.issues.filter((i) => !i.closed && i.request != null)
       for (const i of stale) i.closed = 'Expired'
       // Older records can have a finished turn with an unanswered provider
@@ -814,25 +816,16 @@ export class Coordinator {
     })
     this.observe(p, ...receipts)
   }
-  async steer(p, w, text, m) {
+  async steer(p, w, text, m, action) {
     const r = w.run
     check(!r?.planningFailure, r?.planningFailure)
     check(
       r?.turn && !r.stop && !r.steering && !r.finishing,
       'Wait for the current request to finish connecting',
     )
-    const hold = claimPeerSteer(p, m)
-    if (hold) {
-      this.log(p, w.id, 'message', hold.title, hold.message, hold.reason)
-      // The oldest message just became ineligible. Other senders and direct
-      // interventions behind it can still reach this turn.
-      queueMicrotask(() => this.pump(p))
-      return
-    }
+    if (action) return directSteer(this, p, w, action, text)
+    if (!reservePeerSteer(this, p, w, m)) return
     this.questionTurns.steer(r)
-    r.steering = true
-    if (m) m.attempt = r.key
-    this.save(p)
     try {
       await this.client.rpc('turn/steer', { threadId: w.codex, expectedTurnId: r.turn, input: input(text) })
       if (m) {
@@ -2075,7 +2068,7 @@ export class Coordinator {
           this.log(p, w.id, 'steer', 'Updated direction', null, short(text))
           return
         }
-        if (w.run) return this.steer(p, w, text)
+        if (w.run) return this.steer(p, w, text, undefined, a)
         check(!open(p, w.id), 'Resolve this thread’s inbox item first')
         return this.createTask(p, { type: 'task', worker: w.id, title: text, key: a.key })
       }
@@ -2206,7 +2199,9 @@ export class Coordinator {
       check(!p.calls[op].updateRequest, 'This request key already belongs to a team update.')
       check(!p.calls[op].scheduleRequest, 'This request key already belongs to a scheduled review.')
       check(!p.calls[op].usageRequest, 'This request key already belongs to a budget action.')
-      return p.calls[op].result
+      if (!p.calls[op].steer) return p.calls[op].result
+      const replay = replaySteer(this, p, a, key, p.calls[op].steer)
+      if (replay) return replay.result
     }
     // Single sends and question replies use their request key as a message
     // ID. An update copy has a separate ID and cannot confirm either send.
