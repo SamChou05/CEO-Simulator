@@ -129,7 +129,11 @@ export function Routes({ paths, p, motion, dark, focus, open, choose }: RoutePro
         const { links, badge, caption } = pair
         if (!badge) return null
         const [first] = links
-        const pending = links.filter((l) => l.receipt?.state === 'deferred').length
+        const pending = links.filter(
+          (l) => l.receipt?.state === 'deferred' && !l.message?.reservedFor && !l.message?.deliveryHold,
+        ).length
+        const reserved = links.filter((l) => l.receipt?.state === 'deferred' && l.message?.reservedFor).length
+        const held = links.filter((l) => l.receipt?.state === 'deferred' && l.message?.deliveryHold).length
         const state = first.receipt?.state
         const Icon = state ? receipts[state] : icons[first.kind]
         const many = links.length > 1
@@ -139,6 +143,8 @@ export function Routes({ paths, p, motion, dark, focus, open, choose }: RoutePro
           first.state,
           state === 'reply' && first.receipt?.text,
           many && pending > 0 && pending + ' for next assignment',
+          many && reserved > 0 && reserved + ' reserved for specific tasks',
+          many && held > 0 && held + ' on hold',
           !many && first.detail,
         ]
           .filter(Boolean)

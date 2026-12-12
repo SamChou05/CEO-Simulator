@@ -1,16 +1,20 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ClipboardList } from 'lucide-react'
 import { taskEvidence, type HandoffEvidence } from '../../server/evidence.mjs'
-import { originalHandoff, reviewHandoff } from '../../server/handoff-evidence.mjs'
+import { boundHandoffTask, originalHandoff, reviewHandoff } from '../../server/handoff-evidence.mjs'
 import type { Message, Project } from '../types'
 import { useIntentKey } from '../useIntentKey'
 import { usePanel } from './context'
 import { date } from './format'
 
+function disambiguate(p: Project, id: string, name: string) {
+  return p.workers.some((w) => w.id !== id && w.name === name) ? ' · ' + id : ''
+}
+
 function sender(p: Project, m: Message) {
   if (!m.from) return 'You'
   const name = p.workers.find((w) => w.id === m.from)?.name || m.from
-  return (m.createdByUser ? 'You for ' : '') + name + ' · ' + m.from
+  return (m.createdByUser ? 'You for ' : '') + name + disambiguate(p, m.from, name)
 }
 
 function HandoffText({ message }: { message: Message }) {
@@ -81,6 +85,8 @@ export function HandoffAssignment({ message: m, active, setActive }: Props) {
   const [notice, setNotice] = useState('')
   const [saved, setSaved] = useState<string>()
   const heading = useRef<HTMLDivElement>(null)
+  const goalId = useId()
+  const field = useRef<HTMLTextAreaElement>(null)
   const current = useMemo(() => reviewHandoff(p, m), [p, m])
   const recipient = current?.recipient
   const prior = current?.prior || []
@@ -97,6 +103,7 @@ export function HandoffAssignment({ message: m, active, setActive }: Props) {
   const moved = active && prepared?.source !== source
   const changed = active && (!signature || prepared?.signature !== signature)
   const reviewing = confirmed && !changed
+  const remaining = current && !moved && m.remaining?.trim()
   useLayoutEffect(() => {
     if (!changed || busy || !prepared?.signature) return
     setPrepared({ source: prepared.source })
@@ -154,7 +161,8 @@ export function HandoffAssignment({ message: m, active, setActive }: Props) {
 
   // Never offer a second submission while the confirmed task is still
   // travelling to this tab in the next project snapshot.
-  if (saved && !prior.some((t) => t.id === saved))
+  const reserved = current ? undefined : boundHandoffTask(p, m)
+  if (saved && !prior.some((t) => t.id === saved) && reserved?.id !== saved)
     return (
       <button type="button" className="rd-btn" onClick={() => open({ kind: 'task', id: saved })}>
         Open assigned task
@@ -187,7 +195,8 @@ export function HandoffAssignment({ message: m, active, setActive }: Props) {
                 <strong>
                   <bdi>{recipient.name}</bdi>
                 </strong>{' '}
-                · <bdi>{recipient.role}</bdi> · {recipient.id}
+                · <bdi>{recipient.role}</bdi>
+                {disambiguate(p, recipient.id, recipient.name)}
               </span>
               <span className="rd-muted">
                 <bdi>{recipient.cwd || p.cwd}</bdi> · {recipient.branch || p.branch}
@@ -195,10 +204,18 @@ export function HandoffAssignment({ message: m, active, setActive }: Props) {
               <span className="rd-muted">
                 Sender · <bdi>{sender(p, m)}</bdi> · {date(m.at)}
               </span>
+              {current?.pending && (
+                <span className="rd-muted">
+                  This task reserves the handoff. Other queued tasks won’t receive it.
+                </span>
+              )}
             </div>
           ) : (
             <span role="alert">
-              The original handoff or recipient is unavailable. Keep any edits you need before cancelling.
+              {reserved
+                ? 'Another assignment has reserved this handoff.'
+                : 'The original handoff or recipient is unavailable.'}{' '}
+              Keep any edits you need before cancelling.
             </span>
           )}
           {!moved && notice && (
@@ -216,7 +233,10 @@ export function HandoffAssignment({ message: m, active, setActive }: Props) {
                 {p.paused || recipient?.queuePaused
                   ? 'will wait in the paused queue'
                   : 'may start immediately'}
-                . Normal thread context and queued messages apply. The handoff receipt stays unchanged.
+                . Normal thread context and queued messages apply.{' '}
+                {current.pending
+                  ? 'Relay sends the handoff when this task starts.'
+                  : 'The handoff receipt stays unchanged.'}
                 {recipient?.lead && ' Project delegation rules apply.'}
                 {reviewResult && ' You’ll review the result before completion.'}
               </span>
@@ -228,16 +248,37 @@ export function HandoffAssignment({ message: m, active, setActive }: Props) {
             </>
           ) : (
             <>
-              <label className="rd-field">
-                Goal
+              <div className="rd-field">
+                <div className="rd-inline rd-wrap">
+                  <label htmlFor={goalId} className="rd-fill">
+                    Goal
+                  </label>
+                  {remaining && (
+                    <button
+                      key={signature}
+                      type="button"
+                      className="rd-link"
+                      disabled={busy || !!goal}
+                      onClick={() => {
+                        if (goal || foreground === false) return
+                        setGoal(remaining)
+                        field.current?.focus()
+                      }}
+                    >
+                      Use remaining work
+                    </button>
+                  )}
+                </div>
                 <textarea
                   autoFocus
+                  id={goalId}
+                  ref={field}
                   rows={2}
                   value={goal}
                   disabled={busy}
                   onChange={(e) => setGoal(e.target.value)}
                 />
-              </label>
+              </div>
               <label className="rd-check">
                 <input
                   type="checkbox"

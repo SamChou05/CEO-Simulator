@@ -50,6 +50,8 @@ test('handoff assignments preserve the exact source and intended recipient', asy
   const button = (name) => page.getByRole('button', { name, exact: true })
   const goal = page.getByRole('textbox', { name: 'Goal', exact: true })
   const assign = button('Assign task')
+  const useRemaining = button('Use remaining work')
+  const deferred = { ...message, id: 'deferred', state: 'sent', receivedAt: undefined, defer: true }
   let original
   await page.evaluate(() => {
     window.receipts = []
@@ -82,6 +84,9 @@ test('handoff assignments preserve the exact source and intended recipient', asy
       assert.deepEqual(await reference.locator('.rd-copy').allTextContents(), [text, remaining, files])
       assert.match(await body.innerText(), /You for Ada/)
       assert.match(await body.innerText(), /Rae/)
+      const form = page.getByRole('region', { name: 'Task from handoff' })
+      assert.match(await form.innerText(), /Reviewer · w2/)
+      assert.doesNotMatch(await form.innerText(), /Ada · w1/)
       assert.ok(await body.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
       assert.deepEqual(await events(), [])
       await assign.press('Enter')
@@ -101,20 +106,131 @@ test('handoff assignments preserve the exact source and intended recipient', asy
     },
   )
 
-  await t.test('a pending, withdrawn or failed delivery cannot silently become a task', async () => {
-    const prepare = button('Prepare assignment')
-    for (const change of [
-      { state: 'sent', defer: true },
-      { state: 'sent', dismissed: true, withdrawnAt: 104 },
-      { failed: true },
-      { dismissed: true },
-      { kind: 'message' },
-    ]) {
-      await incoming({ ...message, id: 'unavailable', ...change })
-      assert.ok(!(await prepare.isVisible()) || (await prepare.isDisabled()))
+  await t.test('a queued handoff needs an explicit goal, review and single assignment', async () => {
+    await incoming(deferred)
+    await button('Prepare assignment').press('Enter')
+    assert.equal(await goal.inputValue(), '')
+    assert.ok(await button('Review assignment').isDisabled())
+    await goal.fill('My own instructions')
+    assert.ok(await useRemaining.isDisabled())
+    await incoming(deferred)
+    assert.equal(await goal.inputValue(), 'My own instructions')
+    await goal.fill('')
+    await useRemaining.press('Enter')
+    assert.equal(await goal.inputValue(), remaining)
+    assert.ok(await goal.evaluate((el) => document.activeElement === el))
+    assert.equal(await assign.count(), 0)
+    const revised = remaining + ' Run only the focused test.'
+    await goal.fill(revised)
+    await button('Review assignment').press('Enter')
+    const form = page.getByRole('region', { name: 'Task from handoff' })
+    assert.match(await form.innerText(), /Other queued tasks won’t receive it/)
+    assert.match(await form.innerText(), /sends the handoff when this task starts/)
+    assert.doesNotMatch(await form.innerText(), /receipt stays unchanged/)
+    assert.ok(await form.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+    assert.deepEqual(await events(), [])
+    await assign.press('Enter')
+    const [create, ...extra] = await events()
+    assert.deepEqual(extra, [])
+    assert.equal(create.type, 'task')
+    assert.equal(create.data.worker, to)
+    assert.equal(create.data.title, revised)
+    assert.equal(create.data.evidence.source.message, deferred.id)
+    assert.equal(create.data.evidence.text, evidence.text)
+    assert.ok(create.data.expectedHandoff)
+    assert.equal(await assign.count(), 0)
+    assert.equal(await button('Prepare assignment').count(), 0)
+    await button('Open assigned task').waitFor()
+    const task = {
+      id: create.data.key,
+      worker: to,
+      title: revised,
+      status: 'queued',
+      deps: [],
+      at: 132,
+      evidence: create.data.evidence,
     }
+    await show({ kind: 'message', id: deferred.id }, { ...project, tasks: [task], messages: [deferred] })
+    assert.equal(await button('Prepare assignment').count(), 0)
     assert.deepEqual(await events(), [])
   })
+
+  await t.test('a live change cannot replace a pending copy or reuse an approved goal', async () => {
+    const m = { ...deferred, id: 'revise' }
+    await incoming(m)
+    await button('Prepare assignment').click()
+    await useRemaining.focus()
+    await page.keyboard.down('Space')
+    const revised = { ...m, remaining: 'New instructions' }
+    await incoming(revised)
+    await page.keyboard.up('Space')
+    assert.equal(await goal.inputValue(), '')
+    await useRemaining.click()
+    assert.equal(await goal.inputValue(), revised.remaining)
+    await button('Review updated handoff').click()
+    await assign.waitFor()
+    await incoming({ ...revised, state: 'received', receivedAt: 120 })
+    assert.equal(await assign.count(), 0)
+    assert.equal(await goal.inputValue(), revised.remaining)
+    await button('Review updated handoff').click()
+    assert.match(await page.locator('.rd-body').innerText(), /receipt stays unchanged/)
+    await button('Edit goal').click()
+    await goal.fill('')
+    await useRemaining.click()
+    assert.equal(await goal.inputValue(), revised.remaining)
+    await incoming({ ...revised, state: 'acted', actedAt: 122, result: 'Not part of the goal' })
+    await goal.fill('')
+    await useRemaining.click()
+    assert.equal(await goal.inputValue(), revised.remaining)
+    assert.deepEqual(await events(), [])
+  })
+
+  await t.test(
+    'a reservation in another tab revokes confirmation and preserves the unsent draft',
+    async () => {
+      await review(deferred)
+      const task = {
+        id: 'another-tab',
+        title: 'Run a different check',
+        worker: to,
+        status: 'queued',
+        deps: [],
+        at: 140,
+        evidence: { ...evidence, source: { ...evidence.source, message: deferred.id } },
+      }
+      await show({ kind: 'message', id: deferred.id }, { ...project, tasks: [task], messages: [deferred] })
+      assert.equal(await assign.count(), 0)
+      assert.match(await page.getByRole('alert').innerText(), /Another assignment has reserved/)
+      assert.equal(await goal.inputValue(), title)
+      assert.ok(await button('Review updated handoff').isDisabled())
+      assert.deepEqual(await events(), [])
+    },
+  )
+
+  await t.test(
+    'an unavailable delivery cannot become a task and blank remaining work stays blank',
+    async () => {
+      const prepare = button('Prepare assignment')
+      for (const change of [
+        { state: 'sent', receivedAt: undefined },
+        { ...deferred, attempt: 'reserved' },
+        { ...deferred, dismissed: true },
+        { ...deferred, failed: true },
+        { state: 'sent', dismissed: true, withdrawnAt: 104 },
+        { failed: true },
+        { dismissed: true },
+        { kind: 'message' },
+      ]) {
+        await incoming({ ...message, id: 'unavailable', ...change })
+        assert.ok(!(await prepare.isVisible()) || (await prepare.isDisabled()))
+      }
+      await incoming({ ...deferred, id: 'no-goal', remaining: ' ' })
+      await prepare.click()
+      assert.equal(await useRemaining.count(), 0)
+      assert.equal(await goal.inputValue(), '')
+      assert.deepEqual(await events(), [])
+    },
+  )
 
   await t.test('a changed source or recipient invalidates review without discarding the goal', async () => {
     for (const [index, change] of [{ files: 'other.ts' }, { to: other.id }, {}].entries()) {

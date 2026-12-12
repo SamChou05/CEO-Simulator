@@ -8,7 +8,13 @@ import { Coordinator } from '../server/coordinator.mjs'
 import { assignmentVersion } from '../server/assignment-version.mjs'
 import { taskEvidence } from '../server/evidence.mjs'
 import { answerScope, decisionGroups } from '../src/attention/decisions.mjs'
-import { originalHandoff, reviewHandoff } from '../server/handoff-evidence.mjs'
+import {
+  boundHandoffTask,
+  handoffClaim,
+  originalHandoff,
+  pendingHandoff,
+  reviewHandoff,
+} from '../server/handoff-evidence.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
 import { groupText } from './helpers/context-groups.mjs'
 
@@ -65,6 +71,192 @@ function fixture(t) {
 }
 
 const invalid = /handoff|reference|recipient|thread|assignment/i
+
+function pendingFixture(t) {
+  const f = fixture(t)
+  f.m.state = 'sent'
+  delete f.m.receivedAt
+  return f
+}
+
+test('only an unreserved deferred handoff can be assigned before receipt', async (t) => {
+  const { p, m, act, draft } = pendingFixture(t)
+  const request = draft()
+  assert.equal(pendingHandoff(m), true)
+  assert.equal(reviewHandoff(p, m).pending, true)
+  for (const change of [
+    { defer: false },
+    { defer: undefined },
+    { defer: 'yes' },
+    { kind: 'message' },
+    { attempt: 'other-dispatch' },
+    { attempt: '' },
+    { failed: true },
+    { withdrawnAt: 0 },
+    { dismissed: true },
+    { receivedAt: 20 },
+    { actedAt: 30 },
+    { replyTo: 'question' },
+  ]) {
+    p.messages = [{ ...m, ...change }]
+    const [altered] = p.messages
+    assert.equal(pendingHandoff(altered), false)
+    assert.equal(reviewHandoff(p, altered), undefined)
+    await assert.rejects(act('task', request), invalid)
+  }
+  p.messages = [m]
+  await assert.rejects(act('task', { ...request, worker: 'other' }), invalid)
+  await assert.rejects(
+    act('task', { ...request, evidence: { ...request.evidence, text: 'Different' } }),
+    invalid,
+  )
+  m.state = 'received'
+  m.receivedAt = 22
+  assert.equal(pendingHandoff(m), false)
+  assert.equal(reviewHandoff(p, m).pending, false)
+  await assert.rejects(act('task', request), invalid)
+  assert.deepEqual(p.tasks, [])
+})
+
+test('one pending claim survives retries and restart, then cancellation requires a fresh review', async (t) => {
+  const { p, m, act, draft, boot } = pendingFixture(t)
+  const request = { ...draft(), key: id() }
+  const stale = draft()
+  const [first, retry, competitor] = await Promise.allSettled([
+    act('task', request),
+    act('task', request),
+    act('task', stale),
+  ])
+  assert.deepEqual(first, { status: 'fulfilled', value: request.key })
+  assert.deepEqual(retry, first)
+  assert.equal(competitor.status, 'rejected')
+  assert.match(competitor.reason.message, invalid)
+  assert.equal(p.tasks.length, 1)
+  assert.equal(pendingHandoff(m), true)
+  assert.equal(boundHandoffTask(p, m), p.tasks[0])
+  assert.equal(reviewHandoff(p, m), undefined)
+  assert.equal(originalHandoff(p, p.tasks[0].evidence), m)
+
+  const next = boot()
+  assert.equal(await next.act('task', request), request.key)
+  await assert.rejects(next.act('task', { ...request, title: 'Different goal' }), /different action/)
+  assert.equal(boundHandoffTask(next.p, next.m), next.p.tasks[0])
+  assert.equal(reviewHandoff(next.p, next.m), undefined)
+  assert.deepEqual(next.starts, [])
+  await next.act('cancel', { id: request.key })
+  assert.equal(boundHandoffTask(next.p, next.m), undefined)
+  assert.equal(next.m.state, 'sent')
+  assert.equal(await next.act('task', request), request.key)
+  await assert.rejects(next.act('task', stale), invalid)
+  const replacement = next.draft()
+  assert.notEqual(replacement.expectedHandoff, request.expectedHandoff)
+  const replacementId = await next.act('task', replacement)
+  assert.equal(boundHandoffTask(next.p, next.m).id, replacementId)
+  assert.equal(next.p.tasks.length, 2)
+  assert.equal(next.p.tasks[0].status, 'cancelled')
+})
+
+test('a sent handoff stays bound through dispatch only to its exact immutable evidence', async (t) => {
+  const { p, m, act, draft } = pendingFixture(t)
+  const request = draft()
+  await act('task', request)
+  const [task] = p.tasks
+  m.attempt = 'in-flight'
+  assert.equal(pendingHandoff(m), false)
+  assert.equal(boundHandoffTask(p, m), task)
+  assert.equal(originalHandoff(p, task.evidence), m)
+  assert.equal(reviewHandoff(p, m), undefined)
+  m.failed = true
+  assert.equal(boundHandoffTask(p, m), task)
+  assert.equal(pendingHandoff(m), false)
+  assert.equal(originalHandoff(p, task.evidence), undefined)
+  assert.equal(reviewHandoff(p, m), undefined)
+  for (const change of [{ dismissed: true }, { withdrawnAt: 50 }]) {
+    p.messages = [{ ...m, ...change }]
+    assert.equal(boundHandoffTask(p, p.messages[0]), undefined)
+  }
+  p.messages = [m]
+  delete m.failed
+  const sibling = { ...m, id: 'same-text' }
+  p.messages.push(sibling)
+  assert.equal(boundHandoffTask(p, sibling), undefined)
+  for (const change of [{ text: 'Other' }, { to: 'other' }, { task: 'other' }, { files: 'other.ts' }]) {
+    p.messages = [{ ...m, ...change }]
+    assert.equal(boundHandoffTask(p, p.messages[0]), undefined)
+  }
+  p.messages = [m]
+  m.state = 'received'
+  m.receivedAt = 20
+  assert.equal(boundHandoffTask(p, m), undefined)
+  assert.deepEqual(reviewHandoff(p, m).prior, [task])
+})
+
+test('a cancelled dispatch preserves its exact handoff until an explicit new assignment', async (t) => {
+  const { p, m, act, draft, boot } = pendingFixture(t)
+  const request = draft()
+  const first = await act('task', request)
+  const [task] = p.tasks
+  const sent = { id: 'start', worker: m.to, deferred: [m.id], startedAt: 30 }
+  task.attempts = [sent]
+  m.attempt = sent.id
+  m.failed = true
+  await act('cancel', { id: first })
+  assert.equal(boundHandoffTask(p, m), task)
+  assert.equal(reviewHandoff(p, m), undefined)
+  // Resume delivery clears the failed attempt pointer. Its durable
+  // reservation, on the other hand, survives clearing the warning.
+  m.failed = false
+  m.attempt = null
+  assert.deepEqual(handoffClaim(p, m), { task, ambiguous: false })
+  const replacement = draft()
+  await assert.rejects(act('task', request), invalid)
+  const replacementId = await act('task', replacement)
+  assert.equal(boundHandoffTask(p, m).id, replacementId)
+  await act('cancel', { id: replacementId })
+  const reopened = boot()
+  assert.equal(boundHandoffTask(reopened.p, reopened.m).id, first)
+  assert.equal(reviewHandoff(reopened.p, reopened.m).pending, true)
+})
+
+test('cancelled handoffs need durable matching attempts and an unambiguous latest assignment', async (t) => {
+  const { p, m, act, draft } = pendingFixture(t)
+  const key = await act('task', draft())
+  await act('cancel', { id: key })
+  const [task] = p.tasks
+  const sent = { id: 'start', worker: m.to, deferred: [m.id], startedAt: 30 }
+  for (const change of [
+    { worker: 'other' },
+    { deferred: undefined },
+    { deferred: m.id },
+    { deferred: ['different-id'] },
+  ]) {
+    task.attempts = [{ ...sent, ...change }]
+    assert.equal(boundHandoffTask(p, m), undefined)
+  }
+  task.attempts = [sent]
+  const evidence = task.evidence
+  task.evidence = { ...evidence, source: { ...evidence.source, message: 'same-content' } }
+  assert.equal(boundHandoffTask(p, m), undefined)
+  task.evidence = evidence
+  const again = { ...sent, id: 'retry', startedAt: 40 }
+  const newer = { ...task, id: 'replacement', attempts: [again] }
+  p.tasks.unshift(newer)
+  assert.deepEqual(handoffClaim(p, m), { task: newer, ambiguous: false })
+  again.startedAt = sent.startedAt
+  assert.deepEqual(handoffClaim(p, m), { task: undefined, ambiguous: true })
+  assert.equal(reviewHandoff(p, m), undefined)
+  m.attempt = sent.id
+  assert.deepEqual(handoffClaim(p, m), { task, ambiguous: false })
+  m.attempt = null
+  newer.status = 'queued'
+  assert.deepEqual(handoffClaim(p, m), { task: newer, ambiguous: false })
+  task.status = 'queued'
+  assert.deepEqual(handoffClaim(p, m), { task: undefined, ambiguous: true })
+  task.status = 'cancelled'
+  task.id = newer.id
+  assert.equal(handoffClaim(p, m).ambiguous, true)
+  assert.equal(reviewHandoff(p, m), undefined)
+})
 
 test('a handoff requires its exact recipient ID and an unchanged unique receipt', async (t) => {
   const { p, m, act, draft } = fixture(t)

@@ -343,7 +343,7 @@ In **Project brief**, choose **Share passage** on a decision or finding. Select 
 
 In chat and the task composer, open **Incoming context** to inspect deferred messages in delivery order, their source and the remaining space. You can open or dismiss one without abandoning the draft. Planning turns and direct steering skip these references.
 
-For routine findings, choose **Deliver with next assignment** on a message or handoff. The recipient gets it as reference material when an assignment starts or resumes. Waiting items consume no turn, and you can dismiss them from the message. Each agent can have eight such items totaling 16 KiB. Questions and replies use immediate delivery. An idle agent can stay idle indefinitely. Review or dismiss pending messages before archiving.
+For routine findings, choose **Deliver with next assignment** on a message or handoff. The recipient gets it as reference material when an assignment starts or resumes. Waiting items consume no turn. You can dismiss an unassigned item from its message. Each agent can have eight such items totaling 16 KiB. Questions and replies use immediate delivery. An idle agent can stay idle indefinitely. Review or dismiss pending messages before archiving.
 
 When available, agents can use `relay_receipt` with an exact message ID from `relay_send` to check delivery. Relay reports the last confirmed stage and any delivery problem without waking the recipient or disclosing a private result. An acted-on question means the answer was written. Its delivery is tracked separately. Open the status check in **Activity** to inspect the exchange. Older or imported threads may lack the tool.
 
@@ -381,7 +381,11 @@ Agents with the `relay_lookup` tool can search current project decisions and fin
 | Received | Codex accepted the turn or steering input. |
 | Acted on | The recipient reported an action, answered a question, or the developer recorded an action. Manual responses are labeled. |
 
-On a received handoff, choose **Prepare assignment** to give the recipient a follow-up task. Enter the goal, review the result, remaining work and file names, then assign. The task keeps a read-only copy of the handoff and a link to the original. File names in that copy do not reserve files. The handoff keeps its delivery status. If someone already assigned work from the same handoff, you can open that task or explicitly create another.
+On a deferred or received handoff, choose **Prepare assignment**. Type a goal or choose **Use remaining work** to copy the sender’s suggested next step into an empty draft. Edit it, check the recipient and reference under **Review assignment**, then choose **Assign task**. The task saves a read-only reference. File names in that reference do not reserve files.
+
+For a handoff awaiting delivery, Relay reserves it for this task, even if you reorder the queue or restart Relay. Follow **Reserved for assignment** on the receipt to inspect the task. Cancelling before dispatch returns the handoff to the ordinary delivery queue. If delivery is uncertain, dismissing the retry still leaves the task’s saved reference intact. Check the thread before resuming. If you cancel the task after an unconfirmed dispatch, the handoff stays on hold until you explicitly reassign or dismiss it.
+
+For an already received handoff, assigning a follow-up leaves the original delivery receipt unchanged. You can open an existing assignment or explicitly create another.
 
 A steering draft stays with the run you were viewing. If that run ends, choose a new target before sending. Retrying an unchanged submission checks the original receipt. If Relay can’t confirm delivery, inspect the original conversation before creating a new message. A new submission can repeat an instruction Codex already received.
 

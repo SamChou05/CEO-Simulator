@@ -339,7 +339,11 @@ function MessageItem({
         className={'receipt ' + state}
         title={
           state === 'deferred'
-            ? 'Saved for ' + label(p, m.to) + '’s next assignment. No turn starts automatically.'
+            ? m.deliveryHold
+              ? 'Delivery is on hold. Open the handoff to review what happened.'
+              : m.reservedFor
+                ? 'Reserved for a specific assignment. Open this handoff to see the task.'
+                : 'Saved for ' + label(p, m.to) + '’s next assignment. No turn starts automatically.'
             : undefined
         }
       >

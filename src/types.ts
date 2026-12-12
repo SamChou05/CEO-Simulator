@@ -201,6 +201,9 @@ export type Message = {
     end: number
   }
   updateId?: string
+  /** Read-only assignment reservation derived from a pending handoff. */
+  reservedFor?: string
+  deliveryHold?: 'cancelled' | 'ambiguous'
   canWithdraw?: boolean
   withdrawalVersion?: string
   withdrawnAt?: number

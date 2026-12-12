@@ -651,7 +651,7 @@ export class Coordinator {
         usageStarted(p, w, { demoTask: t })
         t.status = 'working'
         addChat(w, 'user', t.title)
-        const deferred = deferredFor(p, w.id)
+        const deferred = deferredFor(p, w.id, t)
         if (deferred.length) this.received(p, w, ...deferred)
         this.log(p, w.id, 'task', 'Started “' + short(t.title) + '”', t.id)
         continue
@@ -750,7 +750,7 @@ export class Coordinator {
         attempt.goal = Object.freeze({ ...w.goal })
         r.goal = attempt.goal
       }
-      const deferred = t && !r.planning ? deferredFor(p, w.id) : []
+      const deferred = t && !r.planning ? deferredFor(p, w.id, t) : []
       // Bind the role and recipients before awaiting turn/start. Promoting a
       // subtask's owner cannot grant a fresh delegation allowance.
       if (t && !t.parent && w.lead && !r.planning) {
