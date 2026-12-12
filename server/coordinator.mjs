@@ -89,9 +89,11 @@ import { resolveTurnSettings } from './turn-settings.mjs'
 import {
   applyTaskStop,
   beginStop,
+  checkReviewedMove,
   checkStopTarget,
   clearStop,
   heldByStop,
+  moveIssue,
   rollbackStop,
   stopRecovery,
 } from './stop.mjs'
@@ -804,7 +806,16 @@ export class Coordinator {
       this.accepting.delete(r)
       if (!m) addChat(w, 'user', chat, r.key)
       if (m || deferred.length) this.received(p, w, ...messages, ...deferred)
-      if (!m) this.activity(p, w.id, 'task', 'Started “' + short(t.title) + '”', t.id)
+      if (!m)
+        this.observe(p, {
+          id: id(),
+          at: Date.now(),
+          worker: w.id,
+          kind: 'task',
+          text: 'Started “' + short(t.title) + '”',
+          ref: t.id,
+          startedAttempt: r.key,
+        })
       if (!w.imported) this.client.rpc('thread/name/set', { threadId: w.codex, name: w.name }).catch(() => {})
       if (r.planning) guardPlanning(this, p, w, pending)
       for (const packet of pending) this.route(packet)
@@ -978,7 +989,7 @@ export class Coordinator {
             codeDeps,
             decisionRefs,
           },
-          { run, fresh, ticket },
+          { run, fresh, ticket, from: w.id },
         )
       }
       check(targets.length <= 1, 'Choose an unambiguous worker name.')
@@ -1130,13 +1141,10 @@ export class Coordinator {
           return
         }
     }
-    if (r.move && !p.workers.some((x) => x.id === r.move && !x.archived && !this.archiving.has(x)))
-      return this.fail(
-        p,
-        w,
-        'The destination is unavailable. Choose an active thread to reassign.',
-        'interrupted',
-      )
+    if (r.move) {
+      const reason = moveIssue(this, p, r.move, r.moveOwner)
+      if (reason) return this.fail(p, w, reason, 'interrupted')
+    }
     endAttempt(p, r, r.stop ? (r.stop === 'cancel' ? 'cancelled' : 'interrupted') : 'completed')
     w.run = null
     if (r.stop) {
@@ -1347,8 +1355,8 @@ export class Coordinator {
       if (!i.closed && (i.task === t.id || (i.kind === 'delivery' && retired.has(i.message)))) i.closed = why
     delete t.peer
   }
-  async stop(p, w, stop, move) {
-    const r = beginStop(w, stop, move)
+  async stop(p, w, stop, move, expectedOwner) {
+    const r = beginStop(w, stop, move, expectedOwner)
     // Save the stop without recomputing unrelated queue state. If the
     // write fails, Codex has received no interrupt and the run stays live.
     try {
@@ -1431,7 +1439,7 @@ export class Coordinator {
       checkStopTarget(w, t, a)
       if (move) check(next && next !== w, 'Choose another worker')
       if (w.run?.task === t.id)
-        return this.stop(p, w, move ? 'interrupt' : a.type, move ? next.id : undefined)
+        return move ? this.stop(p, w, 'interrupt', next.id, a.expectedOwner) : this.stop(p, w, a.type)
       writeQueue(this, p, a, (p, log) => {
         const t = task(p, a.id)
         this.closeTaskIssues(p, t, move ? 'Reassigned' : 'Stopped')
@@ -1577,6 +1585,7 @@ export class Coordinator {
       case 'cancel':
       case 'reassign':
       case 'complete': {
+        checkReviewedMove(this, p, a)
         const recovery = p.issues.find((i) => !i.closed && i.stop && i.task && i.task === a.id)
         if (recovery) return releaseStop(this, p, recovery, a, () => this.updateTask(p, a))
         return this.updateTask(p, a)

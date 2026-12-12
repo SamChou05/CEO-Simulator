@@ -119,6 +119,7 @@ export type Task = {
   continuation?: string
   delegation?: Delegation
   delegatedByLead?: boolean
+  delegationOrigin?: { from: string; to: string; reassigned?: boolean }
   handoff?: { source: ResultSource; to: string; at: number; intent: string; hash: string }
   evidence?: TaskEvidence | null
   planOnly?: boolean
@@ -257,6 +258,7 @@ export type Note = {
   sources?: { worker: string; issue: string; source: string }[]
 }
 export type Log = {
+  startedAttempt?: string
   usage?: { action: 'hold' | 'usageLimits' | 'usageRenew' | 'usageMissionIncrease'; root?: string }
   id: string
   worker?: string

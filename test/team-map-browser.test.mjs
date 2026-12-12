@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
 import test from 'node:test'
+import { setImmediate as flush } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { chromium } from 'playwright'
 import { demo as makeDemo } from '../server/demo.mjs'
+import { Coordinator } from '../server/coordinator.mjs'
+import { Store, makeProject, id } from '../server/store.mjs'
 
 async function fixture(t) {
   let browser
@@ -186,6 +190,182 @@ test('Team map filters real Orbit routes and opens their exact records', { timeo
   assert.deepEqual(errors, [])
 })
 
+test('map follows accepted Coordinator turns and reverse deliveries on a shared route', async (t) => {
+  const app = await fixture(t)
+  if (!app) return
+  const { page, map, errors } = app
+  const store = new Store(':memory:')
+  t.after(() => store.close())
+  const project = makeProject('Offline', '/fixture', 'main')
+  project.workers = ['Atlas', 'Bolt', 'Inbox'].map((name, skin) => ({
+    id: name,
+    name,
+    skin,
+    role: 'Engineer',
+    codex: name,
+    lead: skin === 0,
+    chat: [],
+  }))
+  store.save(project)
+  const start = Promise.withResolvers()
+  const client = Object.assign(new EventEmitter(), { online: true, signedIn: true })
+  client.rpc = async (method, args) => {
+    if (method !== 'turn/start') return {}
+    return args.threadId === 'Bolt' ? start.promise : { turn: { id: id() } }
+  }
+  const c = new Coordinator(store, client, undefined, { observeCheckout: () => ({ dirty: false }) })
+  c.bind = async () => {}
+  const [p] = c.projects
+  const [lead, child, inbox] = p.workers
+  const act = (type, fields) => c.action({ type, project: p.id, key: id(), ...fields })
+  const update = async () => {
+    await flush()
+    const packet = c.snapshot().projects[0]
+    await page.evaluate((data) => window.show(data, true), packet)
+    return packet
+  }
+  const marker = map.locator('.office-traffic')
+  await act('task', { worker: lead.id, title: 'Lead release' })
+  await act('pauseWorker', { worker: child.id, paused: true, expectedRevision: 0 })
+  await update()
+  const moved = await c.agent(p, lead, 'relay_delegate', { to: child.name, goal: 'Check tests' })
+  await update()
+  assert.equal(await marker.count(), 0)
+  await act('reassign', { id: moved.task, worker: inbox.id })
+  const redirected = await update()
+  assert.ok(redirected.workers[2].run.turn)
+  assert.deepEqual(redirected.tasks.find((t) => t.id === moved.task).delegationOrigin, {
+    from: lead.id,
+    to: child.id,
+    reassigned: true,
+  })
+  assert.doesNotMatch(await map.innerText(), /Atlas delegated to Inbox/)
+  assert.equal(await marker.count(), 0, 'the lead never delegated to Inbox')
+  await act('pauseWorker', { worker: child.id, paused: false, expectedRevision: 1 })
+  await c.agent(p, lead, 'relay_delegate', { to: child.name, goal: 'Check release' })
+  const binding = await update()
+  assert.ok(binding.workers[1].run.key && !binding.workers[1].run.turn)
+  assert.equal(await marker.count(), 0)
+  start.resolve({ turn: { id: id() } })
+  const accepted = await update()
+  const assignment = accepted.tasks.find((row) => row.id === child.run.task)
+  assert.deepEqual(assignment.delegationOrigin, { from: lead.id, to: child.id })
+  const started = accepted.events.find((e) => e.ref === assignment.id && e.startedAttempt)
+  assert.equal(started.startedAttempt, child.run.key)
+  assert.equal(started.worker, child.id)
+  assert.equal(await marker.count(), 1)
+
+  // The question keeps the arrow pointing to Bolt. The new handoff
+  // from Bolt needs to travel in the opposite direction on this path.
+  await c.agent(p, lead, 'relay_send', { to: child.id, kind: 'question', text: 'Ready?' })
+  await update()
+  await c.agent(p, child, 'relay_send', { to: lead.id, kind: 'handoff', text: 'Patch' })
+  const packet = await update()
+  const [message] = packet.messages
+  const receipt = packet.events.find((e) => e.ref === message.id && e.worker === message.to)
+  assert.equal(receipt.kind, 'message')
+  assert.ok(receipt.at && receipt.at === message.receivedAt)
+  assert.equal(message.attempt, packet.workers[0].run.key)
+  assert.equal(await marker.count(), 1)
+  assert.ok(
+    await marker.evaluate((el) => {
+      const path = el.closest('g').querySelector('.team-map-hit')
+      const origin = path.getPointAtLength(0)
+      const dest = path.getPointAtLength(path.getTotalLength())
+      const svg = path.ownerSVGElement.getBoundingClientRect()
+      const [animation] = el.getAnimations()
+      animation.pause()
+      function near(time, point) {
+        animation.currentTime = time
+        const rect = el.getBoundingClientRect()
+        return (
+          Math.hypot(rect.x + rect.width / 2 - svg.x - point.x, rect.y + rect.height / 2 - svg.y - point.y) <
+          12
+        )
+      }
+      return (
+        el.style.offsetRotate === 'reverse' &&
+        near(0, dest) &&
+        near(animation.effect.getTiming().duration, origin)
+      )
+    }),
+  )
+  await pair(map, 'Atlas Bolt').click()
+  assert.match(await map.locator('.team-map-inspector').innerText(), /Patch/)
+  assert.deepEqual(errors, [])
+})
+
+test('stale, idle, blocked and ambiguous receipts stay quiet through recovery', async (t) => {
+  const app = await fixture(t)
+  if (!app) return
+  const { page, p, errors } = app
+  p.demo = false
+  p.tasks = []
+  p.issues = []
+  p.messages = []
+  p.events = []
+  const show = (snapshot = p) =>
+    page.evaluate((data) => {
+      window.show(data, true)
+      return document.querySelectorAll('.team-map-lines .office-traffic').length
+    }, snapshot)
+  const [sender, recipient] = p.workers
+  function receive(from = sender, to = recipient, at = Date.now()) {
+    const key = id()
+    const m = {
+      from: from.id,
+      to: to.id,
+      kind: 'handoff',
+      id: id(),
+      text: 'Update',
+      at,
+      state: 'received',
+      receivedAt: at,
+      attempt: key,
+    }
+    p.messages.unshift(m)
+    p.events.unshift({ id: id(), at, kind: 'message', worker: to.id, ref: m.id })
+    to.run = { key, turn: id(), delivery: m.id }
+    return m
+  }
+  assert.equal(await show(), 0)
+  receive(sender, recipient, Date.now() - 60000)
+  assert.equal(await show(), 0)
+  receive()
+  delete recipient.run
+  assert.equal(await show(), 0)
+  receive()
+  p.issues = [{ id: id(), worker: recipient.id, kind: 'approval', title: 'Confirm' }]
+  assert.equal(await show(), 0)
+  p.issues = []
+  assert.equal(await show(), 0)
+  receive()
+  p.events[0].worker = sender.id
+  assert.equal(await show(), 0)
+  receive()
+  p.events[0].at--
+  assert.equal(await show(), 0)
+  receive()
+  recipient.run.key = 'a different run'
+  assert.equal(await show(), 0)
+  receive()
+  receive(recipient, sender)
+  assert.equal(await show(), 0, 'opposing receipts arrived together')
+  assert.equal(await show({ ...p, activityStale: true }), 0)
+  receive()
+  assert.equal(await show(), 0, 'first snapshot after reconnect')
+  const current = receive()
+  assert.equal(await show(), 1)
+  current.failed = true
+  assert.equal(await show(), 0)
+  current.failed = false
+  assert.equal(await show(), 0, 'clearing a failure does not create a delivery')
+  receive()
+  assert.equal(await show({ ...p, id: 'different-project' }), 0)
+  assert.equal(await show(), 0)
+  assert.deepEqual(errors, [])
+})
+
 test('Only a newly confirmed delivery moves and the map follows the receipt', async (t) => {
   const app = await fixture(t)
   if (!app) return
@@ -196,6 +376,13 @@ test('Only a newly confirmed delivery moves and the map follows the receipt', as
   const handoff = p.messages.find((m) => m.from === 'Fern' && m.to === 'Nova')
   const update = async (state) => {
     handoff.state = state
+    if (state === 'received') {
+      const at = Date.now()
+      const key = 'attempt-' + p.events.length
+      Object.assign(handoff, { attempt: key, receivedAt: at })
+      p.workers.find((w) => w.id === handoff.to).run = { key, turn: 'confirmed', delivery: handoff.id }
+      p.events.unshift({ id: 'event-' + key, kind: 'message', at, ref: handoff.id, worker: handoff.to })
+    }
     return page.evaluate((project) => {
       window.show(project, true)
       return document.querySelectorAll('.team-map-lines .office-traffic').length

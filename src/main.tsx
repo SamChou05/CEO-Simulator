@@ -45,6 +45,7 @@ import { nextDecision, rankedDecisions } from './attention/decisions.mjs'
 import { useFeedPrivacy } from './work/useFeedPrivacy'
 import { Feed, Work, isProjectPage, projectPages, titles } from './Work'
 import type { Page, Go, Nav } from './Work'
+import { OverviewReturn } from './overview/OverviewReturn'
 const Details = lazy(() => import('./Details').then((module) => ({ default: module.Details })))
 const TeamMap = lazy(() => import('./office/TeamMap').then((module) => ({ default: module.TeamMap })))
 import type { Snapshot, Panel, Action, Log, Project } from './types'
@@ -833,6 +834,7 @@ function App() {
               <span className="branch">{all.length + (all.length === 1 ? ' project' : ' projects')}</span>
             )
           )}
+          <OverviewReturn page={page} project={p} projects={projects} nav={nav} />
           <div className="spacer" />
           {(!sidebar || focusMode) && (openIssues.length > 0 || due.length > 0) && page !== 'inbox' && (
             <button

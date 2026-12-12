@@ -52,6 +52,10 @@ For a repeatable trial with four Codex threads in two temporary repositories, se
 
 Choose **Map** beside **Office** and **List**. Start with **Orbit** to see a simulated team. Real projects show the workers and exchanges managed through Relay. Separate Codex chats on the same machine do not appear automatically.
 
+By default the assignment is the largest label on the desk or card. Idle agents show their role. The smaller name stays with the agent. When available, model and reasoning effort describe the active turn. **Next** marks defaults for a future turn. The map inspector shows both when they differ. Small pins on the avatars distinguish recognized model families. Relay hides these indicators when the data is stale.
+
+From **Overview**, use **Back to** in the header to return to the last project and view visited in this tab, even with the sidebar closed.
+
 - **All** shows each agent’s assignment and status. Select a card to trace its connections, review a blocker or draft a message. The chat icon opens the thread directly. Press Escape to clear the selection.
 - **Work** shows active delegation from lead to worker and dependencies from prerequisite to dependent. In Orbit, Bolt’s session API blocks Pip’s tests. Select their connection to find the question holding them up.
 - **Messages** shows questions, replies and handoffs. The arrow follows the featured exchange. Select the line to see every exchange between that pair in this layer, including replies in the opposite direction. Open a record to check what was sent, when it arrived and whether the recipient reported acting on it. A past exchange can remain visible after both workers go idle.
@@ -341,6 +345,16 @@ For an ordinary dependency, task completion and any requested review release the
 
 ## Coordination and recovery
 
+### Move an assignment between agents
+
+Open a task and choose **Reassign**. When the account or checkout changes, review the source and destination before choosing **Reassign task**. Inspect earlier attempts for commands that may have completed. If a destination is offline, its queue waits. Relay never silently picks a different account.
+
+The new owner gets the assignment, relevant project context and prerequisite results. The original thread retains its private conversation. An interrupted or failed attempt can leave changes behind. The recipient gets a reminder to inspect the checkout and verify uncertain actions. Each turn requires its own permissions. Both agents can see edits in a shared checkout. A move between worktrees does not copy uncommitted files.
+
+When an account disconnects, **Usage** counts the tokens Relay observed and marks incomplete totals as partial. A retry keeps the task ID and creates a separate attempt.
+
+### Decisions and messages
+
 A subtask's final report goes back to the lead automatically. If a child uses the live `relay_send` tool to hand off separately to the idle lead already waiting for that report, Relay asks the agent to choose delivery timing. Set `defer` to true for the recipient’s next assignment or false for immediate delivery, which can cost another turn. Human handoffs and explicit replies keep their usual behavior.
 
 The activity sidebar groups consecutive successful commands from the same agent within a minute. Select the summary to inspect the latest command in that thread, or open **View all activity** for the individual events. Waiting events record the relevant peer or outstanding work at the time.
@@ -351,7 +365,7 @@ Before sending a group answer, Relay rechecks the entire comparison, including a
 
 If **Retry save** appears, new dispatch in that project is on hold. An active Codex turn may still be running. Keep Relay open, check disk space and database access, then retry saving. This saves pending runtime activity before releasing the queue. Acknowledged work stays attached to its original turn. If Codex already received an answer, retrying the save records that answer without sending it again. If you restart while storage is unavailable, changes held only in memory can be lost.
 
-Office connections show the direction and status of each exchange. Pending replies and delivery problems take priority over older completed work. A moving message marks a newly confirmed receipt. Queued and unconfirmed messages stay still. Select a shared route to inspect all its connections.
+Office and Map connections show the direction and status of each exchange. Pending replies and delivery problems take priority over older completed work. A moving arrow marks a newly confirmed receipt or the first confirmed turn of a delegated task. Queued, blocked and historical connections stay still. Select a shared route to inspect its connections. The same records are available with reduced motion.
 
 In **Office**, use **All connections** to follow one agent’s messages, handoffs, delegated work and dependencies. Filter by agent, then switch between **Open** and **Acted on**. Choose a connection for its underlying receipt or task. With an agent selected, **Trace in Office** keeps those connections highlighted on the floor. Reopen the filtered list from the trace bar or press Escape to finish. Expand **Wait chain** to follow an outstanding prerequisite or child assignment through the team. A separate link opens any associated decision. When a mission is selected, **Mission connections** keeps the same controls scoped to that run.
 

@@ -75,3 +75,25 @@ test('the source budget accounts for all channels and never clips a group or the
   assert.equal(JSON.parse(escaped.relayActive.value).task, '</relayActive>')
   assert.throws(() => turnEntries({}, w, { id: '🪭'.repeat(1000) }, [], 'Body'), /identifiers are too long/)
 })
+
+test('a new assignee can distinguish separate checkout evidence from private history', () => {
+  const w = { id: 'reader', name: 'Reader', role: 'Review', run: { key: 'new' } }
+  const prior = {
+    id: 'old',
+    worker: 'original',
+    cwd: '/other',
+    status: 'failed',
+    after: { revision: 'b'.repeat(40) },
+    reason: 'private message',
+  }
+  const current = { id: 'new', worker: w.id, cwd: '/here', before: { revision: 'd'.repeat(40) } }
+  const t = { id: 't', title: 'Verify', worker: w.id, attempts: [prior, current], deps: [] }
+  const p = { workers: [w], tasks: [t], notes: [], cwd: '/here', branch: 'main' }
+  const body = () => turnContext(p, w, t, [], () => 0)
+  assert.match(body(), /Previous local edits may be absent\./)
+  assert.match(body(), /end of that attempt: b{40}\. Your starting revision: d{40}\./)
+  prior.after.revision = 'injected text'
+  assert.doesNotMatch(body(), /injected text|private message|\/other/)
+  prior.worker = w.id
+  assert.doesNotMatch(body(), /Another worker’s previous attempt/)
+})

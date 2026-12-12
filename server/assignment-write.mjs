@@ -22,7 +22,10 @@ function apply(c, p, a, t, fields) {
   }
   if (t.requireCheck || a.requireCheck !== undefined)
     setCheckRequirement(p, t, a.requireCheck === undefined ? true : a.requireCheck)
-  if (t.worker !== fields.worker) c.closeTaskIssues(p, t, 'Reassigned')
+  if (t.worker !== fields.worker) {
+    if (t.delegationOrigin) t.delegationOrigin = { ...t.delegationOrigin, reassigned: true }
+    c.closeTaskIssues(p, t, 'Reassigned')
+  }
   for (const issue of p.issues)
     if (issue.task === t.id && issue.kind === 'dependency' && !issue.closed)
       issue.closed = 'Dependencies changed'

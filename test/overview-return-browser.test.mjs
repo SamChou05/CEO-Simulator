@@ -1,0 +1,168 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { chromium } from 'playwright'
+import { workspaceBundle } from './helpers/workspace-bundle.mjs'
+
+function project(id, name) {
+  return {
+    id,
+    name,
+    cwd: '/repos/' + id,
+    branch: 'main',
+    workers: [{ id: 'agent', name: 'Luna', role: 'Plan', skin: 1, chat: [] }],
+    brief: { goals: '', constraints: '', conventions: '' },
+    events: [],
+    issues: [],
+    messages: [],
+    tasks: [],
+    notes: [],
+  }
+}
+
+test('Overview returns to the last project view even with the sidebar hidden', async (t) => {
+  let browser
+  try {
+    browser = await chromium.launch()
+  } catch (error) {
+    if (!error.message.includes("Executable doesn't exist")) throw error
+    return t.skip('Install Playwright Chromium to check Overview navigation')
+  }
+  t.after(() => browser.close())
+  const bundle = await workspaceBundle({ fonts: true, production: true })
+  const page = await browser.newPage({ offline: true, hasTouch: true })
+  const errors = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  page.setDefaultTimeout(4000)
+  const south = project('south', 'South')
+  const north = project('north', 'North')
+  const origin = 'https://relay.invalid/'
+  await page.route('**/*', (route) => {
+    const request = route.request()
+    const path = request.url().slice(origin.length)
+    if (!path)
+      return route.fulfill({
+        contentType: 'text/html',
+        body: '<!doctype html><meta name="viewport" content="width=device-width"><body style="margin:0"><div id="root"></div>',
+      })
+    if (path === 'relay.svg') return route.fulfill({ status: 204 })
+    if (path === 'api/action' && request.postDataJSON().type === 'history')
+      return route.fulfill({ json: { result: [] } })
+    errors.push(request.url())
+    return route.abort()
+  })
+  await page.addInitScript(() => {
+    window.EventSource = class {
+      constructor() {
+        window.publish = (projects) =>
+          this.onmessage({ data: JSON.stringify({ projects, online: true, signedIn: true }) })
+      }
+      close() {}
+    }
+  })
+  await page.goto(origin)
+  await page.evaluate(() => {
+    localStorage.setItem('relay:prefs', JSON.stringify({ start: 'map', sidebar: false }))
+    localStorage.setItem('relay:project', 'north')
+  })
+  const start = async () => {
+    await page.addStyleTag({ content: bundle('.css') })
+    await page.addScriptTag({ content: bundle('.js') })
+    await page.waitForFunction(() => !!window.publish)
+  }
+  await start()
+  const publish = (projects) => page.evaluate((rows) => window.publish(rows), projects)
+  const button = (name) => page.getByRole('button', { name, exact: true })
+  const back = (p, view) => button('Back to ' + p.name + ' · ' + view)
+  const overview = async () => {
+    await page.getByTitle('Show sidebar').click()
+    await button('Overview').click()
+    await page.locator('.ov').waitFor()
+    if (await page.getByTitle('Hide sidebar').isVisible()) await page.getByTitle('Hide sidebar').click()
+    await page.getByTitle('Show sidebar').waitFor()
+  }
+  const at = async (p, view) => {
+    await page.getByRole('heading', { name: p.name, exact: true, level: 1 }).waitFor()
+    assert.equal(await button(view).getAttribute('aria-pressed'), 'true')
+    assert.equal(await page.evaluate(() => localStorage.getItem('relay:project')), p.id)
+  }
+  await publish([south, north])
+  await at(north, 'Map')
+  await overview()
+  await button('Project brief for South').click()
+  await button('Close').click()
+  assert.equal(await page.evaluate(() => localStorage.getItem('relay:project')), south.id)
+  await back(north, 'Map').waitFor()
+  // The header follows this tab's last workspace, even across an Overview
+  // reload when the global selection and view now point somewhere else.
+  await page.evaluate(() => {
+    localStorage.setItem('relay:prefs', JSON.stringify({ start: 'overview', sidebar: false }))
+    localStorage.setItem('relay:view', 'office')
+  })
+  await page.reload()
+  await start()
+  await publish([south, north])
+  await back(north, 'Map').press('Enter')
+  await at(north, 'Map')
+
+  await page.evaluate(() => {
+    const save = Storage.prototype.setItem
+    Storage.prototype.setItem = function (key, data) {
+      if (this === sessionStorage) throw new DOMException('No space', 'QuotaExceededError')
+      return save.call(this, key, data)
+    }
+  })
+  await button('List').click()
+  await overview()
+  const renamed = { ...north, name: 'North renamed' }
+  await publish([renamed, south])
+  await back(renamed, 'List').click()
+  await at(renamed, 'List')
+  await overview()
+  await publish([south, project('replacement', renamed.name)])
+  await back(renamed, 'List').waitFor({ state: 'hidden' })
+  assert.equal(await page.getByRole('button', { name: /^Back to / }).count(), 0)
+
+  await page.setViewportSize({ width: 320, height: 640 })
+  await button('Open South office').tap()
+  await at(south, 'Office')
+  await overview()
+  const long = {
+    ...south,
+    name: 'South-' + 'checkout'.repeat(14),
+    issues: [
+      {
+        id: 'review',
+        title: 'Check build',
+        kind: 'question',
+        reason: 'Required',
+        worker: 'agent',
+        at: Date.now(),
+      },
+    ],
+  }
+  await publish([north, long])
+  const target = back(long, 'Office')
+  await target.waitFor()
+  await page.evaluate(() => document.fonts.ready)
+  for (const width of [717, 320]) {
+    await page.setViewportSize({ width, height: 640 })
+    assert.ok(
+      await target.evaluate((el) => {
+        const header = el.closest('header')
+        const title = header.querySelector('h1')
+        const box = el.getBoundingClientRect()
+        return (
+          box.left >= 0 &&
+          box.right <= innerWidth &&
+          box.height >= 34 &&
+          header.scrollWidth <= header.clientWidth + 1 &&
+          title.scrollWidth <= title.clientWidth + 1 &&
+          el.scrollWidth <= el.clientWidth + 1
+        )
+      }),
+    )
+  }
+  await target.tap()
+  await at(long, 'Office')
+  assert.deepEqual(errors, [])
+})

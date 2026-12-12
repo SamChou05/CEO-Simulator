@@ -31,6 +31,8 @@ The [Claude Code](server/providers/claude/INTEGRATION.md) and [Antigravity](serv
 
 **A project should remember the work when an agent changes.** Today Relay stores the project brief, decisions, findings, task history and check results locally. An agent receives the relevant brief, pinned decisions, assignment and prerequisite results. The remaining work is to make these records a reliable, reviewable starting point on another account.
 
+**Manual reassignment verified with simulated accounts.** The [restart test](test/account-continuity.test.mjs) moves an interrupted task between two threads in a shared checkout. A changed decision holds the task until confirmed. The new owner gets the accepted prerequisite result and a warning about possible side effects. An old approval cannot authorize a new request, even when native IDs collide. Each account records its own usage and incomplete measurements stay marked partial. The [reassignment review](README.md#move-an-assignment-between-agents) explains what follows the task. Automatic selection, a reviewed summary of completed steps and verified integration across worktrees are still open.
+
 1. **Keep one task record.** Record completed steps, accepted results and source links, the decision revisions used, check results, checkout and Git revision, uncertain side effects and remaining steps. Keep the original evidence accessible after a restart. Let the developer inspect and correct the shared summary. Leave private conversation history and unrelated notes on the original thread.
 2. **Route new work within project permissions.** Let the developer approve a set of accounts for each project and restrict particular tasks. The captain may propose a new assignment on an eligible account, explain the choice and hold work when no suitable account is available. Keep the current explicit choice as the default. Respect each provider’s quota and authority.
 3. **Review before continuing an interrupted task.** Reconcile the original attempt first. Show completed and uncertain actions, the original revision and what the proposed recipient can see in its checkout. Require a decision on unresolved side effects. Continue in a linked conversation on the approved account with the same task ID and a new attempt ID. Verify the destination checkout, repeat any required checks and obtain fresh permissions. Never replay a command or transfer a prior approval automatically.
@@ -67,6 +69,8 @@ Show the settings used for the current turn separately from changes queued for t
 ## Next priorities alongside P0
 
 ### Read the team at a glance
+
+The following behaviors have offline browser coverage. Codex CLI 0.151.0 did not report the effective service tier in the turn response or start event during the local contract check. Keep Fast hidden until a provider confirms it for that turn.
 
 **Ten-second trial.** Starting in a busy project, identify the assignment, the two agents exchanging a message and the agent using high reasoning effort without opening a conversation. Open the delivery receipt, then visit Overview and return to the same project view in one click.
 

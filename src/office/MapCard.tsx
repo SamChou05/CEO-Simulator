@@ -1,6 +1,7 @@
 import { createContext, useContext } from 'react'
 import { CircleAlert, Crown, GitBranch, MessageSquare, UserRound, UsersRound } from 'lucide-react'
 import { Avatar } from '../Avatar'
+import { modelHint, ModelHint } from './ModelHint'
 import { workGate } from '../attention/workGate.mjs'
 import { missionWork, type MissionScope } from '../missions/scope'
 import { currentTask, priorityIssue, status, statuses } from '../model'
@@ -89,7 +90,17 @@ export function MapCard({ p, w, scope, selected, compact, onSelect, open }: Prop
   const branch = (isolated ? w.branch : p.branch) || 'No branch'
   const sharing = group.length > 1 ? 'shared ×' + group.length : isolated ? 'isolated' : 'solo'
   const checkout = [branch, sharing, ...group.slice(1).map((peer) => peer.name)].join(' · ')
-  const details = [w.lead && 'Team lead', phase, identity, issue?.title, mission, title, checkout]
+  const hint = modelHint(p, w)
+  const details = [
+    title,
+    mission,
+    w.lead && 'Team lead',
+    phase,
+    identity,
+    hint?.label,
+    issue?.title,
+    checkout,
+  ]
     .filter(Boolean)
     .join(' · ')
   const conversation = 'Open ' + w.name + ' conversation'
@@ -111,12 +122,16 @@ export function MapCard({ p, w, scope, selected, compact, onSelect, open }: Prop
         title={w.name + ' · ' + details}
         onClick={onSelect}
       >
+        <span className="map-card-task" dir="auto">
+          {title}
+        </span>
         <span className="map-card-head">
-          <Avatar skin={w.skin} size={compact ? 32 : 46} />
+          <Avatar skin={w.skin} size={compact ? 32 : 38} model={hint?.model} />
           <span className="map-card-identity">
-            <span className="map-card-name">
+            <span className="map-card-name" title={w.name}>
               <strong dir="auto">{w.name}</strong>
               {w.lead && <Crown size={14} aria-hidden />}
+              {mission && !compact && <b title={mission}>{mission}</b>}
             </span>
             <span className="map-card-state">
               {attention ? <CircleAlert size={13} aria-hidden /> : <i />}
@@ -131,10 +146,7 @@ export function MapCard({ p, w, scope, selected, compact, onSelect, open }: Prop
             {account.problem && <span>{account.problem}</span>}
           </span>
         )}
-        <span className="map-card-task" dir="auto">
-          {mission && !compact && <b>{mission} · </b>}
-          {title}
-        </span>
+        {hint && <ModelHint hint={hint} />}
         <span className="map-card-checkout" title={checkout}>
           <GitBranch size={13} aria-hidden />
           <span>{branch}</span>

@@ -181,3 +181,106 @@ test('Team map looks up Codex accounts independently of checkout sharing', { tim
   assert.match(await card('Nova').innerText(), /Unavailable/)
   assert.doesNotMatch(await inspector.innerText(), /Default|Engineering/)
 })
+
+test('Map cards lead with current work and keep the owner and account readable', async (t) => {
+  const app = await fixture(t)
+  if (!app) return
+  const { page, show } = app
+  const p = demo()
+  p.demo = false
+  p.cwd = '/fixture/orbit'
+  const [lead, , , idle, peer] = p.workers
+  const task = p.tasks.find((task) => task.worker === lead.id)
+  task.title = 'Restore sign-in for expired sessions and add coverage for ' + 'LegacyClient'.repeat(8)
+  lead.name = 'Alexandria from the authentication team'
+  lead.accountId = 'studio'
+  lead.cwd = '/fixture/worktree'
+  lead.branch = 'feature/' + 'session-recovery-'.repeat(5)
+  lead.run = { task: task.id, settings: { model: 'LongModelName'.repeat(5), effort: 'high' } }
+  const account = { id: 'studio', name: 'Engineering'.repeat(8), online: true, signedIn: false }
+  p.tasks.find((task) => task.worker === idle.id).status = 'completed'
+  // This turn handles a delivery while a different assignment waits.
+  peer.run = { delivery: p.messages.find((message) => message.to === peer.id).id }
+  const focus = (w) => page.getByRole('button', { name: 'Focus ' + w.name, exact: true })
+
+  for (const width of [1100, 300]) {
+    await page.setViewportSize({ width, height: 760 })
+    await show(p, [account])
+    assert.equal(await focus(idle).locator('.map-card-task').textContent(), idle.role)
+    assert.equal(await focus(peer).locator('.map-card-task').textContent(), 'Reviewing message')
+    const button = focus(lead)
+    assert.equal(await button.locator('.map-card-task').textContent(), task.title)
+    const description = await button.getAttribute('aria-description')
+    for (const text of [task.title, 'Team lead', 'Working', account.name, 'Signed out', lead.branch])
+      assert.ok(description.includes(text), text)
+
+    const layout = await button.evaluate((el) => {
+      const task = el.querySelector('.map-card-task')
+      const owner = el.querySelector('.map-card-name strong')
+      const rows = Array.from(el.children, (child) => child.getBoundingClientRect())
+      const rect = el.getBoundingClientRect()
+      return {
+        taskFirst: task === el.firstElementChild,
+        prominent: parseFloat(getComputedStyle(task).fontSize) > parseFloat(getComputedStyle(owner).fontSize),
+        twoLines: task.clientHeight === 2 * parseFloat(getComputedStyle(task).lineHeight),
+        fits: el.scrollWidth === el.clientWidth && el.scrollHeight === el.clientHeight,
+        separate: rows.every(
+          (row, i) => row.top >= (rows[i - 1]?.bottom ?? rect.top) && row.bottom <= rect.bottom,
+        ),
+      }
+    })
+    for (const [rule, met] of Object.entries(layout)) assert.ok(met, rule + ' at ' + width)
+  }
+  await page.getByRole('button', { name: 'Open ' + lead.name + ' conversation' }).press('Enter')
+  assert.deepEqual(await page.evaluate(() => window.opened), [{ kind: 'thread', id: lead.id }])
+})
+
+test('card labels and avatar pins follow this turn, including an unknown or stale model', async (t) => {
+  const app = await fixture(t)
+  if (!app) return
+  const { page, show } = app
+  const p = demo()
+  p.demo = false
+  const worker = p.workers[0]
+  const card = page.getByRole('button', { name: 'Focus ' + worker.name, exact: true })
+  const row = card.locator('.model-hint')
+  const pin = () => card.locator('canvas').evaluate((canvas) => canvas.toDataURL())
+  worker.run = { turn: 'a', settings: { model: 'gpt-5.3-codex', effort: 'high' } }
+  worker.nextSettings = { model: 'gpt-6', effort: 'low' }
+  await show(p)
+  const original = await pin()
+  assert.equal(await row.getAttribute('title'), 'Current turn · gpt-5.3-codex · high reasoning')
+  assert.match(await card.getAttribute('aria-description'), /Current turn · gpt-5.3-codex · high reasoning/)
+  assert.doesNotMatch(await card.innerText(), /gpt-6|low|Fast/)
+  worker.nextSettings.effort = 'medium'
+  await show(p)
+  assert.equal(await pin(), original)
+  assert.equal(await row.getAttribute('title'), 'Current turn · gpt-5.3-codex · high reasoning')
+
+  delete worker.run.settings
+  await show(p)
+  assert.equal(await row.count(), 0, 'an unknown current model cannot inherit a later default')
+  const plain = await pin()
+  assert.notEqual(plain, original)
+  delete worker.run
+  await show(p)
+  assert.equal(await row.getAttribute('title'), 'Next turn · gpt-6 · medium reasoning')
+  const next = await pin()
+  assert.notEqual(next, original)
+  assert.notEqual(next, plain)
+
+  await page.setViewportSize({ width: 320, height: 580 })
+  worker.nextSettings.model = 'long-id-'.repeat(40)
+  await show(p, [{ id: 'secondary', name: 'Studio', online: true, signedIn: true }])
+  assert.equal(
+    await card.evaluate(
+      (el) => el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth + 1,
+    ),
+    true,
+  )
+  assert.equal(await row.locator('b').innerText(), 'medium')
+  p.activityStale = true
+  await show(p)
+  assert.equal(await pin(), plain)
+  assert.equal(await row.count(), 0)
+})

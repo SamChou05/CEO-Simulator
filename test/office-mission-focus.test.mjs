@@ -241,10 +241,16 @@ test('Office mission focus preserves desks, distinguishes other work and filters
   await publish()
   await page.waitForFunction((url) => document.querySelector('.desk canvas').toDataURL() !== url, rest[0])
   assert.equal((await desks())[3], rest[3])
-  p.messages.unshift({ ...p.messages[2], id: 'other-message' })
+  const receive = (message, id) => {
+    const at = Date.now()
+    p.workers.find((w) => w.id === message.to).run = { key: id, turn: 'confirmed', delivery: id }
+    p.messages.unshift({ ...message, id, receivedAt: at, attempt: id })
+    p.events.unshift({ id: 'event-' + id, kind: 'message', ref: id, at, worker: message.to })
+  }
+  receive(p.messages[2], 'other-message')
   await publish()
   assert.equal(await traffic.count(), 0)
-  p.messages.unshift({ ...p.messages[1], id: 'new-in-mission' })
+  receive(p.messages[1], 'new-in-mission')
   await publish()
   await traffic.waitFor()
   await filter.selectOption('finance')
@@ -252,7 +258,7 @@ test('Office mission focus preserves desks, distinguishes other work and filters
   assert.equal(await traffic.count(), 0)
   assert.deepEqual(await desks(), rest)
   await page.emulateMedia({ reducedMotion: 'reduce' })
-  p.messages.unshift({ ...p.messages[0], id: 'reduced-motion' })
+  receive(p.messages[0], 'reduced-motion')
   await publish()
   assert.equal(await traffic.count(), 0)
 

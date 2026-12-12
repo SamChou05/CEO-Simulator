@@ -77,9 +77,14 @@ export function recordTokens(meter, packet) {
   return true
 }
 
-export function tokenSummary(meter, starts = 0) {
+export function tokenSummary(meter, starts = 0, interrupted = false) {
   return {
     tokens: meter?.tokens,
-    partial: !!meter?.partial || !!meter?.pending || (meter?.reportedTurns ?? 0) < starts,
+    partial:
+      !!meter?.partial ||
+      !!meter?.pending ||
+      !!meter?.timePartial ||
+      (starts > 0 && interrupted) ||
+      (meter?.reportedTurns ?? 0) < starts,
   }
 }

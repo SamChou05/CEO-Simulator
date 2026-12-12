@@ -22,6 +22,7 @@ export type Link = {
   key: string
   kind: Kind
   heading: string
+  reassigned?: boolean
   detail: string
   state: string
   message?: Message
@@ -201,6 +202,9 @@ export function connections(p: Project, hidden: string[] = [], scope?: MissionSc
   for (const t of active) {
     const parent = t.parent && tasks.get(t.parent)
     if (parent) {
+      const origin = t.delegationOrigin
+      const reassigned =
+        !!origin && (origin.reassigned || origin.from !== parent.worker || origin.to !== t.worker)
       const review = action(t)
       const wait = shared.get(t.id)
       const waiter = wait?.blocker === parent ? t : parent
@@ -216,11 +220,14 @@ export function connections(p: Project, hidden: string[] = [], scope?: MissionSc
         a: parent.worker,
         b: t.worker,
         kind: 'delegation',
+        reassigned,
         waits,
         key: 'delegation:' + t.id,
         heading: wait
           ? join(agents.get(waiter.worker), wait.text)
-          : agents.get(parent.worker) + ' delegated to ' + agents.get(t.worker),
+          : reassigned
+            ? agents.get(parent.worker) + ' · work reassigned to ' + agents.get(t.worker)
+            : agents.get(parent.worker) + ' delegated to ' + agents.get(t.worker),
         detail: wait ? join(waiter.title, wait.blocker.title, review?.hint) : join(t.title, review?.hint),
         state: join(
           wait ? 'Shared files' : statuses[t.status],

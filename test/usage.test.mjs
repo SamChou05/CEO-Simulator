@@ -56,6 +56,8 @@ function start(p, w, t, m, now = 100) {
 }
 
 function end(p, w, now = 600) {
+  // Coordinator.finish marks observed terminal events before closing the meter.
+  w.run.finishing = true
   assert.equal(usageEnded(p, w, now), true)
   assert.equal(usageEnded(p, w, now), false)
   const task = p.tasks.find((t) => t.id === w.run.task)
@@ -303,6 +305,64 @@ test('recovery counts observed time only, replays once and excludes gaps in tele
   assert.equal(worker.turns, 3)
   assert.equal(worker.tokens, 42)
   assert.equal(worker.partial, true)
+})
+
+test('lost contact stays partial across late readings, another turn and restart without attempt history', (t) => {
+  const db = new Store(':memory:')
+  t.after(() => db.close())
+  for (const endTime of [null, 300]) {
+    const p = project()
+    const [lead] = p.workers
+    const delivery = message(p, 'dev', lead.id)
+    start(p, lead, undefined, delivery)
+    const turn = lead.run.turn
+    assert.ok(usageEvent(p, lead, tokens(lead, 17), 140))
+    assert.ok(usageEnded(p, lead, endTime))
+    lead.run = null
+    assert.equal(usageSnapshot(p).workers[0].partial, true)
+    const late = tokens(lead, 21, 4, turn)
+    assert.ok(usageEvent(p, lead, late))
+    assert.equal(usageEvent(p, lead, late), false)
+    start(p, lead, p.tasks[0], undefined, 400)
+    assert.ok(usageEvent(p, lead, tokens(lead, 24, 3), 450))
+    end(p, lead)
+    db.save(p)
+    const restored = db.load().find((row) => row.id === p.id)
+    const { turns, tokens: total, partial } = usageSnapshot(restored).workers[0]
+    assert.deepEqual([turns, total, partial], [2, 24, true])
+  }
+})
+
+test('older interrupted task and delivery meters flag only the original workers without adding tokens', () => {
+  const p = project()
+  const [lead, dev, qa] = p.workers
+  const peer = message(p, lead.id, dev.id)
+  for (const [worker, task, delivery] of [
+    [lead, p.tasks[0]],
+    [dev, undefined, peer],
+    [qa, p.tasks[2]],
+  ]) {
+    start(p, worker, task, delivery)
+    const { key, turn } = worker.run
+    usageEvent(p, worker, tokens(worker, 7), 150)
+    end(p, worker)
+    const meter = { tokens: 7, partial: worker !== qa, timePartial: worker !== qa }
+    const source = task ?? delivery
+    source.attempts = [{ id: key, worker: worker.id, turn, meter }]
+  }
+  p.tasks[0].worker = qa.id
+  peer.to = qa.id
+  const before = structuredClone(p)
+  assert.deepEqual(
+    usageSnapshot(p).workers.map(({ worker, tokens, partial }) => [worker, tokens, partial]),
+    [
+      ['lead', 7, true],
+      ['dev', 7, true],
+      ['qa', 7, false],
+      ['other', undefined, false],
+    ],
+  )
+  assert.deepEqual(p, before)
 })
 
 test('abandoned holds cannot renew a newly selected task or bypass a held message', () => {

@@ -1,0 +1,39 @@
+header .ov-return {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: min(420px, 43%);
+  min-height: 34px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background: var(--tint);
+  color: var(--active);
+  font-size: 13px;
+  white-space: nowrap;
+}
+header .ov-return strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+header .ov-return:hover {
+  background: var(--hover);
+}
+header:has(.ov-return) .workspace-heading {
+  flex-shrink: 0;
+}
+@container workspace (max-width: 640px) {
+  header:has(.ov-return) {
+    flex-wrap: wrap;
+    height: auto;
+    row-gap: 5px;
+    padding-block: 6px;
+  }
+  header .ov-return {
+    order: 1;
+    flex-basis: 100%;
+    max-width: 100%;
+    min-height: 36px;
+  }
+}

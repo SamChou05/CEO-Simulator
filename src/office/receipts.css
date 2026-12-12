@@ -41,3 +41,28 @@
 .office-links-list small[data-receipt='failed'] {
   color: light-dark(#aa3714, #ffac91);
 }
+
+.office-traffic {
+  opacity: 0;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .office-traffic {
+    animation: office-delivery linear both;
+    clip-path: polygon(14% 16%, 98% 50%, 14% 84%, 29% 50%) fill-box;
+  }
+}
+@keyframes office-delivery {
+  0% {
+    offset-distance: 0%;
+    opacity: 0;
+  }
+  8%,
+  92% {
+    opacity: 1;
+  }
+  100% {
+    offset-distance: 100%;
+    opacity: 0;
+  }
+}
