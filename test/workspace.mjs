@@ -1,42 +1,26 @@
 // Run with node test/workspace.mjs for Vite or --built for the existing dist.
 // Use a private server, browser, HOME and Git repository. No live Codex or GitHub calls.
 import assert from 'node:assert/strict'
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
+import { relayServer } from './helpers/relay-server.mjs'
 
-const home = realpathSync(mkdtempSync(join(tmpdir(), 'relay-workspace-')))
-const repo = join(home, 'Orchard')
+const relay = relayServer('workspace')
+const repo = join(relay.home, 'Orchard')
 const countFile = join(repo, 'run-count')
-const dev = !process.argv.includes('--built')
 const errors = []
 const app = createServer((_, response) => {
   response.writeHead(200, { 'Content-Type': 'text/html' })
   response.end('<h1>Orchard preview</h1>')
 })
-let child, browser, page, modal, url, appUrl
-let serverLog = ''
-
-async function listen(server) {
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
-  return server.address().port
-}
+let browser, page, modal, url, appUrl
 
 async function start() {
-  const env = {
-    PATH: process.env.PATH,
-    HOME: home,
-    SHELL: '/bin/sh',
-    GIT_CONFIG_NOSYSTEM: '1',
-    CODEX_BIN: join(home, 'intentionally-offline'),
-    RELAY_DB: join(home, 'test.sqlite'),
-  }
-  execFileSync('git', ['init', '--quiet', repo], { env })
+  execFileSync('git', ['init', '--quiet', repo], { env: relay.env })
   writeFileSync(
     join(repo, 'season.ts'),
     'const label = "spring"\nexport const season = label\n// unrelated\n',
@@ -47,33 +31,10 @@ async function start() {
       actions: { sample: "printf 'action-%s\\n' complete; printf x >> run-count" },
     }),
   )
-  appUrl = 'http://127.0.0.1:' + (await listen(app))
-  const probe = createServer()
-  const port = await listen(probe)
-  await new Promise((resolve) => probe.close(resolve))
-  url = 'http://127.0.0.1:' + port
-  child = spawn(process.execPath, ['server/index.mjs', ...(dev ? ['--dev'] : [])], {
-    env: { ...env, PORT: String(port) },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
-  child.stderr.on('data', (data) => {
-    serverLog = (serverLog + data).slice(-2000)
-  })
-  await Promise.race([
-    new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('Relay startup timed out')), 15000)
-      child.stdout.on('data', (data) => {
-        if (data.toString().includes('Relay available')) {
-          clearTimeout(timer)
-          resolve()
-        }
-      })
-      timer.unref()
-    }),
-    once(child, 'exit').then(() => {
-      throw new Error('Relay exited before opening the test database')
-    }),
-  ])
+  app.listen(0, '127.0.0.1')
+  await once(app, 'listening')
+  appUrl = 'http://127.0.0.1:' + app.address().port
+  url = await relay.start()
   browser = await chromium.launch()
   page = await browser.newPage({ viewport: { width: 1366, height: 860 } })
   page.setDefaultTimeout(6000)
@@ -91,8 +52,7 @@ async function start() {
 
 const button = (name, scope = modal) => scope.getByRole('button', { name, exact: true })
 const press = (name) => button(name).click()
-const project = async () =>
-  (await fetch(url + '/api/state').then((r) => r.json())).projects.find((p) => p.cwd === repo)
+const project = async () => (await relay.state()).projects.find((p) => p.cwd === repo)
 async function tool(name) {
   await button('Project tools', page).click()
   await press(name)
@@ -302,15 +262,9 @@ try {
     'Passed attention, team preview, limits, mission dependencies, source drafts, unavailable assignees, local preview, offline GitHub, shell replay and reviewed actions.',
   )
 } catch (error) {
-  if (serverLog) console.error(serverLog)
+  if (relay.log) console.error(relay.log)
   if (page) console.error(errors, (await page.locator('body').innerText()).slice(-900))
   throw error
 } finally {
-  await browser?.close()
-  if (child && child.exitCode === null && child.signalCode === null) {
-    child.kill()
-    await once(child, 'exit')
-  }
-  app.close()
-  rmSync(home, { recursive: true, force: true })
+  await relay.cleanup(browser, app)
 }

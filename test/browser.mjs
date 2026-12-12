@@ -1,37 +1,20 @@
-// Acceptance checks against an isolated database. No model calls are allowed.
+// Uses dist by default. Pass --dev to run with Vite. No model calls are allowed.
 import { chromium } from 'playwright'
-import { spawn, execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { tmpdir } from 'node:os'
-import { once } from 'node:events'
 import assert from 'node:assert/strict'
-import { createServer } from 'node:net'
+import { relayServer } from './helpers/relay-server.mjs'
 
-const root = mkdtempSync(resolve(tmpdir(), 'relay-browser-'))
-const socket = createServer()
-socket.listen(0, '127.0.0.1')
-await once(socket, 'listening')
-const port = socket.address().port
-socket.close()
-const url = 'http://127.0.0.1:' + port
-const db = resolve(root, 'test.sqlite')
+const relay = relayServer('browser', { built: !process.argv.includes('--dev') })
+const { home: root, state } = relay
 const repo = resolve(root, 'Garden')
-mkdirSync(repo)
-execFileSync('git', ['init', '--quiet', repo])
-const browser = await chromium.launch()
-const page = await browser.newPage({ viewport: { width: 1366, height: 810 } })
-page.setDefaultTimeout(4000)
+let browser, page, modal, agents, sage
 const errors = []
-page.on('pageerror', (e) => errors.push(e.message))
 const button = (name, where = page) => where.getByRole('button', { name, exact: true })
-const state = () => fetch(url + '/api/state').then((r) => r.json())
-const modal = page.getByRole('dialog')
 const press = (name) => button(name, modal).click()
 const idle = () => modal.waitFor({ state: 'hidden' })
 const projectState = async () => (await state()).projects.find((p) => p.name === 'Garden')
-const agents = page.locator('.agent-main')
-const sage = agents.filter({ hasText: 'Sage' })
 const taskField = (name) => modal.locator('[name="' + name + '"]')
 async function search(section, text) {
   await page.keyboard.press('Control+k')
@@ -301,7 +284,7 @@ async function savedViewsAndKeys() {
 }
 async function multipleProjects() {
   const path = resolve(root, 'Forest')
-  execFileSync('git', ['init', '--quiet', path])
+  execFileSync('git', ['init', '--quiet', path], { env: relay.env })
   await page.locator('.side-bottom').getByText('Open repository').click()
   await modal.getByPlaceholder('~/Projects/my-app').fill(path)
   await press('Open repository')
@@ -334,32 +317,17 @@ async function multipleProjects() {
   await page.getByLabel('Filter by project').selectOption({ label: 'Orchard' })
   assert.equal(await page.locator('.task-item').count(), 3)
 }
-let child
-async function start() {
-  child = spawn(process.execPath, ['server/index.mjs'], {
-    env: {
-      ...process.env,
-      PORT: String(port),
-      RELAY_DB: db,
-      CODEX_BIN: resolve(root, 'intentionally-offline'),
-    },
-  })
-  await Promise.race([
-    once(child.stdout, 'data'),
-    once(child, 'exit').then(() => {
-      throw Error('Server exited')
-    }),
-  ])
-}
-async function stop() {
-  if (child && child.exitCode === null) {
-    child.kill()
-    await once(child, 'exit')
-  }
-}
 try {
-  await start()
-  await page.goto(url)
+  mkdirSync(repo)
+  execFileSync('git', ['init', '--quiet', repo], { env: relay.env })
+  browser = await chromium.launch()
+  page = await browser.newPage({ viewport: { width: 1366, height: 810 } })
+  page.setDefaultTimeout(4000)
+  page.on('pageerror', (e) => errors.push(e.message))
+  modal = page.getByRole('dialog')
+  agents = page.locator('.agent-main')
+  sage = agents.filter({ hasText: 'Sage' })
+  await page.goto(await relay.start())
   await page.locator('.station').first().waitFor()
   assert.equal(await page.locator('.station').count(), 5)
   await page.locator('.attention-card').click()
@@ -422,10 +390,7 @@ try {
   assert.equal(project.tasks[0].status, 'queued')
   assert.equal(project.tasks[0].review, true)
   assert.match(project.tasks[0].context, /relay_delegate/)
-  await page.goto('about:blank')
-  await stop()
-  await start()
-  await page.goto(url)
+  await relay.restart(page)
   await page.getByText('Plan migration', { exact: true }).waitFor()
   assert.equal((await state()).projects[1].tasks[0].id, project.tasks[0].id)
   await button('Overview').click()
@@ -452,10 +417,9 @@ try {
     'Passed decisions, dependencies, handoffs, steering with quotes, queue editing and cancellation, local repository, delegation, queue recovery, compact layout, settings, search, pinned agents, drafts, templates, Git review drafts, saved views, custom shortcuts, queue priorities and multi-project settings.',
   )
 } catch (error) {
-  console.error(errors, (await page.locator('body').innerText()).slice(-1200))
+  if (relay.log) console.error(relay.log)
+  if (page) console.error(errors, (await page.locator('body').innerText()).slice(-1200))
   throw error
 } finally {
-  await browser.close()
-  await stop()
-  rmSync(root, { recursive: true, force: true })
+  await relay.cleanup(browser)
 }

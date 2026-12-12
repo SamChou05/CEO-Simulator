@@ -1,16 +1,12 @@
 // Real server and SQLite, synthetic threads, no provider. Pass --built to use dist.
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
-import { once } from 'node:events'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { createServer } from 'node:net'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
 import { makeProject, Store } from '../server/store.mjs'
+import { relayServer } from './helpers/relay-server.mjs'
 
-const home = mkdtempSync(join(tmpdir(), 'relay-decisions-'))
-const db = join(home, 'workspace.sqlite')
+const relay = relayServer('decisions', { database: 'workspace.sqlite', provider: 'offline' })
+const { home, db } = relay
 const title = 'Keep existing links valid?'
 const answer = 'Preserve their original expiry.'
 const revised = title + ' Allow a seven-day grace period.'
@@ -53,53 +49,13 @@ function seed(store, name, agents) {
   store.save(p)
 }
 
-const probe = createServer().listen(0, '127.0.0.1')
-await once(probe, 'listening')
-const port = probe.address().port
-await new Promise((resolve) => probe.close(resolve))
-const url = 'http://127.0.0.1:' + port
-const state = async () => (await fetch(url + '/api/state').then((r) => r.json())).projects
+const state = async () => (await relay.state()).projects
 const betaState = async () => (await state()).find((p) => p.name === 'Beta')
 const click = (name, scope = page.getByRole('dialog')) =>
   scope.getByRole('button', { name, exact: true }).click()
-let child, browser, page
-async function start() {
-  const args = ['server/index.mjs']
-  if (!process.argv.includes('--built')) args.push('--dev')
-  child = spawn(process.execPath, args, {
-    env: {
-      HOME: home,
-      PATH: process.env.PATH,
-      PORT: String(port),
-      RELAY_DB: db,
-      CODEX_BIN: join(home, 'offline'),
-    },
-  })
-  await Promise.race([
-    new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('Relay startup timed out')), 15000).unref()
-      child.stdout.on('data', (data) => {
-        if (data.toString().includes('Relay available')) {
-          clearTimeout(timer)
-          resolve()
-        }
-      })
-    }),
-    once(child, 'exit').then(() => {
-      throw new Error('Relay exited before startup')
-    }),
-  ])
-  await page.goto(url)
-}
-async function stop() {
-  if (!child || child.exitCode !== null || child.signalCode !== null) return
-  child.kill()
-  await once(child, 'exit')
-}
+let browser, page, url
 async function restart() {
-  await page.goto('about:blank')
-  await stop()
-  await start()
+  await relay.restart(page)
   return state()
 }
 
@@ -272,16 +228,20 @@ async function ordinaryAssignment(original) {
 
 try {
   const store = new Store(db)
-  seed(store, 'Alpha', { Ash: 'question', Maple: 'running' })
-  seed(store, 'Beta', { Pip: 'question', Nova: 'question', Fern: 'question', Guard: 'permission' })
-  store.close()
+  try {
+    seed(store, 'Alpha', { Ash: 'question', Maple: 'running' })
+    seed(store, 'Beta', { Pip: 'question', Nova: 'question', Fern: 'question', Guard: 'permission' })
+  } finally {
+    store.close()
+  }
   browser = await chromium.launch()
   page = await browser.newPage({ viewport: { width: 1366, height: 850 } })
   page.setDefaultTimeout(5000)
   const errors = []
   page.on('pageerror', (e) => errors.push(e.message))
   const modal = page.getByRole('dialog')
-  await start()
+  url = await relay.start()
+  await page.goto(url)
   await page.getByRole('heading', { name: 'Alpha' }).waitFor()
   await click('Project tools', page)
   await click('Attention center')
@@ -326,7 +286,5 @@ try {
     'Passed shared decisions, permission separation, stale edits, task pins, individual review, history, sources, restart and read-only recovery.',
   )
 } finally {
-  await browser?.close()
-  await stop()
-  rmSync(home, { recursive: true, force: true })
+  await relay.cleanup(browser)
 }
