@@ -48,6 +48,10 @@ export function runCharge(p, run) {
   return charge(p, { id: run.task }, m)
 }
 
+export const workerKey = (w) => 'worker:' + w.id
+const pendingStart = (p, w) =>
+  !!w.run?.key && !w.run.turn && p.usage?.workers[workerKey(w)]?.key !== w.run.key
+
 export function activeWorker(p, w) {
   if (!p.demo) return !!w.run
   // An example question resumes in place when answered. It still holds a
@@ -62,12 +66,29 @@ export function activeWorker(p, w) {
 }
 
 export const ledger = (p) => (p.usage ??= { roots: {}, workers: {}, waits: {} })
-export const workerKey = (w) => 'worker:' + w.id
 export const limitsOf = (p) => p.usage?.limits ?? { concurrent: 0, turns: 0, peer: 0 }
 
-// A binding thread occupies a slot immediately, but a failed bind has not
-// initiated a turn. Reserve its share of the root allowance until turn/start.
-function blocked(p, { root, peer }, dispatching = false) {
+// A paused connection can resume while a sibling is still connecting.
+// Count submitted turns first, then reserve only the remaining allowances
+// in queue order. This projection never grants a right to dispatch.
+export function turnSlots(p, includePending = true) {
+  const active = new Set()
+  const pending = new Map()
+  const slots = { active, pending }
+  for (const w of p.workers) {
+    if (activeWorker(p, w) && !pendingStart(p, w)) active.add(w)
+  }
+  if (includePending && !p.demo) {
+    const limited = hasUsageLimits(p)
+    for (const w of p.workers) {
+      if (w.queuePaused || !pendingStart(p, w)) continue
+      if (!limited || !blocked(p, runCharge(p, w.run), slots, true)) active.add(w)
+    }
+  }
+  return slots
+}
+
+function blocked(p, { root, peer }, { active, pending }, reserve = false) {
   const mission = missionForRoot(p, root)
   if (!mission && !p.usage?.limits) return
   // One decision covers all stages, even when a root also needs renewal.
@@ -82,38 +103,23 @@ function blocked(p, { root, peer }, dispatching = false) {
       reason: 'Mission turn limit reached across all stages and delegated work.',
     }
   const limits = limitsOf(p)
-  const used = p.usage?.roots[root]
-  const turns = used?.turns ?? 0
-  const peers = used?.peer ?? 0
+  const { turns = 0, peer: peers = 0 } = p.usage?.roots[root] ?? {}
   if (limits.turns && turns >= limits.turns)
     return { kind: 'turns', reason: 'Turn budget reached for this task or message and its delegated work.' }
   if (peer && limits.peer && peers >= limits.peer)
     return { kind: 'peer', reason: 'Automatic peer turns reached their limit for this budget.' }
-
-  let active = 0,
-    pending = 0,
-    missionPending = 0,
-    peerPending = 0
-  for (const other of p.workers) {
-    const run = other.run
-    const pendingStart = run && p.usage?.workers[workerKey(other)]?.key !== run.key
-    if (dispatching && pendingStart) continue
-    if (activeWorker(p, other)) active++
-    if (!pendingStart) continue
-    const reservation = runCharge(p, run)
-    if (mission?.roots.has(reservation.root)) missionPending++
-    if (reservation.root !== root) continue
-    pending++
-    if (reservation.peer) peerPending++
-  }
-  if (limits.concurrent && active >= limits.concurrent)
+  if (limits.concurrent && active.size >= limits.concurrent)
     return { kind: 'capacity', reason: 'Waiting for a project turn slot to open.' }
-  if (
-    (mission && mission.total + missionPending >= mission.turnLimit) ||
-    (limits.turns && turns + pending >= limits.turns) ||
-    (peer && limits.peer && peers + peerPending >= limits.peer)
-  )
+
+  const pools = []
+  if (mission) pools.push(['mission:' + mission.id, mission.turnLimit - mission.total])
+  if (limits.turns) pools.push([root, limits.turns - turns])
+  if (peer && limits.peer) pools.push(['peer:' + root, limits.peer - peers])
+  if (pools.some(([key, left]) => (pending.get(key) ?? 0) >= left))
     return { kind: 'capacity', reason: 'Waiting for a turn to finish connecting.' }
+  if (reserve) {
+    for (const [key] of pools) pending.set(key, (pending.get(key) ?? 0) + 1)
+  }
 }
 
 // Limits can change during binding or checkout inspection. At the final
@@ -121,12 +127,12 @@ function blocked(p, { root, peer }, dispatching = false) {
 // reservations cannot block each other after the limit is lowered. This
 // check and usageStarted must run synchronously together.
 export function canStartTurn(p, w) {
-  return !hasUsageLimits(p) || !blocked(p, runCharge(p, w.run), true)
+  return !hasUsageLimits(p) || !blocked(p, runCharge(p, w.run), turnSlots(p, false))
 }
 
-function currentWait(p, w, t, m) {
+function currentWait(p, w, t, m, slots) {
   const candidate = charge(p, t, m)
-  const denial = blocked(p, candidate)
+  const denial = blocked(p, candidate, slots)
   if (!denial) return
   const wait = { worker: w.id, root: candidate.root, ...denial }
   if (t?.id) wait.task = t.id
@@ -140,7 +146,8 @@ export function usageGate(p, w, t, m) {
   if (!hasUsageLimits(p)) return
   const { waits } = ledger(p)
   const key = workerKey(w)
-  const wait = currentWait(p, w, t, m)
+  const slots = turnSlots(p)
+  const wait = currentWait(p, w, t, m, slots)
   if (!wait) {
     delete waits[key]
     return
@@ -158,36 +165,41 @@ export function usageGate(p, w, t, m) {
     !sameBudget(previous) ||
     previous.kind !== wait.kind ||
     previous.reason !== wait.reason
+  // Withdrawal or pause can leave a denial in storage after its queue
+  // head disappears. Only a still-visible sibling can cover a new warning.
+  const sameHold = (x) => x && x.kind !== 'capacity' && sameBudget(x)
   const escalate =
     changed &&
     wait.kind !== 'capacity' &&
-    !Object.values(waits).some((x) => sameBudget(x) && x.kind !== 'capacity')
+    !Object.values(waits).some((x) => sameHold(x) && sameHold(liveWait(p, x, slots)))
   if (changed) waits[key] = wait
   return { ...wait, changed, escalate }
 }
 
 // A task can be cancelled, reassigned or reprioritized while a project is
 // paused. Never offer a renewal based on an obsolete denial.
-export function usageWaits(p) {
-  const waits = []
-  for (const saved of Object.values(p.usage?.waits ?? {})) {
-    const w = p.workers.find((x) => x.id === saved.worker)
-    if (
-      !w ||
-      w.queuePaused ||
-      w.archived ||
-      activeWorker(p, w) ||
-      p.issues.some((i) => i.worker === w.id && !i.closed)
-    )
-      continue
-    const m = p.demo ? undefined : nextDelivery(p, w.id)
-    if (m?.id !== saved.message) continue
-    const head = queueHead(p, w, m)
-    if (!head || head.task?.id !== saved.task) continue
-    const wait = currentWait(p, w, head.task, head.delivery)
-    if (wait && (wait.workRoot ?? wait.root) === (saved.workRoot ?? saved.root)) waits.push(wait)
-  }
-  return waits
+function liveWait(p, saved, slots) {
+  const w = p.workers.find((x) => x.id === saved.worker)
+  if (
+    !w ||
+    w.queuePaused ||
+    w.archived ||
+    activeWorker(p, w) ||
+    p.issues.some((i) => i.worker === w.id && !i.closed)
+  )
+    return
+  const m = p.demo ? undefined : nextDelivery(p, w.id)
+  if (m?.id !== saved.message) return
+  const head = queueHead(p, w, m)
+  if (!head || head.task?.id !== saved.task) return
+  const wait = currentWait(p, w, head.task, head.delivery, slots)
+  if (wait && (wait.workRoot ?? wait.root) === (saved.workRoot ?? saved.root)) return wait
+}
+
+export function usageWaits(p, slots = turnSlots(p)) {
+  return Object.values(p.usage?.waits ?? {})
+    .map((saved) => liveWait(p, saved, slots))
+    .filter(Boolean)
 }
 
 export function usageAction(p, a) {

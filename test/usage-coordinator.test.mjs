@@ -219,3 +219,126 @@ test('retry counters survive restart and stay bound to the confirmed turn in eac
   assert.deepEqual(counts(p), [2, 10100, false, 2])
   assert.deepEqual(counts(other), [1, 40, false, 1])
 })
+
+test('a paused bind yields the slot and rechecks it on a fast resume', async (t) => {
+  const { c, p, act, view, finish, turns } = fixture(t)
+  const [lead, web] = p.workers
+  const gate = Promise.withResolvers()
+  const bind = c.bind
+  c.bind = async (p, w) => {
+    if (w === lead) await gate.promise
+    return bind(p, w)
+  }
+  await act('usageLimits', { concurrent: 1, turns: 0, peer: 0 })
+  await act('task', { worker: lead.id, title: 'Connecting' })
+  await act('task', { worker: web.id, title: 'Independent work' })
+  assert.equal(view().usage.waits[0].kind, 'capacity')
+  await act('pauseWorker', { worker: lead.id, paused: true, expectedRevision: 0 })
+  await flush()
+  assert.deepEqual(turns, ['thread-Web'])
+  assert.deepEqual(
+    view()
+      .usage.workers.filter((w) => w.active)
+      .map((w) => w.worker),
+    [web.id],
+  )
+
+  // Resume before bind completes. The original reservation cannot displace Web.
+  await act('pauseWorker', { worker: lead.id, paused: false, expectedRevision: 1 })
+  assert.equal(view().usage.workers[0].active, false)
+  gate.resolve()
+  await flush()
+  assert.deepEqual(turns, ['thread-Web'])
+  assert.equal(view().usage.workers[0].turns, 0)
+  assert.equal(view().usage.waits[0].worker, lead.id)
+  await finish(web)
+  assert.deepEqual(turns, ['thread-Web', 'thread-Lead'])
+})
+
+test('a paused turn already submitted keeps its slot before confirmation', async (t) => {
+  const { c, p, act, view, finish, turns } = fixture(t)
+  const [lead, web] = p.workers
+  const gate = Promise.withResolvers()
+  const rpc = c.client.rpc
+  c.client.rpc = async (method, args) => {
+    const result = await rpc(method, args)
+    if (method === 'turn/start') await gate.promise
+    return result
+  }
+  await act('usageLimits', { concurrent: 1, turns: 0, peer: 0 })
+  await act('task', { worker: lead.id, title: 'Submitted' })
+  await flush()
+  assert.deepEqual(turns, ['thread-Lead'])
+  assert.equal(lead.run.turn, undefined)
+  await act('pauseWorker', { worker: lead.id, paused: true, expectedRevision: 0 })
+  await act('task', { worker: web.id, title: 'Independent work' })
+  await flush()
+  assert.deepEqual(turns, ['thread-Lead'])
+  assert.equal(view().usage.waits[0].kind, 'capacity')
+  gate.resolve()
+  await flush()
+  assert.deepEqual(turns, ['thread-Lead'])
+  await finish(lead)
+  assert.deepEqual(turns, ['thread-Lead', 'thread-Web'])
+})
+
+test('a paused reservation does not discard the completed turn’s last token update', async (t) => {
+  const { c, p, act, finish, turns } = fixture(t)
+  const [lead] = p.workers
+  await act('task', { worker: lead.id, title: 'First turn' })
+  await flush()
+  const turnId = lead.run.turn
+  await finish(lead)
+  const gate = Promise.withResolvers()
+  c.bind = () => gate.promise
+  await act('task', { worker: lead.id, title: 'Waiting for a connection' })
+  await act('pauseWorker', { worker: lead.id, paused: true, expectedRevision: 0 })
+  const late = (turnId, total) =>
+    c.client.emit('event', {
+      method: 'thread/tokenUsage/updated',
+      params: {
+        threadId: lead.codex,
+        turnId,
+        tokenUsage: { total: { totalTokens: total }, last: { totalTokens: 6 } },
+      },
+    })
+  late(id(), 100)
+  late(turnId, 13)
+  late(turnId, 13)
+  gate.resolve()
+  await flush()
+  assert.deepEqual(turns, ['thread-Lead'])
+  const restored = new Coordinator(c.store, new EventEmitter())
+  const [worker] = restored.snapshot().projects[0].usage.workers
+  assert.deepEqual([worker.turns, worker.tokens, worker.partial], [1, 13, false])
+})
+
+test('a withdrawn hold cannot suppress a later warning on the same budget', async (t) => {
+  const { c, p, act, view, finish, turns } = fixture(t)
+  const [lead, web, api] = p.workers
+  await act('usageLimits', { concurrent: 0, turns: 1, peer: 0 })
+  const task = await act('task', { worker: lead.id, title: 'Plan' })
+  await flush()
+  await finish(lead)
+  const handoff = (to) => act('message', { from: lead.id, to, kind: 'handoff', text: 'Review', task })
+  const first = await handoff(web.id)
+  const [{ withdrawalVersion }] = view().messages
+  const request = { key: id(), id: first, expectedVersion: withdrawalVersion }
+  await act('pauseWorker', { worker: web.id, paused: true, expectedRevision: 0 })
+  await act('withdrawMessage', request)
+  await act('withdrawMessage', request)
+  assert.deepEqual(view().usage.waits, [])
+  await assert.rejects(act('usageRenew', { root: 'task:' + task, total: 1 }), /budget has changed/)
+
+  const second = await handoff(api.id)
+  await handoff(web.id)
+  await act('pauseWorker', { worker: web.id, paused: false, expectedRevision: 1 })
+  const warnings = c.store.history(p).filter((e) => e.usage?.action === 'hold')
+  assert.deepEqual(
+    warnings.map((e) => e.ref),
+    [second, first],
+  )
+  assert.equal(view().usage.waits.length, 2)
+  assert.equal(view().issues.filter((i) => i.kind === 'budget').length, 1)
+  assert.deepEqual(turns, ['thread-Lead'])
+})

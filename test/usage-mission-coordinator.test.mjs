@@ -200,3 +200,47 @@ test('an unconfirmed delegated start consumes its turn and its retry and peer de
   ])
   assert.ok(p.tasks.every((task) => task.status === 'completed'))
 })
+
+test('a resumed bind cannot reserve a slot after a sibling spends the mission allowance', async (t) => {
+  const gate = Promise.withResolvers()
+  const { p, act, view, starts, finish } = fixture(t, (w) => w.id === 'Lead' && gate.promise)
+  await act('usageLimits', { concurrent: 1, turns: 0, peer: 0 })
+  await act('launchMission', plan(1, ['Lead', 'Docs']))
+  await act('pauseWorker', { worker: 'Lead', paused: true, expectedRevision: 0 })
+  assert.deepEqual(starts, ['Docs'])
+  await act('pauseWorker', { worker: 'Lead', paused: false, expectedRevision: 1 })
+  await act('task', { worker: 'QA', title: 'Independent check' })
+  await finish(p.workers.find((w) => w.id === 'Docs'))
+  assert.deepEqual(starts, ['Docs', 'QA'])
+
+  gate.resolve()
+  await flush()
+  assert.deepEqual(starts, ['Docs', 'QA'])
+  assert.equal(view().usage.missions[0].total, 1)
+  assert.deepEqual(
+    view().usage.waits.map((w) => [w.worker, w.kind]),
+    [['Lead', 'mission']],
+  )
+})
+
+test('two pending binds sharing a final mission turn leave the other slot for unrelated work', async (t) => {
+  const gates = { Lead: Promise.withResolvers(), Docs: Promise.withResolvers() }
+  const { act, starts, view } = fixture(t, (w) => gates[w.id]?.promise)
+  await act('usageLimits', { concurrent: 2, turns: 0, peer: 0 })
+  await act('launchMission', plan(1, ['Lead', 'Docs']))
+  await act('pauseWorker', { worker: 'Lead', paused: true, expectedRevision: 0 })
+  await act('pauseWorker', { worker: 'Lead', paused: false, expectedRevision: 1 })
+  assert.equal(view().usage.workers.filter((w) => w.active).length, 1)
+  await act('task', { worker: 'QA', title: 'Independent check' })
+  assert.deepEqual(starts, ['QA'])
+
+  // Either bind can win the final dispatch check. Only one may spend it.
+  gates.Docs.resolve()
+  await flush()
+  gates.Lead.resolve()
+  await flush()
+  assert.deepEqual(starts, ['QA', 'Docs'])
+  assert.equal(view().usage.missions[0].total, 1)
+  assert.equal(view().usage.waits[0].worker, 'Lead')
+  assert.equal(view().usage.waits[0].kind, 'mission')
+})
