@@ -2,7 +2,8 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { ChevronRight, Clock3, MessageSquare, Network, X } from 'lucide-react'
 import type { Message, Panel, Worker } from '../types'
 import { elapsed } from '../model'
-import type { Link, Pair } from './connections'
+import { deliveryState } from '../messageDelivery'
+import { acted, connectionOrder, latest, type Pair } from './connections'
 import { colors, icons } from './Routes'
 
 type Agent = Pick<Worker, 'id' | 'name'>
@@ -12,26 +13,17 @@ type Props = {
   close: () => void
   open: (panel: Panel) => void
 }
-const acted = (link: Link) => link.message?.state === 'acted' && !link.message.failed
-const latest = (m?: Message) => m?.actedAt ?? m?.receivedAt ?? m?.at ?? 0
-
-// Keep actionable holds ahead of ordinary traffic. Sorting the flattened
-// rows prevents an old exchange resurfacing just because its pair is busy.
-function rank(link: Link) {
-  if (link.priority !== undefined) return link.priority
-  if (link.message?.failed) return 2
-  if (acted(link)) return 5
-  if (!link.message || link.message.kind === 'question') return 3
-  return 4
-}
-function connectionOrder(a: Link, b: Link) {
-  return rank(a) - rank(b) || latest(b.message) - latest(a.message)
-}
-
 function ExchangeAge({ message }: { message: Message }) {
   const at = latest(message)
   if (!at) return null
-  const event = message.actedAt ? 'Acted on' : message.receivedAt ? 'Received' : 'Sent'
+  const state = deliveryState(message)
+  const event = message.actedAt
+    ? 'Acted on'
+    : message.receivedAt
+      ? 'Received'
+      : state === 'deferred' || state === 'queued'
+        ? 'Queued'
+        : 'Created'
   const label = event + ' ' + new Date(at).toLocaleString()
   return (
     <time title={label} aria-label={label}>
@@ -78,7 +70,7 @@ export function ConnectionPicker({ pairs, workers, close, open }: Props) {
     'Acted on': done,
   }
   const visible = filter === 'All' ? scoped : scoped.filter((l) => acted(l) === (filter === 'Acted on'))
-  visible.sort(workers ? connectionOrder : (a, b) => (a.priority ?? 2) - (b.priority ?? 2))
+  if (workers) visible.sort(connectionOrder)
 
   function choose(w?: Agent) {
     setAgent(w && { id: w.id, name: w.name })
@@ -174,12 +166,10 @@ export function ConnectionPicker({ pairs, workers, close, open }: Props) {
             </div>
           )}
           {visible.map((l) => {
-            const Icon = l.pending ? Clock3 : icons[l.kind]
-            const exchange = agent && l.message
+            const Icon = l.receipt?.state === 'deferred' ? Clock3 : icons[l.kind]
+            const exchange = l.message
             const outgoing = agent?.id === l.a
-            const peer = exchange && people.get(outgoing ? l.b : l.a)
-            const awaitingReply =
-              exchange?.kind === 'question' && exchange.state === 'received' && !exchange.failed
+            const peer = agent && exchange && people.get(outgoing ? l.b : l.a)
             return (
               <button key={l.key} onClick={() => visit(l.target)}>
                 <Icon size={16} color={colors[l.kind]} />
@@ -188,9 +178,9 @@ export function ConnectionPicker({ pairs, workers, close, open }: Props) {
                     {peer ? (outgoing ? 'To ' : 'From ') + peer.name : l.heading}
                     {exchange && <ExchangeAge message={exchange} />}
                   </strong>
-                  <small>
+                  <small data-receipt={l.receipt?.state}>
                     {l.state}
-                    {awaitingReply && ' · Reply pending'}
+                    {l.receipt?.state === 'reply' && ' · ' + l.receipt.text}
                   </small>
                   <span>{l.detail}</span>
                 </span>

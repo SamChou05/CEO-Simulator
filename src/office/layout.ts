@@ -175,7 +175,7 @@ export function routeLayout(pairs: Pair[], coords: Map<string, Point>, w: number
       !reserved.some((c) => Math.hypot(c.x - x, c.y - y) < 40)
     )
   }
-  return pairs.map(({ key, links }) => {
+  const paths = pairs.map(({ key, links }) => {
     const [first] = links
     const route = path(coords.get(first.a)!, coords.get(first.b)!, w, h, desks, space)
     // Try along the path first. If an aisle is full, keep a short leader
@@ -194,6 +194,48 @@ export function routeLayout(pairs: Pair[], coords: Map<string, Point>, w: number
       }
     }
     if (badge) reserved.push(badge)
-    return { key, links, route, badge }
+    return { key, links, route, badge, caption: undefined as string | undefined }
   })
+  // Reserve every clickable connection before spending spare room on text.
+  // In a narrow horizontal aisle a short vertical leader can carry a receipt
+  // above the two desks. Crowded routes keep their compact status icons.
+  const dense = paths.length > 6
+  const labels: { x: number; y: number; half: number }[] = []
+  for (const path of paths) {
+    const {
+      badge,
+      links: [first],
+      route,
+    } = path
+    const receipt = first.receipt
+    if (!badge || !receipt || (paths.length > 1 && receipt.state === 'acted')) continue
+    if (dense && receipt.state !== 'reply' && receipt.state !== 'failed') continue
+    const a = coords.get(first.a)!,
+      b = coords.get(first.b)!
+    const dx = b.x - a.x,
+      dy = b.y - a.y
+    const arrow = Math.abs(dy) < 25 ? (dx > 0 ? '→' : '←') : Math.abs(dx) < 25 ? (dy > 0 ? '↓' : '↑') : ''
+    const caption = receipt.text + (arrow && ' ' + arrow)
+    // The chip uses 36px for icon, gap and padding, plus 11px Inter text.
+    const half = 26 + Math.ceil(caption.length * 3.5)
+    const x = badge.x
+    if (x < half || x > space.width - half) continue
+    const rise = !dense && !route.vertical && badge.y === route.y && badge.x === route.x ? h / 2 + 22 : 0
+    for (const y of rise ? [badge.y, badge.y - rise] : [badge.y]) {
+      if (y < 24 || desks.some((c) => Math.abs(c.x - x) < w / 2 + half && Math.abs(c.y - y) < h / 2 + 23))
+        continue
+      if (
+        reserved.some(
+          (c) => c !== badge && Math.abs(c.x - x) < half + 20 && c.y > y - 40 && c.y < badge.y + 40,
+        )
+      )
+        continue
+      if (labels.some((c) => Math.abs(c.x - x) < half + c.half && Math.abs(c.y - y) < 40)) continue
+      path.caption = caption
+      path.badge = { x, y }
+      labels.push({ x, y, half })
+      break
+    }
+  }
+  return paths
 }

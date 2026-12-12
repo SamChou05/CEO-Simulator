@@ -1,0 +1,43 @@
+.office .route[data-receipt] {
+  color: #6441ad;
+}
+.office .route[data-kind='handoff'] {
+  color: #08766f;
+}
+.office .route[data-receipt='acted'] {
+  color: #4f625c;
+  background: #f4fbf8;
+}
+.office .route[data-receipt='reply'] {
+  background: #f3edff;
+  color: #5224ae;
+}
+.office .route[data-receipt='failed'] {
+  background: #fff2eb;
+  color: #aa3714;
+}
+.office .route[data-caption] {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: max-content;
+  border-radius: 17px;
+  padding: 0 10px;
+  white-space: nowrap;
+  font-weight: 640;
+  font-size: 11px;
+}
+.office .route[data-caption]::after {
+  content: attr(data-caption);
+}
+.office .route[data-caption]:hover {
+  transform: translate(-50%, -50%) scale(1.03);
+}
+.office-links-list small[data-receipt='reply'],
+.office-links-list small[data-receipt='failed'] {
+  font-weight: 600;
+  color: var(--active);
+}
+.office-links-list small[data-receipt='failed'] {
+  color: light-dark(#aa3714, #ffac91);
+}

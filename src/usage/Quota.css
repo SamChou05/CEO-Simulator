@@ -20,6 +20,15 @@
   padding-inline: 10px;
   min-height: 32px;
 }
+.usage-quota-label strong {
+  flex: none;
+}
+.usage-quota-previous {
+  color: var(--secondary);
+}
+.usage-quota p.usage-quota-notice {
+  color: light-dark(#97500f, #ffca84);
+}
 .usage-quota-bucket {
   margin-top: 11px;
 }

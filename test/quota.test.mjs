@@ -132,6 +132,19 @@ test('the multi-bucket view replaces its duplicate and returns at most eight val
   assert.deepEqual((await alias.read()).buckets, [{ label: 'Codex', windows }])
 })
 
+test('an exact indexed match takes priority over the legacy copy even with a nonstandard limit ID', async () => {
+  const legacy = { limitId: 'private', primary: { ...primary, usedPercent: 28 } }
+  const indexed = { ...legacy, primary: { ...primary, usedPercent: 100 } }
+  const { read } = fixture({ rateLimits: legacy, rateLimitsByLimitId: { private: indexed } })
+  assert.deepEqual((await read()).buckets, [
+    { label: 'Codex', windows: [{ ...windows[0], usedPercent: 100 }] },
+  ])
+  indexed.primary.usedPercent = -1
+  assert.deepEqual((await read()).buckets, [
+    { label: 'Codex', windows: [{ ...windows[0], usedPercent: 28 }] },
+  ])
+})
+
 test('malformed percentages cannot imply availability and optional timing data is independently validated', async () => {
   for (const usedPercent of [undefined, null, false, '22', -1, 101, 50.2, Infinity, NaN]) {
     const { read } = fixture({ rateLimits: { primary: { usedPercent }, secondary } })

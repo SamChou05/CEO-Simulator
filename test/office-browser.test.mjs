@@ -265,6 +265,9 @@ test(
     })
     await render(p)
     const marker = page.locator('.office-traffic')
+    assert.equal(await marker.count(), 0)
+    p.messages[0].state = 'received'
+    await render(p)
     const distance = await marker.evaluate((el) => {
       const animation = el.getAnimations()[0]
       animation.pause()
@@ -351,12 +354,14 @@ test(
     saved.attempt = 'turn'
     await render(p)
     await button(/Message · Sent · Check schema/).waitFor()
-    assert.equal(await traffic.count(), 1)
-    await traffic.waitFor({ state: 'detached' })
+    assert.equal(await traffic.count(), 0)
     saved.state = 'received'
     p.events.unshift({ id: 'received', worker: saved.to, kind: 'message', ref: saved.id })
     await render(p)
     await button(/Message · Received · Check schema/).waitFor()
+    assert.equal(await traffic.count(), 1)
+    await traffic.waitFor({ state: 'detached' })
+    await render(p)
     assert.equal(await traffic.count(), 0)
     assert.equal((await desks())[0], rest[0])
     saved.state = 'acted'
@@ -928,3 +933,208 @@ test(
     assert.deepEqual(errors, [])
   },
 )
+
+test('Office receipts update without animating a queued, failed or hidden send', async (t) => {
+  const app = await fixture(t, { offline: true })
+  if (!app) return
+  const { page, render, errors } = app
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const p = project('Receipts', 12)
+  Object.assign(p, { workers: p.workers.slice(0, 2), tasks: [], issues: [], messages: [] })
+  const traffic = page.locator('.office-traffic')
+  const route = page.locator('.route')
+  const desks = () => page.locator('.desk canvas').evaluateAll((nodes) => nodes.map((el) => el.toDataURL()))
+  const read = async (state, label) => {
+    await render(p)
+    assert.equal(await route.getAttribute('data-receipt'), state)
+    assert.equal(await route.getAttribute('data-caption'), label + ' →')
+    assert.match(await route.getAttribute('aria-label'), new RegExp('Atlas → Kestrel · Handoff · ' + label))
+  }
+  await render(p)
+  const rest = await desks()
+  const m = {
+    id: 'note',
+    from: 'w0',
+    to: 'w1',
+    kind: 'handoff',
+    state: 'sent',
+    at: Date.now(),
+    text: 'Review contract',
+    canWithdraw: true,
+    withdrawalVersion: 'v1',
+  }
+  p.messages.push(m)
+  p.events.push({ id: 'saved', worker: m.from, kind: 'handoff', ref: m.id })
+  await read('queued', 'Queued')
+  assert.equal(await traffic.count(), 0)
+  assert.deepEqual(await desks(), rest)
+  await route.focus()
+  m.attempt = 'turn'
+  await read('sent', 'Sent')
+  assert.equal(await traffic.count(), 0)
+  m.state = 'received'
+  await read('received', 'Received')
+  assert.equal(await traffic.count(), 1)
+  m.failed = true
+  await read('failed', 'Failed')
+  assert.equal(await traffic.count(), 0)
+  assert.ok(await route.evaluate((el) => el === document.activeElement))
+  await route.press('Enter')
+  assert.deepEqual(await page.evaluate(() => window.actions.splice(0)), [
+    [p.id, { kind: 'message', id: m.id }],
+  ])
+
+  await page.getByTitle('Connection settings').click()
+  const layer = page.locator('.layer-pop').getByRole('button', { name: 'Handoffs' })
+  await layer.click()
+  m.failed = false
+  m.state = 'sent'
+  m.attempt = 'retry'
+  await render(p)
+  m.state = 'received'
+  await render(p)
+  assert.equal(await route.count(), 0)
+  await layer.click()
+  await page.keyboard.press('Escape')
+  await read('received', 'Received')
+  assert.equal(await traffic.count(), 0)
+  m.state = 'acted'
+  await read('acted', 'Acted on')
+  assert.equal(await traffic.count(), 0)
+  m.dismissed = true
+  await render(p)
+  assert.equal(await route.count(), 0)
+
+  p.demo = true
+  const demo = { ...m, id: 'demo', dismissed: false, state: 'received' }
+  p.messages = [demo]
+  p.events.unshift({ id: 'demo-command', worker: m.to, kind: 'command' })
+  await read('received', 'Received')
+  assert.equal(await traffic.count(), 0)
+  assert.deepEqual(await desks(), rest)
+  assert.deepEqual(errors, [])
+})
+
+test('the map and picker surface a pending reply before ordinary delegation and completed traffic', async (t) => {
+  const app = await fixture(t, { offline: true, hasTouch: true, reducedMotion: 'reduce' })
+  if (!app) return
+  const { page, render, errors } = app
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: width > 700 ? 900 : 740 })
+    const p = project('Review' + width, 12)
+    const at = Date.now() - 60000
+    p.workers = p.workers.slice(0, 4)
+    p.tasks = p.tasks.slice(0, 2)
+    Object.assign(p.tasks[1], { parent: 't0', deps: [], status: 'working' })
+    p.issues = [{ id: 'review', worker: 'w2', kind: 'permission', title: 'Allow checks?' }]
+    const question = {
+      id: 'api',
+      from: 'w1',
+      to: 'w0',
+      kind: 'question',
+      state: 'received',
+      at,
+      receivedAt: at + 100,
+      text: 'Is the schema final?',
+    }
+    p.messages = [
+      {
+        ...question,
+        id: 'prior',
+        from: 'w0',
+        to: 'w1',
+        kind: 'handoff',
+        state: 'acted',
+        actedAt: at + 30000,
+        text: 'Updated contract',
+      },
+      question,
+      { ...question, id: 'other', from: 'w2', to: 'w3', kind: 'message', text: 'Check tests' },
+    ]
+    await render(p)
+    const pair = page.getByRole('button', {
+      name: /3 connections · Kestrel → Atlas · Question · Received · Reply pending/,
+    })
+    assert.equal(await pair.getAttribute('data-caption'), 'Reply pending ←')
+    const overlaps = await page.locator('.route').evaluateAll((nodes) => {
+      const others = [...document.querySelectorAll('.worker-tag,.thought,.route,.tools')]
+      return nodes.some((node) => {
+        const a = node.getBoundingClientRect()
+        return others.some((other) => {
+          const b = other.getBoundingClientRect()
+          return (
+            other !== node && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+          )
+        })
+      })
+    })
+    assert.equal(overlaps, false)
+    const activate = (el) => (width === 1440 ? el.press('Enter') : el.tap())
+    await activate(pair)
+    const first = page.locator('.office-links-list button').first()
+    assert.match(await first.innerText(), /Kestrel → Atlas[\s\S]*Question · Received · Reply pending/)
+    assert.match(await first.locator('time').getAttribute('title'), /^Received /)
+    await activate(first)
+    assert.deepEqual(await page.evaluate(() => window.actions.splice(0)), [
+      [p.id, { kind: 'message', id: question.id }],
+    ])
+    // An actionable request on the child must still win over its conversation.
+    p.issues.push({ id: 'access', task: 't1', worker: 'w1', kind: 'permission', title: 'Allow formatting?' })
+    await render(p)
+    const approval = page.getByRole('button', { name: /3 connections .*Review permission/ })
+    await activate(approval)
+    await activate(first)
+    assert.deepEqual(await page.evaluate(() => window.actions.splice(0)), [
+      [p.id, { kind: 'issue', id: 'access' }],
+    ])
+  }
+  assert.deepEqual(errors, [])
+})
+
+test('paused questions, replies and retries stay still through bind and unconfirmed submission', async (t) => {
+  const app = await fixture(t, { offline: true })
+  if (!app) return
+  const { page, render, errors } = app
+  const p = project('Paused', 12)
+  Object.assign(p, { workers: p.workers.slice(0, 2), tasks: [], issues: [], messages: [] })
+  const traffic = page.locator('.office-traffic')
+  const desks = () => page.locator('.desk canvas').evaluateAll((nodes) => nodes.map((el) => el.toDataURL()))
+  await render(p)
+  const rest = await desks()
+  for (const input of [
+    { id: 'ask', kind: 'question' },
+    { id: 'reply', kind: 'message', replyTo: 'previous' },
+    {
+      id: 'retry',
+      kind: 'handoff',
+      receivedAt: Date.now() - 60000,
+      attempts: [{ id: 'old', status: 'failed' }],
+    },
+  ]) {
+    const m = { ...input, from: 'w0', to: 'w1', text: 'Check lint', state: 'sent', at: Date.now() }
+    p.messages = [m]
+    p.events = [{ id: 'send-' + m.id, kind: m.kind, ref: m.id, worker: m.from }]
+    p.paused = true
+    delete p.workers[1].run
+    await render(p)
+    assert.equal(await page.locator('.route').getAttribute('data-receipt'), 'sent')
+    assert.equal(await traffic.count(), 0)
+    assert.deepEqual(await desks(), rest)
+    p.paused = false
+    m.attempt = 'binding'
+    p.workers[1].run = { key: m.attempt, delivery: m.id }
+    await render(p)
+    assert.equal(await traffic.count(), 0)
+    p.workers[1].run.settings = {}
+    await render(p)
+    assert.equal(await traffic.count(), 0)
+    m.state = 'received'
+    m.receivedAt = Date.now()
+    await render(p)
+    assert.equal(await traffic.count(), 1)
+    m.state = 'acted'
+    await render(p)
+    assert.equal(await traffic.count(), 0)
+  }
+  assert.deepEqual(errors, [])
+})
