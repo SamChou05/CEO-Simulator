@@ -81,8 +81,9 @@ async function workspace(t, browser, output, paused = false) {
       close() {}
     }
   })
-  async function tab() {
+  async function tab(viewport) {
     const page = await context.newPage()
+    if (viewport) await page.setViewportSize(viewport)
     page.setDefaultTimeout(5000)
     page.on('pageerror', (e) => errors.push(e.message))
     const modal = page.getByRole('dialog')
@@ -94,9 +95,9 @@ async function workspace(t, browser, output, paused = false) {
         (value) => document.querySelector('textarea[aria-label="Message June"]')?.value === value,
         value,
       )
-    const publish = async () => {
+    const publish = async (state = relay.snapshot()) => {
       await page.waitForFunction(() => !!window.publish)
-      await page.evaluate((data) => window.publish(data), relay.snapshot())
+      await page.evaluate((data) => window.publish(data), state)
     }
     const open = async () => {
       await publish()
@@ -110,7 +111,17 @@ async function workspace(t, browser, output, paused = false) {
     await open()
     return { page, modal, button, click, field, text, publish, open }
   }
-  return { p, act, finish, tab, actions, calls, network }
+  return {
+    p,
+    act,
+    finish,
+    tab,
+    actions,
+    calls,
+    network,
+    client,
+    snapshot: () => structuredClone(relay.snapshot()),
+  }
 }
 
 test('chat retries, shared drafts and queue confirmations', async (t) => {
@@ -132,6 +143,104 @@ test('chat retries, shared drafts and queue confirmations', async (t) => {
     outdir: 'memory',
   })
   const output = (ext) => outputFiles.find((file) => file.path.endsWith(ext)).text
+
+  for (const viewport of [
+    { width: 320, height: 568 },
+    { width: 1366, height: 900 },
+  ]) {
+    await t.test('offline assignment and changing queue holds at ' + viewport.width, async (t) => {
+      const { tab, client, snapshot, actions, calls, p } = await workspace(t, browser, output)
+      client.online = false
+      client.signedIn = false
+      const { modal, field, click, text, publish, button } = await tab(viewport)
+      const invite = modal.getByText('Ready for an assignment')
+      const reason = modal.getByText('Waiting for Codex to connect.')
+      const connection = button('Connection settings')
+      const assignment = modal.getByRole('button', { name: /Assignment queued.*Review the login form/ })
+      await invite.waitFor()
+      await field.fill('Review the login form and list accessibility issues')
+      await field.press('Enter')
+      await text('')
+      await reason.waitFor()
+      assert.equal(await invite.count(), 0)
+      assert.equal(await field.getAttribute('placeholder'), 'Add another assignment…')
+      assert.equal(p.tasks.length, 1)
+      assert.equal(p.tasks[0].status, 'queued')
+      for (const el of [assignment, reason, connection, field]) {
+        const rect = await el.boundingBox()
+        assert.ok(
+          rect &&
+            rect.x >= 0 &&
+            rect.x + rect.width <= viewport.width &&
+            rect.y >= 0 &&
+            rect.y + rect.height <= viewport.height,
+        )
+      }
+      await assignment.press('Enter')
+      await modal.getByText('Queue position 1 of 1').waitFor()
+      await click('Back')
+      await connection.press('Enter')
+      await modal.getByRole('heading', { name: 'Connection' }).waitFor()
+      await click('Back')
+
+      // Project and assignment-specific waits take precedence. Navigation
+      // must not retry, reconnect, resume or dispatch another assignment.
+      const state = snapshot()
+      const project = state.projects[0]
+      project.paused = true
+      await publish(state)
+      await modal.getByText('The project queue is paused.').waitFor()
+      assert.equal(await connection.count(), 0)
+      project.paused = false
+      state.online = true
+      await publish(state)
+      await modal.getByText('Sign in to Codex to run queued work.').waitFor()
+      assert.equal(await reason.count(), 0)
+      project.usage.waits = [
+        { worker: 'June', task: p.tasks[0].id, kind: 'capacity', reason: 'Waiting for a free slot.' },
+      ]
+      await publish(state)
+      await modal.getByText('Waiting for a free slot.').waitFor()
+      assert.equal(await connection.count(), 0)
+      project.usage.waits = []
+      project.issues = [{ worker: 'June', kind: 'permission', id: 'decision', title: 'Review access' }]
+      await publish(state)
+      await modal.getByText('Review access').waitFor()
+      assert.equal(await connection.count(), 0)
+      project.issues = []
+      project.tasks[0].waitReason = 'Review the checkout first.'
+      await publish(state)
+      await modal.getByText('Review the checkout first.').waitFor()
+      assert.equal(await connection.count(), 0)
+      delete project.tasks[0].waitReason
+      project.demo = true
+      await publish(state)
+      await modal.getByText('Review the checkout first.').waitFor({ state: 'hidden' })
+      assert.equal(await connection.count(), 0)
+      assert.equal(await invite.count(), 0)
+
+      // Existing chat remains available. A healthy queue needs no extra card.
+      project.demo = false
+      state.online = false
+      project.workers[0].chat = [{ id: 'prior', role: 'agent', text: 'Saved previous findings', at: 1 }]
+      await publish(state)
+      await reason.waitFor()
+      await modal.getByText('Saved previous findings').waitFor()
+      assert.equal(await assignment.count(), 1)
+      state.online = true
+      state.signedIn = true
+      await publish(state)
+      await reason.waitFor({ state: 'hidden' })
+      assert.equal(await assignment.count(), 0)
+      await button('1 queued').waitFor()
+      await modal.getByText('Saved previous findings').waitFor()
+      assert.deepEqual(
+        actions.map((a) => a.type),
+        ['task'],
+      )
+      assert.deepEqual(calls, [])
+    })
+  }
 
   await t.test('lost responses retry the original action across reload and turn boundaries', async (t) => {
     const { p, tab, network, actions, calls, finish } = await workspace(t, browser, output)

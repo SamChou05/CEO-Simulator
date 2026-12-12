@@ -29,13 +29,16 @@ import {
   Terminal,
 } from 'lucide-react'
 import { Avatar } from '../Avatar'
+import { delegatedWait } from '../attention/delegatedWait.mjs'
+import { gateAction, workGate } from '../attention/workGate.mjs'
 import { Checkout } from './AgentRows'
 import { deliveryLabel } from '../messageDelivery'
 import { markRepliesRead } from '../office/unread'
 import { useChatDraft, useLocalText } from '../localDrafts'
 import { planningReplies } from '../proposalSearch'
 import { blocksWorker, priorityIssue, currentTask, by as byId, label as name } from '../model'
-import type { Worker, Task, Panel, Log } from '../types'
+import type { Worker, Task, Panel, Log, Project, Snapshot } from '../types'
+import type { UsageSnapshot } from '../usage/Usage'
 import { usePanel } from './context'
 import { Rich, Head } from './Panel'
 import { WorkerGoal } from './WorkerGoal'
@@ -182,8 +185,27 @@ function QueuedTask({ task, index }: { task: Task; index: number }) {
   )
 }
 
+// Only explain the front of the queue. Don't promise that connecting will
+// start work while a more specific hold still needs attention.
+function queueWait(p: Project & { usage?: UsageSnapshot }, task: Task, snapshot?: Snapshot, shown?: string) {
+  const gate = workGate(p, task)
+  if (gate && gate.issue.id === shown) return
+  if (gate) return gateAction(p, gate)
+  const shared = delegatedWait(p, task)
+  if (shared) return { hint: shared.text, label: 'Open blocking task', panel: shared.panel }
+  if (task.waitReason) return { hint: task.waitReason }
+  const hold = p.usage?.waits?.find((row) => row.worker === task.worker && row.task === task.id)
+  if (hold) return { hint: hold.reason, label: 'Usage & limits', panel: { kind: 'usage' } }
+  if (p.paused) return { hint: 'The project queue is paused.' }
+  if (p.demo || !snapshot) return
+  const connection = { label: 'Connection settings', panel: { kind: 'settings', tab: 'account' } }
+  if (snapshot.online === false) return { ...connection, hint: 'Waiting for Codex to connect.' }
+  if (snapshot.online && snapshot.signedIn === false)
+    return { ...connection, hint: 'Sign in to Codex to run queued work.' }
+}
+
 export function Thread({ w }: { w: Worker }) {
-  const { p, panel, open, run, busy, foreground } = usePanel()
+  const { p, panel, open, run, busy, foreground, snapshot } = usePanel()
   const tabs = ['Chat', 'Tasks', 'Messages', 'Activity']
   const [tab, setTab] = useState(tabs.find((v) => v.toLowerCase() === panel.tab?.toLowerCase()) || 'Chat')
   const modSend = useLocalText('relay:send').text === 'mod'
@@ -245,6 +267,12 @@ export function Thread({ w }: { w: Worker }) {
   ].sort((a, b) => a.at - b.at)
   const tick = p.events.find((e) => e.worker === w.id)
   const muted = !running && !!issue && blocksWorker(issue)
+  const front = !running && !w.archived && !(current && active(current)) ? queued[0] : undefined
+  const wait =
+    front && !muted && teammate?.task !== front.id ? queueWait(p, front, snapshot, issue?.id) : undefined
+  // Keep the task clickable even on short screens, where the pinned
+  // assignment strip is hidden to preserve space for the conversation.
+  const preview = !chat.length || wait ? front : undefined
   const transitioning = !!w.run && (!w.run.turn || w.run.checking || w.run.finishing || !!w.run.stop)
   const unavailable = changed || (!retry && !queueNext && (muted || transitioning))
   const waitingOn = w.run?.stop
@@ -268,7 +296,7 @@ export function Thread({ w }: { w: Worker }) {
   }, [tab, panel.source])
   useLayoutEffect(() => {
     if (tab === 'Chat' && area.current && pinned.current) area.current.scrollTop = area.current.scrollHeight
-  }, [last?.text, chat.length, tab, foreground])
+  }, [last?.text, chat.length, tab, foreground, preview?.id, wait?.hint])
   // A covered panel stays mounted in the back stack. Mark replies only
   // when the conversation and its newest content are actually visible.
   function markVisibleReplies() {
@@ -460,7 +488,7 @@ export function Thread({ w }: { w: Worker }) {
           </button>
         </div>
       )}
-      {tab === 'Chat' && current && (
+      {tab === 'Chat' && current && current !== preview && (
         <div className="rd-strip rd-stack rd-current">
           <TaskRow task={current} />
           <Delegation compact task={current} />
@@ -486,7 +514,7 @@ export function Thread({ w }: { w: Worker }) {
                 <ChevronRight size={14} />
               </button>
             )}
-            {!chat.length && !running && (
+            {!chat.length && !running && !current && !queued.length && !issue && !teammate && !w.archived && (
               <div className="rd-empty">
                 <Avatar skin={w.skin} size={52} />
                 <h3>Ready for an assignment</h3>
@@ -635,6 +663,36 @@ export function Thread({ w }: { w: Worker }) {
                 </div>
               )
             })}
+            {preview && (
+              <div className="rd-stack rd-tight">
+                <button
+                  className="rd-row"
+                  type="button"
+                  onClick={() => open({ kind: 'task', id: preview.id })}
+                >
+                  <Clock3 size={16} />
+                  <span className="rd-fill">
+                    <span className="rd-muted">
+                      {queued.length > 1 ? 'Next in queue' : 'Assignment queued'}
+                    </span>
+                    <span className="rd-preview">{preview.title}</span>
+                  </span>
+                  <ChevronRight size={15} />
+                </button>
+                {wait && (
+                  <div className="rd-inline rd-wrap rd-muted">
+                    <span role="status">{wait.hint}</span>
+                    {wait.panel && (
+                      <button type="button" className="rd-link" onClick={() => open(wait.panel)}>
+                        {wait.label}
+                        <ChevronRight size={13} />
+                      </button>
+                    )}
+                  </div>
+                )}
+                {current === preview && <Delegation task={preview} compact />}
+              </div>
+            )}
             {w.run && (!issue || !blocksWorker(issue)) && (
               <button
                 className="rd-link"
@@ -789,7 +847,9 @@ export function Thread({ w }: { w: Worker }) {
                       ? waitingOn
                       : running
                         ? 'Steer ' + w.name + '…'
-                        : 'Give ' + w.name + ' an assignment…'
+                        : queued.length
+                          ? 'Add another assignment…'
+                          : 'Give ' + w.name + ' an assignment…'
               }
               value={text}
               onChange={(e) => setText(e.target.value)}
