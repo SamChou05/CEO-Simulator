@@ -133,7 +133,8 @@ export default function StageEditor({ p, open, steps, step, change, remove }: Pr
             </option>
             {owners.map((w) => (
               <option key={w.id} value={w.id}>
-                {w.name} · {w.role}
+                {w.name}
+                {w.queuePaused && ' · Queue paused'} · {w.role}
                 {w.branch && ' · ' + w.branch}
               </option>
             ))}

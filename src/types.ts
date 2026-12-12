@@ -3,6 +3,8 @@ export type Status =
 export type TurnSettings = { model?: string; effort?: string }
 export type WorkerGoal = import('../server/worker-goals.mjs').WorkerGoal
 export type Worker = {
+  queuePaused?: boolean
+  queueRevision?: number
   goal?: WorkerGoal
   nextSettings?: TurnSettings
   id: string

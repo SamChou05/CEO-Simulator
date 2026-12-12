@@ -151,6 +151,126 @@ test('advisory launch preview in an isolated planner', async (t) => {
   }
 
   await t.test(
+    'agent pauses hold new work at every trial cap without changing active slots or the launch',
+    async (t) => {
+      const p = structuredClone(project)
+      p.workers[0].queuePaused = true
+      p.workers[2].queuePaused = true
+      p.workers[2].name = 'May'
+      p.tasks[1].status = 'queued'
+      p.issues = []
+      p.messages = [{ id: 'm', to: 'Sam', state: 'sent' }]
+      p.usage.limits.concurrent = 2
+      const plan = {
+        ...draft,
+        steps: [
+          step('Docs', 'Maya', 'docs'),
+          step('Style', 'Sam', 'src'),
+          step('Build', 'Ari', 'app'),
+          { ...step('Check', 'Sam', 'test'), deps: ['Style'] },
+        ],
+      }
+      const { page, toggle, button, refresh, launch } = await setup(t, p, plan, true)
+      const summary = page.locator('.ms-preview-summary')
+      assert.match(await summary.innerText(), /1 of 2 slots free/)
+      assert.match(await summary.innerText(), /2 agent queues paused/)
+      assert.doesNotMatch(await summary.innerText(), /1 waiting/)
+      assert.ok(await launch.isEnabled())
+      assert.match(await page.locator('[name=worker] option:checked').innerText(), /May · Queue paused/)
+      await button('List').press('Enter')
+      const rows = page.getByRole('list', { name: 'Workflow stages' }).getByRole('listitem')
+      assert.match(await rows.first().innerText(), /Agent queue paused/)
+      assert.doesNotMatch(await rows.first().innerText(), /At launch/)
+      await toggle.press('Enter')
+      const estimates = page.getByRole('list', { name: 'Stage estimates' })
+      await page.getByText('1 of 4 could start').waitFor()
+      await page.getByLabel('Try a concurrent turn cap').fill('0')
+      await page.getByText(/Trial · 1 of 4 could start/).waitFor()
+      assert.equal(await estimates.getByText(/Agent queue paused/).count(), 3)
+      assert.doesNotMatch(await estimates.innerText(), /Needs a free slot/)
+      await page.getByText(/current turn keeps its slot/).waitFor()
+      await button('Open May to resume').press('Enter')
+      assert.deepEqual(await page.evaluate(() => window.opened), { kind: 'thread', id: 'Maya' })
+      assert.ok(await page.locator('.ms-preview-details').evaluate((el) => el.scrollWidth <= el.clientWidth))
+      p.workers[0].queuePaused = false
+      p.workers[0].queueRevision = 2
+      await refresh(p, online)
+      await summary.getByText(/1 agent queue paused/).waitFor()
+      assert.match(await estimates.innerText(), /Message ahead/)
+      assert.deepEqual(await page.evaluate(() => window.sent), [])
+      await launch.click()
+      await page.getByText('Retry fixture').waitFor()
+      assert.deepEqual(await page.evaluate(() => window.sent), [{ type: 'launchMission', data: plan }])
+    },
+  )
+
+  await t.test(
+    'progress keeps active turns and gates distinct from paused queues and undelivered questions',
+    async (t) => {
+      const { page, button, refresh } = await setup(t, project, draft)
+      const p = structuredClone(project)
+      p.workers[2].queuePaused = true
+      p.workers[0].queuePaused = true
+      p.workers[0].run = { checking: true, task: 'Verify' }
+      p.usage.workers[0].active = true
+      p.usage.limits.concurrent = 2
+      p.usage.waits = [{ task: 'Next', worker: 'Maya', kind: 'capacity', reason: 'All slots in use' }]
+      const stage = (id, status, worker = 'Maya', deps = []) => ({ ...step(id, worker, ''), status, deps })
+      p.tasks = [
+        stage('active', 'working'),
+        stage('Next', 'queued'),
+        stage('Later', 'waiting', 'Maya', ['active']),
+        stage('Check', 'waiting'),
+        stage('Done', 'completed'),
+        stage('Verify', 'waiting', 'Sam'),
+        stage('Asking', 'waiting', 'Ari'),
+      ]
+      p.issues = [{ id: 'check', kind: 'check', worker: 'Maya', task: 'Check', title: 'Run check' }]
+      const question = { kind: 'question', from: 'Ari', to: 'Maya', state: 'sent', task: 'Asking' }
+      p.messages = [
+        { ...question, id: 'a' },
+        { ...question, id: 'b' },
+      ]
+      p.missions = [
+        { id: 'run', goal: draft.goal, at: 1, steps: p.tasks.map(({ id }) => ({ id, task: id })) },
+      ]
+      await refresh(p, online)
+      await button('Progress (1)').click()
+      const row = (index) =>
+        page
+          .locator('.ms-update')
+          .filter({ has: page.locator('.ms-title strong', { hasText: new RegExp('^' + index + '\\.') }) })
+      await page.getByText('1 stage needs attention').waitFor()
+      for (const i of [1, 5, 6]) assert.doesNotMatch(await row(i).innerText(), /Queue paused/)
+      assert.match(await row(1).innerText(), /Working/)
+      assert.match(await row(6).innerText(), /Verifying code/)
+      assert.doesNotMatch(await row(2).innerText(), /slots|Usage|next available turn/)
+      assert.match(await row(3).innerText(), /Waiting for active/)
+      await row(4).getByRole('button', { name: 'Review check' }).click()
+      assert.deepEqual(await page.evaluate(() => window.opened), { kind: 'task', id: 'Check' })
+      for (const i of [2, 3, 4, 7]) {
+        const link = row(i).getByRole('button', { name: 'Queue paused · Open Maya to resume' })
+        assert.equal(await link.count(), 1)
+      }
+      await row(2)
+        .getByRole('button', { name: /Open Maya/ })
+        .click()
+      assert.deepEqual(await page.evaluate(() => window.opened), { kind: 'thread', id: 'Maya' })
+      p.messages[0].state = 'received'
+      p.messages[1].attempt = 'active'
+      await refresh(p, online)
+      await row(7)
+        .getByRole('button', { name: /Open Maya/ })
+        .waitFor({ state: 'detached' })
+      assert.match(await row(7).innerText(), /Waiting for a reply/)
+      p.workers[2].queuePaused = false
+      await refresh(p, online)
+      await row(2).getByText('All slots in use').waitFor()
+      assert.deepEqual(await page.evaluate(() => window.sent), [])
+    },
+  )
+
+  await t.test(
     'live updates and local comparisons keep project controls and the retry payload intact',
     async (t) => {
       const { page, refresh, button, toggle, launch } = await setup(t, project, draft)

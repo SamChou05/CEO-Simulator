@@ -48,11 +48,16 @@ function Owners({ info, jump, open }: { info: Capacity; jump: Jump; open: Props[
       {info.owners.map(({ worker, stages: ids, busy, queued, issue, question }) => (
         <div key={worker.id} className="ms-owner-line">
           <button className="ms-link" onClick={() => open({ kind: 'thread', id: worker.id })}>
-            {worker.name}
+            {worker.queuePaused ? 'Open ' + worker.name + ' to resume' : worker.name}
           </button>
           {busy && ' · Busy'}
           {!!queued && ' · ' + queued + ' queued'}
           {ids.length > 1 && ' · One at a time'}
+          {worker.queuePaused && (
+            <p className="ms-caution">
+              Queue paused. New stages and messages wait.{worker.run && ' The current turn keeps its slot.'}
+            </p>
+          )}
           <div className="ms-owner-stages">
             {ids.map((i) => (
               <button
@@ -149,10 +154,14 @@ export default function LaunchPreview({
   const reviews = steps.flatMap((s, i) => (s.review ? [i + 1] : []))
   const code = steps.flatMap((s, i) => (s.codeDeps.length ? [i + 1] : []))
   const busyOwners = info.owners.filter((o) => o.busy).length
-  const waiting = info.owners.filter((o) => !o.busy && (o.issue || o.question || o.queued)).length
+  const paused = info.owners.filter((o) => o.worker.queuePaused).length
+  const waiting = info.owners.filter(
+    (o) => !o.busy && !o.worker.queuePaused && (o.issue || o.question || o.queued),
+  ).length
   const shared = info.owners.filter((o) => o.stages.length > 1).length
   const count = scope.conflicts.length
   const warnings = [
+    paused && paused + (paused === 1 ? ' agent queue paused' : ' agent queues paused'),
     count && count + (count === 1 ? ' overlap' : ' overlaps'),
     busyOwners && busyOwners + ' busy',
     waiting && waiting + ' waiting',

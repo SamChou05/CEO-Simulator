@@ -22,6 +22,7 @@ export const team = (p, includeIds = false) =>
       name: w.name,
       role: w.role,
       lead: w.lead,
+      ...(w.queuePaused && { queuePaused: true }),
       checkout: locationOf(p, w),
       assignments: p.tasks
         .filter((t) => t.worker === w.id && !terminal(t))

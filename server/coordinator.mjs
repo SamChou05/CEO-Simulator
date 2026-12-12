@@ -558,7 +558,14 @@ export class Coordinator {
   pump(p) {
     if (p.paused) return
     for (const w of p.workers) {
-      if (w.archived || this.archiving.has(w) || open(p, w.id) || this.checks.busy(checkout(p, w))) continue
+      if (
+        w.queuePaused ||
+        w.archived ||
+        this.archiving.has(w) ||
+        open(p, w.id) ||
+        this.checks.busy(checkout(p, w))
+      )
+        continue
       const m = nextDelivery(p, w.id, { steerOnly: !!w.run })
       if (w.run) {
         // A reply resumes its own assignment. Never steer it into another
@@ -693,11 +700,12 @@ export class Coordinator {
     try {
       const proof = t?.codeDeps?.length && (await verifyHandoff(p, t, cwd))
       if (w.run !== r) return
-      if (proof?.reason || p.paused || !this.client.online || !this.client.signedIn)
+      if (proof?.reason || p.paused || w.queuePaused || !this.client.online || !this.client.signedIn)
         return this.deferStart(p, w, t, messages, proof?.reason)
       const fresh = !w.codex
       await this.bind(p, w)
       if (w.run !== r) return
+      if (p.paused || w.queuePaused) return this.deferStart(p, w, t, messages)
       const before = await this.observeCheckout(cwd)
       if (w.run !== r) return
       const checked = t?.requireCheck ? await this.checks.verify(p, t, cwd) : undefined
@@ -710,6 +718,7 @@ export class Coordinator {
       // Recheck before reserving messages, spending usage or submitting.
       if (
         p.paused ||
+        w.queuePaused ||
         !this.client.online ||
         !this.client.signedIn ||
         messages.some((item) => item.dismissed) ||
@@ -1857,6 +1866,24 @@ export class Coordinator {
         this.log(p, null, 'settings', text, undefined, undefined, { action: a.type, ...(root && { root }) })
         this.pump(p)
         return
+      }
+      case 'pauseWorker': {
+        const matches = p.workers.filter((w) => w.id === a.worker)
+        check(matches.length === 1, 'Choose one active agent by ID.')
+        const [w] = matches
+        check(!w.archived && !this.archiving.has(w), 'Restore the agent before changing its queue.')
+        check(typeof a.paused === 'boolean', 'Choose whether to pause this agent’s queue.')
+        const revision = w.queueRevision ?? 0
+        check(
+          a.expectedRevision === revision && Number.isSafeInteger(revision + 1),
+          'This agent’s queue changed. Review its current state before trying again.',
+        )
+        if (a.paused === !!w.queuePaused) return w.id
+        w.queuePaused = a.paused
+        w.queueRevision = revision + 1
+        this.log(p, w.id, 'settings', (a.paused ? 'Paused' : 'Resumed') + ' ' + w.name + '’s queue', w.id)
+        this.pump(p)
+        return w.id
       }
       case 'pause':
         p.paused = !!a.paused

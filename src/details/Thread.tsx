@@ -20,7 +20,9 @@ import {
   LoaderCircle,
   MessageSquare,
   Network,
+  Pause,
   Pencil,
+  Play,
   Plus,
   Quote,
   RefreshCw,
@@ -202,6 +204,7 @@ function queueWait(p: Project & { usage?: UsageSnapshot }, task: Task, snapshot?
   const hold = p.usage?.waits?.find((row) => row.worker === task.worker && row.task === task.id)
   if (hold) return { hint: hold.reason, label: 'Usage & limits', panel: { kind: 'usage' } }
   if (p.paused) return { hint: 'The project queue is paused.' }
+  if (byId(p, task.worker)?.queuePaused) return
   if (p.demo || !snapshot) return
   const hint = codexStatus(snapshot).queue
   if (hint) return { label: 'Connection settings', panel: { kind: 'settings', tab: 'account' }, hint }
@@ -230,6 +233,9 @@ export function Thread({ w }: { w: Worker }) {
   )
   const running = !!w.run || !!(p.demo && current && active(current))
   const offline = !running && !p.demo && snapshot ? codexStatus(snapshot).queue : undefined
+  const paused = w.queuePaused || p.paused
+  const queueHint =
+    !running && paused ? (w.queuePaused ? 'Agent queue paused.' : 'Project queue paused.') : offline
   const draft = useChatDraft(p.id, w.id, running, w.run?.turn)
   const { text, setText, temporary, queueNext, retry, changed } = draft
   const retryLabel = retry === 'steer' ? 'steering message' : retry === 'queue' ? 'queued task' : 'assignment'
@@ -374,6 +380,10 @@ export function Thread({ w }: { w: Worker }) {
     })
   }
   const compose = () => open({ kind: 'message', worker: w.id })
+  function changeQueue(paused: boolean) {
+    setMenu(false)
+    run('pauseWorker', { worker: w.id, paused, expectedRevision: w.queueRevision ?? 0 })
+  }
   return (
     <>
       <Head
@@ -412,6 +422,16 @@ export function Thread({ w }: { w: Worker }) {
                       <Send size={15} />
                       Send to a teammate
                     </button>
+                    {!w.queuePaused && (
+                      <button
+                        disabled={busy}
+                        title="Hold new assignments and incoming messages. Active work continues."
+                        onClick={() => changeQueue(true)}
+                      >
+                        <Pause size={15} />
+                        Pause agent queue
+                      </button>
+                    )}
                     {!p.demo && (
                       <button
                         onClick={() => {
@@ -473,6 +493,28 @@ export function Thread({ w }: { w: Worker }) {
         ))}
       </div>
       {find.bar}
+      {w.queuePaused && !w.archived && (
+        <div className="rd-strip rd-inline rd-tight" role="status">
+          <span className="rd-fill rd-stack rd-tight">
+            <strong>Agent queue paused</strong>
+            <span className="rd-muted">
+              {p.paused
+                ? 'The project queue is also paused.'
+                : running
+                  ? 'Active work continues. New tasks and messages wait.'
+                  : 'New tasks and incoming messages wait.'}
+            </span>
+          </span>
+          <button
+            className="rd-btn rd-mini"
+            disabled={busy}
+            onClick={() => changeQueue(false)}
+            aria-label="Resume agent queue"
+          >
+            <Play size={13} /> Resume
+          </button>
+        </div>
+      )}
       {confirmArchive && (
         <div className="rd-strip rd-inline">
           <span className="rd-fill">
@@ -530,7 +572,12 @@ export function Thread({ w }: { w: Worker }) {
             {!chat.length && !running && !current && !queued.length && !issue && !teammate && !w.archived && (
               <div className="rd-empty">
                 <Avatar skin={w.skin} size={52} />
-                {offline ? (
+                {paused ? (
+                  <>
+                    <h3>Queue an assignment</h3>
+                    <p className="rd-muted">You can add tasks now. They’ll wait until the queue resumes.</p>
+                  </>
+                ) : offline ? (
                   <>
                     <h3>Queue an assignment</h3>
                     <p className="rd-muted">
@@ -886,7 +933,7 @@ export function Thread({ w }: { w: Worker }) {
                         ? 'Steer ' + w.name + '…'
                         : queued.length
                           ? 'Add another assignment…'
-                          : offline
+                          : queueHint
                             ? 'Queue an assignment for ' + w.name + '…'
                             : 'Give ' + w.name + ' an assignment…'
               }
@@ -948,17 +995,17 @@ export function Thread({ w }: { w: Worker }) {
                       ? 'Queue next'
                       : running
                         ? 'Steer now'
-                        : offline
+                        : queueHint
                           ? 'Queue assignment'
                           : 'Send') + (modSend ? ' (⌘ / Ctrl + Enter)' : ' (Enter)')
                 }
                 aria-label="Send"
                 aria-description={
-                  offline && !queueNext && !retry ? 'Queue assignment. ' + offline : undefined
+                  queueHint && !queueNext && !retry ? 'Queue assignment. ' + queueHint : undefined
                 }
                 disabled={!text.trim() || busy || unavailable}
               >
-                {queueNext || offline ? <ListPlus size={18} /> : <ArrowUp size={18} />}
+                {queueNext || queueHint ? <ListPlus size={18} /> : <ArrowUp size={18} />}
               </button>
             </div>
           </form>

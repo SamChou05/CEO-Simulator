@@ -27,6 +27,7 @@ export function ThreadList({ workers, showBranch = true }: { workers: Worker[]; 
   return workers.map((w) => (
     <option value={w.id} key={w.id}>
       {w.name} · {w.role}
+      {w.queuePaused ? ' · Queue paused' : ''}
       {showBranch && w.branch ? ' · ' + w.branch : ''}
     </option>
   ))

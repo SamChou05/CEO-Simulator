@@ -76,6 +76,27 @@ function fixture(t) {
   return { p, c, task, cap, act, compare }
 }
 
+test('a trial increase keeps active slots but skips paused assignments and deliveries', async (t) => {
+  const { p, c, cap, task, act, compare } = fixture(t)
+  await cap(1)
+  await task('x', 'live')
+  await task('a', 'src')
+  c.post(p, { to: 'b', kind: 'message', text: 'Review' }, 'x')
+  for (const worker of ['x', 'a', 'b'])
+    await act('pauseWorker', { worker, paused: true, expectedRevision: 0 })
+  const rows = await compare([stage('x'), stage('a'), stage('b'), stage('c', 'src/api')], ['c'], { trial: 3 })
+  for (const row of rows.slice(0, 3)) assert.equal(row.reason, 'Agent queue paused')
+  const [view] = c.snapshot().projects
+  assert.deepEqual(
+    view.usage.workers.filter((w) => w.active).map((w) => w.worker),
+    ['x', 'c'],
+  )
+  assert.equal(p.workers[0].run.turn, 'turn-x')
+  assert.equal(p.messages[0].state, 'sent')
+  await act('pauseWorker', { worker: 'b', paused: false, expectedRevision: 1 })
+  assert.equal(p.workers[2].run.delivery, p.messages[0].id)
+})
+
 for (const trial of [undefined, 2, 3, 0])
   test('worker later in the roster has older work at trial cap ' + (trial ?? 'unchanged'), async (t) => {
     const { task, cap, compare } = fixture(t)

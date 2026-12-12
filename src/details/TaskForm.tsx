@@ -327,6 +327,11 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                   </span>
                 )}
               </label>
+              {assigned?.queuePaused && (
+                <span className="rd-muted" role="status">
+                  This assignment will wait until {assigned.name}’s queue resumes.
+                </span>
+              )}
               {!p.demo && !parent && (form.planOnly || (!t && assigned?.lead)) && (
                 <div className="rd-stack rd-tight">
                   <label className="rd-check">
