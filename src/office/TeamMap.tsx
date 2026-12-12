@@ -1,0 +1,342 @@
+import { useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import {
+  FolderGit2,
+  GitFork,
+  Layers3,
+  MessagesSquare,
+  Network,
+  PanelBottom,
+  Plus,
+  UserRoundPlus,
+} from 'lucide-react'
+import type { MissionScope } from '../missions/scope'
+import type { Project, Panel } from '../types'
+import { connections, connectionOrder, type Link, type Pair } from './connections'
+import { colors, icons, useTraffic } from './Routes'
+import { MapCard } from './MapCard'
+import { MapFiles } from './MapFiles'
+import { MapInspector } from './MapInspector'
+import { mapLayout, mapRoutes } from './mapLayout'
+import './team-map.css'
+
+type Props = {
+  p: Project
+  open: (panel: Panel) => void
+  scope?: MissionScope
+  starter?: ReactNode
+  motion: boolean
+}
+
+const layers = { All: Layers3, Work: GitFork, Messages: MessagesSquare, Files: FolderGit2 }
+type Layer = keyof typeof layers
+const labels = { delegation: 'Delegated', dependency: 'Blocks', handoff: 'Handoff', message: 'Message' }
+
+function label(link: Link) {
+  if (link.kind === 'dependency' && link.state.startsWith('Prerequisite cancelled')) return 'Cancelled'
+  if (link.waits?.some((edge) => edge.relation === 'Shared files')) return 'Shared files'
+  if (link.message?.kind === 'question') return 'Question'
+  return labels[link.kind]
+}
+
+type EdgesProps = Pick<Props, 'p' | 'motion'> & {
+  routes: ReturnType<typeof mapRoutes>
+  selected?: string
+  inspect: (key: string) => void
+}
+
+function Edges({ routes, selected, inspect, p, motion }: EdgesProps) {
+  const marker = useId()
+  const traffic = useTraffic(p, motion, routes)
+  return (
+    <>
+      <svg className="team-map-lines" width="100%" height="100%" aria-hidden>
+        <defs>
+          {Object.entries(colors).map(([kind, color]) => (
+            <marker
+              key={kind}
+              id={marker + kind}
+              viewBox="0 0 10 10"
+              refX="9"
+              refY="5"
+              markerWidth="5"
+              markerHeight="5"
+              orient="auto-start-reverse"
+            >
+              <path d="M0,0 L10,5 L0,10 Z" fill={color} />
+            </marker>
+          ))}
+        </defs>
+        {routes.map(({ key, links, route, badge }) => {
+          const [first] = links
+          const color = colors[first.kind]
+          const moving = motion && links.find((l) => traffic.has(l.key))
+          return (
+            <g key={key}>
+              <path
+                d={route.d}
+                fill="none"
+                stroke={color}
+                strokeWidth={selected === key ? 3 : 2}
+                strokeDasharray={
+                  first.kind === 'message' ? '5 5' : first.kind === 'dependency' ? '3 4' : undefined
+                }
+                markerEnd={'url(#' + marker + first.kind + ')'}
+              />
+              {badge && badge.x !== route.x && (
+                <line x1={badge.x} x2={route.x} y1={badge.y} y2={route.y} stroke={color} />
+              )}
+              <path d={route.d} className="team-map-hit" onClick={() => inspect(key)} />
+              {moving && (
+                <circle
+                  key={moving.key}
+                  className="office-traffic"
+                  r={5}
+                  fill={colors[moving.kind]}
+                  style={{
+                    offsetPath: 'path("' + route.d + '")',
+                    animationDirection: moving.a === first.a ? 'normal' : 'reverse',
+                  }}
+                />
+              )}
+            </g>
+          )
+        })}
+      </svg>
+      {routes.map(({ key, links, badge }) => {
+        if (!badge) return null
+        const [first] = links
+        const Icon = icons[first.kind]
+        const text = label(first)
+        const Extra = links.length === 2 && links[1].message ? icons[links[1].kind] : undefined
+        const receipt =
+          links.length === 1 && badge.half > 63 && first.receipt?.text && first.receipt.text.length <= 9
+            ? first.receipt.text
+            : undefined
+        const title = links.map((link) => [link.heading, link.state].join(' · ')).join('\n')
+        return (
+          <button
+            type="button"
+            className="team-map-link"
+            data-kind={first.kind}
+            data-receipt={receipt}
+            data-small={badge.half < 71}
+            key={key}
+            style={
+              {
+                left: badge.x,
+                top: badge.y,
+                maxWidth: badge.half * 2,
+                '--edge': colors[first.kind],
+              } as CSSProperties
+            }
+            aria-label={text + ' · ' + title}
+            aria-pressed={selected === key}
+            title={title}
+            onClick={() => inspect(key)}
+          >
+            {(badge.half !== 45 || text.length < 9) && <Icon size={14} aria-hidden />}
+            {badge.half > 20 && (
+              <>
+                <span>{text}</span>
+                {receipt && <b>{receipt}</b>}
+                {badge.half >= 63 && links.length > 1 && (
+                  <b>
+                    {Extra ? (
+                      <Extra size={13} color={colors[links[1].kind]} />
+                    ) : links.length > 100 ? (
+                      '99+'
+                    ) : (
+                      '+' + (links.length - 1)
+                    )}
+                  </b>
+                )}
+              </>
+            )}
+          </button>
+        )
+      })}
+    </>
+  )
+}
+
+const touches = (pair: Pair, id: string) => pair.links[0].a === id || pair.links[0].b === id
+
+export function TeamMap({ p, open, scope, starter, motion }: Props) {
+  const [layer, setLayer] = useState<Layer>('All')
+  const [selection, select] = useState<{ worker?: string; pair?: string }>({})
+  const [expanded, expand] = useState(false)
+  const viewport = useRef<HTMLDivElement>(null)
+  const activeNode = useRef<HTMLDivElement>(null)
+  const [size, resize] = useState({ width: 0, height: 0 })
+  const files = layer === 'Files'
+  const pairs = useMemo(
+    () =>
+      connections(
+        p,
+        layer === 'Work' ? ['message', 'handoff'] : layer === 'Messages' ? ['dependency', 'delegation'] : [],
+        scope,
+      ).sort((a, b) => connectionOrder(a.links[0], b.links[0])),
+    [p, layer, scope],
+  )
+  const workers = p.workers
+    .filter(
+      (w) =>
+        !w.archived && (!scope || scope.participants.has(w.id) || pairs.some((pair) => touches(pair, w.id))),
+    )
+    .sort((a, b) => Number(!!b.lead) - Number(!!a.lead))
+  const worker = workers.find((w) => w.id === selection.worker)
+  const pair = pairs.find((item) => item.key === selection.pair)
+  const visible = worker ? pairs.filter((item) => touches(item, worker.id)) : pair ? [pair] : pairs
+  const layout = mapLayout(
+    workers.map((w) => w.id),
+    size,
+  )
+  const routes = mapRoutes(visible, layout)
+
+  useLayoutEffect(() => {
+    const root = viewport.current
+    if (!root) return
+    const sync = () => resize({ width: root.clientWidth, height: root.clientHeight })
+    sync()
+    const observer = new ResizeObserver(sync)
+    observer.observe(root)
+    return () => observer.disconnect()
+  }, [files, !!starter, !!workers.length])
+
+  useLayoutEffect(() => {
+    if (!files && worker) activeNode.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [worker?.id, files, size.height, size.width])
+
+  function focus(id?: string) {
+    select({ worker: id })
+    expand(!!id)
+  }
+  function inspect(key: string) {
+    select({ pair: key })
+    expand(true)
+  }
+  function change(next: Layer) {
+    setLayer(next)
+    if (selection.pair) focus()
+  }
+
+  if (starter || !workers.length)
+    return (
+      <section className="team-map" aria-label="Team map">
+        {starter ? (
+          <div className="first-office">{starter}</div>
+        ) : (
+          <div className="empty-office">
+            <UserRoundPlus size={32} />
+            <h2>{scope ? 'No active agents in this mission' : 'Start with one agent'}</h2>
+            {!scope && (
+              <button className="btn primary" onClick={() => open({ kind: 'worker' })}>
+                <Plus size={16} /> Add agent
+              </button>
+            )}
+          </div>
+        )}
+      </section>
+    )
+
+  return (
+    <section
+      className="team-map"
+      aria-label="Team map"
+      data-expanded={expanded}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && !e.defaultPrevented) focus()
+      }}
+    >
+      <div className="team-map-board">
+        <div className="team-map-top">
+          <h2>
+            <Network size={17} />
+            Team map
+            <small>
+              {workers.length} {workers.length === 1 ? 'agent' : 'agents'}
+            </small>
+          </h2>
+          <div className="team-map-tabs" role="group" aria-label="Map layers">
+            {(Object.keys(layers) as Layer[]).map((name) => {
+              const Icon = layers[name]
+              return (
+                <button key={name} type="button" aria-pressed={layer === name} onClick={() => change(name)}>
+                  <Icon size={14} aria-hidden />
+                  {name}
+                </button>
+              )
+            })}
+          </div>
+          <button
+            type="button"
+            className="team-map-more"
+            title="Show connections"
+            aria-label="Show connections"
+            aria-expanded={expanded}
+            onClick={() => expand(!expanded)}
+          >
+            <PanelBottom size={17} />
+          </button>
+        </div>
+        {files ? (
+          <MapFiles p={p} workers={workers} selected={worker?.id} focus={focus} open={open} scope={scope} />
+        ) : (
+          <div className="team-map-viewport" ref={viewport}>
+            <div
+              className="team-map-stage"
+              style={{ width: layout.width, height: layout.height }}
+              onClick={(e) => {
+                if (e.currentTarget === e.target) focus()
+              }}
+            >
+              <Edges routes={routes} selected={pair?.key} inspect={inspect} p={p} motion={motion} />
+              {layout.nodes.map(({ id, x, y }, index) => {
+                const w = workers[index]
+                const active = worker === w || (!!pair && touches(pair, id))
+                const dim = !!(worker || pair) && !active && !visible.some((item) => touches(item, id))
+                return (
+                  <div
+                    key={id}
+                    ref={worker === w ? activeNode : undefined}
+                    className="team-map-node"
+                    data-dim={dim}
+                    style={{
+                      left: x - layout.w / 2,
+                      top: y - layout.h / 2,
+                      width: layout.w,
+                      height: layout.h,
+                    }}
+                  >
+                    <MapCard
+                      p={p}
+                      w={w}
+                      scope={scope}
+                      compact={layout.compact}
+                      selected={active}
+                      open={open}
+                      onSelect={() => focus(worker === w ? undefined : id)}
+                    />
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+      <div className="team-map-inspector">
+        <MapInspector
+          p={p}
+          workers={workers}
+          pairs={visible}
+          worker={worker}
+          pair={pair}
+          open={open}
+          focus={focus}
+          inspect={inspect}
+          scope={scope}
+        />
+      </div>
+    </section>
+  )
+}

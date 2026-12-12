@@ -1,0 +1,280 @@
+import { useRef, type CSSProperties } from 'react'
+import {
+  ArrowUpRight,
+  ChevronRight,
+  CircleAlert,
+  Clock3,
+  FolderGit2,
+  MessageSquare,
+  Network,
+  Plus,
+  Send,
+  Waypoints,
+  X,
+} from 'lucide-react'
+import { Avatar } from '../Avatar'
+import { gateAction, workGate } from '../attention/workGate.mjs'
+import { workerWait } from '../attention/workerWait'
+import { missionWork, type MissionScope } from '../missions/scope'
+import { currentTask, priorityIssue, statuses } from '../model'
+import type { Panel, Project, Worker } from '../types'
+import type { Link, Pair } from './connections'
+import { checkoutGroup } from './MapCard'
+import { reportedTurn } from './observations'
+import { colors, icons } from './Routes'
+import './map-inspector.css'
+
+type Props = {
+  p: Project
+  workers: Worker[]
+  pairs: Pair[]
+  worker?: Worker
+  pair?: Pair
+  open: (panel: Panel) => void
+  focus: (id?: string) => void
+  inspect: (key: string) => void
+  scope?: MissionScope
+}
+
+type Row = { link: Link; more?: number; sameRequest?: string; visit: () => void }
+
+function ConnectionRow({ link, more = 0, sameRequest, visit }: Row) {
+  const Icon = icons[link.kind]
+  const receipt = link.receipt?.state
+  const alert =
+    link.priority === 0 || link.priority === 1 || receipt === 'failed' || !!link.message?.deliveryHold
+  const waiting = link.kind === 'dependency' || link.waits?.some((edge) => edge.relation === 'Shared files')
+  return (
+    <button
+      type="button"
+      className="mi-row"
+      data-kind={link.kind}
+      data-receipt={receipt}
+      data-attention={alert && !sameRequest ? 'action' : waiting ? 'wait' : undefined}
+      style={{ '--mi-color': colors[link.kind] } as CSSProperties}
+      title={sameRequest && 'Same request as “' + sameRequest + '”'}
+      onClick={visit}
+    >
+      <span className="mi-symbol">
+        <Icon size={15} aria-hidden />
+      </span>
+      <span className="mi-copy">
+        <strong>{link.heading}</strong>
+        <span className="mi-state">
+          {sameRequest ? 'Same request · ' : alert && <CircleAlert size={12} aria-hidden />}
+          {link.kind === 'delegation' && 'Delegation · '}
+          {link.state}
+          {receipt === 'reply' && ' · Reply pending'}
+        </span>
+        <span className="mi-snippet">{link.detail}</span>
+      </span>
+      <span className="mi-end">
+        <ChevronRight size={14} aria-hidden />
+        {more > 0 && (
+          <span className="mi-count" aria-label={more + ' more links'}>
+            +{more}
+          </span>
+        )}
+      </span>
+    </button>
+  )
+}
+
+function ConnectionRows({ pair, pairs, open, inspect }: Pick<Props, 'pair' | 'pairs' | 'open' | 'inspect'>) {
+  // Multiple work links can point to one approval. Keep each route clickable
+  // but highlight the decision once. Equal titles need not be the same issue.
+  const seen = new Map<string, string>()
+  const rows: (Link | Pair)[] = pair?.links ?? pairs
+  return rows.map((item) => {
+    const link = 'links' in item ? item.links[0] : item
+    const { kind, id } = link.target
+    const request = id && (kind === 'issue' || kind === 'usage') ? kind + ':' + id : undefined
+    const same = request && seen.get(request)
+    if (request && !same) seen.set(request, link.heading)
+    return (
+      <ConnectionRow
+        key={item.key}
+        link={link}
+        sameRequest={same}
+        more={'links' in item ? item.links.length - 1 : 0}
+        visit={() => (pair ? open(link.target) : inspect(item.key))}
+      />
+    )
+  })
+}
+
+function CurrentWork({ p, worker, scope, open }: Pick<Props, 'p' | 'scope' | 'open'> & { worker: Worker }) {
+  const task = currentTask(p, worker)
+  const work = scope && missionWork(scope, worker, task)
+  const gate = workGate(p, task)
+  const wait = workerWait(p, task, gate)
+  const review = gate && gateAction(p, gate)
+  const issue = !gate && priorityIssue(p.issues.filter((i) => i.worker === worker.id))
+  const cause = wait ?? (review && { target: review.panel, text: review.label + ' · ' + review.hint })
+  const queue = p.paused ? ' · Project paused' : worker.queuePaused ? ' · Queue paused' : ''
+  return (
+    <div className="mi-work">
+      <div className="mi-person">
+        <Avatar skin={worker.skin} size={36} />
+        <span className="mi-copy">
+          <strong title={worker.name} dir="auto">
+            {worker.name}
+          </strong>
+          <span title={worker.role}>{worker.role}</span>
+        </span>
+      </div>
+      <div className="mi-actions">
+        <button type="button" className="mi-thread" onClick={() => open({ kind: 'thread', id: worker.id })}>
+          <MessageSquare size={14} aria-hidden /> Open thread
+        </button>
+        <button
+          type="button"
+          title={'Message ' + worker.name}
+          onClick={() => open({ kind: 'message', source: worker.id })}
+        >
+          <Send size={14} aria-hidden /> Message
+        </button>
+      </div>
+      {task ? (
+        <button type="button" className="mi-task" onClick={() => open({ kind: 'task', id: task.id })}>
+          <span className="mi-copy">
+            <span className="mi-state">
+              {work === 'other' ? 'Outside mission · ' : work === 'input' ? 'Prerequisite · ' : ''}
+              {p.activityStale ? 'Reconnecting' : statuses[task.status]}
+              {queue}
+            </span>
+            <strong>{task.title}</strong>
+          </span>
+          <ChevronRight size={14} aria-hidden />
+        </button>
+      ) : worker.run ? (
+        <span>
+          {work === 'other' && 'Outside mission · '}
+          {reportedTurn(p, worker).phase}
+        </span>
+      ) : (
+        <button type="button" className="mi-task" onClick={() => open({ kind: 'task', worker: worker.id })}>
+          <Plus size={15} aria-hidden /> Assign task
+          {queue}
+        </button>
+      )}
+      {cause ? (
+        <button type="button" className="mi-wait" onClick={() => open(cause.target)}>
+          {review ? <CircleAlert size={15} aria-hidden /> : <Clock3 size={15} aria-hidden />}
+          <span>{cause.text}</span>
+          <ChevronRight size={14} aria-hidden />
+        </button>
+      ) : issue ? (
+        <button type="button" className="mi-wait" onClick={() => open({ kind: 'issue', id: issue.id })}>
+          <CircleAlert size={15} aria-hidden />
+          <span>
+            {issue.task && issue.task !== task?.id && 'Other task · '}
+            {issue.title}
+          </span>
+          <ChevronRight size={14} aria-hidden />
+        </button>
+      ) : null}
+    </div>
+  )
+}
+
+export function MapInspector({ p, workers, pairs, worker, pair, open, focus, inspect, scope }: Props) {
+  const heading = useRef<HTMLHeadingElement>(null)
+  // Keep keyboard focus inside the inspector when its triggering row disappears.
+  function select(id?: string) {
+    heading.current?.focus({ preventScroll: true })
+    focus(id)
+  }
+  const first = pair?.links[0]
+  const peers = worker
+    ? checkoutGroup(p, worker).filter((w) => w.id !== worker.id)
+    : first
+      ? p.workers.filter((w) => w.id === first.a || w.id === first.b)
+      : []
+  const count = pair?.links.length ?? pairs.length
+  const branch = worker?.cwd && worker.cwd !== p.cwd ? worker.branch : p.branch
+  const title = worker ? 'Agent' : pair ? 'Connection details' : 'Connections'
+  return (
+    <aside className="map-inspector" aria-label="Map inspector">
+      <div className="mi-head">
+        <Waypoints size={16} aria-hidden />
+        <h3 ref={heading} tabIndex={-1}>
+          {title}
+        </h3>
+        {!worker && <span className="mi-count">{count}</span>}
+        {(worker || pair) && (
+          <button type="button" className="mi-clear" aria-label="Clear selection" onClick={() => select()}>
+            <X size={14} aria-hidden /> Clear
+          </button>
+        )}
+      </div>
+      <div className="mi-scroll" key={JSON.stringify([p.id, worker?.id, pair?.key])}>
+        {worker && <CurrentWork p={p} worker={worker} scope={scope} open={open} />}
+        {(worker || pair) && (
+          <div className="mi-peers" data-pair={!!pair || undefined}>
+            {worker && (
+              <div className="mi-checkout">
+                <FolderGit2 size={14} aria-hidden />
+                <span title={worker.cwd || p.cwd}>{branch || 'No branch'}</span>
+                {peers.length ? 'Shared checkout' : 'Checkout'}
+              </div>
+            )}
+            {peers.map((peer) => {
+              const visible = workers.some((w) => w.id === peer.id)
+              const label = visible
+                ? (worker ? 'Focus checkout peer ' : 'Focus participant ') + peer.name
+                : 'Open thread for ' + peer.name
+              return (
+                <span key={peer.id} className="mi-peer">
+                  <button
+                    type="button"
+                    aria-label={label}
+                    title={label}
+                    onClick={() => (visible ? select(peer.id) : open({ kind: 'thread', id: peer.id }))}
+                  >
+                    <Avatar skin={peer.skin} size={20} />
+                    <span>{peer.name}</span>
+                    {!visible && <ArrowUpRight size={12} aria-hidden />}
+                  </button>
+                  {pair && (
+                    <button
+                      type="button"
+                      aria-label={'Message ' + peer.name}
+                      title={'Message ' + peer.name}
+                      onClick={() => open({ kind: 'message', source: peer.id })}
+                    >
+                      <Send size={14} aria-hidden />
+                    </button>
+                  )}
+                </span>
+              )
+            })}
+          </div>
+        )}
+        {worker && (
+          <h4>
+            Connections <span className="mi-count">{count}</span>
+          </h4>
+        )}
+        <div className="mi-list" data-detail={!!pair || undefined}>
+          <ConnectionRows
+            pair={pair}
+            pairs={pairs}
+            open={open}
+            inspect={(key) => {
+              heading.current?.focus({ preventScroll: true })
+              inspect(key)
+            }}
+          />
+        </div>
+        {!count && (
+          <div className="mi-empty">
+            <Network size={21} aria-hidden />
+            <strong>No visible connections</strong>
+            {!worker && <span>Select an agent to inspect its work and checkout.</span>}
+          </div>
+        )}
+      </div>
+    </aside>
+  )
+}

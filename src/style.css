@@ -1130,9 +1130,22 @@ time {
   align-items: center;
   justify-content: center;
 }
-.nav-shade,
-.feed-shade {
+.nav-shade {
   display: none;
+}
+.feed-shade {
+  position: absolute;
+  z-index: 11;
+  align-items: stretch;
+  justify-content: flex-end;
+}
+.feed-shade .feed {
+  width: min(330px, 90%);
+}
+.feed-shade > .icon-btn {
+  margin-top: 8px;
+  background: var(--surface);
+  border-radius: 7px 0 0 7px;
 }
 .modal {
   display: flex;
@@ -1263,21 +1276,6 @@ time {
   .side-bottom .connection {
     height: 40px;
     margin-top: 8px;
-  }
-}
-@media (max-width: 1239px) {
-  .feed {
-    position: absolute;
-    right: 0;
-    top: 0;
-    bottom: 0;
-    z-index: 12;
-    width: min(330px, 90%);
-  }
-  .feed-shade {
-    display: block;
-    position: absolute;
-    z-index: 11;
   }
 }
 @media (max-width: 1009px) {

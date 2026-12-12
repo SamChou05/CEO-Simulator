@@ -1,0 +1,285 @@
+.map-inspector {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  background: var(--surface);
+  color: var(--ink);
+  border-inline-start: 1px solid var(--line);
+  font-size: 12px;
+  line-height: 1.45;
+  text-align: left;
+  overflow-wrap: anywhere;
+  container: map-inspector / inline-size;
+  --mi-warning: light-dark(#935013, #ffc780);
+}
+.map-inspector button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  text-align: start;
+  border-radius: 8px;
+  min-width: 0;
+}
+.map-inspector button:hover {
+  background: var(--hover);
+}
+.map-inspector button:focus-visible {
+  outline-offset: -2px;
+}
+.mi-head,
+.mi-checkout,
+.mi-person,
+.map-inspector h4 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.mi-head {
+  flex: none;
+  min-height: var(--mi-head-height, 57px);
+  padding: 4px 12px 4px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.mi-head > svg {
+  color: var(--active);
+}
+.mi-head h3 {
+  font-size: 14px;
+  outline: none;
+}
+.mi-count {
+  display: inline-block;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 18px;
+  padding: 0 5px;
+  min-width: 19px;
+  border-radius: 6px;
+  color: var(--secondary);
+  background: var(--panel);
+}
+.mi-clear {
+  flex: none;
+  color: var(--secondary);
+  margin-left: auto;
+  padding: 6px;
+}
+.mi-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--mi-padding, 12px) 12px;
+}
+.mi-list,
+.mi-work,
+.mi-copy,
+.mi-end {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.mi-copy {
+  min-width: 0;
+  flex: 1;
+  color: var(--secondary);
+  gap: 2px;
+}
+.mi-copy strong {
+  color: var(--ink);
+  font-size: 13px;
+}
+.map-inspector .mi-row {
+  --mi-ink: color-mix(in srgb, var(--mi-color) 60%, var(--ink));
+  align-items: flex-start;
+  gap: 9px;
+  padding: 10px 7px;
+}
+.mi-symbol {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--mi-color) 13%, var(--surface));
+  color: var(--mi-ink);
+}
+.mi-state {
+  color: var(--mi-ink, var(--active));
+  font-weight: 570;
+  font-size: 11.5px;
+}
+.mi-state svg {
+  vertical-align: -2px;
+  margin-inline-end: 4px;
+}
+.mi-end {
+  color: var(--muted);
+  align-items: center;
+  padding-top: 3px;
+  gap: 9px;
+}
+.mi-snippet,
+.mi-copy strong,
+.mi-wait span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.mi-snippet {
+  margin-top: 2px;
+  -webkit-line-clamp: 2;
+}
+.mi-list[data-detail] .mi-snippet,
+.mi-wait span {
+  -webkit-line-clamp: 5;
+}
+.mi-row[data-receipt='acted'] .mi-state {
+  color: light-dark(#17735f, #86dbc7);
+}
+.mi-row[data-attention] .mi-state {
+  color: var(--mi-warning);
+}
+.mi-row[data-attention='action'],
+.map-inspector .mi-wait {
+  background: light-dark(#fff8e9, #392b22);
+  color: var(--mi-warning);
+}
+.map-inspector :is(.mi-wait, .mi-row[data-attention='action']):hover {
+  background: light-dark(#fff0d1, #4c3626);
+}
+.mi-work {
+  gap: 8px;
+}
+.mi-person {
+  padding: 0 2px 2px;
+}
+.mi-person strong {
+  font-size: 14px;
+}
+.mi-actions {
+  display: flex;
+  gap: 6px;
+}
+.mi-actions button {
+  flex: 1;
+  justify-content: center;
+  padding: 6px 2px;
+  border: 1px solid var(--line);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.mi-actions .mi-thread {
+  flex: 1.15;
+  background: var(--tint);
+  border-color: transparent;
+  color: var(--active);
+}
+.mi-actions .mi-thread:hover {
+  background: var(--primary);
+  color: white;
+}
+.mi-task,
+.mi-wait {
+  padding: 10px 11px;
+}
+.mi-task {
+  background: var(--subtle);
+}
+.mi-wait span {
+  flex: 1;
+  min-width: 0;
+}
+.mi-peers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 0 2px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.mi-work + .mi-peers {
+  padding-top: 12px;
+}
+.mi-checkout {
+  width: 100%;
+  font-size: 11.5px;
+  color: var(--secondary);
+}
+.mi-checkout span,
+.mi-person .mi-copy > *,
+.mi-peers button span {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.mi-checkout span {
+  color: var(--text);
+  flex: 1;
+}
+.mi-peer {
+  display: flex;
+  border-radius: 8px;
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid var(--line);
+}
+.mi-peers[data-pair] .mi-peer {
+  flex: 1;
+}
+.mi-peer button:first-child {
+  flex: 1;
+  padding: 3px 8px 3px 5px;
+}
+.mi-peer button + button {
+  flex: none;
+  padding: 7px;
+  color: var(--active);
+  border-inline-start: 1px solid var(--line);
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+}
+.mi-peers + .mi-list,
+.map-inspector h4 {
+  margin: 11px 0 0;
+}
+.map-inspector h4 {
+  padding: 0 4px 4px;
+  font-size: 13px;
+}
+.mi-empty {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 5px;
+  padding: 32px 14px;
+  color: var(--secondary);
+}
+.mi-empty strong {
+  color: var(--text);
+}
+@container (width < 895px) {
+  .team-map .map-inspector {
+    border-inline-start: 0;
+    --mi-head-height: 39px;
+    --mi-padding: 8px;
+  }
+}
+@container map-inspector (width < 278px) {
+  .mi-head > svg {
+    display: none;
+  }
+  .mi-head {
+    padding-inline: 9px;
+    gap: 6px;
+  }
+  .mi-peer button:first-child {
+    padding-inline: 4px;
+    gap: 4px;
+  }
+}

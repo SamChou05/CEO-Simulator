@@ -98,6 +98,27 @@ async function team() {
   assert.equal(created.tasks.length, 0)
 }
 
+async function teamMap() {
+  const map = page.getByRole('region', { name: 'Team map', exact: true })
+  const office = button('Office', page)
+  assert.equal(await office.getAttribute('aria-pressed'), 'true')
+  await button('Map', page).click()
+  await map.waitFor()
+  await page.reload()
+  await map.waitFor()
+  assert.equal(await button('Map', page).getAttribute('aria-pressed'), 'true')
+  await button('Open Finn conversation', map).press('Enter')
+  await page.getByRole('dialog', { name: 'Thread with Finn', exact: true }).waitFor()
+  await press('Close')
+  await map.waitFor()
+  await button('List', page).click()
+  await page.locator('.thread-item').filter({ hasText: 'Finn' }).waitFor()
+  assert.equal(await map.count(), 0)
+  await office.click()
+  await button('Agent activity', page).waitFor()
+  assert.equal(await office.getAttribute('aria-pressed'), 'true')
+}
+
 async function usage() {
   const limits = { concurrent: 1, turns: 7, peer: 2 }
   await tool('Usage')
@@ -287,6 +308,7 @@ try {
   await start()
   await attention()
   await team()
+  await teamMap()
   await usage()
   await mission()
   await files()
@@ -295,7 +317,7 @@ try {
   await workspaceLimit()
   assert.deepEqual(errors, [])
   console.log(
-    'Passed attention, team preview, limits, mission dependencies, source drafts, unavailable assignees, local preview, offline GitHub, shell replay and reviewed actions.',
+    'Passed attention, team preview, map navigation and reload, limits, mission dependencies, source drafts, unavailable assignees, local preview, offline GitHub, shell replay and reviewed actions.',
   )
 } catch (error) {
   if (relay.log) console.error(relay.log)

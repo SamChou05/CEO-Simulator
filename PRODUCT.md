@@ -2,7 +2,11 @@
 
 **A solo developer should be able to leave several threads working, come back, and make one informed decision that moves the project forward.**
 
-Relay takes inspiration from T3 Code’s [project settings](https://github.com/pingdotgg/t3code/blob/main/docs/user/project-settings.md), [thread sidebar](https://github.com/pingdotgg/t3code/blob/main/docs/user/thread-sidebar.md) and [keyboard shortcuts](https://github.com/pingdotgg/t3code/blob/main/docs/user/keybindings.md), and from the visual workers in [Pixel Agents](https://github.com/pixel-agents-hq/pixel-agents). The office shows who owns the work. The list, quick search and inbox help a developer act across projects without reading every conversation.
+Relay takes inspiration from T3 Code’s [project settings](https://github.com/pingdotgg/t3code/blob/main/docs/user/project-settings.md), [thread sidebar](https://github.com/pingdotgg/t3code/blob/main/docs/user/thread-sidebar.md) and [keyboard shortcuts](https://github.com/pingdotgg/t3code/blob/main/docs/user/keybindings.md), and from the visual workers in [Pixel Agents](https://github.com/pixel-agents-hq/pixel-agents). The office shows who owns the work. The team map shows how workers depend on each other, what they exchanged and who can see the same files. The list, quick search and inbox help a developer act across projects without reading every conversation.
+
+## What gets priority
+
+Start with a developer returning to several active threads. Can they identify who owns each part, follow a handoff to its receipt, see whose files overlap and resolve the decision holding up the most work? A change earns priority when it makes one of those steps clearer or faster. A failure that loses work, misreports an exchange or sends instructions to the wrong worker takes precedence.
 
 ## One feature across four threads
 

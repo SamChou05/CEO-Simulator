@@ -312,6 +312,7 @@ function Appearance({ ui, canHideDemo }: { ui: WorkspacePrefs; canHideDemo: bool
         <select value={prefs.start} onChange={(e) => update({ start: e.target.value as typeof prefs.start })}>
           <option value="last">Last project view</option>
           <option value="office">Office</option>
+          <option value="map">Map</option>
           <option value="list">Agent list</option>
           <option value="overview">Overview</option>
           <option value="inbox">Inbox</option>
