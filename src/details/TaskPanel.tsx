@@ -4,7 +4,6 @@ import {
   Check,
   ChevronRight,
   CircleAlert,
-  CircleHelp,
   ClipboardList,
   Clock3,
   GitBranch,
@@ -19,7 +18,7 @@ import { PolicyReceipt, policyDraft } from './LeadPolicy'
 import { DecisionRequirements } from '../decision-gates'
 import { OpenWorker, ThreadList, Checkout } from './AgentRows'
 import { RecoveryOption } from './RecoveryOption'
-import { holdsQuestion, liveStop } from './StopReview'
+import { liveStop } from './StopReview'
 import { LinkedChecks } from '../preview/LinkedChecks'
 import { ResultLinks } from './ResultLinks'
 import { AttemptHistory } from '../TaskEvidence'
@@ -33,6 +32,7 @@ import { by as byId, label as name } from '../model'
 import { gateAction, workGate } from '../attention/workGate.mjs'
 import { usePanel } from './context'
 import { Rich, Head, Block, Missing } from './Panel'
+import { TaskPath } from './TaskPath'
 import { TaskForm } from './TaskForm'
 import { moveRequest } from './moveRequest'
 import { active, done, Status, TaskRow, Delegation, resumeTarget } from './TaskRows'
@@ -154,13 +154,6 @@ export function TaskPanel() {
       ? gate.issue.kind === 'check' || gate.issue.kind === 'decision change' || !!gate.issue.proposalId
       : p.tasks.some((child) => child.parent === t.id && child.id === gate.issue.task))
   const action = !shared && gate && !inline && gateAction(p, gate)
-  // The exchange review and the original question have different targets.
-  // Keep the recipient and individual message visible while delivery is held.
-  const peers = p.messages.filter(
-    (m) =>
-      m.task === t.id && m.from === t.worker && m.kind === 'question' && m.state !== 'acted' && !m.dismissed,
-  )
-  const deps = p.tasks.filter((v) => t.deps.includes(v.id) && v.parent !== t.id)
   const checking = t.checkRuns?.at(-1)?.status === 'running'
   const owner = byId(p, t.worker)
   const turn = owner?.run
@@ -367,32 +360,7 @@ export function TaskPanel() {
           </div>
         )}
         <Delegation task={t} />
-        {!!deps.length && (
-          <div className="rd-stack rd-tight">
-            <span className="rd-name">Prerequisites</span>
-            {deps.map((v) => (
-              <TaskRow
-                task={v}
-                key={v.id}
-                person
-                dependency={t.codeDeps?.includes(v.id) ? 'Requires code' : 'Result only'}
-              />
-            ))}
-          </div>
-        )}
-        {!done(t) &&
-          peers.map((m) => (
-            <button className="rd-row" key={m.id} onClick={() => open({ kind: 'message', id: m.id })}>
-              <CircleHelp size={15} />
-              <span className="rd-fill">
-                {p.issues.some((issue) => holdsQuestion(p, issue, m))
-                  ? 'Question on hold for'
-                  : 'Waiting for'}{' '}
-                {name(p, m.to)}
-              </span>
-              <ChevronRight size={14} />
-            </button>
-          ))}
+        <TaskPath task={t} highlighted={action ? gate?.issue.id : undefined} />
         {t.result && (
           <div className="rd-box">
             <span className="rd-name">Result</span>

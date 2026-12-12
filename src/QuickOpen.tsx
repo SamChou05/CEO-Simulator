@@ -1,14 +1,16 @@
-import { useState, useRef, useLayoutEffect, useDeferredValue } from 'react'
+import { useState, useRef, useLayoutEffect, useDeferredValue, useMemo } from 'react'
 import {
   Activity,
   ArrowRight,
   BookOpenText,
+  CalendarClock,
   CheckSquare2,
   Folder,
   Inbox,
   MessageSquare,
   Search,
   SlidersHorizontal,
+  Workflow,
   Zap,
   MessagesSquare,
   Pin,
@@ -17,6 +19,8 @@ import {
 } from 'lucide-react'
 import { toolIcons } from './ProjectTools'
 import { Avatar } from './Avatar'
+import { quickMissions } from './quickMissions'
+import { uniqueById } from './missions/missionChoices'
 import { messageLinks, messageCaption, messageSearch } from './messageExchange'
 import { deliveryLabel } from './messageDelivery'
 import { isPermission } from './attention/signals.mjs'
@@ -36,7 +40,8 @@ import {
 import './quick-search.css'
 import './message-exchange.css'
 
-const filters = ['All', 'Agents', 'Tasks', 'Messages', 'Projects', 'Commands'] as const
+const resultLimit = 75
+const filters = ['All', 'Agents', 'Tasks', 'Missions', 'Messages', 'Projects', 'Commands'] as const
 type Result = {
   key: string
   title: string
@@ -52,6 +57,10 @@ type Result = {
   pin?: boolean
   request?: 'Open' | 'Resolved' | 'Expired'
   permission?: boolean
+  state?: string
+  goalTitle?: string
+  timestamp?: string
+  priority?: number
 }
 type Props = {
   openSavedView: (view: SavedView) => void
@@ -75,19 +84,49 @@ function search(
   const q = query.trim().toLowerCase()
   const terms = q.split(/\s+/)
   const rows: (Result & { score: number })[] = []
+  const missions: typeof rows = []
+  const relevance = (title: string) =>
+    !q ? 0 : title === q ? 20 : title.startsWith(q) ? 15 : title.includes(q) ? 10 : 0
   function collect(result: Result, project?: string) {
     if (section !== 'All' && section !== result.group) return
     const title = result.title.toLowerCase()
-    const corpus = (title + ' ' + result.detail + ' ' + (result.source || '')).toLowerCase()
+    const detail = result.group === 'Missions' ? '' : result.detail
+    const corpus = (title + ' ' + detail + ' ' + (result.source || '')).toLowerCase()
     const direct = terms.every((word) => corpus.includes(word))
     const goal = !direct && result.worker ? matchWorkerGoal(result.worker, terms, corpus) : undefined
     if (!direct && !goal) return
     const score =
-      (q ? (title === q ? 20 : title.startsWith(q) ? 15 : title.includes(q) ? 10 : 0) : 0) +
+      Math.max(relevance(title), result.goalTitle ? relevance(result.goalTitle.toLowerCase()) : 0) +
       (result.pin ? 2 : 0)
     const key = JSON.stringify([project, result.group, result.key])
-    rows.push({ ...result, key, score, goal })
+    if (result.group === 'Missions') missions.push({ ...result, key, score })
+    else rows.push({ ...result, key, score, goal })
   }
+
+  const byScore = (a: { score: number }, b: { score: number }) => b.score - a.score
+  if (section === 'Missions' || (section === 'All' && q)) {
+    const unique = uniqueById(projects)
+    const names = new Map<string, number>()
+    for (const p of unique) names.set(p.name, (names.get(p.name) ?? 0) + 1)
+    const now = Date.now()
+    for (const p of unique) {
+      const name = names.get(p.name)! > 1 ? p.name + ' · ' + p.id : p.name
+      for (const { panel, ...row } of quickMissions(p, terms, now, name)) {
+        collect(
+          {
+            ...row,
+            group: 'Missions',
+            icon: panel.tab ? CalendarClock : Workflow,
+            action: () => jump(p, panel),
+          },
+          p.id,
+        )
+      }
+    }
+    missions.sort((a, b) => byScore(a, b) || a.priority! - b.priority!)
+    if (section === 'Missions') return missions.slice(0, resultLimit + 1)
+  }
+
   const actions = commands
     .filter((k) => k !== 'palette')
     .map((id): Result => ({
@@ -240,7 +279,7 @@ function search(
     }
   }
   for (const result of actions.slice(5)) collect(result)
-  rows.sort((a, b) => b.score - a.score)
+  rows.sort(byScore)
   // Prioritize open matches within the Inbox slots before limiting results.
   // Keep other results in place and preserve relevance within each state.
   const requests = rows.filter((r) => r.request)
@@ -250,19 +289,43 @@ function search(
       Number(b.request === 'Open') - Number(a.request === 'Open'),
   )
   let next = 0
-  return rows.slice(0, 75).map((row) => (row.request ? requests[next++] : row))
+  const page = rows.slice(0, resultLimit).map((row) => (row.request ? requests[next++] : row))
+  // Add only a few run suggestions in All. Keep existing ties (especially
+  // proposal history and commands) and every previously visible open request.
+  for (const run of missions.slice(0, 5)) {
+    const at = page.findIndex((row) => row.request !== 'Open' && row.score < run.score)
+    page.splice(at < 0 ? page.length : at, 0, run)
+  }
+  let end = page.length - 1
+  while (page.length > resultLimit) {
+    if (page[end].request !== 'Open') page.splice(end, 1)
+    end--
+  }
+  return page
 }
 
 export function QuickOpen(props: Props) {
   const [query, setQuery] = useState('')
   const [section, select] = useState<string>('All')
-  const [selection, setSelection] = useState<string>()
+  const [selection, setSelection] = useState<Pick<Result, 'key' | 'group'>>()
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const value = useDeferredValue(query)
-  const results = search(props, value, section)
-  const index = results.findIndex((row) => row.key === selection)
-  const selected = Math.max(0, index)
+  const matches = useMemo(() => search(props, value, section), [props, value, section])
+  const results = matches.slice(0, resultLimit)
+  const index = results.findIndex((row) => row.key === selection?.key)
+  const stale =
+    value === query &&
+    !!selection &&
+    index < 0 &&
+    (selection.group === 'Missions' || results[0]?.group === 'Missions')
+  const selected = stale ? -1 : Math.max(0, index)
+  // Refreshes can reorder runs or replace a due revision. Pin even the
+  // initial mission selection and never let Enter open a different record.
+  const first = !selection && value === query && results[0]?.group === 'Missions' ? results[0].key : undefined
+  useLayoutEffect(() => {
+    if (first) setSelection({ key: first, group: 'Missions' })
+  }, [first])
   useLayoutEffect(() => {
     list.current?.children[selected]?.scrollIntoView({ block: 'nearest' })
   }, [selected, value, section])
@@ -277,8 +340,11 @@ export function QuickOpen(props: Props) {
         if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
           e.preventDefault()
           if (!results.length) return
-          const next = (selected + (e.key === 'ArrowDown' ? 1 : -1) + results.length) % results.length
-          setSelection(results[next].key)
+          const down = e.key === 'ArrowDown'
+          const from = stale && !down ? 0 : selected
+          const next = (from + (down ? 1 : -1) + results.length) % results.length
+          const { key, group } = results[next]
+          setSelection({ key, group })
         } else if (e.key === 'Enter') {
           e.preventDefault()
           const row = value === query ? results[selected] : search(props, query, section)[0]
@@ -305,12 +371,14 @@ export function QuickOpen(props: Props) {
             aria-autocomplete="list"
             aria-label="Search workspace"
             aria-controls="quick-results"
-            aria-activedescendant={results.length ? 'quick-' + selected : undefined}
+            aria-activedescendant={results.length && !stale ? 'quick-' + selected : undefined}
             value={query}
             placeholder={
-              section === 'Agents'
-                ? 'Search by name, role, or goal…'
-                : 'Search projects, agents, goals, tasks, or commands…'
+              section === 'Missions'
+                ? 'Goal, stage, or owner…'
+                : section === 'Agents'
+                  ? 'Search by name, role, or goal…'
+                  : 'Search projects, agents, goals, tasks, or commands…'
             }
             onChange={(e) => {
               setQuery(e.target.value)
@@ -336,6 +404,13 @@ export function QuickOpen(props: Props) {
             </button>
           ))}
         </div>
+        {results.length > 0 && (stale || matches.length > resultLimit) && (
+          <div className="quick-mission-note" role="status">
+            {stale
+              ? 'This selection changed. Choose a result again.'
+              : 'Showing the first ' + resultLimit + ' matches. Narrow your search to find more.'}
+          </div>
+        )}
         <div ref={list} role="listbox" tabIndex={-1} id="quick-results" aria-label="Search results">
           {results.map(
             (
@@ -352,11 +427,15 @@ export function QuickOpen(props: Props) {
                 shortcut,
                 pin,
                 request,
+                state,
+                timestamp,
+                priority,
               },
               i,
             ) => (
               <button
                 role="option"
+                data-mission={state ? true : undefined}
                 tabIndex={-1}
                 id={'quick-' + i}
                 key={key}
@@ -364,7 +443,7 @@ export function QuickOpen(props: Props) {
                 onClick={action}
                 onMouseDown={(e) => e.preventDefault()}
                 onMouseMove={(e) => {
-                  if (e.movementX || e.movementY) setSelection(key)
+                  if ((e.movementX || e.movementY) && key !== selection?.key) setSelection({ key, group })
                 }}
               >
                 <div className="quick-symbol">
@@ -372,7 +451,10 @@ export function QuickOpen(props: Props) {
                 </div>
                 <div className="quick-text">
                   <strong title={title}>{title}</strong>
-                  <small title={detail}>{detail}</small>
+                  <small title={timestamp ? detail + ' · ' + timestamp : detail}>
+                    {detail}
+                    {timestamp && <span className="quick-mission-time"> · {timestamp}</span>}
+                  </small>
                   {goal && <WorkerGoalMatch match={goal} />}
                   {context && (
                     <small className={group === 'Messages' ? 'message-match' : undefined} title={context}>
@@ -384,8 +466,9 @@ export function QuickOpen(props: Props) {
                 {shortcut ? (
                   <kbd>{shortcut}</kbd>
                 ) : (
-                  <small className={request && 'quick-request'}>
+                  <small className={(request || state) && 'quick-request'}>
                     {request && <span data-open={request === 'Open'}>{request}</span>}
+                    {state && <span data-open={priority === 0}>{state}</span>}
                     <span>{group}</span>
                   </small>
                 )}
@@ -395,7 +478,11 @@ export function QuickOpen(props: Props) {
         </div>
         {!results.length && (
           <div className="blank" role="status">
-            No matches. Try another name or phrase.
+            {section === 'Missions'
+              ? value.trim()
+                ? 'No matching missions. Try a goal, stage, or owner.'
+                : 'No mission runs or scheduled reviews due.'
+              : 'No matches. Try another name or phrase.'}
           </div>
         )}
         <div className="quick-footer">

@@ -1,0 +1,48 @@
+.rd .rd-path {
+  background: var(--rd-soft);
+  border-radius: 11px;
+  padding: 4px 8px;
+}
+.rd .rd-path button {
+  padding: 8px;
+  width: 100%;
+  justify-content: flex-start;
+}
+.rd .rd-path button:hover {
+  background: var(--hover);
+}
+.rd .rd-path strong {
+  font-weight: 620;
+}
+.rd .rd-path .rd-fill > span {
+  display: block;
+  font-size: 12px;
+  font-weight: 430;
+  color: var(--rd-muted);
+  margin-top: 2px;
+}
+.rd .rd-path .rd-fill > .rd-path-quote {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  color: var(--rd-ink);
+}
+.rd .rd-path h4,
+.rd .rd-path p {
+  margin: 6px 8px;
+  font-size: 12px;
+}
+.rd .rd-path h4 {
+  color: var(--rd-muted);
+  padding-top: 9px;
+  border-top: 1px solid var(--rd-line);
+}
+.rd .rd-path .rd-path-request {
+  background: var(--surface);
+  color: var(--rd-accent);
+  margin-bottom: 5px;
+}
+.rd .rd-path .rd-link {
+  padding-top: 2px;
+}
