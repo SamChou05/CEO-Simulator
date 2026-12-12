@@ -1,6 +1,7 @@
 import { digest } from '../digest'
 import type { Action, Project } from '../types'
 import {
+  checkedRead,
   citationFor,
   cite,
   contextLimit,
@@ -15,11 +16,18 @@ type Range = { path: string; start: number; end: number; digest: string }
 
 // Only this metadata travels with the editable panel. The original source text
 // stays in contextDraft and the viewer, never in the evidence record.
-export type FileEvidence = { project: string; worker: string; cwd: string; ranges: Range[] }
+export type FileEvidence = {
+  project: string
+  worker: string
+  cwd: string
+  checkoutId?: string
+  ranges: Range[]
+}
 export type CapturedExcerpt = Excerpt & { range: Range }
 export type FileEvidenceCheck = {
   status: 'current' | 'changed' | 'unavailable' | 'checkout'
   message: string
+  reviewId?: string
   refresh?: { context: string; fileEvidence: FileEvidence }
 }
 
@@ -85,7 +93,8 @@ function locate(rows: string[], snippet: string) {
 
 const wrongCheckout: FileEvidenceCheck = {
   status: 'checkout',
-  message: 'The original project or checkout no longer matches the selected agent.',
+  message:
+    'The original project or checkout no longer matches the selected agent. Reopen Files and select the lines again.',
 }
 const unavailable: FileEvidenceCheck = {
   status: 'unavailable',
@@ -103,24 +112,66 @@ export async function checkFileEvidence(
   const { ranges } = evidence
   if (!Array.isArray(ranges) || !ranges.length || ranges.length > excerptLimit || !ranges.every(validRange))
     return unavailable
+  // An identity mismatch must disable Keep, even if another cited file is
+  // missing. Only older, in-memory drafts lack a listing identity.
+  let expired = false
+  const read =
+    evidence.checkoutId === undefined
+      ? act
+      : checkedRead(act, evidence.checkoutId, () => {
+          expired = true
+        })
   const sources = await readSources(
-    act,
+    read,
     evidence.worker,
     ranges.map((r) => r.path),
   )
-  if (!sameCheckout(p, worker, evidence)) return wrongCheckout
-  if (ranges.some(({ path }) => !sources.has(path))) return unavailable
+  if (expired || !sameCheckout(p, worker, evidence)) return wrongCheckout
   try {
-    const result = await compare(sources, evidence, context)
-    return sameCheckout(p, worker, evidence) ? result : wrongCheckout
+    // If every preview failed, distinguish a missing file from an unreachable
+    // server before allowing an override. Keep never bypasses checkout identity.
+    if (evidence.checkoutId && !sources.size) {
+      const listing = await read('listFiles', {
+        worker: evidence.worker,
+        query: ranges[0].path.slice(0, 256),
+      })
+      if (listing.checkoutId !== evidence.checkoutId) return wrongCheckout
+    }
+    const lines = new Map<string, string[]>()
+    const citations = ranges.map(({ path, start, end }) => {
+      const source = sources.get(path)
+      if (!source) return
+      let rows = lines.get(path)
+      if (!rows) {
+        rows = sourceLines(source.text)
+        if (source.truncated && !/[\r\n]$/.test(source.text)) rows.pop()
+        lines.set(path, rows)
+      }
+      if (source.truncated && end > rows.length) return
+      return { source, rows, text: rows.slice(start - 1, end).join('\n') }
+    })
+    const result = citations.every((item) => item !== undefined)
+      ? await compare(citations, evidence, context)
+      : unavailable
+    if (result.status === 'current') return sameCheckout(p, worker, evidence) ? result : wrongCheckout
+    // Bind Keep to the observed lines and any proposed moves, even when the
+    // draft was edited and no refresh is available. Never retain raw previews.
+    const reviewId = await digest(
+      JSON.stringify([
+        evidence.checkoutId,
+        result.status,
+        citations.map((item, i) => item && [ranges[i].end <= item.rows.length, item.text]),
+        result.refresh?.fileEvidence.ranges,
+      ]),
+    )
+    return sameCheckout(p, worker, evidence) ? { ...result, reviewId } : wrongCheckout
   } catch {
-    // A browser without Web Crypto cannot establish a match.
-    return unavailable
+    return expired || !sameCheckout(p, worker, evidence) ? wrongCheckout : unavailable
   }
 }
 
 async function compare(
-  sources: Map<string, Preview>,
+  citations: { source: Preview; rows: string[]; text: string }[],
   evidence: FileEvidence,
   context = '',
 ): Promise<FileEvidenceCheck> {
@@ -130,19 +181,10 @@ async function compare(
   }
   const ranges = evidence.ranges.map((range) => ({ ...range }))
   const replacements: { offset: number; block: string; next: string }[] = []
-  const lines = new Map<string, string[]>()
   const moved = new Set<string>()
   const edited = new Set<string>()
   for (const [index, range] of ranges.entries()) {
-    const source = sources.get(range.path)!
-    let rows = lines.get(range.path)
-    if (!rows) {
-      rows = sourceLines(source.text)
-      if (source.truncated && !/[\r\n]$/.test(source.text)) rows.pop()
-      lines.set(range.path, rows)
-    }
-    if (source.truncated && range.end > rows.length) return unavailable
-    const text = rows.slice(range.start - 1, range.end).join('\n')
+    const { source, rows, text } = citations[index]
     if (range.end <= rows.length && (await digest(text)) === range.digest) continue
     // Partial files cannot establish uniqueness. Bound the editable input too,
     // allowing space for manual notes and both fences of a long direct excerpt.

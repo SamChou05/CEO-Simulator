@@ -1,4 +1,5 @@
 import type { Action } from '../types'
+import { checkoutChanged, validCheckoutId } from '../../server/files/scope.mjs'
 
 export type Preview = { path: string; text: string; binary: boolean; size: number; truncated: boolean }
 export type Excerpt = {
@@ -58,6 +59,20 @@ export function unchanged(source: Preview, current?: Preview) {
     current.size === source.size &&
     current.truncated === source.truncated
   )
+}
+
+// Bind every follow-up read (including search retries) to the original list.
+// The action transport carries error messages, not typed error codes.
+export function checkedRead(act: Action, checkoutId: string | undefined, expire: () => void): Action {
+  return async (type, data) => {
+    try {
+      if (!validCheckoutId(checkoutId)) throw new Error(checkoutChanged)
+      return await act(type, { ...data, checkoutId })
+    } catch (error) {
+      if (error instanceof Error && error.message.includes(checkoutChanged)) expire()
+      throw error
+    }
+  }
 }
 
 // Read once per distinct file via the same checkout, ignore and private-content

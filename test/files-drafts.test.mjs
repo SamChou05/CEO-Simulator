@@ -100,9 +100,12 @@ test('source drafts keep checkout scope and reject stale search and preview text
     const digest = createHash('sha256')
       .update('marker: ' + value)
       .digest('hex')
+    const source = worker === 'solo' ? 'solo' : ''
+    const { checkoutId } = await filesAction(project, { type: 'listFiles', worker: source })
     assert.deepEqual(panel.fileEvidence, {
       project: project.id,
-      worker: worker === 'solo' ? 'solo' : '',
+      checkoutId,
+      worker: source,
       cwd: worker === 'solo' ? linked : cwd,
       ranges: [{ path, start: 2, end: 2, digest }],
     })

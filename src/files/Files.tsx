@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import {
   ArrowLeft,
   Check,
@@ -11,15 +11,16 @@ import {
   X,
 } from 'lucide-react'
 import type { Action, DetailProps } from '../types'
+import { checkoutChanged, validCheckoutId } from '../../server/files/scope.mjs'
 import Navigator, { type FileEntry } from './Navigator'
 import RepositorySearch, { type SearchHit, type SearchOptions } from './RepositorySearch'
 import Source from './Source'
 import { ExcerptBar, ExcerptReview } from './ExcerptReview'
-import { combine, unchanged, type Preview, type Selection } from './excerpts'
+import { checkedRead, combine, unchanged, type Preview, type Selection } from './excerpts'
 import { captureRange, type CapturedExcerpt, type FileEvidence } from './provenance'
 import './files.css'
 
-type Listing = { files: FileEntry[]; total: number; truncated: boolean; branch: string }
+type Listing = { files: FileEntry[]; total: number; truncated: boolean; branch: string; checkoutId: string }
 type Result<T> = { key: string; value?: T; error?: string }
 
 // Project events recreate act even when the checkout hasn't changed. Only an explicit
@@ -59,14 +60,24 @@ function useRead<T>(
   return result?.key === key ? result : undefined
 }
 
-function Notice({ message, retry, busy }: { message: string; retry?: () => void; busy?: boolean }) {
+function Notice({
+  message,
+  retry,
+  busy,
+  retryLabel = 'Try again',
+}: {
+  message: string
+  retry?: () => void
+  busy?: boolean
+  retryLabel?: string
+}) {
   return (
     <div className="files-notice" role="status">
       {busy && <LoaderCircle className="files-busy" size={18} />}
       <p>{message}</p>
       {retry && (
         <button className="btn" onClick={retry}>
-          Try again
+          {retryLabel}
         </button>
       )}
     </div>
@@ -157,20 +168,33 @@ function Checkout({
     setRevision((n) => n + 1)
   }
   const result = useRead<Listing>(act, 'listFiles', worker, revision, '')
-  const list = result?.value
+  // A late failure from an earlier request cannot expire a refreshed list.
+  const [expired, setExpired] = useState(-1)
+  const stale = expired === revision || (!!result?.value && !validCheckoutId(result.value.checkoutId))
+  const list = stale ? undefined : result?.value
+  const readHere = checkedRead(act, list?.checkoutId, () => setExpired((n) => Math.max(n, revision)))
+  const previousCheckout = useRef<string>(undefined)
+  useLayoutEffect(() => {
+    if (!list) return
+    // A refresh can discover a different checkout at the identical path.
+    if (previousCheckout.current && previousCheckout.current !== list.checkoutId) setExcerpts([])
+    previousCheckout.current = list.checkoutId
+  }, [list])
   const query = filter.trim()
   const remote = !searching && list?.truncated && query ? query : undefined
-  const matches = useRead<Listing>(act, 'listFiles', worker, revision, remote, 160)
-  const branch = list?.branch || selected?.branch || p.branch
+  const matches = useRead<Listing>(readHere, 'listFiles', worker, revision, remote, 160)
+  const branch = list?.branch
 
   const path =
     list && (selection || list.files.find((f) => /^readme\.md$/i.test(f.path))?.path || list.files[0]?.path)
-  const read = useRead<Preview>(act, 'readFile', worker, revision + readVersion, path)
+  const read = useRead<Preview>(readHere, 'readFile', worker, revision + readVersion, path)
   const preview = read?.value
   function draft(items: CapturedExcerpt[]) {
+    if (!list) return
     const { paths, context } = combine(items)
     const fileEvidence: FileEvidence = {
       project: p.id,
+      checkoutId: list.checkoutId,
       worker,
       cwd: p.demo ? '' : selected?.cwd || p.cwd || '',
       ranges: items.map(({ range }) => ({ ...range })),
@@ -189,15 +213,15 @@ function Checkout({
   const checkedPath = pending?.excerpt.source.path
   const changed = pending && failed === pending
   const checking = !!pending && !changed
-  const capture = useEffectEvent(async ({ excerpt }: Selection) => {
-    const [current, range] = await Promise.all([
-      act('readFile', { worker, path: excerpt.source.path }),
-      captureRange(excerpt),
-    ])
+  const capture = useEffectEvent(async ({ excerpt }: Selection, active: () => boolean) => {
+    // Leave the checked read until last, even if computing the digest stalls.
+    const range = await captureRange(excerpt)
+    if (!active()) return
+    const current = await readHere('readFile', { worker, path: excerpt.source.path })
     if (unchanged(excerpt.source, current)) return { ...excerpt, range }
   })
   const accept = useEffectEvent((choice: Selection, item?: CapturedExcerpt) => {
-    if (pending !== choice) return
+    if (!list || pending !== choice) return
     if (!item) return setFailed(choice)
     setPending(undefined)
     if (archived) return
@@ -208,7 +232,7 @@ function Checkout({
     setFailed(undefined)
     if (!pending) return
     let active = true
-    capture(pending)
+    capture(pending, () => active)
       .catch(() => undefined)
       .then((item) => {
         if (active) accept(pending, item)
@@ -217,7 +241,7 @@ function Checkout({
       active = false
     }
   }, [pending])
-  const busy = !result || (!!path && !read) || checking
+  const busy = !stale && (!result || (!!path && !read) || checking)
   const split = path ? path.lastIndexOf('/') + 1 : 0
   const filtered = remote ? matches?.value : list
   function leaveFile() {
@@ -301,7 +325,7 @@ function Checkout({
           <X size={18} />
         </button>
       </div>
-      {changed && checkedPath !== path && !reviewing && (
+      {list && changed && checkedPath !== path && !reviewing && (
         <div className="files-warning" role="status">
           <span>Could not add {pending.excerpt.citation}. The file changed or is unavailable.</span>
           <button className="icon-btn" aria-label="Dismiss warning" onClick={() => setPending(undefined)}>
@@ -309,7 +333,7 @@ function Checkout({
           </button>
         </div>
       )}
-      {excerpts.length > 0 && (
+      {list && excerpts.length > 0 && (
         <ExcerptBar
           excerpts={excerpts}
           reviewing={reviewing}
@@ -318,9 +342,9 @@ function Checkout({
           toggle={() => setReviewing(!reviewing)}
         />
       )}
-      {reviewing && (
+      {list && reviewing && (
         <ExcerptReview
-          act={act}
+          act={readHere}
           worker={worker}
           excerpts={excerpts}
           archived={archived}
@@ -334,7 +358,9 @@ function Checkout({
           draft={() => draft(excerpts)}
         />
       )}
-      {!list || (!list.files.length && !path) ? (
+      {stale ? (
+        <Notice message={checkoutChanged} retry={refresh} retryLabel="Refresh file list" />
+      ) : !list || (!list.files.length && !path) ? (
         !reviewing && (
           <Notice
             message={list ? 'No files available in this checkout.' : result?.error || 'Reading files…'}
@@ -376,7 +402,7 @@ function Checkout({
               active={searching && !reviewing}
               options={search}
               change={setSearch}
-              act={act}
+              act={readHere}
               worker={worker}
               field={searchField}
               selected={hit}

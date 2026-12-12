@@ -1,21 +1,24 @@
 import assert from 'node:assert/strict'
+import { renameSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { chromium } from 'playwright'
 import { examples } from '../server/files/demo.mjs'
 import { filesAction } from '../server/files/index.mjs'
+import { temporaryRepository } from './temporary-repository.mjs'
 
 const path = 'src/[entry].ts'
 const query = 'Rate.*'
-const project = {
+const demo = {
   id: 'sample',
   name: 'Sample',
   demo: true,
   workers: [{ id: 'solo', name: 'Solo', cwd: '/fixture/solo' }],
 }
 
-async function openFiles(t) {
+async function openFiles(t, project = demo) {
   let browser
   try {
     browser = await chromium.launch()
@@ -57,9 +60,12 @@ async function openFiles(t) {
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
   const calls = []
-  await page.exposeFunction('action', (type, args) => {
+  const replies = []
+  await page.exposeFunction('action', async (type, args) => {
     if (type === 'searchFiles') calls.push(args)
-    return filesAction(project, { type, ...args })
+    const result = await filesAction(project, { type, ...args })
+    if (!project.demo) replies.push(result)
+    return result
   })
   // Give Web Crypto a local secure origin while keeping all requests offline.
   const origin = 'http://127.0.0.1:49197/'
@@ -74,7 +80,7 @@ async function openFiles(t) {
   const output = (ext) => outputFiles.find((file) => file.path.endsWith(ext)).text
   await page.addStyleTag({ content: output('.css') })
   await page.addScriptTag({ content: output('.js') })
-  return { page, calls, errors }
+  return { page, calls, replies, errors }
 }
 
 test('scoped search on a phone keeps page and excerpt ownership and drops late replies', async (t) => {
@@ -205,5 +211,136 @@ test('scoped search on a phone keeps page and excerpt ownership and drops late r
   await button(path + ', line 1').waitFor()
   assert.equal(calls.at(-1).worker, 'solo')
   assert.equal(calls.at(-1).scope, path)
+  assert.deepEqual(errors, [])
+})
+
+async function checkout(t, contents) {
+  const cwd = temporaryRepository(t)
+  writeFileSync(join(cwd, 'entry.ts'), contents)
+  const fixture = await openFiles(t, { id: 'p', name: 'Synthetic', cwd, workers: [] })
+  if (!fixture) return
+  const { page } = fixture
+  const button = (name) => page.getByRole('button', { name, exact: true })
+  const click = (name) => button(name).click()
+  const field = page.getByLabel('Search file contents')
+  const branch = (name) => writeFileSync(join(cwd, '.git/HEAD'), 'ref: refs/heads/' + name + '\n')
+  const blocked = async (marker) => {
+    await page
+      .getByText(/Refresh the file list/i)
+      .first()
+      .waitFor()
+    assert.deepEqual(await page.evaluate(() => window.drafts), [])
+    if (marker) {
+      assert.doesNotMatch(JSON.stringify(fixture.replies), marker)
+      assert.doesNotMatch(await page.locator('.files-view').textContent(), marker)
+    }
+  }
+  await page.locator('.files-code').waitFor({ state: 'attached' })
+  await page.locator('.files-heading').getByText('main').waitFor({ state: 'attached' })
+  return { ...fixture, button, click, field, branch, blocked, cwd }
+}
+
+test('retrying a paged search cannot switch branches under an old heading', async (t) => {
+  const fixture = await checkout(t, 'needle\n'.repeat(101))
+  if (!fixture) return
+  const { page, click, field, branch, blocked, cwd, errors } = fixture
+  await page.setViewportSize({ width: 1200, height: 820 })
+  await click('Search')
+  await field.fill('needle')
+  await field.press('Enter')
+  await page.getByLabel('Next page').waitFor()
+  // Expire the cursor, then change the checkout before retrying without a cursor.
+  writeFileSync(join(cwd, 'extra.ts'), '')
+  await click('Next page')
+  await page.getByText(/Search results changed/i).waitFor()
+  branch('fix-orders')
+  writeFileSync(join(cwd, 'entry.ts'), 'needle branch-only\n')
+  await field.press('Enter')
+  await blocked(/branch-only/)
+  await click('Refresh file list')
+  await page.locator('.files-heading').getByText('fix-orders').waitFor()
+  assert.equal(await field.inputValue(), 'needle')
+  await field.press('Enter')
+  await page.locator('.files-match').filter({ hasText: 'branch-only' }).waitFor()
+  assert.deepEqual(errors, [])
+})
+
+test('an unchanged search hit cannot open another repository at the same path', async (t) => {
+  const fixture = await checkout(t, 'needle\noriginal\n')
+  if (!fixture) return
+  const { page, button, click, field, blocked, cwd, errors } = fixture
+  await click('Search')
+  await field.fill('needle')
+  await field.press('Enter')
+  await button('entry.ts, line 1').waitFor()
+  // Keep the directory, branch, file path and matching line unchanged.
+  const other = temporaryRepository(t)
+  renameSync(join(cwd, '.git'), join(other, 'saved'))
+  renameSync(join(other, '.git'), join(cwd, '.git'))
+  writeFileSync(join(cwd, 'entry.ts'), 'needle\nreplacement-only\n')
+  await click('entry.ts, line 1')
+  await blocked(/replacement-only/)
+  assert.equal(await button('New task').and(page.locator(':enabled')).count(), 0)
+  await click('Refresh files')
+  await page.getByText('replacement-only', { exact: true }).waitFor()
+  await click('Line 1')
+  await click('New task')
+  await page.waitForFunction(() => window.drafts.length)
+  const draft = await page.evaluate(() => window.drafts[0])
+  const ids = fixture.replies.filter((reply) => reply.files).map((reply) => reply.checkoutId)
+  assert.notEqual(ids[0], ids.at(-1))
+  assert.equal(draft.fileEvidence.checkoutId, ids.at(-1))
+  assert.equal(draft.contextDraft, 'Source excerpt from entry.ts#L1\n~~~\nneedle\n~~~')
+  assert.deepEqual(errors, [])
+})
+
+test('changing branches with identical bytes blocks direct drafts, Add and reviewed handoff', async (t) => {
+  const fixture = await checkout(t, 'needle\n')
+  if (!fixture) return
+  const { page, button, click, branch, blocked, errors } = fixture
+  await page.setViewportSize({ width: 1200, height: 820 })
+  for (const [name, action] of [
+    ['other', 'New task'],
+    ['third', 'Add excerpt'],
+  ]) {
+    await click('Line 1')
+    branch(name)
+    await click(action)
+    await blocked()
+    await click('Refresh files')
+    await page.locator('.files-heading').getByText(name).waitFor()
+    assert.equal(await button('Review excerpts').count(), 0)
+  }
+  // The checkout may also change while the browser computes the line digest.
+  await click('Line 1')
+  await page.evaluate(() => {
+    const digest = crypto.subtle.digest.bind(crypto.subtle)
+    crypto.subtle.digest = async (...args) => {
+      crypto.subtle.digest = digest
+      await new Promise((resolve) => {
+        window.releaseDigest = resolve
+      })
+      return digest(...args)
+    }
+  })
+  await click('Add excerpt')
+  await page.waitForFunction(() => !!window.releaseDigest)
+  branch('during-hash')
+  await page.evaluate(() => window.releaseDigest())
+  await blocked()
+  await click('Refresh files')
+  await click('Line 1')
+  await click('Add excerpt')
+  await button('Review excerpts').waitFor()
+  // Refreshing the same checkout preserves the selection.
+  await click('Refresh files')
+  await click('Review excerpts')
+  await page.getByLabel('Task context preview').waitFor()
+  branch('final')
+  await click('New task from excerpts')
+  await blocked()
+  await click('Refresh files')
+  await page.locator('.files-heading').getByText('final').waitFor()
+  assert.equal(await button('Review excerpts').count(), 0)
   assert.deepEqual(errors, [])
 })

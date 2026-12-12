@@ -136,6 +136,7 @@ test('multi-file task excerpts stay in one checkout and validate the reviewed co
     return page.evaluate(() => window.drafts.shift())
   }
 
+  const identity = async (worker) => (await filesAction(project, { type: 'listFiles', worker })).checkoutId
   await click('Line 1')
   await click('New task')
   assert.deepEqual(await draft(), {
@@ -144,7 +145,13 @@ test('multi-file task excerpts stay in one checkout and validate the reviewed co
     file: one,
     contextDraft: first,
     evidenceKind: 'files',
-    fileEvidence: { project: project.id, worker: '', cwd: project.cwd, ranges: [range(one, 1, 1, 'one')] },
+    fileEvidence: {
+      project: project.id,
+      checkoutId: await identity(''),
+      worker: '',
+      cwd: project.cwd,
+      ranges: [range(one, 1, 1, 'one')],
+    },
   })
 
   // The combined limit includes both citations and the two separating newlines.
@@ -225,6 +232,7 @@ test('multi-file task excerpts stay in one checkout and validate the reviewed co
     evidenceKind: 'files',
     fileEvidence: {
       project: project.id,
+      checkoutId: await identity('solo'),
       worker: 'solo',
       cwd: linked,
       ranges: [range(one, 1, 2, 'alpha\nbeta'), range(two, 1, 1, 'second file'), range(one, 3, 3, 'gamma')],
