@@ -57,15 +57,14 @@ function unique<T extends { id: string }>(rows: T[], id?: string) {
 
 const commit = (value?: string): value is string => !!value && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value)
 
+const receives = (t: Task, producer: Task) =>
+  t.codeDeps?.includes(producer.id) && (t.status === 'waiting' || t.status === 'queued')
+
 // Invalidate reads on changes to the assignment, its code edges or either
 // checkout. Unrelated chat and status updates must not poll local Git.
 function scope(p: Project, task: Task, view: Review['view']) {
   const related = p.tasks.filter(
-    (t) =>
-      t === task ||
-      (view === 'requirements'
-        ? task.codeDeps?.includes(t.id)
-        : t.codeDeps?.includes(task.id) && (t.status === 'waiting' || t.status === 'queued')),
+    (t) => t === task || (view === 'requirements' ? task.codeDeps?.includes(t.id) : receives(t, task)),
   )
   const owners = new Set(related.map((t) => t.worker))
   const paths = new Set(p.workers.filter((w) => owners.has(w.id)).map((w) => w.cwd || p.cwd))
@@ -98,7 +97,11 @@ function matches(p: Project, task: Task, view: Review['view'], result: Review) {
   )
     return false
   const expected = new Set(view === 'targets' ? [task.id] : task.codeDeps)
-  return result.targets.every((target) => {
+  // The client can already be behind when the read starts. Checking only
+  // the returned edges would accept a complete response missing a destination.
+  const dependents = new Set(view === 'targets' ? p.tasks.filter((t) => receives(t, task)) : [])
+  if (view === 'targets' && !result.partial && !result.targets.length) return false
+  const valid = result.targets.every((target, index) => {
     if (!Array.isArray(target?.items) || !Array.isArray(target.workers) || !Array.isArray(target.dependents))
       return false
     if (view === 'requirements') {
@@ -110,22 +113,22 @@ function matches(p: Project, task: Task, view: Review['view'], result: Review) {
       )
         return false
     } else {
-      // A delayed server read can refer to a dependent that was already
-      // moved, reassigned or removed in this browser's snapshot.
+      if (!result.partial && target.project !== (index === 0)) return false
+      const owners = new Set<string>()
       for (const id of target.dependents) {
         const receiving = unique(p.tasks, id)
-        if (
-          !receiving?.codeDeps?.includes(task.id) ||
-          !target.workers.includes(receiving.worker) ||
-          !['waiting', 'queued'].includes(receiving.status)
-        )
-          return false
+        if (!receiving || !dependents.delete(receiving)) return false
+        owners.add(receiving.worker)
       }
+      if (target.workers.some((id) => !owners.delete(id)) || owners.size) return false
     }
+    const paths = new Set<string | undefined>()
     for (const id of target.workers) {
       const worker = unique(p.workers, id)
       if (worker && target.project !== ((worker.cwd || p.cwd) === p.cwd)) return false
+      if (worker) paths.add(worker.cwd || p.cwd)
     }
+    if (paths.size > 1) return false
     if (!result.partial && target.items.length !== expected.size) return false
     const pending = new Set(expected)
     return target.items.every((item) => {
@@ -139,6 +142,7 @@ function matches(p: Project, task: Task, view: Review['view'], result: Review) {
       )
     })
   })
+  return valid && (result.partial || dependents.size === 0)
 }
 
 function useReview(task: Task, view: Review['view']) {

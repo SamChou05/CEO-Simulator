@@ -327,5 +327,32 @@ test('read-only code inspection keeps checkouts distinct and invalidates late an
   assert.equal(await button('View review receipt').count(), 0)
   assert.deepEqual(await events(), [])
   assert.deepEqual(await requests(), [...Array(7).fill(consumer), producer, producer, producer, consumer])
+
+  // The browser may already be a snapshot behind when the review opens.
+  // Every returned edge is real, but the second dependent is missing.
+  const complete = { ...targets, partial: false, note: undefined }
+  const [root, group] = targets.targets
+  let next = (await requests()).length
+  await show(project(), 'producer')
+  for (const dependents of [['tests'], ['tests', 'tests']]) {
+    const old = { ...group, workers: ['kai'], dependents }
+    await reply(next++, { ...complete, targets: [root, old] })
+    await page.getByRole('alert').waitFor()
+    assert.equal(await page.locator('.cr-task').count(), 0)
+    await refresh()
+  }
+  await reply(next++, { ...targets, targets: [root] })
+  await page.getByText('Partial inspection').waitFor()
+  await refresh()
+  await reply(next++, complete)
+  await page.getByText('Files changed').waitFor()
+  assert.equal(await page.locator('.cr-task').count(), 2)
+  const split = project()
+  split.workers[3].cwd = '/fixture/other'
+  await show(split, 'producer')
+  await refresh()
+  await reply(next, complete)
+  await page.getByRole('alert').waitFor()
+  assert.equal(await page.locator('.cr-task').count(), 0)
   assert.deepEqual(errors, [])
 })
