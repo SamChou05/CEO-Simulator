@@ -19,6 +19,7 @@ import { dismissalNotice, recordedOutcome } from '../work/decisionRecord'
 import { DecisionImpact } from './DecisionImpact'
 import { Proposal } from './Proposal'
 import { ReviewReceipt } from './ReviewReceipt'
+import { isRevision, RevisionRequest, ReviewHistory } from './ReviewHistory'
 import { PermissionActions, PermissionDetails, PermissionOrigin } from './Permission'
 import { inboxAnswerScope, useInboxAnswerDraft } from './useInboxAnswerDraft'
 import { reviewContext, useReviewDraft } from './useReviewDraft'
@@ -63,6 +64,7 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
     [i, p, proposal, snapshot],
   )
   const receipt = i.kind === 'review' && i.closed === 'Accept result' && !proposal
+  const revision = isRevision(i)
   const permission = i.kind === 'permission',
     overlap = i.kind === 'overlap',
     input = i.kind === 'input',
@@ -137,7 +139,9 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
         </div>
         {permission && <PermissionOrigin issue={i} worker={agent} />}
         <h3 className="rd-title">{i.title}</h3>
-        {receipt ? (
+        {revision ? (
+          <RevisionRequest issue={i} />
+        ) : receipt ? (
           <ReviewReceipt issue={i} />
         ) : closedDependency ? (
           <CancellationReceipt issue={i} />
@@ -156,7 +160,8 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
           ) : (
             <RecoveryOption onHold={onHold} message={p.messages.find((m) => m.id === i.message)} />
           ))}
-        {!closedStop &&
+        {!revision &&
+          !closedStop &&
           !closedDependency &&
           (i.kind !== 'review' || i.closed || proposal) &&
           i.reason &&
@@ -239,6 +244,7 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
             )}
           </div>
         ) : i.closed ? (
+          !revision &&
           !receipt &&
           !closedDependency && (
             <div
@@ -283,6 +289,7 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
         ) : i.kind === 'review' ? (
           <div className="rd-stack">
             <ResultReview issue={i} />
+            {t && <ReviewHistory task={t} />}
             {!!i.reviewChanges?.length && t && (
               <DecisionRequirements p={p} task={t} open={open} busy={busy} />
             )}

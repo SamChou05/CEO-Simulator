@@ -6,6 +6,7 @@ import { unique } from '../records'
 import type { Issue, Project, Task } from '../types'
 import { usePanel } from './context'
 import { AttemptCommands } from './AttemptCommands'
+import { reviewReason } from './format'
 import { Block, Rich } from './Panel'
 
 // Reviews do not carry an attempt ID. Only the final recorded turn can
@@ -128,12 +129,7 @@ function Verification({ task, issue }: { task: Task; issue: Issue }) {
 export function ResultReview({ issue }: { issue: Issue }) {
   const { p, open, foreground } = usePanel()
   const task = unique(p.tasks, issue.task)
-  // The coordinator appends the expected outcome to any decision warning.
-  const expected = task?.expected
-  const warning =
-    expected && (issue.reason === expected || issue.reason?.endsWith(' ' + expected))
-      ? issue.reason.slice(0, -expected.length).trimEnd()
-      : issue.reason
+  const warning = reviewReason(issue.reason, task?.expected)
   return (
     <>
       {warning && <p className="rd-copy">{warning}</p>}

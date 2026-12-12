@@ -44,6 +44,7 @@ import {
   team,
   messageText,
   deliveryText,
+  assignmentInput,
   turnContext,
   turnEntries,
 } from './turn-context.mjs'
@@ -686,7 +687,7 @@ export class Coordinator {
       if (t) t.status = 'working'
       for (const item of messages) item.attempt = r.key
     }
-    const text = m ? deliveryText(p, messages) : t.title
+    const { text, chat } = m ? { text: deliveryText(p, messages) } : assignmentInput(t)
     if (m?.kind === 'question' && m.task) r.reservingQuestion = true
     this.questionTurns.begin(r, messages, text)
     // A late steering failure may open a review on this worker, or a
@@ -783,9 +784,9 @@ export class Coordinator {
       r.turn = turn.id
       attempt.turn = turn.id
       this.accepting.delete(r)
-      if (!m) addChat(w, 'user', t.continuation ? t.continuation + '\n' + text : text, r.key)
+      if (!m) addChat(w, 'user', chat, r.key)
       if (m || deferred.length) this.received(p, w, ...messages, ...deferred)
-      if (!m) this.activity(p, w.id, 'task', 'Started “' + short(text) + '”', t.id)
+      if (!m) this.activity(p, w.id, 'task', 'Started “' + short(t.title) + '”', t.id)
       if (!w.imported) this.client.rpc('thread/name/set', { threadId: w.codex, name: w.name }).catch(() => {})
       if (r.planning) guardPlanning(this, p, w, pending)
       for (const packet of pending) this.route(packet)
