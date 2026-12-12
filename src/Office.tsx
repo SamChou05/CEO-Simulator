@@ -9,6 +9,7 @@ import {
   Mail,
   Settings2,
   Crown,
+  CirclePause,
   Hourglass,
   List,
   Network,
@@ -269,6 +270,9 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope }: Prop
           {workers.map((worker) => {
             const s = status(p, worker)
             const reply = unread.has(worker.id) && 'New reply'
+            const queue = worker.queuePaused && 'Queue paused'
+            // Reserve the desk corners for the mission mark and review button.
+            const queueIconOnly = compact && (compact.narrow || compact.deskWidth < 64)
             const t = currentTask(p, worker)
             const mark = scope && missionDesk(scope, worker, t, external)
             const relation = mark?.description || (scope && 'Outside this mission')
@@ -332,10 +336,27 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope }: Prop
                   className="select-agent"
                   aria-label={action + ' ' + worker.name + ' · ' + worker.role}
                   aria-pressed={draft ? sender === worker : undefined}
-                  title={[relation, reply, worker.role, title || 'No active task', reason, other && review]
+                  title={[
+                    relation,
+                    reply,
+                    worker.role,
+                    title || 'No active task',
+                    reason,
+                    other && review,
+                    queue,
+                  ]
                     .filter(Boolean)
                     .join(' · ')}
-                  aria-description={[relation, statuses[s], reply, title, reason, other?.detail, issue?.title]
+                  aria-description={[
+                    relation,
+                    statuses[s],
+                    reply,
+                    title,
+                    reason,
+                    other?.detail,
+                    issue?.title,
+                    queue,
+                  ]
                     .filter(Boolean)
                     .join(' · ')}
                   onPointerDown={draft ? undefined : (e) => down(e, worker.id)}
@@ -369,8 +390,16 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope }: Prop
                     style={{ height: compact?.tag }}
                     className={'worker-tag ' + (issue ? 'attention' : '')}
                   >
+                    {queue && !queueIconOnly && (
+                      <b className="queue-label" aria-hidden>
+                        {queue}
+                      </b>
+                    )}
                     <div>
                       <strong>
+                        {queue && queueIconOnly && (
+                          <CirclePause className="queue-marker" size={13} strokeWidth={2.5} aria-hidden />
+                        )}
                         {reply && <Mail className="reply-marker" size={13} strokeWidth={2.5} aria-hidden />}
                         <span>{worker.name}</span>
                         {worker.lead && <Crown size={14} strokeWidth={2.2} />}

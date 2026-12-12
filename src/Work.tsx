@@ -278,6 +278,7 @@ function threadSummary(
   const prefix = work === 'other' ? 'Other work · ' : work === 'input' ? 'Prerequisite · ' : ''
   const title = prefix + (t?.title || (w.run ? 'Reviewing message' : '+ Assign a task'))
   const reply = unread ? 'New reply unread' : undefined
+  const queue = !w.archived && w.queuePaused ? 'Queue paused' : undefined
   const fields = (
     w.archived
       ? [w.name, w.role, 'Archived', reply]
@@ -293,6 +294,7 @@ function threadSummary(
           other?.detail,
           blocker?.title,
           reply,
+          queue,
         ]
   )
     .join(' ')
@@ -315,13 +317,14 @@ function threadSummary(
     other,
     wait,
     unread,
+    queue,
     goal,
     reason,
     matches: direct || !!goal || !!reason,
   }
 }
 function ThreadItem({ p, entry, go }: { p: Project; entry: ReturnType<typeof threadSummary>; go: Go }) {
-  const { w, t, why, title, state, blocker, other, wait, unread, goal, reason } = entry
+  const { w, t, why, title, state, blocker, other, wait, unread, queue, goal, reason } = entry
   const reply = unread ? 'New reply' : undefined
   const marker = unread && <Mail className="reply-marker" size={13} strokeWidth={2.5} aria-hidden />
   if (w.archived)
@@ -357,7 +360,7 @@ function ThreadItem({ p, entry, go }: { p: Project; entry: ReturnType<typeof thr
     <div className="record thread-item">
       <button
         className="inline"
-        title={reply}
+        title={[reply, queue].filter(Boolean).join(' · ') || undefined}
         aria-description={[
           statuses[state],
           reply,
@@ -367,6 +370,7 @@ function ThreadItem({ p, entry, go }: { p: Project; entry: ReturnType<typeof thr
           other && blocker?.title,
           reason,
           goal?.label,
+          queue,
         ]
           .filter(Boolean)
           .join(' · ')}
@@ -379,6 +383,11 @@ function ThreadItem({ p, entry, go }: { p: Project; entry: ReturnType<typeof thr
             {w.name} {w.lead && <Crown size={13} />}
           </strong>
           <small>{w.role}</small>
+          {queue && (
+            <small className="queue-label" aria-hidden>
+              {queue}
+            </small>
+          )}
           {reason && (
             <small className="thread-reason" aria-hidden title={reason}>
               {reason}
@@ -447,14 +456,24 @@ function rosterFilter(
   change: (value: string) => void,
   menu: React.Ref<HTMLSelectElement>,
 ) {
-  const options = ['blocked', 'waiting', 'working', 'idle', 'queued', 'failed', 'interrupted'] as const
+  const options = [
+    'blocked',
+    'waiting',
+    'working',
+    'idle',
+    'queued',
+    'failed',
+    'interrupted',
+    'paused',
+  ] as const
   function matches(entry: (typeof entries)[number], value: string) {
+    if (value === 'paused') return !!entry.queue
     if (value === 'blocked') return !!entry.blocker || entry.state === 'blocked'
     if (value === 'waiting') return !!entry.wait || entry.state === 'waiting'
     return !value || entry.state === value
   }
   const description =
-    'Counts reflect agents matching the search. Waiting agents can also be queued or need a review.'
+    'Counts reflect agents matching the search. An agent can be working or waiting with a paused queue.'
   const control = (
     <select
       ref={menu}
@@ -471,7 +490,7 @@ function rosterFilter(
         const count = entries.filter((entry) => matches(entry, value)).length
         return (
           <option key={value} value={value}>
-            {statuses[value]} ({count})
+            {value === 'paused' ? 'Queue paused' : statuses[value]} ({count})
           </option>
         )
       })}

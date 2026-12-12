@@ -1,7 +1,7 @@
 import { ChevronRight } from 'lucide-react'
 import { deliveryLabel } from '../messageDelivery'
 import { label } from '../model'
-import type { Issue, Message, Project } from '../types'
+import type { Issue, Message, Project, Worker } from '../types'
 import { usePanel } from './context'
 import { Block } from './Panel'
 import { date } from './format'
@@ -86,7 +86,25 @@ export function DeliveryReviews({ message }: { message: Message }) {
   )
 }
 
-export function ReplyReceipt({ reply }: { reply: Message }) {
+export function RecipientQueue({ worker, draft }: { worker: Worker; draft?: boolean }) {
+  const { p, open } = usePanel()
+  return (
+    <div className="rd-box rd-callout rd-tight" role="status">
+      <span>
+        <strong>{worker.name}’s queue is paused.</strong>{' '}
+        {draft ? 'You can send now. Delivery will wait.' : 'Delivery is on hold.'}
+        {p.paused && ' The project queue is also paused.'}
+      </span>
+      <div>
+        <button type="button" className="rd-link" onClick={() => open({ kind: 'thread', id: worker.id })}>
+          Open {worker.name}’s thread <ChevronRight size={13} />
+        </button>
+      </div>
+    </div>
+  )
+}
+
+export function ReplyReceipt({ reply, paused }: { reply: Message; paused?: Worker }) {
   const { p, open } = usePanel()
   const recipient = label(p, reply.to)
   const at =
@@ -103,6 +121,8 @@ export function ReplyReceipt({ reply }: { reply: Message }) {
       </div>
       {reply.dismissed ? (
         <p className="rd-muted">{reply.dismissReason || 'Delivery was dismissed.'}</p>
+      ) : paused ? (
+        <RecipientQueue worker={paused} />
       ) : reply.state === 'sent' && !reply.failed ? (
         <p className="rd-muted">Waiting for delivery confirmation.</p>
       ) : (

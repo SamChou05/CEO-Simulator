@@ -1,5 +1,6 @@
 import { deliveryLabel } from './messageDelivery'
-import type { Message, Project, Task } from './types'
+import { pausedRecipient } from './attention/pausedRecipient.mjs'
+import type { Message, Project, Task, Worker } from './types'
 
 function index<T>(rows: T[], key: (row: T) => string | undefined) {
   const byId = new Map<string, T | undefined>()
@@ -15,6 +16,7 @@ export type MessageLinks = {
   question?: Message
   reply?: Message
   request?: Task
+  paused?: Worker
 }
 
 // The question is acted on when the answer is authored. The answer has
@@ -47,11 +49,12 @@ export function messageLinks(p: Project) {
       (question.result !== undefined && question.result !== reply.text) ||
       ('resume' in reply && reply.resume !== undefined && reply.resume !== question.task)
     )
-      return { origin }
+      return { origin, paused: pausedRecipient(p, m) }
     return {
       origin,
       question,
       reply,
+      paused: pausedRecipient(p, reply),
       request: question.task ? tasks.get(question.task) : undefined,
     }
   }
@@ -59,8 +62,11 @@ export function messageLinks(p: Project) {
 
 export function messageCaption(m: Message, links: MessageLinks) {
   if (m === links.question && links.reply)
-    return 'Question · Reply ' + deliveryLabel(links.reply).toLowerCase()
-  return m === links.reply ? (m.kind === 'handoff' ? 'Handoff · Reply' : 'Reply') : m.kind
+    return links.paused
+      ? 'Question · Reply queue paused'
+      : 'Question · Reply ' + deliveryLabel(links.reply).toLowerCase()
+  const caption = m === links.reply ? (m.kind === 'handoff' ? 'Handoff · Reply' : 'Reply') : m.kind
+  return links.paused ? caption + ' · Queue paused' : caption
 }
 
 // Search the actual content. Render only a small window around a hit, with

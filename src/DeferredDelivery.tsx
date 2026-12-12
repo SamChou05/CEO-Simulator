@@ -4,10 +4,10 @@ import { pendingAssignment } from './messageDelivery'
 import { label } from './model'
 import type { DetailProps, Message } from './types'
 
-export function DeliveryTiming() {
+export function DeliveryTiming({ onChange }: { onChange: (defer: boolean) => void }) {
   return (
     <label className="rd-check">
-      <input type="checkbox" name="defer" />
+      <input type="checkbox" name="defer" onChange={(e) => onChange(e.target.checked)} />
       <span className="rd-fill rd-stack rd-tight">
         <span>Deliver with next assignment</span>
         <span className="rd-muted">

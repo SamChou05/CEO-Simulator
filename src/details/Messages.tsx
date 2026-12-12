@@ -20,7 +20,7 @@ import { DeferredReceipt, DeliveryTiming } from '../DeferredDelivery'
 import { label as name, status } from '../model'
 import type { Message, Project } from '../types'
 import { holdsQuestion } from './StopReview'
-import { DeliveryReviews, ReplyReceipt } from './ReplyReceipt'
+import { DeliveryReviews, RecipientQueue, ReplyReceipt } from './ReplyReceipt'
 import { messageLinks } from '../messageExchange'
 import { usePanel } from './context'
 import { submit, value, Rich, Head, Footer, Block } from './Panel'
@@ -46,13 +46,15 @@ export function ComposeMessage() {
   const from = source?.worker || ''
   const [to, setTo] = useState(panel.source || people.find((x) => x.id !== from)?.id || '')
   const [kind, setKind] = useState(kinds[panel.tab || ''] ? panel.tab! : 'message')
+  const [deferred, setDeferred] = useState(false)
   const [remaining, setRemaining] = useState('')
   const intent = useIntentKey()
   const handoff = kind === 'handoff',
     question = kind === 'question'
   const sender = p.workers.find((w) => w.id === from)
+  const recipient = people.find((w) => w.id === to && w.id !== from)
   const missingSender = !!from && (!sender || !!sender.archived)
-  const missingRecipient = !!to && !people.some((w) => w.id === to && w.id !== from)
+  const missingRecipient = !!to && !recipient
   const current = question && from && !missingSender ? questionSource(p, from) : undefined
   const changed = current && !sameQuestionSource(source, current)
   const title = current && sourceLabel(p, current)
@@ -125,6 +127,7 @@ export function ComposeMessage() {
               {missingSender ? 'Choose an available sender.' : 'Choose an available recipient.'}
             </div>
           )}
+          {recipient?.queuePaused && (question || !deferred) && <RecipientQueue worker={recipient} draft />}
           {current && source && sender && (
             <div className={'rd-box' + (changed || !title ? ' rd-callout' : '')} role="status">
               {changed && (
@@ -197,7 +200,7 @@ export function ComposeMessage() {
             </label>
           )}
           <div hidden={question}>
-            <DeliveryTiming />
+            <DeliveryTiming onChange={setDeferred} />
           </div>
           {sender && !missingSender && (
             <p className="rd-muted">This will be sent on behalf of {sender.name}.</p>
@@ -292,6 +295,7 @@ export function MessageDetail({ m }: { m: Message }) {
             Delivery is on hold while the sender’s stop is under review.
           </p>
         )}
+        {!held && m !== links.question && links.paused && <RecipientQueue worker={links.paused} />}
         <DeferredReceipt
           p={p}
           message={m}
@@ -320,7 +324,7 @@ export function MessageDetail({ m }: { m: Message }) {
         {m.actedByUser && (
           <span className="rd-muted">You recorded this {question ? 'answer' : 'action'}.</span>
         )}
-        {question && links.reply && <ReplyReceipt reply={links.reply} />}
+        {question && links.reply && <ReplyReceipt reply={links.reply} paused={links.paused} />}
         {original && request && request !== origin && (
           <div className="rd-stack rd-tight">
             <span className="rd-name">Requesting task</span>

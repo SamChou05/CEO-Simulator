@@ -44,11 +44,19 @@ async function conversation(t) {
     await c.finish(p, w, { id: w.run.turn, status: 'completed' })
     await flush()
   }
+  const pause = (w, paused) =>
+    act('pauseWorker', { worker: w.id, paused, expectedRevision: w.queueRevision ?? 0 })
+  await pause(b, true)
   const task = await act('task', { worker: a.id, title: 'Hydrate profile' })
   c.agent(p, a, 'relay_send', { to: b.id, kind: 'question', text: 'Which field?' })
   await flush()
+  const questionHeld = view()
   await finish(a)
+  await pause(b, false)
+  await pause(a, true)
   await finish(b, 'Use displayName.')
+  const replyHeld = view()
+  await pause(a, false)
   const failed = view()
   const [reply, question] = failed.messages
   assert.equal(reply.failed, true)
@@ -68,7 +76,7 @@ async function conversation(t) {
   const stopping = view()
   c.recover('Offline')
   const held = view()
-  return { failed, received, acted, task, question, reply, stopping, held }
+  return { failed, received, acted, task, question, reply, stopping, held, questionHeld, replyHeld }
 }
 
 async function mount(t) {
@@ -110,7 +118,7 @@ async function mount(t) {
           <QuickOpen projects={projects} active={p} prefs={defaults} jump={jump}/>:
           mode==='list'? <main><div className="desk-space"><Work p={p} projects={projects} page="messages" history={{}} ui={{prefs:defaults}} go={(panel,project)=>jump(project,panel)}/></div></main>:
           <div className="shade panel-message"><div className="modal">
-            <Details p={p} panel={{kind:'message',id:mode}} open={open} act={act}/>
+            <Details p={p} panel={{kind:'message',...(typeof mode==='object'?mode:{id:mode})}} open={open} act={act}/>
           </div></div>
         ))
       }
@@ -267,5 +275,53 @@ test('question and answer retain independent receipts, task and exact review thr
   })
   await button(/Review delivery/).click()
   await events('issue', issue.id)
+  assert.deepEqual(errors, [])
+})
+
+test('pause links follow each leg of the exchange and never send or resume', async (t) => {
+  const ui = await mount(t)
+  if (!ui) return
+  const { page, errors } = ui
+  const { questionHeld, replyHeld, question, reply, failed, stopping, held } = await conversation(t)
+  const show = (mode, p) => page.evaluate((data) => window.show(data), [mode, p])
+  const button = (name) => page.getByRole('button', { name })
+  const pauseLink = button(/^Open .*’s thread$/)
+  const follow = async (id) => {
+    assert.equal(await pauseLink.innerText(), 'Open ' + id + '’s thread')
+    assert.ok(await pauseLink.evaluate((el) => el.getBoundingClientRect().right <= innerWidth))
+    await pauseLink.press('Enter')
+    assert.deepEqual(await page.evaluate(() => window.events.splice(0)), [
+      [questionHeld.id, { kind: 'thread', id }],
+    ])
+  }
+  await page.setViewportSize({ width: 320, height: 660 })
+  await show({ worker: 'Ari', source: 'Bo' }, questionHeld)
+  const body = page.locator('textarea[name=text]')
+  await body.fill('Save this draft')
+  await follow('Bo')
+  await page.getByRole('checkbox').check()
+  assert.equal(await pauseLink.count(), 0)
+  await button('Question').first().click()
+  await follow('Bo')
+  assert.equal(await body.inputValue(), 'Save this draft')
+  await button('Handoff').first().click()
+  assert.equal(await pauseLink.count(), 0)
+  await page.getByRole('checkbox').uncheck()
+  await follow('Bo')
+  await show('list', questionHeld)
+  await page.getByRole('searchbox').fill('queue paused')
+  assert.equal(await page.locator('.record').count(), 1)
+  await show(question.id, questionHeld)
+  await follow('Bo')
+  await show(question.id, replyHeld)
+  assert.match(await page.locator('.rd-body').innerText(), /Reply to Ari · Sent/)
+  await follow('Ari')
+  await show(reply.id, replyHeld)
+  await follow('Ari')
+  for (const p of [failed, stopping, held]) {
+    p.workers.forEach((w) => (w.queuePaused = true))
+    await show(p.messages[0].id, p)
+    assert.equal(await pauseLink.count(), 0)
+  }
   assert.deepEqual(errors, [])
 })
