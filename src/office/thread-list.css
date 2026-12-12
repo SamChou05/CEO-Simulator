@@ -29,3 +29,27 @@
     -webkit-line-clamp: 3;
   }
 }
+.list-controls select.roster-filter {
+  width: 140px;
+  padding-block: 7px;
+  font-variant-numeric: tabular-nums;
+}
+.list-controls select.roster-filter[data-active='true'] {
+  color: var(--active);
+  border-color: var(--accent);
+}
+@container workspace (max-width: 550px) {
+  .list-controls:has(.roster-filter) .seg {
+    width: auto;
+    flex: 1 1 120px;
+  }
+  .list-controls select.roster-filter {
+    width: 130px;
+    max-width: 45%;
+    font-size: 12px;
+  }
+}
+.blank .clear-roster {
+  margin: 6px auto 0;
+  padding: 6px 10px;
+}

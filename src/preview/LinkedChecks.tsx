@@ -2,7 +2,7 @@ import { useId, useState } from 'react'
 import { AppWindow, ArrowRight, RotateCw } from 'lucide-react'
 import type { DetailProps, Project, Task } from '../types'
 import { type ReproCheck, useReproChecks } from './repro'
-import { earlierTasks, recordedRun, taskReceiptState, unique } from './taskReceipt'
+import { captureTaskReceipt, earlierTasks, recordedRun, taskReceiptState, unique } from './taskReceipt'
 
 function verdict(p: Project, check: ReproCheck, task: Task) {
   const { result } = check
@@ -13,9 +13,11 @@ function verdict(p: Project, check: ReproCheck, task: Task) {
       : 'Earlier feedback task'
   }
   if (!result) return 'Not retested'
-  return taskReceiptState(p, check, result.receipt) === 'current'
-    ? 'Manual ' + result.status + ' · Latest run'
-    : 'Prior manual ' + result.status + ' · Awaiting retest'
+  if (taskReceiptState(p, check, result.receipt) === 'current')
+    return 'Manual ' + result.status + ' · Latest run'
+  if (!captureTaskReceipt(p, check))
+    return (result.receipt ? 'Prior manual ' : 'Manual ') + result.status + ' · No verified current run'
+  return 'Prior manual ' + result.status + ' · Awaiting retest'
 }
 
 type Props = Pick<DetailProps, 'p' | 'open'> & { task: Task }

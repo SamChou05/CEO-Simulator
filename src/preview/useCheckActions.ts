@@ -134,7 +134,7 @@ export function useCheckActions(p: Project, store: Store, view: CheckView, show:
       if (previous.result?.image?.id !== next.result?.image?.id)
         discard(check.id, 'latest', previous.result?.image)
     }
-    show({ kind: 'checks' })
+    show({ kind: 'checks', reveal: check.id })
   }
 
   function draft(check: ReproCheck, worker: string): Panel {

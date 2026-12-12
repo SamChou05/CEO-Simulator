@@ -583,3 +583,112 @@ test('Office and List identify direct owners, deeper approvals and unrelated hol
   assert.equal(await button(/Allow tests/).count(), 0)
   assert.deepEqual(errors, [])
 })
+
+test('List status counts follow the searched mission and preserve keyboard access to reviews', async (t) => {
+  const app = await fixture(t)
+  if (!app) return
+  const { page, render, errors } = app
+  await page.addStyleTag({ content: '#root{container:workspace / inline-size}' })
+  const p = project('Garden', 12)
+  p.messages = []
+  p.missions = [{ id: 'release', goal: 'Release', steps: ['t0', 't1', 't4'].map((task) => ({ task })) }]
+  p.tasks[0].status = 'blocked'
+  p.tasks[2].title = 'Check the waiting room'
+  p.tasks[6].status = 'queued'
+  p.tasks[7].status = 'interrupted'
+  p.tasks[9].status = 'failed'
+  p.workers[5].goal = { text: 'Document the waiting room', revision: 1, at: 1 }
+  p.workers[11].archived = true
+  p.tasks.push({ id: 'audit', worker: 'w4', status: 'queued', title: 'Check storage', deps: [] })
+  p.issues = [
+    { id: 'approval', kind: 'permission', title: 'Run tests?', worker: 'w0', task: 't0' },
+    { id: 'task-check:t3', kind: 'check', title: 'Review check', worker: 'w3', task: 't3' },
+    {
+      id: 'budget:audit',
+      kind: 'budget',
+      title: 'Review limit',
+      reason: 'All six audit turns used',
+      worker: 'w4',
+      task: 'audit',
+    },
+  ]
+  p.usage = { waits: [{ kind: 'turns', worker: 'w4', task: 'audit', root: 'audit' }] }
+  const menu = page.getByRole('combobox', { name: 'Filter agents by status' })
+  const search = page.getByRole('searchbox', { name: /Search agents.*wait reason/ })
+  const rows = page.locator('.thread-item')
+  const names = () =>
+    rows
+      .locator('strong:first-child')
+      .evaluateAll((els) => els.filter((el) => el.closest('button.inline')).map((el) => el.innerText.trim()))
+  const options = () => menu.locator('option').allTextContents()
+  const button = (name) => page.getByRole('button', { name, exact: true })
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: 844 })
+    await render(p, 'list')
+    assert.deepEqual(await options(), [
+      'All statuses (11)',
+      'Needs you (3)',
+      'Waiting (4)',
+      'Working (2)',
+      'Idle (1)',
+      'Queued (1)',
+      'Failed (1)',
+      'Interrupted (1)',
+    ])
+    assert.ok(
+      await page
+        .locator('.list-controls')
+        .evaluate(
+          (el) => el.clientHeight <= (innerWidth <= 390 ? 80 : 37) && el.scrollWidth <= el.clientWidth,
+        ),
+    )
+    await menu.press('n')
+    assert.deepEqual(await names(), ['Atlas', 'Nova', 'Iris'])
+    await menu.press('Tab')
+    assert.ok(await search.evaluate((el) => el === document.activeElement))
+    await search.fill('six audit turns')
+    assert.deepEqual(await names(), ['Iris'])
+    assert.match(await rows.innerText(), /Other task · All six audit turns used/)
+    await page.getByRole('button', { name: /^Needs you · Review · Iris/ }).press('Enter')
+    assert.deepEqual(await page.evaluate(() => window.actions.splice(0)), [
+      [p.id, { kind: 'issue', id: 'budget:audit' }],
+    ])
+    await search.fill('')
+    await menu.selectOption('waiting')
+    assert.deepEqual(await names(), ['Kestrel', 'Nova', 'Iris', 'Hazel'])
+    await menu.selectOption('idle')
+    assert.deepEqual(await names(), ['Brook'])
+    p.focused = 'release'
+    await render(p, 'list')
+    assert.deepEqual((await options()).slice(0, 4), [
+      'All statuses (3)',
+      'Needs you (2)',
+      'Waiting (2)',
+      'Working (0)',
+    ])
+    await search.fill('Atlas')
+    assert.equal(await rows.count(), 0)
+    await button('Clear status filter').press('Enter')
+    assert.equal(await menu.inputValue(), '')
+    assert.ok(await menu.evaluate((el) => el === document.activeElement))
+    assert.equal(await search.inputValue(), 'Atlas')
+    assert.deepEqual(await names(), ['Atlas', 'Kestrel', 'Iris'])
+    delete p.focused
+    await search.fill('')
+    await render(p, 'list')
+    await menu.selectOption('working')
+    assert.deepEqual(await names(), ['Willow', 'Sage'])
+    await button('Archived').press('Enter')
+    assert.equal(await menu.count(), 0)
+    assert.deepEqual(await names(), ['River'])
+    await button('Active').press('Enter')
+    assert.equal(await menu.inputValue(), '')
+  }
+  await menu.selectOption('blocked')
+  p.issues[0].closed = 'Accepted'
+  p.tasks[0].status = 'working'
+  await render(p, 'list')
+  assert.deepEqual(await names(), ['Nova', 'Iris'])
+  assert.equal((await options())[1], 'Needs you (2)')
+  assert.deepEqual(errors, [])
+})

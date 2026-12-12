@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { Check, ClipboardList, Pencil, RotateCw, Trash2, X } from 'lucide-react'
 import type { DetailProps, Project, Worker } from '../types'
 import {
@@ -15,7 +15,7 @@ import { sameCheck, useCheckActions } from './useCheckActions'
 import './checks.css'
 
 export type CheckView =
-  | { kind: 'checks' }
+  | { kind: 'checks'; reveal?: string }
   | { kind: 'create' | 'edit' | 'confirm' | 'retest' | 'changed'; check: ReproCheck; receipt?: TaskReceipt }
 
 type Props = Pick<DetailProps, 'p' | 'open'> & {
@@ -139,7 +139,7 @@ function CheckEditor({ check, cancel, save, agents, p }: FormProps & { agents: W
   const [worker, setWorker] = useState(initialWorker)
   const changed =
     steps.trim() !== initialSteps || expected.trim() !== check.expected || actual.trim() !== check.actual
-  const resetLinks = changed || !keepNote
+  const resetLinks = changed || (distinct && !keepNote)
   const before = changed || selection.removed ? undefined : check.before
   return (
     <form
@@ -344,6 +344,7 @@ function CheckDetails({ p, check, open }: Pick<Props, 'p' | 'open'> & { check: R
       <Instructions p={p} check={check} />
       <RetestTarget p={p} receipt={run} recorded />
       {expanded && <Comparison project={p.id} check={check} />}
+      {check.taskId && !task && <p>Current task unavailable · {check.taskId}</p>}
       {task && (
         <div className="pv-target">
           <strong>Current feedback task</strong>
@@ -388,8 +389,17 @@ function CheckList({
   p,
   open,
   actions,
-}: Pick<Props, 'store' | 'show' | 'p' | 'open'> & { actions: ReturnType<typeof useCheckActions> }) {
+  reveal,
+}: Pick<Props, 'store' | 'show' | 'p' | 'open'> & {
+  actions: ReturnType<typeof useCheckActions>
+  reveal?: string
+}) {
   const [deleting, setDeleting] = useState<ReproCheck>()
+  // The list remounts after a retest. Labels and URLs need not be unique.
+  const returned = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    returned.current?.scrollIntoView({ block: 'center' })
+  }, [reveal])
   return (
     <div className="pv-notes">
       <h3>Reproduction checks</h3>
@@ -408,7 +418,7 @@ function CheckList({
         const owner = agent?.archived ? undefined : agent
         const replace = !owner && !!check.taskId && p.workers.some((agent) => !agent.archived)
         return (
-          <div key={id} className="pv-check">
+          <div key={id} className="pv-check" ref={id === reveal ? returned : undefined}>
             <div className="pv-row">
               <strong>{annotation.label}</strong>
               <button
@@ -494,14 +504,14 @@ export function CheckPane(props: Props) {
   const actions = useCheckActions(p, store, view, show)
   const { save, warning, pending } = actions
   function content() {
-    if (view.kind === 'checks') return <CheckList {...props} actions={actions} />
+    if (view.kind === 'checks') return <CheckList {...props} actions={actions} reveal={view.reveal} />
     const { check } = view
     // Don't reopen or overwrite a different version after a cross-tab storage change.
     if (staleCheck(view, store.checks))
       return (
         <div className="pv-editor">
           <p role="status">The checklist changed in another tab. Review it before continuing.</p>
-          <button className="btn" onClick={() => show({ kind: 'checks' })}>
+          <button className="btn" onClick={() => show({ kind: 'checks', reveal: check.id })}>
             Back to checks
           </button>
         </div>
@@ -510,7 +520,7 @@ export function CheckPane(props: Props) {
       return (
         <div className="pv-editor">
           <p role="status">The linked assignment changed. Review the current task before retesting.</p>
-          <button className="btn" onClick={() => show({ kind: 'checks' })}>
+          <button className="btn" onClick={() => show({ kind: 'checks', reveal: check.id })}>
             Back to checks
           </button>
         </div>
