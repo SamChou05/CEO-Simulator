@@ -114,7 +114,14 @@ async function fixture(t, browser, output, width = 1260) {
     await field('title').fill(title)
     await close()
   }
-  const publish = () => page.evaluate((s) => window.publish(s), relay.snapshot())
+  const publish = ({ legacy = false } = {}) =>
+    page.evaluate(
+      ([s, legacy]) => {
+        if (legacy) for (const p of s.projects) for (const w of p.workers) delete w.missionVersion
+        window.publish(s)
+      },
+      [relay.snapshot(), legacy],
+    )
   return {
     page,
     modal,
@@ -250,6 +257,28 @@ test('unsent tasks in the workspace', async (t) => {
       await publish()
       await modal.getByLabel('Saved draft text').waitFor()
       assert.equal(await button('Resume draft').count(), 0)
+      assert.deepEqual(actions, [])
+    },
+  )
+
+  await t.test(
+    'a saved draft cannot follow the same worker ID to another account without a profile version',
+    async (t) => {
+      const { save, open, summary, modal, project, publish, button, field, actions } = await setup(t, 320)
+      await publish({ legacy: true })
+      await save('Private release notes')
+      project.workers[0].accountId = 'default'
+      await publish({ legacy: true })
+      await open()
+      await summary.click()
+      await button('Resume draft').waitFor()
+      project.workers[0].accountId = 'studio'
+      await publish({ legacy: true })
+      const copy = modal.getByLabel('Saved draft text')
+      await copy.waitFor()
+      assert.match(await copy.inputValue(), /Private release notes/)
+      assert.equal(await button('Resume draft').count(), 0)
+      assert.equal(await field('title').inputValue(), '')
       assert.deepEqual(actions, [])
     },
   )

@@ -32,14 +32,13 @@ import { useTaskDraft } from '../useTaskDraft'
 import { delegatedWait } from '../attention/delegatedWait.mjs'
 import { by as byId } from '../model'
 import { unique } from '../records'
-import type { Worker } from '../types'
 import { gateAction, workGate } from '../attention/workGate.mjs'
 import { usePanel } from './context'
 import { Rich, Head, Block, Missing } from './Panel'
 import { TaskPath } from './TaskPath'
 import { TaskForm } from './TaskForm'
 import { moveRequest } from './moveRequest'
-import { MoveReview } from './MoveReview'
+import { currentDestination, type Destination, moveDestination, MoveReview } from './MoveReview'
 import { active, done, Status, TaskRow, Delegation, resumeTarget } from './TaskRows'
 
 export function TaskPanel() {
@@ -52,7 +51,7 @@ export function TaskPanel() {
   const [review, setReview] = useState<{
     intent: 'move' | 'cancel'
     target: string
-    destination?: Pick<Worker, 'id' | 'missionVersion'> | null
+    destination?: Destination
   }>()
   const history = useRef<HTMLDivElement>(null)
   const [stopHeld, setStopHeld] = useState(false)
@@ -191,8 +190,7 @@ export function TaskPanel() {
   if (review && (stopping || stopHeld)) {
     setReview(undefined)
   } else if (changed && review.target) setReview({ ...review, target: '' })
-  else if (pin && (!assigned || pin.missionVersion !== assigned.missionVersion))
-    setReview({ ...review, destination: null })
+  else if (pin && !currentDestination(pin, assigned)) setReview({ ...review, destination: null })
   const repair = t.evidence?.kind === 'check'
   const boundRecipient = !!t.handoff || t.evidence?.kind === 'handoff' || repair
   const moving = review?.intent === 'move' && !changed && !boundRecipient
@@ -461,13 +459,14 @@ export function TaskPanel() {
                 <label className="rd-field">
                   Reassign to
                   <select
+                    autoFocus
                     value={assigned?.id || ''}
                     onChange={(event) => {
                       const next = unique(destinations, event.target.value)
                       setReview({
                         intent: 'move',
                         target: reviewed,
-                        destination: next ? { id: next.id, missionVersion: next.missionVersion } : null,
+                        destination: moveDestination(next),
                       })
                     }}
                   >

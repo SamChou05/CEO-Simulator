@@ -93,6 +93,7 @@ import {
   checkStopTarget,
   clearStop,
   heldByStop,
+  isReviewedMove,
   moveIssue,
   rollbackStop,
   stopRecovery,
@@ -1730,6 +1731,11 @@ export class Coordinator {
       checkRepairReplay(a, p.calls[op])
       checkProfileReplay(a, p.calls[op])
       checkMessageReplay(a, p.calls[op])
+      if (isReviewedMove(a))
+        check(
+          p.calls[op].actionRequest,
+          'This request key cannot confirm the reviewed destination. Review the current assignment.',
+        )
       checkActionReplay(a, p.calls[op])
       check(!p.calls[op].updateRequest, 'This request key already belongs to a team update.')
       check(!p.calls[op].recoveryRequest, 'This request key already belongs to a recovered result.')

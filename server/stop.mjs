@@ -27,8 +27,12 @@ export function moveIssue(c, p, id, expectedOwner) {
     return 'The destination agent changed. Review its account and checkout before reassigning.'
 }
 
+export function isReviewedMove(action) {
+  return action.expectedOwner !== undefined && (action.type === 'reassign' || action.type === 'editTask')
+}
+
 export function checkReviewedMove(c, p, action) {
-  if (action.type !== 'reassign' || action.expectedOwner === undefined) return
+  if (!isReviewedMove(action)) return
   const reason = moveIssue(c, p, action.worker, action.expectedOwner)
   if (reason) throw new Error(reason)
 }

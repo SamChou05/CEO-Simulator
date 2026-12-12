@@ -1,8 +1,9 @@
-import type { RefObject } from 'react'
+import { useLayoutEffect, useRef, type RefObject } from 'react'
 import { ArrowRightLeft, History } from 'lucide-react'
 import { revisionFeedback } from '../../server/revision-input.mjs'
 import { unique } from '../records'
 import type { Project, Snapshot, Task, Worker } from '../types'
+import type { SavedDraft } from '../useTaskDraft'
 import { usePanel } from './context'
 import './move-review.css'
 
@@ -62,42 +63,56 @@ function Side({ label, value }: { label: string; value: ReturnType<typeof endpoi
   )
 }
 
-function movingFields(task: Task) {
-  const decisions = task.decisionRefs?.length || 0
+function movingFields(task: Task, draft?: SavedDraft) {
+  const { decisionRefs = [], evidence, deps } = draft ?? task
+  const { context, expected, files } = draft?.content ?? task
+  const feedback = draft ? !draft.revision?.goalOnly && draft.revision?.text.trim() : revisionFeedback(task)
   return [
     'Goal',
-    task.context && 'context',
-    task.expected && 'expected result',
-    task.files && 'file scope',
-    task.evidence && 'attached reference',
-    revisionFeedback(task) && 'revision feedback',
-    !!task.deps.length && 'prerequisites and their results',
-    decisions &&
-      decisions +
-        ' required decision' +
-        (decisions === 1 ? '' : 's') +
-        ' at the pinned version' +
-        (decisions === 1 ? '' : 's'),
+    (context?.trim() || draft?.delegate) && 'context',
+    expected?.trim() && 'expected result',
+    files?.trim() && 'file scope',
+    evidence && 'attached reference',
+    feedback && 'revision feedback',
+    !!deps.length && 'prerequisites and their results',
+    decisionRefs.length === 1
+      ? '1 required decision (v' + decisionRefs[0].revision + ')'
+      : decisionRefs.length && decisionRefs.length + ' required decisions at their pinned versions',
   ]
     .filter(Boolean)
     .join(', ')
 }
 
-type Props = { task: Task; from: Worker; to: Worker; history: RefObject<HTMLDivElement | null> }
+export function moveDestination(worker?: Worker) {
+  return worker ? { id: worker.id, missionVersion: worker.missionVersion } : null
+}
+export type Destination = ReturnType<typeof moveDestination>
+export function currentDestination(pin: Destination, worker?: Worker) {
+  return !!pin && pin.id === worker?.id && pin.missionVersion === worker.missionVersion
+}
 
-export function MoveReview({ task, from, to, history }: Props) {
+type Props = { task: Task; from: Worker; to: Worker } & (
+  { history: RefObject<HTMLDivElement | null>; draft?: never } | { draft: SavedDraft; history?: never }
+)
+
+export function MoveReview({ task, from, to, history, draft }: Props) {
   const { p, snapshot } = usePanel()
+  const review = useRef<HTMLElement>(null)
+  useLayoutEffect(() => {
+    review.current?.scrollIntoView({ block: 'nearest' })
+  }, [to.id])
   const crossAccount = (from.accountId ?? 'default') !== (to.accountId ?? 'default')
   const shared = (from.cwd || p.cwd) === (to.cwd || p.cwd)
   if (p.demo || (!crossAccount && shared)) return null
 
   const source = endpoint(p, snapshot, from)
   const destination = endpoint(p, snapshot, to)
+  const needsResume = draft && (task.status === 'failed' || task.status === 'interrupted')
   const closes =
     p.issues.some((i) => i.task === task.id && !i.closed) ||
     p.messages.some((m) => m.task === task.id && m.kind === 'question' && m.state !== 'acted' && !m.dismissed)
   function reviewHistory() {
-    const details = history.current?.querySelector('details')
+    const details = history?.current?.querySelector('details')
     if (!details) return
     details.open = true
     const summary = details.querySelector('summary')
@@ -105,7 +120,13 @@ export function MoveReview({ task, from, to, history }: Props) {
     summary?.scrollIntoView({ block: 'center' })
   }
   return (
-    <section className="rd-move-review" aria-label="Reassignment review" aria-live="polite">
+    <section
+      ref={review}
+      className="rd-move-review"
+      aria-label="Reassignment review"
+      aria-live="polite"
+      style={{ scrollMarginBlock: '160px 84px' }}
+    >
       <h4 className="rd-inline">
         <ArrowRightLeft size={14} aria-hidden />
         {crossAccount && 'Different accounts · '}
@@ -121,22 +142,24 @@ export function MoveReview({ task, from, to, history }: Props) {
           : 'Existing edits stay in the original checkout. Relay won’t copy or merge files.'}
       </p>
       <p>
-        <strong>Moves with the task</strong> · {movingFields(task)}.
+        <strong>Moves with the task</strong> · {movingFields(task, draft)}.
       </p>
       <p className="rd-muted">
         The new agent uses the shared project brief and its own instructions. Private conversation and prior
         permissions stay with the original thread.
       </p>
       {closes && <p>Reassignment closes open task requests and dismisses outstanding task questions.</p>}
-      {task.requireCheck && <p>Check required again in the destination checkout.</p>}
+      {(draft ?? task).requireCheck && <p>Check required again in the destination checkout.</p>}
       <p className={destination.status || to.queuePaused ? 'rd-warn' : 'rd-muted'}>
-        {destination.status
-          ? 'The task queues until this account is available.'
-          : to.queuePaused || p.paused
-            ? 'The task waits for the queue to resume.'
-            : 'The task queues and can start a new turn as soon as it’s ready.'}
+        {needsResume
+          ? 'Saving won’t restart this task. Choose Resume when you’re ready.'
+          : destination.status
+            ? 'The task queues until this account is available.'
+            : to.queuePaused || p.paused
+              ? 'The task waits for the queue to resume.'
+              : 'The task queues and can start a new turn as soon as it’s ready.'}
       </p>
-      {!!task.attempts?.length && (
+      {history && !!task.attempts?.length && (
         <button type="button" className="rd-link" onClick={reviewHistory}>
           <History size={14} aria-hidden /> Review run history
         </button>

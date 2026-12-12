@@ -20,8 +20,10 @@ import { useIntentKey } from '../useIntentKey'
 import { parseTurnCeiling, TaskCeiling } from '../usage/TaskCeiling'
 import type { useTaskDraft } from '../useTaskDraft'
 import { by as byId, label as name } from '../model'
+import { unique } from '../records'
 import type { Worker, Task } from '../types'
 import { OpenWorker, ThreadList, DelegationNotice } from './AgentRows'
+import { currentDestination, type Destination, moveDestination, MoveReview } from './MoveReview'
 import { ReferenceEditor, referenceError } from './Reference'
 import { useFindingPicker, useFindingStatus } from './FindingReference'
 import { prerequisiteChoices } from './prerequisites'
@@ -134,7 +136,16 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
   const manual = useManualDelegation(form, parent, delegating)
   const locked = !!t && (active(t) || done(t) || t.checkRuns?.at(-1)?.status === 'running')
   const stale = !!t && !locked && form.stale
-  const assigned = people.find((w) => w.id === worker)
+  // Only an explicit change in this editor can authorize a new owner.
+  // A later reconnect must not silently restore an invalidated selection.
+  const [destination, setDestination] = useState<Destination>(null)
+  const selected = unique(people, worker)
+  // A remote reassignment conflicts with the draft. Preserve its original owner until reload.
+  const moving = !!t && !stale && !locked && worker !== t.worker
+  if (destination && !currentDestination(destination, selected)) setDestination(null)
+  const changedDestination = moving && !destination
+  const assigned = changedDestination ? undefined : selected
+  const owner = moving && byId(p, t.worker)
   const queueNotice =
     !t &&
     !p.demo &&
@@ -206,7 +217,8 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
       target.focus({ preventScroll: true })
   }, [busy, foreground])
   function chooseWorker(id: string) {
-    const next = people.find((w) => w.id === id)
+    const next = unique(people, id)
+    if (t) setDestination(id !== t.worker ? moveDestination(next) : null)
     if (delegating) setExpectedRecipient(recipientKey(p, next))
     if (!t && github) setGitHubOwner(linkedOwnerVersion(next))
     setWorker(id)
@@ -231,6 +243,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
       decisionRefs: form.decisionRefs,
       expectedDecisionRefs: t && form.acceptedRefs,
       expectedAssignmentVersion: t && form.assignmentVersion,
+      ...(moving && destination?.missionVersion && { expectedOwner: destination.missionVersion }),
       ...(revision && feedback !== revision.original.trim() && { revisionFeedback: feedback }),
       ...(!p.demo && { requireCheck: form.requireCheck, expectedCheckGeneration: t && form.checkGeneration }),
       ...(github ? { github: form.linked ? github : null } : {}),
@@ -398,7 +411,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                   >
                     {(!assigned || changedRecipient) && (
                       <option value="" disabled>
-                        {changedRecipient
+                        {changedRecipient || changedDestination
                           ? 'Agent changed · Choose again'
                           : repair
                             ? 'Repair agent unavailable'
@@ -429,6 +442,12 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                   </span>
                 )}
               </label>
+              {changedDestination && (
+                <p className="rd-warn" role="status">
+                  The destination changed. Choose an agent again.
+                </p>
+              )}
+              {owner && assigned && <MoveReview task={t} from={owner} to={assigned} draft={form.draft} />}
               {queueNotice && (
                 <div className="rd-inline rd-wrap rd-muted" role="status">
                   {queueNotice}

@@ -349,6 +349,8 @@ For an ordinary dependency, task completion and any requested review release the
 
 Open a task and choose **Reassign**. When the account or checkout changes, review the source and destination before choosing **Reassign task**. Inspect earlier attempts for commands that may have completed. If a destination is offline, its queue waits. Relay never silently picks a different account.
 
+Changing the owner through **Edit → Assign to** also shows the review. If the selected agent’s settings change, choose the destination again. Relay checks the selected account, checkout and agent settings before moving the work, including after the original turn stops.
+
 The new owner gets the assignment, relevant project context and prerequisite results. The original thread retains its private conversation. An interrupted or failed attempt can leave changes behind. The recipient gets a reminder to inspect the checkout and verify uncertain actions. Each turn requires its own permissions. Both agents can see edits in a shared checkout. A move between worktrees does not copy uncommitted files.
 
 When an account disconnects, **Usage** counts the tokens Relay observed and marks incomplete totals as partial. A retry keeps the task ID and creates a separate attempt.

@@ -90,6 +90,41 @@ test('a reviewed reassignment requires the exact unchanged destination before to
   assert.equal(f.a.run.stop, undefined)
 })
 
+test('editing the assignee validates the reviewed destination before saving any field and binds retries', async (t) => {
+  const f = fixture(t)
+  await f.act('pause', { paused: true })
+  f.b.name = 'Builder'
+  const task = await f.assign()
+  const { key, worker, expectedOwner, expectedAssignmentVersion } = reviewedMove(f, task)
+  const edit = { key, id: task, worker, expectedOwner, expectedAssignmentVersion, title: 'Build and test' }
+  const before = structuredClone(f.p.tasks)
+  await assert.rejects(f.act('editTask', { ...edit, worker: 'Builder' }), /destination/)
+  await assert.rejects(f.act('editTask', { ...edit, expectedOwner: null }), /destination/)
+  f.b.instructions = 'Check the updated contract'
+  await assert.rejects(f.act('editTask', edit), /destination agent changed/)
+  assert.deepEqual(f.p.tasks, before)
+  assert.equal(f.p.calls['action:' + key], undefined)
+
+  const current = { ...edit, expectedOwner: reviewedMove(f, task).expectedOwner }
+  assert.equal(await f.act('editTask', current), task)
+  assert.equal(f.p.tasks[0].worker, 'B')
+  assert.equal(f.p.tasks[0].title, current.title)
+  f.b.instructions = 'Changed again after the edit'
+  const saved = f.p.events.length
+  assert.equal(await f.act('editTask', current), task)
+  await assert.rejects(f.act('editTask', edit), /different action/)
+  assert.equal(f.p.events.length, saved)
+  assert.deepEqual(f.starts, [])
+
+  // Legacy callers can still edit, but a receipt without a digest cannot
+  // prove that a reviewed destination was part of the saved request.
+  const unbound = id()
+  f.p.calls['action:' + unbound] = { result: task }
+  await assert.rejects(f.act('editTask', { ...current, key: unbound }), /cannot confirm/)
+  await f.act('editTask', { id: task, worker: 'A', title: 'Legacy edit' })
+  assert.equal(f.p.tasks[0].worker, 'A')
+})
+
 test('the move receipt pins the reviewed destination and replays without another interruption', async (t) => {
   const f = fixture(t)
   const request = reviewedMove(f, await f.assign())
