@@ -11,6 +11,7 @@ import { MissionBudgets } from './MissionBudgets'
 import { projectRuns, TurnSources } from './TurnSources'
 import { budgetProgress } from './progress.mjs'
 import AccountUsage from './AccountUsage'
+import CrossAccountUsage from './CrossAccountUsage'
 import ModelUsage from './ModelUsage'
 import './usage.css'
 
@@ -315,6 +316,7 @@ export default function Usage({ p, act, open, close, snapshot, panel }: DetailPr
             {!p.demo && (
               <AccountUsage key={'accounts:' + p.id} data={accounts} snapshot={snapshot} act={act} />
             )}
+            {!p.demo && <CrossAccountUsage key={'attempts:' + p.id} p={p} snapshot={snapshot} open={open} />}
             <ModelUsage key={p.id} p={p} open={open} />
             <div className="usage-switch">
               <div className="seg" role="group" aria-label="Show usage by">

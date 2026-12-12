@@ -1,0 +1,54 @@
+.usage-cross-accounts {
+  min-width: 0;
+  font-size: 12px;
+  border-top: 1px solid var(--line);
+  padding-top: 6px;
+}
+.usage-cross-accounts summary {
+  cursor: pointer;
+  padding-block: 5px;
+  font-size: 13px;
+  font-weight: 580;
+}
+.usage-cross-accounts :is(label, .usage-attempt-pages, button) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+}
+.usage-cross-accounts select {
+  flex: 1;
+  min-width: 0;
+  min-height: 32px;
+  padding: 5px 8px;
+}
+.usage-cross-accounts button {
+  max-width: 100%;
+  color: var(--active);
+  font-weight: 580;
+  text-align: left;
+}
+.usage-cross-accounts button svg {
+  flex: none;
+}
+.usage-cross-accounts button:hover {
+  text-decoration: underline;
+}
+.usage-cross-accounts .usage-attempt-pages {
+  flex-wrap: wrap;
+}
+.usage-cross-accounts .usage-attempt-pages span {
+  margin-right: auto;
+}
+.usage-cross-accounts ol {
+  list-style: none;
+  padding: 0;
+  margin-block: 7px;
+}
+.usage-cross-accounts li {
+  border-top: 1px solid var(--line);
+  padding-block: 7px;
+}
+.usage-cross-accounts .rd-attempt-meter {
+  font-weight: 560;
+}

@@ -2,7 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { CalendarClock, ChevronLeft, X } from 'lucide-react'
 import type { ScheduleReview } from '../../server/missions/schedules.mjs'
 import { resolveCalendar } from '../../server/missions/calendar.mjs'
-import type { DetailProps } from '../types'
+import { unique } from '../records'
+import type { DetailProps, Worker } from '../types'
 import type { View } from './Flow'
 import type { MissionProject, Plan } from './plan'
 import { resolveScheduleSource, type ScheduleSource } from './scheduleSource'
@@ -31,7 +32,45 @@ function read(key: string) {
   }
 }
 
-export function ScheduledReview({ p, panel, open, close, act, foreground, children }: Props) {
+function StageSettings({ p, worker, snapshot }: Pick<DetailProps, 'p' | 'snapshot'> & { worker: Worker }) {
+  const { accountId: id = 'default' } = worker
+  const accounts = snapshot?.accounts ?? []
+  const account = unique(accounts, id)
+  // The host connection is only authoritative for a single default account.
+  const connection = id === 'default' && !accounts.length ? snapshot : account
+  const name = account?.name || (id === 'default' ? 'Default' : id || 'unknown')
+  const ambiguous = accounts.some((a) => a.id !== id && a.name === name)
+  const stale = p.activityStale ? 'Stale snapshot' : p.storageHold ? 'Storage hold' : undefined
+  let warning = stale
+  if (!stale) {
+    if (snapshot && !connection) warning = 'Account unavailable'
+    else if (connection?.online === false) warning = 'Offline'
+    else if (connection?.signedIn === false) warning = 'Signed out'
+    else if (!connection?.online || !connection.signedIn) warning = 'Connection unknown'
+  }
+
+  // Only show the server's projection. A running turn may predate a policy change.
+  const { model, effort } = worker.nextSettings ?? {}
+  return (
+    <div className="ms-muted">
+      Account{' '}
+      <bdi>
+        {name}
+        {ambiguous && ' (' + id + ')'}
+      </bdi>{' '}
+      · {warning ? <span className="ms-caution">{warning}</span> : 'Signed in'} ·{' '}
+      <bdi>{model || 'Model unknown'}</bdi> ·{' '}
+      <bdi>{effort ? effort + ' reasoning' : 'Reasoning unknown'}</bdi>
+      {worker.effortHold && (
+        <div className="ms-caution">
+          <strong>{stale ? 'Last reported effort hold' : 'Effort policy hold'}</strong> · {worker.effortHold}
+        </div>
+      )}
+    </div>
+  )
+}
+
+export function ScheduledReview({ p, panel, open, close, act, foreground, snapshot, children }: Props) {
   const matches = p.missionSchedules?.filter((s) => s.id === panel.id) ?? []
   const current = !p.demo && matches.length === 1 ? matches[0] : undefined
   const [revision] = useState(panel.scheduleRevision ?? current?.revision)
@@ -270,7 +309,6 @@ export function ScheduledReview({ p, panel, open, close, act, foreground, childr
                   <ol>
                     {plan.steps.map((step) => {
                       const w = p.workers.find((worker) => worker.id === step.worker)!
-                      const settings = w.nextSettings
                       return (
                         <li key={step.id}>
                           <strong>{step.title}</strong>
@@ -278,8 +316,6 @@ export function ScheduledReview({ p, panel, open, close, act, foreground, childr
                             {[
                               w.name,
                               w.lead && 'Team lead',
-                              settings?.model,
-                              settings?.effort,
                               w.cwd || p.cwd,
                               w.queuePaused && 'Queue paused',
                               step.review && 'Review required',
@@ -287,6 +323,7 @@ export function ScheduledReview({ p, panel, open, close, act, foreground, childr
                               .filter(Boolean)
                               .join(' · ')}
                           </div>
+                          <StageSettings p={p} worker={w} snapshot={snapshot} />
                         </li>
                       )
                     })}
@@ -298,8 +335,8 @@ export function ScheduledReview({ p, panel, open, close, act, foreground, childr
                     Project limits still apply.
                   </p>
                   <p className="ms-muted">
-                    Approval covers these dates only. Queued work can start later when pauses, capacity and
-                    connectivity allow.
+                    Approval covers these dates only. Launch queues the stages. Pauses, capacity limits,
+                    connection issues and policy holds can delay work.
                   </p>
                 </>
               ) : (

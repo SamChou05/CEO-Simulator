@@ -288,7 +288,7 @@ Open **Settings → Project → Role effort policy** in a local project. Choose 
 - You can set a **Lead model** and a **Worker model**. An agent’s own model takes precedence. Choose **Inherit** to use the project model or the account’s default. The preview shows the source of each choice. A role model unavailable on the assigned account holds the next turn there.
 - If Relay cannot confirm a compatible model and effort, queued work waits. **Inbox** shows one reasoning hold per affected agent, linked to the next assignment or message. Open **Connection** to refresh the account, **Edit agent** to set an override, or **Project settings** to review the policy. Resolving a hold can start queued work automatically.
 
-Running turns keep their original settings. Switching the policy off clears the two role model defaults and restores the usual project and agent preferences for future turns. The policy leaves account bindings and Fast mode unchanged.
+Review the account and any reasoning hold before approving delegation or a scheduled mission. You can still queue the work. Running turns keep their original settings. Switching the policy off clears the two role model defaults and restores the usual project and agent preferences for future turns. The policy leaves account bindings and Fast mode unchanged.
 
 ### Notifications and shortcuts
 
@@ -382,7 +382,7 @@ For interrupted or failed work moving between different checkouts, choose **Comp
 
 This comparison is advisory. A later commit can revert an earlier change, and local edits stay in their original checkout. Comparing never merges files, starts a turn or satisfies a required check. If the task requires a check, run it again in the destination checkout.
 
-When an account disconnects, **Usage** counts the tokens Relay observed and marks incomplete totals as partial. A retry keeps the task ID and creates a separate attempt.
+When an account disconnects, **Usage** counts the tokens Relay observed and marks incomplete totals as partial. A retry keeps the task ID and creates a separate attempt. Open **Usage & limits → Tasks across accounts** to compare attempts when Relay can identify two or more profiles on the same assignment. Expand a task to see each owner, account, model, reasoning level and available measurements. Account labels use current profile names. Missing readings stay unknown. The breakdown leaves quota and budget totals unchanged.
 
 ### Decisions and messages
 
