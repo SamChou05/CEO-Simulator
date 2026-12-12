@@ -63,6 +63,17 @@ export function decisionBlocks(p, task) {
   return (task.decisionRefs || []).map((ref) => block(p, ref)).filter(Boolean)
 }
 
+// The planning task is immutable after a proposal arrives. Its only
+// recovery actions are reviewing a newer decision or declining the plan.
+export function proposalReviewReason(p, task) {
+  const changes = decisionBlocks(p, task)
+  if (changes.some((block) => block.reason !== 'revised'))
+    return 'A required decision is missing or withdrawn. Decline this proposal and request a new plan.'
+  if (changes.length)
+    return 'Required decisions changed. Confirm the current versions before editing this proposal, or decline it.'
+  return 'Review the proposed stages and owners before launching, or decline the proposal.'
+}
+
 export function decisionWaitReason(p, task) {
   const blocks = decisionBlocks(p, task)
   if (!blocks.length) return

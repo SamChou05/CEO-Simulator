@@ -123,16 +123,19 @@ test('GitHub item drafts in the mission planner', async (t) => {
       await click('Close')
       await page.locator('.missions').waitFor({ state: 'detached' })
     }
-    const prepare = async () => {
+    const choose = async () => {
       await page.getByLabel('Workflow template', { exact: true }).selectOption(template.id)
       await page.getByRole('radio', { name: /Stage 2/ }).check()
+    }
+    const prepare = async () => {
+      await choose()
       await click('Prepare draft')
       await receiver.waitFor()
     }
     const receiver = page.getByLabel('Receiving stage')
     const goal = page.locator('[name=goal]')
     await mount()
-    return { page, button, click, close, stored, mount, prepare, goal, receiver }
+    return { page, button, click, close, stored, mount, choose, prepare, goal, receiver }
   }
 
   // Wait for a visible change in the first tab after each peer write so
@@ -259,13 +262,17 @@ test('GitHub item drafts in the mission planner', async (t) => {
     assert.deepEqual(await stored(templateKey), [template])
   })
 
-  await t.test(
-    'a stale confirmation cannot discard a new revision even before its storage event',
-    async (t) => {
-      const { page, button, click, stored } = await setup(t, JSON.stringify(linked))
+  for (const action of ['Prepare draft', 'Confirm discard']) {
+    await t.test(action + ' cannot replace a revision before its storage event arrives', async (t) => {
+      const discard = action === 'Confirm discard'
+      const { page, button, click, stored, choose } = await setup(
+        t,
+        discard ? JSON.stringify(linked) : undefined,
+      )
       const latest = { ...linked, missionId: 'new', goal: 'Edited elsewhere' }
-      await click('Discard draft')
-      await button('Confirm discard').evaluate(
+      if (discard) await click('Discard draft')
+      else await choose()
+      await button(action).evaluate(
         (node, [slot, value]) => {
           localStorage.setItem(slot, JSON.stringify(value))
           node.click()
@@ -279,8 +286,8 @@ test('GitHub item drafts in the mission planner', async (t) => {
       assert.deepEqual(await stored(), latest)
       assert.equal(await button('Confirm discard').count(), 0)
       await page.getByText(latest.goal).waitFor()
-    },
-  )
+    })
+  }
 
   await t.test('discard confirmation never revives when a peer restores the old text', async (t) => {
     const { page, button, click, stored } = await setup(t, JSON.stringify(linked))

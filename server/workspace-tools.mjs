@@ -1,6 +1,6 @@
 import { assignmentVersion } from './assignment-version.mjs'
 import { checkAlerts } from './checks/requirements.mjs'
-import { decisionWaitReason } from './decision-gates.mjs'
+import { decisionWaitReason, proposalReviewReason } from './decision-gates.mjs'
 import { peerGuardIssues } from './peer-guard.mjs'
 import { decisionAlerts, reviewChanges } from './project-notes.mjs'
 import { resolveTurnSettings } from './turn-settings.mjs'
@@ -60,7 +60,10 @@ export function presentProject({ calls, ...project }, modelDefaults) {
     return {
       ...issue,
       reviewChanges: reviewChanges(project, task),
-      reason: [decisionWaitReason(project, task), task.expected].filter(Boolean).join(' '),
+      reason:
+        task.planOnly && task.proposal
+          ? proposalReviewReason(project, task)
+          : [decisionWaitReason(project, task), task.expected].filter(Boolean).join(' '),
     }
   })
   const { peerGuards, peerGuardSequence, ...visible } = project

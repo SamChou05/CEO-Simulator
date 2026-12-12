@@ -176,7 +176,7 @@ test('GitHub references in the mission planner', async (t) => {
   }
 
   await t.test('ordinary plans have no GitHub controls or launch fields', async (t) => {
-    const { page, strip, launch } = await setup(t, project, undefined, { ...draft, source: undefined })
+    const { page, strip, launch } = await setup(t, project, undefined, draft)
     assert.equal(await strip.count(), 0)
     await launch.click()
     const [request] = await page.evaluate(() => window.sent)
@@ -188,12 +188,16 @@ test('GitHub references in the mission planner', async (t) => {
     'wrong item and removed stage require reselection, including with no linked work',
     async (t) => {
       const item = { ...github, kind: 'issue' }
-      const { page, strip, stage, launch, check, button } = await setup(t, project, item, draft)
+      const entry = { ...item, url: 'https://other.invalid', body: 'Unselected issue text' }
+      const { page, strip, stage, launch, check, button } = await setup(t, project, entry, draft)
       assert.equal(
         await strip.getByRole('link').getAttribute('href'),
         'https://github.com/Relay/Forms/issues/7',
       )
       assert.equal(await stage.inputValue(), '')
+      assert.equal(await stage.getAttribute('aria-invalid'), 'true')
+      assert.match(await strip.innerText(), /Choose a stage for this link/)
+      assert.doesNotMatch(await strip.innerText(), /Unselected issue text/)
       assert.ok(await launch.isDisabled())
       await stage.selectOption('design')
       assert.ok(await launch.isEnabled())
@@ -208,6 +212,7 @@ test('GitHub references in the mission planner', async (t) => {
       const selected = { github: item, stepId: 'verify' }
       assert.deepEqual(request.data.source, selected)
       assert.equal(request.data.expectedGitHub, reviewMissionSource(project, selected).scope)
+      assert.doesNotMatch(JSON.stringify(request.data), /other\.invalid|Unselected issue text/)
     },
   )
 
@@ -250,7 +255,9 @@ test('GitHub references in the mission planner', async (t) => {
       assert.ok(await launch.isDisabled())
       await check.check()
       await launch.click()
-      const [request] = await page.evaluate(() => window.sent)
+      await launch.click()
+      const [request, retry] = await page.evaluate(() => window.sent)
+      assert.deepEqual(retry, request)
       const selected = { github, stepId: 'verify' }
       assert.deepEqual(request.data.source, selected)
       assert.equal(request.data.expectedGitHub, reviewMissionSource(linked, selected).scope)
@@ -268,22 +275,33 @@ test('GitHub references in the mission planner', async (t) => {
     },
   )
 
-  await t.test('phone keyboard focus stays above the expanded launch preview', async (t) => {
-    const { page, stage, check, launch, button } = await setup(t, linked, github, draft, {
-      width: 320,
-      height: 568,
+  for (const [width, height] of [
+    [320, 568],
+    [820, 580],
+  ]) {
+    await t.test('keyboard focus stays above the expanded preview at width ' + width, async (t) => {
+      const plan = structuredClone(draft)
+      plan.steps[1].title = 'Verify the form ' + 'long-label'.repeat(20)
+      const { page, stage, check, launch, button } = await setup(t, linked, github, plan, { width, height })
+      if (width === 320)
+        await page.evaluate(() => {
+          document.documentElement.dataset.theme = 'dark'
+          document.documentElement.dataset.density = 'compact'
+          document.documentElement.style.setProperty('--accent', '#ae9cff')
+        })
+      await button('Launch preview').click()
+      await tabTo(page, stage)
+      // Native select typeahead chooses the second numbered option.
+      await page.keyboard.press('2')
+      assert.equal(await stage.inputValue(), 'verify')
+      await tabTo(page, check)
+      await page.keyboard.press('Space')
+      assert.ok(await launch.isEnabled())
+      assert.ok(
+        await page
+          .locator('.missions, .ms-plan, .ms-gh-source')
+          .evaluateAll((els) => els.every((el) => el.scrollWidth <= el.clientWidth)),
+      )
     })
-    await page.evaluate(() => {
-      document.documentElement.dataset.theme = 'dark'
-      document.documentElement.dataset.density = 'compact'
-    })
-    await button('Launch preview').click()
-    await tabTo(page, stage)
-    await page.keyboard.press('2')
-    assert.equal(await stage.inputValue(), 'verify')
-    await tabTo(page, check)
-    await page.keyboard.press('Space')
-    assert.ok(await launch.isEnabled())
-    assert.ok(await page.locator('.missions').evaluate((el) => el.scrollWidth <= el.clientWidth))
-  })
+  }
 })
