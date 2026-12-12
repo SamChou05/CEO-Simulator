@@ -20,7 +20,7 @@ import { CheckPane, staleCheck, type CheckView } from './Checks'
 import { FeedbackPane, useFeedback } from './Feedback'
 import { PreviewStage } from './PreviewStage'
 import { checkLimit, useReproChecks, viewports } from './repro'
-import { captureTaskReceipt } from './taskReceipt'
+import { captureTaskReceipt, currentTaskReceipt } from './taskReceipt'
 import { validatePreviewUrl } from './url'
 import './preview.css'
 
@@ -53,6 +53,16 @@ function ProjectPreview({ p, panel, open, close }: DetailProps) {
   const bookmarks = useBookmarks(p.id)
   const feedback = useFeedback(url, viewport)
   const reviewing = side && side.kind !== 'annotate' ? side : undefined
+  // Once the run changes, restoring the same version cannot revive consent
+  // or finish a screenshot write from the original retest.
+  if (
+    reviewing &&
+    reviewing.kind !== 'checks' &&
+    reviewing.receipt &&
+    !currentTaskReceipt(p, reviewing.check, reviewing.receipt)
+  ) {
+    show({ kind: 'changed', check: reviewing.check })
+  }
   const target =
     (reviewing?.kind === 'create' || reviewing?.kind === 'retest') && !staleCheck(reviewing, store.checks)
       ? reviewing.check.annotation

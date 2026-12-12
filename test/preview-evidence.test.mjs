@@ -77,6 +77,7 @@ async function bundle() {
           const [preview, showPreview] = useState(true)
           window.archive = archive
           window.tasks = tasks
+          window.setTasks = setTasks
           window.openOrdinary = () => open({ kind: 'task', worker: 'a' })
           const p = {
             id: 'Garden',
@@ -318,6 +319,98 @@ test('Preview separates untrusted reproduction notes from authored task content'
     assert.equal(await field('evidence').inputValue(), ref)
     assert.equal((await posts()).length, 1)
   })
+
+  await t.test(
+    'a failed run stays traceable across two follow-ups, a retry and a reassignment',
+    async (t) => {
+      const { page, button, draft, field, send, read, posts, loads, update } = await open(t)
+      await draft()
+      await field('title').fill(goal)
+      await send()
+      const run = {
+        id: 'old-attempt',
+        turn: 'original-turn',
+        worker: 'b',
+        cwd: '/fixture/Bo',
+        status: 'completed',
+        after: { branch: 'cart', revision: 'c'.repeat(40) },
+      }
+      const [first] = await page.evaluate(() => window.tasks)
+      const original = { ...first, status: 'completed', assignmentVersion: 'v1', attempts: [run] }
+      await page.evaluate((task) => window.setTasks([task]), original)
+      await button('Retest Save').click()
+      await page.getByText('Bo · Turn original-turn').waitFor()
+      await button('Open preview').click()
+      await page.frameLocator('iframe').frameLocator('iframe').getByText('Save').waitFor()
+      await page.getByLabel('Retest notes').fill('Still clipped on mobile')
+      await button('Fail').click()
+      await page.locator('[data-result=fail]').waitFor()
+      const [observed] = await read(checks)
+      assert.equal(observed.result.receipt.task, first.id)
+
+      for (const title of ['Adjust padding', 'Recheck the fix']) {
+        await button('Draft feedback for Save').click()
+        assert.match(await field('evidence').inputValue(), /Previous manual result · FAIL/)
+        await page.getByRole('combobox', { name: /Assign to/ }).selectOption('a')
+        await field('title').fill(title)
+        await button('Assign task').click()
+        await field('title').waitFor({ state: 'detached' })
+      }
+      const [, second, third] = await page.evaluate(() => window.tasks)
+      const [linked] = await read(checks)
+      assert.equal(linked.taskId, third.id)
+      assert.deepEqual(linked.earlierTaskIds, [second.id, first.id])
+      assert.deepEqual(linked.result, observed.result)
+      assert.doesNotMatch(
+        JSON.stringify(await posts()),
+        /saved-[123]|old-attempt|original-turn|\/fixture|private-/,
+      )
+
+      const renamed = { ...original, title: 'Edited task', worker: 'a', assignmentVersion: 'v2' }
+      const fix = { ...run, worker: 'a', cwd: '/fixture/Ari' }
+      const latest = {
+        ...third,
+        status: 'completed',
+        assignmentVersion: 'v3',
+        attempts: [
+          { ...fix, id: 'first-try', turn: 'intermediate-turn' },
+          { ...fix, id: 'retry', turn: 'new-turn' },
+        ],
+      }
+      await page.reload()
+      await page.evaluate((tasks) => window.setTasks(tasks), [renamed, second, latest])
+      await button('Checks').click()
+      await page.getByText('Previous · Failed').waitFor()
+      await button('Edit check Save').click()
+      assert.equal(await page.getByLabel('Assign to').inputValue(), 'a')
+      await button('Save check').click()
+      await page.getByText('Steps and results').click()
+      await page.getByText('Recorded run · Task saved-1').waitFor()
+      await page.getByText('Bo · Turn original-turn').waitFor()
+      await page.getByText('The serving revision was not verified.').waitFor()
+      await button('Open linked task · Recheck the fix').waitFor()
+      await button('Open earlier task · Adjust padding').waitFor()
+      await button('Open recorded task · Edited task').click()
+      await page.getByText(/Manual fail · Turn original-turn/).waitFor()
+      assert.equal(await button('Retest fix').count(), 0)
+      await button('View current task').click()
+      await button('Retest fix').waitFor()
+      await button('Back').click()
+      // A pre-history checklist only has the recording task in its last receipt.
+      await update({ ...linked, earlierTaskIds: undefined })
+      await button('Open earlier task · Adjust padding').waitFor({ state: 'detached' })
+      await button('Retest Save').click()
+      await page.getByText('Ari · Turn new-turn').waitFor()
+      await page.getByText('This result belongs to an earlier run.').waitFor()
+      assert.deepEqual(loads, [app])
+      await button('Open preview').click()
+      await button('Pass').click()
+      await page.locator('[data-result=pass]').waitFor()
+      const [passed] = await read(checks)
+      assert.equal(passed.result.receipt.attempt, 'retry')
+      assert.deepEqual(passed.earlierTaskIds, [first.id])
+    },
+  )
 
   await t.test('an archived linked recipient requires an explicit new choice', async (t) => {
     const { page, button, field, draft, send, read, posts } = await open(t)

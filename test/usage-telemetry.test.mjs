@@ -73,11 +73,83 @@ test('stale totals cannot rewind a turn and resets across turns retain prior usa
   assert.equal(recordTokens(meter, packet('a', 30, 30)), false)
   assert.equal(recordTokens(meter, packet('a', 80, 80)), false)
   recordTokens(meter, packet('a', 88, 8))
+  // Persist a new turn's opening counter once, without charging it.
+  assert.equal(recordTokens(meter, packet('b', 88, 8)), true)
   assert.equal(recordTokens(meter, packet('b', 88, 8)), false)
+  assert.equal(meter.reportedTurns, 1)
   recordTokens(meter, packet('b', 5, 5))
   recordTokens(meter, packet('b', 11, 6))
   assert.deepEqual(tokenSummary(meter, 2), { tokens: 99, partial: true })
   assert.equal(meter.reportedTurns, 2)
+})
+
+test('an unchanged opening reading anchors growth in this turn only', () => {
+  for (const last of [undefined, 10]) {
+    let meter = { fresh: true }
+    recordTokens(meter, packet('a', 90, 90))
+    recordTokens(meter, packet('b', 90, last))
+    assert.deepEqual(tokenSummary(meter, 2), { tokens: 90, partial: true })
+    meter = JSON.parse(JSON.stringify(meter))
+    const update = packet('b', 10100, last)
+    assert.equal(recordTokens(meter, update), true)
+    assert.equal(recordTokens(meter, update), false)
+    assert.deepEqual(tokenSummary(meter, 2), { tokens: 10100, partial: false })
+    recordTokens(meter, packet('c', 10100, last))
+    recordTokens(meter, packet('d', 20100, 5))
+    assert.deepEqual(tokenSummary(meter, 4), { tokens: 10105, partial: true })
+    assert.equal(meter.reportedTurns, 3)
+  }
+})
+
+test('a call larger than the increase cannot confirm a retry’s opening baseline', () => {
+  const meter = { fresh: true }
+  recordTokens(meter, packet('a', 90, 90))
+  recordTokens(meter, packet('b', 90, 90))
+  recordTokens(meter, packet('b', 100, 80))
+  assert.deepEqual(tokenSummary(meter, 2), { tokens: 90, partial: true })
+  assert.equal(meter.reportedTurns, 1)
+})
+
+test('a delayed duplicate of the opening counter cannot undo a retry reset', () => {
+  const meter = { fresh: true }
+  const opening = packet('b', 90, 10)
+  recordTokens(meter, packet('a', 90, 10))
+  recordTokens(meter, opening)
+  recordTokens(meter, packet('b', 5, 5))
+  const restored = JSON.parse(JSON.stringify(meter))
+  assert.equal(recordTokens(restored, opening), false)
+  recordTokens(restored, packet('b', 11, 6))
+  assert.equal(recordTokens(restored, opening), false)
+  assert.deepEqual(tokenSummary(restored, 2), { tokens: 101, partial: true })
+  assert.equal(restored.reportedTurns, 2)
+})
+
+test('a malformed first retry reading does not disappear on a lower valid update', () => {
+  const meter = { fresh: true }
+  recordTokens(meter, packet('a', 600, 600))
+  recordTokens(meter, packet('b', 800, -2))
+  recordTokens(meter, packet('b', 700, 100))
+  assert.deepEqual(tokenSummary(meter, 2), { tokens: 700, partial: true })
+  recordTokens(meter, packet('b', 800, 100))
+  assert.deepEqual(tokenSummary(meter, 2), { tokens: 800, partial: false })
+})
+
+test('inconsistent growth makes the previous reading partial until a valid counter covers it', () => {
+  const meter = { fresh: true }
+  recordTokens(meter, packet('a', 600, 600))
+  assert.equal(recordTokens(meter, packet('a', 650, 100)), true)
+  assert.deepEqual(tokenSummary(meter, 1), { tokens: 600, partial: true })
+  assert.equal(recordTokens(meter, packet('a', 800, -2)), true)
+  assert.equal(recordTokens(meter, packet('a', 800, -2)), false)
+  assert.deepEqual(tokenSummary(meter, 1), { tokens: 600, partial: true })
+  recordTokens(meter, packet('a', 700, 100))
+  assert.deepEqual(tokenSummary(meter, 1), { tokens: 700, partial: true })
+  const nextTurn = structuredClone(meter)
+  recordTokens(nextTurn, packet('b', 700, 100))
+  recordTokens(nextTurn, packet('b', 900, 200))
+  assert.equal(tokenSummary(nextTurn, 2).partial, true)
+  recordTokens(meter, packet('a', 800, 100))
+  assert.deepEqual(tokenSummary(meter, 1), { tokens: 800, partial: false })
 })
 
 test('unrelated packets, invalid counters and uncorrelated last-only updates have no effect', () => {

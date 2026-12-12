@@ -15,6 +15,7 @@ export type ReproCheck = {
   before?: Picture
   result?: { status: 'pass' | 'fail'; at: number; actual: string; image?: Picture; receipt?: TaskReceipt }
   taskId?: string
+  earlierTaskIds?: string[]
 }
 
 export const checkLimit = 40
@@ -30,6 +31,20 @@ function record(value: unknown): value is Record<string, unknown> {
 
 function filled(value: unknown, max: number): value is string {
   return typeof value === 'string' && value.length <= max && !!value.trim()
+}
+
+// Newest first. Keep only local links, never copies of task text or images.
+function priorIds(ids: unknown[], current?: string) {
+  const prior = new Set<string>()
+  for (const id of ids) {
+    if (filled(id, 128) && id !== current) prior.add(id)
+    if (prior.size === 4) break
+  }
+  return prior.size ? [...prior] : undefined
+}
+
+export function taskLinks(check: ReproCheck, taskId?: string) {
+  return { taskId, earlierTaskIds: priorIds([check.taskId, ...(check.earlierTaskIds ?? [])], taskId) }
 }
 
 function integer(value: unknown, min: number): value is number {
@@ -69,6 +84,10 @@ function parseCheck(value: unknown, relayHref: string): ReproCheck | undefined {
   if (!annotation) return
   const check: ReproCheck = { id, worker, expected, actual, annotation }
   if (filled(value.taskId, 128)) check.taskId = value.taskId
+  if (Array.isArray(value.earlierTaskIds)) {
+    const prior = priorIds(value.earlierTaskIds, check.taskId)
+    if (prior) check.earlierTaskIds = prior
+  }
   const before = parsePicture(value.before)
   if (before) check.before = before
   if (steps !== undefined) {
@@ -236,8 +255,9 @@ export function checkContext({ annotation, steps, expected, actual, result }: Re
     `Actual\n${actual.trim()}`,
   ]
   if (result) {
-    const heading = `Latest manual result · ${result.status.toUpperCase()} · ${new Date(result.at).toISOString()}`
+    const heading = `Previous manual result · ${result.status.toUpperCase()} · ${new Date(result.at).toISOString()}`
     sections.push([heading, result.actual.trim()].filter(Boolean).join('\n'))
+    sections.push('The preview URL does not verify which revision was running.')
   }
   return sections.join('\n\n')
 }

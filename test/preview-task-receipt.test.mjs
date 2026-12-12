@@ -4,8 +4,14 @@ import { stripTypeScriptTypes } from 'node:module'
 import test from 'node:test'
 
 const source = await readFile(new URL('../src/preview/taskReceipt.ts', import.meta.url), 'utf8')
-const { checkDefinition, captureTaskReceipt, currentTaskReceipt, taskReceiptState, parseTaskReceipt } =
-  await import('data:text/javascript,' + encodeURIComponent(stripTypeScriptTypes(source)))
+const {
+  checkDefinition,
+  captureTaskReceipt,
+  currentTaskReceipt,
+  taskReceiptState,
+  parseTaskReceipt,
+  earlierTasks,
+} = await import('data:text/javascript,' + encodeURIComponent(stripTypeScriptTypes(source)))
 
 const check = {
   id: 'cart',
@@ -76,6 +82,15 @@ test('manual retest captures the exact completed task, independent of the prefer
   assert.equal(taskReceiptState(project, { ...check, taskId: undefined }, stored), 'historical')
   assert.equal(taskReceiptState(project, { ...check, taskId: undefined }), 'unlinked')
   assert.equal(currentTaskReceipt(project, check), false)
+})
+
+test('an older checklist can recover an earlier task only from its own matching receipt', () => {
+  const next = { ...check, taskId: 'next', result: { ...check.result, receipt } }
+  assert.deepEqual(earlierTasks(project, next), ['fix'])
+  assert.deepEqual(earlierTasks(project, { ...next, earlierTaskIds: ['other', 'fix'] }), ['other', 'fix'])
+  assert.deepEqual(earlierTasks({ ...project, id: 'foreign' }, next), [])
+  assert.deepEqual(earlierTasks(project, { ...next, id: 'other' }), [])
+  assert.deepEqual(earlierTasks(project, { ...next, expected: 'Six' }), [])
 })
 
 test('definition binds the target, area, instructions and original behavior, excluding labels and attachments', () => {

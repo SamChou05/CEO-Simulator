@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import type { Panel, Project } from '../types'
 import { currentTaskReceipt } from './taskReceipt'
 import type { CheckView } from './Checks'
-import { checkContext, checkLimit, type ReproCheck, type useReproChecks } from './repro'
+import { checkContext, checkLimit, taskLinks, type ReproCheck, type useReproChecks } from './repro'
 import { deletePicture, storePicture, type Picture, type Slot } from './pictures'
 
 type Store = ReturnType<typeof useReproChecks>
@@ -153,7 +153,7 @@ export function useCheckActions(p: Project, store: Store, view: CheckView, show:
           return store.withLock(() => {
             const live = active.current?.store
             const latest = live ?? store
-            if (live ? current(check) : latest.current()) latest.save({ ...check, taskId: id })
+            if (live ? current(check) : latest.current()) latest.save({ ...check, ...taskLinks(check, id) })
           })
         },
       },

@@ -84,17 +84,25 @@ async function harness() {
       loader: 'tsx',
       contents: `
         import { createRoot } from 'react-dom/client'
+        import { flushSync } from 'react-dom'
         import './src/style.css'
         import './src/workspace.css'
         import './src/themes.css'
         import Preview from './src/preview/Preview'
         const root = createRoot(document.querySelector('.modal'))
-        window.render = (id, archived = false) => {
+        window.render = (id, archived = false, tasks = []) => {
           const workers = [{id:'a',name:'Ari'}, {id:'b',name:'Bo',archived}]
-          root.render(<Preview p={{id, name:id, workers, tasks:[]}}
+          root.render(<Preview p={{id, name:id, workers, tasks}}
             panel={{kind:'preview', worker:'a'}}
             act={() => { throw new Error('Unexpected submission') }}
             open={panel => window.opened = panel} close={() => root.unmount()} />)
+        }
+        window.assign = assignmentVersion => {
+          const attempt = {id:'run', worker:'b', turn:'one', status:'completed'}
+          const task = {
+            id:'fix', title:'Fix Save', at:1, worker:'b', status:'completed', assignmentVersion, attempts:[attempt]
+          }
+          flushSync(() => window.render('Garden', false, [task]))
         }
         window.render('Garden')
       `,
@@ -249,6 +257,43 @@ test('manual preview checks', async (t) => {
     }
     await record('Pass', 'Updated address survives reload.', 2)
   })
+
+  for (const phase of ['confirmation', 'loaded retest']) {
+    await t.test('restoring a changed assignment cannot revive a ' + phase, async (t) => {
+      const { page, button, saveCheck, reopen, retest, requests } = await setup(t)
+      await saveCheck()
+      await button('Draft feedback for ' + label).click()
+      await page.evaluate(() => window.opened.previewCheck.created('fix'))
+      await reopen(1)
+      await page.evaluate(() => window.assign('A'))
+      await retest.click()
+      await page.getByText('Bo · Turn one').waitFor()
+      const loaded = phase === 'loaded retest'
+      const marker = page.locator('.pv-highlight')
+      if (loaded) {
+        await button('Open preview').click()
+        await page.getByRole('button', { name: 'Pass', disabled: false }).waitFor()
+        await marker.waitFor()
+      }
+      const changed = page.getByText(/linked assignment changed/)
+      await page.evaluate(() => window.assign('B'))
+      await changed.waitFor()
+      assert.equal(await marker.count(), 0)
+      await page.evaluate(() => window.assign('A'))
+      assert.ok(await changed.isVisible())
+      assert.equal(await marker.count(), 0)
+      assert.equal(await button('Open preview').count(), 0)
+      assert.equal(await button('Pass').count(), 0)
+      assert.equal(requests.length, loaded ? 2 : 1)
+      await button('Back to checks').click()
+      await page.getByText('Not retested', { exact: true }).waitFor()
+      await retest.click()
+      await button('Open preview').click()
+      await button('Pass').click()
+      await page.locator('[data-result="pass"]').waitFor()
+      assert.equal(requests.length, loaded ? 3 : 2)
+    })
+  }
 
   await t.test('Open preview checks storage before a queued change event arrives', async (t) => {
     const { page, button, saveCheck, reopen, retest, requests } = await setup(t)

@@ -1,15 +1,22 @@
 import { useState } from 'react'
 import { Check, ClipboardList, Pencil, RotateCw, Trash2, X } from 'lucide-react'
-import type { DetailProps, Worker } from '../types'
-import { captureTaskReceipt, currentTaskReceipt, taskReceiptState, type TaskReceipt } from './taskReceipt'
-import { checkLimit, type ReproCheck, type useReproChecks } from './repro'
+import type { DetailProps, Project, Worker } from '../types'
+import {
+  captureTaskReceipt,
+  earlierTasks,
+  recordedRun,
+  taskReceiptState,
+  unique,
+  type TaskReceipt,
+} from './taskReceipt'
+import { checkLimit, taskLinks, type ReproCheck, type useReproChecks } from './repro'
 import { Comparison, ScreenshotPicker, useSelection } from './Screenshots'
 import { sameCheck, useCheckActions } from './useCheckActions'
 import './checks.css'
 
 export type CheckView =
   | { kind: 'checks' }
-  | { kind: 'create' | 'edit' | 'confirm' | 'retest'; check: ReproCheck; receipt?: TaskReceipt }
+  | { kind: 'create' | 'edit' | 'confirm' | 'retest' | 'changed'; check: ReproCheck; receipt?: TaskReceipt }
 
 type Props = Pick<DetailProps, 'p' | 'open'> & {
   store: ReturnType<typeof useReproChecks>
@@ -44,13 +51,17 @@ function Target({ check }: { check: ReproCheck }) {
   )
 }
 
-function RetestTarget({ p, receipt }: { p: DetailProps['p']; receipt?: TaskReceipt }) {
-  if (!receipt) return null
-  const worker = p.workers.find((w) => w.id === receipt.worker)
-  const task = p.tasks.find((t) => t.id === receipt.task)
+function RetestTarget({ p, receipt, recorded }: { p: Project; receipt?: TaskReceipt; recorded?: boolean }) {
+  if (!receipt) return recorded ? null : <p>Relay can’t identify the serving revision from the URL.</p>
+  const worker = unique(p.workers, receipt.worker)
+  const task = unique(p.tasks, receipt.task)
+  // An edited assignment may now have a completely different title.
+  const title = task?.assignmentVersion === receipt.assignmentVersion ? task.title : 'Task ' + receipt.task
   return (
     <div className="pv-target">
-      <strong>{task?.title || receipt.task}</strong>
+      <strong>
+        {recorded ? 'Recorded run' : 'Retest target'} · {title}
+      </strong>
       <span>
         {worker?.name || receipt.worker} · Turn {receipt.turn}
       </span>
@@ -61,12 +72,17 @@ function RetestTarget({ p, receipt }: { p: DetailProps['p']; receipt?: TaskRecei
           {receipt.dirty && ' · Local edits'}
         </span>
       )}
-      <span>Check that the running app uses this build. Relay can’t verify it from the URL.</span>
+      <span>
+        {recorded
+          ? 'The serving revision was not verified.'
+          : 'Check the running build yourself. Relay can’t identify the serving revision from the URL.'}
+      </span>
     </div>
   )
 }
 
-function Instructions({ check }: { check: ReproCheck }) {
+function Instructions({ p, check }: { p: Project; check: ReproCheck }) {
+  const prior = check.result && taskReceiptState(p, check, check.result.receipt) === 'historical'
   return (
     <dl className="pv-instructions">
       {check.steps && (
@@ -83,11 +99,20 @@ function Instructions({ check }: { check: ReproCheck }) {
       <dd>{check.actual}</dd>
       {check.result && (
         <>
-          <dt>Last retest · {new Date(check.result.at).toLocaleString()}</dt>
+          <dt>
+            {prior ? 'Previous manual result' : 'Last retest'} · {new Date(check.result.at).toLocaleString()}
+          </dt>
           <dd>
             {check.result.status === 'pass' ? 'Passed' : 'Failed'}
             {check.result.actual && ' · ' + check.result.actual}
           </dd>
+          {prior && (
+            <dd>
+              {recordedRun(p, check)
+                ? 'This result belongs to an earlier run.'
+                : 'This result has no verified task run.'}
+            </dd>
+          )}
         </>
       )}
     </dl>
@@ -96,12 +121,12 @@ function Instructions({ check }: { check: ReproCheck }) {
 
 type FormProps = {
   check: ReproCheck
-  project: string
+  p: Project
   cancel: () => void
   save: (check: ReproCheck, image?: Blob) => void
 }
 
-function CheckEditor({ check, cancel, save, agents, project }: FormProps & { agents: Worker[] }) {
+function CheckEditor({ check, cancel, save, agents, p }: FormProps & { agents: Worker[] }) {
   const initialSteps = check.steps ?? check.annotation.note
   const [steps, setSteps] = useState(initialSteps)
   const [keepNote, setKeepNote] = useState(true)
@@ -110,9 +135,11 @@ function CheckEditor({ check, cancel, save, agents, project }: FormProps & { age
   const [removeLatest, setRemoveLatest] = useState(false)
   const [expected, setExpected] = useState(check.expected)
   const [actual, setActual] = useState(check.actual)
-  const [worker, setWorker] = useState(check.worker)
+  const [initialWorker] = useState(() => unique(p.tasks, check.taskId)?.worker ?? check.worker)
+  const [worker, setWorker] = useState(initialWorker)
   const changed =
     steps.trim() !== initialSteps || expected.trim() !== check.expected || actual.trim() !== check.actual
+  const resetLinks = changed || !keepNote
   const before = changed || selection.removed ? undefined : check.before
   return (
     <form
@@ -128,14 +155,18 @@ function CheckEditor({ check, cancel, save, agents, project }: FormProps & { age
             steps: separate ? steps.trim() : undefined,
             expected: expected.trim(),
             actual: actual.trim(),
-            worker,
+            worker: !resetLinks && worker === initialWorker ? check.worker : worker,
             before,
             result: changed
               ? undefined
               : removeLatest && check.result
                 ? { ...check.result, image: undefined }
                 : check.result,
-            taskId: changed || !keepNote || worker !== check.worker ? undefined : check.taskId,
+            ...(resetLinks
+              ? { taskId: undefined, earlierTaskIds: undefined }
+              : worker !== initialWorker
+                ? taskLinks(check)
+                : {}),
           },
           selection.image,
         )
@@ -203,7 +234,15 @@ function CheckEditor({ check, cancel, save, agents, project }: FormProps & { age
       {changed && (check.before || check.result) && (
         <p role="status">Changing the steps or results clears previous screenshots and the last retest.</p>
       )}
-      <ScreenshotPicker project={project} check={check} selection={selection} before={before} />
+      {resetLinks && (check.taskId || !!check.earlierTaskIds?.length) && (
+        <p role="status">Changing the reproduction clears its feedback links.</p>
+      )}
+      {check.taskId && worker !== initialWorker && !resetLinks && (
+        <p role="status">
+          Changing the recipient moves the linked task to earlier feedback. Its assignment stays unchanged.
+        </p>
+      )}
+      <ScreenshotPicker project={p.id} check={check} selection={selection} before={before} />
       {!changed && check.result?.image && (
         <div className="pv-original">
           <label>
@@ -232,19 +271,29 @@ function CheckEditor({ check, cancel, save, agents, project }: FormProps & { age
   )
 }
 
-function Retest({ check, cancel, save, project, loaded }: FormProps & { loaded: boolean }) {
+function Retest({
+  check,
+  cancel,
+  save,
+  p,
+  loaded,
+  receipt,
+}: FormProps & { loaded: boolean; receipt?: TaskReceipt }) {
   const [actual, setActual] = useState('')
   const selection = useSelection()
   function record(status: 'pass' | 'fail') {
     if (status === 'pass' && !loaded) return
-    save({ ...check, result: { status, actual: actual.trim(), at: Date.now() } }, selection.image)
+    // Preserve a task recovered from an older receipt before replacing that receipt.
+    const result = { status, actual: actual.trim(), at: Date.now() }
+    save({ ...check, earlierTaskIds: earlierTasks(p, check), result }, selection.image)
   }
   return (
     <div className="pv-editor">
       <h3>{check.annotation.label}</h3>
       <Target check={check} />
-      <Instructions check={check} />
-      <Comparison project={project} check={check} />
+      <RetestTarget p={p} receipt={receipt} />
+      <Instructions p={p} check={check} />
+      <Comparison project={p.id} check={check} />
       {loaded ? (
         <p>Repeat the steps in the app, then record your manual result. Cancel if the app is blocked.</p>
       ) : (
@@ -260,7 +309,7 @@ function Retest({ check, cancel, save, project, loaded }: FormProps & { loaded: 
           onChange={(e) => setActual(e.target.value)}
         />
       </label>
-      <ScreenshotPicker project={project} check={check} selection={selection} />
+      <ScreenshotPicker project={p.id} check={check} selection={selection} />
       {check.result && <p>Recording a result replaces the last retest and its screenshot.</p>}
       <div className="pv-row">
         <button className="pv-text-button" onClick={cancel}>
@@ -281,7 +330,9 @@ function Retest({ check, cancel, save, project, loaded }: FormProps & { loaded: 
 
 function CheckDetails({ p, check, open }: Pick<Props, 'p' | 'open'> & { check: ReproCheck }) {
   const [expanded, setExpanded] = useState(false)
-  const task = check.taskId ? p.tasks.find((t) => t.id === check.taskId) : undefined
+  const task = unique(p.tasks, check.taskId)
+  const earlier = earlierTasks(p, check)
+  const run = recordedRun(p, check)
   const images = Number(!!check.before) + Number(!!check.result?.image)
   return (
     <details onToggle={(event) => setExpanded(event.currentTarget.open)}>
@@ -290,11 +341,12 @@ function CheckDetails({ p, check, open }: Pick<Props, 'p' | 'open'> & { check: R
         {images > 0 && <span className="pv-image-count">{images === 1 ? '1 image' : '2 images'}</span>}
       </summary>
       <Target check={check} />
-      <Instructions check={check} />
-      {check.result?.receipt && <RetestTarget p={p} receipt={check.result.receipt} />}
+      <Instructions p={p} check={check} />
+      <RetestTarget p={p} receipt={run} recorded />
       {expanded && <Comparison project={p.id} check={check} />}
       {task && (
         <div className="pv-target">
+          <strong>Current feedback task</strong>
           <button
             className="pv-text-button"
             title={'Task ' + task.id}
@@ -303,7 +355,27 @@ function CheckDetails({ p, check, open }: Pick<Props, 'p' | 'open'> & { check: R
             Open linked task · {task.title}
           </button>
           <span>Created {new Date(task.at).toLocaleString()}</span>
-          <span>Assigned to {p.workers.find((w) => w.id === task.worker)?.name || 'unavailable agent'}</span>
+          <span>Assigned to {unique(p.workers, task.worker)?.name || 'unavailable agent'}</span>
+        </div>
+      )}
+      {earlier.length > 0 && (
+        <div className="pv-target">
+          <strong>Earlier feedback tasks</strong>
+          {earlier.map((id) => {
+            const old = unique(p.tasks, id)
+            return old ? (
+              <button
+                key={id}
+                className="pv-text-button"
+                title={'Task ' + id}
+                onClick={() => open({ kind: 'task', id })}
+              >
+                {run?.task === id ? 'Open recorded task' : 'Open earlier task'} · {old.title}
+              </button>
+            ) : (
+              <span key={id}>Task unavailable · {id}</span>
+            )
+          })}
         </div>
       )}
     </details>
@@ -331,10 +403,9 @@ function CheckList({
         const historical = !!result && taskReceiptState(p, check, result.receipt) === 'historical'
         // A check remembers the original selection. A submitted or moved
         // assignment follows its actual owner, including after a restart.
-        const linked = check.taskId ? p.tasks.filter((t) => t.id === check.taskId) : []
-        const recipient = check.taskId ? linked.length === 1 && linked[0].worker : check.worker
-        const agents = p.workers.filter((w) => w.id === recipient)
-        const owner = agents.length === 1 && !agents[0].archived ? agents[0] : undefined
+        const recipient = check.taskId ? unique(p.tasks, check.taskId)?.worker : check.worker
+        const agent = unique(p.workers, recipient)
+        const owner = agent?.archived ? undefined : agent
         const replace = !owner && !!check.taskId && p.workers.some((agent) => !agent.archived)
         return (
           <div key={id} className="pv-check">
@@ -375,7 +446,8 @@ function CheckList({
                     {result ? (result.status === 'pass' ? 'Passed' : 'Failed') : 'Not retested'}
                   </span>
                   <span>
-                    {annotation.viewport.name} · {owner?.name || 'Unassigned'}
+                    {annotation.viewport.name} · {historical && owner && 'Draft for '}
+                    {owner?.name || 'Unassigned'}
                   </span>
                 </div>
                 <CheckDetails p={p} check={check} open={open} />
@@ -434,7 +506,7 @@ export function CheckPane(props: Props) {
           </button>
         </div>
       )
-    if (view.receipt && !currentTaskReceipt(p, check, view.receipt))
+    if (view.kind === 'changed')
       return (
         <div className="pv-editor">
           <p role="status">The linked assignment changed. Review the current task before retesting.</p>
@@ -450,7 +522,7 @@ export function CheckPane(props: Props) {
             {view.kind === 'create' ? 'Review' : 'Retest'} {check.annotation.label}
           </h3>
           <Target check={check} />
-          <RetestTarget p={p} receipt={view.receipt} />
+          {view.kind === 'confirm' && <RetestTarget p={p} receipt={view.receipt} />}
           {check.taskId && !view.receipt && (
             <p>This check has no verified completed turn. The manual result will stay with the check only.</p>
           )}
@@ -468,15 +540,24 @@ export function CheckPane(props: Props) {
               Open preview
             </button>
           </div>
-          {view.kind === 'confirm' && <Instructions check={check} />}
+          {view.kind === 'confirm' && <Instructions p={p} check={check} />}
         </div>
       )
     if (view.kind === 'retest')
-      return <Retest project={p.id} check={check} cancel={cancel} save={save} loaded={props.loaded} />
+      return (
+        <Retest
+          p={p}
+          check={check}
+          cancel={cancel}
+          save={save}
+          loaded={props.loaded}
+          receipt={view.receipt}
+        />
+      )
     return (
       <CheckEditor
         check={check}
-        project={p.id}
+        p={p}
         cancel={cancel}
         save={save}
         agents={p.workers.filter((w) => !w.archived)}
