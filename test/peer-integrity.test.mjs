@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events'
 import test from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
 import { Coordinator } from '../server/coordinator.mjs'
+import { deliveryBatch, nextDelivery } from '../server/delivery.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
 
 function fixture(t) {
@@ -23,10 +24,11 @@ function fixture(t) {
         client.rejectNext = false
         throw new Error('Lost confirmation')
       }
+      if (client.pendingStart) return client.pendingStart.promise
       return { turn: { id: id() } }
     }
     c = new Coordinator(db, client, undefined, { observeCheckout: () => ({ branch: 'main', dirty: false }) })
-    c.bind = async () => {}
+    c.bind = async () => client.pendingBind?.promise
     p = c.projects[0]
     client.emit('ready')
   }
@@ -38,8 +40,8 @@ function fixture(t) {
     return result
   }
   const assign = (name) => act('task', { worker: name, title: 'Build ' + name })
-  const ask = async (to = 'B') => {
-    const { message } = c.agent(p, worker('A'), 'relay_send', { to, kind: 'question', text: 'Which field?' })
+  const ask = async (to = 'B', text = 'Which field?') => {
+    const { message } = c.agent(p, worker('A'), 'relay_send', { to, kind: 'question', text })
     await flush()
     return message
   }
@@ -50,6 +52,7 @@ function fixture(t) {
     await flush()
   }
   return {
+    db,
     act,
     assign,
     ask,
@@ -57,6 +60,7 @@ function fixture(t) {
     finish,
     starts,
     restart,
+    acknowledge: (message, result) => c.agent(p, worker('A'), 'relay_ack', { id: message, result }),
     get p() {
       return p
     },
@@ -154,4 +158,395 @@ test('retry while another worker is answering preserves the question and a later
   assert.equal(f.worker('A').run.task, task)
   assert.equal(f.worker('A').run.delivery, reply.id)
   assert.equal(f.starts.length, 4)
+})
+
+test('two answers to different assignments on one worker reach only their own resumed turns', async (t) => {
+  const f = fixture(t)
+  const first = await f.assign('A')
+  await f.ask('B')
+  await f.finish('A', 'failed')
+  await f.finish('B', 'completed', 'First answer')
+  const parked = f.p.messages[0]
+  await f.act('resolve', { id: f.p.issues[0].id, answer: 'Dismiss' })
+  const second = await f.assign('A')
+  await f.ask('C')
+  await f.finish('A')
+  await f.finish('C', 'completed', 'Second answer')
+  const active = f.p.messages[0]
+  assert.equal(f.worker('A').run.task, second)
+  assert.equal(f.worker('A').run.delivery, active.id)
+  assert.equal(active.state, 'received')
+  assert.equal(parked.state, 'sent')
+  await f.act('resume', { id: first })
+  assert.equal(parked.state, 'sent')
+  await f.finish('A')
+  assert.equal(f.worker('A').run.task, first)
+  assert.equal(f.worker('A').run.delivery, parked.id)
+  assert.equal(parked.state, 'received')
+  await f.finish('A')
+  assert.equal(f.starts.length, 6)
+  assert.ok(f.p.tasks.every((task) => task.status === 'completed'))
+  assert.deepEqual(
+    f
+      .worker('A')
+      .chat.filter((m) => m.role === 'peer')
+      .map((m) => m.id),
+    [active.id, parked.id],
+  )
+})
+
+async function pendingQuestion(t) {
+  const f = fixture(t)
+  const source = await f.assign('A')
+  const recipient = await f.assign('B')
+  const gate = Promise.withResolvers()
+  f.client.steer = gate.promise
+  const question = await f.ask()
+  await f.finish('A')
+  assert.equal(f.p.messages[0].state, 'sent')
+  assert.equal(f.p.tasks[0].status, 'waiting')
+  return { f, source, recipient, gate, question }
+}
+
+test('interrupting the recipient preserves a failed steering decision until explicit retry', async (t) => {
+  const { f, source, gate, question } = await pendingQuestion(t)
+  gate.reject(new Error('Lost steering confirmation'))
+  await flush()
+  const [delivery] = f.p.issues
+  assert.equal(delivery.message, question)
+  await f.act('interrupt', { worker: 'B' })
+  await f.finish('B', 'interrupted')
+  assert.equal(delivery.closed, undefined)
+  assert.equal(f.starts.length, 2)
+  await f.act('resolve', { id: delivery.id, answer: 'Resume' })
+  assert.equal(f.worker('B').run.delivery, question)
+  assert.equal(f.p.messages[0].state, 'received')
+  await f.finish('B', 'completed', 'Use displayName.')
+  assert.equal(f.worker('A').run.task, source)
+  assert.equal(f.p.messages[1].state, 'acted')
+  assert.equal(f.starts.length, 4)
+})
+
+for (const cancelFirst of [true, false]) {
+  test(
+    'cancelling a question ' +
+      (cancelFirst ? 'before' : 'after') +
+      ' recipient failure leaves only the recipient task issue',
+    async (t) => {
+      const { f, source, recipient, gate, question } = await pendingQuestion(t)
+      if (cancelFirst) await f.act('cancel', { id: source })
+      await f.finish('B', 'failed')
+      if (!cancelFirst) await f.act('cancel', { id: source })
+      gate.reject(new Error('Late steering failure'))
+      await flush()
+      f.restart()
+      await flush()
+      assert.equal(f.p.messages[0].id, question)
+      assert.equal(f.p.messages[0].dismissed, true)
+      assert.deepEqual(
+        f.p.issues.filter((i) => !i.closed).map((i) => i.task),
+        [recipient],
+      )
+      assert.equal(f.starts.length, 2)
+    },
+  )
+}
+
+test('an answer waits behind a revised decision on the original assignment', async (t) => {
+  const f = fixture(t)
+  const task = await f.assign('A')
+  await f.ask()
+  await f.finish('A')
+  // A saved v1 decision was edited while its answer was in flight.
+  f.p.notes.push({ id: 'api', text: 'Use v2', decision: true, revision: 2 })
+  f.p.tasks[0].decisionRefs = [{ id: 'api', revision: 1 }]
+  await f.finish('B', 'completed', 'Use displayName.')
+  const reply = f.p.messages[0]
+  assert.equal(reply.resume, task)
+  assert.equal(reply.state, 'sent')
+  assert.equal(f.p.tasks[0].status, 'waiting')
+  f.restart()
+  await flush()
+  assert.equal(f.starts.length, 2)
+  assert.equal(f.p.messages[0].state, 'sent')
+  await f.act('confirmDecision', { task, id: 'api', previousRevision: 1, revision: 2 })
+  assert.equal(f.starts.length, 3)
+  assert.equal(f.worker('A').run.task, task)
+  assert.equal(f.worker('A').run.delivery, reply.id)
+  assert.equal(f.p.messages[0].state, 'received')
+  await f.finish('A')
+  assert.equal(f.starts.length, 3)
+})
+
+// A has ended its planning turn. Hold its first reply until C also answers.
+async function twoQuestions(t, mixed = false) {
+  const f = fixture(t)
+  if (mixed) await f.act('usageLimits', { concurrent: 0, turns: 0, peer: 2 })
+  const task = await f.assign('A')
+  const first = await f.ask('B', 'Which field?')
+  await f.ask('C', 'Which endpoint?')
+  await f.finish('A')
+  if (mixed) await f.act('ack', { id: first, result: 'Use displayName.' })
+  await f.finish('B', 'completed', 'Use displayName.')
+  assert.equal(f.starts.length, 3)
+  assert.equal(f.p.tasks[0].status, 'waiting')
+  const release = () => f.finish('C', 'completed', 'Use /profile.')
+  const replies = () => f.p.messages.filter((m) => m.resume === task).reverse()
+  const ids = () => replies().map((m) => m.id)
+  return { f, task, release, replies, ids }
+}
+
+test('two answers share a confirmed turn, one receipt transaction and independent actions', async (t) => {
+  const { f, task, release, replies, ids } = await twoQuestions(t)
+  const gate = (f.client.pendingStart = Promise.withResolvers())
+  const transactions = []
+  const save = f.db.save.bind(f.db)
+  t.mock.method(f.db, 'save', (p, events) => {
+    transactions.push(events.filter((e) => e.text.startsWith('Received')).map((e) => e.ref))
+    save(p, events)
+  })
+  await release()
+  const { run } = f.worker('A')
+  assert.equal(run.task, task)
+  assert.deepEqual(run.deliveries, ids())
+  assert.deepEqual(f.p.tasks[0].attempts.at(-1).deliveries, ids())
+  assert.equal(f.starts.length, 4)
+  const prompt = f.starts[3].input[0].text
+  assert.match(prompt, /Which field\?[\s\S]+displayName[\s\S]+Which endpoint\?[\s\S]+\/profile/)
+  for (const m of replies()) {
+    assert.equal(prompt.split(m.id).length, 2)
+    assert.equal(m.attempt, run.key)
+    assert.equal(m.state, 'sent')
+    assert.throws(() => f.acknowledge(m.id, 'Not received yet'))
+  }
+  gate.resolve({ turn: { id: 'confirmed' } })
+  await flush()
+  assert.deepEqual(
+    transactions.filter((refs) => refs.length),
+    [ids()],
+  )
+  assert.ok(replies().every((m) => m.state === 'received' && m.receivedAt))
+  const [first, second] = replies()
+  f.acknowledge(second.id, 'Called endpoint')
+  assert.equal(second.state, 'acted')
+  assert.equal(first.state, 'received')
+  f.acknowledge(first.id, 'Mapped field')
+  assert.throws(() => f.acknowledge(first.id, 'Duplicate'))
+  await f.finish('A', 'completed', 'Verified both.')
+  assert.equal(f.p.tasks[0].result, 'Verified both.')
+  assert.equal(f.starts.length, 4)
+  f.restart()
+  await flush()
+  assert.deepEqual(
+    replies().map((m) => m.result),
+    ['Mapped field', 'Called endpoint'],
+  )
+  assert.equal(f.starts.length, 4)
+})
+
+test('a manual answer arriving first cannot bypass the automatic answer budget', async (t) => {
+  const { f, task, release, replies, ids } = await twoQuestions(t, true)
+  await release()
+  const [manual, automatic] = replies()
+  assert.equal(manual.createdByUser, true)
+  assert.equal(f.starts.length, 3)
+  assert.equal(f.usage.waits[0].kind, 'peer')
+  assert.equal(f.usage.waits[0].message, automatic.id)
+  await f.act('usageRenew', { root: 'task:' + task, total: 3 })
+  assert.equal(f.worker('A').run.delivery, automatic.id)
+  assert.deepEqual(f.worker('A').run.deliveries, ids())
+  await f.finish('A')
+  assert.equal(f.starts.length, 4)
+  assert.deepEqual(f.usage.roots, [{ root: 'task:' + task, task, turns: 1, peer: 1, total: 4 }])
+})
+
+for (const action of ['Resume', 'Dismiss', 'Task Resume']) {
+  test('a lost group confirmation produces one durable decision and honors ' + action, async (t) => {
+    const { f, task, release, replies, ids } = await twoQuestions(t)
+    if (action === 'Task Resume') f.client.rejectNext = true
+    else f.client.pendingStart = Promise.withResolvers()
+    await release()
+    const original = replies()[0].attempt
+    f.restart()
+    f.restart()
+    await flush()
+    assert.equal(f.starts.length, 4)
+    assert.equal(f.p.issues.length, 1)
+    const [issue] = f.p.issues
+    assert.deepEqual(issue.deliveries, ids())
+    assert.match(issue.reason, /2 replies/)
+    assert.ok(replies().every((m) => m.failed && m.state === 'sent'))
+    const retry =
+      action === 'Task Resume' ? { id: task, key: id() } : { id: issue.id, answer: action, key: id() }
+    const type = action === 'Task Resume' ? 'resume' : 'resolve'
+    await Promise.all([f.act(type, retry), f.act(type, retry)])
+    if (action === 'Dismiss') {
+      f.restart()
+      await flush()
+      assert.equal(f.starts.length, 4)
+      assert.ok(replies().every((m) => m.dismissed && !m.failed))
+      assert.ok(f.p.issues.every((i) => i.closed))
+      return
+    }
+    assert.notEqual(f.worker('A').run.key, original)
+    assert.deepEqual(f.worker('A').run.deliveries, ids())
+    assert.ok(
+      replies().every((m) => m.state === 'received' && !m.failed && m.attempt === f.worker('A').run.key),
+    )
+    await f.finish('A')
+    assert.equal(f.starts.length, 5)
+    assert.equal(f.usage.roots[0].total, 5)
+    assert.deepEqual(
+      f.p.tasks[0].attempts.slice(-2).map((a) => a.deliveries),
+      [ids(), ids()],
+    )
+  })
+}
+
+test('a stale group confirmation cannot consume or duplicate a retry', async (t) => {
+  const { f, task, release, replies, ids } = await twoQuestions(t)
+  const stale = (f.client.pendingStart = Promise.withResolvers())
+  await release()
+  f.client.online = false
+  f.client.emit('offline', 'Disconnected')
+  assert.equal(f.p.issues.length, 1)
+  f.client.online = true
+  f.client.emit('ready')
+  const current = (f.client.pendingStart = Promise.withResolvers())
+  await f.act('resume', { id: task })
+  const run = f.worker('A').run
+  stale.resolve({ turn: { id: 'stale' } })
+  await flush()
+  assert.equal(run.turn, undefined)
+  assert.ok(replies().every((m) => m.state === 'sent' && m.attempt === run.key))
+  current.resolve({ turn: { id: 'current' } })
+  await flush()
+  assert.equal(run.turn, 'current')
+  assert.deepEqual(
+    f
+      .worker('A')
+      .chat.filter((m) => m.role === 'peer')
+      .map((m) => m.id),
+    ids(),
+  )
+  await f.finish('A')
+  assert.equal(f.starts.length, 5)
+})
+
+test('a pre-dispatch pause releases all reply reservations without charging a turn', async (t) => {
+  const { f, release, replies, ids } = await twoQuestions(t)
+  const bind = (f.client.pendingBind = Promise.withResolvers())
+  await release()
+  assert.ok(replies().every((m) => m.attempt))
+  await f.act('pause', { paused: true })
+  bind.resolve()
+  await flush()
+  assert.ok(replies().every((m) => !m.attempt && m.state === 'sent'))
+  assert.equal(f.usage.roots[0].total, 3)
+  f.restart()
+  assert.equal(f.p.issues.length, 0)
+  await f.act('pause', { paused: false })
+  assert.deepEqual(f.worker('A').run.deliveries, ids())
+  assert.equal(f.starts.length, 4)
+})
+
+test('retry after a confirmed turn failure does not resend received or acted-on answers', async (t) => {
+  const { f, task, release, replies, ids } = await twoQuestions(t)
+  await release()
+  const [first, second] = replies()
+  f.acknowledge(first.id, 'Field implemented')
+  await f.finish('A', 'failed')
+  await f.act('resolve', { id: f.p.issues[0].id, answer: 'Resume' })
+  assert.equal(f.worker('A').run.task, task)
+  assert.equal(f.worker('A').run.delivery, undefined)
+  assert.equal(f.starts.at(-1).input[0].text, 'Build A')
+  assert.equal(first.state, 'acted')
+  assert.equal(second.state, 'received')
+  assert.deepEqual(
+    f
+      .worker('A')
+      .chat.filter((m) => m.role === 'peer')
+      .map((m) => m.id),
+    ids(),
+  )
+  assert.equal(f.usage.roots[0].peer, 3)
+})
+
+test('sync preserves individual receipts and omits only the confirmed combined prompt', async (t) => {
+  const { f, release, ids } = await twoQuestions(t)
+  await release()
+  const { turn, key } = f.worker('A').run
+  const content = f.starts.at(-1).input
+  await f.finish('A')
+  for (const clientId of [key, undefined]) {
+    f.client.history = async () => [
+      {
+        id: turn,
+        items: [
+          { id: 'batch', clientId, type: 'userMessage', content },
+          { id: 'edit', type: 'userMessage', content: [{ type: 'text', text: 'Keep going' }] },
+          { id: 'done', type: 'agentMessage', text: 'Done' },
+        ],
+      },
+    ]
+    await f.act('sync', { id: 'A' })
+    assert.deepEqual(
+      f
+        .worker('A')
+        .chat.filter((m) => m.role === 'user')
+        .map((m) => m.text),
+      ['Keep going'],
+    )
+    assert.deepEqual(
+      f
+        .worker('A')
+        .chat.filter((m) => m.role === 'peer')
+        .map((m) => m.id),
+      ids(),
+    )
+  }
+})
+
+test('batch selection excludes unbound, held, attempted, dismissed, failed and unrelated answers', () => {
+  const first = {
+    id: 'first',
+    to: 'A',
+    from: 'B',
+    resume: 'task',
+    replyTo: 'question',
+    usageRoot: 'one',
+    state: 'sent',
+  }
+  const second = { ...first, id: 'second', from: 'C' }
+  const excluded = [
+    { resume: undefined },
+    { resume: 'another' },
+    { replyTo: undefined },
+    { to: 'B' },
+    { usageRoot: 'two' },
+    { failed: true },
+    { dismissed: true },
+    { attempt: 'open' },
+    { state: 'received' },
+  ]
+  const p = {
+    tasks: [{ id: 'task', worker: 'A', status: 'queued' }],
+    messages: [second, ...excluded.map((x, n) => ({ ...first, id: 'excluded' + n, ...x })), first],
+  }
+  assert.deepEqual(deliveryBatch(p, nextDelivery(p, 'A')), [first, second])
+})
+
+test('cancelling an assignment retires all held answers and their budget decision', async (t) => {
+  const { f, task, release, replies } = await twoQuestions(t, true)
+  await release()
+  const [{ root }] = f.usage.waits
+  await f.act('cancel', { id: task })
+  assert.ok(replies().every((m) => m.dismissed && !m.attempt))
+  assert.deepEqual(f.usage.waits, [])
+  await assert.rejects(f.act('usageRenew', { root, total: 3 }), /changed/)
+  f.restart()
+  await flush()
+  assert.equal(f.starts.length, 3)
+  assert.equal(f.p.tasks[0].status, 'cancelled')
+  assert.deepEqual(f.p.issues, [])
 })

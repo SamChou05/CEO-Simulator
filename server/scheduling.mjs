@@ -1,3 +1,5 @@
+import { decisionWaitReason } from './decision-gates.mjs'
+
 // Task graph rules operate on project state alone. The coordinator persists
 // changes and decides when a ready assignment can start a Codex turn.
 export function owner(p, key) {
@@ -55,7 +57,14 @@ export function schedule(p) {
         // children must still receive the cancellation in its final report.
         return dep.status === 'completed' || (dep.parent === t.id && dep.status === 'cancelled')
       })
-      t.status = !waitingOnPeer && satisfied && !checking && !t.waitReason ? 'queued' : 'waiting'
+      t.status =
+        !waitingOnPeer &&
+        satisfied &&
+        !checking &&
+        !t.waitReason &&
+        !(t.decisionRefs?.length && decisionWaitReason(p, t))
+          ? 'queued'
+          : 'waiting'
     } else delete t.waitReason
   }
 }

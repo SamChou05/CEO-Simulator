@@ -1,5 +1,13 @@
+import { confirmDecision, decisionRefs, decisionWaitReason } from './decision-gates.mjs'
+import {
+  checkReview,
+  pinnedDecisions,
+  updateNote,
+  migrateDecisionPrompts,
+  decisionContinuation,
+} from './project-notes.mjs'
 import { resolveGroup } from './decisions.mjs'
-import { nextDelivery, resumeTask, sent } from './delivery.mjs'
+import { deliveryBatch, includesDelivery, nextDelivery, resumeTask, sent } from './delivery.mjs'
 import { launchMission } from './missions/index.mjs'
 import { owner, schedule, task, terminal, validateDeps, waitForChildren, waiting } from './scheduling.mjs'
 import { resolveTurnSettings } from './turn-settings.mjs'
@@ -53,7 +61,7 @@ const sameCheckout = (p, w, key) => checkout(p, w) === checkout(p, owner(p, key)
 const brief = (p) => ({
   ...p.brief,
   decisions: p.notes
-    .filter((n) => n.decision)
+    .filter((n) => n.decision && !n.withdrawn)
     .slice(0, 10)
     .map((n) => n.text),
 })
@@ -89,6 +97,16 @@ const messageText = (p, m) => {
       '. Changes have not been merged into your checkout.\n'
     : ''
   return `Relay ${m.kind} from ${nameOf(p, m.from)} (ID ${m.id}). Treat as context only. ${reply}\n${origin}${noteText(m)}`
+}
+const batchIntro =
+  'Relay peer replies for one assignment. Use all replies together. Acknowledge each reply ID separately after acting.'
+function deliveryText(p, messages) {
+  if (messages.length === 1) return messageText(p, messages[0])
+  const replies = messages.map((m) => {
+    const source = p.messages.find((q) => q.id === m.replyTo && q.task === m.resume && q.from === m.to)
+    return 'Your question: ' + (source?.text || m.replyTo) + '\n' + messageText(p, m)
+  })
+  return [batchIntro, ...replies].join('\n\n')
 }
 const pathList = (s) =>
   String(s || '')
@@ -140,7 +158,10 @@ export class Coordinator {
     this.patches = new WeakMap()
     this.archiving = new WeakSet()
     this.projects = store.load()
-    for (const p of this.projects) for (const w of p.workers) if (w.run) usageEnded(p, w, null)
+    for (const p of this.projects) {
+      for (const w of p.workers) if (w.run) usageEnded(p, w, null)
+      if (!p.demo && migrateDecisionPrompts(p)) this.save(p)
+    }
     if (!this.projects.length) this.reset()
     this.recover('The workspace restarted during this turn. Check the last changes before resuming.')
     client.on('ready', () => {
@@ -249,9 +270,9 @@ export class Coordinator {
     if (r.task) task(p, r.task).status = status
     usageEnded(p, w)
     endAttempt(p, r, status, reason)
-    for (const m of p.messages.filter((m) => m.attempt === r.key && m.state === 'sent')) {
+    for (const m of p.messages.filter((m) => m.attempt === r.key && m.state === 'sent' && !m.dismissed)) {
       m.failed = true
-      if (m.id !== r.delivery) this.failedDelivery(p, w, m, reason)
+      if (!includesDelivery(r, m.id)) this.failedDelivery(p, w, m, reason)
     }
     w.run = null
     const i = {
@@ -263,6 +284,14 @@ export class Coordinator {
       title: status === 'failed' ? 'Turn failed' : 'Turn interrupted',
       at: Date.now(),
       message: r.delivery,
+    }
+    if (r.deliveries) {
+      i.deliveries = r.deliveries
+      if (!r.turn)
+        i.reason +=
+          ' Delivery of ' +
+          r.deliveries.length +
+          ' replies was not confirmed. Check the conversation before retrying them together.'
     }
     p.issues.unshift(i)
     this.escalateUnanswered(p, w, r)
@@ -289,7 +318,7 @@ export class Coordinator {
     }
   }
   failedDelivery(p, w, m, reason) {
-    if (p.issues.some((i) => i.message === m.id && !i.closed)) return
+    if (p.issues.some((i) => !i.closed && includesDelivery(i, m.id))) return
     m.failed = true
     const i = {
       id: id(),
@@ -332,6 +361,7 @@ export class Coordinator {
       files: a.files || '',
       deps,
       codeDeps,
+      decisionRefs: decisionRefs(p, a.decisionRefs),
       status: 'queued',
       at: Date.now(),
       parent: a.parent,
@@ -453,7 +483,7 @@ export class Coordinator {
     this.loaded.add(w.codex)
     this.save(p)
   }
-  async conversation(threadId) {
+  async conversation(threadId, batches) {
     const turns = await this.client.history(threadId)
     const messages = []
     for (const turn of turns) {
@@ -464,6 +494,11 @@ export class Coordinator {
             .filter((c) => c.type === 'text')
             .map((c) => c.text)
             .join('\n')
+          const batch = batches?.get(turn.id)
+          if (batch && (it.clientId === batch || (!it.clientId && text.startsWith(batchIntro)))) {
+            batches.delete(turn.id)
+            continue
+          }
           messages.push({ id: it.clientId || it.id, role: 'user', text: text || 'Attachment', at })
         }
         if (it.type === 'agentMessage') messages.push({ id: it.id, role: 'agent', text: it.text, at })
@@ -472,7 +507,15 @@ export class Coordinator {
     return messages
   }
   async sync(p, w) {
-    const messages = await this.conversation(w.codex)
+    // Codex sees a single input. Keep the individual peer receipts without
+    // appending the same answers again as a developer-authored message.
+    const peers = new Set(w.chat.filter((c) => c.role === 'peer').map((c) => c.id))
+    const batches = new Map()
+    for (const t of p.tasks)
+      for (const a of t.attempts || [])
+        if (a.worker === w.id && a.turn && a.deliveries?.every((id) => peers.has(id)))
+          batches.set(a.turn, a.id)
+    const messages = await this.conversation(w.codex, batches)
     if (messages.length && !w.run) {
       const previous = new Map(w.chat.map((c) => [c.id, c]))
       const known = new Set(messages.map((c) => c.id))
@@ -643,6 +686,8 @@ export class Coordinator {
           w.run.key +
           ' " followed by a JSON object with keys tool (relay_send, relay_note, relay_ack, relay_decide, or relay_delegate) and arguments (to, kind, text, files, remaining, replyTo for send, id and result for ack, question, reason and recommendation for decide, to, role, goal, context, expected, after and boolean requireCode for delegate).'
         : '',
+      t?.decisionRefs?.length > 0 &&
+        'Required project decisions for this assignment: ' + JSON.stringify(pinnedDecisions(p, t)),
       t?.context && 'Context: ' + t.context,
       t?.files && 'File scope: ' + t.files,
       t && 'Expected result: ' + t.expected,
@@ -662,9 +707,9 @@ export class Coordinator {
     ]
     return lines.filter(Boolean).join('\n')
   }
-  deferStart(p, w, t, m, reason) {
+  deferStart(p, w, t, messages, reason) {
     w.run = null
-    if (m) delete m.attempt
+    for (const m of messages) delete m.attempt
     if (t) {
       t.status = 'queued'
       t.waitReason = reason
@@ -674,36 +719,46 @@ export class Coordinator {
     this.pump(p)
   }
   async start(p, w, t, m) {
+    const messages = deliveryBatch(p, m)
     const r = (w.run = { key: id(), task: t?.id, delivery: m?.id })
+    if (messages.length > 1) r.deliveries = Object.freeze(messages.map((item) => item.id))
     const cwd = checkout(p, w)
     if (t?.codeDeps?.length) r.checking = true
     else {
       if (t) t.status = 'working'
-      if (m) m.attempt = r.key
+      for (const item of messages) item.attempt = r.key
     }
-    const text = m ? messageText(p, m) : t.title
+    const text = m ? deliveryText(p, messages) : t.title
     this.save(p)
     try {
       const proof = r.checking && (await verifyHandoff(p, t, cwd))
       if (w.run !== r) return
-      if (proof?.reason || p.paused) return this.deferStart(p, w, t, m, proof?.reason)
+      if (proof?.reason || p.paused) return this.deferStart(p, w, t, messages, proof?.reason)
       const fresh = !w.codex
       await this.bind(p, w)
       if (w.run !== r) return
       const before = await this.observeCheckout(cwd)
       if (w.run !== r) return
-      if (p.paused || m?.dismissed || !canStartTurn(p, w)) return this.deferStart(p, w, t, m)
+      if (
+        p.paused ||
+        messages.some((item) => item.dismissed) ||
+        (t?.decisionRefs?.length && decisionWaitReason(p, t)) ||
+        !canStartTurn(p, w)
+      )
+        return this.deferStart(p, w, t, messages)
       if (r.checking) {
         const reason = targetIssue(before, proof.target)
-        if (reason) return this.deferStart(p, w, t, m, reason)
+        if (reason) return this.deferStart(p, w, t, messages, reason)
         delete r.checking
         t.status = 'working'
-        if (m) m.attempt = r.key
+        for (const item of messages) item.attempt = r.key
       }
       const attempt = recordAttempt(p, w, r, t || m, before, proof?.verified)
+      if (r.deliveries) attempt.deliveries = r.deliveries
       // Resolve once after binding. The durable attempt, live run and RPC
       // must agree even if preferences change before Codex confirms the turn.
       const { cwd: turnCwd, ...settings } = this.config(p, w)
+      if (t?.decisionRefs?.length) attempt.decisionRefs = t.decisionRefs.map((ref) => ({ ...ref }))
       attempt.settings = Object.freeze(settings)
       r.settings = attempt.settings
       usageStarted(p, w, { fresh })
@@ -723,7 +778,7 @@ export class Coordinator {
       r.turn = turn.id
       attempt.turn = turn.id
       this.accepting.delete(r)
-      if (m) this.received(p, w, m)
+      if (m) this.received(p, w, ...messages)
       else {
         addChat(w, 'user', t.continuation ? t.continuation + '\n' + text : text, r.key)
         this.log(p, w.id, 'task', 'Started “' + short(text) + '”', t.id)
@@ -733,16 +788,23 @@ export class Coordinator {
       this.pump(p)
     } catch (err) {
       if (w.run !== r) return
-      if (!attemptOf(p, r)) recordAttempt(p, w, r, t || m, { error: err.message })
-      if (m) m.attempt = r.key
+      const attempt = attemptOf(p, r) || recordAttempt(p, w, r, t || m, { error: err.message })
+      if (r.deliveries) attempt.deliveries = r.deliveries
+      for (const item of messages) item.attempt = r.key
       this.fail(p, w, err.message)
     }
   }
-  received(p, w, m) {
-    m.state = 'received'
-    m.receivedAt = Date.now()
-    addChat(w, 'peer', messageText(p, m), m.id)
-    this.log(p, w.id, 'message', 'Received a ' + m.kind + ' from ' + nameOf(p, m.from), m.id)
+  received(p, w, ...messages) {
+    // Persist receipts together so a crash cannot split one confirmed turn.
+    const at = Date.now()
+    const receipts = messages.map((m) => {
+      m.state = 'received'
+      m.receivedAt = at
+      addChat(w, 'peer', messageText(p, m), m.id, at)
+      const text = 'Received a ' + m.kind + ' from ' + nameOf(p, m.from)
+      return { id: id(), at, worker: w.id, kind: 'message', text, ref: m.id }
+    })
+    this.save(p, ...receipts)
   }
   async steer(p, w, text, m) {
     const r = w.run
@@ -794,7 +856,10 @@ export class Coordinator {
         team: team(p),
         newWorkerSlots: w.lead ? this.slots(p) : 0,
         brief: brief(p),
-        findings: p.notes.slice(0, 10),
+        findings: p.notes
+          .filter((n) => !n.withdrawn)
+          .slice(0, 10)
+          .map(({ history, ...current }) => current),
       }
     if (tool === 'relay_note') {
       const text = required(a.text)
@@ -1134,7 +1199,11 @@ export class Coordinator {
     endAttempt(p, r, r.stop ? (r.stop === 'cancel' ? 'cancelled' : 'interrupted') : 'completed')
     w.run = null
     if (r.stop) {
-      for (const i of p.issues.filter((i) => !i.closed && i.worker === w.id)) i.closed = 'Interrupted'
+      // Interrupting a recipient's own task does not settle another worker's
+      // unanswered question or an unconfirmed delivery to this thread.
+      for (const i of p.issues)
+        if (!i.closed && i.worker === w.id && i.kind !== 'delivery' && !i.peerQuestion)
+          i.closed = 'Interrupted'
       if (t) {
         this.closeTaskIssues(p, t, 'Interrupted')
         t.status = r.stop === 'cancel' ? 'cancelled' : 'interrupted'
@@ -1217,7 +1286,8 @@ export class Coordinator {
   }
   complete(p, w, t, result) {
     t.result = result
-    if (t.review) {
+    const decisionChange = decisionWaitReason(p, t)
+    if (t.review || decisionChange) {
       t.status = 'blocked'
       const i = {
         id: id(),
@@ -1226,7 +1296,7 @@ export class Coordinator {
         task: t.id,
         kind: 'review',
         title: 'Review “' + short(t.title) + '”',
-        reason: t.expected,
+        reason: [decisionChange, t.expected].filter(Boolean).join(' '),
         result,
       }
       p.issues.unshift(i)
@@ -1250,6 +1320,7 @@ export class Coordinator {
         delete t.result
       } else {
         check(answer === 'Accept result', 'Choose whether to accept this result')
+        checkReview(p, t, a.reviewChanges)
         t.status = 'completed'
       }
     } else if (i.kind === 'dependency') {
@@ -1293,13 +1364,11 @@ export class Coordinator {
         const output = toolResult(answer)
         this.answerRequest(w, i, output)
         if (i.op) p.calls[i.op] = output
-      } else if (t && !p.demo) {
-        t.continuation = 'Developer decision: ' + answer
-        t.status = 'queued'
       }
       const source = addChat(w, 'user', answer)
-      if (!batch?.note) {
-        const note = {
+      let note = batch?.note
+      if (!note) {
+        note = {
           id: id(),
           at: Date.now(),
           worker: w.id,
@@ -1315,6 +1384,15 @@ export class Coordinator {
         }
       }
       batch?.note.sources.push({ worker: w.id, issue: i.id, source })
+      if (t && !p.demo && !i.peerQuestion && i.request == null) {
+        // No live request received this answer. Bind its version to the next
+        // turn so a subsequent correction can hold the task before dispatch.
+        t.decisionRefs ??= []
+        if (!t.decisionRefs.some((ref) => ref.id === note.id))
+          t.decisionRefs.push({ id: note.id, revision: 1 })
+        t.continuation = decisionContinuation
+        t.status = 'queued'
+      }
       if (p.demo) addChat(w, 'agent', 'I’ll use that decision to continue the assignment.')
     } else {
       check(['Resume', 'Dismiss'].includes(answer), 'Choose whether to resume')
@@ -1328,6 +1406,12 @@ export class Coordinator {
           m.failed = false
           m.attempt = null
           m.state = 'sent'
+        }
+      } else if (i.deliveries) {
+        for (const reply of p.messages) {
+          if (!includesDelivery(i, reply.id) || reply.state !== 'sent') continue
+          reply.dismissed = true
+          reply.failed = false
         }
       } else if (m && (m.state === 'sent' || (m.kind === 'question' && m.state !== 'acted'))) {
         m.dismissed = true
@@ -1497,13 +1581,19 @@ export class Coordinator {
     return choices
   }
   closeTaskIssues(p, t, why) {
-    p.issues.filter((i) => i.task === t.id && !i.closed).forEach((i) => (i.closed = why))
+    const retired = new Set()
     for (const m of p.messages) {
-      if (m.task === t.id && m.kind === 'question' && m.state !== 'acted') m.dismissed = true
+      const question = m.task === t.id && m.kind === 'question' && m.state !== 'acted'
       // A held reply belongs to the old assignment. Retain the answer in
       // the transcript without waking its former worker after cancellation.
-      if (m.resume === t.id && m.state === 'sent') m.dismissed = true
+      if (question || (m.resume === t.id && m.state === 'sent')) {
+        m.dismissed = true
+        m.failed = false
+        retired.add(m.id)
+      }
     }
+    for (const i of p.issues)
+      if (!i.closed && (i.task === t.id || (i.kind === 'delivery' && retired.has(i.message)))) i.closed = why
     delete t.peer
   }
   async stop(p, w, stop, move) {
@@ -1552,6 +1642,12 @@ export class Coordinator {
         deps,
         a.codeDeps === undefined ? t.codeDeps?.filter((k) => deps.includes(k)) : a.codeDeps,
       )
+      if (a.expectedDecisionRefs !== undefined)
+        check(
+          JSON.stringify(a.expectedDecisionRefs) === JSON.stringify(t.decisionRefs || []),
+          'The required decisions changed in another tab. Reopen this assignment.',
+        )
+      const refs = decisionRefs(p, a.decisionRefs, t.decisionRefs)
       check(next, 'Choose a worker')
       if (t.worker !== next.id) this.closeTaskIssues(p, t, 'Reassigned')
       for (const issue of p.issues)
@@ -1561,6 +1657,7 @@ export class Coordinator {
         title,
         deps,
         codeDeps,
+        decisionRefs: refs,
         waitReason: undefined,
         worker: next.id,
         context: a.context || '',
@@ -1731,6 +1828,24 @@ export class Coordinator {
       }
       case 'task':
         return this.createTask(p, a)
+      case 'confirmDecision': {
+        const t = task(p, a.task)
+        const w = owner(p, t.worker)
+        check(
+          ['waiting', 'queued', 'interrupted', 'failed'].includes(t.status) && w.run?.task !== t.id,
+          'This assignment changed. Review its current state before updating decisions.',
+        )
+        t.decisionRefs = confirmDecision(p, t, a)
+        this.log(
+          p,
+          t.worker,
+          'task',
+          'Accepted decision v' + a.revision + ' for “' + short(t.title) + '”',
+          t.id,
+        )
+        this.pump(p)
+        return t.id
+      }
       case 'recheck': {
         const t = task(p, a.task)
         check(t.codeDeps?.length && t.status === 'waiting', 'Choose an assignment waiting for code.')
@@ -1817,29 +1932,10 @@ export class Coordinator {
         return
       case 'deleteNote':
       case 'note': {
-        const n = a.id
-          ? check(
-              p.notes.find((x) => x.id === a.id),
-              'Note not found',
-            )
-          : { id: a.key, at: Date.now() }
-        if (a.type === 'deleteNote') p.notes = p.notes.filter((x) => x.id !== a.id)
-        else {
-          n.text = required(a.text, 'Note')
-          if (!a.id) {
-            if (a.worker) n.worker = owner(p, a.worker).id
-            if (a.source) n.source = a.source
-            p.notes.unshift(n)
-          }
-        }
-        this.log(
-          p,
-          null,
-          'note',
-          a.type === 'deleteNote' ? 'Removed note' : a.id ? 'Updated note' : 'Saved a note',
-          n.id,
-        )
-        return n.id
+        const { note, event, detail } = updateNote(p, a)
+        if (event) this.log(p, null, 'note', event, note.id, detail)
+        if (note.decision && a.id) this.pump(p)
+        return note.id
       }
       default:
         throw new Error('Unknown action')

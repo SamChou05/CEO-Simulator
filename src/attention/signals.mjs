@@ -54,7 +54,7 @@ export function attentionSignals(projects, now) {
   for (const project of projects) {
     const open = project.issues.filter((i) => !i.closed)
     const claimedTasks = new Set(open.map((i) => i.task))
-    const claimedMessages = new Set(open.map((i) => i.message))
+    const claimedMessages = new Set(open.flatMap((i) => i.deliveries ?? [i.message]))
     for (const issue of open) {
       const key = threadKey(project, issue.worker)
       if (isPermission(issue)) required.set(key, 'Permission pending')

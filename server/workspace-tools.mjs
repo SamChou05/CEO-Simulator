@@ -1,3 +1,5 @@
+import { decisionWaitReason } from './decision-gates.mjs'
+import { decisionAlerts, reviewChanges } from './project-notes.mjs'
 import { resolveTurnSettings } from './turn-settings.mjs'
 import { readRecovery } from './recovery/index.mjs'
 import { readQuota } from './usage/quota.mjs'
@@ -45,5 +47,15 @@ export function presentProject({ calls, ...project }, modelDefaults) {
         ...worker,
         nextSettings: resolveTurnSettings(project, worker, modelDefaults),
       }))
-  return { ...project, workers, usage, issues: [...holds.values(), ...project.issues] }
+  const issues = project.issues.map((issue) => {
+    if (issue.closed || issue.kind !== 'review') return issue
+    const task = project.tasks.find((t) => t.id === issue.task)
+    if (!task?.decisionRefs?.length) return issue
+    return {
+      ...issue,
+      reviewChanges: reviewChanges(project, task),
+      reason: [decisionWaitReason(project, task), task.expected].filter(Boolean).join(' '),
+    }
+  })
+  return { ...project, workers, usage, issues: [...holds.values(), ...decisionAlerts(project), ...issues] }
 }

@@ -17,6 +17,7 @@ export type Worker = {
   codex?: string
   chat: { role: string; text: string; id: string; at: number }[]
   run?: {
+    deliveries?: string[]
     settings?: TurnSettings
     turn?: string
     task?: string
@@ -32,7 +33,10 @@ export type Revision = {
   dirty?: boolean
   error?: string
 }
+export type DecisionRef = { id: string; revision: number }
 export type Attempt = {
+  deliveries?: string[]
+  decisionRefs?: DecisionRef[]
   settings?: TurnSettings
   id: string
   worker: string
@@ -59,6 +63,7 @@ export type Task = {
   at: number
   deps: string[]
   codeDeps?: string[]
+  decisionRefs?: DecisionRef[]
   waitReason?: string
   attempts?: Attempt[]
   result?: string
@@ -66,6 +71,7 @@ export type Task = {
   review?: boolean
 }
 export type Issue = {
+  deliveries?: string[]
   id: string
   worker: string
   task?: string
@@ -75,6 +81,7 @@ export type Issue = {
   at: number
   closed?: string
   result?: string
+  reviewChanges?: DecisionRef[]
   recommendation?: string
   questions?: {
     id: string
@@ -113,6 +120,10 @@ export type Note = {
   at: number
   source?: string
   decision?: boolean
+  revision?: number
+  withdrawn?: boolean
+  updatedAt?: number
+  history?: { revision: number; text: string; at: number }[]
   issue?: string
   sources?: { worker: string; issue: string; source: string }[]
 }

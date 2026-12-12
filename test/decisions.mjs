@@ -13,6 +13,7 @@ const home = mkdtempSync(join(tmpdir(), 'relay-decisions-'))
 const db = join(home, 'workspace.sqlite')
 const title = 'Keep existing links valid?'
 const answer = 'Preserve their original expiry.'
+const revised = title + ' Allow a seven-day grace period.'
 const at = Date.now()
 
 function seed(store, name, agents) {
@@ -58,6 +59,9 @@ const port = probe.address().port
 await new Promise((resolve) => probe.close(resolve))
 const url = 'http://127.0.0.1:' + port
 const state = async () => (await fetch(url + '/api/state').then((r) => r.json())).projects
+const betaState = async () => (await state()).find((p) => p.name === 'Beta')
+const click = (name, scope = page.getByRole('dialog')) =>
+  scope.getByRole('button', { name, exact: true }).click()
 let child, browser, page
 async function start() {
   const args = ['server/index.mjs']
@@ -92,6 +96,12 @@ async function stop() {
   child.kill()
   await once(child, 'exit')
 }
+async function restart() {
+  await page.goto('about:blank')
+  await stop()
+  await start()
+  return state()
+}
 
 function verify(projects) {
   const alpha = projects.find((p) => p.name === 'Alpha')
@@ -114,13 +124,150 @@ function verify(projects) {
     const worker = beta.workers.find((w) => w.id === task.worker)
     assert.equal(worker.chat.length, selected ? 1 : 0)
     if (selected) {
-      assert.ok(task.continuation.includes(answer))
+      assert.deepEqual(task.decisionRefs, [{ id: decision.id, revision: 1 }])
+      assert.ok(!task.continuation.includes(answer))
       const source = decision.sources.find((s) => s.issue === issue.id)
       assert.equal(source.worker, worker.id)
       assert.equal(source.source, worker.chat[0].id)
       assert.equal(worker.chat[0].text, answer)
     }
   }
+}
+
+function verifyRevision(project, original, pipAccepted) {
+  assert.equal(project.notes.length, 1)
+  const [note] = project.notes
+  assert.equal(note.id, original.id)
+  assert.equal(note.text, revised)
+  assert.equal(note.revision, 2)
+  assert.deepEqual(note.sources, original.sources)
+  assert.deepEqual(note.history, [{ revision: 1, text: original.text, at: original.at }])
+  const changes = project.issues.filter((i) => i.kind === 'decision change')
+  assert.equal(changes.length, pipAccepted ? 1 : 2)
+  for (const worker of ['Pip', 'Nova']) {
+    const task = project.tasks.find((t) => t.id === worker + '-task')
+    const accepted = pipAccepted && worker === 'Pip'
+    assert.equal(task.status, accepted ? 'queued' : 'waiting')
+    assert.deepEqual(task.decisionRefs, [{ id: original.id, revision: accepted ? 2 : 1 }])
+    assert.equal(
+      changes.some((i) => i.task === task.id),
+      !accepted,
+    )
+  }
+}
+
+async function reviseDecision(original, errors) {
+  const modal = page.getByRole('dialog')
+  const other = await browser.newPage()
+  other.setDefaultTimeout(5000)
+  other.on('pageerror', (error) => errors.push(error.message))
+  await other.goto(url)
+  await other.locator('.project-name').filter({ hasText: 'Beta' }).click()
+  await click('Project brief', other)
+  const staleEditor = other.getByRole('dialog')
+  await click('Edit note', staleEditor)
+  const draft = 'Discard expired links.'
+  await staleEditor.getByLabel('Edit decision').fill(draft)
+
+  await click('Back')
+  await modal.getByText('Decision · v1', { exact: true }).waitFor()
+  await click('Edit note')
+  const editor = modal.getByLabel('Edit decision')
+  assert.equal(await editor.inputValue(), original.text)
+  await editor.fill(revised)
+  await click('Save')
+  await modal.getByText('Decision · v2', { exact: true }).waitFor()
+  await staleEditor
+    .getByRole('alert')
+    .filter({ hasText: /changed while you were editing/ })
+    .waitFor()
+  assert.equal(await staleEditor.getByLabel('Edit decision').inputValue(), draft)
+  assert.ok(await staleEditor.getByRole('button', { name: 'Save', exact: true }).isDisabled())
+  // A late save could also have been sent before the second tab received the update.
+  const late = await other.request.post(url + '/api/action', {
+    data: {
+      type: 'note',
+      project: (await betaState()).id,
+      key: 'stale-note-save',
+      id: original.id,
+      expectedRevision: 1,
+      text: draft,
+    },
+  })
+  assert.equal(late.status(), 400)
+  assert.match((await late.json()).error, /decision changed/i)
+  await other.close()
+
+  await modal.getByText('2 affected tasks').click()
+  await modal.getByText(original.text, { exact: true }).waitFor()
+  verifyRevision(await betaState(), original, false)
+  await click('Close')
+}
+
+async function reviewOneTask(original) {
+  const modal = page.getByRole('dialog')
+  const inbox = page.locator('nav').getByRole('button', { name: /^Inbox/ })
+  const changes = page.locator('.decision-row').filter({ hasText: 'decision change' })
+  await inbox.click()
+  await changes.filter({ hasText: 'Update Pip links' }).click()
+  await modal.getByText('Update Pip links', { exact: true }).waitFor()
+  await modal.getByText('Pinned v1').waitFor()
+  await modal.getByText(original.text, { exact: true }).waitFor()
+  await modal.getByText('Current v2').waitFor()
+  await modal.getByText(revised, { exact: true }).waitFor()
+  await click('Use v2')
+  await modal.getByText('Pinned v2').waitFor()
+  await click('Close')
+  verifyRevision(await betaState(), original, true)
+  await page.reload()
+  await inbox.click()
+  await changes.filter({ hasText: 'Update Nova links' }).click()
+  await modal.getByText('Pinned v1').waitFor()
+  verifyRevision(await betaState(), original, true)
+  await click('Open decision')
+  await modal.getByText('1 affected task').click()
+  await modal.getByText(original.text, { exact: true }).waitFor()
+  await click('Nova · View source')
+  await modal.getByText(answer, { exact: true }).waitFor()
+  await click('Close')
+}
+
+async function ordinaryAssignment(original) {
+  const modal = page.getByRole('dialog')
+  const goal = 'Document the grace period'
+  const pin = modal.getByRole('checkbox', { name: /seven-day grace period/ })
+  const refs = [{ id: original.id, revision: 2 }]
+  const checkPins = async (expected) => {
+    await modal.waitFor({ state: 'hidden' })
+    const project = await betaState()
+    const assignment = project.tasks.find((t) => t.title === goal)
+    assert.equal(assignment.status, 'queued')
+    assert.deepEqual(assignment.decisionRefs, expected)
+    verifyRevision(project, original, true)
+  }
+  await page.locator('.project-name').filter({ hasText: 'Beta' }).click()
+  await click('New task', page)
+  await modal.locator('[name=title]').fill(goal)
+  await modal.getByText('Require decisions', { exact: true }).click()
+  await pin.check()
+  await click('Assign task')
+  await checkPins(refs)
+
+  await click('Tasks', page)
+  const assignment = page.locator('.task-item').filter({ hasText: goal })
+  await assignment.click()
+  await modal.getByText('Pinned v2').waitFor()
+  await click('Edit')
+  assert.ok(await pin.isChecked())
+  await pin.uncheck()
+  await click('Save changes')
+  await checkPins([])
+  await assignment.click()
+  await click('Edit')
+  await modal.getByText('Require decisions', { exact: true }).click()
+  await pin.check()
+  await click('Save changes')
+  await checkPins(refs)
 }
 
 try {
@@ -134,7 +281,6 @@ try {
   const errors = []
   page.on('pageerror', (e) => errors.push(e.message))
   const modal = page.getByRole('dialog')
-  const click = (name, scope = modal) => scope.getByRole('button', { name, exact: true }).click()
   await start()
   await page.getByRole('heading', { name: 'Alpha' }).waitFor()
   await click('Project tools', page)
@@ -156,10 +302,7 @@ try {
   const resolved = await state()
   verify(resolved)
 
-  await page.goto('about:blank')
-  await stop()
-  await start()
-  const persisted = await state()
+  const persisted = await restart()
   assert.deepEqual(persisted, resolved, 'Restart preserves the decision and both source IDs')
   await page.locator('.agent-main').filter({ hasText: 'Maple' }).click()
   await modal.getByText('Turn interrupted', { exact: true }).click()
@@ -172,9 +315,15 @@ try {
   await click('Nova · View source')
   await modal.getByText('Nova needs a decision.').waitFor()
   await modal.getByText(answer, { exact: true }).waitFor()
+  const original = persisted.find((p) => p.name === 'Beta').notes[0]
+  await reviseDecision(original, errors)
+  await reviewOneTask(original)
+  await ordinaryAssignment(original)
+  const edited = await state()
+  assert.deepEqual(await restart(), edited, 'Restart preserves decision history, task pins and open alerts')
   assert.deepEqual(errors, [])
   console.log(
-    'Passed project-scoped decisions, permission separation, source links, restart and read-only recovery.',
+    'Passed shared decisions, permission separation, stale edits, task pins, individual review, history, sources, restart and read-only recovery.',
   )
 } finally {
   await browser?.close()

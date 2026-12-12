@@ -106,6 +106,27 @@ export function AttemptHistory({ p, open, attempts }: Props) {
                 : 'Shared checkout. Revisions describe the entire checkout and may include work by others.'}
             </p>
           )}
+          {a.decisionRefs?.map((ref) => {
+            const note = p.notes.find((n) => n.id === ref.id)
+            const text =
+              (note?.revision ?? 1) === ref.revision
+                ? note?.text
+                : note?.history?.find((v) => v.revision === ref.revision)?.text
+            return (
+              <button
+                key={ref.id}
+                type="button"
+                className="rd-link"
+                disabled={!note}
+                onClick={() => open({ kind: 'brief', id: ref.id })}
+              >
+                <CheckCircle2 size={14} />
+                <span>
+                  Decision v{ref.revision} · {text || 'Unavailable'}
+                </span>
+              </button>
+            )
+          })}
           {a.verified?.map((v) => (
             <button
               key={v.task}

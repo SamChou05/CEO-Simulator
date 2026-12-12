@@ -1,0 +1,42 @@
+.rd :is(.dg-chooser, .dg-history) summary {
+  flex-wrap: wrap;
+  min-height: 24px;
+}
+.rd .dg-chooser .rd-check {
+  align-items: flex-start;
+  flex-shrink: 0;
+}
+.rd .dg-chooser .rd-check input {
+  margin-top: 2px;
+}
+.rd .dg-chooser .rd-pill::first-letter {
+  text-transform: none;
+}
+.rd .dg-chooser summary .rd-warn,
+.rd .dg-history summary {
+  font-size: 12px;
+}
+.rd .dg-required .rd-box {
+  gap: 5px;
+  padding: 10px 12px;
+}
+.rd .dg-required .rd-link {
+  margin-left: auto;
+}
+.rd .dg-required .rd-btn {
+  align-self: flex-end;
+}
+.rd .dg-current,
+.rd .dg-previous {
+  border-top: 1px solid var(--rd-line);
+  margin-top: 3px;
+  padding-top: 7px;
+}
+.rd .dg-current strong {
+  color: var(--active);
+}
+.rd .dg-history .rd-row {
+  padding: 7px 8px;
+  gap: 6px;
+  font-size: 12px;
+}
