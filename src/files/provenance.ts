@@ -4,6 +4,7 @@ import {
   checkedRead,
   citationFor,
   cite,
+  combine,
   contextLimit,
   excerptLimit,
   readSources,
@@ -34,7 +35,7 @@ export type FileEvidenceCheck = {
   status: 'current' | 'changed' | 'unavailable' | 'checkout'
   message: string
   reviewId?: string
-  refresh?: { context: string; fileEvidence: FileEvidence }
+  refresh?: { context: string; edited: boolean; fileEvidence: FileEvidence }
 }
 
 export async function captureRange({ source, start, end, snippet }: Excerpt): Promise<Range> {
@@ -222,11 +223,21 @@ async function compare(
     boundary = offset
   }
   if (refreshed.length > Math.max(contextLimit, context.length)) return changed
+  // A refresh can leave manual edits in other blocks. Only clear the marker
+  // if the entire reference matches the current excerpts in capture order.
+  const canonical = ranges.map(({ start, end }, index) => {
+    const { source, rows } = citations[index]
+    return cite(source, start, end, rows.slice(start - 1, end).join('\n'))
+  })
   return {
     status: 'changed',
     message: moved.size
       ? 'Cited lines moved. Review the updated ranges and text before refreshing.'
       : 'Cited lines changed. Review the current text at the original line numbers.',
-    refresh: { context: refreshed, fileEvidence: { ...evidence, ranges } },
+    refresh: {
+      context: refreshed,
+      edited: refreshed !== combine(canonical).context,
+      fileEvidence: { ...evidence, ranges },
+    },
   }
 }
