@@ -306,6 +306,39 @@ test('mission planner proposal copies, explicit launch and recovery', async (t) 
     },
   )
 
+  await t.test(
+    'a confirmed assignment change invalidates the open review but retains the edited draft',
+    async (t) => {
+      const { page, show, goal, launch, stored, sent } = await setup(t)
+      const p = project()
+      p.tasks[0].assignmentVersion = 'before'
+      await show(p)
+      await goal.fill('Audit the new form')
+      const key = copyKey(p.id, source)
+      const draft = await stored(key)
+      await launch.focus()
+      await page.keyboard.down('Space')
+      p.issues[0].reviewChanges = [{ id: 'scope', revision: 2 }]
+      await show(p)
+      p.issues[0].reviewChanges = []
+      p.tasks[0].assignmentVersion = 'after'
+      await show(p)
+      await page.keyboard.up('Space')
+      assert.equal(await launch.count(), 0)
+      assert.match(await page.getByRole('alert').innerText(), /planning assignment changed/i)
+      assert.equal(await stored(key), draft)
+      assert.deepEqual(await sent(), [])
+
+      await page.reload()
+      await show(p)
+      assert.equal(await goal.inputValue(), 'Audit the new form')
+      await launch.click()
+      const [request] = await sent()
+      assert.equal(request.data.expectedAssignmentVersion, 'after')
+      assert.equal(request.data.missionId, JSON.parse(draft).missionId)
+    },
+  )
+
   await t.test('a closed proposal cannot launch or fall back to a regular plan', async (t) => {
     const { show, goal, launch, stored, sent } = await setup(t)
     const p = project()

@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { checkAssignmentVersion } from '../assignment-version.mjs'
 import { reviewMissionSource, validateMissionSource } from '../github/mission-source.mjs'
 import { checkReview } from '../project-notes.mjs'
 
@@ -213,8 +214,12 @@ export function launchMission(p, a, coordinator) {
       'Linked work changed. Review GitHub tasks and missions before launching.',
     )
   const pending = origin.proposal && pendingProposal(p, origin.proposal, coordinator)
-  // Launch cannot implicitly accept decisions that changed after planning.
-  if (pending) checkReview(p, pending.task)
+  if (pending) {
+    // A confirmation in another tab can change the assignment without
+    // replacing the proposal. Check only new launches, after receipt replay.
+    checkAssignmentVersion(pending.task, a)
+    checkReview(p, pending.task)
+  }
   const mission = {
     id,
     goal,

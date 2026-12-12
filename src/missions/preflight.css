@@ -45,7 +45,7 @@
   grid-template-columns: repeat(4, minmax(0, 1fr));
   overflow: auto;
   overscroll-behavior: contain;
-  max-height: min(32dvh, 230px);
+  max-height: min(32dvh, 244px);
   margin-bottom: 10px;
   padding-bottom: 12px;
   border-bottom: 1px solid var(--line);
@@ -55,7 +55,7 @@
   padding-inline: 14px;
   border-left: 1px solid var(--line);
 }
-.ms-preview-details > div:first-child {
+.ms-preview-details > div:first-of-type {
   border-left: 0;
   padding-left: 0;
 }
@@ -82,7 +82,7 @@
   margin-top: 7px;
 }
 .missions .ms-preview-details input[type='text'] {
-  width: 76px;
+  width: 64px;
   min-height: 28px;
   padding: 3px 7px;
 }
@@ -109,7 +109,7 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 12px 0;
   }
-  .ms-preview-details > div:nth-child(odd) {
+  .ms-preview-details > div:nth-of-type(odd) {
     padding-left: 0;
     border-left: 0;
   }
@@ -135,5 +135,113 @@
   }
   .ms-preflight > .btn {
     padding-inline: 9px;
+  }
+}
+
+.ms-preflight .ms-forecast {
+  grid-column: 1/-1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 7px 16px;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 6px;
+  margin-bottom: 7px;
+}
+.ms-forecast-controls,
+.ms-forecast-controls label,
+.ms-forecast-output {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 9px;
+}
+.ms-forecast-controls h3 {
+  margin: 0;
+}
+.ms-forecast-controls .ms-link {
+  align-self: center;
+}
+.ms-forecast-controls label {
+  gap: 6px;
+  font-weight: 500;
+}
+.ms-forecast-output {
+  justify-content: space-between;
+}
+.ms-forecast-output .ms-muted {
+  font-weight: normal;
+}
+.ms-forecast ol,
+.ms-forecast-notes {
+  grid-column: 1/-1;
+  margin: 0;
+}
+.ms-forecast-notes {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+.ms-forecast-notes p {
+  margin: 0;
+}
+.ms-forecast ol {
+  list-style: none;
+  padding: 0;
+}
+.ms-forecast li {
+  display: grid;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 3fr) minmax(0, 6fr);
+  align-items: center;
+  gap: 2px 12px;
+  border-top: 1px solid var(--line);
+  padding: 5px 3px;
+}
+.ms-forecast li[data-changed='true'] {
+  background: var(--tint);
+}
+.ms-forecast li button {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+.ms-forecast li button span:first-child {
+  background: var(--subtle);
+  border-radius: 5px;
+  min-width: 22px;
+  padding: 2px;
+  text-align: center;
+  color: var(--ink);
+  font-size: 11px;
+}
+.ms-forecast li button span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ms-forecast-reason b {
+  font-weight: 560;
+  color: var(--ms-warn);
+}
+.ms-forecast li[data-state='possible'] b {
+  color: var(--active);
+}
+@media (max-width: 760px) {
+  .ms-preflight .ms-forecast {
+    grid-template-columns: minmax(0, 1fr);
+    margin-bottom: 0;
+  }
+  .ms-forecast li {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  }
+  .ms-forecast-reason {
+    grid-column: 1/-1;
+    padding-left: 30px;
+  }
+  .ms-forecast-owner {
+    text-align: right;
   }
 }

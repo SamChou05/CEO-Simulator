@@ -211,6 +211,9 @@ function Planner({
         ...(turnLimit && { turnLimit }),
         ...githubSource.fields,
         ...(proposal && { proposal: { task: proposal.task.id, id: proposal.original.id } }),
+        ...(proposal?.task.assignmentVersion && {
+          expectedAssignmentVersion: proposal.task.assignmentVersion,
+        }),
       })
       if (!root.current) return
       if (draft.current()) draft.setText('')
@@ -346,6 +349,7 @@ function Planner({
       </div>
       <LaunchPreview
         p={p}
+        turnLimit={plan.turnLimit ?? 0}
         steps={steps}
         snapshot={snapshot}
         open={open}
@@ -420,7 +424,23 @@ function Workspace(
     exitGitHub?: () => void
   },
 ) {
-  const { p, panel, close, open, source, initialRun } = props
+  const { p, panel, close, open, initialRun } = props
+  // Another tab can confirm a new decision without changing the proposal ID.
+  // Keep this review tied to the assignment the user opened.
+  const [reviewVersion] = useState(() =>
+    props.source?.kind === 'review' ? props.source.task.assignmentVersion : undefined,
+  )
+  const source: ProposalState | undefined =
+    props.source?.kind === 'review' &&
+    reviewVersion !== undefined &&
+    reviewVersion !== props.source.task.assignmentVersion
+      ? {
+          kind: 'unavailable',
+          task: props.source.task,
+          reason:
+            'The planning assignment changed. Review the latest decisions on the planning task, then reopen this proposal.',
+        }
+      : props.source
   const missions = p.missions || []
   const [planning, setPlanning] = useState(
     !initialRun && (!!source || !!panel.github || panel.tab === 'plan' || !missions.length),
@@ -491,6 +511,7 @@ function Workspace(
       ) : planning && !launched ? (
         <Planner
           {...props}
+          source={source}
           launched={(id) => {
             if (props.onGitHubLaunch) return props.onGitHubLaunch(id)
             if (source) setLaunched(id)

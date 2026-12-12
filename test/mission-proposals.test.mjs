@@ -292,6 +292,47 @@ test('review cannot approve a changed, missing or withdrawn decision even with a
   assert.equal(launchMission(p, a, c), a.missionId)
 })
 
+test('a delayed proposal launch cannot inherit a newer confirmed decision across restart', async (t) => {
+  const { db, c, p, a } = fixture(t)
+  p.tasks[0].decisionRefs = [{ id: 'scope', revision: 1 }]
+  p.notes = [{ id: 'scope', decision: true, revision: 1, text: 'Use catalogue v1', at: 1 }]
+  db.save(p)
+  const version = (relay) => relay.snapshot().projects[0].tasks[0].assignmentVersion
+  const delayed = { ...a, expectedAssignmentVersion: version(c) }
+  await c.action({
+    type: 'note',
+    key: id(),
+    project: p.id,
+    id: 'scope',
+    expectedRevision: 1,
+    text: 'Use catalogue v2',
+  })
+  await c.action({
+    type: 'confirmDecision',
+    key: id(),
+    project: p.id,
+    task: 'design',
+    id: 'scope',
+    previousRevision: 1,
+    revision: 2,
+  })
+
+  const restored = new Coordinator(db, new EventEmitter())
+  assert.notEqual(version(restored), delayed.expectedAssignmentVersion)
+  await assert.rejects(restored.action(delayed), /assignment changed/i)
+  const [stored] = db.load()
+  assert.equal(stored.tasks.length, 1)
+  assert.equal(stored.issues[0].closed, undefined)
+  assert.equal(stored.missions, undefined)
+  const fresh = { ...a, key: id(), expectedAssignmentVersion: version(restored) }
+  assert.equal(await restored.action(fresh), a.missionId)
+  // The original request was rejected. After a successful launch, its
+  // identical workflow must still resolve to the committed receipt.
+  const retry = new Coordinator(db, new EventEmitter())
+  assert.equal(await retry.action({ ...delayed, key: id() }), a.missionId)
+  assert.equal(db.history(p).filter((e) => e.kind === 'mission').length, 1)
+})
+
 test('declining releases a stale review without accepting its decisions or authorizing any work', (t) => {
   const { c, p, a, db } = fixture(t)
   p.tasks[0].decisionRefs = [{ id: 'missing', revision: 1 }]
