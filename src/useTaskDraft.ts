@@ -32,6 +32,7 @@ export function useTaskDraft(parent: Panel | undefined, panel: Panel, initial: D
           panel.reviewDraft,
           panel.github,
           panel.fileEvidence,
+          panel.previewCheck?.key,
         ])
       : '',
   )

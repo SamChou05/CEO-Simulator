@@ -11,6 +11,69 @@ const note = 'Edit the address and tap Save.'
 const steps = '1. Open the order editor.\n2. Save changes and return to order details.'
 const expected = 'The new address appears.'
 const actual = 'The old address remains.'
+const red = [224, 48, 32]
+const blue = [24, 112, 208]
+const privateData = /private-proof|iVBORw0KGgo|137,80,78,71,13,10,26,10|data:image\/|blob:/i
+
+async function assertColor(image, color) {
+  await image.waitFor()
+  const pixel = await image.evaluate(async (img) => {
+    await img.decode()
+    const ctx = document.createElement('canvas').getContext('2d')
+    ctx.drawImage(img, 0, 0)
+    return [...ctx.getImageData(0, 0, 1, 1).data]
+  })
+  assert.ok(
+    color.every((value, i) => Math.abs(pixel[i] - value) < 5),
+    `Expected ${color}, saw ${pixel}`,
+  )
+}
+
+async function attach(page, color, replace = false) {
+  const data = await page.evaluate((rgb) => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 64
+    canvas.height = 36
+    const ctx = canvas.getContext('2d')
+    ctx.fillStyle = 'rgb(' + rgb.join(',') + ')'
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    return canvas.toDataURL('image/png').split(',')[1]
+  }, color)
+  const input = page.locator('input[type=file]')
+  const accept = await input.getAttribute('accept')
+  assert.match(accept, /image\/png/)
+  assert.match(accept, /image\/jpeg/)
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page
+      .getByRole('button', { name: replace ? 'Replace screenshot' : 'Add screenshot', exact: true })
+      .click(),
+  ])
+  await chooser.setFiles({
+    name: 'private-proof.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(data, 'base64'),
+  })
+  await assertColor(page.getByAltText('Selected screenshot', { exact: true }), color)
+}
+
+// Check actual deletion of private bytes, independently of the visible checklist.
+async function expectStoredShots(page, count) {
+  await page.waitForFunction(async (expectedCount) => {
+    const read = (request) =>
+      new Promise((resolve, reject) => {
+        request.onsuccess = () => resolve(request.result)
+        request.onerror = () => reject(request.error)
+      })
+    const db = await read(indexedDB.open('relay-preview'))
+    try {
+      const shots = db.transaction('screenshots').objectStore('screenshots')
+      return (await read(shots.count())) === expectedCount
+    } finally {
+      db.close()
+    }
+  }, count)
+}
 
 async function harness() {
   const root = fileURLToPath(new URL('..', import.meta.url))
@@ -28,7 +91,7 @@ async function harness() {
         const root = createRoot(document.querySelector('.modal'))
         window.render = (id, archived = false) => {
           const workers = [{id:'a',name:'Ari'}, {id:'b',name:'Bo',archived}]
-          root.render(<Preview p={{id, name:id, workers}}
+          root.render(<Preview p={{id, name:id, workers, tasks:[]}}
             panel={{kind:'preview', worker:'a'}}
             act={() => { throw new Error('Unexpected submission') }}
             open={panel => window.opened = panel} close={() => root.unmount()} />)
@@ -69,7 +132,16 @@ test('manual preview checks', async (t) => {
       assert.deepEqual(errors, [])
     })
     await page.context().route('**/*', (route) => {
-      const url = route.request().url()
+      const request = route.request()
+      const url = request.url()
+      if (
+        request.method() !== 'GET' ||
+        request.postDataBuffer() ||
+        privateData.test(JSON.stringify(request.headers()))
+      ) {
+        errors.push('Unexpected upload or request metadata')
+        return route.abort()
+      }
       if (url === relay) return route.fulfill({ contentType: 'text/html', body: html })
       requests.push(url)
       if (url === start.split('#')[0]) {
@@ -92,7 +164,7 @@ test('manual preview checks', async (t) => {
       assert.equal(await page.locator('iframe').count(), 0)
       assert.equal(requests.length, 1)
     }
-    async function saveCheck() {
+    async function saveCheck(prepare) {
       await page.getByLabel('Dev server URL').fill(start)
       await button('Load').click()
       await app.waitFor()
@@ -103,26 +175,20 @@ test('manual preview checks', async (t) => {
       await page.getByLabel('Reproduction notes').fill(note)
       await button('Save note').click()
       await page.getByLabel('Assign to').selectOption('b')
+      await saveCurrentNote(prepare)
+      await retest.waitFor()
+      assert.equal(requests.length, 1)
+    }
+    async function saveCurrentNote(prepare) {
       await button('Save check for ' + label).click()
       const reproduction = page.getByLabel('Steps to reproduce')
       assert.equal(await reproduction.inputValue(), note)
       await reproduction.fill(steps)
       await page.getByLabel('Expected result').fill(expected)
       await page.getByLabel('Actual result').fill(actual)
+      await prepare?.()
       await button('Save check').click()
-      await retest.waitFor()
-      assert.equal(requests.length, 1)
     }
-    return { page, button, app, requests, retest, saveCheck, assertNoCheck }
-  }
-
-  await t.test('isolates checks, requires consent for each retest and drafts unsent feedback', async (t) => {
-    const { page, button, app, requests, retest, saveCheck, assertNoCheck } = await setup(t)
-    await saveCheck()
-    await page.evaluate(() => window.render('Orchard'))
-    await page.getByText('Orchard', { exact: true }).waitFor()
-    await assertNoCheck()
-
     async function reopen(count) {
       await page.reload()
       await button('Checks').click()
@@ -131,7 +197,7 @@ test('manual preview checks', async (t) => {
       assert.equal(await page.locator('iframe').count(), 0)
       assert.equal(requests.length, count)
     }
-    async function record(result, notes, count) {
+    async function record(result, notes, count, prepare) {
       await retest.click()
       await button('Open preview').waitFor()
       await page.getByText(start).first().waitFor()
@@ -142,12 +208,22 @@ test('manual preview checks', async (t) => {
       assert.equal(requests.length, count + 1)
       assert.deepEqual(await app.evaluate(() => [window.innerWidth, window.innerHeight]), [390, 844])
       await page.getByLabel('Retest notes').fill(notes)
+      await prepare?.()
       await button(result).click()
       const status = page.getByText(result === 'Fail' ? 'Failed' : 'Passed', { exact: true }).first()
       await status.waitFor()
       await reopen(count + 1)
       await status.waitFor()
     }
+    return { page, button, app, requests, retest, saveCheck, saveCurrentNote, assertNoCheck, reopen, record }
+  }
+
+  await t.test('isolates checks, requires consent for each retest and drafts unsent feedback', async (t) => {
+    const { page, button, saveCheck, assertNoCheck, reopen, record } = await setup(t)
+    await saveCheck()
+    await page.evaluate(() => window.render('Orchard'))
+    await page.getByText('Orchard', { exact: true }).waitFor()
+    await assertNoCheck()
     await reopen(1)
     const failed = 'Still stale after refreshing.'
     await record('Fail', failed, 1)
@@ -171,6 +247,216 @@ test('manual preview checks', async (t) => {
       assert.ok(panel.contextDraft.includes(item), 'Missing draft context: ' + item)
     }
     await record('Pass', 'Updated address survives reload.', 2)
+  })
+
+  await t.test('keeps screenshots private and replaces the latest retest independently', async (t) => {
+    const { page, button, saveCheck, reopen, record } = await setup(t)
+    const details = page.getByText('Steps and results', { exact: true })
+    const before = page.getByAltText('Before screenshot', { exact: true })
+    const latest = page.getByAltText('Latest retest screenshot', { exact: true })
+    await saveCheck(() => attach(page, red))
+    await reopen(1)
+    await details.click()
+    await assertColor(before, red)
+    await record('Fail', 'Still stale', 1, () => attach(page, blue))
+    await details.click()
+    await assertColor(before, red)
+    await assertColor(latest, blue)
+    await page.getByText('2 images', { exact: true }).waitFor()
+    assert.equal(
+      await page
+        .locator('.pv-comparison')
+        .getByText(/^Added /)
+        .count(),
+      2,
+    )
+    await button('Inspect Latest retest screenshot').click()
+    const viewer = page.getByRole('dialog', { name: 'Latest retest screenshot', exact: true })
+    await button('Actual size').click()
+    await assertColor(viewer.locator('img'), blue)
+    await page.keyboard.press('Escape')
+    await viewer.waitFor({ state: 'hidden' })
+    await latest.waitFor()
+    await expectStoredShots(page, 2)
+    await button('Draft feedback for ' + label).click()
+    const draft = await page.evaluate(() => window.opened)
+    assert.ok(draft.contextDraft.includes('Still stale'))
+    assert.doesNotMatch(JSON.stringify(draft), privateData)
+    const storage = await page.evaluate(() => ({ ...localStorage }))
+    assert.doesNotMatch(JSON.stringify(storage), privateData)
+    const [check] = JSON.parse(storage['relay:preview:checks:Garden'])
+    for (const picture of [check.before, check.result.image]) {
+      assert.deepEqual(Object.keys(picture).sort(), ['addedAt', 'id'])
+    }
+
+    await record('Pass', 'Address now persists', 2)
+    await details.click()
+    await assertColor(before, red)
+    assert.equal(await latest.count(), 0)
+    await expectStoredShots(page, 1)
+    await button('Delete check ' + label).click()
+    await button('Delete').click()
+    await expectStoredShots(page, 0)
+  })
+
+  await t.test('scopes screenshots by check ID and project even when labels match', async (t) => {
+    const { page, button, saveCheck, saveCurrentNote } = await setup(t)
+    await saveCheck(() => attach(page, red))
+    await button('Annotate (1)').click()
+    await saveCurrentNote(() => attach(page, blue))
+    const rows = page.locator('.pv-check')
+    const before = (row) => row.getByAltText('Before screenshot', { exact: true })
+    await rows.nth(1).waitFor()
+    await rows.first().getByText('Steps and results').click()
+    await rows.last().getByText('Steps and results').click()
+    await assertColor(before(rows.first()), blue)
+    await assertColor(before(rows.last()), red)
+    await expectStoredShots(page, 2)
+
+    // Simulate a project with the exact same check IDs and image metadata.
+    await page.evaluate(() => {
+      localStorage.setItem(
+        'relay:preview:checks:Orchard',
+        localStorage.getItem('relay:preview:checks:Garden'),
+      )
+      window.render('Orchard')
+    })
+    await page.getByText('Orchard', { exact: true }).waitFor()
+    await button('Checks').click()
+    await rows.nth(1).waitFor()
+    await rows.first().getByText('Steps and results').click()
+    await rows.last().getByText('Steps and results').click()
+    await rows
+      .getByText(/Screenshot unavailable/)
+      .nth(1)
+      .waitFor()
+    assert.equal(await before(rows).count(), 0)
+    await button('Delete check ' + label)
+      .first()
+      .click()
+    await button('Delete').click()
+    await rows.nth(1).waitFor({ state: 'detached' })
+    await page.reload()
+    await button('Checks').click()
+    await rows.first().getByText('Steps and results').click()
+    await assertColor(before(rows.first()), blue)
+  })
+
+  await t.test('rejects a corrupt PNG and still saves the check', async (t) => {
+    const { page, saveCheck, reopen } = await setup(t)
+    await saveCheck(async () => {
+      await page.locator('input[type=file]').setInputFiles({
+        name: 'private-proof.png',
+        mimeType: 'image/png',
+        buffer: Buffer.from('not a PNG'),
+      })
+      await page.locator('.pv-picker [role=alert]').waitFor()
+      assert.equal(await page.locator('.pv-editor img').count(), 0)
+    })
+    await reopen(1)
+    await page.getByText('Steps and results').click()
+    await page.getByText(actual, { exact: true }).waitFor()
+    assert.equal(await page.locator('.pv-check img').count(), 0)
+  })
+
+  await t.test('warns on denied IndexedDB and persists the text without the screenshot', async (t) => {
+    const { page, saveCheck, reopen } = await setup(t)
+    await page.evaluate(() => {
+      Object.defineProperty(window, 'indexedDB', {
+        get() {
+          throw new DOMException('Storage denied', 'SecurityError')
+        },
+      })
+    })
+    await saveCheck(() => attach(page, red))
+    await page.getByText(/Screenshot not saved/i).waitFor()
+    assert.doesNotMatch(await page.evaluate(() => JSON.stringify(localStorage)), privateData)
+    await reopen(1)
+    await page.getByText('Steps and results').click()
+    await page.getByText(actual, { exact: true }).waitFor()
+    assert.equal(await page.locator('.pv-check img').count(), 0)
+  })
+
+  await t.test('keeps the original screenshot if a replacement exceeds storage quota', async (t) => {
+    const { page, button, saveCheck, reopen } = await setup(t)
+    await saveCheck(() => attach(page, red))
+    await button('Edit check ' + label).click()
+    await attach(page, blue, true)
+    await page.evaluate(() => {
+      IDBObjectStore.prototype.add = () => {
+        throw new DOMException('Storage full', 'QuotaExceededError')
+      }
+    })
+    await button('Save check').click()
+    await page.getByText(/Screenshot not saved/i).waitFor()
+    await reopen(1)
+    await page.getByText('Steps and results').click()
+    await assertColor(page.getByAltText('Before screenshot', { exact: true }), red)
+    await expectStoredShots(page, 1)
+  })
+
+  await t.test('limits leftover images per project even after interrupted cleanup', async (t) => {
+    const { page, button, saveCheck, retest } = await setup(t)
+    await saveCheck(() => attach(page, red))
+    const seed = (project) =>
+      page.evaluate(async (project) => {
+        const db = await new Promise((resolve, reject) => {
+          const request = indexedDB.open('relay-preview')
+          request.onsuccess = () => resolve(request.result)
+          request.onerror = () => reject(request.error)
+        })
+        const tx = db.transaction('screenshots', 'readwrite')
+        const store = tx.objectStore('screenshots')
+        for (let i = 0; i < 80; i++) store.put(new Blob(['fixture']), [project, 'old', 'before', String(i)])
+        await new Promise((resolve, reject) => {
+          tx.oncomplete = resolve
+          tx.onabort = () => reject(tx.error)
+        })
+        db.close()
+      }, project)
+    await seed('Orchard')
+    await button('Edit check ' + label).click()
+    await attach(page, blue, true)
+    await button('Save check').click()
+    await retest.waitFor()
+    await expectStoredShots(page, 81)
+    await seed('Garden')
+    await button('Edit check ' + label).click()
+    await attach(page, red, true)
+    await button('Save check').click()
+    await page.getByText(/Screenshot not saved/i).waitFor()
+    await page.getByText('Steps and results').click()
+    await assertColor(page.getByAltText('Before screenshot', { exact: true }), blue)
+    await expectStoredShots(page, 161)
+  })
+
+  await t.test('commits replacement and removal only on Save check', async (t) => {
+    const { page, button, saveCheck, reopen, retest } = await setup(t)
+    const edit = button('Edit check ' + label)
+    const before = page.getByAltText('Before screenshot', { exact: true })
+    await saveCheck(() => attach(page, red))
+    await edit.click()
+    await attach(page, blue, true)
+    await button('Cancel').click()
+    await reopen(1)
+    await edit.click()
+    await assertColor(before, red)
+    await expectStoredShots(page, 1)
+    await attach(page, blue, true)
+    await button('Save check').click()
+    await retest.waitFor()
+    await expectStoredShots(page, 1)
+    await reopen(1)
+    await edit.click()
+    await assertColor(before, blue)
+    await button('Remove screenshot').click()
+    await button('Add screenshot').waitFor()
+    await expectStoredShots(page, 1)
+    await button('Save check').click()
+    await expectStoredShots(page, 0)
+    await reopen(1)
+    await page.getByText('Steps and results').click()
+    assert.equal(await before.count(), 0)
   })
 
   await t.test('keeps an archived annotation owner unassigned until a replacement is chosen', async (t) => {
@@ -265,15 +551,17 @@ test('manual preview checks', async (t) => {
     assert.equal(requests.length, 2)
   })
 
-  await t.test('shows a visible warning when a saved check is only in memory', async (t) => {
+  await t.test('warns and removes orphaned screenshots when the check is only in memory', async (t) => {
     const { page, saveCheck, assertNoCheck } = await setup(t)
     await page.evaluate(() => {
       Storage.prototype.setItem = () => {
         throw new DOMException('Storage full', 'QuotaExceededError')
       }
     })
-    await saveCheck()
+    await saveCheck(() => attach(page, red))
     await page.getByText(/Checks are in memory/).waitFor()
+    await page.getByText(/Screenshot not saved/i).waitFor()
+    await expectStoredShots(page, 0)
     await page.reload()
     await assertNoCheck()
   })

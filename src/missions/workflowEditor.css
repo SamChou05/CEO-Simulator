@@ -101,6 +101,10 @@
   color: var(--active);
 }
 
+.ms-json-conflict > .ms-fill {
+  flex-basis: 240px;
+}
+
 .ms-json-fields summary:focus-visible {
   outline: 2px solid var(--accent);
 }

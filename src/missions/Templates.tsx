@@ -1,13 +1,14 @@
 import { useId, useMemo, useState } from 'react'
 import { BookmarkPlus, FileJson, LayoutTemplate, Trash2 } from 'lucide-react'
-import { useLocalText } from '../localDrafts'
+import { useMissionText } from './useMissionText'
 import { draftLimit, instantiate, readTemplates, validTurnLimit, type Plan, type Template } from './plan'
 
 type Props = {
   project: string
   plan: Plan
-  update: (next: Plan) => void
-  reset: () => void
+  update: (next: Plan, input?: string) => boolean
+  reset: () => boolean
+  current: () => boolean
   editJson: () => void
 }
 type Mode = 'browse' | 'save' | 'load' | 'delete' | 'update' | 'clear'
@@ -31,10 +32,11 @@ function promptFor(mode: Mode, selected?: Template) {
   return 'Replace “' + selected.name + '” with the current plan?'
 }
 
-export default function Templates({ project, plan, update, reset, editJson }: Props) {
-  const store = useLocalText('relay:missions:templates:' + project)
+export default function Templates({ project, plan, update, current, reset, editJson }: Props) {
+  const store = useMissionText('relay:missions:templates:' + project)
   const templates = useMemo(() => readTemplates(store.text), [store.text])
-  const [mode, setMode] = useState<Mode>()
+  const [panel, setPanel] = useState<{ mode: Mode; plan: Plan; template?: Template }>()
+  const mode = panel?.mode
   const [id, setId] = useState('')
   const [name, setName] = useState('')
   const [message, setMessage] = useState('')
@@ -42,21 +44,32 @@ export default function Templates({ project, plan, update, reset, editJson }: Pr
   const selected = templates.find((t) => t.id === id)
   const conflict = templates.some((t) => t.name.toLowerCase() === name.trim().toLowerCase())
   const { goal, steps, turnLimit } = plan
+  // A template update keeps its ID. Do not let a prompt for an older copy
+  // confirm an operation on the new contents, even with the same name.
+  const stale =
+    panel &&
+    mode !== 'browse' &&
+    ((mode !== 'delete' && panel.plan !== plan) ||
+      ((mode === 'load' || mode === 'update' || mode === 'delete') && panel.template !== selected))
 
   function show(next?: Mode) {
-    setMode(next)
+    setPanel(next && { mode: next, plan, template: selected })
     setMessage('')
-    setName('')
+    if (next !== 'save' || mode !== 'save') setName('')
   }
   function save(list: Template[], text: string) {
     store.setText(JSON.stringify(list))
-    setMode('browse')
+    show('browse')
     setMessage(text)
   }
   function confirm() {
+    if (stale) return
+    if ((mode !== 'delete' && !current()) || (mode !== 'clear' && !store.current())) {
+      setMessage('The draft or template list changed. Check it before trying again.')
+      return
+    }
     if (mode === 'clear') {
-      reset()
-      show()
+      if (reset()) show()
     } else if (mode === 'save' && name.trim() && !conflict) {
       const entry = { id: crypto.randomUUID(), name: name.trim(), goal, steps }
       setId(entry.id)
@@ -74,8 +87,7 @@ export default function Templates({ project, plan, update, reset, editJson }: Pr
           'Template updated.',
         )
       } else if (mode === 'load') {
-        update(instantiate(selected))
-        show()
+        if (update(instantiate(selected))) show()
       }
     }
   }
@@ -91,7 +103,7 @@ export default function Templates({ project, plan, update, reset, editJson }: Pr
           name="goal"
           value={goal}
           placeholder="What should the team deliver?"
-          onChange={(e) => update({ ...plan, goal: e.target.value })}
+          onChange={(e) => update({ ...plan, goal: e.target.value }, e.target.value)}
         />
       </label>
       <div className="ms-row ms-goal-actions">
@@ -106,7 +118,7 @@ export default function Templates({ project, plan, update, reset, editJson }: Pr
             title={limitHelp}
             placeholder="No limit"
             value={turnLimit ?? ''}
-            onChange={(e) => update({ ...plan, turnLimit: draftLimit(e.target.value) })}
+            onChange={(e) => update({ ...plan, turnLimit: draftLimit(e.target.value) }, e.target.value)}
           />
         </label>
         <button
@@ -201,18 +213,33 @@ export default function Templates({ project, plan, update, reset, editJson }: Pr
                   )}
                 </label>
               ) : (
-                <span className="ms-fill">{promptFor(mode, selected)}</span>
+                !stale && <span className="ms-fill">{promptFor(mode, selected)}</span>
               )}
+              {stale && (
+                <span className="ms-fill ms-danger" role="alert">
+                  {mode === 'save'
+                    ? 'The plan changed. Check it before saving this template.'
+                    : 'The plan or template changed. Reopen this action to confirm.'}
+                </span>
+              )}
+              {!stale && message && <span role="alert">{message}</span>}
               <button className="btn" onClick={() => show('browse')}>
                 Cancel
               </button>
-              <button
-                className={mode === 'delete' || mode === 'clear' ? 'btn ms-danger' : 'btn primary'}
-                onClick={confirm}
-                disabled={mode === 'save' ? !name.trim() || conflict : mode !== 'clear' && !selected}
-              >
-                {labels[mode]}
-              </button>
+              {stale && mode === 'save' && (
+                <button className="btn" onClick={() => show('save')}>
+                  Use updated plan
+                </button>
+              )}
+              {!stale && (
+                <button
+                  className={mode === 'delete' || mode === 'clear' ? 'btn ms-danger' : 'btn primary'}
+                  onClick={confirm}
+                  disabled={mode === 'save' ? !name.trim() || conflict : mode !== 'clear' && !selected}
+                >
+                  {labels[mode]}
+                </button>
+              )}
             </div>
           )}
           {store.temporary && (

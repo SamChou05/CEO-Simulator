@@ -75,7 +75,7 @@ function Prerequisites({ steps, step, change, p }: Omit<Props, 'remove' | 'open'
 }
 
 export default function StageEditor({ p, open, steps, step, change, remove }: Props) {
-  const [confirming, setConfirming] = useState(false)
+  const [confirming, setConfirming] = useState<Step[]>()
   const owners = p.workers.filter((w) => !w.archived)
   const owner = owners.find((w) => w.id === step.worker)
   const dependent = steps.some((s) => s.deps.includes(step.id))
@@ -88,17 +88,17 @@ export default function StageEditor({ p, open, steps, step, change, remove }: Pr
             className="icon-btn"
             aria-label="Remove stage"
             title="Remove stage"
-            onClick={() => setConfirming(true)}
+            onClick={() => setConfirming(steps)}
           >
             <Trash2 size={15} />
           </button>
         )}
       </div>
-      {confirming && (
+      {confirming === steps && (
         <div className="ms-confirm">
           Remove this stage? {dependent && 'Other stages will stop waiting for it.'}
           <div className="ms-row">
-            <button className="btn" onClick={() => setConfirming(false)}>
+            <button className="btn" onClick={() => setConfirming(undefined)}>
               Keep stage
             </button>
             <button className="btn ms-danger" onClick={remove}>

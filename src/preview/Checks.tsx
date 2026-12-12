@@ -1,7 +1,9 @@
 import { useState } from 'react'
 import { Check, ClipboardList, Pencil, RotateCw, Trash2, X } from 'lucide-react'
 import type { DetailProps, Worker } from '../types'
-import { checkContext, checkLimit, type ReproCheck, type useReproChecks } from './repro'
+import { checkLimit, type ReproCheck, type useReproChecks } from './repro'
+import { Comparison, ScreenshotPicker, useSelection } from './Screenshots'
+import { sameCheck, useCheckActions } from './useCheckActions'
 import './checks.css'
 
 export type CheckView =
@@ -60,41 +62,49 @@ function Instructions({ check }: { check: ReproCheck }) {
 
 type FormProps = {
   check: ReproCheck
+  project: string
   cancel: () => void
-  save: (check: ReproCheck) => void
+  save: (check: ReproCheck, image?: Blob) => void
 }
 
-function CheckEditor({
-  check,
-  cancel,
-  save,
-  agents,
-  creating,
-}: FormProps & { agents: Worker[]; creating: boolean }) {
+function CheckEditor({ check, cancel, save, agents, project }: FormProps & { agents: Worker[] }) {
   const initialSteps = check.steps ?? check.annotation.note
   const [steps, setSteps] = useState(initialSteps)
   const [keepNote, setKeepNote] = useState(true)
-  const distinct = (creating || !!check.steps) && !steps.includes(check.annotation.note.trim())
+  const distinct = !steps.includes(check.annotation.note.trim())
+  const selection = useSelection()
+  const [removeLatest, setRemoveLatest] = useState(false)
   const [expected, setExpected] = useState(check.expected)
   const [actual, setActual] = useState(check.actual)
   const [worker, setWorker] = useState(check.worker)
   const changed =
     steps.trim() !== initialSteps || expected.trim() !== check.expected || actual.trim() !== check.actual
+  const before = changed || selection.removed ? undefined : check.before
   return (
     <form
       className="pv-editor"
       onSubmit={(e) => {
         e.preventDefault()
+        if (selection.busy) return
         const separate = distinct && keepNote
-        save({
-          ...check,
-          annotation: separate ? check.annotation : { ...check.annotation, note: steps.trim() },
-          steps: separate ? steps.trim() : undefined,
-          expected: expected.trim(),
-          actual: actual.trim(),
-          worker,
-          result: changed ? undefined : check.result,
-        })
+        save(
+          {
+            ...check,
+            annotation: separate ? check.annotation : { ...check.annotation, note: steps.trim() },
+            steps: separate ? steps.trim() : undefined,
+            expected: expected.trim(),
+            actual: actual.trim(),
+            worker,
+            before,
+            result: changed
+              ? undefined
+              : removeLatest && check.result
+                ? { ...check.result, image: undefined }
+                : check.result,
+            taskId: changed || !keepNote || worker !== check.worker ? undefined : check.taskId,
+          },
+          selection.image,
+        )
       }}
     >
       <h3>{check.annotation.label}</h3>
@@ -156,13 +166,31 @@ function CheckEditor({
           ))}
         </select>
       </label>
+      {changed && (check.before || check.result) && (
+        <p role="status">Changing the steps or results clears previous screenshots and the last retest.</p>
+      )}
+      <ScreenshotPicker project={project} check={check} selection={selection} before={before} />
+      {!changed && check.result?.image && (
+        <div className="pv-original">
+          <label>
+            <input
+              type="checkbox"
+              checked={removeLatest}
+              onChange={(e) => setRemoveLatest(e.target.checked)}
+            />
+            Remove latest retest screenshot
+          </label>
+        </div>
+      )}
       <p>Saved in this browser with the full URL. Leave out secrets.</p>
-      {changed && check.result && <p role="status">Changing the steps or results clears the last retest.</p>}
       <div className="pv-row">
         <button type="button" className="btn" onClick={cancel}>
           Cancel
         </button>
-        <button className="btn primary" disabled={!steps.trim() || !expected.trim() || !actual.trim()}>
+        <button
+          className="btn primary"
+          disabled={selection.busy || !steps.trim() || !expected.trim() || !actual.trim()}
+        >
           Save check
         </button>
       </div>
@@ -170,16 +198,18 @@ function CheckEditor({
   )
 }
 
-function Retest({ check, cancel, save }: FormProps) {
+function Retest({ check, cancel, save, project }: FormProps) {
   const [actual, setActual] = useState('')
+  const selection = useSelection()
   function record(status: 'pass' | 'fail') {
-    save({ ...check, result: { status, actual: actual.trim(), at: Date.now() } })
+    save({ ...check, result: { status, actual: actual.trim(), at: Date.now() } }, selection.image)
   }
   return (
     <div className="pv-editor">
       <h3>{check.annotation.label}</h3>
       <Target check={check} />
       <Instructions check={check} />
+      <Comparison project={project} check={check} />
       <p>Repeat the steps in the app, then record your result. Cancel if the app is blocked.</p>
       <label>
         Retest notes
@@ -191,15 +221,17 @@ function Retest({ check, cancel, save }: FormProps) {
           onChange={(e) => setActual(e.target.value)}
         />
       </label>
+      <ScreenshotPicker project={project} check={check} selection={selection} />
+      {check.result && <p>Recording a result replaces the last retest and its screenshot.</p>}
       <div className="pv-row">
         <button className="pv-text-button" onClick={cancel}>
           Cancel
         </button>
-        <button className="btn" onClick={() => record('fail')}>
+        <button className="btn" disabled={selection.busy} onClick={() => record('fail')}>
           <X size={14} />
           Fail
         </button>
-        <button className="btn" onClick={() => record('pass')}>
+        <button className="btn" disabled={selection.busy} onClick={() => record('pass')}>
           <Check size={14} />
           Pass
         </button>
@@ -208,8 +240,40 @@ function Retest({ check, cancel, save }: FormProps) {
   )
 }
 
-function CheckList({ store, show, p, open }: Pick<Props, 'store' | 'show' | 'p' | 'open'>) {
-  const [deleting, setDeleting] = useState('')
+function CheckDetails({ p, check, open }: Pick<Props, 'p' | 'open'> & { check: ReproCheck }) {
+  const [expanded, setExpanded] = useState(false)
+  const task = check.taskId && p.tasks?.find((t) => t.id === check.taskId)
+  const images = Number(!!check.before) + Number(!!check.result?.image)
+  return (
+    <details onToggle={(event) => setExpanded(event.currentTarget.open)}>
+      <summary>
+        <span>Steps and results</span>
+        {images > 0 && <span className="pv-image-count">{images === 1 ? '1 image' : '2 images'}</span>}
+      </summary>
+      <Target check={check} />
+      <Instructions check={check} />
+      {expanded && <Comparison project={p.id} check={check} />}
+      {task && (
+        <button
+          className="pv-text-button"
+          title={'Task ' + task.id}
+          onClick={() => open({ kind: 'task', id: task.id })}
+        >
+          Open linked task · {task.title}
+        </button>
+      )}
+    </details>
+  )
+}
+
+function CheckList({
+  store,
+  show,
+  p,
+  open,
+  actions,
+}: Pick<Props, 'store' | 'show' | 'p' | 'open'> & { actions: ReturnType<typeof useCheckActions> }) {
+  const [deleting, setDeleting] = useState<ReproCheck>()
   return (
     <div className="pv-notes">
       <h3>Reproduction checks</h3>
@@ -237,18 +301,18 @@ function CheckList({ store, show, p, open }: Pick<Props, 'store' | 'show' | 'p' 
                 className="icon-btn"
                 title="Delete check"
                 aria-label={'Delete check ' + annotation.label}
-                onClick={() => setDeleting(id)}
+                onClick={() => setDeleting(check)}
               >
                 <Trash2 size={14} />
               </button>
             </div>
-            {deleting === id ? (
+            {deleting === check ? (
               <div className="pv-row">
                 Delete this check?
-                <button className="pv-text-button" onClick={() => setDeleting('')}>
+                <button className="pv-text-button" onClick={() => setDeleting(undefined)}>
                   Cancel
                 </button>
-                <button className="btn" onClick={() => store.remove(id)}>
+                <button className="btn" onClick={() => actions.remove(check)}>
                   Delete
                 </button>
               </div>
@@ -262,11 +326,7 @@ function CheckList({ store, show, p, open }: Pick<Props, 'store' | 'show' | 'p' 
                     {annotation.viewport.name} · {owner?.name || 'Unassigned'}
                   </span>
                 </div>
-                <details>
-                  <summary>Steps and results</summary>
-                  <Target check={check} />
-                  <Instructions check={check} />
-                </details>
+                <CheckDetails p={p} check={check} open={open} />
                 {!owner && (
                   <p>
                     {p.workers.some((w) => !w.archived)
@@ -287,9 +347,7 @@ function CheckList({ store, show, p, open }: Pick<Props, 'store' | 'show' | 'p' 
                     className="pv-text-button"
                     aria-label={'Draft feedback for ' + annotation.label}
                     disabled={!owner}
-                    onClick={() =>
-                      owner && open({ kind: 'task', worker: owner.id, contextDraft: checkContext(check) })
-                    }
+                    onClick={() => owner && open(actions.draft(check))}
                   >
                     <ClipboardList size={14} />
                     Draft feedback
@@ -306,19 +364,14 @@ function CheckList({ store, show, p, open }: Pick<Props, 'store' | 'show' | 'p' 
 
 export function CheckPane(props: Props) {
   const { store, view, cancel, show, start, p } = props
-  function save(check: ReproCheck) {
-    store.save(check)
-    show({ kind: 'checks' })
-  }
+  const actions = useCheckActions(p.id, store, view, show)
+  const { save, warning, pending } = actions
   function content() {
-    if (view.kind === 'checks') return <CheckList {...props} />
+    if (view.kind === 'checks') return <CheckList {...props} actions={actions} />
     const { check } = view
     // Don't reopen or overwrite a different version after a cross-tab storage change.
     const current = store.checks.find((item) => item.id === check.id)
-    const stale =
-      view.kind === 'create'
-        ? store.checks.length >= checkLimit
-        : JSON.stringify(current) !== JSON.stringify(check)
+    const stale = view.kind === 'create' ? store.checks.length >= checkLimit : !sameCheck(current, check)
     if (stale)
       return (
         <div className="pv-editor">
@@ -348,11 +401,11 @@ export function CheckPane(props: Props) {
           <Instructions check={check} />
         </div>
       )
-    if (view.kind === 'retest') return <Retest check={check} cancel={cancel} save={save} />
+    if (view.kind === 'retest') return <Retest project={p.id} check={check} cancel={cancel} save={save} />
     return (
       <CheckEditor
         check={check}
-        creating={view.kind === 'create'}
+        project={p.id}
         cancel={cancel}
         save={save}
         agents={p.workers.filter((w) => !w.archived)}
@@ -360,7 +413,12 @@ export function CheckPane(props: Props) {
     )
   }
   return (
-    <section className="pv-feedback pv-checks" aria-label="Saved checks">
+    <section className="pv-feedback pv-checks" aria-label="Saved checks" inert={pending}>
+      {warning && (
+        <div className="pv-error" role="status">
+          {warning}
+        </div>
+      )}
       {content()}
     </section>
   )

@@ -2,12 +2,13 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { ArrowLeft, Copy, Download, FileJson, FolderOpen, ListChecks } from 'lucide-react'
 import type { Project } from '../types'
 import { instantiate, type Plan } from './plan'
+import { measureFooter } from './measureFooter'
 import { maxWorkflowBytes, parseWorkflow, serializeWorkflow } from './workflowJson.mjs'
 import ImportPreview from './ImportPreview'
 import './workflowEditor.css'
 
-type Props = { p: Project; plan: Plan; back: () => void; apply: (plan: Plan) => void }
-type Preview = ReturnType<typeof parseWorkflow> & { draft: Plan }
+type Props = { p: Project; plan: Plan; back: () => void; apply: (plan: Plan) => boolean }
+type Preview = ReturnType<typeof parseWorkflow>
 
 function download(text: string) {
   const url = URL.createObjectURL(new Blob([text], { type: 'application/json;charset=utf-8' }))
@@ -24,6 +25,9 @@ function download(text: string) {
 // Only Apply can change the draft. This view has no action/dispatch prop.
 export default function WorkflowEditor({ p, plan, back, apply }: Props) {
   const [initial] = useState(() => serializeWorkflow(plan, p.workers))
+  // The source is based on the plan that opened the editor. Typing, opening
+  // a file or using Ctrl+Enter must never silently accept another tab's edit.
+  const [origin, setOrigin] = useState<Plan | undefined>(plan)
   const [text, setText] = useState(initial)
   const [preview, setPreview] = useState<Preview>()
   const [error, setError] = useState('')
@@ -33,6 +37,12 @@ export default function WorkflowEditor({ p, plan, back, apply }: Props) {
   const [busy, setBusy] = useState(false)
   const editor = useRef<HTMLTextAreaElement>(null)
   const picker = useRef<HTMLInputElement>(null)
+  const stale = origin !== plan
+  useLayoutEffect(() => {
+    if (!stale) return
+    // A removed owner picker or Apply button leaves Escape outside this editor.
+    if (document.activeElement === document.body) editor.current?.focus()
+  }, [stale, plan])
   useLayoutEffect(() => {
     if (manualCopy) {
       editor.current?.focus()
@@ -40,7 +50,6 @@ export default function WorkflowEditor({ p, plan, back, apply }: Props) {
     }
   }, [manualCopy])
   const active = p.workers.filter((w) => !w.archived)
-  const stale = preview && preview.draft !== plan
   const workflow =
     preview && !stale
       ? {
@@ -90,16 +99,19 @@ export default function WorkflowEditor({ p, plan, back, apply }: Props) {
     }
   }
 
-  async function inspect(action: 'preview' | 'copy' | 'export') {
-    if (busy || manualCopy) return
+  async function inspect(action: 'preview' | 'replace' | 'copy' | 'export') {
+    if (busy || manualCopy || (stale && action === 'preview')) return
     setNotice('')
     setError('')
     setDiscard(false)
     let portable: string
     try {
-      const parsed = parseWorkflow(text, { demo: p.demo, defaultReview: !!p.defaultReview })
-      if (action === 'preview') {
-        setPreview({ ...parsed, draft: plan })
+      // Edits to the JSON clear the preview. A change to the destination
+      // alone should not discard explicit owner choices or reviewed defaults.
+      const parsed = preview ?? parseWorkflow(text, { demo: p.demo, defaultReview: !!p.defaultReview })
+      if (action === 'preview' || action === 'replace') {
+        if (action === 'replace') setOrigin(plan)
+        setPreview(parsed)
         return
       }
       portable = serializeWorkflow(parsed.workflow, [], parsed.owners)
@@ -250,11 +262,6 @@ export default function WorkflowEditor({ p, plan, back, apply }: Props) {
         ) : (
           <aside className="ms-side ms-json-guide">
             <h3>Import preview</h3>
-            {stale && (
-              <p role="alert" className="ms-danger">
-                The plan changed elsewhere. Preview again before replacing it.
-              </p>
-            )}
             <p>
               Edit the JSON or open a file up to 1 MiB. Preview the stages and choose owners before applying.
             </p>
@@ -279,15 +286,43 @@ export default function WorkflowEditor({ p, plan, back, apply }: Props) {
           </aside>
         )}
       </div>
-      {!manualCopy && (
-        <div className="ms-row ms-footer">
+      {!manualCopy && stale && (
+        <div ref={measureFooter} className="ms-row ms-footer ms-wrap ms-json-conflict">
+          <div className="ms-fill" role="alert">
+            <strong className="ms-danger">The plan changed elsewhere.</strong>
+            <p className="ms-truncate" title={plan.goal}>
+              {plan.goal || 'Untitled plan'}
+            </p>
+            <p className="ms-muted">
+              {plan.steps.length} {plan.steps.length === 1 ? 'stage' : 'stages'} ·{' '}
+              {plan.steps.filter((s) => s.review).length} requiring review
+              {typeof plan.turnLimit === 'number' &&
+                plan.turnLimit > 0 &&
+                ' · ' + plan.turnLimit + '-turn limit'}
+            </p>
+          </div>
+          <button
+            type="button"
+            key={plan.missionId}
+            className="btn"
+            disabled={busy || discard}
+            onClick={() => inspect('replace')}
+          >
+            Preview replacement
+          </button>
+        </div>
+      )}
+      {!manualCopy && !stale && (
+        <div ref={measureFooter} className="ms-row ms-footer">
           {workflow ? (
             <>
               <button
                 type="button"
                 className="btn primary"
                 disabled={busy || discard}
-                onClick={() => apply(instantiate(workflow))}
+                onClick={() => {
+                  if (apply(instantiate(workflow)) === false) setOrigin(undefined)
+                }}
               >
                 Apply to draft
               </button>

@@ -14,14 +14,26 @@ async function bundle() {
       import './src/style.css'
       import './src/workspace.css'
       import './src/themes.css'
+      import { useModalFocus } from './src/ModalFocus'
       import Missions from './src/missions/Missions'
-      const root = createRoot(document.querySelector('.modal'))
+      const root = createRoot(document.querySelector('#root'))
+      const panel = {kind:'missions'}
+      function Shell({p,snapshot}) {
+        const focus = useModalFocus('panel', panel)
+        return <div className="app" {...focus}>
+          <div className="shade panel-missions">
+            <div className="modal" role="dialog" data-active-layer="panel" tabIndex={-1}>
+              <Missions p={p} panel={panel} snapshot={snapshot}
+                open={panel=>window.opened=panel} close={()=>root.unmount()}
+                act={async(type,data)=>{window.sent.push({type,data});throw Error('Retry fixture')}} />
+            </div>
+          </div>
+        </div>
+      }
       window.sent = []
       window.update = ([p,snapshot,draft]) => {
         if (draft) localStorage.setItem('relay:missions:draft:'+p.id,JSON.stringify(draft))
-        root.render(<Missions p={p} panel={{kind:'missions'}} snapshot={snapshot}
-          open={panel=>window.opened=panel} close={()=>root.unmount()}
-          act={async(type,data)=>{window.sent.push({type,data});throw Error('Retry fixture')}} />)
+        root.render(<Shell p={p} snapshot={snapshot}/>)
       }
       window.addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.defaultPrevented)root.unmount()})
       `,
@@ -34,7 +46,7 @@ async function bundle() {
   })
   const code = (ext) => outputFiles.find((f) => f.path.endsWith(ext)).text
   return `<!doctype html><style>${code('.css')}</style>
-    <div class="app"><div class="shade panel-missions"><div class="modal" role="dialog"></div></div></div>
+    <div id="root"></div>
     <script>${code('.js')}</script>`
 }
 
@@ -77,6 +89,29 @@ const draft = {
 }
 const online = { online: true, signedIn: true }
 
+const focused = (control) => control.evaluate((el) => el === document.activeElement)
+
+async function tabTo(page, control) {
+  for (let i = 0; i < 60; i++) {
+    if (await focused(control)) return
+    await page.keyboard.press('Tab')
+  }
+  assert.fail('Tab did not reach ' + control)
+}
+
+// Playwright considers controls under the sticky footer visible. Check the actual keyboard target.
+async function focusedAboveFooter(control) {
+  assert.ok(await focused(control), control + ' did not receive keyboard focus')
+  const { top, bottom, start, end } = await control.evaluate((el) => {
+    const { top, bottom } = el.getBoundingClientRect()
+    const panel = el.closest('.missions')
+    const { top: start, bottom: edge } = panel.getBoundingClientRect()
+    const end = Math.min(edge, panel.querySelector('.ms-footer').getBoundingClientRect().top)
+    return { top, bottom, start, end }
+  })
+  assert.ok(top >= start && bottom <= end, `${control} at ${top}–${bottom} outside ${start}–${end}`)
+}
+
 test('advisory launch preview in an isolated planner', async (t) => {
   let browser
   try {
@@ -88,17 +123,18 @@ test('advisory launch preview in an isolated planner', async (t) => {
   t.after(() => browser.close())
   const body = await bundle()
   async function setup(t, p, plan, mobile = false) {
-    const page = await browser.newPage({
+    const context = await browser.newContext({
       viewport: mobile ? { width: 320, height: 568 } : { width: 1250, height: 810 },
     })
-    page.setDefaultTimeout(4000)
+    context.setDefaultTimeout(4000)
+    const page = await context.newPage()
     const errors = []
-    page.on('pageerror', (e) => errors.push(e.message))
+    context.on('weberror', (e) => errors.push(e.error().message))
     t.after(async () => {
-      await page.close()
+      await context.close()
       assert.deepEqual(errors, [])
     })
-    await page.route('**/*', (route) => route.fulfill({ contentType: 'text/html', body }))
+    await context.route('**/*', (route) => route.fulfill({ contentType: 'text/html', body }))
     await page.goto('http://127.0.0.1:49453/')
     if (mobile)
       await page.evaluate(() => {
@@ -175,20 +211,6 @@ test('advisory launch preview in an isolated planner', async (t) => {
 
   await t.test('320×568 dark mode, keyboard return, file and owner corrections', async (t) => {
     const { page, button, toggle, launch } = await setup(t, project, draft, true)
-    const fieldVisible = async (name) => {
-      const field = page.locator('[name=' + name + ']:focus')
-      await field.waitFor()
-      assert.ok(
-        await field.evaluate((el) => {
-          const box = el.getBoundingClientRect()
-          return (
-            box.bottom <= document.querySelector('.ms-preflight').getBoundingClientRect().top &&
-            box.top >= document.querySelector('.missions').getBoundingClientRect().top
-          )
-        }),
-        name + ' hidden behind footer',
-      )
-    }
     const fits = async () =>
       assert.ok(
         await page.evaluate(() =>
@@ -202,22 +224,146 @@ test('advisory launch preview in an isolated planner', async (t) => {
     await fits()
     await page.keyboard.press('Tab')
     await page.keyboard.press('Escape')
-    assert.ok(await toggle.evaluate((el) => el === document.activeElement))
+    assert.ok(await focused(toggle))
     assert.equal(await toggle.getAttribute('aria-expanded'), 'false')
     await toggle.press('Space')
     await button('Stage 2 · src/form').click()
-    await fieldVisible('files')
+    await focusedAboveFooter(page.locator('[name=files]'))
     assert.equal(await page.locator('[name=title]').inputValue(), 'Implement')
     await page.locator('[name=files]').fill('form')
     await page.getByText(/1 overlap ·/).waitFor()
     await toggle.click()
     await button('Change owner for stage 3').click()
-    await fieldVisible('worker')
+    await focusedAboveFooter(page.locator('[name=worker]'))
     assert.equal(await page.locator('[name=title]').inputValue(), 'Check')
     await fits()
     assert.ok(await launch.isEnabled())
     assert.deepEqual(await page.evaluate(() => window.sent), [])
   })
+
+  await t.test('320×568 expanded paused preview keeps review in sight on Tab', async (t) => {
+    const { page, toggle } = await setup(t, { ...project, paused: true }, { ...draft, turnLimit: 10 }, true)
+    await tabTo(page, toggle)
+    await page.keyboard.press('Space')
+    const details = page.getByRole('region', { name: 'Launch details' })
+    const controls = await toggle.getAttribute('aria-controls')
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'true')
+    assert.ok(controls)
+    assert.equal(controls, await details.getAttribute('id'))
+    const review = page.getByRole('checkbox', { name: 'Require my review before completion' })
+    await tabTo(page, review)
+    await focusedAboveFooter(review)
+    assert.ok(await review.isChecked())
+    await page.keyboard.press('Space')
+    assert.equal(await review.isChecked(), false)
+    assert.deepEqual(await page.evaluate(() => window.sent), [])
+  })
+
+  await t.test(
+    '320×568 JSON preview tabs through visible fields and returns to the missing owner',
+    async (t) => {
+      const { page, button, launch } = await setup(
+        t,
+        project,
+        { ...draft, steps: draft.steps.slice(0, 2) },
+        true,
+      )
+      await button('JSON').press('Enter')
+      await page.keyboard.press('Control+Enter')
+      const preview = page.getByRole('complementary', { name: 'Import preview' })
+      await preview.locator('h3:focus').waitFor()
+      for (const stage of [1, 2]) {
+        await page.keyboard.press('Tab')
+        await focusedAboveFooter(preview.locator('summary').nth(stage - 1))
+        await page.keyboard.press('Tab')
+        await focusedAboveFooter(preview.getByRole('combobox', { name: 'Owner for stage ' + stage }))
+      }
+      await page.keyboard.press('Tab')
+      assert.ok(await focused(button('Apply to draft')))
+      await page.keyboard.press('Enter')
+      await focusedAboveFooter(page.locator('[name=worker]'))
+      assert.ok(await launch.isDisabled())
+      assert.deepEqual(await page.evaluate(() => window.sent), [])
+    },
+  )
+
+  await t.test(
+    'Escape asks before discarding JSON when another tab invalidates the focused preview',
+    async (t) => {
+      const { page, button } = await setup(t, project, draft, true)
+      const other = await page.context().newPage()
+      await other.goto(page.url())
+      await other.evaluate((args) => window.update(args), [project, online])
+      await button('JSON').press('Enter')
+      const editor = page.getByLabel('Workflow JSON', { exact: true })
+      const edited = (await editor.inputValue()).replace('Ship pricing', 'Ship pricing and refunds')
+      await editor.fill(edited)
+      await editor.press('Control+Enter')
+      await page.getByRole('complementary', { name: 'Import preview' }).locator('h3:focus').waitFor()
+      await page.getByRole('combobox', { name: 'Owner for stage 1' }).focus()
+      await other.getByRole('checkbox', { name: 'Require my review before completion' }).uncheck()
+      await page
+        .getByRole('alert')
+        .filter({ hasText: /changed elsewhere/ })
+        .waitFor()
+      await page.keyboard.press('Escape')
+      assert.ok(await editor.isVisible(), 'Escape closed Missions with unsaved JSON')
+      assert.ok(await focused(button('Keep editing')))
+      await page.keyboard.press('Enter')
+      assert.equal(await editor.inputValue(), edited)
+      assert.deepEqual(await page.evaluate(() => window.sent), [])
+    },
+  )
+
+  await t.test(
+    'Progress links a parked question to its asker without holding unrelated stages',
+    async (t) => {
+      const { page, button, refresh } = await setup(t, project, draft)
+      const tasks = [
+        { ...step('Asking', 'Sam', ''), status: 'waiting' },
+        { ...step('Independent', 'Sam', ''), status: 'queued' },
+        { ...step('Recipient', 'Ari', ''), status: 'queued' },
+      ]
+      const p = {
+        ...project,
+        tasks,
+        missions: [{ id: 'run', goal: draft.goal, at: 1, steps: tasks.map(({ id }) => ({ task: id })) }],
+        issues: [
+          { id: 'check', kind: 'check', title: 'Run check', worker: 'Sam', task: 'outside' },
+          {
+            id: 'pair',
+            kind: 'exchange',
+            title: 'Review exchange',
+            worker: 'Ari',
+            message: 'announcement',
+            deliveries: ['announcement', 'question'],
+          },
+        ],
+        messages: [
+          { id: 'question', kind: 'question', from: 'Sam', to: 'Ari', state: 'sent', task: 'Asking' },
+        ],
+      }
+      await refresh(p, online)
+      await button('Progress (1)').click()
+      await page.getByText('1 stage needs attention').waitFor()
+      const alert = page.locator('.ms-update[data-alert="true"]')
+      assert.match(await alert.innerText(), /Asking/)
+      await alert.getByRole('button', { name: 'Review exchange' }).click()
+      assert.deepEqual(await page.evaluate(() => window.opened), { kind: 'issue', id: 'pair' })
+      const queued = page.locator('.ms-update[data-alert="false"]')
+      assert.equal(await queued.count(), 2)
+      for (const text of await queued.allInnerTexts())
+        assert.match(text, /Queued for the next available turn/)
+
+      p.issues[1].closed = 'Allowed'
+      p.issues.push({ id: 'permission', kind: 'permission', worker: 'Ari', title: 'Allow command' })
+      await refresh(p, online)
+      await alert.getByRole('button', { name: 'Allow command' }).waitFor()
+      assert.match(await alert.innerText(), /Recipient/)
+      await page.getByText('Waiting for a reply.').first().waitFor()
+      assert.deepEqual(await page.evaluate(() => window.sent), [])
+    },
+  )
 
   await t.test('a single valid demo stage launches directly without opening the preview', async (t) => {
     const plan = { ...draft, steps: [step('Read', 'Sam', '')] }

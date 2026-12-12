@@ -114,15 +114,6 @@
     border-left: 0;
   }
 }
-@media (max-width: 760px), (max-height: 570px) {
-  /* Keep keyboard and preview jumps clear of the sticky launch controls. */
-  .missions:has(> .ms-preflight) {
-    scroll-padding-bottom: min(28dvh, 160px);
-  }
-  .missions:has(.ms-preview-details) {
-    scroll-padding-bottom: min(68dvh, 400px);
-  }
-}
 @media (max-width: 600px) {
   .ms-footer.ms-preflight {
     grid-template-columns: minmax(0, 1fr) auto;
