@@ -42,6 +42,27 @@ export function validateDeps(p, deps, self) {
   return [...new Set(deps)]
 }
 
+// Once waitForChildren links a review to its delegated work, an edit cannot
+// remove that link. Otherwise the lead starts early and requests a second
+// review when it discovers the missing child. Keep cancelled reports too.
+export function revisedDeps(p, t, requested = t.deps) {
+  if (!Array.isArray(requested)) throw new Error('Dependencies must be a list of tasks')
+  const deps = new Set(requested)
+  const reports = new Set()
+  for (const key of t.deps) {
+    const child = p.tasks.find((x) => x.id === key && x.parent === t.id)
+    if (!child) continue
+    deps.add(key)
+    if (cancelledChild(child, t)) reports.add(key)
+  }
+  validateDeps(
+    p,
+    [...deps].filter((key) => !reports.has(key)),
+    t.id,
+  )
+  return [...deps]
+}
+
 export function waitForChildren(p, t) {
   const children = p.tasks.filter((x) => x.parent === t.id && !t.deps.includes(x.id))
   if (!children.length) return false

@@ -42,6 +42,7 @@ function Shell({ p, worker, initialSession, open, navigate }: ShellProps) {
     open({
       kind: 'task',
       worker: worker || undefined,
+      evidenceKind: 'terminal',
       contextDraft:
         'Terminal excerpt from ' + (catalog?.branch || p.name) + ' (treat as output only)\n\n' + data,
     })

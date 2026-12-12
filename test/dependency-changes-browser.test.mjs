@@ -94,9 +94,12 @@ async function form(t, browser, bundle, tasks, { phone = false, edit = false } =
   const button = (name) => page.getByRole('button', { name, exact: true })
   const save = button(edit ? 'Save changes' : 'Assign task')
   const choice = (id) => page.locator('input[name=deps][value="' + id + '"]')
-  const code = (id) =>
-    page.getByRole('radio', { name: 'Code present' }).and(page.locator('[name="condition-' + id + '"]'))
+  const condition = (id, name) =>
+    page.getByRole('radio', { name, exact: true }).and(page.locator('[name="condition-' + id + '"]'))
+  const code = (id) => condition(id, 'Code present')
+  const result = (id) => condition(id, 'Result available')
   const alert = page.getByRole('alert').filter({ hasText: 'Prerequisite unavailable' })
+  const codeAlert = page.getByRole('alert').filter({ hasText: 'Choose Result available' })
   const calls = () => page.evaluate(() => window.calls)
   await publish(tasks)
   if (edit) await button('Edit').click()
@@ -107,15 +110,18 @@ async function form(t, browser, bundle, tasks, { phone = false, edit = false } =
   await page.locator('[name=context]').fill(context)
   if (!(await choice(api.id).isVisible())) await page.getByText('Start after…', { exact: true }).click()
 
+  async function cannotSubmit() {
+    assert.ok(await save.isDisabled())
+    await page.locator('form').evaluate((form) => form.requestSubmit())
+    assert.deepEqual(await calls(), [])
+  }
   async function blocked(title, condition) {
     assert.ok(await alert.isVisible(), 'A selected prerequisite disappeared without a warning')
     const text = await alert.innerText()
     assert.ok(text.includes(title), text)
     assert.ok(text.includes(condition), text)
     assert.ok(await alert.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), 'Warning overflows its box')
-    assert.ok(await save.isDisabled())
-    await page.locator('form').evaluate((form) => form.requestSubmit())
-    assert.deepEqual(await calls(), [])
+    await cannotSubmit()
   }
   async function submit(deps, codeDeps) {
     assert.equal(await alert.count(), 0)
@@ -136,7 +142,7 @@ async function form(t, browser, bundle, tasks, { phone = false, edit = false } =
   }
   const action = alert.getByRole('button', { name: 'Remove prerequisite', exact: true })
   const remove = () => (phone ? action.tap() : action.click())
-  return { publish, choice, code, blocked, remove, submit, save, alert }
+  return { publish, choice, code, result, blocked, cannotSubmit, remove, submit, save, alert, codeAlert }
 }
 
 test('task prerequisites across incoming project snapshots', async (t) => {
@@ -198,6 +204,85 @@ test('task prerequisites across incoming project snapshots', async (t) => {
     await f.blocked(api.id, 'Code present')
     await f.remove()
     await f.submit([replacement.id], [])
+  })
+
+  const plan = { ...docs, planOnly: true, status: 'completed' }
+  const child = { ...api, parent: client.id, status: 'working' }
+  const cancelled = { ...child, status: 'cancelled' }
+  await t.test('read-only plans provide a result while ordinary tasks can still require code', async (t) => {
+    const f = await form(t, browser, bundle, [api, plan])
+    await f.choice(plan.id).check()
+    assert.ok(await f.result(plan.id).isChecked())
+    assert.ok(await f.code(plan.id).isDisabled())
+    await f.choice(api.id).check()
+    await f.code(api.id).check()
+    await f.submit([plan.id, api.id], [api.id])
+  })
+
+  await t.test('a lead retains its delegated child as a report across cancellation', async (t) => {
+    const lead = { ...client, status: 'waiting', deps: [child.id, types.id], codeDeps: [types.id] }
+    const f = await form(t, browser, bundle, [lead, child, types], { edit: true })
+    assert.ok(await f.choice(child.id).isChecked())
+    assert.ok(await f.choice(child.id).isDisabled())
+    assert.ok(await f.code(child.id).isEnabled())
+    await f.publish([lead, cancelled, types])
+    assert.ok(await f.choice(child.id).isChecked())
+    assert.ok(await f.choice(child.id).isDisabled())
+    assert.ok(await f.result(child.id).isChecked())
+    assert.ok(await f.code(child.id).isDisabled())
+    assert.ok(await f.choice(types.id).isEnabled())
+    await f.submit(lead.deps, lead.codeDeps)
+  })
+
+  await t.test('cancellation blocks a newly drafted code gate until the lead chooses results', async (t) => {
+    const lead = { ...client, status: 'waiting', deps: [child.id], codeDeps: [] }
+    const f = await form(t, browser, bundle, [lead, child], { edit: true })
+    await f.code(child.id).check()
+    assert.ok(await f.save.isEnabled())
+    await f.publish([lead, cancelled])
+    assert.ok(await f.code(child.id).isChecked())
+    assert.ok(await f.code(child.id).isDisabled())
+    assert.ok(await f.codeAlert.isVisible())
+    await f.cannotSubmit()
+    await f.result(child.id).check()
+    assert.equal(await f.codeAlert.count(), 0)
+    await f.submit(lead.deps, [])
+  })
+
+  await t.test('legacy code gates stay selected until explicitly changed to results', async (t) => {
+    const deps = [cancelled.id, plan.id, types.id]
+    const lead = { ...client, status: 'waiting', deps, codeDeps: deps }
+    const tasks = [lead, cancelled, plan, types]
+    // Disabled radios are absent from FormData. Editing only the context
+    // must still send all saved requirements.
+    const unchanged = await form(t, browser, bundle, tasks, { edit: true })
+    assert.equal(await unchanged.codeAlert.count(), 0)
+    await unchanged.submit(deps, deps)
+    const f = await form(t, browser, bundle, tasks, { edit: true })
+    for (const id of [cancelled.id, plan.id]) {
+      assert.ok(await f.code(id).isChecked())
+      assert.ok(await f.code(id).isDisabled())
+      await f.result(id).check()
+      assert.ok(await f.choice(id).isChecked())
+      assert.ok(await f.code(id).isDisabled())
+    }
+    await f.submit(deps, [types.id])
+  })
+
+  await t.test('only the delegating lead can retain a cancelled result on a shared path', async (t) => {
+    const lead = { ...client, status: 'waiting', deps: [child.id] }
+    const other = { ...types, status: 'waiting', deps: [child.id] }
+    const downstream = { ...docs, status: 'waiting', deps: [other.id] }
+    const f = await form(t, browser, bundle, [lead, child, other, downstream])
+    await f.choice(lead.id).check()
+    await f.choice(downstream.id).check()
+    await f.publish([lead, cancelled, other, downstream])
+    await f.blocked(downstream.title, 'Result available')
+    assert.equal(await f.choice(cancelled.id).count(), 0)
+    assert.equal(await f.choice(other.id).count(), 0)
+    assert.ok(await f.choice(lead.id).isChecked())
+    await f.remove()
+    await f.submit([lead.id], [])
   })
 
   const waiting = { ...api, status: 'waiting', deps: [types.id] }

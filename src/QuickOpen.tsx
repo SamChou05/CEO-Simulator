@@ -158,7 +158,7 @@ function search(
         group: 'Tasks',
         title: t.title,
         detail: project + ' · ' + label(p, t.worker) + ' · ' + t.status,
-        source: [t.context, t.files, t.expected, t.result].join(' '),
+        source: [t.context, t.evidence?.text, t.files, t.expected, t.result].join(' '),
         icon: CheckSquare2,
         action: () => jump(p, { kind: 'task', id: t.id }),
       })

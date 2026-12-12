@@ -171,3 +171,163 @@ test('after a child cancellation the lead still reviews remaining results before
     ['A', 'B', 'C', 'A', 'D', 'B'],
   )
 })
+
+test('overlap Wait retains a delegated cancellation while waiting on the active file owner', async (t) => {
+  const { p, act, starts, assign, finish } = fixture(t)
+  const parent = await assign('A', { files: 'api.js' })
+  const child = await assign('B', { parent })
+  await finish('A')
+  const other = await assign('C', { files: 'api.js' })
+  await act('cancel', { id: child })
+  await finish('B', 'interrupted')
+  const [issue] = p.issues
+  assert.equal(issue.kind, 'overlap')
+  await act('resolve', { id: issue.id, answer: 'Wait' })
+  const [lead] = p.tasks
+  assert.deepEqual(lead.deps, [child, other])
+  assert.equal(lead.status, 'waiting')
+  await finish('C')
+  assert.equal(lead.status, 'working')
+  const context = starts.at(-1).additionalContext.relay.value
+  assert.match(context, /Cancelled by developer/)
+  assert.match(context, /Result from C/)
+  await finish('A')
+  assert.equal(lead.status, 'completed')
+  assert.equal(starts.length, 4)
+})
+
+test('editing a review cannot trigger an early or duplicate review by dropping delegated work', async (t) => {
+  const { p, act, starts, assign, finish } = fixture(t)
+  const parent = await assign('A')
+  const child = await assign('B', { parent })
+  await finish('A')
+  const edit = { id: parent, worker: 'A', title: 'Review the updated design' }
+  await act('editTask', { ...edit, deps: [] })
+  assert.deepEqual(p.tasks[0].deps, [child])
+  assert.equal(p.tasks[0].status, 'waiting')
+  assert.equal(starts.length, 2)
+  await finish('B')
+  await finish('A')
+  assert.equal(p.tasks[0].status, 'completed')
+  assert.equal(starts.length, 3)
+  assert.match(starts[2].additionalContext.relay.value, /Result from B/)
+})
+
+test('editing or skipping other cancelled work cannot silently remove a retained child code gate', async (t) => {
+  const { p, act, starts, assign, finish } = fixture(t)
+  const parent = await assign('A')
+  const child = await assign('B', { parent })
+  const other = await assign('C')
+  await finish('A')
+  const edit = { id: parent, worker: 'A', title: 'Review changes' }
+  await act('editTask', { ...edit, deps: [child, other], codeDeps: [child] })
+  await act('editTask', { ...edit, deps: [other], codeDeps: [] })
+  const [lead] = p.tasks
+  assert.deepEqual(lead.codeDeps, [child])
+  await act('cancel', { id: child })
+  await finish('B', 'interrupted')
+  await act('cancel', { id: other })
+  await finish('C', 'interrupted')
+  const [issue] = p.issues
+  assert.equal(issue.kind, 'dependency')
+  await act('resolve', { id: issue.id, answer: 'Skip cancelled prerequisites' })
+  assert.deepEqual(lead.deps, [child])
+  assert.deepEqual(lead.codeDeps, [child])
+  assert.equal(lead.status, 'waiting')
+  assert.match(lead.waitReason, /cannot provide a verified commit/)
+  assert.equal(starts.length, 3)
+  await act('editTask', { ...edit, deps: [child], codeDeps: [] })
+  assert.deepEqual(lead.codeDeps, [])
+  assert.equal(lead.status, 'working')
+  await finish('A')
+  assert.equal(lead.status, 'completed')
+  assert.equal(starts.length, 4)
+})
+
+test('a cancelled report remains mandatory but cannot become a new code requirement', async (t) => {
+  const { p, act, assign, finish } = fixture(t)
+  const parent = await assign('A')
+  const child = await assign('B', { parent })
+  await finish('A')
+  await act('pause', { paused: true })
+  await act('cancel', { id: child })
+  await finish('B', 'interrupted')
+  const edit = { id: parent, worker: 'A', title: 'Review', deps: [child] }
+  await assert.rejects(act('editTask', { ...edit, codeDeps: [child] }), /cannot provide code/)
+  await act('editTask', { ...edit, deps: [] })
+  assert.deepEqual(p.tasks[0].deps, [child])
+  assert.deepEqual(p.tasks[0].codeDeps, [])
+})
+
+test('a planning task can provide a result but cannot supply code or allocate a worker to require its code', async (t) => {
+  const { p, act, assign, tool } = fixture(t)
+  await assign('A')
+  const plan = await assign('A', { planOnly: true })
+  const deps = [plan]
+  await assert.rejects(assign('B', { deps, codeDeps: deps }), /read-only plan/)
+  const consumer = await assign('B', { deps })
+  const edit = { id: consumer, title: 'Review', worker: 'B', deps }
+  await assert.rejects(act('editTask', { ...edit, codeDeps: deps }), /read-only plan/)
+  const reply = await tool('A', 'relay_delegate', {
+    to: 'New',
+    role: 'QA',
+    goal: 'Check',
+    after: plan,
+    requireCode: true,
+  })
+  assert.equal(reply.result.success, false)
+  assert.equal(p.workers.length, 4)
+  const task = p.tasks.find((x) => x.id === consumer)
+  assert.equal(task.status, 'waiting')
+  // Existing requirements from older builds need an explicit correction.
+  task.codeDeps = [plan]
+  await act('editTask', edit)
+  assert.deepEqual(task.codeDeps, [plan])
+  await act('editTask', { ...edit, codeDeps: [] })
+  assert.deepEqual(task.codeDeps, [])
+})
+
+test('a reply queued for another assignment does not hide eligible steers or bypass exchange holds', async (t) => {
+  const { p, client, worker, starts, act, assign, finish, tool } = fixture(t)
+  const activeSteers = []
+  const rpc = client.rpc
+  client.rpc = (method, params) => {
+    if (method === 'turn/steer') activeSteers.push(params)
+    return rpc(method, params)
+  }
+  const original = await assign('A')
+  await tool('A', 'relay_send', { to: 'B', kind: 'question', text: 'Which field?' })
+  await finish('A', 'failed')
+  await finish('B')
+  const [reply] = p.messages
+  await act('resolve', { id: p.issues[0].id, answer: 'Dismiss' })
+  const current = await assign('A', { title: 'Other work' })
+  await assign('C')
+  const turn = worker('A').run.turn
+  await act('resume', { id: original })
+  await act('pause', { paused: true })
+  for (let n = 1; n <= 7; n++)
+    await tool('C', 'relay_send', { to: 'A', kind: 'message', text: 'Update ' + n })
+  const held = p.messages[0]
+  await act('message', { to: 'A', from: 'C', kind: 'message', text: 'User update' })
+  await act('message', { to: 'A', kind: 'handoff', text: 'Next assignment', defer: true })
+  const [deferred] = p.messages
+  await act('pause', { paused: false })
+  assert.equal(worker('A').run.task, current)
+  assert.equal(reply.state, 'sent')
+  assert.equal(held.state, 'sent')
+  assert.equal(deferred.state, 'sent')
+  assert.deepEqual(
+    activeSteers.map((x) => x.input[0].text.split('\n').at(-1)),
+    ['Update 1', 'Update 2', 'Update 3', 'Update 4', 'Update 5', 'Update 6', 'User update'],
+  )
+  assert.ok(activeSteers.every((x) => x.expectedTurnId === turn))
+  await finish('A')
+  assert.equal(worker('A').run.task, original)
+  assert.equal(worker('A').run.delivery, reply.id)
+  assert.equal(reply.state, 'received')
+  assert.equal(deferred.state, 'received')
+  assert.equal(held.state, 'sent')
+  assert.match(starts.at(-1).input[0].text, /Result from B/)
+  assert.equal(starts.length, 5)
+})

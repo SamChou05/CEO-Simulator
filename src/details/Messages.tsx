@@ -1,4 +1,5 @@
-import { useRef, useState } from 'react'
+import { useState } from 'react'
+import { useIntentKey } from '../useIntentKey'
 import {
   ArrowRight,
   Check,
@@ -30,7 +31,7 @@ export function ComposeMessage() {
   const [to, setTo] = useState(panel.source || people.find((x) => x.id !== from)?.id || '')
   const [kind, setKind] = useState(kinds[panel.tab || ''] ? panel.tab! : 'message')
   const [remaining, setRemaining] = useState('')
-  const attempts = useRef(new Map<string, string>())
+  const intent = useIntentKey()
   const handoff = kind === 'handoff',
     question = kind === 'question'
   function save(fields: FormData) {
@@ -44,12 +45,10 @@ export function ComposeMessage() {
       task: handoff && origin?.worker === from ? origin.id : undefined,
       ...(!question && fields.has('defer') && { defer: true }),
     }
-    // A lost response can leave this draft open after the server has saved it.
-    // Only retry the same key for an identical submission in this composer.
-    const signature = JSON.stringify([p.id, data])
-    const key = attempts.current.get(signature) ?? crypto.randomUUID?.()
-    if (key) attempts.current.set(signature, key)
-    run('message', { ...data, key }, (id) => open({ kind: 'message', id }))
+    run('message', { ...data, key: intent.keyFor(data) }, (id) => {
+      intent.clear()
+      open({ kind: 'message', id })
+    })
   }
   return (
     <>

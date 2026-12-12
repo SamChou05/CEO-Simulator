@@ -26,6 +26,7 @@ import { OpenWorker, ThreadList, Checkout } from './AgentRows'
 import { RecoveryOption } from './RecoveryOption'
 import { AttemptHistory } from '../TaskEvidence'
 import { Proposal } from './Proposal'
+import { ReferenceEditor, Reference, referenceError } from './Reference'
 import { TaskChecks } from '../checks/TaskChecks'
 import { useGitHubAssignment } from '../github/Assignment'
 import { deliveryLabel } from '../messageDelivery'
@@ -36,7 +37,8 @@ import { blocksWorker, priorityIssue, by as byId, label as name } from '../model
 import type { Worker, Task } from '../types'
 import { usePanel } from './context'
 import { submit, value, Rich, Head, Footer, Block, Missing } from './Panel'
-import { active, done, Status, TaskRow, Delegation } from './TaskRows'
+import { useIntentKey } from '../useIntentKey'
+import { active, done, Status, TaskRow, Delegation, resumeTarget } from './TaskRows'
 
 function DependencyChoice({
   task,
@@ -47,7 +49,12 @@ function DependencyChoice({
   form: ReturnType<typeof useTaskDraft>
   assigned?: Worker
 }) {
-  const { p } = usePanel()
+  const { p, panel } = usePanel()
+  const retained =
+    !!task.parent &&
+    task.parent === panel.id &&
+    p.tasks.find((t) => t.id === panel.id)?.deps.includes(task.id)
+  const noCode = task.planOnly || task.status === 'cancelled'
   const chosen = form.deps.includes(task.id)
   const requireCode = form.codeDeps.includes(task.id)
   const otherCheckout = (byId(p, task.worker)?.cwd || p.cwd) !== (assigned?.cwd || p.cwd)
@@ -59,6 +66,7 @@ function DependencyChoice({
           name="deps"
           value={task.id}
           checked={chosen}
+          disabled={retained}
           onChange={(e) => form.select(task.id, e.target.checked, requireCode)}
         />
         <span className="rd-fill">
@@ -66,6 +74,7 @@ function DependencyChoice({
           <span className="rd-muted" style={{ display: 'block' }}>
             {name(p, task.worker)}
             {otherCheckout && ' · Different checkout'}
+            {retained && ' · Required for lead review'}
           </span>
         </span>
         <Status task={task} />
@@ -88,19 +97,23 @@ function DependencyChoice({
                 name={'condition-' + task.id}
                 checked={requireCode}
                 onChange={() => form.select(task.id, true, true)}
-                disabled={p.demo}
+                disabled={p.demo || noCode}
               />
               Code present
             </label>
           </div>
           <p className="rd-muted">
-            {p.demo
-              ? 'Demo tasks share results only.'
-              : requireCode
-                ? 'Requires a new commit in a clean checkout without overlapping work. ' +
-                  (assigned?.name || 'The agent') +
-                  ' must have that commit with matching files in a clean checkout. Relay won’t merge changes.'
-                : 'Share the result when complete. Files stay in their checkout.'}
+            {noCode
+              ? task.planOnly
+                ? 'A read-only plan provides a result only. Choose an implementation task to require code.'
+                : 'The lead will receive the cancellation report. Select Result available to continue without code.'
+              : p.demo
+                ? 'Demo tasks share results only.'
+                : requireCode
+                  ? 'Requires a new commit in a clean checkout without overlapping work. ' +
+                    (assigned?.name || 'The agent') +
+                    ' must have that commit with matching files in a clean checkout. Relay won’t merge changes.'
+                  : 'Share the result when complete. Files stay in their checkout.'}
           </p>
         </div>
       )}
@@ -112,6 +125,7 @@ export function TaskPanel() {
   const { p, panel, parentPanel, run, act, open, close, busy, foreground } = usePanel()
   const t = p.tasks.find((x) => x.id === panel.id)
   const parent = p.tasks.find((x) => x.id === (t?.parent || panel.source))
+  const intent = useIntentKey()
   const [previewChanged, setPreviewChanged] = useState(false)
   const [edit, setEdit] = useState(!panel.id || panel.tab === 'edit')
   const [review, setReview] = useState<{ intent: 'move' | 'cancel'; target: string }>()
@@ -137,6 +151,11 @@ export function TaskPanel() {
     assignmentVersion: t?.assignmentVersion,
     github: savedLink,
     fileEvidence: panel.fileEvidence,
+    evidence: source
+      ? source.evidence
+      : panel.evidenceKind && panel.contextDraft
+        ? { kind: panel.evidenceKind, text: panel.contextDraft, edited: false }
+        : undefined,
     linked: !!savedLink,
     requireCheck: !!source?.requireCheck,
     checkGeneration: t?.checkGeneration ?? null,
@@ -145,7 +164,7 @@ export function TaskPanel() {
     content: {
       title:
         source?.title || draft?.title || (panel.file && !excerpt ? 'Review changes to ' + panel.file : ''),
-      context: source?.context || draft?.context || panel.contextDraft || '',
+      context: source?.context || draft?.context || (!panel.evidenceKind && panel.contextDraft) || '',
       files: source?.files || draft?.files || panel.file || '',
       expected: source?.expected || draft?.expected || '',
       review: source ? !!source.review : !!p.defaultReview,
@@ -171,10 +190,25 @@ export function TaskPanel() {
   const slots = Math.max(0, (p.workerLimit || 0) - p.workers.filter((w) => !w.archived).length)
   const needsLead = form.planOnly && !assigned?.lead
   const blankGoal = !!content.title && !content.title.trim()
+  // File names originate in the checkout. Only a reviewed scope belongs
+  // alongside the user's instructions and in the public ownership list.
+  const confirmScope = panel.evidenceKind === 'files' && !!content.files.trim()
+  const scopePending = confirmScope && form.confirmedScope !== content.files
+  const referenceBlocked = edit && !!referenceError(form.evidence)
+  const invalidCodeGate =
+    edit &&
+    form.codeDeps.some((id) => {
+      if (t?.codeDeps?.includes(id)) return false
+      const producer = p.tasks.find((v) => v.id === id)
+      return producer?.planOnly || producer?.status === 'cancelled'
+    })
   function save(fields: FormData) {
     if (
       !assigned ||
       needsLead ||
+      scopePending ||
+      referenceBlocked ||
+      invalidCodeGate ||
       unavailable.length ||
       stale ||
       locked ||
@@ -195,6 +229,7 @@ export function TaskPanel() {
       worker,
       title: value(fields, 'title'),
       context,
+      ...(form.evidence !== undefined && { evidence: form.evidence }),
       expected: value(fields, 'expected'),
       files: value(fields, 'files'),
       // A live snapshot can remove inputs between selection and submit.
@@ -209,13 +244,15 @@ export function TaskPanel() {
       review: form.planOnly || fields.has('review'),
       ...(!t && form.planOnly && { planOnly: true }),
     }
-    fileReview.verify(() =>
-      run(
-        t ? 'editTask' : 'task',
-        { ...data, id: t?.id, parent: parent?.id },
-        parent ? () => open({ kind: 'task', id: parent.id }) : close,
-      ),
-    )
+    fileReview.verify(() => {
+      const payload = { ...data, id: t?.id, parent: parent?.id }
+      const request = t ? payload : { ...payload, key: intent.keyFor(payload) }
+      run(t ? 'editTask' : 'task', request, () => {
+        intent.clear()
+        if (parent) open({ kind: 'task', id: parent.id })
+        else close()
+      })
+    })
   }
   const { dependencies, unavailable } = edit
     ? prerequisiteChoices(p.tasks, form.deps, t?.id, parent?.id)
@@ -277,10 +314,11 @@ export function TaskPanel() {
                 </p>
               )}
               <TaskTemplates
-                key={form.assignmentVersion}
+                key={'templates:' + form.assignmentVersion}
                 project={p.id}
                 defaultReview={!!p.defaultReview}
                 content={content}
+                scopePending={scopePending}
                 apply={setContent}
               />
               <label className="rd-field">
@@ -387,6 +425,12 @@ export function TaskPanel() {
                 </label>
               )}
               {githubAssignment.notice}
+              <ReferenceEditor
+                evidence={form.evidence}
+                onChange={(evidence) =>
+                  form.update({ evidence, ...(!evidence && { fileEvidence: undefined }) })
+                }
+              />
               <label className="rd-field">
                 Context
                 <textarea
@@ -418,6 +462,19 @@ export function TaskPanel() {
                   Separate files or folders with commas to flag overlapping work.
                 </span>
               </label>
+              {confirmScope && (
+                <label className="rd-check">
+                  <input
+                    type="checkbox"
+                    name="confirmScope"
+                    checked={!scopePending}
+                    onChange={(e) =>
+                      form.update({ confirmedScope: e.target.checked ? content.files : undefined })
+                    }
+                  />
+                  Use these paths as the assignment’s file scope and share them with the team
+                </label>
+              )}
               <label className="rd-check">
                 <input
                   type="checkbox"
@@ -452,7 +509,7 @@ export function TaskPanel() {
                 </>
               )}
               <DecisionChooser
-                key={form.assignmentVersion}
+                key={'decisions:' + form.assignmentVersion}
                 p={p}
                 selected={form.decisionRefs}
                 onChange={(decisionRefs) => form.update({ decisionRefs })}
@@ -475,6 +532,11 @@ export function TaskPanel() {
                   </button>
                 </div>
               ))}
+              {invalidCodeGate && !unavailable.length && (
+                <span role="alert" className="rd-muted">
+                  A selected prerequisite cannot provide code. Choose Result available to continue.
+                </span>
+              )}
               {dependencies.length > 0 && (
                 <details className="rd-deps" open={!!form.deps.length}>
                   <summary>
@@ -496,6 +558,9 @@ export function TaskPanel() {
                 !assigned ||
                 needsLead ||
                 unavailable.length > 0 ||
+                scopePending ||
+                referenceBlocked ||
+                invalidCodeGate ||
                 blankGoal ||
                 stale ||
                 locked ||
@@ -653,6 +718,7 @@ export function TaskPanel() {
             <ChevronRight size={14} />
           </button>
         )}
+        <Reference evidence={t.evidence} />
         {t.context && <Block label="Context" text={t.context} />}
         {t.expected && <Block label="Expected result" text={t.expected} />}
         {t.review && <span className="rd-muted">Requires your review before dependent tasks can start.</span>}
@@ -805,7 +871,7 @@ export function TaskPanel() {
                   <button
                     className="rd-primary rd-mini"
                     disabled={busy}
-                    onClick={() => run('resume', { id: t.id }, close)}
+                    onClick={() => run('resume', { id: t.id, ...resumeTarget(t) }, close)}
                   >
                     <Play size={13} />
                     Resume

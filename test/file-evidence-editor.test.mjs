@@ -11,6 +11,7 @@ const goal = 'Review source citations'
 const citation = (path, line, text) =>
   'Source excerpt from ' + path + '#L' + line + '\n~~~\n' + text + '\n~~~'
 const original = citation(one, 1, 'first')
+const reference = (text, edited = false) => ({ kind: 'files', text, edited })
 const project = {
   id: 'calendar',
   name: 'Calendar',
@@ -26,7 +27,7 @@ const project = {
 
 // Mirror the Files -> New task panel. Captured lines and current file reads
 // are independent so a test can simulate edits without touching the disk.
-function panel(multi) {
+function panel(multi, legacy = false) {
   const lines = multi ? { [one]: 'first', [two]: 'second' } : { [one]: 'first' }
   const ranges = Object.entries(lines).map(([path, text]) => ({
     path,
@@ -38,6 +39,7 @@ function panel(multi) {
     kind: 'task',
     worker: 'Ari',
     file: Object.keys(lines).join(', '),
+    ...(!legacy && { evidenceKind: 'files' }),
     contextDraft: Object.entries(lines)
       .map(([path, text]) => citation(path, 1, text))
       .join('\n\n'),
@@ -45,7 +47,7 @@ function panel(multi) {
   }
 }
 
-async function editor(t, context, script, files, multi = false) {
+async function editor(t, context, script, files, { multi = false, legacy = false } = {}) {
   const page = await context.newPage()
   t.after(() => page.close())
   page.setDefaultTimeout(5000)
@@ -66,24 +68,47 @@ async function editor(t, context, script, files, multi = false) {
     return { path, text, binary: false, size: text.length, truncated: false }
   })
   await page.addScriptTag({ content: script })
-  await page.evaluate(([p, panel]) => window.mount(p, panel), [project, panel(multi)])
+  const source = panel(multi, legacy)
+  await page.evaluate(([p, panel]) => window.mount(p, panel), [project, source])
   const button = (name) => page.getByRole('button', { name, exact: true })
   const assign = button('Assign task')
-  const keep = button('Keep captured context')
-  const refresh = button('Use refreshed context')
+  const keep = button(legacy ? 'Keep captured context' : 'Keep current reference')
+  const refresh = button(legacy ? 'Use refreshed context' : 'Use refreshed reference')
   const title = page.locator('[name=title]')
-  const draft = page.locator('[name=context]')
+  const notes = page.locator('[name=context]')
+  const draft = page.locator('[name=evidence]')
+  const confirm = page.locator('[name=confirmScope]')
+  const submit = async () => {
+    if (!legacy) await confirm.check()
+    await assign.click()
+  }
   const owner = page.getByLabel('Assign to')
-  const sent = async (text, worker = 'Ari') => {
+  const sent = async (evidence, instructions = '', worker = 'Ari') => {
     await title.waitFor({ state: 'detached' })
     assert.equal(tasks.length, 1)
     assert.equal(tasks[0].title, goal)
-    assert.equal(tasks[0].context, text)
-    assert.equal(tasks[0].files, panel(multi).file)
+    assert.equal(tasks[0].context, instructions)
+    assert.deepEqual(tasks[0].evidence, evidence)
+    assert.equal(tasks[0].files, source.file)
     assert.equal(tasks[0].worker, worker)
     assert.ok(!('fileEvidence' in tasks[0]))
   }
-  return { page, keep, refresh, assign, button, title, draft, owner, tasks, reads, sent }
+  return {
+    page,
+    keep,
+    refresh,
+    assign,
+    button,
+    title,
+    notes,
+    draft,
+    confirm,
+    submit,
+    owner,
+    tasks,
+    reads,
+    sent,
+  }
 }
 
 test('Files evidence follows the editable assignment through final review', async (t) => {
@@ -131,39 +156,61 @@ test('Files evidence follows the editable assignment through final review', asyn
   const errors = []
   context.on('weberror', (error) => errors.push(error.error().message))
 
-  await t.test('only valid submission checks the cited lines', async (t) => {
+  await t.test('a valid goal and explicit scope confirmation precede the first read', async (t) => {
     const ui = await editor(t, context, script, { [one]: 'first\nchanged outside the excerpt' })
+    assert.equal(await ui.notes.inputValue(), '')
+    assert.equal(await ui.draft.inputValue(), original)
     await ui.title.evaluate((field) => field.form.requestSubmit())
     await ui.title.fill('   ')
     assert.ok(await ui.assign.isDisabled())
     await ui.title.evaluate((field) => field.form.requestSubmit())
     await ui.title.fill(goal)
+    assert.equal(await ui.confirm.isChecked(), false)
+    assert.ok(await ui.assign.isDisabled())
+    await ui.title.evaluate((field) => field.form.requestSubmit())
+    await ui.confirm.check()
+    const scope = ui.page.locator('[name=files]')
+    await scope.fill(two)
+    await scope.fill(one)
+    assert.equal(await ui.confirm.isChecked(), false)
     assert.deepEqual(ui.reads, [])
     assert.deepEqual(ui.tasks, [])
-    await ui.assign.click()
-    await ui.sent(original)
+    await ui.submit()
+    await ui.sent(reference(original))
     assert.deepEqual(ui.reads, [{ path: one, worker: '' }])
   })
 
   await t.test('multi-file refresh preserves edits and requires a second verified submission', async (t) => {
-    const ui = await editor(t, context, script, { [one]: 'inserted\nfirst', [two]: 'updated' }, true)
-    const note = 'Preserve my extra instructions.\n\n'
-    const edited = note + panel(true).contextDraft
-    const refreshed = note + citation(one, 2, 'first') + '\n\n' + citation(two, 1, 'updated')
+    const ui = await editor(
+      t,
+      context,
+      script,
+      { [one]: 'inserted\nfirst', [two]: 'updated' },
+      { multi: true },
+    )
+    // An identical citation in the user's own instructions is outside the reference.
+    const note = 'Compare against the previous location.\n\n' + original
+    const captured = panel(true).contextDraft
+    const refreshed = citation(one, 2, 'first') + '\n\n' + citation(two, 1, 'updated')
     await ui.title.fill(goal)
-    await ui.draft.fill(edited)
-    await ui.assign.click()
+    await ui.notes.fill(note)
+    // Re-enter the original text after an edit. Only accepting a new source
+    // snapshot should clear the edited marker.
+    await ui.draft.fill(captured.replace('first', 'modified'))
+    await ui.draft.fill(captured)
+    await ui.submit()
     await ui.refresh.waitFor()
-    await ui.page.getByText('Preview refreshed context').click()
-    assert.equal(await ui.page.getByLabel('Updated assignment context').inputValue(), refreshed)
-    assert.equal(await ui.draft.inputValue(), edited)
+    await ui.page.getByText('Preview refreshed reference').click()
+    assert.equal(await ui.page.getByLabel('Updated assignment reference').inputValue(), refreshed)
+    assert.equal(await ui.draft.inputValue(), captured)
     await ui.button('Back to editing').click()
     await ui.keep.waitFor({ state: 'hidden' })
-    assert.equal(await ui.draft.inputValue(), edited)
-    await ui.assign.click()
+    assert.equal(await ui.draft.inputValue(), captured)
+    await ui.submit()
     await ui.refresh.click()
     await ui.refresh.waitFor({ state: 'hidden' })
     assert.equal(await ui.draft.inputValue(), refreshed)
+    assert.equal(await ui.notes.inputValue(), note)
     assert.deepEqual(ui.tasks, [])
     // Reopen from the same Files panel. The restored draft must retain its
     // refreshed ranges too, or the next read would compare against old lines.
@@ -171,8 +218,9 @@ test('Files evidence follows the editable assignment through final review', asyn
     await ui.title.waitFor({ state: 'detached' })
     await ui.page.evaluate((p) => window.update(p), project)
     assert.equal(await ui.draft.inputValue(), refreshed)
-    await ui.assign.click()
-    await ui.sent(refreshed)
+    assert.equal(await ui.notes.inputValue(), note)
+    await ui.submit()
+    await ui.sent(reference(refreshed), note)
     assert.deepEqual(
       ui.reads.map((r) => r.path),
       [one, two, one, two, one, two],
@@ -183,28 +231,54 @@ test('Files evidence follows the editable assignment through final review', asyn
     const files = { [one]: 'changed' }
     const ui = await editor(t, context, script, files)
     await ui.title.fill(goal)
-    await ui.assign.click()
+    await ui.notes.fill('Review only.')
+    await ui.submit()
     await ui.keep.waitFor()
-    const edited = original + '\n\nKeep these exact lines.'
+    const edited = original.replace('first', 'manually edited') + '\n\nKeep these exact lines.'
     await ui.draft.fill(edited)
     await ui.keep.waitFor({ state: 'hidden' })
-    await ui.assign.click()
+    await ui.submit()
     await ui.keep.waitFor()
+    assert.equal(await ui.refresh.count(), 0)
     await ui.owner.selectOption('Bea')
     await ui.keep.waitFor({ state: 'hidden' })
     delete files[one]
-    await ui.assign.click()
+    await ui.submit()
     await ui.keep.waitFor()
     assert.equal(await ui.refresh.count(), 0)
     assert.deepEqual(ui.tasks, [])
     await ui.keep.click()
-    await ui.sent(edited, 'Bea')
+    await ui.sent(reference(edited, true), 'Review only.', 'Bea')
+  })
+
+  await t.test('a current file does not undo intentional edits or move them into instructions', async (t) => {
+    const ui = await editor(t, context, script, { [one]: 'first' })
+    const edited = '  ' + original.replace('first', 'edited locally') + '\n'
+    await ui.title.fill(goal)
+    await ui.notes.fill('Compare both versions.')
+    await ui.draft.fill(edited)
+    await ui.submit()
+    await ui.sent(reference(edited, true), 'Compare both versions.')
+  })
+
+  await t.test('untagged drafts refresh in place without dropping original notes', async (t) => {
+    const ui = await editor(t, context, script, { [one]: 'revised' }, { legacy: true })
+    await ui.title.fill(goal)
+    assert.equal(await ui.draft.count(), 0)
+    assert.equal(await ui.confirm.count(), 0)
+    assert.equal(await ui.notes.inputValue(), original)
+    const note = 'Existing instructions\n\n'
+    await ui.notes.fill(note + original)
+    await ui.submit()
+    await ui.refresh.click()
+    await ui.submit()
+    await ui.sent(undefined, note + citation(one, 1, 'revised'))
   })
 
   await t.test('switching checkout revokes even an open override', async (t) => {
     const ui = await editor(t, context, script, { [one]: 'changed' })
     await ui.title.fill(goal)
-    await ui.assign.click()
+    await ui.submit()
     await ui.keep.waitFor()
     await ui.page.evaluate((p) => window.update(p), { ...project, cwd: '/other' })
     await ui.keep.waitFor({ state: 'hidden' })
@@ -223,17 +297,41 @@ test('Files evidence follows the editable assignment through final review', asyn
     await ui.page.evaluate(() => {
       window.delay = true
     })
-    await ui.assign.click()
+    await ui.submit()
     await ui.page.waitForFunction(() => !!window.release)
-    const edited = original + '\n\nNew direction'
-    await ui.draft.fill(edited)
+    const edited = 'New direction'
+    await ui.notes.fill(edited)
     files[one] = 'now changed'
     await ui.page.evaluate(() => window.release())
-    await ui.assign.click()
+    await ui.submit()
     await ui.keep.waitFor()
     assert.deepEqual(ui.tasks, [])
     await ui.keep.click()
-    await ui.sent(edited)
+    await ui.sent(reference(original), edited)
   })
+  for (const pending of [true, false]) {
+    const stage = pending ? 'during a pending read' : 'with Keep open'
+    await t.test('removing the reference cancels review ' + stage, async (t) => {
+      const ui = await editor(t, context, script, { [one]: pending ? 'first' : 'changed' })
+      await ui.title.fill(goal)
+      await ui.notes.fill('Only my instructions.')
+      if (pending)
+        await ui.page.evaluate(() => {
+          window.delay = true
+        })
+      await ui.submit()
+      if (pending) await ui.page.waitForFunction(() => !!window.release)
+      else await ui.keep.waitFor()
+      await ui.button('Remove reference').click()
+      await ui.draft.waitFor({ state: 'detached' })
+      if (pending) await ui.page.evaluate(() => window.release())
+      assert.equal(await ui.keep.count(), 0)
+      assert.equal(await ui.refresh.count(), 0)
+      assert.deepEqual(ui.tasks, [])
+      await ui.submit()
+      await ui.sent(null, 'Only my instructions.')
+      assert.deepEqual(ui.reads, [{ path: one, worker: '' }])
+    })
+  }
   assert.deepEqual(errors, [])
 })

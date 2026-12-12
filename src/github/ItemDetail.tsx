@@ -178,19 +178,19 @@ function FollowUp({
       <div className="gh-scroll" key={preview ? 'preview' : 'item'}>
         {preview ? (
           <div className="gh-preview">
-            <h3>Task context</h3>
+            <h3>GitHub reference</h3>
             <p>
               {owner ? (
                 <>
-                  Draft for <strong>{owner.name}</strong>. You can edit the context and goal before assigning.
+                  Draft for <strong>{owner.name}</strong>. Add your instructions in the task form.
                 </>
               ) : needsOwner ? (
                 'Owner unavailable. Return to item details to choose an active agent.'
               ) : (
-                'Add an agent in the task form to continue with this context.'
+                'Add an agent in the task form to continue with this reference.'
               )}
             </p>
-            <p>You can edit the context without losing the GitHub link.</p>
+            <p>You can edit or remove this reference separately from the GitHub link.</p>
             {links}
             <pre>{contextDraft}</pre>
           </div>
@@ -208,7 +208,7 @@ function FollowUp({
         )}
       </div>
       <div className="gh-task-bar">
-        <div className="gh-options" role="group" aria-label="Include in task context">
+        <div className="gh-options" role="group" aria-label="Include in task reference">
           <strong>Include</strong>
           <span>Source &amp; status</span>
           {item.body && option('description', 'Description')}
@@ -216,7 +216,7 @@ function FollowUp({
           {!!item.reviews?.length && option('reviews', 'Reviews')}
         </div>
         <button className="btn" aria-pressed={preview} onClick={() => setPreview(!preview)}>
-          {preview ? 'Item details' : 'Preview context'}
+          {preview ? 'Item details' : 'Preview reference'}
         </button>
         <DraftAction
           scope={scope}
@@ -228,6 +228,7 @@ function FollowUp({
               kind: 'task',
               worker,
               contextDraft,
+              evidenceKind: 'github',
               github,
               expectedGitHub: scope,
             }

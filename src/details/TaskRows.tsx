@@ -8,6 +8,13 @@ export const active = (t: Task) => t.status === 'working' || t.status === 'block
 
 export const done = (t: Task) => t.status === 'completed' || t.status === 'cancelled'
 
+export function resumeTarget(task: Task) {
+  return {
+    expectedAssignmentVersion: task.assignmentVersion,
+    expectedAttemptId: task.attempts?.at(-1)?.id ?? null,
+  }
+}
+
 export function Status({ task }: { task: Task }) {
   return (
     <span className="rd-pill" data-status={task.status}>

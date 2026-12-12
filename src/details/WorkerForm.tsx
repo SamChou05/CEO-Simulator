@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useIntentKey } from '../useIntentKey'
 import {
   Archive,
   Check,
@@ -141,6 +142,7 @@ export function WorkerForm() {
   const { p, panel, run, open, close, busy } = usePanel()
   const w = byId(p, panel.id),
     fork = byId(p, panel.worker)
+  const intent = useIntentKey()
   const [importing, setImporting] = useState(false)
   const [items, setItems] = useState<{ id: string; name: string; preview: string }[]>()
   const [importId, setImportId] = useState('')
@@ -176,8 +178,10 @@ export function WorkerForm() {
       isolated: fields.get('checkout') === 'isolated',
     }
     if (w) run('editWorker', { ...data, id: w.id }, () => open({ kind: 'thread', id: w.id }))
-    else
-      run('worker', { ...data, fork: fork?.id, importId: importing ? importId : undefined }, (id) => {
+    else {
+      const payload = { ...data, fork: fork?.id, importId: importing ? importId : undefined }
+      run('worker', { ...payload, key: intent.keyFor(payload) }, (id) => {
+        intent.clear()
         if (panel.onWorkerCreated) {
           panel.onWorkerCreated(id)
           close()
@@ -191,10 +195,13 @@ export function WorkerForm() {
                 file: panel.file,
                 reviewDraft: panel.reviewDraft,
                 contextDraft: panel.contextDraft,
+                evidenceKind: panel.evidenceKind,
+                fileEvidence: panel.fileEvidence,
               }
             : { kind: 'thread', id },
         )
       })
+    }
   }
   return (
     <>
