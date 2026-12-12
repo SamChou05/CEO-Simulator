@@ -2,6 +2,7 @@ import { saveDraft } from './runtime-writes.mjs'
 import { createHash } from 'node:crypto'
 import { newTask } from './assignments.mjs'
 import { toolResult } from './codex.mjs'
+import { rememberChild } from './delegation-deps.mjs'
 import { turnLead } from './delegation-policy.mjs'
 import { schedule } from './scheduling.mjs'
 import { id } from './store.mjs'
@@ -43,7 +44,11 @@ export async function requestDelegation(c, p, w, q, request) {
   const op = 'delegate:' + JSON.stringify([w.id, run.task, q.callId])
   const key = JSON.stringify([p.id, op])
   const args = q.arguments ?? {}
+  // Older servers signed unknown fields but ignored them when creating
+  // the child. Keep scalar signatures stable and distinguish list receipts.
+  const list = args.deps !== undefined || args.codeDeps !== undefined
   const signature = createHash('sha256')
+    .update(list ? 'prerequisites-v1:' : '')
     .update(
       JSON.stringify(
         Object.keys(args)
@@ -56,7 +61,7 @@ export async function requestDelegation(c, p, w, q, request) {
   const saved = p.calls[op]
   if (saved) return saved.signature === signature ? reply(saved.response) : denied(conflict)
   const prior = p.calls['tool:' + w.id + ':' + q.callId]
-  if (prior) return priorChild(p, run.task, prior, args) ? reply(prior) : denied(conflict)
+  if (prior) return !list && priorChild(p, run.task, prior, args) ? reply(prior) : denied(conflict)
   const pending = c.pendingTools.get(key)
   if (pending) {
     if (pending.run !== run || pending.signature !== signature || !pending.requests.size)
@@ -84,8 +89,8 @@ export async function requestDelegation(c, p, w, q, request) {
 
 // Registration, child assignment, activity and retry receipt form one write.
 // Stage the queue before mutating existing worker or task objects.
-export function commitDelegation(c, p, worker, fields, fresh, ticket) {
-  const child = newTask(p, worker, fields)
+export function commitDelegation(c, p, worker, fields, { run, fresh, ticket }) {
+  const child = newTask(p, worker, { ...fields, parent: run.task })
   child.delegatedByLead = true
   const result = { task: child.id, worker: worker.name, checkout: locationOf(p, worker) }
   const events = []
@@ -113,6 +118,7 @@ export function commitDelegation(c, p, worker, fields, fresh, ticket) {
   p.tasks.push(child)
   p.events = next.events
   if (ticket) p.calls[ticket.op] = next.calls[ticket.op]
+  rememberChild(run, child)
   c.changed()
   c.pump(p)
   return result

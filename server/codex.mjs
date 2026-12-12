@@ -22,7 +22,7 @@ const tool = (name, description, fields, required = Object.keys(fields)) => ({
 export const tools = [
   tool(
     'relay_team',
-    'Get current thread names, receiveDelegation settings, scopes, open tasks and shared brief.',
+    'Get current thread names, receiveDelegation settings, scopes, open task IDs and shared brief.',
     {},
   ),
   tool(
@@ -65,7 +65,7 @@ export const tools = [
   }),
   tool(
     'relay_delegate',
-    'Lead only. Queue one scoped task on another Relay thread. Check relay_team first. Existing agents must have receiveDelegation set to true. On a shortlist choose only agents with canDelegateTo true. A new name requires an available worker slot and a role. Returns a task ID. Do not duplicate existing assignments.',
+    'Lead only. Queue one scoped task on another Relay thread. Check relay_team first. Existing agents must have receiveDelegation set to true. On a shortlist choose only agents with canDelegateTo true. A new name requires an available worker slot and a role. Returns a task ID for later prerequisites. Do not duplicate existing assignments.',
     {
       to: 'Exact thread name or a unique name for a new worker',
       role: 'Responsibility of a new worker',
@@ -73,7 +73,24 @@ export const tools = [
       context: 'Relevant context',
       expected: 'Definition of done',
       files: 'Comma-separated paths this worker will edit',
-      after: 'Optional prerequisite task ID',
+      deps: {
+        type: 'array',
+        minItems: 1,
+        maxItems: 50,
+        uniqueItems: true,
+        items: { type: 'string' },
+        description:
+          'Wait for all 1 to 50 distinct task IDs from this project. Use exact IDs from relay_team assignments or earlier delegation results. Omit when there are no prerequisites. Do not combine with after or requireCode.',
+      },
+      codeDeps: {
+        type: 'array',
+        maxItems: 50,
+        uniqueItems: true,
+        items: { type: 'string' },
+        description:
+          'Optional distinct subset of deps whose committed code must be verified on the clean destination checkout. Omit for results only. A read-only plan cannot provide code.',
+      },
+      after: 'Legacy single prerequisite task ID. Do not combine with deps or codeDeps.',
       requireCode: {
         type: 'boolean',
         description:

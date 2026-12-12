@@ -53,7 +53,8 @@ import { resolveGroup, recordAnswer, answerLocally } from './decisions.mjs'
 import { deliveryBatch, includesDelivery, nextDelivery, resumeTask, sent } from './delivery.mjs'
 import { checkDeferred, deferredFor, dismissDeferred } from './deferred-messages.mjs'
 import { peerGuardIssues, prunePeerGuards } from './peer-guard.mjs'
-import { checkManualTarget, checkToolTarget, rememberDelegates } from './delegation-target.mjs'
+import { checkManualTarget, checkToolTarget } from './delegation-target.mjs'
+import { delegationPrerequisites, rememberDelegationScope } from './delegation-deps.mjs'
 import { missionVersion } from './missions/authority.mjs'
 import { launchMission, declineProposal } from './missions/index.mjs'
 import { isScheduleAction, scheduleAction } from './missions/schedules.mjs'
@@ -71,7 +72,6 @@ import {
   schedule,
   task,
   terminal,
-  validateDeps,
   waitForChildren,
   waiting,
 } from './scheduling.mjs'
@@ -114,15 +114,7 @@ import {
 import { id, makeProject } from './store.mjs'
 import { demo } from './demo.mjs'
 import { createWorktree } from './git.mjs'
-import {
-  attemptOf,
-  codeDependencies,
-  endAttempt,
-  observe,
-  recordAttempt,
-  targetIssue,
-  verifyHandoff,
-} from './handoffs.mjs'
+import { attemptOf, endAttempt, observe, recordAttempt, targetIssue, verifyHandoff } from './handoffs.mjs'
 import { input, toolResult } from './codex.mjs'
 import { execFileSync } from 'node:child_process'
 import { realpathSync, statSync } from 'node:fs'
@@ -744,7 +736,7 @@ export class Coordinator {
       // subtask's owner cannot grant a fresh delegation allowance.
       if (t && !t.parent && w.lead && !r.planning) {
         r.leadGrant = true
-        rememberDelegates(p, r)
+        rememberDelegationScope(p, r)
       }
       const extra = this.context(p, w, t, deferred)
       // Keep references out of developer instructions, chat and peer receipts.
@@ -912,13 +904,7 @@ export class Coordinator {
       }
       authorize()
       const goal = required(a.goal, 'Goal')
-      check(
-        a.requireCode === undefined || typeof a.requireCode === 'boolean',
-        'requireCode must be a boolean',
-      )
-      if (a.requireCode) required(a.after, 'Prerequisite task ID')
-      const deps = validateDeps(p, a.after ? [a.after] : [], run.task)
-      const codeDeps = codeDependencies(p, deps, a.requireCode ? deps : [])
+      const { deps, codeDeps, recheck } = delegationPrerequisites(p, run, a)
       const delegate = (target, fresh = false) => {
         check(target !== w, 'Delegate to another thread')
         check(!this.archiving.has(target), 'Choose an active thread')
@@ -947,10 +933,8 @@ export class Coordinator {
             files: a.files,
             deps,
             codeDeps,
-            parent: run.task,
           },
-          fresh,
-          ticket,
+          { run, fresh, ticket },
         )
       }
       check(targets.length <= 1, 'Choose an unambiguous worker name.')
@@ -960,6 +944,7 @@ export class Coordinator {
       const fields = { name, role: required(a.role, 'New worker role') }
       const register = (worktree) => {
         authorize()
+        recheck()
         // This request reserved a slot. Recheck the latest capacity, name
         // and prerequisite graph before committing either object.
         check(p.workers.filter((x) => !x.archived).length < p.workerLimit, 'No worker slot remains.')

@@ -1,6 +1,7 @@
 import { ArrowLeft, Check, ChevronRight, Eye, EyeOff, RefreshCw, X } from 'lucide-react'
 import type { Action, Worker } from '../types'
 import { label, type Detail, type Item } from './model'
+import { TrackingConflict } from './WatchReview'
 import { Notice, Signal } from './Shared'
 import { useTrackedRefresh } from './useTrackedRefresh'
 import { acknowledgeWatch, changes, startWatch, watchLimit, type Watch } from './watch'
@@ -69,6 +70,7 @@ export function WatchList({
 }) {
   const refresh = useTrackedRefresh(tracking, items, repo, act, active)
   const records = [...tracking.records].sort((a, b) => Number(!!b.current) - Number(!!a.current))
+  if (!records.length && tracking.conflict) return <TrackingConflict recovery={tracking.recovery} />
   if (!records.length)
     return (
       <Notice
@@ -83,7 +85,12 @@ export function WatchList({
           <strong>
             {records.length} tracked in this {tracking.temporary ? 'tab' : 'browser'}
           </strong>
-          <button type="button" className="btn" disabled={refresh.stale} onClick={refresh.click}>
+          <button
+            type="button"
+            className="btn"
+            disabled={refresh.stale || (tracking.conflict && !refresh.running)}
+            onClick={refresh.click}
+          >
             {refresh.running ? <X size={14} /> : <RefreshCw size={14} />}
             {refresh.label}
           </button>
@@ -92,7 +99,11 @@ export function WatchList({
           {refresh.status ||
             `Read up to ${refresh.limit} items from GitHub at a time. Items outside the current results come first.`}
         </p>
-        {tracking.temporary && <StorageHint />}
+        {tracking.conflict ? (
+          <TrackingConflict recovery={tracking.recovery} />
+        ) : (
+          tracking.temporary && <StorageHint />
+        )}
       </div>
       <div className="gh-scroll">
         {records.map((row) => {
@@ -135,6 +146,7 @@ export function WatchList({
               </button>
               <button
                 className="icon-btn"
+                disabled={tracking.conflict}
                 aria-label={'Stop tracking #' + row.number}
                 title="Stop tracking"
                 onClick={() => tracking.remove(row)}

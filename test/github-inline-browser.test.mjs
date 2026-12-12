@@ -168,9 +168,13 @@ async function expectDraft(page, p, worker, contextDraft) {
   const wire = evidenceWire({ kind: drafts[0].evidenceKind, text: drafts[0].contextDraft, edited: false })
   assert.doesNotMatch(wire, /[<>]/)
   assert.equal(JSON.parse(wire)[0].text, contextDraft)
+  const [tracked] = await page.evaluate(() =>
+    JSON.parse(localStorage.getItem('relay:github-watch:v1:garden:garden/picker') ?? '[]'),
+  )
   assert.deepEqual(drafts, [
     {
       kind: 'task',
+      ...(tracked && { watchSignals: tracked.current ?? tracked.baseline }),
       worker,
       github,
       evidenceKind: 'github',

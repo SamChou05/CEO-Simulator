@@ -1,0 +1,104 @@
+.ms-comparison {
+  overflow: auto;
+  flex: 1;
+  min-height: 0;
+  scroll-padding: 6px;
+  container: run-compare / inline-size;
+  font-size: 12.5px;
+}
+.ms-comparison .mc-controls,
+.ms-comparison .mc-note,
+.ms-comparison .mc-overview,
+.ms-comparison .mc-pair,
+.ms-comparison .mc-separate {
+  padding: 10px var(--ms-pad);
+  border-bottom: 1px solid var(--line);
+}
+.ms-comparison h4 {
+  margin: 0 0 4px;
+}
+.ms-comparison :is(.ms-link, summary, .mc-title span) {
+  color: color-mix(in srgb, var(--active) 80%, var(--ink));
+}
+.ms-comparison .mc-controls .ms-row {
+  margin-bottom: 6px;
+}
+.ms-comparison .mc-controls button,
+.ms-comparison .mc-stage strong {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+}
+.ms-comparison .mc-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+}
+.ms-comparison .mc-summary,
+.ms-comparison .mc-stage {
+  min-width: 0;
+}
+.ms-comparison .mc-overview {
+  background: var(--subtle);
+}
+.ms-comparison summary {
+  cursor: pointer;
+  padding: 4px 0;
+}
+.ms-comparison .mc-same > summary {
+  padding: 12px var(--ms-pad);
+}
+.ms-comparison .mc-title {
+  display: flex;
+  gap: 2px 12px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+.ms-comparison .mc-title span {
+  font-size: 12px;
+}
+.ms-comparison .mc-stage {
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.ms-comparison .mc-stage:focus-within,
+.ms-comparison .mc-stage:hover {
+  background: var(--subtle);
+}
+.ms-comparison .mc-stage > .ms-link,
+.ms-comparison .mc-summary .ms-link {
+  display: block;
+  text-align: left;
+  width: 100%;
+  overflow-wrap: anywhere;
+  padding-block: 3px;
+}
+.ms-comparison .mc-stage > .ms-link span {
+  display: block;
+  color: var(--text);
+}
+.ms-comparison .mc-stage svg {
+  flex: none;
+}
+.ms-comparison .mc-stage [data-failed='true'] {
+  color: var(--ms-red);
+}
+.ms-comparison .mc-separate .mc-stage {
+  margin-top: 6px;
+}
+.ms-comparison :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+@container run-compare (max-width: 395px) {
+  .ms-comparison .mc-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 760px), (max-height: 570px) {
+  .ms-comparison {
+    flex: none;
+    overflow: visible;
+  }
+}

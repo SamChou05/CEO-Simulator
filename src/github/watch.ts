@@ -109,7 +109,7 @@ function label(value: string) {
   return value[0] + value.slice(1).toLowerCase().replaceAll('_', ' ')
 }
 
-function differences(from: Signals, to: Signals) {
+export function differences(from: Signals, to: Signals) {
   const lines: string[] = []
   function status(name: string, a: string | undefined, b: string | undefined, missing = 'Unknown') {
     if (a !== b) lines.push(`${name} · ${a ? label(a) : missing} → ${b ? label(b) : missing}`)

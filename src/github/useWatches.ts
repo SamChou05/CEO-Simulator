@@ -1,41 +1,14 @@
-import { useEffectEvent, useLayoutEffect, useMemo, useRef } from 'react'
-import { useLocalText } from '../localDrafts'
+import { useEffectEvent, useLayoutEffect, useRef } from 'react'
+import { useWatchStore } from './watchStore'
 import type { Item } from './model'
 import { decodeWatches, refreshWatch, watchLimit, type Watch } from './watch'
 
 export type Target = Pick<Item, 'kind' | 'number'>
 export type Tracking = ReturnType<typeof useWatches>
 
-function observation(row?: Watch) {
-  return JSON.stringify([row?.current ?? row?.baseline, row?.reviewed])
-}
-
 export function useWatches(project: string, repo?: string, items?: Item[], loading = false) {
-  const prefix = 'relay:github-watch:v1:' + encodeURIComponent(project) + ':'
-  const key = prefix + (repo?.toLowerCase() || '')
-  const { text, setText, temporary } = useLocalText(key)
-  const records = useMemo(() => decodeWatches(text), [text])
-
-  // A quota failure leaves the new rows in this tab. Remember the last
-  // persisted value to distinguish that fallback from another tab's edit.
-  const persisted = useRef<{ key: string; text: string } | null>(null)
-
-  // A click or read can finish before another tab's storage event reaches React.
-  function synchronized() {
-    try {
-      const expected = temporary && persisted.current?.key === key ? persisted.current.text : text
-      return (localStorage.getItem(key) ?? '') === expected
-    } catch {
-      return true // useLocalText will keep the change in this tab.
-    }
-  }
-
-  function save(next: Watch[]) {
-    if (!repo || (!temporary && !synchronized())) return false
-    if (!temporary) persisted.current = { key, text }
-    setText(next.length ? JSON.stringify(next) : '')
-    return true
-  }
+  const store = useWatchStore(project, repo)
+  const { prefix, key, records, synchronized, save } = store
 
   // A batch must respect even an acknowledgement or owner change that leaves
   // the latest GitHub signals identical. Never restore an entry that vanished.
@@ -58,7 +31,7 @@ export function useWatches(project: string, repo?: string, items?: Item[], loadi
       // Ignore a response superseded by an observation in another tab.
       if (before) {
         const old = before.find((previous) => previous.number === row.number)
-        if (observation(old) !== observation(row)) return row
+        if (JSON.stringify(old) !== JSON.stringify(row)) return row
       }
       return refreshWatch(row, item)
     })
@@ -86,8 +59,7 @@ export function useWatches(project: string, repo?: string, items?: Item[], loadi
   }, [items, key, prefix, loading])
 
   return {
-    records,
-    temporary,
+    ...store,
     find: (target: Target) => records.find((row) => row.number === target.number && row.kind === target.kind),
     put,
     observe,

@@ -125,6 +125,8 @@ The host stores timing, a template ID and a fingerprint. Template text and revie
 
 ### Planning and following up
 
+In **Missions → Progress**, choose **Compare runs** to inspect two runs in this project. Matching stages show differences in evidence, checks, owners and confirmed turns. Runs with different or ambiguous stage definitions stay separate.
+
 Open **Missions → Progress → Review blockers** to see which decision would free the most stages. Follow the link to the exact request, check, prerequisite or paused queue. Each affected stage counts once, including stages waiting indirectly.
 
 In **Missions → Progress**, choose **Export summary** to preview a Markdown handoff. By default it uses stage numbers and agent aliases. You can include agent names, a verified GitHub link or specific excerpts from completed results. Inspect the exact text before copying or downloading. If progress changes while you review, refresh the summary and select any optional details again.
@@ -140,6 +142,8 @@ In a pull request, open **Inline reviews** to see file locations, discussion exc
 - Preview stores saved checks in your browser, including the full URL. Keep credentials out of URLs and notes. A check records what you observed. It does not automatically run a browser test.
 
 The usage ledger counts attempts at dispatch, including unconfirmed starts and retries. Steering an existing turn does not start another. Token observations can be incomplete. Quota is account-wide and can change outside Relay. Usage marks an elapsed reset window or a failed refresh as a previous reading. Refresh to check the current allowance. There is no cost estimate. Mission stages have separate root assignments. Set a **Turn limit** in the mission plan to cap total starts across its stages, children, retries and peer turns. When exhausted, one inbox decision lists affected work. Increase the limit explicitly from **Usage**. Renewing a task’s budget leaves the mission limit in place. Templates and JSON exports omit this run-specific limit. Catch-up uses recent project events, with up to 200 entries per project.
+
+If a tracked pull request changes while its task draft is open, review the change before submitting. **Refresh PR** opens the latest detail and **Back to task** preserves your edits. **Keep my draft** confirms that specific change. Relay compares observations in this browser. It does not poll GitHub.
 
 On a tracked open pull request, choose **Review follow-up** when checks start failing, review feedback changes, or GitHub reports new conflicts or a branch falling behind its base. GitHub’s status alone does not identify conflicting files or the base commit. Inspect the observed change and any related work. **Refresh & draft** rereads the pull request and prepares an editable reference if the revision and feedback still match. Write a goal before assigning. This is a manual check. A newer change can arrive after the refresh. Relay leaves the pull request and tracking baseline untouched.
 
@@ -290,6 +294,8 @@ A delegated subtask cannot acquire automatic delegation by switching its assigne
 Optionally set **Subtask limit** from 1 to 50. Each automatic assignment counts once, including failed and cancelled work. Retries, reassignment and restarts preserve the count. Manual **Delegate task** actions are exempt. Older subtasks with unknown origin count toward the limit. The limits apply to Relay assignments. Messages and direct commands remain available, and older imported threads may retain other Codex tools.
 
 Turn off **Receive assignments from lead** in agent settings to reserve that agent for work you assign. The lead can see who accepts delegation via `relay_team`. Manual assignments, reviewed missions, messages and current tasks continue. This setting controls future Relay delegation. It does not change shell permissions or isolate files.
+
+A lead can use `relay_delegate` with up to 50 task IDs in `deps`. A subset in `codeDeps` also needs the prerequisite commits in the receiving checkout. The lead can refresh open task IDs with `relay_team`. Older Codex conversations may still expose only the single-prerequisite form.
 
 A lead and its delegated worker can run in parallel in separate checkouts or on disjoint files. When their declared scopes overlap in one checkout, the next assignment waits for the active turn to release the files. Open the waiting task to see who holds them. Relay checks again automatically. This only covers declared paths. A checkout created just before delegation was cancelled can remain unassigned. Check Activity for its branch and path before reusing it.
 

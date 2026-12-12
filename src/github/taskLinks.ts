@@ -1,9 +1,10 @@
 import type { GitHubRef, Panel, Project, Worker } from '../types'
+import type { Signals } from './watch'
 import { assignmentState } from '../../server/github/links.mjs'
 
 // The confirmation belongs to the pending assignment, never the saved
 // GitHub reference, editable task context or local tracking record.
-export type GitHubDraftPanel = Panel & { expectedGitHub?: string }
+export type GitHubDraftPanel = Panel & { expectedGitHub?: string; watchSignals?: Signals }
 
 export function linkedTasks(project: Project, github: GitHubRef) {
   return assignmentState(project, github)

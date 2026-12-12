@@ -128,7 +128,7 @@ async function fixture(t, browser) {
       navigate,
       github,
     })
-  async function delayedRefresh() {
+  async function delayedRefresh(action = 'Refresh from GitHub') {
     // Hold one response after capturing its data, not the provider's next state.
     await page.evaluate(() => {
       delete window.release
@@ -141,7 +141,7 @@ async function fixture(t, browser) {
         })
       }
     })
-    await press('Refresh from GitHub')
+    await press(action)
     await page.waitForFunction(() => typeof window.release === 'function')
     return () => page.evaluate(() => window.release())
   }
@@ -539,6 +539,109 @@ test('local GitHub tracking in an offline browser', async (t) => {
       'githubDetail',
     ])
   })
+
+  await t.test('reopening a tab-only watch keeps the saved roster intact at the limit', async (t) => {
+    const context = await browser.newContext({ offline: true })
+    const first = await fixture(t, context)
+    const key = 'relay:github-watch:v1:first:' + repo
+    await first.page.evaluate((key) => {
+      const seeds = Array.from({ length: 11 }, (_, i) => ({
+        number: i + 1,
+        kind: 'issue',
+        worker: 'one',
+        baseline: { state: 'OPEN' },
+      }))
+      localStorage.setItem(key, JSON.stringify(seeds))
+    }, key)
+    await first.reopen()
+    const second = await fixture(t, context)
+    await first.press(/Private pull request/)
+    await first.page.evaluate(() => {
+      Storage.prototype.setItem = () => {
+        throw new DOMException('Storage full', 'QuotaExceededError')
+      }
+    })
+    await first.press('Track locally')
+    await first.page.getByText(/Browser storage is unavailable/).waitFor()
+    await first.press('Close GitHub')
+    await first.button('Close GitHub').waitFor({ state: 'hidden' })
+
+    await second.press(/Private issue title/)
+    await second.press('Track locally')
+    await second.button('Stop tracking').waitFor()
+    const saved = await second.storage()
+    await first.render()
+    await first.press(/^Tracked/)
+    await first.page.getByText(/discard tab-only changes for #42/).waitFor()
+    assert.deepEqual(await first.storage(), saved)
+    await first.press('Use saved tracking')
+    await first.button('Stop tracking #18').waitFor()
+    assert.equal(await first.button('Stop tracking #42').count(), 0)
+    assert.equal(await first.button(/Stop tracking #/).count(), 12)
+    assert.deepEqual(await first.storage(), saved)
+  })
+
+  await t.test(
+    'a tab-only follow-up cannot draft or mark an older head after storage recovers',
+    async (t) => {
+      const context = await browser.newContext({ offline: true })
+      const first = await fixture(t, context)
+      await first.press(/Private pull request/)
+      await first.press('Track locally')
+      await first.mark.waitFor()
+      const second = await fixture(t, context)
+      await second.press(/^Tracked/)
+
+      // Only the write for failing head B hits quota. Its confirmation is still in flight
+      // when the other tab refreshes and reviews passing head C.
+      await first.page.evaluate(() => {
+        const write = Storage.prototype.setItem
+        Storage.prototype.setItem = () => {
+          Storage.prototype.setItem = write
+          throw new DOMException('Storage full', 'QuotaExceededError')
+        }
+      })
+      first.source.items = [issue, { ...pr, oid: 'b'.repeat(40), checksState: 'FAILURE' }]
+      await first.press('Refresh from GitHub')
+      await first.page.getByText(/Browser storage is unavailable/).waitFor()
+      await first.press('Review follow-up')
+      const release = await first.delayedRefresh('Refresh & draft')
+
+      const latest = 'c'.repeat(40)
+      second.source.items = [issue, { ...pr, oid: latest }]
+      await second.press('Refresh tracked')
+      await second.press(/Private pull request #42.*Head.*cccccccc/)
+      await second.mark.click()
+      await second.personal.getByText(/Marked reviewed/).waitFor()
+      const heads = () =>
+        second.page.evaluate((key) => {
+          const [watch] = JSON.parse(localStorage.getItem(key))
+          return { observed: (watch.current ?? watch.baseline).oid, reviewed: watch.reviewed?.oid }
+        }, 'relay:github-watch:v1:first:' + repo)
+      assert.deepEqual(await heads(), { observed: latest, reviewed: latest })
+
+      await release()
+      await first.page.getByRole('button', { name: 'Refresh from GitHub', disabled: false }).waitFor()
+      if ((await first.mark.isVisible()) && (await first.mark.isEnabled())) await first.mark.click()
+      const drafts = await first.page.evaluate(() => window.drafts.length)
+      assert.deepEqual({ drafts, ...(await heads()) }, { drafts: 0, observed: latest, reviewed: latest })
+
+      const reads = first.calls.length
+      await first.page.getByText(/discard tab-only changes for #42/).waitFor()
+      await first.press('Use saved tracking')
+      await first.page.getByText('Refresh this item').waitFor()
+      assert.equal(first.calls.length, reads)
+      assert.equal(await first.button('Draft task').count(), 0)
+      first.source.items = second.source.items
+      await first.press('Refresh from GitHub')
+      await first.personal
+        .getByText(/cccccccc/)
+        .first()
+        .waitFor()
+      assert.equal(first.calls.length, reads + 1)
+      assert.deepEqual(await heads(), { observed: latest, reviewed: latest })
+    },
+  )
 
   await t.test(
     'stale tabs cannot mix revisions in drafts or reverse another tab’s acknowledgement',

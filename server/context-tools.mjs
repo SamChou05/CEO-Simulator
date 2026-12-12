@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { rememberDelegates } from './delegation-target.mjs'
+import { rememberDelegationScope } from './delegation-deps.mjs'
 import { assignmentVersion } from './assignment-version.mjs'
 import { toolResult } from './codex.mjs'
 import { addChat } from './conversation.mjs'
@@ -70,7 +70,7 @@ export function requestContext(c, p, w, q, request) {
   try {
     c.client.answer(request, response)
     // An unsent response cannot qualify a replacement for delegation.
-    if (q.tool === 'relay_team' && response.success) rememberDelegates(p, w.run)
+    if (q.tool === 'relay_team' && response.success) rememberDelegationScope(p, w.run)
   } catch (error) {
     // A closed transport after a successful write cannot undo the receipt.
     if (c.client.online && error.message !== 'Codex is offline') throw error

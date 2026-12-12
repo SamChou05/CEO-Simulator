@@ -6,6 +6,8 @@ import { delegatedWait } from '../attention/delegatedWait.mjs'
 import { pausedRecipient } from '../attention/pausedRecipient.mjs'
 import { missionStalls } from './ProgressStalls.mjs'
 import ProgressBlockers from './ProgressBlockers'
+import ProgressCompare from './ProgressCompare'
+import { missionChoices } from './missionChoices'
 import { Flow, ViewPicker, type Stage, type View } from './Flow'
 import { missionTurns } from './missionUsage.mjs'
 import MissionReport from './MissionReport'
@@ -231,18 +233,19 @@ type Props = Pick<DetailProps, 'p' | 'open' | 'snapshot'> & {
 }
 
 export default function Progress({ p, snapshot, open, missions, run, show, plan, reuse, display }: Props) {
-  const mission = run ? missions.find((m) => m.id === run) : missions[0]
+  const choices = missionChoices(missions)
+  const mission = (run ? choices.find((c) => c.mission.id === run) : choices[0])?.mission
   if (!mission)
     return (
       <div className="ms-empty">
         <h3>{run ? 'Mission unavailable' : 'No missions yet'}</h3>
         <p className="ms-muted">
           {run
-            ? 'This mission is missing from the current project snapshot.'
+            ? 'This mission is missing or ambiguous in the current project snapshot.'
             : 'Plan a goal and launch its stages to track them here.'}
         </p>
-        {missions.length ? (
-          <button className="btn" onClick={() => show(missions[0].id)}>
+        {choices.length ? (
+          <button className="btn" onClick={() => show(choices[0].mission.id)}>
             View latest mission
           </button>
         ) : (
@@ -319,9 +322,9 @@ export default function Progress({ p, snapshot, open, missions, run, show, plan,
         <label className="ms-field ms-fill ms-picker">
           Mission
           <select value={mission.id} title={mission.goal} onChange={(e) => show(e.target.value)}>
-            {missions.map((m) => (
+            {choices.map(({ mission: m, name, timestamp }) => (
               <option key={m.id} value={m.id}>
-                {m.goal} · {new Date(m.at).toLocaleString()}
+                {name} · {timestamp}
               </option>
             ))}
           </select>
@@ -349,25 +352,34 @@ export default function Progress({ p, snapshot, open, missions, run, show, plan,
           </div>
         )}
       </div>
-      <div className="ms-body" key={mission.id}>
+      <div className="ms-body" key={JSON.stringify([p.id, mission.id, mission.at])}>
         <section className="ms-workflow" aria-label="Mission progress">
-          <div className="ms-toolbar ms-row ms-wrap">
-            <ViewPicker {...display} />
-            <MissionReport p={p} run={mission.id} offline={offline} />
-            {mission.steps.length > 1 && (
-              <button className="btn" data-reuse-layout onClick={() => reuse(mission.id)}>
-                <CopyPlus size={14} aria-hidden="true" /> Reuse stage layout
-              </button>
-            )}
-          </div>
-          <ProgressBlockers summary={summary} open={open} />
-          <Flow stages={stages} choose={task} view={display.view} />
-          <p className="ms-caption ms-muted">
-            Open a stage for task details, controls and results.
-            {display.view === 'graph' &&
-              stages.some((s) => s.codeDeps?.length) &&
-              ' Dashed arrows require code in the receiving checkout.'}
-          </p>
+          <ProgressCompare
+            p={p}
+            run={mission.id}
+            choices={choices}
+            open={open}
+            tools={
+              <>
+                <ViewPicker {...display} />
+                <MissionReport p={p} run={mission.id} offline={offline} />
+                {mission.steps.length > 1 && (
+                  <button className="btn" data-reuse-layout onClick={() => reuse(mission.id)}>
+                    <CopyPlus size={14} aria-hidden="true" /> Reuse stage layout
+                  </button>
+                )}
+              </>
+            }
+          >
+            <ProgressBlockers summary={summary} open={open} />
+            <Flow stages={stages} choose={task} view={display.view} />
+            <p className="ms-caption ms-muted">
+              Open a stage for task details, controls and results.
+              {display.view === 'graph' &&
+                stages.some((s) => s.codeDeps?.length) &&
+                ' Dashed arrows require code in the receiving checkout.'}
+            </p>
+          </ProgressCompare>
         </section>
         <aside className="ms-side" aria-label="Stage updates">
           <div className="ms-row ms-wrap">

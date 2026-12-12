@@ -268,6 +268,8 @@ test('tracked PR follow-up confirms exactly the reviewed evidence and guards lat
       expectedGitHub: assignmentState(project, github).scope,
       evidenceKind: 'github',
       contextDraft: reference,
+      watchSignals: JSON.parse(JSON.parse(unacknowledged)['relay:github-watch:v1:garden:garden/picker'])[0]
+        .current,
     },
   ])
   const read = { type: 'githubDetail', ...github }
