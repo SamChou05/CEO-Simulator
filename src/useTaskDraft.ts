@@ -17,7 +17,12 @@ type Draft = {
   linked: boolean
   requireCheck: boolean
   checkGeneration: string | null
-  policy: { mode: Delegation['mode']; limit: string }
+  policy: {
+    mode: Delegation['mode']
+    limit: string
+    selected: { id: string; name: string; key?: string }[]
+    copy?: { id: string; version?: string; shortlist: boolean }
+  }
   delegate: boolean
   planOnly: boolean
 }

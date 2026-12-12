@@ -26,6 +26,7 @@ export function assignmentVersion(task) {
     checkGeneration: task.checkGeneration ?? null,
     parent: task.parent ?? null,
     delegation: task.delegation && [task.delegation.mode, task.delegation.limit],
+    delegationRecipients: task.delegation?.recipients,
     delegatedByLead: task.delegatedByLead,
   })
   // Compare immutable strings directly to avoid copying or hashing long

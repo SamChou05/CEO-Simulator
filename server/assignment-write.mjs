@@ -1,3 +1,4 @@
+import { requestDigest } from './request-digest.mjs'
 import { saveDraft } from './runtime-writes.mjs'
 import { setCheckRequirement } from './checks/requirements.mjs'
 import { prunePeerGuards } from './peer-guard.mjs'
@@ -19,6 +20,22 @@ function apply(c, p, a, t, fields) {
     if (issue.task === t.id && issue.kind === 'dependency' && !issue.closed)
       issue.closed = 'Dependencies changed'
   Object.assign(t, fields)
+}
+
+// An older, unbound receipt cannot confirm a reviewed shortlist. Never
+// return another assignment's result for a different selection or mode.
+export function checkShortlistReplay(a, receipt) {
+  if (
+    receipt?.shortlistRequest ||
+    a.delegation?.mode === 'shortlist' ||
+    a.delegation?.recipients !== undefined ||
+    a.expectedDelegates !== undefined
+  ) {
+    if (receipt?.shortlistRequest !== requestDigest(a))
+      throw new Error(
+        'This request key cannot confirm the delegation shortlist. Review the assignment before trying again.',
+      )
+  }
 }
 
 export function writeAssignment(c, p, a, t, fields) {
@@ -56,7 +73,10 @@ export function writeAssignment(c, p, a, t, fields) {
   }
   const event = { id: id(), at: Date.now(), kind: 'task', text, worker: target.worker, ref: t.id }
   const op = 'action:' + a.key.trim()
-  const receipt = { result: t.id }
+  const receipt = {
+    result: t.id,
+    ...(a.delegation?.mode === 'shortlist' && { shortlistRequest: requestDigest(a) }),
+  }
   draft.calls = { ...p.calls, [op]: receipt }
   draft.events = [event, ...p.events].slice(0, 200)
   saveDraft(c, p, draft, [event])

@@ -234,6 +234,9 @@ function taskFields(t) {
     ...(evidence?.kind === 'handoff' ? [handoffSourceTuple(evidence.source)] : []),
     ...(evidence?.kind === 'reply' ? [replySourceTuple(evidence.source)] : []),
     ...(t.handoff ? [resultSourceTuple(t.handoff)] : []),
+    ...(t.delegation?.mode === 'shortlist'
+      ? [[t.delegation.mode, t.delegation.limit, t.delegation.recipients]]
+      : []),
   ]
 }
 

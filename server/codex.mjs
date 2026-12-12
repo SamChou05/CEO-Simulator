@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { EventEmitter } from 'node:events'
+import { codexPages } from './codex-pages.mjs'
 
 const tool = (name, description, fields, required = Object.keys(fields)) => ({
   type: 'function',
@@ -64,7 +65,7 @@ export const tools = [
   }),
   tool(
     'relay_delegate',
-    'Lead only. Queue one scoped task on another Relay thread. Check relay_team first. Existing agents must have receiveDelegation set to true. A new name requires an available worker slot and a role. Returns a task ID. Do not duplicate existing assignments.',
+    'Lead only. Queue one scoped task on another Relay thread. Check relay_team first. Existing agents must have receiveDelegation set to true. On a shortlist choose only agents with canDelegateTo true. A new name requires an available worker slot and a role. Returns a task ID. Do not duplicate existing assignments.',
     {
       to: 'Exact thread name or a unique name for a new worker',
       role: 'Responsibility of a new worker',
@@ -232,18 +233,24 @@ export class Codex extends EventEmitter {
   }
   async history(threadId) {
     const turns = []
-    let cursor
-    do {
-      const page = await this.rpc('thread/turns/list', {
+    const ids = new Set()
+    const pages = codexPages((cursor) =>
+      this.rpc('thread/turns/list', {
         threadId,
         itemsView: 'full',
         sortDirection: 'desc',
         limit: 50,
         cursor,
-      })
-      turns.push(...page.data)
-      cursor = page.nextCursor
-    } while (cursor)
+      }),
+    )
+    for await (const page of pages) {
+      for (const turn of page) {
+        if (turn.id && ids.has(turn.id))
+          throw new Error('Codex returned a duplicate turn. Refresh the conversation and try again.')
+        if (turn.id) ids.add(turn.id)
+        turns.push(turn)
+      }
+    }
     return turns.reverse()
   }
   close() {

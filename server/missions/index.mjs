@@ -35,6 +35,10 @@ function readStep(step, index) {
   const label = 'Step ' + (index + 1)
   check(step && typeof step === 'object' && !Array.isArray(step), label + ' must be an object')
   check(
+    step.delegation === undefined && step.expectedDelegates === undefined,
+    label + ' cannot set automatic delegation. Use a standalone lead assignment.',
+  )
+  check(
     step.handoff === undefined && step.evidence?.kind !== 'result',
     'Share a result from its completed source task.',
   )

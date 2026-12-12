@@ -1,4 +1,4 @@
-import { resumeThread, ThreadActivity } from './thread-activity.mjs'
+import { ThreadActivity } from './thread-activity.mjs'
 import { handleCodexEvent } from './codex-events.mjs'
 import { handleCodexRequest, reviewDenied } from './codex-requests.mjs'
 import { recoverResult, reviewRecovery } from './recovery/reconcile.mjs'
@@ -8,7 +8,7 @@ import { questionSource, sameQuestionSource } from './message-source.mjs'
 import { checkMessageReplay, manualMessage, recordPeer, reservePeerSteer } from './peer-command.mjs'
 import { answerPeerQuestion } from './peer-question.mjs'
 import { saveFinding } from './context-tools.mjs'
-import { forkAtReply } from './fork-point.mjs'
+import { addWorker, bindThread, isolatedWorker, listThreads, syncThread } from './thread-lifecycle.mjs'
 import { QuestionTurns } from './question-turns.mjs'
 import { releaseStoppedQuestion } from './question-reservation.mjs'
 import { directSteer, recoverSteers, replaySteer } from './direct-steer.mjs'
@@ -17,12 +17,11 @@ import { writeContext } from './context-write.mjs'
 import { checkResultUpdate, editFields, newTask } from './assignments.mjs'
 import { pauseQueue } from './queue-pause.mjs'
 import { sendUpdate } from './team-update.mjs'
-import { writeAssignment } from './assignment-write.mjs'
+import { checkShortlistReplay, writeAssignment } from './assignment-write.mjs'
 import { moveQueued } from './queue-order.mjs'
 import {
   checkProfileReplay,
   editWorker,
-  registerWorker,
   saveDefaults,
   saveGoal,
   setArchived,
@@ -45,14 +44,8 @@ import {
 } from './turn-context.mjs'
 import { confirmDecision, decisionWaitReason, proposalReviewReason } from './decision-gates.mjs'
 import { migrateDecisionPrompts } from './project-notes.mjs'
-import {
-  availableSlots,
-  newWorker,
-  pickActive,
-  receivesDelegation,
-  workerFields,
-} from './worker-profiles.mjs'
-import { addChat, addReply, conversation, receiptBatches, reconcileChat } from './conversation.mjs'
+import { availableSlots, newWorker, pickActive, receivesDelegation } from './worker-profiles.mjs'
+import { addChat, addReply } from './conversation.mjs'
 import { answerVersion } from './answer-version.mjs'
 import { resolveGroup, recordAnswer, answerLocally } from './decisions.mjs'
 import { deliveryBatch, includesDelivery, nextDelivery, resumeTask, sent } from './delivery.mjs'
@@ -118,7 +111,7 @@ import {
 } from './usage/index.mjs'
 import { id, makeProject } from './store.mjs'
 import { demo } from './demo.mjs'
-import { createWorktree, verifyCheckout, dispatchBranches } from './git.mjs'
+import { createWorktree } from './git.mjs'
 import {
   attemptOf,
   codeDependencies,
@@ -128,7 +121,7 @@ import {
   targetIssue,
   verifyHandoff,
 } from './handoffs.mjs'
-import { input, options, tools, toolResult } from './codex.mjs'
+import { input, toolResult } from './codex.mjs'
 import { execFileSync } from 'node:child_process'
 import { realpathSync, statSync } from 'node:fs'
 import { basename, resolve } from 'node:path'
@@ -172,7 +165,7 @@ export class Coordinator {
     this.readers.set('reviewRecovery', (p, a) => reviewRecovery(this, p, a))
     this.readers.set('readRecovery', (p, a) => inspectRecovery(this, p, a))
     this.readers.set('history', (p) => this.store.history(p))
-    this.readers.set('listThreads', (p) => this.listThreads(p))
+    this.readers.set('listThreads', (p) => listThreads(this, p))
     this.readers.set('reviewMissionSchedule', (p, a) => reviewMissionSchedule(p, a, this))
     this.readers.set('checkPreview', (p, a) => this.checks.preview(p, a))
     this.changed = changed
@@ -576,53 +569,11 @@ export class Coordinator {
     const settings = resolveTurnSettings(p, w, this.modelCatalog())
     return { cwd: checkout(p, w), ...settings }
   }
-  async bind(p, w) {
-    // A loaded Codex thread can outlive a branch switch or a removed checkout.
-    const branches = dispatchBranches(p.cwd, checkout(p, w))
-    let changed = false
-    for (const location of [p, ...p.workers]) {
-      const branch = branches.get(location.cwd)
-      if (!branch || location.branch === branch) continue
-      location.branch = branch
-      changed = true
-    }
-    if (changed) this.save(p)
-    if (w.codex) {
-      check(
-        !this.projects.some((row) => row.workers.some((other) => other !== w && other.codex === w.codex)),
-        'This Codex thread belongs to multiple agents. Choose a different thread before retrying.',
-      )
-      if (this.loaded.has(w.codex)) return this.threadActivity.check(w.codex)
-    }
-    const prior = this.threadActivity.marker(w.codex)
-    const { cwd, model } = this.config(p, w)
-    const config = { ...options(cwd), model }
-    const connection = this.connection
-    const response = w.codex
-      ? await resumeThread(this.client, w.codex, config)
-      : await this.client.rpc('thread/start', { ...config, dynamicTools: tools })
-    check(connection === this.connection, 'The Codex connection changed while opening this thread.')
-    const { thread } = response
-    check(
-      thread?.id && (!w.codex || thread.id === w.codex),
-      'Codex returned a different thread while reconnecting.',
-    )
-    if (!w.codex) check(!this.find(thread.id).w, 'Codex did not return a distinct thread.')
-    this.threadActivity.confirm(thread, prior)
-    this.planning.capture(thread.id, response)
-    if (!w.codex) w.managedDelegation = true
-    w.codex = thread.id
-    this.loaded.add(w.codex)
-    this.save(p)
+  bind(p, w) {
+    return bindThread(this, p, w)
   }
-  async sync(p, w) {
-    const turns = await this.client.history(w.codex)
-    if (this.loaded.has(w.codex) && !w.run?.turn) this.threadActivity.history(w.codex, turns)
-    const messages = conversation(turns, receiptBatches(p, w))
-    if (messages.length && !w.run) {
-      w.chat = reconcileChat(p, w, messages)
-      this.save(p)
-    }
+  sync(p, w) {
+    return syncThread(this, p, w)
   }
   pumpAll(includeDemo = true) {
     if (this.capacity.settings.limit) this.capacity.pump(this)
@@ -891,16 +842,18 @@ export class Coordinator {
     check(!w.run?.stop, 'This turn is stopping.')
     const planning = w.run?.planning
     check(!planning || tool === 'relay_team', 'Only relay_team is available while drafting a mission.')
-    if (tool === 'relay_team')
+    if (tool === 'relay_team') {
+      const scope = delegationState(p, w, w.run?.task && task(p, w.run.task), () => this.slots(p))
       return {
-        team: team(p, planning),
-        ...delegationState(p, w, w.run?.task && task(p, w.run.task), () => this.slots(p)),
+        team: team(p, planning, scope),
+        ...scope,
         brief: brief(p),
         findings: p.notes
           .filter((n) => !n.withdrawn)
           .slice(0, 10)
           .map(({ history, ...current }) => current),
       }
+    }
     if (tool === 'relay_note') return saveFinding(this, p, w, a, ticket)
     if (tool === 'relay_decide') {
       this.ask(
@@ -953,7 +906,7 @@ export class Coordinator {
           parent.worker === w.id && parent.status === 'working' && !parent.planOnly,
           'Choose an active lead assignment',
         )
-        checkDelegation(p, parent, !targets.length)
+        checkDelegation(p, parent, targets[0])
       }
       authorize()
       const goal = required(a.goal, 'Goal')
@@ -1010,7 +963,7 @@ export class Coordinator {
         check(p.workers.filter((x) => !x.archived).length < p.workerLimit, 'No worker slot remains.')
         return delegate(newWorker(p, fields, this.modelCatalog(), worktree), true)
       }
-      return p.isolated && !p.demo ? this.isolatedWorker(p, fields, register) : register()
+      return p.isolated && !p.demo ? isolatedWorker(this, p, fields, register) : register()
     }
     throw new Error('Unsupported Relay tool')
   }
@@ -1339,117 +1292,6 @@ export class Coordinator {
     }
     if (!batch) this.pump(p)
   }
-  async isolatedWorker(p, a, register) {
-    const fields = workerFields(p, a, this.modelCatalog())
-    const pending = this.preparing.get(p) || new Set()
-    this.preparing.set(p, pending)
-    const name = fields.name.toLowerCase()
-    check(!pending.has(name), 'This worktree is already being prepared')
-    pending.add(name)
-    try {
-      const worktree = await this.prepareWorktree(p.cwd, fields.name, this.worktreeRoot)
-      // Recheck before registering or logging a worker. Keep registration and
-      // delegation synchronous so another turn cannot intervene.
-      try {
-        return register ? register(worktree) : registerWorker(this, p, a, worktree, true)
-      } catch (error) {
-        if (p.workers.some((w) => w.cwd === worktree.cwd)) throw error
-        // Git already created the checkout. Keep its location in project
-        // activity only, with no task or thread link and no tool disclosure.
-        this.activity(
-          p,
-          null,
-          'warning',
-          'Isolated worktree left unassigned on branch ' + worktree.branch,
-          undefined,
-          worktree.cwd,
-        )
-        throw error
-      }
-    } finally {
-      pending.delete(name)
-      if (!pending.size) this.preparing.delete(p)
-    }
-  }
-  async worker(p, a) {
-    const fields = workerFields(p, a, this.modelCatalog())
-    check(!this.preparing.get(p)?.has(fields.name.toLowerCase()), 'This worktree is already being prepared')
-    check(!a.fork || !a.importId, 'Choose either fork or import')
-    if (a.forkPoint !== undefined) return forkAtReply(this, p, a, fields)
-    if (!a.fork && !a.importId && !p.demo && (a.isolated ?? p.isolated))
-      return (await this.isolatedWorker(p, a)).id
-    let extra = {}
-    if (a.fork) {
-      const src = owner(p, a.fork)
-      check(!src.archived, 'Restore the source thread first')
-      extra = { chat: structuredClone(src.chat), imported: src.imported, cwd: src.cwd, branch: src.branch }
-      if (src.cwd) await verifyCheckout(src.cwd)
-      if (src.codex) {
-        const connection = this.connection
-        const response = await this.client.rpc('thread/fork', {
-          threadId: src.codex,
-          ...options(checkout(p, src)),
-          model: this.config(p, fields).model,
-          excludeTurns: true,
-          deferGoalContinuation: true,
-        })
-        check(connection === this.connection, 'The Codex connection changed while forking this thread.')
-        const { thread } = response
-        check(thread?.id && !this.find(thread.id).w, 'Codex did not return a distinct thread.')
-        this.threadActivity.confirm(thread)
-        this.planning.capture(thread.id, response)
-        extra.codex = thread.id
-        if (src.managedDelegation) extra.managedDelegation = true
-        await this.client.rpc('thread/name/set', { threadId: thread.id, name: a.name })
-        check(connection === this.connection, 'The Codex connection changed while forking this thread.')
-      }
-    }
-    if (a.importId) {
-      check(!p.demo, 'Open a local repository to import threads')
-      check(!this.find(a.importId).w, 'This Codex thread has already been added')
-      const prior = this.threadActivity.marker(a.importId)
-      const { thread } = await this.client.rpc('thread/read', { threadId: a.importId, includeTurns: false })
-      check(
-        thread.id === a.importId && realpathSync(thread.cwd) === p.cwd,
-        'Thread is outside the current project',
-      )
-      this.threadActivity.confirm(thread, prior)
-      const turns = await this.client.history(thread.id)
-      // A notLoaded thread may have stale crash history. The next bind must
-      // still acquire the writer lock and check the actual resumed status.
-      if (thread.status?.type !== 'notLoaded') this.threadActivity.history(thread.id, turns)
-      extra = { codex: thread.id, imported: true, chat: conversation(turns) }
-    }
-    if (extra.codex) {
-      // Another import may have claimed the thread while awaiting history or naming a fork.
-      check(!this.find(extra.codex).w, 'This Codex thread has already been added')
-      this.threadActivity.check(extra.codex)
-    }
-    const worker = registerWorker(this, p, a, extra)
-    if (a.fork && extra.codex) this.loaded.add(extra.codex)
-    return worker.id
-  }
-  async listThreads(p) {
-    if (p.demo) return []
-    let cursor
-    const choices = []
-    do {
-      const page = await this.client.rpc('thread/list', {
-        cwd: p.cwd,
-        limit: 100,
-        cursor,
-        sourceKinds: ['cli', 'vscode', 'appServer', 'exec'],
-        sortKey: 'updated_at',
-        useStateDbOnly: true,
-      })
-      for (const row of page.data) {
-        if (row.cwd === p.cwd && !this.find(row.id).w)
-          choices.push({ id: row.id, name: row.name || '', preview: row.preview || '' })
-      }
-      cursor = page.nextCursor
-    } while (cursor)
-    return choices
-  }
   closeTaskIssues(p, t, why) {
     const retired = new Set()
     for (const m of p.messages) {
@@ -1502,13 +1344,7 @@ export class Coordinator {
     if (next && t.evidence?.kind === 'reply') check(next.id === a.worker, 'Choose an active recipient by ID.')
     checkAssignmentVersion(t, a)
     checkResultUpdate(t, next, a)
-    if (a.type === 'reassign') {
-      check(
-        a.delegation === undefined,
-        'Reassignment preserves delegation settings. Edit the assignment separately.',
-      )
-      verifyFinding(p, t.evidence, next, a.worker)
-    }
+    if (a.type === 'reassign') verifyFinding(p, t.evidence, next, a.worker)
     check(!terminal(t), 'This assignment has already ended.')
     check(!t.proposal, 'Open the proposal to launch or decline this mission.')
     check(
@@ -1589,7 +1425,7 @@ export class Coordinator {
       case 'limits':
         return saveDefaults(this, p, a)
       case 'worker':
-        return this.worker(p, a)
+        return addWorker(this, p, a)
       case 'workerGoal':
         return saveGoal(this, p, a)
       case 'editWorker':
@@ -1753,6 +1589,13 @@ export class Coordinator {
   }
   async action(a) {
     const key = required(a.key, 'Request key')
+    if (a.type !== 'task' && a.type !== 'editTask')
+      check(
+        a.delegation === undefined && a.expectedDelegates === undefined,
+        a.type === 'reassign'
+          ? 'Reassignment preserves delegation settings. Edit the assignment separately.'
+          : 'Set automatic delegation when creating or editing a lead assignment.',
+      )
     if (a.type === 'workspaceCapacity') return this.capacity.set(this, key, a)
     if (a.type === 'sendResult') return sendResult(this, a)
     if (a.type === 'open') {
@@ -1812,6 +1655,7 @@ export class Coordinator {
       return scheduleAction(p, a, this, op)
     }
     if (!sync && p.calls[op]) {
+      checkShortlistReplay(a, p.calls[op])
       checkProfileReplay(a, p.calls[op])
       checkMessageReplay(a, p.calls[op])
       check(!p.calls[op].updateRequest, 'This request key already belongs to a team update.')
@@ -1831,6 +1675,7 @@ export class Coordinator {
     const flight = JSON.stringify(sync ? [p.id, 'sync', a.id, key] : [p.id, key])
     if (this.inflight.has(flight)) {
       const run = this.inflight.get(flight)
+      checkShortlistReplay(a)
       checkProfileReplay(a, undefined, run)
       return run
     }

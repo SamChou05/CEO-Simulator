@@ -2,17 +2,28 @@ import type { Attempt, Project } from '../types'
 
 export type Totals = { runs: number; tokens?: number | null; partial: boolean }
 type Source = { kind: 'task' | 'message'; id: string; title: string; at: number }
+export type Selection = { model?: string; effort?: string }
+export type RunFilter = Selection & { days: 0 | 1 | 7; order: 'tokens' | 'newest' }
+export type ModelRun = {
+  source: Source
+  number: number
+  attempt: Attempt
+  model: string
+  effort: string
+}
 type Effort = Totals & { name: string; latest: Source }
 export type Model = Totals & { name: string; efforts: Map<string, Effort> }
 
 const text = (value?: string) => (typeof value === 'string' ? value.trim() : '')
 const totals = (): Totals => ({ runs: 0, partial: false })
+const tokens = (n?: number) => (n != null && Number.isSafeInteger(n) && n >= 0 ? n : undefined)
+export const validStart = (at: number) => Number.isSafeInteger(at) && at >= 0 && at <= 8_640_000_000_000_000
 
 function add(row: Totals, attempt: Attempt) {
   row.runs++
   const meter = attempt.meter
-  const n = meter?.tokens
-  if (n == null || !Number.isSafeInteger(n) || n < 0) {
+  const n = tokens(meter?.tokens)
+  if (n == null) {
     row.partial = true
     return
   }
@@ -26,8 +37,9 @@ function add(row: Totals, attempt: Attempt) {
 
 // Task and message histories own attempts. Delivery IDs, deferred messages and
 // live worker settings can point back to the same run and are never additional runs.
-export function modelHistory({ tasks, messages }: Pick<Project, 'tasks' | 'messages'>) {
+export function modelHistory({ tasks, messages }: Pick<Project, 'tasks' | 'messages'>, includeRuns = false) {
   const models = new Map<string, Model>()
+  const runs: ModelRun[] = []
   const ids = new Map<string, number>()
   const sources = [
     ['task', tasks],
@@ -48,7 +60,9 @@ export function modelHistory({ tasks, messages }: Pick<Project, 'tasks' | 'messa
     const owners = new Map<string, number>()
     for (const row of records) owners.set(row.id, (owners.get(row.id) ?? 0) + 1)
     for (const row of records) {
+      let number = 0
       for (const a of row.attempts ?? []) {
+        number++
         // Settings can be captured before a dispatch fails. A confirmed turn
         // distinguishes these records from attempts that may never have started.
         if (!text(a.turn)) {
@@ -84,12 +98,39 @@ export function modelHistory({ tasks, messages }: Pick<Project, 'tasks' | 'messa
           effort = { ...totals(), name: level || (a.settings ? 'Unspecified' : 'Unknown'), latest }
           model.efforts.set(level, effort)
         }
-        if (latest.at > effort.latest.at) effort.latest = latest
+        if (validStart(latest.at) && (!validStart(effort.latest.at) || latest.at > effort.latest.at))
+          effort.latest = latest
+        if (includeRuns) runs.push({ source: latest, number, attempt: a, model: key, effort: level })
         add(model, a)
         add(effort, a)
       }
     }
   }
   const rows = [...models].sort(([, a], [, b]) => b.runs - a.runs || a.name.localeCompare(b.name))
-  return { confirmed, named, unconfirmed, ambiguous, rows }
+  return { confirmed, named, unconfirmed, ambiguous, rows, runs }
+}
+
+// Filter by the start of the run. Its readings cover the entire recorded
+// attempt, so a window must never prorate its tokens or elapsed time.
+export function selectRuns(runs: ModelRun[], filter: RunFilter, now: number) {
+  const span = filter.days * 86_400_000
+  let wakeAt = Infinity
+  const matches = runs.filter(({ model, effort, source: { at } }) => {
+    if (filter.model !== undefined && filter.model !== model) return false
+    if (filter.effort !== undefined && filter.effort !== effort) return false
+    if (!span) return true
+    if (!validStart(at) || at < now - span) return false
+    wakeAt = Math.min(wakeAt, at > now ? at : at + span + 1)
+    return at <= now
+  })
+  matches.sort((a, b) => {
+    if (filter.order === 'tokens') {
+      const delta = (tokens(b.attempt.meter?.tokens) ?? -1) - (tokens(a.attempt.meter?.tokens) ?? -1)
+      if (delta) return delta
+    }
+    const left = validStart(a.source.at) ? a.source.at : -1
+    const right = validStart(b.source.at) ? b.source.at : -1
+    return right - left || a.attempt.id.localeCompare(b.attempt.id)
+  })
+  return { matches, wakeAt }
 }
