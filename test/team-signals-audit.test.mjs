@@ -62,3 +62,16 @@ test('truncated means a qualifying gate was omitted', () => {
   p.tasks.push(consumer('other'))
   assert.equal(teamSignals(p).truncated, true)
 })
+
+test('long exact IDs survive intact inside a 16 KiB coordination budget', () => {
+  const p = fixture()
+  const deps = Array.from({ length: 8 }, (_, i) => String(i) + '測'.repeat(264))
+  const invalid = 'bad\nkey'
+  for (const id of [...deps, invalid]) p.tasks.push({ id, worker: 'QA-id', status: 'queued', deps: [] })
+  for (let i = 0; i < 32; i++) p.tasks.push({ ...consumer('review-' + i), deps: [invalid, ...deps] })
+  const result = teamSignals(p)
+  assert.ok(result.truncated)
+  assert.ok(result.gates.length > 0)
+  assert.ok(Buffer.byteLength(JSON.stringify(result)) <= 16384)
+  for (const row of result.gates) assert.deepEqual(row.pendingResults, deps)
+})

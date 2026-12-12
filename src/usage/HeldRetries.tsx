@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import type { DetailProps, Message } from '../types'
 import { unique } from '../records'
 import { useIntentKey } from '../useIntentKey'
@@ -21,7 +21,42 @@ function Retry({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const intent = useIntentKey()
+  const row = useRef<HTMLDivElement>(null)
+  const toggle = useRef<HTMLButtonElement>(null)
+  const submit = useRef<HTMLButtonElement>(null)
+  const returning = useRef(false)
+  useLayoutEffect(() => {
+    if (!confirm && returning.current) toggle.current?.focus()
+    returning.current = false
+    if (error && document.activeElement === row.current) submit.current?.focus()
+  }, [confirm, error])
+
+  // A new Resume replaces this exact row. Restore a local reading position
+  // only if its focused element disappeared and nothing else took focus.
+  useLayoutEffect(() => {
+    const item = row.current!
+    return () => {
+      const usage = item.closest('.usage')
+      if (!usage || !item.contains(document.activeElement)) return
+      const index = Array.from(usage.querySelectorAll('.usage-retry')).indexOf(item)
+      queueMicrotask(() => {
+        if (!usage.isConnected || document.activeElement !== document.body) return
+        const rows = Array.from(usage.querySelectorAll<HTMLElement>('.usage-retry'))
+        const nearest =
+          rows.find((r) => r.dataset.retry === item.dataset.retry) ?? rows[Math.min(index, rows.length - 1)]
+        const next =
+          nearest?.querySelector<HTMLElement>('.usage-retry-source') ??
+          usage.querySelector<HTMLElement>(
+            '.usage-hold .budget-progress-source button, .usage-switch [aria-pressed="true"]',
+          )
+        next?.focus()
+      })
+    }
+  }, [])
+
   async function dismiss() {
+    // Keep a stable focus target while both actions are disabled.
+    if (row.current?.contains(document.activeElement)) row.current.focus({ preventScroll: true })
     setBusy(true)
     setError('')
     const data = { id: message.id, expectedIssue: issue }
@@ -34,7 +69,14 @@ function Retry({
     }
   }
   return (
-    <div className="usage-retry">
+    <div
+      ref={row}
+      className="usage-retry"
+      data-retry={message.id}
+      tabIndex={busy ? 0 : -1}
+      role="group"
+      aria-label={'Retry pending for ' + recipient}
+    >
       <p>
         Retry pending for <strong>{recipient}</strong>
       </p>
@@ -59,6 +101,7 @@ function Retry({
               autoFocus
               disabled={busy}
               onClick={() => {
+                returning.current = true
                 setConfirm(false)
                 setError('')
               }}
@@ -69,6 +112,7 @@ function Retry({
               className="btn"
               type="button"
               disabled={busy}
+              ref={submit}
               onClick={dismiss}
               onKeyDown={(e) => {
                 if (e.repeat) e.preventDefault()
@@ -79,7 +123,7 @@ function Retry({
           </div>
         </>
       ) : (
-        <button type="button" key="open" className="btn" onClick={() => setConfirm(true)}>
+        <button ref={toggle} type="button" key="open" className="btn" onClick={() => setConfirm(true)}>
           Dismiss retry
         </button>
       )}

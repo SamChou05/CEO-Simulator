@@ -39,6 +39,7 @@ import { MissionFilter } from './missions/MissionFilter'
 import { missionScope } from './missions/scope'
 import { Office } from './Office'
 import { nextDecision, rankedDecisions } from './attention/decisions.mjs'
+import { useFeedPrivacy } from './work/useFeedPrivacy'
 import { Feed, Work, titles } from './Work'
 import type { Page, Go, Nav } from './Work'
 const Details = lazy(() => import('./Details').then((module) => ({ default: module.Details })))
@@ -196,6 +197,7 @@ function Repo({
 }
 function App() {
   const ui = useSettings()
+  const privacy = useFeedPrivacy()
   const { prefs, update: setPrefs } = ui
   const [requested, setRequested] = useState<ViewFilters & { page: Page }>()
   const [desk, setDesk] = useState<{ project: string; worker: string }>()
@@ -1090,10 +1092,10 @@ function App() {
               <button className="icon-btn" aria-label="Close activity" onClick={() => setFeed(false)}>
                 <X size={18} />
               </button>
-              <Feed p={p} go={go} nav={nav} />
+              <Feed p={p} go={go} nav={nav} privacy={privacy} />
             </div>
           ) : (
-            local && feed && !focusMode && !docked && <Feed p={p} go={go} nav={nav} />
+            local && feed && !focusMode && !docked && <Feed p={p} go={go} nav={nav} privacy={privacy} />
           )}
         </div>
       </main>
