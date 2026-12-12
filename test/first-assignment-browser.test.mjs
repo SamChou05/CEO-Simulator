@@ -78,6 +78,13 @@ test(
         if (!mobile) assert.ok(await assignment.evaluate((el) => el === document.activeElement))
         assert.ok(await queue.isDisabled())
         await assignment.pressSequentially(goal)
+        const outcome = 'Identify risky areas and recommend integration tests.'
+        if (!mobile) {
+          await button('Add expected result').click()
+          const field = page.getByRole('textbox', { name: 'Expected result', exact: true })
+          assert.ok(await field.evaluate((el) => el === document.activeElement))
+          await field.fill(outcome)
+        }
         // Submit from List by touch and from Office with the keyboard.
         for (const view of mobile ? ['Office', 'List'] : ['List', 'Office']) {
           await activate(button(view))
@@ -115,6 +122,8 @@ test(
           assert.equal(task.id, result.task)
           assert.equal(task.worker, worker.id)
           assert.equal(task.title, goal)
+          assert.equal(task.review, false)
+          if (!mobile) assert.equal(task.expected, outcome)
           assert.equal(task.status, 'queued')
           assert.ok(!worker.run)
         }

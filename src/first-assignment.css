@@ -2,7 +2,7 @@
 .first-office {
   position: absolute;
   inset: 0 0 64px;
-  padding: 70px 14px 16px;
+  padding: clamp(12px, calc(100dvh - 730px), 70px) 14px 16px;
   display: flex;
   overflow: auto;
   user-select: text;
@@ -63,6 +63,7 @@
   padding: 2px 10px 10px 14px;
 }
 .first-composer {
+  container-type: inline-size;
   border-radius: 13px;
   border: 1px solid var(--control);
   background: var(--surface);
@@ -101,7 +102,7 @@
   min-width: 0;
   color: var(--ink);
 }
-@media (max-width: 600px), (max-height: 580px) {
+@media (max-width: 600px), (max-height: 730px) {
   .first-office {
     padding: 12px;
     inset-block-end: 55px;
@@ -119,5 +120,119 @@
   }
   .first-composer textarea {
     font-size: 16px;
+  }
+}
+.first-heading {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.first-review {
+  min-height: 36px;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--ink);
+  cursor: pointer;
+}
+.first-review input {
+  margin: 0;
+  accent-color: var(--accent);
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+.first-composer textarea.first-expected {
+  border-radius: 0;
+  min-height: 53px;
+  padding-block: 4px;
+}
+.first-assignment .first-review-hint {
+  margin-block-start: -6px;
+  font-size: 12px;
+}
+
+.first-criteria {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+  min-width: 0;
+}
+.first-composer .first-criteria {
+  border-top: 1px solid var(--line);
+  padding-top: 9px;
+}
+.first-composer .first-criteria span {
+  margin-inline: 14px;
+  font-weight: 550;
+}
+.first-composer .first-criteria textarea {
+  font-size: max(14px, 1rem);
+  color: var(--ink);
+}
+.first-show-criteria {
+  margin-right: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 36px;
+  color: var(--muted);
+}
+.first-show-criteria:hover {
+  color: var(--accent);
+}
+.first-recovery .first-criteria {
+  flex: 1 1 200px;
+}
+.first-recovery .first-criteria textarea {
+  width: 100%;
+  display: block;
+}
+@container (max-width:410px) {
+  .first-composer > div {
+    gap: 5px;
+    padding-inline: 8px;
+  }
+  .first-show-criteria {
+    min-width: 32px;
+  }
+  .first-show-criteria span {
+    display: none;
+  }
+  .first-composer .btn.primary {
+    padding: 0 8px;
+  }
+}
+@container (max-width:272px) {
+  .first-composer > div {
+    flex-wrap: wrap;
+  }
+  .first-composer .btn.primary {
+    flex: 1;
+  }
+  .first-show-criteria span {
+    display: inline;
+  }
+}
+@media (max-height: 680px) {
+  .first-composer > textarea {
+    height: 82px;
+    padding-block: 8px;
+  }
+  .first-office .first-assignment {
+    gap: 10px;
+    padding: 12px;
+  }
+  .work .first-assignment {
+    margin-top: 12px;
+  }
+}
+@media (pointer: coarse) {
+  .first-composer .first-criteria textarea {
+    font-size: 16px;
+  }
+  .first-show-criteria {
+    min-width: 38px;
+    min-height: 42px;
   }
 }
