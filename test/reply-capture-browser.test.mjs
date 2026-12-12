@@ -95,12 +95,18 @@ test('a thread captures exactly one completed agent reply as a task reference', 
   const bundle = (ext) => outputFiles.find((file) => file.path.endsWith(ext)).text
 
   async function thread(t, chat, worker = {}, tasks = []) {
-    const page = await browser.newPage({ offline: true, viewport: { width: 375, height: 760 } })
+    const page = await browser.newPage({
+      offline: true,
+      hasTouch: true,
+      isMobile: true,
+      viewport: { width: 375, height: 760 },
+    })
     const errors = []
     page.on('pageerror', (error) => errors.push(error.message))
     page.setDefaultTimeout(4000)
     const origin = 'https://relay.invalid/'
-    const body = '<!doctype html><div class="shade drawer panel-thread"><div class="modal"></div></div>'
+    const body = `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
+      <div class="shade drawer panel-thread"><div class="modal"></div></div>`
     await page.route('**/*', (route) =>
       route.request().url() === origin ? route.fulfill({ contentType: 'text/html', body }) : route.abort(),
     )
@@ -144,6 +150,7 @@ test('a thread captures exactly one completed agent reply as a task reference', 
       { ...reply('live', 'Still streaming'), completedReply: false },
       reply('blank', '   '),
       reply('proposal', 'Plan data'),
+      { ...reply('historical', 'Past plan'), planningReply: true },
       reply('draft', 'In progress'),
       reply('source', raw),
     ]
@@ -180,8 +187,49 @@ test('a thread captures exactly one completed agent reply as a task reference', 
     const { page, capture, opened } = await thread(t, [reply('source', plain)])
     const slice = '  this 🦉 '
     await select(page, slice)
-    await capture.click()
+    await capture.tap()
     await opened(expected('source', plain, slice))
+  })
+
+  await t.test('hides unmarked JSON only during the source worker’s failed plan', async (t) => {
+    const body = '  {"goal":"Plan","steps":[]}'
+    const attempt = { id: 'failed', worker: 'ari', startedAt: 1, endedAt: 1 }
+    const tasks = [{ id: 'task', planOnly: true, attempts: [attempt] }]
+    const rows = [reply('plan', body), reply('regular', body)]
+    const { capture, opened } = await thread(t, rows, {}, tasks)
+    assert.equal(await capture.count(), 1)
+    await capture.click()
+    await opened(expected('regular', body))
+  })
+
+  await t.test('a second rendered match or the wrong item never substitutes another excerpt', async (t) => {
+    const text = '&#80;atch\n\nPatch'
+    const rows = [reply('one', text), reply('two', 'Patch')]
+    const { page, capture, picker, show } = await thread(t, rows)
+    await select(page, 'Patch')
+    await capture.first().tap()
+    await picker.waitFor()
+    assert.equal(await picker.inputValue(), text)
+    await picker.press('Escape')
+    await picker.waitFor({ state: 'detached' })
+
+    await select(page, 'Patch')
+    await capture.last().click()
+    await picker.waitFor()
+    assert.equal(await picker.inputValue(), 'Patch')
+    await show([...rows, reply('three', 'Later reply')])
+    assert.ok(await picker.isVisible())
+    await show([rows[0], reply('two', 'Now different')])
+    await picker.waitFor({ state: 'detached' })
+
+    // The only literal "Patch" occurs in a hidden link target, not in the
+    // visible paragraph. Its offsets must never become the citation.
+    const hidden = '[hidden]: https://example.invalid/Patch\n\n&#80;atch'
+    await show([reply('hidden', hidden)])
+    await select(page, 'Patch')
+    await capture.click()
+    await picker.waitFor()
+    assert.equal(await picker.inputValue(), hidden)
   })
 
   await t.test('rich, cross-reply and ambiguous selections require the raw picker', async (t) => {

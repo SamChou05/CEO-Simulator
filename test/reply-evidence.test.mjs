@@ -123,6 +123,21 @@ test('only completed agent rows qualify, excluding active and saved planner outp
   }
 })
 
+test('a failed planning attempt excludes its unmarked JSON without hiding unrelated JSON replies', () => {
+  const body = '  {"goal":"Plan","steps":[]}'
+  const { project, worker, row, evidence } = fixture(body, 0, body.length)
+  row.at = 15
+  const attempt = { id: 'attempt', worker: worker.id, startedAt: 10, endedAt: 20 }
+  project.tasks.push({ planOnly: true, attempts: [attempt] })
+  assert.equal(resolveReplySource(project, evidence), undefined)
+  assert.throws(() => verifyReply(project, evidence), /original reply/)
+  attempt.worker = 'someone-else'
+  assert.equal(resolveReplySource(project, evidence), row)
+  attempt.worker = worker.id
+  row.at = 21
+  assert.deepEqual(verifyReply(project, evidence), evidence)
+})
+
 test('UTF-16 boundaries, exact raw text and the full JSON-string digest must agree', () => {
   const body = 'X🚦Y'
   for (const [start, end] of [

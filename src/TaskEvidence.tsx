@@ -138,6 +138,12 @@ export function AttemptHistory({ p, open, attempts }: Props) {
               {a.settings.effort && ' · ' + a.settings.effort + ' reasoning'}
             </span>
           )}
+          {a.goal?.text && (
+            <details>
+              <summary>Worker goal at dispatch · v{a.goal.revision}</summary>
+              <p className="rd-copy">{a.goal.text}</p>
+            </details>
+          )}
           <code>{a.cwd}</code>
           <GitState title="Before" value={a.before} />
           <GitState title="After" value={a.after} />

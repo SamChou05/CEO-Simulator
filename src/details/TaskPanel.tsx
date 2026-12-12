@@ -602,6 +602,16 @@ export function TaskPanel() {
   const cancel = review?.intent === 'cancel' && !changed
 
   const editable = !checking && !active(t) && !done(t)
+  const receipt =
+    t.status === 'completed' &&
+    p.issues.find(
+      (issue) =>
+        issue.task === t.id &&
+        issue.worker === t.worker &&
+        issue.kind === 'review' &&
+        issue.closed === 'Accept result' &&
+        issue.acceptance,
+    )
   const queue = p.tasks.filter((x) => x.worker === t.worker && x.status === 'queued')
   return (
     <>
@@ -760,6 +770,15 @@ export function TaskPanel() {
           <div className="rd-box">
             <span className="rd-name">Result</span>
             <Rich text={t.result} />
+            {receipt && (
+              <button
+                type="button"
+                className="rd-link"
+                onClick={() => open({ kind: 'issue', id: receipt.id })}
+              >
+                View review receipt <ChevronRight size={14} />
+              </button>
+            )}
           </div>
         )}
         <AttemptHistory p={p} open={open} attempts={t.attempts} />

@@ -110,6 +110,33 @@ function splitsPair(text, offset) {
 }
 
 /**
+ * @param {import('../src/types').Project} project
+ * @param {import('../src/types').Worker} worker
+ * @param {import('../src/types').Worker['chat'][number]} reply
+ */
+function planningReply(project, worker, reply) {
+  if (field(reply, 'planningReply') || worker.run?.planningMessage === reply.id) return true
+  const structured = /^\s*\{/.test(reply.text)
+  return project.tasks?.some(({ proposal, worker: owner, planOnly, attempts }) => {
+    if (proposal?.message === reply.id && (proposal.worker ?? owner) === worker.id) return true
+    // As in proposal search, an older failed plan can lack both a row marker
+    // and a saved proposal. Only exclude structured output from its own attempt.
+    return (
+      planOnly &&
+      structured &&
+      attempts?.some(
+        (attempt) =>
+          attempt.worker === worker.id &&
+          attempt.endedAt &&
+          (!proposal?.message || attempt.id !== proposal.attempt) &&
+          reply.at >= attempt.startedAt &&
+          reply.at <= attempt.endedAt,
+      )
+    )
+  })
+}
+
+/**
  * Resolve the exact raw excerpt. Callers must also check the full reply digest
  * before opening the original or attaching a new reference.
  * @param {import('../src/types').Project | undefined | null} project
@@ -137,16 +164,12 @@ export function resolveReplySource(project, value) {
   if (
     reply.role !== 'agent' ||
     reply.completedReply !== true ||
-    field(reply, 'planningReply') ||
-    worker.run?.planningMessage === source.item ||
-    project.tasks?.some(
-      (task) => task.proposal?.message === source.item && (task.proposal.worker ?? task.worker) === worker.id,
-    )
+    typeof reply.text !== 'string' ||
+    planningReply(project, worker, reply)
   )
     return
   const { start, end } = source
   if (
-    typeof reply.text !== 'string' ||
     end > reply.text.length ||
     splitsPair(reply.text, start) ||
     splitsPair(reply.text, end) ||

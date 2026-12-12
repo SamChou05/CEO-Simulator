@@ -11,6 +11,7 @@ import { submit, Rich, Head, Block } from './Panel'
 import { date } from './format'
 import { done, TaskRow, resumeTarget } from './TaskRows'
 import { Proposal } from './Proposal'
+import { ReviewReceipt } from './ReviewReceipt'
 import { inboxAnswerScope, useInboxAnswerDraft } from './useInboxAnswerDraft'
 
 export function IssueDetail({ i }: { i: Issue }) {
@@ -46,6 +47,8 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
     held && new Set(p.messages.filter((m) => held.has(m.id) && m.kind === 'question').map((m) => m.task))
   const t = p.tasks.find((t) => t.id === i.task)
   const agent = byId(p, i.worker)
+  const proposal = i.kind === 'review' && !!(i.proposalId || t?.planOnly || t?.proposal)
+  const receipt = i.kind === 'review' && i.closed === 'Accept result' && !proposal
   const affected = p.tasks.filter((other) => t && other.deps.includes(t.id) && !done(other))
   const permission = i.kind === 'permission',
     overlap = i.kind === 'overlap',
@@ -78,8 +81,12 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
     <>
       <Head
         icon={permission ? <ShieldQuestion size={19} /> : <Inbox size={18} />}
-        title={title}
-        detail={[p.name, p.demo ? 'Demo' : agent?.branch || p.branch, date(i.at)].filter(Boolean).join(' · ')}
+        title={receipt ? 'Review receipt' : title}
+        detail={
+          receipt
+            ? p.name + ' · Requested ' + date(i.at)
+            : [p.name, p.demo ? 'Demo' : agent?.branch || p.branch, date(i.at)].filter(Boolean).join(' · ')
+        }
       />
       <div className="rd-body rd-issue">
         <div className="rd-inline rd-space">
@@ -100,8 +107,14 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
           </div>
         )}
         <h3 className="rd-title">{i.title}</h3>
-        {i.kind === 'review' && byId(p, i.worker) && <Checkout worker={byId(p, i.worker)!} />}
-        {t && <AttemptHistory p={p} open={open} attempts={t.attempts} />}
+        {receipt ? (
+          <ReviewReceipt issue={i} />
+        ) : (
+          <>
+            {i.kind === 'review' && agent && <Checkout worker={agent} />}
+            {t && <AttemptHistory p={p} open={open} attempts={t.attempts} />}
+          </>
+        )}
         {!i.closed &&
           (i.kind === 'failed' || i.kind === 'interrupted' || i.kind === 'delivery') &&
           (t ? (
@@ -146,16 +159,18 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
             )}
           </div>
         )}
-        {i.kind === 'review' && (i.proposalId || t?.planOnly || t?.proposal) ? (
+        {proposal ? (
           t ? (
             <Proposal task={t} issue={i} />
           ) : (
             <p role="status">The planning task is unavailable.</p>
           )
         ) : i.closed ? (
-          <div className="rd-box rd-success">
-            <Block label="Response" text={i.closed} />
-          </div>
+          !receipt && (
+            <div className="rd-box rd-success">
+              <Block label="Response" text={i.closed} />
+            </div>
+          )
         ) : held ? (
           <div className="rd-stack" key={JSON.stringify(i.deliveries)}>
             {questioning && p.tasks.some((t) => questioning.has(t.id) && t.status === 'waiting') && (

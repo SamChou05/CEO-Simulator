@@ -33,10 +33,12 @@ import { Checkout } from './AgentRows'
 import { deliveryLabel } from '../messageDelivery'
 import { markRepliesRead } from '../office/unread'
 import { useChatDraft, useLocalText } from '../localDrafts'
+import { planningReplies } from '../proposalSearch'
 import { blocksWorker, priorityIssue, currentTask, by as byId, label as name } from '../model'
 import type { Worker, Task, Panel, Log } from '../types'
 import { usePanel } from './context'
 import { Rich, Head } from './Panel'
+import { WorkerGoal } from './WorkerGoal'
 import { date, time, kinds } from './format'
 import { active, done, TaskRow, Delegation } from './TaskRows'
 import { NoteEditor } from './NoteEditor'
@@ -209,17 +211,20 @@ export function Thread({ w }: { w: Worker }) {
   const proposals = new Map(
     tasks.flatMap((task) => (task.proposal?.message ? [[task.proposal.message, task] as const] : [])),
   )
+  const isPlanning = planningReplies(p)
   const chatIds = new Set<string>()
   const replies = new Map<string, string>()
+  const canCite = !w.archived && p.workers.filter((worker) => worker.id === w.id).length === 1
   for (const c of w.chat) {
     // A duplicate item ID cannot identify one particular source.
     if (chatIds.has(c.id)) replies.delete(c.id)
     else if (
-      !w.archived &&
+      canCite &&
       c.role === 'agent' &&
       c.completedReply === true &&
+      !('planningReply' in c && c.planningReply) &&
       c.id &&
-      c.id !== w.run?.planningMessage &&
+      !isPlanning(w, c) &&
       !proposals.has(c.id) &&
       c.text.trim()
     )
@@ -420,6 +425,7 @@ export function Thread({ w }: { w: Worker }) {
         }
       />
       <Checkout worker={w} withModel />
+      <WorkerGoal worker={w} />
       <div className="rd-tabs rd-thread-tabs">
         {tabs.map((item) => (
           <button key={item} aria-pressed={tab === item} onClick={() => setTab(item)}>
@@ -485,7 +491,7 @@ export function Thread({ w }: { w: Worker }) {
                 <Avatar skin={w.skin} size={52} />
                 <h3>Ready for an assignment</h3>
                 <p className="rd-muted">
-                  Send {w.name} a goal below, or create a task to specify context and prerequisites.
+                  Give {w.name} an assignment below, or create a task to specify context and prerequisites.
                 </p>
               </div>
             )}
@@ -559,6 +565,7 @@ export function Thread({ w }: { w: Worker }) {
                         className="rd-icon rd-bookmark"
                         title="New task from reply"
                         aria-label="New task from reply"
+                        disabled={reference.item === c.id}
                         onMouseDown={(event) => event.preventDefault()}
                         onClick={(event) => reference.begin(c.id, event.currentTarget)}
                       >

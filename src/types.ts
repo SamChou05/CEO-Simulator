@@ -1,7 +1,9 @@
 export type Status =
   'queued' | 'working' | 'waiting' | 'blocked' | 'completed' | 'interrupted' | 'failed' | 'cancelled' | 'idle'
 export type TurnSettings = { model?: string; effort?: string }
+export type WorkerGoal = import('../server/worker-goals.mjs').WorkerGoal
 export type Worker = {
+  goal?: WorkerGoal
   nextSettings?: TurnSettings
   id: string
   name: string
@@ -18,6 +20,7 @@ export type Worker = {
   managedDelegation?: boolean
   chat: { completedReply?: boolean; role: string; text: string; id: string; at: number }[]
   run?: {
+    goal?: WorkerGoal
     planningMessage?: string
     deliveries?: string[]
     settings?: TurnSettings
@@ -38,6 +41,7 @@ export type Revision = {
 export type GitHubRef = { repo: string; kind: 'issue' | 'pr'; number: number }
 export type DecisionRef = { id: string; revision: number }
 export type Attempt = {
+  goal?: WorkerGoal
   deferred?: string[]
   checkRunId?: string
   deliveries?: string[]
@@ -109,6 +113,17 @@ export type Issue = {
   closed?: string
   result?: string
   reviewChanges?: DecisionRef[]
+  acceptance?: {
+    at: number
+    attempt?: string
+    revision?: string
+    decisions: {
+      id: string
+      pinnedRevision: number
+      currentRevision?: number
+      reason: 'current' | 'revised' | 'withdrawn' | 'missing'
+    }[]
+  }
   recommendation?: string
   questions?: {
     id: string
