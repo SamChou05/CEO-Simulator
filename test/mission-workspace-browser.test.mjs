@@ -181,6 +181,20 @@ test('mission focus across the workspace', async (t) => {
   })
   const output = (ext) => outputFiles.find((f) => f.path.endsWith(ext)).text
 
+  await t.test('the sidebar and keyboard open the focused mission over a newer run', async (t) => {
+    const { page, local } = await workspace(t, browser, output, false)
+    await page.locator('.project-name').filter({ hasText: 'Harbor' }).click()
+    await page.getByRole('heading', { name: 'Harbor', exact: true }).waitFor()
+    await local.selectOption('launch')
+    const selected = page.locator('.ms-goals select')
+    await page.getByTitle('Missions in Harbor').click()
+    assert.equal(await selected.inputValue(), 'launch')
+    await page.keyboard.press('Escape')
+    await selected.waitFor({ state: 'hidden' })
+    await page.keyboard.press('Control+Shift+M')
+    assert.equal(await selected.inputValue(), 'launch')
+  })
+
   await t.test('desktop keeps both projects’ tasks when one QA assignment moves', async (t) => {
     const ui = await workspace(t, browser, output, false)
     const { page, button, records, local } = ui

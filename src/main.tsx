@@ -377,7 +377,18 @@ function App() {
       }
     }
   const act = actionFor(p.id)
+  const scope = local ? missionScope(p, missionIds[p.id]) : undefined
   const go: Go = (panel, project = p) => {
+    if (
+      panel.kind === 'missions' &&
+      !panel.id &&
+      !panel.tab &&
+      !panel.proposal &&
+      !panel.github &&
+      project.id === p.id &&
+      scope
+    )
+      panel = { ...panel, id: scope.mission.id }
     setPanels([frame(panel, project.id)])
     if (project.id !== p.id && local && ['thread', 'brief'].includes(panel.kind)) choose(project.id)
     if (window.innerWidth < 1240) setFeed(false)
@@ -427,7 +438,6 @@ function App() {
     if (window.innerWidth < 1240) setFeed(false)
     if (next === 'office' || next === 'list') localStorage.setItem('relay:view', next)
   }
-  const scope = local ? missionScope(p, missionIds[p.id]) : undefined
   const openSavedView = (view: ViewFilters & { page: Page }) => {
     setSearching(false)
     nav(view.page)
@@ -519,15 +529,6 @@ function App() {
         go({ kind: 'worker' }, contextual)
         break
       case 'missions':
-        go(
-          {
-            kind: 'missions',
-            id: contextual.id === p.id ? scope?.mission.id : undefined,
-            worker: current?.kind === 'thread' ? current.id : undefined,
-          },
-          contextual,
-        )
-        break
       case 'git':
       case 'terminal':
       case 'teams':

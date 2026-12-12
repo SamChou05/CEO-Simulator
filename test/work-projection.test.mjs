@@ -1,0 +1,173 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { build } from 'esbuild'
+
+const { outputFiles } = await build({
+  stdin: {
+    resolveDir: fileURLToPath(new URL('../src/', import.meta.url)),
+    contents: `
+      export { taskRows, messageRows, activityRows } from './work/projection'
+      export { runSelection } from './missions/runSelection'
+    `,
+  },
+  bundle: true,
+  format: 'esm',
+  write: false,
+})
+const { taskRows, messageRows, activityRows, runSelection } = await import(
+  'data:text/javascript,' + encodeURIComponent(outputFiles[0].text)
+)
+
+const all = { query: '', filter: 'All', matchesAgent: () => true }
+const task = (id, at, extra) => ({ id, at, title: id, worker: 'a', status: 'queued', deps: [], ...extra })
+const message = (id, at, extra) => ({ id, at, from: 'a', to: 'b', kind: 'question', state: 'sent', ...extra })
+const project = (id) => ({
+  id,
+  name: id,
+  tasks: [],
+  messages: [],
+  events: [],
+  issues: [],
+  workers: [
+    { id: 'a', name: 'Ada' },
+    { id: 'b', name: 'Sam' },
+  ],
+})
+const keys = (rows) => rows.map(({ p, t, m, e }) => p.id + '/' + (t ?? m ?? e).id)
+
+test('task groups preserve snapshot sibling and trailing order, even across filters', () => {
+  const p = project('p')
+  p.tasks = [
+    task('deep', 45, { parent: 'kid' }),
+    task('done', 50, { status: 'completed' }),
+    task('kid', 1, { parent: 'root' }),
+    task('orphan', 20, { parent: 'missing' }),
+    task('x', 2, { parent: 'y' }),
+    task('cancel', 8, { parent: 'root', status: 'cancelled' }),
+    task('root', 10),
+    task('finish', 9, { parent: 'root', status: 'completed' }),
+    task('y', 3, { parent: 'x' }),
+  ]
+  const q = project('q')
+  q.tasks = [task('root', 99)]
+  const before = structuredClone(p)
+  const rows = taskRows([p, q], all)
+  assert.deepEqual(keys(rows), [
+    'p/orphan',
+    'p/root',
+    'p/kid',
+    'p/cancel',
+    'p/finish',
+    'p/done',
+    'p/deep',
+    'p/x',
+    'p/y',
+    'q/root',
+  ])
+  assert.equal(rows[0].child, false)
+  assert.equal(rows[1].detail, '1 of 2 subtasks complete')
+  assert.equal(rows[6].child, true)
+  const completed = taskRows([p], { ...all, filter: 'Completed' })
+  assert.deepEqual(keys(completed), ['p/finish', 'p/done'])
+  assert.equal(completed[0].child, true)
+  assert.deepEqual(
+    keys(taskRows([p, q], { ...all, matchesAgent: (project, id) => project === q && id === 'a' })),
+    ['q/root'],
+  )
+  assert.deepEqual(p, before)
+})
+
+test('direct gates, prerequisite gates and ordinary waiting reasons stay distinct', () => {
+  const p = project('p')
+  p.tasks = [
+    task('owner', 4, { status: 'waiting', deps: ['check'] }),
+    task('check', 3, { waitReason: 'stale', expected: 'Full inventory' }),
+    task('ordinary', 2, { deps: ['old', 'cancel'], files: 'config' }),
+    task('old', 1, { status: 'cancelled' }),
+    task('cancel', 0, { parent: 'ordinary', status: 'cancelled' }),
+  ]
+  p.messages = [
+    message('q', 1, { task: 'ordinary', text: 'Ready?' }),
+    message('d', 2, { task: 'ordinary', dismissed: true }),
+  ]
+  p.issues = [{ id: 'i', kind: 'review', task: 'check', title: 'Approve inventory', at: 1 }]
+  const rows = taskRows([p], { ...all, filter: 'Open' })
+  assert.deepEqual(
+    rows.map((r) => r.detail),
+    [
+      'Review result · Prerequisite · check',
+      'Approve inventory',
+      'Waiting for Ada · old (cancelled), Sam · Ready?',
+    ],
+  )
+  const direct = taskRows([p], { ...all, filter: 'Needs action' })
+  assert.deepEqual(keys(direct), ['p/check'])
+  assert.equal(direct[0].detail, 'Approve inventory')
+
+  p.issues[0].closed = 'Approved'
+  assert.deepEqual(taskRows([p], { ...all, filter: 'Needs action' }), [])
+  assert.equal(taskRows([p], all)[1].detail, 'stale')
+  assert.deepEqual(keys(taskRows([p], { ...all, query: '  FULL Inventory ' })), ['p/check'])
+})
+
+test('real run selection follows delegated tasks and replies across reused project-local IDs', () => {
+  const projects = ['p', 'q'].map(project)
+  for (const p of projects) {
+    p.tasks = [task('root', 2), task('child', 1, { parent: 'root' }), task('unrelated', 3)]
+    p.missions = [{ id: 'run', goal: 'Release', at: 1, steps: [{ id: 's', task: 'root' }] }]
+    p.messages = [
+      message('reply', 2, { replyTo: 'ask', task: 'unrelated', from: 'b', to: 'a' }),
+      message('ask', 1, { task: 'child' }),
+      message('unrelated', 3, { task: 'unrelated' }),
+    ]
+  }
+  const select = (project) => runSelection(projects, [{ project, mission: 'run' }])
+  const selected = { ...all, selectedRuns: select('q'), query: 'release' }
+  assert.deepEqual(keys(taskRows(projects, selected)), ['q/root', 'q/child'])
+  const messages = messageRows(projects, selected)
+  assert.deepEqual(keys(messages), ['q/reply', 'q/ask'])
+  assert.equal(messages[0].mission, 'Release')
+  const stale = { ...all, selectedRuns: select('gone') }
+  assert.deepEqual(messageRows(projects, stale), [])
+  assert.deepEqual(taskRows(projects, stale), [])
+})
+
+test('message ordering is global and stable, with project-aware participants and delivery search', () => {
+  const [p, q] = ['p', 'q'].map(project)
+  p.messages = [
+    message('same', 3),
+    message('acted', 4, { state: 'acted' }),
+    message('gone', 1, { dismissed: true }),
+  ]
+  q.messages = [
+    message('same', 3, { defer: true }),
+    message('handoff', 6, { kind: 'handoff', from: 'b', to: 'a' }),
+  ]
+  const messages = (options) => keys(messageRows([p, q], { ...all, ...options }))
+  assert.deepEqual(messages({ filter: 'Awaiting action' }), ['q/handoff', 'p/same', 'q/same'])
+  const matchesAgent = (project, ...ids) => project === q && ids.includes('b')
+  assert.deepEqual(messages({ matchesAgent }), ['q/handoff', 'q/same'])
+  assert.deepEqual(messages({ matchesAgent, filter: 'Questions', query: 'Next assignment' }), ['q/same'])
+})
+
+test('activity merges history by project and ID before filtering and stable time sorting', () => {
+  const [p, q] = ['p', 'q'].map(project)
+  p.events = [
+    { id: 'same', at: 10, kind: 'task' },
+    { id: 'other', at: 2, kind: 'command' },
+  ]
+  q.events = [{ id: 'same', at: 2, kind: 'issue', worker: 'b' }]
+  const history = {
+    p: [
+      { id: 'same', at: 1, kind: 'message', detail: 'Updated' },
+      { id: 'first', at: 8, kind: 'file' },
+    ],
+  }
+  const events = (options) => keys(activityRows([p, q], { ...all, ...options }, history))
+  assert.deepEqual(events(), ['p/first', 'p/other', 'q/same', 'p/same'])
+  assert.deepEqual(events({ filter: 'Work' }), ['p/first', 'p/other'])
+  assert.deepEqual(events({ filter: 'Communication', query: 'updated' }), ['p/same'])
+  assert.deepEqual(events({ filter: 'Decisions', query: 'sam' }), ['q/same'])
+  assert.deepEqual(events({ matchesAgent: (project, id) => project === q && id === 'b' }), ['q/same'])
+})
