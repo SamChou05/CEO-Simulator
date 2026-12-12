@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 
+const trusted = (name) => name === 'relayBody' || name === 'relayBrief'
+
 // Independent of the production encoder. Preserve arrival order to catch
 // missing, reordered or repeated parts, including an unchanged prefix.
 function decode(prefix, chunks, expected, version = 0) {
   const text = chunks
     .map(([, value]) => {
       assert.ok(Buffer.byteLength(value) <= 3600)
-      if (prefix !== 'relayBody') assert.doesNotMatch(value, /[<>]/)
+      if (!trusted(prefix)) assert.doesNotMatch(value, /[<>]/)
       return value
     })
     .join('')
@@ -26,7 +28,7 @@ export function groupText(entries, prefix = 'relayBody', version) {
   const chunks = Object.entries(entries)
     .filter(([key]) => key.startsWith(prefix))
     .map(([key, entry]) => {
-      assert.equal(entry.kind, prefix === 'relayBody' ? 'application' : 'untrusted')
+      assert.equal(entry.kind, trusted(prefix) ? 'application' : 'untrusted')
       return [key, entry.value]
     })
   return decode(prefix, chunks, groups[prefix], version)
@@ -35,7 +37,7 @@ export function groupText(entries, prefix = 'relayBody', version) {
 // The caller supplies only blocks of the expected role. Codex wraps each
 // application source in <key> and each untrusted source in <external_key>.
 export function providerGroup(parts, prefix, expected, version) {
-  const wrapper = prefix === 'relayBody' ? '' : 'external_'
+  const wrapper = trusted(prefix) ? '' : 'external_'
   const chunks = parts
     .filter((text) => text.startsWith('<' + wrapper + prefix))
     .map((text) => {
@@ -58,6 +60,7 @@ export function activeMarker(input) {
   const active = JSON.parse(markers[0].slice('<relayActive>'.length, -'</relayActive>'.length))
   assert.deepEqual(Object.keys(active.groups).sort(), [
     'relayBody',
+    ...(active.groups.relayBrief ? ['relayBrief'] : []),
     'relayDeferred',
     'relayEvidence',
     'relayResults',

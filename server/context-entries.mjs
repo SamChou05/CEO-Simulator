@@ -3,7 +3,7 @@ import { evidenceWire } from './evidence.mjs'
 
 // Keep each source below Codex's 4 KB truncation boundary. Bound the entire
 // RPC as well, including the active marker. Never send part of a group.
-const bytesPerPart = 3600
+export const bytesPerPart = 3600
 const maxEntries = 128
 const encoder = new TextEncoder()
 const tooLarge =
@@ -17,7 +17,7 @@ export function contextEntries(
   prefix = kind === 'untrusted' ? 'relayDeferred' : 'relay',
   version = 0,
 ) {
-  const application = kind === 'application' && prefix === 'relay'
+  const application = kind === 'application' && (prefix === 'relay' || prefix === 'relayBrief')
   const reference =
     kind === 'untrusted' && ['relayDeferred', 'relayEvidence', 'relayResults'].includes(prefix)
   if (typeof text !== 'string' || (!application && !reference))
@@ -26,7 +26,8 @@ export function contextEntries(
   if (text.length > bytesPerPart * (maxEntries - 1)) throw new Error(tooLarge)
   const digest = createHash('sha256').update(text).digest('hex').slice(0, 32)
   if (!Number.isSafeInteger(version) || version < 0) throw new Error('Invalid Relay context version.')
-  const id = (application ? 'relayBody' : prefix) + digest + (version ? 'v' + version.toString(36) : '')
+  const id =
+    (prefix === 'relay' ? 'relayBody' : prefix) + digest + (version ? 'v' + version.toString(36) : '')
   const buffer = new Uint8Array(bytesPerPart)
   const entries = {}
   let offset = 0
@@ -52,9 +53,10 @@ function group(entries) {
   return keys.length ? { id: keys[0].slice(0, -'p000'.length), parts: keys.length } : null
 }
 
-export function activeEntries(current, body, deferred, evidence, results) {
+export function activeEntries(current, body, deferred, evidence, results, shared) {
   const groups = {
     relayBody: group(body),
+    ...(shared && { relayBrief: group(shared.entries) }),
     relayDeferred: group(deferred),
     relayEvidence: group(evidence),
     relayResults: group(results),
@@ -69,10 +71,14 @@ export function activeEntries(current, body, deferred, evidence, results) {
   const entries = {
     relayActive: { kind: 'application', value },
     ...body,
+    ...shared?.entries,
     ...deferred,
     ...evidence,
     ...results,
   }
+  // An extra source or reference must not reject a previously valid turn.
+  if (shared && (Buffer.byteLength(value) > bytesPerPart || Object.keys(entries).length > maxEntries))
+    return activeEntries(current, shared.inline(), deferred, evidence, results)
   if (Buffer.byteLength(value) > bytesPerPart)
     throw new Error('Relay assignment identifiers are too long for the active context marker.')
   if (Object.keys(entries).length > maxEntries) throw new Error(tooLarge)
