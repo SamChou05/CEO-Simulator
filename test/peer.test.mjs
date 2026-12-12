@@ -41,6 +41,7 @@ for (const scenario of ['failed turn', 'restart', 'failed dedicated delivery']) 
     assert.equal(p.messages[0].attempt, b.run.key)
     await c.finish(p, a, { status: 'completed' })
     assert.equal(p.tasks[0].status, 'waiting')
+    assert.ok(p.events.some((e) => e.ref === assignment && e.text === 'Waiting for a reply from API'))
 
     if (scenario === 'restart') {
       c = new Coordinator(db, client(), undefined, {

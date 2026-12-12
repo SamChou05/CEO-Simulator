@@ -7,8 +7,9 @@ import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { join } from 'node:path'
 import test from 'node:test'
+import { setImmediate as drain } from 'node:timers/promises'
 import { Coordinator } from '../server/coordinator.mjs'
-import { Store, id } from '../server/store.mjs'
+import { Store, id, makeProject } from '../server/store.mjs'
 import { approveFromOverview } from './helpers/overview-approval.mjs'
 import { activeMarker, providerGroup } from './helpers/context-groups.mjs'
 import { isolated, tool, until } from './helpers/codex-loopback.mjs'
@@ -219,5 +220,110 @@ test(
       project(apiId).tasks.map((row) => row.attempts.length),
       [1],
     )
+  },
+)
+
+test(
+  'a lost QA turn/start acknowledgement survives a cold restart and exact approval and task retries',
+  { timeout: 20000 },
+  async (t) => {
+    const { c, root, requests } = await isolated(t, (_, n) => {
+      assert.ok(n <= 2, 'Unexpected extra model request')
+      return n === 1 ? 'Ready for review.' : 'Verified.'
+    })
+    const path = join(root, 'approval.sqlite')
+    let store = new Store(path)
+    t.after(() => store.close())
+    store.save(makeProject('Review', root, 'main'))
+    const relay = new Coordinator(store, c)
+    const [p] = relay.projects
+    const action = (type, fields) => ({ project: p.id, key: id(), type, ...fields })
+    const author = await relay.action(action('worker', { name: 'Client', role: 'Engineer' }))
+    const qa = await relay.action(action('worker', { name: 'QA', role: 'Tester' }))
+    const upstream = await relay.action(
+      action('task', { worker: author, title: 'Implement login', review: true }),
+    )
+    const task = action('task', { worker: qa, title: 'Verify login', deps: [upstream] })
+    const verify = await relay.action(task)
+    const review = () => p.issues.find((i) => !i.closed && i.kind === 'review' && i.task === upstream)
+    await until(() => review() && p.workers.every((w) => !w.run), 'review before QA dispatch')
+    assert.equal(requests.length, 1)
+    const approve = action('resolve', { id: review().id, answer: 'Accept result' })
+
+    // Let the real app-server finish QA. Relay buffers notifications while
+    // waiting for the one acknowledgement that the crash will lose.
+    const worker = p.workers.find((w) => w.id === qa)
+    let accepted, completed
+    const starts = []
+    c.on('event', ({ method, params }) => {
+      if (method === 'turn/completed' && params.threadId === worker.codex) completed = params.turn
+    })
+    const rpc = c.rpc.bind(c)
+    t.mock.method(c, 'rpc', async (method, params, ...rest) => {
+      if (method === 'turn/start') starts.push(params.clientUserMessageId)
+      const reply = await rpc(method, params, ...rest)
+      if (method === 'turn/start' && params.threadId === worker.codex && !accepted) {
+        accepted = reply.turn.id
+        return new Promise(() => {})
+      }
+      return reply
+    })
+    const result = await relay.action(approve)
+    await until(() => accepted && completed, 'QA to complete in Codex before acknowledgement')
+    assert.equal(completed.id, accepted)
+    assert.equal(completed.status, 'completed')
+    const [before] = store.load()
+    const run = before.workers.find((w) => w.id === qa).run
+    assert.ok(run.key)
+    assert.equal(run.task, verify)
+    assert.equal(run.turn, undefined)
+    const checkAttempt = (project, status) => {
+      const assignment = project.tasks.find((row) => row.id === verify)
+      assert.equal(assignment.status, status)
+      assert.deepEqual(
+        assignment.attempts.map((a) => [a.id, a.worker, a.turn, a.status]),
+        [[run.key, qa, undefined, status]],
+      )
+      assert.equal(project.usage.roots['task:' + verify].total, 1)
+      assert.equal(project.usage.workers['worker:' + qa].turns, 1)
+    }
+    checkAttempt(before, 'working')
+
+    // A normal offline notification would recover the run before restart.
+    for (const channel of ['ready', 'offline', 'event', 'request']) c.removeAllListeners(channel)
+    const stopped = once(c, 'offline')
+    c.close()
+    await stopped
+    store.close()
+    store = new Store(path)
+    checkAttempt(store.load()[0], 'working')
+    await c.connect()
+    assert.ok(c.online && c.signedIn)
+    const restored = new Coordinator(store, c)
+    restored.pumpAll()
+    assert.deepEqual(await restored.action(approve), result)
+    await assert.rejects(restored.action({ ...approve, key: id() }), /already resolved/)
+    assert.equal(await restored.action(task), verify)
+    restored.pumpAll()
+    await drain()
+    const [after] = store.load()
+    checkAttempt(after, 'interrupted')
+    assert.equal(after.tasks.length, 2)
+    assert.equal(after.tasks.find((row) => row.id === upstream).status, 'completed')
+    assert.ok(restored.projects[0].workers.every((w) => !w.run))
+    const [visible] = restored.snapshot().projects
+    assert.equal(visible.tasks.find((row) => row.id === verify).status, 'interrupted')
+    const pending = visible.issues.filter((i) => !i.closed)
+    assert.deepEqual(
+      pending.map((i) => [i.kind, i.worker, i.task]),
+      [['interrupted', qa, verify]],
+    )
+    assert.match(pending[0].reason, /workspace restarted/i)
+    assert.deepEqual(
+      after.issues.filter((i) => !i.closed).map((i) => i.id),
+      [pending[0].id],
+    )
+    assert.deepEqual(starts, [run.key])
+    assert.equal(requests.length, 2)
   },
 )

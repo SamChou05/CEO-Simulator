@@ -207,6 +207,55 @@ test('sidebar privacy keeps raw activity out of the DOM and leaves detail views 
     await mount(other)
   }
   await page.setViewportSize({ width: 1440, height: 850 })
+  await t.test(
+    'successful command bursts leave peer activity, failures and partial events visible',
+    async () => {
+      await resetTabs(false)
+      await hide.waitFor()
+      const next = structuredClone(snapshot)
+      const p = next.projects[0]
+      const now = Date.now()
+      const pair = (n, worker = p.workers[0].id) =>
+        ['Command finished', 'Running command'].map((text, i) => ({
+          kind: 'command',
+          id: 'event-' + n + i,
+          ref: 'cmd-' + n,
+          worker,
+          at: now - 2 * n - i,
+          text,
+          detail: '/opt/homebrew/bin/bash -lc "rg private-' + n + ' src"' + (i ? '' : '\nprivate-output'),
+        }))
+      const [failed, start] = pair(15)
+      failed.text = 'Command failed'
+      p.events = [
+        ...Array.from({ length: 14 }, (_, n) => pair(n)).flat(),
+        { ...p.events[4], text: 'Waiting for a reply from Design' },
+        failed,
+        start,
+        ...pair(16),
+        ...pair(17, 'other'),
+        pair(18)[1],
+      ]
+      await page.evaluate((value) => window.publish(value), next)
+      await feed.getByText('14 commands finished').waitFor()
+      assert.equal(await row.count(), 7)
+      await feed.getByText('Waiting for a reply from Design').waitFor()
+      await feed.getByText('Command failed', { exact: true }).waitFor()
+      assert.equal(await row.first().locator('code').innerText(), 'rg private-0 src')
+      assert.equal(await row.first().locator('code').getAttribute('title'), p.events[0].detail)
+      await hide.click()
+      await show.waitFor()
+      assert.doesNotMatch(await feed.evaluate((el) => el.outerHTML), /private-|Design/)
+      await show.click()
+      await button('Expand activity').click()
+      await page
+        .locator('.records .event-row')
+        .getByText(/private-13 src/)
+        .first()
+        .waitFor()
+    },
+  )
+
   await t.test('a held decision key cannot reveal details after another tab masks them', async () => {
     await resetTabs(false)
     await hide.waitFor()

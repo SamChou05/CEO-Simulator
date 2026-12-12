@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { ChevronRight, Network } from 'lucide-react'
 import { manualLead } from '../../server/manual-delegation.mjs'
+import { shortlistAvailable } from '../../server/delegation-target.mjs'
 import { decisionBlocks } from '../../server/decision-gates.mjs'
 import { LeadDecisions } from '../decision-gates'
 import { live } from '../model'
@@ -85,6 +86,60 @@ export function policyDraft(p: Project, t?: Task, copyId?: string): Form['policy
   }
 }
 
+function teamCapacity(p: Project, lead: Worker) {
+  const active = p.workers.filter((w) => !w.archived)
+  return {
+    available: active.filter((w) => shortlistAvailable(p, lead.id, w)).length,
+    slots: Math.max(0, (p.workerLimit ?? 0) - active.length),
+  }
+}
+
+function TeamSetup({ existingOnly = false, requested = false }) {
+  const { open, busy } = usePanel()
+  // Use the creation callback to return to the original draft. The new
+  // teammate joins the roster without taking over the lead's assignment.
+  const add = () => open({ kind: 'worker', onWorkerCreated: () => {} })
+  return (
+    <>
+      <span className="rd-muted" role="status">
+        {existingOnly
+          ? 'No eligible existing agents. Add a teammate or change the delegation rules.'
+          : 'To delegate, add a teammate or raise the team size limit.'}{' '}
+        {requested ? 'Clear the delegation request to continue solo.' : 'The lead can work solo.'}
+      </span>
+      <div className="rd-inline rd-wrap">
+        <button type="button" className="rd-btn rd-mini" onClick={add} disabled={busy}>
+          Add teammate
+        </button>
+        {!existingOnly && (
+          <button
+            type="button"
+            className="rd-link"
+            onClick={() => open({ kind: 'settings' })}
+            disabled={busy}
+          >
+            Agent limits <ChevronRight size={13} />
+          </button>
+        )}
+      </div>
+    </>
+  )
+}
+
+export function LeadChatHint({ worker }: { worker: Worker }) {
+  const { p } = usePanel()
+  if (!worker.lead || p.demo) return null
+  const { available, slots } = teamCapacity(p, worker)
+  if (!available && !slots) return <TeamSetup />
+  return (
+    <p className="rd-muted">
+      {available} eligible {available === 1 ? 'teammate' : 'teammates'} · {slots} new agent{' '}
+      {slots === 1 ? 'slot' : 'slots'}. Ask {worker.name} to delegate in chat or choose New task to set
+      limits.
+    </p>
+  )
+}
+
 export function leadPolicy(p: Project, assigned: Worker | undefined, form: Form, task?: Task, child = false) {
   const saved = policyDraft(p, task)
   const { mode, limit, selected, copy } = form.policy
@@ -106,13 +161,10 @@ export function leadPolicy(p: Project, assigned: Worker | undefined, form: Form,
     (!original || original.assignmentVersion !== copy.version)
   const invalid = editable && limit !== '' && !/^([1-9]|[1-4][0-9]|50)$/.test(limit)
   const shortlist = editable && mode === 'shortlist' ? shortlistState(p, form.worker, selected) : undefined
-  const available = p.workers.filter(
-    (w) => !w.archived && w.id !== assigned?.id && w.receiveDelegation !== false,
-  )
-  const slots =
-    mode === 'project' ? Math.max(0, (p.workerLimit ?? 0) - p.workers.filter((w) => !w.archived).length) : 0
-  const canAsk =
-    editable && mode !== 'off' && (shortlist ? !shortlist.error : !!available.length || slots > 0)
+  const { available, slots: room } =
+    editable && assigned ? teamCapacity(p, assigned) : { available: 0, slots: 0 }
+  const slots = mode === 'project' ? room : 0
+  const canAsk = editable && mode !== 'off' && (shortlist ? !shortlist.error : available > 0 || slots > 0)
   return {
     saved,
     editable,
@@ -121,7 +173,7 @@ export function leadPolicy(p: Project, assigned: Worker | undefined, form: Form,
     invalid,
     canAsk,
     slots,
-    available: available.length,
+    available,
     blocked:
       invalid || conflict || !!staleCopy || !!shortlist?.error || (enabled && form.delegate && !canAsk),
     fields:
@@ -212,6 +264,7 @@ export function LeadPolicy({
   const { p, open } = usePanel()
   const { mode, limit, selected } = form.policy
   const { slots, canAsk, invalid, available, shortlist } = policy
+  const needsTeam = !task && !canAsk && mode !== 'off' && !shortlist
   const reset = () => form.update({ policy: { ...policy.saved, copy: form.policy.copy }, delegate: false })
   if (policy.staleCopy)
     return (
@@ -294,7 +347,7 @@ export function LeadPolicy({
               <span className="rd-muted">
                 The limit counts automatic subtasks across retries, including failed and cancelled work.
               </span>
-              {!shortlist && (
+              {!shortlist && !needsTeam && (
                 <div className="rd-inline rd-wrap">
                   <span className="rd-fill rd-muted">
                     {available} eligible now{mode === 'project' && ' · ' + slots + ' new agent slots'}
@@ -325,16 +378,7 @@ export function LeadPolicy({
           {shortlist.error}
         </span>
       )}
-      {!task && !canAsk && mode !== 'off' && !shortlist && (
-        <span className="rd-muted" role="status">
-          {mode === 'existing' ? 'No eligible existing agents.' : 'No eligible teammates or new agent slots.'}{' '}
-          {form.delegate
-            ? 'Clear the request to delegate or update the team.'
-            : mode === 'existing'
-              ? 'Check team settings or change the delegation rules.'
-              : 'Check team settings to enable delegation.'}
-        </span>
-      )}
+      {needsTeam && <TeamSetup existingOnly={mode === 'existing'} requested={form.delegate} />}
     </div>
   )
 }

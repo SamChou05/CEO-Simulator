@@ -1,6 +1,26 @@
 /** @typedef {import('../types').Project & { usage?: import('../usage/Usage').UsageSnapshot }} Project */
 /** @typedef {{ worker: import('../types').Worker, stages: number[], busy: boolean, slot?: boolean, queued: number, issue?: import('../types').Issue, question?: import('../types').Message }} Owner */
 
+// Projected alerts hold a task or delivery, not the whole worker. A
+// parked exchange also lets its sender take unrelated assignments.
+/** @param {Project['issues']} list */
+export function queueBlockers(list) {
+  /** @type {Map<string, import('../types').Issue>} */
+  const issues = new Map()
+  /** @type {Set<string>} */
+  const held = new Set()
+  for (const issue of list) {
+    if (issue.closed) continue
+    if (issue.kind === 'exchange') {
+      if (issue.message) held.add(issue.message)
+      for (const id of issue.deliveries || []) held.add(id)
+    } else if (!['budget', 'check', 'decision change'].includes(issue.kind) && !issues.has(issue.worker)) {
+      issues.set(issue.worker, issue)
+    }
+  }
+  return { issues, held }
+}
+
 /** @param {number | undefined} value */
 const validLimit = (value) =>
   value !== undefined && Number.isSafeInteger(value) && value >= 0 ? value : undefined
@@ -109,11 +129,10 @@ export function capacityPreview(p, steps, snapshot) {
     if (task.status === 'working' || task.status === 'blocked') owner.busy = true
     if (task.status === 'queued') owner.queued++
   }
-  for (const issue of p.issues) {
-    const owner = owners.get(issue.worker)
-    if (owner && !issue.closed) owner.issue ??= issue
-  }
+  const { issues, held } = queueBlockers(p.issues)
+  for (const owner of owners.values()) owner.issue = issues.get(owner.worker.id)
   for (const message of p.messages) {
+    if (held.has(message.id)) continue
     const owner = message.from && owners.get(message.from)
     if (owner && message.kind === 'question' && message.state !== 'acted' && !message.dismissed)
       owner.question ??= message

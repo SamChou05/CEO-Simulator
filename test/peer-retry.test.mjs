@@ -127,6 +127,119 @@ test('a retry keeps the original recipient after a rename and avoids resending t
   assert.deepEqual(f.starts, ['A', 'B', 'A'])
 })
 
+async function dedicatedQuestion(t, imported = false) {
+  const f = fixture(t)
+  const task = await f.task()
+  const [asker, specialist] = f.p.workers
+  if (imported) specialist.imported = true
+  f.tool({ to: 'B', kind: 'question', text: 'Which endpoint?' })
+  await flush()
+  const [question] = f.p.messages
+  const finish = (w) => f.c.finish(f.p, w, { id: w.run.turn, status: 'completed' })
+  return { f, task, asker, specialist, question, finish }
+}
+
+for (const phase of ['active', 'finishing', 'waiting']) {
+  test('a fast peer reply resumes the asking assignment once when ' + phase, async (t) => {
+    const { f, task, asker, specialist, question, finish } = await dedicatedQuestion(t)
+    const first = asker.run
+    const checkout = phase === 'finishing' && Promise.withResolvers()
+    if (phase === 'waiting') await finish(asker)
+    if (checkout) f.c.observeCheckout = () => checkout.promise
+    const pending = checkout && finish(asker)
+
+    const message = { kind: 'message', to: 'A', text: '/profile' }
+    const unbound = f.tool(message, 'answer', 'relay_send', specialist)
+    assert.equal(unbound.success, false)
+    assert.match(unbound.contentItems[0].text, /replyTo/)
+    assert.ok(unbound.contentItems[0].text.includes(question.id))
+    assert.equal(question.state, 'received')
+    assert.equal(f.db.load()[0].messages.length, 1)
+    const answer = () => f.tool({ ...message, replyTo: question.id }, 'answer', 'relay_send', specialist)
+    const result = answer()
+    assert.equal(result.success, true)
+    assert.deepEqual(answer(), result)
+    await flush()
+    assert.deepEqual(f.steers, [])
+    const [reply] = f.p.messages
+    assert.equal(question.state, 'acted')
+    assert.equal(reply.resume, task)
+    if (phase !== 'waiting') {
+      assert.equal(asker.run, first)
+      assert.deepEqual(f.starts, ['A', 'B'])
+      assert.equal(reply.state, 'sent')
+      if (checkout) checkout.resolve({ branch: 'main', dirty: false })
+      await (pending || finish(asker))
+      await flush()
+    }
+    assert.equal(asker.run.task, task)
+    assert.equal(asker.run.delivery, reply.id)
+    assert.equal(reply.state, 'received')
+    assert.deepEqual(answer(), result)
+    specialist.run.output = message.text
+    await finish(specialist)
+    await finish(asker)
+    f.restart()
+    await flush()
+    assert.deepEqual(f.starts, ['A', 'B', 'A'])
+    assert.equal(f.p.messages.length, 2)
+    assert.equal(f.p.tasks[0].status, 'completed')
+    assert.equal(f.p.tasks[0].attempts.length, 2)
+    assert.equal(f.p.usage.roots['task:' + task].total, 3)
+    assert.deepEqual(f.p.issues, [])
+  })
+}
+
+test('a rejected message still permits a single answer in the specialist’s final response', async (t) => {
+  const { f, asker, specialist, question, finish } = await dedicatedQuestion(t)
+  await finish(asker)
+  const note = { kind: 'message', to: 'A', text: '/profile' }
+  assert.equal(f.tool(note, 'answer', 'relay_send', specialist).success, false)
+  specialist.run.output = note.text
+  await finish(specialist)
+  await flush()
+  assert.equal(f.p.messages.length, 2)
+  assert.equal(f.p.messages[0].replyTo, question.id)
+  assert.equal(asker.run.delivery, f.p.messages[0].id)
+  assert.deepEqual(f.starts, ['A', 'B', 'A'])
+})
+
+test('a question specialist can contact a third worker and defer a separate finding to the asker', async (t) => {
+  const { f, specialist: b, question } = await dedicatedQuestion(t)
+  const note = { kind: 'message', text: 'The docs moved' }
+  assert.equal(f.tool({ ...note, to: 'C' }, 'third', 'relay_send', b).success, true)
+  assert.equal(f.tool({ ...note, to: 'A', defer: true }, 'later', 'relay_send', b).success, true)
+  await flush()
+  assert.deepEqual(f.starts, ['A', 'B', 'C'])
+  assert.equal(question.state, 'received')
+  assert.deepEqual(f.steers, [])
+  await f.act('chat', { worker: b.id, text: 'Also coordinate the documentation change' })
+  assert.equal(f.tool({ ...note, to: 'A' }, 'new-input', 'relay_send', b).success, true)
+  await flush()
+  assert.deepEqual(f.steers, ['B', 'A'])
+})
+
+test('an imported final-line send without replyTo goes to review and a corrected retry resumes once', async (t) => {
+  const { f, asker: a, specialist: b, question, finish } = await dedicatedQuestion(t, true)
+  await finish(a)
+  const respond = async (replyTo) => {
+    const args = { kind: 'message', to: 'A', text: '/profile', replyTo }
+    b.run.output = 'RELAY_' + b.run.key + ' ' + JSON.stringify({ tool: 'relay_send', arguments: args })
+    await finish(b)
+    await flush()
+  }
+  await respond()
+  assert.equal(f.p.messages.length, 1)
+  assert.equal(f.p.issues.length, 1)
+  assert.match(f.p.issues[0].reason, /replyTo/)
+  assert.deepEqual(f.starts, ['A', 'B'])
+  await f.act('resolve', { id: f.p.issues[0].id, answer: 'Resume' })
+  await respond(question.id)
+  assert.equal(question.state, 'acted')
+  assert.equal(a.run.delivery, f.p.messages[0].id)
+  assert.deepEqual(f.starts, ['A', 'B', 'B', 'A'])
+})
+
 test('a failed answer write cannot consume the question, close a live issue or wake the asking assignment', async (t) => {
   const f = fixture(t)
   const parent = await f.task()

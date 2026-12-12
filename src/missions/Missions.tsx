@@ -467,6 +467,14 @@ function Planner({
       <LaunchPreview
         p={p}
         proposal={panel.proposal}
+        ready={
+          !invalid &&
+          !unavailable &&
+          !changedElsewhere &&
+          !owners.missing &&
+          !githubSource.blocked &&
+          !submitted
+        }
         decisions={decisionChanges ? 'stale' : pinned ? 'required' : undefined}
         turnLimit={plan.turnLimit ?? 0}
         steps={steps}

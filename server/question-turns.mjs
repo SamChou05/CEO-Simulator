@@ -39,4 +39,11 @@ export class QuestionTurns {
     const pending = this.#pending.get(run)
     return pending?.final && pending.question === message && message.attempt === run.key
   }
+
+  // A tool call can follow commentary, before we have a final answer.
+  // Use the same sole-input evidence as the automatic prose reply.
+  unanswered(run) {
+    const q = this.#pending.get(run)?.question
+    if (q?.state === 'received' && !q.dismissed && q.attempt === run.key) return q
+  }
 }

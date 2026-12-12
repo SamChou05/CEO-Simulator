@@ -6,11 +6,11 @@ import { RecoveredReview, RecoveryOption } from './RecoveryOption'
 import { CancellationReceipt, DependencyReview } from './DependencyReview'
 import { HeldQuestions, holdsQuestion, liveStop, StopOutcome, StopReview } from './StopReview'
 import { AttemptHistory } from '../TaskEvidence'
-import { LinkedChecks } from '../preview/LinkedChecks'
+import { ResultReview } from './ResultReview'
 import { by as byId, label as name } from '../model'
 import type { Issue } from '../types'
 import { usePanel } from './context'
-import { submit, Rich, Head, Block } from './Panel'
+import { submit, Head, Block } from './Panel'
 import { date } from './format'
 import { TaskRow, resumeTarget } from './TaskRows'
 import { dismissalNotice, recordedOutcome } from '../work/decisionRecord'
@@ -46,7 +46,7 @@ export function IssueDetail({ i }: { i: Issue }) {
 }
 
 function IssueBody({ i, scope }: { i: Issue; scope: string }) {
-  const { p, run, open, close, busy, foreground, snapshot } = usePanel()
+  const { p, run, open, close, busy, snapshot } = usePanel()
   const draft = useInboxAnswerDraft(scope, i)
   const [checkingOrActive, setCheckingOrActive] = useState(false)
   const [answers, setAnswers] = useState<Record<string, string>>({})
@@ -148,6 +148,7 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
           ))}
         {!closedStop &&
           !closedDependency &&
+          (i.kind !== 'review' || i.closed || proposal) &&
           i.reason &&
           (!i.closed && i.stop ? (
             <details className="rd-output">
@@ -265,10 +266,7 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
           </div>
         ) : i.kind === 'review' ? (
           <div className="rd-stack">
-            <div className="rd-box">
-              <Rich text={i.result || ''} />
-            </div>
-            {t && <LinkedChecks p={p} task={t} open={open} review={i} foreground={foreground} />}
+            <ResultReview issue={i} />
             {!!i.reviewChanges?.length && t && (
               <DecisionRequirements p={p} task={t} open={open} busy={busy} />
             )}

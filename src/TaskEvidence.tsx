@@ -1,5 +1,6 @@
 import { CheckCircle2, ChevronRight, FileDiff, History, TriangleAlert } from 'lucide-react'
 import { label } from './model'
+import { attemptCheck } from './checks/attemptCheck'
 import { decisionById, textAt } from './details/decisionHistory'
 import { BriefReceipt } from './details/BriefReceipt'
 import { AttemptMeter } from './details/AttemptMeter'
@@ -78,24 +79,10 @@ export function AttemptHistory({ p, open, attempts }: Props) {
     if (!id) return null
     // A retry or reassignment can change the task's latest run. Only show
     // the historical record linked to this attempt, in its original scope.
-    const [task, other] = p.tasks.filter((t) =>
-      t.attempts?.some((a) => a.id === attempt.id && a.checkRunId === id),
-    )
-    const [run, duplicate] = task?.checkRuns?.filter((r) => r.id === id) || []
-    const ended = new Date(run?.endedAt ?? NaN)
-    if (
-      other ||
-      duplicate ||
-      !run ||
-      run.status !== 'passed' ||
-      (run.code !== undefined && run.code !== 0) ||
-      run.signal ||
-      run.worker !== attempt.worker ||
-      run.cwd !== attempt.cwd ||
-      !run.revision ||
-      (attempt.before?.revision && attempt.before.revision !== run.revision) ||
-      !Number.isFinite(ended.getTime())
-    )
+    const matches = p.tasks.filter((t) => t.attempts?.some((a) => a.id === attempt.id))
+    const task = matches[0]
+    const run = matches.length === 1 && attemptCheck(task, attempt)
+    if (!run || !run.endedAt)
       return (
         <span className="rd-muted" title={id}>
           Check record unavailable
@@ -110,8 +97,8 @@ export function AttemptHistory({ p, open, attempts }: Props) {
       >
         <CheckCircle2 size={14} />
         <span>
-          Passed {run.name} · {short(run.revision)} ·{' '}
-          <time dateTime={ended.toISOString()}>{when(ended.getTime())}</time>
+          Before work · Passed {run.name} · {short(run.revision)} ·{' '}
+          <time dateTime={new Date(run.endedAt).toISOString()}>{when(run.endedAt)}</time>
         </span>
         <ChevronRight size={13} />
       </button>

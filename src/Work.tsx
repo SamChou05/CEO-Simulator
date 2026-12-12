@@ -41,6 +41,7 @@ import './work/task-reviews.css'
 import { ThreadOperations, turnActivity } from './office/TurnActivity'
 import { useUnreadReplies } from './office/unread'
 import { EventRow, Face, FeedTime } from './EventRow'
+import { sidebarEvents } from './work/sidebarEvents'
 import type { useFeedPrivacy } from './work/useFeedPrivacy'
 import './work/feed.css'
 import { PanelBoundary } from './PanelBoundary'
@@ -262,7 +263,7 @@ export function Feed({
         )}
       </div>
       <div className="events" key={JSON.stringify([p.id, hidden])}>
-        {p.events.slice(0, 24).map((e) => (
+        {(hidden ? p.events.slice(0, 24) : sidebarEvents(p.events)).map((e) => (
           <EventRow key={e.id} e={e} p={p} go={go} hideDetails={hidden} />
         ))}
         {!p.events.length && <div className="blank">New activity will appear here.</div>}

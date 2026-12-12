@@ -8,6 +8,14 @@ import { cancelledPrerequisite, delegatedWaits } from './delegation-scope.mjs'
 import { usageWaits } from './usage/budget.mjs'
 
 const maxSummaryBytes = 16 * 1024
+const knownNonterminalTaskStates = new Set([
+  'queued',
+  'working',
+  'blocked',
+  'waiting',
+  'interrupted',
+  'failed',
+])
 
 function turnState(run) {
   if (run.finishing) return 'finishing'
@@ -48,6 +56,23 @@ export function teamSignals(p, capacity, available = () => true) {
     return true
   }
   const issues = new Set(p.issues.filter((i) => !i.closed).map((i) => i.worker))
+  // Keep assignment attribution conservative. Duplicate IDs are ambiguous,
+  // and legacy questions only retain the historical waiting-task link.
+  const tasks = new Map()
+  for (const t of p.tasks) if (exactId(t.id)) tasks.set(t.id, tasks.has(t.id) ? null : t)
+  const questionTask = (m) => {
+    if (m.createdByUser === true || !exactId(m.task)) return
+    const t = tasks.get(m.task)
+    if (!t || t.worker !== m.from || !knownNonterminalTaskStates.has(t.status)) return
+    if (m.senderAttempt !== undefined) {
+      if (!exactId(m.senderAttempt) || !Array.isArray(t.attempts)) return
+      const matches = t.attempts.filter((attempt) => attempt?.id === m.senderAttempt)
+      if (matches.length !== 1) return
+      const attempt = t.attempts?.at(-1)
+      if (attempt?.id !== m.senderAttempt || attempt.worker !== m.from) return
+    } else if (t.status !== 'waiting') return
+    return t.id
+  }
   // Match the workspace's current queue head, including shared capacity
   // and delegated file ownership. Never expose the other projects.
   const usage = { waits: usageWaits(p) }
@@ -77,11 +102,13 @@ export function teamSignals(p, capacity, available = () => true) {
     const to = name(m.to)
     if (!from || !to || from === to) continue
     const state = confirmedStage(m)
+    const task = questionTask(m)
     if (
       !add(out.questions, {
         from,
         to,
         state,
+        ...(task && { task }),
         ...(m.createdByUser === true && { createdByUser: true }),
         ...(heldByPeerGuard(p, m) && { onHold: true }),
         ...(m.failed ? { failed: true } : state !== m.state ? { retryPending: true } : {}),
@@ -91,8 +118,6 @@ export function teamSignals(p, capacity, available = () => true) {
   }
   // A gate names exact task IDs. A long or repeated display name
   // must not hide a dependency visible on the active roster.
-  const tasks = new Map()
-  for (const t of p.tasks) if (exactId(t.id)) tasks.set(t.id, tasks.has(t.id) ? null : t)
   for (const t of p.tasks) {
     const overlap = shared.get(t)
     if ((!overlap && t.status !== 'waiting') || tasks.get(t.id) !== t || !workers.get(t.worker)) continue

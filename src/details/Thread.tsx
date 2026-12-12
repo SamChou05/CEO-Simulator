@@ -41,6 +41,7 @@ import { delegatedWait } from '../attention/delegatedWait.mjs'
 import { gateAction, workGate } from '../attention/workGate.mjs'
 import { useIncomingLink } from './IncomingContext'
 import { Checkout } from './AgentRows'
+import { LeadChatHint } from './LeadPolicy'
 import { deliveryLabel } from '../messageDelivery'
 import { turnActivity } from '../office/TurnActivity'
 import './thread-activity.css'
@@ -654,6 +655,7 @@ export function Thread({ w }: { w: Worker }) {
                     </p>
                   </>
                 )}
+                <LeadChatHint worker={w} />
               </div>
             )}
             {chat.map((c) => {
