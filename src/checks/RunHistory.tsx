@@ -77,7 +77,17 @@ function Run({ p, run, target }: { p: Project; run: CheckRun; target?: Ref<HTMLE
   )
 }
 
-export function RunHistory({ p, runs, focusRun }: { p: Project; runs: CheckRun[]; focusRun?: string }) {
+export function RunHistory({
+  p,
+  runs,
+  focusRun,
+  children,
+}: {
+  p: Project
+  runs: CheckRun[]
+  focusRun?: string
+  children?: ReactNode
+}) {
   const target = useRef<HTMLElement>(null)
   const revealed = useRef(false)
   // Snapshot updates must not reopen a closed row or steal keyboard focus.
@@ -102,6 +112,7 @@ export function RunHistory({ p, runs, focusRun }: { p: Project; runs: CheckRun[]
     <section className="tc-history" aria-label="Check run history">
       <span className="rd-muted">Latest run</span>
       {row(latest)}
+      {children}
       {older.length > 0 && (
         <details>
           <summary className="rd-inline">

@@ -193,19 +193,20 @@ export class TaskChecks {
     return row.id
   }
 
+  // Read-only identity check shared by dispatch and a reviewed repair.
+  async matches(p, row) {
+    const { data, state } = await inspect(p, row.cwd)
+    if (same(row, state) && data.actions.some((x) => sameAction(row, x))) return state
+  }
+
   // Re-read last, after binding and code verification have yielded. The
   // caller rechecks turn ownership synchronously before charging any usage.
   async verify(p, t, cwd) {
     const row = passingCheck(p, t)
     if (!row || row.cwd !== cwd) return { reason: invalid }
     try {
-      const { data: catalog, state: current } = await inspect(p, cwd)
-      if (
-        target(p, t.id) !== t ||
-        passingCheck(p, t) !== row ||
-        !same(row, current) ||
-        !catalog.actions.some((x) => sameAction(row, x))
-      )
+      const current = await this.matches(p, row)
+      if (!current || target(p, t.id) !== t || passingCheck(p, t) !== row)
         return { reason: 'The checkout or command changed after the check. Run it again.' }
       return { id: row.id, revision: current.revision }
     } catch (error) {

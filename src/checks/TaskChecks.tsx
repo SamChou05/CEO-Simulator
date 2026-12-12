@@ -1,8 +1,9 @@
 import { ActionCommands, ActionOptions, ActionPurpose } from '../ProjectActions'
 import { useId, useRef, useState } from 'react'
 import { FileCheck2, LoaderCircle, Play, Square, TriangleAlert } from 'lucide-react'
-import type { Action, Project, Task } from '../types'
+import type { Action, Project, Task, DetailProps } from '../types'
 import { by } from '../model'
+import { CheckRepair } from './CheckRepair'
 import { RunHistory } from './RunHistory'
 import type { CheckAction, CheckPreview } from './types'
 import './checks.css'
@@ -214,7 +215,13 @@ function Controls({ p, task, act }: Props) {
   )
 }
 
-export function TaskChecks({ p, task, act, focusRun }: Props & { focusRun?: string }) {
+export function TaskChecks({
+  p,
+  task,
+  act,
+  focusRun,
+  open,
+}: Props & { focusRun?: string; open?: DetailProps['open'] }) {
   const runs = task.checkRuns || []
   const latest = runs.at(-1)
   const waiting = task.requireCheck && task.status === 'waiting'
@@ -250,7 +257,9 @@ export function TaskChecks({ p, task, act, focusRun }: Props & { focusRun?: stri
           Check history
         </span>
       )}
-      <RunHistory key={JSON.stringify([p.id, task.id, focusRun])} p={p} runs={runs} focusRun={focusRun} />
+      <RunHistory key={JSON.stringify([p.id, task.id, focusRun])} p={p} runs={runs} focusRun={focusRun}>
+        {open && <CheckRepair p={p} task={task} act={act} open={open} />}
+      </RunHistory>
     </section>
   )
 }

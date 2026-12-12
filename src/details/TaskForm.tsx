@@ -130,8 +130,11 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
     assigned &&
     ((delegating && expectedRecipient !== recipientKey(p, assigned)) ||
       (linkedDraft && githubOwner !== linkedOwnerVersion(assigned)))
-  const duplicateNames = delegating && new Set(people.map((w) => w.name.toLowerCase())).size < people.length
-  const policy = leadPolicy(p, assigned, form, t, delegating || !!t?.parent)
+  const repair = t?.evidence?.kind === 'check'
+  const duplicateNames =
+    (delegating || repair) && new Set(people.map((w) => w.name.toLowerCase())).size < people.length
+  const fixedReview = form.planOnly || repair
+  const policy = leadPolicy(p, assigned, form, t, delegating || !!t?.parent || repair)
   const copied = useCopiedDirection(form, !p.demo && !t && !delegating && !!panel.task, assigned)
   const needsLead = form.planOnly && !assigned?.lead
   const blankGoal = !!content.title && !content.title.trim()
@@ -152,6 +155,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
   const blocked =
     busy ||
     !assigned ||
+    (repair && (assigned.id !== t.worker || !content.expected.trim())) ||
     needsLead ||
     policy.blocked ||
     copied.blocked ||
@@ -211,7 +215,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
       ...githubAssignment.fields,
       ...(linkedDraft && githubOwner !== undefined && { expectedGitHubOwner: githubOwner }),
       ...policy.fields,
-      review: form.planOnly || fields.has('review'),
+      review: fixedReview || fields.has('review'),
       ...(!t && form.planOnly && { planOnly: true }),
     }
     fileReview.verify(() => {
@@ -336,7 +340,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                 <span className="rd-inline">
                   <Avatar skin={assigned?.skin} size={30} />
                   <select
-                    disabled={!!t?.handoff || t?.evidence?.kind === 'handoff'}
+                    disabled={!!t?.handoff || t?.evidence?.kind === 'handoff' || repair}
                     value={changedRecipient ? '' : assigned?.id || ''}
                     required
                     onChange={(e) => chooseWorker(e.target.value)}
@@ -345,7 +349,9 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                       <option value="" disabled>
                         {changedRecipient
                           ? 'Agent changed · Choose again'
-                          : 'Agent unavailable · Choose another'}
+                          : repair
+                            ? 'Repair agent unavailable'
+                            : 'Agent unavailable · Choose another'}
                       </option>
                     )}
                     <ThreadList workers={people} showBranch={!reviewCheckout} showIds={duplicateNames} />
@@ -451,6 +457,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                 Expected result
                 <input
                   name="expected"
+                  required={repair}
                   placeholder="Verified changes and a summary"
                   value={content.expected}
                   onChange={(e) => setContent({ ...content, expected: e.target.value })}
@@ -485,14 +492,16 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                 <input
                   type="checkbox"
                   name="review"
-                  disabled={form.planOnly}
-                  checked={form.planOnly || content.review}
+                  disabled={fixedReview}
+                  checked={fixedReview || content.review}
                   onChange={(e) => setContent({ ...content, review: e.target.checked })}
                 />
                 <span>
                   {form.planOnly
                     ? 'Mission proposals always require your review'
-                    : 'Ask me to review the result before marking this task complete'}
+                    : repair
+                      ? 'Check repairs require your review'
+                      : 'Ask me to review the result before marking this task complete'}
                 </span>
               </label>
               {!p.demo && (

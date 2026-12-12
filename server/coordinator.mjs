@@ -18,6 +18,8 @@ import { checkResultUpdate, editFields, newTask } from './assignments.mjs'
 import { pauseQueue } from './queue-pause.mjs'
 import { sendUpdate } from './team-update.mjs'
 import { checkShortlistReplay, writeAssignment } from './assignment-write.mjs'
+import { checkRepairReplay, createCheckRepair, isCheckRepair } from './checks/repair-write.mjs'
+import { requestDigest } from './request-digest.mjs'
 import { moveQueued } from './queue-order.mjs'
 import {
   checkProfileReplay,
@@ -441,7 +443,7 @@ export class Coordinator {
   pick(p, key) {
     return pickActive(p, key, this.archiving)
   }
-  createTask(p, a) {
+  createTask(p, a, repair) {
     if (a.parent || a.expectedParentAttempt !== undefined) {
       const parent = p.tasks.find((t) => t.id === a.parent)
       const lead = manualLead(p, parent)
@@ -459,7 +461,7 @@ export class Coordinator {
           a.expectedGitHubOwner === missionVersion(p, w, this.modelCatalog()),
         'The GitHub task recipient changed. Review the agent and checkout before assigning.',
       )
-    const t = newTask(p, w, a)
+    const t = newTask(p, w, a, repair)
     writeAssignment(this, p, a, t)
     this.pump(p)
     return t.id
@@ -1455,7 +1457,7 @@ export class Coordinator {
       case 'stopCheck':
         return this.checks.stop(p, a)
       case 'task':
-        return this.createTask(p, a)
+        return isCheckRepair(a) ? createCheckRepair(this, p, a) : this.createTask(p, a)
       case 'confirmDecision': {
         const t = task(p, a.task)
         requireAssignmentVersion(t, a)
@@ -1656,6 +1658,7 @@ export class Coordinator {
     }
     if (!sync && p.calls[op]) {
       checkShortlistReplay(a, p.calls[op])
+      checkRepairReplay(a, p.calls[op])
       checkProfileReplay(a, p.calls[op])
       checkMessageReplay(a, p.calls[op])
       check(!p.calls[op].updateRequest, 'This request key already belongs to a team update.')
@@ -1676,6 +1679,7 @@ export class Coordinator {
     if (this.inflight.has(flight)) {
       const run = this.inflight.get(flight)
       checkShortlistReplay(a)
+      checkRepairReplay(a, run)
       checkProfileReplay(a, undefined, run)
       return run
     }
@@ -1697,6 +1701,7 @@ export class Coordinator {
       return result
     }
     const run = exec()
+    if (isCheckRepair(a)) run.repairRequest = requestDigest(a)
     trackProfileWrite(run, a)
     this.inflight.set(flight, run)
     try {

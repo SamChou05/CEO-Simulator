@@ -79,7 +79,8 @@ export function TaskPanel() {
       ? !t &&
         (source.evidence?.kind === 'result' ||
           source.evidence?.kind === 'finding' ||
-          source.evidence?.kind === 'handoff')
+          source.evidence?.kind === 'handoff' ||
+          source.evidence?.kind === 'check')
         ? undefined
         : source.evidence
       : panel.evidenceKind === 'reply'
@@ -90,6 +91,7 @@ export function TaskPanel() {
             panel.evidenceKind !== 'result' &&
             panel.evidenceKind !== 'finding' &&
             panel.evidenceKind !== 'handoff' &&
+            panel.evidenceKind !== 'check' &&
             panel.contextDraft
           ? { kind: panel.evidenceKind, text: panel.contextDraft, edited: false }
           : undefined,
@@ -178,7 +180,8 @@ export function TaskPanel() {
     setReview(undefined)
   } else if (changed && review.target) setReview({ ...review, target: '' })
   const destinations = t.planOnly ? people.filter((w) => w.lead) : people
-  const boundRecipient = !!t.handoff || t.evidence?.kind === 'handoff'
+  const repair = t.evidence?.kind === 'check'
+  const boundRecipient = !!t.handoff || t.evidence?.kind === 'handoff' || repair
   const moving = review?.intent === 'move' && !changed && !boundRecipient
   const cancel = review?.intent === 'cancel' && !changed
 
@@ -203,9 +206,11 @@ export function TaskPanel() {
         detail={p.demo ? 'Demo · ' + p.name : p.name}
         actions={
           <>
-            <button className="rd-btn rd-mini" onClick={() => open({ kind: 'task', task: t.id })}>
-              Reuse task
-            </button>
+            {!repair && (
+              <button className="rd-btn rd-mini" onClick={() => open({ kind: 'task', task: t.id })}>
+                Reuse task
+              </button>
+            )}
             {editable && (
               <button
                 className="rd-btn rd-mini"
@@ -291,7 +296,13 @@ export function TaskPanel() {
         )}
         {byId(p, t.worker) && <Checkout worker={byId(p, t.worker)!} />}
         <PolicyReceipt p={p} task={t} />
-        <TaskChecks p={p} task={t} act={act} focusRun={panel.tab === 'checks' ? panel.source : undefined} />
+        <TaskChecks
+          p={p}
+          task={t}
+          act={act}
+          open={open}
+          focusRun={panel.tab === 'checks' ? panel.source : undefined}
+        />
         {t.proposal ? (
           <Proposal task={t} />
         ) : t.planOnly ? (

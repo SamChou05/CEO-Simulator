@@ -76,6 +76,7 @@ export function writeAssignment(c, p, a, t, fields) {
   const receipt = {
     result: t.id,
     ...(a.delegation?.mode === 'shortlist' && { shortlistRequest: requestDigest(a) }),
+    ...(t.evidence?.kind === 'check' && { repairRequest: requestDigest(a) }),
   }
   draft.calls = { ...p.calls, [op]: receipt }
   draft.events = [event, ...p.events].slice(0, 200)

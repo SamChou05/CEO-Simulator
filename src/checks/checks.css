@@ -66,3 +66,16 @@
 .tc-start {
   align-self: flex-end;
 }
+.rd .tc-repair {
+  scroll-margin-top: 78px; /* Clear the sticky task header. */
+  border-top: 1px solid var(--rd-line);
+  padding-block: 12px 4px;
+  gap: 10px;
+  margin-top: 6px;
+}
+.tc-history .tc-repair .tc-scope {
+  margin: 0;
+}
+.tc-history .tc-repair summary {
+  padding: 0;
+}
