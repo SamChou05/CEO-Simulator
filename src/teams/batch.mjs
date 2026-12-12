@@ -1,10 +1,12 @@
-import { resolveNames } from './presets.mjs'
+import { hasAccountPool, portablePreset, resolveNames } from './presets.mjs'
 
 /**
  * @typedef {import('../types').Project} Project
+ * @typedef {import('../types').Snapshot} Snapshot
  * @typedef {import('./presets.mjs').Preset} Preset
+ * @typedef {import('./presets.mjs').DraftRole} DraftRole
  * @typedef {import('./create.mjs').Creation | {status:'found', id:string, error?:never}} Result
- * @typedef {{slot:number,member:import('./presets.mjs').Role,result:Result,attemptedName?:string}} Row
+ * @typedef {{slot:number,member:DraftRole,result:Result,attemptedName?:string,attemptedAccountId?:string}} Row
  */
 
 // A closed modal stops dispatch, but the current worker request can still finish.
@@ -12,14 +14,15 @@ import { resolveNames } from './presets.mjs'
 /** @type {Map<string, ReturnType<typeof batch>>} */
 const attempts = new Map()
 
-/** @param {Project} project @param {Preset} preset @param {string} key */
-function batch(project, preset, key) {
+/** @param {Project} project @param {Preset} preset @param {string} key @param {Snapshot} [snapshot] */
+function batch(project, preset, key, snapshot) {
   /** @type {Set<() => void>} */
   const listeners = new Set()
+  const pooled = !project.demo && hasAccountPool(snapshot)
   /** @type {Row[]} */
   let rows = resolveNames(preset.members, project.workers).map((member, slot) => ({
     slot,
-    member,
+    member: pooled ? { ...member, accountId: 'default' } : member,
     result: { status: 'pending' },
   }))
   return {
@@ -44,8 +47,9 @@ function batch(project, preset, key) {
   }
 }
 
-/** @param {Project} project @param {Preset} preset */
-export function previewBatch(project, preset) {
+/** @param {Project} project @param {Preset} source @param {Snapshot} [snapshot] */
+export function previewBatch(project, source, snapshot) {
+  const preset = portablePreset(source)
   const key = JSON.stringify([project.id, preset.id])
   const previous = attempts.get(key)
   if (
@@ -54,7 +58,7 @@ export function previewBatch(project, preset) {
       JSON.stringify(previous.preset) === JSON.stringify(preset))
   )
     return previous
-  return batch(project, preset, key)
+  return batch(project, preset, key, snapshot)
 }
 
 // A lost response cannot prove authorship. Show the matching roster entry
@@ -63,9 +67,15 @@ export function previewBatch(project, preset) {
 export function reconcileRows(rows, workers) {
   const failed = rows.find((row) => row.result.status === 'failed')
   if (!failed) return rows
-  const match = workers.find(
+  const matches = workers.filter(
     (w) => !w.archived && w.name.toLowerCase() === failed.attemptedName?.toLowerCase(),
   )
-  if (!match) return rows
+  // A later edit may select a new account before the original request is
+  // visible. Match the account used for that request, including legacy Default.
+  const attempted = Object.hasOwn(failed, 'attemptedAccountId')
+    ? failed.attemptedAccountId
+    : failed.member.accountId
+  const [match] = matches
+  if (matches.length !== 1 || (match.accountId ?? 'default') !== (attempted ?? 'default')) return rows
   return rows.map((row) => (row === failed ? { ...row, result: { status: 'found', id: match.id } } : row))
 }

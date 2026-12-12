@@ -1,5 +1,6 @@
 import { ChevronRight, CopyPlus, Plus } from 'lucide-react'
 import type { DetailProps, Panel, Project, Task, Worker } from '../types'
+import { codexStatus } from '../codexStatus'
 import { blocksWorker, by, statuses } from '../model'
 import { gateAction } from '../attention/workGate.mjs'
 import { delegatedWait } from '../attention/delegatedWait.mjs'
@@ -28,7 +29,7 @@ function describe(
   p: Project,
   task: Task,
   owner: Worker | undefined,
-  offline: boolean,
+  connectionWait: string | undefined,
   queuePaused: boolean,
   summary: Summary,
 ) {
@@ -91,6 +92,7 @@ function describe(
     }
   const waits = (p as Project & { usage?: { waits?: UsageWait[] } }).usage?.waits
   const held =
+    !connectionWait &&
     !queuePaused &&
     status === 'queued' &&
     Array.isArray(waits) &&
@@ -165,7 +167,7 @@ function describe(
     return { priority: 1, hint: 'Waiting for a reply.', links }
   }
   if (p.paused) return { priority: 2, hint: 'The project queue is paused.', links: [] }
-  if (offline) return { priority: 2, hint: 'Waiting for a signed-in Codex connection.', links: [] }
+  if (connectionWait) return { priority: 2, hint: connectionWait, links: [] }
   if (queuePaused) return { priority: 1, links: [] }
   const busy = p.tasks.find(
     (t) => t.worker === worker && t.id !== id && ['working', 'blocked'].includes(t.status),
@@ -188,8 +190,10 @@ function describe(
   }
 }
 
-function stagesFor(p: Project, mission: Mission, offline: boolean, summary: Summary): Row[] {
+function stagesFor(p: Project, mission: Mission, snapshot: DetailProps['snapshot'], summary: Summary): Row[] {
   const ids = new Set(mission.steps.map((s) => s.task))
+  // On single-account hosts, missing or empty rosters describe Default only.
+  const connection = snapshot?.accounts?.length === 0 ? { ...snapshot, accounts: undefined } : snapshot
   return mission.steps.map(({ task: id }, i) => {
     const task = summary.tasks.get(id)
     if (!task)
@@ -209,7 +213,9 @@ function stagesFor(p: Project, mission: Mission, offline: boolean, summary: Summ
       !owner.archived &&
       (task.status === 'queued' || task.status === 'waiting') &&
       owner.run?.task !== task.id
-    const detail = describe(p, task, owner, offline, queuePaused, summary)
+    // A removed account can outlive the pool, even on a connected single-account host.
+    const connectionWait = !p.demo && connection ? codexStatus(connection, owner).queue : undefined
+    const detail = describe(p, task, owner, connectionWait, queuePaused, summary)
     return {
       id,
       number: i + 1,
@@ -263,7 +269,7 @@ export default function Progress({ p, snapshot, open, missions, run, show, plan,
   const offline = !!(!p.demo && snapshot && (!snapshot.online || !snapshot.signedIn))
   const requests = p.issues.filter((i) => !i.task && i.kind !== 'budget' && blocksWorker(i))
   const summary = missionStalls(p, mission, requests)
-  const stages = stagesFor(p, mission, offline, summary)
+  const stages = stagesFor(p, mission, snapshot, summary)
   const completed = stages.filter((s) => s.status === 'completed').length
   const cancelled = stages.filter((s) => s.status === 'cancelled').length
   const attention = stages.filter((s) => s.priority === 0).length

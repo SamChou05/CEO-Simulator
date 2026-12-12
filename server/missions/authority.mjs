@@ -4,20 +4,30 @@ import { resolveTurnSettings } from '../turn-settings.mjs'
 import { check } from '../validation.mjs'
 import { availableSlots, receivesDelegation } from '../worker-profiles.mjs'
 
+// Keep previous signatures for implicit and explicit Default. A recipient on
+// another account is distinct even when both accounts offer the same model.
+function reviewedRecipient(p, w) {
+  const key = recipientKey(p, w)
+  return w.accountId && w.accountId !== 'default' ? JSON.stringify([key, w.accountId]) : key
+}
+
 // A top-level stage on the lead can delegate with project authority. Bind
 // eligible identities and creation policy, not live reservations or activity.
 export function delegationScope(p, lead, catalog) {
   const recipients = p.workers
     .filter((w) => !w.archived && w.id !== lead.id && receivesDelegation(w))
-    .map((w) => recipientKey(p, w))
+    .map((w) => reviewedRecipient(p, w))
     .sort()
   const slots = availableSlots(p, 0)
-  // Each automatically delegated child inherits the project's review policy.
+  // A newly created agent inherits the lead's account and project defaults.
+  // The lead's personal model and effort overrides apply only to its own turn.
+  const { accountId } = lead
   return [
     recipients,
     slots,
     recipients.length || slots ? !!p.defaultReview : null,
-    slots ? [!!p.isolated, p.cwd, p.branch, resolveTurnSettings(p, {}, catalog)] : null,
+    slots ? [!!p.isolated, p.cwd, p.branch, resolveTurnSettings(p, { accountId }, catalog)] : null,
+    ...(slots && accountId && accountId !== 'default' ? [accountId] : []),
   ]
 }
 
@@ -26,7 +36,7 @@ export function delegationScope(p, lead, catalog) {
 export function missionVersion(p, w, catalog) {
   const scope = [
     p.id,
-    recipientKey(p, w),
+    reviewedRecipient(p, w),
     w.instructions || '',
     w.goal?.revision,
     w.goal?.text,

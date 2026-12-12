@@ -3,14 +3,15 @@ import { flushSync } from 'react-dom'
 import { Check, ChevronRight, LoaderCircle, Pencil, UserRoundPlus } from 'lucide-react'
 import type { DetailProps } from '../types'
 import { MemberFields, MemberSummary } from './Member'
+import { TeamAccount } from './TeamAccount'
 import { createMembers } from './create.mjs'
 import { previewBatch, reconcileRows, type Row } from './batch.mjs'
-import { roleFields, validateMembers, type Preset, type Role } from './presets.mjs'
+import { hasAccountPool, roleFields, validateMembers, type DraftRole, type Preset } from './presets.mjs'
 
 type Props = DetailProps & { preset: Preset; latest?: Preset; back: () => void }
 
 export function Preview({ preset, latest, p, snapshot, act, back, close, open }: Props) {
-  const [batch] = useState(() => previewBatch(p, preset))
+  const [batch] = useState(() => previewBatch(p, preset, snapshot))
   const stored = useSyncExternalStore(batch.subscribe, batch.read)
   const rows = reconcileRows(stored, p.workers)
   useLayoutEffect(() => {
@@ -40,10 +41,11 @@ export function Preview({ preset, latest, p, snapshot, act, back, close, open }:
     ...p.workers,
     ...created.map(({ result, member }) => ({ ...member, id: result.id!, chat: [] })),
   ]
-  const validate = (members: Role[]) => validateMembers(members, { ...p, workers: occupied }, snapshot)
+  const validate = (members: DraftRole[]) => validateMembers(members, { ...p, workers: occupied }, snapshot)
   const proposed = pending.find((r) => r.member.lead)?.member
   const current = p.workers.find((w) => w.lead && !w.archived)
-  const replacement = current && proposed ? JSON.stringify([current.id, current.name, proposed.name]) : ''
+  const replacement =
+    current && proposed ? JSON.stringify([current.id, current.name, proposed.name, proposed.accountId]) : ''
   const issues = validate(pending.map((r) => r.member))
   const latestCheck = useRef({ replacement, stale, invalid: issues.some(Boolean) })
   useLayoutEffect(() => {
@@ -76,7 +78,13 @@ export function Preview({ preset, latest, p, snapshot, act, back, close, open }:
           // Commit the preceding response before checking the latest roster for the next request.
           flushSync(() =>
             batch.update(
-              batch.read().map((r) => (r.slot === slot ? { ...r, result, attemptedName: member.name } : r)),
+              batch
+                .read()
+                .map((r) =>
+                  r.slot === slot
+                    ? { ...r, result, attemptedName: member.name, attemptedAccountId: member.accountId }
+                    : r,
+                ),
             ),
           )
         },
@@ -97,6 +105,7 @@ export function Preview({ preset, latest, p, snapshot, act, back, close, open }:
 
   if (editing) {
     const next = editing.member
+    const edit = (member: DraftRole) => setEditing({ ...editing, member })
     const others = pending.filter((r) => r.slot !== editing.slot)
     const issue = validate([...others.map((r) => ({ ...r.member, lead: false })), next]).at(-1)
     return (
@@ -109,7 +118,8 @@ export function Preview({ preset, latest, p, snapshot, act, back, close, open }:
               p={p}
               snapshot={snapshot}
               otherLead={others.find((r) => r.member.lead)?.member.name}
-              onChange={(member) => setEditing({ ...editing, member })}
+              account={<TeamAccount p={p} snapshot={snapshot} member={next} choose={edit} />}
+              onChange={edit}
             />
           </div>
         </div>
@@ -183,7 +193,9 @@ export function Preview({ preset, latest, p, snapshot, act, back, close, open }:
               <p>
                 {p.demo
                   ? 'Adds demo agents only. No model calls or worktrees.'
-                  : 'Adds agents without starting tasks or changing the team size limit.'}
+                  : hasAccountPool(snapshot)
+                    ? 'Account choices apply only to these agents. No tasks start and the team size limit stays unchanged.'
+                    : 'Adds agents without starting tasks or changing the team size limit.'}
               </p>
               {isolated && (
                 <p className="rd-muted">
@@ -237,6 +249,12 @@ export function Preview({ preset, latest, p, snapshot, act, back, close, open }:
           const { member, result, slot } = row
           const done = result.status === 'created' || result.status === 'found'
           const worker = done && p.workers.find((w) => w.id === result.id)
+          const shown = worker
+            ? { ...roleFields(worker, !!worker.cwd), accountId: worker.accountId ?? 'default' }
+            : member
+          function chooseAccount(member: DraftRole) {
+            if (!busy && !done) batch.update(rows.map((r) => (r.slot === slot ? { ...r, member } : r)))
+          }
           const error = !busy && !done && issues[pending.indexOf(row)]
           const original = batch.preset.members[slot].name
           return (
@@ -244,7 +262,16 @@ export function Preview({ preset, latest, p, snapshot, act, back, close, open }:
               key={slot}
               p={p}
               snapshot={snapshot}
-              member={worker ? roleFields(worker, !!worker.cwd) : member}
+              member={shown}
+              account={
+                <TeamAccount
+                  p={p}
+                  snapshot={snapshot}
+                  member={shown}
+                  disabled={busy}
+                  choose={done ? undefined : chooseAccount}
+                />
+              }
               actions={
                 <>
                   {done ? (
@@ -301,7 +328,11 @@ export function Preview({ preset, latest, p, snapshot, act, back, close, open }:
               {!done && original !== member.name && (
                 <span className="rd-muted">Renamed from {original} for this project.</span>
               )}
-              {error && <span className="rd-warn">{error}</span>}
+              {error && (
+                <span className="rd-warn" role="status">
+                  {error}
+                </span>
+              )}
             </MemberSummary>
           )
         })}

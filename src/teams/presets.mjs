@@ -1,8 +1,12 @@
+import { resolveTurnSettings } from '../../server/turn-settings.mjs'
+
 /**
+ * @typedef {import('../types').Account} Account
  * @typedef {import('../types').Project} Project
  * @typedef {import('../types').Snapshot} Snapshot
  * @typedef {{ name: string, role: string, instructions: string, skin: number, lead: boolean,
  *   model: string, effort: string, isolated: boolean | null }} Role
+ * @typedef {Role & { accountId?: string }} DraftRole
  * @typedef {{ id: string, name: string, kind: 'role' | 'team', members: Role[] }} Preset
  */
 
@@ -94,6 +98,14 @@ export function captureTeam(p) {
   return p.workers.filter((w) => !w.archived).map((w) => roleFields(w, p.demo ? null : !!w.cwd))
 }
 
+// A preview can be passed back to the library programmatically. Keep the
+// selected accounts local to this batch, just as captureTeam does for workers.
+/** @param {Preset} preset @returns {Preset} */
+export function portablePreset(preset) {
+  const { id, name, kind, members } = preset
+  return { id, name, kind, members: members.map((m) => roleFields(m, m.isolated)) }
+}
+
 /** @param {string} text */
 const key = (text) => text.trim().toLowerCase()
 
@@ -173,9 +185,46 @@ export function validatePreset(preset, library) {
   return (preset.kind === 'team' ? 'Agent ' + (index + 1) + ' · ' : '') + issues[index]
 }
 
+/** @param {Snapshot} [snapshot] */
+export function hasAccountPool(snapshot) {
+  return !!snapshot?.accounts?.some((a) => a.id !== 'default')
+}
+
+// A removed account must stay unresolved across reconnects and retries.
+// Only an explicit Default selection can map back to a single connection.
+/** @param {DraftRole} member @param {Project} p @param {Snapshot} [snapshot] @returns {Account | undefined} */
+export function roleAccount(member, p, snapshot) {
+  const id = member.accountId
+  if (p.demo || !snapshot || typeof id !== 'string' || !id.trim() || id !== id.trim()) return
+  const accounts = snapshot.accounts ?? []
+  if (!accounts.length && id === 'default')
+    return {
+      id,
+      name: 'Default',
+      provider: 'codex',
+      online: snapshot.online,
+      signedIn: !!snapshot.signedIn,
+      models: snapshot.models,
+      defaultModel: snapshot.defaultModel,
+    }
+  const matches = accounts.filter((a) => a.id === id)
+  if (matches.length === 1 && matches[0].provider === 'codex') return matches[0]
+}
+
+/** @param {DraftRole} member @param {Project} p @param {Snapshot} [snapshot] */
+export function roleSettings(member, p, snapshot) {
+  const account = roleAccount(member, p, snapshot)
+  if (p.demo || (!account && (member.accountId !== undefined || hasAccountPool(snapshot)))) return {}
+  return resolveTurnSettings(
+    p,
+    { ...member, model: member.model.trim(), effort: member.effort.trim() },
+    account?.id === 'default' ? account : snapshot,
+  )
+}
+
 // Model availability is specific to the destination account. A saved preset can
 // outlive a model or be used offline, so apply these checks only at creation.
-/** @param {Role[]} members @param {Project} p @param {Snapshot} [snapshot] @returns {string[]} */
+/** @param {DraftRole[]} members @param {Project} p @param {Snapshot} [snapshot] @returns {string[]} */
 export function validateMembers(members, p, snapshot) {
   const conflicts = activeNames(p.workers)
   return memberIssues(members).map((issue, index) => {
@@ -183,10 +232,23 @@ export function validateMembers(members, p, snapshot) {
     const member = members[index]
     if (conflicts(member.name)) return 'This agent name is already in use in this project.'
     if (p.demo) return ''
+    const account = roleAccount(member, p, snapshot)
+    if (member.accountId !== undefined || hasAccountPool(snapshot)) {
+      if (!account) return 'Choose an available Codex account.'
+      if (!account.online) return 'Connect ' + account.name + ' before creating this agent.'
+      if (!account.signedIn) return 'Sign in to ' + account.name + ' before creating this agent.'
+    }
     const model = member.model.trim()
     const effort = member.effort.trim()
-    const selected = snapshot?.models?.find((m) => m.id === (model || p.model || snapshot.defaultModel))
-    if (model && !selected) return 'Choose an available model or use the project default.'
+    const settings = roleSettings(member, p, snapshot)
+    const selected = (account || snapshot)?.models?.find((m) => m.id === settings.model)
+    if (model && !selected) {
+      const accountDefault =
+        account && account.id !== 'default' && !account.models?.some((m) => m.id === p.model)
+      return accountDefault
+        ? 'Choose an available model or use the account default.'
+        : 'Choose an available model or use the project default.'
+    }
     if (effort && !selected?.efforts?.includes(effort)) return 'Choose a supported effort or use the default.'
     return ''
   })
@@ -207,8 +269,8 @@ export function readPresets(raw) {
   const saved = []
   for (const row of rows) {
     if (validatePreset(row, []) || ids.has(row.id) || names.has(key(row.name))) continue
-    const { id, name, kind, members } = /** @type {Preset} */ (row)
-    saved.push({ id, name: name.trim(), kind, members: members.map((m) => roleFields(m, m.isolated)) })
+    const { id, name } = /** @type {Preset} */ (row)
+    saved.push(portablePreset({ ...row, name: name.trim() }))
     ids.add(id)
     names.add(key(name))
   }

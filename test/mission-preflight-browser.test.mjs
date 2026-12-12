@@ -225,6 +225,56 @@ test('advisory launch preview in an isolated planner', async (t) => {
     },
   )
 
+  await t.test('delegate settings and queued stages follow their own accounts after a refresh', async (t) => {
+    const p = structuredClone(project)
+    p.workerLimit = 4
+    p.model = 'Primary'
+    p.effort = 'low'
+    Object.assign(p.workers[0], { lead: true, accountId: 'work', nextSettings: { model: 'Planner' } })
+    p.issues = []
+    p.messages = []
+    p.tasks = []
+    delete p.workers[2].run
+    p.usage.workers[2].active = false
+    const primary = { ...online, id: 'default', name: 'Personal', defaultModel: 'Primary' }
+    const work = {
+      ...online,
+      id: 'work',
+      name: 'Work',
+      defaultModel: 'Builder',
+      models: [{ id: 'Builder', efforts: ['high'], defaultEffort: 'high' }],
+    }
+    const { page, button, refresh, toggle } = await setup(t, p, draft, true)
+    await refresh(p, { ...online, accounts: [primary, work] })
+    await toggle.click()
+    const owner = page.locator('.ms-owner-line').first()
+    await owner.getByText('Owner settings', { exact: true }).click()
+    const details = await owner.innerText()
+    assert.match(details, /Planner .*Account Work/)
+    assert.match(details, /1 new agent · Builder · high reasoning · Account Work/)
+    assert.match(details, /Ari .*Account Personal/)
+    await toggle.click()
+
+    p.tasks = draft.steps.slice(0, 2).map((s) => ({ ...s, status: 'queued' }))
+    p.missions = [{ id: 'run', goal: draft.goal, at: 1, steps: p.tasks.map(({ id }) => ({ task: id })) }]
+    p.usage.waits = [{ task: 'Style', worker: 'Sam', kind: 'capacity', reason: 'All slots in use' }]
+    await refresh(p, { ...online, accounts: [primary, { ...work, signedIn: false }] })
+    await button('Progress (1)').click()
+    const update = (title) => page.locator('.ms-update').filter({ hasText: title })
+    await update('Style').getByText('Waiting for Work to sign in.').waitFor()
+    assert.match(await update('Implement').innerText(), /Queued for the next available turn/)
+    p.usage.waits = []
+    await refresh(p, online)
+    await update('Style').getByText('Waiting for this agent’s Codex account to be restored.').waitFor()
+    await refresh(p, { ...online, accounts: [] })
+    await update('Implement').getByText('Queued for the next available turn.').waitFor()
+    assert.match(await update('Style').innerText(), /account to be restored/)
+    await refresh(p, { ...online, accounts: [{ ...primary, online: false }, work] })
+    await update('Implement').getByText('Waiting for Personal to connect.').waitFor()
+    assert.match(await update('Style').innerText(), /Queued for the next available turn/)
+    assert.deepEqual(await page.evaluate(() => window.sent), [])
+  })
+
   await t.test(
     'progress keeps active turns and gates distinct from paused queues and undelivered questions',
     async (t) => {

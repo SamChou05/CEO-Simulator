@@ -400,3 +400,18 @@ test('a trial cap shares only the remaining lifetime starts across two delegates
   assert.equal(p.usage.roots[root].total, 2)
   assert.equal(c.snapshot().projects[0].usage.waits[0].kind, 'ceiling')
 })
+
+test('workspace rotation reserves overlapping paths in the same order as live dispatch', async (t) => {
+  const { act, c, p, task, compare } = fixture(t)
+  await act('workspaceCapacity', { limit: 2, expectedRevision: 0 })
+  await task('b', 'notes.md')
+  c.client.emit('event', {
+    method: 'turn/completed',
+    params: { threadId: 'b', turn: { id: 'turn-b', status: 'completed' } },
+  })
+  await drain()
+  assert.equal(p.tasks[0].status, 'completed')
+  // The next pass starts with c. Its broader path blocks a and b even
+  // though both would fit if this were the first pass in roster order.
+  await compare([stage('a', 'src/a'), stage('b', 'src/b'), stage('c', 'src')], ['c'])
+})

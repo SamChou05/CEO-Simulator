@@ -77,6 +77,9 @@
 .relay-teams .rt-member + .rt-member {
   border-top: 1px solid var(--line);
 }
+.relay-teams .rt-member:has(.rt-account) {
+  padding-block: 10px;
+}
 .relay-teams .rt-member p {
   color: var(--secondary);
   line-height: 1.55;
@@ -105,6 +108,25 @@
 .relay-teams .rt-runtime {
   gap: 6px;
   margin-top: 2px;
+}
+.relay-teams .rt-runtime .rt-account {
+  flex-direction: row;
+  align-items: center;
+  gap: 7px;
+  margin-right: 6px;
+  white-space: nowrap;
+  color: var(--rd-muted);
+  font-weight: 420;
+}
+.relay-teams .rt-runtime .rt-account select {
+  width: 150px;
+  padding: 5px 7px;
+}
+.relay-teams .rt-assigned {
+  gap: 4px;
+  font-weight: 550;
+  color: var(--text);
+  margin-right: 6px;
 }
 .relay-teams .rt-narrow {
   display: none;
@@ -258,6 +280,17 @@
   }
   .relay-teams .rt-member-head {
     row-gap: 5px;
+  }
+  .relay-teams .rt-runtime .rt-account {
+    flex-basis: 100%;
+    margin: 0 0 2px;
+  }
+  .relay-teams .rt-runtime .rt-account select {
+    flex: 1;
+    min-height: 34px;
+  }
+  .relay-teams .rt-fields:has(.rt-account) .rd-pair {
+    grid-template-columns: minmax(0, 1fr);
   }
   .relay-teams .rt-purpose {
     order: 1;

@@ -1,3 +1,4 @@
+import { after } from './rotation.mjs'
 import { nextDelivery } from '../delivery.mjs'
 import { dispatchHead } from '../queue-head.mjs'
 import { openIssue } from '../scheduling.mjs'
@@ -20,17 +21,16 @@ function occupancy(projects) {
   return { occupied, connecting }
 }
 
-function after(rows, last) {
-  const next = rows.findIndex((row) => row.id === last) + 1
-  return next && next < rows.length ? [...rows.slice(next), ...rows.slice(0, next)] : rows
-}
-
 export class WorkspaceCapacity {
   #worker = new WeakMap()
 
   constructor(store) {
     this.store = store
     this.settings = store.capacity?.() ?? { limit: 0, revision: 0 }
+  }
+
+  lastWorker(project) {
+    return this.settings.limit ? this.#worker.get(project) : undefined
   }
 
   snapshot(projects) {
@@ -83,7 +83,7 @@ export class WorkspaceCapacity {
       granted = false
       for (const p of order) {
         let used = false
-        const workers = after(p.workers, this.#worker.get(p))
+        const workers = after(p.workers, this.lastWorker(p))
         c.pumpProject(
           p,
           (w) => {

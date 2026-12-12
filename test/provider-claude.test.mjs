@@ -56,7 +56,7 @@ async function fakeCli() {
   }
   if (mode === 'hang' || mode === 'stubborn') {
     process.on('SIGINT', () => {
-      fs.writeFileSync(home + '/signal', 'SIGINT')
+      fs.writeFileSync(home + '/signal-' + process.pid, 'SIGINT')
       if (mode === 'hang') {
         log(result)
         process.exit(0)
@@ -149,9 +149,11 @@ function fixture(t) {
   const mode = (value) => writeFileSync(join(home, 'mode'), value)
   const calls = () => {
     try {
+      // The interrupt test polls while the child appends. Only a newline
+      // commits a record, including when the file has just been created.
       return readFileSync(join(home, 'calls'), 'utf8')
-        .trim()
         .split('\n')
+        .slice(0, -1)
         .map((line) => JSON.parse(line))
     } catch (error) {
       if (error.code === 'ENOENT') return []
@@ -305,9 +307,10 @@ test('interrupt is idempotent, bounded, and never accepts a late success', async
     assert.equal(turn.interrupt(), true)
     assert.equal(turn.interrupt(), false)
     await outcome
-    assert.equal(readFileSync(join(home, 'signal'), 'utf8'), 'SIGINT')
+    const { pid } = calls()[index]
+    assert.equal(readFileSync(join(home, 'signal-' + pid), 'utf8'), 'SIGINT')
     assert.equal(turn.interrupt(), false)
-    assert.throws(() => process.kill(calls()[index].pid, 0), { code: 'ESRCH' })
+    assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
   }
   const timeout = createClaudeAdapter({ ...config, timeoutMs: 50 })
   await assert.rejects(timeout.startTurn({ cwd, prompt: 'stop' }).result, fails('TIMEOUT'))

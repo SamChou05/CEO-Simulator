@@ -126,6 +126,7 @@ export function relayServer(
     db,
     env,
     start,
+    stop,
     restart,
     state,
     cleanup,

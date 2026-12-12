@@ -267,6 +267,8 @@ export type Log = {
   detail?: string
 }
 export type Project = {
+  /** Last agent granted a slot under the workspace limit, for live queue previews. */
+  dispatchAfter?: string
   /** Local to the browser when its update stream is interrupted. */
   activityStale?: boolean
   storageHold?: { id: string; since: number }

@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import test from 'node:test'
+import { CodexPool } from '../server/accounts/pool.mjs'
 import { Coordinator } from '../server/coordinator.mjs'
+import { missionVersion } from '../server/missions/authority.mjs'
 import { parseProposal } from '../server/missions/proposals.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
 
@@ -161,6 +163,54 @@ test('review stays valid across unrelated edits, queue changes and overridden pr
   await f.act('pauseWorker', { worker: 'api', paused: true, expectedRevision: 0 })
   await f.act('limits', { model: 'Base', effort: 'low', workerLimit: 0 })
   assert.equal(await f.launch(request), request.missionId)
+})
+
+test('a lead reviews newly delegated agents on its own account independently of its model override', async (t) => {
+  const db = new Store(':memory:')
+  t.after(() => db.close())
+  const p = makeProject('Release', '/fixture', 'main')
+  const lead = { ...api, chat: [], lead: true, accountId: 'work', model: 'Planner' }
+  Object.assign(p, { paused: true, workerLimit: 2, workers: [lead] })
+  db.save(p)
+  const client = (accountDefault, models) =>
+    Object.assign(new EventEmitter(), { online: true, signedIn: true, accountDefault, models })
+  const primary = client('Base', [{ id: 'Base' }, { id: 'Other' }])
+  const work = client('Studio', [{ id: 'Planner' }, { id: 'Studio' }, { id: 'Builder' }])
+  const c = new Coordinator(
+    db,
+    new CodexPool([
+      { id: 'default', name: 'Default', client: primary },
+      { id: 'work', name: 'Work', client: work },
+    ]),
+  )
+  const owner = () => c.snapshot().projects[0].workers[0]
+  const reviewed = owner()
+  const launch = (version) =>
+    c.action({
+      type: 'launchMission',
+      key: id(),
+      project: p.id,
+      missionId: 'release',
+      ...plan,
+      expectedOwners: [{ id: lead.id, version }],
+    })
+  primary.accountDefault = 'Other'
+  assert.equal(owner().missionVersion, reviewed.missionVersion)
+  work.accountDefault = 'Builder'
+  assert.deepEqual(owner().nextSettings, reviewed.nextSettings)
+  await assert.rejects(launch(reviewed.missionVersion), /Agent settings changed/)
+  assert.equal(db.load()[0].tasks.length, 0)
+  assert.equal(await launch(owner().missionVersion), 'release')
+})
+
+test('review distinguishes owner and recipient accounts with identical models and preserves Default', () => {
+  const p = { id: 'project', workers: [api, peer], workerLimit: 0 }
+  const lead = { ...api, lead: true }
+  const version = (w, recipient = peer) => missionVersion({ ...p, workers: [w, recipient] }, w, {})
+  assert.equal(version(api), version({ ...api, accountId: 'default' }))
+  assert.notEqual(version(api), version({ ...api, accountId: 'work' }))
+  assert.equal(version(lead), version(lead, { ...peer, accountId: 'default' }))
+  assert.notEqual(version(lead), version(lead, { ...peer, accountId: 'work' }))
 })
 
 test('manual expectations must cover exactly the distinct owners, while older clients may omit them', async (t) => {
