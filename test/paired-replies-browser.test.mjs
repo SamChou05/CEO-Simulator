@@ -325,3 +325,114 @@ test('pause links follow each leg of the exchange and never send or resume', asy
   }
   assert.deepEqual(errors, [])
 })
+
+test('a resumed handoff preserves the prior receipt until Docs confirms the retry', async (t) => {
+  const ui = await mount(t)
+  if (!ui) return
+  const { page, errors } = ui
+  const p = makeProject('Atlas', '/fixture', 'main')
+  p.workers = ['Ben', 'Docs'].map((name, skin) => ({ id: name, name, skin, role: 'Developer', chat: [] }))
+  const receivedAt = Date.now() - 90_000
+  const m = {
+    id: 'hand',
+    kind: 'handoff',
+    from: 'Ben',
+    to: 'Docs',
+    text: 'Check links',
+    at: receivedAt - 60_000,
+    state: 'received',
+    receivedAt,
+    attempt: 'first',
+  }
+  p.messages = [m]
+  const show = (mode = m.id, change = {}) =>
+    page.evaluate((data) => window.show(data), [mode, { ...p, messages: [{ ...m, ...change }] }])
+  const button = (name) => page.getByRole('button', { name, exact: true })
+  const track = page.locator('.rd-track')
+  const targets = () => page.evaluate(() => window.events.splice(0))
+  const message = [[p.id, { kind: 'message', id: m.id }]]
+  await page.setViewportSize({ width: 320, height: 680 })
+  await show()
+  const original = await track.locator('small').nth(1).innerText()
+  assert.ok(original)
+  await button('Record action').press('Enter')
+  const draft = page.locator('textarea[name=result]')
+  await draft.fill('Only the original attempt')
+
+  // Another tab resumes a failed recipient turn while the agent queue is paused.
+  p.workers[1].queuePaused = true
+  Object.assign(m, { state: 'sent', failed: false, attempt: null })
+  await show()
+  assert.match(await track.innerText(), /Prior receipt[\s\S]*Retry pending/)
+  assert.equal(await track.locator('[data-reached=true]').count(), 2)
+  assert.equal(await track.locator('small').nth(1).innerText(), original)
+  assert.equal(await track.locator('small').last().innerText(), '')
+  assert.ok(await button('Record action').isDisabled())
+  assert.equal(await draft.inputValue(), 'Only the original attempt')
+  assert.ok(!(await draft.isEditable()))
+  await show(m.id, { state: 'received', attempt: 'second', receivedAt: Date.now() })
+  assert.ok(await button('Record action').isDisabled())
+  await button('Cancel').press('Enter')
+  assert.ok(await button('Record action').isEnabled())
+  assert.equal(await track.getByText('Retry pending').count(), 0)
+  await show()
+  await button('Open Docs’s thread').press('Enter')
+  assert.deepEqual(await targets(), [[p.id, { kind: 'thread', id: 'Docs' }]])
+  for (const extra of [
+    {},
+    { attempt: 'binding' },
+    { defer: true },
+    { canWithdraw: true, withdrawalVersion: 'old' },
+  ]) {
+    await show(m.id, extra)
+    assert.match(await track.innerText(), /Retry pending/)
+    assert.equal(
+      await page
+        .getByRole('button', { name: /Withdraw|Dismiss delivery|Prepare assignment|Record action/ })
+        .count(),
+      0,
+    )
+    assert.ok(await page.locator('.rd-body').evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+  }
+  p.workers[1].queuePaused = false
+  p.usage = {
+    waits: [
+      { worker: 'Docs', message: 'other', kind: 'turns', root: 'message:other', reason: 'Other work' },
+      { worker: 'Docs', message: m.id, kind: 'turns', root: 'task:api', reason: 'Turn budget reached' },
+    ],
+  }
+  await show()
+  await button('Usage & limits').press('Enter')
+  assert.deepEqual(await targets(), [[p.id, { kind: 'usage', id: 'budget:task:api' }]])
+  await show(m.id, { attempt: 'binding' })
+  assert.equal(await button('Usage & limits').count(), 0)
+  for (const [change, status] of [
+    [{ failed: true }, 'Failed'],
+    [{ failed: true, dismissed: true }, 'Dismissed'],
+  ]) {
+    await show(m.id, change)
+    assert.equal(await track.locator('small').nth(1).innerText(), original)
+    assert.doesNotMatch(await track.innerText(), /Retry pending/)
+    await show('list', change)
+    assert.equal(await page.locator('.receipt').innerText(), status)
+    await show('quick', change)
+    await button('Messages').press('Enter')
+    assert.match(await page.getByRole('option').innerText(), new RegExp(status))
+  }
+  await show('list')
+  await button('Awaiting action').press('Enter')
+  await page.getByRole('searchbox').fill('retry pending')
+  assert.ok(
+    await page.locator('.record .grow > strong').evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+  )
+  assert.equal(await page.locator('.receipt').innerText(), 'Retry pending')
+  await page.locator('.record').press('Enter')
+  assert.deepEqual(await targets(), message)
+  await show('quick')
+  const search = page.getByRole('combobox', { name: 'Search workspace' })
+  await search.fill('retry pending')
+  await page.getByRole('option', { selected: true }).filter({ hasText: 'Retry pending' }).waitFor()
+  await search.press('Enter')
+  assert.deepEqual(await targets(), message)
+  assert.deepEqual(errors, [])
+})

@@ -41,7 +41,9 @@ async function harness() {
       import { Details } from './src/Details'
 
       const parent = { kind: 'preview' }
-      const workers = [{id:'a', name:'Ari'}, {id:'b', name:'Bo'}].map(w => ({ ...w, chat: [], skin: 0 }))
+      const workers = ['a', 'b'].map(id => ({
+        id, name:'Ari', role:'Engineer', branch:'main', chat:[], skin:0
+      }))
       const p = { id:'Garden', name:'Garden', cwd:'/synthetic', paused:true,
         workers, notes:[], issues:[], messages:[], events:[],
         tasks:['other','assigned'].map(id => ({
@@ -122,8 +124,12 @@ test('saved Preview checks hand off to the real task form without exposing local
   await update([check, { ...check, id: 'second-check' }])
   await reopen()
   await draft.first().click()
-  await goal.fill('For Ari only')
-  await owner.selectOption('a')
+  const labels = ['Ari · Engineer · a · main', 'Ari · Engineer · b · main']
+  await owner.waitFor()
+  assert.deepEqual(await owner.locator('option').allTextContents(), labels)
+  assert.equal(await owner.locator('option:checked').textContent(), labels[1])
+  await goal.fill('For the first Ari only')
+  await owner.selectOption({ label: labels[0] })
   await text.fill('Private edit')
   await button('Back').click()
   await draft.last().click()
@@ -133,6 +139,7 @@ test('saved Preview checks hand off to the real task form without exposing local
   await button('Back').click()
   await draft.first().click()
   assert.equal(await text.inputValue(), 'Private edit')
+  assert.equal(await owner.locator('option:checked').textContent(), labels[0])
   await button('Back').click()
   await draft.last().click()
   await goal.fill('Inspect dialog')
@@ -154,6 +161,25 @@ test('saved Preview checks hand off to the real task form without exposing local
   assert.equal(await button('Open linked task · Inspect dialog').getAttribute('title'), 'Task assigned')
   await button('Open linked task · Inspect dialog').click()
   await page.getByText('Inspect dialog', { exact: true }).first().waitFor()
+  await button('Back').click()
+
+  // A new link can have the same owner, URL, text and pictures. Never carry
+  // a private draft or its edited recipient over to the replacement task.
+  await update([{ ...check, taskId: 'assigned', editVersion: 1 }])
+  await reopen()
+  await draft.click()
+  await owner.selectOption('a')
+  await text.fill('Only for the first task')
+  await button('Back').click()
+  await draft.click()
+  assert.equal(await text.inputValue(), 'Only for the first task')
+  await button('Back').click()
+  await update([{ ...check, taskId: 'other', earlierTaskIds: ['assigned'], editVersion: 2 }])
+  await page.getByText('Steps and results').click()
+  await button('Open earlier task · Inspect dialog').waitFor()
+  await draft.click()
+  assert.equal(await owner.inputValue(), 'b')
+  assert.equal(await text.inputValue(), '')
   await button('Back').click()
 
   // Another tab can invalidate a pending delete, a draft, or an in-flight task receipt.

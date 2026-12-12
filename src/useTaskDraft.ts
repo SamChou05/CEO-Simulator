@@ -26,6 +26,7 @@ type Draft = {
   }
   delegate: boolean
   planOnly: boolean
+  turnCeiling?: string
 }
 
 // Keep edits while navigating back to a source tool. Forget them when the

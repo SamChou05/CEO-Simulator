@@ -40,6 +40,10 @@ function readStep(step, index) {
     label + ' cannot require decisions separately. Choose decisions for the entire mission.',
   )
   check(
+    step.turnCeiling === undefined,
+    label + ' cannot set an assignment ceiling. Choose a turn limit for the mission.',
+  )
+  check(
     step.delegation === undefined && step.expectedDelegates === undefined,
     label + ' cannot set automatic delegation. Use a standalone lead assignment.',
   )

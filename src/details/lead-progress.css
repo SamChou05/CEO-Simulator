@@ -1,0 +1,47 @@
+.rd .rd-lead-progress,
+.rd .rd-lead-child {
+  border: 1px solid var(--rd-line);
+  border-radius: 10px;
+}
+.rd .rd-lead-progress summary {
+  padding: 9px 12px;
+}
+.rd .rd-lead-progress[open] summary {
+  margin: 0;
+}
+.rd .rd-lead-progress .rd-lead-child {
+  border: none;
+  border-top: 1px solid var(--rd-line);
+  border-radius: 0;
+}
+.rd .rd-lead-child .rd-row {
+  border: none;
+  padding: 8px 10px;
+}
+.rd .rd-lead-child .rd-stack {
+  gap: 2px;
+}
+.rd .rd-lead-child .rd-link {
+  width: 100%;
+  justify-content: flex-start;
+  padding: 5px 10px 9px;
+}
+.rd .rd-lead-child .rd-link > span {
+  flex: 1;
+  min-width: 0;
+}
+.rd .rd-lead-child .rd-name {
+  color: var(--rd-accent);
+  font-size: 12px;
+}
+.rd .rd-lead-child strong,
+.rd .rd-lead-outcome {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.rd .rd-lead-outcome {
+  font-weight: 430;
+  font-size: 12px;
+}

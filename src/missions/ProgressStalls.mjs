@@ -155,11 +155,17 @@ export function missionStalls(project, mission, threadRequests = []) {
     if (primary) gates.set(id, primary)
   }
 
-  // A thread request can stop only the next queued assignment. Avoid
-  // assigning unrelated reviews on the same agent to this mission.
+  // An open recovery holds the same owner's queue even after another
+  // stage confirms its pins. Extend that one action to the queued head
+  // and its dependents, without attributing unrelated reviews to the run.
+  const recoveries = p.issues.filter(({ kind, task, worker }) => {
+    if (!task || !stages.has(task) || (kind !== 'interrupted' && kind !== 'failed')) return false
+    const stopped = tasks.get(task)
+    return stopped?.status === kind && stopped.worker === worker
+  })
   /** @type {Map<string,Issue[]>} */
   const threads = new Map()
-  for (const issue of threadRequests) {
+  for (const issue of [...threadRequests, ...recoveries]) {
     const head = first.get(issue.worker)
     if (!head || !affected.has(head.id) || issue.closed || issues.get(issue.id) !== issue) continue
     if (!threads.has(head.id)) threads.set(head.id, [])

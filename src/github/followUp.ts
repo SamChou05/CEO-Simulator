@@ -1,8 +1,6 @@
 import { discussionUrl } from '../../server/github/ref.mjs'
 import { stateOf, label, type Detail } from './model'
-import { changes, observedBase, type Watch } from './watch'
-
-const failed = new Set(['FAILURE', 'ERROR', 'TIMED_OUT', 'STARTUP_FAILURE'])
+import { ambiguousChecks, changes, failedCheck, observedBase, type Watch } from './watch'
 
 // Keep a repeated read stable when the provider reorders its results.
 function ordered<T>(rows: T[] = []) {
@@ -30,12 +28,23 @@ export function observedFollowUp(item: Detail, watch: Watch) {
   )
     return
 
-  // A later head can fail again without changing the rollup. A passing
-  // check changing on the same head is not a new failure signal.
+  // A different failing run can leave the head, names and rollup unchanged.
+  // Only infer a swap when the name/result multiset is identical. A shrinking
+  // set of failures or rerunning a passing job alone is not a new repair.
+  const failuresChanged =
+    baseline.checksHash === current.checksHash &&
+    baseline.failingHash &&
+    current.failingHash &&
+    baseline.failingHash !== current.failingHash &&
+    !current.limitedRuns &&
+    item.checks?.some(failedCheck)
   const checksChanged =
+    !ambiguousChecks(item) &&
     (item.checksState === 'FAILURE' || item.checksState === 'ERROR') &&
     item.checksState === current.checksState &&
-    (item.checksState !== baseline.checksState || (baseline.oid && item.oid !== baseline.oid))
+    (failuresChanged ||
+      item.checksState !== baseline.checksState ||
+      (baseline.oid && item.oid !== baseline.oid))
   const reviewsChanged =
     baseline.reviewDecision !== item.reviewDecision ||
     (baseline.reviewsHash && current.reviewsHash && baseline.reviewsHash !== current.reviewsHash)
@@ -52,7 +61,7 @@ export function observedFollowUp(item: Detail, watch: Watch) {
 
   const checks = ordered(item.checks)
   const reviews = ordered(item.reviews)
-  const failures = checks.filter((check) => failed.has(check.state))
+  const failures = checks.filter(failedCheck)
   const lines = [
     `GitHub pull request #${item.number} · ${label(stateOf(item))}`,
     item.url,
@@ -90,16 +99,26 @@ export function observedFollowUp(item: Detail, watch: Watch) {
   }
   // Keep exact duplicate warnings for check/review references saved before
   // the base branch formed part of their draft identity.
-  const reference = (base?: string) => [...lines, JSON.stringify({ base, ...data }, null, 2)].join('\n')
+  const reference = (base?: string, failingChecks = data.failingChecks) =>
+    [...lines, JSON.stringify({ base, ...data, failingChecks }, null, 2)].join('\n')
   const text = reference(merge ? undefined : base)
   const legacyText = base && !merge ? reference() : undefined
+  const withoutIds = data.failingChecks?.some((c) => c.id)
+    ? ordered(data.failingChecks.map(({ name, state }) => ({ name, state })))
+    : undefined
+  const legacyChecks = withoutIds
+    ? [
+        reference(merge ? undefined : base, withoutIds),
+        ...(legacyText ? [reference(undefined, withoutIds)] : []),
+      ]
+    : []
 
   // Compare the bounded rows themselves on confirmation, including edits that
   // leave the stored metadata unchanged. This key never leaves the open view.
   // A personal read marker does not change the evidence being drafted.
   const source = [watch.worker, baseline, current]
   const version = [source, item.url, item.oid, item.base, item.head, item.truncated, checks, reviews]
-  return { text, legacyText, version }
+  return { text, legacyText, legacyChecks, version }
 }
 
 // Never infer an inline selection from the PR's general review summary. A

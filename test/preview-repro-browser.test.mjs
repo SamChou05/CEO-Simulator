@@ -334,6 +334,12 @@ test('manual preview checks', async (t) => {
       await page.getByText('Steps and results').click()
       await page.getByText('Current task unavailable · current').waitFor()
       await page.getByText('Task unavailable · earlier').waitFor()
+      await button('Edit check ' + label).click()
+      assert.equal(await page.getByLabel('Assign to').inputValue(), '')
+      await page.getByLabel('Actual result').fill('New reproduction')
+      await button('Save check').click()
+      await retest.waitFor()
+      assert.equal(await button('Draft feedback for ' + label).isDisabled(), true)
     },
   )
 
@@ -353,10 +359,13 @@ test('manual preview checks', async (t) => {
         await button('Open preview').click()
         await page.getByRole('button', { name: 'Pass', disabled: false }).waitFor()
         await marker.waitFor()
+        await page.getByLabel('Retest notes').fill('Keep this text')
       }
       const changed = page.getByText(/linked assignment changed/)
       await page.evaluate(() => window.assign('B'))
       await changed.waitFor()
+      const recovery = loaded ? page.getByLabel('Unsaved notes') : button('Back to checks')
+      assert.ok(await recovery.evaluate((el) => el === document.activeElement))
       assert.equal(await marker.count(), 0)
       await page.evaluate(() => window.assign('A'))
       assert.ok(await changed.isVisible())

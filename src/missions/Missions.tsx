@@ -106,7 +106,9 @@ function Planner({
             : 'This GitHub draft was cleared in another tab. Check mission progress before preparing it again.'
           : source?.kind === 'unavailable'
             ? source.reason
-            : undefined
+            : source?.kind === 'launched'
+              ? 'This proposal already launched. Leaving the editor opens mission progress.'
+              : undefined
   const githubSource = useGitHubSource(p, panel.github, plan)
   const [selection, select] = useState('')
   const [reviewDecisions, showDecisions] = useState(false)
@@ -617,15 +619,13 @@ function Workspace(
   const restoring = useRef(false)
   const scroller = useRef<HTMLDivElement>(null)
   // A proposal launched in another tab normally routes to its exact run.
-  // Keep an independent layout editor mounted, including unapplied JSON.
+  // Unapplied JSON lives only in the editor. Let the user copy it and
+  // leave explicitly. A separate layout draft keeps its own navigation.
   useLayoutEffect(() => {
-    if (!consumed || launched === consumed) return
+    if (!consumed || launched === consumed || (editingJson && !layout)) return
     setLaunched(consumed)
-    if (!layout) {
-      setEditingJson(false)
-      show(initialRun || consumed)
-    }
-  }, [consumed, launched, layout, initialRun])
+    if (!layout) show(initialRun || consumed)
+  }, [consumed, launched, layout, initialRun, editingJson])
   // The phone layout scrolls the entire panel. Only reset when switching
   // views or runs, so returning from a stacked task panel keeps its position.
   useLayoutEffect(() => {

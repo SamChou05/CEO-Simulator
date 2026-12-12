@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { ChevronRight, Clock3, MessageSquare, Network, Waypoints, X } from 'lucide-react'
 import type { Message, Panel, Worker } from '../types'
 import { elapsed } from '../model'
-import { deliveryState } from '../messageDelivery'
+import { deliveryState, priorReceipt } from '../messageDelivery'
 import {
   acted,
   connectionOrder,
@@ -30,16 +30,15 @@ function ExchangeAge({ message }: { message: Message }) {
   const at = latest(message)
   if (!at) return null
   const state = deliveryState(message)
-  const event = message.actedAt
-    ? 'Acted on'
-    : message.receivedAt
-      ? 'Received'
-      : state === 'deferred' || state === 'queued'
-        ? 'Queued'
-        : 'Created'
+  const prior = priorReceipt(message)
+  let event = state === 'deferred' || state === 'queued' ? 'Queued' : 'Created'
+  if (prior) event = 'Previously received'
+  else if (message.state === 'acted' && message.actedAt) event = 'Acted on'
+  else if (message.state !== 'sent' && message.receivedAt) event = 'Received'
   const label = event + ' ' + new Date(at).toLocaleString()
   return (
     <time title={label} aria-label={label}>
+      {prior && 'Prior receipt · '}
       {elapsed(at)}
     </time>
   )
@@ -195,7 +194,8 @@ export function ConnectionPicker({ work, pairs, workers, close, open, initial, t
               </div>
             )}
             {visible.map((l) => {
-              const Icon = l.receipt?.state === 'deferred' ? Clock3 : icons[l.kind]
+              const Icon =
+                l.receipt?.state === 'deferred' || l.receipt?.state === 'retry' ? Clock3 : icons[l.kind]
               const exchange = l.message
               const outgoing = agent?.id === l.a
               const peer = agent && exchange && people.get(outgoing ? l.b : l.a)

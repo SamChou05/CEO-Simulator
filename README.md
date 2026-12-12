@@ -41,6 +41,7 @@ Before dispatch, Relay checks for a known active turn on the destination thread.
 - **Unsent tasks** in a fresh task form recovers ordinary assignments you closed in this tab. Review the restored draft before sending. If an owner, prerequisite or pinned decision changed, copy the saved text into a new assignment. Check **Tasks** before replacing an unconfirmed submission. Relay keeps up to eight drafts per project and 64 per tab in memory until reload. This excludes the demo, edits, subtasks and drafts opened from a source such as Git or Files.
 - **Task templates** cover reviews, bug fixes, tests and planning. Save a custom template for recurring work. It remembers the task fields and review preference. Pick the owner and prerequisites for each assignment.
 - **Team lead** enables delegation. Ask the lead to plan and delegate a task, or assign subtasks yourself. The lead resumes to review its children’s results. That review cannot launch another round of delegation. Assign a new goal to request more work. A team size limit above the current roster permits automatic agent creation. Zero disables that permission. Manual additions remain available.
+- Open the lead assignment to check **Subtasks**. Review outstanding decisions, file scopes, who assigned each task and which workers have reported. A cancelled subtask counts as a report for the lead. It cannot satisfy a code requirement.
 - **Overview** ranks decisions and work to check across repositories. Expand a project to see its missions, queued assignments and dependencies. Open a specific prerequisite, thread or decision directly. **Inbox** collects questions, approvals, reviews and failures. Enable browser notifications under **Settings → Connection** while a tab is open. The local server continues when the tab closes. Pause a project to hold new assignments and deliveries. Active turns continue.
 
 To review a plan before any delegation, choose your lead in **New task**, check **Draft a mission for my review** and select **Request plan**. Relay requests one read-only Codex turn with network access and approvals disabled. The lead can inspect the team. Relay holds peer deliveries and blocks delegation, messaging, notes and permission requests during planning. A proposal can contain up to 12 stages assigned to existing agents.
@@ -54,6 +55,8 @@ From a GitHub issue or pull request, choose **Plan mission** to prepare a saved 
 If someone edits a linked task, launches another mission for the item or changes the intended agent, review the updated work and recipient before assigning again. These checks use Relay’s local records. Refresh GitHub separately to see remote changes.
 
 GitHub item details group related mission runs and show outstanding stages. Open a run to inspect its progress. If another stage completes after you fetched the pull request checks, refresh GitHub before relying on that comparison. A successful local task does not establish that CI ran on its changes.
+
+For checks with identical names, Relay uses the check IDs returned by GitHub to distinguish runs. If those IDs are missing or ambiguous, inspect GitHub before relying on the comparison. A change in which run failed can invalidate a repair draft even when the overall result stayed the same.
 
 Once a mission launches, use **All missions** in **Office** or **List** to focus on one run. Office keeps everyone visible, highlights participants and shows when an owner is working on something else. List narrows to participants. Select the task or message count to inspect that run. **Fit** temporarily arranges desks in a grid if your saved positions would overlap on this screen.
 
@@ -156,6 +159,10 @@ In a pull request, open **Inline reviews** to see file locations, discussion exc
 
 The usage ledger counts attempts at dispatch, including unconfirmed starts and retries. Steering an existing turn does not start another. Token observations can be incomplete. Quota is account-wide and can change outside Relay. Usage marks an elapsed reset window or a failed refresh as a previous reading. Refresh to check the current allowance. There is no cost estimate. Mission stages have separate root assignments. Set a **Turn limit** in the mission plan to cap total starts across its stages, children, retries and peer turns. When exhausted, one inbox decision lists affected work. Increase the limit explicitly from **Usage**. Renewing a task’s budget leaves the mission limit in place. Templates and JSON exports omit this run-specific limit. Catch-up uses recent project events, with up to 200 entries per project.
 
+In **New task → Assignment ceiling**, set an optional limit before the first turn starts. Leave the field blank to keep the existing defaults. Use **Usage → Assignment ceilings** to limit the lifetime starts of one top-level assignment. Its delegated tasks, retries and automatic peer turns share the ceiling. A running turn can finish. Raise or remove the ceiling to allow more starts. Renewing the project allowance leaves lifetime use intact. Other project and mission limits still apply.
+
+If a message retry is held by a limit, open its receipt in **Usage**. Choose **Dismiss retry** to leave it in history without raising the limit. This can free the recipient for other work. Dismissing a question can interrupt the assignment awaiting the answer. Replies tied to a task require their own review.
+
 If a tracked pull request changes while its task draft is open, review the change before submitting. **Refresh PR** opens the latest detail and **Back to task** preserves your edits. **Keep my draft** confirms that specific change. Relay compares observations in this browser. It does not poll GitHub.
 
 Open **Overview → GitHub changes** to see outstanding changes from your tracked items across projects. These are the latest observations in this browser. Opening an item checks its current details. Acknowledge it when you finish reviewing.
@@ -225,7 +232,9 @@ With a desk focused, press **A** to check the current turn and five recent event
 
 Choose **Hide activity sidebar details** to replace names, questions and event text in that sidebar with categories and timestamps. Other views, including the office, full Activity and items you open, still show their details. This browser remembers the preference.
 
-While a turn runs, a desk badge shows the latest reported operation and the total number still open. Open **Agent activity** to see commands, edits, searches, tool calls, message actions and context lookups grouped by category. Times come from observed starts. The display clears when the turn ends or the host loses contact.
+On narrow phones without a header toggle, open **Workspace navigation → Sidebar** next to Activity while in Office or List.
+
+While a turn runs, a desk badge shows the latest reported operation and the total number still open. Open **Agent activity** to see commands, edits, searches, tool calls, message actions and context lookups grouped by category. Times come from observed starts. The display clears when the turn ends or contact is lost. While reconnecting, the workspace shows the last known state and hides live counts until a fresh update arrives.
 
 Switch to **List** for the same counts alongside the assignment. Search for an operation such as “command” or “web search” to find active work. When attention is required, the reason takes priority.
 
@@ -322,6 +331,8 @@ For routine findings, choose **Deliver with next assignment** on a message or ha
 
 When available, agents can use `relay_receipt` with an exact message ID from `relay_send` to check delivery. Relay reports the last confirmed stage and any delivery problem without waking the recipient or disclosing a private result. An acted-on question means the answer was written. Its delivery is tracked separately. Open the status check in **Activity** to inspect the exchange. Older or imported threads may lack the tool.
 
+**Retry pending** means the recipient previously confirmed receipt and another delivery is queued. Check the prior receipt time and current hold before deciding whether to wait. A new receipt supersedes the earlier one. An open acknowledgment draft stays readable if the delivery changes, and you must review the new receipt before responding.
+
 An automatic subtask inherits the lead assignment’s required decision versions at creation. A later revision can hold both assignments for review. Manually delegated work uses the requirements you select. Choose **Copy lead decisions** to include the same versions.
 
 For a top-level assignment on the project lead, expand **Automatic delegation**. **Project rules** keeps the current team and worker limits. **Existing agents only** prevents the lead from creating new workers for this task. **Off** blocks automatic delegation through Relay. The separate **Ask** checkbox adds a direction to the prompt. Clearing that checkbox alone still allows the lead to delegate under the selected rules.
@@ -334,7 +345,7 @@ Optionally set **Subtask limit** from 1 to 50. Each automatic assignment counts 
 
 Turn off **Receive assignments from lead** in agent settings to reserve that agent for work you assign. The lead can see who accepts delegation via `relay_team`. Manual assignments, reviewed missions, messages and current tasks continue. This setting controls future Relay delegation. It does not change shell permissions or isolate files.
 
-On demand, `relay_team` returns a coordination summary alongside the roster. It shows observed turns and holds, unanswered peer questions, and pending prerequisites on waiting assignments. It omits question text, private chats and permission prompts. Each list is capped at 32 entries. A missing entry does not guarantee availability.
+On demand, `relay_team` returns a coordination summary alongside the roster. It shows observed turns, project and workspace capacity waits, unanswered peer questions, pending prerequisites and file conflicts between related assignments. It omits question text, private chats and permission prompts. Each list is capped at 32 entries. A missing entry does not guarantee availability.
 
 A lead can use `relay_delegate` with up to 50 task IDs in `deps`. A subset in `codeDeps` also needs the prerequisite commits in the receiving checkout. The lead can refresh open task IDs with `relay_team`. Older Codex conversations may still expose only the single-prerequisite form.
 

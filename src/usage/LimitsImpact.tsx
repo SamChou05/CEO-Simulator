@@ -20,7 +20,7 @@ function effects({ p, usage, next, current }: Props, name: (id: string) => strin
   }
   const visible = new Set(current.filter((r) => r.highlight).map((r) => r.root.root))
   const projected = budgetProgress(p, { ...usage, limits: next })
-  return projected.flatMap(({ root, task, message, owner, highlight }) => {
+  return projected.flatMap(({ root, task, message, owner, highlight, ceiling }) => {
     const waits = waiting.get(root.root) ?? []
     if (!highlight && !visible.has(root.root) && !waits.length) return []
     const full = reached(root.turns, next.turns)
@@ -29,6 +29,7 @@ function effects({ p, usage, next, current }: Props, name: (id: string) => strin
       const worker = name(wait.worker)
       const delivery = wait.message && messages.get(wait.message)
       if (wait.kind === 'mission') return worker + ' · Mission hold stays'
+      if (wait.kind === 'ceiling') return worker + ' · Assignment ceiling still applies'
       if (full) return worker + ' · Held by turn limit'
       if (peerFull) {
         if (wait.message && !delivery) return worker + ' · Peer status unknown'
@@ -38,7 +39,9 @@ function effects({ p, usage, next, current }: Props, name: (id: string) => strin
       if (wait.kind === 'capacity') return worker + ' · Waiting for capacity now'
       return worker + ' · Eligible by budget'
     })
-    if (!waits.length)
+    if (!waits.length && ceiling && reached(root.total, ceiling))
+      changes.push('Assignment ceiling still applies')
+    else if (!waits.length)
       changes.push(
         full ? 'Next turn would be held' : peerFull ? 'Only peer turns would be held' : 'No turn hold',
       )

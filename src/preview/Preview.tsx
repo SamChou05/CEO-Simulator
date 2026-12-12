@@ -62,7 +62,11 @@ function ProjectPreview({ p, panel, open, close, foreground }: DetailProps & { p
   // Replace the view identity so a pending write cannot finish, but keep
   // the same form mounted so the user can recover their unsaved text.
   if (reviewing && reviewing.kind !== 'checks' && !reviewing.expired) {
-    if (staleCheck(reviewing, store.checks)) show({ ...reviewing, expired: checklistChanged })
+    // A quota fallback masks remote changes in store.checks. Stop an
+    // active retest as soon as its durable base is replaced.
+    const retesting = reviewing.kind === 'confirm' || reviewing.kind === 'retest'
+    if (staleCheck(reviewing, store.checks) || (retesting && store.temporary && !store.current()))
+      show({ ...reviewing, expired: checklistChanged })
     else if (reviewing.receipt) {
       const target = resolveRetest(p, reviewing.check, reviewing.receipt)
       if (!target?.receipt)

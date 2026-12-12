@@ -2,9 +2,22 @@ import { saveDraft } from '../runtime-writes.mjs'
 import { id } from '../store.mjs'
 import { check } from '../validation.mjs'
 import { ledger, limitsOf, usageAction } from './budget.mjs'
+import { changeCeiling } from './ceiling.mjs'
 
 const fields = new Map([
   ['usageLimits', ['concurrent', 'turns', 'peer']],
+  [
+    'usageCeiling',
+    [
+      'root',
+      'expectedRevision',
+      'expectedAssignmentVersion',
+      'expectedWorker',
+      'total',
+      'turnLimit',
+      'nextLimit',
+    ],
+  ],
   ['usageRenew', ['root', 'total']],
   ['usageMissionIncrease', ['missionId', 'total', 'turnLimit', 'additional']],
 ])
@@ -28,6 +41,7 @@ function budgetDraft(p, a) {
 // Match the original decision before checking the current queue or totals.
 export function commitBudget(p, a, coordinator, op) {
   const edit = a.type === 'usageLimits'
+  const ceiling = a.type === 'usageCeiling'
   const reviewed = edit && a.expectedRevision !== undefined
   const names = fields.get(a.type)
   // Fingerprint only the submitted edits, in canonical order, before merging
@@ -51,9 +65,9 @@ export function commitBudget(p, a, coordinator, op) {
     Number.isSafeInteger(revision) && revision >= 0 && Number.isSafeInteger(revision + 1),
     'Invalid budget revision.',
   )
-  if (edit) {
+  if (edit || ceiling) {
     // Older clients can initialize an untouched project, never replace a saved policy.
-    const initial = a.expectedRevision === undefined && !p.usage?.limits && revision === 0
+    const initial = edit && a.expectedRevision === undefined && !p.usage?.limits && revision === 0
     check(
       initial || a.expectedRevision === revision,
       'Project limits or allowances changed. Review the current limits before saving.',
@@ -61,13 +75,15 @@ export function commitBudget(p, a, coordinator, op) {
   }
   const draft = budgetDraft(p, a)
   if (changes) check(changes.length > 0, 'Choose a limit to change.')
-  const text = usageAction(draft, reviewed ? { ...limitsOf(p), ...a } : a)
+  const text = ceiling ? changeCeiling(draft, a) : usageAction(draft, reviewed ? { ...limitsOf(p), ...a } : a)
   ledger(draft).limitRevision = revision + 1
-  const usage = { action: a.type }
+  // Existing activity readers group limit edits. Only an assignment edit
+  // carries a root in that category.
+  const usage = { action: ceiling ? 'usageLimits' : a.type }
   if (a.type === 'usageMissionIncrease') usage.root = 'mission:' + a.missionId
-  if (a.type === 'usageRenew') usage.root = a.root
+  if (ceiling || a.type === 'usageRenew') usage.root = a.root
   const event = { id: id(), at: Date.now(), worker: null, kind: 'settings', text, usage }
-  const receipt = { usageRequest, ...(edit && { result: revision + 1 }) }
+  const receipt = { usageRequest, ...((edit || ceiling) && { result: revision + 1 }) }
   draft.calls = { ...p.calls, [op]: receipt }
   draft.events = [event, ...p.events].slice(0, 200)
 

@@ -20,7 +20,7 @@ const fields = [
 type Props = {
   p: Project
   rows: ProgressRow[]
-  usage: UsageSnapshot & { limitRevision?: number }
+  usage: UsageSnapshot
   act: Action
 }
 type Policy = { revision: number; limits: Limits }
@@ -105,7 +105,10 @@ export function LimitForm({ p, usage, rows, act }: Props) {
         <SlidersHorizontal size={16} aria-hidden />
         Project limits
       </h3>
-      <p>Enter 0 for no limit. Counts stay intact and submitted turns can finish.</p>
+      <p>
+        Enter 0 to remove a project limit. Counts stay intact and submitted turns can finish.
+        {usage.ceilings && ' Assignment ceilings stay in place.'}
+      </p>
       {fields.map(([key, label, help]) => (
         <div className="usage-field" key={key}>
           <label>

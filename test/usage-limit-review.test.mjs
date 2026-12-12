@@ -108,3 +108,115 @@ for (const type of ['usageRenew', 'usageMissionIncrease']) {
     assert.equal(await restored.action(change(1, 4)), 2)
   })
 }
+
+function ceiling(c, nextLimit) {
+  const p = c.snapshot().projects[0]
+  const task = p.tasks[0]
+  return {
+    project: p.id,
+    key: id(),
+    type: 'usageCeiling',
+    root,
+    expectedAssignmentVersion: task.assignmentVersion,
+    expectedWorker: task.worker,
+    expectedRevision: p.usage.limitRevision,
+    turnLimit: p.usage.ceilings?.[root] ?? 0,
+    total: p.usage.roots.find((r) => r.root === root)?.total ?? 0,
+    nextLimit,
+  }
+}
+
+test('a ceiling requires one exact, reviewed assignment and lifetime count', async (t) => {
+  const { c, db } = fixture(t)
+  const edit = ceiling(c, 12)
+  const p = c.projects[0]
+  const task = p.tasks[0]
+  const before = db.load()
+  for (const change of [
+    { root: 'task:missing' },
+    { root: 'message:build' },
+    { expectedRevision: undefined },
+    { expectedAssignmentVersion: undefined },
+    { expectedWorker: 'Bob' },
+    { total: 3 },
+    { total: undefined },
+    { turnLimit: 10 },
+    ...[undefined, null, -1, 0, 1.5, '12', 1_000_001].map((nextLimit) => ({ nextLimit })),
+  ])
+    await assert.rejects(c.action({ ...edit, ...change }))
+  task.title = 'Another build'
+  await assert.rejects(c.action(edit), /assignment changed/)
+  task.parent = 'other'
+  await assert.rejects(c.action(ceiling(c, 12)), /root assignment/)
+  delete task.parent
+  p.tasks.push({ ...task })
+  await assert.rejects(c.action(ceiling(c, 12)), /root assignment/)
+  assert.deepEqual(db.load(), before)
+  assert.equal(usage(c).limitRevision, 0)
+})
+
+test('a reviewed assignment ceiling survives SQLite failure, restoration and ABA without renewing any allowance', async (t) => {
+  const { c, db, connect, change } = fixture(t)
+  const p = c.projects[0]
+  const before = db.load()
+  const edit = ceiling(c, 8)
+  const pump = t.mock.method(c, 'pump')
+  db.db.exec(`CREATE TEMP TRIGGER fail BEFORE INSERT ON history
+    BEGIN SELECT RAISE(ABORT, 'history unavailable'); END`)
+  await assert.rejects(c.action(edit), /history unavailable/)
+  db.db.exec('DROP TRIGGER fail')
+  assert.deepEqual(c.projects, before)
+  assert.deepEqual(db.load(), before)
+  assert.equal(pump.mock.callCount(), 0)
+  assert.equal(await c.action(edit), 1)
+  const snapshot = usage(c)
+  assert.equal(snapshot.waits[0].kind, 'ceiling')
+  snapshot.ceilings[root] = 777
+  assert.equal(p.usage.ceilings[root], 8)
+  await assert.rejects(c.action(change(0, 20)), /changed/)
+  await assert.rejects(c.action({ project: p.id, key: id(), type: 'usageRenew', root, total: 8 }))
+  const old = ceiling(c, 16)
+  assert.equal(await c.action(ceiling(c, 0)), 2)
+  assert.equal(usage(c).ceilings, undefined)
+  assert.equal(usage(c).waits[0].kind, 'turns')
+  assert.equal(await c.action(ceiling(c, 8)), 3)
+  const after = db.load()
+  const restored = connect()
+  assert.deepEqual(usage(restored).limits, limits)
+  assert.deepEqual(after[0].usage.roots, before[0].usage.roots)
+  assert.equal(usage(restored).limitRevision, 3)
+  await assert.rejects(restored.action(old), /changed/)
+  assert.equal(await restored.action(edit), 1)
+  for (const changed of [
+    { root: 'task:other' },
+    { total: 9 },
+    { expectedRevision: 3 },
+    { nextLimit: 0 },
+    { expectedWorker: 'Bob' },
+  ])
+    await assert.rejects(restored.action({ ...edit, ...changed }), /request key/)
+  assert.deepEqual(db.load(), after)
+  assert.deepEqual(
+    db.history(after[0]).map((e) => e.usage.root),
+    [root, root, root],
+  )
+})
+
+test('a separate renewal invalidates review, and an unstarted root can be capped without inventing usage', async (t) => {
+  const { c, db } = fixture(t)
+  const before = ceiling(c, 12)
+  await c.action({ type: 'usageRenew', project: before.project, key: id(), root, total: 8 })
+  await assert.rejects(c.action(before), /changed/)
+  assert.equal(await c.action(ceiling(c, 12)), 2)
+  const p = c.projects[0]
+  p.tasks.unshift({ ...p.tasks[0], id: 'other' })
+  const request = { ...ceiling(c, 1), root: 'task:other', total: 0, turnLimit: 0 }
+  assert.equal(await c.action(request), 3)
+  assert.deepEqual(db.load()[0].usage.ceilings, { [root]: 12, 'task:other': 1 })
+  assert.deepEqual(
+    usage(c).roots.map((r) => r.root),
+    [root],
+  )
+  assert.equal(await c.action({ ...request, key: id(), nextLimit: 0, turnLimit: 1, expectedRevision: 3 }), 4)
+  assert.deepEqual(usage(c).ceilings, { [root]: 12 })
+})

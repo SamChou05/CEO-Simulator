@@ -468,6 +468,88 @@ test('GitHub workflows use the verified item, a single stage and the reviewed sc
     assert.equal(starts.length, 4)
   })
 
+  await t.test('same-name checks swapping failures require a fresh review before dispatch', async (t) => {
+    const { tab, p, relay, repository, actions, starts } = await fixture(t, browser, output, false, ['task'])
+    const oid = 'f'.repeat(40)
+    function checks(failing) {
+      const nodes = ['CR_test_alpha', 'CR_test_beta'].map((id) => ({
+        __typename: 'CheckRun',
+        id,
+        name: 'test',
+        status: 'COMPLETED',
+        conclusion: id === failing ? 'FAILURE' : 'SUCCESS',
+        detailsUrl: 'https://ci.invalid/' + id,
+      }))
+      const statusCheckRollup = { state: failing ? 'FAILURE' : 'SUCCESS', contexts: { nodes } }
+      repository.pullRequest = {
+        ...pullRequest,
+        headRefOid: oid,
+        commits: { nodes: [{ commit: { oid, statusCheckRollup } }] },
+      }
+    }
+    checks()
+    const a = await tab()
+    await a.quick(github)
+    await a.modal.getByText(pullRequest.title, { exact: true }).click()
+    await a.modal.getByLabel('Tracking owner').selectOption('bea')
+    await a.click('Track locally')
+    await a.button('Stop tracking').waitFor()
+    checks('CR_test_alpha')
+    await a.click('Refresh from GitHub')
+    await a.click('Review follow-up')
+    assert.match(await a.modal.locator('pre').innerText(), /CR_test_alpha/)
+
+    // The head, rollup and even the sorted pairs of names and results are unchanged.
+    checks('CR_test_beta')
+    await a.click('Refresh & draft')
+    await a.button('Review follow-up').or(a.button('Assign task')).waitFor()
+    assert.equal(await a.button('Assign task').count(), 0)
+    await a.click('Review follow-up')
+    const text = await a.modal.locator('pre').innerText()
+    assert.ok(text.includes(url) && text.includes(oid))
+    assert.match(text, /CR_test_beta/)
+    assert.doesNotMatch(text, /CR_test_alpha|ci\.invalid/)
+    assert.ok(!text.includes(remoteText))
+    await a.click('Refresh & draft')
+    await a.modal.locator('[name=title]').fill('Investigate the failing job')
+    assert.equal(p.tasks.length, 0)
+    const reads = ['githubList', ...Array(4).fill('githubDetail')]
+    const types = () => actions.map((a) => a.type)
+    assert.deepEqual(types(), reads)
+    // Another tab spots another swap while the editable reference is open.
+    const b = await tab()
+    checks('CR_test_alpha')
+    repository.pullRequests.nodes = []
+    await b.quick(github)
+    await b.modal.getByRole('button', { name: /^Tracked/ }).click()
+    await b.click('Refresh tracked')
+    const warning = a.modal.getByRole('alert').filter({ hasText: /Tracking changed/ })
+    await warning.getByText(/Checks · Runs changed/).waitFor()
+    assert.ok(await a.button('Assign task').isDisabled())
+    assert.equal(await a.modal.locator('[name=evidence]').inputValue(), text)
+    checks('CR_test_beta')
+    await b.click('Refresh tracked')
+    await a.page.getByRole('button', { name: 'Assign task', exact: true, disabled: false }).waitFor()
+    reads.push('githubList', 'githubDetail', 'githubDetail')
+    assert.deepEqual(types(), reads)
+    assert.ok((await submit(a, 'task')).ok())
+    assert.deepEqual(types(), [...reads, 'task'])
+    assert.equal(p.tasks.length, 1)
+    const [task] = p.tasks
+    assert.equal(task.worker, 'bea')
+    assert.deepEqual(task.github, pr)
+    assert.deepEqual(task.evidence, { kind: 'github', text, edited: false })
+    assert.equal(starts.length, 0)
+    p.paused = false
+    relay.pump(p)
+    await flush()
+    assert.equal(starts.length, 1)
+    assert.equal(starts[0].threadId, 'bea')
+    const sent = groupText(starts[0].additionalContext, 'relayEvidence')
+    assert.deepEqual(JSON.parse(sent), [{ id: 'E1', ...task.evidence }])
+    assert.ok(!JSON.stringify(starts[0].input).includes('CR_test_beta'))
+  })
+
   await t.test('an open follow-up retains its reference but flags a newer tracked PR head', async (t) => {
     const { tab, p, repository, actions } = await fixture(t, browser, output, false, ['task'])
     const head = (letter, state) => {

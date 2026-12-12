@@ -18,7 +18,7 @@ import { writeContext } from './context-write.mjs'
 import { checkResultUpdate, editFields, newTask } from './assignments.mjs'
 import { pauseQueue } from './queue-pause.mjs'
 import { sendUpdate } from './team-update.mjs'
-import { checkShortlistReplay, writeAssignment } from './assignment-write.mjs'
+import { checkAssignmentReplay, writeAssignment } from './assignment-write.mjs'
 import { checkRepairReplay, createCheckRepair, isCheckRepair } from './checks/repair-write.mjs'
 import { actionDigest, actionReceipt, checkActionReplay } from './request-digest.mjs'
 import { moveQueued } from './queue-order.mjs'
@@ -100,7 +100,13 @@ import {
 } from './stop-uncertain.mjs'
 import { checkAssignmentVersion, requireAssignmentVersion } from './assignment-version.mjs'
 import { writeQueue } from './queue-write.mjs'
-import { resolveQueueIssue, replyEvents, interruptForDismissal, checkResume } from './queue-decisions.mjs'
+import {
+  resolveQueueIssue,
+  replyEvents,
+  interruptForDismissal,
+  checkResume,
+  dismissRetry,
+} from './queue-decisions.mjs'
 import { TaskChecks } from './checks/service.mjs'
 import { checkPending, recoverChecks } from './checks/requirements.mjs'
 import { createReaders, presentProject } from './workspace-tools.mjs'
@@ -242,6 +248,13 @@ export class Coordinator {
   modelCatalog() {
     return { models: this.client.models, defaultModel: this.client.accountDefault }
   }
+  workerAvailable(p, w) {
+    return (
+      (p.demo || (this.client.online && this.client.signedIn)) &&
+      !this.archiving.has(w) &&
+      !this.checks.busy(checkout(p, w))
+    )
+  }
   snapshot() {
     const catalog = this.modelCatalog()
     const workspaceCapacity = this.capacity.snapshot(this.projects)
@@ -256,10 +269,7 @@ export class Coordinator {
           presentProject(
             this.runtimeWrites.hold(p) ? { ...p, storageHold: this.runtimeWrites.hold(p) } : p,
             catalog,
-            (w) =>
-              (p.demo || (this.client.online && this.client.signedIn)) &&
-              !this.archiving.has(w) &&
-              !this.checks.busy(checkout(p, w)),
+            (w) => this.workerAvailable(p, w),
             workspaceCapacity,
           ),
           catalog,
@@ -550,7 +560,7 @@ export class Coordinator {
   }
   ack(p, worker, key, result, actedByUser = false, ticket) {
     const m = check(
-      p.messages.find((m) => m.id === key && m.to === worker && m.state === 'received'),
+      p.messages.find((m) => m.id === key && m.to === worker && m.state === 'received' && !m.dismissed),
       'Message is not awaiting action by this thread',
     )
     recordPeer(this, p, ticket, {
@@ -848,7 +858,9 @@ export class Coordinator {
       const scope = delegationState(p, w, w.run?.task && task(p, w.run.task), () => this.slots(p))
       return {
         team: team(p, planning, scope),
-        coordination: teamSignals(p),
+        coordination: teamSignals(p, this.capacity.snapshot(this.projects), (worker) =>
+          this.workerAvailable(p, worker),
+        ),
         ...scope,
         brief: brief(p),
         findings: p.notes
@@ -1543,6 +1555,8 @@ export class Coordinator {
       }
       case 'message':
         return this.post(p, a, a.from ? this.pick(p, a.from).id : undefined, true, manualMessage(a))
+      case 'dismissRetry':
+        return dismissRetry(this, p, a)
       case 'dismissDeferred': {
         return writeQueue(this, p, a, (draft, log) => {
           const m = dismissDeferred(draft, a.id)
@@ -1588,6 +1602,10 @@ export class Coordinator {
   }
   async action(a) {
     const key = required(a.key, 'Request key')
+    check(
+      a.turnCeiling === undefined || a.type === 'task',
+      'Set a ceiling only on a new top-level task. Manage existing ceilings in Usage.',
+    )
     if (a.type !== 'task' && a.type !== 'editTask')
       check(
         a.delegation === undefined && a.expectedDelegates === undefined,
@@ -1655,7 +1673,7 @@ export class Coordinator {
       return scheduleAction(p, a, this, op)
     }
     if (!sync && p.calls[op]) {
-      checkShortlistReplay(a, p.calls[op])
+      checkAssignmentReplay(a, p.calls[op])
       checkRepairReplay(a, p.calls[op])
       checkProfileReplay(a, p.calls[op])
       checkMessageReplay(a, p.calls[op])
@@ -1677,7 +1695,7 @@ export class Coordinator {
     const flight = JSON.stringify(sync ? [p.id, 'sync', a.id, key] : [p.id, key])
     if (this.inflight.has(flight)) {
       const run = this.inflight.get(flight)
-      checkShortlistReplay(a)
+      checkAssignmentReplay(a)
       checkRepairReplay(a, run)
       checkProfileReplay(a, undefined, run)
       if (!sync) checkActionReplay(a, run)

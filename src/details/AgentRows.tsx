@@ -32,14 +32,28 @@ export function ThreadList({
   showBranch?: boolean
   showIds?: boolean
 }) {
-  return workers.map((w) => (
-    <option value={w.id} key={w.id}>
-      {w.name} · {w.role}
-      {showIds && ' · ' + w.id}
-      {w.queuePaused ? ' · Queue paused' : ''}
-      {showBranch && w.branch ? ' · ' + w.branch : ''}
-    </option>
-  ))
+  // Keep matching names distinct even when the sender or checkout filters
+  // one of the two agents out of the recipient list.
+  const { p } = usePanel()
+  const counts = new Map<string, number>()
+  if (!showIds) {
+    for (const worker of p.workers) {
+      if (worker.archived) continue
+      const key = worker.name.toLowerCase()
+      counts.set(key, (counts.get(key) ?? 0) + 1)
+    }
+  }
+  return workers.map((w) => {
+    const identify = showIds || (counts.get(w.name.toLowerCase()) ?? 0) > 1
+    const label = [w.name, w.role, identify && w.id, w.queuePaused && 'Queue paused', showBranch && w.branch]
+      .filter(Boolean)
+      .join(' · ')
+    return (
+      <option value={w.id} key={w.id} title={identify ? label : undefined}>
+        {label}
+      </option>
+    )
+  })
 }
 
 export function DelegationNotice() {

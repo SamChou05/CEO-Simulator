@@ -104,8 +104,16 @@ async function request(type: string, project: string, data: Record<string, unkno
       type,
       project,
       key:
-        ['message', 'sendUpdate', 'shareNote', 'task', 'chat', 'worker', 'recoverResult'].includes(type) &&
-        typeof data.key === 'string'
+        [
+          'message',
+          'sendUpdate',
+          'shareNote',
+          'task',
+          'chat',
+          'worker',
+          'recoverResult',
+          'dismissRetry',
+        ].includes(type) && typeof data.key === 'string'
           ? data.key
           : crypto.randomUUID(),
     }),
@@ -217,6 +225,7 @@ function App() {
   const projects = (s?.projects || [])
     .map((x) => {
       const name = prefs.projectViews[x.id]?.label
+      if (disconnected && !x.demo) return { ...x, name: name || x.name, activityStale: true }
       return name ? { ...x, name } : x
     })
     .sort(
@@ -278,9 +287,16 @@ function App() {
   useEffect(() => {
     const es = new EventSource('/api/events')
     es.onmessage = (e) => {
-      setDisconnected(false)
+      let next: Snapshot
+      try {
+        next = JSON.parse(e.data)
+        if (!Array.isArray(next?.projects)) throw new Error('Snapshot unavailable')
+      } catch {
+        setDisconnected(true)
+        return
+      }
       if (!order.accept(e.lastEventId)) return
-      const next = JSON.parse(e.data)
+      setDisconnected(false)
       pruneInboxAnswerDrafts(next.projects)
       setSnapshot(next)
     }
@@ -488,6 +504,7 @@ function App() {
   const toggleSidebar = () => {
     setFocusMode(false)
     const value = focusMode || !sidebar
+    if (value && width < 1010) setFeed(false)
     setSidebar(value)
     if (width >= 1010) setPrefs({ sidebar: value })
   }
@@ -495,6 +512,7 @@ function App() {
     setFocusMode(false)
     if (docked) close()
     const value = focusMode || docked || !feed
+    if (value && width < 1010) setSidebar(false)
     setFeed(value)
     if (width >= 1240) setPrefs({ feed: value })
   }
@@ -757,19 +775,31 @@ function App() {
               Quick search{shortcut(prefs, 'palette') && <kbd>{displayKey(shortcut(prefs, 'palette'))}</kbd>}
             </button>
             <nav>
-              {pages.map(([id, Icon]) => (
-                <button
-                  key={id}
-                  className={page === id ? 'selected' : ''}
-                  aria-description={id === 'inbox' ? inboxScope : undefined}
-                  onClick={() => nav(id)}
-                >
-                  <Icon size={17} />
-                  {id === 'inbox' && repoInbox ? 'Repository inbox' : titles[id]}
-                  {id === 'inbox' && !!openIssues.length && <em>{openIssues.length}</em>}
-                  {id === 'inbox' && <ReviewCount count={due.length} />}
-                </button>
-              ))}
+              {pages.map(([id, Icon]) => {
+                const link = (
+                  <button
+                    key={id}
+                    className={page === id ? 'selected' : ''}
+                    aria-description={id === 'inbox' ? inboxScope : undefined}
+                    onClick={() => nav(id)}
+                  >
+                    <Icon size={17} />
+                    {id === 'inbox' && repoInbox ? 'Repository inbox' : titles[id]}
+                    {id === 'inbox' && !!openIssues.length && <em>{openIssues.length}</em>}
+                    {id === 'inbox' && <ReviewCount count={due.length} />}
+                  </button>
+                )
+                // At phone widths the header may not have space for the feed toggle.
+                if (id !== 'activity' || !local || !mobileSidebar || width > 355) return link
+                return (
+                  <div className="inline mobile-activity" key={id}>
+                    {link}
+                    <button aria-label="Activity sidebar" onClick={toggleFeed}>
+                      <PanelRight size={15} /> Sidebar
+                    </button>
+                  </div>
+                )
+              })}
               <MissionsShortcut p={p} go={go} />
             </nav>
             <div className="projects-title">
@@ -958,7 +988,7 @@ function App() {
         {disconnected ? (
           <div className="offline" role="status">
             <WifiOff size={16} />
-            Lost connection to Relay. Reconnecting…
+            Lost connection to Relay. Showing the last known state while reconnecting…
           </div>
         ) : p.demo ? (
           local && (

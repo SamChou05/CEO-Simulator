@@ -90,7 +90,8 @@ export function turnSlots(p, includePending = true) {
 
 function blocked(p, { root, peer }, { active, pending }, reserve = false) {
   const mission = missionForRoot(p, root)
-  if (!mission && !p.usage?.limits) return
+  const ceiling = root?.startsWith('task:') && p.usage?.ceilings?.[root]
+  if (!mission && !ceiling && !p.usage?.limits) return
   // One decision covers all stages, even when a root also needs renewal.
   // Retain the original charge key so a later increase can reveal that hold.
   if (mission && mission.total >= mission.turnLimit)
@@ -103,7 +104,15 @@ function blocked(p, { root, peer }, { active, pending }, reserve = false) {
       reason: 'Mission turn limit reached across all stages and delegated work.',
     }
   const limits = limitsOf(p)
-  const { turns = 0, peer: peers = 0 } = p.usage?.roots[root] ?? {}
+  const { total = 0, turns = 0, peer: peers = 0 } = p.usage?.roots[root] ?? {}
+  // Renewal only clears the project counters. A lifetime hold must be
+  // resolved on the assignment before a renewal can release its next turn.
+  if (ceiling && total >= ceiling)
+    return {
+      kind: 'ceiling',
+      turnLimit: ceiling,
+      reason: 'Assignment lifetime turn ceiling reached, including delegated work and message turns.',
+    }
   if (limits.turns && turns >= limits.turns)
     return { kind: 'turns', reason: 'Turn budget reached for this task or message and its delegated work.' }
   if (peer && limits.peer && peers >= limits.peer)
@@ -113,6 +122,7 @@ function blocked(p, { root, peer }, { active, pending }, reserve = false) {
 
   const pools = []
   if (mission) pools.push(['mission:' + mission.id, mission.turnLimit - mission.total])
+  if (ceiling) pools.push(['ceiling:' + root, ceiling - total])
   if (limits.turns) pools.push([root, limits.turns - turns])
   if (peer && limits.peer) pools.push(['peer:' + root, limits.peer - peers])
   if (pools.some(([key, left]) => (pending.get(key) ?? 0) >= left))
@@ -155,7 +165,7 @@ export function usageGate(p, w, t, m) {
 
   const { root } = wait
   const previous = waits[key]
-  // A cancelled worker can retain an old denial. Deduplicate mission
+  // A cancelled worker can retain an old denial. Deduplicate lifetime
   // warnings only within the same approved allowance.
   const sameBudget = (x) => x.root === root && x.turnLimit === wait.turnLimit
   const changed =
@@ -176,6 +186,25 @@ export function usageGate(p, w, t, m) {
   return { ...wait, changed, escalate }
 }
 
+// A failed delivery can exhaust its own allowance. Resume queues a new
+// attempt, so its previous review no longer offers Dismiss. Bind dismissal
+// to that exact retry, never a first dispatch or an assignment's answer.
+function retryIssue(p, m) {
+  if (!m || m.failed !== false || m.replyTo || m.resume || m.actedAt) return
+  if (p.messages.some((other) => other !== m && other.id === m.id)) return
+  const issue = p.issues.find((i) => i.message === m.id && i.worker === m.to)
+  if (
+    !issue?.id ||
+    issue.closed !== 'Resume' ||
+    issue.task ||
+    issue.deliveries ||
+    !['delivery', 'failed', 'interrupted'].includes(issue.kind) ||
+    p.issues.some((other) => other !== issue && other.id === issue.id)
+  )
+    return
+  return issue.id
+}
+
 // A task can be cancelled, reassigned or reprioritized while a project is
 // paused. Never offer a renewal based on an obsolete denial.
 function liveWait(p, saved, slots) {
@@ -193,7 +222,10 @@ function liveWait(p, saved, slots) {
   const head = queueHead(p, w, m)
   if (!head || head.task?.id !== saved.task) return
   const wait = currentWait(p, w, head.task, head.delivery, slots)
-  if (wait && (wait.workRoot ?? wait.root) === (saved.workRoot ?? saved.root)) return wait
+  if (!wait || (wait.workRoot ?? wait.root) !== (saved.workRoot ?? saved.root)) return
+  const retry = wait.kind !== 'capacity' && retryIssue(p, m)
+  if (retry) wait.retryIssue = retry
+  return wait
 }
 
 export function usageWaits(p, slots = turnSlots(p)) {

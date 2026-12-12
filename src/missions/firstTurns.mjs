@@ -49,7 +49,7 @@ function queueBudgets(p, capacity, displaced) {
   const { turns, peer } = usage?.limits || {}
   if (
     (!capacity.size && !displaced.size) ||
-    !(turns || peer || usage?.missions?.length) ||
+    !(turns || peer || usage?.ceilings || usage?.missions?.length) ||
     !Array.isArray(usage?.workers)
   )
     return result
@@ -94,6 +94,8 @@ function queueBudgets(p, capacity, displaced) {
     const used = roots.get(root)
     const m = missionByRoot.get(root)
     if (m) share('mission:' + m, missions.get(m))
+    const ceiling = usage.ceilings?.[root]
+    if (ceiling) share('ceiling:' + root, ceiling - (used?.total || 0))
     if (turns) share(root, turns - (used?.turns || 0))
     if (peer && message?.from && !message.createdByUser) share('peer:' + root, peer - (used?.peer || 0))
     return allowances

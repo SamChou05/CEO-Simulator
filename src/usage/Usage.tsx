@@ -25,7 +25,8 @@ type AgentUsage = {
 type Root = { root: string; task?: string; message?: string; turns: number; peer: number; total: number }
 type Wait = Pick<Root, 'root' | 'task' | 'message'> & {
   worker: string
-  kind: 'capacity' | 'turns' | 'peer' | 'mission'
+  kind: 'capacity' | 'turns' | 'peer' | 'mission' | 'ceiling'
+  retryIssue?: string
   workspace?: boolean
   mission?: string
   workRoot?: string
@@ -34,6 +35,8 @@ type Wait = Pick<Root, 'root' | 'task' | 'message'> & {
 }
 export type UsageSnapshot = {
   limits: Limits
+  limitRevision?: number
+  ceilings?: Record<string, number>
   missions?: { id: string; goal: string; total: number; turnLimit: number }[]
   workers: AgentUsage[]
   roots: Root[]
@@ -42,6 +45,7 @@ export type UsageSnapshot = {
 }
 export type ProgressRow = {
   root: Root
+  ceiling?: number
   task?: Project['tasks'][number]
   message?: Project['messages'][number]
   owner?: Project['workers'][number]
@@ -183,12 +187,12 @@ function Budgets({ rows, open, usage }: Omit<TableProps, 'p'> & { rows: Progress
               </th>
               <td>{count(row.root.turns, usage.limits.turns)}</td>
               <td>{count(row.root.peer, usage.limits.peer)}</td>
-              <td>{number(row.root.total)}</td>
+              <td>{count(row.root.total, row.ceiling ?? 0)}</td>
             </tr>
           ))}
         </tbody>
       </table>
-      <p>Peer turns count toward both limits. Lifetime turns include earlier budgets.</p>
+      <p>Lifetime starts include earlier budgets. Renewals never reset assignment ceilings.</p>
     </>
   )
 }
@@ -280,7 +284,15 @@ export default function Usage({ p, act, open, close, snapshot, panel }: DetailPr
               </p>
             )}
             <MissionBudgets missions={usage.missions} open={open} />
-            <Waits p={p} open={open} usage={usage} act={act} rows={rows} target={target} />
+            <Waits
+              key={'waits:' + p.id}
+              p={p}
+              open={open}
+              usage={usage}
+              act={act}
+              rows={rows}
+              target={target}
+            />
             {!budgets && (
               <BudgetProgress
                 rows={rows.filter((row) => row.highlight)}

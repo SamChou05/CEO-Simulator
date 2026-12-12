@@ -1,0 +1,50 @@
+.assignment-ceilings {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+  border-block: 1px solid var(--line);
+}
+.assignment-ceilings > button:first-child {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 7px;
+  font-weight: 580;
+  padding: 9px 0;
+}
+.assignment-ceilings > :is(button:first-child, p) {
+  grid-column: 1 / -1;
+}
+.assignment-ceilings > button:first-child:hover {
+  color: var(--active);
+}
+.assignment-ceilings [aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+.assignment-ceilings small {
+  margin-left: auto;
+  font-weight: 450;
+}
+.assignment-ceilings label,
+.assignment-ceilings select {
+  width: 100%;
+  min-width: 0;
+  font-size: 12px;
+}
+.assignment-ceilings select {
+  display: block;
+  margin-top: 4px;
+  padding: 6px;
+  height: 34px;
+  text-overflow: ellipsis;
+}
+.assignment-ceilings .btn,
+.assignment-ceilings label {
+  margin-bottom: 10px;
+}
+.assignment-ceilings .btn {
+  min-height: 34px;
+  padding: 0 10px;
+  font-size: 12px;
+}

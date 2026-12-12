@@ -13,8 +13,8 @@ const fields = `
 const contexts = `contexts(first: ${checks}) {
   pageInfo { hasNextPage }
   nodes {
-    ... on CheckRun { name status conclusion }
-    ... on StatusContext { context state }
+    ... on CheckRun { id name status conclusion }
+    ... on StatusContext { id context state }
   }
 }`
 const pullFields = (detail) => `
@@ -218,9 +218,16 @@ function itemFor(repo, kind, node, detail) {
   if (!detail) return item
   const statuses = nodes(rollup?.contexts)
   const feedback = nodes(node.reviews)
-  item.checks = statuses.slice(0, checks).map((run) => ({
+  // Only opaque node IDs, never provider-supplied destinations. Ambiguous
+  // IDs must not appear to disambiguate two jobs with the same display name.
+  const visible = statuses.slice(0, checks)
+  item.checks = visible.map((run) => ({
     name: text(run.name || run.context, 160),
     state: enumValue(run.conclusion || run.status || run.state) || 'UNKNOWN',
+    ...(typeof run.id === 'string' &&
+      run.id.length <= 128 &&
+      /^[A-Za-z0-9][A-Za-z0-9_+/-]*={0,2}$/.test(run.id) &&
+      visible.filter((row) => row.id === run.id).length === 1 && { id: run.id }),
   }))
   item.reviews = feedback
     .slice(-reviews)
@@ -239,6 +246,7 @@ function itemFor(repo, kind, node, detail) {
     truncated ||
     !!rollup?.contexts?.pageInfo?.hasNextPage ||
     statuses.length > checks ||
+    (rollup?.contexts && statuses.length !== rollup.contexts.nodes.length) ||
     !!node.reviews?.pageInfo?.hasPreviousPage ||
     feedback.length > reviews
   return { ...item, ...inlineThreads(node.reviewThreads, item.url) }

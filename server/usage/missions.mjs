@@ -1,6 +1,6 @@
 const enabled = (mission) => mission.turnLimit > 0
 
-export const hasUsageLimits = (p) => !!p.usage?.limits || !!p.missions?.some(enabled)
+export const hasUsageLimits = (p) => !!p.usage?.limits || !!p.usage?.ceilings || !!p.missions?.some(enabled)
 
 // Only the recorded step assignments belong to a mission. Their lifetime
 // counters already include delegated work, retries and peer delivery turns.

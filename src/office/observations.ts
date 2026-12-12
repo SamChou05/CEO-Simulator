@@ -5,6 +5,7 @@ import { isPermission } from '../attention/signals.mjs'
 // from the current snapshot, independently of the thread's recorded events.
 export function reportedTurn(p: Project, w: Worker) {
   if (p.demo) return { phase: 'Simulated agent' }
+  if (p.activityStale) return { phase: 'Live activity unavailable · reconnecting' }
   if (!w.run) return { phase: 'No active turn reported' }
   const hold = turnHold(p, w, w.run)
   return hold ? { phase: hold } : { phase: activePhase(w.run), activity: w.run.activity }

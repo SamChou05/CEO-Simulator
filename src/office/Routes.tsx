@@ -25,6 +25,7 @@ const receipts = {
   received: Check,
   acted: CheckCheck,
   failed: CircleAlert,
+  retry: Clock3,
   queued: Clock3,
   deferred: CalendarClock,
   reply: MessageCircleQuestionMark,

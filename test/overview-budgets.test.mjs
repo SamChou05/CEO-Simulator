@@ -190,3 +190,34 @@ test('same-named task and message budgets have separate holds, never additional 
   )
   assert.ok(partial.holds.every((h) => !h.counter))
 })
+
+test('a single lifetime counter follows the assignment even if a peer reaches the hold first', () => {
+  const p = project()
+  const root = 'task:docs'
+  p.tasks[0].status = 'completed'
+  p.tasks[1].parent = 'docs'
+  p.usage.ceilings = { [root]: 19 }
+  delete p.usage.limits
+  const [row] = overview(p).rows
+  assert.equal(row.key, root)
+  assert.deepEqual(row.counters, [{ label: 'lifetime turns', used: 18, cap: 19 }])
+  p.usage.limits = { concurrent: 1, turns: 8, peer: 3 }
+  p.usage.ceilings[root] = 18
+  const reply = { id: 'reply', from: 'Ben', to: 'Ada', kind: 'message', state: 'sent', usageRoot: root }
+  p.messages.push(reply)
+  usageGate(p, p.workers[0], undefined, reply)
+  usageGate(p, p.workers[1], p.tasks[1])
+  const { holds, rows } = overview(p)
+  assert.deepEqual(rows, [])
+  assert.deepEqual(holds, [
+    {
+      key: root,
+      scope: 'Assignment ceiling',
+      limit: 'Assignment ceiling',
+      source: 'Ada, Ben',
+      counter: { label: 'lifetime turns', used: 18, cap: 18 },
+    },
+  ])
+  delete p.usage.ceilings
+  assert.deepEqual(overview(p).holds[0].counter, { label: 'turns', used: 8, cap: 8 })
+})

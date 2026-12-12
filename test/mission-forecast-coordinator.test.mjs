@@ -374,3 +374,29 @@ test('legacy deliveries without a root still share their source assignment allow
   assert.ok(p.workers[0].run && p.workers[1].run)
   await compare([stage('c')], ['c'], { trial: 2 })
 })
+
+test('a trial cap shares only the remaining lifetime starts across two delegates after renewal', async (t) => {
+  const { c, p, task, cap, act, compare } = fixture(t)
+  p.workers[0].lead = true
+  await cap(1, 1)
+  const parent = await task('x', 'src')
+  const root = 'task:' + parent
+  await task('a', 'web', parent)
+  await task('b', 'api', parent)
+  await act('usageRenew', { root, total: 1 })
+  await cap(1)
+  const [view] = c.snapshot().projects
+  await act('usageCeiling', {
+    root,
+    expectedRevision: view.usage.limitRevision,
+    expectedAssignmentVersion: view.tasks.find((t) => t.id === parent).assignmentVersion,
+    expectedWorker: 'x',
+    total: 1,
+    turnLimit: 0,
+    nextLimit: 2,
+  })
+  assert.deepEqual(p.usage.roots[root], { total: 1, turns: 0, peer: 0 })
+  await compare([stage('c')], ['c'], { trial: 3 })
+  assert.equal(p.usage.roots[root].total, 2)
+  assert.equal(c.snapshot().projects[0].usage.waits[0].kind, 'ceiling')
+})

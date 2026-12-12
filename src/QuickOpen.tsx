@@ -293,9 +293,14 @@ function search(
           key: 'message:' + m.id,
           group: 'Messages',
           title: hit?.label === '' && hit.preview ? hit.preview : preview(m.text, terms[0]),
-          detail: [project, label(p, m.from) + ' → ' + label(p, m.to), messageCaption(m, links)].join(' · '),
+          detail: [
+            deliveryLabel(m),
+            project,
+            label(p, m.from) + ' → ' + label(p, m.to),
+            messageCaption(m, links),
+          ].join(' · '),
           context: hit?.label ? hit.preview : undefined,
-          source: [m.kind, deliveryLabel(m), ...(hit?.source ?? [])].join(' '),
+          source: [m.kind, ...(hit?.source ?? [])].join(' '),
           icon: MessageSquare,
           action: () => jump(p, { kind: 'message', id: m.id }),
         })
@@ -519,7 +524,10 @@ export function QuickOpen(props: Props) {
                 </div>
                 <div className="quick-text">
                   <strong title={title}>{title}</strong>
-                  <small title={timestamp ? detail + ' · ' + timestamp : detail}>
+                  <small
+                    className={group === 'Messages' && !fixedTarget ? 'message-meta' : undefined}
+                    title={timestamp ? detail + ' · ' + timestamp : detail}
+                  >
                     {detail}
                     {timestamp && <span className="quick-mission-time"> · {timestamp}</span>}
                   </small>

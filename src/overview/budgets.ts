@@ -101,31 +101,44 @@ function projectBudget(p: Source) {
   const missions = new Map(uniqueById(usage?.missions ?? []).map((m) => ['mission:' + m.id, m]))
   const roots = new Map(groups.size ? usage?.roots?.map((r) => [r.root, r]) : [])
   const holds = [...groups].map(([key, group]) => {
-    const { kind, message } = group[0]
+    const { kind, message, turnLimit } = group[0]
     const mission = missions.get(key)
     const root = roots.get(key)
-    const amount =
-      kind === 'mission'
-        ? mission && counter('lifetime turns', mission.total, mission.turnLimit)[0]
-        : root &&
-          (kind === 'peer' ? counter('peer turns', root.peer, peer) : counter('turns', root.turns, turns))[0]
+    let amount: Counter | undefined
+    let scope = message ? 'Message' : 'Task'
+    let limit = 'Turn limit'
+    if (kind === 'mission') {
+      scope = 'Mission'
+      limit = 'Mission limit'
+      if (mission) amount = counter('lifetime turns', mission.total, mission.turnLimit)[0]
+    } else if (kind === 'ceiling') {
+      scope = limit = 'Assignment ceiling'
+      if (root) amount = counter('lifetime turns', root.total, turnLimit)[0]
+    } else if (kind === 'peer') {
+      limit = 'Peer limit'
+      if (root) amount = counter('peer turns', root.peer, peer)[0]
+    } else if (root) amount = counter('turns', root.turns, turns)[0]
     return {
       key,
-      scope: kind === 'mission' ? 'Mission' : message ? 'Message' : 'Task',
+      scope,
       source: mission
         ? names.get(mission.id) || mission.goal
         : [...new Set(group.map((w) => w.worker))].map(owner).join(', '),
-      limit: kind === 'mission' ? 'Mission limit' : kind === 'peer' ? 'Peer limit' : 'Turn limit',
+      limit,
       counter: amount && amount.used >= amount.cap ? amount : undefined,
     }
   })
 
   const rows: Watch[] = []
-  if (usage?.roots?.length && (turns || peer)) {
+  if (usage?.roots?.length && (turns || peer || usage.ceilings)) {
     for (const row of budgetProgress(p, { ...usage, waits })) {
       const { root, task, message } = row
       if (!row.highlight || suppressed.has(root.root)) continue
-      const counters = [...counter('turns', root.turns, turns), ...counter('peer turns', root.peer, peer)]
+      const counters = [
+        ...counter('lifetime turns', root.total, row.ceiling),
+        ...counter('turns', root.turns, turns),
+        ...counter('peer turns', root.peer, peer),
+      ]
       if (!counters.length) continue
       rows.push({
         key: root.root,

@@ -12,6 +12,7 @@ export function reviewMark(item: Detail, at: Date): ReviewMark | undefined {
   if (seen.checksHash && seen.checksState) {
     mark.checks = seen.checksHash
     mark.checksState = seen.checksState
+    if (seen.checkRunsHash) mark.checkRunsHash = seen.checkRunsHash
   }
   if (seen.reviewsHash && item.reviews && item.reviews.length <= 8) {
     mark.reviews = fingerprint([[seen.reviewDecision, seen.reviewsHash]])
@@ -36,6 +37,8 @@ export function sinceReview(before: ReviewMark, now: ReviewMark) {
     if (before.checksState !== now.checksState)
       lines.push(`Checks changed · ${label(before.checksState)} → ${label(now.checksState)}`)
     else if (before.checks !== now.checks) lines.push('Checks changed · ' + label(now.checksState))
+    else if (before.checkRunsHash && now.checkRunsHash && before.checkRunsHash !== now.checkRunsHash)
+      lines.push('Check runs changed · ' + label(now.checksState))
   }
   if (before.reviews && now.reviews && before.reviews !== now.reviews) {
     const pending = now.submissions?.slice() ?? []

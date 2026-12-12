@@ -259,6 +259,33 @@ test('GitHub PR detail reports both types of head checks and recent review evide
   assert.equal(item.truncated, true)
 })
 
+test('PR detail retains only bounded, distinct node IDs from the existing check page', async () => {
+  const run = (id) => ({ id, name: 'test', conclusion: 'SUCCESS', detailsUrl: 'https://ci.invalid' })
+  const contexts = page([
+    run('CR_example-123'),
+    { id: 'MDQ6U3RhdHVz==', context: 'test', state: 'FAILURE', targetUrl: 'https://ci.invalid' },
+    run('repeated'),
+    run('repeated'),
+    run('https://ci.invalid'),
+    run('x'.repeat(129)),
+    null,
+  ])
+  const statusCheckRollup = { state: 'FAILURE', contexts }
+  const pullRequest = { ...pr, commits: { nodes: [{ commit: { oid, statusCheckRollup } }] } }
+  const { read, calls } = fixture({ repository: { pullRequest } })
+  const { item } = await read(detail)
+  const query = queryOf(calls, 7)
+  assert.match(query, /CheckRun \{ id name/)
+  assert.match(query, /StatusContext \{ id context/)
+  assert.doesNotMatch(query, /detailsUrl|targetUrl/i)
+  assert.deepEqual(
+    item.checks.map((c) => c.id),
+    ['CR_example-123', 'MDQ6U3RhdHVz==', undefined, undefined, undefined, undefined],
+  )
+  assert.doesNotMatch(JSON.stringify(item), /ci\.invalid|repeated/)
+  assert.equal(item.truncated, true)
+})
+
 test('GitHub does not attribute checks from another commit to the current head', async () => {
   const pullRequest = { ...pr, headRefOid: 'b'.repeat(40), body: '', reviews: page([]) }
   const { read } = fixture({ repository: { pullRequest } })

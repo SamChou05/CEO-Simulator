@@ -53,7 +53,7 @@ async function fixture(t, browser, output, width = 1260) {
     if (path === '/relay.svg') return route.fulfill({ status: 204 })
     if (path === '/api/state') return route.fulfill({ json: relay.snapshot() })
     const action = path === '/api/action' && req.postDataJSON()
-    if (action.type !== 'task') {
+    if (action.type !== 'task' && action.type !== 'editTask') {
       errors.push(action || path)
       return route.abort()
     }
@@ -335,6 +335,51 @@ test('unsent tasks in the workspace', async (t) => {
       assert.equal(actions[1].title, 'New edit')
     },
   )
+
+  await t.test('identical assignees stay distinguishable through resume, creation and editing', async (t) => {
+    const { open, field, summary, modal, actions, button, close, project, publish, page } = await setup(
+      t,
+      320,
+    )
+    for (const worker of project.workers)
+      Object.assign(worker, { name: 'Ari', branch: 'main', role: 'Engineer', lead: false })
+    await publish()
+    await open()
+    const owner = modal.getByRole('combobox', { name: /Assign to/ })
+    const labels = ['Ari · Engineer · agent-0 · main', 'Ari · Engineer · agent-1 · main']
+    assert.deepEqual(await owner.locator('option').allTextContents(), labels)
+    await owner.selectOption({ label: labels[1] })
+    await field('title').fill('Check duplicate names')
+    await close()
+    await open()
+    await summary.click()
+    await modal.getByText('Ari · agent-1', { exact: true }).waitFor()
+    await button('Resume draft').click()
+    assert.equal(await owner.locator('option:checked').textContent(), labels[1])
+    await button('Assign task').click()
+    await modal.waitFor({ state: 'hidden' })
+    const assigned = () => project.tasks.find((t) => t.title === 'Check duplicate names')
+    assert.equal(assigned().worker, 'agent-1')
+    await page.keyboard.press('ControlOrMeta+k')
+    await page.getByRole('combobox', { name: 'Search workspace' }).fill('Check duplicate names')
+    await page
+      .getByRole('option', { name: /Check duplicate names/ })
+      .first()
+      .click()
+    await button('Edit').click()
+    assert.equal(await owner.locator('option:checked').textContent(), labels[1])
+    await owner.selectOption({ label: labels[0] })
+    await button('Save changes').click()
+    await modal.waitFor({ state: 'hidden' })
+    assert.equal(assigned().worker, 'agent-0')
+    assert.deepEqual(
+      actions.map(({ type, worker }) => [type, worker]),
+      [
+        ['task', 'agent-1'],
+        ['editTask', 'agent-0'],
+      ],
+    )
+  })
 
   await t.test('the eight most recent drafts stay in memory and clear on reload', async (t) => {
     const { save, open, summary, modal, boot } = await setup(t)
