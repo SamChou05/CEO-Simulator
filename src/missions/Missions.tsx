@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { GitFork, Play, Plus, Target, X } from 'lucide-react'
 import type { DetailProps } from '../types'
-import { useMissionText } from './useMissionText'
+import { useMissionDraft } from './useMissionDraft'
 import { GitHubDraft, githubDraftKey } from './GitHubDraft'
 import { GitHubSource, useGitHubSource } from './GitHubSource'
 import { Flow, ViewPicker, type View } from './Flow'
@@ -49,7 +49,7 @@ function Planner({
   setEditingJson: (open: boolean) => void
   exitGitHub?: () => void
 }) {
-  const draft = useMissionText(
+  const draft = useMissionDraft(
     panel.github
       ? githubDraftKey(p.id, panel.github)
       : panel.proposal
@@ -215,9 +215,8 @@ function Planner({
           expectedAssignmentVersion: proposal.task.assignmentVersion,
         }),
       })
-      if (!root.current) return
-      if (draft.current()) draft.setText('')
-      launched(missionId)
+      draft.setText('')
+      if (root.current) launched(missionId)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Unable to launch the mission. Retry this plan.')
     } finally {
@@ -349,6 +348,7 @@ function Planner({
       </div>
       <LaunchPreview
         p={p}
+        proposal={panel.proposal}
         turnLimit={plan.turnLimit ?? 0}
         steps={steps}
         snapshot={snapshot}
@@ -399,7 +399,10 @@ function Planner({
           </button>
         )}
         {draft.temporary && (
-          <span className="ms-danger">Draft storage unavailable. Changes last until the page closes.</span>
+          <span className="ms-danger">
+            Draft storage unavailable. Changes stay in this tab until reload. Other tabs may show an earlier
+            draft.
+          </span>
         )}
       </LaunchPreview>
     </>
@@ -409,7 +412,7 @@ function Planner({
 // A snapshot can arrive before the POST returns or in another tab. Clear
 // only the submitted proposal copy, never a newer local edit.
 function SubmittedCopy({ storageKey, run }: { storageKey: string; run: string }) {
-  const draft = useMissionText(storageKey)
+  const draft = useMissionDraft(storageKey)
   useEffect(() => {
     if (readPlan(draft.text)?.missionId === run && draft.current()) draft.setText('')
   }, [run, draft.text])

@@ -1,12 +1,14 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { Project } from '../types'
+import type { Panel, Project } from '../types'
 import type { Plan, Step } from './plan'
 import type { capacityPreview } from './capacityPreview.mjs'
 import type { scopePreview } from './scopePreview.mjs'
-import { firstTurns, launchQueue } from './firstTurns.mjs'
+import { firstTurns, forecastInputs } from './firstTurns.mjs'
 
 type Props = {
   p: Project
+  projects?: Project[]
+  proposal?: Panel['proposal']
   steps: Step[]
   info: ReturnType<typeof capacityPreview>
   scope: ReturnType<typeof scopePreview>
@@ -17,7 +19,16 @@ type Props = {
 const initialRows = 4
 
 // Trial input belongs to the open preview, never to settings or the draft.
-export function StageForecast({ p, steps, info, scope, turnLimit, select }: Props) {
+export function StageForecast({
+  p,
+  projects,
+  proposal,
+  steps,
+  info,
+  scope: currentScope,
+  turnLimit,
+  select,
+}: Props) {
   const [input, setInput] = useState('')
   const [all, showAll] = useState(false)
   const field = useRef<HTMLInputElement>(null)
@@ -30,7 +41,10 @@ export function StageForecast({ p, steps, info, scope, turnLimit, select }: Prop
   const n = Number(input)
   const valid = /^\d+$/.test(input) && Number.isSafeInteger(n)
   const limit = valid ? n : info.limit
-  const queue = useMemo(() => launchQueue(p), [p])
+  const { queue, scope } = useMemo(
+    () => forecastInputs(p, steps, currentScope, projects, proposal),
+    [p, steps, currentScope, projects, proposal],
+  )
   const current = useMemo(
     () => firstTurns(queue, steps, info, scope, info.limit, turnLimit),
     [queue, steps, info, scope, turnLimit],

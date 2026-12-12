@@ -1,5 +1,7 @@
+import { scopePreview } from './scopePreview.mjs'
+
 /** @typedef {import('./plan').Step} Step */
-/** @typedef {import('../types').Project & { usage?: import('../usage/Usage').UsageSnapshot }} Project */
+/** @typedef {import('./plan').MissionProject & { usage?: import('../usage/Usage').UsageSnapshot }} Project */
 /** @typedef {ReturnType<typeof import('./capacityPreview.mjs').capacityPreview>} Capacity */
 /** @typedef {ReturnType<typeof import('./scopePreview.mjs').scopePreview>} Scopes */
 /** @typedef {{stage: number, state: 'possible' | 'wait' | 'unknown', reason: string}} Row */
@@ -8,17 +10,90 @@
 // awaiting intervention parks its messages, not an unrelated assignment.
 const alerts = new Set(['budget', 'exchange', 'check', 'decision change'])
 
-/** @param {Project} p */
-export function launchQueue(p) {
+// A full project can hide another limit. When a trial opens slots, older
+// candidates still share the remaining mission, root and peer allowances.
+function queueBudgets(p, capacity) {
+  const result = new Map()
+  const usage = p.usage
+  const { turns, peer } = usage?.limits || {}
+  if (!capacity.size || !(turns || peer || usage?.missions?.length) || !Array.isArray(usage?.workers))
+    return result
+  const waits = [...capacity.values()]
+  const needed = new Set(waits.map((w) => w.root))
+  const roots = new Map()
+  for (const row of usage.roots || []) if (needed.has(row.root)) roots.set(row.root, row)
+  const missions = new Map((usage.missions || []).map((m) => [m.id, m.turnLimit - m.total]))
+  const missionByRoot = new Map()
+  for (const m of p.missions || []) {
+    if (!missions.has(m.id)) continue
+    for (const step of m.steps) missionByRoot.set('task:' + step.task, m.id)
+  }
+  const ids = new Set(waits.map((w) => w.message).filter(Boolean))
+  for (const w of p.workers) if (w.run?.delivery) ids.add(w.run.delivery)
+  const messages = new Map()
+  if (ids.size) {
+    for (const m of p.messages) if (ids.has(m.id)) messages.set(m.id, m)
+  }
+  const pools = new Map()
+  function limits(root, message) {
+    const allowances = []
+    function share(key, left) {
+      if (!pools.has(key)) pools.set(key, { left })
+      allowances.push(pools.get(key))
+    }
+    const used = roots.get(root)
+    const m = missionByRoot.get(root)
+    if (m) share('mission:' + m, missions.get(m))
+    if (turns) share(root, turns - (used?.turns || 0))
+    if (peer && message?.from && !message.createdByUser) share('peer:' + root, peer - (used?.peer || 0))
+    return allowances
+  }
+  for (const [worker, wait] of capacity) {
+    if (wait.root) result.set(worker, limits(wait.root, messages.get(wait.message)))
+  }
+  // A live turn already counted by the ledger must never be reserved again.
+  const pending = new Set(usage.workers.filter((w) => w?.active && w.startedAt == null).map((w) => w.worker))
+  if (!p.demo && pending.size) {
+    const parents = new Map(p.tasks.filter((t) => t.parent).map((t) => [t.id, t.parent]))
+    for (const { id, run } of p.workers) {
+      if (!run || !pending.has(id)) continue
+      const message = messages.get(run.delivery)
+      let task = run.task
+      const seen = new Set()
+      while (parents.has(task) && !seen.has(task)) {
+        seen.add(task)
+        task = parents.get(task)
+      }
+      const root = task ? 'task:' + task : message?.usageRoot
+      if (root && (needed.has(root) || missionByRoot.has(root)))
+        for (const pool of limits(root, message)) pool.left--
+    }
+  }
+  return result
+}
+
+/** @param {Project} p
+ * @param {Project[]} projects */
+export function launchQueue(p, projects = []) {
   const busy = new Set()
   const holds = new Map()
+  const capacity = new Map()
   for (const row of Array.isArray(p.usage?.workers) ? p.usage.workers : [])
     if (row?.active) busy.add(row.worker)
-  for (const wait of Array.isArray(p.usage?.waits) ? p.usage.waits : [])
-    if (wait && wait.kind !== 'capacity') holds.set(wait.worker, 'Earlier work needs a budget decision')
-  const queued = new Set()
+  const cap = p.usage?.limits?.concurrent
+  for (const wait of Array.isArray(p.usage?.waits) ? p.usage.waits : []) {
+    if (!wait) continue
+    if (wait.kind !== 'capacity') holds.set(wait.worker, 'Earlier work needs a budget decision')
+    // With project capacity left, a capacity denial represents a pending
+    // reservation against a root, peer or mission limit.
+    else if ((wait.task || wait.message) && (cap === 0 || busy.size < cap))
+      holds.set(wait.worker, 'Earlier work awaits a connecting turn')
+    else capacity.set(wait.worker, wait)
+  }
+  const budgets = queueBudgets(p, capacity)
+  const queued = new Map()
   const held = new Set()
-  const incoming = new Set()
+  const incoming = new Map()
   const questions = new Set()
   const issues = new Map()
   const checking = new Set()
@@ -28,10 +103,19 @@ export function launchQueue(p) {
     if (t.status === 'working' || t.status === 'blocked') busy.add(t.worker)
     if (t.status === 'queued') {
       if (t.delegatedWait) holds.set(t.worker, 'Earlier work awaits checkout')
-      queued.add(t.worker)
-      if (!t.waitReason) resumable.set(t.id, t.worker)
+      if (!queued.has(t.worker)) queued.set(t.worker, t)
+      if (!t.waitReason) resumable.set(t.id, t)
     }
-    if (t.checkRuns?.at(-1)?.status === 'running') checking.add(workers.get(t.worker)?.cwd || p.cwd)
+    const run = t.checkRuns?.at(-1)
+    if (run?.status === 'running') checking.add(run.cwd || workers.get(t.worker)?.cwd || p.cwd)
+  }
+  // Local checks lock a checkout across projects. File ownership is project-local.
+  for (const project of projects) {
+    if (project.id === p.id) continue
+    for (const t of project.tasks) {
+      const run = t.checkRuns?.at(-1)
+      if (run?.status === 'running' && run.cwd) checking.add(run.cwd)
+    }
   }
   for (const i of p.issues) {
     if (i.closed) continue
@@ -44,38 +128,72 @@ export function launchQueue(p) {
   for (const m of p.messages) {
     if (m.dismissed || held.has(m.id)) continue
     if (m.kind === 'question' && m.state !== 'acted') questions.add(m.from)
-    if (m.resume && resumable.get(m.resume) !== m.to) continue
-    if (!p.demo && m.state === 'sent' && !m.attempt && !m.failed && !m.defer) incoming.add(m.to)
+    if (m.resume && resumable.get(m.resume)?.worker !== m.to) continue
+    // Newest first. Keep the oldest eligible delivery, as nextDelivery does.
+    if (!p.demo && m.state === 'sent' && !m.attempt && !m.failed && !m.defer) incoming.set(m.to, m)
   }
   // Keep the potentially long assignment and message scans out of keystrokes.
   return p.workers
     .filter((w) => !w.archived)
     .map((w) => {
       const issue = issues.get(w.id)
-      const mail = incoming.has(w.id)
+      const mail = incoming.get(w.id)
       const wait =
         (issue === 'review' ? 'Review pending' : issue ? 'Inbox decision pending' : '') ||
         (busy.has(w.id) || w.run ? 'Owner busy' : '') ||
         (checking.has(w.cwd || p.cwd) ? 'Checkout check running' : '') ||
         (!mail && questions.has(w.id) ? 'Awaiting a reply' : '')
       const ahead = mail ? 'Message ahead' : queued.has(w.id) ? 'Queued work ahead' : ''
-      return { id: w.id, wait, ahead, hold: holds.get(w.id) }
+      const task = mail ? resumable.get(mail.resume) : queued.get(w.id)
+      return {
+        id: w.id,
+        wait,
+        ahead,
+        hold: holds.get(w.id),
+        capacity: capacity.has(w.id),
+        budgets: budgets.get(w.id) || [],
+        task,
+        stage: 0,
+      }
     })
 }
 
 /**
- * One possible first scheduler pass, in project worker order. Stage numbers
- * always match the editor. Never simulate durations, retries or later rounds.
- * @param {ReturnType<typeof launchQueue>} queue
+ * Keep tentative queue ownership out of current overlap warnings. Only
+ * the forecast uses the temporary stage numbers for existing assignments.
+ * @param {Project} p
  * @param {Step[]} steps
- * @param {Capacity} info
  * @param {Scopes} scope
- * @param {number | undefined} [limit]
- * @param {number | string | undefined} [turnLimit]
+ * @param {Project[]} [projects]
+ * @param {import('../types').Panel['proposal']} [proposal]
  */
-export function firstTurns(queue, steps, info, scope, limit = info.limit, turnLimit = 0) {
-  const owners = new Set(info.owners.map((o) => o.worker.id))
-  const numbers = new Map(steps.map((step, i) => [step.id, i + 1]))
+export function forecastInputs(p, steps, scope, projects, proposal) {
+  const release =
+    proposal &&
+    p.tasks.find(
+      (t) => t.id === proposal.task && t.planOnly && t.status === 'blocked' && t.proposal?.id === proposal.id,
+    )
+  if (release)
+    p = {
+      ...p,
+      tasks: p.tasks.filter((t) => t !== release),
+      issues: p.issues.filter(
+        (i) => i.kind !== 'review' || i.task !== release.id || i.proposalId !== proposal.id,
+      ),
+    }
+  const queue = launchQueue(p, projects)
+  const candidates = []
+  for (const owner of queue) {
+    if (owner.wait || owner.hold || !owner.task?.files) continue
+    owner.stage = steps.length + candidates.length + 1
+    candidates.push({ id: 'queue:' + owner.stage, worker: owner.id, files: owner.task.files, deps: [] })
+  }
+  const projected = candidates.length || release ? scopePreview(p, [...steps, ...candidates]) : scope
+  return { queue, scope: { ...projected, index: indexConflicts(projected) } }
+}
+
+// Reuse conflict lookups as the trial cap changes.
+function indexConflicts(scope) {
   const current = new Map()
   const pairs = new Map()
   for (const { stage, task, checking, otherStage } of scope.conflicts) {
@@ -91,6 +209,23 @@ export function firstTurns(queue, steps, info, scope, limit = info.limit, turnLi
     }
   }
 
+  return { current, pairs }
+}
+
+/**
+ * One possible first scheduler pass, in project worker order. Stage numbers
+ * always match the editor. Never simulate durations, retries or later rounds.
+ * @param {ReturnType<typeof launchQueue>} queue
+ * @param {Step[]} steps
+ * @param {Capacity} info
+ * @param {Scopes & {index?: ReturnType<typeof indexConflicts>}} scope
+ * @param {number | undefined} [limit]
+ * @param {number | string | undefined} [turnLimit]
+ */
+export function firstTurns(queue, steps, info, scope, limit = info.limit, turnLimit = 0) {
+  const owners = new Set(info.owners.map((o) => o.worker.id))
+  const numbers = new Map(steps.map((step, i) => [step.id, i + 1]))
+  const { current, pairs } = scope.index ?? indexConflicts(scope)
   const stopped = info.paused
     ? 'Needs project resume'
     : info.connection === 'offline'
@@ -136,26 +271,44 @@ export function firstTurns(queue, steps, info, scope, limit = info.limit, turnLi
   // dispatches at most one turn per idle owner. A queued task may itself
   // be held, so the number of earlier starts is an assumption.
   const reserved = new Set()
-  for (const owner of queue) {
+  const spent = new Map()
+  // Applying an increased cap pumps the queues before launchMission can
+  // append new stages, including for owners late in the project roster.
+  const order =
+    limit === info.limit ? queue : [...queue.filter((o) => o.capacity), ...queue.filter((o) => !o.capacity)]
+  for (const owner of order) {
     const row = first.get(owner.id)
     const reason = stopped || owner.wait
     if (reason) {
       if (row) row.reason = reason
       continue
     }
+    const stage = owner.ahead ? owner.stage : row?.stage
+    const other = pairs.get(stage)?.find((n) => reserved.has(n))
+    const conflict = current.has(stage) || other
     if (owner.ahead) {
       if (row) row.reason = owner.hold || owner.ahead
-      if (!unknown && slots > 0 && !owner.hold) {
+      if (unknown || owner.hold) continue
+      if (conflict && !owner.task?.allowOverlap) {
+        if (!current.get(stage)?.checking) reserved.add(stage)
+      } else if (owner.budgets.some((pool) => (spent.get(pool) || 0) >= pool.left)) {
+        if (row) row.reason = 'Earlier work awaits a turn allowance'
+      } else if (slots > 0) {
+        if (stage) reserved.add(stage)
+        for (const pool of owner.budgets) spent.set(pool, (spent.get(pool) || 0) + 1)
         ahead++
         slots--
       }
       continue
     }
     if (!row) continue
-    const other = pairs.get(row.stage)?.find((n) => reserved.has(n))
-    if (current.get(row.stage)?.checking) row.reason = 'Checkout check in progress'
-    else if (current.has(row.stage) || other) {
-      row.reason = current.has(row.stage) ? 'Files in use · overlap review' : 'Overlaps stage ' + other
+    if (current.get(stage)?.checking) row.reason = 'Checkout check in progress'
+    else if (conflict) {
+      row.reason = current.has(stage)
+        ? 'Files in use · overlap review'
+        : other > steps.length
+          ? 'Overlaps earlier queued work'
+          : 'Overlaps stage ' + other
       // A conflict awaiting review also holds its declared scope.
       reserved.add(row.stage)
     } else if (unknown) {
