@@ -4,6 +4,7 @@ import { toolResult } from './codex.mjs'
 import { claimPeerSteer, prunePeerGuards } from './peer-guard.mjs'
 import { schedule } from './scheduling.mjs'
 import { id } from './store.mjs'
+import { requestDigest } from './request-digest.mjs'
 
 // A legacy relay_send response identified its message but did not store
 // the invocation. Recover only a verifiable send from this assignment.
@@ -76,6 +77,17 @@ export function requestPeer(c, p, w, q, request) {
   }
 }
 
+export function manualMessage(a) {
+  return { op: 'action:' + a.key.trim(), messageRequest: requestDigest(a) }
+}
+
+export function checkMessageReplay(a, receipt) {
+  if (receipt.messageRequest && receipt.messageRequest !== requestDigest(a))
+    throw new Error(
+      'This request key belongs to another message. Check the original delivery before sending again.',
+    )
+}
+
 // A reply changes two message records and may close an inbox item. Persist
 // those effects and the matching RPC receipt before dispatching a recipient.
 export function recordPeer(c, p, ticket, { send, source, result, byUser, notice }) {
@@ -84,8 +96,9 @@ export function recordPeer(c, p, ticket, { send, source, result, byUser, notice 
   const blocker =
     send && source && p.issues.find((i) => !i.closed && i.peerQuestion && i.message === source.id)
   if (ticket) {
-    const response = toolResult(send ? { message: send.id } : { acted: true })
-    const receipt = { signature: ticket.signature, response }
+    const receipt = ticket.messageRequest
+      ? { messageRequest: ticket.messageRequest, result: send?.id ?? source.id }
+      : { signature: ticket.signature, response: toolResult(send ? { message: send.id } : { acted: true }) }
     const messages = p.messages.map((m) => (m === source ? { ...m, ...acted } : m))
     if (send) messages.unshift(send)
     const draft = {

@@ -405,3 +405,103 @@ test('a rejected cancellation of a waiting task cannot retire another worker’s
   await f.act('cancel', request)
   assert.deepEqual(f.starts, ['A', 'B', 'B'])
 })
+
+function refuseHistory(db) {
+  db.db.exec(
+    "CREATE TEMP TRIGGER reject_manual BEFORE INSERT ON history BEGIN SELECT RAISE(ABORT,'history unavailable'); END",
+  )
+  return () => db.db.exec('DROP TRIGGER reject_manual')
+}
+
+for (const kind of ['message', 'handoff', 'question']) {
+  test('a rejected manual ' + kind + ' cannot reach a recipient on a later pump', async (t) => {
+    const f = fixture(t)
+    await f.restart()
+    const key = id()
+    const action = {
+      key,
+      kind,
+      from: 'A',
+      to: 'B',
+      text: 'Review this change',
+      files: 'src/api.ts',
+      remaining: 'Verify the contract',
+      ...(kind === 'question' && { expectedSource: questionSource(f.p, 'A') }),
+    }
+    const restore = refuseHistory(f.db)
+    await assert.rejects(f.act('message', action), /history unavailable/)
+    restore()
+    f.c.pump(f.p)
+    await flush()
+    assert.deepEqual(f.starts, [])
+    assert.equal(f.message(key), undefined)
+    assert.equal(f.p.calls['action:' + key], undefined)
+    assert.equal(await f.act('message', action), key)
+    assert.equal(await f.act('message', action), key)
+    await assert.rejects(f.act('message', { ...action, to: 'C' }), /request key/)
+    assert.deepEqual(f.starts, ['B'])
+    await f.restart()
+    assert.equal(await f.act('message', action), key)
+    await assert.rejects(f.act('message', { ...action, text: 'Changed' }), /request key/)
+    assert.deepEqual(f.starts, ['B'])
+    assert.equal(f.p.messages.length, 1)
+  })
+}
+
+for (const question of [false, true]) {
+  test(
+    'manual ' + (question ? 'reply' : 'acknowledgment') + ' commits the source and receipt together',
+    async (t) => {
+      const f = fixture(t)
+      await f.restart()
+      if (question) await f.assign()
+      const original = question
+        ? await f.ask()
+        : await f.act('message', { kind: 'handoff', from: 'A', to: 'B', text: 'Ready' })
+      if (question) await f.finish('A')
+      const message = f.message(original)
+      const action = { id: original, key: id(), result: 'Use v2' }
+      const before = [...f.starts]
+      const restore = refuseHistory(f.db)
+      await assert.rejects(f.act('ack', action), /history unavailable/)
+      restore()
+      f.c.pump(f.p)
+      await flush()
+      assert.deepEqual(f.starts, before)
+      assert.equal(message.state, 'received')
+      assert.equal(message.actedByUser, undefined)
+      assert.equal(f.p.messages.length, 1)
+      assert.equal(f.db.load()[0].messages[0].state, 'received')
+      const key = question ? action.key : original
+      assert.equal(await f.act('ack', action), key)
+      assert.equal(message.state, 'acted')
+      assert.equal(message.actedByUser, true)
+      assert.equal(await f.act('ack', action), key)
+      assert.equal(f.p.messages.length, question ? 2 : 1)
+      assert.deepEqual(f.starts, question ? [...before, 'A'] : before)
+      await assert.rejects(f.act('ack', { ...action, result: 'Changed' }), /request key/)
+      await f.restart()
+      assert.equal(await f.act('ack', action), key)
+    },
+  )
+}
+
+test('a rejected deferred dismissal never silently discards an assignment reference', async (t) => {
+  const f = fixture(t)
+  await f.restart()
+  const key = await f.act('message', {
+    kind: 'message',
+    from: 'A',
+    to: 'B',
+    text: 'Cost analysis',
+    defer: true,
+  })
+  const restore = refuseHistory(f.db)
+  const action = { id: key, key: id() }
+  await assert.rejects(f.act('dismissDeferred', action), /history unavailable/)
+  restore()
+  assert.ok(!f.message(key).dismissed)
+  assert.equal(await f.act('dismissDeferred', action), key)
+  assert.equal(await f.act('dismissDeferred', action), key)
+  assert.ok(f.message(key).dismissed)
+})
