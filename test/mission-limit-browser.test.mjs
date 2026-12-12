@@ -170,7 +170,16 @@ test('mission turn limit in the planner, workflow tools and live progress snapsh
       const fits = async () =>
         assert.ok(await page.locator('.missions').evaluate((el) => el.scrollWidth === el.clientWidth))
       await limit.click()
-      await button('Add stage').click()
+      // A rapid second edit must keep focus, even before the next paint.
+      const focused = await button('Add stage').evaluate(async (button) => {
+        button.click()
+        await Promise.resolve()
+        const stage = document.activeElement?.getAttribute('name')
+        document.querySelector('[name=turnLimit]').focus()
+        await new Promise((resolve) => requestAnimationFrame(resolve))
+        return [stage, document.activeElement?.getAttribute('name')]
+      })
+      assert.deepEqual(focused, ['title', 'turnLimit'])
       assert.equal((await stored('draft')).steps.length, 2)
       await page.locator('[name=title]').fill('Verify layout')
       await limit.fill('9')

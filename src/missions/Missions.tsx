@@ -95,9 +95,20 @@ function Planner({
     }
     update({ ...plan, steps: steps.map((s) => (s === current ? { ...s, ...data } : s)) })
   }
+  // A frame callback could steal focus back from the next field while
+  // the user is already editing it. Focus the newly committed DOM instead.
+  const focus = useRef<string | null>(null)
+  useLayoutEffect(() => {
+    if (!focus.current) return
+    const selector = focus.current
+    focus.current = null
+    root.current?.querySelector<HTMLElement>(selector)?.focus()
+  })
   function edit(id: string, field = 'title') {
+    const selector = '[name="' + field + '"]'
+    if (id === selection && !editingJson) root.current?.querySelector<HTMLElement>(selector)?.focus()
+    else focus.current = selector
     select(id)
-    requestAnimationFrame(() => root.current?.querySelector<HTMLElement>('[name="' + field + '"]')?.focus())
   }
   function add(parallel: boolean) {
     if (full) return
@@ -151,9 +162,7 @@ function Planner({
         plan={plan}
         back={() => {
           setEditingJson(false)
-          requestAnimationFrame(() =>
-            root.current?.querySelector<HTMLElement>('[data-workflow-json]')?.focus(),
-          )
+          focus.current = '[data-workflow-json]'
         }}
         apply={(next) => {
           if (!isCurrentDraft()) return

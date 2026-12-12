@@ -1,0 +1,27 @@
+.rd .gh-assignment {
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.rd .gh-assignment ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: min(23dvh, 146px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.rd .gh-assignment li {
+  display: grid;
+  gap: 2px;
+  padding: 5px 0;
+  color: var(--rd-ink);
+  border-top: 1px solid var(--rd-line);
+}
+.rd .gh-assignment li span {
+  color: var(--rd-muted);
+}
+.rd .gh-assignment .rd-btn {
+  align-self: flex-start;
+  color: var(--rd-ink);
+}

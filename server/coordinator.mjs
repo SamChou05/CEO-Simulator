@@ -6,6 +6,7 @@ import {
   migrateDecisionPrompts,
   decisionContinuation,
 } from './project-notes.mjs'
+import { githubAssignment } from './github/related.mjs'
 import { githubRef } from './github/ref.mjs'
 import { resolveGroup } from './decisions.mjs'
 import {
@@ -21,6 +22,7 @@ import { launchMission } from './missions/index.mjs'
 import { owner, schedule, task, terminal, validateDeps, waitForChildren, waiting } from './scheduling.mjs'
 import { resolveTurnSettings } from './turn-settings.mjs'
 import { applyTaskStop, beginStop, checkStopTarget, clearStop, rollbackStop } from './stop.mjs'
+import { checkAssignmentVersion } from './assignment-version.mjs'
 import { TaskChecks } from './checks/service.mjs'
 import { setCheckRequirement, checkPending, recoverChecks } from './checks/requirements.mjs'
 import { createReaders, presentProject } from './workspace-tools.mjs'
@@ -387,7 +389,7 @@ export class Coordinator {
       deps,
       codeDeps,
       decisionRefs: decisionRefs(p, a.decisionRefs),
-      github: githubRef(a.github) ?? null,
+      github: githubAssignment(p, a),
       status: 'queued',
       at: Date.now(),
       parent: a.parent,
@@ -1676,6 +1678,7 @@ export class Coordinator {
     const t = task(p, a.id)
     const w = owner(p, t.worker)
     const next = a.worker && this.pick(p, a.worker)
+    checkAssignmentVersion(t, a)
     check(!terminal(t), 'This assignment has already ended.')
     check(!checkPending(t), 'Stop the running check before changing this assignment.')
     if (a.type === 'cancel' && a.queuedOnly)
@@ -1965,6 +1968,7 @@ export class Coordinator {
       case 'interrupt': {
         const w = this.pick(p, a.worker)
         const t = w.run ? w.run.task && task(p, w.run.task) : active(p, w.id)
+        if (t) checkAssignmentVersion(t, a)
         checkStopTarget(w, t, a)
         if (w.run) return this.stop(p, w, 'interrupt')
         return this.updateTask(p, { type: 'interrupt', id: t?.id })

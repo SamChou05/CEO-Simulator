@@ -52,6 +52,7 @@ import { TurnSettings } from './TurnSettings'
 import Recovery from './recovery/Recovery'
 import { AttemptHistory } from './TaskEvidence'
 import { TaskChecks } from './checks/TaskChecks'
+import { useGitHubAssignment } from './github/Assignment'
 import { useTaskDraft } from './useTaskDraft'
 import { clearSentDraft, draftKey, useLocalText } from './localDrafts'
 import { assignment, blocksWorker, priorityIssue, currentTask, by as byId, label as name } from './model'
@@ -813,7 +814,7 @@ function TaskPanel() {
   )
   const copy = p.tasks.find((x) => x.id === panel.task)
   const source = t || copy
-  const github = t?.github || panel.github
+  const savedLink = t?.github || panel.github
   const draft = panel.reviewDraft
   const excerpt = !!(panel.file && panel.contextDraft && !draft && parentPanel?.kind !== 'git')
   const form = useTaskDraft(parentPanel, panel, {
@@ -821,7 +822,10 @@ function TaskPanel() {
     deps: t?.deps || [],
     codeDeps: t?.codeDeps || [],
     decisionRefs: t?.decisionRefs || [],
-    linked: !!github,
+    acceptedRefs: t?.decisionRefs || [],
+    assignmentVersion: t?.assignmentVersion,
+    github: savedLink,
+    linked: !!savedLink,
     requireCheck: !!source?.requireCheck,
     checkGeneration: t?.checkGeneration ?? null,
     delegate: false,
@@ -834,8 +838,11 @@ function TaskPanel() {
       review: source ? !!source.review : !!p.defaultReview,
     },
   })
+  const github = edit ? form.github : savedLink
+  const githubAssignment = useGitHubAssignment(p, panel, form.linked)
   const { worker, setWorker, content, setContent } = form
-  const [acceptedRefs, setAcceptedRefs] = useState(t?.decisionRefs || [])
+  const stale = !!t && t.assignmentVersion !== form.assignmentVersion
+  const locked = !!t && (active(t) || done(t) || t.checkRuns?.at(-1)?.status === 'running')
   if (panel.id && !t) return <Missing />
   const needs = t && priorityIssue(p.issues.filter((i) => i.task === t.id && blocksWorker(i)))
   const peers = p.messages.filter(
@@ -849,7 +856,7 @@ function TaskPanel() {
   const assigned = people.find((w) => w.id === worker)
   const slots = Math.max(0, (p.workerLimit || 0) - p.workers.filter((w) => !w.archived).length)
   function save(fields: FormData) {
-    if (!assigned) return
+    if (!assigned || stale || locked || githubAssignment.blocked) return
     const direction = fields.has('delegate')
       ? 'Break this goal into independently verifiable tasks. Delegate with relay_delegate, then review the results and report what remains.'
       : ''
@@ -863,9 +870,11 @@ function TaskPanel() {
       deps: fields.getAll('deps'),
       codeDeps: fields.getAll('codeDeps'),
       decisionRefs: form.decisionRefs,
-      expectedDecisionRefs: t && acceptedRefs,
+      expectedDecisionRefs: t && form.acceptedRefs,
+      expectedAssignmentVersion: t && form.assignmentVersion,
       ...(!p.demo && { requireCheck: form.requireCheck, expectedCheckGeneration: t && form.checkGeneration }),
       ...(github ? { github: form.linked ? github : null } : {}),
+      ...githubAssignment.fields,
       review: fields.has('review'),
     }
     run(
@@ -926,7 +935,22 @@ function TaskPanel() {
         ) : (
           <form className="rd-form" onSubmit={submit(save)}>
             <div className="rd-body">
+              {stale && (
+                <div role="alert" className="rd-box rd-callout">
+                  This assignment changed in another tab. Your draft is still here. Reloading replaces it with
+                  the latest assignment.
+                  <button type="button" className="rd-btn rd-mini" onClick={form.reload}>
+                    Reload assignment
+                  </button>
+                </div>
+              )}
+              {locked && (
+                <p className="rd-muted" role="status">
+                  This assignment is no longer available to edit. Your draft is still here.
+                </p>
+              )}
               <TaskTemplates
+                key={form.assignmentVersion}
                 project={p.id}
                 defaultReview={!!p.defaultReview}
                 content={content}
@@ -1005,6 +1029,7 @@ function TaskPanel() {
                   </span>
                 </label>
               )}
+              {githubAssignment.notice}
               <label className="rd-field">
                 Context
                 <textarea
@@ -1065,6 +1090,7 @@ function TaskPanel() {
                 </>
               )}
               <DecisionChooser
+                key={form.assignmentVersion}
                 p={p}
                 selected={form.decisionRefs}
                 onChange={(decisionRefs) => form.update({ decisionRefs })}
@@ -1085,7 +1111,7 @@ function TaskPanel() {
               )}
             </div>
             <Footer
-              disabled={!assigned}
+              disabled={!assigned || stale || locked || githubAssignment.blocked}
               label={t ? 'Save changes' : parent ? 'Delegate task' : 'Assign task'}
               icon={t ? <Check size={15} /> : <ArrowRight size={15} />}
             />
@@ -1100,6 +1126,7 @@ function TaskPanel() {
   const target = {
     id: t.id,
     expectedWorker: t.worker,
+    expectedAssignmentVersion: t.assignmentVersion,
     expectedStatus: t.status,
     expectedTurnId: turn?.task === t.id ? (turn.turn ?? null) : null,
   }
@@ -1128,12 +1155,7 @@ function TaskPanel() {
               <button
                 className="rd-btn rd-mini"
                 onClick={() => {
-                  setAcceptedRefs(t.decisionRefs || [])
-                  form.update({
-                    decisionRefs: t.decisionRefs || [],
-                    requireCheck: !!t.requireCheck,
-                    checkGeneration: t.checkGeneration ?? null,
-                  })
+                  form.reload()
                   setEdit(true)
                 }}
               >

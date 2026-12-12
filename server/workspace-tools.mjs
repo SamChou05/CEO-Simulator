@@ -1,3 +1,4 @@
+import { assignmentVersion } from './assignment-version.mjs'
 import { checkAlerts } from './checks/requirements.mjs'
 import { decisionWaitReason } from './decision-gates.mjs'
 import { peerGuardIssues } from './peer-guard.mjs'
@@ -65,6 +66,7 @@ export function presentProject({ calls, ...project }, modelDefaults) {
   const { peerGuards, peerGuardSequence, ...visible } = project
   return {
     ...visible,
+    tasks: project.tasks.map((task) => ({ ...task, assignmentVersion: assignmentVersion(task) })),
     workers,
     usage,
     issues: [
