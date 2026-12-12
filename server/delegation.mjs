@@ -1,3 +1,4 @@
+import { saveDraft } from './runtime-writes.mjs'
 import { createHash } from 'node:crypto'
 import { newTask } from './assignments.mjs'
 import { toolResult } from './codex.mjs'
@@ -107,7 +108,7 @@ export function commitDelegation(c, p, worker, fields, fresh, ticket) {
     next.calls = { ...p.calls, [ticket.op]: receipt }
   }
   schedule(next, [child])
-  c.store.save(next, events)
+  saveDraft(c, p, next, events)
   if (fresh) p.workers.push(worker)
   p.tasks.push(child)
   p.events = next.events

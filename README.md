@@ -204,6 +204,8 @@ For an ordinary dependency, task completion and any requested review release the
 
 ## Coordination and recovery
 
+If **Retry save** appears, new dispatch in that project is on hold. An active Codex turn may still be running. Keep Relay open, check disk space and database access, then retry saving. This saves pending runtime activity before releasing the queue. Acknowledged work stays attached to its original turn. If you restart while storage is unavailable, changes held only in memory can be lost.
+
 In **Office**, use **All connections** to follow one agent’s messages, handoffs, delegated work and dependencies. Filter by agent, then switch between **Open** and **Acted on**. Choose a connection for its underlying receipt or task. When a mission is selected, **Mission connections** keeps the same controls scoped to that run.
 
 **Project brief** saves each revision of goals, constraints and conventions. When another tab updates the brief, compare your edits before saving. Unpublished edits stay in this tab until reload. **Run history → Project brief at dispatch** shows the brief and up to ten recent decisions included when Relay prepared the turn. Later edits and withdrawals leave that record intact. Required decisions are listed separately.

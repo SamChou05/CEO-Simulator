@@ -1,3 +1,4 @@
+import { saveDraft } from '../runtime-writes.mjs'
 import { id } from '../store.mjs'
 import { check } from '../validation.mjs'
 import { usageAction } from './budget.mjs'
@@ -47,7 +48,7 @@ export function commitBudget(p, a, coordinator, op) {
 
   // The project row, receipt and history must commit before any observer
   // or subsequent queue pump can see a larger allowance.
-  coordinator.store.save(draft, [event])
+  saveDraft(coordinator, p, draft, [event])
   if (a.type === 'usageMissionIncrease') p.missions = draft.missions
   else p.usage = draft.usage
   p.calls[op] = receipt
@@ -61,4 +62,6 @@ export function commitBudget(p, a, coordinator, op) {
       cause,
     })
   }
+  if (coordinator.runtimeWrites?.hold(p))
+    throw new Error('Budget saved. Retry saving pending activity before new work can start.')
 }

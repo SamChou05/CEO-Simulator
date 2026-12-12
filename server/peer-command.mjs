@@ -1,3 +1,4 @@
+import { saveDraft } from './runtime-writes.mjs'
 import { createHash } from 'node:crypto'
 import { toolResult } from './codex.mjs'
 import { prunePeerGuards } from './peer-guard.mjs'
@@ -98,7 +99,7 @@ export function recordPeer(c, p, ticket, { send, source, result, byUser, notice 
     }
     prunePeerGuards(draft)
     schedule(draft)
-    c.store.save(draft, [event])
+    saveDraft(c, p, draft, [event])
     p.calls[ticket.op] = receipt
     p.events = draft.events
     if (draft.peerGuards) p.peerGuards = draft.peerGuards

@@ -217,6 +217,7 @@ export type Log = {
   detail?: string
 }
 export type Project = {
+  storageHold?: { id: string; since: number }
   missionSchedules?: import('../server/missions/schedules.mjs').MissionSchedule[]
   id: string
   name: string

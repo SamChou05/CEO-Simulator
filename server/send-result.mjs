@@ -1,3 +1,4 @@
+import { saveDraft } from './runtime-writes.mjs'
 import { createHash } from 'node:crypto'
 import { statSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -198,7 +199,7 @@ export function sendResult(coordinator, a) {
   // append and its receipt, preserving live object identities on rollback.
   const tasks = [...destination.tasks, task]
   const events = [event, ...destination.events].slice(0, 200)
-  coordinator.store.save({ ...destination, tasks, events }, [event])
+  saveDraft(coordinator, destination, { ...destination, tasks, events }, [event])
   destination.tasks = tasks
   destination.events = events
   coordinator.changed()
