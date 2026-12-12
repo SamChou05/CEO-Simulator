@@ -304,6 +304,7 @@ export function TaskPanel() {
                 ? (ref, revision) => {
                     run('confirmDecision', {
                       task: t.id,
+                      expectedAssignmentVersion: t.assignmentVersion,
                       id: ref.id,
                       previousRevision: ref.revision,
                       revision,

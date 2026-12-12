@@ -251,9 +251,28 @@ test('decision changes require review and closed or mismatched proposals cannot 
   project.notes.push(note)
   await show(project)
   assert.ok(await edit.isDisabled())
-  await button('Use v2').click()
+  const confirm = button('Use v2')
+  assert.ok(await confirm.isDisabled())
+  task.assignmentVersion = 'before'
+  await show(project)
+  await confirm.focus()
+  await page.keyboard.down('Space')
+  task.assignmentVersion = 'after'
+  await show(project)
+  await page.keyboard.up('Space')
+  assert.deepEqual(await commands(), [])
+  await confirm.click()
   assert.deepEqual(await commands(), [
-    { type: 'confirmDecision', data: { task: 'source', id: 'zone', previousRevision: 1, revision: 2 } },
+    {
+      type: 'confirmDecision',
+      data: {
+        task: 'source',
+        expectedAssignmentVersion: 'after',
+        id: 'zone',
+        previousRevision: 1,
+        revision: 2,
+      },
+    },
   ])
   task.decisionRefs = issue.reviewChanges
   issue.reviewChanges = []

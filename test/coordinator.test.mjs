@@ -5,6 +5,7 @@ import { setImmediate as flush } from 'node:timers/promises'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { assignmentVersion } from '../server/assignment-version.mjs'
 import { Coordinator } from '../server/coordinator.mjs'
 import { makeProject, id, Store } from '../server/store.mjs'
 import { temporaryRepository } from './temporary-repository.mjs'
@@ -471,7 +472,12 @@ test('a paused queue holds new tasks and deliveries, even after a dependency is 
   assert.equal(p.messages[0].state, 'received')
   assert.equal(work.status, 'waiting')
   assert.equal(p.issues[0].kind, 'dependency')
-  await action('resolve', { id: p.issues[0].id, answer: 'Skip cancelled prerequisites' })
+  await action('resolve', {
+    id: p.issues[0].id,
+    answer: 'Skip cancelled prerequisites',
+    expectedAssignmentVersion: assignmentVersion(work),
+    cancelledPrerequisites: [pre.id],
+  })
   await flush()
   assert.equal(work.status, 'working')
   assert.equal(client.count('turn/start'), 2)

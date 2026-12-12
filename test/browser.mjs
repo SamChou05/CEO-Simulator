@@ -234,6 +234,8 @@ async function templatesAndChanges() {
   assert.equal(await taskField('review').isChecked(), true)
   await modal.getByLabel('Task template').selectOption({ label: 'Planning' })
   await press('Use template')
+  assert.equal(await taskField('review').isChecked(), true)
+  await press('Replace fields')
   assert.equal(await taskField('title').inputValue(), 'Review the migration plan')
   assert.equal(await taskField('context').inputValue(), 'Preserve existing discounts.')
   assert.equal(await taskField('files').inputValue(), 'src/season.ts')

@@ -27,7 +27,7 @@ async function fixture() {
         window.render = (options) => {
           const {note, busy, allow = true, status = 'queued', running, extra = [], refs = [{id:'expiry', revision:1}]} = options
           selected ??= options.saved || []
-          const task = { id:'work', title:'Implement expiry', status, decisionRefs:refs }
+          const task = { id:'work', title:'Implement expiry', status, decisionRefs:refs, assignmentVersion:'current' }
           const p = {
             notes: [note, ...extra, {id:'finding',text:'A finding'}, {id:'gone',text:'Retired',decision:true,withdrawn:true}].filter(Boolean),
             tasks: [

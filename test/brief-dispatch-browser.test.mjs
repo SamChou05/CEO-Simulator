@@ -184,8 +184,14 @@ test('brief, pin, finding, bookmark and worker goal at dispatch', async (t) => {
   await flush()
   const issue = current().issues.find((i) => i.kind === 'review')
   await act('resolve', { id: issue.id, answer: 'Retest', revise: true })
-  for (const i of [0, 10])
-    await act('confirmDecision', { task: task.id, id: 'd' + i, revision: 2, previousRevision: 1 })
+  // Approving one pin changes the assignment version for the next confirmation.
+  await show(a, { kind: 'task', id: task.id })
+  const confirm = button(a, 'Use v2')
+  assert.equal(await confirm.count(), 2)
+  await confirm.first().click()
+  await confirm.nth(1).waitFor({ state: 'detached' })
+  await confirm.click()
+  await confirm.waitFor({ state: 'detached' })
   assert.equal(starts.length, 2)
   const saved = db.load()[0].tasks[0]
   for (let i = 0; i < 2; i++) {

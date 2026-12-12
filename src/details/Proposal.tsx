@@ -78,7 +78,13 @@ function Review({ task, id, block }: { task: Task; id: string; block: DecisionBl
         open={open}
         busy={busy}
         onConfirm={(ref, revision) =>
-          run('confirmDecision', { task: task.id, id: ref.id, previousRevision: ref.revision, revision })
+          run('confirmDecision', {
+            task: task.id,
+            expectedAssignmentVersion: task.assignmentVersion,
+            id: ref.id,
+            previousRevision: ref.revision,
+            revision,
+          })
         }
       />
       {block && (

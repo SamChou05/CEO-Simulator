@@ -185,9 +185,9 @@ export function DecisionRequirements({ p, task, open, busy, onConfirm }: Require
             {onConfirm && editable && !invalid && revised && (
               <button
                 type="button"
-                key={ref.revision + '-' + current}
+                key={JSON.stringify([task.assignmentVersion, ref.revision, current])}
                 className="rd-btn rd-mini"
-                disabled={busy}
+                disabled={busy || !task.assignmentVersion}
                 aria-describedby={description + '-latest'}
                 onClick={() => onConfirm(ref, current)}
               >

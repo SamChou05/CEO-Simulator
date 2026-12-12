@@ -63,6 +63,11 @@ async function fixture(t) {
           projects.push(p)
           return route.fulfill({ json: { result: p.id } })
         }
+        if (a.type === 'task') {
+          const p = projects.find((p) => p.id === a.project)
+          p.tasks.push({ id: a.key, worker: a.worker, title: a.title, status: 'queued', at: 1, deps: [] })
+          return route.fulfill({ json: { result: a.key } })
+        }
         if (a.type === 'worker') {
           const p = projects.find((p) => p.id === a.project)
           p.workers.push({ id: a.key, name: a.name, role: a.role, skin: a.skin, chat: [] })
@@ -95,6 +100,152 @@ async function fixture(t) {
     return { page, actions, title, sidebar, publish }
   }
 }
+
+test('the active thread and workspace target one project', async (t) => {
+  const open = await fixture(t)
+  if (!open) return
+  for (const width of [390, 1366]) {
+    await t.test('creating an agent from Orbit targets its repository at ' + width + 'px', async (t) => {
+      const repo = makeProject('Orchard', '/fixture/orchard', 'main')
+      const orbit = demo()
+      const { page, actions, sidebar, publish } = await open(width, [orbit, repo])
+      t.after(() => page.close())
+      const activate = (el) => (width === 390 ? el.tap() : el.press('Enter'))
+      const dialog = page.getByRole('dialog')
+      const heading = page.locator('header h1')
+      const selectOrbit = async () => {
+        await sidebar()
+        await activate(page.locator('.project-name').filter({ hasText: 'Orbit' }))
+        await heading.getByText('Orbit').waitFor()
+      }
+      const add = async () => {
+        await sidebar()
+        await activate(page.locator('.side-project').filter({ hasText: 'Orchard' }).locator('.add-agent'))
+        await dialog.getByText('Orchard', { exact: true }).waitFor()
+      }
+      await selectOrbit()
+      await add()
+      await activate(dialog.getByRole('button', { name: 'Cancel' }))
+      await heading.getByText('Orbit').waitFor()
+      await add()
+      await dialog.getByLabel('Agent name').fill('Iris')
+      await dialog.getByLabel('Role or purpose').fill('Developer')
+      await activate(dialog.getByRole('button', { name: 'Create agent' }))
+      const composer = dialog.getByLabel('Message Iris')
+      await composer.waitFor()
+      assert.equal(await heading.innerText(), repo.name)
+      assert.equal(await page.locator('.demo-note').count(), 0)
+      assert.equal(await page.evaluate(() => localStorage.getItem('relay:project')), repo.id)
+      await dialog.getByText('Orchard · Developer').waitFor()
+      const requested = page.waitForRequest(
+        (r) => r.url().endsWith('/api/action') && r.postDataJSON().type === 'task',
+      )
+      const release = Promise.withResolvers()
+      await page.route('**/api/action', async (route) => {
+        if (route.request().postDataJSON().type === 'task') {
+          await release.promise
+        }
+        await route.fallback()
+      })
+      await composer.fill('Inspect the folder')
+      await activate(dialog.getByRole('button', { name: 'Send', exact: true }))
+      const create = page.locator('header .new')
+      try {
+        await requested
+        if (width !== 390) await create.focus()
+      } finally {
+        release.resolve()
+      }
+      // Only the committed assignment counts. The textarea can contain the
+      // same words even before the first action response has arrived.
+      await dialog.locator('.rd-preview').filter({ hasText: 'Inspect the folder' }).first().waitFor()
+      await page.waitForFunction(() => document.querySelector('[aria-label="Message Iris"]')?.value === '')
+      if (width !== 390) assert.equal(await create.evaluate((el) => el === document.activeElement), true)
+      assert.equal(repo.tasks[0].worker, repo.workers[0].id)
+      assert.equal(repo.tasks[0].title, 'Inspect the folder')
+      if (width === 390) await activate(dialog.getByRole('button', { name: 'Close', exact: true }))
+      await activate(page.locator('header .new'))
+      await dialog.getByText('Orchard', { exact: true }).waitFor()
+      assert.equal(await dialog.getByLabel('Assign to').inputValue(), repo.workers[0].id)
+      await page.reload()
+      await publish()
+      assert.equal(await heading.innerText(), repo.name)
+
+      // Directly opening an existing thread must still select its project.
+      await selectOrbit()
+      await sidebar()
+      await activate(page.locator('.agent-main').filter({ hasText: 'Iris' }))
+      await composer.waitFor()
+      assert.equal(await heading.innerText(), repo.name)
+      assert.deepEqual(actions, ['worker', 'task'])
+    })
+  }
+
+  await t.test('a simulated thread cannot dock over repository-only Tasks', async (t) => {
+    const repo = makeProject('Orchard', '/fixture/orchard', 'main')
+    const { page, actions } = await open(1366, [demo(), repo])
+    t.after(() => page.close())
+    await page.locator('nav').getByText('Tasks').click()
+    await page.getByRole('button', { name: 'Options for project Orbit' }).click()
+    await page.getByRole('menuitem', { name: 'Add agent' }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByLabel('Agent name').fill('Iris')
+    await dialog.getByLabel('Role or purpose').fill('Reviewer')
+    await dialog.getByText('Create agent').click()
+    await dialog.getByText(/Demo · Simulated agent/).waitFor()
+    assert.equal(await page.locator('header h1').innerText(), 'Orbit')
+    assert.equal(repo.workers.length, 0)
+    assert.deepEqual(actions, ['worker'])
+  })
+
+  await t.test('a late agent creation cannot steal a different project after dismissal', async (t) => {
+    const first = makeProject('Orchard', '/fixture/orchard', 'main')
+    const second = makeProject('Garden', '/fixture/garden', 'main')
+    const { page, actions } = await open(1366, [first, second])
+    t.after(() => page.close())
+    const held = Promise.withResolvers()
+    await page.route('**/api/action', async (route) => {
+      await held.promise
+      await route.fallback()
+    })
+    const dialog = page.getByRole('dialog')
+    await page.locator('.empty-office .btn').click()
+    await dialog.getByLabel('Agent name').fill('Alex')
+    await dialog.getByLabel('Role or purpose').fill('Reviewer')
+    await Promise.all([page.waitForRequest('**/api/action'), dialog.getByText('Create agent').click()])
+    await page.keyboard.press('Escape')
+    await page.locator('.project-name').filter({ hasText: 'Garden' }).click()
+    await page.locator('header h1').getByText('Garden').waitFor()
+    held.resolve()
+    await page.locator('.agent-main').filter({ hasText: 'Alex' }).waitFor()
+    assert.equal(await page.locator('header h1').innerText(), second.name)
+    assert.equal(await dialog.count(), 0)
+    assert.deepEqual(actions, ['worker'])
+  })
+
+  await t.test('opening an owner from Tasks preserves the filtered page on Back', async (t) => {
+    const first = makeProject('Orchard', '/fixture/orchard', 'main')
+    const second = makeProject('Garden', '/fixture/garden', 'main')
+    second.workers.push({ id: 'a', name: 'Alex', role: 'Developer', skin: 1, chat: [] })
+    second.tasks.push({ id: 't', worker: 'a', title: 'Inspect the cart', status: 'queued', deps: [], at: 1 })
+    const { page, actions } = await open(1366, [first, second])
+    t.after(() => page.close())
+    await page.locator('nav').getByText('Tasks').click()
+    const search = page.locator('main').getByPlaceholder('Search', { exact: true })
+    await search.fill('cart')
+    await page.getByText('Inspect the cart', { exact: true }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByTitle('Open Alex').click()
+    await dialog.getByLabel('Message Alex').waitFor()
+    assert.equal(await page.evaluate(() => localStorage.getItem('relay:project')), second.id)
+    await dialog.getByRole('button', { name: 'Back' }).click()
+    await dialog.getByText('Inspect the cart', { exact: true }).waitFor()
+    await page.keyboard.press('Escape')
+    assert.equal(await page.locator('header h1').innerText(), 'Tasks')
+    assert.equal(await search.inputValue(), 'cart')
+    assert.deepEqual(actions, [])
+  })
+})
 
 test('first visit fits the phone Office, identifies the Inbox scope and retires submitted agent forms', async (t) => {
   const open = await fixture(t)

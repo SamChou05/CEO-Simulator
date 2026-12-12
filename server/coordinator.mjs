@@ -96,7 +96,8 @@ import {
   bindStopReview,
   releaseStop,
 } from './stop-uncertain.mjs'
-import { checkAssignmentVersion } from './assignment-version.mjs'
+import { checkAssignmentVersion, requireAssignmentVersion } from './assignment-version.mjs'
+import { reviewedCancellations } from './dependency-review.mjs'
 import { TaskChecks } from './checks/service.mjs'
 import { checkPending, recoverChecks } from './checks/requirements.mjs'
 import { createReaders, presentProject } from './workspace-tools.mjs'
@@ -1296,12 +1297,11 @@ export class Coordinator {
         t.status = 'completed'
       }
     } else if (i.kind === 'dependency') {
+      const review = reviewedCancellations(p, t, i, a)
       if (answer === 'Skip cancelled prerequisites') {
-        t.deps = t.deps.filter((k) => {
-          const dep = task(p, k)
-          return dep.status !== 'cancelled' || dep.parent === t.id
-        })
-        t.codeDeps = t.codeDeps?.filter((k) => t.deps.includes(k))
+        const removed = new Set(review.cancelledPrerequisites)
+        t.deps = t.deps.filter((k) => !removed.has(k))
+        t.codeDeps = t.codeDeps?.filter((k) => !removed.has(k))
         delete t.waitReason
         t.status = 'queued'
       } else {
@@ -1309,6 +1309,7 @@ export class Coordinator {
         this.closeTaskIssues(p, t, answer)
         t.status = 'cancelled'
       }
+      Object.assign(i, review)
     } else if (i.kind === 'permission') {
       check(['Allow once', 'Decline'].includes(answer), 'Choose whether to grant permission')
       const accept = answer === 'Allow once'
@@ -1804,6 +1805,7 @@ export class Coordinator {
         return this.createTask(p, a)
       case 'confirmDecision': {
         const t = task(p, a.task)
+        requireAssignmentVersion(t, a)
         const w = owner(p, t.worker)
         const pendingPlan =
           t.planOnly &&
