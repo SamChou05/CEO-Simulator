@@ -50,6 +50,14 @@ export async function readQuota(client, p, a) {
   const unavailable = { status: 'unavailable' }
   if (!p || a?.type !== 'readQuota') return unavailable
   if (p.demo) return { status: 'demo' }
+  const id = Object.hasOwn(a, 'accountId') ? a.accountId : 'default'
+  if (typeof id !== 'string' || !id) return unavailable
+  try {
+    if (client?.forAccount) client = client.forAccount(id)
+    else if (id !== 'default') return unavailable
+  } catch {
+    return unavailable
+  }
   const blocked = connection(client)
   if (blocked) return blocked
   let timer

@@ -1,4 +1,4 @@
-import { useRef, type CSSProperties } from 'react'
+import { useContext, useRef, type CSSProperties } from 'react'
 import {
   ArrowUpRight,
   ChevronRight,
@@ -19,7 +19,7 @@ import { missionWork, type MissionScope } from '../missions/scope'
 import { currentTask, priorityIssue, statuses } from '../model'
 import type { Panel, Project, Worker } from '../types'
 import type { Link, Pair } from './connections'
-import { checkoutGroup } from './MapCard'
+import { accountText, checkoutGroup, MapAccounts } from './MapCard'
 import { reportedTurn } from './observations'
 import { colors, icons } from './Routes'
 import './map-inspector.css'
@@ -104,6 +104,7 @@ function ConnectionRows({ pair, pairs, open, inspect }: Pick<Props, 'pair' | 'pa
 }
 
 function CurrentWork({ p, worker, scope, open }: Pick<Props, 'p' | 'scope' | 'open'> & { worker: Worker }) {
+  const account = useContext(MapAccounts)?.(worker)
   const task = currentTask(p, worker)
   const work = scope && missionWork(scope, worker, task)
   const gate = workGate(p, task)
@@ -123,6 +124,11 @@ function CurrentWork({ p, worker, scope, open }: Pick<Props, 'p' | 'scope' | 'op
           <span title={worker.role}>{worker.role}</span>
         </span>
       </div>
+      {account && (
+        <div className="mi-account" data-warning={!!account.problem}>
+          Codex account · <bdi>{accountText(account)}</bdi>
+        </div>
+      )}
       <div className="mi-actions">
         <button type="button" className="mi-thread" onClick={() => open({ kind: 'thread', id: worker.id })}>
           <MessageSquare size={14} aria-hidden /> Open thread
@@ -179,6 +185,7 @@ function CurrentWork({ p, worker, scope, open }: Pick<Props, 'p' | 'scope' | 'op
 }
 
 export function MapInspector({ p, workers, pairs, worker, pair, open, focus, inspect, scope }: Props) {
+  const lookup = useContext(MapAccounts)
   const heading = useRef<HTMLHeadingElement>(null)
   // Keep keyboard focus inside the inspector when its triggering row disappears.
   function select(id?: string) {
@@ -193,6 +200,10 @@ export function MapInspector({ p, workers, pairs, worker, pair, open, focus, ins
       : []
   const count = pair?.links.length ?? pairs.length
   const branch = worker?.cwd && worker.cwd !== p.cwd ? worker.branch : p.branch
+  const sharedAcrossAccounts =
+    worker &&
+    lookup &&
+    peers.some((peer) => (peer.accountId ?? 'default') !== (worker.accountId ?? 'default'))
   const title = worker ? 'Agent' : pair ? 'Connection details' : 'Connections'
   return (
     <aside className="map-inspector" aria-label="Map inspector">
@@ -219,17 +230,22 @@ export function MapInspector({ p, workers, pairs, worker, pair, open, focus, ins
                 {peers.length ? 'Shared checkout' : 'Checkout'}
               </div>
             )}
+            {sharedAcrossAccounts && (
+              <p className="mi-account-files">Agents on different accounts share files in this checkout.</p>
+            )}
             {peers.map((peer) => {
               const visible = workers.some((w) => w.id === peer.id)
               const label = visible
                 ? (worker ? 'Focus checkout peer ' : 'Focus participant ') + peer.name
                 : 'Open thread for ' + peer.name
+              const account = lookup && 'Codex account · ' + accountText(lookup(peer))
               return (
                 <span key={peer.id} className="mi-peer">
                   <button
                     type="button"
                     aria-label={label}
-                    title={label}
+                    aria-description={account}
+                    title={account ? label + ' · ' + account : label}
                     onClick={() => (visible ? select(peer.id) : open({ kind: 'thread', id: peer.id }))}
                   >
                     <Avatar skin={peer.skin} size={20} />

@@ -32,11 +32,11 @@ export function replaySteer(c, p, a, key, receipt) {
   )
 }
 
-export function recoverSteers(c, p) {
+export function recoverSteers(c, p, matches = () => true) {
   const events = []
   for (const entry of Object.values(p.calls)) {
     const receipt = entry?.steer
-    if (receipt?.state !== 'pending') continue
+    if (receipt?.state !== 'pending' || !matches(receipt.worker)) continue
     receipt.state = 'uncertain'
     events.push({
       id: id(),

@@ -701,7 +701,8 @@ function App() {
       p={p}
       state={first}
       act={act}
-      queue={runtime.queue}
+      queue={codexStatus(s, {}).queue}
+      account={s.accounts?.find((a) => a.id === 'default')?.name}
       add={() => go({ kind: 'worker' })}
       discover={() => go({ kind: 'discover' })}
     />
@@ -1026,6 +1027,7 @@ function App() {
               }
             >
               <TeamMap
+                accounts={s.accounts}
                 key={JSON.stringify([p.id, scope?.mission.id])}
                 p={p}
                 open={go}

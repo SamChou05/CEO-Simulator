@@ -1,4 +1,5 @@
 /** @typedef {import('../types').Project & { usage?: import('../usage/Usage').UsageSnapshot }} Project */
+/** @typedef {Pick<import('../types').Snapshot, 'online' | 'signedIn' | 'accounts' | 'workspaceCapacity'>} Snapshot */
 /** @typedef {{ worker: import('../types').Worker, stages: number[], busy: boolean, slot?: boolean, queued: number, issue?: import('../types').Issue, question?: import('../types').Message }} Owner */
 
 // Projected alerts hold a task or delivery, not the whole worker. A
@@ -32,6 +33,41 @@ function connection(demo, snapshot) {
   if (snapshot?.online !== true) return 'unknown'
   if (snapshot.signedIn === false) return 'signed-out'
   return snapshot.signedIn === true ? 'online' : 'unknown'
+}
+
+// Aggregate connectivity means at least one account can dispatch. Check
+// the whole roster here because older queues also compete for free slots.
+/**
+ * @param {Project} p
+ * @param {Snapshot | undefined} snapshot
+ */
+function accountHolds(p, snapshot) {
+  /** @type {Map<string, string>} */
+  const holds = new Map()
+  if (p.demo || !snapshot || p.activityStale || p.storageHold) return holds
+  const accounts = snapshot.accounts
+  /** @type {Map<string, import('../types').Account | undefined>} */
+  const byId = new Map()
+  for (const account of accounts || []) {
+    if (account?.id) byId.set(account.id, byId.has(account.id) ? undefined : account)
+  }
+  for (const { id, accountId = 'default', archived } of p.workers) {
+    // Without the pool the host reports only the default connection.
+    // An agent bound to a removed account must never inherit that status.
+    if (archived || (accountId === 'default' && !accounts?.length)) continue
+    const account = byId.get(accountId)
+    if (!account) {
+      holds.set(id, 'Account unavailable')
+      continue
+    }
+    const status = connection(false, account)
+    if (status !== 'online') {
+      const reason =
+        status === 'offline' ? 'Offline' : status === 'signed-out' ? 'Signed out' : 'Connection unknown'
+      holds.set(id, account.name + ' · ' + reason)
+    }
+  }
+  return holds
 }
 
 // Relay includes a usage row for every worker, including archived agents.
@@ -90,7 +126,7 @@ function workspaceSlots(p, value, active) {
  * Project facts at the last snapshot. Roots describe the graph only.
  * @param {Project} p
  * @param {ReadonlyArray<Pick<import('./plan').Step, 'worker' | 'deps'>>} steps
- * @param {Pick<import('../types').Snapshot, 'online' | 'signedIn' | 'workspaceCapacity'>} [snapshot]
+ * @param {Snapshot} [snapshot]
  */
 export function capacityPreview(p, steps, snapshot) {
   const workers = new Map(p.workers.map((w) => [w.id, w]))
@@ -146,6 +182,7 @@ export function capacityPreview(p, steps, snapshot) {
     unassigned,
     paused: !!p.paused,
     connection: connection(p.demo, snapshot),
+    accountHolds: accountHolds(p, snapshot),
     active,
     limit,
     free,

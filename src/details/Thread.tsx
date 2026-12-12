@@ -40,6 +40,7 @@ import { Avatar } from '../Avatar'
 import { delegatedWait } from '../attention/delegatedWait.mjs'
 import { gateAction, workGate } from '../attention/workGate.mjs'
 import { useIncomingLink } from './IncomingContext'
+import { workerAccount } from './AccountSelect'
 import { Checkout } from './AgentRows'
 import { LeadChatHint } from './LeadPolicy'
 import { deliveryLabel } from '../messageDelivery'
@@ -50,7 +51,7 @@ import { useChatDraft, useLocalText } from '../localDrafts'
 import { replyIndex } from './replyIndex'
 import { ForkHistory, hasForkSource, replyForkPanel, useForkOrigin } from './ReplyFork'
 import { blocksWorker, priorityIssue, currentTask, by as byId, label as name } from '../model'
-import type { Worker, Task, Panel, Log, Project, Snapshot } from '../types'
+import type { Worker, Task, Panel, Log, Project } from '../types'
 import type { UsageSnapshot } from '../usage/Usage'
 import { usePanel } from './context'
 import { Rich, Head } from './Panel'
@@ -166,7 +167,7 @@ function usageWait(p: Project & { usage?: UsageSnapshot }, worker: string, task?
 
 // Only explain the front of the queue. Don't promise that connecting will
 // start work while a more specific hold still needs attention.
-function queueWait(p: Project, task: Task, snapshot?: Snapshot, shown?: string) {
+function queueWait(p: Project, task: Task, hint?: string, shown?: string) {
   const gate = workGate(p, task)
   if (gate && gate.issue.id === shown) return
   if (gate) return gateAction(p, gate)
@@ -177,13 +178,13 @@ function queueWait(p: Project, task: Task, snapshot?: Snapshot, shown?: string) 
   if (hold) return { hint: hold.reason, label: 'Usage & limits', panel: { kind: 'usage' } }
   if (p.paused) return { hint: 'The project queue is paused.' }
   if (byId(p, task.worker)?.queuePaused) return
-  if (p.demo || !snapshot) return
-  const hint = codexStatus(snapshot).queue
   if (hint) return { label: 'Connection settings', panel: { kind: 'settings', tab: 'account' }, hint }
 }
 
 export function Thread({ w }: { w: Worker }) {
-  const { p, panel, open, run, busy, foreground, snapshot } = usePanel()
+  const scope = usePanel()
+  const { p, panel, open, run, busy, foreground, snapshot } = scope
+  const account = workerAccount(scope, w.accountId ?? 'default')
   const tabs = ['Chat', 'Tasks', 'Messages', 'Activity']
   const [tab, setTab] = useState(tabs.find((v) => v.toLowerCase() === panel.tab?.toLowerCase()) || 'Chat')
   const modSend = useLocalText('relay:send').text === 'mod'
@@ -212,7 +213,12 @@ export function Thread({ w }: { w: Worker }) {
   const activeRun =
     w.run ?? (p.demo && current && active(current) ? { key: 'demo:' + current.id } : undefined)
   const running = !!activeRun
-  const offline = !running && !p.demo && snapshot ? codexStatus(snapshot).queue : undefined
+  const offline =
+    !running && !p.demo && snapshot
+      ? account && !account.selected
+        ? 'Waiting for this agent’s Codex account to be restored.'
+        : codexStatus(account?.context.snapshot ?? snapshot).queue
+      : undefined
   const paused = w.queuePaused || p.paused
   const draft = useChatDraft(p.id, w.id, activeRun, p.demo)
   const { text, setText, temporary, position, retry, changed, missingRun } = draft
@@ -265,7 +271,7 @@ export function Thread({ w }: { w: Worker }) {
   const muted = !running && !!issue && blocksWorker(issue)
   const front = !running && !w.archived && !(current && active(current)) ? queued[0] : undefined
   const wait =
-    front && !muted && teammate?.task !== front.id ? queueWait(p, front, snapshot, issue?.id) : undefined
+    front && !muted && teammate?.task !== front.id ? queueWait(p, front, offline, issue?.id) : undefined
   // Keep the task clickable even on short screens, where the pinned
   // assignment strip is hidden to preserve space for the conversation.
   const preview = !chat.length || wait ? front : undefined

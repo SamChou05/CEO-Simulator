@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { EventEmitter } from 'node:events'
 import { codexPages } from './codex-pages.mjs'
+import { accountDirectory, primaryDirectory } from './accounts/config.mjs'
 
 const tool = (name, description, fields, required = Object.keys(fields)) => ({
   type: 'function',
@@ -138,18 +139,54 @@ export const input = (text) => [{ type: 'text', text, text_elements: [] }]
 
 export { contextEntries } from './context-entries.mjs'
 
+function verifyHome(directory) {
+  if (directory && accountDirectory(directory.home).key !== directory.key)
+    throw new Error('The configured Codex home changed. Review the account and restart Relay.')
+}
+
+function childEnvironment(directory, primary) {
+  if (!directory) {
+    if (process.env.RELAY_CODEX_ACCOUNTS === undefined) return
+    const { RELAY_CODEX_ACCOUNTS, ...env } = process.env
+    return env
+  }
+  // A reconnect must not follow a replacement symlink into another account.
+  verifyHome(directory)
+  if (primary) {
+    const { RELAY_CODEX_ACCOUNTS, ...env } = process.env
+    return { ...env, CODEX_HOME: directory.home }
+  }
+  // A secondary CLI must use its own configuration, never an inherited
+  // provider key or the list of other accounts' homes.
+  const env = { CODEX_HOME: directory.home }
+  for (const key of ['PATH', 'HOME', 'TMPDIR', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'TERM', 'TZ'])
+    if (process.env[key] !== undefined) env[key] = process.env[key]
+  return env
+}
+
 // One JSON-RPC transport. No scheduling, persistence, or UI policy here.
 export class Codex extends EventEmitter {
   #pending = new Map()
   #seq = 0
+  #directory
+  #primary
   online = false
+  constructor({ home, pinDefault = false } = {}) {
+    super()
+    this.#primary = pinDefault
+    if (pinDefault) this.#directory = primaryDirectory()
+    else if (home !== undefined) this.#directory = accountDirectory(home)
+  }
   async connect() {
     if (this.online) return
     if (this.connecting) return this.connecting
+    // In multi-account mode, only start a default CLI on a known home.
+    // Secondary accounts can still connect while the default is unconfigured.
+    if (this.#primary && !this.#directory) throw new Error('Set up the default Codex home and restart Relay.')
     const proc = (this.proc = spawn(
       process.env.CODEX_BIN || 'codex',
       ['app-server', '--listen', 'stdio://'],
-      { stdio: ['pipe', 'pipe', 'pipe'] },
+      { stdio: ['pipe', 'pipe', 'pipe'], env: childEnvironment(this.#directory, this.#primary) },
     ))
     proc.stderr.resume()
     const lost = (err) => {
@@ -207,6 +244,7 @@ export class Codex extends EventEmitter {
     return this.connecting
   }
   async refreshAccount() {
+    verifyHome(this.#directory)
     const { account, requiresOpenaiAuth } = await this.rpc('account/read', { refreshToken: false })
     this.signedIn = Boolean(account || !requiresOpenaiAuth)
     this.models = []
@@ -238,6 +276,13 @@ export class Codex extends EventEmitter {
     this.proc.stdin.write(JSON.stringify(packet) + '\n')
   }
   rpc(method, params) {
+    if (['thread/start', 'thread/resume', 'thread/fork', 'turn/start'].includes(method)) {
+      try {
+        verifyHome(this.#directory)
+      } catch (err) {
+        return Promise.reject(err)
+      }
+    }
     const id = ++this.#seq
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {

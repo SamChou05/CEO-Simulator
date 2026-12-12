@@ -162,6 +162,21 @@
 .mi-person strong {
   font-size: 14px;
 }
+.mi-account,
+.mi-account-files {
+  font-size: 11.5px;
+  color: var(--secondary);
+}
+.mi-account bdi {
+  font-weight: 600;
+  color: var(--active);
+}
+.mi-account[data-warning='true'] bdi {
+  color: var(--mi-warning);
+}
+.mi-account-files {
+  width: 100%;
+}
 .mi-actions {
   display: flex;
   gap: 6px;

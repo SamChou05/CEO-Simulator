@@ -1,0 +1,304 @@
+import { randomUUID } from 'node:crypto'
+import { EventEmitter } from 'node:events'
+
+const accountId = /^[A-Za-z0-9_-]{1,40}$/
+const threadId = /^[a-zA-Z0-9_.:-]{1,256}$/
+const unavailable = () => new Error('This Codex account is unavailable. Check the connection and try again.')
+const invalidThread = () => new Error('Invalid Codex thread ID for this account.')
+
+// Existing databases and the default CLI use the same IDs. The prefix is
+// reserved on every native connection, including the default connection.
+function qualify(account, native) {
+  if (typeof native !== 'string' || !threadId.test(native) || native.startsWith('acct:'))
+    throw invalidThread()
+  if (account === 'default') return native
+  const id = 'acct:' + account + ':' + Buffer.from(native).toString('base64url')
+  if (!threadId.test(id)) throw invalidThread()
+  return id
+}
+
+function decode(id) {
+  if (typeof id !== 'string' || !threadId.test(id)) throw invalidThread()
+  if (!id.startsWith('acct:')) return { account: 'default', native: id }
+  const [, account, encoded] = id.split(':')
+  if (!accountId.test(account) || account === 'default' || !encoded) throw invalidThread()
+  const native = Buffer.from(encoded, 'base64url').toString()
+  // Node's decoder also accepts noncanonical encodings and trailing garbage.
+  if (qualify(account, native) !== id) throw invalidThread()
+  return { account, native }
+}
+
+function requestKey(entry, id) {
+  if (typeof id !== 'string' && !Number.isSafeInteger(id)) throw new Error('Invalid Codex request ID.')
+  return JSON.stringify([entry.id, entry.generation, id])
+}
+
+// Transform protocol envelopes only. Tool arguments, command results and
+// message content can contain arbitrary user fields named "threadId".
+function reference(entry, row) {
+  return row?.threadId == null ? row : { ...row, threadId: qualify(entry.id, row.threadId) }
+}
+
+function item(entry, value) {
+  const row = reference(entry, value)
+  return row?.item ? { ...row, item: reference(entry, row.item) } : row
+}
+
+function turn(entry, value) {
+  const row = reference(entry, value)
+  return Array.isArray(row?.items) ? { ...row, items: row.items.map((it) => item(entry, it)) } : row
+}
+
+function thread(entry, value) {
+  const row = { ...reference(entry, value), id: qualify(entry.id, value?.id) }
+  if (row.forkedFromId != null) row.forkedFromId = qualify(entry.id, row.forkedFromId)
+  if (Array.isArray(row.turns)) row.turns = row.turns.map((t) => turn(entry, t))
+  return row
+}
+
+function envelope(entry, value, method) {
+  if (!value || typeof value !== 'object') return value
+  const row = { ...reference(entry, value) }
+  if (row.requestId != null) row.requestId = requestKey(entry, row.requestId)
+  if (row.thread) row.thread = thread(entry, row.thread)
+  if (row.turn) row.turn = turn(entry, row.turn)
+  if (row.item) row.item = item(entry, row.item)
+  if (Array.isArray(row.data)) {
+    if (method === 'thread/list') row.data = row.data.map((t) => thread(entry, t))
+    if (method === 'thread/turns/list') row.data = row.data.map((t) => turn(entry, t))
+    if (method === 'thread/items/list') row.data = row.data.map((it) => item(entry, it))
+    if (method === 'thread/loaded/list') row.data = row.data.map((id) => qualify(entry.id, id))
+  }
+  return row
+}
+
+async function connected(entry, call) {
+  if (!entry.online || entry.closed) throw unavailable()
+  const generation = entry.generation
+  const result = await call(entry.client)
+  if (entry.generation !== generation || entry.closed) throw unavailable()
+  return result
+}
+
+const unknownProfile = Object.freeze({ signedIn: false, models: Object.freeze([]) })
+function profile(entry) {
+  return entry.online && !entry.refreshFailed ? entry.client : unknownProfile
+}
+
+// A failed account read does not close the transport. Hide cached credentials
+// and models without losing control of turns already running on this server.
+async function refreshProfile(entry) {
+  const generation = entry.generation
+  let failed = true
+  try {
+    await (entry.refresh ??= connected(entry, (client) => client.refreshAccount()))
+    failed = false
+  } finally {
+    if (generation === entry.generation) {
+      entry.refreshFailed = failed
+      entry.refresh = undefined
+    }
+  }
+}
+
+export class CodexPool extends EventEmitter {
+  #entries = new Map()
+  #pending = new Map()
+
+  constructor(accounts) {
+    super()
+    const clients = new Set()
+    for (const { id, name, client } of accounts) {
+      if (typeof id !== 'string' || !accountId.test(id) || this.#entries.has(id) || clients.has(client))
+        throw new Error('Codex accounts need distinct valid IDs and connections.')
+      clients.add(client)
+      this.#entries.set(id, { id, name, client, generation: randomUUID(), online: !!client.online })
+    }
+    if (!this.#entries.has('default')) throw new Error('A default Codex account is required.')
+    for (const entry of this.#entries.values()) {
+      const { client, id } = entry
+      client.on('ready', () => {
+        if (entry.closed) return
+        entry.refresh = undefined
+        entry.refreshFailed = false
+        entry.online = true
+        this.emit('ready', id)
+      })
+      client.on('offline', (reason) => {
+        this.#invalidate(entry)
+        this.emit('offline', reason, id)
+      })
+      for (const kind of ['request', 'event']) client.on(kind, (packet) => this.#forward(entry, kind, packet))
+    }
+  }
+
+  #invalidate(entry) {
+    entry.online = false
+    entry.generation = randomUUID()
+    for (const [key, pending] of this.#pending) if (pending.entry === entry) this.#pending.delete(key)
+  }
+
+  #forward(entry, kind, packet) {
+    if (!entry.online || entry.closed) return
+    let next
+    try {
+      next = { ...packet, params: envelope(entry, packet.params, packet.method) }
+      const { threadId, turnId, requestId } = next.params ?? {}
+      if (kind === 'request') {
+        next.id = requestKey(entry, packet.id)
+        this.#pending.set(next.id, { entry, id: packet.id, threadId, turnId })
+      } else if (packet.method === 'serverRequest/resolved') {
+        // An unrelated resolution must not retire a newer prompt with a
+        // reused numeric ID. Codex can omit turnId on this notification.
+        const pending = this.#pending.get(requestId)
+        if (pending && (pending.threadId !== threadId || (turnId != null && pending.turnId !== turnId)))
+          return
+        this.#pending.delete(requestId)
+      }
+    } catch {
+      // A malformed native thread ID must never route to a different account.
+      return
+    }
+    this.emit(kind, next)
+  }
+
+  #entry(account = 'default') {
+    const entry = this.#entries.get(account)
+    if (!entry) throw unavailable()
+    return entry
+  }
+
+  accountOf(threadId) {
+    return decode(threadId).account
+  }
+
+  #route(scope, params) {
+    if (!params || !Object.hasOwn(params, 'threadId')) return [this.#entry(scope), params]
+    const { account, native } = decode(params.threadId)
+    if (scope !== undefined && scope !== account) throw invalidThread()
+    return [this.#entry(account), { ...params, threadId: native }]
+  }
+
+  async #rpc(scope, method, params) {
+    const [entry, native] = this.#route(scope, params)
+    if (entry.refreshFailed && method !== 'turn/interrupt' && method !== 'turn/steer') throw unavailable()
+    const value = await connected(entry, (client) => client.rpc(method, native))
+    return envelope(entry, value, method)
+  }
+
+  rpc(method, params) {
+    return this.#rpc(undefined, method, params)
+  }
+
+  async #history(scope, threadId) {
+    const [entry, native] = this.#route(scope, { threadId })
+    if (entry.refreshFailed) throw unavailable()
+    const rows = await connected(entry, (client) => client.history(native.threadId))
+    return rows.map((t) => turn(entry, t))
+  }
+
+  history(threadId) {
+    return this.#history(undefined, threadId)
+  }
+
+  #respond(scope, key, write) {
+    const pending = this.#pending.get(key)
+    if (!pending || (scope !== undefined && pending.entry.id !== scope)) throw unavailable()
+    write(pending.entry.client, pending.id)
+    this.#pending.delete(key)
+  }
+
+  answer(id, result) {
+    this.#respond(undefined, id, (client, native) => client.answer(native, result))
+  }
+
+  send(packet) {
+    this.#respond(undefined, packet.id, (client, id) => client.send({ ...packet, id }))
+  }
+
+  forAccount(id = 'default') {
+    const entry = this.#entry(id)
+    const { client } = entry
+    return {
+      id,
+      name: entry.name,
+      get online() {
+        return entry.online
+      },
+      get signedIn() {
+        return !!profile(entry).signedIn
+      },
+      get models() {
+        return profile(entry).models
+      },
+      get accountDefault() {
+        return profile(entry).accountDefault
+      },
+      get version() {
+        return client.version
+      },
+      rpc: (method, params) => this.#rpc(id, method, params),
+      history: (threadId) => this.#history(id, threadId),
+      answer: (key, result) => this.#respond(id, key, (target, native) => target.answer(native, result)),
+      send: (packet) =>
+        this.#respond(id, packet.id, (target, native) => target.send({ ...packet, id: native })),
+    }
+  }
+
+  get online() {
+    return [...this.#entries.values()].some((entry) => entry.online)
+  }
+  get signedIn() {
+    return [...this.#entries.values()].some((entry) => profile(entry).signedIn)
+  }
+  get models() {
+    return profile(this.#entry()).models
+  }
+  get accountDefault() {
+    return profile(this.#entry()).accountDefault
+  }
+  get version() {
+    return this.#entry().client.version
+  }
+
+  accounts() {
+    return Array.from(this.#entries.values(), (entry) => ({
+      id: entry.id,
+      name: entry.name,
+      provider: 'codex',
+      online: entry.online,
+      signedIn: !!profile(entry).signedIn,
+      models: (profile(entry).models ?? []).map(({ id, name, defaultEffort, efforts }) => ({
+        id,
+        name,
+        defaultEffort,
+        efforts: [...(efforts ?? [])],
+      })),
+      defaultModel: profile(entry).accountDefault,
+    }))
+  }
+
+  async #connect(refresh) {
+    const jobs = Array.from(this.#entries.values(), async (entry) => {
+      entry.closed = false
+      if (!entry.online) await entry.client.connect()
+      else if (refresh) await refreshProfile(entry)
+    })
+    const results = await Promise.allSettled(jobs)
+    if (results.every((result) => result.status === 'rejected')) throw results[0].reason
+  }
+
+  connect() {
+    return this.#connect(false)
+  }
+  refreshAccount() {
+    return this.#connect(true)
+  }
+  close() {
+    for (const entry of this.#entries.values()) {
+      entry.closed = true
+      this.#invalidate(entry)
+      entry.client.close()
+    }
+  }
+}

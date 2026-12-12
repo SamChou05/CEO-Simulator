@@ -75,7 +75,7 @@ export async function resolveStopReview(c, p, w, issue, a) {
   run.checkingStop = true
   c.save(p)
   try {
-    const state = await readStopState(c.client, { threadId, turnId: run.turn, cwd }, () => {
+    const state = await readStopState(c.transport(w), { threadId, turnId: run.turn, cwd }, () => {
       if (current() && !run.stopActive) {
         run.stopActive = true
         c.save(p)
@@ -145,17 +145,22 @@ function noteActive(c, p, issue) {
 // A check requested from any tab can observe activity while another tab
 // is trying to release work. Remember only this safety bit, never RPC data.
 export function inspectRecovery(c, p, a) {
-  return readRecovery(c.client, p, a, ({ worker, record, attempt, threadId }) => {
-    if (worker.run || worker.codex !== threadId || record.attempts?.at(-1) !== attempt) return
-    const issue = p.issues.find(
-      (i) =>
-        !i.closed &&
-        i.stop &&
-        i.worker === worker.id &&
-        (a.task ? i.task === record.id : !i.task && i.message === record.id),
-    )
-    if (issue && (!issue.stop.attempt || issue.stop.attempt === attempt.id)) noteActive(c, p, issue)
-  })
+  return readRecovery(
+    c.transport(p.workers.find((w) => w.id === a.worker)),
+    p,
+    a,
+    ({ worker, record, attempt, threadId }) => {
+      if (worker.run || worker.codex !== threadId || record.attempts?.at(-1) !== attempt) return
+      const issue = p.issues.find(
+        (i) =>
+          !i.closed &&
+          i.stop &&
+          i.worker === worker.id &&
+          (a.task ? i.task === record.id : !i.task && i.message === record.id),
+      )
+      if (issue && (!issue.stop.attempt || issue.stop.attempt === attempt.id)) noteActive(c, p, issue)
+    },
+  )
 }
 
 // Revalidate just before committing. No task edits, question retirement or
@@ -164,12 +169,12 @@ export async function releaseStop(c, p, issue, action, commit) {
   check(!checking.has(issue), 'A stop recovery check is already in progress.')
   const stop = issue.stop
   const before = stopBinding(p, issue)
-  const connection = c.connection
+  const connection = c.connectionFor(before.worker)
   const version = issue.task && assignmentVersion(before.record)
   const status = before.record.status
   const current = () => {
     if (
-      c.connection !== connection ||
+      c.connectionFor(before.worker) !== connection ||
       !c.projects.includes(p) ||
       !p.issues.includes(issue) ||
       issue.closed ||
@@ -191,7 +196,7 @@ export async function releaseStop(c, p, issue, action, commit) {
   const probe = { active: false }
   checking.set(issue, probe)
   try {
-    const state = await readStopState(c.client, before, () => {
+    const state = await readStopState(c.transport(before.worker), before, () => {
       if (current()) noteActive(c, p, issue)
     })
     check(current(), stale)

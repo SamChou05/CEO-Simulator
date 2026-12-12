@@ -9,12 +9,15 @@ import './role-picker.css'
 
 export type RoleDraft = Pick<Role, 'name' | 'role' | 'model' | 'effort' | 'instructions'>
 
+const defaultLabel = (accountDefault?: boolean) => (accountDefault ? 'Account default' : 'Project default')
+
 // An effort belongs to the selected model. Don't transfer it to a different
 // model when an account no longer offers the one in the template.
 export function roleSettings(
   { model, effort }: Pick<RoleDraft, 'model' | 'effort'>,
   p: Project,
   snapshot?: Snapshot,
+  accountDefault?: boolean,
 ) {
   if (p.demo) return { model: '', effort: '', warning: '' }
   const models = snapshot?.models ?? []
@@ -29,7 +32,8 @@ export function roleSettings(
       chooseModel: true,
       warning:
         (model && model !== defaultId ? 'Model “' + model + '” is unavailable. ' : '') +
-        'Project default “' +
+        defaultLabel(accountDefault) +
+        ' “' +
         defaultId +
         '” is unavailable. Choose a model in the draft.',
     }
@@ -37,9 +41,11 @@ export function roleSettings(
     return {
       model: '',
       effort: '',
-      warning: models.length
-        ? 'Model “' + model + '” is unavailable. Use the project defaults instead.'
-        : 'Relay can’t verify the “' + model + '” model override. Use the project defaults instead.',
+      warning:
+        (models.length
+          ? 'Model “' + model + '” is unavailable.'
+          : 'Relay can’t verify the “' + model + '” model override.') +
+        (accountDefault ? ' Use the account defaults instead.' : ' Use the project defaults instead.'),
     }
   if (effort && !selected?.efforts?.includes(effort))
     return {
@@ -54,10 +60,12 @@ export function roleSettings(
 
 export function RolePicker({
   draft,
+  accountDefault,
   apply,
   back,
 }: {
   draft: RoleDraft
+  accountDefault?: boolean
   apply: (values: RoleDraft) => void
   back: () => void
 }) {
@@ -80,7 +88,7 @@ export function RolePicker({
   const current = choices.find((c) => c.id === selected.id)
   const stale = JSON.stringify(current) !== JSON.stringify(selected)
   const { member } = selected
-  const { model, effort, warning, chooseModel } = roleSettings(member, p, snapshot)
+  const { model, effort, warning, chooseModel } = roleSettings(member, p, snapshot, accountDefault)
   const effective = resolveTurnSettings(p, { model, effort }, snapshot)
   const values: RoleDraft = {
     name: draft.name.trim()
@@ -95,7 +103,7 @@ export function RolePicker({
     (key) => draft[key] && draft[key] !== values[key],
   )
   const [confirmed, confirm] = useState('')
-  const review = JSON.stringify([selected.id, values, effective, warning])
+  const review = JSON.stringify([selected.id, values, effective, warning, accountDefault])
   const replacement = p.demo
     ? 'Replace my role and instructions.'
     : 'Replace my role, instructions and model settings.'
@@ -180,7 +188,8 @@ export function RolePicker({
                       <dd>
                         {chooseModel
                           ? 'Choose in draft'
-                          : model || 'Project default' + (effective.model ? ' · ' + effective.model : '')}
+                          : model ||
+                            defaultLabel(accountDefault) + (effective.model ? ' · ' + effective.model : '')}
                       </dd>
                       <dt>Reasoning</dt>
                       <dd>

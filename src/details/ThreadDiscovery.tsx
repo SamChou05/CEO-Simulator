@@ -257,13 +257,18 @@ export function ThreadDiscovery() {
   const [revision, refresh] = useState(0)
   const reload = () => refresh((n) => n + 1)
   const local = !p.demo && !!p.cwd
-  const connected = !p.activityStale && snapshot?.online !== false && snapshot?.signedIn !== false
+  const account = snapshot?.accounts?.find((a) => a.id === 'default')
+  const connected =
+    !p.activityStale &&
+    (snapshot?.accounts
+      ? !!account?.online && account.signedIn
+      : snapshot?.online !== false && snapshot?.signedIn !== false)
   return (
     <>
       <Head
         icon={<MessagesSquare size={19} />}
         title="Find Codex threads"
-        detail={p.name}
+        detail={account ? p.name + ' · ' + account.name + ' account' : p.name}
         actions={
           local &&
           connected && (

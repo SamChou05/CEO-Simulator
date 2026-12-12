@@ -1,0 +1,159 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { build } from 'esbuild'
+import { chromium } from 'playwright'
+import { demo } from '../server/demo.mjs'
+
+async function fixture(t) {
+  let browser
+  try {
+    browser = await chromium.launch()
+  } catch (error) {
+    if (!error.message.includes("Executable doesn't exist")) throw error
+    return t.skip('Install Playwright Chromium for the Team map')
+  }
+  t.after(() => browser.close())
+  const { outputFiles } = await build({
+    stdin: {
+      loader: 'tsx',
+      resolveDir: fileURLToPath(new URL('..', import.meta.url)),
+      contents: `
+        import {createRoot} from 'react-dom/client'
+        import {flushSync} from 'react-dom'
+        import '@fontsource-variable/inter/index.css'
+        import './src/style.css'
+        import './src/workspace.css'
+        import './src/themes.css'
+        import {TeamMap} from './src/office/TeamMap'
+        const root = createRoot(document.getElementById('root'))
+        window.opened = []
+        window.show = ([p, accounts]) => flushSync(() => root.render(
+          <TeamMap p={p} accounts={accounts} motion={false} open={panel => window.opened.push(panel)}/>
+        ))
+      `,
+    },
+    loader: { '.woff2': 'dataurl' },
+    jsx: 'automatic',
+    bundle: true,
+    write: false,
+    outdir: 'memory',
+  })
+  const page = await browser.newPage({ offline: true, viewport: { width: 1100, height: 760 } })
+  page.setDefaultTimeout(4000)
+  const errors = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  t.after(() => assert.deepEqual(errors, []))
+  await page.setContent(
+    '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">' +
+      '<body style="margin:0"><div id="root" class="desk-space" style="height:100dvh"></div>',
+  )
+  const output = (ext) => outputFiles.find((file) => file.path.endsWith(ext)).text
+  await page.addStyleTag({ content: output('.css') })
+  await page.addScriptTag({ content: output('.js') })
+  const show = (...args) =>
+    page.evaluate(async (args) => {
+      window.show(args)
+      await document.fonts.ready
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+    }, args)
+  return { page, show }
+}
+
+const geometry = (page) =>
+  page.evaluate(() => ({
+    cards: [...document.querySelectorAll('.map-card')].map((el) => el.getBoundingClientRect().toJSON()),
+    routes: [...document.querySelectorAll('.team-map-hit')].map((el) => el.getAttribute('d')),
+  }))
+
+test('Team map looks up Codex accounts independently of checkout sharing', { timeout: 25000 }, async (t) => {
+  const app = await fixture(t)
+  if (!app) return
+  const { page, show } = app
+  const main = { id: 'default', provider: 'codex', name: 'Default', online: true, signedIn: true }
+  const work = { ...main, id: 'work', name: 'Studio West', online: false }
+  const other = { ...main, id: 'lab', name: 'Lab-' + 'Engineering'.repeat(10), signedIn: false }
+  const accounts = [main, work, other]
+  const p = demo()
+  const button = (name) => page.getByRole('button', { name, exact: true })
+  const finder = button('Find agents by account')
+  const query = page.getByRole('searchbox', { name: 'Search accounts and agents' })
+  const card = (name) => page.locator('.map-card').filter({ has: button('Focus ' + name) })
+  const inspector = page.getByRole('complementary', { name: 'Map inspector' })
+  await show(p, accounts)
+  assert.equal(await finder.count(), 0)
+  p.demo = false
+  p.cwd = '/fixture/orbit'
+  await show(p, [main])
+  assert.equal(await finder.count(), 0)
+  assert.equal(await page.locator('.map-card-account').count(), 0)
+  const before = await geometry(page)
+  assert.equal(before.routes.length, 6)
+
+  const [, nova, bolt, fern, pip] = p.workers
+  nova.accountId = work.id
+  bolt.accountId = other.id
+  fern.accountId = 'removed-id'
+  Object.assign(pip, { accountId: work.id, cwd: '/fixture/separate', branch: p.branch })
+  await show(p, accounts)
+  assert.deepEqual(await geometry(page), before)
+  assert.match(await card('Atlas').innerText(), /Default/)
+  assert.match(await button('Focus Nova').getAttribute('aria-description'), /Studio West · Offline/)
+  assert.match(await card('Bolt').innerText(), /Signed out/)
+  assert.match(await card('Fern').innerText(), /Unavailable/)
+  assert.doesNotMatch(await card('Fern').innerText(), /Default|removed-id/)
+
+  await finder.press('Enter')
+  await query.fill('WEST')
+  const results = page.getByRole('dialog').getByRole('button', { name: /Studio West/ })
+  assert.equal(await results.count(), 2)
+  await query.fill('west nova')
+  await query.press('Enter')
+  assert.equal(await button('Focus Nova').getAttribute('aria-pressed'), 'true')
+  assert.match(await inspector.innerText(), /Studio West · Offline/)
+  assert.match(await inspector.innerText(), /different accounts share files/)
+  assert.deepEqual(await page.evaluate(() => window.opened), [])
+
+  // The same Codex account can own two agents in different worktrees.
+  await button('Files').click()
+  const files = page.getByRole('region', { name: 'Agents by checkout' })
+  const shared = files.getByRole('region', { name: /Project checkout/ })
+  assert.equal(await shared.getByText('Studio West', { exact: true }).count(), 1)
+  assert.equal(await files.getByText('Studio West', { exact: true }).count(), 2)
+  await finder.click()
+  await query.fill('pip')
+  await results.click()
+  assert.doesNotMatch(await inspector.innerText(), /Shared checkout|different accounts share files/)
+  await button('Open thread').click()
+  assert.deepEqual(await page.evaluate(() => window.opened), [{ kind: 'thread', id: pip.id }])
+
+  await page.setViewportSize({ width: 320, height: 568 })
+  await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'))
+  await button('All').click()
+  await finder.click()
+  await query.fill('engineering')
+  assert.equal(await page.getByRole('dialog').getByRole('button', { name: /Lab-/ }).count(), 1)
+  await query.press('Enter')
+  assert.ok((await inspector.innerText()).includes(other.name))
+  const clipped = await page
+    .locator('.team-map-top, .map-card-focus, .mi-scroll')
+    .evaluateAll((rows) =>
+      rows
+        .filter(
+          (el) => el.scrollWidth > el.clientWidth + 1 || el.getBoundingClientRect().right > innerWidth + 1,
+        )
+        .map((el) => el.className),
+    )
+  assert.deepEqual(clipped, [])
+
+  // An account disappearing during a search cannot redirect to Default.
+  await finder.click()
+  await query.fill('Studio')
+  await show(p, [main, other])
+  await page.getByText('No matching agents on this map.').waitFor()
+  await query.press('Enter')
+  assert.ok(await query.isVisible())
+  await button('Close account search').click()
+  assert.match(await card('Nova').innerText(), /Unavailable/)
+  assert.equal(await button('Focus Bolt').getAttribute('aria-pressed'), 'true')
+})

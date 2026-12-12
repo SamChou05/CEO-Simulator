@@ -78,6 +78,9 @@ function Owners({
             (info.workspace ? ' · Workspace slot only' : ' · No slot held now')}
           {!!queued && ' · ' + queued + ' queued'}
           {ids.length > 1 && ' · One at a time'}
+          {info.accountHolds.has(worker.id) && (
+            <p className="ms-caution">{info.accountHolds.get(worker.id)}</p>
+          )}
           {worker.queuePaused && (
             <p className="ms-caution">
               Queue paused. New stages and messages wait.
@@ -211,8 +214,10 @@ export default function LaunchPreview({
     (o) => !o.busy && !o.worker.queuePaused && (o.issue || o.question || o.queued),
   ).length
   const shared = info.owners.filter((o) => o.stages.length > 1).length
+  const accountWait = info.owners.find(({ worker }) => info.accountHolds.has(worker.id))
   const count = scope.conflicts.length
   const warnings = [
+    !current && accountWait && info.accountHolds.get(accountWait.worker.id),
     paused && paused + (paused === 1 ? ' agent queue paused' : ' agent queues paused'),
     count && count + (count === 1 ? ' overlap' : ' overlaps'),
     busyOwners && busyOwners + ' busy',

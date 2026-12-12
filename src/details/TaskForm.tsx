@@ -115,7 +115,6 @@ function DependencyChoice({ task, form, assigned }: { task: Task; form: Form; as
 
 export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
   const { p, panel, run, act, open, close, busy, foreground, snapshot } = usePanel()
-  const queueNotice = !t && !p.demo && snapshot && codexStatus(snapshot).banner
   const [previewChanged, setPreviewChanged] = useState(false)
   // The worker's recorded branch can lag a manual Git refresh. The path
   // is also what restricts this assignment to agents in the same checkout.
@@ -136,6 +135,11 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
   const locked = !!t && (active(t) || done(t) || t.checkRuns?.at(-1)?.status === 'running')
   const stale = !!t && !locked && form.stale
   const assigned = people.find((w) => w.id === worker)
+  const queueNotice =
+    !t &&
+    !p.demo &&
+    snapshot &&
+    codexStatus(snapshot, assigned ?? (snapshot.accounts?.length ? {} : undefined)).banner
   const [expectedRecipient, setExpectedRecipient] = useState(() =>
     delegating ? recipientKey(p, assigned) : undefined,
   )
@@ -293,18 +297,6 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
         <form className="rd-form" onSubmit={submit(save)} aria-busy={busy}>
           <div className="rd-body">
             <fieldset disabled={busy} style={{ display: 'contents' }}>
-              {queueNotice && (
-                <div className="rd-inline rd-wrap rd-muted">
-                  {queueNotice}
-                  <button
-                    type="button"
-                    className="rd-link"
-                    onClick={() => open({ kind: 'settings', tab: 'account' })}
-                  >
-                    Connection settings
-                  </button>
-                </div>
-              )}
               {previewChanged && form.evidence?.kind === 'preview' && (
                 <p className="rd-box rd-callout" role="alert">
                   This preview check changed. Go back and review it before assigning, or remove the reference
@@ -437,6 +429,18 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                   </span>
                 )}
               </label>
+              {queueNotice && (
+                <div className="rd-inline rd-wrap rd-muted" role="status">
+                  {queueNotice}
+                  <button
+                    type="button"
+                    className="rd-link"
+                    onClick={() => open({ kind: 'settings', tab: 'account' })}
+                  >
+                    Connection settings
+                  </button>
+                </div>
+              )}
               {assigned?.queuePaused && (
                 <span className="rd-muted" role="status">
                   This assignment will wait until {assigned.name}’s queue resumes.

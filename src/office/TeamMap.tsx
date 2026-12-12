@@ -1,4 +1,13 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import {
+  useContext,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react'
 import {
   FolderGit2,
   GitFork,
@@ -9,12 +18,14 @@ import {
   Search,
   Plus,
   UserRoundPlus,
+  UserRoundSearch,
+  X,
 } from 'lucide-react'
 import type { MissionScope } from '../missions/scope'
-import type { Project, Panel } from '../types'
+import type { Account, Project, Panel, Worker } from '../types'
 import { connections, connectionOrder, type Link, type Pair } from './connections'
 import { colors, icons, useTraffic } from './Routes'
-import { MapCard } from './MapCard'
+import { accountText, mapAccounts, MapAccounts, MapCard } from './MapCard'
 import { MapFiles } from './MapFiles'
 import { MapInspector } from './MapInspector'
 import { mapLayout, mapRoutes } from './mapLayout'
@@ -22,6 +33,7 @@ import './team-map.css'
 
 type Props = {
   p: Project
+  accounts?: Account[]
   open: (panel: Panel) => void
   scope?: MissionScope
   starter?: ReactNode
@@ -162,7 +174,96 @@ function Edges({ routes, selected, inspect, p, motion }: EdgesProps) {
 
 const touches = (pair: Pair, id: string) => pair.links[0].a === id || pair.links[0].b === id
 
-export function TeamMap({ p, open, scope, starter, motion }: Props) {
+export function TeamMap({ accounts, ...props }: Props) {
+  return (
+    <MapAccounts.Provider value={mapAccounts(props.p, accounts)}>
+      <Board {...props} />
+    </MapAccounts.Provider>
+  )
+}
+
+function AccountFinder({ workers, focus }: { workers: Worker[]; focus: (id: string) => void }) {
+  const lookup = useContext(MapAccounts)
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [query, setQuery] = useState('')
+  if (!lookup) return null
+  const terms = query.toLowerCase().trim().split(/\s+/)
+  const matches = workers.filter((w) => {
+    const text = (w.name + ' ' + accountText(lookup(w))).toLowerCase()
+    return terms.every((term) => text.includes(term))
+  })
+  function select(worker: Worker) {
+    dialog.current?.close()
+    focus(worker.id)
+  }
+  return (
+    <>
+      <button
+        type="button"
+        className="map-find-account"
+        title="Find agents by account"
+        aria-label="Find agents by account"
+        aria-haspopup="dialog"
+        onClick={() => dialog.current?.showModal()}
+      >
+        <UserRoundSearch size={16} aria-hidden />
+        <span>Accounts</span>
+      </button>
+      <dialog
+        ref={dialog}
+        className="map-account-dialog"
+        aria-label="Find agents by account"
+        onClose={() => setQuery('')}
+        onClick={(e) => {
+          if (e.target === e.currentTarget) dialog.current?.close()
+        }}
+        onKeyDown={(e) => {
+          e.stopPropagation()
+          if (e.key === 'Escape' && !e.nativeEvent.isComposing) {
+            e.preventDefault()
+            dialog.current?.close()
+          }
+        }}
+      >
+        <div>
+          <div className="map-account-query">
+            <input
+              type="search"
+              aria-label="Search accounts and agents"
+              placeholder="Account or agent name"
+              autoComplete="off"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key !== 'Enter' || e.nativeEvent.isComposing) return
+                // Closing restores focus to the trigger before the key's default action.
+                e.preventDefault()
+                if (!e.repeat && matches.length === 1) select(matches[0])
+              }}
+            />
+            <button type="button" aria-label="Close account search" onClick={() => dialog.current?.close()}>
+              <X size={16} />
+            </button>
+          </div>
+          <div className="map-account-results">
+            {matches.map((worker) => {
+              const account = lookup(worker)
+              return (
+                <button type="button" key={worker.id} onClick={() => select(worker)}>
+                  <strong dir="auto">{worker.name}</strong>
+                  <span data-warning={!!account.problem}>{accountText(account)}</span>
+                </button>
+              )
+            })}
+            {!matches.length && <p role="status">No matching agents on this map.</p>}
+          </div>
+        </div>
+      </dialog>
+    </>
+  )
+}
+
+function Board({ p, open, scope, starter, motion }: Props) {
   const [layer, setLayer] = useState<Layer>('All')
   const [selection, select] = useState<{ worker?: string; pair?: string }>({})
   const [expanded, expand] = useState(false)
@@ -282,6 +383,7 @@ export function TeamMap({ p, open, scope, starter, motion }: Props) {
               )
             })}
           </div>
+          <AccountFinder workers={workers} focus={focus} />
           {discover}
           <button
             type="button"

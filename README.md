@@ -16,6 +16,27 @@ npm run dev
 
 Open [Relay on port 4321](http://127.0.0.1:4321). To serve the production build, run `npm run build` and then `npm start`. Both modes use the same database. Run one server at a time. Node 22 may warn about experimental SQLite.
 
+### Use a second Codex account
+
+The usual setup needs no configuration. For a second connection, keep the original Codex home as **Default**. Use the CLI’s [native sign-in](https://developers.openai.com/codex/auth/) in a separate [Codex home](https://developers.openai.com/codex/config-advanced/). For example, on macOS or Linux, choose a private folder outside your repositories and run the following before starting Relay.
+
+```sh
+mkdir -p -m 700 "$HOME/.codex-work"
+CODEX_HOME="$HOME/.codex-work" codex login
+CODEX_HOME="$HOME/.codex-work" codex login status
+export RELAY_CODEX_ACCOUNTS="$(node -e 'console.log(JSON.stringify([{name:"Work",home:process.env.HOME+"/.codex-work"}]))')"
+npm run dev
+```
+
+- **Connect.** The JSON array lists extra accounts. Give each a unique display name and an existing absolute home path. Keep credentials with the CLI. Check **Settings → Connection** after restarting Relay. The names identify local profiles. Relay cannot verify that they belong to different people, subscriptions or billing plans.
+- **Assign.** Choose **Add agent** to select an account and its available model and reasoning effort. The first quick assignment, team presets and existing thread imports use Default. An agent keeps its account. Forks and newly delegated workers inherit the source account. Sending work to an existing agent uses that agent’s own connection.
+- **Inspect.** Search **Map** by account or agent name. Open a thread for its settings and conversation. **Usage** groups project activity by account and lets you check each quota separately. Shared allowances may appear on more than one connection.
+- **Recover.** Keep each profile signed into the same account. An extra profile’s canonical folder determines its ID, so renaming the label is safe. Changing folders creates a different binding. Restore a missing profile at its original path and restart Relay. Its queued work waits for it. Review interrupted turns in **Inbox** before retrying.
+
+All clients run as the same OS user. Separate profiles keep conversations and request routing distinct. Agents on one checkout still share files and can communicate through Relay. Use **New isolated Git worktree** for independent edits. See [Git review and isolation](#git-review-and-isolation).
+
+This opt-in feature has been tested with independent CLI processes and scripted local responses. Two signed-in subscriptions remain unverified. The [Claude Code](server/providers/claude/INTEGRATION.md) and [Antigravity](server/providers/antigravity/README.md) prototypes are disconnected from the app.
+
 ## Try the demo
 
 **Orbit** uses editable example data and makes no model calls.

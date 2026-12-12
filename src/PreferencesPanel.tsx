@@ -18,7 +18,8 @@ import {
 import { ProjectAlerts } from './notifications/ProjectAlerts'
 import { useAlertSettings } from './notifications/settings'
 import { codexStatus } from './codexStatus'
-import type { DetailProps, Snapshot } from './types'
+import type { Account, DetailProps, Snapshot } from './types'
+import './account-settings.css'
 import {
   bindings,
   chord,
@@ -70,6 +71,51 @@ function Switch({
         onChange={(e) => change(e.target.checked)}
       />
     </label>
+  )
+}
+
+function AccountRoster({ accounts }: { accounts: Account[] }) {
+  return (
+    <>
+      <ul className="pref-accounts" aria-label="Codex accounts">
+        {accounts.map((account) => {
+          const [status, dot] = !account.online
+            ? ['Offline', 'waiting']
+            : account.signedIn
+              ? ['Online', 'working']
+              : ['Signed out', 'blocked']
+          return (
+            <li className="pref-row" key={account.id}>
+              <div>
+                <strong>
+                  <bdi>{account.name}</bdi>
+                </strong>
+                <small>
+                  {account.provider === 'codex' ? 'Codex' : account.provider}
+                  {account.defaultModel && (
+                    <>
+                      {' '}
+                      · {account.online && account.signedIn ? 'Default model' : 'Last known default'} ·{' '}
+                      <bdi>{account.defaultModel}</bdi>
+                    </>
+                  )}
+                </small>
+              </div>
+              <span className="pref-account-status">
+                <i className={'dot ' + dot} aria-hidden="true" />
+                {status}
+              </span>
+            </li>
+          )
+        })}
+      </ul>
+      <p>
+        Refresh all retries offline connections and checks sign-in and models. Queued work may resume.
+        {accounts.some((account) => account.online && !account.signedIn) &&
+          ' Sign in to Codex for each signed-out account, then refresh again.'}
+      </p>
+      <p>Thread imports use the default Codex account only.</p>
+    </>
   )
 }
 
@@ -396,8 +442,14 @@ export function PreferencesPanel({
   const [review, setReview] = useState(!!p.defaultReview)
   const [pending, setPending] = useState(false)
   const [reset, setReset] = useState(false)
-  const runtime = codexStatus(s)
+  const accounts = snapshot?.accounts ?? s.accounts ?? []
+  const multiple = accounts.some((a) => a.id !== 'default')
+  const primary = !multiple && accounts.length ? { ...s, ...accounts[0] } : s
   const [checked, setChecked] = useState(false)
+  const connectionHelp = multiple
+    ? `${accounts.filter((a) => a.online && a.signedIn).length} of ${accounts.length} online`
+    : (checked && primary.online && primary.signedIn === false ? 'Still signed out. ' : '') +
+      codexStatus(primary).help
   const selected = s.models?.find((m) => m.id === (model || s.defaultModel))
   const workers = p.workers.filter((w) => !w.archived)
   const lead = workers.find((w) => w.lead)
@@ -480,34 +532,40 @@ export function PreferencesPanel({
           <h2>Connection</h2>
           <div className="pref-row">
             <div>
-              Codex CLI
-              <small role="status">
-                {pending
-                  ? 'Checking Codex…'
-                  : (checked && s.online && s.signedIn === false ? 'Still signed out. ' : '') + runtime.help}
-              </small>
+              {multiple ? 'Codex accounts' : 'Codex CLI'}
+              <small role="status">{pending ? 'Checking Codex…' : connectionHelp}</small>
             </div>
             <button className="btn" onClick={() => run('reconnect')} disabled={pending}>
               <RefreshCw size={14} />
-              Reconnect
+              {multiple ? 'Refresh all' : 'Reconnect'}
             </button>
           </div>
-          {!s.online && s.error && (
+          {multiple && <AccountRoster accounts={accounts} />}
+          {!multiple && !primary.online && primary.error && (
             <details className="connection-details">
               <summary>Connection details</summary>
-              <p>{s.error}</p>
+              <p>{primary.error}</p>
             </details>
           )}
           {p.demo && <p>Demo agents are simulated. Your connection applies to local repositories.</p>}
-          {s.defaultModel && (
+          {!multiple && primary.defaultModel && (
             <div className="pref-row">
               <div>Default model</div>
-              <small>{s.defaultModel}</small>
+              <small>{primary.defaultModel}</small>
             </div>
           )}
+          <details className="connection-details pref-account-setup">
+            <summary>Set up additional accounts</summary>
+            <p>
+              Set <code>RELAY_CODEX_ACCOUNTS</code> to a JSON array such as{' '}
+              <code>{'[{"name":"Work","home":"/absolute/path"}]'}</code>. Give each account a unique name and
+              a separate, existing Codex home. Leave out credentials. Restart Relay to apply changes.
+              {!multiple && ' Thread imports use the default Codex account only.'}
+            </p>
+          </details>
           <p>
             Live agents work in the assigned checkout with write access. Permission requests go to the inbox.
-            Model use is billed through your Codex account.
+            Model use is billed through each agent’s Codex account.
           </p>
           <NotificationSettings projects={snapshot?.projects ?? s.projects} />
           <h4>Data storage</h4>

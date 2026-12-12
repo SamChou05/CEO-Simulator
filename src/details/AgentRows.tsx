@@ -3,7 +3,9 @@ import { Avatar } from '../Avatar'
 import { TurnSettings } from '../TurnSettings'
 import { by as byId } from '../model'
 import type { Worker } from '../types'
+import { workerAccount } from './AccountSelect'
 import { usePanel } from './context'
+import './checkout-account.css'
 
 export function OpenWorker({ id, source }: { id: string; source?: string }) {
   const { p, open } = usePanel()
@@ -66,13 +68,25 @@ export function DelegationNotice() {
 }
 
 export function Checkout({ worker, withModel = false }: { worker: Worker; withModel?: boolean }) {
-  const { p, snapshot, open } = usePanel()
+  const scope = usePanel()
+  const { p, snapshot, open } = scope
+  const account = workerAccount(scope, worker.accountId ?? 'default')
   const branch = worker.branch || p.branch || 'No branch'
   const cwd = worker.cwd || p.cwd
   const id = worker.run ? worker.run.settings?.model : worker.nextSettings?.model
-  const model = snapshot?.models?.find((m) => m.id === id)
+  // A missing account or catalog must never borrow another account's model label.
+  const models = account ? account.selected?.models : snapshot?.models
+  const model = models?.find((m) => m.id === id)
   return (
     <div className="rd-checkout">
+      {account && (
+        <div className="rd-inline rd-checkout-account">
+          <span className="rd-ellipsis" title={account.selected?.name}>
+            Codex · <bdi>{account.selected?.name ?? 'Account unavailable'}</bdi>
+          </span>
+          {account.selected && account.problem && <span className="rd-warn">{account.problem}</span>}
+        </div>
+      )}
       <details className="rd-fill">
         <summary title={cwd}>
           <GitBranch size={13} />
