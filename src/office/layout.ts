@@ -7,27 +7,31 @@ export const clamp = (n: number, min: number, max: number) => Math.min(max, Math
 // Size the furniture separately from the type. Text and controls stay readable
 // when fitting more rows than would otherwise fit on a phone.
 export function fittedRoom(size: Size, count: number, both: boolean) {
-  const top = Math.min(180, size.height * 0.18)
+  const wall = Math.min(180, size.height * 0.18)
   // Give small teams wider task labels if the phone can fit the extra row.
-  const portrait = count <= 6 && size.width < 585 && (size.height - top - 68) / Math.ceil(count / 2) >= 142
+  const portrait = count <= 6 && size.width < 585 && (size.height - wall - 68) / Math.ceil(count / 2) >= 142
   const cols = Math.min(count, portrait ? 2 : clamp(Math.floor(size.width / 210), 3, 5))
   const rows = Math.ceil(count / cols)
   const pitchX = size.width / cols
-  const pitchY = Math.max(108, (size.height - top - 68) / rows)
+  const pitchY = Math.max(108, (size.height - wall - 68) / rows)
   const w = Math.min(198, Math.max(66, pitchX - 44))
   const narrow = w < 156
   const h = Math.min(193, pitchY - 43)
   const detail = !narrow || h >= 98
   const tag = narrow ? (detail ? 60 : 44) : both ? 72 : 55
   const deskWidth = Math.min(169, w - 4, Math.max(33, ((h - tag - 4) * 72) / 52))
+  const height = tag + 4 + (deskWidth * 52) / 72
+  // Spend unused wall space before scrolling a row behind the toolbar.
+  const lastEdge = (rows - 0.5) * pitchY + height / 2
+  const top = clamp(size.height - lastEdge - 68, 0, wall)
   return {
     w,
-    h: tag + 4 + (deskWidth * 52) / 72,
+    h: height,
     narrow,
     detail,
     deskWidth,
     tag,
-    space: { width: size.width, height: Math.ceil(top + rows * pitchY + 68) },
+    space: { width: size.width, height: Math.max(size.height, Math.ceil(lastEdge + 68)) },
     position(i: number) {
       const point = (column: number, row: number) => ({
         x: (column + 0.5) * pitchX,
@@ -40,6 +44,62 @@ export function fittedRoom(size: Size, count: number, both: boolean) {
       return point(i % cols, Math.floor(i / cols))
     },
   }
+}
+
+type DeskOptions = {
+  size: Size
+  space: Size
+  scale: number
+  fitting: boolean
+  both: boolean
+  position: (index: number, count: number) => Point
+  drag?: { id: string; pos: Point } | null
+}
+
+// Fit reserves the whole clickable station, including the label. On narrow
+// desks the mission mark and review button extend 3px to either side and
+// up to 5px above it. Keep the same bottom aisle as the fitted grid.
+export function deskLayout(
+  workers: readonly { id: string; pos?: Point }[],
+  { size, space, scale, fitting, both, position, drag }: DeskOptions,
+) {
+  const count = workers.length
+  const dense = count > 6 || space.width > size.width || space.height > size.height
+  const grid = fitting && count && dense ? fittedRoom(size, count, both) : undefined
+
+  function place(compact: typeof grid, useSaved: boolean) {
+    const stage = compact?.space ?? space
+    const w = compact?.w ?? 198 * scale
+    const h = compact?.h ?? (both ? 215 : 194) * scale
+    const halfWidth = w / 2 + (compact?.narrow ? 3 : 0)
+    const above = fitting ? 5 : 0
+    const toPixels = ({ x, y }: Point) => ({
+      x: clamp((stage.width * x) / 100, halfWidth, stage.width - halfWidth),
+      y: clamp((stage.height * y) / 100, h / 2 + above, stage.height - h / 2 - (fitting ? 68 : 0)),
+    })
+    const coords = new Map<string, Point>()
+    const saved: Point[] = []
+    for (const [index, worker] of workers.entries()) {
+      const custom = useSaved && worker.pos
+      const center = compact && !custom ? compact.position(index) : toPixels(custom || position(index, count))
+      coords.set(worker.id, center)
+      if (custom && fitting) saved.push(center)
+    }
+    const overlap = saved.some((a) => {
+      for (const b of coords.values()) {
+        if (a !== b && Math.abs(a.x - b.x) < 2 * halfWidth && Math.abs(a.y - b.y) < h + above) return true
+      }
+      return false
+    })
+    return { compact, stage, w, h, coords, overlap, toPixels }
+  }
+
+  let layout = place(grid, true)
+  if (layout.overlap) layout = place(grid ?? fittedRoom(size, count, both), false)
+  const { compact, stage, w, h, coords } = layout
+  // Keep the rest of the room stable while a drag crosses another desk.
+  if (drag && coords.has(drag.id)) coords.set(drag.id, layout.toPixels(drag.pos))
+  return { compact, stage, w, h, coords }
 }
 
 function path(a: Point, b: Point, w: number, h: number, desks: Point[], size: Size) {

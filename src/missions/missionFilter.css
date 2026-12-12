@@ -1,0 +1,99 @@
+.mission-filter {
+  container: mission-filter / inline-size;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding: 5px clamp(6px, 2cqi, 24px);
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  color: var(--secondary);
+  font-size: 12.5px;
+  font-weight: 530;
+  line-height: 18px;
+}
+.mission-filter .mf-picker {
+  position: relative;
+  width: 170px;
+  min-width: 0;
+}
+.mission-filter[data-active='true'] .mf-picker {
+  width: 380px;
+}
+.mission-filter .mf-picker svg {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.mission-filter .mf-picker svg:first-child {
+  left: 9px;
+}
+.mission-filter .mf-picker svg:last-child {
+  right: 8px;
+}
+.mission-filter select {
+  appearance: none;
+  width: 100%;
+  min-width: 0;
+  min-height: 31px;
+  padding: 5px 26px 5px 30px;
+  text-overflow: ellipsis;
+  color: var(--text);
+  cursor: pointer;
+}
+.mission-filter[data-active='true'] select {
+  color: var(--ink);
+  background: var(--tint);
+  border-color: color-mix(in srgb, var(--accent) 44%, var(--line));
+}
+.mission-filter option {
+  color: var(--ink);
+  background: var(--surface);
+}
+.mission-filter select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.mission-filter :is(button, .mf-count) {
+  display: inline-flex;
+  flex: none;
+  justify-content: center;
+  align-items: center;
+  gap: 5px;
+  min-height: 31px;
+  min-width: 31px;
+  padding: 4px 7px;
+  border-radius: 7px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.mission-filter .mf-progress,
+.mission-filter[data-active='true'] .mf-picker svg:first-child {
+  color: var(--active);
+}
+.mission-filter button:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+@container mission-filter (max-width: 560px) {
+  .mission-filter .mf-noun {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+  .mission-filter :is(button, .mf-count) {
+    padding-inline: 4px;
+    gap: 4px;
+  }
+}
+@container mission-filter (max-width: 405px) {
+  .mission-filter .mf-progress span,
+  .mission-filter[data-active='true'] .mf-picker svg:first-child {
+    display: none;
+  }
+  .mission-filter[data-active='true'] select {
+    padding-left: 9px;
+  }
+}

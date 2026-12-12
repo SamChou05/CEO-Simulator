@@ -31,6 +31,8 @@ import {
   Armchair,
   TriangleAlert,
 } from 'lucide-react'
+import { MissionFilter } from './missions/MissionFilter'
+import { missionScope } from './missions/scope'
 import { Office } from './Office'
 import { Feed, Work, titles } from './Work'
 import type { Page, Go, Nav } from './Work'
@@ -51,7 +53,7 @@ import {
   displayKey,
   shortcut,
   useSettings,
-  type SavedView,
+  type ViewFilters,
   type Command,
 } from './preferences'
 import { useReplyTracking } from './office/unread'
@@ -170,7 +172,8 @@ function Repo({
 function App() {
   const ui = useSettings()
   const { prefs, update: setPrefs } = ui
-  const [requested, setRequested] = useState<SavedView>()
+  const [requested, setRequested] = useState<ViewFilters & { page: Page }>()
+  const [missionIds, setMissionIds] = useState<Record<string, string>>({})
   const [searching, setSearching] = useState(false)
   const [focusMode, setFocusMode] = useState(false)
   const [width, setWidth] = useState(window.innerWidth)
@@ -424,7 +427,8 @@ function App() {
     if (window.innerWidth < 1240) setFeed(false)
     if (next === 'office' || next === 'list') localStorage.setItem('relay:view', next)
   }
-  const openSavedView = (view: SavedView) => {
+  const scope = local ? missionScope(p, missionIds[p.id]) : undefined
+  const openSavedView = (view: ViewFilters & { page: Page }) => {
     setSearching(false)
     nav(view.page)
     setRequested({ ...view })
@@ -514,10 +518,19 @@ function App() {
       case 'agent':
         go({ kind: 'worker' }, contextual)
         break
+      case 'missions':
+        go(
+          {
+            kind: 'missions',
+            id: contextual.id === p.id ? scope?.mission.id : undefined,
+            worker: current?.kind === 'thread' ? current.id : undefined,
+          },
+          contextual,
+        )
+        break
       case 'git':
       case 'terminal':
       case 'teams':
-      case 'missions':
       case 'preview':
       case 'files':
       case 'tools':
@@ -891,6 +904,27 @@ function App() {
             <button onClick={() => act('pause', { paused: false }).catch(() => {})}>Resume queue</button>
           </div>
         )}
+        {local && (
+          <MissionFilter
+            p={p}
+            scope={scope}
+            choose={(id) => setMissionIds((byProject) => ({ ...byProject, [p.id]: id }))}
+            open={(panel) => go(panel, p)}
+            inspect={
+              scope && (!p.demo || !real.length)
+                ? (page) =>
+                    openSavedView({
+                      page,
+                      selection: 'all',
+                      filter: 'All',
+                      agent: '',
+                      query: '',
+                      runs: [{ project: p.id, mission: scope.mission.id }],
+                    })
+                : undefined
+            }
+          />
+        )}
         <div className="desk-space">
           {page === 'office' ? (
             <Office
@@ -899,14 +933,16 @@ function App() {
               open={go}
               act={act}
               ui={ui}
+              scope={scope}
               focusMode={focusMode}
               toggleFocus={() => setFocusMode(!focusMode)}
             />
           ) : (
             <Work
               ui={ui}
+              scope={scope}
               requested={requested}
-              key={page + p.id}
+              key={page === 'list' ? page + p.id : page}
               page={page}
               projects={all}
               p={p}

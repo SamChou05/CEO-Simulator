@@ -166,5 +166,22 @@ test('mission stage and task detail share the live request across three projects
   await show(rollout, 'ops')
   assert.equal(await page.getByText('Queue position 1 of 1').count(), 1)
   assert.equal(await page.locator('.rd-callout').count(), 0)
+  // A standalone permission stops its owner's next start only. Other
+  // assignments in the same queue retain their proper position.
+  rollout.tasks[1].worker = 'build'
+  rollout.issues.push({ id: 'grant', kind: 'permission', worker: 'build', title: 'Allow command' })
+  await show(rollout)
+  await review(row('Rehearse rotation'), 'Allow command', { kind: 'issue', id: 'grant' })
+  assert.equal(await row('Rehearse rollback').getAttribute('data-alert'), 'false')
+  assert.equal(await row('Run suite').getAttribute('data-alert'), 'false')
+
+  client.issues = [{ id: 'pair', kind: 'exchange', worker: 'build', deliveries: ['ask'] }]
+  client.tasks[1].status = 'waiting'
+  client.messages = [
+    { id: 'ask', task: 'partner', from: 'partner', to: 'build', kind: 'question', state: 'sent' },
+  ]
+  await show(client, 'partner')
+  await review(page, 'Review exchange', { kind: 'issue', id: 'pair' })
+  await review(page, 'Waiting for build', { kind: 'message', id: 'ask' })
   assert.deepEqual(errors, [])
 })

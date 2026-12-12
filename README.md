@@ -42,6 +42,10 @@ Review the proposal in **Inbox** or the lead’s conversation. Decline it, or op
 
 From a GitHub issue or pull request, choose **Plan mission** to prepare a saved workflow. Select the one stage that should receive the item URL as a reference. The draft stays separate from your other drafts, with a fresh run ID and no inherited turn limit. Review existing linked work, repair unavailable owners, then launch. No issue body, reviewer discussion or GitHub URL is added to the saved workflow. The resulting mission links back to the original item.
 
+Once a mission launches, use **All missions** in **Office** or **List** to focus on one run. Office keeps everyone visible, highlights participants and shows when an owner is working on something else. List narrows to participants. Select the task or message count to inspect that run. **Fit** temporarily arranges desks in a grid if your saved positions would overlap on this screen.
+
+In **Tasks** and **Messages**, filter by one or more mission runs across repositories, then use **Save view**. The view follows the original assignments, delegated work and linked conversations through renames and reassignments. A missing run stays marked as unavailable. The **Needs action** filter shows assignments with a direct request, including those sharing a turn limit. Open a task to see which prerequisite needs attention. Inbox remains independent of mission selection.
+
 Mission drafts and saved workflows detect edits from other tabs. Review a changed draft before launching. The same protection applies to JSON preview and import.
 
 New tasks from **Files**, **GitHub**, **Git review** and **Terminal** separate the selected **Reference** from the instructions you type in **Context**. Review the reference, edit it or remove it before assigning. Confirm any file paths you want the team to treat as the assignment’s scope. References stay with the task and are sent to Codex as untrusted material, even after editing. Templates exclude them. The encoded limit is 96 KiB. Previous tasks retain their original context.

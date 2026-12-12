@@ -1,0 +1,103 @@
+/* Keep every card readable, including approvals outside the selected mission. */
+.office[data-mission] {
+  container: mission-room / inline-size;
+}
+.office[data-mission] .station:not([data-mission-work]) .select-agent:not(:hover, :focus) .desk {
+  filter: grayscale(78%);
+  opacity: 0.5;
+}
+.office[data-mission] .station[data-mission-work] {
+  --mission-ink: var(--primary);
+  --mission-edge: var(--accent);
+}
+.office[data-mission] .station[data-mission-work='input'] {
+  --mission-ink: #13776f;
+  --mission-edge: light-dark(#13776f, #69d9c5);
+}
+.office[data-mission] .station[data-mission-work='message'] {
+  --mission-ink: #3d68b7;
+  --mission-edge: light-dark(#3d68b7, #87b1ff);
+}
+.office[data-mission] .station:is([data-mission-work='other'], [data-mission-work='idle']) {
+  --mission-ink: var(--surface);
+  --mission-edge: var(--active);
+}
+.office[data-mission]
+  .station[data-mission-work]:not([data-mission-work='other'], [data-mission-work='idle'])
+  .worker-tag:not(.attention) {
+  outline: 2px solid var(--mission-edge);
+  outline-offset: -1px;
+}
+.office .mission-mark {
+  position: absolute;
+  left: 0;
+  top: -3px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 5px;
+  border-radius: 7px;
+  background: var(--mission-ink);
+  color: white;
+  border: 1px solid #38274c26;
+  box-shadow: 0 2px 3px #30203625;
+  font-weight: 630;
+  font-size: 10.5px;
+  line-height: 1.2;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.office .station:is([data-mission-work='idle'], [data-mission-work='other']) .mission-mark {
+  color: var(--mission-edge);
+  border-color: currentColor;
+}
+.office .mission-mark b {
+  display: none;
+}
+.office:not([data-narrow]) .station:not([data-mission-work='stage']) .mission-mark svg,
+.office .station[data-mission-work='other'] .mission-mark svg {
+  display: none;
+}
+.office[data-narrow] .mission-mark {
+  gap: 2px;
+  min-width: 21px;
+  height: 21px;
+  top: -4px;
+  left: -3px;
+  padding-inline: 4px;
+}
+.office[data-narrow] .mission-mark span {
+  display: none;
+}
+.office[data-narrow] .mission-mark b {
+  display: inline;
+  font-weight: 630;
+}
+@container mission-room (max-width: 370px) {
+  .office[data-narrow] .mission-mark {
+    font-size: 9px;
+    padding-inline: 2px;
+    height: 18px;
+  }
+  .office .station[data-mission-work='stage'] .mission-mark svg,
+  .office[data-narrow] .worker-tag .pill i {
+    display: none;
+  }
+  .office[data-narrow] .worker-tag .pill {
+    padding-inline: 2px;
+    letter-spacing: -0.2px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .office[data-mission] :is(.worker-tag, .route) {
+    transition: none;
+  }
+  .office[data-mission] .select-agent:is(:hover, :focus) .worker-tag {
+    transform: none;
+  }
+  .office[data-mission] .route:hover {
+    transform: translate(-50%, -50%);
+  }
+}
