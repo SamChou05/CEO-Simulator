@@ -242,7 +242,7 @@ function Retest({ check, cancel, save, project }: FormProps) {
 
 function CheckDetails({ p, check, open }: Pick<Props, 'p' | 'open'> & { check: ReproCheck }) {
   const [expanded, setExpanded] = useState(false)
-  const task = check.taskId && p.tasks?.find((t) => t.id === check.taskId)
+  const task = check.taskId ? p.tasks.find((t) => t.id === check.taskId) : undefined
   const images = Number(!!check.before) + Number(!!check.result?.image)
   return (
     <details onToggle={(event) => setExpanded(event.currentTarget.open)}>
@@ -254,13 +254,17 @@ function CheckDetails({ p, check, open }: Pick<Props, 'p' | 'open'> & { check: R
       <Instructions check={check} />
       {expanded && <Comparison project={p.id} check={check} />}
       {task && (
-        <button
-          className="pv-text-button"
-          title={'Task ' + task.id}
-          onClick={() => open({ kind: 'task', id: task.id })}
-        >
-          Open linked task · {task.title}
-        </button>
+        <div className="pv-target">
+          <button
+            className="pv-text-button"
+            title={'Task ' + task.id}
+            onClick={() => open({ kind: 'task', id: task.id })}
+          >
+            Open linked task · {task.title}
+          </button>
+          <span>Created {new Date(task.at).toLocaleString()}</span>
+          <span>Assigned to {p.workers.find((w) => w.id === task.worker)?.name || 'unavailable agent'}</span>
+        </div>
       )}
     </details>
   )

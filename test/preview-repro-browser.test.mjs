@@ -395,6 +395,34 @@ test('manual preview checks', async (t) => {
     await expectStoredShots(page, 1)
   })
 
+  await t.test('discards an in-flight replacement when newer evidence arrives before commit', async (t) => {
+    const { page, button, saveCheck, reopen } = await setup(t)
+    await saveCheck(() => attach(page, red))
+    await button('Edit check ' + label).click()
+    await attach(page, blue, true)
+    // Interrupt the exact write boundary, before the tab receives a storage event.
+    await page.evaluate(() => {
+      const add = IDBObjectStore.prototype.add
+      IDBObjectStore.prototype.add = function (...args) {
+        const key = 'relay:preview:checks:Garden'
+        const rows = JSON.parse(localStorage.getItem(key))
+        rows[0].result = { status: 'pass', at: Date.now(), actual: 'Newer result' }
+        localStorage.setItem(key, JSON.stringify(rows))
+        return add.apply(this, args)
+      }
+    })
+    await button('Save check').click()
+    await page
+      .getByText(/checklist changed in another tab/)
+      .first()
+      .waitFor()
+    await expectStoredShots(page, 1)
+    await reopen(1)
+    await page.getByText('Steps and results').click()
+    await page.getByText(/Newer result/).waitFor()
+    await assertColor(page.getByAltText('Before screenshot', { exact: true }), red)
+  })
+
   await t.test('limits leftover images per project even after interrupted cleanup', async (t) => {
     const { page, button, saveCheck, retest } = await setup(t)
     await saveCheck(() => attach(page, red))

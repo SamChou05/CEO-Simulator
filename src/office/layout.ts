@@ -7,9 +7,11 @@ export const clamp = (n: number, min: number, max: number) => Math.min(max, Math
 // Size the furniture separately from the type. Text and controls stay readable
 // when fitting more rows than would otherwise fit on a phone.
 export function fittedRoom(size: Size, count: number, both: boolean) {
-  const cols = Math.min(count, clamp(Math.floor(size.width / 210), 3, 5))
-  const rows = Math.ceil(count / cols)
   const top = Math.min(180, size.height * 0.18)
+  // Give small teams wider task labels if the phone can fit the extra row.
+  const portrait = count <= 6 && size.width < 585 && (size.height - top - 68) / Math.ceil(count / 2) >= 142
+  const cols = Math.min(count, portrait ? 2 : clamp(Math.floor(size.width / 210), 3, 5))
+  const rows = Math.ceil(count / cols)
   const pitchX = size.width / cols
   const pitchY = Math.max(108, (size.height - top - 68) / rows)
   const w = Math.min(198, Math.max(66, pitchX - 44))
@@ -26,10 +28,17 @@ export function fittedRoom(size: Size, count: number, both: boolean) {
     deskWidth,
     tag,
     space: { width: size.width, height: Math.ceil(top + rows * pitchY + 68) },
-    position: (i: number) => ({
-      x: ((i % cols) + 0.5) * pitchX,
-      y: top + (Math.floor(i / cols) + 0.5) * pitchY,
-    }),
+    position(i: number) {
+      const point = (column: number, row: number) => ({
+        x: (column + 0.5) * pitchX,
+        y: top + (row + 0.5) * pitchY,
+      })
+      if (portrait && (count === 3 || count === 5)) {
+        if (!i) return point(0.5, count === 5 ? 1 : 0)
+        return point((i - 1) % 2, i > count - 3 ? rows - 1 : 0)
+      }
+      return point(i % cols, Math.floor(i / cols))
+    },
   }
 }
 

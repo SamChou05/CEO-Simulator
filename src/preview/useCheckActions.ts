@@ -43,7 +43,7 @@ export function useCheckActions(
   function discard(id: string, slot: Slot, picture?: Picture) {
     if (picture)
       void deletePicture(project, id, slot, picture).catch(() =>
-        warn('Could not erase an old screenshot. Clear site data to remove it.'),
+        warn('Could not erase a screenshot. Clearing site data removes it along with other local drafts.'),
       )
   }
 
@@ -85,7 +85,7 @@ export function useCheckActions(
         : live.store.checks.length >= checkLimit || live.store.checks.some((c) => c.id === check.id))
     ) {
       discard(check.id, slot, picture)
-      if (live?.view === view) warn(stale)
+      if (live?.view === view && !live.store.current()) warn(stale)
       return
     }
     let next = { ...check }
