@@ -14,7 +14,15 @@ import { pauseQueue } from './queue-pause.mjs'
 import { sendUpdate } from './team-update.mjs'
 import { writeAssignment } from './assignment-write.mjs'
 import { moveQueued } from './queue-order.mjs'
-import { matchesDefaults } from './project-defaults.mjs'
+import {
+  checkProfileReplay,
+  editWorker,
+  isProfileWrite,
+  registerWorker,
+  saveDefaults,
+  saveGoal,
+  trackProfileWrite,
+} from './profile-write.mjs'
 import { verifyFinding } from './finding-evidence.mjs'
 import { withdrawMessage } from './withdraw-message.mjs'
 import { sendResult } from './send-result.mjs'
@@ -32,14 +40,10 @@ import {
 } from './turn-context.mjs'
 import { confirmDecision, decisionWaitReason, proposalReviewReason } from './decision-gates.mjs'
 import { reviewReceipt, updateNote, migrateDecisionPrompts, decisionContinuation } from './project-notes.mjs'
-import { setWorkerGoal } from './worker-goals.mjs'
 import {
   availableSlots,
-  checkDelegationChoice,
-  checkLead,
   newWorker,
   pickActive,
-  projectPreferences,
   receivesDelegation,
   workerFields,
 } from './worker-profiles.mjs'
@@ -55,6 +59,7 @@ import {
 } from './delivery.mjs'
 import { checkDeferred, deferredFor, dismissDeferred } from './deferred-messages.mjs'
 import { peerGuardIssues, prunePeerGuards, resolvePeerGuard } from './peer-guard.mjs'
+import { checkManualTarget, checkToolTarget, rememberDelegates } from './delegation-target.mjs'
 import { launchMission, declineProposal } from './missions/index.mjs'
 import { isScheduleAction, scheduleAction } from './missions/schedules.mjs'
 import { presentScheduleVersions, reviewMissionSchedule } from './missions/schedule-review.mjs'
@@ -462,6 +467,7 @@ export class Coordinator {
       )
     }
     const w = this.pick(p, a.worker)
+    if (a.parent) checkManualTarget(p, w, a)
     const t = newTask(p, w, a)
     writeAssignment(this, p, a, t)
     this.pump(p)
@@ -763,9 +769,12 @@ export class Coordinator {
         r.goal = attempt.goal
       }
       const deferred = t && !r.planning ? deferredFor(p, w.id) : []
-      // Bind the role to the same turn whose instructions Codex receives,
-      // before awaiting turn/start or accepting buffered tool calls.
-      if (t && w.lead && !r.planning) r.leadGrant = true
+      // Bind the role and recipients before awaiting turn/start. Promoting a
+      // subtask's owner cannot grant a fresh delegation allowance.
+      if (t && !t.parent && w.lead && !r.planning) {
+        r.leadGrant = true
+        rememberDelegates(p, r)
+      }
       const extra = this.context(p, w, t, deferred)
       // Keep references out of developer instructions, chat and peer receipts.
       // Validate all channels before reserving deliveries or charging usage.
@@ -971,6 +980,7 @@ export class Coordinator {
         )
       }
       check(targets.length <= 1, 'Choose an unambiguous worker name.')
+      checkToolTarget(p, run, name, targets[0])
       if (targets.length) return delegate(targets[0])
       check(this.slots(p) > 0, 'Choose an existing worker. There are no authorized slots for a new worker.')
       const fields = { name, role: required(a.role, 'New worker role') }
@@ -1445,23 +1455,6 @@ export class Coordinator {
     }
     if (!batch) this.pump(p)
   }
-  addWorker(p, a, extra) {
-    const w = newWorker(p, a, this.modelCatalog(), extra)
-    if (w.lead) p.workers.forEach(revokeLead)
-    p.workers.push(w)
-    this.log(
-      p,
-      w.id,
-      'worker',
-      a.fork
-        ? 'Forked from ' + owner(p, a.fork).name
-        : a.importId
-          ? 'Imported Codex thread'
-          : 'Joined the project',
-      w.id,
-    )
-    return w
-  }
   async isolatedWorker(p, a, register) {
     const fields = workerFields(p, a, this.modelCatalog())
     const pending = this.preparing.get(p) || new Set()
@@ -1474,12 +1467,12 @@ export class Coordinator {
       // Recheck before registering or logging a worker. Keep registration and
       // delegation synchronous so another turn cannot intervene.
       try {
-        if (register) return register(worktree)
+        return register ? register(worktree) : registerWorker(this, p, a, worktree, true)
       } catch (error) {
         if (p.workers.some((w) => w.cwd === worktree.cwd)) throw error
         // Git already created the checkout. Keep its location in project
         // activity only, with no task or thread link and no tool disclosure.
-        this.log(
+        this.activity(
           p,
           null,
           'warning',
@@ -1489,16 +1482,6 @@ export class Coordinator {
         )
         throw error
       }
-      const worker = this.addWorker(p, a, worktree)
-      this.log(
-        p,
-        worker.id,
-        'worker',
-        'Created isolated checkout ' + worktree.branch,
-        worker.id,
-        worktree.cwd,
-      )
-      return worker
     } finally {
       pending.delete(name)
       if (!pending.size) this.preparing.delete(p)
@@ -1545,7 +1528,7 @@ export class Coordinator {
       extra = { codex: thread.id, imported: true, chat: await this.conversation(thread.id) }
       check(!this.find(thread.id).w, 'This Codex thread has already been added')
     }
-    return this.addWorker(p, a, extra).id
+    return registerWorker(this, p, a, extra).id
   }
   async listThreads(p) {
     if (p.demo) return []
@@ -1688,59 +1671,13 @@ export class Coordinator {
       case 'launchMission':
         return launchMission(p, a, this)
       case 'limits':
-        check(
-          a.expectedDefaults === undefined || matchesDefaults(p, a.expectedDefaults),
-          'Project defaults changed. Reload the current defaults before saving.',
-        )
-        check(Number.isSafeInteger(a.workerLimit) && a.workerLimit >= 0, 'Enter a nonnegative worker limit')
-        Object.assign(p, projectPreferences(p, a, this.modelCatalog()))
-        if (a.isolated !== undefined) p.isolated = !p.demo && !!a.isolated
-        if (a.defaultReview !== undefined) p.defaultReview = !!a.defaultReview
-        p.workerLimit = a.workerLimit
-        this.log(
-          p,
-          null,
-          'settings',
-          a.workerLimit
-            ? 'Set lead worker limit to ' + a.workerLimit
-            : 'Disabled worker creation by the lead',
-        )
-        return
+        return saveDefaults(this, p, a)
       case 'worker':
         return this.worker(p, a)
-      case 'workerGoal': {
-        const matches = p.workers.filter((w) => w.id === a.worker)
-        check(matches.length === 1, 'Choose one active agent by ID.')
-        const [worker] = matches
-        check(!worker.archived && !this.archiving.has(worker), 'Restore the agent before setting its goal.')
-        if (setWorkerGoal(worker, a)) {
-          const { text, revision } = worker.goal
-          this.log(
-            p,
-            worker.id,
-            'worker',
-            (text ? 'Updated' : 'Cleared') + ' worker goal · v' + revision,
-            worker.id,
-          )
-        }
-        return worker.id
-      }
-      case 'editWorker': {
-        const w = owner(p, a.id)
-        const fields = workerFields(p, a, this.modelCatalog(), w)
-        if (w.codex && w.name !== fields.name) {
-          const previous = receivesDelegation(w)
-          await this.client.rpc('thread/name/set', { threadId: w.codex, name: fields.name })
-          if (fields.receiveDelegation !== undefined) checkDelegationChoice(w, previous)
-        }
-        checkLead(p, a)
-        if (fields.lead) {
-          for (const other of p.workers) if (other !== w) revokeLead(other)
-        } else revokeLead(w)
-        Object.assign(w, fields)
-        this.log(p, w.id, 'worker', 'Updated worker profile', w.id)
-        return w.id
-      }
+      case 'workerGoal':
+        return saveGoal(this, p, a)
+      case 'editWorker':
+        return editWorker(this, p, a)
       case 'archive':
       case 'restore': {
         const w = owner(p, a.id)
@@ -1992,6 +1929,7 @@ export class Coordinator {
       return scheduleAction(p, a, this, op)
     }
     if (!sync && p.calls[op]) {
+      checkProfileReplay(a, p.calls[op])
       check(!p.calls[op].updateRequest, 'This request key already belongs to a team update.')
       check(!p.calls[op].recoveryRequest, 'This request key already belongs to a recovered result.')
       check(!p.calls[op].scheduleRequest, 'This request key already belongs to a scheduled review.')
@@ -2007,7 +1945,11 @@ export class Coordinator {
     // Sync writes chat history but must never consume a mutation key. Only
     // coalesce concurrent refreshes for the same project, worker and request.
     const flight = JSON.stringify(sync ? [p.id, 'sync', a.id, key] : [p.id, key])
-    if (this.inflight.has(flight)) return this.inflight.get(flight)
+    if (this.inflight.has(flight)) {
+      const run = this.inflight.get(flight)
+      checkProfileReplay(a, undefined, run)
+      return run
+    }
     const exec = async () => {
       if (sync) return this.dispatch(p, a)
       if (a.type === 'reset') {
@@ -2019,14 +1961,15 @@ export class Coordinator {
         return next.id
       }
       const result = await this.dispatch(p, a)
-      // An assignment write (including chat on an idle worker) already
-      // committed its receipt before notifying listeners or pumping work.
+      // These actions commit their receipts before notifying listeners.
+      if (isProfileWrite(a.type)) return result
       if (a.type === 'task' || a.type === 'editTask' || (a.type === 'chat' && p.calls[op])) return result
       p.calls[op] = { result }
       this.save(p)
       return result
     }
     const run = exec()
+    trackProfileWrite(run, a)
     this.inflight.set(flight, run)
     try {
       return await run
