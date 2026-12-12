@@ -5,7 +5,7 @@ import { workspaceBundle } from './helpers/workspace-bundle.mjs'
 
 const question = 'Choose release window'
 // Both projects deliberately reuse the same issue, owner and task IDs.
-function project(name) {
+function project(name, ordinaryReview) {
   const requests = [
     { kind: 'question', title: question, worker: 'Docs' },
     {
@@ -33,6 +33,25 @@ function project(name) {
     expected: '',
     at: 100,
   }))
+  if (ordinaryReview) {
+    const issue = issues.find((i) => i.kind === 'review')
+    delete issue.reviewChanges
+    issue.result = 'Added the chart.'
+    const task = tasks.find((task) => task.id === issue.task)
+    task.result = issue.result
+    task.review = true
+    task.attempts = [
+      {
+        id: 'first',
+        worker: issue.worker,
+        turn: 'turn',
+        cwd: '/fixture/' + name,
+        startedAt: 200,
+        endedAt: 990,
+        status: 'completed',
+      },
+    ]
+  }
   const repo = { branch: 'main', cwd: '/fixture/' + name, notes: [], events: [], messages: [] }
   return { ...repo, id: name, name, workers, issues, tasks }
 }
@@ -49,9 +68,9 @@ test('single Inbox answer drafts follow the open question in one tab', async (t)
   const output = await workspaceBundle({ production: true })
   const html = '<link rel="stylesheet" href="/app.css"><div id="root"></div><script src="/app.js"></script>'
 
-  async function fixture(t) {
-    const atlas = project('Atlas')
-    const state = { projects: [atlas, project('Harbor')], online: true, signedIn: true }
+  async function fixture(t, ordinaryReview = false) {
+    const atlas = project('Atlas', ordinaryReview)
+    const state = { projects: [atlas, project('Harbor', ordinaryReview)], online: true, signedIn: true }
     const context = await browser.newContext({ offline: true })
     context.setDefaultTimeout(4000)
     const errors = [],
@@ -308,7 +327,7 @@ test('single Inbox answer drafts follow the open question in one tab', async (t)
     assert.deepEqual(actions, [])
   })
 
-  async function delayAnswer(page, button) {
+  async function delayAnswer(page, button, action = 'Send and resume') {
     const receipt = Promise.withResolvers()
     await page.route(
       '**/api/action',
@@ -318,7 +337,7 @@ test('single Inbox answer drafts follow the open question in one tab', async (t)
       },
       { times: 1 },
     )
-    await Promise.all([page.waitForRequest('**/api/action'), button('Send and resume').click()])
+    await Promise.all([page.waitForRequest('**/api/action'), button(action).click()])
     return async () => {
       const refresh = page.waitForResponse('**/api/state')
       receipt.resolve()
@@ -389,7 +408,235 @@ test('single Inbox answer drafts follow the open question in one tab', async (t)
     await checkStorage()
   })
 
-  await t.test('tool answers, review feedback and consent never follow a search jump', async (t) => {
+  async function reviewFixture(t) {
+    const fixtureData = await fixture(t, true)
+    const { atlas, dialog, quick } = fixtureData
+    return {
+      ...fixtureData,
+      issue: atlas.issues.find((i) => i.kind === 'review'),
+      task: atlas.tasks.find((task) => task.worker === 'QA'),
+      feedback: dialog.getByLabel('Request changes'),
+      review: (project = 'Atlas') => quick(project, 'Inspect result'),
+    }
+  }
+
+  await t.test(
+    'revision feedback survives inspection, search and a failed keyboard send in one tab',
+    async (t) => {
+      const { page, dialog, button, feedback, review, actions, tab, checkStorage } = await reviewFixture(t)
+      await page.setViewportSize({ width: 360, height: 690 })
+      await review()
+      const text = 'DRAFT_ONLY Correct the rounding.\nKeep the chart.'
+      await feedback.fill(text)
+      await dialog.getByRole('button', { name: /Prepare QA/ }).press('Enter')
+      await button('Back').press('Enter')
+      assert.equal(await feedback.inputValue(), text)
+      await review('Harbor')
+      assert.equal(await feedback.inputValue(), '')
+      await feedback.fill('DRAFT_ONLY Harbor')
+      await review()
+      assert.equal(await feedback.inputValue(), text)
+      assert.ok(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth))
+      await feedback.press('Tab')
+      assert.ok(await button('Send back').evaluate((el) => document.activeElement === el))
+      await page.keyboard.press('Enter')
+      await page.getByText('Try again fixture').waitFor()
+      await page.keyboard.press('Escape')
+      await dialog.waitFor({ state: 'hidden' })
+      const sibling = await tab()
+      await sibling.quick('Atlas', 'Inspect result')
+      assert.equal(await sibling.dialog.getByLabel('Request changes').inputValue(), '')
+      await review()
+      assert.equal(await feedback.inputValue(), text)
+      await button('Send back').press('Space')
+      await dialog.waitFor({ state: 'hidden' })
+      assert.equal(actions.length, 2)
+      for (const { type, project, id, revise, answer } of actions)
+        assert.deepEqual([type, project, id, revise, answer], ['resolve', 'Atlas', 'review', true, text])
+      await review()
+      assert.equal(await feedback.inputValue(), '')
+      await review('Harbor')
+      assert.equal(await feedback.inputValue(), 'DRAFT_ONLY Harbor')
+      await checkStorage()
+      await page.reload()
+      await page.locator('header h1').waitFor()
+      await review('Harbor')
+      assert.equal(await feedback.inputValue(), '')
+    },
+  )
+
+  await t.test(
+    'a changed result, reassignment or interrupted review purges text even across reversals',
+    async (t) => {
+      const { review, feedback, task, issue, atlas, publish, quick, dialog, actions, button } =
+        await reviewFixture(t)
+      await review()
+      await feedback.fill('DRAFT_ONLY first')
+      task.result = issue.result = 'Updated the chart.'
+      await publish()
+      await dialog.getByText(issue.result, { exact: true }).waitFor()
+      assert.equal(await feedback.inputValue(), '')
+      assert.ok(await button('Send back').isDisabled())
+      for (const [item, field, next] of [
+        [issue, 'closed', 'Done'],
+        [issue, 'reason', 'Changed request'],
+        [task, 'assignmentVersion', 'v2'],
+        [task.attempts[0], 'id', 'retry'],
+        [task.attempts[0], 'recoveredAt', 999],
+        [issue, 'isSecret', true],
+        [issue, 'reviewChanges', [{ id: 'pin', revision: 2 }]],
+        [task, 'planOnly', true],
+      ]) {
+        await feedback.fill('DRAFT_ONLY ' + field)
+        await quick('Harbor')
+        const old = item[field]
+        item[field] = next
+        await publish()
+        item[field] = old
+        await publish()
+        await review()
+        assert.equal(await feedback.inputValue(), '', field)
+      }
+      atlas.issues.push({
+        id: 'hold',
+        kind: 'interrupted',
+        worker: issue.worker,
+        task: issue.task,
+        closed: 'Recovered for review',
+        at: 980,
+        title: 'Interrupted',
+        recoveredReview: issue.id,
+      })
+      await publish()
+      const consent = dialog.getByRole('checkbox', { name: /checked the recovered/ })
+      await consent.check()
+      await feedback.fill('DRAFT_ONLY recovered')
+      task.attempts[0].turn = 'different-turn'
+      await publish()
+      await dialog.getByText(/open panel only/).waitFor({ state: 'hidden' })
+      assert.equal(await feedback.inputValue(), '')
+      assert.ok(!(await consent.isChecked()))
+      await consent.check()
+      await feedback.fill('DRAFT_ONLY recovered again')
+      await quick('Harbor')
+      await review()
+      assert.equal(await feedback.inputValue(), '')
+      assert.ok(!(await consent.isChecked()))
+      assert.ok(await button('Accept result').isDisabled())
+      assert.deepEqual(actions, [])
+    },
+  )
+
+  await t.test('a settled snapshot can arrive before the send receipt', async (t) => {
+    const { page, review, feedback, button, issue, publish, dialog } = await reviewFixture(t)
+    await review()
+    await feedback.fill('Check the axis')
+    const release = await delayAnswer(page, button, 'Send back')
+    issue.closed = 'Check the axis'
+    await publish()
+    await feedback.waitFor({ state: 'hidden' })
+    await release()
+    await dialog.waitFor({ state: 'hidden' })
+    delete issue.closed
+    await publish()
+    await review()
+    assert.equal(await feedback.inputValue(), '')
+  })
+
+  await t.test('a live replacement retires the editor while a delayed request is pending', async (t) => {
+    const { page, review, feedback, button, task, publish, dialog, issue } = await reviewFixture(t)
+    await review()
+    await feedback.fill('DRAFT_ONLY sent')
+    const release = await delayAnswer(page, button, 'Send back')
+    task.assignmentVersion = 'v2'
+    await publish()
+    await page.waitForFunction(() => document.querySelector('.rd-issue textarea')?.value === '')
+    await feedback.fill('DRAFT_ONLY v2')
+    task.result = issue.result = 'A different result.'
+    await publish()
+    await dialog.getByText(issue.result, { exact: true }).waitFor()
+    assert.equal(await feedback.inputValue(), '')
+    await feedback.fill('DRAFT_ONLY latest')
+    await release()
+    await button('Send back').focus()
+    assert.equal(await feedback.inputValue(), 'DRAFT_ONLY latest')
+    await review('Harbor')
+    await review()
+    assert.equal(await feedback.inputValue(), 'DRAFT_ONLY latest')
+  })
+
+  await t.test(
+    'a late receipt retires only its submitted edit and never closes a replacement panel',
+    async (t) => {
+      const { page, review, feedback, button, dialog, actions } = await reviewFixture(t)
+      const text = 'DRAFT_ONLY delivered'
+      await review()
+      for (const newer of [false, true]) {
+        await feedback.fill(text)
+        const release = await delayAnswer(page, button, 'Send back')
+        await review('Harbor')
+        if (newer) {
+          await review()
+          assert.ok(await button('Send back').isDisabled())
+          assert.ok(await button('Accept result').isDisabled())
+          await feedback.fill('DRAFT_ONLY different')
+          await feedback.fill(text)
+        }
+        await release()
+        assert.ok(await dialog.isVisible())
+        if (newer) await review('Harbor')
+        await review()
+        assert.equal(await feedback.inputValue(), newer ? text : '')
+      }
+      await button('Accept result').press('Enter')
+      await page.getByText('Try again fixture').waitFor()
+      assert.equal(await feedback.inputValue(), text)
+      await button('Accept result').press('Enter')
+      await dialog.waitFor({ state: 'hidden' })
+      assert.equal(actions.length, 2)
+      for (const action of actions) {
+        assert.equal(action.answer, 'Accept result')
+        assert.equal(action.revise, undefined)
+        assert.doesNotMatch(JSON.stringify(action), /DRAFT_ONLY/)
+      }
+      await review()
+      assert.equal(await feedback.inputValue(), '')
+    },
+  )
+
+  await t.test(
+    'feedback expires and credential or oversized pastes retire the navigation copy',
+    async (t) => {
+      const { page, feedback, review, quick, dialog, checkStorage, actions, task, publish } =
+        await reviewFixture(t)
+      await page.clock.install()
+      await review()
+      for (const text of ['DRAFT_ONLY token=example', 'DRAFT_ONLY' + 'x'.repeat(16384)]) {
+        await feedback.fill('DRAFT_ONLY safe')
+        await feedback.fill(text)
+        await dialog.getByText(/open panel only/).waitFor()
+        assert.equal(await feedback.inputValue(), text)
+        await quick('Harbor')
+        await review()
+        assert.equal(await feedback.inputValue(), '')
+      }
+      await feedback.fill('DRAFT_ONLY password=example')
+      task.assignmentVersion = 'new'
+      await publish()
+      await dialog.getByText(/open panel only/).waitFor({ state: 'hidden' })
+      assert.equal(await feedback.inputValue(), '')
+      await feedback.fill('DRAFT_ONLY idle')
+      await page.clock.fastForward(31 * 60 * 1000)
+      assert.equal(await feedback.inputValue(), 'DRAFT_ONLY idle')
+      await quick('Harbor')
+      await review()
+      assert.equal(await feedback.inputValue(), '')
+      assert.deepEqual(actions, [])
+      await checkStorage()
+    },
+  )
+
+  await t.test('tool answers, pinned feedback and consent never follow a search jump', async (t) => {
     const { page, dialog, quick, button, actions, checkStorage, atlas, publish } = await fixture(t)
     const region = dialog.getByLabel('Region')
     const secret = dialog.getByLabel('Synthetic secret')

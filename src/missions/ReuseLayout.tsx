@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { ShieldCheck } from 'lucide-react'
 import { missionChoices } from './missionChoices'
 import { instantiate, readPlan, type MissionProject, type Plan, type Workflow } from './plan'
+import { hasDecisionFields } from './workflowJson.mjs'
 import { reuseStageLayout } from './reuseStages'
 import { useMissionDraft } from './useMissionDraft'
 import { measureFooter } from './measureFooter'
@@ -12,7 +13,9 @@ export const layoutKey = (project: string, run: string) =>
 
 // Keep the separate draft source-free even after loading a browser template.
 // Explicit edits to the new draft, including a new turn limit, stay with it.
-export function standalonePlan({ missionId, goal, steps, turnLimit }: Plan): Plan {
+export function standalonePlan(plan: Plan): Plan {
+  if (hasDecisionFields(plan)) throw new Error('Required decisions need an ordinary manual plan.')
+  const { missionId, goal, steps, turnLimit } = plan
   return {
     missionId,
     goal,
@@ -130,7 +133,10 @@ export default function ReuseLayout({ p, run, edit }: Props) {
                 </div>
               ) : (
                 <>
-                  <p role="alert">This draft cannot be read. Copy the text before discarding it.</p>
+                  <p role="alert">
+                    This draft cannot be read. Layouts cannot restore required decisions. Copy the text before
+                    discarding it.
+                  </p>
                   <textarea readOnly aria-label="Saved draft" value={draft.text} />
                 </>
               )}

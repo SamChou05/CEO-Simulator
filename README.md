@@ -127,6 +127,8 @@ The host stores timing, a template ID and a fingerprint. Template text and revie
 
 ### Planning and following up
 
+In a manual mission plan, choose **Decisions** and **Require** to pin the reviewed version of a project decision on every stage. A changed decision needs a new review. Plans with decision requirements stay local to that project and cannot be scheduled or exported as reusable workflows.
+
 In **Missions → Progress**, choose **Compare runs** to inspect two runs in this project. Matching stages show differences in evidence, checks, owners and confirmed turns. Runs with different or ambiguous stage definitions stay separate.
 
 Open **Missions → Progress → Review blockers** to see which decision would free the most stages. Follow the link to the exact request, check, prerequisite or paused queue. Each affected stage counts once, including stages waiting indirectly.
@@ -154,6 +156,8 @@ On a tracked open pull request, choose **Review follow-up** when checks start fa
 After a task linked to a tracked pull request completes, choose **Refresh checks**. Relay distinguishes the last check it read from a result read after completion and compares the two latest manual observations. It can detect a different base branch name. It does not check for new commits on the same base branch.
 
 ### Running local commands
+
+In Terminal, select a complete checkout-relative location such as `src/app.ts:42:7` and choose **Open in Files**. It resolves from the terminal’s configured checkout, even after a shell `cd`. Back returns to the shell.
 
 Terminals run on the Relay host with your local account’s access. Opening a shell reads your shell’s startup files. Inspect project code before trusting a command. Relay lists npm scripts and optional root-level `relay.json` actions. Use version 1 to label commands by purpose and include a short description.
 
@@ -243,6 +247,8 @@ Open **Overview → Since last review** on any project to catch up on finished w
 **Saved views** keep frequently used filters one click away. For example, open **Messages → Handoffs**, choose the lead under **All agents**, then **Save view**. Open it later from Messages or Quick search to see new matches. Tasks, Inbox and Activity also support saved views.
 
 Unsent chat drafts stay with their thread. Drafts, templates, saved views, shortcuts and visual preferences use browser storage. Clearing site data removes those local choices. Project runtime settings, assignments, history and agent instructions live in SQLite. Relay leaves your CLI configuration unchanged.
+
+For ordinary result reviews, **Request changes** keeps eligible unsent feedback in this tab for up to 30 minutes after editing. Resolution or a change in assignment, recipient or result clears the saved copy. Reloading the page clears these drafts.
 
 If the agent’s role or assignment changes while you answer an ordinary Inbox question, the editor clears. When the original request is still open, **Review outdated draft** lets you copy the old answer for up to five minutes in this tab. Permissions and sensitive requests are excluded.
 

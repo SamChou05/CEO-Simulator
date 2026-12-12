@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useId, useMemo, useState } from 'react'
 import { ArrowRight, Check, ChevronRight, Inbox, Lightbulb, Send, ShieldQuestion } from 'lucide-react'
 import { DecisionRequirements } from '../decision-gates'
 import { OpenWorker, Checkout } from './AgentRows'
@@ -19,6 +19,7 @@ import { Proposal } from './Proposal'
 import { ReviewReceipt } from './ReviewReceipt'
 import { PermissionActions, PermissionDetails, PermissionOrigin } from './Permission'
 import { inboxAnswerScope, useInboxAnswerDraft } from './useInboxAnswerDraft'
+import { reviewContext, useReviewDraft } from './useReviewDraft'
 
 export function IssueDetail({ i }: { i: Issue }) {
   const { p } = usePanel()
@@ -45,29 +46,20 @@ export function IssueDetail({ i }: { i: Issue }) {
 }
 
 function IssueBody({ i, scope }: { i: Issue; scope: string }) {
-  const { p, run, open, close, busy, foreground } = usePanel()
+  const { p, run, open, close, busy, foreground, snapshot } = usePanel()
   const draft = useInboxAnswerDraft(scope, i)
   const [checkingOrActive, setCheckingOrActive] = useState(false)
-  const [feedback, setFeedback] = useState('')
   const [answers, setAnswers] = useState<Record<string, string>>({})
-  const [reviewedReply, setReviewedReply] = useState<string>()
-  const recovered =
-    i.kind === 'review' &&
-    p.issues.some(
-      (source) =>
-        source.kind === 'interrupted' &&
-        source.recoveredReview === i.id &&
-        source.task === i.task &&
-        source.worker === i.worker,
-    )
-  const [acknowledged, setAcknowledged] = useState('')
-  const changed = i.reviewChanges?.length ? JSON.stringify(i.reviewChanges) : ''
   const held = i.kind === 'exchange' ? new Set(i.deliveries) : null
   const questioning =
     held && new Set(p.messages.filter((m) => held.has(m.id) && m.kind === 'question').map((m) => m.task))
   const t = p.tasks.find((t) => t.id === i.task)
   const agent = byId(p, i.worker)
   const proposal = i.kind === 'review' && !!(i.proposalId || t?.planOnly || t?.proposal)
+  const review = useMemo(
+    () => (i.kind === 'review' && !i.closed && !proposal ? reviewContext(p, i, snapshot?.projects) : null),
+    [i, p, proposal, snapshot],
+  )
   const receipt = i.kind === 'review' && i.closed === 'Accept result' && !proposal
   const permission = i.kind === 'permission',
     overlap = i.kind === 'overlap',
@@ -277,61 +269,12 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
               <Rich text={i.result || ''} />
             </div>
             {t && <LinkedChecks p={p} task={t} open={open} review={i} foreground={foreground} />}
-            {changed && t && (
-              <>
-                <DecisionRequirements p={p} task={t} open={open} busy={busy} />
-                <label className="rd-check">
-                  <input
-                    type="checkbox"
-                    checked={acknowledged === changed}
-                    onChange={(e) => setAcknowledged(e.target.checked ? changed : '')}
-                  />
-                  <span>I reviewed the changed decisions. This result still applies.</span>
-                </label>
-              </>
+            {!!i.reviewChanges?.length && t && (
+              <DecisionRequirements p={p} task={t} open={open} busy={busy} />
             )}
-            {recovered && (
-              <label className="rd-check">
-                <input
-                  type="checkbox"
-                  checked={!!i.result && reviewedReply === i.result}
-                  onChange={(e) => setReviewedReply(e.target.checked ? i.result : undefined)}
-                />
-                <span>I checked the recovered reply against the current checkout.</span>
-              </label>
+            {review && (
+              <ReviewFeedback key={review.key} i={i} scope={review.scope} recovered={review.recovered} />
             )}
-            <label className="rd-field">
-              Request changes
-              <textarea
-                rows={2}
-                placeholder="What should the agent revise?"
-                value={feedback}
-                onChange={(e) => setFeedback(e.target.value)}
-              />
-            </label>
-            <div className="rd-inline">
-              <button
-                className="rd-btn rd-fill"
-                disabled={busy || !feedback.trim()}
-                onClick={() => run('resolve', { id: i.id, revise: true, answer: feedback }, close)}
-              >
-                Send back
-              </button>
-              <button
-                className="rd-primary rd-fill"
-                disabled={
-                  busy ||
-                  (!!changed && acknowledged !== changed) ||
-                  (recovered && (!i.result || reviewedReply !== i.result))
-                }
-                onKeyDown={(e) => {
-                  if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault()
-                }}
-                onClick={() => resolve('Accept result')}
-              >
-                Accept result
-              </button>
-            </div>
           </div>
         ) : i.kind === 'dependency' ? (
           <DependencyReview
@@ -440,6 +383,87 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
             </button>
           </div>
         )}
+      </div>
+    </>
+  )
+}
+
+// Reset just this editor on replacement. Keep the linked evidence and
+// decision warnings mounted so they can explain what changed.
+function ReviewFeedback({ i, scope, recovered }: { i: Issue; scope: string; recovered: boolean }) {
+  const { p, busy } = usePanel()
+  const feedback = useReviewDraft(scope, i)
+  const hint = useId()
+  const [reviewedReply, setReviewedReply] = useState<string>()
+  const [acknowledged, setAcknowledged] = useState('')
+  const changed = i.reviewChanges?.length ? JSON.stringify(i.reviewChanges) : ''
+  return (
+    <>
+      {changed && p.tasks.some((t) => t.id === i.task) && (
+        <label className="rd-check">
+          <input
+            type="checkbox"
+            checked={acknowledged === changed}
+            onChange={(e) => setAcknowledged(e.target.checked ? changed : '')}
+          />
+          <span>I reviewed the changed decisions. This result still applies.</span>
+        </label>
+      )}
+      {recovered && (
+        <label className="rd-check">
+          <input
+            type="checkbox"
+            checked={!!i.result && reviewedReply === i.result}
+            onChange={(e) => setReviewedReply(e.target.checked ? i.result : undefined)}
+          />
+          <span>I checked the recovered reply against the current checkout.</span>
+        </label>
+      )}
+      <label className="rd-field">
+        Request changes
+        <textarea
+          rows={2}
+          placeholder="What should the agent revise?"
+          autoComplete="off"
+          spellCheck={false}
+          aria-describedby={feedback.text ? hint : undefined}
+          value={feedback.text}
+          onChange={(e) => feedback.edit(e.target.value)}
+        />
+      </label>
+      {feedback.text && (
+        <span id={hint} className="rd-muted">
+          {feedback.localOnly
+            ? 'This feedback stays in the open panel only.'
+            : 'Draft kept in this tab for up to 30 minutes.'}
+        </span>
+      )}
+      <div className="rd-inline">
+        <button
+          className="rd-btn rd-fill"
+          disabled={busy || feedback.sending || !feedback.text.trim()}
+          onKeyDown={(e) => {
+            if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault()
+          }}
+          onClick={() => feedback.submit('revise')}
+        >
+          Send back
+        </button>
+        <button
+          className="rd-primary rd-fill"
+          disabled={
+            busy ||
+            feedback.sending ||
+            (!!changed && acknowledged !== changed) ||
+            (recovered && (!i.result || reviewedReply !== i.result))
+          }
+          onKeyDown={(e) => {
+            if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault()
+          }}
+          onClick={() => feedback.submit('accept')}
+        >
+          Accept result
+        </button>
       </div>
     </>
   )

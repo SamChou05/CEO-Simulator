@@ -185,10 +185,10 @@
 .term-foot {
   padding: 10px 16px;
 }
-.term-foot:has(.term-preview) {
+.term-foot:has(.term-files) {
   flex-wrap: wrap;
 }
-.term-foot:has(.term-preview) small {
+.term-foot:has(.term-files) small {
   flex: 1 1 120px;
 }
 .term-foot small {
@@ -271,10 +271,10 @@
   .term-foot {
     gap: 4px;
   }
-  .term-foot:has(.term-preview) small {
+  .term-foot:has(.term-files) small {
     flex-basis: 100%;
   }
-  .term-foot:has(.term-preview) .btn {
+  .term-foot:has(.term-files) .btn {
     padding-inline: 5px;
   }
   .relay-terminal {

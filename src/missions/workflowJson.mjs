@@ -1,6 +1,12 @@
 /** @typedef {import('./plan').Workflow} Workflow */
 export const maxWorkflowBytes = 1024 * 1024
 
+// Portable copies must not silently strip reviewed decision requirements.
+/** @param {Workflow} workflow */
+export function hasDecisionFields(workflow) {
+  return 'decisionRefs' in workflow || workflow.steps.some((step) => step?.decisionRefs !== undefined)
+}
+
 // Only the workflow travels. Stage names are local to this document, and owner
 // labels are hints for a human to match against the destination project.
 /**
@@ -10,6 +16,7 @@ export const maxWorkflowBytes = 1024 * 1024
  * @returns {string}
  */
 export function serializeWorkflow(plan, workers, ownerHints) {
+  if (hasDecisionFields(plan)) throw new Error('Remove required decisions before exporting workflow JSON.')
   const ids = new Map(plan.steps.map((s, i) => [s.id, 'stage-' + (i + 1)]))
   const localId = (id) => ids.get(id)
   const steps = plan.steps.map((s, i) => ({

@@ -629,6 +629,10 @@ test('manual Preview evidence in a pending result review', async (t) => {
     await update({ ...project, tasks: [{ ...task, assignmentVersion: 'v2' }] })
     await evidence.getByText(/Unverified for this attempt/).waitFor()
     assert.match(await summary.innerText(), /Attempt 1 · Manual retests · 2 due/)
+    // Back preserves feedback. A replacement assignment requires a fresh edit.
+    assert.equal(await feedback.inputValue(), '')
+    assert.ok(await button('Send back').isDisabled())
+    await feedback.fill('Adjust the rounding')
     await button('Send back').click()
     assert.deepEqual(await actions(), [
       { type: 'resolve', data: { id: issue.id, revise: true, answer: 'Adjust the rounding' } },

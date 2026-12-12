@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Issue, Project } from '../types'
 import { usePanel } from './context'
+import { pruneReviewDrafts } from './useReviewDraft'
 
 type Question = Issue & { method?: string; request?: string | number; op?: string }
 
@@ -105,6 +106,7 @@ function remember(scope: string, project: string, issue: string, request: string
 
 // Call for each accepted snapshot, including when the Inbox is not mounted.
 export function pruneInboxAnswerDrafts(projects: Project[]) {
+  pruneReviewDrafts(projects)
   const now = Date.now()
   for (const cache of [copies, drafts]) {
     for (const [key, entry] of cache) {

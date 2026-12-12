@@ -3,6 +3,7 @@ import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import type { ProjectAction } from '../ProjectActions'
+import { terminalAddress } from './location'
 
 type Catalog = { actions: ProjectAction[]; warnings: string[]; root?: string; cwd: string; branch: string }
 type Session = {
@@ -65,6 +66,7 @@ export function useTerminal(
       visible.current = false
     }
   }, [foreground])
+  const [locationSelection, setLocationSelection] = useState<{ text: string; current: () => boolean }>()
   const [sessions, setSessions] = useState<Session[]>([])
   const [running, setRunning] = useState<RunningShell[]>([])
   const [attachment, setAttachment] = useState<{ id: string; readOnly: boolean }>()
@@ -109,13 +111,50 @@ export function useTerminal(
       selected = '',
       target = startup === 'detached' ? null : initialSession,
       revision = 0,
+      selectionRevision = 0,
       replaying = false,
       coveredWrites = 0,
       readOnly = true,
       attempts = 0
+    // An empty request ID means a new shell. Undefined means no request.
+    let requested: string | undefined
     const transmit: Send = (packet) => {
       if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(packet))
     }
+    function clearLocation() {
+      selectionRevision++
+      setLocationSelection(undefined)
+    }
+    term.onSelectionChange(() => {
+      if (disposed) return
+      const range = term.getSelectionPosition()
+      // Ignore large scrollback selections without copying them into React.
+      if (
+        !range ||
+        !visible.current ||
+        !selected ||
+        requested !== undefined ||
+        replaying ||
+        range.end.y - range.start.y > 256
+      )
+        return clearLocation()
+      const text = terminalAddress(term.getSelection())
+      if (!text) return clearLocation()
+      const attached = revision
+      const change = ++selectionRevision
+      setLocationSelection({
+        text,
+        current: () =>
+          !disposed &&
+          !document.hidden &&
+          visible.current &&
+          socket.readyState === WebSocket.OPEN &&
+          !replaying &&
+          revision === attached &&
+          selectionRevision === change &&
+          term.getSelection() === text,
+      })
+    })
     term.onData((data) => {
       if (disposed || !visible.current || coveredWrites || !selected || replaying || readOnly) return
       for (let i = 0; i < data.length; i += 16384)
@@ -125,6 +164,7 @@ export function useTerminal(
       if (selected) transmit({ type: 'resize', id: selected, cols, rows })
     })
     function detach() {
+      clearLocation()
       revision++
       selected = ''
       readOnly = true
@@ -139,8 +179,7 @@ export function useTerminal(
       // Reconnection may span a trip to Preview and back.
       let focusRequested = revision === 0 || el.contains(document.activeElement)
       let listed: Session[] = []
-      // An empty request ID means a new shell. Undefined means no request.
-      let requested: string | undefined
+      requested = undefined
       socket = new WebSocket(url, 'relay.terminal.v1')
       send.current = (packet) => {
         if (packet.type === 'start' || packet.type === 'attach') {
@@ -149,6 +188,13 @@ export function useTerminal(
           requested = typeof packet.id === 'string' ? packet.id : ''
           target = undefined
           if (!requested || requested !== selected) detach()
+          else clearLocation()
+        } else if (
+          packet.type === 'refresh' ||
+          ((packet.type === 'remove' || packet.type === 'stop') && packet.id === selected)
+        ) {
+          // A pending metadata lookup may finish before the server replies.
+          clearLocation()
         }
         transmit(packet)
       }
@@ -181,20 +227,24 @@ export function useTerminal(
         const message: Packet = JSON.parse(e.data)
         switch (message.type) {
           case 'catalog':
+            clearLocation()
             setError('')
             setCatalog(message)
             break
           case 'error':
+            clearLocation()
             setPending(false)
             setError(message.message)
             break
           case 'sessions': {
+            const previous = listed.find((item) => item.id === selected)
             listed = message.items
             setSessions(listed)
             setRunning(message.running || [])
             if (restore && !selected && requested === undefined) restoreSelection(listed)
             restore = false
             const current = listed.find((x) => x.id === selected)
+            if (previous && (previous.openedAt !== current?.openedAt || current.stopping)) clearLocation()
             if ((selected && !current) || (requested && !listed.some((x) => x.id === requested))) {
               requested = undefined
               detach()
@@ -217,6 +267,7 @@ export function useTerminal(
             requested = undefined
             setPending(false)
             setError('')
+            clearLocation()
             selected = message.id
             target = undefined
             remember(key, selected)
@@ -255,6 +306,7 @@ export function useTerminal(
       }
       socket.onclose = (e) => {
         if (disposed) return
+        clearLocation()
         setConnected(false)
         setPending(false)
         setCatalog(undefined)
@@ -299,6 +351,7 @@ export function useTerminal(
     active,
     session,
     liveDevelopment,
+    locationSelection,
     sessions,
     running,
     catalog,

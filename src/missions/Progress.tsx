@@ -12,7 +12,7 @@ import { Flow, ViewPicker, type Stage, type View } from './Flow'
 import { missionTurns } from './missionUsage.mjs'
 import MissionReport from './MissionReport'
 import ProposalOrigin from './ProposalOrigin'
-import type { Mission } from './plan'
+import { decisionNotice, type Mission } from './plan'
 
 type Summary = ReturnType<typeof missionStalls>
 type Link = { label: string; panel: Panel }
@@ -265,6 +265,7 @@ export default function Progress({ p, snapshot, open, missions, run, show, plan,
   const cancelled = stages.filter((s) => s.status === 'cancelled').length
   const attention = stages.filter((s) => s.priority === 0).length
   const ordered = [...stages].sort((a, b) => a.priority - b.priority)
+  const decisions = decisionNotice(mission)
   const limit = mission.turnLimit
   const used = limit ? missionTurns(p, mission) : undefined
   const receipt = mission.schedule
@@ -390,6 +391,7 @@ export default function Progress({ p, snapshot, open, missions, run, show, plan,
               </span>
             )}
           </div>
+          {decisions && <p className="ms-muted">{decisions}</p>}
           {ordered.map((s) => (
             <div className="ms-update" data-alert={s.priority === 0} key={s.id}>
               <button className="ms-row ms-title" disabled={s.unavailable} onClick={() => task(s.id)}>
