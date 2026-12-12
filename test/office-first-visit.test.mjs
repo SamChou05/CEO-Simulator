@@ -3,6 +3,7 @@ import test from 'node:test'
 import { chromium } from 'playwright'
 import { workspaceBundle } from './helpers/workspace-bundle.mjs'
 import { demo } from '../server/demo.mjs'
+import { projectDefaults } from '../server/project-defaults.mjs'
 import { makeProject } from '../server/store.mjs'
 
 // Use the actual entry point and Orbit seed, but serve every asset, snapshot
@@ -53,6 +54,13 @@ async function fixture(t) {
           const p = makeProject('Garden', a.cwd, 'main')
           projects.push(p)
           return route.fulfill({ json: { result: p.id } })
+        }
+        if (a.type === 'startFirstTask') {
+          const p = projects.find((p) => p.id === a.project)
+          const worker = 'first-' + a.key
+          p.workers.push({ id: worker, name: 'Codex', role: 'Developer', skin: 1, chat: [] })
+          p.tasks.push({ id: a.key, worker, title: a.text, status: 'queued', at: 1, deps: [] })
+          return route.fulfill({ json: { result: { worker, task: a.key } } })
         }
         if (a.type === 'task') {
           const p = projects.find((p) => p.id === a.project)
@@ -200,7 +208,7 @@ test('the active thread and workspace target one project', async (t) => {
       await route.fallback()
     })
     const dialog = page.getByRole('dialog')
-    await page.locator('.empty-office .btn').click()
+    await page.locator('.empty-office').getByRole('button', { name: 'Add agent' }).click()
     await dialog.getByLabel('Agent name').fill('Alex')
     await dialog.getByLabel('Role or purpose').fill('Reviewer')
     await Promise.all([page.waitForRequest('**/api/action'), dialog.getByText('Create agent').click()])
@@ -234,6 +242,228 @@ test('the active thread and workspace target one project', async (t) => {
     await page.keyboard.press('Escape')
     assert.equal(await page.locator('header h1').innerText(), 'Tasks')
     assert.equal(await search.inputValue(), 'cart')
+    assert.deepEqual(actions, [])
+  })
+})
+
+test('first assignment drafts stay attached to their project and submission', async (t) => {
+  const open = await fixture(t)
+  if (!open) return
+  const assignment = (page) => page.getByRole('textbox', { name: 'First assignment', exact: true })
+  const button = (page, name) => page.getByRole('button', { name, exact: true })
+  const goal = 'Check how the mobile sign-in flow handles expired sessions.'
+
+  await t.test(
+    'a new roster keeps an unsent prompt available for copying without assigning it',
+    async (t) => {
+      const repo = makeProject('Orchard', '/fixture/orchard', 'main')
+      const { page, publish, actions } = await open(390, [repo])
+      t.after(() => page.close())
+      const prompt = assignment(page)
+      await prompt.fill(goal)
+      // Another tab can even submit the same words. Text alone is never a receipt.
+      repo.workers.push({ id: 'other', name: 'Alex', role: 'Reviewer', skin: 1, chat: [] })
+      repo.tasks.push({ id: 'other-task', worker: 'other', title: goal, status: 'queued', at: 1, deps: [] })
+      await publish()
+      const discard = button(page, 'Discard draft')
+      await discard.waitFor()
+      assert.equal(await prompt.inputValue(), goal)
+      assert.ok(await prompt.isEditable())
+      const edited = goal + ' Include desktop.'
+      await prompt.fill(edited)
+      await button(page, 'Office').tap()
+      await discard.waitFor()
+      assert.equal(await prompt.inputValue(), edited)
+      await discard.tap()
+      await prompt.waitFor({ state: 'hidden' })
+      await page.reload()
+      await publish()
+      await button(page, 'Open Alex · Reviewer').waitFor()
+      assert.equal(await prompt.count(), 0)
+      assert.deepEqual(actions, [])
+    },
+  )
+
+  await t.test('a delayed first assignment cannot switch projects or clear another prompt', async (t) => {
+    const first = makeProject('Orchard', '/fixture/orchard', 'main')
+    const second = makeProject('Garden', '/fixture/garden', 'main')
+    const { page, actions } = await open(1366, [first, second])
+    t.after(() => page.close())
+    const held = Promise.withResolvers()
+    await page.route('**/api/action', async (route) => {
+      if (route.request().postDataJSON().type === 'startFirstTask') await held.promise
+      await route.fallback()
+    })
+    const prompt = assignment(page)
+    const otherGoal = 'Review the staging migration.'
+    await prompt.fill(goal)
+    try {
+      await Promise.all([page.waitForRequest('**/api/action'), button(page, 'Start task').click()])
+      await page.locator('.project-name').filter({ hasText: second.name }).click()
+      await page.locator('header h1').getByText(second.name).waitFor()
+      assert.equal(await prompt.inputValue(), '')
+      await prompt.fill(otherGoal)
+    } finally {
+      held.resolve()
+    }
+    await page.locator('.agent-main').filter({ hasText: 'Codex' }).waitFor()
+    assert.equal(await page.locator('header h1').innerText(), second.name)
+    assert.equal(await page.getByRole('dialog').count(), 0)
+    assert.equal(await prompt.inputValue(), otherGoal)
+    assert.equal(first.tasks[0].title, goal)
+    assert.equal(second.tasks.length, 0)
+    assert.deepEqual(actions, ['startFirstTask'])
+  })
+
+  await t.test('changed defaults need approval and a saved task waits for a late snapshot', async (t) => {
+    const repo = makeProject('Orchard', '/fixture/orchard', 'main')
+    const { page, publish, actions } = await open(1366, [repo])
+    t.after(() => page.close())
+    const requests = []
+    await page.route('**/api/action', (route) => {
+      const body = route.request().postDataJSON()
+      if (body.type === 'startFirstTask') {
+        requests.push(body)
+        if (requests.length === 1)
+          return route.fulfill({ status: 400, json: { error: 'Specify the target devices.' } })
+      }
+      return route.fallback()
+    })
+    const prompt = assignment(page)
+    const start = button(page, 'Start task')
+    const status = page.locator('.first-assignment').getByRole('status')
+    await prompt.fill(goal)
+    Object.assign(repo, { model: 'beta', effort: 'medium', defaultReview: true, workerLimit: 3 })
+    await publish()
+    const accept = button(page, 'Use current settings')
+    await accept.waitFor()
+    assert.ok(await start.isDisabled())
+    await prompt.press('ControlOrMeta+Enter')
+    assert.equal(requests.length, 0)
+    await accept.click()
+    assert.equal(await prompt.inputValue(), goal)
+    await start.click()
+    await status.filter({ hasText: 'Specify the target devices.' }).waitFor()
+    assert.deepEqual(requests[0].expectedDefaults, projectDefaults(repo))
+    assert.ok(await prompt.isEditable())
+    const revised = goal + ' Include Android and iOS.'
+    await prompt.fill(revised)
+
+    // The write succeeds, but the immediate read fails. Wait for the stream
+    // to identify the owner without offering a second launch.
+    await page.route('**/api/state', (route) => route.fulfill({ status: 503 }))
+    const [response] = await Promise.all([page.waitForResponse('**/api/state'), start.click()])
+    assert.equal(response.status(), 503)
+    await status.filter({ hasText: 'Task saved' }).waitFor()
+    assert.ok(await start.isDisabled())
+    assert.equal(await prompt.isEditable(), false)
+    assert.equal(await button(page, 'Retry').count(), 0)
+    await prompt.press('ControlOrMeta+Enter')
+    await publish()
+    await page.getByRole('textbox', { name: 'Message Codex', exact: true }).waitFor()
+    assert.equal(requests.length, 2)
+    assert.notEqual(requests[1].key, requests[0].key)
+    assert.equal(requests[1].text, revised)
+    assert.deepEqual(requests[1].expectedDefaults, projectDefaults(repo))
+    assert.deepEqual(
+      repo.tasks.map((task) => task.id),
+      [requests[1].key],
+    )
+    assert.deepEqual(actions, ['startFirstTask'])
+  })
+
+  await t.test('retry after reload resends the exact original first assignment', async (t) => {
+    const repo = makeProject('Orchard', '/fixture/orchard', 'main')
+    Object.assign(repo, { defaultReview: true, workerLimit: 3, model: 'alpha', effort: 'medium' })
+    const { page, publish, actions } = await open(1366, [repo])
+    t.after(() => page.close())
+    const requests = []
+    await page.route('**/api/action', async (route) => {
+      const body = route.request().postDataJSON()
+      if (body.type === 'startFirstTask') {
+        requests.push(body)
+        if (requests.length === 1) return route.abort('connectionreset')
+      }
+      await route.fallback()
+    })
+    const prompt = assignment(page)
+    const retry = button(page, 'Retry')
+    await prompt.fill(goal)
+    await button(page, 'Start task').click()
+    await retry.waitFor()
+    assert.equal(requests.length, 1)
+    assert.ok(requests[0].key)
+    assert.deepEqual(requests[0], {
+      project: repo.id,
+      type: 'startFirstTask',
+      text: goal,
+      key: requests[0].key,
+      expectedDefaults: projectDefaults(repo),
+    })
+    await page.reload()
+    await publish()
+    await retry.waitFor()
+    assert.equal(await prompt.inputValue(), goal)
+    assert.equal(requests.length, 1)
+    await retry.click()
+    await page.getByRole('textbox', { name: 'Message Codex', exact: true }).waitFor()
+    assert.deepEqual(requests, [requests[0], requests[0]])
+    assert.equal(repo.tasks.length, 1)
+    assert.equal(repo.tasks[0].id, requests[0].key)
+    assert.deepEqual(actions, ['startFirstTask'])
+  })
+
+  await t.test('discarding an unconfirmed prompt never sends a replacement or reuses its key', async (t) => {
+    const repo = makeProject('Orchard', '/fixture/orchard', 'main')
+    const { page, publish } = await open(1366, [repo])
+    t.after(() => page.close())
+    const requests = []
+    await page.route('**/api/action', (route) => {
+      const body = route.request().postDataJSON()
+      if (body.type !== 'startFirstTask') return route.fallback()
+      requests.push(body)
+      return route.abort('connectionreset')
+    })
+    const prompt = assignment(page)
+    await prompt.fill(goal)
+    await button(page, 'Start task').click()
+    await button(page, 'Discard draft').click()
+    await page.reload()
+    await publish()
+    assert.equal(await prompt.inputValue(), '')
+    assert.equal(requests.length, 1)
+    await prompt.fill('Review only the desktop flow.')
+    await button(page, 'Start task').click()
+    await button(page, 'Retry').waitFor()
+    assert.equal(requests.length, 2)
+    assert.notEqual(requests[1].key, requests[0].key)
+  })
+
+  await t.test('a late live receipt resolves a lost response without another submission', async (t) => {
+    const repo = makeProject('Orchard', '/fixture/orchard', 'main')
+    const { page, publish, actions } = await open(1366, [repo])
+    t.after(() => page.close())
+    const requests = []
+    await page.route('**/api/action', (route) => {
+      const body = route.request().postDataJSON()
+      if (body.type !== 'startFirstTask') return route.fallback()
+      requests.push(body)
+      return route.abort('connectionreset')
+    })
+    await assignment(page).fill(goal)
+    await button(page, 'Start task').click()
+    await button(page, 'Retry').waitFor()
+    // The host committed the original action. Only the HTTP response was lost.
+    repo.workers.push({ id: 'owner', name: 'Codex', role: 'Developer', skin: 1, chat: [] })
+    repo.tasks.push({ id: requests[0].key, worker: 'owner', title: goal, status: 'queued', at: 1, deps: [] })
+    await publish()
+    await page.getByRole('textbox', { name: 'Message Codex', exact: true }).waitFor()
+    await page.keyboard.press('Escape')
+    await publish()
+    await button(page, 'Open Codex · Developer').waitFor()
+    assert.equal(await page.getByRole('dialog').count(), 0)
+    assert.equal(await assignment(page).count(), 0)
+    assert.equal(requests.length, 1)
     assert.deepEqual(actions, [])
   })
 })

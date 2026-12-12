@@ -25,7 +25,7 @@ import type { RecentThread } from './recentThreads'
 import { uniqueById } from './records'
 import { messageLinks, messageCaption, messageSearch } from './messageExchange'
 import { deliveryLabel } from './messageDelivery'
-import { isPermission } from './attention/signals.mjs'
+import { isPermission, threadKey } from './attention/signals.mjs'
 import { label, status, statuses } from './model'
 import { decisionRecord } from './work/decisionRecord'
 import { planningReplies, proposalSearch } from './proposalSearch'
@@ -45,6 +45,7 @@ import './message-exchange.css'
 
 const resultLimit = 75
 const recentGroup = 'Recent threads'
+const switchStates = ['blocked', 'working', 'waiting']
 const filters = [
   'All',
   'Agents',
@@ -62,6 +63,7 @@ type Result = {
   context?: string
   group: string
   groupLabel?: string
+  threadStatus?: string
   source?: string
   action: () => void
   icon: LucideIcon
@@ -117,7 +119,11 @@ function search(
       (result.pin ? 2 : 0)
     const key = JSON.stringify([project, result.group, result.key])
     if (result.group === 'Missions') missions.push({ ...result, key, score })
-    else rows.push({ ...result, key, score, goal })
+    else {
+      const row = { ...result, key, score, goal }
+      rows.push(row)
+      return row
+    }
   }
 
   const nameCounts = new Map<string, number>()
@@ -203,6 +209,17 @@ function search(
       source: v.filter + ' ' + v.query,
       action: () => openSavedView(v),
     })
+  const emptyAll = section === 'All' && !q
+  const roster = emptyAll ? new Set(uniqueById(projects)) : undefined
+  const visits = new Map(
+    recent.map(({ project, worker, current }, index) => [
+      threadKey(project, worker.id),
+      current ? -1 : index,
+    ]),
+  )
+  type Suggestion = { row: (typeof rows)[number]; status: string; detail: string; recent: boolean }
+  const visited: Suggestion[] = []
+  const live = switchStates.map(() => [] as Suggestion[])
   for (const p of projects) {
     const add = (result: Result) => collect(result, p.id)
     const view = prefs.projectViews[p.id]
@@ -216,22 +233,42 @@ function search(
       icon: Folder,
       pin: view?.pin,
     })
-    for (const w of p.workers) {
+    // Empty All uses exact, visible targets only. A live refresh must not
+    // transfer a selection to a namesake or to the demo.
+    const workers = !roster ? p.workers : roster.has(p) ? uniqueById(p.workers) : []
+    const names = new Map<string, number>()
+    if (emptyAll) {
+      for (const w of workers) if (!w.archived) names.set(w.name, (names.get(w.name) ?? 0) + 1)
+    }
+    for (const w of workers) {
       if (w.archived && !q) continue
-      add({
-        key: w.id,
+      const state = status(p, w)
+      const activity = w.archived
+        ? 'Archived'
+        : emptyAll && p.activityStale
+          ? 'Reconnecting'
+          : statuses[state]
+      const detail = project + ' · ' + w.role
+      const row = add({
+        key: JSON.stringify([w.id, !!p.demo]),
         group: 'Agents',
         fixedTarget: true,
-        title: w.name,
-        detail: project + ' · ' + w.role + ' · ' + (w.archived ? 'Archived' : statuses[status(p, w)]),
+        title: (names.get(w.name) ?? 0) > 1 ? w.name + ' · ' + w.id : w.name,
+        detail: detail + ' · ' + activity,
         icon: Activity,
         worker: w,
         action: () => jump(p, { kind: 'thread', id: w.id }),
         source: w.branch,
         pin: view?.pins?.includes(w.id),
       })
+      if (!emptyAll || !row || row.pin || !!p.demo !== !!active.demo) continue
+      const visit = visits.get(threadKey(p, w.id))
+      if (visit === -1) continue
+      const suggestion = { row, status: activity, detail, recent: visit !== undefined }
+      if (visit !== undefined) visited[visit] = suggestion
+      if (!p.activityStale) live[switchStates.indexOf(state)]?.push(suggestion)
     }
-    if (!q && section === 'All') continue
+    if (emptyAll) continue
     const proposal = proposalSearch(p, q)
     for (const i of p.issues) {
       if (!q && i.closed) continue
@@ -330,8 +367,7 @@ function search(
     }
   }
   for (const result of actions.slice(5)) collect(result)
-  // Keep empty All unchanged. A command selected before a live update
-  // must never silently switch to a different recent destination.
+  // The previous-thread command remains searchable without duplicating a suggestion.
   if (previous && (section === 'Commands' || q)) {
     const { project, worker } = previous
     collect({
@@ -348,6 +384,22 @@ function search(
     })
   }
   rows.sort(byScore)
+  if (emptyAll) {
+    // Keep pins and the first two commands in place. Prefer the two most
+    // recent other threads, then live work, then an older visit if needed.
+    const other = visited.filter(Boolean)
+    const order = new Set([...other.slice(0, 2), ...live.flat(), ...other.slice(2)])
+    const picks = [...order].slice(0, 3)
+    for (const { row, recent, status, detail } of picks) {
+      rows.splice(rows.indexOf(row), 1)
+      row.groupLabel = recent ? 'Recent' : 'Thread'
+      row.threadStatus = status
+      row.detail = detail
+    }
+    const firstCommand = rows.findIndex((row) => row.group === 'Commands')
+    rows.splice(firstCommand + 2, 0, ...picks.map((s) => s.row))
+    return rows.slice(0, resultLimit)
+  }
   // Prioritize open matches within the Inbox slots before limiting results.
   // Keep other results in place and preserve relevance within each state.
   const requests = rows.filter((r) => r.request)
@@ -492,6 +544,7 @@ export function QuickOpen(props: Props) {
                 action,
                 group,
                 groupLabel,
+                threadStatus,
                 shortcut,
                 pin,
                 request,
@@ -506,7 +559,9 @@ export function QuickOpen(props: Props) {
                 role="option"
                 data-mission={state ? true : undefined}
                 data-recent={
-                  group === recentGroup || (group === 'Commands' && fixedTarget) ? true : undefined
+                  threadStatus || group === recentGroup || (group === 'Commands' && fixedTarget)
+                    ? true
+                    : undefined
                 }
                 tabIndex={-1}
                 id={'quick-' + i}
@@ -542,7 +597,10 @@ export function QuickOpen(props: Props) {
                 {shortcut ? (
                   <kbd>{shortcut}</kbd>
                 ) : (
-                  <small className={(request || state) && 'quick-request'}>
+                  <small className={(request || state || threadStatus) && 'quick-request'}>
+                    {threadStatus && (
+                      <span data-open={threadStatus === statuses.blocked}>{threadStatus}</span>
+                    )}
                     {request && <span data-open={request === 'Open'}>{request}</span>}
                     {state && <span data-open={priority === 0}>{state}</span>}
                     <span>{groupLabel || group}</span>

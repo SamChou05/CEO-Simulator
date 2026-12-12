@@ -1,0 +1,68 @@
+.utility.repo-picker {
+  gap: 14px;
+  flex: none;
+  overflow-wrap: anywhere;
+}
+.repo-picker label,
+.repo-picker input,
+.repo-picker .repo-recent span {
+  min-width: 0;
+}
+.repo-picker .repo-hint {
+  margin-top: -7px;
+  color: var(--secondary);
+  line-height: 1.45;
+  font-size: 12px;
+}
+.repo-picker .repo-hint[data-error='true'] {
+  color: var(--red, light-dark(#b32634, #ffa7ae));
+}
+.repo-picker .quick-path {
+  grid-template-columns: 20px minmax(0, 1fr);
+}
+.repo-picker .repo-recent {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.repo-picker .repo-recent h3,
+.repo-picker .repo-recent button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.repo-picker .repo-recent h3 {
+  margin-bottom: 5px;
+  color: var(--secondary);
+  font-size: 13px;
+  letter-spacing: normal;
+}
+.repo-picker .repo-recent button {
+  justify-content: space-between;
+  width: calc(100% + 16px);
+  margin-inline: -8px;
+  padding: 8px;
+  border-radius: 8px;
+  text-align: left;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.repo-picker .repo-recent button svg {
+  color: var(--muted);
+}
+.repo-picker .repo-recent button:enabled:is(:hover, :focus-visible),
+.repo-picker .quick-path:enabled:hover {
+  background: var(--hover);
+}
+.repo-picker small {
+  display: block;
+  white-space: pre-wrap;
+  color: var(--secondary);
+}
+.repo-picker .ends {
+  flex-wrap: wrap;
+}
+@media (max-width: 480px) {
+  .utility.repo-picker {
+    padding: 16px;
+  }
+}

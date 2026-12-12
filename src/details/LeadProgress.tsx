@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from 'react'
+import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ChevronRight, CircleAlert } from 'lucide-react'
 import { live } from '../model'
 import type { Task } from '../types'
@@ -67,9 +67,27 @@ function Child({ row }: { row: Row }) {
 }
 
 export function LeadProgress({ task }: { task: Task }) {
-  const { p } = usePanel()
+  const { p, open } = usePanel()
   const [expanded, setExpanded] = useState(false)
-  const { rows, completed, cancelled, held, phase } = useMemo(() => leadReports(p, task), [p, task])
+  const { rows, completed, cancelled, held, phase, next } = useMemo(() => leadReports(p, task), [p, task])
+  const summary = useRef<HTMLElement>(null)
+  const focused = useRef(false)
+  // Don't redirect a pending Space keypress to a replacement request.
+  const key =
+    next &&
+    JSON.stringify([
+      p.id,
+      task.id,
+      next.task.id,
+      next.task.worker,
+      next.task.assignmentVersion,
+      next.task.status,
+      next.panel,
+    ])
+  useLayoutEffect(() => {
+    if (focused.current && document.activeElement === document.body) summary.current?.focus()
+    focused.current = false
+  }, [key])
   if (!rows.length) return <span className="rd-warn">Subtask links are unavailable.</span>
   if (rows.length === 1)
     return (
@@ -79,26 +97,53 @@ export function LeadProgress({ task }: { task: Task }) {
       </>
     )
   return (
-    <details
-      open={expanded}
-      className="rd-deps rd-lead-progress"
-      onToggle={(event) => setExpanded(event.currentTarget.open)}
-    >
-      <summary>
-        <span className="rd-fill">
-          <span className="rd-name">
-            {rows.length} subtasks · {completed} complete{cancelled > 0 && ' · ' + cancelled + ' cancelled'}
+    <>
+      <details
+        open={expanded}
+        className="rd-deps rd-lead-progress"
+        onToggle={(event) => setExpanded(event.currentTarget.open)}
+      >
+        <summary ref={summary}>
+          <span className="rd-fill">
+            <span className="rd-name">
+              {rows.length} subtasks · {completed} complete{cancelled > 0 && ' · ' + cancelled + ' cancelled'}
+            </span>
+            <span className="rd-inline rd-wrap rd-muted">
+              {phase && <span>{phase}</span>}
+              {held > 0 && (
+                <span className="rd-warn">{held === 1 ? '1 needs attention' : held + ' need attention'}</span>
+              )}
+            </span>
           </span>
-          <span className="rd-inline rd-wrap rd-muted">
-            {phase && <span>{phase}</span>}
-            {held > 0 && (
-              <span className="rd-warn">{held === 1 ? '1 needs attention' : held + ' need attention'}</span>
-            )}
+          <ChevronRight size={15} />
+        </summary>
+        {expanded && rows.map((row) => <Child key={row.task.id} row={row} />)}
+      </details>
+      {!expanded && next && (
+        <button
+          type="button"
+          key={key}
+          className="rd-link rd-lead-next"
+          onFocus={() => {
+            focused.current = true
+          }}
+          onBlur={() => {
+            focused.current = false
+          }}
+          onClick={() => open(next.panel)}
+        >
+          <CircleAlert size={15} aria-hidden="true" />
+          <span className="rd-fill">
+            <span className="rd-ellipsis" title={next.owner}>
+              {next.label} · <bdi>{next.owner}</bdi>
+            </span>
+            <span className="rd-muted rd-ellipsis" title={next.task.title}>
+              {next.task.title}
+            </span>
           </span>
-        </span>
-        <ChevronRight size={15} />
-      </summary>
-      {expanded && rows.map((row) => <Child key={row.task.id} row={row} />)}
-    </details>
+          <ChevronRight size={14} aria-hidden="true" />
+        </button>
+      )}
+    </>
   )
 }

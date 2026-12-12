@@ -45,3 +45,9 @@
   font-weight: 430;
   font-size: 12px;
 }
+.rd .rd-lead-next {
+  width: 100%;
+  min-height: 40px;
+  padding: 5px 10px;
+  background: var(--tint);
+}

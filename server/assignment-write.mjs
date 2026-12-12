@@ -1,3 +1,7 @@
+import { isDeepStrictEqual } from 'node:util'
+import { newTask } from './assignments.mjs'
+import { projectDefaults } from './project-defaults.mjs'
+import { writeQueue } from './queue-write.mjs'
 import { actionReceipt, requestDigest } from './request-digest.mjs'
 import { saveDraft } from './runtime-writes.mjs'
 import { setCheckRequirement } from './checks/requirements.mjs'
@@ -6,6 +10,8 @@ import { schedule } from './scheduling.mjs'
 import { id } from './store.mjs'
 import { short } from './turn-context.mjs'
 import { stageTaskCeiling } from './usage/ceiling.mjs'
+import { check, required } from './validation.mjs'
+import { newWorker } from './worker-profiles.mjs'
 
 function apply(c, p, a, t, fields) {
   if (!fields) {
@@ -27,6 +33,10 @@ function apply(c, p, a, t, fields) {
 // An older writer could hash an unknown ceiling field without applying it.
 // Only a committed, bound receipt can attest that the ceiling was installed.
 export function checkAssignmentReplay(a, receipt) {
+  if (receipt && a.type === 'startFirstTask' && !receipt.actionRequest)
+    throw new Error(
+      'This request key cannot confirm the first assignment. Review the project before retrying.',
+    )
   if (receipt && (a.turnCeiling !== undefined || receipt.creationCeiling !== undefined)) {
     if (
       a.type !== 'task' ||
@@ -47,6 +57,41 @@ export function checkAssignmentReplay(a, receipt) {
         'This request key cannot confirm the delegation shortlist. Review the assignment before trying again.',
       )
   }
+}
+
+const firstTaskFields = new Set(['type', 'project', 'key', 'text', 'expectedDefaults'])
+
+// Starting from an empty project must not publish an agent without its
+// assignment. There is no asynchronous work between validation and commit.
+export function startFirstTask(c, p, a) {
+  check(
+    Object.keys(a).every((key) => firstTaskFields.has(key)),
+    'Only a first message is supported here.',
+  )
+  const title = required(a.text, 'Message')
+  check(!p.demo && !p.isolated, 'Choose Add agent to start work in this project.')
+  check(!p.workers.length, 'An agent already exists. Review the project before sending another message.')
+  check(!p.tasks.length, 'This project already has tasks. Review them before starting work.')
+  check(!c.preparing.get(p)?.has('codex'), 'A checkout for Codex is already being prepared.')
+  check(
+    isDeepStrictEqual(projectDefaults(p), a.expectedDefaults),
+    'Project defaults changed. Review the current settings before sending.',
+  )
+  const result = writeQueue(c, p, a, (draft, log, onCommit) => {
+    const worker = newWorker(draft, { name: 'Codex', role: 'Developer' }, c.modelCatalog())
+    draft.workers = [worker]
+    const task = newTask(draft, worker, { type: 'task', key: a.key, worker: worker.id, title })
+    draft.tasks.push(task)
+    log(worker.id, 'worker', 'Joined the project', worker.id)
+    log(worker.id, 'task', 'Assigned “' + short(task.title) + '”', task.id)
+    onCommit(() => {
+      p.workers.push(worker)
+      p.tasks.push(task)
+    })
+    return { worker: worker.id, task: task.id }
+  })
+  c.pump(p)
+  return result
 }
 
 export function writeAssignment(c, p, a, t, fields, request = a) {
