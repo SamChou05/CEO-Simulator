@@ -1,3 +1,4 @@
+import { plainQuestion } from '../../server/question-title.mjs'
 import { deadline, isPermission } from './signals.mjs'
 import { findingSourceTuple, replySourceTuple, resultSourceTuple } from '../../server/evidence.mjs'
 
@@ -49,22 +50,6 @@ function dependencies(project) {
 /** @param {Project} project @param {string[]} taskIds @returns {Task[]} */
 export function impactedTasks(project, taskIds) {
   return dependencies(project).downstream(taskIds)
-}
-
-// Peer escalations may have truncated titles. Relay tool requests carry a
-// request ID and op even for ordinary questions, so check the method instead.
-/** @param {Request} issue */
-function plainQuestion(issue) {
-  return issue.kind === 'question' &&
-    !issue.closed &&
-    !issue.peerQuestion &&
-    issue.message == null &&
-    issue.questions == null &&
-    issue.permissions == null &&
-    (issue.method == null || issue.method === 'relay') &&
-    typeof issue.title === 'string'
-    ? issue.title.trim()
-    : ''
 }
 
 // Mirror the coordinator's routing checks. An imported final question resumes
@@ -215,6 +200,7 @@ function requestFields(issue) {
     issue.method,
     issue.request,
     issue.op,
+    ...(issue.answerVersion === undefined ? [] : [issue.answerVersion]),
   ]
 }
 
@@ -320,7 +306,7 @@ export function answerScope({ project, issues, tasks, blocked }) {
  * @param {string} scope
  * @param {string[]} ids
  * @param {string} answer
- * @returns {{ids:string[],title:string,answer:string} | undefined}
+ * @returns {{ids:string[],title:string,answer:string,expectedAnswerVersions?:string[]} | undefined}
  */
 export function groupAnswer(group, scope, ids, answer) {
   if (
@@ -337,5 +323,9 @@ export function groupAnswer(group, scope, ids, answer) {
     return
   const candidates = new Set(group.issues.map((i) => i.id))
   for (const id of ids) if (!validId(id) || !candidates.has(id)) return
-  return { ids: [...ids], title: plainQuestion(group.issues[0]), answer: answer.trim() }
+  const payload = { ids: [...ids], title: plainQuestion(group.issues[0]), answer: answer.trim() }
+  const expectedAnswerVersions = group.issues.map((i) => i.answerVersion).sort()
+  if (expectedAnswerVersions.every((version) => version === undefined)) return payload
+  if (expectedAnswerVersions.every((version) => typeof version === 'string'))
+    return { ...payload, expectedAnswerVersions }
 }

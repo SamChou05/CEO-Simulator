@@ -42,6 +42,14 @@ export function checkDelegationChoice(worker, expected) {
   )
 }
 
+// A remote restore must keep its name available until Codex replies. The
+// worker stays archived for dispatch and delegation throughout the request.
+const restoring = new WeakSet()
+export function reserveRestoreName(w) {
+  restoring.add(w)
+  return () => restoring.delete(w)
+}
+
 export function workerFields(p, a, catalog, except) {
   // Called both before asynchronous setup and at insertion. A different
   // tab may have installed a new lead while a thread was being prepared.
@@ -54,7 +62,10 @@ export function workerFields(p, a, catalog, except) {
   const name = required(a.name, 'Name')
   check(
     !p.workers.some(
-      (x) => x !== except && !x.archived && (x.name.toLowerCase() === name.toLowerCase() || x.id === name),
+      (x) =>
+        x !== except &&
+        (!x.archived || restoring.has(x)) &&
+        (x.name.toLowerCase() === name.toLowerCase() || x.id === name),
     ),
     'A worker with this name already exists',
   )

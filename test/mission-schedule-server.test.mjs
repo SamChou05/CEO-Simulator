@@ -198,6 +198,24 @@ test('owner approval pins effective settings and exact IDs, ignoring unrelated t
   assert.equal(f.row().through, rule.start)
 })
 
+test('a scheduled lead stage rechecks the eligible recipients at review and launch', async (t) => {
+  const f = fixture(t)
+  f.p.workers[0].lead = true
+  const peer = f.p.workers[1]
+  peer.receiveDelegation = false
+  await f.create()
+  f.day('02')
+  const owners = f.owners()
+  const old = plan(await f.review(owners))
+  peer.receiveDelegation = true
+  await assert.rejects(f.review(owners), /changed/)
+  await assert.rejects(f.act('launchScheduledMission', old), /changed/)
+  assert.equal(f.row().revision, 1)
+  assert.equal(f.p.tasks.length, 0)
+  const fresh = { ...old, schedule: await f.review() }
+  assert.equal(await f.act('launchScheduledMission', fresh), old.missionId)
+})
+
 test('a damaged scope, ownerless review or hidden source never consumes the occurrence', async (t) => {
   const f = fixture(t)
   await f.create()

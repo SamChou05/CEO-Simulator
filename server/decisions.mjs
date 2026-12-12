@@ -1,5 +1,7 @@
+import { plainQuestion } from './question-title.mjs'
 import { id } from './store.mjs'
 import { addChat, addReply } from './conversation.mjs'
+import { answerVersion } from './answer-version.mjs'
 import { writeQueue } from './queue-write.mjs'
 import { interruptForDismissal } from './queue-decisions.mjs'
 import { decisionContinuation } from './project-notes.mjs'
@@ -78,18 +80,7 @@ export function answerLocally(c, live, worker, issue, a, answer, batch) {
 // Only ordinary matching questions in the selected project can share an
 // answer. In particular, never infer permission from a title or recommendation.
 function eligible(project, issue, title) {
-  if (
-    !issue ||
-    issue.closed ||
-    issue.kind !== 'question' ||
-    issue.title.trim() !== title ||
-    issue.message != null ||
-    issue.peerQuestion ||
-    issue.questions != null ||
-    issue.permissions != null ||
-    (issue.method != null && issue.method !== 'relay')
-  )
-    return false
+  if (!issue || plainQuestion(issue) !== title) return false
   const owner = project.workers.find((w) => w.id === issue.worker)
   if (!owner || owner.archived || owner.run?.stop) return false
   if (
@@ -105,7 +96,7 @@ function eligible(project, issue, title) {
   return !!issue.task && !owner.run
 }
 
-export function resolveGroup(project, { ids, title, answer, key }, resolve) {
+export function resolveGroup(project, { ids, title, answer, key, expectedAnswerVersions }, resolve) {
   if (
     !Array.isArray(ids) ||
     ids.length < 2 ||
@@ -119,7 +110,20 @@ export function resolveGroup(project, { ids, title, answer, key }, resolve) {
   )
     throw new Error('Select 2 to 25 matching questions and enter an answer.')
   const issues = ids.map((id) => project.issues.find((i) => i.id === id))
-  if (!issues.every((i) => eligible(project, i, title)))
+  // The user may deselect a recipient, but every recommendation in the
+  // comparison informed the review. Check the entire set before any RPC.
+  let current = true
+  if (expectedAnswerVersions !== undefined) {
+    const reviewed = project.issues
+      .filter((i) => plainQuestion(i) === title)
+      .map((i) => answerVersion(project, i))
+      .sort()
+    current =
+      Array.isArray(expectedAnswerVersions) &&
+      reviewed.length === expectedAnswerVersions.length &&
+      reviewed.every((version, index) => version === expectedAnswerVersions[index])
+  }
+  if (!current || !issues.every((i) => eligible(project, i, title)))
     throw new Error('These questions changed. Review the remaining requests before answering.')
 
   // Validate the complete selection before the first reply. The provider

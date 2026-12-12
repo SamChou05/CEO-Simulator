@@ -54,6 +54,8 @@ In **Tasks** and **Messages**, filter by one or more mission runs across reposit
 
 For a multi-stage mission, open **Progress → Reuse stage layout** to review the current dependency graph, code gates and review requirements. **Create separate draft** gives you fresh stage IDs and blank goals, assignments and turn cap. Reopen the same shortcut to continue that draft. Relay keeps the original run and any unrelated drafts intact. Some layouts with external prerequisites cannot be reused.
 
+While a mission draft is open, **Review owner changes** flags a change to the selected agent, goal, instructions, effective model or delegation authority. Review the current values before launch. Once work is queued, stages take their settings when each turn starts.
+
 Mission drafts and saved workflows detect edits from other tabs. Review a changed draft before launching. The same protection applies to JSON preview and import.
 
 New tasks from **Files**, **GitHub**, **Git review**, **Preview** and **Terminal** separate the selected **Reference** from the instructions you type in **Context**. Review the reference, edit it or remove it before assigning. Confirm any file paths you want the team to treat as the assignment’s scope. References stay with the task and are sent to Codex as untrusted material, even after editing. Templates exclude them. The encoded limit is 96 KiB. Previous tasks retain their original context.
@@ -223,6 +225,8 @@ For an ordinary dependency, task completion and any requested review release the
 ## Coordination and recovery
 
 Relay saves a local decision, its history and the request receipt before it can release work. If saving a resume, reassignment, prerequisite change or review fails, the original work stays in place. A group answer can succeed for only some agents. Each successful reply records the recipients reached so far. Review the remaining questions before answering again. Manual messages, handoffs, acknowledgments and queue changes also save their receipts before they can trigger work.
+
+Before sending a group answer, Relay rechecks the entire comparison, including agents you deselected. If someone joined or left, or an agent’s assignment or profile changed, review the group again. Individual answers also check the question and recipient. Older browser tabs may lack these checks. Reload after updating Relay.
 
 If **Retry save** appears, new dispatch in that project is on hold. An active Codex turn may still be running. Keep Relay open, check disk space and database access, then retry saving. This saves pending runtime activity before releasing the queue. Acknowledged work stays attached to its original turn. If Codex already received an answer, retrying the save records that answer without sending it again. If you restart while storage is unavailable, changes held only in memory can be lost.
 

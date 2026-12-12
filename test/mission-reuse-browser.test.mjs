@@ -200,6 +200,10 @@ test('reuse a prior issue layout separately, resume it and launch only the newly
   assert.equal(await field('goal').inputValue(), 'New release')
   assert.deepEqual(await drafts(), saved)
   assert.deepEqual(actions, [])
+  const expectedOwners = relay
+    .snapshot()
+    .projects[0].workers.filter((w) => w.id === 'builder' || w.id === 'tester')
+    .map((w) => ({ id: w.id, version: w.missionVersion }))
   await launch.click()
   await page.getByText('0 of 2 complete', { exact: true }).waitFor()
   assert.equal(actions.length, 1)
@@ -225,6 +229,7 @@ test('reuse a prior issue layout separately, resume it and launch only the newly
     project: p.id,
     missionId: copy.missionId,
     goal: 'New release',
+    expectedOwners,
     steps: [
       stage(verify.id, 'Test the release', 'tester', false, [build.id]),
       stage(build.id, 'Build the release', 'builder', true),

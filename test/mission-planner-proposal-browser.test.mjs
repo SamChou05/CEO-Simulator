@@ -365,6 +365,43 @@ test('mission planner proposal copies, explicit launch and recovery', async (t) 
     },
   )
 
+  await t.test('promoting a proposed owner invalidates the open plan without losing its edits', async (t) => {
+    const { page, show, launch, goal, sent, stored } = await setup(t)
+    const p = project()
+    p.tasks[0].assignmentVersion = 'original'
+    for (const w of p.workers) w.missionVersion = w.id
+    await show(p)
+    await goal.fill('Build accessible form')
+    const draft = JSON.parse(await stored(copyKey(p.id, source)))
+    await launch.focus()
+    await page.keyboard.down('Space')
+    p.workers[0].lead = false
+    p.workers[1].lead = true
+    p.workers[1].missionVersion = 'new-lead'
+    await show(p)
+    await page.keyboard.up('Space')
+    const button = (name) => page.getByRole('button', { name, exact: true })
+    await button('Review owner changes').click()
+    await page
+      .getByRole('region', { name: 'Changed owner settings' })
+      .getByText(/Team lead/)
+      .waitFor()
+    await button('Use current settings').click()
+    assert.deepEqual(await sent(), [])
+    await launch.click()
+    const [{ data }] = await sent()
+    assert.deepEqual(data, {
+      ...draft,
+      proposal: source,
+      expectedAssignmentVersion: 'original',
+      expectedOwners: [
+        { id: 'Bo', version: 'new-lead' },
+        { id: 'Cy', version: 'Cy' },
+      ],
+    })
+    assert.equal(await stored('relay:missions:draft:forms'), normal)
+  })
+
   await t.test('a launch in another tab routes the original editor to that exact run', async (t) => {
     const first = await setup(t)
     const p = project()

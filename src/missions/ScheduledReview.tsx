@@ -277,6 +277,7 @@ export function ScheduledReview({ p, panel, open, close, act, foreground, childr
                           <div className="ms-muted">
                             {[
                               w.name,
+                              w.lead && 'Team lead',
                               settings?.model,
                               settings?.effort,
                               w.cwd || p.cwd,

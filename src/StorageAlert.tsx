@@ -72,7 +72,7 @@ export function StorageAlert({ projects, actionFor }: Props) {
             Database save failed · {affected.length} {affected.length === 1 ? 'project' : 'projects'}
           </strong>
           <p>
-            Some turn updates are only in memory. New turns are on hold for the listed{' '}
+            Some Codex updates are only in memory. New turns are on hold for the listed{' '}
             {affected.length === 1 ? 'project' : 'projects'}. Active turns may continue.{' '}
             <strong>Do not restart Relay until saved.</strong>
           </p>

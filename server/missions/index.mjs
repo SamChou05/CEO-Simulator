@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { checkAssignmentVersion } from '../assignment-version.mjs'
 import { reviewMissionSource, validateMissionSource } from '../github/mission-source.mjs'
 import { checkReview } from '../project-notes.mjs'
+import { checkMissionOwners } from './authority.mjs'
 import { actionFields, fields, readScheduleReview, settleSchedule, uuid } from './schedule-review.mjs'
 
 function check(ok, message) {
@@ -255,6 +256,7 @@ function launch(p, a, coordinator, scheduled) {
     checkAssignmentVersion(pending.task, a)
     checkReview(p, pending.task)
   }
+  if (!scheduled) checkMissionOwners(p, steps, a.expectedOwners, coordinator)
   const mission = {
     id,
     goal,

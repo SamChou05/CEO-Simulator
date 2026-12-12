@@ -5,6 +5,7 @@ import { useMissionDraft } from './useMissionDraft'
 import { GitHubDraft, githubDraftKey } from './GitHubDraft'
 import { GitHubSource, useGitHubSource } from './GitHubSource'
 import { Flow, ViewPicker, type View } from './Flow'
+import { useMissionOwners } from './OwnerReview'
 import LaunchPreview from './LaunchPreview'
 import Progress from './Progress'
 import ReuseLayout, { layoutKey, standalonePlan } from './ReuseLayout'
@@ -108,6 +109,7 @@ function Planner({
   const root = useRef<HTMLDivElement>(null)
   const { steps } = plan
   const current = steps.find((s) => s.id === selection) || steps[0]
+  const owners = useMissionOwners(p, steps)
   const invalid = problem(plan, p.workers)
   const stages = steps.map((s) => ({ ...s, owner: p.workers.find((w) => w.id === s.worker && !w.archived) }))
   const full = steps.length >= stageLimit
@@ -211,6 +213,8 @@ function Planner({
     const { missionId, goal, steps, turnLimit } = plan
     if (
       invalid ||
+      owners.missing ||
+      owners.changed.length ||
       unavailable ||
       githubSource.blocked ||
       (panel.proposal && !proposal) ||
@@ -236,6 +240,7 @@ function Planner({
         steps,
         ...(turnLimit && { turnLimit }),
         ...githubSource.fields,
+        ...(owners.expectedOwners && { expectedOwners: owners.expectedOwners }),
         ...(proposal && { proposal: { task: proposal.task.id, id: proposal.original.id } }),
         ...(proposal?.task.assignmentVersion && {
           expectedAssignmentVersion: proposal.task.assignmentVersion,
@@ -399,6 +404,19 @@ function Planner({
         open={open}
         edit={edit}
         busy={busy}
+        ownerChanges={
+          !busy && !changedElsewhere && !owners.missing && owners.changed.length
+            ? {
+                changed: owners.changed,
+                stamp: JSON.stringify([plan.missionId, owners.expectedOwners]),
+                accept: () => {
+                  if (!draft.current()) return
+                  owners.accept()
+                  setError('')
+                },
+              }
+            : undefined
+        }
         launchButton={
           changedElsewhere && !busy ? (
             <button className="btn" key="review" onClick={reviewChanges}>
@@ -408,7 +426,7 @@ function Planner({
             <button
               className="btn primary"
               key="launch"
-              disabled={!!invalid || githubSource.blocked || busy || submitted}
+              disabled={!!invalid || owners.missing || githubSource.blocked || busy || submitted}
               onClick={launch}
             >
               <Play size={15} /> {busy ? 'Launching…' : scheduled ? 'Review launch' : 'Launch mission'}
@@ -431,6 +449,11 @@ function Planner({
               {error}
             </p>
           )
+        )}
+        {owners.missing && !invalid && (
+          <p className="ms-danger" role="alert">
+            Refresh to check the current owners before launching.
+          </p>
         )}
         {invalid && (
           <button className="ms-link" onClick={focusProblem}>

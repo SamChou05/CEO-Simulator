@@ -781,3 +781,37 @@ test('lead replacement checks the approved predecessor before and after a delaye
     [next],
   )
 })
+
+for (const together of [false, true]) {
+  test(
+    'a profile change after review cannot redirect ' +
+      (together ? 'a grouped answer' : 'an individual answer'),
+    async (t) => {
+      const { c, p, a, b, batch, action, client } = await sameQuestion(t)
+      const reviewed = () => c.snapshot().projects.find((row) => row.id === p.id).issues
+      const selected = () => batch.ids.map((id) => reviewed().find((row) => row.id === id))
+      const request = () => {
+        const questions = selected()
+        const item = questions.find((row) => row.worker === a.id)
+        return together
+          ? { ...batch, expectedAnswerVersions: questions.map((row) => row.answerVersion).sort() }
+          : { key: batch.key, id: item.id, answer: batch.answer, expectedAnswerVersion: item.answerVersion }
+      }
+      const type = together ? 'resolveGroup' : 'resolve'
+      const before = request()
+      await action('editWorker', { id: a.id, name: a.name, skin: a.skin, role: 'New owner', lead: true })
+      await assert.rejects(action(type, before), /changed/)
+      assert.equal(client.answers.length, 0)
+      assert.equal(p.notes.length, 0)
+      assert.ok(p.issues.every((i) => !i.closed))
+      const updated = request()
+      assert.notDeepEqual(before, updated)
+      // Routine chat activity from another worker should not invalidate approval.
+      client.event(b, 'item/completed', { item: { type: 'agentMessage', id: id(), text: 'Still reviewing' } })
+      await action(type, updated)
+      await action(type, updated)
+      assert.equal(client.answers.length, together ? 2 : 1)
+      assert.equal(p.notes.length, 1)
+    },
+  )
+}

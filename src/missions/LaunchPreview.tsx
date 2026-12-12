@@ -1,7 +1,8 @@
-import { useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ChevronDown, ChevronUp, Gauge, TriangleAlert } from 'lucide-react'
 import type { DetailProps } from '../types'
 import type { Plan, Step } from './plan'
+import { OwnerReview, OwnerSettings, type OwnerChanges } from './OwnerReview'
 import { StageForecast } from './StageForecast'
 import { capacityPreview } from './capacityPreview.mjs'
 import { scopePreview } from './scopePreview.mjs'
@@ -14,6 +15,7 @@ type Props = Pick<DetailProps, 'p' | 'snapshot' | 'open'> & {
   proposal?: DetailProps['panel']['proposal']
   edit: (id: string, field: string) => void
   busy: boolean
+  ownerChanges?: OwnerChanges
   launchButton: ReactNode
   children: ReactNode
 }
@@ -36,7 +38,13 @@ function slots({ free, limit }: Capacity) {
   return free + ' of ' + limit + (limit === 1 ? ' slot free' : ' slots free')
 }
 
-function Owners({ info, jump, open }: { info: Capacity; jump: Jump; open: Props['open'] }) {
+function Owners({
+  p,
+  snapshot,
+  info,
+  jump,
+  open,
+}: Pick<Props, 'p' | 'snapshot' | 'open'> & { info: Capacity; jump: Jump }) {
   return (
     <div>
       <h3>Owners</h3>
@@ -50,6 +58,7 @@ function Owners({ info, jump, open }: { info: Capacity; jump: Jump; open: Props[
           <button className="ms-link" onClick={() => open({ kind: 'thread', id: worker.id })}>
             {worker.queuePaused ? 'Open ' + worker.name + ' to resume' : worker.name}
           </button>
+          {worker.lead && ' · Team lead'}
           {busy && ' · Busy'}
           {worker.run && slot === false && ' · No slot held now'}
           {!!queued && ' · ' + queued + ' queued'}
@@ -72,6 +81,12 @@ function Owners({ info, jump, open }: { info: Capacity; jump: Jump; open: Props[
               </button>
             ))}
           </div>
+          {!p.demo && (
+            <details>
+              <summary>Owner settings</summary>
+              <OwnerSettings p={p} worker={worker} snapshot={snapshot} />
+            </details>
+          )}
           {issue && (
             <button className="ms-link ms-caution" onClick={() => open({ kind: 'issue', id: issue.id })}>
               {issue.title}
@@ -145,11 +160,20 @@ export default function LaunchPreview({
   edit,
   open,
   busy,
+  ownerChanges,
   launchButton,
   children,
 }: Props) {
   const [expanded, expand] = useState(false)
   const toggle = useRef<HTMLButtonElement>(null)
+  const [review, setReview] = useState<string>()
+  const reviewing = ownerChanges && ownerChanges.stamp === review
+  useLayoutEffect(() => {
+    if (review && !reviewing) {
+      setReview(undefined)
+      if (document.activeElement === document.body) toggle.current?.focus()
+    }
+  }, [review, reviewing])
   const id = useId()
   const info = useMemo(() => capacityPreview(p, steps, snapshot), [p, steps, snapshot])
   const scope = useMemo(() => scopePreview(p, steps), [p, steps])
@@ -182,7 +206,8 @@ export default function LaunchPreview({
       className="ms-footer ms-preflight"
       inert={busy}
       onKeyDown={(e) => {
-        if (e.key === 'Escape' && expanded) {
+        if (e.key === 'Escape' && (expanded || reviewing)) {
+          setReview(undefined)
           e.preventDefault()
           expand(false)
           toggle.current?.focus()
@@ -197,13 +222,17 @@ export default function LaunchPreview({
         aria-expanded={expanded}
         aria-controls={expanded ? id : undefined}
         aria-describedby={id + '-summary'}
-        onClick={() => expand(!expanded)}
+        onClick={() => {
+          setReview(undefined)
+          expand(!expanded)
+        }}
       >
         <Gauge size={15} /> Preview {expanded ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
       </button>
       <div id={id + '-summary'} className="ms-preview-summary ms-row ms-wrap">
         <strong>
           {steps.length === 1 ? '1 stage' : info.roots.length + ' independent'} · {slots(info)}
+          {!p.demo && info.owners.some(({ worker }) => worker.lead) && ' · Team lead assigned'}
         </strong>
         {!!warnings && (
           <span className="ms-row ms-caution">
@@ -212,6 +241,7 @@ export default function LaunchPreview({
           </span>
         )}
       </div>
+      {reviewing && <OwnerReview id={id} p={p} snapshot={snapshot} changes={ownerChanges} />}
       {expanded && (
         <section id={id} className="ms-preview-details" aria-label="Launch details" tabIndex={0}>
           <StageForecast
@@ -249,18 +279,37 @@ export default function LaunchPreview({
             {!p.demo && <p className="ms-muted">Codex may request approval. Quota is unknown here.</p>}
             <p className="ms-muted">Start times are unknown.</p>
           </div>
-          <Owners info={info} jump={jump} open={open} />
+          <Owners p={p} snapshot={snapshot} info={info} jump={jump} open={open} />
           <Scopes scope={scope} jump={jump} open={open} demo={p.demo} />
         </section>
       )}
       <div className="ms-preview-notice ms-muted">
+        {ownerChanges && (
+          <span role="alert" className="ms-caution">
+            Owner settings changed. Review before launch.
+          </span>
+        )}
         {children}
         <span>
           {p.paused && <strong className="ms-caution">Project paused. Tasks wait for resume. </strong>}
           {connection[info.connection]}
         </span>
       </div>
-      {launchButton}
+      {ownerChanges ? (
+        <button
+          className="btn"
+          aria-expanded={!!reviewing}
+          aria-controls={reviewing ? id : undefined}
+          onClick={() => {
+            expand(false)
+            setReview(reviewing ? undefined : ownerChanges.stamp)
+          }}
+        >
+          {reviewing ? 'Back to plan' : 'Review owner changes'}
+        </button>
+      ) : (
+        launchButton
+      )}
     </div>
   )
 }
