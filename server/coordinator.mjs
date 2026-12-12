@@ -7,6 +7,7 @@ import { QuestionTurns } from './question-turns.mjs'
 import { brief, briefReceipt, updateBrief } from './project-brief.mjs'
 import { checkResultUpdate, editFields, newTask } from './assignments.mjs'
 import { pauseQueue } from './queue-pause.mjs'
+import { sendUpdate } from './team-update.mjs'
 import { writeAssignment } from './assignment-write.mjs'
 import { moveQueued } from './queue-order.mjs'
 import { matchesDefaults } from './project-defaults.mjs'
@@ -2189,17 +2190,28 @@ export class Coordinator {
       throw new Error('This request key already belongs to a queue action.')
     const sync = a.type === 'sync'
     const op = 'action:' + key
-    if (a.type === 'withdrawMessage' || isScheduleAction(a.type) || isBudgetAction(a.type)) {
+    if (
+      a.type === 'sendUpdate' ||
+      a.type === 'withdrawMessage' ||
+      isScheduleAction(a.type) ||
+      isBudgetAction(a.type)
+    ) {
       check(!this.inflight.has(JSON.stringify([p.id, key])), 'Another action is using this request key.')
+      if (a.type === 'sendUpdate') return sendUpdate(this, p, a, op)
       if (a.type === 'withdrawMessage') return withdrawMessage(this, p, a, op)
       if (isBudgetAction(a.type)) return commitBudget(p, a, this, op)
       return scheduleAction(p, a, this, op)
     }
     if (!sync && p.calls[op]) {
+      check(!p.calls[op].updateRequest, 'This request key already belongs to a team update.')
       check(!p.calls[op].scheduleRequest, 'This request key already belongs to a scheduled review.')
       check(!p.calls[op].usageRequest, 'This request key already belongs to a budget action.')
       return p.calls[op].result
     }
+    // Single sends and question replies use their request key as a message
+    // ID. An update copy has a separate ID and cannot confirm either send.
+    if (a.type === 'message' || a.type === 'ack')
+      check(!p.messages.some((m) => m.id === key && m.updateId), 'Use a new request key for this message.')
     // Sync writes chat history but must never consume a mutation key. Only
     // coalesce concurrent refreshes for the same project, worker and request.
     const flight = JSON.stringify(sync ? [p.id, 'sync', a.id, key] : [p.id, key])

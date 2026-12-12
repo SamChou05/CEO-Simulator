@@ -1,0 +1,60 @@
+.rd .rd-team-toggle {
+  align-self: flex-start;
+  margin-top: -6px;
+}
+.rd .rd-team .rd-team-note {
+  align-items: flex-start;
+  color: var(--rd-muted);
+  font-size: 12px;
+}
+.rd .rd-team-note:focus-visible {
+  outline: 2px solid var(--rd-accent);
+  outline-offset: 4px;
+  border-radius: 4px;
+}
+.rd .rd-team-note svg {
+  margin-top: 1px;
+  color: var(--rd-accent);
+}
+.rd .rd-team .rd-fill > :is(strong, span, small) {
+  display: block;
+  line-height: 1.4;
+}
+.rd .rd-team .rd-fill > strong {
+  font-weight: 580;
+}
+.rd .rd-team small {
+  font-size: 11px;
+  font-weight: 430;
+  color: var(--rd-muted);
+}
+.rd .rd-team .rd-choices {
+  max-height: min(27dvh, 215px);
+}
+.rd .rd-team .rd-choices > * {
+  flex-shrink: 0;
+}
+.rd .rd-team-person {
+  padding: 8px;
+  border-radius: 6px;
+}
+.rd button.rd-team-person:hover {
+  background: var(--hover);
+}
+.rd .rd-team-person[aria-current] {
+  background: var(--tint);
+}
+@media (max-width: 380px) {
+  .rd .rd-team .rd-foot {
+    gap: 3px;
+    justify-content: space-between;
+  }
+  .rd .rd-team .rd-foot button {
+    font-size: 12px;
+    padding-inline: 7px;
+  }
+  .rd .rd-team .rd-foot .rd-fill,
+  .rd .rd-team .rd-foot svg {
+    display: none;
+  }
+}

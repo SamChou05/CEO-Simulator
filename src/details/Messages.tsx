@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { Activity, useLayoutEffect, useRef, useState } from 'react'
 import {
   questionSource,
   sameQuestionSource,
@@ -17,6 +17,7 @@ import {
   Reply,
   Send,
   UserRoundPlus,
+  UsersRound,
 } from 'lucide-react'
 import { OpenWorker, ThreadList } from './AgentRows'
 import { RecoveryOption } from './RecoveryOption'
@@ -33,6 +34,7 @@ import { usePanel } from './context'
 import { submit, value, Rich, Head, Footer, Block } from './Panel'
 import { date, time, kinds } from './format'
 import { TaskRow } from './TaskRows'
+import { TeamUpdate, TeamReceipts } from './TeamUpdate'
 
 function sourceLabel(p: Project, source: QuestionSource) {
   if (!source.task) return 'No linked task'
@@ -56,6 +58,11 @@ export function ComposeMessage() {
   const [deferred, setDeferred] = useState(false)
   const [remaining, setRemaining] = useState('')
   const intent = useIntentKey()
+  const [team, setTeam] = useState<boolean>()
+  const toggle = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => {
+    if (team === false) toggle.current?.focus()
+  }, [team])
   const handoff = kind === 'handoff',
     question = kind === 'question'
   const sender = p.workers.find((w) => w.id === from)
@@ -67,7 +74,7 @@ export function ComposeMessage() {
   const title = current && sourceLabel(p, current)
   const disabled = !to || missingSender || missingRecipient || changed || (!!current && !title)
   function save(fields: FormData) {
-    if (disabled || busy) return
+    if (disabled || busy || team) return
     const data = {
       from: from || undefined,
       to,
@@ -84,7 +91,7 @@ export function ComposeMessage() {
       open({ kind: 'message', id })
     })
   }
-  return (
+  const single = (
     <>
       <Head icon={<Send size={17} />} title={'New ' + kind} detail={p.name} />
       <form onSubmit={submit(save)} className="rd-form">
@@ -129,6 +136,17 @@ export function ComposeMessage() {
               </select>
             </label>
           </div>
+          {!from && kind === 'message' && !p.demo && people.length >= 2 && (
+            <button
+              ref={toggle}
+              type="button"
+              className="rd-link rd-team-toggle"
+              disabled={busy}
+              onClick={() => setTeam(true)}
+            >
+              <UsersRound size={15} /> Share team update <ChevronRight size={13} />
+            </button>
+          )}
           {(missingSender || missingRecipient) && (
             <div className="rd-box rd-callout" role="alert">
               {missingSender ? 'Choose an available sender.' : 'Choose an available recipient.'}
@@ -217,6 +235,18 @@ export function ComposeMessage() {
       </form>
     </>
   )
+  // Preserve the uncontrolled single-message draft and mount the team picker
+  // only when requested. Neither editor can submit the other editor’s fields.
+  return (
+    <>
+      <Activity mode={team ? 'hidden' : 'visible'}>{single}</Activity>
+      {team !== undefined && (
+        <Activity mode={team ? 'visible' : 'hidden'}>
+          <TeamUpdate active={team} back={() => setTeam(false)} />
+        </Activity>
+      )}
+    </>
+  )
 }
 
 export function MessageDetail({ m }: { m: Message }) {
@@ -231,6 +261,16 @@ export function MessageDetail({ m }: { m: Message }) {
         title="Message unavailable"
         detail="This message ID is ambiguous."
       />
+    )
+  if (m.updateId && p.workers.filter((w) => w.id === m.to).length !== 1)
+    return (
+      <>
+        <Head icon={<UsersRound size={18} />} title="Team update" detail={date(m.at)} />
+        <div className="rd-body">
+          <p className="rd-muted">This recipient is unavailable or ambiguous.</p>
+          <TeamReceipts current={m} />
+        </div>
+      </>
     )
   const { origin, request } = links
   const original = m.replyTo && links.question
@@ -318,6 +358,7 @@ export function MessageDetail({ m }: { m: Message }) {
           busy={busy}
           dismiss={() => run('dismissDeferred', { id: m.id })}
         />
+        {m.updateId && <TeamReceipts current={m} />}
         <DeliveryReviews message={m} />
         {withdrawn ? null : m.dismissed ? (
           <div className="rd-muted">

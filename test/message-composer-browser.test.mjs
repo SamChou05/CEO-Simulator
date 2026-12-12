@@ -48,7 +48,7 @@ async function fixture(t, browser, output, viewport) {
     if (path === '/relay.svg') return route.fulfill({ status: 204 })
     if (path === '/api/state') return route.fulfill({ json: relay.snapshot() })
     const action = path === '/api/action' && request.postDataJSON()
-    if (action.type !== 'message') {
+    if (!['message', 'sendUpdate', 'dismissDeferred'].includes(action.type)) {
       errors.push(action || path)
       return route.abort()
     }
@@ -198,6 +198,52 @@ test('message drafts, receipts and retries stay with the intended assignment', a
     await button('Hand off result').waitFor()
     assert.equal(actions.length, 3)
   })
+
+  await t.test(
+    'team update retry returns the exact original receipts; dismissal applies only to one agent',
+    async (t) => {
+      const { page, dialog, button, field, catalog, search, actions, network } = await fixture(
+        t,
+        browser,
+        output,
+        { width: 1230, height: 780 },
+      )
+      await page.locator('nav').getByRole('button', { name: 'Messages', exact: true }).click()
+      await page.getByTitle('New message', { exact: true }).click()
+      await dialog.getByRole('button', { name: /Catalog/ }).click()
+      await field('Message').fill('Only for Ari')
+      await button('Share team update').click()
+      await dialog.getByRole('checkbox', { name: /Bea/ }).check()
+      await dialog.getByRole('checkbox', { name: /Ari/ }).check()
+      await field('Update').fill('Shared artifact ready')
+      await button('Review update').click()
+      assert.equal(actions.length, 0)
+      network.lose = true
+      await button('Queue update').click()
+      await page.getByText('Failed to fetch', { exact: true }).waitFor()
+      assert.equal(catalog.messages.length, 2)
+      assert.equal(await field('Update').inputValue(), 'Shared artifact ready')
+      await button('Review update').click()
+      await button('Queue update').click()
+      await button('Dismiss delivery').waitFor()
+      assert.deepEqual(actions[0], actions[1])
+      assert.equal(catalog.messages.length, 2)
+      assert.equal(catalog.messages[0].to, 'Bea')
+      assert.ok(catalog.messages.every((m) => m.defer && m.state === 'sent' && !m.attempt && m.createdByUser))
+      assert.ok(catalog.messages[0].updateId)
+      assert.equal(catalog.messages[0].updateId, catalog.messages[1].updateId)
+      assert.equal(await button('Back').count(), 0)
+      const receipts = dialog.getByRole('region', { name: 'Team update receipts' })
+      await receipts.getByRole('button', { name: /Ari/ }).click()
+      await button('Dismiss delivery').click()
+      await button('Confirm dismissal').click()
+      await page.getByText('This delivery was dismissed.').waitFor()
+      assert.ok(catalog.messages[1].dismissed)
+      assert.ok(!catalog.messages[0].dismissed)
+      assert.equal(search.messages.length, 0)
+      assert.equal(actions.length, 3)
+    },
+  )
 
   await t.test(
     'a late response cannot reopen a dismissed composer over another project on a phone',

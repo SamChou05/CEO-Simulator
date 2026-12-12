@@ -227,6 +227,8 @@ For a message or handoff still waiting for its first dispatch, open the receipt 
 
 Under **Attention → Threads → Project progress**, snooze routine results and findings in **Catch up** for 15 minutes to 24 hours. This timer runs in your browser and does not pause work. Decisions, risks and new messages stay visible.
 
+In a repository with two or more agents, open **New message**, set **From** to **You** and choose **Share team update**. Select 2–50 recipients, write one update and review the names and roles before sending. Relay queues all copies together or leaves every queue unchanged. No agent wakes up for the update. Open any copy to see who received or acted on it. Dismissing one pending copy leaves the others in place.
+
 For routine findings, choose **Deliver with next assignment** on a message or handoff. The recipient gets it as reference material when an assignment starts or resumes. Waiting items consume no turn, and you can dismiss them from the message. Each agent can have eight such items totaling 16 KiB. Questions and replies use immediate delivery. An idle agent can stay idle indefinitely. Review or dismiss pending messages before archiving.
 
 For a top-level assignment on the project lead, expand **Automatic delegation**. **Project rules** keeps the current team and worker limits. **Existing agents only** prevents the lead from creating new workers for this task. **Off** blocks automatic delegation through Relay. The separate **Ask** checkbox adds a direction to the prompt. Clearing that checkbox alone still allows the lead to delegate under the selected rules.
