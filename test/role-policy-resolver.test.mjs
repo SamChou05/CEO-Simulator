@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { Coordinator } from '../server/coordinator.mjs'
+import { projectDefaults } from '../server/project-defaults.mjs'
 import { makeProject, Store } from '../server/store.mjs'
 import { addWorker } from '../server/thread-lifecycle.mjs'
 import { resolveTurnPlan, resolveTurnSettings } from '../server/turn-settings.mjs'
@@ -106,6 +107,10 @@ test('resolution stays on the selected account and model, including shared model
     { accountId: studio.id },
   )
   expectSettings(policy, delegate, snapshot, { model: 'Beta', effort: 'high' })
+  const managed = { ...policy, leadModel: 'Beta', workerModel: 'Alpha' }
+  expectSettings(managed, delegate, snapshot, { model: 'Alpha', effort: 'high' })
+  expectSettings(managed, { ...delegate, lead: true }, snapshot, { model: 'Beta', effort: 'ultra' })
+  expectSettings({ ...managed, effortPolicy: 'off' }, delegate, snapshot, { model: 'Beta', effort: 'high' })
   assert.equal(delegate.accountId, studio.id)
   for (const lead of [false, true]) {
     const selected = { ...worker, lead }
@@ -213,4 +218,23 @@ test('thread imports and portable presets keep their saved override without exce
     expectSettings(p, worker, coordinator.modelCatalog(), { model: 'Alpha', effort: 'medium' })
     assert.equal(worker.effort, 'xhigh')
   }
+  client.models = [...client.models, model(['low', 'high'], 'low', 'Beta')]
+  await coordinator.action({
+    type: 'limits',
+    project: p.id,
+    key: 'models',
+    expectedDefaults: projectDefaults(p),
+    workerLimit: 0,
+    workerModel: 'Beta',
+  })
+  expectSettings(p, p.workers[0], coordinator.modelCatalog(), { model: 'Alpha', effort: 'medium' })
+  expectSettings(p, p.workers[1], coordinator.modelCatalog(), { model: 'Beta', effort: 'high' })
+  const inherited = { ...member, name: 'Mo', model: '', effort: 'high' }
+  await addWorker(coordinator, p, { type: 'worker', key: 'inherited', ...workerPayload(inherited, p) })
+  assert.equal(p.workers[2].model, '')
+  expectSettings(p, p.workers[2], coordinator.modelCatalog(), { model: 'Beta', effort: 'high' })
+  assert.throws(
+    () => newWorker(p, { name: 'Lee 2', role: 'Docs', effort: 'medium' }, coordinator.modelCatalog()),
+    /supported reasoning effort/,
+  )
 })

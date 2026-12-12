@@ -36,8 +36,8 @@ function fixture(t) {
     { id: 'default', name: 'Default', client: a },
     { id: 'work', name: 'Work', client: b },
   ])
-  function open(connection) {
-    const c = new Coordinator(store, connection, undefined, {
+  function open(connection, changed) {
+    const c = new Coordinator(store, connection, changed, {
       observeCheckout: () => ({ dirty: false, branch: 'main' }),
     })
     return {
@@ -48,6 +48,25 @@ function fixture(t) {
   }
   return { a, b, pool, open, ...open(pool) }
 }
+
+test('a failed refresh publishes the withdrawn catalogs to every workspace view', async (t) => {
+  const { a, b, pool, open } = fixture(t)
+  const seen = []
+  const { c, act } = open(pool, () => seen.push(c.snapshot().accounts))
+  const pending = Promise.withResolvers()
+  a.refreshAccount = b.refreshAccount = () => pending.promise
+  const reconnect = act('reconnect')
+  const unavailable = (accounts) =>
+    accounts.every((item) => item.online && !item.signedIn && !item.models.length)
+  assert.ok(unavailable(c.snapshot().accounts))
+  pending.reject(new Error('Identity check failed'))
+  await assert.rejects(reconnect, /Identity check failed/)
+  assert.equal(seen.length, 1)
+  assert.ok(unavailable(seen[0]))
+  a.refreshAccount = b.refreshAccount = async () => {}
+  await act('reconnect')
+  assert.ok(seen.at(-1).every((item) => item.signedIn && item.models.length === 1))
+})
 
 test('quota actions target only the requested account, even when no pool is configured', async (t) => {
   const { a, b, act, open, p } = fixture(t)

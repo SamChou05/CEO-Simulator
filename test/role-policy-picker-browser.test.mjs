@@ -50,6 +50,8 @@ test('Studio role preview and collapsed agent settings show the effective effort
         model: 'alpha',
         effort: 'high',
         effortPolicy: 'medium',
+        leadModel: 'beta',
+        workerModel: 'worker-only',
         workers: [],
         tasks: [],
         issues: [],
@@ -63,7 +65,10 @@ test('Studio role preview and collapsed agent settings show the effective effort
         id: 'studio',
         name: 'Studio',
         defaultModel: 'beta',
-        models: [{ id: 'beta', efforts, defaultEffort: 'ultra' }],
+        models: [
+          { id: 'beta', efforts, defaultEffort: 'ultra' },
+          { id: 'worker-only', efforts: ['high'], defaultEffort: 'high' },
+        ],
       }
       const snapshot = { ...primary, accounts: [primary, studio], projects: [p] }
       await page.evaluate((args) => window.show(args), [p, { kind: 'worker', tab: p.id }, snapshot])
@@ -86,6 +91,16 @@ test('Studio role preview and collapsed agent settings show the effective effort
       )
       assert.equal(await page.getByLabel('Model', { exact: true }).inputValue(), member.model)
       assert.equal(await page.getByLabel('Reasoning effort', { exact: true }).inputValue(), member.effort)
+      await options.locator('summary').press('Enter')
+      const model = page.getByLabel('Model', { exact: true })
+      await model.selectOption('')
+      assert.equal(await model.locator('option:checked').innerText(), 'Role default · worker-only')
+      const policyStatus = page.getByRole('status').filter({ hasText: 'Project policy' })
+      assert.match(await policyStatus.innerText(), /Worker · high reasoning/)
+      await page.getByRole('checkbox', { name: 'Team lead' }).check()
+      assert.equal(await model.locator('option:checked').innerText(), 'Role default · beta')
+      assert.match(await policyStatus.innerText(), /Lead · ultra reasoning/)
+      assert.equal(await account.inputValue(), studio.id)
       assert.deepEqual(await page.evaluate(() => window.events), [])
     })
   }

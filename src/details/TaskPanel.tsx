@@ -161,13 +161,19 @@ export function TaskPanel() {
   if (!t) return <Missing />
 
   const gate = workGate(p, t)
+  // A peer can be holding this assignment's question. Only suppress the
+  // link when the owner shown here has the actual policy alert.
+  const policyGate = gate?.direct && gate.issue.kind === 'effort' && gate.issue.worker === t.worker
   const shared = !gate?.direct && delegatedWait(p, t)
   // These requests have dedicated controls below. Avoid linking back to
   // this same task or repeating an issue shown in the delegation section.
   const inline =
     gate &&
     (gate.direct
-      ? gate.issue.kind === 'check' || gate.issue.kind === 'decision change' || !!gate.issue.proposalId
+      ? policyGate ||
+        gate.issue.kind === 'check' ||
+        gate.issue.kind === 'decision change' ||
+        !!gate.issue.proposalId
       : p.tasks.some((child) => child.parent === t.id && child.id === gate.issue.task))
   const action = !shared && gate && !inline && gateAction(p, gate)
   const checking = t.checkRuns?.at(-1)?.status === 'running'
@@ -292,7 +298,7 @@ export function TaskPanel() {
             <ChevronRight size={14} />
           </button>
         )}
-        {t.status === 'queued' && !gate && !shared && (
+        {t.status === 'queued' && (!gate || policyGate) && !shared && (
           <div className="rd-inline rd-wrap rd-box">
             <Clock3 size={15} />
             <span className="rd-fill">

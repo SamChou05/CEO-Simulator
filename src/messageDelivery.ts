@@ -1,4 +1,16 @@
-import type { Message } from './types'
+import type { Issue, Message } from './types'
+
+export function effortHoldsDelivery(issue: Issue, m: Message) {
+  return (
+    issue.kind === 'effort' &&
+    !issue.closed &&
+    issue.worker === m.to &&
+    issue.message === m.id &&
+    m.state === 'sent' &&
+    !m.failed &&
+    !m.dismissed
+  )
+}
 
 // Resume resets the state to sent. A confirmed timestamp still belongs to
 // the earlier delivery until the recipient confirms this attempt.

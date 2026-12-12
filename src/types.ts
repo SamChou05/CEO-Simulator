@@ -304,6 +304,8 @@ export type Project = {
   queueRevision?: number
   workerLimit?: number
   effortPolicy?: 'off' | 'medium' | 'high'
+  leadModel?: string
+  workerModel?: string
   model?: string
   effort?: string
   isolated?: boolean

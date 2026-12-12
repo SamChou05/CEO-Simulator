@@ -84,10 +84,13 @@ test('role effort previews follow the draft and account, reject stale edits and 
   const show = (key = 'live') => page.evaluate((data) => window.show(data), { p, s, key })
   const actions = () => page.evaluate(() => window.actions)
   const policy = page.getByLabel('Role effort policy')
+  const leadModel = page.getByLabel('Lead model', { exact: true })
+  const workerModel = page.getByLabel('Worker model', { exact: true })
   const rows = page.getByRole('list', { name: 'Next turn settings' }).getByRole('listitem')
   const save = page.getByRole('button', { name: 'Save settings' })
   await show()
   assert.equal(await policy.inputValue(), 'off')
+  assert.equal(await leadModel.count(), 0)
   assert.equal(await rows.count(), 0)
   await policy.selectOption('medium')
   assert.equal(await rows.count(), 4)
@@ -133,6 +136,51 @@ test('role effort previews follow the draft and account, reject stale edits and 
   await page.getByLabel('Team size limit').fill('8')
   await save.click()
   assert.ok(!('effortPolicy' in (await actions())[2]))
+
+  // Use only the secondary catalog for one role. The primary workers
+  // must wait or keep their own explicit model, never change account.
+  Object.assign(s, { online: true, models, accounts: [primary, second] })
+  second.name = 'Studio'
+  second.models = [model('Gamma', ['high'])]
+  p.workers[2].model = 'Alpha'
+  await show('models')
+  await leadModel.selectOption('Beta')
+  await workerModel.selectOption('Gamma')
+  assert.match(await rows.nth(0).innerText(), /Default · Beta\s+xhigh\s+Lead default/)
+  assert.match(await rows.nth(1).innerText(), /Default · Gamma\s+Would wait.*Worker default/s)
+  assert.match(await rows.nth(2).innerText(), /Default · Alpha\s+high\s+Agent override/)
+  assert.match(await rows.nth(3).innerText(), /Studio · Gamma\s+high\s+Worker default/)
+  assert.ok(await page.locator('.pref-content').evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+  s.accounts = [primary]
+  await show('models')
+  assert.ok(await save.isDisabled())
+  assert.equal(await workerModel.inputValue(), 'Gamma')
+  assert.match(await workerModel.locator('option:checked').innerText(), /unavailable/)
+  s.accounts = [primary, second]
+  await show('models')
+  await save.click()
+  const chosen = (await actions())[3]
+  assert.equal(chosen.leadModel, 'Beta')
+  assert.equal(chosen.workerModel, 'Gamma')
+  assert.deepEqual(chosen.expectedDefaults, projectDefaults(p))
+  Object.assign(p, { leadModel: 'Beta', workerModel: 'Gamma' })
+  await show('clear')
+  await workerModel.selectOption('')
+  assert.match(await rows.nth(1).innerText(), /Default · Alpha\s+medium\s+Account default/)
+  p.leadModel = 'Alpha'
+  await show('clear')
+  assert.ok(await save.isDisabled())
+  await page.getByRole('button', { name: 'Reload defaults' }).press('Enter')
+  assert.equal(await leadModel.inputValue(), 'Alpha')
+  assert.equal(await workerModel.inputValue(), 'Gamma')
+  Object.assign(s, { online: false, models: [], accounts: [] })
+  await show('clear')
+  await workerModel.selectOption('')
+  await save.click()
+  const cleared = (await actions())[4]
+  assert.equal(cleared.workerModel, '')
+  assert.ok(!('leadModel' in cleared))
+  assert.deepEqual(cleared.expectedDefaults, projectDefaults(p))
   p.demo = true
   await show('demo')
   assert.equal(await policy.count(), 0)

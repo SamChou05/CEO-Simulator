@@ -56,6 +56,7 @@ const kinds = new Map([
   ['dependency', 'Prerequisites'],
   ['check', 'Check'],
   ['budget', 'Turn limit'],
+  ['effort', 'Reasoning hold'],
   ['exchange', 'Exchange'],
   ['question', 'Question'],
   ['input', 'Input'],

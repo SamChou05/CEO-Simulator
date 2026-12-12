@@ -18,6 +18,7 @@ const gates = new Map(
     budget: 'Turn limit reached',
     exchange: 'Exchange paused',
     check: 'Project check needs review',
+    effort: 'Reasoning settings need review',
     'decision change': 'Decision changed',
     dependency: 'Prerequisite needs review',
   }),

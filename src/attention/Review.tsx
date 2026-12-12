@@ -55,6 +55,7 @@ const kinds: Record<string, string> = {
   dependency: 'Prerequisite',
   'decision change': 'Decision changed',
   exchange: 'Exchange paused',
+  effort: 'Reasoning hold',
   check: 'Check required',
   delivery: 'Delivery',
 }
@@ -154,7 +155,13 @@ function Assignments({
 function Request({ project, issue, jump }: { project: Project; issue: Issue; jump: Jump }) {
   const worker = by(project, issue.worker)
   const review = isPermission(issue)
-  const action = review ? 'Review request' : issue.kind === 'question' ? 'Answer question' : 'Open decision'
+  const action = review
+    ? 'Review request'
+    : issue.kind === 'question'
+      ? 'Answer question'
+      : issue.kind === 'effort'
+        ? 'Review settings'
+        : 'Open decision'
   return (
     <section className="ac-request">
       <div className="ac-line">

@@ -17,6 +17,7 @@ import { date } from './format'
 import { TaskRow, resumeTarget } from './TaskRows'
 import { dismissalNotice, recordedOutcome } from '../work/decisionRecord'
 import { DecisionImpact } from './DecisionImpact'
+import { EffortIssue } from './EffortIssue'
 import { Proposal } from './Proposal'
 import { ReviewReceipt } from './ReviewReceipt'
 import { PendingRevision } from './PendingRevision'
@@ -28,6 +29,8 @@ import { reviewContext, useReviewDraft } from './useReviewDraft'
 export function IssueDetail({ i }: { i: Issue }) {
   const { p } = usePanel()
   const scope = useMemo(() => inboxAnswerScope(p, i), [p, i])
+  // This hold is derived from the queue. It has no answer or resume action.
+  if (i.kind === 'effort') return <EffortIssue issue={i} />
   // A replacement request can reuse the same panel. Never carry structured
   // answers, review feedback or acknowledgments across that boundary.
   const key =

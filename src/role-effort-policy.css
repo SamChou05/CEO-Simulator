@@ -33,6 +33,7 @@
   display: block;
   line-height: 1.45;
 }
+.preferences .pref-effort-preview .pref-effort-source,
 .preferences .pref-effort-preview .pref-effort-hold {
   grid-column: 1 / -1;
   color: var(--secondary);

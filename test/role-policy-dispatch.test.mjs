@@ -256,3 +256,75 @@ test('a catalog change during checkout observation cannot submit an unsupported 
   assert.equal(f.main.turns.length, 1)
   assertTurn(f.main, f.saved().tasks[0].attempts[0], { model: 'shared', effort: 'xhigh' })
 })
+
+test('lead and worker models follow each account, preserve explicit overrides and stay project-local', async (t) => {
+  const f = fixture(
+    t,
+    [
+      worker('Lead', { lead: true, accountId: 'work' }),
+      worker('Builder', { effort: 'xhigh' }),
+      worker('Explicit', { model: 'shared', effort: 'high' }),
+      worker('Waiting', { accountId: 'work' }),
+    ],
+    [worker('Elsewhere')],
+  )
+  f.main.models.push(model(['medium', 'xhigh'], 'builder'))
+  const before = f.snapshot().workers
+  const request = {
+    key: id(),
+    workerLimit: 0,
+    expectedDefaults: projectDefaults(f.p),
+    leadModel: 'compact',
+    workerModel: 'builder',
+  }
+  await f.act('limits', request)
+  await f.act('limits', request)
+  const after = f.snapshot().workers
+  assert.notEqual(after[0].missionVersion, before[0].missionVersion)
+  assert.equal(after[2].missionVersion, before[2].missionVersion)
+  assert.equal(f.saved().workerModel, 'builder')
+  assert.equal(f.saved().leadModel, 'compact')
+  for (const w of f.p.workers) await f.assign(w.id)
+  await f.assign('Elsewhere', f.other)
+  const [lead, builder, explicit, waiting] = f.saved().tasks
+  assertTurn(f.work, lead.attempts[0], { model: 'compact', effort: 'xhigh' })
+  assertTurn(f.main, builder.attempts[0], { model: 'builder', effort: 'medium' })
+  assertTurn(f.main, explicit.attempts[0], { model: 'shared', effort: 'high' })
+  assertTurn(f.main, f.saved(f.other).tasks[0].attempts[0], { model: 'shared', effort: 'low' })
+  assert.equal(waiting.status, 'queued')
+  assert.match(after[3].effortHold, /role model/)
+  assert.equal(after[3].nextSettings.model, 'builder')
+  assert.equal(f.work.turns.length, 1)
+  assert.equal(f.main.turns.length, 3)
+  await f.act('limits', { workerLimit: 0, expectedDefaults: projectDefaults(f.p), workerModel: '' })
+  assertTurn(f.work, f.saved().tasks[3].attempts[0], { model: 'shared', effort: 'medium' })
+  const view = f.snapshot().workers
+  assert.deepEqual(view[1].run.settings, { model: 'builder', effort: 'medium' })
+  assert.deepEqual(view[1].nextSettings, { model: 'shared', effort: 'medium' })
+  assert.equal(view[0].nextSettings.model, 'compact')
+})
+
+test('losing the role model mid-dispatch holds work despite a valid project fallback', async (t) => {
+  const f = fixture(t, [worker('QA', { accountId: 'work' })])
+  await f.act('limits', { workerLimit: 0, expectedDefaults: projectDefaults(f.p), workerModel: 'compact' })
+  const checkout = Promise.withResolvers()
+  f.c.observeCheckout = () => checkout.promise
+  await f.assign('QA')
+  assert.ok(f.p.workers[0].run?.key)
+  f.work.models.pop()
+  checkout.resolve({ dirty: false, branch: 'main' })
+  await flush()
+  assert.deepEqual(f.snapshot().usage.roots, [])
+  assert.equal(f.saved().tasks[0].status, 'queued')
+  assert.match(f.snapshot().workers[0].effortHold, /role model/)
+  f.work.models.push(model(['xhigh', 'low'], 'compact'))
+  f.work.emit('ready')
+  await flush()
+  assert.match(f.snapshot().workers[0].effortHold, /Medium or High/)
+  assert.equal(f.work.turns.length + f.main.turns.length, 0)
+  f.work.models[1] = model(['high', 'xhigh'], 'compact')
+  f.work.emit('ready')
+  await flush()
+  assert.equal(f.work.turns.length, 1)
+  assertTurn(f.work, f.saved().tasks[0].attempts[0], { model: 'compact', effort: 'high' })
+})

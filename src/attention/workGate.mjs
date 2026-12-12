@@ -105,6 +105,7 @@ export function workGate(p, t, visit) {
 /** @type {Record<string, string>} */
 const labels = {
   budget: 'Review budget',
+  effort: 'View reasoning hold',
   question: 'Review question',
   review: 'Review result',
   exchange: 'Review exchange',
@@ -128,7 +129,7 @@ export function gateAction(p, { issue, task, direct }) {
         : { kind: 'issue', id }
   const hint = prerequisite
     ? 'Prerequisite · ' + prerequisite.title
-    : kind === 'budget' && issue.reason
+    : (kind === 'budget' || kind === 'effort') && issue.reason
       ? issue.reason
       : title
   const label = isPermission(issue) ? 'Review permission' : labels[kind] || 'Review request'

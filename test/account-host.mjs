@@ -9,6 +9,7 @@ import test from 'node:test'
 import { setTimeout as wait } from 'node:timers/promises'
 import { chromium } from 'playwright'
 import { withMoveNote } from '../server/move-note.mjs'
+import { projectDefaults } from '../server/project-defaults.mjs'
 import { isolated } from './helpers/codex-loopback.mjs'
 import { relayServer } from './helpers/relay-server.mjs'
 import { temporaryRepository } from './temporary-repository.mjs'
@@ -63,6 +64,63 @@ async function fixture(t, respond) {
   const current = async () => (await relay.state()).projects.find((p) => p.id === project)
   return { relay, url, cwd, accountId, boot, act, current, requests }
 }
+
+test(
+  'Inbox recovers a held assignment on the original profile once after restart',
+  { timeout: 35000 },
+  async (t) => {
+    // The loopback provider advertises no reasoning levels.
+    const { relay, url, accountId, boot, act, current, requests } = await fixture(t, () => 'Checked')
+    const worker = await act('worker', { name: 'Runner', role: 'Tester', accountId })
+    await act('limits', {
+      expectedDefaults: projectDefaults(await current()),
+      workerLimit: 0,
+      effortPolicy: 'medium',
+    })
+    const task = await act('task', { worker, title: 'Check documentation' })
+    const [hold] = (await current()).issues
+    assert.equal(hold.kind, 'effort')
+    assert.equal(hold.task, task)
+    await relay.stop()
+    await boot('Studio')
+    const restored = await current()
+    assert.equal(restored.issues.length, 1)
+    assert.equal(restored.issues[0].id, hold.id)
+    assert.equal(restored.tasks[0].status, 'queued')
+
+    const browser = await chromium.launch()
+    t.after(() => browser.close())
+    const page = await browser.newPage({ viewport: { width: 1300, height: 812 } })
+    const errors = []
+    page.on('pageerror', (e) => errors.push(e.message))
+    page.setDefaultTimeout(6000)
+    await page.goto(url)
+    await page
+      .locator('nav')
+      .getByRole('button', { name: /^(Repository inbox|Inbox)/ })
+      .click()
+    await page.locator('.decision-row').filter({ hasText: hold.title }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByText(hold.reason, { exact: true }).waitFor()
+    await dialog.getByText('Check documentation', { exact: true }).waitFor()
+    await dialog.getByRole('button', { name: 'Project settings', exact: true }).click()
+    const policy = page.getByLabel('Role effort policy')
+    assert.equal(await policy.inputValue(), 'medium')
+    assert.equal(requests.length, 0)
+    await policy.selectOption('off')
+    await page.getByRole('button', { name: 'Save settings', exact: true }).click()
+    const completed = await poll(async () => {
+      const p = await current()
+      if (p.tasks[0].status === 'completed') return p
+    })
+    assert.equal(completed.tasks[0].id, task)
+    assert.equal(completed.tasks[0].attempts.length, 1)
+    assert.equal(completed.tasks[0].attempts[0].accountId, accountId)
+    assert.deepEqual(completed.issues, [])
+    assert.equal(requests.length, 1)
+    assert.deepEqual(errors, [])
+  },
+)
 
 test(
   'a renamed profile retains its conversation after a full server restart',

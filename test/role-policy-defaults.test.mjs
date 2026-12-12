@@ -140,3 +140,41 @@ test('a policy-only change invalidates a reviewed first assignment', async (t) =
   assert.equal(p.tasks.length, 1)
   assert.equal(p.workers.length, 1)
 })
+
+test('role model reviews reject stale catalogs and edits, support offline clearing and preserve old defaults', async (t) => {
+  const { boot, limits, db } = fixture(t)
+  const c = boot()
+  const [p] = c.projects
+  const before = projectDefaults(p)
+  const update = (fields) => limits({ expectedDefaults: projectDefaults(p), ...fields })
+  const request = update({ effortPolicy: 'high', workerModel: 'Scout', leadModel: 'Base' })
+  Object.assign(c.client, { models: [{ id: 'Base' }, { id: 'Scout' }] })
+  await assert.rejects(c.action(request), /connected account/)
+  Object.assign(c.client, { online: true, signedIn: true })
+  await assert.rejects(c.action(update({ workerModel: 'Scout' })), /Enable/)
+  for (const leadModel of [false, null, {}, 1, 'missing', ' Scout']) {
+    await assert.rejects(c.action({ ...request, key: id(), leadModel }), /role model/)
+  }
+  assert.deepEqual(projectDefaults(p), before)
+  await c.action(request)
+  const active = projectDefaults(p)
+  assert.equal(active.workerModel, 'Scout')
+  assert.equal(active.leadModel, 'Base')
+  assert.deepEqual(projectDefaults(boot().projects[0]), active)
+  await assert.rejects(c.action(limits({ workerModel: '' })), /defaults changed/)
+  await assert.rejects(
+    c.action(limits({ expectedDefaults: { ...before, workerLimit: 3, effortPolicy: 'high' } })),
+    /defaults changed/,
+  )
+  Object.assign(c.client, { online: false, models: [] })
+  await c.action(update({ workerModel: '' }))
+  assert.equal(projectDefaults(p).workerModel, undefined)
+  await assert.rejects(c.action(limits({ expectedDefaults: active })), /defaults changed/)
+  await c.action(update({ effortPolicy: 'off' }))
+  await c.action(update({ effortPolicy: 'medium' }))
+  const [saved] = db.load()
+  assert.deepEqual(projectDefaults(saved), { ...before, workerLimit: 3, effortPolicy: 'medium' })
+  delete saved.calls['action:' + request.key].profileRoleModels
+  db.save(saved)
+  await assert.rejects(boot().action(request), /cannot confirm the role models/)
+})

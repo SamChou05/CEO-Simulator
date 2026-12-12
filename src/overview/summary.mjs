@@ -47,6 +47,7 @@ export function reviewActivity(projects, cutoff = 0) {
 /** @type {Record<string, string>} */
 const kinds = {
   budget: 'Turn limit',
+  effort: 'Reasoning hold',
   'decision change': 'Decision changed',
   review: 'Review',
   question: 'Question',

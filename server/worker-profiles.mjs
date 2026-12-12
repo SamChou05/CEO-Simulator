@@ -1,6 +1,7 @@
 import { accountId as storedAccount, belongsTo } from './accounts/routing.mjs'
 import { receivesDelegation } from './delegation-target.mjs'
 import { id } from './store.mjs'
+import { modelForAccount } from './turn-settings.mjs'
 import { check, required } from './validation.mjs'
 
 // A thread ID can route an RPC to a different connection. Never trust that
@@ -58,15 +59,12 @@ export function validateWorkerAccount(c, p, a) {
 
 // Resolve an inherited model for validation only. A blank saved model must
 // still follow future defaults. Preserve unchanged choices on older workers.
-function preferences(a, existing = {}, { models, defaultModel, accountId }, inheritedModel) {
+function preferences(a, existing = {}, catalog, project = {}) {
   const model = a.model ?? existing.model ?? ''
   const effort = a.effort ?? existing.effort ?? ''
   check(typeof model === 'string' && typeof effort === 'string', 'Model and effort must be text')
-  const inherited =
-    !accountId || accountId === 'default' || models?.some((x) => x.id === inheritedModel)
-      ? inheritedModel
-      : undefined
-  const selected = models?.find((x) => x.id === (model || inherited || defaultModel))
+  const effective = modelForAccount(project, { model, lead: !!a.lead, accountId: catalog.accountId }, catalog)
+  const selected = catalog.models?.find((x) => x.id === effective)
   check(!model || selected || existing.model === model, 'Choose a model from the current Codex account')
   check(
     !effort ||
@@ -138,7 +136,7 @@ export function workerFields(p, a, catalog, except) {
     lead: !!a.lead,
     // Older editors omit this field. Never overwrite a later opt-out on save.
     ...(a.receiveDelegation !== undefined && { receiveDelegation: a.receiveDelegation }),
-    ...preferences(a, except, catalog, p.model),
+    ...preferences(a, except, catalog, p),
     instructions: instructions.trim(),
   }
 }

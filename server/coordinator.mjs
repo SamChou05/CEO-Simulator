@@ -1490,11 +1490,16 @@ export class Coordinator {
         return result
       }
       case 'worker':
-        return addWorker(this, p, a)
+      case 'editWorker': {
+        const edit = a.type === 'editWorker'
+        const result = await (edit ? editWorker(this, p, a) : addWorker(this, p, a))
+        // A model override can release this agent. Assigning a new lead
+        // can also release the previous lead under the worker policy.
+        if ((edit || a.lead) && p.effortPolicy && p.effortPolicy !== 'off') this.pump(p)
+        return result
+      }
       case 'workerGoal':
         return saveGoal(this, p, a)
-      case 'editWorker':
-        return editWorker(this, p, a)
       case 'archive':
       case 'restore':
         return setArchived(this, p, a)
@@ -1659,7 +1664,10 @@ export class Coordinator {
   }
   async action(a) {
     const key = required(a.key, 'Request key')
-    check(a.type === 'limits' || !Object.hasOwn(a, 'effortPolicy'), 'Set role effort in project settings.')
+    check(
+      a.type === 'limits' || !['effortPolicy', 'leadModel', 'workerModel'].some((k) => Object.hasOwn(a, k)),
+      'Set role defaults in project settings.',
+    )
     check(
       a.type === 'reassign' || !Object.hasOwn(a, 'moveNote'),
       'Only a reviewed reassignment can include a continuation note.',
@@ -1708,10 +1716,14 @@ export class Coordinator {
       return p.id
     }
     if (a.type === 'reconnect') {
-      if (this.client.online) await this.client.refreshAccount()
-      else await this.client.connect()
-      this.pumpAll()
-      this.changed()
+      try {
+        if (this.client.online) await this.client.refreshAccount()
+        else await this.client.connect()
+        this.pumpAll()
+      } finally {
+        // Failed identity checks also withdraw a previously usable catalog.
+        this.changed()
+      }
       return
     }
     const p = check(

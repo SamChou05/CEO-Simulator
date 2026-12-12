@@ -243,7 +243,7 @@ export function recap(project, sinceTimestamp, { muted = false, quiet, seen } = 
       for (const id of issue.deliveries ?? []) claimedMessages.add(id)
       // Derived holds can carry the assignment's creation date. They are
       // actionable now, but their start time is unknown.
-      const derived = ['budget', 'check', 'decision change'].includes(issue.kind)
+      const derived = ['budget', 'check', 'decision change', 'effort'].includes(issue.kind)
       const label = isPermission(issue) ? 'Permission needed' : 'Needs attention'
       add('risks', { panel, label, title, worker, at: derived ? undefined : issue.at }, issue.id)
       continue

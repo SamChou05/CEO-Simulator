@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react'
-import { resolveTurnPlan, resolveTurnSettings } from '../../server/turn-settings.mjs'
+import { resolveTurnPlan, resolveTurnSettings, roleModel } from '../../server/turn-settings.mjs'
 import { useIntentKey } from '../useIntentKey'
 import { DelegationNotice } from './AgentRows'
 import {
@@ -54,7 +54,8 @@ function AgentSettings({
   const { p, snapshot } = usePanel()
   const { model, effort, isolated } = draft
   const models = snapshot?.models || []
-  const defaultId = p.model || snapshot?.defaultModel
+  const role = roleModel(p, draft)
+  const defaultId = role || p.model || snapshot?.defaultModel
   const selected = models.find((m) => m.id === (model || defaultId))
   const choices = selected?.efforts || []
   const owner = { model, accountId, lead: draft.lead }
@@ -117,7 +118,7 @@ function AgentSettings({
                   onChange={(e) => change({ model: e.target.value, effort: '' })}
                 >
                   <option value="">
-                    {accountDefault ? 'Account default' : 'Project default'}
+                    {role ? 'Role default' : accountDefault ? 'Account default' : 'Project default'}
                     {defaultId ? ' · ' + defaultId : ''}
                   </option>
                   {model && !models.some((m) => m.id === model) && (
@@ -177,6 +178,7 @@ function AgentSettings({
               ' · ' +
               plan.settings.effort +
               ' reasoning'}
+          {role && !model && ' · Role default · ' + role}
           {effort &&
             effort !== plan.settings.effort &&
             ' Your saved preference stays available if the policy changes.'}
@@ -329,7 +331,7 @@ function WorkerFields({
   }
   const creating = !panel.id && !panel.worker && !importing
   const choosingAccount = creating || importing
-  const settings = roleSettings(draft, p, snapshot, account?.useAccountDefault)
+  const settings = roleSettings(draft, p, snapshot, account?.useAccountDefault, lead)
   const unavailable =
     choosingAccount &&
     !account?.problem &&
