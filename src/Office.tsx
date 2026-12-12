@@ -29,6 +29,7 @@ import { Desk } from './Avatar'
 import { status, currentTask, statuses, priorityIssue } from './model'
 import { isPermission } from './attention/signals.mjs'
 import { workGate } from './attention/workGate.mjs'
+import { otherHold } from './attention/workerWait'
 import { connections, kinds, waitHint, waitingForCode } from './office/connections'
 import { type Point, clamp, deskLayout, routeLayout } from './office/layout'
 import { ConnectionPicker, Routes, colors, icons } from './office/Routes'
@@ -284,17 +285,19 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope }: Prop
             const gate = workGate(p, t)
             if (gate?.direct && !issues.includes(gate.issue)) issues.push(gate.issue)
             const issue = priorityIssue(issues)
+            const other = otherHold(p, t, issue, gate)
             const review =
               issue &&
               [
                 worker.name,
                 isPermission(issue) ? 'Review permission' : 'Review',
+                other?.detail,
                 issue.title,
                 issues.length > 1 && issues.length + ' open requests',
               ]
                 .filter(Boolean)
                 .join(' · ')
-            const waiting = waitHint(p, t)
+            const waiting = waitHint(p, t, gate)
             const reason = waiting?.text
             const animate =
               prefs.motion && (!scope || (mark && mark.work !== 'other' && mark.work !== 'idle'))
@@ -329,10 +332,10 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope }: Prop
                   className="select-agent"
                   aria-label={action + ' ' + worker.name + ' · ' + worker.role}
                   aria-pressed={draft ? sender === worker : undefined}
-                  title={[relation, reply, worker.role, title || 'No active task', reason]
+                  title={[relation, reply, worker.role, title || 'No active task', reason, other && review]
                     .filter(Boolean)
                     .join(' · ')}
-                  aria-description={[relation, statuses[s], reply, title, reason, issue?.title]
+                  aria-description={[relation, statuses[s], reply, title, reason, other?.detail, issue?.title]
                     .filter(Boolean)
                     .join(' · ')}
                   onPointerDown={draft ? undefined : (e) => down(e, worker.id)}

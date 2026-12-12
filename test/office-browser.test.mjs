@@ -93,14 +93,16 @@ async function fixture(t) {
       import {Office} from './src/Office'
       import {Feed, Work} from './src/Work'
       import {useSettings} from './src/preferences'
+      import {missionScope} from './src/missions/scope'
       const root=createRoot(document.getElementById('root'))
       window.actions=[]
       function App({p,view}) {
         const ui=useSettings()
+        const scope=missionScope(p,p.focused)
         const go=(target,project=p)=>window.actions.push([project.id,target])
         if(view==='feed')return <Feed p={p} go={go} nav={()=>{}}/>
-        if(view==='list'||view==='messages')return <Work key={view} p={p} projects={[p]} ui={ui} go={go} nav={()=>{}} page={view} history={{}}/>
-        return <Office key={p.id} p={p} ui={ui} open={go}
+        if(view==='list'||view==='messages')return <Work key={view} scope={scope} p={p} projects={[p]} ui={ui} go={go} nav={()=>{}} page={view} history={{}}/>
+        return <Office key={p.id} scope={scope} p={p} ui={ui} open={go}
           act={async (type,data)=>window.actions.push([type,data])} toggleFocus={()=>{}} focusMode={false}/>
       }
       window.render=(p,view)=>flushSync(()=>root.render(<App p={p} view={view}/>))
@@ -478,3 +480,106 @@ test(
     assert.deepEqual(errors, [])
   },
 )
+
+test('Office and List identify direct owners, deeper approvals and unrelated holds within a mission', async (t) => {
+  const app = await fixture(t)
+  if (!app) return
+  const { page, render, errors } = app
+  const p = project('Garden', 12)
+  p.focused = 'run'
+  p.missions = [
+    { id: 'run', goal: 'Release', steps: ['t0', 't3', 't4'].map((task) => ({ task })) },
+    { id: 'security', goal: 'Security', steps: [{ task: 'audit' }] },
+  ]
+  Object.assign(p.tasks[0], { status: 'waiting', deps: ['t1', 't2'] })
+  Object.assign(p.tasks[1], { status: 'blocked', deps: [], parent: 't0' })
+  Object.assign(p.tasks[2], { status: 'waiting', parent: 't0' })
+  p.tasks[3].deps = ['t0']
+  p.tasks.push({ id: 'audit', worker: 'w4', status: 'queued', title: 'Review session storage', deps: [] })
+  p.issues = [
+    { id: 'approval', worker: 'w1', task: 't1', kind: 'permission', title: 'Allow tests?' },
+    { id: 'budget:audit', worker: 'w4', task: 'audit', kind: 'budget', title: 'Review Iris’s turn limit' },
+  ]
+  p.usage = { waits: [{ kind: 'turns', task: 'audit', worker: 'w4', root: 'audit' }] }
+  p.messages = [
+    {
+      id: 'ask',
+      task: 't2',
+      from: 'w2',
+      to: 'w6',
+      text: 'Keep retired plans?',
+      kind: 'question',
+      state: 'received',
+    },
+  ]
+  const button = (name) => page.getByRole('button', { name })
+  const activate = async (control, target) => {
+    await control.focus()
+    await page.keyboard.press('Enter')
+    assert.deepEqual(await page.evaluate(() => window.actions.splice(0)), [[p.id, target]])
+  }
+  const approval = { kind: 'issue', id: 'approval' }
+  const budget = { kind: 'issue', id: 'budget:audit' }
+  const reply = { kind: 'message', id: 'ask' }
+  const row = (name) =>
+    page
+      .locator('.thread-item')
+      .filter({ has: page.getByRole('button', { name: name + ' Engineer', exact: true }) })
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 844 })
+    await render(p)
+    await activate(
+      button(
+        /^Atlas · Waiting for Kestrel \+ Willow · Prerequisite · Build Kestrel · Review permission for Kestrel · Allow tests/,
+      ),
+      approval,
+    )
+    await activate(
+      button(/^Nova · Waiting for Atlas · Prerequisite · Build Kestrel · Review permission for Kestrel/),
+      approval,
+    )
+    await activate(button(/^Willow · Waiting for Orion · Reply pending · Keep retired plans/), reply)
+    await activate(button(/^Iris · Review · Other task · Review session storage · Review Iris/), budget)
+    assert.match(
+      await button(/^Open Iris/).getAttribute('aria-description'),
+      /Build Iris · Waiting for Atlas .*Allow tests.*Other task · Review session storage/,
+    )
+    await render(p, 'list')
+    assert.equal(await page.locator('.thread-item').count(), 6)
+    assert.match(await row('Atlas').innerText(), /Kestrel \+ Willow · Review permission for Kestrel/)
+    assert.match(await row('Iris').innerText(), /Atlas · Review permission for Kestrel/)
+    assert.match(await row('Iris').innerText(), /Other task/)
+    assert.ok(
+      await row('Atlas')
+        .locator('.thread-reason')
+        .evaluate((el) => el.scrollHeight <= el.clientHeight + 1),
+    )
+    assert.doesNotMatch(
+      await row('Iris').locator('button.grow').getAttribute('aria-label'),
+      /turn limit|storage/,
+    )
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
+    await activate(
+      button(
+        /^Waiting · Nova · Waiting for Atlas · Prerequisite · Build Kestrel · Review permission for Kestrel · Allow tests/,
+      ),
+      approval,
+    )
+    await activate(button(/^Build Nova · Nova · Waiting for Atlas/), { kind: 'task', id: 't3' })
+    await activate(button(/^Waiting · Willow · Waiting for Orion · Reply pending/), reply)
+    await activate(button(/^Needs you · Review · Iris · Other task · Review session storage/), budget)
+    const search = page.getByRole('searchbox')
+    await search.fill('Kestrel')
+    assert.equal(await page.locator('.thread-item').count(), 4)
+    await search.fill('retired plans')
+    assert.equal(await row('Willow').count(), 1)
+    await search.fill('')
+  }
+  p.issues[0].closed = 'Approved'
+  p.tasks[1].status = 'completed'
+  p.id = 'Harbor'
+  await render(p, 'list')
+  await activate(button(/^Waiting · Atlas · Waiting for Willow · Build Willow/), { kind: 'task', id: 't2' })
+  assert.equal(await button(/Allow tests/).count(), 0)
+  assert.deepEqual(errors, [])
+})

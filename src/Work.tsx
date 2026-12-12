@@ -8,6 +8,7 @@ import { taskContext, type TaskContext } from './work/tasks'
 import { agentFilter } from './AgentFilter'
 import { SavedViews } from './SavedViews'
 import { attentionSignals, isPermission } from './attention/signals.mjs'
+import { otherHold, workerWait } from './attention/workerWait'
 import {
   ArrowUpRight,
   ArrowRight,
@@ -261,7 +262,9 @@ function threadSummary(
   const issue = priorityIssue(p.issues.filter((i) => i.worker === w.id))
   const gate = gateFor(t)
   const blocker = issue && blocksWorker(issue) ? issue : gate?.direct ? gate.issue : undefined
-  const why = blocker?.title || (t && waitingOn(t, gate))
+  const other = otherHold(p, t, blocker, gate)
+  const wait = workerWait(p, t, gate)
+  const why = wait?.text || (!other && blocker?.title) || (t && waitingOn(t, gate))
   const state = status(p, w)
   const work = scope && missionWork(scope, w, t)
   const prefix = work === 'other' ? 'Other work · ' : work === 'input' ? 'Prerequisite · ' : ''
@@ -270,16 +273,16 @@ function threadSummary(
   const fields = (
     w.archived
       ? [w.name, w.role, 'Archived', reply]
-      : [w.name, w.role, title, statuses[state], why, blocker?.kind, reply]
+      : [w.name, w.role, title, statuses[state], why, blocker?.kind, other?.detail, blocker?.title, reply]
   )
     .join(' ')
     .toLowerCase()
   const direct = fields.includes(query)
   const goal = direct ? undefined : matchWorkerGoal(w, query.split(/\s+/), fields)
-  return { w, t, why, title, state, blocker, unread, goal, matches: direct || !!goal }
+  return { w, t, why, title, state, blocker, other, wait, unread, goal, matches: direct || !!goal }
 }
 function ThreadItem({ p, entry, go }: { p: Project; entry: ReturnType<typeof threadSummary>; go: Go }) {
-  const { w, t, why, title, state, blocker, unread, goal } = entry
+  const { w, t, why, title, state, blocker, other, wait, unread, goal } = entry
   const reply = unread ? 'New reply' : undefined
   const marker = unread && <Mail className="reply-marker" size={13} strokeWidth={2.5} aria-hidden />
   if (w.archived)
@@ -307,13 +310,26 @@ function ThreadItem({ p, entry, go }: { p: Project; entry: ReturnType<typeof thr
       </div>
     )
   const review =
-    blocker && [isPermission(blocker) ? 'Review permission' : 'Review', w.name, blocker.title].join(' · ')
+    blocker &&
+    [isPermission(blocker) ? 'Review permission' : 'Review', w.name, other?.detail, blocker.title]
+      .filter(Boolean)
+      .join(' · ')
   return (
     <div className="record thread-item">
       <button
         className="inline"
         title={reply}
-        aria-description={[statuses[state], reply, title, why, goal?.label].filter(Boolean).join(' · ')}
+        aria-description={[
+          statuses[state],
+          reply,
+          title,
+          why,
+          other?.detail,
+          other && blocker?.title,
+          goal?.label,
+        ]
+          .filter(Boolean)
+          .join(' · ')}
         onClick={() => go({ kind: 'thread', id: w.id }, p)}
       >
         <Avatar skin={w.skin} size={38} />
@@ -342,7 +358,9 @@ function ThreadItem({ p, entry, go }: { p: Project; entry: ReturnType<typeof thr
         }
       >
         <strong>{title}</strong>
-        <small className={why ? 'thread-reason' : undefined}>{why || t?.files || p.name}</small>
+        <small className={why ? 'thread-reason' : undefined}>
+          {wait?.compact || why || t?.files || p.name}
+        </small>
       </button>
       {blocker ? (
         <button
@@ -350,6 +368,16 @@ function ThreadItem({ p, entry, go }: { p: Project; entry: ReturnType<typeof thr
           title={review}
           aria-label={'Needs you · ' + review}
           onClick={() => go({ kind: 'issue', id: blocker.id }, p)}
+        >
+          <Pill value={state} />
+          {other && <small>{other.label}</small>}
+        </button>
+      ) : wait ? (
+        <button
+          className="thread-review"
+          title={wait.text}
+          aria-label={statuses[state] + ' · ' + w.name + ' · ' + wait.text}
+          onClick={() => go(wait.target, p)}
         >
           <Pill value={state} />
         </button>

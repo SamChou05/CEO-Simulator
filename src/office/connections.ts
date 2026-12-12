@@ -1,7 +1,8 @@
 import { gateAction, workGate } from '../attention/workGate.mjs'
 import { delegatedWait } from '../attention/delegatedWait.mjs'
 import { isPermission } from '../attention/signals.mjs'
-import { label, live, statuses } from '../model'
+import { live, statuses } from '../model'
+import { workerWait } from '../attention/workerWait'
 import { deliveryLabel, pendingAssignment } from '../messageDelivery'
 import type { MissionProject } from '../missions/plan'
 import { messageTaskIds, type MissionScope } from '../missions/scope'
@@ -57,56 +58,9 @@ export function waitingForCode(p: Project, t?: Task): boolean {
   )
 }
 
-export function waitHint(p: Project, t?: Task) {
-  if (t?.status === 'queued') {
-    const wait = delegatedWait(p, t)
-    if (wait) return { text: join(wait.text, missionLabels(p)(t.id)), target: wait.panel }
-  }
-  if (!t || t.status !== 'waiting') return
-  const mission = missionLabels(p)(t.id)
-  const gate = workGate(p, t)
-  if (gate) {
-    const { label: action, hint, panel } = gateAction(p, gate)
-    const prerequisite = !gate.direct && p.tasks.find((item) => item.id === gate.task)
-    return {
-      text: prerequisite
-        ? join('Waiting for ' + label(p, prerequisite.worker), hint, action, mission)
-        : join(action, hint, mission),
-      target: panel,
-    }
-  }
-  let pending: Task | undefined
-  for (const id of t.deps) {
-    const dependency = p.tasks.find((task) => task.id === id)
-    if (
-      dependency?.status === 'completed' ||
-      (dependency?.status === 'cancelled' && dependency.parent === t.id)
-    )
-      continue
-    if (!dependency || dependency.status === 'cancelled') {
-      const reason = dependency ? 'Prerequisite cancelled · ' + dependency.title : 'Prerequisite missing'
-      return {
-        text: join(reason, 'Edit prerequisites', mission),
-        target: { kind: 'task', id: t.id, tab: 'edit' },
-      }
-    }
-    pending ??= dependency
-  }
-  if (pending)
-    return {
-      text: join('Waiting for ' + label(p, pending.worker), mission),
-      target: { kind: 'task', id: pending.id },
-    }
-  if (t.waitReason) return { text: join(t.waitReason, mission), target: { kind: 'task', id: t.id } }
-  const question = p.messages.find(
-    (m) =>
-      m.from === t.worker && m.task === t.id && m.kind === 'question' && m.state !== 'acted' && !m.dismissed,
-  )
-  if (question)
-    return {
-      text: join('Waiting for ' + label(p, question.to), question.text, mission),
-      target: { kind: 'message', id: question.id },
-    }
+export function waitHint(p: Project, t?: Task, gate = t?.status === 'waiting' ? workGate(p, t) : undefined) {
+  const wait = workerWait(p, t, gate)
+  if (t && wait) return { ...wait, text: join(wait.text, missionLabels(p)(t.id)) }
 }
 
 // One visual line per pair. Preserve every directed item and its own destination.

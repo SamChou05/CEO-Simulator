@@ -1,8 +1,19 @@
+import { randomUUID } from 'node:crypto'
+
+// Both the HTTP state endpoint and the stream read in this process. A
+// cursor orders those synchronous reads, not individual workspace writes.
+export function snapshotCursor() {
+  const boot = randomUUID()
+  let sequence = 0
+  return () => boot + ':' + ++sequence
+}
+
 // A write that triggers backpressure is already queued by Node. A subsequent
 // drain only needs to flush changes that arrived while the client was busy.
-export function createEventStream(snapshot) {
+export function createEventStream(snapshot, cursor) {
   const clients = new Set()
-  const frame = () => 'data: ' + JSON.stringify(snapshot()) + '\n\n'
+  const frame = () =>
+    (cursor ? 'id: ' + cursor() + '\n' : '') + 'data: ' + JSON.stringify(snapshot()) + '\n\n'
   let timer, heartbeat
 
   function publish() {

@@ -5,13 +5,14 @@ import { join } from 'node:path'
 import { Store } from './store.mjs'
 import { Codex } from './codex.mjs'
 import { Coordinator } from './coordinator.mjs'
-import { createEventStream } from './events.mjs'
+import { createEventStream, snapshotCursor } from './events.mjs'
 import { mountTerminals } from './terminal/socket.mjs'
 
 const port = Number(process.env.PORT || 4321)
 const codex = new Codex()
 let workspace, store, vite
-const events = createEventStream(() => workspace.snapshot())
+const cursor = snapshotCursor()
+const events = createEventStream(() => workspace.snapshot(), cursor)
 
 function json(res, status, data) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
@@ -22,7 +23,10 @@ async function api(req, res, path) {
   if (req.method === 'GET') {
     if (path === '/api/terminal-count') return json(res, 200, { active: terminals.count() })
     if (path === '/api/cwd') return json(res, 200, { cwd: process.cwd() })
-    if (path === '/api/state') return json(res, 200, workspace.snapshot())
+    if (path === '/api/state') {
+      res.setHeader('X-Relay-Snapshot', cursor())
+      return json(res, 200, workspace.snapshot())
+    }
     if (path === '/api/events') return events.subscribe(res)
   }
   if (path === '/api/action' && req.method === 'POST') {
