@@ -134,3 +134,26 @@ test('connection is project-wide and an absent sign-in flag cannot confirm readi
     assert.equal(capacityPreview(p, [], snapshot).connection, state)
   assert.equal(capacityPreview(project({ demo: true }), [], { online: false }).connection, 'demo')
 })
+
+test('inactive rows never release a submitted or confirmed turn in a contradictory snapshot', () => {
+  const p = project()
+  const owner = p.workers[0]
+  owner.queuePaused = true
+  p.usage = usageSnapshot(p)
+  p.usage.limits.concurrent = 1
+  owner.run = { key: 'bind', task: 'work' }
+  const info = () => capacityPreview(p, [stage('a')])
+  assert.equal(info().active, 0)
+  assert.ok(info().owners[0].busy)
+  assert.equal(info().owners[0].slot, false)
+  owner.run.turn = 'confirmed'
+  assert.equal(info().active, undefined)
+  delete owner.run.turn
+  owner.run.settings = {}
+  assert.equal(info().active, undefined)
+  delete owner.run.settings
+  p.usage.workers[0].startedAt = 0
+  assert.equal(info().active, undefined)
+  p.usage.workers[0].active = true
+  assert.equal(info().free, 0)
+})

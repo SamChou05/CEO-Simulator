@@ -189,9 +189,30 @@ test('advisory launch preview in an isolated planner', async (t) => {
       assert.equal(await estimates.getByText(/Agent queue paused/).count(), 3)
       assert.doesNotMatch(await estimates.innerText(), /Needs a free slot/)
       await page.getByText(/current turn keeps its slot/).waitFor()
+      // A pause can also happen before dispatch, while connecting.
+      p.workers[2].run.key = 'binding'
+      p.usage.workers[2].active = false
+      await refresh(p, online)
+      await page.getByText(/No slot held now/).waitFor()
+      assert.match(await summary.innerText(), /2 of 2 slots free/)
+      assert.doesNotMatch(
+        await page.locator('.ms-preview-details').innerText(),
+        /current turn keeps its slot|Availability unknown/,
+      )
       await button('Open May to resume').press('Enter')
       assert.deepEqual(await page.evaluate(() => window.opened), { kind: 'thread', id: 'Maya' })
       assert.ok(await page.locator('.ms-preview-details').evaluate((el) => el.scrollWidth <= el.clientWidth))
+      const competing = structuredClone(p)
+      competing.workers[0].queuePaused = false
+      competing.workers[0].run = { key: 'sent', delivery: 'm' }
+      competing.workers[2].queuePaused = false
+      competing.usage.limits.concurrent = 1
+      Object.assign(competing.usage.workers[0], { active: true, startedAt: 1 })
+      await refresh(competing, online)
+      await page.getByLabel('Try a concurrent turn cap').fill('2')
+      await page.getByText(/One connecting agent would reserve a slot/).waitFor()
+      await page.getByText(/Trial · 0 of 4 could start/).waitFor()
+      await page.getByText(/0 free slots/).waitFor()
       p.workers[0].queuePaused = false
       p.workers[0].queueRevision = 2
       await refresh(p, online)

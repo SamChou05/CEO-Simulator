@@ -225,3 +225,141 @@ test('checkout check in another project leaves alternative checkouts and the mis
   p.workers[2].cwd = p.workers[3].cwd = '/other'
   await compare([stage('a'), stage('b'), stage('c')], ['b'], { turnLimit: 1 })
 })
+
+function holdBinding(c, ...ids) {
+  c.bind = async (_, w) => {
+    if (ids.includes(w.id)) await new Promise(() => {})
+  }
+}
+function holdSubmission(c) {
+  const rpc = c.client.rpc
+  c.client.rpc = async (method, data) => (data.threadId === 'x' ? new Promise(() => {}) : rpc(method, data))
+}
+const pauseBind = (act, paused) =>
+  act('pauseWorker', { worker: 'x', paused, expectedRevision: paused ? 0 : 1 })
+
+test('pausing an uncharged bind releases its slot but never its owner or file scope', async (t) => {
+  const { c, act, cap, task, compare } = fixture(t)
+  holdBinding(c, 'x')
+  await cap(1)
+  await task('x', 'src')
+  await pauseBind(act, true)
+  const rows = await compare([stage('x'), stage('a', 'src/ui'), stage('c')], ['c'])
+  assert.equal(rows[0].reason, 'Agent queue paused')
+  assert.match(rows[1].reason, /Files in use/)
+})
+
+test('a paused submitted start keeps its slot while awaiting acknowledgement', async (t) => {
+  const { c, act, cap, task, compare } = fixture(t)
+  holdSubmission(c)
+  await cap(1)
+  await task('x', 'src')
+  await pauseBind(act, true)
+  const [view] = c.snapshot().projects
+  assert.equal(view.workers[0].run.turn, undefined)
+  assert.ok(view.usage.workers[0].startedAt)
+  const rows = await compare([stage('x'), stage('c')], [])
+  assert.equal(rows[1].reason, 'Needs a free slot')
+})
+
+test('an unconfirmed turn spends the older mission allowance exactly once', async (t) => {
+  const { c, act, cap, compare } = fixture(t)
+  holdSubmission(c)
+  await cap(1)
+  await act('launchMission', {
+    missionId: 'prior',
+    goal: 'Prior',
+    turnLimit: 2,
+    steps: [stage('x'), stage('a')],
+  })
+  await pauseBind(act, true)
+  const [view] = c.snapshot().projects
+  assert.equal(view.usage.missions[0].total, 1)
+  assert.equal(view.workers[0].run.turn, undefined)
+  const rows = await compare([stage('c')], [], { trial: 2 })
+  assert.equal(rows[0].reason, 'Needs a free slot')
+})
+
+for (const shared of ['concurrent', 'mission', 'root', 'peer'])
+  test('trial cap reflects competing binds sharing a ' + shared + ' limit', async (t) => {
+    const { c, p, act, task, compare } = fixture(t)
+    holdBinding(c, 'x', 'a')
+    await act('usageLimits', { concurrent: 1, turns: +(shared === 'root'), peer: +(shared === 'peer') })
+    if (shared === 'mission') {
+      await act('launchMission', {
+        missionId: 'prior',
+        goal: 'Prior',
+        turnLimit: 1,
+        steps: [stage('x'), stage('a')],
+      })
+    } else if (shared === 'peer') {
+      p.messages = ['x', 'a'].map((to) => ({
+        id: 'm' + to,
+        usageRoot: 'message:shared',
+        kind: 'message',
+        to,
+        from: 'c',
+        text: 'Info',
+        state: 'sent',
+        at: Date.now(),
+      }))
+      c.pump(p)
+      await drain()
+    } else {
+      p.workers[0].lead = true
+      const parent = await task('x', 'src')
+      await task('a', 'app', shared === 'root' ? parent : undefined)
+    }
+    await pauseBind(act, true)
+    await pauseBind(act, false)
+    const snapshot = JSON.parse(JSON.stringify(c.snapshot()))
+    const [view] = snapshot.projects
+    assert.deepEqual(
+      view.usage.workers.filter((row) => row.active).map((row) => row.worker),
+      ['x'],
+    )
+    const steps = [stage('x'), stage('a'), stage('c')]
+    const info = capacityPreview(view, steps, snapshot)
+    assert.equal(info.active, 1)
+    assert.deepEqual(
+      info.owners.map((o) => o.busy),
+      [true, true, false],
+    )
+    const { queue, scope } = forecastInputs(view, steps, scopePreview(view, steps))
+    const trial = firstTurns(queue, steps, info, scope, 2)
+    assert.equal(trial.restored, shared === 'concurrent' ? 1 : 0)
+    assert.equal(trial.free, shared === 'concurrent' ? 0 : 1)
+    const rows = await compare(steps, shared === 'concurrent' ? [] : ['c'], { trial: 2 })
+    assert.equal(rows[1].reason, 'Owner busy')
+  })
+
+test('a cap increase restores pending root charges before older delegated queues', async (t) => {
+  const { p, c, cap, task, compare } = fixture(t)
+  holdBinding(c, 'a')
+  p.workers[1].lead = true
+  await cap(2, 1)
+  await task('x', 'live')
+  const parent = await task('a', 'app')
+  await cap(1, 1)
+  await task('b', 'other', parent)
+  const rows = await compare([stage('b'), stage('c')], ['c'], { trial: 3 })
+  assert.match(rows[0].reason, /allowance/)
+})
+
+test('legacy deliveries without a root still share their source assignment allowance', async (t) => {
+  const { c, p, cap, act, compare } = fixture(t)
+  holdBinding(c, 'x', 'a')
+  await cap(1, 1)
+  p.tasks.push({ ...stage('b'), status: 'completed' })
+  const common = { from: 'b', kind: 'message', state: 'sent', text: 'Note', at: Date.now() }
+  p.messages.push(
+    { ...common, id: 'first', to: 'x', task: 'b' },
+    { ...common, id: 'reply', to: 'a', replyTo: 'first' },
+  )
+  c.pump(p)
+  await drain()
+  await pauseBind(act, true)
+  await pauseBind(act, false)
+  assert.ok(p.workers[0].run && p.workers[1].run)
+  await compare([stage('c')], ['c'], { trial: 2 })
+})
