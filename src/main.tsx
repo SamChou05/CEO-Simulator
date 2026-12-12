@@ -48,6 +48,7 @@ const PreferencesPanel = lazy(() =>
   import('./PreferencesPanel').then((module) => ({ default: module.PreferencesPanel })),
 )
 import { isProjectTool, ToolPanel, ProjectTools, PinnedTool } from './ProjectTools'
+import { groupId } from './ProjectGroups'
 import { MissionsShortcut, ProjectTree, ResizeHandle } from './ProjectTree'
 import {
   chord,
@@ -432,7 +433,13 @@ function App() {
   const choose = (id: string) => {
     setSelected(id)
     localStorage.setItem('relay:project', id)
-    if (prefs.projectViews[id]?.collapsed) ui.view(id, { collapsed: false })
+    // On mobile the tree unmounts while navigating. Reveal a destination
+    // here so reopening the sidebar also shows the selected project.
+    const projectView = prefs.projectViews[id]
+    const group = groupId(projectView)
+    if (prefs.foldedGroups?.includes(group))
+      ui.update({ foldedGroups: prefs.foldedGroups.filter((key) => key !== group) })
+    if (projectView?.collapsed) ui.view(id, { collapsed: false })
   }
   const nav: Nav = (next, project) => {
     close()

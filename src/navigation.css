@@ -86,3 +86,40 @@
     overflow: visible;
   }
 }
+.projects .project-group {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  margin: 6px 0 2px;
+  outline-offset: -2px;
+  padding: 7px 10px;
+  gap: 6px;
+  border-radius: 7px;
+  color: var(--secondary);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+}
+.projects .project-group:hover,
+.projects .project-group[data-current='true'] {
+  color: var(--active);
+  background: var(--tint);
+}
+.project-group span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project-group b {
+  border-radius: 5px;
+  color: #893d04;
+  background: #ffedd5;
+  padding: 1px 5px;
+}
+.project-group small {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}

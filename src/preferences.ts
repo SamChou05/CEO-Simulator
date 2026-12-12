@@ -47,6 +47,7 @@ export type Hue = keyof typeof colors
 export type ProjectView = {
   tool?: Command
   label?: string
+  group?: string
   color?: Hue
   pin?: boolean
   pins?: string[]
@@ -65,6 +66,7 @@ export type ViewFilters = {
 }
 export type SavedView = ViewFilters & { id: string; name: string; page: Page }
 export type Prefs = {
+  foldedGroups?: string[]
   savedViews: SavedView[]
   theme: 'dark' | 'light' | 'system'
   color: Hue

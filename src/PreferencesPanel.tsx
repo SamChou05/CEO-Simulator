@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { matchesDefaults, projectDefaults } from '../server/project-defaults.mjs'
 import {
   Boxes,
   Check,
@@ -318,6 +319,11 @@ export function PreferencesPanel({
   const [section, setSection] = useState<Section>(tabs.find((x) => x[0] === initial)?.[0] || 'project')
   const { prefs, view } = ui
   const stored = prefs.projectViews[p.id] || {}
+  const [initialView] = useState(stored)
+  const [baseline, setBaseline] = useState(() => projectDefaults(p))
+  const [group, setGroup] = useState(stored.group ?? '')
+  const list = useId()
+  const groups = new Set(s.projects.map((project) => prefs.projectViews[project.id]?.group).filter(Boolean))
   const [label, setLabel] = useState(stored.label || '')
   const [color, setColor] = useState(stored.color)
   const [pinned, setPinned] = useState(!!stored.pin)
@@ -336,11 +342,50 @@ export function PreferencesPanel({
   const workers = p.workers.filter((w) => !w.archived)
   const lead = workers.find((w) => w.lead)
   const slots = Math.max(0, Number(limit) - workers.length)
+  const current = { workerLimit: Number(limit), model, effort, isolated, defaultReview: review }
+  const changedDefaults = Object.entries(current).some(
+    ([key, value]) => baseline[key as keyof typeof baseline] !== value,
+  )
+  const stale = !matchesDefaults(p, baseline)
+  const missingCatalog = (model !== baseline.model || effort !== baseline.effort) && !s.models?.length
+  const projectContent = useRef<HTMLDivElement>(null)
+  const lastControl = useRef<HTMLElement | null>(null)
+  const restore = useRef(false)
+  useLayoutEffect(() => {
+    const content = projectContent.current
+    if (!content) return
+    if (restore.current) {
+      restore.current = false
+      const target = lastControl.current?.isConnected ? lastControl.current : content.querySelector('input')
+      target?.focus({ preventScroll: true })
+    }
+    const focused = document.activeElement
+    if (focused && content.contains(focused)) focused.scrollIntoView({ block: 'nearest' })
+  }, [stale, missingCatalog])
+  function reloadDefaults() {
+    restore.current = true
+    const saved = projectDefaults(p)
+    setLimit(String(saved.workerLimit))
+    setModel(saved.model)
+    setEffort(saved.effort)
+    setIsolated(saved.isolated)
+    setReview(saved.defaultReview)
+    setBaseline(saved)
+  }
+  function saveView() {
+    const changes = {
+      ...(label.trim() !== (initialView.label || '') && { label: label.trim() }),
+      ...(group.trim() !== (initialView.group || '') && { group: group.trim() || undefined }),
+      ...(color !== initialView.color && { color }),
+      ...(pinned !== !!initialView.pin && { pin: pinned }),
+    }
+    if (Object.keys(changes).length) view(p.id, changes)
+  }
   async function run(type: string, data: Record<string, unknown> = {}) {
     setPending(true)
     try {
       await act(type, data)
-      if (type === 'limits') view(p.id, { label: label.trim(), color, pin: pinned })
+      if (type === 'limits') saveView()
       if (type === 'reset') view(p.id, { zoom: 1, hiddenLayers: [], order: [], pins: [] })
       if (type === 'reconnect') setChecked(true)
       else close()
@@ -439,7 +484,15 @@ export function PreferencesPanel({
           className="project-preferences"
           onSubmit={(e) => {
             e.preventDefault()
+            if (pending) return
+            if (!changedDefaults) {
+              saveView()
+              close()
+              return
+            }
+            if (stale || missingCatalog) return
             run('limits', {
+              expectedDefaults: baseline,
               workerLimit: Number(limit),
               model: p.demo || !s.models?.length ? undefined : model,
               effort: p.demo || !s.models?.length ? undefined : effort,
@@ -448,7 +501,14 @@ export function PreferencesPanel({
             })
           }}
         >
-          <div className="pref-content">
+          <div
+            className="pref-content"
+            ref={projectContent}
+            inert={pending}
+            onFocusCapture={(event) => {
+              lastControl.current = event.target
+            }}
+          >
             <h2>Project settings</h2>
             <p className="single-path" title={p.cwd}>
               {p.cwd || 'Orbit · Demo project'}
@@ -463,6 +523,25 @@ export function PreferencesPanel({
                 placeholder={originalName}
                 onChange={(e) => setLabel(e.target.value)}
               />
+            </label>
+            <label className="pref-row">
+              <div>
+                Project group<small>{pinned ? 'Pinned projects stay on top' : 'Only in this browser'}</small>
+              </div>
+              <input
+                aria-label="Project group"
+                list={list}
+                value={group}
+                placeholder="No group"
+                maxLength={40}
+                autoComplete="off"
+                onChange={(e) => setGroup(e.target.value)}
+              />
+              <datalist id={list}>
+                {[...groups].sort().map((name) => (
+                  <option key={name} value={name} />
+                ))}
+              </datalist>
             </label>
             <div className="pref-row">
               <div>Folder color</div>
@@ -568,10 +647,22 @@ export function PreferencesPanel({
             )}
           </div>
           <div className="pref-actions">
+            {(stale || missingCatalog) && (
+              <div role="status" className="pref-stale">
+                {stale ? 'Project defaults changed.' : 'The model list is unavailable.'}{' '}
+                <button type="button" className="btn" disabled={pending} onClick={reloadDefaults}>
+                  Reload defaults
+                </button>
+              </div>
+            )}
             <button className="btn" type="button" onClick={close}>
               Cancel
             </button>
-            <button className="btn primary" type="submit" disabled={pending}>
+            <button
+              className="btn primary"
+              type="submit"
+              disabled={pending || (changedDefaults && (stale || missingCatalog))}
+            >
               Save settings
             </button>
           </div>
