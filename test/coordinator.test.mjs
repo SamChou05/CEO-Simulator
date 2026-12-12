@@ -7,10 +7,15 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { Coordinator } from '../server/coordinator.mjs'
 import { makeProject, id, Store } from '../server/store.mjs'
+import { temporaryRepository } from './temporary-repository.mjs'
 
 // Never call a live model in these tests. Complete each turn explicitly so
 // notification ordering, disconnects and concurrent delivery are reproducible.
 class Client extends EventEmitter {
+  constructor(cwd) {
+    super()
+    this.cwd = cwd
+  }
   online = true
   signedIn = true
   calls = []
@@ -28,7 +33,7 @@ class Client extends EventEmitter {
       case 'thread/list':
         return { data: [{ id: 'imported', name: 'External', cwd: params.cwd }] }
       case 'thread/read':
-        return { thread: { id: params.threadId, cwd: process.cwd() } }
+        return { thread: { id: params.threadId, cwd: this.cwd } }
       default:
         return {}
     }
@@ -62,11 +67,12 @@ class Client extends EventEmitter {
 
 async function fixture(t) {
   const db = new Store(':memory:')
-  const client = new Client()
+  const cwd = temporaryRepository(t)
+  const client = new Client(cwd)
   const c = new Coordinator(db, client, undefined, {
     observeCheckout: () => ({ branch: 'mock', dirty: false }),
   })
-  const p = makeProject('test', process.cwd(), 'main')
+  const p = makeProject('test', cwd, 'main')
   c.projects.push(p)
   const action = (type, data = {}) => c.action({ type, key: id(), project: p.id, ...data })
   await action('worker', { name: 'A', role: 'Lead', lead: true, skin: 0 })
@@ -238,7 +244,7 @@ test('overlap pauses before dispatch, wait creates a dependency', async (t) => {
 test('restart preserves identity, flags uncertain work and never replays it automatically', async (t) => {
   const { p, a, assign, db } = await fixture(t)
   const task = await assign(a)
-  const fresh = new Client()
+  const fresh = new Client(p.cwd)
   const c = new Coordinator(db, fresh, undefined, {
     observeCheckout: () => ({ branch: 'mock', dirty: false }),
   })
@@ -569,4 +575,158 @@ test('model, effort and private instructions apply per worker and can revert to 
   assert.equal(p.tasks.at(-1).review, true)
   await assert.rejects(action('limits', { workerLimit: 3, model: 'missing' }))
   await assert.rejects(action('worker', { name: 'X', role: 'Review', model: 'specialist', effort: 'high' }))
+})
+
+async function sameQuestion(t) {
+  const ctx = await fixture(t)
+  const { client, p, a, b, assign } = ctx
+  const title = 'Which API version?'
+  for (const worker of [a, b]) {
+    await assign(worker, 'Build ' + worker.name)
+    client.tool(worker, 'relay_decide', { question: title, reason: 'Route ' + worker.name })
+  }
+  const ids = p.issues.map((i) => i.id)
+  const batch = { ids, title, answer: 'Ship v2', key: id() }
+  return { ...ctx, batch }
+}
+
+test('one reviewed answer resolves the exact requests once with a single sourced decision', async (t) => {
+  const { p, client, action, batch, db } = await sameQuestion(t)
+  const result = await action('resolveGroup', batch)
+  assert.deepEqual(result, { resolved: batch.ids, remaining: [] })
+  assert.deepEqual(await action('resolveGroup', batch), result)
+  assert.equal(client.answers.length, 2)
+  assert.deepEqual(
+    client.answers.map((a) => a.key),
+    p.issues.map((i) => i.request),
+  )
+  const saved = db.load().find((pr) => pr.id === p.id)
+  assert.equal(saved.notes.length, 1)
+  assert.deepEqual(
+    saved.notes[0].sources.map((s) => s.issue),
+    batch.ids,
+  )
+  assert.ok(saved.tasks.every((t) => t.status === 'working'))
+  for (const s of saved.notes[0].sources)
+    assert.equal(
+      saved.workers.find((w) => w.id === s.worker).chat.find((c) => c.id === s.source).text,
+      batch.answer,
+    )
+})
+
+test('a stale, permission, peer or mixed selection cannot trigger any reply', async (t) => {
+  const { p, client, action, batch } = await sameQuestion(t)
+  const issue = p.issues[1]
+  for (const change of [
+    { title: 'Other question' },
+    { closed: 'done' },
+    { kind: 'permission' },
+    { method: 'item/tool/requestUserInput' },
+    { permissions: {} },
+    { peerQuestion: true },
+    { message: 'm' },
+    { questions: [] },
+    { worker: 'unknown' },
+  ]) {
+    p.issues[1] = { ...issue, ...change }
+    await assert.rejects(action('resolveGroup', batch), /changed/)
+  }
+  p.issues[1] = issue
+  await assert.rejects(action('resolveGroup', { ...batch, ids: [issue.id, issue.id] }))
+  await assert.rejects(action('resolveGroup', { ...batch, answer: ' ' }))
+  assert.deepEqual(client.answers, [])
+  assert.equal(p.notes.length, 0)
+})
+
+test('a dropped second reply records only the first success and never resends it', async (t) => {
+  const { p, client, action, batch } = await sameQuestion(t)
+  const send = client.answer.bind(client)
+  client.answer = (key, data) => {
+    if (client.answers.length) throw new Error('Offline')
+    send(key, data)
+  }
+  const result = await action('resolveGroup', batch)
+  assert.deepEqual(result.resolved, [batch.ids[0]])
+  assert.deepEqual(result.remaining, [batch.ids[1]])
+  assert.ok(result.error)
+  assert.equal(p.issues[1].closed, undefined)
+  assert.equal(p.notes[0].sources.length, 1)
+  assert.deepEqual(await action('resolveGroup', batch), result)
+  await assert.rejects(action('resolveGroup', { ...batch, key: id() }))
+  assert.equal(client.answers.length, 1)
+})
+
+test('concurrent requests in different projects never share a transport result', async (t) => {
+  const { c, p } = await fixture(t)
+  const q = makeProject('Other', temporaryRepository(t), 'main')
+  c.projects.push(q)
+  const key = id()
+  const [created, paused] = await Promise.all([
+    c.action({ type: 'worker', project: p.id, key, name: 'QA', role: 'Test' }),
+    c.action({ type: 'pause', project: q.id, key, paused: true }),
+  ])
+  assert.equal(p.workers.at(-1).id, created)
+  assert.notEqual(created, paused)
+  assert.equal(q.paused, true)
+})
+
+test('workspace reads use their own adapters and do not write request history', async (t) => {
+  const { p, action, client } = await fixture(t)
+  const calls = JSON.stringify(p.calls)
+  const events = p.events.length
+  await assert.rejects(action('githubList', { state: 'open' }), /Use a GitHub\.com origin/)
+  assert.equal(client.calls.length, 0)
+  await action('readQuota')
+  assert.equal(client.count('account/rateLimits/read'), 1)
+  assert.deepEqual((await action('listFiles')).files, [])
+  assert.equal(JSON.stringify(p.calls), calls)
+  assert.equal(p.events.length, events)
+})
+
+for (const outcome of ['completed', 'failed']) {
+  test('a late interrupt response never reassigns a turn that already ' + outcome, async (t) => {
+    const { a, b, assign, action, client } = await fixture(t)
+    const task = await assign(a, 'Deliver the report')
+    const blocked = Promise.withResolvers()
+    const rpc = client.rpc.bind(client)
+    client.rpc = (method, args) => (method === 'turn/interrupt' ? blocked.promise : rpc(method, args))
+    client.event(a, 'item/completed', { item: { type: 'agentMessage', id: id(), text: 'Sent the report' } })
+    const pending = action('reassign', { id: task.id, worker: b.id })
+    client.finish(a, outcome)
+    await flush()
+    blocked.reject(new Error('Already ended'))
+    await assert.rejects(pending, /ended before/)
+    assert.equal(client.count('turn/start'), 1)
+    assert.equal(task.worker, a.id)
+    assert.equal(task.status, outcome)
+    if (outcome === 'completed') assert.equal(task.result, 'Sent the report')
+    assert.deepEqual(
+      task.attempts.map((a) => a.status),
+      [outcome],
+    )
+  })
+}
+
+test('reused project-local identifiers never cross file approval boundaries', async (t) => {
+  const { c, p, a, assign, client } = await fixture(t)
+  const q = makeProject('Other', temporaryRepository(t), 'main')
+  c.projects.push(q)
+  await c.action({ project: q.id, type: 'worker', key: a.id, name: 'Different owner', role: 'Writer' })
+  const b = q.workers[0]
+  await assign(a)
+  await c.action({ project: q.id, type: 'task', key: id(), worker: b.id, title: 'Other work' })
+  await flush()
+  function patch(worker, diff) {
+    client.event(worker, 'item/started', {
+      item: { type: 'fileChange', id: 'patch', changes: [{ path: 'index.js', diff }] },
+    })
+  }
+  patch(a, 'ALPHA')
+  patch(b, 'BETA')
+  client.request(a, 'item/fileChange/requestApproval', { itemId: 'patch' })
+  assert.match(p.issues[0].reason, /ALPHA/)
+  assert.doesNotMatch(p.issues[0].reason, /BETA/)
+  client.request(b, 'item/fileChange/requestApproval', { itemId: 'patch' })
+  assert.match(q.issues[0].reason, /BETA/)
+  assert.doesNotMatch(q.issues[0].reason, /ALPHA/)
 })

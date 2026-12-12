@@ -1,6 +1,8 @@
 export type Status =
   'queued' | 'working' | 'waiting' | 'blocked' | 'completed' | 'interrupted' | 'failed' | 'cancelled' | 'idle'
+export type TurnSettings = { model?: string; effort?: string }
 export type Worker = {
+  nextSettings?: TurnSettings
   id: string
   name: string
   role: string
@@ -14,7 +16,14 @@ export type Worker = {
   archived?: boolean
   codex?: string
   chat: { role: string; text: string; id: string; at: number }[]
-  run?: { turn?: string; task?: string; stop?: string; checking?: boolean; finishing?: boolean }
+  run?: {
+    settings?: TurnSettings
+    turn?: string
+    task?: string
+    stop?: string
+    checking?: boolean
+    finishing?: boolean
+  }
   pos?: { x: number; y: number }
 }
 export type Revision = {
@@ -24,6 +33,7 @@ export type Revision = {
   error?: string
 }
 export type Attempt = {
+  settings?: TurnSettings
   id: string
   worker: string
   cwd: string
@@ -90,6 +100,7 @@ export type Message = {
   failed?: boolean
   task?: string
   replyTo?: string
+  attempt?: string
   dismissed?: boolean
   createdByUser?: boolean
   actedByUser?: boolean
@@ -103,6 +114,7 @@ export type Note = {
   source?: string
   decision?: boolean
   issue?: string
+  sources?: { worker: string; issue: string; source: string }[]
 }
 export type Log = {
   id: string
@@ -142,6 +154,7 @@ export type Snapshot = {
   projects: Project[]
 }
 export type Panel = {
+  onWorkerCreated?: (id: string) => void
   kind: string
   id?: string
   worker?: string

@@ -4,6 +4,7 @@ import test from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
 import { Coordinator } from '../server/coordinator.mjs'
 import { Store, id } from '../server/store.mjs'
+import { temporaryRepository } from './temporary-repository.mjs'
 
 // Drive actual coordinator actions and inbound Codex packets. Only the transport
 // and the immutable, unchanged checkout observations are synthetic.
@@ -28,7 +29,7 @@ async function workspace(t, limits = {}) {
     client.emit('ready')
   }
   restart()
-  project = await coordinator.action({ type: 'open', key: id(), cwd: process.cwd() })
+  project = await coordinator.action({ type: 'open', key: id(), cwd: temporaryRepository(t) })
   const act = (type, args = {}) => coordinator.action({ type, project, key: id(), ...args })
   const snapshot = () => coordinator.snapshot().projects.find((p) => p.id === project)
   const step = (key) => snapshot().tasks.find((x) => x.step === key)

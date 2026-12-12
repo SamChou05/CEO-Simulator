@@ -1,0 +1,43 @@
+.rd .rd-recovery {
+  min-width: 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.rd .rd-recovery .rd-btn.rd-mini {
+  padding: 5px 9px;
+  align-self: center;
+}
+.rd .rd-recovery .rd-name > svg {
+  color: var(--rd-muted);
+}
+.rd .rd-recovery[data-state='active'] .rd-name > svg {
+  color: var(--rd-accent);
+}
+.rd .rd-recovery[data-state='completed'] .rd-name > svg {
+  color: light-dark(#147152, #72e4b8);
+}
+.rd .rd-recovery[data-state='failed'] .rd-name > svg {
+  color: light-dark(#b03042, #fa9eac);
+}
+.rd .rd-recovery .recovery-reply {
+  white-space: pre-wrap;
+  background: var(--surface);
+  border-left: 2px solid var(--rd-accent);
+  border-radius: 0 6px 6px 0;
+  padding: 8px 10px;
+  overflow-y: auto;
+  max-height: min(12rem, 28dvh);
+}
+.rd .rd-recovery .recovery-reply:focus-visible {
+  outline: 2px solid var(--rd-accent);
+  outline-offset: 2px;
+}
+.rd .rd-recovery summary {
+  color: var(--rd-accent);
+  font-weight: 560;
+}
+.rd .rd-recovery code {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+}

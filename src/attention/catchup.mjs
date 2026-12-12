@@ -67,6 +67,29 @@ function changes(p, since) {
   }
 
   const decisions = new Map(p.notes.filter((n) => n.issue && n.decision).map((n) => [n.issue, n]))
+  // A shared answer is one decision. Its brief entry links to every successfully
+  // answered question. Unanswered requests still appear independently below.
+  const shared = new Set()
+  for (const n of p.notes) {
+    if (!n.decision || !n.sources || n.sources.length < 2) continue
+    const at = Math.max(
+      n.at,
+      events.get('note:' + n.id)?.at || 0,
+      ...n.sources.map(({ issue }) => events.get('decision:' + issue)?.at || 0),
+    )
+    for (const { issue, worker } of n.sources) {
+      shared.add(issue)
+      reported.set(worker, Math.max(at, reported.get(worker) || 0))
+    }
+    add(
+      at,
+      'decision',
+      { kind: 'brief', id: n.id },
+      undefined,
+      'Answered ' + n.sources.length + ' questions together',
+      n.text,
+    )
+  }
   for (const i of p.issues) {
     const panel = { kind: 'issue', id: i.id }
     if (i.message && !i.closed) relatedMessages.add(i.message)
@@ -83,6 +106,7 @@ function changes(p, since) {
       )
       continue
     }
+    if (shared.has(i.id)) continue
     const at = events.get('decision:' + i.id)?.at || decisions.get(i.id)?.at
     if (
       i.kind === 'review' &&
@@ -130,6 +154,7 @@ function changes(p, since) {
   }
 
   for (const n of p.notes) {
+    if (n.decision && n.sources && n.sources.length > 1) continue
     const event = events.get('note:' + n.id)
     if (n.decision && n.issue && issues.has(n.issue) && event?.text !== 'Updated note') continue
     add(event?.at || n.at, n.decision ? 'decision' : 'finding', { kind: 'brief', id: n.id }, n.worker, n.text)

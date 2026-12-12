@@ -18,8 +18,9 @@ import { useLocalText } from '../localDrafts'
 import { assignment, by, status, statuses } from '../model'
 import type { DetailProps, Project } from '../types'
 import { catchUp, type Change } from './catchup.mjs'
-import { decisionGroups } from './decisions.mjs'
+import { decisionGroups, type DecisionGroup } from './decisions.mjs'
 import { Age, permission, projectLabel, Review, stamp, type Jump } from './Review'
+import { SharedAnswer, type ActFor } from './SharedAnswer'
 import { isPermission, threadKey, visitTime } from './signals.mjs'
 import { useAttention, type AttentionState } from './useAttention'
 import './attention.css'
@@ -216,10 +217,10 @@ function Threads({ projects, focus, jump }: { projects: Project[]; focus: Attent
   )
 }
 
-type Props = DetailProps & { jump: Jump }
+type Props = DetailProps & { jump: Jump; actFor?: ActFor }
 type View = 'review' | 'catchup' | 'threads'
 
-export default function Attention({ p, snapshot, panel, close, jump }: Props) {
+export default function Attention({ p, snapshot, panel, close, jump, actFor }: Props) {
   const projects = snapshot?.projects ?? [p]
   const focus = useAttention(projects)
   const groups = useMemo(() => decisionGroups(projects), [projects])
@@ -228,6 +229,10 @@ export default function Attention({ p, snapshot, panel, close, jump }: Props) {
   const [view, setView] = useState<View>(() =>
     panel.tab === 'threads' || panel.tab === 'catchup' ? panel.tab : needs ? 'review' : 'catchup',
   )
+  const [selected, select] = useState('')
+  // Keep the original recipients available even when the coordinator publishes
+  // updated issues before the resolveGroup request returns.
+  const [batch, setBatch] = useState<DecisionGroup>()
   const visit = useLocalText('relay:attention:visit:v1')
   const [since] = useState(() => visitTime(visit.text, Date.now()))
   const visited = useRef(false)
@@ -279,27 +284,50 @@ export default function Attention({ p, snapshot, panel, close, jump }: Props) {
           <X size={18} />
         </button>
       </div>
-      <div className="ac-tabs ac-line" role="group" aria-label="Attention views">
-        {views.map(([key, label, count]) => (
-          <button
-            key={key}
-            autoFocus={view === key}
-            aria-pressed={view === key}
-            className="ac-line"
-            onClick={() => setView(key)}
-          >
-            {label}
-            {count > 0 && <span>{count}</span>}
-          </button>
-        ))}
-      </div>
+      {!batch && (
+        <div className="ac-tabs ac-line" role="group" aria-label="Attention views">
+          {views.map(([key, label, count]) => (
+            <button
+              key={key}
+              autoFocus={view === key}
+              aria-pressed={view === key}
+              className="ac-line"
+              onClick={() => setView(key)}
+            >
+              {label}
+              {count > 0 && <span>{count}</span>}
+            </button>
+          ))}
+        </div>
+      )}
       {(visit.temporary || focus.temporary) && (
         <p className="ac-warning" role="alert">
           Browser storage unavailable. Changes last only in this tab.
         </p>
       )}
-      {view === 'review' ? (
-        <Review groups={groups} urgent={focus.urgent} jump={jump} />
+      {batch ? (
+        <SharedAnswer
+          original={batch}
+          current={groups.find((g) => g.key === batch.key)}
+          actFor={actFor}
+          done={() => setBatch(undefined)}
+          jump={jump}
+        />
+      ) : view === 'review' ? (
+        <Review
+          groups={groups}
+          urgent={focus.urgent}
+          jump={jump}
+          selected={selected}
+          select={select}
+          start={
+            actFor &&
+            ((group) => {
+              select(group.key)
+              setBatch(group)
+            })
+          }
+        />
       ) : view === 'catchup' ? (
         <Report rows={rows} since={since} jump={jump} />
       ) : (

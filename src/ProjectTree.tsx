@@ -30,6 +30,7 @@ import type { Project, Worker } from './types'
 import { arrange, colors, type WorkspacePrefs } from './preferences'
 import { status } from './model'
 import { draftKey, useLocalText } from './localDrafts'
+import { isPermission } from './attention/signals.mjs'
 import { useAttention } from './attention/useAttention'
 import './navigation.css'
 
@@ -112,7 +113,9 @@ export function ProjectTree({ projects, current, page, go, nav, ui, active }: Pr
     const rows = visible(p)
     const index = rows.findIndex((z) => z.id === w?.id)
     const reason = w && focus.reason(p, w)
-    const issue = w && p.issues.find((i) => !i.closed && i.worker === w.id)
+    const issues = w ? p.issues.filter((i) => !i.closed && i.worker === w.id) : []
+    const permission = issues.find(isPermission)
+    const issue = permission || issues[0]
     const urgent = w && focus.urgent.find((u) => u.project.id === p.id && u.worker === w.id)
     const isPinned = !!(w ? pins.includes(w.id) : pv.pin)
     const changePin = () =>
@@ -193,7 +196,11 @@ export function ProjectTree({ projects, current, page, go, nav, ui, active }: Pr
               {reason ? (
                 item(
                   BellRing,
-                  issue ? 'Review decision' : 'Review · ' + reason,
+                  permission
+                    ? 'Review permission'
+                    : issue
+                      ? 'Review decision'
+                      : 'Review · ' + (urgent?.label || reason),
                   () =>
                     go(issue ? { kind: 'issue', id: issue.id } : urgent?.panel || { kind: 'attention' }, p),
                   false,

@@ -88,6 +88,12 @@ export function AttemptHistory({ p, open, attempts }: Props) {
             {when(a.startedAt)}
             {a.endedAt && ' – ' + when(a.endedAt)}
           </span>
+          {a.settings && (
+            <span className="rd-muted">
+              {a.settings.model || 'Uses thread settings'}
+              {a.settings.effort && ' · ' + a.settings.effort + ' reasoning'}
+            </span>
+          )}
           <code>{a.cwd}</code>
           <GitState title="Before" value={a.before} />
           <GitState title="After" value={a.after} />

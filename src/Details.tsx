@@ -47,6 +47,8 @@ import {
 } from 'lucide-react'
 import { Avatar } from './Avatar'
 import { TaskTemplates } from './TaskTemplates'
+import { TurnSettings } from './TurnSettings'
+import Recovery from './recovery/Recovery'
 import { AttemptHistory } from './TaskEvidence'
 import type { TaskContent } from './TaskTemplates'
 import { clearSentDraft, draftKey, useLocalText } from './localDrafts'
@@ -290,10 +292,8 @@ function Checkout({ worker, withModel = false }: { worker: Worker; withModel?: b
   const { p, snapshot, open } = usePanel()
   const branch = worker.branch || p.branch || 'No branch'
   const cwd = worker.cwd || p.cwd
-  const id = worker.model || p.model || snapshot?.defaultModel
+  const id = worker.run ? worker.run.settings?.model : worker.nextSettings?.model
   const model = snapshot?.models?.find((m) => m.id === id)
-  const inherited = !model?.efforts?.length || model.efforts.includes(p.effort || '') ? p.effort : ''
-  const effort = worker.effort || inherited || model?.defaultEffort
   return (
     <div className="rd-checkout">
       <details className="rd-fill">
@@ -302,7 +302,12 @@ function Checkout({ worker, withModel = false }: { worker: Worker; withModel?: b
           <span className="rd-ellipsis">{branch}</span>
           {withModel && (
             <span className="rd-ellipsis rd-muted">
-              · {p.demo ? 'Demo' : model?.name || id || 'Codex default'}
+              ·{' '}
+              {p.demo
+                ? 'Demo'
+                : model?.name ||
+                  id ||
+                  (worker.run && !worker.run.turn && !worker.run.settings ? 'Starting' : 'Model unknown')}
             </span>
           )}
           <ChevronRight size={13} />
@@ -312,12 +317,7 @@ function Checkout({ worker, withModel = false }: { worker: Worker; withModel?: b
             {p.demo ? 'Example checkout' : worker.cwd ? 'Isolated worktree' : 'Shared checkout'} · {branch}
           </span>
           {cwd && <code>{cwd}</code>}
-          {withModel && !p.demo && (
-            <span>
-              {id || 'Codex default'}
-              {effort ? ' · ' + effort + ' reasoning' : ''}
-            </span>
-          )}
+          {withModel && !p.demo && <TurnSettings worker={worker} />}
           {withModel && !worker.archived && (
             <button className="rd-link" onClick={() => open({ kind: 'worker', id: worker.id })}>
               <Pencil size={12} />
@@ -487,7 +487,12 @@ function WorkerForm() {
     }
     if (w) run('editWorker', { ...data, id: w.id }, () => open({ kind: 'thread', id: w.id }))
     else
-      run('worker', { ...data, fork: fork?.id, importId: importing ? importId : undefined }, (id) =>
+      run('worker', { ...data, fork: fork?.id, importId: importing ? importId : undefined }, (id) => {
+        if (panel.onWorkerCreated) {
+          panel.onWorkerCreated(id)
+          close()
+          return
+        }
         open(
           panel.file || panel.contextDraft
             ? {
@@ -498,8 +503,8 @@ function WorkerForm() {
                 contextDraft: panel.contextDraft,
               }
             : { kind: 'thread', id },
-        ),
-      )
+        )
+      })
   }
   return (
     <>
@@ -736,6 +741,29 @@ function DependencyChoice({ task, editing, assigned }: { task: Task; editing?: T
     </div>
   )
 }
+function RecoveryOption({ task, message }: { task?: Task; message?: Message }) {
+  const { p, act } = usePanel()
+  if (p.demo) return null
+  const attempt = (task || message)?.attempts?.at(-1)
+  if (!attempt || !['failed', 'interrupted'].includes(attempt.status)) return null
+  if (task && (task.worker !== attempt.worker || !['failed', 'interrupted'].includes(task.status)))
+    return null
+  if (message && (message.to !== attempt.worker || message.dismissed || message.attempt !== attempt.id))
+    return null
+  const owner = byId(p, attempt.worker)
+  if (!owner || owner.archived || owner.run || attempt.cwd !== (owner.cwd || p.cwd)) return null
+  return (
+    <Recovery
+      key={attempt.id}
+      act={act}
+      attempt={attempt}
+      worker={owner.id}
+      task={task?.id}
+      message={message?.id}
+    />
+  )
+}
+
 function TaskPanel() {
   const { p, panel, run, open, close, busy } = usePanel()
   const t = p.tasks.find((x) => x.id === panel.id)
@@ -838,8 +866,7 @@ function TaskPanel() {
                 open({
                   kind: 'worker',
                   file: panel.file,
-                  reviewDraft: draft,
-                  contextDraft: panel.contextDraft,
+                  onWorkerCreated: setWorker,
                 })
               }
             >
@@ -1086,6 +1113,7 @@ function TaskPanel() {
           </div>
         )}
         <AttemptHistory p={p} open={open} attempts={t.attempts} />
+        <RecoveryOption task={t} />
         {t.status === 'completed' && t.result && !byId(p, t.worker)?.archived && (
           <button
             className="rd-btn"
@@ -1399,6 +1427,7 @@ function MessageDetail({ m }: { m: Message }) {
           <div className="rd-stack rd-tight">
             <span className="rd-name">Recipient activity</span>
             <AttemptHistory p={p} open={open} attempts={m.attempts} />
+            <RecoveryOption message={m} />
           </div>
         ) : null}
         {respond ? (
@@ -1484,6 +1513,13 @@ function IssueDetail({ i }: { i: Issue }) {
         <h3 className="rd-title">{i.title}</h3>
         {i.kind === 'review' && byId(p, i.worker) && <Checkout worker={byId(p, i.worker)!} />}
         {t && <AttemptHistory p={p} open={open} attempts={t.attempts} />}
+        {!i.closed &&
+          (i.kind === 'failed' || i.kind === 'interrupted' || i.kind === 'delivery') &&
+          (t ? (
+            <RecoveryOption task={t} />
+          ) : (
+            <RecoveryOption message={p.messages.find((m) => m.id === i.message)} />
+          ))}
         {i.reason &&
           (permission ? <code className="rd-copy">{i.reason}</code> : <p className="rd-copy">{i.reason}</p>)}
         {(t || affected.length > 0) && (
@@ -1803,23 +1839,35 @@ function Brief() {
                 </button>
               </div>
               <p className="rd-copy">{n.text}</p>
-              {!!n.worker && (
-                <button
-                  className="rd-link"
-                  style={{ alignSelf: 'flex-start' }}
-                  onClick={() =>
-                    open(
-                      n.issue
-                        ? { kind: 'issue', id: n.issue }
-                        : { kind: 'thread', id: n.worker, source: n.source },
-                    )
-                  }
-                >
-                  <Avatar skin={byId(p, n.worker)?.skin} size={18} />
-                  {name(p, n.worker)} · View source
-                  <ExternalLink size={12} />
-                </button>
-              )}
+              {n.sources?.length
+                ? n.sources.map(({ worker, issue }) => (
+                    <button
+                      className="rd-link"
+                      key={issue}
+                      onClick={() => open({ kind: 'issue', id: issue })}
+                    >
+                      <Avatar skin={byId(p, worker)?.skin} size={18} />
+                      {name(p, worker)} · View source
+                      <ExternalLink size={12} />
+                    </button>
+                  ))
+                : !!n.worker && (
+                    <button
+                      className="rd-link"
+                      style={{ alignSelf: 'flex-start' }}
+                      onClick={() =>
+                        open(
+                          n.issue
+                            ? { kind: 'issue', id: n.issue }
+                            : { kind: 'thread', id: n.worker, source: n.source },
+                        )
+                      }
+                    >
+                      <Avatar skin={byId(p, n.worker)?.skin} size={18} />
+                      {name(p, n.worker)} · View source
+                      <ExternalLink size={12} />
+                    </button>
+                  )}
             </div>
           ),
         )}

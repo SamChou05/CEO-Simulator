@@ -14,7 +14,7 @@ import {
   Workflow,
   X,
 } from 'lucide-react'
-import type { DetailProps, Panel, Project } from './types'
+import type { Action, DetailProps, Panel, Project } from './types'
 import { displayKey, shortcut, type Prefs, type WorkspacePrefs } from './preferences'
 import './project-tools.css'
 
@@ -32,7 +32,7 @@ export function isProjectTool(kind: string): kind is keyof typeof panels {
   return Object.hasOwn(panels, kind)
 }
 type Jump = (p: Project, panel?: Panel) => void
-export function ToolPanel(props: DetailProps & { jump: Jump }) {
+export function ToolPanel(props: DetailProps & { jump: Jump; actFor: (project: string) => Action }) {
   const { panel, p, close, open } = props
   if (!isProjectTool(panel.kind)) return null
   if (panel.kind === 'terminal' && p.demo)

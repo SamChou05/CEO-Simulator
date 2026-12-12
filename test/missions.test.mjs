@@ -97,7 +97,7 @@ test('a single saved batch maps forward references before the scheduler starts e
 
 test('invalid plans leave both the workspace and the scheduler untouched', async (t) => {
   const { db, c, p } = fixture(t)
-  c.archiving.add('w2')
+  c.archiving.add(p.workers.find((w) => w.id === 'w2'))
   const writes = t.mock.method(db, 'save')
   const pump = t.mock.method(c, 'pump')
   const before = structuredClone(p)

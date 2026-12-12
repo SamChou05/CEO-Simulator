@@ -1,0 +1,199 @@
+.attention-center {
+  .ac-together {
+    margin: 14px 0 3px;
+    padding: 12px;
+    gap: 12px;
+    background: var(--tint);
+    border-radius: 10px;
+    flex-wrap: wrap;
+  }
+  .ac-together small {
+    flex: 1 1 145px;
+  }
+  .ac-together ~ .ac-request .btn.primary {
+    color: var(--active);
+    background: var(--surface);
+    border-color: var(--control);
+    box-shadow: none;
+  }
+  .ac-together ~ .ac-request .btn.primary:hover {
+    background: var(--hover);
+  }
+  .ac-batch {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    flex-direction: column;
+    border-top: 1px solid var(--line);
+    margin-top: 6px;
+  }
+  .ac-batch-title {
+    padding: var(--row) var(--pad);
+    border-bottom: 1px solid var(--line);
+    max-height: 24%;
+    overflow: auto;
+  }
+  .ac-batch-title small {
+    font-weight: 550;
+    color: var(--active);
+  }
+  .ac-batch-title h2 {
+    margin-top: 4px;
+    white-space: pre-wrap;
+  }
+  .ac-batch-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    min-height: 0;
+    flex: 1;
+  }
+  .ac-recipients,
+  .ac-compose,
+  .ac-outcome {
+    padding: var(--row) var(--pad);
+    overflow: auto;
+    overscroll-behavior: contain;
+    text-align: left;
+  }
+  .ac-recipients h3,
+  .ac-compose h3,
+  .ac-compose label {
+    display: block;
+    font-size: 13px;
+    letter-spacing: normal;
+    font-weight: 600;
+  }
+  .ac-recipients h3 small {
+    margin-left: 5px;
+  }
+  .ac-recipients section {
+    padding: var(--row) 0;
+  }
+  .ac-recipients section + section {
+    border-top: 1px solid var(--line);
+  }
+  .ac-recipients label:has(input) {
+    cursor: pointer;
+  }
+  .ac-recipients input {
+    margin: 0 3px 0 0;
+    flex: none;
+    width: 16px;
+    height: 16px;
+    accent-color: var(--primary);
+  }
+  .ac-batch .ac-grow small {
+    display: block;
+  }
+  .ac-batch-body p,
+  .ac-batch details {
+    margin-top: 7px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+  }
+  .ac-batch details {
+    color: var(--secondary);
+    font-size: 12px;
+  }
+  .ac-batch summary {
+    cursor: pointer;
+    font-weight: 550;
+    color: var(--active);
+  }
+  .ac-recipients section p {
+    color: var(--text);
+    font-size: 12.5px;
+  }
+  .ac-recipients section p strong {
+    color: var(--active);
+    font-size: 12px;
+  }
+  .ac-compose {
+    background: var(--bg);
+    border-left: 1px solid var(--line);
+  }
+  .ac-compose textarea,
+  .ac-answer-copy {
+    display: block;
+    font-weight: 400;
+    width: 100%;
+    margin-top: 9px;
+    line-height: 1.55;
+    resize: vertical;
+  }
+  .ac-answer-copy {
+    border-radius: 9px;
+    padding: 12px;
+    background: var(--tint);
+    white-space: pre-wrap;
+  }
+  .ac-compose button {
+    margin-top: var(--row);
+  }
+  .ac-compose details {
+    margin-top: 18px;
+    border-top: 1px solid var(--line);
+    padding-top: 14px;
+  }
+  .ac-batch-actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    border-top: 1px solid var(--line);
+    padding: 12px var(--pad);
+  }
+  .ac-batch-actions .ac-text {
+    margin-right: auto;
+    padding-block: 7px;
+  }
+  .ac-outcome {
+    flex: 1;
+  }
+  .ac-outcome h3,
+  .ac-outcome p {
+    margin-bottom: 12px;
+  }
+  .ac-outcome button {
+    text-align: left;
+    width: 100%;
+    padding: 10px;
+    border-radius: 7px;
+  }
+  .ac-outcome button:hover {
+    background: var(--hover);
+  }
+  .ac-batch .ac-warning {
+    max-height: 20dvh;
+    overflow: auto;
+    padding: 9px var(--pad);
+  }
+}
+
+@container attention (max-width: 680px) {
+  .attention-center {
+    .ac-batch-body {
+      display: block;
+      overflow: auto;
+      overscroll-behavior: contain;
+    }
+    .ac-compose,
+    .ac-recipients {
+      overflow: visible;
+    }
+    .ac-compose {
+      border: none;
+      border-top: 1px solid var(--line);
+    }
+    .ac-batch {
+      --pad: 14px;
+    }
+    .ac-batch-actions {
+      padding-block: 9px;
+      gap: 5px;
+    }
+    .ac-batch-actions .btn {
+      padding-inline: 9px;
+      font-size: 12px;
+    }
+  }
+}

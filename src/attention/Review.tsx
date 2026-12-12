@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useRef } from 'react'
 import {
   ArrowLeft,
   ArrowRight,
@@ -8,6 +8,7 @@ import {
   Clock3,
   GitPullRequest,
   ListChecks,
+  MessagesSquare,
   ShieldQuestion,
   TriangleAlert,
   Waypoints,
@@ -15,7 +16,7 @@ import {
 import { Avatar } from '../Avatar'
 import { by, elapsed, statuses } from '../model'
 import type { Issue, Panel, Project, Task } from '../types'
-import { impactedTasks, type DecisionGroup } from './decisions.mjs'
+import { answerScope, impactedTasks, type DecisionGroup } from './decisions.mjs'
 import { deadline, isPermission, type Urgent } from './signals.mjs'
 
 export type Jump = (project: Project, panel?: Panel) => void
@@ -195,7 +196,18 @@ function Request({ project, issue, jump }: { project: Project; issue: Issue; jum
   )
 }
 
-function Detail({ item, jump, back }: { item: Item; jump: Jump; back: () => void }) {
+type StartReview = (group: DecisionGroup) => void
+function Detail({
+  item,
+  jump,
+  back,
+  start,
+}: {
+  item: Item
+  jump: Jump
+  back: () => void
+  start?: StartReview
+}) {
   const impact = useRef<HTMLDivElement>(null)
   const { project } = item
   const { Icon, label, title } = describe(item)
@@ -237,9 +249,18 @@ function Detail({ item, jump, back }: { item: Item; jump: Jump; back: () => void
       )}
       {decision ? (
         <>
-          {item.issues.length > 1 && (
-            <p className="ac-muted">Review each of the {item.issues.length} requests separately.</p>
-          )}
+          {item.issues.length > 1 &&
+            (start && answerScope(item) ? (
+              <div className="ac-line ac-together">
+                <button className="btn primary" onClick={() => start(item)}>
+                  <MessagesSquare size={15} />
+                  Answer together
+                </button>
+                <small>Choose which of the {item.issues.length} questions get the same answer.</small>
+              </div>
+            ) : (
+              <p className="ac-muted">Review each of the {item.issues.length} requests separately.</p>
+            ))}
           {item.issues.map((issue) => (
             <Request key={issue.id} project={project} issue={issue} jump={jump} />
           ))}
@@ -268,8 +289,16 @@ function Detail({ item, jump, back }: { item: Item; jump: Jump; back: () => void
   )
 }
 
-export function Review({ groups, urgent, jump }: { groups: DecisionGroup[]; urgent: Urgent[]; jump: Jump }) {
-  const [selected, setSelected] = useState('')
+type Props = {
+  groups: DecisionGroup[]
+  urgent: Urgent[]
+  jump: Jump
+  selected: string
+  select: (key: string) => void
+  start?: StartReview
+}
+
+export function Review({ groups, urgent, jump, selected, select, start }: Props) {
   const main = groups.filter((g) => !g.project.demo || permission(g))
   const demo = groups.filter((g) => g.project.demo && !permission(g))
   const current = [...groups, ...urgent].find((item) => item.key === selected)
@@ -294,7 +323,7 @@ export function Review({ groups, urgent, jump }: { groups: DecisionGroup[]; urge
             key={row.key}
             className="ac-preview"
             aria-pressed={row.key === item.key}
-            onClick={() => setSelected(row.key)}
+            onClick={() => select(row.key)}
           >
             <Preview item={row} />
           </button>
@@ -308,7 +337,7 @@ export function Review({ groups, urgent, jump }: { groups: DecisionGroup[]; urge
         {list('Urgent work', urgent)}
         {list('Demo decisions', demo)}
       </div>
-      <Detail key={item.key} item={item} jump={jump} back={() => setSelected('')} />
+      <Detail key={item.key} item={item} jump={jump} start={start} back={() => select('')} />
     </div>
   )
 }

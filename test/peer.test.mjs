@@ -4,6 +4,7 @@ import test from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
 import { Coordinator } from '../server/coordinator.mjs'
 import { id, Store } from '../server/store.mjs'
+import { temporaryRepository } from './temporary-repository.mjs'
 
 function client() {
   const fake = new EventEmitter()
@@ -24,7 +25,7 @@ for (const scenario of ['failed turn', 'restart', 'failed dedicated delivery']) 
     let c = new Coordinator(db, client(), undefined, {
       observeCheckout: () => ({ branch: 'mock', dirty: false }),
     })
-    const project = await c.action({ type: 'open', key: id(), cwd: process.cwd() })
+    const project = await c.action({ type: 'open', key: id(), cwd: temporaryRepository(t) })
     const act = (type, data) => c.action({ type, project, key: id(), ...data })
     const sender = await act('worker', { name: 'UI', role: 'Frontend' })
     const recipient = await act('worker', { name: 'API', role: 'Backend' })

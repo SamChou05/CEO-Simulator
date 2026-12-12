@@ -1,0 +1,33 @@
+.turn-settings {
+  container-type: inline-size;
+  width: 100%;
+  margin: 2px 0;
+  color: var(--secondary);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.turn-settings > div {
+  display: grid;
+  grid-template-columns: 7.5em minmax(0, 1fr);
+  align-items: baseline;
+  column-gap: 8px;
+}
+.turn-settings > div + div {
+  margin-top: 5px;
+}
+.turn-settings dt {
+  font-weight: 520;
+}
+.turn-settings dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.turn-settings strong {
+  color: var(--text);
+  font-weight: 590;
+}
+@container (max-width: 260px) {
+  .turn-settings > div {
+    grid-template-columns: 1fr;
+  }
+}
