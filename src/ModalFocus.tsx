@@ -77,13 +77,14 @@ export function useModalFocus(layer: Layer, panel?: Panel) {
   const previous = useRef<Layer>(null)
   const remembered = useRef(new WeakMap<HTMLElement, HTMLElement>())
   const beforeSearch = useRef<HTMLElement | null>(null)
+  const searchedFrom = useRef<Panel | undefined>(undefined)
 
   // Remember each level independently, before React hides or removes it. Some
   // browsers don't focus a button on pointer activation, so record clicks too.
   const remember = (event: SyntheticEvent<HTMLDivElement>) => {
     if (!(event.target instanceof Element)) return
     const target = event.target.closest<HTMLElement>(targets)
-    if (!target || target.closest('.palette')) return
+    if (!target || target.closest('.palette,.toast')) return
     const scope = target.closest<HTMLElement>('[role="dialog"]') || event.currentTarget
     remembered.current.set(scope, target)
     beforeSearch.current = target
@@ -97,7 +98,10 @@ export function useModalFocus(layer: Layer, panel?: Panel) {
     const scope = layer ? app.querySelector<HTMLElement>('[data-active-layer="' + layer + '"]') : app
     if (!scope) return
     const trap = layer && layer !== 'dock'
-    const preferred = prior === 'search' ? beforeSearch.current : null
+    // Cancelling a search should restore the exact opener, even outside a
+    // docked thread. Choosing a new thread should move focus into that thread.
+    if (layer === 'search' && prior !== 'search') searchedFrom.current = panel
+    const preferred = prior === 'search' && searchedFrom.current === panel ? beforeSearch.current : null
     const focused = document.activeElement
     if (!scope.contains(focused)) {
       if (preferred?.isConnected && (!trap || scope.contains(preferred))) {

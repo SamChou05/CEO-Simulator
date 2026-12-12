@@ -18,7 +18,9 @@ function batch(project, preset, key) {
   const listeners = new Set()
   /** @type {Row[]} */
   let rows = resolveNames(preset.members, project.workers).map((member, slot) => ({
-    slot, member, result:{status:'pending'},
+    slot,
+    member,
+    result: { status: 'pending' },
   }))
   return {
     preset,
@@ -26,7 +28,9 @@ function batch(project, preset, key) {
     /** @param {() => void} listener */
     subscribe(listener) {
       listeners.add(listener)
-      return () => {listeners.delete(listener)}
+      return () => {
+        listeners.delete(listener)
+      }
     },
     /** @param {Row[]} next */
     update(next) {
@@ -44,8 +48,12 @@ function batch(project, preset, key) {
 export function previewBatch(project, preset) {
   const key = JSON.stringify([project.id, preset.id])
   const previous = attempts.get(key)
-  if (previous && (previous.read().some((r) => r.result.status === 'creating') ||
-      JSON.stringify(previous.preset) === JSON.stringify(preset))) return previous
+  if (
+    previous &&
+    (previous.read().some((r) => r.result.status === 'creating') ||
+      JSON.stringify(previous.preset) === JSON.stringify(preset))
+  )
+    return previous
   return batch(project, preset, key)
 }
 
@@ -55,7 +63,9 @@ export function previewBatch(project, preset) {
 export function reconcileRows(rows, workers) {
   const failed = rows.find((row) => row.result.status === 'failed')
   if (!failed) return rows
-  const match = workers.find((w) => !w.archived && w.name.toLowerCase() === failed.attemptedName?.toLowerCase())
+  const match = workers.find(
+    (w) => !w.archived && w.name.toLowerCase() === failed.attemptedName?.toLowerCase(),
+  )
   if (!match) return rows
-  return rows.map((row) => row === failed ? { ...row, result: {status:'found', id:match.id} } : row)
+  return rows.map((row) => (row === failed ? { ...row, result: { status: 'found', id: match.id } } : row))
 }
