@@ -1,0 +1,111 @@
+:root {
+  color-scheme: light;
+  --text: #41424f;
+  --secondary: #666775;
+  --control: #dddde5;
+  --panel: #f3f3f7;
+  --subtle: #f7f7fa;
+  --active: color-mix(in srgb, var(--accent) 90%, var(--ink));
+  --pressed: color-mix(in srgb, var(--primary) 88%, black);
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --surface: #1d1e27;
+  --bg: #171820;
+  --ink: #f4f3fa;
+  --text: #d8d9e6;
+  --muted: #a4a6ba;
+  --secondary: #bcbdd0;
+  --line: #323442;
+  --control: #414355;
+  --panel: #282a37;
+  --subtle: #22242f;
+  --hover: #2d2e3d;
+  --active: var(--accent);
+  --popup: 0 12px 50px #0006, 0 2px 5px #0002;
+}
+:root[data-theme='dark'] .shade:not(.docked) {
+  background: #08081391;
+}
+:root[data-theme='dark'] .modal {
+  outline: 1px solid var(--line);
+  box-shadow: var(--popup);
+}
+:root[data-theme='dark'] .docked .modal {
+  outline: none;
+  box-shadow: none;
+}
+:root[data-theme='dark'] .seg button.chosen {
+  background: #414356;
+}
+:root[data-theme='dark'] .worker-tag {
+  background: #242532;
+  border-color: #3d3d51;
+  box-shadow:
+    0 3px 0 #19152961,
+    0 4px 12px #0002;
+}
+:root[data-theme='dark'] .worker-tag.attention {
+  border-color: #ecac53;
+  box-shadow:
+    0 0 0 1px #ecac53,
+    0 4px 12px #0002;
+}
+:root[data-theme='dark'] .select-agent:is(:hover, :focus-visible) .worker-tag {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+:root[data-theme='dark'] .thought.wait {
+  color: #c0bddb;
+}
+:root[data-theme='dark'] .route {
+  background: #f9f7ff;
+}
+:root[data-theme='dark'] .tools {
+  box-shadow:
+    0 1px 9px #100e1e55,
+    0 0 0 1px #ffffff17;
+}
+:root[data-density='compact'] {
+  --head: 54px;
+}
+[data-density='compact'] .sidebar nav {
+  padding: 7px 0 11px;
+}
+[data-density='compact'] .projects-title {
+  padding-top: 7px;
+}
+[data-density='compact'] .team {
+  margin: 1px 0 5px;
+  gap: 0;
+}
+[data-density='compact']
+  :is(nav button, .project-title, .team .agent-main, .team .add-agent, .side-bottom button) {
+  height: 31px;
+  font-size: 12.5px;
+}
+[data-density='compact'] .connection {
+  height: 38px;
+  margin-top: 6px;
+}
+[data-density='compact'] :is(.record, .records > .event-row) {
+  padding-block: 10px;
+}
+[data-density='compact'] .feed section {
+  padding-block: 15px;
+}
+[data-density='compact'] .events .event-row {
+  padding-block: 6px;
+}
+[data-density='compact'] .work-inner {
+  padding-top: 17px;
+}
+[data-density='compact'] .rd .rd-chat {
+  padding-block: 9px;
+}
+[data-motion='off'] *,
+[data-motion='off'] *::before,
+[data-motion='off'] *::after {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}

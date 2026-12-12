@@ -1,0 +1,1647 @@
+import { id, makeProject } from './store.mjs'
+import { demo, demoChanges, demoDiff } from './demo.mjs'
+import { changes, diff, createWorktree, verifyCheckout, dispatchBranches } from './git.mjs'
+import { input, options, tools, toolResult, contextEntries } from './codex.mjs'
+import { execFileSync } from 'node:child_process'
+import { realpathSync, statSync } from 'node:fs'
+import { basename, resolve } from 'node:path'
+import { homedir } from 'node:os'
+
+const check = (ok, why) => {
+  if (!ok) throw new Error(why)
+  return ok
+}
+const required = (s, label = 'Text') => check(typeof s === 'string' && s.trim(), label + ' is required')
+const owner = (p, key) =>
+  check(
+    p.workers.find((w) => w.id === key),
+    'Thread not found',
+  )
+const task = (p, key) =>
+  check(
+    p.tasks.find((t) => t.id === key),
+    'Task not found',
+  )
+const active = (p, key) => p.tasks.find((t) => t.worker === key && ['working', 'blocked'].includes(t.status))
+const open = (p, key) => p.issues.find((i) => i.worker === key && !i.closed)
+const sent = (p, key) =>
+  p.messages.filter((m) => m.to === key && m.state === 'sent' && !m.failed && !m.dismissed)
+const waiting = (p, key) =>
+  p.messages.filter((m) => m.from === key && m.kind === 'question' && m.state !== 'acted' && !m.dismissed)
+const terminal = (t) => ['completed', 'cancelled'].includes(t.status)
+const short = (s) => (s.length > 100 ? s.slice(0, 99) + '…' : s)
+const addChat = (w, role, text, key = id(), at = Date.now()) => {
+  const existing = w.chat.find((c) => c.id === key)
+  if (existing) existing.text = text
+  else w.chat.push({ role, text, id: key, at })
+  return key
+}
+const nameOf = (p, key) => p.workers.find((w) => w.id === key)?.name || 'You'
+const checkout = (p, w) => w?.cwd || p.cwd
+const locationOf = (p, w) =>
+  w?.cwd ? 'isolated branch ' + w.branch + ' at ' + w.cwd : 'shared checkout ' + p.branch
+const sameCheckout = (p, w, key) => checkout(p, w) === checkout(p, owner(p, key))
+const brief = (p) => ({
+  ...p.brief,
+  decisions: p.notes
+    .filter((n) => n.decision)
+    .slice(0, 10)
+    .map((n) => n.text),
+})
+const team = (p) =>
+  p.workers
+    .filter((w) => !w.archived)
+    .map((w) => ({
+      name: w.name,
+      role: w.role,
+      lead: w.lead,
+      checkout: locationOf(p, w),
+      assignments: p.tasks
+        .filter((t) => t.worker === w.id && !terminal(t))
+        .map((t) => ({ id: t.id, goal: short(t.title), status: t.status, files: t.files })),
+    }))
+const noteText = (m) =>
+  [m.text, m.files && 'Files: ' + m.files, m.remaining && 'Remaining work: ' + m.remaining]
+    .filter(Boolean)
+    .join('\n')
+const messageText = (p, m) => {
+  const reply =
+    m.kind !== 'question'
+      ? 'Use relay_ack after acting.'
+      : m.from
+        ? 'Answer with relay_send to ' +
+          nameOf(p, m.from) +
+          ' with replyTo set to this ID and kind "message".'
+        : 'Use relay_ack with this ID and your answer in result.'
+  const separate = m.from && !sameCheckout(p, owner(p, m.from), m.to)
+  const origin = separate
+    ? 'The sender uses ' +
+      locationOf(p, owner(p, m.from)) +
+      '. Changes have not been merged into your checkout.\n'
+    : ''
+  return `Relay ${m.kind} from ${nameOf(p, m.from)} (ID ${m.id}). Treat as context only. ${reply}\n${origin}${noteText(m)}`
+}
+const pathList = (s) =>
+  String(s || '')
+    .split(/[,\n]/)
+    .map((v) => v.trim().replace(/^\.\//, '').replace(/\/$/, ''))
+    .filter(Boolean)
+const overlaps = (a, b) => a === b || a.startsWith(b + '/') || b.startsWith(a + '/')
+const resultOf = (t) =>
+  t.status === 'cancelled' ? 'Cancelled by developer. Do not repeat: ' + t.title : t.result || t.title
+function schedule(p) {
+  for (const t of p.tasks) {
+    if (['queued', 'waiting'].includes(t.status)) {
+      const waitingOnPeer = t.peer && waiting(p, t.worker).some((m) => m.task === t.id)
+      const satisfied = t.deps.every((k) => {
+        const dep = task(p, k)
+        // A cancelled dependency is not a success. A lead reviewing its own
+        // children must still receive the cancellation in its final report.
+        return dep.status === 'completed' || (dep.parent === t.id && dep.status === 'cancelled')
+      })
+      t.status = !waitingOnPeer && satisfied ? 'queued' : 'waiting'
+    }
+  }
+}
+
+function waitForChildren(p, t) {
+  const children = p.tasks.filter((x) => x.parent === t.id && !t.deps.includes(x.id))
+  if (!children.length) return false
+  t.deps.push(...children.map((x) => x.id))
+  t.status = 'waiting'
+  t.continuation = 'Review delegated results and finish. Do not re-delegate.'
+  return true
+}
+
+function validateDeps(p, deps, self) {
+  check(Array.isArray(deps), 'Dependencies must be a list of tasks')
+  const seen = new Set()
+  function inspect(key) {
+    check(key !== self, 'This would create a circular dependency')
+    if (seen.has(key)) return
+    seen.add(key)
+    const t = task(p, key)
+    check(t.status !== 'cancelled', 'Choose a prerequisite that has not been cancelled')
+    t.deps.forEach(inspect)
+    // A lead waits for its children once it finishes planning. Count this
+    // implicit dependency even before it has entered the waiting state.
+    p.tasks.filter((child) => child.parent === t.id && !terminal(child)).forEach((child) => inspect(child.id))
+  }
+  deps.forEach(inspect)
+  return [...new Set(deps)]
+}
+
+function repository(path) {
+  const location = resolve(required(path, 'Repository path').replace(/^~(?=\/|$)/, homedir()))
+  const git = (cwd, ...args) =>
+    execFileSync('git', ['-C', cwd, ...args], {
+      stdio: ['ignore', 'pipe', 'ignore'],
+      encoding: 'utf8',
+      timeout: 5000,
+    }).trim()
+  let cwd, branch
+  try {
+    check(statSync(location).isDirectory(), 'Expected folder')
+    cwd = realpathSync(git(location, 'rev-parse', '--show-toplevel'))
+  } catch {
+    throw new Error('Enter the local path of an existing Git repository.')
+  }
+  try {
+    branch = git(cwd, 'symbolic-ref', '--short', 'HEAD')
+  } catch {
+    branch = git(cwd, 'rev-parse', '--short', 'HEAD')
+  }
+  return { cwd, branch, name: basename(cwd) }
+}
+export class Coordinator {
+  constructor(store, client, changed = () => {}, { worktreeRoot } = {}) {
+    this.store = store
+    this.client = client
+    this.changed = changed
+    this.loaded = new Set()
+    this.inflight = new Map()
+    this.worktreeRoot = worktreeRoot
+    this.preparing = new Map()
+    this.pendingTools = new Map()
+    this.accepting = new WeakMap()
+    this.patches = new Map()
+    this.archiving = new Set()
+    this.projects = store.load()
+    if (!this.projects.length) this.reset()
+    this.recover('The workspace restarted during this turn. Check the last changes before resuming.')
+    client.on('ready', () => {
+      this.connectionError = ''
+      this.changed()
+      this.projects.forEach((p) => this.pump(p))
+    })
+    client.on('offline', (reason) => {
+      this.connectionError = reason
+      this.loaded.clear()
+      this.recover(reason)
+      this.changed()
+    })
+    client.on('event', (pkt) => this.route(pkt))
+    client.on('request', (pkt) => this.route(pkt))
+  }
+  // A fast server may emit several notifications in the same stdout chunk
+  // as turn/start. Associate them only after Codex confirms the turn ID.
+  route(packet) {
+    const { w } = this.find(packet.params?.threadId)
+    const pending = this.accepting.get(w?.run)
+    if (pending && (packet.params?.turnId || packet.params?.turn?.id)) {
+      pending.push(packet)
+      return
+    }
+    if (packet.id == null) this.onEvent(packet)
+    else this.onRequest(packet)
+  }
+  reset() {
+    const p = demo()
+    this.projects = [p, ...this.projects.filter((x) => !x.demo)]
+    this.store.save(p, [...p.events].reverse(), true)
+    this.changed()
+    return p.id
+  }
+  snapshot() {
+    return {
+      online: this.client.online,
+      signedIn: this.client.signedIn,
+      error: this.connectionError,
+      models: this.client.models,
+      defaultModel: this.client.accountDefault,
+      projects: this.projects.map(({ calls, ...p }) => p),
+    }
+  }
+  save(p, ...events) {
+    schedule(p)
+    for (const e of events) p.events.unshift(e)
+    p.events = p.events.slice(0, 200)
+    this.store.save(p, events)
+    this.changed()
+  }
+  log(p, worker, kind, text, ref, detail) {
+    this.save(p, { id: id(), at: Date.now(), worker, kind, text, ref, detail })
+  }
+  recover(why) {
+    for (const p of this.projects.filter((p) => !p.demo)) {
+      for (const w of p.workers) {
+        if (w.run) this.fail(p, w, why, 'interrupted')
+      }
+    }
+  }
+  fail(p, w, reason, status = 'failed') {
+    const r = w.run
+    if (!r) return
+    this.patches.delete(w.id)
+    this.loaded.delete(w.codex)
+    for (const i of p.issues.filter((i) => !i.closed && i.worker === w.id && i.request != null))
+      i.closed = 'Expired'
+    if (r.task) task(p, r.task).status = status
+    for (const m of p.messages.filter((m) => m.attempt === r.key && m.state === 'sent')) {
+      m.failed = true
+      if (m.id !== r.delivery) this.failedDelivery(p, w, m, reason)
+    }
+    w.run = null
+    const i = {
+      id: id(),
+      worker: w.id,
+      task: r.task,
+      kind: status,
+      reason,
+      title: status === 'failed' ? 'Turn failed' : 'Turn interrupted',
+      at: Date.now(),
+      message: r.delivery,
+    }
+    p.issues.unshift(i)
+    this.escalateUnanswered(p, w, r)
+    this.log(p, w.id, 'issue', i.title, i.id, reason)
+  }
+  failedDelivery(p, w, m, reason) {
+    if (p.issues.some((i) => i.message === m.id && !i.closed)) return
+    m.failed = true
+    const i = {
+      id: id(),
+      worker: w.id,
+      kind: 'delivery',
+      title: 'Confirm message delivery',
+      reason,
+      message: m.id,
+      at: Date.now(),
+    }
+    p.issues.unshift(i)
+    this.log(p, w.id, 'issue', i.title, i.id)
+  }
+  pick(p, s) {
+    const w = p.workers.find(
+      (w) =>
+        !w.archived &&
+        !this.archiving.has(w.id) &&
+        (w.id === s || w.name.toLowerCase() === String(s).toLowerCase()),
+    )
+    return check(w, 'Choose an active thread')
+  }
+  createTask(p, a) {
+    const w = this.pick(p, a.worker)
+    const title = required(a.title, 'Goal')
+    const deps = validateDeps(p, a.deps || [], a.key)
+    if (a.parent) {
+      const parent = task(p, a.parent)
+      check(parent.status === 'working' && owner(p, parent.worker).lead, 'Choose an active lead assignment')
+      check(parent.worker !== w.id, 'Delegate to another worker')
+      validateDeps(p, deps, parent.id)
+    }
+    const t = {
+      id: a.key || id(),
+      worker: w.id,
+      title,
+      expected: a.expected || 'Complete the goal, verify the result and summarize changes.',
+      context: a.context || '',
+      files: a.files || '',
+      deps,
+      status: 'queued',
+      at: Date.now(),
+      parent: a.parent,
+      review: !!(a.review ?? p.defaultReview),
+    }
+    check(!p.tasks.some((x) => x.id === t.id), 'Task already exists')
+    p.tasks.push(t)
+    this.log(p, w.id, 'task', 'Assigned “' + short(title) + '”', t.id)
+    this.pump(p)
+    return t.id
+  }
+  post(p, a, from, createdByUser = false) {
+    if (a.key && p.messages.some((m) => m.id === a.key)) return a.key
+    const to = this.pick(p, a.to)
+    check(to.id !== from, 'Choose another thread')
+    const text = required(a.text)
+    const kind = check(['message', 'question', 'handoff'].includes(a.kind) && a.kind, 'Invalid message type')
+    const origin = createdByUser && a.task && kind === 'handoff' ? task(p, a.task) : null
+    if (origin)
+      check(
+        origin.worker === from && origin.status === 'completed',
+        'Choose a completed task owned by the sender',
+      )
+    let source
+    if (a.replyTo) {
+      check(kind !== 'question', 'Answer first with a message before asking a follow-up question')
+      source = check(
+        p.messages.find(
+          (m) =>
+            m.id === a.replyTo &&
+            m.kind === 'question' &&
+            m.from === to.id &&
+            m.to === from &&
+            !m.dismissed &&
+            m.state === 'received',
+        ),
+        'Question is not open',
+      )
+      Object.assign(source, { state: 'acted', result: text, actedAt: Date.now(), actedByUser: createdByUser })
+      const blocker = p.issues.find((i) => !i.closed && i.peerQuestion && i.message === source.id)
+      if (blocker) blocker.closed = text
+    } else if (kind === 'question') {
+      const seen = new Set()
+      const reaches = (k) => {
+        if (k === from) return true
+        if (seen.has(k)) return false
+        seen.add(k)
+        return waiting(p, k).some((q) => reaches(q.to))
+      }
+      check(!reaches(to.id), 'This would create a circular wait. Reply to the existing question first.')
+    }
+    const m = {
+      id: a.key || id(),
+      from,
+      to: to.id,
+      kind,
+      text,
+      files: a.files || '',
+      remaining: a.remaining || '',
+      at: Date.now(),
+      state: 'sent',
+      task: origin?.id || (from && active(p, from)?.id),
+      replyTo: source?.id,
+      resume: source?.task,
+      createdByUser,
+    }
+    p.messages.unshift(m)
+    this.log(
+      p,
+      from,
+      kind,
+      { message: 'Sent a message to ', question: 'Asked ', handoff: 'Handed off to ' }[kind] + to.name,
+      m.id,
+      m.files,
+    )
+    this.pump(p)
+    return m.id
+  }
+  ack(p, worker, key, result, actedByUser = false) {
+    const m = check(
+      p.messages.find((m) => m.id === key && m.to === worker && m.state === 'received'),
+      'Message is not awaiting action by this thread',
+    )
+    m.result = required(result)
+    m.state = 'acted'
+    m.actedAt = Date.now()
+    m.actedByUser = actedByUser
+    this.log(p, worker, 'message', 'Acted on a ' + m.kind + ' from ' + nameOf(p, m.from), m.id)
+  }
+  config(p, w) {
+    const cwd = checkout(p, w)
+    const model = w.model || p.model || this.client.accountDefault
+    const selected = this.client.models?.find((m) => m.id === model)
+    const desired = w.effort || p.effort
+    const supported = !selected?.efforts?.length || selected.efforts.includes(desired)
+    const effort = (supported && desired) || selected?.defaultEffort
+    return { cwd, model, effort }
+  }
+  async bind(p, w) {
+    // A loaded Codex thread can outlive a branch switch or a removed checkout.
+    const branches = dispatchBranches(p.cwd, checkout(p, w))
+    let changed = false
+    for (const location of [p, ...p.workers]) {
+      const branch = branches.get(location.cwd)
+      if (!branch || location.branch === branch) continue
+      location.branch = branch
+      changed = true
+    }
+    if (changed) this.save(p)
+    if (w.codex && this.loaded.has(w.codex)) return
+    const { cwd, model } = this.config(p, w)
+    const config = { ...options(cwd), model }
+    const { thread } = w.codex
+      ? await this.client.rpc('thread/resume', { ...config, threadId: w.codex, excludeTurns: true })
+      : await this.client.rpc('thread/start', { ...config, dynamicTools: tools })
+    check(thread.status?.type !== 'active', 'This thread is busy in another session.')
+    w.codex = thread.id
+    this.loaded.add(w.codex)
+    this.save(p)
+  }
+  async conversation(threadId) {
+    const turns = await this.client.history(threadId)
+    const messages = []
+    for (const turn of turns) {
+      for (const it of turn.items) {
+        const at = (turn.startedAt || 0) * 1000
+        if (it.type === 'userMessage') {
+          const text = it.content
+            .filter((c) => c.type === 'text')
+            .map((c) => c.text)
+            .join('\n')
+          messages.push({ id: it.clientId || it.id, role: 'user', text: text || 'Attachment', at })
+        }
+        if (it.type === 'agentMessage') messages.push({ id: it.id, role: 'agent', text: it.text, at })
+      }
+    }
+    return messages
+  }
+  async sync(p, w) {
+    const messages = await this.conversation(w.codex)
+    if (messages.length && !w.run) {
+      const previous = new Map(w.chat.map((c) => [c.id, c]))
+      const known = new Set(messages.map((c) => c.id))
+      const manual = w.chat.filter((c) => !known.has(c.id))
+      const merged = messages.map((c) => {
+        if (previous.has(c.id)) return previous.get(c.id)
+        const n = manual.findIndex((x) => x.text === c.text)
+        return n < 0 ? c : manual.splice(n, 1)[0]
+      })
+      // Decisions and peer messages may have no corresponding user item.
+      for (const c of w.chat) {
+        if (
+          !merged.some((m) => m.id === c.id) &&
+          (c.role === 'peer' || p.notes.some((n) => n.source === c.id))
+        )
+          merged.push(c)
+      }
+      w.chat = merged.sort((a, b) => a.at - b.at)
+    }
+    this.save(p)
+  }
+  pump(p) {
+    if (p.paused) return
+    for (const w of p.workers) {
+      if (w.archived || this.archiving.has(w.id) || open(p, w.id)) continue
+      const m = sent(p, w.id).findLast((m) => !m.attempt)
+      if (w.run) {
+        // A very fast peer can answer before the sending turn ends. Wait
+        // for that turn to close before resuming it with the answer.
+        if (m?.resume && m.resume === w.run.task) continue
+        if (m && w.run.turn && !w.run.stop && !w.run.steering)
+          this.steer(p, w, messageText(p, m), m).catch(() => {})
+        continue
+      }
+      if (p.demo) {
+        for (const note of sent(p, w.id).reverse()) this.received(p, w, note)
+      }
+      if (active(p, w.id)) continue
+      // Escalate a cancelled prerequisite without interrupting unrelated work.
+      const stuck = p.tasks.find(
+        (x) =>
+          x.worker === w.id &&
+          x.status === 'waiting' &&
+          x.deps.some((k) => {
+            const d = task(p, k)
+            return d.status === 'cancelled' && d.parent !== x.id
+          }),
+      )
+      if (stuck && !m) {
+        const cancelled = stuck.deps
+          .map((k) => task(p, k))
+          .filter((d) => d.status === 'cancelled' && d.parent !== stuck.id)
+        const issue = {
+          id: id(),
+          kind: 'dependency',
+          worker: w.id,
+          task: stuck.id,
+          at: Date.now(),
+          title: 'A prerequisite was cancelled',
+          reason:
+            '“' +
+            short(stuck.title) +
+            '” requires ' +
+            cancelled.map((x) => '“' + short(x.title) + '”').join(', ') +
+            '. Edit the task to replace the dependency, proceed without it, or cancel this assignment.',
+        }
+        p.issues.unshift(issue)
+        this.log(p, w.id, 'issue', issue.title, issue.id)
+        continue
+      }
+      const t = p.tasks.find((t) => t.worker === w.id && t.status === 'queued')
+      if ((!m || p.demo) && (!t || waiting(p, w.id).length)) continue
+      if (!p.demo && (!this.client.online || !this.client.signedIn)) continue
+      if ((!m || p.demo) && t.files) {
+        const other = p.tasks.find(
+          (x) =>
+            x.worker !== w.id &&
+            sameCheckout(p, w, x.worker) &&
+            ['working', 'blocked'].includes(x.status) &&
+            pathList(x.files).some((a) => pathList(t.files).some((b) => overlaps(a, b))),
+        )
+        if (other && !t.allowOverlap && t.parent !== other.id) {
+          t.status = 'blocked'
+          const i = {
+            id: id(),
+            worker: w.id,
+            task: t.id,
+            kind: 'overlap',
+            at: Date.now(),
+            title: 'Overlapping file ownership',
+            reason:
+              nameOf(p, other.worker) +
+              ' is working on ' +
+              other.files +
+              '. This task targets ' +
+              t.files +
+              '.',
+            other: other.id,
+            recommendation: 'Wait for ' + nameOf(p, other.worker) + ' to finish.',
+          }
+          p.issues.unshift(i)
+          this.log(p, w.id, 'issue', i.title, i.id)
+          continue
+        }
+      }
+      if (p.demo) {
+        t.status = 'working'
+        addChat(w, 'user', t.title)
+        this.log(p, w.id, 'task', 'Started “' + short(t.title) + '”', t.id)
+        continue
+      }
+      const resume =
+        m?.resume &&
+        p.tasks.find((x) => x.id === m.resume && x.status === 'queued' && x.peer && x.worker === w.id)
+      this.start(p, w, m ? resume : t, m)
+    }
+  }
+  context(p, w, t) {
+    const lines = [
+      'Relay thread: ' +
+        w.name +
+        ' — ' +
+        w.role +
+        (w.lead ? ' (lead, can delegate scoped tasks to named teammates)' : ''),
+      w.instructions && 'Instructions for this worker: ' + w.instructions,
+      'Your workspace is the ' +
+        locationOf(p, w) +
+        '. Edit only this workspace. Work on other checkouts is separate. Report cross-checkout dependencies and do not merge, remove or overwrite another checkout.',
+      w.lead &&
+        t &&
+        !t.continuation &&
+        'You may use relay_delegate to create up to ' +
+          this.slots(p) +
+          ' additional workers by specifying a unique name and role. New workers use ' +
+          (p.isolated ? 'isolated worktrees based on the project’s committed HEAD' : 'the shared checkout') +
+          '. End your turn after delegating. You will be resumed automatically with their results.',
+      t?.parent &&
+        'Your final answer returns to your lead automatically. Do not send a separate message to report completion.',
+      'Team and file ownership: ' + JSON.stringify(team(p)),
+      'Shared brief: ' + JSON.stringify(brief(p)),
+      'Avoid conflicting edits. Use relay_team for current ownership. Use relay_send to communicate findings or request input. Reply to questions from another worker with relay_send using replyTo. Use relay_ack after acting on a message or answering a user question. Do not automatically thank or echo a message. For project blockers and consequential choices use relay_decide. After sending a question, end your turn until the answer comes back. Report results and verification when finished.',
+      w.imported
+        ? 'If Relay tools are unavailable, invoke one operation by ending your answer with a final line starting with "RELAY_' +
+          w.run.key +
+          ' " followed by a JSON object with keys tool (relay_send, relay_note, relay_ack, relay_decide, or relay_delegate) and arguments (to, kind, text, files, remaining, replyTo for send, id and result for ack, question, reason and recommendation for decide, to, role, goal, context and expected for delegate).'
+        : '',
+      t?.context && 'Context: ' + t.context,
+      t?.files && 'File scope: ' + t.files,
+      t && 'Expected result: ' + t.expected,
+      t?.peer && 'Resume your original assignment after receiving peer input: ' + t.title,
+      t?.deps.length &&
+        'Prerequisite results: ' +
+          JSON.stringify(
+            t.deps.map((k) => {
+              const dep = task(p, k)
+              return { checkout: locationOf(p, owner(p, dep.worker)), result: resultOf(dep).slice(-3500) }
+            }),
+          ),
+      t?.continuation,
+    ]
+    return lines.filter(Boolean).join('\n')
+  }
+  async start(p, w, t, m) {
+    const r = (w.run = { key: id(), task: t?.id, delivery: m?.id })
+    if (t) t.status = 'working'
+    if (m) m.attempt = r.key
+    const text = m ? messageText(p, m) : t.title
+    this.save(p)
+    try {
+      await this.bind(p, w)
+      if (w.run !== r) return
+      const extra = this.context(p, w, t)
+      const pending = []
+      this.accepting.set(r, pending)
+      const { turn } = await this.client.rpc('turn/start', {
+        threadId: w.codex,
+        input: input(text),
+        clientUserMessageId: r.key,
+        ...this.config(p, w),
+        additionalContext: contextEntries(extra),
+      })
+      if (w.run !== r) return
+      r.turn = turn.id
+      this.accepting.delete(r)
+      if (m) this.received(p, w, m)
+      else {
+        addChat(w, 'user', t.continuation ? t.continuation + '\n' + text : text, r.key)
+        this.log(p, w.id, 'task', 'Started “' + short(text) + '”', t.id)
+      }
+      if (!w.imported) this.client.rpc('thread/name/set', { threadId: w.codex, name: w.name }).catch(() => {})
+      for (const packet of pending) this.route(packet)
+      this.pump(p)
+    } catch (err) {
+      if (w.run === r) this.fail(p, w, err.message)
+    }
+  }
+  received(p, w, m) {
+    m.state = 'received'
+    m.receivedAt = Date.now()
+    addChat(w, 'peer', messageText(p, m), m.id)
+    this.log(p, w.id, 'message', 'Received a ' + m.kind + ' from ' + nameOf(p, m.from), m.id)
+  }
+  async steer(p, w, text, m) {
+    const r = w.run
+    check(r?.turn && !r.stop && !r.steering, 'Wait for the current request to finish connecting')
+    r.steering = true
+    if (m) m.attempt = r.key
+    this.save(p)
+    try {
+      await this.client.rpc('turn/steer', { threadId: w.codex, expectedTurnId: r.turn, input: input(text) })
+      if (m) this.received(p, w, m)
+      else {
+        addChat(w, 'user', text)
+        this.log(p, w.id, 'steer', 'Updated direction', null, short(text))
+      }
+    } catch (err) {
+      if (m) this.failedDelivery(p, w, m, err.message)
+      throw err
+    } finally {
+      r.steering = false
+      this.save(p)
+      this.pump(p)
+    }
+  }
+  find(remote) {
+    for (const p of this.projects) {
+      const w = p.workers.find((w) => remote && w.codex === remote)
+      if (w) return { p, w }
+    }
+    return {}
+  }
+  slots(p) {
+    return Math.max(
+      0,
+      (p.workerLimit || 0) - p.workers.filter((w) => !w.archived).length - (this.preparing.get(p)?.size || 0),
+    )
+  }
+  agent(p, w, tool, a, request) {
+    if (tool === 'relay_team')
+      return {
+        team: team(p),
+        newWorkerSlots: w.lead ? this.slots(p) : 0,
+        brief: brief(p),
+        findings: p.notes.slice(0, 10),
+      }
+    if (tool === 'relay_note') {
+      const text = required(a.text)
+      const n = { id: id(), worker: w.id, text, at: Date.now(), source: addChat(w, 'agent', text) }
+      p.notes.unshift(n)
+      this.log(p, w.id, 'note', 'Saved a finding', n.id, n.text)
+      return { id: n.id }
+    }
+    if (tool === 'relay_decide') {
+      this.ask(p, w, {
+        kind: 'question',
+        title: required(a.question),
+        reason: required(a.reason),
+        recommendation: a.recommendation,
+        request,
+        method: 'relay',
+      })
+      return null
+    }
+    if (tool === 'relay_send') {
+      check(
+        a.kind !== 'question' || w.run?.task,
+        'Ask follow-up questions inside an assignment. Otherwise share findings or reply.',
+      )
+      return { message: this.post(p, a, w.id) }
+    }
+    if (tool === 'relay_ack') {
+      check(
+        !p.messages.some((m) => m.kind === 'question' && m.from && m.id === a.id),
+        'Use relay_send with replyTo to answer the question',
+      )
+      this.ack(p, w.id, a.id, a.result)
+      return { acted: true }
+    }
+    if (tool === 'relay_delegate') {
+      check(w.lead && w.run?.task, 'Only the lead can delegate during an assignment')
+      const run = w.run
+      const name = required(a.to, 'Recipient')
+      const goal = required(a.goal, 'Goal')
+      const deps = validateDeps(p, a.after ? [a.after] : [], w.run.task)
+      const delegate = (target) => {
+        check(w.run === run && !run.stop && w.lead, 'Delegation is no longer active')
+        check(target !== w, 'Delegate to another thread')
+        check(
+          !p.tasks.some((t) => t.worker === target.id && !terminal(t) && t.title === goal),
+          'Already assigned',
+        )
+        return {
+          task: this.createTask(p, {
+            worker: target.id,
+            title: goal,
+            context: a.context,
+            expected: a.expected,
+            files: a.files,
+            deps,
+            parent: w.run.task,
+          }),
+          worker: target.name,
+          checkout: locationOf(p, target),
+        }
+      }
+      const target = p.workers.find((x) => !x.archived && x.name.toLowerCase() === name.toLowerCase())
+      if (target) return delegate(target)
+      check(this.slots(p) > 0, 'Choose an existing worker. There are no authorized slots for a new worker.')
+      const role = required(a.role, 'New worker role')
+      if (p.isolated && !p.demo) return this.isolatedWorker(p, { name, role }).then(delegate)
+      return delegate(this.addWorker(p, { name, role }))
+    }
+    throw new Error('Unsupported Relay tool')
+  }
+  ask(p, w, data) {
+    const t = active(p, w.id)
+    if (t) t.status = 'blocked'
+    const i = { ...data, worker: w.id, task: t?.id, id: id(), at: Date.now() }
+    p.issues.unshift(i)
+    this.log(p, w.id, 'issue', i.title, i.id)
+  }
+  async onRequest({ method, id: request, params: q }) {
+    const { p, w } = this.find(q?.threadId)
+    const respond = (result) => this.client.answer(request, result)
+    const reject = (message) => this.client.send({ id: request, error: { code: -32601, message } })
+    if (!w?.run?.turn || (q.turnId && w.run.turn !== q.turnId)) return reject('No matching active turn')
+    if (p.issues.some((i) => !i.closed && i.request === request)) return
+    if (method === 'item/tool/call') {
+      const op = 'tool:' + w.id + ':' + q.callId
+      if (p.calls[op]) return respond(p.calls[op])
+      const current = w.run
+      try {
+        let result = this.pendingTools.get(op) || this.agent(p, w, q.tool, q.arguments, request)
+        if (result instanceof Promise) {
+          this.pendingTools.set(op, result)
+          result = await result
+          if (current !== w.run) return
+        }
+        if (result === null) {
+          p.issues.find((i) => i.request === request).op = op
+          this.save(p)
+          return
+        }
+        p.calls[op] = toolResult(result)
+        this.save(p)
+        return respond(p.calls[op])
+      } catch (err) {
+        if (current === w.run) return respond(toolResult(err.message, false))
+      } finally {
+        this.pendingTools.delete(op)
+      }
+    }
+    if (method === 'item/tool/requestUserInput') {
+      if (q.questions.some((x) => x.isSecret)) return reject('Do not enter secrets in Relay.')
+      return this.ask(p, w, {
+        method,
+        request,
+        kind: 'input',
+        title: q.questions[0].question,
+        questions: q.questions,
+      })
+    }
+    if (
+      [
+        'item/commandExecution/requestApproval',
+        'item/fileChange/requestApproval',
+        'item/permissions/requestApproval',
+      ].includes(method)
+    ) {
+      const patch = this.patches.get(w.id)?.get(q.itemId)
+      const reason = [
+        q.reason,
+        q.command,
+        q.cwd,
+        q.grantRoot && 'Requested root: ' + q.grantRoot,
+        JSON.stringify(q.permissions || q.additionalPermissions || q.networkApprovalContext, null, 2),
+        patch,
+      ]
+        .filter(Boolean)
+        .join('\n')
+      return this.ask(p, w, {
+        method,
+        request,
+        kind: 'permission',
+        title: q.command
+          ? 'Allow this command?'
+          : q.permissions
+            ? 'Grant these permissions for this turn?'
+            : 'Allow these file changes?',
+        reason: reason || 'Codex needs permission to continue.',
+        permissions: q.permissions,
+      })
+    }
+    if (method === 'mcpServer/elicitation/request')
+      return respond({ action: 'decline', content: null, _meta: null })
+    reject('Request unavailable in Relay')
+  }
+  onEvent({ method, params: q }) {
+    const { p, w } = this.find(q?.threadId)
+    if (method === 'thread/closed') {
+      this.loaded.delete(q.threadId)
+      if (w?.run) this.fail(p, w, 'The Codex thread closed unexpectedly.', 'interrupted')
+      return
+    }
+    if (!w?.run?.turn) return
+    const r = w.run
+    if (r.turn && (q.turnId || q.turn?.id) && r.turn !== (q.turnId || q.turn?.id)) return
+    if (method === 'turn/started') {
+      r.turn = q.turn.id
+      this.save(p)
+    }
+    if (method === 'item/agentMessage/delta') {
+      const prev = w.chat.find((c) => c.id === q.itemId)
+      addChat(w, 'agent', (prev?.text || '') + q.delta, q.itemId)
+      this.changed()
+    }
+    if (method === 'item/started' || method === 'item/completed') {
+      const it = q.item
+      if (it.type === 'agentMessage' && method === 'item/completed') {
+        addChat(w, 'agent', it.text, it.id)
+        r.output = it.text
+        this.log(p, w.id, 'reply', short(it.text), it.id)
+      }
+      if (it.type === 'commandExecution') {
+        if (method === 'item/started') this.log(p, w.id, 'command', 'Running command', it.id, it.command)
+        else
+          this.log(
+            p,
+            w.id,
+            'command',
+            it.exitCode === 0 ? 'Command finished' : 'Command ' + it.status,
+            it.id,
+            it.command + '\n' + (it.aggregatedOutput || '').slice(-3000),
+          )
+      }
+      if (it.type === 'fileChange') {
+        const files = it.changes.map((x) => x.path)
+        if (method === 'item/started') {
+          if (!this.patches.has(w.id)) this.patches.set(w.id, new Map())
+          this.patches
+            .get(w.id)
+            .set(it.id, it.changes.map((change) => [change.path, change.diff].join('\n')).join('\n'))
+        } else this.patches.get(w.id)?.delete(it.id)
+        this.log(
+          p,
+          w.id,
+          'file',
+          method === 'item/started' ? 'Editing files' : 'File change ' + it.status,
+          it.id,
+          files.join('\n'),
+        )
+        if (r.task && method === 'item/started') {
+          const t = task(p, r.task)
+          const scopes = new Set(pathList(t.files))
+          files.forEach((f) => scopes.add(f.replace(checkout(p, w) + '/', '')))
+          t.files = [...scopes].join(', ')
+          const peer = p.tasks.find(
+            (x) =>
+              x.worker !== w.id &&
+              sameCheckout(p, w, x.worker) &&
+              x.status === 'working' &&
+              pathList(x.files).some((a) => [...scopes].some((b) => overlaps(a, b))),
+          )
+          if (peer && !t.warned) {
+            t.warned = true
+            const warning =
+              'Shared edits with ' +
+              nameOf(p, peer.worker) +
+              ' in ' +
+              peer.files +
+              '. Coordinate before continuing.'
+            this.log(p, w.id, 'warning', warning, t.id)
+            this.post(
+              p,
+              {
+                kind: 'message',
+                to: peer.worker,
+                text:
+                  'Potential overlapping edits by ' + w.name + ' in ' + t.files + '. Check before editing.',
+              },
+              w.id,
+            )
+            this.steer(p, w, warning).catch(() => {})
+          }
+        }
+      }
+    }
+    if (method === 'turn/completed') this.finish(p, w, q.turn)
+  }
+  async finish(p, w, turn) {
+    const r = w.run
+    if (!r) return
+    this.patches.delete(w.id)
+    const t = r.task && task(p, r.task)
+    if (!r.stop && turn.status !== 'completed')
+      return this.fail(
+        p,
+        w,
+        turn.error?.message || 'Turn stopped before completion.',
+        turn.status === 'failed' ? 'failed' : 'interrupted',
+      )
+    if (w.imported && !r.stop) {
+      const line = r.output?.trimEnd().split('\n').at(-1)
+      const prefix = 'RELAY_' + r.key + ' '
+      if (line?.startsWith(prefix))
+        try {
+          const { tool, arguments: args } = JSON.parse(line.slice(prefix.length))
+          const result = this.agent(p, w, tool, args)
+          if (result instanceof Promise) await result
+          if (w.run !== r) return
+        } catch (err) {
+          if (w.run === r) this.fail(p, w, 'Relay action failed. ' + err.message)
+          return
+        }
+    }
+    w.run = null
+    if (r.stop) {
+      for (const i of p.issues.filter((i) => !i.closed && i.worker === w.id)) i.closed = 'Interrupted'
+      if (t) {
+        this.closeTaskIssues(p, t, 'Interrupted')
+        t.status = r.stop === 'cancel' ? 'cancelled' : 'interrupted'
+        if (r.move) {
+          t.worker = r.move
+          t.status = 'queued'
+          t.allowOverlap = false
+        }
+      }
+      this.log(
+        p,
+        w.id,
+        'task',
+        r.move
+          ? 'Reassigned to ' + nameOf(p, r.move)
+          : r.stop === 'cancel'
+            ? 'Cancelled assignment'
+            : 'Interrupted work',
+        t?.id,
+      )
+    } else if (t) {
+      if (p.issues.some((i) => i.task === t.id && !i.closed && !i.peerQuestion)) t.status = 'blocked'
+      else if (
+        waiting(p, w.id).some((m) => m.task === t.id) ||
+        sent(p, w.id).some((m) => m.resume === t.id)
+      ) {
+        t.status = 'waiting'
+        t.peer = true
+      } else if (!waitForChildren(p, t)) this.complete(p, w, t, r.output || 'Turn completed.')
+      if (t.status === 'waiting') this.log(p, w.id, 'task', 'Waiting for input', t.id)
+    } else {
+      const m = p.messages.find((m) => m.id === r.delivery)
+      // A dedicated question turn can finish with an ordinary answer. Only
+      // route a final reply to that exact question, never an unrelated task.
+      if (
+        m?.kind === 'question' &&
+        m.state === 'received' &&
+        !m.dismissed &&
+        !open(p, w.id) &&
+        r.output &&
+        !r.output.includes('RELAY_' + r.key)
+      ) {
+        if (m.from) this.post(p, { kind: 'message', to: m.from, text: r.output, replyTo: m.id }, w.id)
+        else this.ack(p, w.id, m.id, r.output)
+      }
+      this.log(p, w.id, 'reply', 'Finished reviewing message', r.delivery)
+    }
+    this.escalateUnanswered(p, w, r)
+    this.pump(p)
+  }
+  escalateUnanswered(p, w, r) {
+    // A busy thread can accept a question but end before it replies.
+    // A failed dedicated delivery already has its own retry/dismiss issue.
+    for (const m of p.messages) {
+      if (m.attempt !== r.key || m.kind !== 'question' || !m.from || m.state !== 'received' || m.dismissed)
+        continue
+      if (p.issues.some((i) => !i.closed && i.message === m.id)) continue
+      const i = {
+        id: id(),
+        worker: m.from,
+        task: m.task,
+        kind: 'question',
+        peerQuestion: true,
+        title: short(m.text),
+        reason:
+          w.name +
+          ' ended the turn without answering ' +
+          nameOf(p, m.from) +
+          '. Respond to unblock the sender.',
+        message: m.id,
+        at: Date.now(),
+      }
+      p.issues.unshift(i)
+      this.log(p, i.worker, 'issue', i.title, i.id)
+    }
+  }
+  complete(p, w, t, result) {
+    t.result = result
+    if (t.review) {
+      t.status = 'blocked'
+      const i = {
+        id: id(),
+        at: Date.now(),
+        worker: w.id,
+        task: t.id,
+        kind: 'review',
+        title: 'Review “' + short(t.title) + '”',
+        reason: t.expected,
+        result,
+      }
+      p.issues.unshift(i)
+      this.log(p, w.id, 'issue', i.title, i.id)
+    } else {
+      t.status = 'completed'
+      this.log(p, w.id, 'task', 'Completed “' + short(t.title) + '”', t.id)
+    }
+  }
+  resolve(p, i, a) {
+    check(i && !i.closed, 'This item is already resolved')
+    const w = owner(p, i.worker)
+    const t = i.task && task(p, i.task)
+    const answer = required(a.answer, 'Answer')
+    if (i.kind === 'review') {
+      check(t?.status === 'blocked', 'Review is no longer pending')
+      if (a.revise) {
+        t.status = 'queued'
+        t.continuation =
+          'Your previous result needs changes. Address this feedback and verify your revision: ' + answer
+        delete t.result
+      } else {
+        check(answer === 'Accept result', 'Choose whether to accept this result')
+        t.status = 'completed'
+      }
+    } else if (i.kind === 'dependency') {
+      if (answer === 'Skip cancelled prerequisites') {
+        t.deps = t.deps.filter((k) => task(p, k).status !== 'cancelled')
+        t.status = 'queued'
+      } else {
+        check(answer === 'Cancel task', 'Choose whether to skip the prerequisite')
+        this.closeTaskIssues(p, t, answer)
+        t.status = 'cancelled'
+      }
+    } else if (i.kind === 'permission') {
+      check(['Allow once', 'Decline'].includes(answer), 'Choose whether to grant permission')
+      const accept = answer === 'Allow once'
+      const value = i.permissions
+        ? { permissions: accept ? i.permissions : {}, scope: 'turn' }
+        : { decision: accept ? 'accept' : 'decline' }
+      this.client.answer(i.request, value)
+    } else if (i.kind === 'input') {
+      const answers = Object.fromEntries(
+        i.questions.map((q) => [q.id, { answers: [required(a.answers[q.id])] }]),
+      )
+      this.client.answer(i.request, { answers })
+    } else if (i.kind === 'overlap') {
+      if (answer === 'Wait') t.deps = validateDeps(p, [...t.deps, i.other], t.id)
+      else {
+        check(answer === 'Proceed', 'Choose whether to wait')
+        t.allowOverlap = true
+      }
+      t.status = 'queued'
+    } else if (i.kind === 'question') {
+      if (i.peerQuestion) {
+        const m = check(
+          p.messages.find((m) => m.id === i.message),
+          'Question unavailable',
+        )
+        this.post(p, { kind: 'message', to: m.from, text: answer, replyTo: m.id }, m.to, true)
+      } else if (i.request != null) {
+        const output = toolResult(answer)
+        this.client.answer(i.request, output)
+        if (i.op) p.calls[i.op] = output
+      } else if (t && !p.demo) {
+        t.continuation = 'Developer decision: ' + answer
+        t.status = 'queued'
+      }
+      const source = addChat(w, 'user', answer)
+      p.notes.unshift({
+        id: id(),
+        at: Date.now(),
+        worker: w.id,
+        source,
+        text: i.title + ' ' + answer,
+        decision: true,
+        issue: i.id,
+      })
+      if (p.demo) addChat(w, 'agent', 'I’ll use that decision to continue the assignment.')
+    } else {
+      check(['Resume', 'Dismiss'].includes(answer), 'Choose whether to resume')
+      const m = p.messages.find((m) => m.id === i.message)
+      if (answer === 'Resume') {
+        if (t) {
+          t.status = 'queued'
+          t.continuation = 'Continue from the previous attempt. Verify changes before redoing any work.'
+        }
+        if (m && m.state !== 'acted' && !m.dismissed && (!t || m.state === 'sent')) {
+          m.failed = false
+          m.attempt = null
+          m.state = 'sent'
+        }
+      } else if (m && (m.state === 'sent' || (m.kind === 'question' && m.state !== 'acted'))) {
+        m.dismissed = true
+        m.failed = false
+        if (m.kind === 'question' && m.task) {
+          const source = task(p, m.task)
+          if (source.status === 'waiting') {
+            source.status = 'interrupted'
+            this.log(p, source.worker, 'task', 'Interrupted after the question was dismissed', source.id)
+          }
+        }
+      }
+    }
+    i.closed = answer
+    if (t?.status === 'blocked' && !open(p, w.id)) t.status = 'working'
+    this.log(p, w.id, 'decision', 'Resolved “' + short(i.title) + '”', i.id, answer)
+    this.pump(p)
+  }
+  preferences(p, a, existing = {}, project = false) {
+    const model = a.model ?? existing.model ?? ''
+    const effort = a.effort ?? existing.effort ?? ''
+    check(typeof model === 'string' && typeof effort === 'string', 'Model and effort must be text')
+    const selected = this.client.models?.find(
+      (x) => x.id === (model || (!project && p.model) || this.client.accountDefault),
+    )
+    check(!model || selected || existing.model === model, 'Choose a model from the current Codex account')
+    check(
+      !effort ||
+        selected?.efforts?.includes(effort) ||
+        (effort === existing.effort && model === existing.model),
+      'Choose a supported reasoning effort',
+    )
+    return { model, effort }
+  }
+  workerFields(p, a, except) {
+    const name = required(a.name, 'Name')
+    check(
+      !p.workers.some(
+        (x) => x !== except && !x.archived && (x.name.toLowerCase() === name.toLowerCase() || x.id === name),
+      ),
+      'A worker with this name already exists',
+    )
+    const role = required(a.role, 'Responsibility')
+    const skin = Number(a.skin ?? p.workers.length % 5)
+    check(Number.isInteger(skin) && skin >= 0 && skin < 256, 'Choose an avatar')
+    const instructions = a.instructions ?? except?.instructions ?? ''
+    check(typeof instructions === 'string', 'Instructions must be text')
+    return {
+      name,
+      role,
+      skin,
+      lead: !!a.lead,
+      ...this.preferences(p, a, except),
+      instructions: instructions.trim(),
+    }
+  }
+  addWorker(p, a, extra = {}) {
+    const w = { ...this.workerFields(p, a), id: a.key || id(), chat: [], ...extra }
+    check(!p.workers.some((x) => x.id === w.id), 'Worker already exists')
+    if (w.lead) p.workers.forEach((x) => (x.lead = false))
+    p.workers.push(w)
+    this.log(
+      p,
+      w.id,
+      'worker',
+      a.fork
+        ? 'Forked from ' + owner(p, a.fork).name
+        : a.importId
+          ? 'Imported Codex thread'
+          : 'Joined the project',
+      w.id,
+    )
+    return w
+  }
+  async isolatedWorker(p, a) {
+    const fields = this.workerFields(p, a)
+    const pending = this.preparing.get(p) || new Set()
+    this.preparing.set(p, pending)
+    const name = fields.name.toLowerCase()
+    check(!pending.has(name), 'This worktree is already being prepared')
+    pending.add(name)
+    try {
+      const worktree = await createWorktree(p.cwd, fields.name, this.worktreeRoot)
+      const worker = this.addWorker(p, a, worktree)
+      this.log(
+        p,
+        worker.id,
+        'worker',
+        'Created isolated checkout ' + worktree.branch,
+        worker.id,
+        worktree.cwd,
+      )
+      return worker
+    } finally {
+      pending.delete(name)
+      if (!pending.size) this.preparing.delete(p)
+    }
+  }
+  async worker(p, a) {
+    const fields = this.workerFields(p, a)
+    check(!this.preparing.get(p)?.has(fields.name.toLowerCase()), 'This worktree is already being prepared')
+    check(!a.fork || !a.importId, 'Choose either fork or import')
+    if (!a.fork && !a.importId && !p.demo && (a.isolated ?? p.isolated))
+      return (await this.isolatedWorker(p, a)).id
+    let extra = {}
+    if (a.fork) {
+      const src = owner(p, a.fork)
+      check(!src.archived, 'Restore the source thread first')
+      extra = { chat: structuredClone(src.chat), imported: src.imported, cwd: src.cwd, branch: src.branch }
+      if (src.cwd) await verifyCheckout(src.cwd)
+      if (src.codex) {
+        const { thread } = await this.client.rpc('thread/fork', {
+          threadId: src.codex,
+          ...options(checkout(p, src)),
+          model: this.config(p, fields).model,
+          excludeTurns: true,
+          deferGoalContinuation: true,
+        })
+        extra.codex = thread.id
+        this.loaded.add(thread.id)
+        await this.client.rpc('thread/name/set', { threadId: thread.id, name: a.name })
+      }
+    }
+    if (a.importId) {
+      check(!p.demo, 'Open a local repository to import threads')
+      const { thread } = await this.client.rpc('thread/read', { threadId: a.importId, includeTurns: false })
+      check(
+        thread.id === a.importId && realpathSync(thread.cwd) === p.cwd,
+        'Thread is outside the current project',
+      )
+      check(thread.status?.type !== 'active', 'This thread is already busy')
+      extra = { codex: thread.id, imported: true, chat: await this.conversation(thread.id) }
+      check(!this.find(thread.id).w, 'This Codex thread has already been added')
+    }
+    return this.addWorker(p, a, extra).id
+  }
+  async listThreads(p) {
+    if (p.demo) return []
+    let cursor
+    const choices = []
+    do {
+      const page = await this.client.rpc('thread/list', {
+        cwd: p.cwd,
+        limit: 100,
+        cursor,
+        sourceKinds: ['cli', 'vscode', 'appServer', 'exec'],
+        sortKey: 'updated_at',
+        useStateDbOnly: true,
+      })
+      for (const row of page.data) {
+        if (row.cwd === p.cwd && !this.find(row.id).w)
+          choices.push({ id: row.id, name: row.name || '', preview: row.preview || '' })
+      }
+      cursor = page.nextCursor
+    } while (cursor)
+    return choices
+  }
+  closeTaskIssues(p, t, why) {
+    p.issues.filter((i) => i.task === t.id && !i.closed).forEach((i) => (i.closed = why))
+    p.messages
+      .filter((m) => m.task === t.id && m.kind === 'question' && m.state !== 'acted')
+      .forEach((m) => (m.dismissed = true))
+    delete t.peer
+  }
+  async stop(p, w, stop, move) {
+    const r = check(w.run, 'No active turn')
+    check(r.turn && !r.stop, 'Wait for the current request to finish connecting')
+    r.stop = stop
+    r.move = move
+    this.save(p)
+    try {
+      await this.client.rpc('turn/interrupt', { threadId: w.codex, turnId: r.turn })
+    } catch (err) {
+      if (w.run === r) {
+        delete r.stop
+        delete r.move
+        this.save(p)
+        throw err
+      }
+    }
+  }
+  async updateTask(p, a) {
+    const t = task(p, a.id)
+    const w = owner(p, t.worker)
+    const next = a.worker && this.pick(p, a.worker)
+    check(!terminal(t), 'This assignment has already ended.')
+    if (next && t.parent)
+      check(next.id !== task(p, t.parent).worker, 'Choose a different worker than the delegating lead')
+    if (a.type === 'editTask') {
+      check(
+        ['queued', 'waiting', 'interrupted', 'failed'].includes(t.status),
+        'Interrupt active work before editing its assignment',
+      )
+      const title = required(a.title, 'Goal')
+      const deps = validateDeps(p, a.deps || [], t.id)
+      check(next, 'Choose a worker')
+      if (t.worker !== next.id) this.closeTaskIssues(p, t, 'Reassigned')
+      for (const issue of p.issues)
+        if (issue.task === t.id && issue.kind === 'dependency' && !issue.closed)
+          issue.closed = 'Dependencies changed'
+      Object.assign(t, {
+        title,
+        deps,
+        worker: next.id,
+        context: a.context || '',
+        expected: a.expected || '',
+        files: a.files || '',
+        allowOverlap: false,
+        review: a.review ?? t.review,
+      })
+      this.log(p, t.worker, 'task', 'Updated “' + short(title) + '”', t.id)
+    } else if (a.type === 'resume') {
+      check(['interrupted', 'failed'].includes(t.status), 'Choose an interrupted or failed assignment')
+      check(!w.archived, 'Restore this thread first')
+      this.closeTaskIssues(p, t, 'Resumed')
+      t.status = 'queued'
+      t.continuation =
+        'Continue work after the interruption. Inspect the previous attempt before repeating any change.'
+      this.log(p, t.worker, 'task', 'Resumed “' + short(t.title) + '”', t.id)
+    } else if (a.type === 'complete') {
+      check(p.demo && t.status === 'working', 'Only an active example assignment can be marked complete')
+      if (waitForChildren(p, t)) {
+        addChat(w, 'agent', 'I’ll review the delegated results when the workers finish.')
+        this.log(p, t.worker, 'task', 'Waiting for delegated results', t.id)
+      } else {
+        const result = a.result || t.expected || t.title
+        addChat(w, 'agent', 'Example result — ' + result)
+        this.complete(p, w, t, result)
+      }
+    } else {
+      const move = a.type === 'reassign'
+      if (move) check(next && next !== w, 'Choose another worker')
+      if (w.run?.task === t.id)
+        return this.stop(p, w, move ? 'interrupt' : a.type, move ? next.id : undefined)
+      this.closeTaskIssues(p, t, move ? 'Reassigned' : 'Stopped')
+      if (move) {
+        t.worker = next.id
+        t.status = 'queued'
+        t.allowOverlap = false
+      } else t.status = a.type === 'cancel' ? 'cancelled' : 'interrupted'
+      this.log(
+        p,
+        w.id,
+        'task',
+        move
+          ? 'Reassigned to ' + next.name
+          : a.type === 'cancel'
+            ? 'Cancelled assignment'
+            : 'Interrupted work',
+        t.id,
+      )
+    }
+    this.pump(p)
+    return t.id
+  }
+  async dispatch(p, a) {
+    switch (a.type) {
+      case 'changes':
+      case 'diff': {
+        const w = a.worker ? owner(p, a.worker) : undefined
+        const cwd = checkout(p, w)
+        if (p.demo) return a.type === 'changes' ? demoChanges() : demoDiff(a.path)
+        return a.type === 'changes' ? changes(cwd) : diff(cwd, a.path)
+      }
+      case 'history':
+        return this.store.history(p)
+      case 'pause':
+        p.paused = !!a.paused
+        this.log(
+          p,
+          null,
+          'settings',
+          p.paused ? 'Paused new work and message delivery' : 'Resumed project queue',
+        )
+        this.pump(p)
+        return
+      case 'listThreads':
+        return this.listThreads(p)
+      case 'limits':
+        check(Number.isSafeInteger(a.workerLimit) && a.workerLimit >= 0, 'Enter a nonnegative worker limit')
+        Object.assign(p, this.preferences(p, a, p, true))
+        if (a.isolated !== undefined) p.isolated = !p.demo && !!a.isolated
+        if (a.defaultReview !== undefined) p.defaultReview = !!a.defaultReview
+        p.workerLimit = a.workerLimit
+        this.log(
+          p,
+          null,
+          'settings',
+          a.workerLimit
+            ? 'Set lead worker limit to ' + a.workerLimit
+            : 'Disabled worker creation by the lead',
+        )
+        return
+      case 'worker':
+        return this.worker(p, a)
+      case 'editWorker': {
+        const w = owner(p, a.id)
+        const fields = this.workerFields(p, a, w)
+        if (w.codex && w.name !== fields.name)
+          await this.client.rpc('thread/name/set', { threadId: w.codex, name: fields.name })
+        if (fields.lead) p.workers.forEach((x) => (x.lead = false))
+        Object.assign(w, fields)
+        this.log(p, w.id, 'worker', 'Updated worker profile', w.id)
+        return w.id
+      }
+      case 'archive':
+      case 'restore': {
+        const w = owner(p, a.id)
+        const archive = a.type === 'archive'
+        if (!!w.archived === archive) return
+        if (archive) {
+          check(
+            !w.run && !open(p, w.id) && !p.tasks.some((t) => t.worker === w.id && !terminal(t)),
+            'Cancel or reassign open work before archiving this worker.',
+          )
+          check(
+            !sent(p, w.id).length &&
+              !p.messages.some(
+                (m) =>
+                  m.kind === 'question' &&
+                  m.state !== 'acted' &&
+                  !m.dismissed &&
+                  (m.from === w.id || m.to === w.id),
+              ),
+            'Resolve outstanding messages first.',
+          )
+        } else this.workerFields(p, w, w)
+        if (w.codex) {
+          check(!this.archiving.has(w.id), 'Thread is already being updated')
+          this.archiving.add(w.id)
+          try {
+            await this.client.rpc(archive ? 'thread/archive' : 'thread/unarchive', { threadId: w.codex })
+          } finally {
+            this.archiving.delete(w.id)
+          }
+          this.loaded.delete(w.codex)
+        }
+        w.archived = archive
+        if (!archive && p.workers.some((x) => x !== w && x.lead && !x.archived)) w.lead = false
+        this.log(p, w.id, 'worker', archive ? 'Archived thread' : 'Restored thread', w.id)
+        return w.id
+      }
+      case 'sync': {
+        const w = owner(p, a.id)
+        if (w.codex && !w.run) await this.sync(p, w)
+        return
+      }
+      case 'move': {
+        if (a.reset) p.workers.forEach((w) => delete w.pos)
+        else {
+          check(
+            [a.x, a.y].every((n) => Number.isFinite(n) && n >= 0 && n <= 100),
+            'Invalid position',
+          )
+          owner(p, a.id).pos = { x: a.x, y: a.y }
+        }
+        this.save(p)
+        return
+      }
+      case 'task':
+        return this.createTask(p, a)
+      case 'prioritize': {
+        const t = task(p, a.id)
+        check(t.status === 'queued', 'Only ready tasks can move to the front of the queue.')
+        check(t.worker === a.worker, 'This assignment has changed owners. Refresh the queue.')
+        // The scheduler takes the first eligible task for each worker. Only
+        // rotate that worker's eligible slots so other queues remain intact.
+        const queue = p.tasks.filter((x) => x.worker === t.worker && x.status === 'queued')
+        if (queue[0] === t) return
+        const next = [t, ...queue.filter((x) => x !== t)]
+        let index = 0
+        p.tasks = p.tasks.map((x) => (x.worker === t.worker && x.status === 'queued' ? next[index++] : x))
+        this.log(p, t.worker, 'task', 'Moved “' + short(t.title) + '” to the front of the queue', t.id)
+        this.pump(p)
+        return
+      }
+      case 'chat': {
+        const w = this.pick(p, a.worker)
+        const text = required(a.text, 'Message')
+        if (p.demo && active(p, w.id)) {
+          addChat(w, 'user', text)
+          this.log(p, w.id, 'steer', 'Updated direction', null, short(text))
+          return
+        }
+        if (w.run) return this.steer(p, w, text)
+        check(!open(p, w.id), 'Resolve this thread’s inbox item first')
+        return this.createTask(p, { worker: w.id, title: text, key: a.key })
+      }
+      case 'interrupt': {
+        const w = this.pick(p, a.worker)
+        if (w.run) return this.stop(p, w, 'interrupt')
+        return this.updateTask(p, { type: 'interrupt', id: active(p, w.id)?.id })
+      }
+      case 'editTask':
+      case 'resume':
+      case 'cancel':
+      case 'reassign':
+      case 'complete':
+        return this.updateTask(p, a)
+      case 'message':
+        return this.post(p, a, a.from ? this.pick(p, a.from).id : undefined, true)
+      case 'ack': {
+        const m = check(
+          p.messages.find((m) => m.id === a.id),
+          'Unknown message',
+        )
+        if (m.kind === 'question' && m.from)
+          return this.post(
+            p,
+            { kind: 'message', to: m.from, text: a.result, replyTo: a.id, key: a.key },
+            m.to,
+            true,
+          )
+        this.ack(p, m.to, m.id, a.result, true)
+        this.pump(p)
+        return m.id
+      }
+      case 'resolve':
+        return this.resolve(
+          p,
+          p.issues.find((i) => i.id === a.id),
+          a,
+        )
+      case 'brief':
+        p.brief = { goals: a.goals || '', constraints: a.constraints || '', conventions: a.conventions || '' }
+        this.log(p, null, 'note', 'Updated project brief')
+        return
+      case 'deleteNote':
+      case 'note': {
+        const n = a.id
+          ? check(
+              p.notes.find((x) => x.id === a.id),
+              'Note not found',
+            )
+          : { id: a.key, at: Date.now() }
+        if (a.type === 'deleteNote') p.notes = p.notes.filter((x) => x.id !== a.id)
+        else {
+          n.text = required(a.text, 'Note')
+          if (!a.id) {
+            if (a.worker) n.worker = owner(p, a.worker).id
+            if (a.source) n.source = a.source
+            p.notes.unshift(n)
+          }
+        }
+        this.log(
+          p,
+          null,
+          'note',
+          a.type === 'deleteNote' ? 'Removed note' : a.id ? 'Updated note' : 'Saved a note',
+          n.id,
+        )
+        return n.id
+      }
+      default:
+        throw new Error('Unknown action')
+    }
+  }
+  async action(a) {
+    const key = required(a.key, 'Request key')
+    if (a.type === 'open') {
+      const spec = repository(a.cwd)
+      const existing = this.projects.find((x) => x.cwd === spec.cwd)
+      if (existing) {
+        existing.branch = spec.branch
+        this.save(existing)
+        return existing.id
+      }
+      const p = makeProject(spec.name, spec.cwd, spec.branch)
+      this.projects.push(p)
+      this.log(p, null, 'project', 'Opened ' + p.name)
+      return p.id
+    }
+    if (a.type === 'reconnect') {
+      if (this.client.online) await this.client.refreshAccount()
+      else await this.client.connect()
+      this.projects.forEach((p) => this.pump(p))
+      this.changed()
+      return
+    }
+    const p = check(
+      this.projects.find((x) => x.id === a.project),
+      'Project not found',
+    )
+    const op = 'action:' + key
+    if (p.calls[op]) return p.calls[op].result
+    if (this.inflight.has(key)) return this.inflight.get(key)
+    const exec = async () => {
+      if (['history', 'listThreads', 'sync', 'changes', 'diff'].includes(a.type)) return this.dispatch(p, a)
+      if (a.type === 'reset') {
+        check(p.demo, 'Only the demo can be reset.')
+        this.reset()
+        const next = this.projects.find((x) => x.demo)
+        next.calls[op] = { result: next.id }
+        this.save(next)
+        return next.id
+      }
+      const result = await this.dispatch(p, a)
+      p.calls[op] = { result }
+      this.save(p)
+      return result
+    }
+    const run = exec()
+    this.inflight.set(key, run)
+    try {
+      return await run
+    } finally {
+      this.inflight.delete(key)
+    }
+  }
+}

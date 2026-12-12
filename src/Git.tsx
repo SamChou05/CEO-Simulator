@@ -1,0 +1,520 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  CircleCheck,
+  Copy,
+  FileCode2,
+  FileDiff,
+  FileMinus2,
+  FilePlus2,
+  FileQuestion,
+  FileWarning,
+  FolderGit2,
+  GitBranch,
+  GitCompare,
+  LoaderCircle,
+  Plus,
+  RefreshCw,
+  Search,
+  TriangleAlert,
+  WrapText,
+  X,
+} from 'lucide-react'
+import type { Action, DetailProps, ChangedFile } from './types'
+import { Avatar } from './Avatar'
+import './git.css'
+
+const groups = {
+  conflict: ['Conflicts', FileWarning],
+  modified: ['Modified', FileDiff],
+  added: ['Added', FilePlus2],
+  renamed: ['Renamed', FileCode2],
+  deleted: ['Deleted', FileMinus2],
+  untracked: ['Untracked', FileQuestion],
+} as const
+type Changes = { branch: string; cwd: string; files: ChangedFile[]; truncated?: boolean }
+type Diff = { diff: string; binary?: boolean; truncated?: boolean }
+type Result<T> = { key: string; value?: T; error?: string }
+
+// Refresh on explicit user actions only. A late response for one file should
+// never replace the patch for another file or another agent's checkout.
+function useGitRead<T>(
+  act: Action,
+  action: 'changes' | 'diff',
+  worker: string,
+  revision: number,
+  path?: string,
+) {
+  const key = JSON.stringify([action, worker, revision, path])
+  const [data, setData] = useState<Result<T>>()
+  const api = useRef(act)
+  api.current = act
+  useEffect(() => {
+    if (action === 'diff' && !path) return
+    let current = true
+    api.current(action, { worker, path }).then(
+      (value) => {
+        if (current) setData({ key, value })
+      },
+      (error) => {
+        if (current) setData({ key, error: error.message || 'Unable to read changes.' })
+      },
+    )
+    return () => {
+      current = false
+    }
+  }, [action, key, path, revision, worker])
+  return data?.key === key ? data : undefined
+}
+
+function Counts({ additions, deletions }: Pick<ChangedFile, 'additions' | 'deletions'>) {
+  return (
+    <span className="git-counts" aria-label={`${additions} additions, ${deletions} deletions`}>
+      <span>+{additions.toLocaleString()}</span>
+      <span>−{deletions.toLocaleString()}</span>
+    </span>
+  )
+}
+
+function FilePath({ path }: { path: string }) {
+  const i = path.lastIndexOf('/') + 1
+  return (
+    <span className="git-path" title={path}>
+      {i > 0 && <span>{path.slice(0, i)}</span>}
+      <strong>{path.slice(i)}</strong>
+    </span>
+  )
+}
+function CopyPath({ path }: { path: string }) {
+  const [message, setMessage] = useState('')
+  useEffect(() => {
+    if (message) {
+      const timer = setTimeout(() => setMessage(''), 1800)
+      return () => clearTimeout(timer)
+    }
+  }, [message])
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(path)
+      setMessage('Path copied')
+    } catch {
+      setMessage('Clipboard unavailable')
+    }
+  }
+  return (
+    <button className="icon-btn git-copy" onClick={copy} aria-label="Copy file path" title="Copy file path">
+      {message === 'Path copied' ? <Check size={15} /> : <Copy size={15} />}
+      {message && <span role="status">{message}</span>}
+    </button>
+  )
+}
+
+function Notice({
+  title,
+  hint,
+  retry,
+  loading,
+}: {
+  title: string
+  hint?: string
+  retry?: () => void
+  loading?: boolean
+}) {
+  const Icon = loading
+    ? LoaderCircle
+    : retry
+      ? TriangleAlert
+      : title === 'No changes'
+        ? CircleCheck
+        : FileDiff
+  return (
+    <div role={retry ? 'alert' : 'status'} className="git-notice">
+      <Icon size={26} className={loading ? 'git-spin' : ''} />
+      <h3>{title}</h3>
+      {hint && <p>{hint}</p>}
+      {retry && (
+        <button className="btn" onClick={retry}>
+          <RefreshCw size={14} />
+          Try again
+        </button>
+      )}
+    </div>
+  )
+}
+
+type ChangeLine = {
+  kind: 'hunk' | 'add' | 'remove' | 'context' | 'note'
+  text: string
+  before?: number
+  after?: number
+}
+function readPatch(diff: string) {
+  const rows: ChangeLine[] = []
+  let before = 0,
+    after = 0,
+    inHunk = false
+  for (const line of diff.replace(/\r?\n$/, '').split(/\r?\n/)) {
+    const header = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line)
+    if (header) {
+      before = Number(header[1])
+      after = Number(header[2])
+      inHunk = true
+      rows.push({ kind: 'hunk', text: line })
+    } else if (line.startsWith('diff --git ')) {
+      inHunk = false
+    } else if (!inHunk && /^(old|new) mode /.test(line)) {
+      rows.push({ kind: 'note', text: line })
+    } else if (inHunk) {
+      if (line.startsWith('+')) rows.push({ kind: 'add', text: line.slice(1), after: after++ })
+      else if (line.startsWith('-')) rows.push({ kind: 'remove', text: line.slice(1), before: before++ })
+      else if (line.startsWith(' '))
+        rows.push({ kind: 'context', text: line.slice(1), before: before++, after: after++ })
+      else rows.push({ kind: 'note', text: line })
+    }
+  }
+  // Mode-only changes and combined merge diffs can have no unified hunks.
+  if (!rows.length && diff.trim()) {
+    for (const line of diff.trimEnd().split(/\r?\n/)) rows.push({ kind: 'note', text: line })
+  }
+  return rows
+}
+function Patch({ value, file, wrap }: { value: Diff; file: ChangedFile; wrap: boolean }) {
+  const rows = useMemo(() => readPatch(value.diff), [value.diff])
+  const [limit, setLimit] = useState(800)
+  if (!rows.length && !value.truncated)
+    return (
+      <Notice title="No text changes" hint="This file may be empty, moved, or have different permissions." />
+    )
+  return (
+    <div className={'git-diff' + (wrap ? ' git-wrap' : '')} tabIndex={0} aria-label={'Diff for ' + file.path}>
+      <div className="git-lines">
+        {rows.slice(0, limit).map((line, index) => (
+          <div key={index} className={'git-line git-' + line.kind}>
+            {line.kind !== 'hunk' && line.kind !== 'note' && (
+              <>
+                <span className="git-before" aria-hidden="true">
+                  {line.before}
+                </span>
+                <span className="git-after" aria-hidden="true">
+                  {line.after}
+                </span>
+                <span className="git-sign" aria-hidden="true">
+                  {line.kind === 'add' ? '+' : line.kind === 'remove' ? '−' : ''}
+                </span>
+              </>
+            )}
+            <span className="git-text">{line.text}</span>
+          </div>
+        ))}
+      </div>
+      {rows.length > limit && (
+        <button className="btn git-more" onClick={() => setLimit(limit + 800)}>
+          <ChevronDown size={15} />
+          Show {Math.min(800, rows.length - limit)} more lines
+        </button>
+      )}
+      {value.truncated && rows.length <= limit && (
+        <div className="git-limit">
+          <TriangleAlert size={14} />
+          Only part of this diff is available. Open the checkout to review all changes.
+        </div>
+      )}
+    </div>
+  )
+}
+
+function stage(file: ChangedFile) {
+  if (file.status === 'untracked') return 'Untracked'
+  if (file.status === 'conflict') return 'Conflict'
+  return file.staged ? (file.unstaged ? 'Staged & unstaged' : 'Staged') : 'Unstaged'
+}
+
+export function Git({ p, panel, act, close, open }: DetailProps) {
+  const initial = p.workers.find((w) => w.id === panel.worker)
+  const [worker, setWorker] = useState(initial?.cwd ? initial.id : '')
+  const [path, setPath] = useState(panel.file || '')
+  const [filter, setFilter] = useState('')
+  const [revision, setRevision] = useState(0)
+  const [wrap, setWrap] = useState(() => window.innerWidth < 700)
+  const selected = p.workers.find((w) => w.id === worker)
+  const isolated = p.workers.filter((w) => w.cwd)
+  const shared = p.workers.filter((w) => !w.archived && !w.cwd)
+  const assignee = selected
+    ? selected.archived
+      ? isolated.find((w) => !w.archived && w.cwd === selected.cwd)
+      : selected
+    : shared.find((w) => w.id === panel.worker) || shared[0]
+  const needsRestore = !!worker && !assignee
+  const result = useGitRead<Changes>(act, 'changes', worker, revision)
+  const changes = result?.value
+  const branch = changes?.branch || selected?.branch || (!worker && p.branch)
+  const files = changes?.files || []
+  const groupsShown = useMemo(() => {
+    const query = filter.trim().toLowerCase()
+    const matching = files.filter(
+      (f) => f.path.toLowerCase().includes(query) || f.oldPath?.toLowerCase().includes(query),
+    )
+    return Object.entries(groups)
+      .map(([key, [label, Icon]]) => ({
+        key,
+        label,
+        Icon,
+        items: matching.filter((f) => f.status === key),
+      }))
+      .filter((g) => g.items.length)
+  }, [files, filter])
+  const shown = groupsShown.flatMap((g) => g.items)
+  const index = Math.max(
+    0,
+    shown.findIndex((f) => f.path === path),
+  )
+  const file = shown[index]
+  const patch = useGitRead<Diff>(act, 'diff', worker, revision, file?.binary ? undefined : file?.path)
+  const totals = files.reduce(
+    (sum, f) => ({
+      additions: sum.additions + f.additions,
+      deletions: sum.deletions + f.deletions,
+    }),
+    { additions: 0, deletions: 0 },
+  )
+  const refresh = () => setRevision((r) => r + 1)
+  const activeRow = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    activeRow.current?.scrollIntoView({ block: 'nearest' })
+  }, [file?.path])
+  const busy = !result || (file && !file.binary && !patch)
+  function pickCheckout(id: string) {
+    setWorker(id)
+    setPath('')
+    setFilter('')
+  }
+  function task() {
+    open({ kind: 'task', file: file.path, worker: assignee?.id })
+  }
+  const counts = (
+    <span className="git-totals">
+      {files.length} {files.length === 1 ? 'file' : 'files'}
+      <Counts {...totals} />
+    </span>
+  )
+  return (
+    <section className="git-view">
+      <div className="git-head">
+        <span className="git-symbol">
+          <GitCompare size={19} />
+        </span>
+        <div className="git-heading">
+          <h2>Git changes</h2>
+          <div title={changes?.cwd || selected?.cwd || p.cwd}>
+            <span>{p.name}</span>
+            {branch && (
+              <>
+                <GitBranch size={12} />
+                <span title={branch}>{branch}</span>
+              </>
+            )}
+          </div>
+        </div>
+        <div className="git-checkout">
+          {selected ? <Avatar skin={selected.skin} size={20} /> : <FolderGit2 size={15} />}
+          <select
+            aria-label="Checkout"
+            title={changes?.cwd}
+            value={worker}
+            onChange={(e) => pickCheckout(e.target.value)}
+          >
+            <option value="">Shared checkout</option>
+            {!!isolated.length && (
+              <optgroup label="Isolated checkouts">
+                {isolated.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.name}
+                    {w.archived ? ' (archived)' : ''}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+          </select>
+          <ChevronDown size={14} />
+        </div>
+        <button
+          className="icon-btn"
+          onClick={refresh}
+          title="Refresh changes"
+          aria-label="Refresh changes"
+          disabled={busy}
+        >
+          <RefreshCw size={16} className={busy ? 'git-spin' : ''} />
+        </button>
+        <button className="icon-btn" onClick={close} title="Close" aria-label="Close Git changes">
+          <X size={18} />
+        </button>
+      </div>
+      {!result ? (
+        <Notice loading title="Reading changes…" />
+      ) : result.error ? (
+        <Notice title="Couldn’t read this checkout" hint={result.error} retry={refresh} />
+      ) : !files.length ? (
+        <Notice title="No changes" hint="This checkout has no staged, unstaged, or untracked files." />
+      ) : (
+        <div className="git-main">
+          <section className="git-rail" aria-label="Changed files">
+            <div className="git-summary">
+              {counts}
+              {changes?.truncated && (
+                <div className="git-limit">
+                  <TriangleAlert size={14} />
+                  File or line totals may be incomplete.
+                </div>
+              )}
+              <div className="git-filter">
+                <Search size={14} />
+                <input
+                  aria-label="Filter changed files"
+                  placeholder="Filter files…"
+                  value={filter}
+                  onChange={(e) => setFilter(e.target.value)}
+                />
+                {filter && (
+                  <button onClick={() => setFilter('')} aria-label="Clear filter">
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="git-files">
+              {groupsShown.map(({ key, label, items, Icon }) => (
+                <section key={key}>
+                  <h3>
+                    {label} <span>{items.length}</span>
+                  </h3>
+                  {items.map((f) => (
+                    <button
+                      key={f.path}
+                      className="git-file"
+                      aria-pressed={f === file}
+                      ref={f === file ? activeRow : undefined}
+                      onClick={() => setPath(f.path)}
+                      title={f.path + ' · ' + stage(f)}
+                    >
+                      <Icon size={15} />
+                      <span className="git-filename">
+                        <strong>{f.path.split('/').pop()}</strong>
+                        <span>{f.path.includes('/') ? f.path.slice(0, f.path.lastIndexOf('/')) : './'}</span>
+                      </span>
+                      {f.binary ? <span>Binary</span> : <Counts {...f} />}
+                    </button>
+                  ))}
+                </section>
+              ))}
+            </div>
+          </section>
+          {!file ? (
+            <div className="git-clear">
+              <Notice title="No matching files" hint="Try a different filename or folder." />
+              <button className="btn" onClick={() => setFilter('')}>
+                Clear filter
+              </button>
+            </div>
+          ) : (
+            <section className="git-preview">
+              <div className="git-mobile-files">
+                <select aria-label="Changed file" value={file.path} onChange={(e) => setPath(e.target.value)}>
+                  {groupsShown.map((g) => (
+                    <optgroup key={g.key} label={g.label}>
+                      {g.items.map((f) => (
+                        <option key={f.path} value={f.path}>
+                          {f.path}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
+                {counts}
+              </div>
+              <div className="git-tools">
+                <div className="git-meta">
+                  <div>
+                    <FilePath path={file.path} />
+                    <CopyPath key={file.path} path={file.path} />
+                  </div>
+                  <div>
+                    <span>{stage(file)}</span>
+                    {file.oldPath && (
+                      <span className="git-old" title={file.oldPath}>
+                        from {file.oldPath}
+                      </span>
+                    )}
+                    {!file.binary && <Counts {...file} />}
+                  </div>
+                </div>
+                <button
+                  className="icon-btn git-wrap-btn"
+                  title="Wrap lines"
+                  aria-label="Wrap lines"
+                  aria-pressed={wrap}
+                  onClick={() => setWrap(!wrap)}
+                  disabled={file.binary}
+                >
+                  <WrapText size={16} />
+                </button>
+                <button
+                  className="btn primary"
+                  onClick={task}
+                  disabled={needsRestore}
+                  title={
+                    needsRestore
+                      ? 'Restore this agent to assign work in its checkout'
+                      : 'Create a task for this file'
+                  }
+                >
+                  <Plus size={15} />
+                  New task
+                </button>
+              </div>
+              {file.binary || patch?.value?.binary ? (
+                <Notice title="Binary file" hint="Git can’t display a text diff for this file." />
+              ) : !patch ? (
+                <Notice loading title="Loading diff…" />
+              ) : patch.error ? (
+                <Notice title="Couldn’t read this file" hint={patch.error} retry={refresh} />
+              ) : (
+                patch.value && <Patch key={file.path} value={patch.value} file={file} wrap={wrap} />
+              )}
+              <div className="git-footer">
+                <span>{needsRestore ? 'Archived agent' : p.demo ? 'Example changes' : 'Local changes'}</span>
+                {changes?.truncated && (
+                  <span role="status" className="git-mobile-limit">
+                    Partial totals
+                  </span>
+                )}
+                <button
+                  className="icon-btn"
+                  title="Previous file"
+                  aria-label="Previous file"
+                  disabled={index === 0}
+                  onClick={() => setPath(shown[index - 1].path)}
+                >
+                  <ChevronLeft size={16} />
+                </button>
+                {index + 1} of {shown.length}
+                <button
+                  className="icon-btn"
+                  title="Next file"
+                  aria-label="Next file"
+                  disabled={index === shown.length - 1}
+                  onClick={() => setPath(shown[index + 1].path)}
+                >
+                  <ChevronRight size={16} />
+                </button>
+              </div>
+            </section>
+          )}
+        </div>
+      )}
+    </section>
+  )
+}

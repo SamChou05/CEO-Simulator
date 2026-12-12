@@ -1,0 +1,74 @@
+import { DatabaseSync } from 'node:sqlite'
+import { randomUUID } from 'node:crypto'
+import { dirname } from 'node:path'
+import { mkdirSync } from 'node:fs'
+
+export const id = () => randomUUID()
+export const makeProject = (name, cwd, branch) => ({
+  id: id(),
+  name,
+  cwd,
+  branch,
+  workers: [],
+  tasks: [],
+  issues: [],
+  messages: [],
+  notes: [],
+  events: [],
+  calls: {},
+  brief: { goals: '', constraints: '', conventions: '' },
+})
+
+export class Store {
+  constructor(path) {
+    if (path !== ':memory:') {
+      mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+      // Locally own the dispatch queue for the life of this process. SQLite
+      // releases the lock even if the process is killed during a turn.
+      this.lock = new DatabaseSync(path + '.lock')
+      try {
+        this.lock.exec('BEGIN EXCLUSIVE')
+      } catch {
+        this.lock.close()
+        throw new Error('Another Relay server already owns this workspace.')
+      }
+    }
+    this.db = new DatabaseSync(path)
+    this.db.exec(`
+      PRAGMA journal_mode = WAL;
+      PRAGMA busy_timeout = 3000;
+      CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY, data TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS history(sequence INTEGER PRIMARY KEY, project TEXT, event TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS history_by_project ON history(project,sequence);
+    `)
+  }
+  close() {
+    this.db.close()
+    this.lock?.close()
+  }
+  load() {
+    return this.db
+      .prepare('SELECT data FROM projects')
+      .all()
+      .map(({ data }) => JSON.parse(data))
+  }
+  history(p) {
+    return this.db
+      .prepare('SELECT event FROM history WHERE project = ? ORDER BY sequence DESC')
+      .all(p.id)
+      .map((row) => JSON.parse(row.event))
+  }
+  save(p, events = [], reset = false) {
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      if (reset) this.db.prepare('DELETE FROM history WHERE project=?').run(p.id)
+      this.db.prepare('INSERT OR REPLACE INTO projects VALUES(?,?)').run(p.id, JSON.stringify(p))
+      const insert = this.db.prepare('INSERT INTO history(project,event) VALUES(?,?)')
+      for (const e of events) insert.run(p.id, JSON.stringify(e))
+      this.db.exec('COMMIT')
+    } catch (err) {
+      this.db.exec('ROLLBACK')
+      throw err
+    }
+  }
+}

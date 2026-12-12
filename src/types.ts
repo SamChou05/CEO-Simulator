@@ -1,0 +1,146 @@
+export type Status =
+  'queued' | 'working' | 'waiting' | 'blocked' | 'completed' | 'interrupted' | 'failed' | 'cancelled' | 'idle'
+export type Worker = {
+  id: string
+  name: string
+  role: string
+  skin: number
+  model?: string
+  effort?: string
+  instructions?: string
+  cwd?: string
+  branch?: string
+  lead?: boolean
+  archived?: boolean
+  codex?: string
+  chat: { role: string; text: string; id: string; at: number }[]
+  run?: { turn?: string; task?: string; stop?: string }
+  pos?: { x: number; y: number }
+}
+export type Task = {
+  id: string
+  title: string
+  worker: string
+  context: string
+  expected: string
+  files?: string
+  status: Status
+  at: number
+  deps: string[]
+  result?: string
+  parent?: string
+  review?: boolean
+}
+export type Issue = {
+  id: string
+  worker: string
+  task?: string
+  title: string
+  reason?: string
+  kind: string
+  at: number
+  closed?: string
+  result?: string
+  recommendation?: string
+  questions?: {
+    id: string
+    header: string
+    question: string
+    options?: { label: string; description: string }[]
+  }[]
+  message?: string
+}
+export type Message = {
+  id: string
+  from?: string
+  to: string
+  at: number
+  text: string
+  kind: string
+  files?: string
+  remaining?: string
+  state: 'sent' | 'received' | 'acted'
+  result?: string
+  receivedAt?: number
+  actedAt?: number
+  failed?: boolean
+  task?: string
+  replyTo?: string
+  dismissed?: boolean
+  createdByUser?: boolean
+  actedByUser?: boolean
+}
+export type Note = {
+  id: string
+  worker?: string
+  text: string
+  at: number
+  source?: string
+  decision?: boolean
+  issue?: string
+}
+export type Log = {
+  id: string
+  worker?: string
+  kind: string
+  text: string
+  at: number
+  ref?: string
+  detail?: string
+}
+export type Project = {
+  id: string
+  name: string
+  cwd?: string
+  branch: string
+  demo?: boolean
+  workers: Worker[]
+  tasks: Task[]
+  messages: Message[]
+  issues: Issue[]
+  events: Log[]
+  notes: Note[]
+  brief: { goals: string; constraints: string; conventions: string }
+  paused?: boolean
+  workerLimit?: number
+  model?: string
+  effort?: string
+  isolated?: boolean
+  defaultReview?: boolean
+}
+export type Snapshot = {
+  online: boolean
+  signedIn?: boolean
+  error?: string
+  models?: { id: string; name: string; efforts?: string[]; defaultEffort?: string }[]
+  defaultModel?: string
+  projects: Project[]
+}
+export type Panel = {
+  kind: string
+  id?: string
+  worker?: string
+  source?: string
+  tab?: string
+  task?: string
+  file?: string
+}
+export type Action = (type: string, data?: Record<string, unknown>) => Promise<any>
+export type DetailProps = {
+  p: Project
+  snapshot?: Snapshot
+  panel: Panel
+  open: (panel: Panel) => void
+  close: () => void
+  act: Action
+}
+export type ChangedFile = {
+  path: string
+  oldPath?: string
+  status: 'added' | 'modified' | 'deleted' | 'renamed' | 'untracked' | 'conflict'
+  staged: boolean
+  unstaged: boolean
+  additions: number
+  deletions: number
+  binary?: boolean
+}

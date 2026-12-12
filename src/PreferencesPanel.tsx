@@ -1,0 +1,573 @@
+import { useState } from 'react'
+import {
+  Boxes,
+  Check,
+  FolderCog,
+  Keyboard,
+  Monitor,
+  Moon,
+  Palette,
+  RefreshCw,
+  RotateCcw,
+  SlidersHorizontal,
+  Sun,
+  X,
+  type LucideIcon,
+} from 'lucide-react'
+import type { DetailProps, Snapshot } from './types'
+import {
+  bindings,
+  chord,
+  colors,
+  commands,
+  defaults,
+  displayKey,
+  isMac,
+  shortcut,
+  type Command,
+  type Hue,
+  type WorkspacePrefs,
+} from './preferences'
+
+const tabs = [
+  ['project', 'Project', FolderCog],
+  ['workspace', 'Workspace', Palette],
+  ['keys', 'Shortcuts', Keyboard],
+  ['account', 'Connection', Boxes],
+] as const
+type Section = (typeof tabs)[number][0]
+function Switch({
+  title,
+  detail,
+  value,
+  change,
+}: {
+  title: string
+  detail?: string
+  value: boolean
+  change: (next: boolean) => void
+}) {
+  return (
+    <label className="pref-row">
+      <div>
+        {title}
+        {detail && <small>{detail}</small>}
+      </div>
+      <input
+        type="checkbox"
+        role="switch"
+        aria-label={title}
+        checked={value}
+        onChange={(e) => change(e.target.checked)}
+      />
+    </label>
+  )
+}
+function Swatches({ value, change }: { value?: Hue; change: (next: Hue) => void }) {
+  return (
+    <div className="swatches">
+      {(Object.keys(colors) as Hue[]).map((k) => (
+        <button
+          type="button"
+          key={k}
+          title={k}
+          aria-label={k}
+          aria-pressed={k === value}
+          className={k === value ? 'picked' : ''}
+          style={{ background: colors[k][0], color: colors[k][0] }}
+          onClick={() => change(k)}
+        >
+          {k === value && <Check size={14} color="white" />}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+function KeyEditor({ ui }: { ui: WorkspacePrefs }) {
+  const [editing, setEditing] = useState<Command>()
+  const [error, setError] = useState('')
+  const { prefs, update } = ui
+  function record(key: Command, binding: string) {
+    if (binding) {
+      const conflict = commands.find((other) => other !== key && shortcut(prefs, other) === binding)
+      if (conflict) {
+        setError('Already assigned to “' + bindings[conflict][0] + '”. Clear that shortcut first.')
+        return
+      }
+      if (
+        [
+          'mod+w',
+          'mod+q',
+          'mod+t',
+          'mod+n',
+          'mod+r',
+          'mod+p',
+          'mod+c',
+          'mod+x',
+          'mod+v',
+          'mod+z',
+          'mod+a',
+          'mod+f',
+          'mod+l',
+          'mod+s',
+          'mod+shift+w',
+          'mod+shift+n',
+          'mod+shift+t',
+        ].includes(binding)
+      ) {
+        setError('Your browser uses this shortcut. Pick a different combination.')
+        return
+      }
+    }
+    update({ keys: { ...prefs.keys, [key]: binding } })
+    setEditing(undefined)
+    setError('')
+  }
+  return (
+    <div className="pref-content">
+      <div className="pref-title">
+        <h2>Keyboard shortcuts</h2>
+        <button
+          className="link"
+          onClick={() => {
+            update({ keys: {} })
+            setEditing(undefined)
+            setError('')
+          }}
+        >
+          <RotateCcw size={13} />
+          Reset all
+        </button>
+      </div>
+      <p>
+        Click a shortcut and press {isMac ? '⌘' : 'Ctrl'} with a letter or number. Add Shift for more
+        combinations. Press Escape to cancel.
+      </p>
+      {commands.map((key) => (
+        <div className="key-row" key={key}>
+          <div className="pref-row">
+            <div>{bindings[key][0]}</div>
+            <button
+              className={'key-field ' + (editing === key ? 'recording' : '')}
+              aria-label={'Change shortcut for ' + bindings[key][0]}
+              onClick={() => {
+                setEditing(key)
+                setError('')
+              }}
+              onBlur={() => {
+                setEditing(undefined)
+                setError('')
+              }}
+              onKeyDown={(e) => {
+                if (editing !== key || e.key === 'Tab') return
+                e.stopPropagation()
+                e.preventDefault()
+                if (e.key === 'Escape') {
+                  setEditing(undefined)
+                  setError('')
+                  return
+                }
+                if (['Shift', 'Meta', 'Alt', 'Control'].includes(e.key)) return
+                const combo = chord(e.nativeEvent)
+                if (!combo || !/^[a-z0-9,]$/.test(combo.split('+').at(-1)!)) {
+                  setError('Include ' + (isMac ? '⌘' : 'Ctrl') + ' and a letter or number.')
+                  return
+                }
+                record(key, combo)
+              }}
+            >
+              {editing === key ? 'Press keys…' : displayKey(shortcut(prefs, key)) || 'Set shortcut'}
+            </button>
+            <button
+              className="icon-btn"
+              disabled={!shortcut(prefs, key)}
+              title={'Clear shortcut for ' + bindings[key][0]}
+              onClick={() => record(key, '')}
+            >
+              <X size={13} />
+            </button>
+          </div>
+          {error && editing === key && <small className="key-error">{error}</small>}
+        </div>
+      ))}
+    </div>
+  )
+}
+function Appearance({ ui, canHideDemo }: { ui: WorkspacePrefs; canHideDemo: boolean }) {
+  const { prefs, update } = ui
+  const choices: [typeof prefs.theme, string, LucideIcon][] = [
+    ['light', 'Light', Sun],
+    ['dark', 'Dark', Moon],
+    ['system', 'System', Monitor],
+  ]
+  return (
+    <div className="pref-content">
+      <h2>Workspace</h2>
+      <p>Changes are saved on this device as you make them.</p>
+      <h4>Appearance</h4>
+      <div className="theme-options">
+        {choices.map(([v, title, Icon]) => (
+          <button key={v} onClick={() => update({ theme: v })} aria-pressed={v === prefs.theme}>
+            <Icon size={16} />
+            {title}
+          </button>
+        ))}
+      </div>
+      <div className="pref-row">
+        <div>Accent color</div>
+        <Swatches value={prefs.color} change={(color) => update({ color })} />
+      </div>
+      <label className="pref-row">
+        <div>Office backdrop</div>
+        <select value={prefs.room} onChange={(e) => update({ room: e.target.value as typeof prefs.room })}>
+          <option value="auto">Match theme</option>
+          <option value="day">Daylight</option>
+          <option value="night">Evening</option>
+          <option value="plain">Minimal grid</option>
+        </select>
+      </label>
+      <label className="pref-row">
+        <div>Agent labels</div>
+        <select
+          value={prefs.labels}
+          onChange={(e) => update({ labels: e.target.value as typeof prefs.labels })}
+        >
+          <option value="task">Assignment</option>
+          <option value="role">Role</option>
+          <option value="both">Role and task</option>
+        </select>
+      </label>
+      <Switch
+        title="Compact spacing"
+        value={prefs.density === 'compact'}
+        change={(on) => update({ density: on ? 'compact' : 'comfortable' })}
+      />
+      <Switch title="Animate new activity" value={prefs.motion} change={(motion) => update({ motion })} />
+      <h4>Navigation and chat</h4>
+      <label className="pref-row">
+        <div>On startup</div>
+        <select value={prefs.start} onChange={(e) => update({ start: e.target.value as typeof prefs.start })}>
+          <option value="last">Last project view</option>
+          <option value="office">Office</option>
+          <option value="list">Agent list</option>
+          <option value="overview">Overview</option>
+          <option value="inbox">Inbox</option>
+        </select>
+      </label>
+      <label className="pref-row">
+        <div>Sort agents by</div>
+        <select value={prefs.sort} onChange={(e) => update({ sort: e.target.value as typeof prefs.sort })}>
+          <option value="manual">Manual order</option>
+          <option value="recent">Recent activity</option>
+          <option value="name">Name</option>
+          <option value="status">Needs you first</option>
+        </select>
+      </label>
+      <label className="pref-row">
+        <div>Send messages with</div>
+        <select value={prefs.send} onChange={(e) => update({ send: e.target.value as typeof prefs.send })}>
+          <option value="enter">Enter</option>
+          <option value="mod">{isMac ? '⌘' : 'Ctrl'} + Enter</option>
+        </select>
+      </label>
+      <Switch
+        title="Dock conversations"
+        detail="Keep the workspace usable alongside chat on wider screens."
+        value={prefs.dock}
+        change={(dock) => update({ dock })}
+      />
+      {canHideDemo && (
+        <Switch
+          title="Show demo in sidebar"
+          value={prefs.showDemo}
+          change={(showDemo) => update({ showDemo })}
+        />
+      )}
+      <button
+        className="btn pref-reset"
+        onClick={() =>
+          update({
+            ...defaults,
+            savedViews: prefs.savedViews,
+            keys: prefs.keys,
+            projectViews: prefs.projectViews,
+            sidebarWidth: undefined,
+            chatWidth: undefined,
+            feed: prefs.feed,
+            sidebar: prefs.sidebar,
+          })
+        }
+      >
+        <RotateCcw size={14} />
+        Reset workspace preferences
+      </button>
+    </div>
+  )
+}
+export function PreferencesPanel({
+  p,
+  act,
+  s,
+  close,
+  ui,
+  initial,
+  originalName,
+}: DetailProps & { s: Snapshot; ui: WorkspacePrefs; initial?: string; originalName: string }) {
+  const [section, setSection] = useState<Section>(tabs.find((x) => x[0] === initial)?.[0] || 'project')
+  const { prefs, view } = ui
+  const stored = prefs.projectViews[p.id] || {}
+  const [label, setLabel] = useState(stored.label || '')
+  const [color, setColor] = useState(stored.color)
+  const [pinned, setPinned] = useState(!!stored.pin)
+  const [limit, setLimit] = useState(String(p.workerLimit ?? 0))
+  const [model, setModel] = useState(p.model || '')
+  const [effort, setEffort] = useState(p.effort || '')
+  const [isolated, setIsolated] = useState(!!p.isolated)
+  const [review, setReview] = useState(!!p.defaultReview)
+  const [pending, setPending] = useState(false)
+  const [reset, setReset] = useState(false)
+  const [notice, setNotice] = useState('')
+  const [alerts, setAlerts] = useState(() => localStorage.getItem('relay:alerts') === 'on')
+  const selected = s.models?.find((m) => m.id === (model || s.defaultModel))
+  const workers = p.workers.filter((w) => !w.archived)
+  const lead = workers.find((w) => w.lead)
+  const slots = Math.max(0, Number(limit) - workers.length)
+  async function run(type: string, data: Record<string, unknown> = {}) {
+    setPending(true)
+    try {
+      await act(type, data)
+      if (type === 'limits') view(p.id, { label: label.trim(), color, pin: pinned })
+      if (type === 'reset') view(p.id, { zoom: 1, hiddenLayers: [], order: [], pins: [] })
+      close()
+    } catch {
+    } finally {
+      setPending(false)
+    }
+  }
+  return (
+    <section className="preferences">
+      <div className="pref-nav">
+        <h2>
+          <SlidersHorizontal size={16} />
+          Settings
+        </h2>
+        {tabs.map(([id, text, Icon]) => (
+          <button key={id} aria-pressed={section === id} onClick={() => setSection(id)}>
+            <Icon size={16} />
+            {text}
+          </button>
+        ))}
+      </div>
+      <button className="icon-btn pref-close" aria-label="Close settings" onClick={close}>
+        <X size={18} />
+      </button>
+      {section === 'workspace' ? (
+        <Appearance ui={ui} canHideDemo={s.projects.some((x) => !x.demo)} />
+      ) : section === 'keys' ? (
+        <KeyEditor ui={ui} />
+      ) : section === 'account' ? (
+        <div className="pref-content">
+          <h2>Connection</h2>
+          <div className="pref-row">
+            <div>
+              Codex CLI
+              <small>
+                {s.online
+                  ? s.signedIn
+                    ? 'Connected and signed in'
+                    : 'Run codex login in a terminal, then reconnect.'
+                  : s.error || 'Check that Codex is installed.'}
+              </small>
+            </div>
+            <button className="btn" onClick={() => run('reconnect')} disabled={pending}>
+              <RefreshCw size={14} />
+              Reconnect
+            </button>
+          </div>
+          {s.defaultModel && (
+            <div className="pref-row">
+              <div>Default model</div>
+              <small>{s.defaultModel}</small>
+            </div>
+          )}
+          <p>
+            Live agents work in the assigned checkout with write access. Permission requests go to the inbox.
+            Model use is billed through your Codex account.
+          </p>
+          <h4>Notifications</h4>
+          {'Notification' in window ? (
+            <Switch
+              title="Notify me when a live project needs input"
+              detail="Browser notifications work while Relay is open."
+              value={alerts}
+              change={async (next) => {
+                try {
+                  if (next && (await Notification.requestPermission()) !== 'granted') {
+                    setNotice('Browser notifications are disabled for this site.')
+                    return
+                  }
+                  setAlerts(next)
+                  setNotice('')
+                  localStorage.setItem('relay:alerts', next ? 'on' : 'off')
+                } catch {
+                  setNotice('This browser could not enable notifications.')
+                }
+              }}
+            />
+          ) : (
+            <p>Browser notifications are unavailable here. The inbox still collects decisions.</p>
+          )}
+          {notice && <p>{notice}</p>}
+          <h4>Data storage</h4>
+          <p>
+            Project history, task details and agent instructions stay in your local Relay database.
+            Preferences, templates and drafts stay in this browser.
+          </p>
+        </div>
+      ) : (
+        <form
+          className="project-preferences"
+          onSubmit={(e) => {
+            e.preventDefault()
+            run('limits', {
+              workerLimit: Number(limit),
+              model: p.demo || !s.models?.length ? undefined : model,
+              effort: p.demo || !s.models?.length ? undefined : effort,
+              isolated: p.demo ? false : isolated,
+              defaultReview: review,
+            })
+          }}
+        >
+          <div className="pref-content">
+            <h2>Project settings</h2>
+            <p className="single-path" title={p.cwd}>
+              {p.cwd || 'Orbit · Demo project'}
+            </p>
+            <label className="pref-row">
+              <div>
+                Display name<small>Only in this browser</small>
+              </div>
+              <input
+                value={label}
+                maxLength={60}
+                placeholder={originalName}
+                onChange={(e) => setLabel(e.target.value)}
+              />
+            </label>
+            <div className="pref-row">
+              <div>Folder color</div>
+              <Swatches value={color} change={(v) => setColor(v === color ? undefined : v)} />
+            </div>
+            <Switch title="Pin project" value={pinned} change={setPinned} />
+            <h4>Agent defaults</h4>
+            {!p.demo && !s.models?.length && (
+              <p>Connect to Codex to choose a default model and reasoning effort.</p>
+            )}
+            {!p.demo && !!s.models?.length && (
+              <>
+                <label className="pref-row">
+                  <div>Model</div>
+                  <select
+                    value={model}
+                    onChange={(e) => {
+                      setModel(e.target.value)
+                      setEffort('')
+                    }}
+                  >
+                    <option value="">Automatic</option>
+                    {model && !selected && <option value={model}>{model} · saved</option>}
+                    {s.models.map((m) => (
+                      <option value={m.id} key={m.id}>
+                        {m.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {!!selected?.efforts?.length && (
+                  <label className="pref-row">
+                    <div>Reasoning effort</div>
+                    <select value={effort} onChange={(e) => setEffort(e.target.value)}>
+                      <option value="">
+                        Default {selected.defaultEffort ? '· ' + selected.defaultEffort : ''}
+                      </option>
+                      {effort && !selected.efforts.includes(effort) && (
+                        <option value={effort}>{effort} · saved</option>
+                      )}
+                      {selected.efforts.map((v) => (
+                        <option key={v} value={v}>
+                          {v}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+              </>
+            )}
+            {!p.demo && (
+              <Switch
+                title="Isolate new agents in Git worktrees"
+                detail="Each starts at the current commit. Uncommitted changes stay in the original checkout."
+                value={isolated}
+                change={setIsolated}
+              />
+            )}
+            <Switch
+              title="Review results by default"
+              detail="Hold dependent tasks until you accept the result."
+              value={review}
+              change={setReview}
+            />
+            <h4>Delegation</h4>
+            <label className="pref-row">
+              <div>
+                Team size limit
+                <small>
+                  {workers.length} active · {slots} new {slots === 1 ? 'agent' : 'agents'} allowed
+                </small>
+              </div>
+              <input
+                aria-label="Team size limit"
+                type="number"
+                min="0"
+                step="1"
+                required
+                value={limit}
+                onChange={(e) => setLimit(e.target.value)}
+              />
+            </label>
+            <p>
+              {lead
+                ? lead.name + ' can assign work to teammates.'
+                : 'Choose a lead when creating or editing an agent.'}{' '}
+              Set a limit above the current team size to let the lead add agents. Zero disables automatic
+              creation.
+            </p>
+            {p.demo && (
+              <>
+                <h4>Example data</h4>
+                <p>Demo actions stay in the example. Open a Git repository to run live Codex threads.</p>
+                <button
+                  type="button"
+                  className="btn pref-reset"
+                  disabled={pending}
+                  onClick={() => (reset ? run('reset') : setReset(true))}
+                >
+                  {reset ? 'Confirm reset of Orbit demo' : 'Reset demo'}
+                </button>
+              </>
+            )}
+          </div>
+          <div className="pref-actions">
+            <button className="btn" type="button" onClick={close}>
+              Cancel
+            </button>
+            <button className="btn primary" type="submit" disabled={pending}>
+              Save settings
+            </button>
+          </div>
+        </form>
+      )}
+    </section>
+  )
+}
