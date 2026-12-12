@@ -517,7 +517,7 @@ Relay uses the [Codex App Server](https://developers.openai.com/codex/app-server
 
 ## Verify
 
-`npm run trial:core` repeats the [coordination and responsiveness baseline](PRODUCT.md#coordination-and-responsiveness-baseline). It uses the installed Codex CLI with scripted responses, disposable Git repositories and local Chromium. It prints four JSON measurements alongside test results. Run this separately from busy test suites for comparable timing.
+`npm run trial:core` repeats the [coordination and responsiveness baseline](PRODUCT.md#coordination-and-responsiveness-baseline). It uses the installed Codex CLI with scripted responses, disposable Git repositories and local Chromium. The payment repair scenario uses simulated accounts, real Git checkouts and a local test command. It records the original failure, a reviewed transfer and the final revision. Each of the five scenarios prints JSON alongside its test results. Run this separately from busy test suites for comparable timing.
 
 `npm run verify` type-checks the UI and runs coordinator, temporary Git repository, CLI and browser tests. The CLI tests use temporary Codex homes and scripted responses from a loopback server. The browser suites use separate databases. The final [account restart check](test/account-host.mjs) launches two local CLI clients, restarts the production server with a renamed profile and opens its saved conversation from the map. No live model credits are required. Install Chromium with `npx playwright install chromium` if needed.
 

@@ -41,7 +41,7 @@ Count manual relays, missed blockers, unnecessary escalations and duplicate star
 
 ## Coordination and responsiveness baseline
 
-Run `npm run trial:core` with Codex, Git and Playwright Chromium installed. It runs four scenarios sequentially and prints JSON diagnostics. The CLI trials use disposable projects and scripted responses over loopback. The browser trial runs the production frontend against a local coordinator with simulated turns. No live model credits are needed.
+Run `npm run trial:core` with Codex, Git and Playwright Chromium installed. It runs five scenarios sequentially and prints JSON diagnostics. The CLI trials use disposable projects and scripted responses over loopback. The browser trial runs the production frontend against a local coordinator with simulated turns. No live model credits are needed.
 
 One local run on December 12, 2026 recorded the following observations. Timing varies with machine load. The tests assert correct routing and outcomes without imposing timing cutoffs.
 
@@ -54,6 +54,8 @@ One local run on December 12, 2026 recorded the following observations. Timing v
 | [Interaction latency](test/overview-baseline.mjs) | At 1440 × 940, 30 project switches measured 14.6 ms median and 15.3 ms at the 95th percentile. Across 30 Quick Open inputs those values were 11.5 and 12.6 ms. Timing ends at the first matching animation frame. |
 
 The capacity trial also ran the same first assignment in a fresh direct Codex thread with the same checkout, model, reasoning and CLI policies. Serialized input took 14,928 UTF-8 bytes with Relay and 11,052 directly. Tool definitions took an additional 11,858 and 5,710 bytes respectively. Across all ten Relay turns, the developer context accounted for 27,832 of 146,322 input bytes. Scripted usage counters cannot estimate real tokens, prompt caching or cost.
+
+The [payment recovery trial](test/repair-continuity.test.mjs) uses simulated Codex accounts, a real SQLite restart and disposable Git checkouts. A local check reproduced the wrong total of 10. The engineer went offline during an edit. After review, a second account fixed the calculation in a separate checkout. QA waited for the commit, rejected the stale check approval and started once after the same command returned 21. Five distinct turns including the interruption and continuation led to one accepted result. The original edit and main branch stayed untouched. The trial prints the revision, attempt IDs, check IDs and review ID under `relay-repair`.
 
 A [second comparison](test/helpers/capacity-baseline.mjs) kept both threads open for the same follow-up after identical scripted replies. The second row includes history. Values are serialized UTF-8 bytes. The context and other input columns split the difference in input size. Tool schemas are separate from input.
 
