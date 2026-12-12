@@ -48,7 +48,17 @@ const draft = {
 
 // Exercise the real action, event, request, usage and SQLite recovery paths.
 // Only thread binding, checkout observation and the transport are synthetic.
-function fixture(t, { policy = baseline, messages = [], imported = false } = {}) {
+function fixture(
+  t,
+  {
+    policy = baseline,
+    messages = [],
+    imported = false,
+    beforeAck,
+    interrupt,
+    observeCheckout = () => ({ branch: 'main', dirty: false }),
+  } = {},
+) {
   const db = new Store(':memory:')
   t.after(() => db.close())
   const project = makeProject('Planning', '/fixture', 'main')
@@ -61,6 +71,7 @@ function fixture(t, { policy = baseline, messages = [], imported = false } = {})
   db.save(project)
   const starts = []
   const steers = []
+  const interrupts = []
   const responses = new Map()
   let c, client
   function restart() {
@@ -69,11 +80,17 @@ function fixture(t, { policy = baseline, messages = [], imported = false } = {})
     client.send = (packet) => responses.set(packet.id, packet)
     client.rpc = async (method, params) => {
       if (method === 'turn/steer') steers.push(params)
+      if (method === 'turn/interrupt') {
+        interrupts.push(params)
+        return interrupt?.()
+      }
       if (method !== 'turn/start') return {}
       starts.push(params)
-      return { turn: { id: id() } }
+      const turn = { id: id() }
+      beforeAck?.(event, turn.id)
+      return { turn }
     }
-    c = new Coordinator(db, client, undefined, { observeCheckout: () => ({ branch: 'main', dirty: false }) })
+    c = new Coordinator(db, client, undefined, { observeCheckout })
     c.bind = async (_, w) => {
       if (c.loaded.has(w.codex)) return
       w.codex = w.id
@@ -106,7 +123,7 @@ function fixture(t, { policy = baseline, messages = [], imported = false } = {})
     event('turn/completed', { turn: { id: turnId, status: 'completed' } })
     await flush()
   }
-  return { act, view, turn, request, tool, event, output, finish, restart, starts, steers }
+  return { act, view, turn, request, tool, event, output, finish, restart, starts, steers, interrupts }
 }
 
 function readOnly(start) {
@@ -412,4 +429,170 @@ test('a crash after draft text requires explicit recovery and ignores the old co
     ['review'],
   )
   assert.equal(f.starts.length, 2)
+})
+
+const locked = { sandboxPolicy: { type: 'readOnly', networkAccess: false }, approvalPolicy: 'never' }
+const change = (turnId, status = 'completed') => ({
+  turnId,
+  item: { type: 'fileChange', id: id(), status, changes: [{ path: 'api.js', diff: '+example' }] },
+})
+
+function withheld(f, cause, status = 'failed') {
+  const p = f.view()
+  const [task] = p.tasks
+  assert.equal(task.status, status)
+  assert.equal(task.proposal, undefined)
+  const open = p.issues.filter((i) => !i.closed)
+  assert.deepEqual(
+    open.map((i) => i.kind),
+    [status],
+  )
+  assert.match(open[0].reason, cause)
+  assert.match(open[0].reason, /review the thread and checkout/i)
+  assert.equal(task.attempts.at(-1).reason, open[0].reason)
+  assert.equal(p.workers[0].run, null)
+}
+
+test('an early approval change survives a valid update and completion, then a clean retry starts fresh', async (t) => {
+  let first = true
+  const f = fixture(t, {
+    beforeAck(event) {
+      if (!first) return
+      first = false
+      event('thread/settings/updated', { threadSettings: { ...locked, approvalPolicy: 'on-request' } })
+      event('thread/settings/updated', { threadSettings: locked })
+    },
+  })
+  const task = await f.act('task', assignment)
+  const turn = f.turn()
+  f.event('thread/settings/updated', { threadSettings: locked })
+  f.event('item/completed', change(turn))
+  assert.deepEqual(f.interrupts, [{ threadId: 'lead', turnId: turn }])
+  await f.finish()
+  withheld(f, /approval policy/i)
+  await f.act('resume', { id: task })
+  readOnly(f.starts[1])
+  f.event('item/completed', change(turn))
+  await f.finish()
+  const proposal = f.view().tasks[0].proposal
+  assert.equal(proposal.attempt, f.starts[1].clientUserMessageId)
+  await f.act('declineProposal', { task, id: proposal.id })
+  await f.act('task', { worker: 'lead', title: 'Ordinary work' })
+  assert.deepEqual(f.starts[2].sandboxPolicy, baseline.sandbox)
+  f.event('thread/settings/updated', {
+    threadSettings: { sandboxPolicy: baseline.sandbox, approvalPolicy: baseline.approvalPolicy },
+  })
+  f.event('item/completed', change(f.turn()))
+  await f.finish('Done.')
+  assert.equal(f.view().tasks.find((x) => x.id !== task).status, 'completed')
+  assert.equal(f.interrupts.length, 1)
+})
+
+test('a buffered file change must match the acknowledged planning turn before any completion can publish', async (t) => {
+  const f = fixture(t, {
+    beforeAck(event, turnId) {
+      event('item/completed', {
+        turnId,
+        item: { id: id(), type: 'agentMessage', phase: 'final_answer', text: JSON.stringify(draft) },
+      })
+      event('turn/completed', { turn: { id: turnId, status: 'completed' } })
+      event('item/completed', change(turnId))
+    },
+  })
+  await f.act('task', assignment)
+  withheld(f, /completed file change/i)
+  assert.deepEqual(f.interrupts, [])
+})
+
+test('other threads, stale turns and proposed or rejected edits leave valid planning intact', async (t) => {
+  const f = fixture(t, {
+    beforeAck(event) {
+      event('item/completed', change(id()))
+      event('thread/settings/updated', { threadId: 'api', threadSettings: { approvalPolicy: 'on-request' } })
+    },
+  })
+  await f.act('task', assignment)
+  f.event('thread/settings/updated', { turnId: id(), threadSettings: { approvalPolicy: 'on-request' } })
+  f.event('thread/settings/updated', { threadSettings: { ...locked, approvalsReviewer: 'auto_review' } })
+  f.event('item/started', change(f.turn(), 'inProgress'))
+  f.event('item/completed', change(f.turn(), 'declined'))
+  f.event('item/completed', change(f.turn(), 'failed'))
+  await f.finish()
+  pending(f)
+  assert.deepEqual(f.interrupts, [])
+})
+
+test('a denied guard interrupt keeps the run owned and its network warning survives restart', async (t) => {
+  const f = fixture(t, {
+    interrupt() {
+      throw new Error('Synthetic rejection')
+    },
+  })
+  await f.act('task', assignment)
+  const turn = f.turn()
+  f.event('thread/settings/updated', {
+    threadSettings: { ...locked, sandboxPolicy: { type: 'readOnly', networkAccess: true } },
+  })
+  await flush()
+  f.event('thread/settings/updated', { threadSettings: locked })
+  assert.equal(f.turn(), turn)
+  assert.ok((await f.tool('relay_team', {})).error)
+  await assert.rejects(
+    f.act('chat', { worker: 'lead', text: 'Do not continue', expectedTurnId: turn }),
+    /network access/i,
+  )
+  assert.deepEqual(f.steers, [])
+  assert.equal(f.interrupts.length, 1)
+  f.restart()
+  await f.finish(undefined, turn)
+  withheld(f, /network access/i, 'interrupted')
+})
+
+test('a pre-acknowledgement settings conflict remains visible when the start request fails', async (t) => {
+  const f = fixture(t, {
+    beforeAck(event) {
+      event('thread/settings/updated', { threadSettings: { sandboxPolicy: baseline.sandbox } })
+      throw new Error('Synthetic start failure')
+    },
+  })
+  await f.act('task', assignment)
+  withheld(f, /read-only sandbox.*Synthetic start failure/i)
+  assert.deepEqual(f.interrupts, [])
+})
+
+test('a completed edit during the final checkout observation prevents publication', async (t) => {
+  const checkout = { branch: 'main', dirty: false }
+  const after = Promise.withResolvers()
+  let started = false
+  const f = fixture(t, { observeCheckout: () => (started ? after.promise : checkout) })
+  await f.act('task', assignment)
+  started = true
+  const turn = f.turn()
+  await f.finish()
+  f.event('item/completed', change(turn))
+  after.resolve(checkout)
+  await flush()
+  withheld(f, /completed file change/i)
+  assert.deepEqual(f.interrupts, [])
+})
+
+test('an unconfirmed planning stop explains the edit and keeps its warning after interruption', async (t) => {
+  const f = fixture(t, {
+    interrupt() {
+      throw Object.assign(new Error('Synthetic timeout'), { code: 'CODEX_RPC_TIMEOUT' })
+    },
+  })
+  await f.act('task', assignment)
+  const turn = f.turn()
+  f.event('item/completed', change(turn))
+  await flush()
+  const [review] = f.view().issues
+  assert.equal(review.kind, 'stop')
+  assert.match(review.reason, /completed file change/i)
+  assert.match(review.reason, /may still be running/i)
+  assert.match(review.title, /Planning conflict/)
+  f.event('turn/completed', { turn: { id: turn, status: 'interrupted' } })
+  await flush()
+  withheld(f, /completed file change/i)
+  assert.ok(!f.view().issues[0].stop)
 })
