@@ -40,6 +40,7 @@ import { Rich, Head } from './Panel'
 import { date, time, kinds } from './format'
 import { active, done, TaskRow, Delegation } from './TaskRows'
 import { NoteEditor } from './NoteEditor'
+import { useReplyReference } from './ReplyReference'
 
 function ThreadActivity({ w }: { w: Worker }) {
   const { p, open, panel } = usePanel()
@@ -208,7 +209,24 @@ export function Thread({ w }: { w: Worker }) {
   const proposals = new Map(
     tasks.flatMap((task) => (task.proposal?.message ? [[task.proposal.message, task] as const] : [])),
   )
-  const chatIds = new Set(w.chat.map((c) => c.id))
+  const chatIds = new Set<string>()
+  const replies = new Map<string, string>()
+  for (const c of w.chat) {
+    // A duplicate item ID cannot identify one particular source.
+    if (chatIds.has(c.id)) replies.delete(c.id)
+    else if (
+      !w.archived &&
+      c.role === 'agent' &&
+      c.completedReply === true &&
+      c.id &&
+      c.id !== w.run?.planningMessage &&
+      !proposals.has(c.id) &&
+      c.text.trim()
+    )
+      replies.set(c.id, c.text)
+    chatIds.add(c.id)
+  }
+  const reference = useReplyReference(w.id, replies, tab === 'Chat')
   const chat = [
     ...w.chat,
     ...inbox
@@ -529,12 +547,24 @@ export function Thread({ w }: { w: Worker }) {
                   ref={source ? focus : null}
                   key={c.id}
                 >
-                  <div className="rd-inline">
+                  <div className="rd-inline rd-wrap">
                     {!user && <Avatar skin={w.skin} size={22} />}
                     <span className="rd-name">{user ? 'You' : peer ? 'Incoming message' : w.name}</span>
                     <span className="rd-muted rd-fill" title={date(c.at)}>
                       {time(c.at)}
                     </span>
+                    {replies.has(c.id) && (
+                      <button
+                        type="button"
+                        className="rd-icon rd-bookmark"
+                        title="New task from reply"
+                        aria-label="New task from reply"
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={(event) => reference.begin(c.id, event.currentTarget)}
+                      >
+                        <ListPlus size={15} />
+                      </button>
+                    )}
                     {!w.archived && (
                       <button
                         type="button"
@@ -561,6 +591,7 @@ export function Thread({ w }: { w: Worker }) {
                       </button>
                     )}
                   </div>
+                  {reference.item === c.id && reference.picker}
                   {user ? (
                     <div className="rd-chat-user rd-copy">{c.text}</div>
                   ) : proposal?.proposal ? (

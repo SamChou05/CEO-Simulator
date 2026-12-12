@@ -1,5 +1,7 @@
 // Shared with the task editor. Keep this module independent of the Node transport.
-/** @typedef {{kind: 'github' | 'files' | 'terminal', text: string, edited: boolean}} TaskEvidence */
+/** @typedef {{project: string, worker: string, item: string, start: number, end: number, digest: string}} ReplySource */
+/** @typedef {{kind: 'reply', text: string, edited: false, source: ReplySource}} ReplyEvidence */
+/** @typedef {{kind: 'github' | 'files' | 'terminal', text: string, edited: boolean} | ReplyEvidence} TaskEvidence */
 /** @typedef {Record<string, {kind: 'application' | 'untrusted', value: string}>} ContextEntries */
 
 const encoder = new TextEncoder()
@@ -7,8 +9,8 @@ const limit = 96 * 1024
 const invalid = 'Invalid task reference. Review or remove the attached evidence.'
 const oversized = 'Task evidence exceeds 96 KiB after encoding. Shorten or remove the reference.'
 
-/** @param {unknown} value */
-function prepare(value) {
+/** @param {unknown} value @returns {object} */
+function record(value) {
   if (
     !value ||
     typeof value !== 'object' ||
@@ -16,14 +18,58 @@ function prepare(value) {
     ![Object.prototype, null].includes(Object.getPrototypeOf(value))
   )
     throw new Error(invalid)
+  return value
+}
 
+/** @param {object} value @param {string} key */
+const field = (value, key) => Object.getOwnPropertyDescriptor(value, key)?.value
+
+/** @param {unknown} id */
+const validId = (id) =>
+  typeof id === 'string' && id.length > 0 && id.length <= 256 && !/[\s\x00-\x1f\x7f]/.test(id)
+
+/** @param {unknown} value @param {string} text @returns {ReplySource} */
+function replySource(value, text) {
+  const data = record(value)
+  const project = field(data, 'project')
+  const worker = field(data, 'worker')
+  const item = field(data, 'item')
+  const start = field(data, 'start')
+  const end = field(data, 'end')
+  const digest = field(data, 'digest')
+  if (
+    !validId(project) ||
+    !validId(worker) ||
+    !validId(item) ||
+    !Number.isSafeInteger(start) ||
+    start < 0 ||
+    !Number.isSafeInteger(end) ||
+    end - start !== text.length ||
+    typeof digest !== 'string' ||
+    !/^[a-f0-9]{64}$/.test(digest)
+  )
+    throw new Error(invalid)
+  return { project, worker, item, start, end, digest }
+}
+
+// Keep review signatures independent of key order, including after a restart.
+/** @param {ReplySource | undefined} source */
+export function replySourceTuple(source) {
+  if (!source) return []
+  return [source.project, source.worker, source.item, source.start, source.end, source.digest]
+}
+
+/** @param {unknown} value */
+function prepare(value) {
   // Only copy own data fields. Never serialize provider metadata, getters or
   // caller-supplied IDs, keys or toJSON methods into the model context.
-  const kind = Object.getOwnPropertyDescriptor(value, 'kind')?.value
-  const text = Object.getOwnPropertyDescriptor(value, 'text')?.value
-  const edited = Object.getOwnPropertyDescriptor(value, 'edited')?.value
+  const data = record(value)
+  const kind = field(data, 'kind')
+  const text = field(data, 'text')
+  const edited = field(data, 'edited')
   if (
-    (kind !== 'github' && kind !== 'files' && kind !== 'terminal') ||
+    (kind !== 'github' && kind !== 'files' && kind !== 'terminal' && kind !== 'reply') ||
+    (kind === 'reply' && edited !== false) ||
     typeof text !== 'string' ||
     typeof edited !== 'boolean'
   )
@@ -32,10 +78,14 @@ function prepare(value) {
   if (!text.trim()) throw new Error(invalid)
 
   /** @type {TaskEvidence} */
-  const evidence = { kind, text, edited }
+  const evidence =
+    kind === 'reply'
+      ? { kind, text, edited: false, source: replySource(field(data, 'source'), text) }
+      : { kind, text, edited }
+  // Reply provenance stays local. Only the reviewed excerpt travels.
   // Codex wraps each chunk in external tags. Escape after JSON encoding so
   // decoding restores the exact selection, including literal backslashes.
-  const wire = JSON.stringify([{ id: 'E1', ...evidence }])
+  const wire = JSON.stringify([{ id: 'E1', kind, text, edited }])
     .replaceAll('<', '\\u003c')
     .replaceAll('>', '\\u003e')
   if (encoder.encode(wire).byteLength > limit) throw new Error(oversized)
@@ -50,6 +100,60 @@ function prepare(value) {
 export function taskEvidence(value) {
   if (value === undefined || value === null) return value
   return prepare(value).evidence
+}
+
+/** @param {string} text @param {number} offset */
+function splitsPair(text, offset) {
+  const before = text.charCodeAt(offset - 1)
+  const after = text.charCodeAt(offset)
+  return before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff
+}
+
+/**
+ * Resolve the exact raw excerpt. Callers must also check the full reply digest
+ * before opening the original or attaching a new reference.
+ * @param {import('../src/types').Project | undefined | null} project
+ * @param {unknown} value
+ * @returns {import('../src/types').Worker['chat'][number] | undefined}
+ */
+export function resolveReplySource(project, value) {
+  let evidence
+  try {
+    evidence = taskEvidence(value)
+  } catch {
+    return
+  }
+  if (evidence?.kind !== 'reply' || project?.id !== evidence.source.project) return
+  const { source, text } = evidence
+
+  // Forks can share item IDs. Check uniqueness within this exact worker,
+  // including archived workers, before considering role or completion.
+  const workers = project.workers?.filter((w) => w.id === source.worker)
+  if (workers?.length !== 1) return
+  const [worker] = workers
+  const rows = worker.chat?.filter((row) => row.id === source.item)
+  if (rows?.length !== 1) return
+  const [reply] = rows
+  if (
+    reply.role !== 'agent' ||
+    reply.completedReply !== true ||
+    field(reply, 'planningReply') ||
+    worker.run?.planningMessage === source.item ||
+    project.tasks?.some(
+      (task) => task.proposal?.message === source.item && (task.proposal.worker ?? task.worker) === worker.id,
+    )
+  )
+    return
+  const { start, end } = source
+  if (
+    typeof reply.text !== 'string' ||
+    end > reply.text.length ||
+    splitsPair(reply.text, start) ||
+    splitsPair(reply.text, end) ||
+    reply.text.slice(start, end) !== text
+  )
+    return
+  return reply
 }
 
 /**

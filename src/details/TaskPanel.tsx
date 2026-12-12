@@ -22,7 +22,7 @@ import {
 import { Avatar } from '../Avatar'
 import { DecisionChooser, DecisionRequirements } from '../decision-gates'
 import { TaskTemplates } from '../TaskTemplates'
-import { OpenWorker, ThreadList, Checkout } from './AgentRows'
+import { OpenWorker, ThreadList, Checkout, DelegationNotice } from './AgentRows'
 import { RecoveryOption } from './RecoveryOption'
 import { AttemptHistory } from '../TaskEvidence'
 import { Proposal } from './Proposal'
@@ -153,9 +153,13 @@ export function TaskPanel() {
     fileEvidence: panel.fileEvidence,
     evidence: source
       ? source.evidence
-      : panel.evidenceKind && panel.contextDraft
-        ? { kind: panel.evidenceKind, text: panel.contextDraft, edited: false }
-        : undefined,
+      : panel.evidenceKind === 'reply'
+        ? panel.replySource && panel.contextDraft
+          ? { kind: 'reply', text: panel.contextDraft, edited: false, source: panel.replySource }
+          : undefined
+        : panel.evidenceKind && panel.contextDraft
+          ? { kind: panel.evidenceKind, text: panel.contextDraft, edited: false }
+          : undefined,
     linked: !!savedLink,
     requireCheck: !!source?.requireCheck,
     checkGeneration: t?.checkGeneration ?? null,
@@ -375,6 +379,7 @@ export function TaskPanel() {
                       when to launch.
                     </span>
                   )}
+                  {form.planOnly && assigned?.codex && !assigned.managedDelegation && <DelegationNotice />}
                   {needsLead && (
                     <span role="alert" className="rd-muted">
                       Choose the project lead to draft this mission.

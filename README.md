@@ -45,13 +45,15 @@ Mission drafts and saved workflows detect edits from other tabs. Review a change
 
 New tasks from **Files**, **GitHub** and **Terminal** separate the selected **Reference** from the instructions you type in **Context**. Review the reference, edit it or remove it before assigning. Confirm any file paths you want the team to treat as the assignment’s scope. References stay with the task and are sent to Codex as untrusted material, even after editing. Templates exclude them. The encoded limit is 96 KiB. Previous tasks retain their original context.
 
+In a conversation, use **New task from reply** on a completed answer. Select text first to share just that passage. If the rendered selection is ambiguous, choose the exact passage from the original text. The new task carries a read-only reference. Relay rechecks the source before saving, and keeps the saved excerpt if the original later changes. Older conversations may need **Refresh from Codex** before a reply can be referenced.
+
 When a response is lost, retry an unchanged submission from the same form. Relay reuses its request ID. A chat retry keeps the original target turn and action, including across tabs. Editing the draft starts a new request.
 
 Editing a task starts from its latest saved fields. If another tab changes the assignment, your draft stays visible. Copy any edits you want to keep before choosing **Reload assignment**. Relay also checks the current owner and turn before cancelling or moving work.
 
 When two agents attempt more than six automatic messages to active turns in a minute, Relay holds the exchange for review in the inbox. Inspect the pending messages and allow six more or stop the exchange. Stopping dismisses the held messages and interrupts assignments waiting for those answers. Direct instructions, replies to open questions and unrelated work can continue.
 
-Relay asks Codex to disable native goal continuations and native subagents for the threads it runs. This keeps new turns and delegation under the Relay scheduler. It leaves goals in external Codex clients intact. Avoid using the same live thread from another client.
+Relay asks Codex to disable native goal continuations and native subagents for the threads it runs. This keeps new turns and delegation under the Relay scheduler. It leaves goals in external Codex clients intact. The tested CLI can retain native delegation tools on previously created or imported threads and their forks. Start a fresh agent in Relay for managed delegation. Avoid using the same live thread from another client.
 
 Live turns, messages and delegation can consume Codex usage. Agents have workspace-write access with on-request approvals. Open trusted repositories and manage active threads from one client. Use **Refresh from Codex** after working elsewhere.
 

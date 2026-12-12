@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useIntentKey } from '../useIntentKey'
+import { DelegationNotice } from './AgentRows'
 import {
   Archive,
   Check,
@@ -196,6 +197,7 @@ export function WorkerForm() {
                 reviewDraft: panel.reviewDraft,
                 contextDraft: panel.contextDraft,
                 evidenceKind: panel.evidenceKind,
+                replySource: panel.replySource,
                 fileEvidence: panel.fileEvidence,
               }
             : { kind: 'thread', id },
@@ -243,6 +245,7 @@ export function WorkerForm() {
                   <RefreshCw size={14} />
                 </button>
               </div>
+              <DelegationNotice />
               {busy && !items ? (
                 <div className="rd-muted">Reading Codex threads…</div>
               ) : items?.length ? (

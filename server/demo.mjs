@@ -116,7 +116,7 @@ export function demo() {
   }
   p.issues.push(issue)
   const entry = (i, text, m) => {
-    const item = { id: id(), role: 'agent', text, at: ago(m) }
+    const item = { id: id(), role: 'agent', completedReply: true, text, at: ago(m) }
     p.workers[i].chat.push(item)
     return item.id
   }

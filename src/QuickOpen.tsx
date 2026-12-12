@@ -17,7 +17,9 @@ import {
 } from 'lucide-react'
 import { toolIcons } from './ProjectTools'
 import { Avatar } from './Avatar'
+import { isPermission } from './attention/signals.mjs'
 import { label, status, statuses } from './model'
+import { planningReplies, proposalSearch } from './proposalSearch'
 import type { Panel, Project, Worker } from './types'
 import {
   bindings,
@@ -35,6 +37,7 @@ type Result = {
   key: string
   title: string
   detail: string
+  context?: string
   group: string
   source?: string
   action: () => void
@@ -43,6 +46,7 @@ type Result = {
   shortcut?: string
   pin?: boolean
   request?: 'Open' | 'Resolved' | 'Expired'
+  permission?: boolean
 }
 type Props = {
   openSavedView: (view: SavedView) => void
@@ -139,17 +143,21 @@ function search(
       })
     }
     if (!q && section === 'All') continue
+    const proposal = proposalSearch(p, q)
     for (const i of p.issues) {
       if (!q && i.closed) continue
+      const plan = proposal(i)
       add({
         key: i.id,
         group: 'Inbox',
         request: !i.closed ? 'Open' : i.closed === 'Expired' ? 'Expired' : 'Resolved',
-        title: i.title,
-        detail: project + ' · ' + label(p, i.worker),
-        source: [i.reason, i.closed].join(' '),
+        permission: !i.closed && isPermission(i),
+        title: plan?.title ?? i.title,
+        detail: [project, label(p, i.worker), plan?.state].filter(Boolean).join(' · '),
+        context: plan?.context,
+        source: [i.reason, i.closed, i.kind, plan?.source].join(' '),
         icon: Inbox,
-        action: () => jump(p, { kind: 'issue', id: i.id }),
+        action: () => jump(p, plan?.panel ?? { kind: 'issue', id: i.id }),
       })
     }
     for (const t of p.tasks.slice().reverse()) {
@@ -195,10 +203,12 @@ function search(
         action: () => jump(p, { kind: 'message', id: m.id }),
       })
     if (q && (section === 'All' || section === 'Messages')) {
+      const isDraft = planningReplies(p)
       for (const w of p.workers) {
         let matches = 0
         for (let i = w.chat.length - 1; i >= 0 && matches < 10; i--) {
           const c = w.chat[i]
+          if (isDraft(w, c)) continue
           if (c.role === 'peer' || !terms.every((word) => c.text.toLowerCase().includes(word))) continue
           matches++
           add({
@@ -219,7 +229,11 @@ function search(
   // Prioritize open matches within the Inbox slots before limiting results.
   // Keep other results in place and preserve relevance within each state.
   const requests = rows.filter((r) => r.request)
-  requests.sort((a, b) => Number(b.request === 'Open') - Number(a.request === 'Open'))
+  requests.sort(
+    (a, b) =>
+      Number(b.permission) - Number(a.permission) ||
+      Number(b.request === 'Open') - Number(a.request === 'Open'),
+  )
   let next = 0
   return rows.slice(0, 75).map((row) => (row.request ? requests[next++] : row))
 }
@@ -305,7 +319,10 @@ export function QuickOpen(props: Props) {
         </div>
         <div ref={list} role="listbox" tabIndex={-1} id="quick-results" aria-label="Search results">
           {results.map(
-            ({ key, title, detail, icon: Icon, worker, action, group, shortcut, pin, request }, i) => (
+            (
+              { key, title, detail, context, icon: Icon, worker, action, group, shortcut, pin, request },
+              i,
+            ) => (
               <button
                 role="option"
                 tabIndex={-1}
@@ -322,8 +339,9 @@ export function QuickOpen(props: Props) {
                   {worker ? <Avatar size={28} skin={worker.skin} /> : <Icon size={17} />}
                 </div>
                 <div className="quick-text">
-                  <strong>{title}</strong>
-                  <small>{detail}</small>
+                  <strong title={title}>{title}</strong>
+                  <small title={detail}>{detail}</small>
+                  {context && <small title={context}>{context}</small>}
                 </div>
                 {pin && <Pin size={13} />}
                 {shortcut ? (

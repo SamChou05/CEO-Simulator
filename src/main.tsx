@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { pruneInboxAnswerDrafts } from './details/useInboxAnswerDraft'
 import '@fontsource-variable/inter/index.css'
 import './style.css'
 import {
@@ -244,7 +245,9 @@ function App() {
     const es = new EventSource('/api/events')
     es.onmessage = (e) => {
       serial.current++
-      setSnapshot(JSON.parse(e.data))
+      const next = JSON.parse(e.data)
+      pruneInboxAnswerDrafts(next.projects)
+      setSnapshot(next)
       setDisconnected(false)
     }
     es.onerror = () => setDisconnected(true)
@@ -354,6 +357,7 @@ function App() {
             if (!Array.isArray(next?.projects)) throw new Error('Invalid snapshot')
             if (serial.current === before) {
               serial.current++
+              pruneInboxAnswerDrafts(next.projects)
               setSnapshot(next)
             }
           } catch {

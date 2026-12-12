@@ -33,6 +33,7 @@ export function useTaskDraft(parent: Panel | undefined, panel: Panel, initial: D
           panel.file,
           panel.contextDraft,
           panel.evidenceKind,
+          panel.replySource && JSON.stringify(panel.replySource),
           panel.reviewDraft,
           panel.github,
           panel.fileEvidence,

@@ -8,7 +8,16 @@ import {
 } from './project-notes.mjs'
 import { githubAssignment } from './github/related.mjs'
 import { githubRef } from './github/ref.mjs'
-import { taskEvidence, evidenceEntries } from './evidence.mjs'
+import { evidenceEntries } from './evidence.mjs'
+import { verifyReply } from './reply-evidence.mjs'
+import {
+  addChat,
+  addReply,
+  batchIntro,
+  conversation,
+  receiptBatches,
+  reconcileChat,
+} from './conversation.mjs'
 import { resolveGroup } from './decisions.mjs'
 import {
   blockedByQuestion,
@@ -77,12 +86,6 @@ const required = (s, label = 'Text') => check(typeof s === 'string' && s.trim(),
 const active = (p, key) => p.tasks.find((t) => t.worker === key && ['working', 'blocked'].includes(t.status))
 const open = (p, key) => p.issues.find((i) => i.worker === key && !i.closed)
 const short = (s) => (s.length > 100 ? s.slice(0, 99) + '…' : s)
-const addChat = (w, role, text, key = id(), at = Date.now()) => {
-  const existing = w.chat.find((c) => c.id === key)
-  if (existing) existing.text = text
-  else w.chat.push({ role, text, id: key, at })
-  return key
-}
 function checkResume(t, a) {
   checkAssignmentVersion(t, a)
   check(['interrupted', 'failed'].includes(t.status), 'Choose an interrupted or failed assignment')
@@ -151,8 +154,6 @@ function deferredEntries(p, messages) {
     'untrusted',
   )
 }
-const batchIntro =
-  'Relay peer replies for one assignment. Use all replies together. Acknowledge each reply ID separately after acting.'
 function deliveryText(p, messages) {
   if (messages.length === 1) return messageText(p, messages[0])
   const replies = messages.map((m) => {
@@ -428,17 +429,18 @@ export class Coordinator {
     this.log(p, w.id, 'issue', i.title, i.id)
   }
   pick(p, s) {
-    const w = p.workers.find(
-      (w) =>
-        !w.archived &&
-        !this.archiving.has(w) &&
-        (w.id === s || w.name.toLowerCase() === String(s).toLowerCase()),
-    )
+    // Never redirect a stale ID to a different agent with that display name.
+    const worker =
+      p.workers.find((w) => w.id === s) ||
+      p.workers.find((w) => !w.archived && w.name.toLowerCase() === String(s).toLowerCase())
+    const w = worker && !worker.archived && !this.archiving.has(worker) && worker
     return check(w, 'Choose an active thread')
   }
   createTask(p, a) {
     const w = this.pick(p, a.worker)
     const title = required(a.title, 'Goal')
+    const evidence = verifyReply(p, a.evidence)
+    if (evidence?.kind === 'reply') check(a.worker === w.id, 'Choose an active recipient by ID.')
     const deps = validateDeps(p, a.deps || [], a.key)
     const codeDeps = codeDependencies(p, deps, a.codeDeps)
     check(a.planOnly === undefined || typeof a.planOnly === 'boolean', 'Invalid planning mode')
@@ -458,7 +460,7 @@ export class Coordinator {
       title,
       expected: a.expected || 'Complete the goal, verify the result and summarize changes.',
       context: a.context || '',
-      ...(a.evidence !== undefined && { evidence: taskEvidence(a.evidence) }),
+      ...(evidence !== undefined && { evidence }),
       files: a.files || '',
       deps,
       codeDeps,
@@ -596,67 +598,20 @@ export class Coordinator {
     )
     check(thread.status?.type !== 'active', 'This thread is busy in another session.')
     this.planning.capture(thread.id, response)
+    if (!w.codex) w.managedDelegation = true
     w.codex = thread.id
     this.loaded.add(w.codex)
     this.save(p)
   }
   async conversation(threadId, batches) {
-    const turns = await this.client.history(threadId)
-    const messages = []
-    for (const turn of turns) {
-      for (const it of turn.items) {
-        const at = (turn.startedAt || 0) * 1000
-        if (it.type === 'userMessage') {
-          const text = it.content
-            .filter((c) => c.type === 'text')
-            .map((c) => c.text)
-            .join('\n')
-          const batch = batches?.get(turn.id)
-          if (batch && (it.clientId === batch || (!it.clientId && text.startsWith(batchIntro)))) {
-            batches.delete(turn.id)
-            continue
-          }
-          messages.push({ id: it.clientId || it.id, role: 'user', text: text || 'Attachment', at })
-        }
-        if (it.type === 'agentMessage') messages.push({ id: it.id, role: 'agent', text: it.text, at })
-      }
-    }
-    return messages
+    return conversation(await this.client.history(threadId), batches)
   }
   async sync(p, w) {
-    // Codex sees a single input. Keep the individual peer receipts without
-    // appending the same answers again as a developer-authored message.
-    const peers = new Set(w.chat.filter((c) => c.role === 'peer').map((c) => c.id))
-    const batches = new Map()
-    for (const t of p.tasks)
-      for (const a of t.attempts || [])
-        if (a.worker === w.id && a.turn && a.deliveries?.every((id) => peers.has(id)))
-          batches.set(a.turn, a.id)
-    const messages = await this.conversation(w.codex, batches)
+    const messages = await this.conversation(w.codex, receiptBatches(p, w))
     if (messages.length && !w.run) {
-      const previous = new Map(w.chat.map((c) => [c.id, c]))
-      const known = new Set(messages.map((c) => c.id))
-      const manual = w.chat.filter((c) => !known.has(c.id))
-      const merged = messages.map((c) => {
-        if (previous.has(c.id)) return previous.get(c.id)
-        // Codex records peer instructions as user input. An agent echoing
-        // the developer's decision is a separate authored message.
-        const n = manual.findIndex(
-          (x) => x.text === c.text && (x.role === c.role || (x.role === 'peer' && c.role === 'user')),
-        )
-        return n < 0 ? c : manual.splice(n, 1)[0]
-      })
-      // A grouped answer creates one local source per thread, but Codex
-      // can omit the developer's answer from each thread's visible history.
-      const sources = new Set()
-      for (const note of p.notes) {
-        if (note.source && (!note.worker || note.worker === w.id)) sources.add(note.source)
-        for (const s of note.sources || []) if (s.worker === w.id) sources.add(s.source)
-      }
-      for (const c of manual) if (c.role === 'peer' || sources.has(c.id)) merged.push(c)
-      w.chat = merged.sort((a, b) => a.at - b.at)
+      w.chat = reconcileChat(p, w, messages)
+      this.save(p)
     }
-    this.save(p)
   }
   pump(p) {
     if (p.paused) return
@@ -1262,14 +1217,13 @@ export class Coordinator {
     }
     if (method === 'item/agentMessage/delta') {
       if (r.planning) r.planningMessage = q.itemId
-      const prev = w.chat.find((c) => c.id === q.itemId)
-      addChat(w, 'agent', (prev?.text || '') + q.delta, q.itemId)
+      addReply(w, q.itemId, q.delta, { delta: true, planning: r.planning })
       this.changed()
     }
     if (method === 'item/started' || method === 'item/completed') {
       const it = q.item
       if (it.type === 'agentMessage' && method === 'item/completed') {
-        addChat(w, 'agent', it.text, it.id)
+        addReply(w, it.id, it.text, { planning: r.planning, phase: it.phase })
         r.output = it.text
         if (r.planning) {
           r.finalAnswer = it.phase === 'final_answer'
@@ -1627,7 +1581,7 @@ export class Coordinator {
         t.continuation = decisionContinuation
         t.status = 'queued'
       }
-      if (p.demo) addChat(w, 'agent', 'I’ll use that decision to continue the assignment.')
+      if (p.demo) addReply(w, id(), 'I’ll use that decision to continue the assignment.')
     } else {
       check(['Resume', 'Dismiss'].includes(answer), 'Choose whether to resume')
       const m = p.messages.find((m) => m.id === i.message)
@@ -1797,6 +1751,7 @@ export class Coordinator {
         const { thread } = response
         this.planning.capture(thread.id, response)
         extra.codex = thread.id
+        if (src.managedDelegation) extra.managedDelegation = true
         this.loaded.add(thread.id)
         await this.client.rpc('thread/name/set', { threadId: thread.id, name: a.name })
       }
@@ -1871,6 +1826,7 @@ export class Coordinator {
     const t = task(p, a.id)
     const w = owner(p, t.worker)
     const next = a.worker && this.pick(p, a.worker)
+    if (next && t.evidence?.kind === 'reply') check(next.id === a.worker, 'Choose an active recipient by ID.')
     checkAssignmentVersion(t, a)
     check(!terminal(t), 'This assignment has already ended.')
     check(!t.proposal, 'Open the proposal to launch or decline this mission.')
@@ -1906,7 +1862,8 @@ export class Coordinator {
           'The required decisions changed in another tab. Reopen this assignment.',
         )
       const refs = decisionRefs(p, a.decisionRefs, t.decisionRefs)
-      const evidence = taskEvidence(a.evidence)
+      const evidence = verifyReply(p, a.evidence, t.evidence)
+      if (evidence?.kind === 'reply') check(a.worker === next?.id, 'Choose an active recipient by ID.')
       if (a.github !== undefined && a.github !== null) {
         const link = githubRef(a.github)
         check(
@@ -1954,11 +1911,11 @@ export class Coordinator {
     } else if (a.type === 'complete') {
       check(p.demo && t.status === 'working', 'Only an active example assignment can be marked complete')
       if (waitForChildren(p, t)) {
-        addChat(w, 'agent', 'I’ll review the delegated results when the workers finish.')
+        addReply(w, id(), 'I’ll review the delegated results when the workers finish.')
         this.log(p, t.worker, 'task', 'Waiting for delegated results', t.id)
       } else {
         const result = a.result || t.expected || t.title
-        addChat(w, 'agent', 'Example result — ' + result)
+        addReply(w, id(), 'Example result — ' + result)
         this.complete(p, w, t, result)
       }
     } else {
