@@ -135,9 +135,13 @@ test('mission JSON editor and mobile navigation', async (t) => {
     const button = (name) => page.getByRole('button', { name, exact: true })
     const json = page.getByLabel('Workflow JSON', { exact: true })
     const owner = (i) => page.getByLabel('Owner for stage ' + i)
+    const file = (buffer) =>
+      page
+        .locator('input[type=file]')
+        .setInputFiles({ name: 'workflow.json', mimeType: 'application/json', buffer })
     const draft = (tab = page) =>
       tab.evaluate((key) => JSON.parse(localStorage.getItem(key)), 'relay:missions:draft:' + p.id)
-    return { page, button, json, owner, draft, sent, project: c.projects[0], refresh }
+    return { page, button, json, owner, file, draft, sent, project: c.projects[0], refresh }
   }
 
   for (const otherTab of [false, true])
@@ -515,16 +519,154 @@ test('mission JSON editor and mobile navigation', async (t) => {
     },
   )
 
+  async function mappedPreview(t) {
+    const ui = await setup(t, { mobile: true })
+    const { page, button, json, owner } = ui
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.locator('[name=goal]').fill('Original draft')
+    const before = await ui.draft()
+    await button('JSON').click()
+    const text = JSON.stringify(source, null, 2)
+    await json.fill(text)
+    await button('Preview import').click()
+    await owner(1).selectOption('private-0')
+    await owner(2).selectOption('private-1')
+    const picks = () => Promise.all([owner(1).inputValue(), owner(2).inputValue()])
+    return { ...ui, picks, text, before, apply: button('Apply to draft') }
+  }
+
+  await t.test('failed file reads keep the reviewed JSON and both owner choices', async (t) => {
+    const { page, button, json, file, apply, picks, text, draft, before, sent } = await mappedPreview(t)
+    for (const [buffer, message] of [
+      [Buffer.alloc(1024 * 1024 + 1), /File exceeds/],
+      [Buffer.from([0xff, 0xfe]), /Could not read/],
+    ]) {
+      await file(buffer)
+      await page.getByRole('alert').filter({ hasText: message }).waitFor()
+      assert.equal(await json.inputValue(), text)
+      assert.deepEqual(await picks(), ['private-0', 'private-1'])
+      assert.ok(await apply.isEnabled())
+    }
+    // Explicit local assignments never replace the portable owner hints.
+    await button('Copy JSON').click()
+    await page.getByText('Workflow JSON copied.').waitFor()
+    const copy = await page.evaluate(() => window.copied)
+    assert.deepEqual(
+      JSON.parse(copy).steps.map((s) => s.owner),
+      ['Sam', 'Former'],
+    )
+    assert.doesNotMatch(copy, /private-[01]|Original draft/)
+    const next = JSON.stringify({ ...source, goal: 'New workflow' })
+    await file(Buffer.from(next))
+    await page.getByText(/File opened/).waitFor()
+    assert.equal(await json.inputValue(), next)
+    assert.equal(await apply.count(), 0)
+    await button('Preview import').click()
+    assert.deepEqual(await picks(), ['', ''])
+    assert.deepEqual(await draft(), before)
+    assert.deepEqual(sent, [])
+  })
+
+  await t.test('a restored owner needs a fresh choice on the affected stage only', async (t) => {
+    const { page, button, owner, apply, picks, project, refresh, draft, before, sent } =
+      await mappedPreview(t)
+    const [sam, ...others] = project.workers
+    others[1].archived = false // An unrelated agent returns.
+    await refresh()
+    await owner(1).locator('option[value="private-2"]').waitFor({ state: 'attached' })
+    assert.deepEqual(await picks(), ['private-0', 'private-1'])
+    assert.ok(await apply.isEnabled())
+    for (const [changed, replacement] of [
+      [{ ...sam, archived: true }, 'private-2'],
+      [null, ''],
+      [{ ...sam, name: 'Renamed' }, 'private-2'],
+    ]) {
+      project.workers = [changed, ...others].filter(Boolean)
+      await refresh()
+      await page.locator('.missions').evaluate((panel) => (panel.scrollTop = 0))
+      await button('Review stage 1').click()
+      assert.ok(
+        await owner(1).evaluate((el) => {
+          const { x, y, width, height } = el.getBoundingClientRect()
+          const hit = document.elementFromPoint(x + width / 2, y + height / 2)
+          return document.activeElement === el && hit === el
+        }),
+      )
+      assert.deepEqual(await picks(), ['', 'private-1'])
+      assert.ok(await apply.isDisabled())
+      project.workers = [sam, ...others]
+      await refresh()
+      await owner(1)
+        .locator('option[value="private-0"]')
+        .filter({ hasText: 'Sam' })
+        .waitFor({ state: 'attached' })
+      assert.equal(await owner(1).getAttribute('aria-invalid'), 'true')
+      assert.deepEqual(await picks(), ['', 'private-1'])
+      assert.ok(await apply.isDisabled())
+      if (replacement) await owner(1).selectOption(replacement)
+      else await button('Choose later for stage 1').click()
+      assert.ok(await apply.isEnabled())
+      assert.deepEqual(await picks(), [replacement, 'private-1'])
+      await owner(1).selectOption('private-0')
+    }
+    assert.deepEqual(await draft(), before)
+    assert.deepEqual(sent, [])
+  })
+
+  await t.test('Escape stays guarded when an unassigned owner picker becomes disabled', async (t) => {
+    const { page, button, owner, json, project, refresh, sent } = await setup(t)
+    await button('JSON').click()
+    await json.fill(JSON.stringify(source))
+    await button('Preview import').click()
+    await owner(1).focus()
+    project.workers = []
+    await refresh()
+    await page.getByText(/No active agents/).waitFor()
+    assert.equal(await page.getByText('No review', { exact: true }).count(), 2)
+    assert.ok(await button('Apply to draft').isEnabled())
+    await page.keyboard.press('Escape')
+    await button('Keep editing').click()
+    assert.equal(await json.inputValue(), JSON.stringify(source))
+    assert.deepEqual(sent, [])
+  })
+
+  await t.test(
+    'keyboard recovery when all chosen owners disappear retains draft and Escape handling',
+    async (t) => {
+      const { page, button, apply, project, refresh, draft, before, sent } = await mappedPreview(t)
+      await apply.focus()
+      project.workers = []
+      await refresh()
+      await button('Review stage 1').waitFor()
+      assert.ok(await button('Review stage 1').evaluate((el) => el === document.activeElement))
+      for (const n of [1, 2]) {
+        assert.ok(await apply.isDisabled())
+        await button('Review stage ' + n).press('Enter')
+        const later = button('Choose later for stage ' + n)
+        assert.ok(await later.evaluate((el) => el === document.activeElement))
+        await page.keyboard.press('Enter')
+        await later.waitFor({ state: 'hidden' })
+      }
+      assert.ok(await apply.isEnabled())
+      await page.keyboard.press('Escape')
+      await button('Keep editing').click()
+      assert.deepEqual(await draft(), before)
+      await apply.click()
+      await page.locator('[name=goal]').waitFor()
+      assert.deepEqual(
+        (await draft()).steps.map((s) => s.worker),
+        ['', ''],
+      )
+      assert.deepEqual(sent, [])
+    },
+  )
+
   await t.test('320×568 dark mode, file error recovery, retry and stacked Back', async (t) => {
-    const { page, button, owner, sent, project } = await setup(t, { mobile: true })
+    const { page, button, owner, file, sent, project } = await setup(t, { mobile: true })
     await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'))
     const panel = page.locator('.missions')
     const scroll = () => panel.evaluate((el) => el.scrollTop)
     const fits = async () => assert.ok(await panel.evaluate((el) => el.clientWidth === el.scrollWidth))
-    const file = (buffer) =>
-      page
-        .locator('input[type=file]')
-        .setInputFiles({ name: 'workflow.json', mimeType: 'application/json', buffer })
     for (let i = 0; i < 2; i++) {
       if (i) await button('Plan').click()
       await button('JSON').click()

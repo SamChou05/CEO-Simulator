@@ -1,15 +1,16 @@
-import { useLayoutEffect, useRef } from 'react'
+import { useId, useLayoutEffect, useRef } from 'react'
 import { ShieldCheck } from 'lucide-react'
-import type { Worker } from '../types'
+import type { ImportOwner } from './importOwners.mjs'
 import type { parseWorkflow } from './workflowJson.mjs'
 import type { Step } from './plan'
 
 type Props = ReturnType<typeof parseWorkflow> & {
-  workers: Worker[]
-  assign: (index: number, worker: string) => void
+  workers: ImportOwner[]
+  choices: Map<string, ImportOwner>
+  assign: (stage: string, worker: string) => void
 }
 
-function ownerHint(name: string, workers: Worker[]) {
+function ownerHint(name: string, workers: ImportOwner[]) {
   if (!name.trim()) return 'No owner suggested'
   const matches = workers.filter((w) => w.name === name).length
   const note = matches === 0 ? ' · No active match' : matches > 1 ? ' · Multiple matches' : ''
@@ -36,7 +37,76 @@ function Fields({ step }: { step: Step }) {
   )
 }
 
-export default function ImportPreview({ workflow, owners, workers, assign }: Props) {
+function OwnerPicker({
+  index,
+  stage,
+  suggested,
+  selected,
+  workers,
+  assign,
+}: Pick<Props, 'workers' | 'assign'> & {
+  index: number
+  stage: string
+  suggested: string
+  selected?: ImportOwner
+}) {
+  const hint = useId()
+  const picker = useRef<HTMLSelectElement>(null)
+  const warning = selected?.warning
+  return (
+    <div className={warning ? 'ms-json-owner-error' : undefined} tabIndex={-1}>
+      <label className="ms-field">
+        <span className="ms-muted">{ownerHint(suggested, workers)}</span>
+        <select
+          ref={picker}
+          aria-label={'Owner for stage ' + (index + 1)}
+          aria-invalid={warning ? true : undefined}
+          aria-describedby={warning ? hint : undefined}
+          value={warning ? '' : selected?.id || ''}
+          disabled={!workers.length}
+          onChange={(event) => assign(stage, event.target.value)}
+        >
+          <option value="" disabled={!!warning}>
+            {warning ? 'Choose an owner' : 'Choose later'}
+          </option>
+          {workers.map((w) => (
+            <option key={w.id} value={w.id}>
+              {w.name} · {w.role}
+              {w.branch && ' · ' + w.branch}
+              {workers.some((other) => other.id !== w.id && other.name === w.name) && ' · ' + w.id.slice(-6)}
+            </option>
+          ))}
+        </select>
+      </label>
+      {warning && (
+        <>
+          <p className="ms-danger" id={hint}>
+            {warning}{' '}
+            {workers.length
+              ? 'Choose again or leave this stage unassigned.'
+              : 'Choose later to leave this stage unassigned.'}
+          </p>
+          <button
+            type="button"
+            className="ms-link"
+            aria-label={'Choose later for stage ' + (index + 1)}
+            aria-describedby={hint}
+            onClick={(e) => {
+              // The button goes away. Keep Escape and Tab inside the editor.
+              const target = workers.length ? picker.current : e.currentTarget.parentElement
+              target?.focus({ preventScroll: true })
+              assign(stage, '')
+            }}
+          >
+            Choose later
+          </button>
+        </>
+      )}
+    </div>
+  )
+}
+
+export default function ImportPreview({ workflow, owners, workers, choices, assign }: Props) {
   const heading = useRef<HTMLHeadingElement>(null)
   useLayoutEffect(() => {
     heading.current?.focus()
@@ -50,8 +120,8 @@ export default function ImportPreview({ workflow, owners, workers, assign }: Pro
       <p className="ms-json-goal">{workflow.goal}</p>
       <p className="ms-muted">
         {workers.length
-          ? 'Names are suggestions. Pick each owner here or assign them in the plan.'
-          : 'No active agents. Apply the draft, then add an agent in the stage editor.'}
+          ? 'Names are suggestions. Your choices apply only to the draft.'
+          : 'No active agents. Leave stages unassigned and add agents in the plan.'}
       </p>
       <ol>
         {workflow.steps.map((step, i) => (
@@ -60,10 +130,12 @@ export default function ImportPreview({ workflow, owners, workers, assign }: Pro
               <span className="ms-fill">
                 Stage {i + 1} · {step.id}
               </span>
-              {step.review && (
+              {step.review ? (
                 <span className="ms-row">
                   <ShieldCheck size={14} /> Review required
                 </span>
+              ) : (
+                <span>No review</span>
               )}
             </div>
             <strong>{step.title}</strong>
@@ -72,25 +144,14 @@ export default function ImportPreview({ workflow, owners, workers, assign }: Pro
               {!!step.codeDeps.length && ' · Code required from ' + step.codeDeps.join(', ')}
             </p>
             <Fields step={step} />
-            <label className="ms-field">
-              <span className="ms-muted">{ownerHint(owners[i], workers)}</span>
-              <select
-                aria-label={'Owner for stage ' + (i + 1)}
-                value={step.worker}
-                disabled={!workers.length}
-                onChange={(event) => assign(i, event.target.value)}
-              >
-                <option value="">Choose later</option>
-                {workers.map((w) => (
-                  <option key={w.id} value={w.id}>
-                    {w.name} · {w.role}
-                    {w.branch && ' · ' + w.branch}
-                    {workers.some((other) => other.id !== w.id && other.name === w.name) &&
-                      ' · ' + w.id.slice(-6)}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <OwnerPicker
+              index={i}
+              stage={step.id}
+              suggested={owners[i]}
+              selected={choices.get(step.id)}
+              workers={workers}
+              assign={assign}
+            />
           </li>
         ))}
       </ol>

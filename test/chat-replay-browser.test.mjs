@@ -444,6 +444,217 @@ test('chat retries, shared drafts and queue confirmations', async (t) => {
     assert.deepEqual(calls, ['turn/start'])
   })
 
+  await t.test(
+    'a connecting steer can become a queued task without targeting the arriving turn',
+    async (t) => {
+      const { tab, act, p, network, actions, calls, finish } = await workspace(t, browser, output)
+      const start = Promise.withResolvers()
+      network.connecting = start.promise
+      await act('task', { title: 'Connect' })
+      await flush()
+      const a = await tab()
+      try {
+        await a.field.fill('Inspect the next release')
+        const steer = await savedDraft(a, p)
+        assert.ok(steer.runKey && !steer.turn)
+        assert.ok(await a.button('Send').isDisabled())
+        await a.click('Queue last')
+        const task = await savedDraft(a, p)
+        assert.notEqual(task.key, steer.key)
+        assert.ok(!task.runKey && !task.turn)
+        await a.field.press('Enter')
+        await a.text('')
+        assert.equal(actions.length, 1)
+        assert.equal(actions[0].type, 'task')
+        assert.equal(actions[0].key, task.key)
+      } finally {
+        start.resolve()
+      }
+      await flush()
+      await finish()
+      await flush()
+      await finish()
+      await a.publish()
+      await a.button('Interrupt').waitFor({ state: 'detached' })
+      await act('task', { title: 'A later turn' })
+      await flush()
+      await a.publish()
+      await a.button('Steer now').waitFor()
+      assert.equal(await a.button('Steer now').getAttribute('aria-pressed'), 'true')
+      assert.deepEqual(calls, ['turn/start', 'turn/start', 'turn/start'])
+    },
+  )
+
+  await t.test('an independent task can go before a budget hold without renewing it', async (t) => {
+    const { p, tab, act, calls, finish, snapshot } = await workspace(t, browser, output)
+    await act('usageLimits', { concurrent: 0, turns: 1, peer: 0 })
+    const held = await act('task', { title: 'Review API', review: true })
+    await flush()
+    await finish()
+    await act('resolve', {
+      id: p.issues.find((i) => i.task === held).id,
+      revise: true,
+      answer: 'Add examples',
+    })
+    const a = await tab({ width: 320, height: 568 })
+    const warning = a.modal.getByText(/Queue next may start immediately/)
+    await warning.waitFor()
+    await act('pause', { worker: undefined, paused: true, expectedRevision: 0 })
+    await a.publish()
+    await a.modal.getByText('Project queue paused. New tasks wait.').waitFor()
+    await a.click('Queue last')
+    await a.field.fill('Later')
+    await a.field.press('Enter')
+    await a.text('')
+    assert.deepEqual(calls, ['turn/start'])
+    await act('pause', { worker: undefined, paused: false, expectedRevision: 1 })
+    await a.publish()
+    await warning.waitFor()
+    await a.click('Queue next')
+    await a.field.fill('Urgent')
+    await a.field.press('Enter')
+    await a.text('')
+    assert.deepEqual(
+      p.tasks.map((t) => [t.title, t.status]),
+      [
+        ['Urgent', 'working'],
+        ['Review API', 'queued'],
+        ['Later', 'queued'],
+      ],
+    )
+    await finish()
+    assert.equal(snapshot().projects[0].issues.find((i) => i.kind === 'budget').task, held)
+    assert.deepEqual(calls, ['turn/start', 'turn/start'])
+  })
+
+  await t.test('Queue last preserves order and Queue next can still prioritize while paused', async (t) => {
+    const { p, tab, act, calls, actions } = await workspace(t, browser, output)
+    await act('task', { title: 'Current task' })
+    await flush()
+    await act('task', { title: 'Already queued' })
+    await act('pauseWorker', { paused: true, expectedRevision: 0 })
+    const a = await tab({ width: 320, height: 568 })
+    const choose = (label) => a.button(label).press('Enter')
+    const send = async (text) => {
+      await a.field.fill(text)
+      await a.field.press('Enter')
+      await a.text('')
+    }
+    assert.equal(await a.button('Steer now').getAttribute('aria-pressed'), 'true')
+    await choose('Queue last')
+    assert.ok(await a.field.evaluate((el) => el === document.activeElement))
+    assert.match(await a.button('Send').getAttribute('aria-description'), /Queue last.*Agent queue paused/)
+    for (const width of [320, 390, 1366]) {
+      await a.page.setViewportSize({ width, height: width === 320 ? 568 : 800 })
+      const modes = a.modal.getByRole('group', { name: 'Send as' })
+      assert.ok(
+        await modes.evaluate((el) => {
+          const box = el.getBoundingClientRect()
+          const count = el.nextElementSibling.getBoundingClientRect()
+          return (
+            box.left >= 0 &&
+            box.right <= count.left &&
+            count.right <= innerWidth &&
+            count.top >= box.top &&
+            count.bottom <= box.bottom &&
+            box.bottom < innerHeight
+          )
+        }),
+      )
+    }
+    await send('Prepare migration')
+    await send('Document migration')
+    await choose('Queue next')
+    await send('Urgent fix')
+    assert.deepEqual(
+      actions.map((a) => [a.type, a.next]),
+      [
+        ['task', undefined],
+        ['task', undefined],
+        ['task', true],
+      ],
+    )
+    assert.deepEqual(
+      p.tasks.map((t) => t.title),
+      ['Current task', 'Urgent fix', 'Already queued', 'Prepare migration', 'Document migration'],
+    )
+    assert.deepEqual(calls, ['turn/start'])
+    assert.equal(p.workers[0].queuePaused, true)
+  })
+
+  await t.test(
+    'a pending review allows a deliberate separate task without answering the issue',
+    async (t) => {
+      const { p, tab, act, calls, actions, finish } = await workspace(t, browser, output)
+      await act('task', { title: 'Design API', review: true })
+      await flush()
+      await finish()
+      const issue = p.issues.find((i) => i.kind === 'review')
+      const a = await tab({ width: 320, height: 568 })
+      await a.field.fill('Update client')
+      await a.field.press('Enter')
+      assert.ok(await a.button('Send').isDisabled())
+      await a.modal.getByText('Choose where to queue a separate task.').waitFor()
+      await a.click('Queue last')
+      await a.field.press('Enter')
+      await a.text('')
+      assert.equal(actions.length, 1)
+      assert.equal(actions[0].type, 'task')
+      assert.equal(actions[0].next, undefined)
+      assert.equal(issue.closed, undefined)
+      assert.deepEqual(
+        p.tasks.map((t) => t.status),
+        ['blocked', 'queued'],
+      )
+      assert.deepEqual(calls, ['turn/start'])
+    },
+  )
+
+  await t.test('an append choice survives idle gaps, turn changes, reload and a lost response', async (t) => {
+    const { p, tab, act, calls, actions, finish, network } = await workspace(t, browser, output)
+    await act('task', { title: 'First' })
+    await flush()
+    const a = await tab()
+    await a.click('Queue last')
+    await finish()
+    await a.publish()
+    await a.button('Interrupt').waitFor({ state: 'detached' })
+    await a.modal.getByText(/may start immediately/).waitFor()
+    await act('task', { title: 'Second' })
+    await flush()
+    await a.publish()
+    await a.button('Interrupt').waitFor()
+    await a.field.fill('Append this follow-up')
+    const original = await savedDraft(a, p)
+    assert.equal(original.append, true)
+    await act('task', { title: 'Third' })
+    await act('task', { title: 'Fourth' })
+    await finish()
+    await flush()
+    await a.page.reload()
+    await a.open()
+    await a.text(original.text)
+    assert.equal(await a.button('Queue last').getAttribute('aria-pressed'), 'true')
+    network.lose = true
+    await a.field.press('Enter')
+    await a.modal.getByText(/Retry the original queued task/).waitFor()
+    await finish()
+    await flush()
+    await a.publish()
+    await a.click('Send')
+    await a.text('')
+    assert.equal(actions.length, 2)
+    assert.deepEqual(actions[0], actions[1])
+    assert.equal(actions[0].key, original.key)
+    assert.equal(actions[0].type, 'task')
+    assert.equal(actions[0].next, undefined)
+    assert.deepEqual(
+      p.tasks.map((t) => t.title),
+      ['First', 'Second', 'Third', 'Fourth', original.text],
+    )
+    assert.deepEqual(calls, Array(4).fill('turn/start'))
+  })
+
   await t.test('Queue next remains a separate assignment when the active run changes', async (t) => {
     const { tab, act, finish, actions, calls } = await workspace(t, browser, output)
     await act('task', { title: 'First task' })

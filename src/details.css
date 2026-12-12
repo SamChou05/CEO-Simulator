@@ -991,6 +991,7 @@
   overflow: hidden;
 }
 .rd .rd-send-options {
+  container-type: inline-size;
   justify-content: space-between;
   padding-bottom: 8px;
 }
@@ -1007,8 +1008,21 @@
   border-radius: 7px;
   font-size: 12px;
   color: var(--rd-muted);
-  padding: 6px 9px;
+  padding: 6px;
   gap: 5px;
+}
+@container (max-width: 385px) {
+  .rd .rd-send-mode:has(button:nth-child(3)) svg {
+    display: none;
+  }
+}
+@container (max-width: 320px) {
+  .rd .rd-send-options .rd-link svg:first-of-type {
+    display: none;
+  }
+  .rd .rd-send-mode button {
+    padding-inline: 4px;
+  }
 }
 .rd .rd-send-mode button:hover {
   color: var(--rd-ink);

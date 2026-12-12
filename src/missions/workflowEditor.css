@@ -119,6 +119,19 @@
   white-space: pre-wrap;
 }
 
+.ms-json-owner-error .ms-danger {
+  margin: 6px 0;
+  font-size: 12.5px;
+}
+
+.ms-json-owner-error select[aria-invalid='true'] {
+  border-color: var(--ms-red);
+}
+
+.ms-json .ms-link {
+  min-height: 24px;
+}
+
 @media (max-width: 760px), (max-height: 570px) {
   .ms-json,
   .ms-json-source {

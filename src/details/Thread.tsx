@@ -16,7 +16,9 @@ import {
   Ellipsis,
   FileText,
   GitFork,
+  ListEnd,
   ListPlus,
+  ListStart,
   LoaderCircle,
   MessageSquare,
   Network,
@@ -119,16 +121,20 @@ function ThreadActivity({ w }: { w: Worker }) {
   )
 }
 
+function usageWait(p: Project & { usage?: UsageSnapshot }, worker: string, task?: string) {
+  return p.usage?.waits?.find((row) => row.worker === worker && (!task || row.task === task))
+}
+
 // Only explain the front of the queue. Don't promise that connecting will
 // start work while a more specific hold still needs attention.
-function queueWait(p: Project & { usage?: UsageSnapshot }, task: Task, snapshot?: Snapshot, shown?: string) {
+function queueWait(p: Project, task: Task, snapshot?: Snapshot, shown?: string) {
   const gate = workGate(p, task)
   if (gate && gate.issue.id === shown) return
   if (gate) return gateAction(p, gate)
   const shared = delegatedWait(p, task)
   if (shared) return { hint: shared.text, label: 'Open blocking task', panel: shared.panel }
   if (task.waitReason) return { hint: task.waitReason }
-  const hold = p.usage?.waits?.find((row) => row.worker === task.worker && row.task === task.id)
+  const hold = usageWait(p, task.worker, task.id)
   if (hold) return { hint: hold.reason, label: 'Usage & limits', panel: { kind: 'usage' } }
   if (p.paused) return { hint: 'The project queue is paused.' }
   if (byId(p, task.worker)?.queuePaused) return
@@ -165,11 +171,15 @@ export function Thread({ w }: { w: Worker }) {
   const running = !!activeRun
   const offline = !running && !p.demo && snapshot ? codexStatus(snapshot).queue : undefined
   const paused = w.queuePaused || p.paused
-  const queueHint =
-    !running && paused ? (w.queuePaused ? 'Agent queue paused.' : 'Project queue paused.') : offline
   const draft = useChatDraft(p.id, w.id, activeRun, p.demo)
-  const { text, setText, temporary, queueNext, retry, changed, missingRun } = draft
-  const retryLabel = retry === 'steer' ? 'steering message' : retry === 'queue' ? 'queued task' : 'assignment'
+  const { text, setText, temporary, position, retry, changed, missingRun } = draft
+  const queueHint =
+    (!running || position) && paused
+      ? w.queuePaused
+        ? 'Agent queue paused.'
+        : 'Project queue paused.'
+      : offline
+  const retryLabel = retry === 'steer' ? 'steering message' : position ? 'queued task' : 'assignment'
   const inbox = p.messages.filter((m) => m.to === w.id || m.from === w.id)
   const byMessage = new Map(inbox.map((m) => [m.id, m]))
   const { proposals, isPlanning, chatIds, replies } = replyIndex(p, w, tasks)
@@ -196,7 +206,16 @@ export function Thread({ w }: { w: Worker }) {
   // assignment strip is hidden to preserve space for the conversation.
   const preview = !chat.length || wait ? front : undefined
   const transitioning = !!w.run && (!w.run.turn || w.run.checking || w.run.finishing || !!w.run.stop)
-  const unavailable = changed || (!retry && !queueNext && (muted || transitioning || missingRun))
+  const unavailable = changed || (!retry && !position && (muted || transitioning || missingRun))
+  const canAppend = running || muted || !!queued.length || position === 'last'
+  const showModes = !retry && (canAppend || changed || !!position)
+  // An idle assignment goes to the back by default. Only an explicit
+  // queue choice survives a change of turn without a fresh confirmation.
+  const order = position || (!running && !muted && queued.length ? 'last' : undefined)
+  const queueLabel = order === 'next' ? 'Queue next' : order === 'last' ? 'Queue last' : undefined
+  const sendLabel = retry
+    ? 'Retry ' + retryLabel
+    : (queueLabel ?? (running ? 'Steer now' : queueHint ? 'Queue assignment' : 'Send'))
   const waitingOn = w.run?.stop
     ? 'Stopping…'
     : w.run?.checking
@@ -260,6 +279,35 @@ export function Thread({ w }: { w: Worker }) {
     document.addEventListener('pointerdown', hide)
     return () => document.removeEventListener('pointerdown', hide)
   }, [menu])
+  function choose(order?: 'next' | 'last') {
+    draft.choose(order)
+    composer.current?.focus()
+  }
+  function queueNotice() {
+    if (retry || changed || (!muted && !position)) return
+    if (p.paused && !w.queuePaused) return 'Project queue paused. New tasks wait.'
+    if (muted && issue?.kind !== 'budget')
+      return position ? 'Queued work waits for the inbox item.' : 'Choose where to queue a separate task.'
+    if (running || paused) return
+    // Budget alerts can cover multiple agents but only one task lineage.
+    const hold = usageWait(p, w.id)
+    if (issue?.kind === 'budget' || (hold && hold.kind !== 'capacity'))
+      return hold?.message
+        ? 'Queue order applies to tasks. The pending message still has its own limit.'
+        : 'Queue next may start immediately on its own budget. Queue last follows earlier ready tasks.'
+    if (!queued.length && !offline) return 'Nothing else queued. This task may start immediately.'
+  }
+  const notice = queueNotice()
+  function composerHint() {
+    if (position === 'next') return 'Add a separate task at the front of the queue…'
+    if (position === 'last') return 'Add a separate task at the end of the queue…'
+    if (muted) return 'Choose Queue next or Queue last…'
+    if (transitioning) return waitingOn
+    if (running) return 'Steer ' + w.name + '…'
+    if (queued.length) return 'Add another assignment…'
+    if (queueHint) return 'Queue an assignment for ' + w.name + '…'
+    return 'Give ' + w.name + ' an assignment…'
+  }
   const send = () => {
     if (busy || !text.trim() || unavailable) return
     const intent = draft.submit()
@@ -276,7 +324,7 @@ export function Thread({ w }: { w: Worker }) {
       if (focused && focused !== document.body && !composer.current?.form?.contains(focused)) return
       find.dismiss()
       pinned.current = true
-      if (!queueNext) {
+      if (!position) {
         setTab('Chat')
         if (area.current) area.current.scrollTop = area.current.scrollHeight
       }
@@ -812,35 +860,46 @@ export function Thread({ w }: { w: Worker }) {
               </span>
             </div>
           )}
-          {(running || changed || queueNext || !!queued.length) && (
+          {notice && (
+            <div className="rd-muted" role="status">
+              {notice}
+            </div>
+          )}
+          {(showModes || !!queued.length) && (
             <div className="rd-inline rd-wrap rd-send-options">
-              {!retry && (running || changed || queueNext) && (
+              {showModes && (
                 <div className="rd-inline rd-send-mode" role="group" aria-label="Send as">
                   {/* A held click or Space press must not select the next turn. */}
+                  {(running || !canAppend) && (
+                    <button
+                      key={JSON.stringify([activeRun?.key, activeRun?.turn])}
+                      disabled={missingRun}
+                      aria-pressed={!missingRun && !changed && !position}
+                      title={running ? 'Change direction during the current turn' : 'Add an assignment'}
+                      onClick={() => choose()}
+                    >
+                      <Send size={13} />
+                      {running ? 'Steer now' : 'Assign'}
+                    </button>
+                  )}
                   <button
-                    key={JSON.stringify([activeRun?.key, activeRun?.turn])}
-                    disabled={missingRun}
-                    aria-pressed={!missingRun && !changed && !queueNext}
-                    title={running ? 'Change direction during the current turn' : 'Add an assignment'}
-                    onClick={() => {
-                      draft.choose(false)
-                      composer.current?.focus()
-                    }}
+                    aria-pressed={!changed && order === 'next'}
+                    title="Add a separate task at the front of this queue"
+                    onClick={() => choose('next')}
                   >
-                    <Send size={13} />
-                    {running ? 'Steer now' : 'Assign'}
-                  </button>
-                  <button
-                    aria-pressed={!changed && queueNext}
-                    title="Start a separate task at the front of this queue"
-                    onClick={() => {
-                      draft.choose(true)
-                      composer.current?.focus()
-                    }}
-                  >
-                    <ListPlus size={15} />
+                    <ListStart size={15} />
                     Queue next
                   </button>
+                  {canAppend && (
+                    <button
+                      aria-pressed={!changed && order === 'last'}
+                      title="Add a separate task after existing queued tasks"
+                      onClick={() => choose('last')}
+                    >
+                      <ListEnd size={15} />
+                      Queue last
+                    </button>
+                  )}
                 </div>
               )}
               {!!queued.length && (
@@ -875,21 +934,7 @@ export function Thread({ w }: { w: Worker }) {
               }
               aria-label={'Message ' + w.name}
               rows={2}
-              placeholder={
-                queueNext
-                  ? 'Add a separate task at the front of the queue…'
-                  : muted
-                    ? 'Resolve the inbox item to continue…'
-                    : transitioning
-                      ? waitingOn
-                      : running
-                        ? 'Steer ' + w.name + '…'
-                        : queued.length
-                          ? 'Add another assignment…'
-                          : queueHint
-                            ? 'Queue an assignment for ' + w.name + '…'
-                            : 'Give ' + w.name + ' an assignment…'
-              }
+              placeholder={composerHint()}
               value={text}
               onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => {
@@ -942,24 +987,18 @@ export function Thread({ w }: { w: Worker }) {
               <button
                 type="submit"
                 className="rd-primary rd-send"
-                title={
-                  (retry
-                    ? 'Retry ' + retryLabel
-                    : queueNext
-                      ? 'Queue next'
-                      : running
-                        ? 'Steer now'
-                        : queueHint
-                          ? 'Queue assignment'
-                          : 'Send') + (modSend ? ' (⌘ / Ctrl + Enter)' : ' (Enter)')
-                }
+                title={sendLabel + (modSend ? ' (⌘ / Ctrl + Enter)' : ' (Enter)')}
                 aria-label="Send"
                 aria-description={
-                  queueHint && !queueNext && !retry ? 'Queue assignment. ' + queueHint : undefined
+                  queueHint && !retry
+                    ? sendLabel + '. ' + queueHint
+                    : sendLabel === 'Send'
+                      ? undefined
+                      : sendLabel
                 }
                 disabled={!text.trim() || busy || unavailable}
               >
-                {queueNext || queueHint ? <ListPlus size={18} /> : <ArrowUp size={18} />}
+                {queueLabel || queueHint ? <ListPlus size={18} /> : <ArrowUp size={18} />}
               </button>
             </div>
           </form>
