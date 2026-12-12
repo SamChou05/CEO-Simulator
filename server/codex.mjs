@@ -136,6 +136,7 @@ export class Codex extends EventEmitter {
       } catch {
         return
       }
+      if (!packet || typeof packet !== 'object' || Array.isArray(packet)) return
       if (packet.method) {
         this.emit(packet.id == null ? 'event' : 'request', packet)
       } else {

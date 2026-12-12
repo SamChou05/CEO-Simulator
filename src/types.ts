@@ -127,6 +127,7 @@ export type Task = {
   review?: boolean
 }
 export type Issue = {
+  requestActor?: { project: string; name: string; role: string; checkout: string }
   turn?: string
   stopRevision?: number
   stop?: { kind: string; move?: string; questions: string[]; active?: boolean }

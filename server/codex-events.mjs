@@ -1,0 +1,150 @@
+import { updatePatch } from './codex-approvals.mjs'
+import { addReply } from './conversation.mjs'
+import { editingPeer, pathList } from './delegation-scope.mjs'
+import { guardPlanning } from './missions/planning-guard.mjs'
+import { openIssue, task } from './scheduling.mjs'
+import { checkout, nameOf, short } from './turn-context.mjs'
+import { usageEvent } from './usage/index.mjs'
+
+export function handleCodexEvent(c, packet) {
+  const { method, params: q } = packet
+  if (!q || typeof q !== 'object') return
+  const { p, w } = c.find(q?.threadId)
+  if (method === 'thread/tokenUsage/updated') {
+    if (usageEvent(p, w, { method, params: q })) c.observe(p)
+    return
+  }
+  // The CLI can keep its source cache after removing the corresponding
+  // history. Republish even unchanged groups on this worker's next turn.
+  if (w && method === 'item/completed' && q.item?.type === 'contextCompaction') {
+    c.contextVersions.set(w, (c.contextVersions.get(w) ?? 0) + 1)
+    return
+  }
+  if (method === 'thread/closed') {
+    c.loaded.delete(q.threadId)
+    if (w?.run) c.fail(p, w, 'The Codex thread closed unexpectedly.', 'interrupted')
+    return
+  }
+  if (
+    w?.run?.planning &&
+    !w.run.planningFailure &&
+    (w.run.turn || c.accepting.has(w.run)) &&
+    (method === 'thread/settings/updated' || method === 'item/completed')
+  )
+    guardPlanning(c, p, w, [packet])
+  if (!w?.run?.turn || w.run.finishing) return
+  const r = w.run
+  if ((q.turnId && r.turn !== q.turnId) || (q.turn?.id && r.turn !== q.turn.id)) return
+  if (method === 'item/fileChange/patchUpdated') {
+    if (q.turnId === r.turn) updatePatch(c, p, w, q.itemId, q.changes)
+    return
+  }
+  if (method === 'serverRequest/resolved') {
+    for (const ticket of c.pendingTools.values())
+      if (ticket.run === r && ticket.requests.delete(q.requestId)) return
+    const live = c.requests.get(q.requestId)
+    if (!live || live.w !== w || live.run !== r || live.turn !== r.turn) return
+    c.requests.delete(q.requestId)
+    const i = live.issue
+    const replacement = [...c.requests].find(([, value]) => value === live)
+    if (replacement) {
+      if (i.request === q.requestId) {
+        i.request = replacement[0]
+        c.observe(p)
+      }
+      return
+    }
+    i.closed = 'Resolved by Codex'
+    const t = i.task && task(p, i.task)
+    if (t?.status === 'blocked' && !openIssue(p, w.id)) t.status = 'working'
+    c.activity(p, w.id, 'decision', 'Codex resolved “' + short(i.title) + '”', i.id)
+    c.pump(p)
+    return
+  }
+  if (method === 'turn/started') {
+    if (q.turn?.id !== r.turn) return
+    c.observe(p)
+  }
+  if (method === 'item/agentMessage/delta') {
+    if (!q.itemId || typeof q.delta !== 'string') return
+    if (r.planning) r.planningMessage = q.itemId
+    addReply(w, q.itemId, q.delta, { delta: true, planning: r.planning })
+    c.changed()
+  }
+  if (method === 'item/started' || method === 'item/completed') {
+    const it = q.item
+    if (!it?.type) return
+    c.questionTurns.observe(r, it, method === 'item/completed')
+    if (it.type === 'agentMessage' && method === 'item/completed') {
+      if (typeof it.text !== 'string') return
+      addReply(w, it.id, it.text, { planning: r.planning, phase: it.phase })
+      r.output = it.text
+      if (r.planning) {
+        r.finalAnswer = it.phase === 'final_answer'
+        r.planningMessage = r.finalAnswer ? it.id : undefined
+      }
+      c.activity(
+        p,
+        w.id,
+        'reply',
+        r.finalAnswer ? 'Returned a mission draft for validation' : short(it.text),
+        it.id,
+      )
+    }
+    if (it.type === 'commandExecution') {
+      if (method === 'item/started') c.activity(p, w.id, 'command', 'Running command', it.id, it.command)
+      else
+        c.activity(
+          p,
+          w.id,
+          'command',
+          it.exitCode === 0 ? 'Command finished' : 'Command ' + it.status,
+          it.id,
+          it.command + '\n' + String(it.aggregatedOutput ?? '').slice(-3000),
+        )
+    }
+    if (it.type === 'fileChange') {
+      const files = Array.isArray(it.changes)
+        ? it.changes.flatMap((x) => [x?.path, x?.kind?.move_path].filter((f) => typeof f === 'string' && f))
+        : []
+      if (method === 'item/started') updatePatch(c, p, w, it.id, it.changes)
+      else c.patches.get(r)?.delete(it.id)
+      c.activity(
+        p,
+        w.id,
+        'file',
+        method === 'item/started' ? 'Editing files' : 'File change ' + it.status,
+        it.id,
+        files.join('\n'),
+      )
+      if (!r.planning && r.task && method === 'item/started') {
+        const t = task(p, r.task)
+        const scopes = new Set(pathList(t.files))
+        files.forEach((f) => scopes.add(f.replace(checkout(p, w) + '/', '')))
+        t.files = [...scopes].join(', ')
+        const peer = editingPeer(p, w, t, [...scopes], c.accepting)
+        if (peer && !t.warned) {
+          t.warned = true
+          const warning =
+            'Shared edits with ' +
+            nameOf(p, peer.worker) +
+            ' in ' +
+            peer.files +
+            '. Coordinate before continuing.'
+          c.activity(p, w.id, 'warning', warning, t.id)
+          c.post(
+            p,
+            {
+              kind: 'message',
+              to: peer.worker,
+              text: 'Potential overlapping edits by ' + w.name + ' in ' + t.files + '. Check before editing.',
+            },
+            w.id,
+          )
+          c.steer(p, w, warning).catch(() => {})
+        }
+      }
+    }
+  }
+  if (method === 'turn/completed' && q.turn?.id === r.turn) c.finish(p, w, q.turn)
+}
