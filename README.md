@@ -54,7 +54,7 @@ When drafting from a saved Preview check, review the app URL, query string, step
 
 Choose **Retest fix** in a linked task to inspect the saved URL and viewport before loading the app. Repeat the steps manually. For a completed Codex turn, Relay associates your observation with its assignment version, owner, turn and available Git details. A later attempt makes it a prior result. Check which build is serving the URL yourself. A page load alone cannot verify the build or prove a fix. A manual pass does not satisfy a required command check.
 
-When you draft a task from a Git review, your comments stay in **Context**. Each numbered comment points to the matching code and line in **Reference**. Check the paths before assigning and remove anything the agent should not receive.
+Check the checkout path above the Git comparison. Use **Back to review** in a new task opened directly from Git to return to your comments and keep the draft. When you draft a task from a Git review, your comments stay in **Context**. Each numbered comment points to the matching code and line in **Reference**. Check the paths before assigning and remove anything the agent should not receive.
 
 In a conversation, use **New task from reply** on a completed answer. Select text first to share just that passage. If the rendered selection is ambiguous, choose the exact passage from the original text. The new task carries a read-only reference. Relay rechecks the source before saving, and keeps the saved excerpt if the original later changes. Older conversations may need **Refresh from Codex** before a reply can be referenced.
 
@@ -142,6 +142,8 @@ Relay retains exit status, timing, revision, command fingerprint, byte counts an
 Press **Cmd/Ctrl+K** to search projects, agents, tasks, messages, chat, decisions and findings, or run commands. Use the arrow keys and Enter to open a match. **Cmd/Ctrl+Shift+J** opens the oldest pending decision, **Cmd/Ctrl+Shift+D** opens Git changes, and **Cmd/Ctrl+Shift+L** switches office and list. Remap or clear shortcuts in **Settings → Shortcuts**.
 
 In **Office**, choose **Message**, then select the sender’s desk and the recipient’s desk. Check both names, choose a message, question or handoff, then send when ready. Escape cancels desk selection.
+
+For a longer conversation, open **Find in chat** or **Find in activity** in an agent’s thread. **Cmd/Ctrl+F** focuses the search unless you assigned the shortcut elsewhere. Enter and Shift+Enter move between matching loaded entries. Escape returns to your previous position. Activity searches the recent event details Relay has loaded, including collapsed command output.
 
 A dot on a thread in Office or List means a new agent reply arrived in this browser. Open Chat and scroll to the latest reply to mark it read. Activity and approval indicators are separate.
 

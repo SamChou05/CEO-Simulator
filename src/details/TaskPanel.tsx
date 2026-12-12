@@ -138,6 +138,9 @@ export function TaskPanel() {
   const gitReview = panel.evidenceKind === 'review'
   const checkoutOnly = !!panel.file || gitReview
   const fileOwner = byId(p, panel.worker)
+  // The worker's recorded branch can lag a manual Git refresh. The path
+  // is also what restricts this assignment to agents in the same checkout.
+  const reviewCheckout = gitReview && !p.demo ? fileOwner?.cwd || p.cwd : undefined
   const people = p.workers.filter(
     (x) =>
       !x.archived &&
@@ -379,12 +382,20 @@ export function TaskPanel() {
                           Agent unavailable · Choose another
                         </option>
                       )}
-                      <ThreadList workers={people} />
+                      <ThreadList workers={people} showBranch={!reviewCheckout} />
                     </select>
                   </span>
                   {checkoutOnly && (
                     <span className="rd-muted">
-                      Showing agents in {assigned?.branch || p.branch || 'this checkout'}.
+                      Showing agents in{' '}
+                      {reviewCheckout ? (
+                        <code className="rd-copy" dir="ltr">
+                          {reviewCheckout}
+                        </code>
+                      ) : (
+                        assigned?.branch || p.branch || 'this checkout'
+                      )}
+                      .
                     </span>
                   )}
                 </label>

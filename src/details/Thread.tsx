@@ -45,6 +45,7 @@ import { WorkerGoal } from './WorkerGoal'
 import { date, time, kinds } from './format'
 import { active, done, TaskRow, Delegation } from './TaskRows'
 import { NoteEditor } from './NoteEditor'
+import { useThreadFind } from './ThreadFind'
 import { useReplyReference } from './ReplyReference'
 
 function ThreadActivity({ w }: { w: Worker }) {
@@ -82,6 +83,7 @@ function ThreadActivity({ w }: { w: Worker }) {
           <div
             className={'rd-stack rd-tight' + (selected === e ? ' rd-highlight' : '')}
             key={e.id}
+            data-find-row
             ref={selected === e ? focus : null}
           >
             <div className="rd-inline rd-space">
@@ -96,11 +98,13 @@ function ThreadActivity({ w }: { w: Worker }) {
                 </button>
               )}
             </div>
-            <p>{e.text}</p>
+            <p data-find-text>{e.text}</p>
             {e.detail && (
               <details className="rd-output" open={selected === e}>
                 <summary>Details</summary>
-                <code className="rd-copy">{e.detail}</code>
+                <code className="rd-copy" data-find-text>
+                  {e.detail}
+                </code>
               </details>
             )}
           </div>
@@ -217,6 +221,7 @@ export function Thread({ w }: { w: Worker }) {
   const popover = useRef<HTMLDivElement>(null)
   const composer = useRef<HTMLTextAreaElement>(null)
   const pinned = useRef(!panel.source)
+  const find = useThreadFind(tab, area, composer, pinned)
   const tasks = p.tasks.filter((t) => t.worker === w.id)
   const queued = tasks.filter((t) => t.status === 'queued')
   const issue = priorityIssue(p.issues.filter((i) => i.worker === w.id))
@@ -295,7 +300,8 @@ export function Thread({ w }: { w: Worker }) {
     }
   }, [tab, panel.source])
   useLayoutEffect(() => {
-    if (tab === 'Chat' && area.current && pinned.current) area.current.scrollTop = area.current.scrollHeight
+    if (!find.active && tab === 'Chat' && area.current && pinned.current)
+      area.current.scrollTop = area.current.scrollHeight
   }, [last?.text, chat.length, tab, foreground, preview?.id, wait?.hint])
   // A covered panel stays mounted in the back stack. Mark replies only
   // when the conversation and its newest content are actually visible.
@@ -319,6 +325,9 @@ export function Thread({ w }: { w: Worker }) {
     return () => document.removeEventListener('visibilitychange', markVisibleReplies)
   })
   useEffect(() => {
+    if (find.active) setMenu(false)
+  }, [find.active])
+  useEffect(() => {
     if (!menu) return
     function hide(e: PointerEvent) {
       if (!popover.current?.contains(e.target as Node)) setMenu(false)
@@ -336,6 +345,7 @@ export function Thread({ w }: { w: Worker }) {
         ? { key, worker: w.id, text, expectedTurnId: turn }
         : { key, worker: w.id, title: text, ...(mode === 'queue' && { next: true }) }
     run(mode === 'steer' ? 'chat' : 'task', data, () => {
+      find.dismiss()
       pinned.current = true
       if (!queueNext) {
         setTab('Chat')
@@ -376,7 +386,8 @@ export function Thread({ w }: { w: Worker }) {
         }
         detail={w.role}
         actions={
-          <div className="rd-menu" ref={popover}>
+          <div className="rd-menu rd-inline" ref={popover}>
+            {find.button}
             <button
               className="rd-icon"
               title="Thread options"
@@ -461,6 +472,7 @@ export function Thread({ w }: { w: Worker }) {
           </button>
         ))}
       </div>
+      {find.bar}
       {confirmArchive && (
         <div className="rd-strip rd-inline">
           <span className="rd-fill">
@@ -498,6 +510,7 @@ export function Thread({ w }: { w: Worker }) {
         className="rd-body"
         ref={area}
         onScroll={(e) => {
+          if (find.active) return
           const el = e.currentTarget
           pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48
           if (pinned.current) markVisibleReplies()
@@ -539,6 +552,7 @@ export function Thread({ w }: { w: Worker }) {
                 return (
                   <button
                     key={m.id}
+                    data-find-row
                     className="rd-outgoing"
                     title={m.text}
                     onClick={() => open({ kind: 'message', id: m.id })}
@@ -547,13 +561,16 @@ export function Thread({ w }: { w: Worker }) {
                     <span>
                       {kinds[m.kind]} to {name(p, m.to)}
                     </span>
-                    <span className="rd-ellipsis rd-fill">{m.text}</span>
+                    <span className="rd-ellipsis rd-fill" data-find-text>
+                      {m.text}
+                    </span>
                     <ChevronRight size={13} />
                   </button>
                 )
               if (m)
                 return (
                   <button
+                    data-find-row
                     className={'rd-row rd-chat-message ' + (source ? 'rd-highlight' : '')}
                     onClick={() => open({ kind: 'message', id: m.id })}
                     key={m.id}
@@ -566,7 +583,9 @@ export function Thread({ w }: { w: Worker }) {
                         <span className="rd-name">{name(p, m.to)}</span>
                         <span className="rd-muted">{time(c.at)}</span>
                       </span>
-                      <span className="rd-preview">{m.text}</span>
+                      <span className="rd-preview" data-find-text>
+                        {m.text}
+                      </span>
                       <span className="rd-muted">
                         {kinds[m.kind]} · {deliveryLabel(m)}
                         {m.createdByUser ? ' · Sent by you' : ''}
@@ -577,6 +596,7 @@ export function Thread({ w }: { w: Worker }) {
                 )
               return (
                 <div
+                  data-find-row={proposal || !isPlanning(w, c) ? true : undefined}
                   className={'rd-chat ' + (source ? 'rd-highlight' : '')}
                   ref={source ? focus : null}
                   key={c.id}
@@ -628,10 +648,12 @@ export function Thread({ w }: { w: Worker }) {
                   </div>
                   {reference.item === c.id && reference.picker}
                   {user ? (
-                    <div className="rd-chat-user rd-copy">{c.text}</div>
+                    <div className="rd-chat-user rd-copy" data-find-text>
+                      {c.text}
+                    </div>
                   ) : proposal?.proposal ? (
                     <div className="rd-box rd-stack rd-tight">
-                      <strong>{proposal.proposal.goal}</strong>
+                      <strong data-find-text>{proposal.proposal.goal}</strong>
                       <span className="rd-muted">
                         {proposal.proposal.steps.length === 1
                           ? '1 stage'
