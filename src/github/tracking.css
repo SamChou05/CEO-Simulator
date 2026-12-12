@@ -165,3 +165,18 @@
 .gh-personal .gh-deltas {
   color: var(--ink);
 }
+.gh-tracked-bar,
+.gh-tracked-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.gh-tracked-bar {
+  justify-content: space-between;
+  margin-bottom: 5px;
+}
+.gh-tracked-state {
+  color: var(--secondary);
+  font-size: 12px;
+}

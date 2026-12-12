@@ -1,13 +1,14 @@
-import { useMemo, useRef, useState } from 'react'
+import { useMemo, useRef } from 'react'
 import { ArrowRight, Check, ChevronRight, Send, TriangleAlert } from 'lucide-react'
-import { Avatar } from '../Avatar'
 import { by } from '../model'
-import type { Action, Issue, Project } from '../types'
-import { answerScope, groupAnswer, impactedTasks, type DecisionGroup } from './decisions.mjs'
+import type { Issue, Project } from '../types'
+import { impactedTasks, type DecisionGroup } from './decisions.mjs'
+import { GroupRecipients, Owner, recipientName } from './GroupRecipients'
+import { useGroupAnswer, type ActFor, type Result } from './useGroupAnswer'
 import { projectLabel, type Jump } from './Review'
 import './shared-answer.css'
 
-export type ActFor = (project: string) => Action
+export type { ActFor } from './useGroupAnswer'
 type Props = {
   original: DecisionGroup
   current?: DecisionGroup
@@ -15,23 +16,6 @@ type Props = {
   done: () => void
   jump: Jump
 }
-type Result = { resolved?: string[]; remaining: string[]; error?: string }
-type Recipient = { project: Project; issue: Issue }
-
-function Owner({ project, issue }: Recipient) {
-  const worker = by(project, issue.worker)
-  const task = project.tasks.find((t) => t.id === issue.task)
-  return (
-    <>
-      <Avatar skin={worker?.skin} size={23} />
-      <span className="ac-grow">
-        <strong>{worker?.name}</strong>
-        <small>{task?.title || worker?.role}</small>
-      </span>
-    </>
-  )
-}
-
 function Outcome({
   project,
   issues,
@@ -89,14 +73,24 @@ function Outcome({
 
 export function SharedAnswer({ original, current, actFor, done, jump }: Props) {
   const { project, issues } = original
-  const [scope] = useState(() => answerScope(original))
-  const [ids, setIds] = useState(() => (issues.length <= 25 ? issues.map((i) => i.id) : []))
-  const [answer, setAnswer] = useState('')
-  const [confirm, setConfirm] = useState(false)
-  const [sending, setSending] = useState(false)
-  const [result, setResult] = useState<Result>()
-  const submitted = useRef(false)
-  const selected = useMemo(() => issues.filter((i) => ids.includes(i.id)), [issues, ids])
+  const {
+    ids,
+    answer,
+    selected,
+    confirm,
+    setConfirm,
+    setAnswer,
+    setIds,
+    stale,
+    valid,
+    sending,
+    result,
+    send,
+    remembered,
+    temporary,
+    discard,
+  } = useGroupAnswer(original, current, actFor)
+  const editor = useRef<HTMLTextAreaElement>(null)
   const downstream = useMemo(
     () =>
       impactedTasks(
@@ -105,38 +99,6 @@ export function SharedAnswer({ original, current, actFor, done, jump }: Props) {
       ),
     [project, selected],
   )
-  const currentScope = useMemo(() => current && answerScope(current), [current])
-  const stale = !actFor || !scope || scope !== currentScope
-  const valid = !stale && ids.length >= 2 && ids.length <= 25 && !!answer.trim()
-
-  async function send() {
-    if (!confirm || !actFor || submitted.current) return
-    // The server stops at the first delivery error. Preserve the order shown
-    // during confirmation even if a recipient was deselected and re-added.
-    const payload = groupAnswer(
-      current,
-      scope,
-      selected.map((i) => i.id),
-      answer,
-    )
-    if (!payload) return
-    submitted.current = true
-    setSending(true)
-    try {
-      const response: Result = await actFor(project.id)('resolveGroup', payload)
-      if (!Array.isArray(response?.resolved) || !Array.isArray(response.remaining))
-        throw new Error('Relay did not return a delivery report.')
-      setResult(response)
-    } catch (error) {
-      setResult({
-        remaining: ids,
-        error: error instanceof Error ? error.message : String(error),
-      })
-    } finally {
-      setSending(false)
-    }
-  }
-
   return (
     <section className="ac-batch" aria-label="Answer together">
       <div className="ac-batch-title">
@@ -156,72 +118,73 @@ export function SharedAnswer({ original, current, actFor, done, jump }: Props) {
         />
       ) : (
         <>
+          {sending && !confirm && (
+            <p className="ac-warning" role="status">
+              An earlier answer is still being sent. Wait for the updated questions.
+            </p>
+          )}
           {!sending && stale && (
             <p className="ac-warning" role="alert">
               These requests changed. Cancel and review the current questions before sending.
             </p>
           )}
           <div className="ac-batch-body" key={confirm ? 'review' : 'compose'}>
-            <div className="ac-recipients">
-              <h3>
-                {confirm ? 'Recipients' : 'Choose questions'}{' '}
-                <small>
-                  {ids.length} of {issues.length} selected
-                </small>
-              </h3>
-              {(confirm ? selected : issues).map((issue) => {
-                const task = original.tasks.find((t) => t.id === issue.task)
-                const checked = ids.includes(issue.id)
-                return (
-                  <section key={issue.id}>
-                    <label className="ac-line">
-                      {!confirm && (
-                        <input
-                          type="checkbox"
-                          autoFocus={issue === issues[0]}
-                          checked={checked}
-                          disabled={stale || (!checked && ids.length >= 25)}
-                          aria-label={'Include ' + by(project, issue.worker)?.name}
-                          onChange={() =>
-                            setIds(checked ? ids.filter((id) => id !== issue.id) : [...ids, issue.id])
-                          }
-                        />
-                      )}
-                      <Owner project={project} issue={issue} />
-                    </label>
-                    {issue.reason && <p>{issue.reason}</p>}
-                    {issue.recommendation && (
-                      <p>
-                        <strong>Recommendation</strong> {issue.recommendation}
-                      </p>
-                    )}
-                    {task?.context && task.context !== issue.reason && (
-                      <details>
-                        <summary>Task context</summary>
-                        <p>{task.context}</p>
-                      </details>
-                    )}
-                  </section>
-                )
-              })}
-            </div>
+            <GroupRecipients
+              project={project}
+              issues={issues}
+              ids={ids}
+              confirm={confirm}
+              disabled={stale || sending}
+              setIds={setIds}
+              suggest={
+                stale || sending || confirm || answer
+                  ? undefined
+                  : (text) => {
+                      setAnswer(text)
+                      editor.current?.focus()
+                    }
+              }
+            />
             <div className="ac-compose">
               {confirm ? (
                 <>
                   <h3>Shared answer</h3>
+                  <p>
+                    To <strong>{selected.map((issue) => recipientName(project, issue)).join(', ')}</strong>
+                  </p>
+                  {project.cwd && !project.demo && <small>{project.cwd}</small>}
                   <p className="ac-answer-copy">{answer.trim()}</p>
                 </>
               ) : (
                 <label>
                   Shared answer
                   <textarea
+                    ref={editor}
                     rows={5}
                     placeholder="Give the selected agents the same direction…"
                     value={answer}
-                    readOnly={stale}
+                    readOnly={stale || sending}
                     onChange={(event) => setAnswer(event.target.value)}
                   />
                 </label>
+              )}
+              {!confirm && !stale && !sending && (remembered || temporary) && (
+                <div className="ac-draft-state">
+                  <small>
+                    {temporary
+                      ? 'Large draft. Keep this panel open.'
+                      : 'Draft kept in this tab for up to 30 minutes.'}
+                  </small>
+                  <button
+                    className="ac-text"
+                    onClick={() => {
+                      discard()
+                      done()
+                    }}
+                  >
+                    Discard draft
+                  </button>
+                </div>
               )}
               <p className="ac-muted">
                 Relay saves one decision in the project brief. The selected agents may resume work.

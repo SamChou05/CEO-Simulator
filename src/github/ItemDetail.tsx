@@ -9,6 +9,7 @@ import { Heading, ItemIcon, Notice, Signal, useRead } from './Shared'
 import { PersonalReview, TrackingControls } from './Tracking'
 import { changes, refreshWatch, type Signals } from './watch'
 import { observedFollowUp, threadFollowUp } from './followUp'
+import { readDetail } from './readDetail'
 import { InlineReviews } from './InlineReviews'
 import type { Target, Tracking } from './useWatches'
 
@@ -456,17 +457,7 @@ export function ItemDetail(props: ItemProps & { back: () => void }) {
         .tasks.filter((task) => task.status === 'completed')
         .map(completion),
     )
-    const response = await act('githubDetail', { repo, kind, number })
-    const item: Detail = response?.item
-    const origin = response?.repo
-    if (
-      typeof origin !== 'string' ||
-      origin.toLowerCase() !== repo.toLowerCase() ||
-      item?.kind !== kind ||
-      item.number !== number ||
-      item.url !== `https://github.com/${origin}/${kind === 'pr' ? 'pull' : 'issues'}/${number}`
-    )
-      throw new Error('The item or repository changed. Check the project origin and refresh GitHub.')
+    const { item, origin } = await readDetail(act, { repo, kind, number })
     return { item, before, origin, previous, completed, priorMark: JSON.stringify(watch?.reviewed) }
   })
   const watch = tracking.find(selected)
