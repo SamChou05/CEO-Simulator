@@ -48,6 +48,87 @@ function pinnedText(note: Note | undefined, ref: DecisionRef) {
   )
 }
 
+// Compare only exact versions. A manual subtask can intentionally use
+// fewer decisions, extra ones, or a different revision of the same decision.
+export function LeadDecisions({
+  p,
+  parent,
+  selected,
+  onChange,
+}: Omit<ChooserProps, 'onChange'> & { parent: Task; onChange?: ChooserProps['onChange'] }) {
+  const refs = parent.decisionRefs
+  if (!refs?.length) return null
+  const chosen = new Map(selected.map(({ id, revision }) => [id, revision]))
+  const missing = refs.filter((ref) => chosen.get(ref.id) !== ref.revision)
+  if (!onChange && !missing.length) return null
+  const index = decisions(p.notes)
+  const unavailable =
+    refs.some((ref) => changed(index.get(ref.id), ref)) ||
+    new Set(refs.map((ref) => ref.id)).size !== refs.length ||
+    missing.some(({ id }) => chosen.has(id))
+  const count = 'Lead decisions · ' + (refs.length - missing.length) + ' of ' + refs.length + ' included'
+  const rows = (
+    <div className="dg-lead-pins rd-stack rd-tight">
+      {(onChange ? refs : missing).map((ref, i) => {
+        const note = index.get(ref.id)
+        const choice = chosen.get(ref.id)
+        return (
+          <div key={i}>
+            <span className="rd-muted">
+              {choice === ref.revision ? 'Included' : choice ? 'Subtask uses v' + choice : 'Not included'}
+            </span>
+            <p className="rd-copy">
+              <strong>v{ref.revision}</strong> · {pinnedText(note, ref)}
+            </p>
+            {changed(note, ref) && (
+              <p className="rd-muted rd-warn">
+                {!note
+                  ? 'Missing'
+                  : note.withdrawn
+                    ? 'Withdrawn'
+                    : 'Current v' + version(note) + ' · ' + note.text}
+              </p>
+            )}
+          </div>
+        )
+      })}
+    </div>
+  )
+  if (!onChange)
+    return (
+      <details className="rd-deps dg-lead">
+        <summary>
+          {count} <ChevronRight size={14} />
+        </summary>
+        {rows}
+        <p className="rd-muted">
+          This comparison uses the parent’s current requirements. Each task keeps its own choices.
+        </p>
+      </details>
+    )
+  return (
+    <div className="rd-box dg-lead">
+      <div className="rd-inline rd-wrap rd-space">
+        <strong role="status">{count}</strong>
+        <button
+          className="rd-btn rd-mini"
+          type="button"
+          disabled={unavailable || !missing.length}
+          onClick={() => onChange([...selected, ...missing.map(({ id, revision }) => ({ id, revision }))])}
+        >
+          Copy lead decisions
+        </button>
+      </div>
+      {rows}
+      <p className="rd-muted">
+        {unavailable
+          ? 'Copy unavailable. Review your choices or leave these decisions out.'
+          : 'Optional. Add or remove individual choices in Require decisions.'}
+      </p>
+    </div>
+  )
+}
+
 export function DecisionChooser({ p, selected, onChange }: ChooserProps) {
   // An edit can remove an existing pin. Restoring it must not accept a newer revision.
   const [original] = useState(() => new Map(selected.map((ref) => [ref.id, ref])))
@@ -78,8 +159,9 @@ export function DecisionChooser({ p, selected, onChange }: ChooserProps) {
           const { id } = pin
           const note = index.get(id)
           const current = note && version(note)
+          // A revision arriving during a click needs a fresh selection.
           return (
-            <label key={id} className="rd-check">
+            <label key={JSON.stringify([id, current])} className="rd-check">
               <input
                 type="checkbox"
                 checked={pins.has(id)}

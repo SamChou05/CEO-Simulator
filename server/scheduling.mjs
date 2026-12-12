@@ -71,13 +71,28 @@ export function isChildReview(p, t) {
   return !!t?.deps?.length && p.tasks.some((child) => child.parent === t.id && t.deps.includes(child.id))
 }
 
-export function waitForChildren(p, t) {
-  const children = p.tasks.filter((x) => x.parent === t.id && !t.deps.includes(x.id))
-  if (!children.length) return false
+const unlinkedChildren = (p, t) => p.tasks.filter((x) => x.parent === t.id && !t.deps.includes(x.id))
+
+function linkReports(t, children) {
   t.deps = [...t.deps, ...children.map((x) => x.id)]
-  t.status = 'waiting'
   t.continuation = 'Review delegated results and finish. Do not re-delegate.'
+}
+
+export function waitForChildren(p, t) {
+  const children = unlinkedChildren(p, t)
+  if (!children.length) return false
+  linkReports(t, children)
+  t.status = 'waiting'
   return true
+}
+
+// A successful lead turn can end waiting on a question before it links
+// its children. When all reports are ready the answer can resume review.
+// Never delay an answer for pending work or repurpose an explicit retry.
+export function includeReadyReports(p, t) {
+  if (!t.peer || t.attempts?.at(-1)?.status !== 'completed') return
+  const children = unlinkedChildren(p, t)
+  if (children.length && children.every(terminal)) linkReports(t, children)
 }
 
 export function schedule(p, tasks = p.tasks) {

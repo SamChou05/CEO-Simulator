@@ -303,7 +303,7 @@ In chat and the task composer, open **Incoming context** to inspect deferred mes
 
 For routine findings, choose **Deliver with next assignment** on a message or handoff. The recipient gets it as reference material when an assignment starts or resumes. Waiting items consume no turn, and you can dismiss them from the message. Each agent can have eight such items totaling 16 KiB. Questions and replies use immediate delivery. An idle agent can stay idle indefinitely. Review or dismiss pending messages before archiving.
 
-An automatic subtask inherits the lead assignment’s required decision versions at creation. A later revision can hold both assignments for review. Manually delegated work uses the requirements you select.
+An automatic subtask inherits the lead assignment’s required decision versions at creation. A later revision can hold both assignments for review. Manually delegated work uses the requirements you select. Choose **Copy lead decisions** to include the same versions.
 
 For a top-level assignment on the project lead, expand **Automatic delegation**. **Project rules** keeps the current team and worker limits. **Existing agents only** prevents the lead from creating new workers for this task. **Off** blocks automatic delegation through Relay. The separate **Ask** checkbox adds a direction to the prompt. Clearing that checkbox alone still allows the lead to delegate under the selected rules.
 
@@ -316,6 +316,8 @@ Optionally set **Subtask limit** from 1 to 50. Each automatic assignment counts 
 Turn off **Receive assignments from lead** in agent settings to reserve that agent for work you assign. The lead can see who accepts delegation via `relay_team`. Manual assignments, reviewed missions, messages and current tasks continue. This setting controls future Relay delegation. It does not change shell permissions or isolate files.
 
 A lead can use `relay_delegate` with up to 50 task IDs in `deps`. A subset in `codeDeps` also needs the prerequisite commits in the receiving checkout. The lead can refresh open task IDs with `relay_team`. Older Codex conversations may still expose only the single-prerequisite form.
+
+When all delegated tasks finish before a lead resumes from a peer answer, that turn reviews the answer and the child reports together. Review turns cannot delegate more work.
 
 A lead and its delegated worker can run in parallel in separate checkouts or on disjoint files. When their declared scopes overlap in one checkout, the next assignment waits for the active turn to release the files. Open the waiting task to see who holds them. Relay checks again automatically. This only covers declared paths. A checkout created just before delegation was cancelled can remain unassigned. Check Activity for its branch and path before reusing it.
 

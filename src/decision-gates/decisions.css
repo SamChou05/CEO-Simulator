@@ -40,3 +40,15 @@
   gap: 6px;
   font-size: 12px;
 }
+.rd .dg-lead-pins {
+  max-height: 12em;
+  overflow-y: auto;
+  font-size: 12px;
+}
+.rd .dg-lead-pins > div {
+  flex: none;
+}
+.rd .dg-lead-pins > div + div {
+  border-top: 1px solid var(--rd-line);
+  padding-top: 6px;
+}

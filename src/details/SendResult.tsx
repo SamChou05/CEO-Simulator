@@ -172,7 +172,7 @@ export function SendResult() {
         uniqueBinding(w) &&
         target.workers.filter((agent) => agent.id === w.id).length === 1,
     ) ?? []
-  const agent: (Worker & { missionVersion?: string }) | undefined = agents.find((w) => w.id === to)
+  const agent = agents.find((w) => w.id === to)
   const ownerVersion = agent?.missionVersion
   const expectedOwner = ownerVersion && /^[0-9a-f]{64}$/.test(ownerVersion) ? ownerVersion : undefined
   const recipient = target && agent ? address(target, agent) : undefined

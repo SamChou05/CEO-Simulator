@@ -1,7 +1,7 @@
 import { useId, useMemo } from 'react'
 import { ChevronRight, Inbox } from 'lucide-react'
 import { deferredQueue } from '../../server/deferred-messages.mjs'
-import { uniqueById } from '../missions/missionChoices'
+import { uniqueById } from '../records'
 import type { Message, Worker } from '../types'
 import { usePanel } from './context'
 import { date, kinds } from './format'
