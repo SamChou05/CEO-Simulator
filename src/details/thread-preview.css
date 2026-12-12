@@ -1,0 +1,120 @@
+.thread-preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 9px;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.thread-preview :is(.tp-note, .tp-observed, time) {
+  color: var(--secondary);
+  font-size: 12px;
+}
+.thread-preview .tp-observed,
+.thread-preview .tp-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.thread-preview details {
+  border: 1px solid var(--control);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.thread-preview summary {
+  display: grid;
+  grid-template-columns: 15px auto 1fr;
+  align-items: center;
+  gap: 3px 6px;
+  padding: 10px;
+  border-radius: inherit;
+  cursor: pointer;
+  min-height: 42px;
+}
+.thread-preview summary::-webkit-details-marker {
+  display: none;
+}
+.thread-preview summary:hover {
+  background: var(--hover);
+}
+.thread-preview summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.thread-preview summary > svg {
+  color: var(--secondary);
+}
+.thread-preview summary time {
+  text-align: right;
+}
+.thread-preview time {
+  white-space: normal;
+}
+.thread-preview .tp-status {
+  font-weight: 580;
+}
+.thread-preview .tp-status svg {
+  color: var(--secondary);
+}
+.thread-preview [data-status='completed'] svg {
+  color: light-dark(#117650, #68d4a3);
+}
+.thread-preview [data-status='failed'] svg {
+  color: light-dark(#b4253b, #ff92a0);
+}
+.thread-preview [data-status='interrupted'] svg {
+  color: light-dark(#985409, #ffc078);
+}
+.thread-preview .tp-excerpt {
+  grid-column: 2 / -1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text);
+}
+.thread-preview details[open] summary {
+  border-radius: 10px 10px 0 0;
+  border-bottom: 1px solid var(--line);
+  background: var(--subtle);
+}
+.thread-preview details[open] summary > svg {
+  transform: rotate(90deg);
+}
+.thread-preview details[open] .tp-excerpt {
+  display: none;
+}
+.thread-preview .tp-body {
+  display: grid;
+  gap: 12px;
+  padding: 12px;
+}
+.thread-preview .tp-body strong {
+  display: block;
+  margin-bottom: 3px;
+  color: var(--secondary);
+  font-size: 12px;
+  font-weight: 590;
+}
+.thread-preview .tp-body p,
+.thread-preview code {
+  white-space: pre-wrap;
+  tab-size: 2;
+}
+.thread-preview ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.thread-preview code {
+  display: inline-block;
+  max-width: 100%;
+  border-radius: 4px;
+  padding: 2px 5px;
+  font-size: 12px;
+  background: var(--panel);
+  color: var(--text);
+}

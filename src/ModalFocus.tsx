@@ -3,6 +3,7 @@ import type { Panel, Project } from './types'
 
 const names: Record<string, string> = {
   tools: 'Project tools',
+  discover: 'Find Codex threads',
   incoming: 'Incoming context',
   shareNote: 'Share note with another project',
   sendResult: 'Assign result to another project',
@@ -29,6 +30,7 @@ export function panelLabel(panel: Panel, project: Project) {
     return worker ? 'Thread with ' + worker.name : 'Agent thread'
   }
   if (panel.kind === 'worker' && panel.replyFork) return 'Fork from this reply'
+  if (panel.kind === 'worker' && panel.importThread) return 'Import a thread'
   if (panel.kind === 'worker') return panel.id ? 'Edit agent' : 'Add agent'
   if (panel.kind === 'codeReview')
     return panel.tab === 'producer' ? 'Code destinations' : 'Code prerequisites'

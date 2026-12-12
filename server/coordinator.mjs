@@ -11,6 +11,7 @@ import { checkMessageReplay, manualMessage, recordPeer, reservePeerSteer } from 
 import { answerPeerQuestion } from './peer-question.mjs'
 import { saveFinding } from './context-tools.mjs'
 import { addWorker, bindThread, isolatedWorker, listThreads, syncThread } from './thread-lifecycle.mjs'
+import { previewThread } from './thread-discovery.mjs'
 import { QuestionTurns } from './question-turns.mjs'
 import { releaseStoppedQuestion } from './question-reservation.mjs'
 import { directSteer, recoverSteers, replaySteer } from './direct-steer.mjs'
@@ -173,6 +174,7 @@ export class Coordinator {
     this.readers.set('history', (p) => this.store.history(p))
     this.readers.set('attemptCommands', (p, a) => attemptCommands(this.store, p, a))
     this.readers.set('listThreads', (p) => listThreads(this, p))
+    this.readers.set('previewThread', (p, a) => previewThread(this, p, a))
     this.readers.set('reviewMissionSchedule', (p, a) => reviewMissionSchedule(p, a, this))
     this.readers.set('checkPreview', (p, a) => this.checks.preview(p, a))
     this.changed = changed

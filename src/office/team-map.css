@@ -212,3 +212,37 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.team-map-top .map-discover {
+  min-height: 30px;
+  color: var(--ink);
+}
+.team-map-top:has(.map-discover) .team-map-tabs {
+  margin-left: auto;
+}
+@container board (width < 735px) {
+  .team-map-top .map-discover span {
+    display: none;
+  }
+  .team-map-top .map-discover {
+    width: 30px;
+    padding: 0;
+  }
+}
+@container board (width < 590px) {
+  .team-map-top:has(.map-discover) h2 {
+    display: none;
+  }
+  .team-map-top:has(.map-discover) .team-map-tabs {
+    margin: 0 auto 0 0;
+  }
+}
+@container board (width < 451px) {
+  .team-map-top:has(.map-discover) .team-map-tabs button svg {
+    display: none;
+  }
+}
+@container board (width < 335px) {
+  .team-map-top:has(.map-discover) .team-map-tabs button {
+    padding-inline: 5px;
+  }
+}

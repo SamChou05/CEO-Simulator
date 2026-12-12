@@ -11,6 +11,7 @@ import { ShareNote } from './details/ShareNote'
 import { SendResult } from './details/SendResult'
 import { TaskPanel } from './details/TaskPanel'
 import { WorkerForm } from './details/WorkerForm'
+import { ThreadDiscovery } from './details/ThreadDiscovery'
 import { ComposeMessage, MessageDetail } from './details/Messages'
 import { IssueDetail } from './details/IssueDetail'
 import { Brief } from './details/Brief'
@@ -38,6 +39,8 @@ function Content() {
       return <TaskPanel />
     case 'worker':
       return <WorkerForm />
+    case 'discover':
+      return <ThreadDiscovery key={p.cwd} />
     case 'message':
       return m ? <MessageDetail m={m} /> : panel.id ? <Missing /> : <ComposeMessage />
     case 'issue':
@@ -141,6 +144,7 @@ export function Details(props: DetailProps) {
         panel.file,
         panel.contextDraft,
         panel.evidenceKind,
+        panel.importThread && JSON.stringify([panel.importThread.id, panel.importThread.cwd]),
         panel.replySource && JSON.stringify(panel.replySource),
         panel.github?.repo,
         panel.github?.kind,

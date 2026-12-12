@@ -8,6 +8,7 @@ import {
   GitCompare,
   GitPullRequest,
   Monitor,
+  MessagesSquare,
   Pin,
   SquareTerminal,
   Users,
@@ -55,12 +56,18 @@ export function ToolPanel(props: DetailProps & { jump: Jump; actFor: (project: s
       </div>
     )
   if (panel.kind === 'github')
-    return <panels.github {...props} onOpenTask={(id) => open({kind: 'task', id})} />
+    return <panels.github {...props} onOpenTask={(id) => open({ kind: 'task', id })} />
   const Component = panels[panel.kind]
   return <Component {...props} />
 }
 
 const catalog = [
+  {
+    id: 'discover',
+    name: 'Find Codex threads',
+    icon: MessagesSquare,
+    description: 'Preview history before importing',
+  },
   { id: 'missions', name: 'Missions', icon: Workflow, description: 'Plan work and follow dependencies' },
   { id: 'teams', name: 'Team templates', icon: Users, description: 'Save roles and assemble a team' },
   {

@@ -95,3 +95,83 @@ test(
     }
   },
 )
+
+test(
+  'a second app-server lists and previews recent turns without attaching, then imports only on request',
+  { timeout: 20000 },
+  async (t) => {
+    // One old turn falls outside the preview. Two recent turns exceed
+    // different excerpt limits, but import should still see all four in full.
+    const count = 4
+    const prompt = (n) => 'Review step ' + n + (n === 2 ? ' — ' + 'p'.repeat(700) : '')
+    const answer = (n) => 'Result ' + n + (n === 3 ? ' — ' + 'r'.repeat(1300) : '')
+    const { c, threadId, requests, root } = await isolated(t, (_, n) => answer(n))
+    const turns = []
+    c.on('event', ({ method, params }) => {
+      if (method === 'turn/completed') turns.push(params.turn.id)
+    })
+    for (let n = 1; n <= count; n++) {
+      await c.rpc('turn/start', { threadId, input: input(prompt(n)) })
+      await until(() => turns.length === n, 'source turn ' + n)
+    }
+
+    const other = new Codex()
+    try {
+      await other.connect()
+      const { relay, p, act } = workspace(t, other, root)
+      const rpc = t.mock.method(other, 'rpc')
+      const before = structuredClone(p)
+      const available = () => act('listThreads').then((rows) => rows.map((row) => row.id))
+      assert.deepEqual(await available(), [threadId])
+      const preview = await act('previewThread', { threadId })
+      assert.equal(preview.id, threadId)
+      assert.ok(Number.isSafeInteger(preview.observedAt) && preview.observedAt > 0)
+      assert.equal(preview.truncated, true)
+      assert.equal(preview.turns.length, 3)
+      for (const [i, row] of preview.turns.entries()) {
+        const n = count - i
+        assert.equal(row.id, turns[n - 1])
+        assert.equal(row.status, 'completed')
+        assert.equal(row.prompt, prompt(n).slice(0, 600))
+        assert.equal(row.reply, answer(n).slice(0, 1200))
+        assert.deepEqual(row.files, [])
+        assert.equal(row.truncated, n === 2 || n === 3)
+      }
+      const reads = rpc.mock.calls.map((call) => call.arguments)
+      assert.deepEqual(
+        reads.filter(([name]) => name === 'thread/turns/list').map(([, args]) => args.limit),
+        [3],
+      )
+      assert.ok(reads.every(([name, args]) => name !== 'thread/read' || args.includeTurns === false))
+      assert.deepEqual(p, before)
+      assert.deepEqual(await available(), [threadId])
+      assert.equal(relay.loaded.has(threadId), false)
+      assert.equal(requests.length, count)
+      assert.deepEqual((await other.rpc('thread/loaded/list', {})).data, [])
+      assert.ok((await c.rpc('thread/loaded/list', {})).data.includes(threadId))
+
+      const worker = await act('worker', { name: 'Ada', role: 'Developer', importId: threadId })
+      assert.deepEqual(
+        p.workers.map((w) => w.id),
+        [worker],
+      )
+      assert.equal(p.workers[0].codex, threadId)
+      assert.equal(p.workers[0].imported, true)
+      assert.deepEqual(
+        p.workers[0].chat.map((row) => row.text),
+        turns.flatMap((_, i) => [prompt(i + 1), answer(i + 1)]),
+      )
+      assert.deepEqual(await available(), [])
+      await assert.rejects(act('previewThread', { threadId }), /preview/i)
+      assert.equal(requests.length, count)
+      const allowed = ['thread/list', 'thread/read', 'thread/turns/list', 'thread/loaded/list']
+      for (const { arguments: args } of rpc.mock.calls) assert.ok(allowed.includes(args[0]), args[0])
+    } finally {
+      if (other.proc) {
+        const exit = once(other.proc, 'exit')
+        other.close()
+        await exit
+      }
+    }
+  },
+)

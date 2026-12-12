@@ -1,5 +1,5 @@
 import { useState, type KeyboardEvent } from 'react'
-import { ArrowUp, Copy, ListChecks, Plus } from 'lucide-react'
+import { ArrowUp, Copy, ListChecks, MessagesSquare, Plus } from 'lucide-react'
 import { matchesDefaults, projectDefaults } from '../server/project-defaults.mjs'
 import type { Action, Project } from './types'
 import type { useFirstAssignment } from './useFirstAssignment'
@@ -12,9 +12,10 @@ type Props = {
   state: ReturnType<typeof useFirstAssignment>
   queue?: string
   add: () => void
+  discover?: () => void
 }
 
-export function FirstAssignment({ p, act, state, queue, add }: Props) {
+export function FirstAssignment({ p, act, state, queue, add, discover }: Props) {
   const { eligible, draft, update, submit, input } = state
   const [copied, setCopied] = useState(false)
   const [showCriteria, setShowCriteria] = useState(false)
@@ -202,7 +203,14 @@ export function FirstAssignment({ p, act, state, queue, add }: Props) {
           <Plus size={15} />
           Add agent
         </button>
-        <span>Customize or resume a thread</span>
+        {discover && !p.demo ? (
+          <button type="button" className="btn" onClick={discover} disabled={busy}>
+            <MessagesSquare size={15} />
+            Find Codex threads
+          </button>
+        ) : (
+          <span>Customize or resume a thread</span>
+        )}
       </div>
     </form>
   )
