@@ -1627,8 +1627,15 @@ export class Coordinator {
       case 'recheck': {
         const result = writeQueue(this, p, a, (draft) => {
           const t = task(draft, a.task)
-          if (t.moveCommit) requireAssignmentVersion(t, a)
-          else checkAssignmentVersion(t, a)
+          if (t.moveCommit) {
+            requireAssignmentVersion(t, a)
+            // Rechecking can immediately dispatch the reviewed transfer. A
+            // different tab may have changed this agent without editing the task.
+            check(
+              a.expectedOwner && !moveIssue(this, p, t.worker, a.expectedOwner),
+              'The receiving agent changed or is unavailable. Review the agent before rechecking code.',
+            )
+          } else checkAssignmentVersion(t, a)
           check(
             (t.moveCommit ? !checkPending(t) : t.codeDeps?.length) && t.status === 'waiting',
             'Choose an assignment waiting for code.',

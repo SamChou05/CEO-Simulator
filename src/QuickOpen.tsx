@@ -331,7 +331,7 @@ function search(
           group: 'Messages',
           title: hit?.label === '' && hit.preview ? hit.preview : preview(m.text, terms[0]),
           detail: [
-            deliveryLabel(m),
+            deliveryLabel(m, links.hold),
             project,
             label(p, m.from) + ' → ' + label(p, m.to),
             messageCaption(m, links),

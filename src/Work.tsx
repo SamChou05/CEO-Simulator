@@ -322,10 +322,11 @@ function MessageItem({
   go,
   mission,
   caption,
+  hold,
   preview,
 }: ReturnType<typeof messageRows>[number] & { go: Go }) {
   const state = deliveryState(m)
-  const Icon = receiptIcons[state]
+  const Icon = hold ? Clock3 : receiptIcons[state]
   return (
     <button className="record" onClick={() => go({ kind: 'message', id: m.id }, p)}>
       <Face p={p} id={m.from} size={34} />
@@ -354,7 +355,7 @@ function MessageItem({
         }
       >
         <Icon size={15} />
-        {deliveryLabel(m)}
+        {deliveryLabel(m, hold)}
       </div>
       <time>{elapsed(m.at)}</time>
     </button>

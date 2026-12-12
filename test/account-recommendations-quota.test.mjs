@@ -130,3 +130,48 @@ test('additional exhaustion blocks even without a main reading and a reset never
   assert.equal(expired.skip, true)
   assert.match(expired.text, /expired/)
 })
+
+test('role ordering promotes only eligible approved IDs and preserves fallback order across quota changes', async () => {
+  const main = { ...candidate('default'), name: 'Default' }
+  const second = candidate('second')
+  const third = candidate('third')
+  const accounts = [main, second, third]
+  const order = Object.freeze(accounts.map(({ id, name }) => ({ id, name })))
+  const rolePreferences = { lead: second.id, worker: third.id }
+  const p = { effortPolicy: 'medium', accountRecommendations: { order, rolePreferences } }
+  const snapshot = { ...main, accounts }
+  const compare = (choices = accounts, now = Date.now()) =>
+    accountAdvice(p, worker, { ...snapshot, accounts: choices }, now)
+  const ids = ({ checks }) => checks.map((c) => c.id)
+  assert.deepEqual(ids(compare()), ['third', 'default', 'second'])
+  assert.deepEqual(ids(accountAdvice(p, { ...worker, lead: true }, snapshot, Date.now())), [
+    'second',
+    'default',
+    'third',
+  ])
+  assert.deepEqual(
+    ids(accountAdvice({ ...p, accountRecommendations: { order } }, worker, snapshot, Date.now())),
+    ['default', 'second', 'third'],
+  )
+  for (const choices of [
+    [main, second],
+    [main, second, third, third],
+    [main, second, { ...third, models: [] }],
+    [main, second, { ...third, models: [{ id: 'A', efforts: ['xhigh'] }] }],
+    [main, second, { ...third, models: [{ id: 'B', efforts: ['medium'] }] }],
+  ]) {
+    const advice = compare(choices)
+    assert.deepEqual(ids(advice), ['default', 'second', 'third'])
+    assert.equal(advice.first.id, 'default')
+    assert.ok(!advice.preferred.match)
+  }
+  await read(third, { codex: bucket(100) })
+  assert.equal(compare().first.id, 'default')
+  await read(third, { codex: bucket(5) })
+  assert.equal(compare().first.id, 'third')
+  assert.equal(compare(accounts, Date.now() + 300001).first.id, 'default')
+  assert.deepEqual(
+    order.map((row) => row.id),
+    ['default', 'second', 'third'],
+  )
+})

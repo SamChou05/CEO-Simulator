@@ -46,13 +46,12 @@ export type CorrespondenceRow = {
   source: string
 }
 
-export function correspondence(p: Project, task: Task) {
+export function correspondence(p: Project, task: Task, lookup = messageLinks(p)) {
   const groups: CorrespondenceRow[][] = []
   if (!p.messages.length || !task.id?.trim()) return groups
   const [match, duplicate] = p.tasks.filter((t) => t.id === task.id)
   if (match !== task || duplicate) return groups
   const runs = taskRuns(p, task)
-  const lookup = messageLinks(p)
   const { agents, name } = participants(p.workers)
   const references = new Set(p.messages.map((m) => m.replyTo))
   const seen = new Set<string>()
@@ -99,7 +98,7 @@ export function correspondence(p: Project, task: Task) {
         const status =
           message.kind === 'question' && deliveryState(message) === 'acted'
             ? 'Answered'
-            : deliveryLabel(message)
+            : deliveryLabel(message, message === links.reply ? links.replyHold : links.hold)
         return {
           message,
           from: message.createdByUser && message.from ? 'You for ' + from : from,

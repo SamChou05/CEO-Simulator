@@ -408,13 +408,21 @@ export function TaskPanel() {
             {t.status === 'waiting' && (!!t.codeDeps?.length || !!t.moveCommit) && (
               <>
                 <p>Once the required commits are in this checkout, recheck to start eligible work.</p>
+                {t.moveCommit && !owner?.missionVersion && (
+                  <p role="status">Refresh the receiving agent before rechecking code.</p>
+                )}
                 <button
                   className="rd-btn rd-mini"
-                  disabled={busy || checking || !!turn?.checking}
+                  disabled={
+                    busy || checking || !!turn?.checking || (!!t.moveCommit && !owner?.missionVersion)
+                  }
                   onClick={() =>
                     run('recheck', {
                       task: t.id,
-                      ...(t.moveCommit && { expectedAssignmentVersion: t.assignmentVersion }),
+                      ...(t.moveCommit && {
+                        expectedAssignmentVersion: t.assignmentVersion,
+                        expectedOwner: owner?.missionVersion,
+                      }),
                     })
                   }
                 >

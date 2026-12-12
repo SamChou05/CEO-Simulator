@@ -341,7 +341,10 @@ test('read-only checkout comparison during reassignment', async (t) => {
     assert.equal(await button('Reassign').count(), 0)
     await button('Recheck code').click()
     assert.deepEqual(await calls(), [
-      { type: 'recheck', data: { task: task.id, expectedAssignmentVersion: 'v2' } },
+      {
+        type: 'recheck',
+        data: { task: task.id, expectedAssignmentVersion: 'v2', expectedOwner: to.missionVersion },
+      },
     ])
     await button('Edit').click()
     const remove = page.getByRole('checkbox', { name: 'Remove commit requirement' })

@@ -1,3 +1,4 @@
+import { inspectCheckout } from './checks/checkout.mjs'
 import { requiredCheckout } from './move-checkout-git.mjs'
 import { dispatchBranches, git, inspect } from './git.mjs'
 import { addFootprint, changedPaths, checkoutIssue } from './handoff-files.mjs'
@@ -7,6 +8,13 @@ import { addFootprint, changedPaths, checkoutIssue } from './handoff-files.mjs'
 export async function observe(cwd) {
   try {
     const { branch, head, rows } = await inspect(cwd, { evidence: true })
+    // Status displays a short SHA for both detached HEAD and a literal
+    // "(detached)" branch. Only a matching, bound local ref resolves it.
+    if (head && branch === head.slice(0, 8)) {
+      const bound = await inspectCheckout(cwd, cwd).catch(() => undefined)
+      if (bound?.branch === '(detached)' && bound.revision === head)
+        return { branch: bound.branch, revision: head, dirty: rows.size > 0 || bound.dirty }
+    }
     return { branch, revision: head, dirty: rows.size > 0 }
   } catch (err) {
     return { error: err.message }

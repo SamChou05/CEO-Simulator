@@ -1,10 +1,5 @@
 import { Activity, useLayoutEffect, useRef, useState } from 'react'
-import {
-  questionSource,
-  sameQuestionSource,
-  type QuestionSource,
-  unsentQuestion,
-} from '../../server/message-source.mjs'
+import { questionSource, sameQuestionSource, type QuestionSource } from '../../server/message-source.mjs'
 import { useIntentKey } from '../useIntentKey'
 import {
   ArrowRight,
@@ -28,17 +23,10 @@ import { DeferredReceipt, DeliveryTiming } from '../DeferredDelivery'
 import { label as name, status } from '../model'
 import type { Message, Project } from '../types'
 import type { UsageSnapshot } from '../usage/Usage'
-import { holdsQuestion } from './StopReview'
 import { DeliveryReviews, RecipientQueue, ReplyReceipt } from './ReplyReceipt'
 import { HandoffAssignment } from './HandoffAssignment'
 import { Withdrawal } from './Withdrawal'
-import {
-  deliveryLabel,
-  deliveryState,
-  effortHoldsDelivery,
-  priorReceipt,
-  unansweredMissionQuestion,
-} from '../messageDelivery'
+import { deliveryLabel, deliveryState, priorReceipt, unansweredMissionQuestion } from '../messageDelivery'
 import { messageLinks } from '../messageExchange'
 import { Context, usePanel } from './context'
 import { submit, value, Rich, Head, Footer, Block } from './Panel'
@@ -323,17 +311,14 @@ export function MessageDetail({ m }: { m: Message }) {
   const { origin, request } = links
   const original = m.replyTo && links.question
   const result = m.result || (question && links.reply?.text)
-  const sender = p.workers.find((w) => w.id === m.from)?.run
-  const stopping = unsentQuestion(p, m) && sender?.task === m.task && !!sender?.stop
-  const effortHold = p.issues.some((issue) => effortHoldsDelivery(issue, m))
-  const held = effortHold || (question && (stopping || p.issues.some((issue) => holdsQuestion(p, issue, m))))
+  const held = links.hold
   const delivery = deliveryState(m)
   const unanswered = unansweredMissionQuestion(m)
   const queued = delivery === 'queued'
   const withdrawn = delivery === 'withdrawn'
   const prior = priorReceipt(m)
   const names = prior
-    ? ['Sent', 'Prior receipt', deliveryLabel(m)]
+    ? ['Sent', 'Prior receipt', deliveryLabel(m, held)]
     : [held ? 'On hold' : queued ? 'Queued' : 'Sent', 'Received', 'Acted on']
   const times = [m.at, m.state === 'sent' ? prior : m.receivedAt, m.state === 'acted' ? m.actedAt : undefined]
   const current = ['sent', 'received', 'acted'].indexOf(m.state)
@@ -420,9 +405,11 @@ export function MessageDetail({ m }: { m: Message }) {
         )}
         {held && (
           <p className="rd-muted" role="status">
-            {effortHold
+            {held === 'effort'
               ? 'Delivery is waiting for compatible reasoning settings.'
-              : 'Delivery is on hold while the sender’s stop is under review.'}
+              : held === 'exchange'
+                ? 'Delivery is on hold while the exchange is under review.'
+                : 'Delivery is on hold while the sender’s stop is under review.'}
           </p>
         )}
         {!held && m !== links.question && links.paused && <RecipientQueue worker={links.paused} />}
@@ -474,7 +461,7 @@ export function MessageDetail({ m }: { m: Message }) {
         )}
         {question && links.reply && (
           <Context.Provider value={display}>
-            <ReplyReceipt reply={links.reply} paused={links.paused} />
+            <ReplyReceipt hold={links.replyHold} reply={links.reply} paused={links.paused} />
           </Context.Provider>
         )}
         {original && request && request !== origin && (

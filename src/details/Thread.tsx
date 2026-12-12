@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   Activity,
   Archive,
@@ -43,7 +43,7 @@ import { useIncomingLink } from './IncomingContext'
 import { workerAccount } from './AccountSelect'
 import { Checkout, EffortHold, policyEffort } from './AgentRows'
 import { LeadChatHint } from './LeadPolicy'
-import { deliveryLabel } from '../messageDelivery'
+import { deliveryLabel, deliveryHolds } from '../messageDelivery'
 import { turnActivity } from '../office/TurnActivity'
 import './thread-activity.css'
 import { markRepliesRead } from '../office/unread'
@@ -242,6 +242,7 @@ export function Thread({ w }: { w: Worker }) {
     })
   })
   const retryLabel = retry === 'steer' ? 'steering message' : position ? 'queued task' : 'assignment'
+  const hold = useMemo(() => deliveryHolds(p), [p])
   const inbox = p.messages.filter((m) => m.to === w.id || m.from === w.id)
   const byMessage = new Map(inbox.map((m) => [m.id, m]))
   const { proposals, isPlanning, chatIds, replies } = replyIndex(p, w, tasks)
@@ -694,6 +695,7 @@ export function Thread({ w }: { w: Worker }) {
                     <Send size={13} />
                     <span>
                       {kinds[m.kind]} to {name(p, m.to)}
+                      {hold(m) && ' · On hold'}
                     </span>
                     <span className="rd-ellipsis rd-fill" data-find-text>
                       {m.text}
@@ -721,7 +723,7 @@ export function Thread({ w }: { w: Worker }) {
                         {m.text}
                       </span>
                       <span className="rd-muted">
-                        {kinds[m.kind]} · {deliveryLabel(m)}
+                        {kinds[m.kind]} · {deliveryLabel(m, hold(m))}
                         {m.createdByUser ? ' · Sent by you' : ''}
                       </span>
                     </span>
@@ -921,7 +923,7 @@ export function Thread({ w }: { w: Worker }) {
                   </span>
                   <span className="rd-copy">{m.text}</span>
                   <span className="rd-muted">
-                    {kinds[m.kind]} · {deliveryLabel(m)} · {date(m.at)}
+                    {kinds[m.kind]} · {deliveryLabel(m, hold(m))} · {date(m.at)}
                   </span>
                 </div>
                 <ChevronRight size={14} />

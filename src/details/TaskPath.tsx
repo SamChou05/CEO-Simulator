@@ -3,12 +3,10 @@ import { ChevronDown, ChevronRight, CircleAlert, CircleHelp, GitFork } from 'luc
 import { gateAction } from '../attention/workGate.mjs'
 import { workerWait } from '../attention/workerWait'
 import { pausedRecipient } from '../attention/pausedRecipient.mjs'
-import { deliveryLabel } from '../messageDelivery'
+import { deliveryLabel, deliveryHolds } from '../messageDelivery'
 import { live, statuses } from '../model'
 import type { Task, Worker } from '../types'
 import { usePanel } from './context'
-import { holdsQuestion } from './StopReview'
-import { unsentQuestion } from '../../server/message-source.mjs'
 import { active, TaskRow } from './TaskRows'
 import { taskPath } from './dependencyPath'
 import './taskPath.css'
@@ -26,10 +24,13 @@ export function TaskPath({ task, highlighted }: { task: Task; highlighted?: stri
       (!path || path.tasks.has(t.id)) &&
       (!showing || !live(t)),
   )
+  const hold = useMemo(() => deliveryHolds(p), [p])
   const peers = path?.questions.filter((m) => m.task === task.id) ?? []
   return (
     <>
-      {path && <Path task={task} path={path} expanded={expanded} toggle={() => setExpanded(!expanded)} />}
+      {path && (
+        <Path hold={hold} task={task} path={path} expanded={expanded} toggle={() => setExpanded(!expanded)} />
+      )}
       {!!deps.length && (
         <div className="rd-stack rd-tight">
           <span className="rd-name">Prerequisites</span>
@@ -44,27 +45,34 @@ export function TaskPath({ task, highlighted }: { task: Task; highlighted?: stri
         </div>
       )}
       {!showing &&
-        peers.map((m) => (
-          <button className="rd-row" key={m.id} onClick={() => open({ kind: 'message', id: m.id })}>
-            <CircleHelp size={15} />
-            <span className="rd-fill">
-              {p.issues.some((i) => holdsQuestion(p, i, m)) ? 'Question on hold for' : 'Waiting for'}{' '}
-              {path?.workers.get(m.to)?.name || 'Unavailable agent'}
-            </span>
-            <ChevronRight size={14} />
-          </button>
-        ))}
+        peers.map((m) => {
+          const held = hold(m)
+          return (
+            <button className="rd-row" key={m.id} onClick={() => open({ kind: 'message', id: m.id })}>
+              <CircleHelp size={15} />
+              <span className="rd-fill">
+                <span>
+                  {held === 'stop' ? 'Question on hold for' : 'Waiting for'}{' '}
+                  {path?.workers.get(m.to)?.name || 'Unavailable agent'}
+                </span>
+                {held && held !== 'stop' && ' · On hold'}
+              </span>
+              <ChevronRight size={14} />
+            </button>
+          )
+        })}
     </>
   )
 }
 
 type PathProps = {
+  hold: ReturnType<typeof deliveryHolds>
   task: Task
   path: NonNullable<ReturnType<typeof taskPath>>
   expanded: boolean
   toggle: () => void
 }
-function Path({ task, path, expanded, toggle }: PathProps) {
+function Path({ hold, task, path, expanded, toggle }: PathProps) {
   const { open } = usePanel()
   const id = useId()
   const { p, workers, tasks, upstream, downstream, questions, requests, repairs, cyclic } = path
@@ -174,17 +182,13 @@ function Path({ task, path, expanded, toggle }: PathProps) {
             {!!questions.length && <h4>Unanswered questions</h4>}
             {questions.map((m) => {
               const recipient = pausedRecipient(p, m)
-              const sender = m.from ? workers.get(m.from)?.run : undefined
-              const held =
-                (sender?.stop && sender.task === m.task && unsentQuestion(p, m)) ||
-                p.issues.some((i) => holdsQuestion(p, i, m))
               return (
                 <div key={m.id}>
                   <button type="button" onClick={() => open({ kind: 'message', id: m.id })}>
                     <CircleHelp size={14} />
                     <span className="rd-fill">
                       <strong>
-                        {owner(m.from)} → {owner(m.to)} · {held ? 'On hold' : deliveryLabel(m)}
+                        {owner(m.from)} → {owner(m.to)} · {deliveryLabel(m, hold(m))}
                       </strong>
                       <span title={m.text} className="rd-path-quote">
                         {m.text}

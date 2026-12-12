@@ -1,32 +1,16 @@
 import { useId, useMemo, useState } from 'react'
 import { ChevronRight, CornerDownRight, MessagesSquare } from 'lucide-react'
-import type { Message, Project, Task } from '../types'
-import { unsentQuestion } from '../../server/message-source.mjs'
+import type { Task } from '../types'
 import { usePanel } from './context'
 import { correspondence, isOpen, type CorrespondenceRow } from './correspondence'
 import { date, kinds } from './format'
-import { holdsQuestion } from './StopReview'
-import { effortHoldsDelivery } from '../messageDelivery'
 import './correspondence.css'
 
-function onHold(p: Project, m: Message) {
-  if (m.state !== 'sent' || m.failed || m.dismissed) return false
-  if (unsentQuestion(p, m)) {
-    const [sender, duplicate] = p.workers.filter((w) => w.id === m.from)
-    if (!duplicate && sender?.run?.stop && sender.run.task === m.task) return true
-    if (p.issues.some((issue) => holdsQuestion(p, issue, m))) return true
-  }
-  return p.issues.some(
-    (i) => effortHoldsDelivery(i, m) || (!i.closed && i.kind === 'exchange' && i.deliveries?.includes(m.id)),
-  )
-}
-
 function MessageRow({ row, reply, direct }: { row: CorrespondenceRow; reply: boolean; direct?: boolean }) {
-  const { p, open } = usePanel()
+  const { open } = usePanel()
   const description = useId()
-  const { message: m, from, to, source } = row
+  const { message: m, from, to, source, receipt } = row
   const kind = reply ? (m.kind === 'handoff' ? 'Handoff reply' : 'Reply') : kinds[m.kind] || 'Message'
-  const receipt = onHold(p, m) ? 'On hold' : row.receipt
   return (
     <button
       type="button"

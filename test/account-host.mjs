@@ -1,9 +1,10 @@
 // Restart the shipping server with real CLI processes and a loopback model.
 // Keep this after the UI build so the browser exercises the release assets.
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { appendFileSync, copyFileSync, mkdirSync } from 'node:fs'
+import { appendFileSync, copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import test from 'node:test'
 import { setTimeout as wait } from 'node:timers/promises'
@@ -181,124 +182,211 @@ test(
 test(
   'an interrupted assignment changes accounts once, keeping the previous conversation private',
   { timeout: 35000 },
-  async (t) => {
-    // Hold the first response until its client has shut down. The next
-    // connection receives a new attempt of the same assignment after restart.
-    const pending = Promise.withResolvers()
-    const release = () => pending.resolve('Late answer')
-    t.after(release)
-    const { relay, cwd, accountId, boot, act, current, requests } = await fixture(t, (_, index) =>
-      index === 1 ? pending.promise : 'Accepted on second profile',
-    )
-    const reader = await act('worker', {
-      name: 'Reviewer',
-      role: 'QA',
-      instructions: 'Private source instruction',
-    })
-    const writer = await act('worker', { name: 'Writer', role: 'Docs', accountId })
-    const assignment = await act('task', {
-      worker: reader,
-      title: 'Check interface',
-      context: 'Shared acceptance criterion',
-    })
-    const live = await poll(async () => {
-      const p = await current()
-      if (requests.length && p.workers[0].run?.turn) return p
-    })
-    assert.match(JSON.stringify(requests[0].input), /Private source instruction/)
-    await relay.stop()
-    release()
-    const { url } = await boot('Studio')
-    const after = await current()
-    const [task] = after.tasks
-    assert.equal(task.status, 'interrupted')
-    const dest = after.workers.find((w) => w.id === writer)
-    assert.ok(dest.missionVersion)
-    const moveNote = {
-      attempt: task.attempts.at(-1).id,
-      completed: 'Reviewed the public API.',
-      remaining: 'Check keyboard navigation.',
-      caution: 'Inspect the existing diff before editing.',
-    }
-    const browser = await chromium.launch()
-    t.after(() => browser.close())
-    const page = await browser.newPage({ viewport: { width: 1300, height: 812 } })
-    const errors = []
-    page.on('pageerror', (e) => errors.push(e.message))
-    page.setDefaultTimeout(5000)
-    await page.goto(url)
-    const button = (name) => page.getByRole('button', { name, exact: true })
-    await button('Office').waitFor()
-    if (!(await page.getByRole('heading', { name: basename(cwd) }).count())) {
-      await page.locator('aside').getByText(basename(cwd), { exact: true }).first().click()
-    }
-    await button('Tasks').click()
+  (t) => continueOnStudio(t, false),
+)
+test(
+  'a reviewed revision and a missing commit survive a restart before an isolated account starts',
+  { timeout: 35000 },
+  (t) => continueOnStudio(t, true),
+)
+
+async function continueOnStudio(t, isolated) {
+  // Hold the first response until its client has shut down. The next
+  // connection receives a new attempt of the same assignment after restart.
+  const pending = Promise.withResolvers()
+  const release = () => pending.resolve('Late answer')
+  t.after(release)
+  const { relay, cwd, accountId, boot, act, current, requests } = await fixture(t, (_, index) =>
+    index === 1 ? pending.promise : 'Accepted on second profile',
+  )
+  const git = (dir, ...args) =>
+    execFileSync(
+      'git',
+      [
+        '-c',
+        'core.hooksPath=/dev/null',
+        '-c',
+        'user.name=Fixture',
+        '-c',
+        'user.email=relay@example.invalid',
+        ...args,
+      ],
+      {
+        cwd: dir,
+        encoding: 'utf8',
+        env: { PATH: process.env.PATH, HOME: relay.home, GIT_CONFIG_NOSYSTEM: '1' },
+      },
+    ).trim()
+  const commit = (text) => {
+    writeFileSync(join(cwd, 'feature.txt'), text)
+    git(cwd, 'add', 'feature.txt')
+    git(cwd, 'commit', '-qm', text)
+    return git(cwd, 'rev-parse', 'HEAD')
+  }
+  const base = isolated && commit('initial state')
+  const reader = await act('worker', {
+    name: 'Reviewer',
+    role: 'QA',
+    instructions: 'Private source instruction',
+  })
+  const writer = await act('worker', { name: 'Writer', role: 'Docs', isolated, accountId })
+  const assignment = await act('task', {
+    worker: reader,
+    title: 'Check interface',
+    context: 'Shared acceptance criterion',
+  })
+  const live = await poll(async () => {
+    const p = await current()
+    if (requests.length && p.workers[0].run?.turn) return p
+  })
+  assert.match(JSON.stringify(requests[0].input), /Private source instruction/)
+  const revision = isolated && commit('feature')
+  await relay.stop()
+  release()
+  const { url } = await boot('Studio')
+  const after = await current()
+  const [task] = after.tasks
+  assert.equal(task.status, 'interrupted')
+  const dest = after.workers.find((w) => w.id === writer)
+  assert.ok(dest.missionVersion)
+  if (isolated) {
+    assert.ok(dest.cwd && dest.cwd.startsWith(relay.home))
+    assert.equal(git(dest.cwd, 'rev-parse', 'HEAD'), base)
+  }
+  const moveNote = {
+    attempt: task.attempts.at(-1).id,
+    completed: 'Reviewed the public API.',
+    remaining: 'Check keyboard navigation.',
+    caution: 'Inspect the existing diff before editing.',
+  }
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const page = await browser.newPage({ viewport: { width: 1300, height: 812 } })
+  const errors = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  page.setDefaultTimeout(5000)
+  await page.goto(url)
+  const button = (name) => page.getByRole('button', { name, exact: true })
+  await button('Office').waitFor()
+  if (!(await page.getByRole('heading', { name: basename(cwd) }).count())) {
+    await page.locator('aside').getByText(basename(cwd), { exact: true }).first().click()
+  }
+  await button('Tasks').click()
+  await page.locator('.task-item').getByText(task.title, { exact: true }).click()
+  await button('Reassign').click()
+  await page.getByRole('combobox', { name: 'Reassign to' }).selectOption(writer)
+  await page.getByText('Add continuation note', { exact: true }).click()
+  await page.getByRole('textbox', { name: 'Completed work' }).fill(moveNote.completed)
+  await page.getByRole('textbox', { name: 'Remaining work' }).fill(moveNote.remaining)
+  await page.getByRole('textbox', { name: 'Cautions' }).fill(moveNote.caution)
+  if (isolated) {
+    await button('Compare checkouts').click()
+    await page.getByRole('checkbox', { name: /Require current source commit/ }).check()
+    await page.getByText('Attach prior checks or revisions', { exact: true }).click()
+    await page.getByRole('checkbox', { name: /Attempt 1 start/ }).check()
+  }
+  const [request] = await Promise.all([
+    page.waitForRequest(
+      (req) =>
+        req.url().endsWith('/api/action') &&
+        req.method() === 'POST' &&
+        req.postDataJSON().type === 'reassign',
+    ),
+    button('Reassign task').click(),
+  ])
+  const move = request.postDataJSON()
+  const { key, ...fields } = move
+  assert.ok(typeof key === 'string' && key.trim())
+  if (isolated) {
+    const { moveCommit } = fields
+    assert.equal(moveCommit.revision, revision)
+    assert.equal(moveCommit.attempt, moveNote.attempt)
+    const [ev] = fields.moveNote.evidence
+    assert.equal(ev.kind, 'before')
+    assert.equal(ev.id, moveNote.attempt)
+    assert.ok(ev.summary.includes(base))
+    moveNote.evidence = [ev]
+  }
+  assert.deepEqual(fields, {
+    ...(isolated && { moveCommit: fields.moveCommit }),
+    type: 'reassign',
+    project: after.id,
+    moveNote,
+    id: assignment,
+    worker: writer,
+    expectedWorker: reader,
+    expectedStatus: 'interrupted',
+    expectedTurnId: null,
+    expectedAssignmentVersion: task.assignmentVersion,
+    expectedOwner: dest.missionVersion,
+  })
+  assert.equal((await request.response())?.status(), 200)
+  // Replay the browser request unchanged, including its idempotency key.
+  await act('reassign', move)
+  if (isolated) {
     await page.locator('.task-item').getByText(task.title, { exact: true }).click()
-    await button('Reassign').click()
-    await page.getByRole('combobox', { name: 'Reassign to' }).selectOption(writer)
-    await page.getByText('Add continuation note', { exact: true }).click()
-    await page.getByRole('textbox', { name: 'Completed work' }).fill(moveNote.completed)
-    await page.getByRole('textbox', { name: 'Remaining work' }).fill(moveNote.remaining)
-    await page.getByRole('textbox', { name: 'Cautions' }).fill(moveNote.caution)
-    const [request] = await Promise.all([
-      page.waitForRequest(
-        (req) =>
-          req.url().endsWith('/api/action') &&
-          req.method() === 'POST' &&
-          req.postDataJSON().type === 'reassign',
-      ),
-      button('Reassign task').click(),
-    ])
-    const move = request.postDataJSON()
-    const { key, ...fields } = move
-    assert.ok(typeof key === 'string' && key.trim())
-    assert.deepEqual(fields, {
-      type: 'reassign',
-      project: after.id,
-      moveNote,
-      id: assignment,
-      worker: writer,
-      expectedWorker: reader,
-      expectedStatus: 'interrupted',
-      expectedTurnId: null,
-      expectedAssignmentVersion: task.assignmentVersion,
-      expectedOwner: dest.missionVersion,
+    await button('Recheck code').click()
+    const held = await poll(async () => {
+      const p = await current()
+      if (p.tasks[0].waitReason?.includes('needs commit') && !p.workers[1].run) return p.tasks[0]
     })
-    assert.equal((await request.response())?.status(), 200)
-    // Replay the browser request unchanged, including its idempotency key.
-    await act('reassign', move)
-    await poll(async () => (await current()).tasks[0].status === 'completed')
-    assert.deepEqual(errors, [])
+    assert.equal(held.moveCommit.revision, revision)
+    assert.equal(requests.length, 1)
+    assert.equal(git(dest.cwd, 'rev-parse', 'HEAD'), base)
     await page.close()
-    const notes = JSON.stringify(requests[1].input)
-    const prompt = requests[1].input.filter((item) => item.role === 'user').at(-1)
-    assert.equal(prompt.content[0].text, withMoveNote(task.title, moveNote))
-    assert.equal(notes.split(moveNote.completed).length, 2)
-    assert.match(notes, /Another worker’s previous attempt was interrupted\./)
-    assert.match(notes, /Shared acceptance criterion/)
-    assert.doesNotMatch(notes, /Private source instruction|Late answer/)
     await relay.stop()
     await boot('Studio')
-    const saved = await current()
-    assert.equal(requests.length, 2)
-    assert.equal(saved.tasks.length, 1)
-    const [end] = saved.tasks
-    assert.equal(end.id, assignment)
-    assert.equal(end.worker, writer)
-    assert.equal(end.moveNote, undefined)
-    assert.deepEqual(end.attempts[1].moveNote, { ...moveNote, worker: writer })
-    assert.deepEqual(
-      end.attempts.map((a) => [a.worker, a.status]),
-      [
-        [reader, 'interrupted'],
-        [writer, 'completed'],
-      ],
-    )
-    assert.equal(saved.workers[0].codex, live.workers[0].codex)
-    assert.ok(saved.workers[1].codex)
-    assert.notEqual(saved.workers[1].codex, live.workers[0].codex)
-  },
-)
+    await act('reassign', move)
+    assert.equal(requests.length, 1)
+    const resumed = await current()
+    assert.equal(resumed.tasks[0].status, 'waiting')
+    git(dest.cwd, 'merge', '--ff-only', revision)
+    const rq = {
+      key: randomUUID(),
+      task: assignment,
+      expectedAssignmentVersion: resumed.tasks[0].assignmentVersion,
+      expectedOwner: resumed.workers.find((w) => w.id === writer).missionVersion,
+    }
+    await Promise.all([act('recheck', rq), act('recheck', rq)])
+    // Only the public summary is retained. The validation record is never sent to Codex.
+    const [{ kind, id, summary }] = moveNote.evidence
+    moveNote.evidence = [{ kind, id, summary }]
+  } else await page.close()
+  await poll(async () => (await current()).tasks[0].status === 'completed')
+  assert.deepEqual(errors, [])
+  const notes = JSON.stringify(requests[1].input)
+  const prompt = requests[1].input.filter((item) => item.role === 'user').at(-1)
+  assert.equal(prompt.content[0].text, withMoveNote(task.title, moveNote))
+  assert.equal(notes.split(moveNote.completed).length, 2)
+  assert.match(notes, /Another worker’s previous attempt was interrupted\./)
+  assert.match(notes, /Shared acceptance criterion/)
+  assert.doesNotMatch(notes, /Private source instruction|Late answer/)
+  await relay.stop()
+  await boot('Studio')
+  const saved = await current()
+  assert.equal(requests.length, 2)
+  assert.equal(saved.tasks.length, 1)
+  const [end] = saved.tasks
+  assert.equal(end.id, assignment)
+  assert.equal(end.worker, writer)
+  assert.equal(end.moveNote, undefined)
+  if (isolated) {
+    assert.equal(end.attempts[1].moveCommit.revision, revision)
+    assert.equal(end.attempts[1].before.revision, revision)
+  }
+  assert.equal(end.attempts[1].accountId, accountId)
+  assert.deepEqual(end.attempts[1].moveNote, { ...moveNote, worker: writer })
+  assert.deepEqual(
+    end.attempts.map((a) => [a.worker, a.status]),
+    [
+      [reader, 'interrupted'],
+      [writer, 'completed'],
+    ],
+  )
+  assert.equal(saved.workers[0].codex, live.workers[0].codex)
+  assert.ok(saved.workers[1].codex)
+  assert.notEqual(saved.workers[1].codex, live.workers[0].codex)
+}
 
 test(
   'a mission question reaches only the selected profile and reopens from Map after reload',

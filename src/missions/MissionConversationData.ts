@@ -1,8 +1,6 @@
-import { unsentQuestion } from '../../server/message-source.mjs'
 import { correspondence } from '../details/correspondence'
 import { leadReports } from '../details/leadReports'
-import { holdsQuestion } from '../details/StopReview'
-import { deliveryLabel, effortHoldsDelivery } from '../messageDelivery'
+import { deliveryLabel } from '../messageDelivery'
 import { messageLinks } from '../messageExchange'
 import { unique, uniqueById } from '../records'
 import type { Message, Task } from '../types'
@@ -73,7 +71,7 @@ export function missionConversation(p: MissionProject, run: string) {
   const sources = new Set(p.messages.filter((m) => stage(origins.get(m.id))).map((m) => m.task))
   for (const task of members) {
     if (!sources.has(task.id)) continue
-    for (const rows of correspondence(p, task)) {
+    for (const rows of correspondence(p, task, links)) {
       for (const [i, row] of rows.entries()) {
         const m = row.message
         const kind = m.kind === 'question' ? 'Question' : m.kind === 'handoff' ? 'Handoff' : 'Message'
@@ -100,23 +98,9 @@ export function missionConversation(p: MissionProject, run: string) {
             : m.kind === 'question'
               ? 'Question'
               : 'Message',
-      receipt: deliveryLabel(m) + (pair.paused ? ' · Queue paused' : ''),
+      receipt: deliveryLabel(m, pair.hold) + (pair.paused ? ' · Queue paused' : ''),
     }
     if (m.missionQuestion && !m.dismissed && !m.failed && m.state === 'acted') entry.receipt = 'Answered'
-    if (m.state === 'sent' && !m.dismissed && !m.failed) {
-      const sender = m.from && workers.get(m.from)?.run
-      const held = sender && sender.stop && sender.task === m.task && unsentQuestion(p, m)
-      if (
-        held ||
-        p.issues.some(
-          (i) =>
-            holdsQuestion(p, i, m) ||
-            effortHoldsDelivery(i, m) ||
-            (!i.closed && i.kind === 'exchange' && i.deliveries?.includes(m.id)),
-        )
-      )
-        entry.receipt = 'On hold'
-    }
     group.entries.push(entry)
   }
   for (const group of groups.values()) group.entries.sort((a, b) => b.message.at - a.message.at)

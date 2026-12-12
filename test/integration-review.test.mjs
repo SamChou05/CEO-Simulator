@@ -87,6 +87,11 @@ test('review compares recorded commits independently across receiving checkouts'
   })
   mock.module('../server/checks/checkout.mjs', {
     namedExports: {
+      inspectCheckout: async (project, cwd) => {
+        assert.equal(project, cwd)
+        assert.ok(heads.has(cwd))
+        return { cwd, branch: branches.get(cwd), revision: heads.get(cwd), identity: cwd, dirty }
+      },
       checkCheckout: async (project, cwd) => {
         assert.equal(project, root)
         assert.ok(heads.has(cwd))
