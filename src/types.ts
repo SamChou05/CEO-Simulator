@@ -108,6 +108,7 @@ export type Task = {
   deps: string[]
   codeDeps?: string[]
   decisionRefs?: DecisionRef[]
+  delegatedWait?: { task: string; worker: string }
   waitReason?: string
   attempts?: Attempt[]
   result?: string

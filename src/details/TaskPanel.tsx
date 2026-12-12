@@ -33,6 +33,7 @@ import { useGitHubAssignment } from '../github/Assignment'
 import { deliveryLabel } from '../messageDelivery'
 import { useFileReview } from '../FileReview'
 import { useTaskDraft } from '../useTaskDraft'
+import { delegatedWait } from '../attention/delegatedWait.mjs'
 import { prerequisiteChoices } from './prerequisites'
 import { by as byId, label as name } from '../model'
 import { gateAction, workGate } from '../attention/workGate.mjs'
@@ -602,6 +603,7 @@ export function TaskPanel() {
     )
   if (!t) return <Missing />
   const gate = workGate(p, t)
+  const shared = !gate?.direct && delegatedWait(p, t)
   // These requests have dedicated controls below. Avoid linking back to
   // this same task or repeating an issue shown in the delegation section.
   const inline =
@@ -609,7 +611,7 @@ export function TaskPanel() {
     (gate.direct
       ? gate.issue.kind === 'check' || gate.issue.kind === 'decision change' || !!gate.issue.proposalId
       : p.tasks.some((child) => child.parent === t.id && child.id === gate.issue.task))
-  const action = gate && !inline && gateAction(p, gate)
+  const action = !shared && gate && !inline && gateAction(p, gate)
   // The exchange review and the original question have different targets.
   // Keep the recipient and individual message visible while delivery is held.
   const peers = p.messages.filter(
@@ -700,7 +702,18 @@ export function TaskPanel() {
             <ChevronRight size={14} />
           </button>
         )}
-        {t.status === 'queued' && !gate && (
+        {shared && (
+          <button className="rd-row" title="Open blocking task" onClick={() => open(shared.panel)}>
+            <Clock3 size={15} />
+            <span className="rd-fill rd-stack rd-tight">
+              <span className="rd-name">{shared.text}</span>
+              <span>{shared.blocker.title}</span>
+              <span className="rd-muted">Relay will check again automatically.</span>
+            </span>
+            <ChevronRight size={14} />
+          </button>
+        )}
+        {t.status === 'queued' && !gate && !shared && (
           <div className="rd-inline rd-wrap rd-box">
             <Clock3 size={15} />
             <span className="rd-fill">

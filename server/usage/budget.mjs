@@ -1,4 +1,5 @@
 import { blockedByQuestion, nextDelivery } from '../delivery.mjs'
+import { delegatedWait } from '../delegation-scope.mjs'
 import { hasUsageLimits, increaseMission, missionForRoot } from './missions.mjs'
 
 // Prefix keys because task and message IDs are user-supplied and may coincide.
@@ -179,6 +180,8 @@ export function usageWaits(p) {
     if (saved.task && (t?.worker !== w.id || t.status !== 'queued')) continue
     if (!m && (!t || blockedByQuestion(p, t))) continue
     if (!m && p.tasks.find((x) => x.worker === w.id && x.status === 'queued') !== t) continue
+    // File ownership takes precedence over a denial from an earlier pump.
+    if (delegatedWait(p, w, t)) continue
     const wait = currentWait(p, w, t, m)
     if (wait && (wait.workRoot ?? wait.root) === (saved.workRoot ?? saved.root)) waits.push(wait)
   }

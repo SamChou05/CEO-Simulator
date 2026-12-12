@@ -120,7 +120,10 @@ test('stable queue, persisted action identity, dependencies and role assignments
   assert.equal(next.status, 'working')
   assert.equal(client.count('thread/start'), 2)
   const params = client.calls.filter((x) => x.method === 'turn/start').at(-1).params
-  assert.match(groupText(params.additionalContext), /Use \/session/)
+  assert.doesNotMatch(groupText(params.additionalContext), /Use \/session/)
+  assert.deepEqual(JSON.parse(groupText(params.additionalContext, 'relayResults')), [
+    { id: 'R1', source: 'result', text: 'Use /session', truncated: false },
+  ])
   client.finish(a)
   client.finish(b)
   assert.equal(await action('task', payload), key)

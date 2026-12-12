@@ -63,6 +63,13 @@ export function revisedDeps(p, t, requested = t.deps) {
   return [...deps]
 }
 
+// waitForChildren makes each child a mandatory report dependency. These links
+// survive edits, interruptions and restarts, even if a retry replaces the prompt.
+// Ordinary prerequisites and a different task on the same lead do not qualify.
+export function isChildReview(p, t) {
+  return !!t?.deps?.length && p.tasks.some((child) => child.parent === t.id && t.deps.includes(child.id))
+}
+
 export function waitForChildren(p, t) {
   const children = p.tasks.filter((x) => x.parent === t.id && !t.deps.includes(x.id))
   if (!children.length) return false
@@ -72,8 +79,8 @@ export function waitForChildren(p, t) {
   return true
 }
 
-export function schedule(p) {
-  for (const t of p.tasks) {
+export function schedule(p, tasks = p.tasks) {
+  for (const t of tasks) {
     if (['queued', 'waiting'].includes(t.status)) {
       const run = (t.codeDeps?.length || t.requireCheck) && owner(p, t.worker).run
       const checking = run?.checking && run.task === t.id

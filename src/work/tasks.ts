@@ -1,4 +1,5 @@
 import { gateAction, workGate } from '../attention/workGate.mjs'
+import { delegatedWait } from '../attention/delegatedWait.mjs'
 import { label, live } from '../model'
 import type { Project, Task } from '../types'
 
@@ -28,6 +29,8 @@ export function taskContext(p: Project) {
 
   function waitingOn(t: Task, gate: ReturnType<typeof workGate>) {
     if (!live(t)) return ''
+    const shared = !gate?.direct && delegatedWait(p, t)
+    if (shared) return shared.text
     if (gate) {
       const { label, hint } = gateAction(p, gate)
       return gate.direct ? hint : label + ' · ' + hint

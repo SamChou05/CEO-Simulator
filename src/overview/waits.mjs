@@ -1,4 +1,5 @@
 import { attentionSignals } from '../attention/signals.mjs'
+import { delegatedWait } from '../attention/delegatedWait.mjs'
 
 /** @typedef {import('../types').Project & {usage?:{waits?:Wait[], workers?:{active:boolean}[], limits?:{concurrent:number}}}} Project */
 /** @typedef {import('../types').Task} Task */
@@ -33,6 +34,14 @@ function usage(hold) {
  */
 function waiting(p, task, tasks, question, hold, check) {
   const { id, worker } = task
+  const shared = delegatedWait(p, task)
+  if (shared)
+    return {
+      label: 'Shared files',
+      detail: shared.text + ' · ' + shared.blocker.title,
+      routine: true,
+      secondary: { label: 'Open blocking task', panel: shared.panel },
+    }
   if (task.waitReason)
     return {
       label: 'Checkout blocked',

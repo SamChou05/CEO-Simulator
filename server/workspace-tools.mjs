@@ -1,4 +1,5 @@
 import { assignmentVersion } from './assignment-version.mjs'
+import { delegatedWaits } from './delegation-scope.mjs'
 import { checkAlerts } from './checks/requirements.mjs'
 import { decisionWaitReason, proposalReviewReason } from './decision-gates.mjs'
 import { peerGuardIssues } from './peer-guard.mjs'
@@ -39,8 +40,9 @@ export function createReaders(client) {
 
 // A limit is derived from the current queue. Present it in the same inbox as
 // other blockers without adding a second, stale source of truth in p.issues.
-export function presentProject({ calls, ...project }, modelDefaults) {
+export function presentProject({ calls, ...project }, modelDefaults, available) {
   const usage = usageSnapshot(project)
+  const waits = delegatedWaits(project, available)
   const holds = new Map()
   for (const wait of usage.waits) {
     if (wait.kind === 'capacity' || holds.has(wait.root)) continue
@@ -82,7 +84,12 @@ export function presentProject({ calls, ...project }, modelDefaults) {
   const { peerGuards, peerGuardSequence, ...visible } = project
   return {
     ...visible,
-    tasks: project.tasks.map((task) => ({ ...task, assignmentVersion: assignmentVersion(task) })),
+    tasks: project.tasks.map((task) => {
+      const { delegatedWait, ...row } = task
+      row.assignmentVersion = assignmentVersion(task)
+      if (waits.has(task)) row.delegatedWait = waits.get(task)
+      return row
+    }),
     workers,
     usage,
     issues: [

@@ -309,3 +309,357 @@ test('binding failure releases reserved files without automatically retrying the
   assert.equal(p.issues.length, 2)
   assert.equal(p.issues.filter((i) => !i.closed).length, 1)
 })
+
+function leadFixture(t) {
+  const f = fixture(t)
+  const { app, api, c, p } = f
+  app.lead = true
+  const delegate = (files = 'src/api.ts', options = {}) => {
+    const { task } = c.agent(p, app, 'relay_delegate', {
+      to: api.name,
+      goal: 'Implement API',
+      files,
+      ...options,
+    })
+    return p.tasks.find((x) => x.id === task)
+  }
+  const waitFor = (t) => c.snapshot().projects[0].tasks.find((x) => x.id === t.id).delegatedWait
+  return { ...f, delegate, waitFor }
+}
+
+const blocker = (task) => ({ task: task.id, worker: task.worker })
+
+test('a live lead retains its files across an approval and releases them before child review', async (t) => {
+  const { c, p, app, api, assign, delegate, client, act, starts, pump, waitFor } = leadFixture(t)
+  const lead = await assign(app, './src/')
+  p.defaultReview = true
+  const child = delegate()
+  await pump()
+  assert.equal(child.status, 'queued')
+  assert.deepEqual(child.deps, [])
+  assert.equal(child.attempts, undefined)
+  assert.equal(p.usage.roots['task:' + lead.id].total, 1)
+  client.answer = () => {}
+  await c.onRequest({
+    id: id(),
+    method: 'item/commandExecution/requestApproval',
+    params: { threadId: app.id, turnId: app.run.turn, command: 'lint' },
+  })
+  await pump()
+  assert.equal(lead.status, 'blocked')
+  assert.equal(child.status, 'queued')
+  assert.deepEqual(waitFor(child), blocker(lead))
+  await act('resolve', { id: p.issues[0].id, answer: 'Decline' })
+  await pump()
+  assert.equal(lead.status, 'working')
+  assert.equal(starts.length, 1)
+
+  await c.finish(p, app, { status: 'completed' })
+  await flush()
+  assert.deepEqual(lead.deps, [child.id])
+  assert.equal(lead.status, 'waiting')
+  assert.equal(api.run.task, child.id)
+  assert.equal(waitFor(child), undefined)
+  await c.finish(p, api, { status: 'completed' })
+  assert.equal(child.status, 'blocked')
+  assert.equal(lead.status, 'waiting')
+  assert.equal(waitFor(lead), undefined)
+  await act('resolve', { id: p.issues[0].id, answer: 'Accept result' })
+  await pump()
+  assert.deepEqual(
+    starts.map((s) => s.threadId),
+    [app.id, api.id, app.id],
+  )
+  assert.ok(!p.issues.some((i) => i.kind === 'overlap'))
+})
+
+test('demo delegates wait for the lead to finish, then release its automatic review', async (t) => {
+  const { c, p, app, api, act, assign, starts, pump, waitFor } = leadFixture(t)
+  p.demo = true
+  const lead = await assign(app, 'src/api.ts')
+  const child = await act('task', { worker: api.id, title: 'API', parent: lead.id, files: 'src' })
+  c.ask(p, app, { kind: 'question', title: 'Which fields?' })
+  await pump()
+  assert.deepEqual(waitFor(p.tasks[1]), blocker(lead))
+  assert.equal(p.tasks[1].status, 'queued')
+  await act('resolve', { id: p.issues[0].id, answer: 'Use display name' })
+  assert.equal(p.tasks[1].status, 'queued')
+  assert.equal(p.usage.roots['task:' + lead.id].total, 1)
+  await act('complete', { id: lead.id })
+  assert.equal(p.tasks[1].status, 'working')
+  assert.equal(lead.status, 'waiting')
+  await act('complete', { id: child })
+  assert.equal(lead.status, 'working')
+  assert.equal(p.usage.roots['task:' + lead.id].total, 3)
+  assert.ok(p.issues.every((i) => i.closed))
+  assert.deepEqual(starts, [])
+})
+
+test('disjoint files and separate checkouts still run during the lead turn', async (t) => {
+  const { p, app, design, assign, delegate, act, pump, starts } = leadFixture(t)
+  const lead = await assign(app, 'src')
+  const child = delegate('src-docs/api.md')
+  design.cwd = '/isolated'
+  await act('task', { worker: design.id, title: 'Design', parent: lead.id, files: 'src/api.ts' })
+  await pump()
+  assert.equal(child.status, 'working')
+  assert.equal(starts.length, 3)
+  assert.deepEqual(p.issues, [])
+})
+
+for (const end of ['cancel', 'interrupt', 'failed']) {
+  test('overlapping child starts once after confirmed lead release: ' + end, async (t) => {
+    const { p, c, app, api, assign, delegate, act, pump, starts, waitFor } = leadFixture(t)
+    const lead = await assign(app, 'src')
+    const child = delegate()
+    if (end === 'cancel') await act('cancel', { id: lead.id })
+    if (end === 'interrupt') await act('interrupt', { worker: app.id })
+    await pump()
+    assert.deepEqual(waitFor(child), blocker(lead))
+    assert.equal(starts.length, 1)
+    await c.finish(p, app, { status: end === 'failed' ? 'failed' : 'interrupted' })
+    await flush() // A failed turn must wake the queue without another user action.
+    assert.equal(api.run?.task, child.id)
+    assert.equal(waitFor(child), undefined)
+    assert.equal(starts.length, 2)
+  })
+}
+
+test('peer reply to a waiting lead stays unclaimed until its overlapping child releases', async (t) => {
+  const { p, c, app, api, design, assign, delegate, act, ask, pump, runs, waitFor } = leadFixture(t)
+  // Opting into overlap with Design cannot waive future conflicts with API.
+  await assign(design, 'src/design.ts')
+  const lead = await assign(app, 'src')
+  await act('resolve', { id: p.issues[0].id, answer: 'Proceed' })
+  await flush()
+  await c.finish(p, design, { status: 'completed' })
+  assert.equal(lead.allowOverlap, true)
+  const child = delegate()
+  const question = await ask()
+  await flush()
+  assert.equal(lead.status, 'waiting')
+  assert.equal(api.run.task, child.id)
+  await act('ack', { id: question.id, result: 'displayName' })
+  await pump()
+  const reply = p.messages[0]
+  assert.equal(reply.resume, lead.id)
+  assert.equal(reply.state, 'sent')
+  assert.equal(reply.attempt, undefined)
+  assert.equal(lead.status, 'queued')
+  assert.deepEqual(waitFor(lead), blocker(child))
+  assert.ok(p.issues.every((i) => i.closed))
+  // A later question keeps its place behind the earlier reply. The child
+  // yields, the lead resumes once, and the question reaches the live turn.
+  c.agent(p, api, 'relay_send', { kind: 'question', to: app.id, text: 'What format?' })
+  const followUp = p.messages[0]
+  assert.equal(followUp.state, 'sent')
+  await c.finish(p, api, { status: 'completed' })
+  await flush()
+  assert.equal(app.run?.delivery, reply.id)
+  assert.equal(runs().length, 2)
+  assert.equal(reply.state, 'received')
+  assert.equal(followUp.state, 'received')
+  await act('ack', { id: followUp.id, result: 'JSON' })
+  await pump()
+  assert.deepEqual(waitFor(child), blocker(lead))
+  await c.finish(p, app, { status: 'completed' })
+  await flush()
+  assert.equal(api.run.task, child.id)
+  assert.equal(api.run.delivery, p.messages[0].id)
+  assert.deepEqual(child.deps, [])
+  assert.deepEqual(lead.deps, [child.id])
+})
+
+test('an explicit decision on an existing lead and child conflict still applies to that pair', async (t) => {
+  const { p, c, app, assign, delegate, act, pump } = leadFixture(t)
+  const lead = await assign(app, 'src')
+  const child = delegate()
+  await act('interrupt', { worker: app.id })
+  await c.finish(p, app, { status: 'interrupted' })
+  await flush()
+  // Older workspaces could already have an overlap prompt on the lead's resume.
+  lead.status = 'blocked'
+  const issue = {
+    id: id(),
+    worker: app.id,
+    task: lead.id,
+    other: child.id,
+    kind: 'overlap',
+    title: 'Overlapping file ownership',
+  }
+  p.issues.unshift(issue)
+  await act('resolve', { id: issue.id, answer: 'Proceed' })
+  await pump()
+  assert.equal(app.run.task, lead.id)
+  assert.equal(child.status, 'working')
+})
+
+test('cancelling a queued child preserves the report without launching its turn', async (t) => {
+  const { p, c, app, api, assign, delegate, act, starts } = leadFixture(t)
+  const lead = await assign(app, 'src')
+  const child = delegate()
+  await act('cancel', { id: child.id, worker: api.id, queuedOnly: true })
+  await c.finish(p, app, { status: 'completed' })
+  await flush()
+  assert.deepEqual(lead.deps, [child.id])
+  assert.equal(child.status, 'cancelled')
+  assert.deepEqual(
+    starts.map((s) => s.threadId),
+    [app.id, app.id],
+  )
+})
+
+function editApiFile(c, app) {
+  c.onEvent({
+    method: 'item/started',
+    params: {
+      threadId: app.id,
+      turnId: app.run.turn,
+      item: { type: 'fileChange', id: id(), changes: [{ path: '/shared/src/api.ts', diff: '+x' }] },
+    },
+  })
+}
+
+test('file expansion during binding requeues the child without a stray warning turn', async (t) => {
+  const { p, c, app, api, assign, delegate, starts } = leadFixture(t)
+  const lead = await assign(app, 'docs')
+  const binding = Promise.withResolvers()
+  c.bind = () => binding.promise
+  const child = delegate()
+  assert.equal(api.run.task, child.id)
+  editApiFile(c, app)
+  binding.resolve()
+  await flush()
+  assert.equal(child.status, 'queued')
+  assert.equal(child.attempts, undefined)
+  assert.equal(starts.length, 1)
+  assert.deepEqual(p.messages, [])
+  assert.equal(p.usage.roots['task:' + lead.id].total, 1)
+  await c.finish(p, app, { status: 'completed' })
+  await flush()
+  assert.equal(api.run.task, child.id)
+  assert.equal(starts.length, 2)
+})
+
+test('file expansion after both starts still warns the live turns', async (t) => {
+  const { c, p, app, api, assign, delegate, starts, pump } = leadFixture(t)
+  const lead = await assign(app, 'docs')
+  delegate()
+  await flush()
+  editApiFile(c, app)
+  await pump()
+  assert.equal(lead.warned, true)
+  assert.equal(p.messages[0].to, api.id)
+  assert.equal(p.messages[0].state, 'received')
+  assert.equal(starts.length, 2)
+})
+
+test('releasing a parent does not waive its inherited cap or the child code gate', async (t) => {
+  const { p, c, app, design, assign, delegate, act, starts, waitFor } = leadFixture(t)
+  const prerequisite = await assign(design, 'schema.ts')
+  await c.finish(p, design, { status: 'completed' })
+  await act('usageLimits', { concurrent: 1, turns: 1, peer: 0 })
+  const lead = await assign(app, 'docs')
+  const child = delegate('src/api.ts', { after: prerequisite.id, requireCode: true })
+  const renewal = { root: 'task:' + lead.id, total: 1 }
+  assert.equal(c.snapshot().projects[0].usage.waits[0].kind, 'turns')
+  editApiFile(c, app)
+  assert.deepEqual(waitFor(child), blocker(lead))
+  assert.deepEqual(c.snapshot().projects[0].usage.waits, [])
+  assert.ok(!c.snapshot().projects[0].issues.some((i) => i.kind === 'budget'))
+  await assert.rejects(act('usageRenew', renewal), /budget has changed/)
+  await c.finish(p, app, { status: 'completed' })
+  const [hold] = c.snapshot().projects[0].usage.waits
+  assert.equal(hold.kind, 'turns')
+  assert.equal(hold.task, child.id)
+  assert.equal(waitFor(child), undefined)
+  await act('usageRenew', renewal)
+  await flush()
+  assert.equal(child.status, 'waiting')
+  assert.ok(child.waitReason)
+  assert.equal(child.attempts, undefined)
+  assert.equal(starts.length, 2)
+  assert.equal(p.usage.roots['task:' + lead.id].total, 1)
+})
+
+test('a file hold never blocks a standalone question to the delegate or back to its lead', async (t) => {
+  const { c, p, app, api, assign, delegate, waitFor, pump } = leadFixture(t)
+  const lead = await assign(app, 'src')
+  const child = delegate()
+  async function askPeer(sender, assignment, recipient) {
+    c.agent(p, sender, 'relay_send', { kind: 'question', to: recipient.id, text: 'Which type?' })
+    await pump()
+    const question = p.messages[0]
+    assert.equal(recipient.run.delivery, question.id)
+    assert.equal(recipient.run.task, undefined)
+    assert.equal(waitFor(child), undefined)
+    await c.finish(p, sender, { status: 'completed' })
+    recipient.run.output = 'string'
+    await c.finish(p, recipient, { status: 'completed' })
+    await pump()
+    assert.equal(sender.run.task, assignment.id)
+    assert.equal(sender.run.delivery, p.messages[0].id)
+    assert.equal(question.state, 'acted')
+  }
+  await askPeer(app, lead, api)
+  assert.deepEqual(waitFor(child), blocker(lead))
+  await c.finish(p, app, { status: 'completed' })
+  await flush()
+  assert.deepEqual(lead.deps, [child.id])
+  await askPeer(api, child, app)
+  await c.finish(p, api, { status: 'completed' })
+  await flush()
+  assert.equal(app.run.task, lead.id)
+  assert.deepEqual(child.deps, [])
+  assert.deepEqual(p.issues, [])
+})
+
+test('only the runnable queue head reports a wait, and projection never writes it to the task or store', async (t) => {
+  const { c, p, app, api, design, assign, delegate, act, waitFor, store, client } = leadFixture(t)
+  const lead = await assign(app, 'src')
+  const first = delegate()
+  const second = delegate('src/docs', { goal: 'Docs' })
+  assert.deepEqual(waitFor(first), blocker(lead))
+  assert.equal(waitFor(second), undefined)
+  await act('prioritize', { id: second.id, worker: api.id })
+  assert.equal(waitFor(first), undefined)
+  assert.deepEqual(waitFor(second), blocker(lead))
+  await act('pause', { paused: true })
+  assert.equal(waitFor(second), undefined)
+  await act('pause', { paused: false })
+  client.signedIn = false
+  assert.equal(waitFor(second), undefined)
+  client.signedIn = true
+  assert.deepEqual(waitFor(second), blocker(lead))
+  design.cwd = '/isolated'
+  await act('reassign', { id: second.id, worker: design.id })
+  await flush()
+  assert.equal(design.run.task, second.id)
+  assert.equal(waitFor(second), undefined)
+  assert.deepEqual(waitFor(first), blocker(lead))
+  assert.ok(p.tasks.every((x) => !('delegatedWait' in x)))
+  assert.ok(store.load()[0].tasks.every((x) => !('delegatedWait' in x)))
+  assert.equal(c.snapshot().projects[0].issues.length, 0)
+})
+
+test('restart releases an interrupted lead, and explicit resume waits for a running delegate', async (t) => {
+  const { app, assign, delegate, store } = leadFixture(t)
+  const lead = await assign(app, 'src')
+  const child = delegate()
+  const next = fixture(t, store)
+  await next.pump()
+  assert.equal(next.api.run.task, child.id)
+  assert.equal(next.p.tasks[0].status, 'interrupted')
+  assert.deepEqual(
+    next.p.issues.map((i) => i.kind),
+    ['interrupted'],
+  )
+  await next.act('resume', { id: lead.id })
+  await next.pump()
+  assert.deepEqual(next.c.snapshot().projects[0].tasks[0].delegatedWait, blocker(child))
+  assert.equal(next.starts.length, 1)
+  await next.c.finish(next.p, next.api, { status: 'completed' })
+  await flush()
+  assert.equal(next.app.run.task, lead.id)
+  assert.equal(next.starts.length, 2)
+})
