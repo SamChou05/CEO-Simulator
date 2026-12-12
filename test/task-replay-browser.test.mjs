@@ -35,7 +35,7 @@ async function fixture(t, browser, output, parentStatus) {
   const errors = []
   const client = Object.assign(new EventEmitter(), { online: true, signedIn: true })
   client.rpc = async (method, data) => {
-    if (method === 'thread/name/set') return {}
+    if (method === 'thread/name/set' || method === 'turn/interrupt') return {}
     if (method !== 'turn/start') {
       errors.push(method)
       throw new Error('Unexpected RPC ' + method)
@@ -436,6 +436,7 @@ test('task and agent submissions survive lost receipts and navigation', async (t
     assert.equal(await field('title').count(), 0)
     assert.equal(actions.length, 1)
     assert.equal(actions[0].parent, parent.id)
+    assert.equal(actions[0].expectedParentAttempt, parent.attempts.at(-1).id)
     assert.deepEqual(turns, ['fake-June', 'fake-Vega'])
     assert.deepEqual(
       saved()
@@ -444,6 +445,61 @@ test('task and agent submissions survive lost receipts and navigation', async (t
       ['Review schema'],
     )
   })
+
+  await t.test(
+    'a resumed lead cannot inherit an open delegation form from the previous attempt',
+    async (t) => {
+      const { quick, dialog, button, field, act, turns, publish, finish, saved, submit, actions } =
+        await setup(t, 'working')
+      const [parent] = saved().tasks
+      await quick(parentTitle)
+      await button('Delegate task').click()
+      await field('title').fill('Review schema')
+      await act('interrupt', { worker: parent.worker })
+      await publish()
+      const notice = dialog.getByRole('alert').filter({ hasText: /lead’s turn/ })
+      await notice.waitFor()
+      assert.ok(await button('Delegate task').isDisabled())
+      await finish('interrupted')
+      await act('resume', { id: parent.id })
+      await flush()
+      await publish()
+      const [resumed] = saved().tasks
+      assert.notEqual(resumed.attempts.at(-1).id, parent.attempts.at(-1).id)
+      await notice.waitFor()
+      assert.ok(await button('Delegate task').isDisabled())
+      assert.equal(await field('title').inputValue(), 'Review schema')
+      await button('Back').click()
+      await button('Delegate task').click()
+      await field('title').fill('Review after restart')
+      await submit('Delegate task')
+      assert.equal(actions[0].expectedParentAttempt, resumed.attempts.at(-1).id)
+      assert.deepEqual(turns, ['fake-June', 'fake-June', 'fake-Vega'])
+    },
+  )
+
+  await t.test(
+    'a stop preceding a live update rejects the stale delegate form and hides delegation',
+    async (t) => {
+      const { quick, dialog, button, field, act, submit, publish, saved, turns } = await setup(t, 'working')
+      const [parent] = saved().tasks
+      await quick(parentTitle)
+      await button('Delegate task').click()
+      await field('title').fill('Review schema')
+      await act('cancel', { id: parent.id })
+      await submit('Delegate task', 400)
+      await publish()
+      await dialog
+        .getByRole('alert')
+        .filter({ hasText: /lead’s turn/ })
+        .waitFor()
+      await button('Back').click()
+      await dialog.getByRole('heading', { name: parentTitle }).waitFor()
+      assert.equal(await button('Delegate task').count(), 0)
+      assert.equal(saved().tasks.length, 1)
+      assert.deepEqual(turns, ['fake-June'])
+    },
+  )
 
   await t.test('Resume requires a fresh view after a context-only edit', async (t) => {
     const { quick, dialog, act, submit, actions, turns, publish, snapshot, saved } = await setup(

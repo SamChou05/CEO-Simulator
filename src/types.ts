@@ -258,6 +258,7 @@ export type Panel = {
   id?: string
   worker?: string
   source?: string
+  expectedParentAttempt?: string
   tab?: string
   target?: string
   task?: string

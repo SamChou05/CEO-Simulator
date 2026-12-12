@@ -54,6 +54,7 @@ import { parseProposal } from './missions/proposals.mjs'
 import { Planning } from './missions/planning.mjs'
 import { guardPlanning } from './missions/planning-guard.mjs'
 import { commitDelegation, requestDelegation } from './delegation.mjs'
+import { manualLead } from './manual-delegation.mjs'
 import {
   isChildReview,
   owner,
@@ -340,6 +341,7 @@ export class Coordinator {
         if (r.planning) attempt.planning = true
         if (r.deliveries) attempt.deliveries = r.deliveries
       }
+      if (attemptOf(p, r)?.dismissedQuestion) waitForChildren(p, t)
       t.status = status
     }
     usageEnded(p, w)
@@ -427,6 +429,14 @@ export class Coordinator {
     return pickActive(p, key, this.archiving)
   }
   createTask(p, a) {
+    if (a.parent || a.expectedParentAttempt !== undefined) {
+      const parent = p.tasks.find((t) => t.id === a.parent)
+      const lead = manualLead(p, parent)
+      check(
+        lead && (a.expectedParentAttempt === undefined || a.expectedParentAttempt === lead.run?.key),
+        'The lead’s turn changed or is ending. Reopen Delegate task on the active assignment.',
+      )
+    }
     const w = this.pick(p, a.worker)
     const t = newTask(p, w, a)
     const next = a.next ? p.tasks.findIndex((x) => x.worker === w.id && x.status === 'queued') : -1
@@ -496,6 +506,8 @@ export class Coordinator {
       resume: source?.task,
       createdByUser,
     }
+    // m.attempt belongs to the recipient and can change on delivery retries.
+    if (asking?.task && asking.run) m.senderAttempt = asking.run
     if (ticket && !source && kind !== 'question' && !a.defer) m.peerSent = true
     if (a.defer) m.defer = true
     tagUsageMessage(p, m)
@@ -1210,6 +1222,30 @@ export class Coordinator {
     }
     if (method === 'turn/completed') this.finish(p, w, q.turn)
   }
+  recordQuestionDismissal(p, m) {
+    if (m.kind !== 'question' || !m.task || m.state === 'acted') return
+    const t = p.tasks.find((t) => t.id === m.task && t.worker === m.from)
+    if (!t) return
+    // Never bind an old question to a newer turn. Legacy questions have
+    // no sender attempt and retain only the existing waiting-task behavior.
+    if (!m.senderAttempt) return t.status === 'waiting' ? t : undefined
+    const attempt = t.attempts?.at(-1)
+    if (attempt?.id !== m.senderAttempt || attempt.worker !== m.from) return
+    attempt.dismissedQuestion ??= m.id
+    if (t.status === 'waiting') return t
+    if (t.status === 'interrupted' || t.status === 'failed') {
+      // A disconnect or Stop exchange can already have parked this lead.
+      const status = t.status
+      if (waitForChildren(p, t)) t.status = status
+    }
+  }
+  interruptForDismissal(p, t) {
+    // Keep delegated reports mandatory on explicit Resume.
+    waitForChildren(p, t)
+    t.status = 'interrupted'
+    delete t.peer
+    this.log(p, t.worker, 'task', 'Interrupted after the question was dismissed', t.id)
+  }
   async finish(p, w, turn) {
     const r = w.run
     if (!r || r.finishing || (turn.id && turn.id !== r.turn)) return
@@ -1242,6 +1278,7 @@ export class Coordinator {
       const delegated = waitForChildren(p, t)
       if (
         delegated ||
+        attempt?.dismissedQuestion ||
         waiting(p, w.id).some((m) => m.task === t.id) ||
         sent(p, w.id).some((m) => m.resume === t.id)
       )
@@ -1277,9 +1314,9 @@ export class Coordinator {
         return this.fail(p, w, 'Could not prepare the mission. ' + err.message)
       }
     }
-    // A completed turn can win the stop race. Its final text is still a
-    // result, but no new imported command may begin after the stop request.
-    if (w.imported && !stopped && !r.planning) {
+    // Do not begin a new imported command after a stop request or an
+    // unanswered dismissal, even if the turn itself completed.
+    if (w.imported && !stopped && !r.planning && !attempt?.dismissedQuestion) {
       const line = r.output?.trimEnd().split('\n').at(-1)
       const prefix = 'RELAY_' + r.key + ' '
       if (line?.startsWith(prefix))
@@ -1310,6 +1347,7 @@ export class Coordinator {
           i.closed = 'Interrupted'
       if (t) {
         this.closeTaskIssues(p, t, 'Interrupted')
+        if (r.stop === 'interrupt' && attempt?.dismissedQuestion) waitForChildren(p, t)
         applyTaskStop(p, t, r.stop, r.move)
       }
       this.log(
@@ -1323,6 +1361,9 @@ export class Coordinator {
             : 'Interrupted work',
         t?.id,
       )
+    } else if (t && attempt?.dismissedQuestion) {
+      // The provider turn ended successfully, but its assignment did not.
+      this.interruptForDismissal(p, t)
     } else if (t?.proposal) {
       const count = t.proposal.steps.length
       this.complete(
@@ -1427,6 +1468,7 @@ export class Coordinator {
     if (i.kind === 'stop') return resolveStopReview(this, p, w, i, a)
     if (i.kind === 'exchange') {
       const stopped = resolvePeerGuard(p, { ...i, deliveries: a.deliveries }, answer)
+      for (const m of stopped) this.recordQuestionDismissal(p, m)
       const pair = nameOf(p, i.peer) + ' and ' + w.name
       const event = stopped.length
         ? 'Stopped automatic messages between '
@@ -1438,6 +1480,7 @@ export class Coordinator {
       this.pump(p)
       return
     }
+    let dismissedSender
     if (i.kind === 'review') {
       check(!t?.planOnly && !i.proposalId, 'Open the proposal to launch or decline this mission.')
       check(t?.status === 'blocked', 'Review is no longer pending')
@@ -1526,7 +1569,9 @@ export class Coordinator {
         // A final-line decision blocked this assignment before finish() could
         // mark its peer wait. A partial answer must not start a paid turn.
         if (waiting(p, t.worker).some((m) => m.task === t.id)) t.peer = true
-        t.status = 'queued'
+        // Answering a final-line decision doesn't resolve a separate peer dismissal.
+        if (t.attempts?.at(-1)?.dismissedQuestion) dismissedSender = t
+        else t.status = 'queued'
       }
       if (p.demo) addReply(w, id(), 'I’ll use that decision to continue the assignment.')
     } else {
@@ -1564,17 +1609,11 @@ export class Coordinator {
       ) {
         m.dismissed = true
         m.failed = false
-        if (m.kind === 'question' && m.task) {
-          const source = p.tasks.find((t) => t.id === m.task && t.worker === m.from)
-          if (source?.status === 'waiting') {
-            source.status = 'interrupted'
-            delete source.peer
-            this.log(p, source.worker, 'task', 'Interrupted after the question was dismissed', source.id)
-          }
-        }
+        dismissedSender = this.recordQuestionDismissal(p, m)
       }
     }
     i.closed = answer
+    if (dismissedSender) this.interruptForDismissal(p, dismissedSender)
     if (i.kind === 'review' && t.status === 'completed') {
       const replies = p.messages.filter((m) => m.resume === t.id)
       this.repairReplies(p, replies)

@@ -363,3 +363,81 @@ test('a reply queued for another assignment does not hide eligible steers or byp
   assert.match(starts.at(-1).input[0].text, /Result from B/)
   assert.equal(starts.length, 5)
 })
+
+for (const type of ['cancel', 'reassign']) {
+  test('manual delegation cannot race a pending parent ' + type, async (t) => {
+    const { p, starts, worker, client, act, assign, finish, tool } = fixture(t)
+    const parent = await assign('A')
+    const { key, turn } = worker('A').run
+    const gate = (client.interrupt = Promise.withResolvers())
+    const stopping = act(type, {
+      id: parent,
+      worker: type === 'reassign' ? 'B' : undefined,
+      expectedTurnId: turn,
+    })
+    await flush()
+    assert.ok(worker('A').run.stop)
+    await assert.rejects(assign('B', { parent, expectedParentAttempt: key }), /lead’s turn/)
+    gate.resolve({})
+    await stopping
+    // The RPC receipt alone does not settle which turn status wins.
+    await assert.rejects(assign('B', { parent }), /lead’s turn/)
+    assert.ok((await tool('A', 'relay_delegate', { to: 'B', goal: 'Too late' })).error)
+    assert.equal(p.usage.roots['task:' + parent].total, 1)
+    assert.deepEqual(
+      starts.map((s) => s.threadId),
+      ['A'],
+    )
+    await finish('A', 'interrupted')
+    assert.equal(p.tasks.length, 1)
+    assert.equal(p.tasks[0].worker, type === 'reassign' ? 'B' : 'A')
+    assert.equal(p.tasks[0].status, type === 'reassign' ? 'working' : 'cancelled')
+  })
+}
+
+test('a manual delegation binds to the reviewed attempt while a resumed lead can still delegate', async (t) => {
+  const { p, starts, worker, act, assign, finish, tool } = fixture(t)
+  const parent = await assign('A')
+  const old = worker('A').run.key
+  await finish('A', 'interrupted')
+  await act('resume', { id: parent })
+  const expectedParentAttempt = worker('A').run.key
+  assert.notEqual(expectedParentAttempt, old)
+  await assert.rejects(assign('B', { parent, expectedParentAttempt: old }), /lead’s turn/)
+  await assert.rejects(assign('B', { expectedParentAttempt }), /lead’s turn/)
+  assert.equal(p.tasks.length, 1)
+  const child = { parent, expectedParentAttempt, key: id() }
+  const assigned = await assign('B', child)
+  assert.equal(await assign('B', child), assigned)
+  assert.equal((await tool('A', 'relay_delegate', { to: 'C', goal: 'Check result' })).result.success, true)
+  assert.deepEqual(
+    p.tasks.slice(1).map((item) => item.parent),
+    [parent, parent],
+  )
+  assert.deepEqual(
+    starts.map((s) => s.threadId),
+    ['A', 'A', 'B', 'C'],
+  )
+})
+
+test('a connecting lead rejects a stale attempt and a finishing lead rejects even its own', async (t) => {
+  const { c, p, starts, worker, assign, finish } = fixture(t)
+  const before = Promise.withResolvers()
+  c.observeCheckout = () => before.promise
+  const parent = await assign('A')
+  const expectedParentAttempt = worker('A').run.key
+  assert.equal(worker('A').run.turn, undefined)
+  await assert.rejects(assign('B', { parent, expectedParentAttempt: 'previous' }), /lead’s turn/)
+  before.resolve({ branch: 'main', dirty: false })
+  await flush()
+  const after = Promise.withResolvers()
+  c.observeCheckout = () => after.promise
+  await finish('A')
+  assert.equal(worker('A').run.finishing, true)
+  await assert.rejects(assign('B', { parent, expectedParentAttempt }), /lead’s turn/)
+  after.resolve({ branch: 'main', dirty: false })
+  await flush()
+  assert.equal(p.tasks[0].status, 'completed')
+  assert.equal(p.tasks.length, 1)
+  assert.equal(starts.length, 1)
+})

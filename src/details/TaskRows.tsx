@@ -1,5 +1,6 @@
 import { ChevronRight, CircleAlert, ClipboardList, Network, Plus } from 'lucide-react'
 import { Avatar } from '../Avatar'
+import { manualLead } from '../../server/manual-delegation.mjs'
 import { assignment, by as byId, label as name } from '../model'
 import type { Task } from '../types'
 import { usePanel } from './context'
@@ -57,10 +58,10 @@ export function Delegation({ task, compact = false }: { task: Task; compact?: bo
   const live = children.filter((t) => t.status !== 'cancelled')
   const count = live.filter((t) => t.status === 'completed').length
   const issues = p.issues.filter((i) => !i.closed && live.some((t) => t.id === i.task))
-  const assign = !task.planOnly && task.status === 'working' && byId(p, task.worker)?.lead
+  const lead = manualLead(p, task)
   const candidates = p.workers.filter((w) => w.id !== task.worker && !w.archived)
   const next = candidates.find((w) => !assignment(p, w)) || candidates[0]
-  if (!children.length && !assign) return null
+  if (!children.length && !lead) return null
   return (
     <div className="rd-stack rd-tight">
       <div className="rd-inline rd-wrap">
@@ -74,12 +75,21 @@ export function Delegation({ task, compact = false }: { task: Task; compact?: bo
           </span>
         )}
         <span className="rd-fill" />
-        {assign && (
+        {lead && (
           <button
             type="button"
             className="rd-link"
             onClick={() =>
-              open(next ? { kind: 'task', worker: next.id, source: task.id } : { kind: 'worker' })
+              open(
+                next
+                  ? {
+                      kind: 'task',
+                      worker: next.id,
+                      source: task.id,
+                      expectedParentAttempt: lead.run?.key,
+                    }
+                  : { kind: 'worker' },
+              )
             }
           >
             <Plus size={14} />
