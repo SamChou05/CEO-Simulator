@@ -18,6 +18,7 @@ import {
 import { DecisionRequirements } from '../decision-gates'
 import { OpenWorker, ThreadList, Checkout } from './AgentRows'
 import { RecoveryOption } from './RecoveryOption'
+import { holdsQuestion, liveStop } from './StopReview'
 import { LinkedChecks } from '../preview/LinkedChecks'
 import { ResultLinks } from './ResultLinks'
 import { AttemptHistory } from '../TaskEvidence'
@@ -125,6 +126,8 @@ export function TaskPanel() {
   const deps = p.tasks.filter((v) => t.deps.includes(v.id) && v.parent !== t.id)
   const checking = t.checkRuns?.at(-1)?.status === 'running'
   const turn = byId(p, t.worker)?.run
+  const stopping = turn?.task === t.id && !!turn.stop
+  const stopIssue = stopping && p.issues.find((issue) => issue.id === turn.stopIssue && liveStop(p, issue))
   const target = {
     id: t.id,
     expectedWorker: t.worker,
@@ -133,7 +136,7 @@ export function TaskPanel() {
     expectedTurnId: turn?.task === t.id ? (turn.turn ?? null) : null,
   }
   const reviewed = JSON.stringify(target)
-  const changed = !!review && review.target !== reviewed
+  const changed = !!review && (stopping || review.target !== reviewed)
   // A status change permanently invalidates an open confirmation, even if
   // the same worker or queue position is restored in a later snapshot.
   if (changed && review.target) setReview({ ...review, target: '' })
@@ -326,7 +329,10 @@ export function TaskPanel() {
           peers.map((m) => (
             <button className="rd-row" key={m.id} onClick={() => open({ kind: 'message', id: m.id })}>
               <CircleHelp size={15} />
-              <span className="rd-fill">Waiting for {name(p, m.to)}</span>
+              <span className="rd-fill">
+                {p.issues.some((issue) => holdsQuestion(p, issue, m)) ? 'Question on hold for' : 'Waiting for'}{' '}
+                {name(p, m.to)}
+              </span>
               <ChevronRight size={14} />
             </button>
           ))}
@@ -379,7 +385,21 @@ export function TaskPanel() {
               <ChevronRight size={14} />
             </button>
           ))}
-        {!done(t) && !checking && !(t.proposal && t.status === 'blocked') && (
+        {stopping && (
+          <div className="rd-box" role="status">
+            {stopIssue ? (
+              <>
+                Codex hasn’t confirmed the stop.
+                <button className="rd-btn" onClick={() => open({ kind: 'issue', id: stopIssue.id })}>
+                  Review stop
+                </button>
+              </>
+            ) : (
+              'Waiting for Codex to confirm the stop'
+            )}
+          </div>
+        )}
+        {!stopping && !done(t) && !checking && !(t.proposal && t.status === 'blocked') && (
           <div className="rd-stack">
             {changed && (
               <span role="status" className="rd-muted">

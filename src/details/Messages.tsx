@@ -19,6 +19,7 @@ import { AttemptHistory } from '../TaskEvidence'
 import { DeferredReceipt, DeliveryTiming } from '../DeferredDelivery'
 import { label as name, status } from '../model'
 import type { Message, Project } from '../types'
+import { holdsQuestion } from './StopReview'
 import { usePanel } from './context'
 import { submit, value, Rich, Head, Footer, Block } from './Panel'
 import { date, time, kinds } from './format'
@@ -212,7 +213,8 @@ export function MessageDetail({ m }: { m: Message }) {
   const [respond, setRespond] = useState(false)
   const origin = p.tasks.find((t) => t.id === m.task)
   const reply = p.messages.find((q) => q.replyTo === m.id)
-  const names = ['Sent', 'Received', 'Acted on']
+  const held = question && p.issues.some((issue) => holdsQuestion(p, issue, m))
+  const names = [held ? 'On hold' : 'Sent', 'Received', 'Acted on']
   const times = [m.at, m.receivedAt, m.actedAt]
   const current = ['sent', 'received', 'acted'].indexOf(m.state)
   return (
@@ -252,13 +254,18 @@ export function MessageDetail({ m }: { m: Message }) {
         {m.remaining && <Block label="Remaining work" text={m.remaining} />}
         <div className="rd-track">
           {names.map((label, index) => (
-            <div key={label} data-reached={index <= current}>
-              <span>{index <= current ? <Check size={13} /> : <Clock3 size={13} />}</span>
+            <div key={label} data-reached={!held && index <= current}>
+              <span>{!held && index <= current ? <Check size={13} /> : <Clock3 size={13} />}</span>
               {label}
               <small>{time(times[index])}</small>
             </div>
           ))}
         </div>
+        {held && (
+          <p className="rd-muted" role="status">
+            Delivery is on hold while the sender’s stop is under review.
+          </p>
+        )}
         <DeferredReceipt
           p={p}
           message={m}
@@ -329,7 +336,7 @@ export function MessageDetail({ m }: { m: Message }) {
           </form>
         ) : (
           <div className="rd-inline rd-wrap">
-            {m.from && (!question || current !== 1) && (
+            {!held && m.from && (!question || current !== 1) && (
               <button
                 className="rd-btn"
                 onClick={() => open({ kind: 'message', worker: m.to, source: m.from })}

@@ -29,7 +29,7 @@ test('turn recovery checks only on demand, renders inert evidence and drops stal
         window.show=(id,delivery=false,turn='turn-'+id)=>{
           const scope=delivery?{message:'delivery'}:{task:'assignment'}
           root.render(<StrictMode>
-            <Recovery {...scope} act={window.read} attempt={{id,turn,status:'interrupted'}} worker="agent"/>
+            <Recovery {...scope} onHold={held=>{window.held=held}} act={window.read} attempt={{id,turn,status:'interrupted'}} worker="agent"/>
           </StrictMode>)
         }
         window.show('first')
@@ -61,8 +61,11 @@ test('turn recovery checks only on demand, renders inert evidence and drops stal
   const button = (name) => page.getByRole('button', { name, exact: true })
   await button('Check turn').waitFor()
   assert.equal(calls.length, 0)
+  const held = () => page.evaluate(() => window.held)
+  assert.equal(await held(), false)
   await button('Check turn').click()
   assert.ok(await button('Checking…').isDisabled())
+  assert.equal(await held(), true)
   assert.deepEqual(calls, [['readRecovery', { worker: 'agent', attempt: 'first', task: 'assignment' }]])
   await page.evaluate(() => window.show('second', true))
   await button('Check turn').waitFor()
@@ -80,6 +83,7 @@ test('turn recovery checks only on demand, renders inert evidence and drops stal
   response = result
   await button('Check turn').click()
   await page.getByText('Turn completed', { exact: true }).waitFor()
+  assert.equal(await held(), false)
   assert.deepEqual(calls[1], ['readRecovery', { worker: 'agent', attempt: 'second', message: 'delivery' }])
   assert.equal(await page.getByText('Obsolete turn').count(), 0)
   assert.equal(await page.locator('img, a').count(), 0)
@@ -90,6 +94,7 @@ test('turn recovery checks only on demand, renders inert evidence and drops stal
   response = { ...result, state: 'active', summary: 'Wait for it to finish.', files: [], reply: undefined }
   await button('Check again').click()
   await page.getByText('Still running', { exact: true }).waitFor()
+  assert.equal(await held(), true)
   assert.equal(await page.locator('.recovery-reply').count(), 0)
   response = new Error('Thread unavailable')
   await button('Check again').click()

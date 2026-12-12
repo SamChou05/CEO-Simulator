@@ -120,6 +120,7 @@ export type Task = {
 }
 export type Issue = {
   turn?: string
+  stopRevision?: number
   stop?: { kind: string; move?: string; questions: string[] }
   proposalId?: string
   deliveries?: string[]

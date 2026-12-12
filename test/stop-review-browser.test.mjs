@@ -28,9 +28,9 @@ test('the inbox scopes interrupt retries and detach consent to one live turn', a
     messages: [],
     tasks: [{ id: 'goal', worker: worker.id, title: 'Fix header', deps: [], status: 'working', at: 10 }],
   }
-  function show(live = run, current = issue) {
+  function show(live = run, current = issue, related = [], panel = { kind: 'issue', id: current.id }) {
     return page.evaluate(
-      ([p, worker, run, issue]) =>
+      ([p, worker, run, issue, related, panel]) =>
         window.show([
           {
             ...p,
@@ -38,11 +38,11 @@ test('the inbox scopes interrupt retries and detach consent to one live turn', a
               { ...worker, run },
               { id: 'peer', name: 'Bo', skin: 1, chat: [] },
             ],
-            issues: [issue],
+            issues: [issue, ...related],
           },
-          { kind: 'issue', id: issue.id },
+          panel,
         ]),
-      [p, worker, live, current],
+      [p, worker, live, current, related, panel],
     )
   }
   const calls = () => page.evaluate(() => window.events.splice(0))
@@ -54,8 +54,8 @@ test('the inbox scopes interrupt retries and detach consent to one live turn', a
   assert.equal(await button('Resume').count(), 0)
   await retry.click()
   await page.getByText(/Request sent/).waitFor()
-  const resolution = (answer) => [
-    { type: 'resolve', data: { id: issue.id, answer, expectedTurnId: issue.turn } },
+  const resolution = (answer, expectedStopRevision = 0) => [
+    { type: 'resolve', data: { id: issue.id, answer, expectedTurnId: issue.turn, expectedStopRevision } },
   ]
   assert.deepEqual(await calls(), resolution('Retry interrupt'))
   await show({ ...run, checkingStop: true })
@@ -64,6 +64,7 @@ test('the inbox scopes interrupt retries and detach consent to one live turn', a
   await show()
   await detach.click()
   assert.match(await page.getByRole('alert').innerText(), /Other agents may start/)
+  assert.ok(await button('Keep waiting').evaluate((el) => el === document.activeElement))
   await button('Keep waiting').click()
   assert.deepEqual(await calls(), [])
   await detach.click()
@@ -72,10 +73,21 @@ test('the inbox scopes interrupt retries and detach consent to one live turn', a
   assert.equal(await retry.count(), 1)
   await show({ ...run, stopIssue: 'other' })
   assert.equal(await retry.count(), 0)
+  await show({ ...run, task: 'other' })
+  assert.equal(await retry.count(), 0)
   await show()
   await detach.click()
+  // Another tab checks the same turn. A fast check can skip the busy frame.
+  const updated = { ...issue, stopRevision: 1 }
+  await show(run, updated)
+  assert.equal(await confirm.count(), 0)
+  await detach.click()
+  await show({ ...run, checkingStop: true }, updated)
+  await show(run, updated)
+  assert.equal(await confirm.count(), 0)
+  await detach.click()
   await confirm.click()
-  assert.deepEqual(await calls(), resolution('Detach for review'))
+  assert.deepEqual(await calls(), resolution('Detach for review', 1))
   await show(null, { ...issue, closed: 'Detached' })
   assert.equal(await retry.count(), 0)
   assert.equal(await confirm.count(), 0)
@@ -93,12 +105,59 @@ test('the inbox scopes interrupt retries and detach consent to one live turn', a
     q,
     { ...q, id: 'stale', text: 'Earlier', dismissed: true },
     { ...q, id: 'other', text: 'Other', task: 'other' },
+    { ...q, id: 'busy', state: 'received' },
+    { ...q, id: 'failed', failed: true },
+    { ...q, id: 'attempted', attempt: 'x' },
   ]
-  await show(null, {
+  await show()
+  await page.getByText('Questions on hold (1)').waitFor()
+  const taskPanel = { kind: 'task', id: issue.task }
+  await show({ ...run, stopIssue: undefined }, issue, [], taskPanel)
+  await page.getByText('Waiting for Codex to confirm the stop').waitFor()
+  assert.equal(await button('Interrupt').count(), 0)
+  await show(run, issue, [], taskPanel)
+  await page.getByText('Question on hold for Bo').waitFor()
+  assert.equal(await button('Interrupt').count(), 0)
+  await button('Review stop').click()
+  assert.deepEqual(await calls(), [{ kind: 'issue', id: issue.id }])
+  await show(run, issue, [], { kind: 'message', id: q.id })
+  await page.getByText(/Delivery is on hold/).waitFor()
+  assert.equal(await button('Reply').count(), 0)
+  await show(run, { ...issue, id: 'permission', kind: 'permission', request: 7 }, [issue])
+  assert.equal(await button('Allow once').count(), 0)
+  await button('Review stop').click()
+  assert.deepEqual(await calls(), [{ kind: 'issue', id: issue.id }])
+
+  const review = {
     ...issue,
+    id: 'recovery',
     kind: 'interrupted',
     stop: { kind: 'cancel', questions: ['q', 'stale', 'other'] },
-  })
+  }
+  const closed = { ...issue, closed: 'Moved to recovery' }
+  const attempt = {
+    id: 'a',
+    worker: worker.id,
+    turn: issue.turn,
+    status: 'interrupted',
+    startedAt: 20,
+    endedAt: 42,
+    cwd: p.cwd,
+  }
+  p.tasks[0].status = 'interrupted'
+  p.tasks[0].attempts = [attempt]
+  await show(null, closed, [review])
+  assert.doesNotMatch(await page.locator('.rd-body').innerText(), /Timed out/)
+  await button('Open recovery').click()
+  assert.deepEqual(await calls(), [{ kind: 'issue', id: review.id }])
+  await show(null, closed, [review, { ...review, id: 'duplicate' }])
+  assert.equal(await button('Open recovery').count(), 0)
+  p.tasks[0].attempts.push({ ...attempt, id: 'b', turn: 'turn2' })
+  await show(null, closed, [review])
+  assert.equal(await button('Open recovery').count(), 0)
+  p.tasks[0].attempts = [attempt]
+  await show(null, review)
+  await page.getByText(/Dismiss and Resume can both start queued work/).waitFor()
   await page.getByText('Questions on hold (1)').waitFor()
   await page.getByRole('button', { name: /To Bo.*Which path/ }).click()
   assert.deepEqual(await calls(), [{ kind: 'message', id: 'q' }])
