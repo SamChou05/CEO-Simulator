@@ -273,6 +273,8 @@ export default function WorkflowEditor({ p, plan, back, apply }: Props) {
               </dd>
               <dt>Owners</dt>
               <dd>Imported names are suggestions. Only your choices assign agents.</dd>
+              <dt>Mission turn limit</dt>
+              <dd>Workflow JSON excludes run limits. Applying a workflow clears the current limit.</dd>
             </dl>
           </aside>
         )}
@@ -294,7 +296,9 @@ export default function WorkflowEditor({ p, plan, back, apply }: Props) {
                   {workflow.steps.length} {workflow.steps.length === 1 ? 'stage' : 'stages'} ·{' '}
                   {workflow.steps.filter((s) => !s.worker).length} unassigned
                 </strong>
-                <p className="ms-muted">Replaces the current draft. Tasks start only when you launch.</p>
+                <p className="ms-muted">
+                  Replaces the draft and clears its turn limit. Tasks start only on launch.
+                </p>
               </div>
             </>
           ) : (

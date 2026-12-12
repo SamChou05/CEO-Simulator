@@ -105,13 +105,21 @@ export function launchMission(p, a, coordinator) {
   const id = identifier(a?.missionId, 'mission')
   const goal = text(a.goal, 'Mission goal')
   check(goal.length <= 4000, 'Mission goal must be 4000 characters or fewer')
+  const { turnLimit = 0 } = a
+  check(
+    Number.isSafeInteger(turnLimit) && turnLimit >= 0 && turnLimit <= 1_000_000,
+    'Mission turn limit must be a whole number from 0 to 1,000,000',
+  )
   check(Array.isArray(a.steps) && a.steps.length >= 1 && a.steps.length <= 50, 'Choose 1 to 50 mission steps')
   const steps = Array.from(a.steps, readStep)
   const order = dependencyOrder(steps)
 
-  // The HTTP request key changes on retry. Compare the original normalized plan
-  // before consulting owners or defaults, which can change after a launch.
-  const digest = createHash('sha256').update(JSON.stringify({ goal, steps })).digest('hex')
+  // Omit unlimited caps to keep pre-limit digests valid. Retries compare the
+  // original launch plan even if Usage has since increased the live limit.
+  const limit = turnLimit ? { turnLimit } : {}
+  const digest = createHash('sha256')
+    .update(JSON.stringify({ goal, steps, ...limit }))
+    .digest('hex')
   const prior = p.missions?.find((m) => m.id === id)
   if (prior) {
     check(prior.digest === digest, 'This mission ID has already been used for a different plan')
@@ -120,6 +128,7 @@ export function launchMission(p, a, coordinator) {
   const mission = {
     id,
     goal,
+    ...limit,
     digest,
     at: Date.now(),
     steps: steps.map((s) => ({ id: s.id, task: 'mission:' + id + ':' + s.id })),

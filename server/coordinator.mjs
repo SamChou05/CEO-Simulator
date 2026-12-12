@@ -14,6 +14,7 @@ import { resolveTurnSettings } from './turn-settings.mjs'
 import { createReaders, presentProject } from './workspace-tools.mjs'
 import {
   canStartTurn,
+  hasUsageLimits,
   tagUsageMessage,
   usageAction,
   usageEnded,
@@ -296,7 +297,7 @@ export class Coordinator {
     p.issues.unshift(i)
     this.escalateUnanswered(p, w, r)
     this.log(p, w.id, 'issue', i.title, i.id, reason)
-    if ((r.checking || p.usage?.limits) && this.client.online) queueMicrotask(() => this.pump(p))
+    if ((r.checking || hasUsageLimits(p)) && this.client.online) queueMicrotask(() => this.pump(p))
   }
   recoverDeliveries(p) {
     // A turn may finish before its steer acknowledgement. After disconnect
@@ -1719,6 +1720,7 @@ export class Coordinator {
         return launchMission(p, a, this)
       case 'usageLimits':
       case 'usageRenew':
+      case 'usageMissionIncrease':
         this.log(p, null, 'settings', usageAction(p, a))
         this.pump(p)
         return

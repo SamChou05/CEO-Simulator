@@ -2,6 +2,7 @@ import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { CheckCircle2, Clock3, PauseCircle } from 'lucide-react'
 import type { DetailProps } from '../types'
 import { ProgressItem } from './BudgetProgress'
+import { MissionHold } from './MissionBudgets'
 import type { ProgressRow, UsageSnapshot } from './Usage'
 
 type Wait = UsageSnapshot['waits'][number]
@@ -26,6 +27,8 @@ export default function Waits({ p, open, usage, act, rows, target }: Props) {
       .map((id) => p.workers.find((w) => w.id === id)?.name ?? 'Unknown agent')
       .join(', ')
   const reasons = (waits: Wait[]) => [...new Set(waits.map((wait) => wait.reason))].join(' ')
+  const missions = new Map(usage.missions?.map((mission) => ['mission:' + mission.id, mission]))
+  const hasRootHold = usage.waits.some((wait) => wait.kind === 'turns' || wait.kind === 'peer')
 
   // Direct links can outlive a decision. Follow its replacement only when
   // the focused row disappeared, never while the user edits a different control.
@@ -33,14 +36,16 @@ export default function Waits({ p, open, usage, act, rows, target }: Props) {
   const previous = useRef<string>(undefined)
   const resolved = !!target && !holds.has(target)
   const source = resolved ? rows.find((row) => row.root.root === target) : undefined
-  const title = source?.task?.title ?? source?.message?.text
+  const targetMission = target ? missions.get(target) : undefined
+  const pendingMission = resolved ? undefined : targetMission
+  const title = targetMission?.goal ?? source?.task?.title ?? source?.message?.text
   useLayoutEffect(() => {
     const entered = previous.current !== target
     previous.current = target
     if (!target || (!entered && document.activeElement !== document.body)) return
     anchor.current?.focus({ preventScroll: true })
     anchor.current?.scrollIntoView({ block: 'center', inline: 'nearest' })
-  }, [target, resolved])
+  }, [target, resolved, pendingMission?.total, pendingMission?.turnLimit])
 
   async function renew({ root, total }: ProgressRow['root']) {
     setRenewing(root)
@@ -77,12 +82,14 @@ export default function Waits({ p, open, usage, act, rows, target }: Props) {
             Budget decision needed
           </h3>
           <p id={help}>
-            Raise a project limit or reset both counts by renewing one budget.{' '}
+            {hasRootHold &&
+              'For task and message holds, raise a project limit or renew the affected budget. Renewal resets both turn counts. '}
             {p.paused ? 'Work stays queued until you resume.' : 'Queued work can start immediately.'}
           </p>
           {[...holds].map(([key, waits]) => {
-            const row = rows.find((x) => x.root.root === key)
-            const title = row?.task?.title ?? row?.message?.text ?? names(waits)
+            const mission = missions.get(key)
+            const row = waits[0].kind === 'mission' ? undefined : rows.find((x) => x.root.root === key)
+            const title = mission?.goal ?? row?.task?.title ?? row?.message?.text ?? names(waits)
             const selected = target === key
             return (
               <div
@@ -94,17 +101,21 @@ export default function Waits({ p, open, usage, act, rows, target }: Props) {
                 tabIndex={selected ? -1 : undefined}
                 data-selected={selected}
               >
-                <div>
-                  {row && <ProgressItem row={row} limits={usage.limits} open={open} />}
-                  <p>
-                    {names(waits)} ·{' '}
-                    {row
-                      ? waits[0].kind === 'peer'
-                        ? 'Peer turn limit reached'
-                        : 'Turn limit reached'
-                      : reasons(waits)}
-                  </p>
-                </div>
+                {mission ? (
+                  <MissionHold mission={mission} waits={waits} p={p} open={open} act={act} />
+                ) : (
+                  <div>
+                    {row && <ProgressItem row={row} limits={usage.limits} open={open} />}
+                    <p>
+                      {names(waits)} ·{' '}
+                      {row
+                        ? waits[0].kind === 'peer'
+                          ? 'Peer turn limit reached'
+                          : 'Turn limit reached'
+                        : reasons(waits)}
+                    </p>
+                  </div>
+                )}
                 {row && (
                   <button
                     type="button"

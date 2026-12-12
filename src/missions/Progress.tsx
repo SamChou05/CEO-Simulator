@@ -2,6 +2,7 @@ import { ChevronRight, CircleAlert, Plus } from 'lucide-react'
 import type { DetailProps, Panel, Project, Task } from '../types'
 import { by, statuses } from '../model'
 import { Flow, ViewPicker, type Stage, type View } from './Flow'
+import { missionTurns } from './missionUsage.mjs'
 import type { Mission } from './plan'
 
 type Link = { label: string; panel: Panel }
@@ -178,11 +179,13 @@ export default function Progress({ p, snapshot, open, missions, run, show, plan,
   const cancelled = stages.filter((s) => s.status === 'cancelled').length
   const attention = stages.filter((s) => s.priority === 0).length
   const ordered = [...stages].sort((a, b) => a.priority - b.priority)
+  const limit = mission.turnLimit
+  const used = limit ? missionTurns(p, mission) : undefined
   const task = (id: string) => open({ kind: 'task', id })
   return (
     <>
       <div className="ms-goals">
-        <label className="ms-field ms-fill">
+        <label className="ms-field ms-fill ms-picker">
           Mission
           <select value={mission.id} title={mission.goal} onChange={(e) => show(e.target.value)}>
             {missions.map((m) => (
@@ -199,6 +202,21 @@ export default function Progress({ p, snapshot, open, missions, run, show, plan,
           {!!cancelled && ' · ' + cancelled + ' cancelled'}
           <progress max={stages.length} value={completed} aria-label="Completed stages" />
         </div>
+        {!!limit && (
+          <div className="ms-meter">
+            <div role="status">
+              <strong>
+                {used !== undefined && used.toLocaleString() + ' of '}
+                {limit.toLocaleString()} lifetime {limit === 1 ? 'turn' : 'turns'}
+              </strong>
+              {used === undefined && ' · Usage unknown'}
+              {used !== undefined && used >= limit && <span className="ms-warning"> · Limit reached</span>}
+            </div>
+            <button className="ms-link" onClick={() => open({ kind: 'usage' })}>
+              Manage limit
+            </button>
+          </div>
+        )}
       </div>
       <div className="ms-body" key={mission.id}>
         <section className="ms-workflow" aria-label="Mission progress">

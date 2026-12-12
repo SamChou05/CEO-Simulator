@@ -15,6 +15,7 @@ import {
   readPlan,
   removeStep,
   stageLimit,
+  validTurnLimit,
   type MissionProject,
   type Plan,
   type Step,
@@ -114,17 +115,25 @@ function Planner({
   }
   function focusProblem() {
     if (!invalid) return
-    const field = !invalid.step ? 'goal' : invalid.step.title.trim() ? 'worker' : 'title'
+    const field = invalid.field ?? (!invalid.step ? 'goal' : invalid.step.title.trim() ? 'worker' : 'title')
     edit(invalid.step?.id || current.id, field)
   }
   async function launch() {
-    if (invalid || submitted || sending.current || editingJson || !isCurrentDraft()) return
+    const { missionId, goal, steps, turnLimit } = plan
+    if (
+      invalid ||
+      !validTurnLimit(turnLimit) ||
+      submitted ||
+      sending.current ||
+      editingJson ||
+      !isCurrentDraft()
+    )
+      return
     sending.current = true
     setBusy(true)
     setError('')
     try {
-      const { missionId, goal, steps } = plan
-      await act('launchMission', { missionId, goal, steps })
+      await act('launchMission', { missionId, goal, steps, ...(turnLimit && { turnLimit }) })
       if (!root.current) return
       if (isCurrentDraft()) draft.setText('')
       launched(missionId)
@@ -232,6 +241,11 @@ function Planner({
         {invalid && (
           <button className="ms-link" onClick={focusProblem}>
             {invalid.message}
+          </button>
+        )}
+        {validTurnLimit(plan.turnLimit) && !!plan.turnLimit && (
+          <button className="ms-link" onClick={() => edit(current.id, 'turnLimit')}>
+            {plan.turnLimit.toLocaleString()}-turn limit
           </button>
         )}
         {draft.temporary && (
