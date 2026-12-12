@@ -97,6 +97,7 @@ async function fixture(t) {
     await flush()
   }
   return {
+    db,
     act,
     task,
     packets,
@@ -399,3 +400,49 @@ test('an agent-created finding keeps verifiable chat provenance through exact re
   f.rejected(3)
   assert.equal(f.view().notes[0].text, 'Use v4')
 })
+
+for (const target of ['history', 'projects']) {
+  test(
+    'a rejected finding ' + target + ' write leaves no chat source or successful receipt on replay',
+    async (t) => {
+      const f = await fixture(t)
+      const before = structuredClone(f.view().workers[0].chat)
+      f.db.db.exec(
+        'CREATE TEMP TRIGGER reject_note BEFORE INSERT ON ' +
+          target +
+          " BEGIN SELECT RAISE(ABORT,'note unavailable'); END",
+      )
+      for (const request of [1, 2]) {
+        f.fire(request, finding)
+        await flush()
+        f.rejected(request)
+        assert.deepEqual(f.view().notes, [])
+        assert.deepEqual(f.view().workers[0].chat, before)
+        assert.deepEqual(f.db.load()[0].notes, [])
+      }
+      f.db.db.exec('DROP TRIGGER reject_note')
+      f.fire(3, finding)
+      await flush()
+      const accepted = f.success(3)
+      const saved = f.db.load()[0]
+      assert.equal(saved.notes.length, 1)
+      const source = saved.notes[0].source
+      assert.deepEqual(
+        saved.workers[0].chat.filter((row) => row.id === source).map((row) => row.text),
+        [finding.arguments.text],
+      )
+      await f.restart()
+      f.fire(4, finding)
+      await flush()
+      assert.deepEqual(f.success(4), accepted)
+      assert.deepEqual(
+        f.view().notes.map((row) => row.id),
+        [saved.notes[0].id],
+      )
+      assert.equal(
+        f.db.history(saved).filter((e) => e.kind === 'note' && e.ref === saved.notes[0].id).length,
+        1,
+      )
+    },
+  )
+}

@@ -11,7 +11,8 @@ import { forkAtReply } from './fork-point.mjs'
 import { QuestionTurns } from './question-turns.mjs'
 import { releaseStoppedQuestion } from './question-reservation.mjs'
 import { directSteer, recoverSteers, replaySteer } from './direct-steer.mjs'
-import { brief, briefReceipt, updateBrief } from './project-brief.mjs'
+import { brief, briefReceipt } from './project-brief.mjs'
+import { writeContext } from './context-write.mjs'
 import { checkResultUpdate, editFields, newTask } from './assignments.mjs'
 import { pauseQueue } from './queue-pause.mjs'
 import { sendUpdate } from './team-update.mjs'
@@ -41,7 +42,7 @@ import {
   turnEntries,
 } from './turn-context.mjs'
 import { confirmDecision, decisionWaitReason, proposalReviewReason } from './decision-gates.mjs'
-import { updateNote, migrateDecisionPrompts } from './project-notes.mjs'
+import { migrateDecisionPrompts } from './project-notes.mjs'
 import {
   availableSlots,
   newWorker,
@@ -1720,15 +1721,9 @@ export class Coordinator {
         return this.resolve(p, issue, a)
       }
       case 'brief':
-        if (updateBrief(p, a)) this.log(p, null, 'note', 'Updated project brief to v' + p.briefRevision)
-        return
       case 'deleteNote':
-      case 'note': {
-        const { note, event, detail } = updateNote(p, a)
-        if (event) this.log(p, null, 'note', event, note.id, detail)
-        if (note.decision && a.id) this.pump(p)
-        return note.id
-      }
+      case 'note':
+        return writeContext(this, p, a)
       default:
         throw new Error('Unknown action')
     }
