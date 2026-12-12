@@ -1,3 +1,4 @@
+import { commandCompleted } from './attempt-commands.mjs'
 import { observeItem } from './live-items.mjs'
 import { updatePatch } from './codex-approvals.mjs'
 import { addReply } from './conversation.mjs'
@@ -98,15 +99,7 @@ export function handleCodexEvent(c, packet) {
     }
     if (it.type === 'commandExecution') {
       if (method === 'item/started') c.activity(p, w.id, 'command', 'Running command', it.id, it.command)
-      else
-        c.activity(
-          p,
-          w.id,
-          'command',
-          it.exitCode === 0 ? 'Command finished' : 'Command ' + it.status,
-          it.id,
-          it.command + '\n' + String(it.aggregatedOutput ?? '').slice(-3000),
-        )
+      else commandCompleted(c, p, w, q)
     }
     if (it.type === 'fileChange') {
       const files = Array.isArray(it.changes)

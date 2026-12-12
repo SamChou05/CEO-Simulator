@@ -80,6 +80,7 @@ const pages = [
   ['activity', Activity],
 ] as const
 const localReads = new Set([
+  'attemptCommands',
   'reviewMissionSchedule',
   'checkPreview',
   'reviewIntegration',

@@ -62,6 +62,32 @@ export class Store {
       .all(p.id)
       .map((row) => JSON.parse(row.event))
   }
+  // Group the entire exact scope before paging. A replay older than the
+  // cursor must still disqualify its newer twin. Only the page's event
+  // bodies cross into JS, without reading the project's general history.
+  commandReceipts(project, { task, attempt, worker, turn }, before, limit) {
+    return this.db
+      .prepare(
+        `
+        WITH page AS (
+          SELECT max(sequence) AS seq FROM history
+          WHERE project = ? AND json_valid(event)
+            AND json_extract(event, '$.kind') = 'command'
+            AND json_extract(event, '$.worker') = ?
+            AND json_extract(event, '$.commandReceipt.task') = ?
+            AND json_extract(event, '$.commandReceipt.attempt') = ?
+            AND json_extract(event, '$.commandReceipt.turn') = ?
+            AND json_type(event, '$.ref') = 'text'
+          GROUP BY json_extract(event, '$.ref')
+          HAVING count(*) = 1 AND max(sequence) < ?
+          ORDER BY seq DESC LIMIT ?
+        )
+        SELECT sequence, event FROM page JOIN history ON sequence = seq
+        ORDER BY sequence DESC
+      `,
+      )
+      .all(project, worker, task, attempt, turn, before, limit)
+  }
   // One SQLite statement commits the limit, history and retry receipt together.
   capacity(key) {
     const sql = 'SELECT revision, slots AS "limit" FROM workspace_capacity'

@@ -4,6 +4,7 @@ import { attemptCheck } from './checks/attemptCheck'
 import { decisionById, textAt } from './details/decisionHistory'
 import { BriefReceipt } from './details/BriefReceipt'
 import { AttemptMeter } from './details/AttemptMeter'
+import { AttemptCommands } from './details/AttemptCommands'
 import type { Attempt, DetailProps, Revision, Worker } from './types'
 
 const short = (hash: string) => hash.slice(0, 8)
@@ -47,7 +48,7 @@ function GitState({ title, value }: { title: string; value?: Revision }) {
   )
 }
 
-type Props = Pick<DetailProps, 'p' | 'open'> & { attempts?: Attempt[] }
+type Props = Pick<DetailProps, 'p' | 'open'> & { attempts?: Attempt[]; commandTask?: string }
 function CompareRun({ attempt: a, open }: { attempt: Attempt; open: DetailProps['open'] }) {
   const source = a.before?.revision
   const target = a.after?.revision === source ? undefined : a.after?.revision
@@ -67,7 +68,7 @@ function CompareRun({ attempt: a, open }: { attempt: Attempt; open: DetailProps[
     </button>
   )
 }
-export function AttemptHistory({ p, open, attempts }: Props) {
+export function AttemptHistory({ p, open, attempts, commandTask }: Props) {
   if (!attempts?.length) return null
   const recent = [...attempts].sort((a, b) => b.startedAt - a.startedAt)
   // The assignment may now belong to someone else. Never fall back to
@@ -146,6 +147,7 @@ export function AttemptHistory({ p, open, attempts }: Props) {
           <code>{a.cwd}</code>
           <GitState title="Before" value={a.before} />
           <GitState title="After" value={a.after} />
+          {commandTask && <AttemptCommands task={commandTask} attempt={a} />}
           {a.recoveredAt && (
             <p className="rd-muted">
               Original reply recovered {when(a.recoveredAt)}. No final checkout was observed.
