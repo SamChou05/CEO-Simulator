@@ -1,14 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import {
-  ArrowRightLeft,
-  ChevronRight,
-  Clock3,
-  GitFork,
-  Hourglass,
-  MessageSquare,
-  Network,
-  X,
-} from 'lucide-react'
+import { ArrowRightLeft, Clock3, GitFork, Hourglass, MessageSquare } from 'lucide-react'
 import type { Panel, Project } from '../types'
 import { pendingAssignment } from '../messageDelivery'
 import type { Pair } from './connections'
@@ -135,63 +126,5 @@ export function Routes({ paths, p, motion, dark, focus, open, choose }: RoutePro
         )
       })}
     </>
-  )
-}
-
-export function ConnectionPicker({ pairs, close, open }: { pairs: Pair[]; close: () => void; open: Open }) {
-  const ref = useRef<HTMLDialogElement>(null)
-  useLayoutEffect(() => {
-    const el = ref.current!
-    el.showModal()
-    return () => el.close()
-  }, [])
-  const links = pairs.flatMap((pair) => pair.links).sort((a, b) => (a.priority ?? 2) - (b.priority ?? 2))
-  return (
-    <dialog
-      ref={ref}
-      role="dialog"
-      aria-label="Office connections"
-      className="office-links"
-      onKeyDown={(e) => e.stopPropagation()}
-      onCancel={close}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) close()
-      }}
-    >
-      <div>
-        <div className="office-links-head">
-          <Network size={17} />
-          <strong>Connections</strong>
-          <span>{links.length}</span>
-          <button className="icon-btn" aria-label="Close connections" onClick={close}>
-            <X size={16} />
-          </button>
-        </div>
-        <div className="office-links-list">
-          {!links.length && <p>No visible connections.</p>}
-          {links.map((l) => {
-            const Icon = l.pending ? Clock3 : icons[l.kind]
-            return (
-              <button
-                key={l.key}
-                onClick={() => {
-                  ref.current?.close()
-                  close()
-                  open(l.target)
-                }}
-              >
-                <Icon size={16} color={colors[l.kind]} />
-                <span>
-                  <strong>{l.heading}</strong>
-                  <small>{l.state}</small>
-                  <span>{l.detail}</span>
-                </span>
-                <ChevronRight size={14} />
-              </button>
-            )
-          })}
-        </div>
-      </div>
-    </dialog>
   )
 }

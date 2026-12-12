@@ -7,7 +7,7 @@ import { deliveryLabel, pendingAssignment } from '../messageDelivery'
 import type { MissionProject } from '../missions/plan'
 import { messageTaskIds, type MissionScope } from '../missions/scope'
 import { taskMissionNames } from '../missions/taskMissionNames'
-import type { Panel, Project, Task } from '../types'
+import type { Message, Panel, Project, Task } from '../types'
 
 export const kinds = ['message', 'handoff', 'dependency', 'delegation'] as const
 export type Kind = (typeof kinds)[number]
@@ -19,6 +19,7 @@ export type Link = {
   heading: string
   detail: string
   state: string
+  message?: Message
   pending?: boolean
   priority?: number
   target: Panel
@@ -140,6 +141,7 @@ export function connections(p: Project, hidden: string[] = [], scope?: MissionSc
       key: 'message:' + m.id,
       heading: agents.get(m.from) + ' → ' + agents.get(m.to),
       detail: m.text,
+      message: m,
       pending: pendingAssignment(m),
       state: join(
         m.kind === 'handoff' ? 'Handoff' : m.kind === 'question' ? 'Question' : 'Message',

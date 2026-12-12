@@ -33,7 +33,8 @@ import { workGate } from './attention/workGate.mjs'
 import { otherHold } from './attention/workerWait'
 import { connections, kinds, waitHint, waitingForCode } from './office/connections'
 import { type Point, clamp, deskLayout, routeLayout } from './office/layout'
-import { ConnectionPicker, Routes, colors, icons } from './office/Routes'
+import { Routes, colors, icons } from './office/Routes'
+import { ConnectionPicker } from './office/ConnectionPicker'
 import { useUnreadReplies } from './office/unread'
 import type { WorkspacePrefs } from './preferences'
 import './office.css'
@@ -521,6 +522,18 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope }: Prop
         </button>
         {menu && (
           <div className="layer-pop">
+            <button
+              disabled={!pairs.length}
+              aria-haspopup="dialog"
+              onClick={() => {
+                menuButton.current?.focus()
+                setMenu(false)
+                setPicker('*')
+              }}
+            >
+              <List size={15} /> {scope ? 'Mission connections' : 'All connections'}
+            </button>
+            <hr />
             {kinds.map((k, i) => {
               const Icon = icons[k]
               return (
@@ -542,17 +555,6 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope }: Prop
             })}
             <hr />
             <button
-              disabled={!pairs.length}
-              aria-haspopup="dialog"
-              onClick={() => {
-                menuButton.current?.focus()
-                setMenu(false)
-                setPicker('*')
-              }}
-            >
-              <List size={15} /> {scope ? 'Mission connections' : 'All connections'}
-            </button>
-            <button
               onClick={() => {
                 act('move', { reset: true }).catch(() => {})
                 setMenu(false)
@@ -566,6 +568,8 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope }: Prop
       </div>
       {picker && (
         <ConnectionPicker
+          key={JSON.stringify([p.id, scope?.mission.id, picker])}
+          workers={picker === '*' ? workers : undefined}
           pairs={picker === '*' ? pairs : pairs.filter((pair) => pair.key === picker)}
           close={() => setPicker(undefined)}
           open={open}

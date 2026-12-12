@@ -69,7 +69,7 @@ function project(id, count) {
   return { id, workers, tasks, issues, messages, events: [] }
 }
 
-async function fixture(t) {
+async function fixture(t, options = {}) {
   let browser
   try {
     browser = await chromium.launch()
@@ -116,7 +116,7 @@ async function fixture(t) {
     define: { 'process.env.NODE_ENV': '"production"' },
   })
   const output = (ext) => result.outputFiles.find((f) => f.path.endsWith(ext)).text
-  const page = await browser.newPage()
+  const page = await browser.newPage(options)
   page.setDefaultTimeout(3500)
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
@@ -789,3 +789,142 @@ test('Office and List show paused agent queues alongside current work and review
   }
   assert.deepEqual(errors, [])
 })
+
+test(
+  'follow one worker’s open holds, exchanges and recent receipts without switching identities',
+  { timeout: 35000 },
+  async (t) => {
+    const app = await fixture(t, { hasTouch: true, offline: true })
+    if (!app) return
+    const { page, render, errors } = app
+    const dialog = page.getByRole('dialog', { name: 'Office connections' })
+    const select = dialog.getByRole('combobox', { name: 'Filter connections by agent' })
+    const rows = dialog.locator('.office-links-list button')
+    const button = (name) => dialog.getByRole('button', { name })
+    const trigger = page.getByTitle('Connection settings')
+    const pick = async () => {
+      await trigger.press('Enter')
+      await page.getByRole('button', { name: 'All connections' }).press('Enter')
+      assert.ok(await select.evaluate((el) => el === document.activeElement))
+      await select.selectOption('w1')
+    }
+    const fits = async () =>
+      assert.deepEqual(
+        await dialog.evaluate((el) => {
+          const box = el.getBoundingClientRect()
+          if (box.top < 0 || box.bottom > innerHeight || box.width > innerWidth) return ['dialog']
+          return [el, ...el.querySelectorAll('div')]
+            .filter((node) => node.scrollWidth > node.clientWidth + 1)
+            .map((node) => node.className)
+        }),
+        [],
+      )
+    for (const width of [1440, 390, 320]) {
+      await page.setViewportSize({ width, height: width === 320 ? 620 : 820 })
+      const p = project('trace-' + width, 15)
+      p.tasks[2].parent = 't1'
+      p.issues.push({ id: 'allow', kind: 'permission', worker: 'w0', task: 't0', title: 'Allow formatter?' })
+      const now = Date.now()
+      const receipt = { from: 'w1', to: 'w13', kind: 'message', at: now - 3600000, state: 'acted' }
+      p.messages.push(
+        { ...receipt, id: 'old', text: 'Previous note', actedAt: now - 600000 },
+        { ...receipt, id: 'latest', text: 'Latest note', to: 'w0', actedAt: now - 10000 },
+        {
+          ...receipt,
+          id: 'ask',
+          kind: 'question',
+          state: 'received',
+          task: 't1',
+          text: 'Which API version?',
+        },
+        {
+          ...receipt,
+          id: 'patch',
+          kind: 'handoff',
+          state: 'sent',
+          defer: true,
+          from: 'w2',
+          to: 'w1',
+          text: 'Patch for later',
+        },
+        {
+          ...receipt,
+          id: 'failed',
+          state: 'sent',
+          failed: true,
+          from: 'w8',
+          to: 'w1',
+          text: 'Retry delivery',
+        },
+      )
+      await page.evaluate((dark) => {
+        localStorage.setItem('relay:prefs', JSON.stringify({ theme: dark ? 'dark' : 'light' }))
+        window.dispatchEvent(new StorageEvent('storage', { key: 'relay:prefs' }))
+      }, width === 390)
+      await render(p)
+      await pick()
+      assert.equal(await select.locator('option:checked').innerText(), 'Kestrel (11)')
+      assert.equal(await rows.count(), 11)
+      assert.match(await rows.first().innerText(), /Review permission/)
+      const text = await dialog.locator('.office-links-list').innerText()
+      assert.match(text, /From Willow[\s\S]*Handoff · Next assignment/)
+      assert.match(text, /To Parker[\s\S]*Question · Received · Reply pending/)
+      assert.match(text, /From Hazel[\s\S]*Message · Failed/)
+      assert.ok(text.indexOf('Retry delivery') < text.indexOf('Which API version?'))
+      assert.match(text, /Nova is waiting on Kestrel/)
+      assert.doesNotMatch(text, /note 10|note 11/)
+      await fits()
+      await button('Acted on 2').press('Enter')
+      assert.equal(await rows.count(), 2)
+      assert.match(await rows.first().innerText(), /Latest note/)
+      assert.ok(await rows.first().locator('time').getAttribute('title'))
+      await button('Open 9').click()
+      assert.equal(await rows.count(), 9)
+      await button(/Patch for later/).tap()
+      await pick()
+      await button(/Which API version/).press('Enter')
+      await pick()
+      await button(/Kestrel is waiting on Atlas/).click()
+      await pick()
+      await button(/Kestrel delegated to Willow/).click()
+      await pick()
+      await page.keyboard.press('Tab')
+      assert.ok(await button('Open Kestrel’s thread').evaluate((el) => el === document.activeElement))
+      await page.keyboard.press('Enter')
+      assert.deepEqual(await page.evaluate(() => window.actions.splice(0)), [
+        [p.id, { kind: 'message', id: 'patch' }],
+        [p.id, { kind: 'message', id: 'ask' }],
+        [p.id, { kind: 'issue', id: 'allow' }],
+        [p.id, { kind: 'task', id: 't2' }],
+        [p.id, { kind: 'thread', id: 'w1' }],
+      ])
+      await pick()
+      await button('Open 9').click()
+      p.tasks[1].status = p.tasks[2].status = 'completed'
+      for (const m of p.messages)
+        if (m.from === 'w1' || m.to === 'w1') Object.assign(m, { state: 'acted', failed: false })
+      await render(p)
+      await dialog.getByText('No open connections.').waitFor()
+      assert.equal(await select.inputValue(), 'w1')
+      await button('Acted on 8').click()
+      assert.equal(await rows.count(), 8)
+      p.workers[13].name = 'IntegrationInfrastructure'.repeat(3)
+      await render(p)
+      await fits()
+      p.workers[1].archived = true
+      p.workers[0].name = 'Kestrel'
+      await render(p)
+      assert.equal(await select.inputValue(), 'w1')
+      await dialog.getByText('No visible connections for Kestrel.').waitFor()
+      assert.equal(await button('Open Kestrel’s thread').count(), 0)
+      await fits()
+      await button('Show all connections').click()
+      assert.equal(await select.inputValue(), '')
+      assert.ok((await rows.count()) > 0)
+      await page.keyboard.press('Escape')
+      await dialog.waitFor({ state: 'hidden' })
+      assert.ok(await trigger.evaluate((el) => el === document.activeElement))
+    }
+    assert.deepEqual(errors, [])
+  },
+)
