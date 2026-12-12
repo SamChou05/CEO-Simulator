@@ -12,7 +12,17 @@ export type Signals = {
   checksHash?: string
   reviewsHash?: string
 }
+// Independent of follow-up acknowledgement. Only PR detail can set this marker.
+export type ReviewMark = {
+  oid: string
+  at: number
+  checks?: string
+  checksState?: string
+  reviews?: string
+  submissions?: string[]
+}
 export type Watch = {
+  reviewed?: ReviewMark
   kind: Item['kind']
   number: number
   worker: string
@@ -37,7 +47,7 @@ function isState(value: unknown, kind: Watch['kind']): value is Signals['state']
 
 // Fingerprint only metadata, never issue descriptions or review text. Sort so
 // a different API ordering doesn't look like a new review or check result.
-function fingerprint(rows: (string | undefined)[][]) {
+export function fingerprint(rows: (string | undefined)[][]) {
   const data = rows
     .map((row) => JSON.stringify(row))
     .sort()
@@ -57,7 +67,7 @@ export function observedBase(item: Item | Detail) {
     return base
 }
 
-function signals(item: Item | Detail, last?: Signals) {
+export function signals(item: Item | Detail, last?: Signals) {
   if (!isState(item.state, item.kind)) throw new Error('Invalid GitHub status.')
   const next: Signals = {
     state: item.kind === 'pr' && item.draft && item.state === 'OPEN' ? 'DRAFT' : item.state,
@@ -173,6 +183,33 @@ function readSignals(value: unknown, kind: Watch['kind']): Signals | undefined {
   return result
 }
 
+function readMark(value: ReviewMark | undefined): ReviewMark | undefined {
+  if (!value || typeof value.oid !== 'string' || !oidPattern.test(value.oid)) return
+  const { oid, at, checks, checksState, reviews, submissions } = value
+  if (!Number.isSafeInteger(at) || at < 1 || !Number.isFinite(new Date(at).getTime())) return
+  const clean: ReviewMark = { oid, at }
+  for (const hash of [checks, reviews]) {
+    if (hash !== undefined && (typeof hash !== 'string' || !hashPattern.test(hash))) return
+  }
+  if (checks || checksState !== undefined) {
+    if (!checks || typeof checksState !== 'string' || !allowed.checksState.includes(checksState)) return
+    clean.checks = checks
+    clean.checksState = checksState
+  }
+  if (reviews) clean.reviews = reviews
+  if (submissions !== undefined) {
+    if (
+      !reviews ||
+      !Array.isArray(submissions) ||
+      submissions.length > 8 ||
+      !submissions.every((id) => typeof id === 'string' && hashPattern.test(id))
+    )
+      return
+    clean.submissions = submissions
+  }
+  return clean
+}
+
 export function decodeWatches(raw: string | null): Watch[] {
   if (!raw || raw.length > 16_384) return []
   let rows: unknown
@@ -192,7 +229,15 @@ export function decodeWatches(raw: string | null): Watch[] {
     const baseline = readSignals(row.baseline, kind)
     const current = readSignals(row.current, kind)
     if (!baseline || (row.current !== undefined && !current)) continue
-    result.push({ kind, number, worker, baseline, ...(current && { current }) })
+    const reviewed = kind === 'pr' && readMark(row.reviewed)
+    result.push({
+      kind,
+      number,
+      worker,
+      baseline,
+      ...(current && { current }),
+      ...(reviewed && { reviewed }),
+    })
     if (result.length === watchLimit) break
   }
   return result

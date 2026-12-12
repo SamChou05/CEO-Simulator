@@ -6,6 +6,10 @@ import { decodeWatches, refreshWatch, watchLimit, type Watch } from './watch'
 export type Target = Pick<Item, 'kind' | 'number'>
 export type Tracking = ReturnType<typeof useWatches>
 
+function observation(row?: Watch) {
+  return JSON.stringify([row?.current ?? row?.baseline, row?.reviewed])
+}
+
 export function useWatches(project: string, repo?: string, items?: Item[], loading = false) {
   const prefix = 'relay:github-watch:v1:' + encodeURIComponent(project) + ':'
   const key = prefix + (repo?.toLowerCase() || '')
@@ -13,7 +17,16 @@ export function useWatches(project: string, repo?: string, items?: Item[], loadi
   const records = useMemo(() => decodeWatches(text), [text])
 
   function save(next: Watch[]) {
-    if (repo) setText(next.length ? JSON.stringify(next) : '')
+    if (!repo) return
+    // A click or read can finish before another tab's storage event reaches React.
+    if (!temporary) {
+      try {
+        if ((localStorage.getItem(key) ?? '') !== text) return
+      } catch {
+        // useLocalText will keep the change in this tab if storage is unavailable.
+      }
+    }
+    setText(next.length ? JSON.stringify(next) : '')
   }
 
   function put(record: Watch) {
@@ -30,8 +43,7 @@ export function useWatches(project: string, repo?: string, items?: Item[], loadi
       // Ignore a response superseded by an observation in another tab.
       if (before) {
         const old = before.find((previous) => previous.number === row.number)
-        if (JSON.stringify(old?.current ?? old?.baseline) !== JSON.stringify(row.current ?? row.baseline))
-          return row
+        if (observation(old) !== observation(row)) return row
       }
       return refreshWatch(row, item)
     })

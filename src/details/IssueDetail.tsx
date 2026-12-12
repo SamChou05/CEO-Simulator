@@ -47,6 +47,16 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
   const [checkingOrActive, setCheckingOrActive] = useState(false)
   const [feedback, setFeedback] = useState('')
   const [answers, setAnswers] = useState<Record<string, string>>({})
+  const [reviewedReply, setReviewedReply] = useState<string>()
+  const recovered =
+    i.kind === 'review' &&
+    p.issues.some(
+      (source) =>
+        source.kind === 'interrupted' &&
+        source.recoveredReview === i.id &&
+        source.task === i.task &&
+        source.worker === i.worker,
+    )
   const [acknowledged, setAcknowledged] = useState('')
   const changed = i.reviewChanges?.length ? JSON.stringify(i.reviewChanges) : ''
   const held = i.kind === 'exchange' ? new Set(i.deliveries) : null
@@ -258,6 +268,16 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
                 </label>
               </>
             )}
+            {recovered && (
+              <label className="rd-check">
+                <input
+                  type="checkbox"
+                  checked={!!i.result && reviewedReply === i.result}
+                  onChange={(e) => setReviewedReply(e.target.checked ? i.result : undefined)}
+                />
+                <span>I checked the recovered reply against the current checkout.</span>
+              </label>
+            )}
             <label className="rd-field">
               Request changes
               <textarea
@@ -277,7 +297,14 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
               </button>
               <button
                 className="rd-primary rd-fill"
-                disabled={busy || (!!changed && acknowledged !== changed)}
+                disabled={
+                  busy ||
+                  (!!changed && acknowledged !== changed) ||
+                  (recovered && (!i.result || reviewedReply !== i.result))
+                }
+                onKeyDown={(e) => {
+                  if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault()
+                }}
                 onClick={() => resolve('Accept result')}
               >
                 Accept result

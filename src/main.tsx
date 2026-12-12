@@ -62,6 +62,8 @@ import {
   type ViewFilters,
   type Command,
 } from './preferences'
+import { threadKey } from './attention/signals.mjs'
+import { useDesktopNotifications } from './notifications/useDesktopNotifications'
 import { useReplyTracking } from './office/unread'
 import './workspace.css'
 import './themes.css'
@@ -208,7 +210,6 @@ function App() {
   const [history, setHistory] = useState<Record<string, Log[]>>({})
 
   const [, update] = useState(0)
-  const alertsSeen = useRef<Set<string> | null>(null)
   const timer = useRef<number>(undefined)
   const [order] = useState(() => new SnapshotOrder())
   const projects = (s?.projects || [])
@@ -299,34 +300,7 @@ function App() {
     document.title =
       (openIssues.length ? '(' + openIssues.length + ') ' : '') + (p?.name || 'Office') + ' · Relay'
   }, [openIssues.length, p?.name])
-  useEffect(() => {
-    if (!s) return
-    const ids = new Set<string>()
-    for (const project of s.projects.filter((x) => !x.demo))
-      for (const i of project.issues.filter((x) => !x.closed)) {
-        ids.add(i.id)
-        if (
-          !alertsSeen.current ||
-          alertsSeen.current.has(i.id) ||
-          localStorage.getItem('relay:alerts') !== 'on'
-        )
-          continue
-        if ('Notification' in window && Notification.permission === 'granted') {
-          try {
-            const notice = new Notification(project.name + ' needs your input', { body: i.title, tag: i.id })
-            notice.onclick = () => {
-              window.focus()
-              choose(project.id)
-              setPanels([frame({ kind: 'issue', id: i.id }, project.id)])
-              notice.close()
-            }
-          } catch {
-            /* The in-app inbox stays available without desktop notifications. */
-          }
-        }
-      }
-    alertsSeen.current = ids
-  }, [s])
+  useDesktopNotifications(s, (project, issue) => jump(project, { kind: 'issue', id: issue.id }))
   useEffect(() => {
     if (!s || !['activity', 'overview'].includes(page)) return
     let ignore = false
@@ -780,7 +754,9 @@ function App() {
               go={go}
               nav={nav}
               ui={ui}
-              active={current?.kind === 'thread' ? current.id : undefined}
+              activeThread={
+                current?.kind === 'thread' && current.id ? threadKey(contextual, current.id) : undefined
+              }
             />
             <ResizeHandle ui={ui} side="sidebar" />
             <div className="side-bottom">

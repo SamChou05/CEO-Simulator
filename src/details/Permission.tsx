@@ -101,13 +101,27 @@ export function PermissionDetails({ text }: { text: string }) {
         }
         data-scroll={long && !expanded}
         onKeyDown={(event) => {
-          if (!canExpand || expanded || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+          const { key, currentTarget: view } = event
+          if (
+            !canExpand ||
+            expanded ||
+            event.altKey ||
+            event.metaKey ||
+            event.ctrlKey ||
+            (event.shiftKey && key !== ' ')
+          )
             return
-          if (event.key === 'Home' || event.key === 'End') {
-            event.preventDefault()
-            const view = event.currentTarget
-            view.scrollTop = event.key === 'Home' ? 0 : view.scrollHeight
-          }
+          // Native keyboard scrolling can finish *after* Home or a new
+          // permission has reset this view. Move it synchronously instead.
+          if (key === 'Home' || key === 'End') {
+            view.scrollTop = key === 'Home' ? 0 : view.scrollHeight
+          } else if (key === 'PageUp' || key === 'PageDown' || key === ' ') {
+            const page = Math.floor(view.clientHeight * 0.875)
+            view.scrollTop += key === 'PageUp' || event.shiftKey ? -page : page
+          } else if (key === 'ArrowUp' || key === 'ArrowDown') {
+            view.scrollTop += key === 'ArrowUp' ? -40 : 40
+          } else return
+          event.preventDefault()
         }}
       >
         {text}
