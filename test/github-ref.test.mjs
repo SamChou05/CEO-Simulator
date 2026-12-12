@@ -100,7 +100,7 @@ function fixture(t, seed = []) {
   const snapshot = () => coordinator.snapshot().projects[0]
   const tasks = () => snapshot().tasks
   const task = (key) => tasks().find((row) => row.id === key)
-  const state = () => assignmentState(snapshot(), link)
+  const state = (ref = link) => assignmentState(snapshot(), ref)
   return { act, restore, tasks, task, state }
 }
 
@@ -130,6 +130,25 @@ test('Coordinator persists a task link across context edits and only allows remo
   assert.equal(task(linked).github, null)
   await assert.rejects(act('editTask', { id: linked, github: link }), /GitHub link/)
   assert.ok(tasks().every((row) => row.status === 'queued' && row.github === null))
+})
+
+test('same-owner edits invalidate a stale issue confirmation even before the other tab refreshes', async (t) => {
+  const { act, state, task, tasks, restore } = fixture(t)
+  const github = { ...link, kind: 'issue' }
+  const id = await act('task', { github, title: 'Inspect release notes' })
+  const expectedGitHub = state(github).scope
+  const expectedAssignmentVersion = task(id).assignmentVersion
+  const title = 'Restore keyboard focus'
+  await act('editTask', { id, expectedAssignmentVersion, title })
+  assert.notEqual(task(id).assignmentVersion, expectedAssignmentVersion)
+  restore()
+  await assert.rejects(act('task', { github, title, expectedGitHub }), changed)
+  assert.equal(tasks().length, 1)
+  const fresh = state(github).scope
+  assert.notEqual(fresh, expectedGitHub)
+  assert.ok(!fresh.includes(title))
+  await act('task', { github, title: 'Verify keyboard focus', expectedGitHub: fresh })
+  assert.equal(tasks().length, 2)
 })
 
 test('only one of two tabs can assign against the same GitHub confirmation', async (t) => {

@@ -1,4 +1,4 @@
-import type { Project } from '../types'
+import type { Attempt, Issue, Panel, Project, Task } from '../types'
 import type { ReproCheck } from './repro'
 
 // Describes the assignment a person confirmed they exercised. A loopback
@@ -12,11 +12,16 @@ export type TaskReceipt = {
   worker: string
   attempt: string
   turn: string
+  review?: { id: string; at: number }
   cwd?: string
   branch?: string
   revision?: string
   dirty?: boolean
 }
+
+// Carry the attempt selected in the Inbox across lazy Preview mounting.
+// Null keeps an unverified observation local to the check.
+export type ReviewPreview = Panel & { reviewTarget?: TaskReceipt | null }
 
 // Narrow change detector for this browser's checklist. Hash the canonical
 // UTF-16 tuple so the receipt never duplicates URLs, steps or observations.
@@ -58,6 +63,7 @@ export function parseTaskReceipt(value: unknown): TaskReceipt | undefined {
     worker,
     attempt,
     turn,
+    review,
     cwd,
     branch,
     revision,
@@ -71,6 +77,8 @@ export function parseTaskReceipt(value: unknown): TaskReceipt | undefined {
     !bounded(worker) ||
     !bounded(attempt) ||
     !bounded(turn) ||
+    (review !== undefined &&
+      (!review || !bounded(review.id) || !Number.isSafeInteger(review.at) || review.at < 1)) ||
     typeof definition !== 'string' ||
     !/^[a-f0-9]{16}$/.test(definition) ||
     (cwd !== undefined && !bounded(cwd, 4096)) ||
@@ -88,6 +96,7 @@ export function parseTaskReceipt(value: unknown): TaskReceipt | undefined {
     worker,
     attempt,
     turn,
+    ...(review && { review: { id: review.id, at: review.at } }),
     ...(cwd !== undefined && { cwd }),
     ...(branch !== undefined && { branch }),
     ...(revision !== undefined && { revision }),
@@ -114,10 +123,44 @@ export function earlierTasks(p: Project, check: ReproCheck) {
   return [...ids]
 }
 
+// A finished turn stays blocked while its result awaits a decision. The
+// review has no attempt ID, so only compare with the last recorded attempt
+// of the same task, never a previous success or a result-text lookup.
+function matchesReview(issue: Issue, task: Task, last: Attempt) {
+  const end = last.endedAt
+  return (
+    issue.kind === 'review' &&
+    !issue.proposalId &&
+    issue.task === task.id &&
+    issue.worker === task.worker &&
+    typeof issue.result === 'string' &&
+    !!issue.result.trim() &&
+    issue.result === task.result &&
+    (issue.turn === undefined || issue.turn === last.turn) &&
+    end !== undefined &&
+    Number.isSafeInteger(end) &&
+    end > 0 &&
+    end >= last.startedAt &&
+    end <= issue.at
+  )
+}
+
+function openReviews(p: Project, task: Task) {
+  return (p.issues ?? []).filter((i) => i.task === task.id && i.kind === 'review' && !i.closed)
+}
+
+function pendingReview(p: Project, task: Task, last: Attempt) {
+  const reviews = openReviews(p, task)
+  if (reviews.length !== 1) return
+  const [issue] = reviews
+  if (unique(p.issues, issue.id) !== issue || issue.acceptance || !matchesReview(issue, task, last)) return
+  return { id: issue.id, at: issue.at }
+}
+
 export function captureTaskReceipt(p: Project, check: ReproCheck): TaskReceipt | undefined {
   if (p.demo || !check.taskId) return
   const task = unique(p.tasks, check.taskId)
-  if (!task || task.status !== 'completed' || task.planOnly || task.proposal) return
+  if (!task || task.planOnly || task.proposal) return
   const owner = unique(p.workers, task.worker)
   if (!owner || owner.run?.task === task.id) return
   // Looking back for an older success could attach a pass to a retry.
@@ -126,6 +169,8 @@ export function captureTaskReceipt(p: Project, check: ReproCheck): TaskReceipt |
   const last = attempts.at(-1)
   if (!last || unique(attempts, last.id) !== last || last.status !== 'completed' || last.worker !== owner.id)
     return
+  const review = task.status === 'blocked' ? pendingReview(p, task, last) : undefined
+  if (task.status !== 'completed' && !review) return
   const checkout = owner.cwd || p.cwd
   if (last.cwd && checkout && last.cwd !== checkout) return
   const after = last.after?.error ? undefined : last.after
@@ -138,6 +183,7 @@ export function captureTaskReceipt(p: Project, check: ReproCheck): TaskReceipt |
     worker: owner.id,
     attempt: last.id,
     turn: last.turn,
+    review,
     cwd: last.cwd,
     branch: after?.branch,
     revision: after?.revision,
@@ -156,5 +202,25 @@ export function taskReceiptState(
   receipt?: TaskReceipt,
 ): 'current' | 'historical' | 'unlinked' {
   if (!receipt && !check.taskId && !check.earlierTaskIds?.length) return 'unlinked'
+  if (receipt?.review && check.result && check.result.at < receipt.review.at) return 'historical'
+  // A closed review invalidates any in-flight consent. An already saved
+  // verdict can still match the exact attempt the server accepted.
+  const task = receipt?.review && unique(p.tasks, receipt.task)
+  if (task && task.status === 'completed' && receipt?.review) {
+    const { review, ...run } = receipt
+    const issue = unique(p.issues ?? [], review.id)
+    const last = Array.isArray(task.attempts) && task.attempts.at(-1)
+    if (
+      issue?.closed === 'Accept result' &&
+      issue.at === review.at &&
+      last &&
+      matchesReview(issue, task, last) &&
+      !openReviews(p, task).length &&
+      issue.acceptance?.attempt === run.attempt &&
+      (!issue.acceptance.revision || issue.acceptance.revision === run.revision) &&
+      currentTaskReceipt(p, check, run)
+    )
+      return 'current'
+  }
   return currentTaskReceipt(p, check, receipt) ? 'current' : 'historical'
 }

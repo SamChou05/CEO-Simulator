@@ -1,5 +1,5 @@
 import { githubRef } from './ref.mjs'
-import { assignmentState } from './related.mjs'
+import { assignmentState } from './links.mjs'
 
 /** @typedef {Readonly<{ github: Readonly<import('../../src/types').GitHubRef>, stepId: string }>} MissionSource */
 /** @typedef {{ id: string, goal: string, unfinished: number, unavailable: number }} MissionSummary */
@@ -54,7 +54,8 @@ const byId = (left, right) => (left[0] < right[0] ? -1 : left[0] > right[0] ? 1 
 export function reviewMissionSource(project, source) {
   const { github, stepId } = readSource(source)
   if (typeof project?.id !== 'string' || !project.id.trim()) throw new Error('Choose the current project.')
-  const linked = assignmentState(project, github)
+  // Mission confirmations retain their independent task and stage membership scope.
+  const linked = assignmentState(project, github, () => undefined)
   const unfinished = linked.unfinished.map(({ id, worker, title, status }) => ({ id, worker, title, status }))
   const linkedIds = new Set(linked.tasks.map((t) => t.id))
   const tasks = new Map(project.tasks.map((t) => [t.id, t]))

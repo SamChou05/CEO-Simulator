@@ -1,5 +1,5 @@
 import type { GitHubRef, Panel, Project, Worker } from '../types'
-import { assignmentState } from '../../server/github/related.mjs'
+import { assignmentState } from '../../server/github/links.mjs'
 
 // The confirmation belongs to the pending assignment, never the saved
 // GitHub reference, editable task context or local tracking record.

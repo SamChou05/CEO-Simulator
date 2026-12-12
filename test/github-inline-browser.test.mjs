@@ -104,6 +104,7 @@ async function fixture(t, snapshot = item, p = project) {
       contents: `
         import {StrictMode} from 'react'
         import {createRoot} from 'react-dom/client'
+        import {flushSync} from 'react-dom'
         import './src/style.css'
         import './src/workspace.css'
         import './src/themes.css'
@@ -115,12 +116,13 @@ async function fixture(t, snapshot = item, p = project) {
         async function act(type, args) {
           window.calls.push({type, ...args})
           if (type !== 'githubDetail') throw Error('Unexpected action')
+          if (window.hold) await window.hold
           return {repo:args.repo, item:structuredClone(window.item)}
         }
-        window.show = (p, github) => root.render(<StrictMode>
+        window.show = (p, github) => flushSync(() => root.render(<StrictMode>
           <GitHub p={p} panel={{kind:'github', github}} act={act} close={() => {}}
             open={panel => window.drafts.push(panel)} onOpenTask={()=>{}} />
-        </StrictMode>)
+        </StrictMode>))
       `,
     },
     bundle: true,
@@ -317,4 +319,38 @@ test('untracked PR rejects a foreign link and rechecks a historical thread befor
     await page.evaluate(() => window.calls),
     Array(6).fill({ type: 'githubDetail', ...github }),
   )
+})
+
+test('a same-owner revision off the visible task page cancels an in-flight thread draft', async (t) => {
+  const p = structuredClone(project)
+  p.tasks[0].assignmentVersion = 'a'.repeat(32)
+  const page = await fixture(t, item, p)
+  if (!page) return
+  await page
+    .getByRole('article')
+    .filter({ hasText: thread.path })
+    .getByRole('button', { name: 'Review follow-up' })
+    .click()
+  await page.evaluate(() => {
+    window.hold = new Promise((resolve) => {
+      window.release = resolve
+    })
+  })
+  await page.getByRole('button', { name: 'Refresh & draft separate task' }).click()
+  await page.waitForFunction(() => window.calls.length === 2)
+  p.tasks[0].title = 'Restore keyboard focus'
+  p.tasks[0].assignmentVersion = 'b'.repeat(32)
+  await page.evaluate(
+    ([p, github]) => {
+      window.show(p, github)
+      window.release()
+    },
+    [p, github],
+  )
+  await page.getByRole('region', { name: 'Inline reviews' }).waitFor()
+  assert.deepEqual(await page.evaluate(() => window.drafts), [])
+  await page
+    .getByRole('alert')
+    .filter({ hasText: /linked work/ })
+    .waitFor()
 })

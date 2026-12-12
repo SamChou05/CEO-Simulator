@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { stripTypeScriptTypes } from 'node:module'
 import test from 'node:test'
+import { assignmentVersion } from '../server/assignment-version.mjs'
 import { assignmentState, githubAssignment, relatedTasks } from '../server/github/related.mjs'
 
 async function load(name) {
@@ -30,7 +31,7 @@ const marker = 'GitHub pull request #42 · Open\n' + pr.url
 const task = (context, at = 0) => ({ id: 'task-' + at, at, context, worker: 'alice', status: 'queued' })
 const ref = { repo: 'orchard/WEB.APP', kind: 'pr', number: 42 }
 
-test('confirmation follows unfinished owners and IDs independently of order, title, progress or repository case', () => {
+test('confirmation binds unfinished revisions independently of order, progress or repository case', () => {
   const legacy = Object.freeze(task(marker, 1))
   const linked = Object.freeze({
     ...task('Private context', 2),
@@ -39,7 +40,7 @@ test('confirmation follows unfinished owners and IDs independently of order, tit
     status: 'blocked',
   })
   const p = { id: 'p', tasks: Object.freeze([legacy, linked]) }
-  const { unfinished, scope } = assignmentState(p, ref)
+  const { unfinished, scope } = assignmentState(p, ref, assignmentVersion)
   assert.deepEqual(unfinished, [linked, legacy])
   assert.deepEqual(JSON.parse(scope), [
     'p',
@@ -47,14 +48,14 @@ test('confirmation follows unfinished owners and IDs independently of order, tit
     'pr',
     42,
     [
-      ['task-1', 'alice'],
-      ['task-2', 'bea'],
+      ['task-1', 'alice', assignmentVersion(legacy)],
+      ['task-2', 'bea', assignmentVersion(linked)],
     ],
   ])
   const next = {
     ...p,
     tasks: [
-      { ...linked, title: 'Revised', status: 'working', at: 0 },
+      { ...linked, status: 'working', at: 0 },
       { ...legacy, status: 'failed' },
       { ...task(marker, 3), status: 'completed' },
       { ...task(marker, 4), status: 'cancelled' },
@@ -62,7 +63,7 @@ test('confirmation follows unfinished owners and IDs independently of order, tit
       { ...task(marker, 6), github: { ...ref, repo: 'fork/web.app' } },
     ],
   }
-  const current = assignmentState(next, { ...ref, repo })
+  const current = assignmentState(next, { ...ref, repo }, assignmentVersion)
   assert.equal(current.scope, scope)
   assert.deepEqual(current.tasks, [next.tasks[3], next.tasks[2], next.tasks[1], next.tasks[0]])
   assert.deepEqual(current.unfinished, [next.tasks[1], next.tasks[0]])
@@ -75,9 +76,15 @@ test('confirmation follows unfinished owners and IDs independently of order, tit
 test('confirmation rejects changed membership, removal, reassignment and cross-project or cross-item replay', () => {
   const legacy = task(marker, 1)
   const p = { id: 'p', tasks: [legacy] }
-  const expectedGitHub = assignmentState(p, ref).scope
+  const expectedGitHub = assignmentState(p, ref, assignmentVersion).scope
   const confirm = (project, github = ref) => githubAssignment(project, { github, expectedGitHub })
   const conflict = /Linked GitHub tasks changed/
+  assert.deepEqual(confirm(p), ref)
+  // An older tab cannot bypass the live check by omitting assignment versions.
+  assert.throws(
+    () => githubAssignment(p, { github: ref, expectedGitHub: assignmentState(p, ref).scope }),
+    conflict,
+  )
   for (const tasks of [
     [],
     [legacy, task(marker, 2)],
@@ -86,6 +93,8 @@ test('confirmation rejects changed membership, removal, reassignment and cross-p
     [{ ...legacy, status: 'cancelled' }],
     [{ ...legacy, github: null }],
     [{ ...legacy, worker: 'bea' }],
+    [{ ...legacy, title: 'Revised' }],
+    [{ ...legacy, evidence: { kind: 'github', text: 'Additional feedback', edited: true } }],
   ])
     assert.throws(() => confirm({ ...p, tasks }), conflict)
   assert.throws(() => confirm({ ...p, id: 'other' }), conflict)
@@ -102,7 +111,7 @@ test('confirmation rejects changed membership, removal, reassignment and cross-p
 test('first assignments, malformed confirmations, and deliberate unlinking have distinct behavior', () => {
   const p = { id: 'p', tasks: [] }
   const github = { ...ref, description: 'private' }
-  const expectedGitHub = assignmentState(p, ref).scope
+  const expectedGitHub = assignmentState(p, ref, assignmentVersion).scope
   assert.deepEqual(githubAssignment(p, { github }), ref)
   assert.deepEqual(githubAssignment(p, { github, expectedGitHub }), ref)
   assert.throws(() => githubAssignment(p, { github, expectedGitHub: null }), /GitHub tasks changed/)

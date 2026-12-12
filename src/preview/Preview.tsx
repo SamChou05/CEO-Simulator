@@ -21,7 +21,7 @@ import { CheckPane, staleCheck, type CheckView } from './Checks'
 import { FeedbackPane, useFeedback } from './Feedback'
 import { PreviewStage } from './PreviewStage'
 import { checkLimit, useReproChecks, viewports } from './repro'
-import { captureTaskReceipt, currentTaskReceipt } from './taskReceipt'
+import { captureTaskReceipt, currentTaskReceipt, type ReviewPreview } from './taskReceipt'
 import { validatePreviewUrl } from './url'
 import './preview.css'
 
@@ -32,7 +32,7 @@ export default function Preview(props: DetailProps) {
   return <ProjectPreview key={props.p.id} {...props} />
 }
 
-function ProjectPreview({ p, panel, open, close, foreground }: DetailProps) {
+function ProjectPreview({ p, panel, open, close, foreground }: DetailProps & { panel: ReviewPreview }) {
   const [input, setInput] = useState('')
   const [error, setError] = useState('')
   const [url, setUrl] = useState('')
@@ -47,7 +47,9 @@ function ProjectPreview({ p, panel, open, close, foreground }: DetailProps) {
     if (!panel.target || !panel.task) return
     const check = store.checks.find((c) => c.id === panel.target && c.taskId === panel.task)
     if (!check || p.tasks.filter((t) => t.id === panel.task).length !== 1) return { kind: 'checks' }
-    return { kind: 'confirm', check, receipt: captureTaskReceipt(p, check) }
+    const receipt =
+      panel.reviewTarget === undefined ? captureTaskReceipt(p, check) : (panel.reviewTarget ?? undefined)
+    return { kind: 'confirm', check, receipt }
   })
   const annotating = side?.kind === 'annotate'
   // Keep the initial owner stable if the roster changes while a draft is open.

@@ -5,6 +5,7 @@ import { OpenWorker, Checkout } from './AgentRows'
 import { RecoveryOption } from './RecoveryOption'
 import { HeldQuestions, holdsQuestion, liveStop, StopOutcome, StopReview } from './StopReview'
 import { AttemptHistory } from '../TaskEvidence'
+import { LinkedChecks } from '../preview/LinkedChecks'
 import { by as byId, label as name } from '../model'
 import type { Issue } from '../types'
 import { usePanel } from './context'
@@ -38,7 +39,7 @@ export function IssueDetail({ i }: { i: Issue }) {
 }
 
 function IssueBody({ i, scope }: { i: Issue; scope: string }) {
-  const { p, run, open, close, busy } = usePanel()
+  const { p, run, open, close, busy, foreground } = usePanel()
   const draft = useInboxAnswerDraft(scope, i)
   const [checkingOrActive, setCheckingOrActive] = useState(false)
   const [feedback, setFeedback] = useState('')
@@ -240,6 +241,7 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
             <div className="rd-box">
               <Rich text={i.result || ''} />
             </div>
+            {t && <LinkedChecks p={p} task={t} open={open} review={i} foreground={foreground} />}
             {changed && t && (
               <>
                 <DecisionRequirements p={p} task={t} open={open} busy={busy} />
