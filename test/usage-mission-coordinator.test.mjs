@@ -96,6 +96,17 @@ test('parallel reservations become a single mission decision and each increase r
   assert.deepEqual(starts, ['Lead', 'Docs', 'Web'])
   assert.equal(view().usage.waits[0].worker, 'QA')
   assert.equal(db.load()[0].missions[0].turnLimit, 3)
+  assert.deepEqual(
+    db
+      .history(p)
+      .filter((e) => e.usage)
+      .map((e) => e.usage),
+    [
+      { action: 'hold', root: 'mission:release' },
+      { action: 'usageMissionIncrease', root: 'mission:release' },
+      { action: 'hold', root: 'mission:release' },
+    ],
+  )
   await act('usageMissionIncrease', increase(3))
   assert.deepEqual(starts, owners)
   assert.equal(view().usage.missions[0].total, 4)

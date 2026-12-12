@@ -216,8 +216,8 @@ export class Coordinator {
     this.store.save(p, events)
     this.changed()
   }
-  log(p, worker, kind, text, ref, detail) {
-    this.save(p, { id: id(), at: Date.now(), worker, kind, text, ref, detail })
+  log(p, worker, kind, text, ref, detail, usage) {
+    this.save(p, { id: id(), at: Date.now(), worker, kind, text, ref, detail, ...(usage && { usage }) })
   }
   recover(why) {
     this.requests.clear()
@@ -617,6 +617,7 @@ export class Coordinator {
             'Budget decision needed in Usage',
             hold.task || hold.message,
             hold.reason,
+            { action: 'hold', root: hold.root },
           )
         else if (hold.changed) this.save(p)
         continue
@@ -1742,10 +1743,18 @@ export class Coordinator {
         return launchMission(p, a, this)
       case 'usageLimits':
       case 'usageRenew':
-      case 'usageMissionIncrease':
-        this.log(p, null, 'settings', usageAction(p, a))
+      case 'usageMissionIncrease': {
+        const text = usageAction(p, a)
+        const root =
+          a.type === 'usageMissionIncrease'
+            ? 'mission:' + a.missionId
+            : a.type === 'usageRenew'
+              ? a.root
+              : undefined
+        this.log(p, null, 'settings', text, undefined, undefined, { action: a.type, ...(root && { root }) })
         this.pump(p)
         return
+      }
       case 'pause':
         p.paused = !!a.paused
         this.log(

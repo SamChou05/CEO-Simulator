@@ -1,6 +1,7 @@
 import { ChevronRight, CircleAlert, Plus } from 'lucide-react'
-import type { DetailProps, Issue, Panel, Project, Task } from '../types'
+import type { DetailProps, Panel, Project, Task } from '../types'
 import { blocksWorker, by, statuses } from '../model'
+import { gateAction, workGate } from '../attention/workGate.mjs'
 import { Flow, ViewPicker, type Stage, type View } from './Flow'
 import { missionTurns } from './missionUsage.mjs'
 import ProposalOrigin from './ProposalOrigin'
@@ -8,41 +9,44 @@ import type { Mission } from './plan'
 
 type Link = { label: string; panel: Panel }
 type Row = Stage & { links: Link[]; priority: number; number: number }
-type UsageWait = { task?: string; kind: string; reason: string }
+type UsageWait = { task?: string; worker: string; kind: string; reason: string }
 
-function describe(p: Project, task: Task, offline: boolean, exchanges: Map<string, Issue>) {
+function describe(p: Project, task: Task, offline: boolean) {
   const { id, worker, status } = task
   const owner = by(p, worker)
   const action = (label: string, panel: Panel = { kind: 'task', id }): Link => ({ label, panel })
-  // A parked question holds its asking assignment. Other assignments on
-  // either side of the exchange are still eligible for work.
-  const questions = p.messages.filter(
-    (m) =>
-      m.from === worker &&
-      m.kind === 'question' &&
-      !m.dismissed &&
-      m.state !== 'acted' &&
-      (m.task === id || (status === 'queued' && !exchanges.has(m.id))),
-  )
-  const reviews = new Set(questions.map((m) => exchanges.get(m.id)))
-  const issue = p.issues.filter(
-    (i) =>
-      !i.closed &&
-      (i.task === id ||
-        reviews.has(i) ||
-        (status === 'queued' && i.worker === worker && blocksWorker(i) && i.kind !== 'budget')),
-  )
   const thread = action('Open thread', { kind: 'thread', id: worker })
-  if (issue.length)
-    return {
-      priority: 0,
-      hint: reviews.has(issue[0])
-        ? 'A question from this stage needs your review.'
-        : issue[0].task === id
-          ? issue[0].reason
-          : 'The owner has an open inbox item.',
-      links: issue.map((i) => action(i.title, { kind: 'issue', id: i.id })),
+  const gate = workGate(p, task)
+  if (gate) {
+    const { label, hint, panel } = gateAction(p, gate)
+    const links = [action(label, panel)]
+    // Keep any other open requests for this specific stage individually
+    // accessible without counting downstream stages as new requests.
+    if (gate.direct) {
+      for (const i of p.issues) {
+        if (i.closed || i.task !== id || i.worker !== worker || i.kind === 'budget' || i.id === gate.issue.id)
+          continue
+        links.push(action(i.title, { kind: 'issue', id: i.id }))
+      }
+    } else if (panel.kind !== 'task') {
+      links.push(action('Open prerequisite', { kind: 'task', id: gate.task }))
     }
+    return { priority: gate.direct ? 0 : 1, hint, links }
+  }
+  // A thread-level request can stop the next start even when no assignment
+  // owns it. Keep this distinct from a decision about the stage itself.
+  const first = p.tasks.find((t) => t.worker === worker && t.status === 'queued')
+  if (first === task) {
+    const requests = p.issues.filter(
+      (i) => !i.task && i.worker === worker && i.kind !== 'budget' && blocksWorker(i),
+    )
+    if (requests.length)
+      return {
+        priority: 0,
+        hint: 'The owner has an open inbox item.',
+        links: requests.map((i) => action(i.title, { kind: 'issue', id: i.id })),
+      }
+  }
   if (status === 'failed' || status === 'interrupted' || status === 'blocked')
     return {
       priority: 0,
@@ -61,10 +65,13 @@ function describe(p: Project, task: Task, offline: boolean, exchanges: Map<strin
       links: [action('Review prerequisites'), action('Inspect checkout', { kind: 'git', worker })],
     }
   const waits = (p as Project & { usage?: { waits?: UsageWait[] } }).usage?.waits
-  const held = Array.isArray(waits) && waits.find((wait) => wait.task === id)
+  const held =
+    status === 'queued' &&
+    Array.isArray(waits) &&
+    waits.find((wait) => wait.kind === 'capacity' && wait.task === id && wait.worker === worker)
   if (held)
     return {
-      priority: held.kind === 'capacity' ? 1 : 0,
+      priority: 1,
       hint: held.reason,
       links: [action('Usage & limits', { kind: 'usage' })],
     }
@@ -95,6 +102,9 @@ function describe(p: Project, task: Task, offline: boolean, exchanges: Map<strin
         links: [action('Check prerequisites')],
       }
   }
+  const questions = p.messages.filter(
+    (m) => m.task === id && m.from === worker && m.kind === 'question' && !m.dismissed && m.state !== 'acted',
+  )
   if (questions.length)
     return {
       priority: 1,
@@ -108,7 +118,6 @@ function describe(p: Project, task: Task, offline: boolean, exchanges: Map<strin
   const busy = p.tasks.find(
     (t) => t.worker === worker && t.id !== id && ['working', 'blocked'].includes(t.status),
   )
-  const first = p.tasks.find((t) => t.worker === worker && t.status === 'queued')
   const ahead = busy || (status === 'queued' && first !== task && first)
   if (ahead)
     return {
@@ -129,12 +138,6 @@ function describe(p: Project, task: Task, offline: boolean, exchanges: Map<strin
 
 function stagesFor(p: Project, mission: Mission, offline: boolean): Row[] {
   const ids = new Set(mission.steps.map((s) => s.task))
-  const exchanges = new Map<string, Issue>()
-  for (const issue of p.issues) {
-    if (issue.closed || issue.kind !== 'exchange') continue
-    if (issue.message) exchanges.set(issue.message, issue)
-    for (const id of issue.deliveries ?? []) exchanges.set(id, issue)
-  }
   return mission.steps.map(({ task: id }, i) => {
     const task = p.tasks.find((t) => t.id === id)
     if (!task)
@@ -156,7 +159,7 @@ function stagesFor(p: Project, mission: Mission, offline: boolean): Row[] {
       review: task.review,
       deps: task.deps.filter((d) => ids.has(d)),
       codeDeps: task.codeDeps?.filter((d) => ids.has(d)),
-      ...describe(p, task, offline, exchanges),
+      ...describe(p, task, offline),
     }
   })
 }

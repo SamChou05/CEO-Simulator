@@ -94,13 +94,16 @@ export function useReview(key: string, scope: string) {
     panel.reviewDraft.created = () =>
       editors.whenIdle(() => {
         try {
-          if (sessionStorage.getItem(key) === sent) sessionStorage.removeItem(key)
+          if (key.startsWith('relay:review:') && sessionStorage.getItem(key) === sent)
+            sessionStorage.removeItem(key)
         } catch {
           // The in-memory review remains usable with storage disabled.
         }
         setChanges((old) => {
           if (old[key] && JSON.stringify(old[key]) !== sent) return old
-          return { ...old, [key]: [] }
+          const next = { ...old }
+          delete next[key]
+          return next
         })
       })
     open(panel)

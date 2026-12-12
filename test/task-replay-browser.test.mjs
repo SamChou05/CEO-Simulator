@@ -269,7 +269,9 @@ test('task and agent submissions survive lost receipts and navigation', async (t
       const { type } = route.request().postDataJSON()
       const path = 'src/api.js'
       if (type === 'changes') {
-        const files = [{ path, status: 'untracked', staged: false, unstaged: true, additions: 1, deletions: 0 }]
+        const files = [
+          { path, status: 'untracked', staged: false, unstaged: true, additions: 1, deletions: 0 },
+        ]
         return route.fulfill({ json: { result: { cwd: '/fixture/catalog', branch: 'main', files } } })
       }
       if (type === 'diff') {
