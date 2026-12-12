@@ -204,14 +204,26 @@ test('tracked PR follow-up confirms exactly the reviewed evidence and guards lat
   // An assignment can change in another tab while confirmation is pending.
   await changeTasksWhileReading([{ ...task, worker: 'two' }, project.tasks[1]])
 
-  // A matching completed task changes the warning, even with no unfinished work.
-  const evidence = { kind: 'github', text: reference, edited: false }
+  // A repair can start and finish during the read. The unfinished set and
+  // reference warning are unchanged, but the read began before completion.
+  const firstDraft = page.getByRole('button', { name: 'Refresh & draft', exact: true })
   await show(github, { ...project, tasks: [] })
   await review()
-  await changeTasksWhileReading(
-    [{ ...task, status: 'completed', evidence }],
-    page.getByRole('button', { name: 'Refresh & draft', exact: true }),
-  )
+  await holdConfirmation(firstDraft)
+  await show(github, { ...project, tasks: [task] })
+  await show(github, { ...project, tasks: [{ ...task, status: 'completed' }] })
+  await page.evaluate(() => window.release())
+  await page.getByText(/A linked task completed/).waitFor()
+  assert.deepEqual(await drafts(), [])
+  await page
+    .getByRole('alert')
+    .filter({ hasText: /linked work/ })
+    .waitFor()
+
+  // The next read includes that completion. Newly matching evidence still changes the warning.
+  const evidence = { kind: 'github', text: reference, edited: false }
+  await review()
+  await changeTasksWhileReading([{ ...task, status: 'completed', evidence }], firstDraft)
   await review()
   await page.getByText(/A linked task already has this reference/).waitFor()
   await holdConfirmation()
@@ -223,7 +235,9 @@ test('tracked PR follow-up confirms exactly the reviewed evidence and guards lat
   })
   assert.deepEqual(await drafts(), [])
 
-  await show(github)
+  // A fresh read that began after a completion can still open a draft.
+  const previous = { ...task, id: 'previous', status: 'completed' }
+  await show(github, { ...project, tasks: [...project.tasks, previous] })
   await review()
   const unacknowledged = await storage()
   await confirm.evaluate((button) => {
@@ -243,7 +257,7 @@ test('tracked PR follow-up confirms exactly the reviewed evidence and guards lat
   ])
   const read = { type: 'githubDetail', ...github }
   assert.deepEqual(await page.evaluate(() => window.calls), [
-    ...Array(9).fill(read),
+    ...Array(10).fill(read),
     { type: 'githubDetail', ...fork },
     read,
     read,
