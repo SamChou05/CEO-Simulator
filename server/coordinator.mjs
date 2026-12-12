@@ -52,7 +52,7 @@ import {
   messageText,
   deliveryText,
   turnContext,
-  turnEntries,
+  prepareTurn,
 } from './turn-context.mjs'
 import { confirmDecision, decisionWaitReason, proposalReviewReason } from './decision-gates.mjs'
 import { migrateDecisionPrompts } from './project-notes.mjs'
@@ -834,7 +834,14 @@ export class Coordinator {
       const extra = this.context(p, w, t, deferred)
       // Keep references out of developer instructions, chat and peer receipts.
       // Validate all channels before reserving deliveries or charging usage.
-      const additionalContext = turnEntries(p, w, t, deferred, extra, this.contextVersions.get(w))
+      const { additionalContext, delegatedReports } = prepareTurn(
+        p,
+        w,
+        t,
+        deferred,
+        extra,
+        this.contextVersions.get(w),
+      )
       attempt.brief = briefReceipt(p)
       delete r.reservingQuestion
       saveDispatch(this, p, w, { fresh, attempt, deferred })
@@ -854,6 +861,8 @@ export class Coordinator {
       this.planning.accepted(w.codex, t, policy)
       r.turn = turn.id
       attempt.turn = turn.id
+      // Bind the original selection only once Codex confirms this turn.
+      if (delegatedReports?.length) attempt.delegatedReports = delegatedReports
       // A lost turn/start acknowledgement keeps the requirement on Resume.
       if (proof?.moveCommit) delete t.moveCommit
       this.accepting.delete(r)

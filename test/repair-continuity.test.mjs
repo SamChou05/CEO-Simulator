@@ -13,6 +13,7 @@ import { formatMoveNote } from '../server/move-note.mjs'
 import { moveOutcomes } from '../server/move-outcomes.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
 import { until } from './helpers/codex-loopback.mjs'
+import { detailsPage } from './helpers/details-page.mjs'
 import { groupText } from './helpers/context-groups.mjs'
 import { temporaryRepository } from './temporary-repository.mjs'
 
@@ -313,8 +314,38 @@ test('reviewed account recovery preserves an interrupted edit and gates QA on th
   }
   const receipt = saved.issues.find((i) => i.id === accept.id).acceptance
   assert.deepEqual([receipt.attempt, receipt.revision], [starts.at(-1).clientUserMessageId, revision])
+  const accepted = attempts.find((a) => a.id === receipt.attempt)
+  assert.deepEqual(accepted.delegatedReports, [
+    { task: repair, worker: 'backup', attempt: second.id },
+    { task: verify, worker: 'qa', attempt: checked.id },
+  ])
+  assert.deepEqual(
+    attempts.filter((a) => a.delegatedReports),
+    [accepted],
+  )
   assert.equal(readFileSync(file, 'utf8'), 'PRIVATE_UNFINISHED')
   assert.equal(git(main, ['rev-parse', 'HEAD']), base)
+  await t.test('the accepted receipt opens the exact QA check without a new action', async (t) => {
+    const ui = await detailsPage(t)
+    if (!ui) return
+    const { page, errors } = ui
+    const state = c.snapshot()
+    await page.evaluate(
+      (args) => window.show(args),
+      [state.projects[0], { kind: 'issue', id: accept.id }, state],
+    )
+    const evidence = page.getByRole('region', { name: 'Delegated evidence' })
+    const text = await evidence.innerText()
+    for (const fact of [revision, checked.id, second.id, 'Engineer', 'File change completion unconfirmed'])
+      assert.ok(text.includes(fact), fact)
+    assert.doesNotMatch(text, /PRIVATE|UNFINISHED/)
+    assert.deepEqual(await page.evaluate(() => window.events), [])
+    await evidence.getByRole('button', { name: /Passed before work.*payment/ }).click()
+    assert.deepEqual(await page.evaluate(() => window.events), [
+      { kind: 'task', id: verify, tab: 'checks', source: passed },
+    ])
+    assert.deepEqual(errors, [])
+  })
   t.diagnostic(
     'relay-repair ' +
       JSON.stringify({

@@ -3,6 +3,7 @@ import { CheckCircle2, ExternalLink, GitCommitHorizontal } from 'lucide-react'
 import { AttemptHistory } from '../TaskEvidence'
 import type { Issue } from '../types'
 import { decisionById, textAt, validRevision as valid } from './decisionHistory'
+import { DelegatedEvidence } from './DelegatedEvidence'
 import { usePanel } from './context'
 import { Block, Rich } from './Panel'
 import { ReviewHistory } from './ReviewHistory'
@@ -116,6 +117,7 @@ export function ReviewReceipt({ issue }: { issue: Issue }) {
       ) : (
         <p className="rd-muted">Reviewed result unavailable.</p>
       )}
+      {run && <DelegatedEvidence issue={issue} run={run} />}
       {tasks.length === 1 && <ReviewHistory task={tasks[0]} />}
       <div className="rd-stack rd-tight dg-required">
         <h4 className="rd-name">Decisions at acceptance</h4>

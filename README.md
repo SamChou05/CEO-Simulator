@@ -434,7 +434,7 @@ Each assignment includes the brief, recent decisions, team scopes and relevant p
 
 - If a required decision changes while a task waits, open it from **Inbox** and compare the two versions. Accept the new version for that task or edit its requirements. Withdrawing a decision keeps the history. Remove or replace the requirement to continue.
 - An active turn can finish. Relay requires a result review before releasing dependents if the decision changed. Confirm that the result still applies or request changes. Completed work retains the original versions.
-- On a task with an accepted review, select **View review receipt** to see the reviewed result, attempt, observed Git revision and decision versions at acceptance. A revision identifies the checkout Relay observed. It does not establish who wrote each change. Older reviews can have incomplete records.
+- On a task with an accepted review, select **View review receipt** to see the reviewed result, attempt, observed Git revision and decision versions at acceptance. For delegated reviews, **Delegated evidence** links each recorded child attempt to its agent, task and any matching check. An interruption warning can identify an earlier unfinished file operation. Older attempts without links show no inferred evidence. A revision identifies the checkout Relay observed. It does not establish who wrote each change. Older reviews can have incomplete records.
 - When an answer resumes a stopped question in a new turn, Relay pins it automatically. A live Codex question receives your reply directly. Changing the brief cannot recall text already received by an agent.
 
 Older Codex threads can retain the tool definitions from when they were created. If an agent does not see deferred delivery in its tools, the message form still offers it.
@@ -516,6 +516,8 @@ If a task asks several peers for input, Relay waits for the answers. Eligible re
 Relay uses the [Codex App Server](https://developers.openai.com/codex/app-server/) over stdio. The experimental tool protocol was tested with CLI 0.151.0. Imported threads without Relay tools use a more limited final-message protocol.
 
 ## Verify
+
+`npm run trial:efficiency` compares [completed tasks and request sizes](PRODUCT.md#efficiency-per-correct-result) against direct Codex. Run it with the installed CLI. The trials use a local scripted endpoint. They count helper work and native tool calls. Actual tokens and cost remain unknown. For small tasks, start with one agent. Under **Automatic delegation**, choose **Off** to keep a lead working solo.
 
 `npm run trial:core` repeats the [coordination and responsiveness baseline](PRODUCT.md#coordination-and-responsiveness-baseline). It uses the installed Codex CLI with scripted responses, disposable Git repositories and local Chromium. The payment repair scenario uses simulated accounts, real Git checkouts and a local test command. It records the original failure, a reviewed transfer and the final revision. Each of the five scenarios prints JSON alongside its test results. Run this separately from busy test suites for comparable timing.
 
