@@ -16,6 +16,7 @@ import {
 import type { DetailProps } from '../types'
 import type { Viewport } from './annotations'
 import { useBookmarks } from './bookmarks'
+import { CheckoutShortcut } from './CheckoutShortcut'
 import { CheckPane, staleCheck, type CheckView } from './Checks'
 import { FeedbackPane, useFeedback } from './Feedback'
 import { PreviewStage } from './PreviewStage'
@@ -31,11 +32,12 @@ export default function Preview(props: DetailProps) {
   return <ProjectPreview key={props.p.id} {...props} />
 }
 
-function ProjectPreview({ p, panel, open, close }: DetailProps) {
+function ProjectPreview({ p, panel, open, close, foreground }: DetailProps) {
   const [input, setInput] = useState('')
   const [error, setError] = useState('')
   const [url, setUrl] = useState('')
   const [revision, setRevision] = useState(0)
+  const [manualLoad, setManualLoad] = useState(false)
   const [loadedRevision, setLoadedRevision] = useState<number>()
   const [viewport, setViewport] = useState<Viewport>(viewports[0])
   const store = useReproChecks(p.id)
@@ -80,7 +82,13 @@ function ProjectPreview({ p, panel, open, close }: DetailProps) {
     else show(undefined)
   }
 
-  function load(address: string) {
+  function editAddress(address: string) {
+    setInput(address)
+    setManualLoad(false)
+    setError('')
+  }
+
+  function load(address: string, manual = false) {
     const result = validatePreviewUrl(address, window.location.href)
     if ('error' in result) {
       setError(result.error)
@@ -89,6 +97,7 @@ function ProjectPreview({ p, panel, open, close }: DetailProps) {
     setError('')
     setUrl(result.url)
     setInput(result.url)
+    setManualLoad(manual)
     setRevision((value) => value + 1)
     if (annotating && new URL(result.url).hostname === '[::1]') show(undefined)
     return true
@@ -168,7 +177,7 @@ function ProjectPreview({ p, panel, open, close }: DetailProps) {
         className="pv-address"
         onSubmit={(e) => {
           e.preventDefault()
-          load(input)
+          load(input, true)
         }}
       >
         <div className="pv-input">
@@ -184,10 +193,7 @@ function ProjectPreview({ p, panel, open, close }: DetailProps) {
             value={input}
             aria-invalid={!!error}
             disabled={editing}
-            onChange={(e) => {
-              setInput(e.target.value)
-              setError('')
-            }}
+            onChange={(e) => editAddress(e.target.value)}
           />
         </div>
         <button className="btn primary" disabled={!input.trim() || editing}>
@@ -198,7 +204,7 @@ function ProjectPreview({ p, panel, open, close }: DetailProps) {
           className="icon-btn"
           aria-label="Reload preview"
           title="Reload start URL"
-          disabled={!url || externalOnly || editing}
+          disabled={!current || externalOnly || editing}
           onClick={() => load(url)}
         >
           <RefreshCw size={16} />
@@ -239,6 +245,14 @@ function ProjectPreview({ p, panel, open, close }: DetailProps) {
           {error}
         </div>
       )}
+      <CheckoutShortcut
+        p={p}
+        worker={panel.worker}
+        revision={revision}
+        manualUrl={manualLoad && current ? url : undefined}
+        disabled={editing || foreground === false}
+        useAddress={editAddress}
+      />
       {bookmarks.urls.length > 0 && (
         <div className="pv-bookmarks" role="group" aria-label="Project bookmarks">
           <Bookmark size={14} />

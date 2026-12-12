@@ -57,6 +57,8 @@ New tasks from **Files**, **GitHub**, **Git review**, **Preview** and **Terminal
 
 When drafting from a saved Preview check, review the app URL, query string, steps and observations before sending them to an agent. Screenshots stay in this browser. Removing the reference creates an ordinary, unlinked task. Follow-up drafts use the latest linked task’s current owner.
 
+In **Preview → Checkout shortcut**, select a checkout, load a trusted loopback page and choose **Remember server**. The shortcut keeps only the server origin in this browser. **Use URL** fills the address bar without making a request. Confirm which app is running before pressing **Load**. Bookmarks and saved checks may include the full URL.
+
 A check keeps its current task link and up to four earlier task links in this browser. A previous task can lead you to the current fix. Inspect recorded turns and checkout information under **Checks**. Choose **Retest fix** in a linked task to inspect the saved URL and viewport before loading the app. Repeat the steps manually. For a completed Codex turn, Relay associates your observation with its assignment version, owner, turn and available Git details. A later attempt makes it a prior result. Check which build is serving the URL yourself. A page load alone cannot verify the build or prove a fix. A manual pass does not satisfy a required command check.
 
 Check the checkout path above the Git comparison. Use **Back to review** in a new task opened directly from Git to return to your comments and keep the draft. When you draft a task from a Git review, your comments stay in **Context**. Each numbered comment points to the matching code and line in **Reference**. Check the paths before assigning and remove anything the agent should not receive.
@@ -198,6 +200,10 @@ Each assignment includes the brief, recent decisions, team scopes and relevant p
 - When an answer resumes a stopped question in a new turn, Relay pins it automatically. A live Codex question receives your reply directly. Changing the brief cannot recall text already received by an agent.
 
 Older Codex threads can retain the tool definitions from when they were created. If an agent does not see deferred delivery in its tools, the message form still offers it.
+
+For a message or handoff still waiting for its first dispatch, open the receipt and choose **Withdraw** when available. Confirm the recipient. Withdrawing can release the next queued work. Questions, replies, uncertain attempts and older agent sends without proof of origin stay ineligible. The withdrawn message remains in the history.
+
+Under **Attention → Threads → Project progress**, snooze routine results and findings in **Catch up** for 15 minutes to 24 hours. This timer runs in your browser and does not pause work. Decisions, risks and new messages stay visible.
 
 For routine findings, choose **Deliver with next assignment** on a message or handoff. The recipient gets it as reference material when an assignment starts or resumes. Waiting items consume no turn, and you can dismiss them from the message. Each agent can have eight such items totaling 16 KiB. Questions and replies use immediate delivery. An idle agent can stay idle indefinitely. Review or dismiss pending messages before archiving.
 
