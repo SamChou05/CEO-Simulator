@@ -44,7 +44,7 @@ const failed = {
 }
 const changed = (item) => observedFollowUp(item, refreshWatch(watch, item))
 
-test('only an outstanding open PR failure transition or review change offers a draft', () => {
+test('unrelated, resolved or unverified changes do not offer a draft', () => {
   for (const item of [
     initial,
     { ...initial, oid: 'b'.repeat(40) },
@@ -100,4 +100,51 @@ test('decision or metadata changes expose only current-head text and keep the re
     changed({ ...item, reviews: reviews.map((r) => ({ ...r, body: 'Edited' })) }).version,
     result.version,
   )
+})
+
+test('only a new reported conflict or behind status with a usable base qualifies on its own', () => {
+  const clean = { ...initial, base: 'main', mergeState: 'CLEAN' }
+  const tracked = startWatch(clean, 'agent')
+  const conflict = { ...clean, mergeState: 'DIRTY' }
+  const pending = refreshWatch(tracked, conflict)
+  const behind = { ...clean, mergeState: 'BEHIND' }
+  for (const item of [
+    ...['BLOCKED', 'DRAFT', 'UNKNOWN', 'UNSTABLE', undefined].map((mergeState) => ({ ...clean, mergeState })),
+    { ...conflict, base: '' },
+    { ...conflict, base: 'x'.repeat(256), truncated: true },
+    { ...conflict, oid: undefined },
+    { ...conflict, state: 'CLOSED' },
+    { ...conflict, state: 'MERGED' },
+  ])
+    assert.equal(observedFollowUp(item, refreshWatch(tracked, item)), undefined)
+  const exact = { ...conflict, base: 'x'.repeat(256), truncated: false }
+  assert.ok(observedFollowUp(exact, pending).text.includes(exact.base))
+  assert.equal(observedFollowUp(behind, pending), undefined)
+  assert.equal(observedFollowUp(clean, refreshWatch(pending, clean)), undefined)
+  const acknowledged = acknowledgeWatch(pending)
+  assert.equal(observedFollowUp(conflict, acknowledged), undefined)
+  const nextHead = { ...conflict, oid: 'c'.repeat(40) }
+  assert.equal(observedFollowUp(nextHead, refreshWatch(acknowledged, nextHead)), undefined)
+  const result = observedFollowUp(behind, refreshWatch(acknowledged, behind))
+  assert.match(result.text, /Merge · Conflicts → Behind base/)
+  assert.match(result.text, /"status": "BEHIND"/)
+  assert.ok(result.text.includes(oid))
+  assert.doesNotMatch(result.text, /Previous feedback|Tests|Private description|Unrelated title/)
+})
+
+test('one reviewed reference can include merge status, failed checks and current-head feedback', () => {
+  const item = {
+    ...failed,
+    base: 'release/"candidate"',
+    mergeState: 'DIRTY',
+    reviews: [{ ...review, state: 'CHANGES_REQUESTED', body: 'Check focus.' }],
+    truncated: true,
+  }
+  const { text } = changed(item)
+  assert.ok(text.includes(JSON.stringify(item.base)))
+  assert.match(text, /"status": "DIRTY"/)
+  assert.match(text, /Partial GitHub details/)
+  assert.match(text, /Lint/)
+  assert.match(text, /Check focus\./)
+  assert.ok(!JSON.stringify(refreshWatch(watch, item)).includes('candidate'))
 })
