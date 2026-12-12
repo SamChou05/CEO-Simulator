@@ -1,0 +1,32 @@
+.rd .rd-incoming-link {
+  align-self: flex-start;
+  min-height: 26px;
+  gap: 5px;
+}
+.rd .rd-composer .rd-incoming-link {
+  margin-bottom: 5px;
+}
+.rd .rd-incoming .rd-incoming-item {
+  gap: 5px;
+}
+.rd .rd-incoming-item .rd-link {
+  min-height: 27px;
+  align-self: flex-start;
+}
+.rd .rd-incoming-text {
+  margin-block: 3px;
+  padding: 9px 11px;
+  max-height: min(220px, 26dvh);
+  overflow-y: auto;
+  background: var(--rd-soft);
+  border-radius: 8px;
+  white-space: pre-wrap;
+}
+.rd .rd-incoming-text:focus-visible {
+  outline: 2px solid var(--rd-accent);
+}
+.rd .rd-incoming-text strong {
+  display: block;
+  margin-top: 7px;
+  font-size: 12px;
+}

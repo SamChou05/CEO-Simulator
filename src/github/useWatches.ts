@@ -1,7 +1,7 @@
 import { useEffectEvent, useLayoutEffect, useRef } from 'react'
-import { useWatchStore } from './watchStore'
+import { noteOrigin, useWatchStore } from './watchStore'
 import type { Item } from './model'
-import { decodeWatches, refreshWatch, watchLimit, type Watch } from './watch'
+import { decodeWatches, observeWatch, watchLimit, type Watch } from './watch'
 
 export type Target = Pick<Item, 'kind' | 'number'>
 export type Tracking = ReturnType<typeof useWatches>
@@ -24,7 +24,9 @@ export function useWatches(project: string, repo?: string, items?: Item[], loadi
   }
 
   function observe(items: Item[], before?: Watch[]) {
+    if (repo) noteOrigin(project, repo)
     if (!records.length) return
+    const observedAt = Date.now()
     const next = records.map((row) => {
       const item = items.find((item) => item.number === row.number)
       if (!item) return row
@@ -33,7 +35,7 @@ export function useWatches(project: string, repo?: string, items?: Item[], loadi
         const old = before.find((previous) => previous.number === row.number)
         if (JSON.stringify(old) !== JSON.stringify(row)) return row
       }
-      return refreshWatch(row, item)
+      return observeWatch(row, item, observedAt)
     })
     return next.every((row, i) => row === records[i]) || save(next)
   }
@@ -60,6 +62,7 @@ export function useWatches(project: string, repo?: string, items?: Item[], loadi
 
   return {
     ...store,
+    originUnavailable: () => noteOrigin(project, null),
     find: (target: Target) => records.find((row) => row.number === target.number && row.kind === target.kind),
     put,
     observe,

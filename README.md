@@ -147,6 +147,8 @@ The usage ledger counts attempts at dispatch, including unconfirmed starts and r
 
 If a tracked pull request changes while its task draft is open, review the change before submitting. **Refresh PR** opens the latest detail and **Back to task** preserves your edits. **Keep my draft** confirms that specific change. Relay compares observations in this browser. It does not poll GitHub.
 
+Open **Overview → GitHub changes** to see outstanding changes from your tracked items across projects. These are the latest observations in this browser. Opening an item checks its current details. Acknowledge it when you finish reviewing.
+
 On a tracked open pull request, choose **Review follow-up** when checks start failing, review feedback changes, or GitHub reports new conflicts or a branch falling behind its base. GitHub’s status alone does not identify conflicting files or the base commit. Inspect the observed change and any related work. **Refresh & draft** rereads the pull request and prepares an editable reference if the revision and feedback still match. Write a goal before assigning. This is a manual check. A newer change can arrive after the refresh. Relay leaves the pull request and tracking baseline untouched.
 
 After a task linked to a tracked pull request completes, choose **Refresh checks**. Relay distinguishes the last check it read from a result read after completion and compares the two latest manual observations. It can detect a different base branch name. It does not check for new commits on the same base branch.
@@ -290,6 +292,8 @@ Under **Attention → Threads → Project progress**, snooze routine results and
 In a repository with two or more agents, open **New message**, set **From** to **You** and choose **Share team update**. Select 2–50 recipients, write one update and review the names and roles before sending. Relay queues all copies together or leaves every queue unchanged. No agent wakes up for the update. Open any copy to see who received or acted on it. Dismissing one pending copy leaves the others in place.
 
 In **Project brief**, choose **Share passage** on a decision or finding. Select exactly what to share and review the receiving agent in another local repository. **Queue for next assignment** sends the excerpt as untrusted reference material. It never starts or steers a turn by itself. The message links back to the source. Changes and withdrawals leave historical copies intact. Dismiss an unsent copy from its receipt to keep it out of the next assignment.
+
+In chat and the task composer, open **Incoming context** to inspect deferred messages in delivery order, their source and the remaining space. You can open or dismiss one without abandoning the draft. Planning turns and direct steering skip these references.
 
 For routine findings, choose **Deliver with next assignment** on a message or handoff. The recipient gets it as reference material when an assignment starts or resumes. Waiting items consume no turn, and you can dismiss them from the message. Each agent can have eight such items totaling 16 KiB. Questions and replies use immediate delivery. An idle agent can stay idle indefinitely. Review or dismiss pending messages before archiving.
 

@@ -10,7 +10,7 @@ import { PersonalReview, TrackingControls } from './Tracking'
 import { TrackingConflict } from './WatchReview'
 import { changes, refreshWatch, type Signals } from './watch'
 import { observedFollowUp, threadFollowUp } from './followUp'
-import { readDetail } from './readDetail'
+import { originFailure, readDetail } from './readDetail'
 import { InlineReviews } from './InlineReviews'
 import type { Target, Tracking } from './useWatches'
 
@@ -450,6 +450,9 @@ function FollowUp({
 export function ItemDetail(props: ItemProps & { back: () => void }) {
   const { act, close, selected, repo, back, tracking } = props
   const { number, kind } = selected
+  const overview = props.panel.tab === 'overview'
+  const repeated =
+    overview && props.snapshot?.projects.some((p) => p.id !== props.p.id && p.cwd === props.p.cwd)
   const { value, busy, error, reload, at } = useRead(async () => {
     const before = tracking.records
     const watch = tracking.find(selected)
@@ -471,10 +474,11 @@ export function ItemDetail(props: ItemProps & { back: () => void }) {
   const watch = tracking.find(selected)
   const compare = useEffectEvent(() => {
     if (value) tracking.observe([value.item], value.before)
+    else if (originFailure(error)) tracking.originUnavailable()
   })
   useLayoutEffect(() => {
     compare()
-  }, [value])
+  }, [value, error])
   // Recovering tracking never makes an earlier detail fresh, even if the
   // other tab stopped watching this item altogether.
   const [needsRead, setNeedsRead] = useState(false)
@@ -493,8 +497,14 @@ export function ItemDetail(props: ItemProps & { back: () => void }) {
       <div className="gh-actions">
         <button autoFocus onClick={back}>
           <ArrowLeft size={14} />
-          {props.panel.github ? 'Back to task' : 'Back to list'}
+          {overview ? 'Back to overview' : props.panel.github ? 'Back to task' : 'Back to list'}
         </button>
+        {overview && (
+          <span className="gh-checkout">
+            {props.p.name} · {props.p.cwd}
+            {repeated && ' · ' + props.p.id}
+          </span>
+        )}
         {value && (
           <a href={value.item.url} target="_blank" rel="noopener noreferrer">
             Open on GitHub <ExternalLink size={13} />

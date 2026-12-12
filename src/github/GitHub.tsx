@@ -6,6 +6,8 @@ import { elapsed } from '../model'
 import { matches, prFilters, stateOf, label, type Item, type List } from './model'
 import { Heading, ItemIcon, Notice, Signal, useRead } from './Shared'
 import { ItemDetail } from './ItemDetail'
+import { originFailure } from './readDetail'
+import { noteOrigin } from './watchStore'
 import { useWatches, type Target } from './useWatches'
 import { TrackingButton, WatchList } from './Tracking'
 import type { Watch } from './watch'
@@ -78,6 +80,9 @@ function Tracker(props: GitHubProps) {
   }, [selected])
   const { value, error, busy, at, reload } = useRead<List>(() => act('githubList', { state }))
   const tracking = useWatches(p.id, value?.repo, value?.items, busy)
+  useLayoutEffect(() => {
+    if (originFailure(error)) noteOrigin(p.id, null)
+  }, [error, p.id])
   // A detail read may have refreshed a tracked item since the list loaded.
   const items = (value?.items || [])
     .map<Item>((item) => {

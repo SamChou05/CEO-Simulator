@@ -26,6 +26,7 @@ import { ProjectRecap } from '../recap/ProjectRecap'
 import type { Action, Project, WorkspaceCapacity } from '../types'
 import { assignments, capacity, decisionRows, missionProgress, reviewActivity, type Row } from './summary.mjs'
 import { workSignals } from './waits.mjs'
+import { GitHubChanges } from './githubChanges'
 import { ResultHandoffs } from './ResultHandoffs'
 import { TurnBudgets } from './TurnBudgets'
 import { WorkspaceTurns } from './WorkspaceTurns'
@@ -324,6 +325,7 @@ export function Overview({ projects, go, nav, capacity, act }: Props) {
           {!visible.length && <div className="blank">Open a repository to see work here.</div>}
         </div>
       </section>
+      {real.length > 0 && <GitHubChanges projects={real} go={go} />}
       <Activity projects={visible} go={go} storageKey={storageKey} />
     </div>
   )

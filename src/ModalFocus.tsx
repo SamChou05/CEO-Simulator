@@ -3,6 +3,7 @@ import type { Panel, Project } from './types'
 
 const names: Record<string, string> = {
   tools: 'Project tools',
+  incoming: 'Incoming context',
   shareNote: 'Share note with another project',
   sendResult: 'Assign result to another project',
   repo: 'Open repository',

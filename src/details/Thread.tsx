@@ -39,6 +39,7 @@ import { codexStatus } from '../codexStatus'
 import { Avatar } from '../Avatar'
 import { delegatedWait } from '../attention/delegatedWait.mjs'
 import { gateAction, workGate } from '../attention/workGate.mjs'
+import { useIncomingLink } from './IncomingContext'
 import { Checkout } from './AgentRows'
 import { deliveryLabel } from '../messageDelivery'
 import { markRepliesRead } from '../office/unread'
@@ -241,6 +242,7 @@ export function Thread({ w }: { w: Worker }) {
       : w.run?.finishing
         ? 'Recording results…'
         : 'Connecting…'
+  const incoming = useIncomingLink(w, running && !changed && !position ? 'steer' : 'thread')
   const last = chat.at(-1)
   useLayoutEffect(() => {
     if (tab !== 'Chat') return
@@ -264,7 +266,7 @@ export function Thread({ w }: { w: Worker }) {
   useLayoutEffect(() => {
     if (!find.active && tab === 'Chat' && area.current && pinned.current)
       area.current.scrollTop = area.current.scrollHeight
-  }, [last?.text, chat.length, tab, foreground, preview?.id, wait?.hint])
+  }, [last?.text, chat.length, tab, foreground, preview?.id, wait?.hint, !!incoming])
   // A covered panel stays mounted in the back stack. Mark replies only
   // when the conversation and its newest content are actually visible.
   function markVisibleReplies() {
@@ -872,6 +874,7 @@ export function Thread({ w }: { w: Worker }) {
         </div>
       ) : (
         <div className="rd-composer">
+          {incoming}
           {retry && !busy && (
             <div className="rd-muted" role="status">
               Delivery unconfirmed. Retry the original {retryLabel} or edit to send as new.
