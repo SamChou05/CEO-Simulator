@@ -111,6 +111,7 @@ async function harness() {
         root.render(<Component {...{ p, panel, open, snapshot, act: window.action, close: () => {} }} />)
       }
       function open(next) {
+        if (window.replacement) p = window.replacement
         panel = next
         window.opened = next
         render()
@@ -195,11 +196,14 @@ test('task details → manual Preview retest', async (t) => {
       await snapshot(fix, task.id)
       await button('Retest fix').click()
       await button('Open preview').waitFor()
-      assert.deepEqual(await page.evaluate(() => window.opened), {
+      const { reviewTarget, ...route } = await page.evaluate(() => window.opened)
+      assert.deepEqual(route, {
         kind: 'preview',
         task: task.id,
         target: check.id,
+        reviewedEdit: (await read())[1].editVersion ?? 0,
       })
+      if (reviewTarget) assert.equal(reviewTarget.attempt, fix.attempts.at(-1).id)
       await page.getByText(check.annotation.note, { exact: true }).waitFor()
       assert.equal(await page.locator('iframe').count(), 0)
       assert.equal(visits.length, count)
@@ -292,6 +296,16 @@ test('task details → manual Preview retest', async (t) => {
     },
   )
 
+  await t.test('Retest fix holds the clicked run while Preview mounts', async (t) => {
+    const { page, button, snapshot, visits } = await setup(t)
+    await snapshot(task, task.id)
+    await page.evaluate((p) => (window.replacement = p), withTask(retry))
+    await button('Retest fix').click()
+    await page.getByText(/linked assignment changed/).waitFor()
+    assert.equal(await button('Open preview').count(), 0)
+    assert.deepEqual(visits, [])
+  })
+
   await t.test('a changed run, owner or assignment invalidates the pending confirmation', async (t) => {
     const { page, button, consent, snapshot, read, visits } = await setup(t)
     for (const replacement of replacements) {
@@ -304,6 +318,67 @@ test('task details → manual Preview retest', async (t) => {
     assert.deepEqual(visits, [])
     assert.deepEqual(await read(), [decoy, check])
   })
+
+  await t.test(
+    'a different branch at the same path stops a retest and preserves the prior observation',
+    async (t) => {
+      const { page, button, consent, load, read, visits } = await setup(t)
+      await page.setViewportSize({ width: 390, height: 844 })
+      const changeBranch = (branch, id) =>
+        page.evaluate(
+          ([p, id]) => window.snapshot(p, id),
+          [
+            {
+              ...withTask(task),
+              workers: project.workers.map((w) => (w.id === task.worker ? { ...w, branch } : w)),
+            },
+            id,
+          ],
+        )
+      await consent()
+      await page.getByText('Recorded branch blue').waitFor()
+      await load()
+      await page.getByLabel('Retest notes').fill('First observation')
+      await button('Pass').click()
+      await page.locator('[data-result=pass]').waitFor()
+      const previous = await read()
+      await page.reload()
+      await changeBranch('redesign', task.id)
+      await page.getByText(/Prior manual pass · Checkout mismatch/).waitFor()
+      await button('Retest fix').click()
+      const mismatch = page.getByText(/Attempt branch “blue”.*“redesign”/)
+      await mismatch.waitFor()
+      assert.match(await mismatch.innerText(), /stay with the check only/)
+      await page.getByText(/First observation/).waitFor()
+      assert.deepEqual(visits, [url])
+      await button('Cancel').click()
+      await page.getByText('Previous · Passed').waitFor()
+      await changeBranch('blue')
+      await page.locator('[data-result=pass]').waitFor()
+      const retest = page
+        .locator('.pv-check')
+        .filter({ hasText: check.annotation.note })
+        .getByRole('button', { name: 'Retest Total' })
+      await retest.click()
+      await load()
+      await page.getByLabel('Retest notes').fill('Unsaved observation')
+      await changeBranch('redesign')
+      await page.getByText(/Retest stopped.*“blue”.*“redesign”/).waitFor()
+      await changeBranch('blue')
+      assert.equal(await button('Pass').count(), 0)
+      assert.equal(await page.getByLabel('Unsaved notes').inputValue(), 'Unsaved observation')
+      assert.deepEqual(await read(), previous)
+      await button('Back to checks').click()
+      await changeBranch('redesign')
+      await retest.click()
+      await load()
+      await mismatch.waitFor()
+      await button('Fail').click()
+      await page.getByText('Previous · Failed').waitFor()
+      assert.equal((await read())[1].result.receipt, undefined)
+      assert.deepEqual(visits, [url, url, url])
+    },
+  )
 
   await t.test('ambiguous attempt IDs leave the manual observation unverified', async (t) => {
     const { page, button, read, consent, load } = await setup(t)

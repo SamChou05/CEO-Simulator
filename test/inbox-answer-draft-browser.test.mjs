@@ -243,34 +243,141 @@ test('single Inbox answer drafts follow the open question in one tab', async (t)
     },
   )
 
+  await t.test('role changes offer a short-lived copy only for the same question', async (t) => {
+    const { page, dialog, quick, answer, atlas, publish, button, actions, checkStorage } = await fixture(t)
+    await page.clock.install()
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', {
+        value: {
+          writeText: async (text) => {
+            window.copied = text
+          },
+        },
+      })
+    })
+    await quick('Atlas')
+    await dialog.getByText('Engineer', { exact: true }).waitFor()
+    const review = dialog.getByText('Review outdated draft')
+    const owner = atlas.workers[0]
+    const text = '  DRAFT_ONLY <b>Monday</b>\nCheck the release.  '
+    await answer.fill(text)
+    owner.role = 'Release reviewer'
+    await publish()
+    await dialog.getByText(owner.role, { exact: true }).waitFor()
+    assert.equal(await answer.inputValue(), '')
+    assert.ok(await button('Send and resume').isDisabled())
+    assert.ok(await button('Copy draft').isHidden())
+    await page.setViewportSize({ width: 320, height: 690 })
+    await review.press('Enter')
+    await button('Copy draft').press('Enter')
+    await dialog.getByText('Copied', { exact: true }).waitFor()
+    assert.equal(await page.evaluate(() => window.copied), text)
+    assert.equal(await answer.inputValue(), '')
+    assert.ok(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth))
+    await quick('Harbor')
+    assert.equal(await review.count(), 0)
+    await quick('Atlas')
+    await review.click()
+    await answer.fill('DRAFT_ONLY replacement')
+    await button('Discard draft').click()
+    assert.equal(await answer.inputValue(), 'DRAFT_ONLY replacement')
+    assert.equal(await review.count(), 0)
+    owner.role = 'Developer'
+    await publish()
+    await review.waitFor()
+    await page.clock.fastForward(5 * 60 * 1000 + 100)
+    await review.waitFor({ state: 'hidden' })
+    assert.equal(await answer.inputValue(), '')
+    assert.deepEqual(actions, [])
+    await checkStorage()
+  })
+
+  await t.test('replacement, closure or structured metadata permanently retires the old copy', async (t) => {
+    const { quick, dialog, answer, atlas, publish, actions } = await fixture(t)
+    const [issue] = atlas.issues
+    const [owner] = atlas.workers
+    owner.run = { turn: 'first', task: issue.task }
+    Object.assign(issue, { method: 'relay', request: 0, op: 'decision' })
+    await publish()
+    const review = dialog.getByText('Review outdated draft')
+    for (const change of [{ request: 'replacement' }, { closed: 'Answered' }, { isSecret: true }]) {
+      await quick('Atlas')
+      await answer.fill('DRAFT_ONLY original')
+      await quick('Harbor')
+      owner.role += ' updated'
+      await publish()
+      await quick('Atlas')
+      await review.waitFor()
+      await quick('Harbor')
+      atlas.issues[0] = { ...issue, ...change }
+      await publish()
+      atlas.issues[0] = issue
+      await publish()
+      await quick('Atlas')
+      assert.equal(await review.count(), 0)
+      assert.equal(await answer.inputValue(), '')
+    }
+    assert.deepEqual(actions, [])
+  })
+
+  async function delayAnswer(page, button) {
+    const receipt = Promise.withResolvers()
+    await page.route(
+      '**/api/action',
+      async (route) => {
+        await receipt.promise
+        await route.fulfill({ json: { result: true } })
+      },
+      { times: 1 },
+    )
+    await Promise.all([page.waitForRequest('**/api/action'), button('Send and resume').click()])
+    return async () => {
+      const refresh = page.waitForResponse('**/api/state')
+      receipt.resolve()
+      await (await refresh).finished()
+    }
+  }
+
   await t.test('late success retires only the submitted draft, even after leaving the panel', async (t) => {
     const { page, quick, answer, button } = await fixture(t)
     const text = 'DRAFT_ONLY late'
     await quick('Atlas')
     for (const edited of [false, true]) {
       await answer.fill(text)
-      const receipt = Promise.withResolvers()
-      await page.route(
-        '**/api/action',
-        async (route) => {
-          await receipt.promise
-          await route.fulfill({ json: { result: true } })
-        },
-        { times: 1 },
-      )
-      await Promise.all([page.waitForRequest('**/api/action'), button('Send and resume').click()])
+      const release = await delayAnswer(page, button)
       await quick('Harbor')
       if (edited) {
         await quick('Atlas')
         await answer.fill('DRAFT_ONLY replacement')
         await answer.fill(text) // New edit, identical text.
       }
-      const refresh = page.waitForResponse('**/api/state')
-      receipt.resolve()
-      await (await refresh).finished()
+      await release()
       if (edited) await quick('Harbor')
       await quick('Atlas')
       assert.equal(await answer.inputValue(), edited ? text : '')
+    }
+  })
+
+  await t.test('a late receipt retires a copy only if it belongs to the submitted edit', async (t) => {
+    const { page, dialog, answer, atlas, publish, button, quick } = await fixture(t)
+    const text = 'DRAFT_ONLY during delivery'
+    const review = dialog.getByText('Review outdated draft')
+    await quick('Atlas')
+    for (const edited of [false, true]) {
+      await answer.fill(text)
+      const release = await delayAnswer(page, button)
+      if (edited) {
+        await answer.fill('DRAFT_ONLY changed')
+        await answer.fill(text)
+      }
+      atlas.workers[0].role += ' updated'
+      await publish()
+      await review.waitFor()
+      await release()
+      await quick('Harbor')
+      await quick('Atlas')
+      assert.equal(await review.count(), Number(edited))
+      assert.equal(await answer.inputValue(), '')
     }
   })
 

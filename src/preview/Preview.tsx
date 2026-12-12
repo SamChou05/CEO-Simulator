@@ -20,8 +20,8 @@ import { CheckoutShortcut } from './CheckoutShortcut'
 import { CheckPane, staleCheck, type CheckView } from './Checks'
 import { FeedbackPane, useFeedback } from './Feedback'
 import { PreviewStage } from './PreviewStage'
-import { checkLimit, useReproChecks, viewports } from './repro'
-import { captureTaskReceipt, currentTaskReceipt, type ReviewPreview } from './taskReceipt'
+import { checkLimit, checklistChanged, useReproChecks, viewports } from './repro'
+import { captureTaskReceipt, resolveRetest, type ReviewPreview } from './taskReceipt'
 import { validatePreviewUrl } from './url'
 import './preview.css'
 
@@ -47,6 +47,8 @@ function ProjectPreview({ p, panel, open, close, foreground }: DetailProps & { p
     if (!panel.target || !panel.task) return
     const check = store.checks.find((c) => c.id === panel.target && c.taskId === panel.task)
     if (!check || p.tasks.filter((t) => t.id === panel.task).length !== 1) return { kind: 'checks' }
+    if (panel.reviewedEdit !== undefined && panel.reviewedEdit !== (check.editVersion ?? 0))
+      return { kind: 'confirm', check, expired: checklistChanged }
     const receipt =
       panel.reviewTarget === undefined ? captureTaskReceipt(p, check) : (panel.reviewTarget ?? undefined)
     return { kind: 'confirm', check, receipt }
@@ -57,18 +59,23 @@ function ProjectPreview({ p, panel, open, close, foreground }: DetailProps & { p
   const bookmarks = useBookmarks(p.id)
   const feedback = useFeedback(url, viewport)
   const reviewing = side && side.kind !== 'annotate' ? side : undefined
-  // Once the run changes, restoring the same version cannot revive consent
-  // or finish a screenshot write from the original retest.
-  if (
-    reviewing &&
-    reviewing.kind !== 'checks' &&
-    reviewing.receipt &&
-    !currentTaskReceipt(p, reviewing.check, reviewing.receipt)
-  ) {
-    show({ kind: 'changed', check: reviewing.check })
+  // Replace the view identity so a pending write cannot finish, but keep
+  // the same form mounted so the user can recover their unsaved text.
+  if (reviewing && reviewing.kind !== 'checks' && !reviewing.expired) {
+    if (staleCheck(reviewing, store.checks)) show({ ...reviewing, expired: checklistChanged })
+    else if (reviewing.receipt) {
+      const target = resolveRetest(p, reviewing.check, reviewing.receipt)
+      if (!target?.receipt)
+        show({
+          ...reviewing,
+          expired: target?.conflict
+            ? `Retest stopped. ${target.conflict} Review the checkout and start a fresh retest.`
+            : 'The linked assignment changed. Review the current task before retesting.',
+        })
+    }
   }
   const target =
-    (reviewing?.kind === 'create' || reviewing?.kind === 'retest') && !staleCheck(reviewing, store.checks)
+    (reviewing?.kind === 'create' || reviewing?.kind === 'retest') && !reviewing.expired
       ? reviewing.check.annotation
       : undefined
   const editing = !!feedback.draft || (!!reviewing && reviewing.kind !== 'checks')

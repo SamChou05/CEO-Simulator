@@ -2,7 +2,14 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import type { Panel, Project } from '../types'
 import { currentTaskReceipt } from './taskReceipt'
 import type { CheckView } from './Checks'
-import { checkContext, checkLimit, taskLinks, type ReproCheck, type useReproChecks } from './repro'
+import {
+  checkContext,
+  checkLimit,
+  checklistChanged,
+  taskLinks,
+  type ReproCheck,
+  type useReproChecks,
+} from './repro'
 import { deletePicture, storePicture, type Picture, type Slot } from './pictures'
 
 type Store = ReturnType<typeof useReproChecks>
@@ -17,7 +24,7 @@ export function useCheckActions(p: Project, store: Store, view: CheckView, show:
   const [pending, setPending] = useState(false)
   const stale = store.temporary
     ? 'The checklist changed in another tab. Copy your unsaved edits, then reload to review it.'
-    : 'The checklist changed in another tab. Review it before continuing.'
+    : checklistChanged
   const active = useRef<{ p: Project; store: Store; view: CheckView } | null>(null)
   useLayoutEffect(() => {
     active.current = { p, store, view }
@@ -66,7 +73,7 @@ export function useCheckActions(p: Project, store: Store, view: CheckView, show:
   // Write a new immutable blob first. A cancelled edit, quota failure or newer
   // retest must never replace the image belonging to the previous observation.
   async function save(check: ReproCheck, image?: Blob) {
-    if (pending || view.kind === 'checks' || view.kind === 'confirm') return
+    if (pending || view.kind === 'checks' || view.kind === 'confirm' || view.expired) return
     if (view.kind === 'retest' && view.receipt && !currentTaskReceipt(p, check, view.receipt))
       return warn(stale)
     if (!store.current()) return warn(stale)

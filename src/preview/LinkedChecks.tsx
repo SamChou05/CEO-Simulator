@@ -4,6 +4,7 @@ import type { DetailProps, Issue, Project, Task } from '../types'
 import { type ReproCheck, useReproChecks } from './repro'
 import {
   captureTaskReceipt,
+  resolveRetest,
   earlierTasks,
   recordedRun,
   taskReceiptState,
@@ -36,7 +37,9 @@ function verdict(p: Project, check: ReproCheck, task: Task) {
   if (!result) return 'Not retested'
   if (taskReceiptState(p, check, result.receipt) === 'current')
     return 'Manual ' + result.status + ' · Latest run'
-  if (!captureTaskReceipt(p, check))
+  const target = resolveRetest(p, check)
+  if (target?.conflict) return 'Prior manual ' + result.status + ' · Checkout mismatch'
+  if (!target?.receipt)
     return (result.receipt ? 'Prior manual ' : 'Manual ') + result.status + ' · No verified current run'
   return 'Prior manual ' + result.status + ' · Awaiting retest'
 }
@@ -63,8 +66,13 @@ export function LinkedChecks({ p, task, open, review, foreground }: Props) {
     if (!store.current()) return setStale(check)
     setStale(undefined)
     if (check.taskId === task.id) {
-      const next: ReviewPreview = { kind: 'preview', task: task.id, target: check.id }
-      if (review) next.reviewTarget = reviewTarget
+      const next: ReviewPreview = {
+        kind: 'preview',
+        task: task.id,
+        target: check.id,
+        reviewedEdit: check.editVersion ?? 0,
+        reviewTarget: (review ? reviewTarget : captureTaskReceipt(p, check)) ?? null,
+      }
       open(next)
     } else if (unique(p.tasks, check.taskId)) open({ kind: 'task', id: check.taskId })
   }

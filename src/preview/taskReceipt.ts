@@ -19,9 +19,9 @@ export type TaskReceipt = {
   dirty?: boolean
 }
 
-// Carry the attempt selected in the Inbox across lazy Preview mounting.
+// Carry the selected attempt and check version across lazy Preview mounting.
 // Null keeps an unverified observation local to the check.
-export type ReviewPreview = Panel & { reviewTarget?: TaskReceipt | null }
+export type ReviewPreview = Panel & { reviewTarget?: TaskReceipt | null; reviewedEdit?: number }
 
 // Narrow change detector for this browser's checklist. Hash the canonical
 // UTF-16 tuple so the receipt never duplicates URLs, steps or observations.
@@ -157,7 +157,13 @@ function pendingReview(p: Project, task: Task, last: Attempt) {
   return { id: issue.id, at: issue.at }
 }
 
-export function captureTaskReceipt(p: Project, check: ReproCheck): TaskReceipt | undefined {
+// Check identity before diagnosing checkout drift. A new assignment's
+// branch tells us nothing about the attempt the user reviewed.
+export function resolveRetest(
+  p: Project,
+  check: ReproCheck,
+  held?: TaskReceipt,
+): { receipt?: TaskReceipt; conflict?: string } | undefined {
   if (p.demo || !check.taskId) return
   const task = unique(p.tasks, check.taskId)
   if (!task || task.planOnly || task.proposal) return
@@ -171,10 +177,8 @@ export function captureTaskReceipt(p: Project, check: ReproCheck): TaskReceipt |
     return
   const review = task.status === 'blocked' ? pendingReview(p, task, last) : undefined
   if (task.status !== 'completed' && !review) return
-  const checkout = owner.cwd || p.cwd
-  if (last.cwd && checkout && last.cwd !== checkout) return
   const after = last.after?.error ? undefined : last.after
-  return parseTaskReceipt({
+  const receipt = parseTaskReceipt({
     project: p.id,
     check: check.id,
     definition: checkDefinition(check),
@@ -189,11 +193,28 @@ export function captureTaskReceipt(p: Project, check: ReproCheck): TaskReceipt |
     revision: after?.revision,
     dirty: after?.dirty,
   })
+  if (!receipt || (held && JSON.stringify(receipt) !== JSON.stringify(held))) return
+  const checkout = owner.cwd || p.cwd
+  if (receipt.cwd && receipt.cwd !== checkout)
+    return {
+      conflict: `Attempt checkout “${receipt.cwd}”. Agent checkout ${checkout ? '“' + checkout + '”' : 'unavailable'}.`,
+    }
+  // Dispatch refreshes these labels independently of the end-of-turn Git
+  // observation. A conflict is a reason to withhold attribution, not evidence
+  // of which branch or server is live.
+  const branch = checkout === p.cwd ? p.branch : owner.branch
+  if (receipt.cwd && receipt.branch && branch && receipt.branch !== branch)
+    return { conflict: `Attempt branch “${receipt.branch}”. Relay’s last checkout label was “${branch}”.` }
+  return { receipt }
+}
+
+export function captureTaskReceipt(p: Project, check: ReproCheck) {
+  return resolveRetest(p, check)?.receipt
 }
 
 export function currentTaskReceipt(p: Project, check: ReproCheck, receipt?: TaskReceipt): boolean {
   const saved = parseTaskReceipt(receipt)
-  return !!saved && JSON.stringify(saved) === JSON.stringify(captureTaskReceipt(p, check))
+  return !!saved && !!resolveRetest(p, check, saved)?.receipt
 }
 
 export function taskReceiptState(
@@ -217,6 +238,10 @@ export function taskReceiptState(
       matchesReview(issue, task, last) &&
       !openReviews(p, task).length &&
       issue.acceptance?.attempt === run.attempt &&
+      (issue.acceptance.at === undefined ||
+        (Number.isSafeInteger(issue.acceptance.at) &&
+          check.result &&
+          check.result.at <= issue.acceptance.at)) &&
       (!issue.acceptance.revision || issue.acceptance.revision === run.revision) &&
       currentTaskReceipt(p, check, run)
     )

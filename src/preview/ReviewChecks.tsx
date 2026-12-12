@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { Issue, Project } from '../types'
 import { CheckObservations } from './Checks'
 import type { ReproCheck } from './repro'
-import { captureTaskReceipt, taskReceiptState, recordedRun, type TaskReceipt } from './taskReceipt'
+import { resolveRetest, taskReceiptState, recordedRun, type TaskReceipt } from './taskReceipt'
 import './preview.css'
 
 type Props = {
@@ -23,7 +23,7 @@ export default function ReviewChecks({ p, issue, checks, foreground, stale, temp
   if (stale())
     return <p role="status">Preview checks changed. Reopen this review to inspect the latest evidence.</p>
   const check = checks.find((row) => row.id === selected)
-  const candidate = check && captureTaskReceipt(p, check)
+  const { receipt: candidate, conflict } = (check && resolveRetest(p, check)) ?? {}
   const target =
     candidate?.review && candidate.review.id === issue.id && candidate.review.at === issue.at
       ? candidate
@@ -69,7 +69,8 @@ export default function ReviewChecks({ p, issue, checks, foreground, stale, temp
           )}
           {!target && (
             <p className="rd-muted">
-              This review has no identifiable completed attempt. A retest will stay with the check only.
+              {conflict || 'This review has no identifiable completed attempt.'} A retest will stay with the
+              check only.
             </p>
           )}
           {temporary && <p role="status">These checks are in memory only.</p>}

@@ -62,6 +62,8 @@ New tasks from **Files**, **GitHub**, **Git review**, **Preview** and **Terminal
 
 When drafting from a saved Preview check, review the app URL, query string, steps and observations before sending them to an agent. Screenshots stay in this browser. Removing the reference creates an ordinary, unlinked task. Follow-up drafts use the latest linked task’s current owner.
 
+If the check or target changes during a retest, copy any notes before going back and reviewing it again. A known branch or checkout mismatch keeps the manual result separate from the task. Relay cannot verify which code a local URL serves.
+
 In **Preview → Checkout shortcut**, select a checkout, load a trusted loopback page and choose **Remember server**. The shortcut keeps only the server origin in this browser. **Use URL** fills the address bar without making a request. Confirm which app is running before pressing **Load**. Bookmarks and saved checks may include the full URL.
 
 A check keeps its current task link and up to four earlier task links in this browser. A previous task can lead you to the current fix. Inspect recorded turns and checkout information under **Checks**. Choose **Retest fix** in a linked task to inspect the saved URL and viewport before loading the app. Repeat the steps manually. For a completed Codex turn, Relay associates your observation with its assignment version, owner, turn and available Git details. A later attempt makes it a prior result. Check which build is serving the URL yourself. A page load alone cannot verify the build or prove a fix. A manual pass does not satisfy a required command check.
@@ -184,6 +186,8 @@ Press **Cmd/Ctrl+K** to search projects, agents, tasks, messages, chat, decision
 
 In **Office**, choose **Message**, then select the sender’s desk and the recipient’s desk. Check both names, choose a message, question or handoff, then send when ready. Escape cancels desk selection.
 
+Choose **Find agent** in the office to search names and roles. Press Enter or tap a result to center the desk. Open the desk for chat, or choose **Fit** to see the whole team.
+
 Use **Quick Open → Recent threads** to revisit conversations you opened in this tab. **Cmd/Ctrl+Shift+1** switches to the last other thread. You can change that shortcut in settings. Relay keeps up to 20 recent thread references per tab and keeps demo visits separate.
 
 For a longer conversation, open **Find in chat** or **Find in activity** in an agent’s thread. **Cmd/Ctrl+F** focuses the search unless you assigned the shortcut elsewhere. Enter and Shift+Enter move between matching loaded entries. Escape returns to your previous position. Activity searches the recent event details Relay has loaded, including collapsed command output.
@@ -204,6 +208,8 @@ In **Overview**, expand **Turn budgets** to compare occupied slots and upcoming 
 
 In **Usage**, select **Turns started** for the breakdown by mission, other tasks and independent messages. Sort **Agents** by turns or reported tokens. Missing token reports stay separate from reported zeroes.
 
+Expand **Usage by model** to compare confirmed runs by model and reasoning effort. These are the settings Relay sent at launch. An unspecified model leaves the choice to Codex. Incomplete token totals are marked partial.
+
 A dot on a thread in Office or List means a new agent reply arrived in this browser. Open Chat and scroll to the latest reply to mark it read. Activity and approval indicators are separate.
 
 Open **Overview → Since last review** on any project to catch up on finished work, decisions and evidence. **Mark project reviewed** advances a marker in this browser. Open requests stay visible, even when you mute routine updates. The first review shows available history.
@@ -211,6 +217,8 @@ Open **Overview → Since last review** on any project to catch up on finished w
 **Saved views** keep frequently used filters one click away. For example, open **Messages → Handoffs**, choose the lead under **All agents**, then **Save view**. Open it later from Messages or Quick search to see new matches. Tasks, Inbox and Activity also support saved views.
 
 Unsent chat drafts stay with their thread. Drafts, templates, saved views, shortcuts and visual preferences use browser storage. Clearing site data removes those local choices. Project runtime settings, assignments, history and agent instructions live in SQLite. Relay leaves your CLI configuration unchanged.
+
+If the agent’s role or assignment changes while you answer an ordinary Inbox question, the editor clears. When the original request is still open, **Review outdated draft** lets you copy the old answer for up to five minutes in this tab. Permissions and sensitive requests are excluded.
 
 ## Git review and isolation
 

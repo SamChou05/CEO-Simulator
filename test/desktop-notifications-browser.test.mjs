@@ -4,6 +4,9 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { chromium } from 'playwright'
+import { rankedDecisions, decisionGroups, answerScope } from '../src/attention/decisions.mjs'
+import { workGate } from '../src/attention/workGate.mjs'
+import { attentionSignals } from '../src/attention/signals.mjs'
 import { makeProject } from '../server/store.mjs'
 
 function project(id) {
@@ -20,6 +23,24 @@ async function settings(page) {
   if (!(await page.locator('aside .connection').isVisible())) await page.getByTitle('Show sidebar').click()
   await page.locator('aside .connection').click()
   await page.getByRole('heading', { name: 'Notifications' }).waitFor()
+}
+
+async function holdNextClaim(page) {
+  await page.evaluate(() => {
+    const request = navigator.locks.request.bind(navigator.locks)
+    navigator.locks.request = (key, options, callback) =>
+      new Promise((resolve) => {
+        window.release = () => {
+          navigator.locks.request = request
+          resolve(
+            request(key, options, (lock) => {
+              window.settled = true
+              return callback(lock)
+            }),
+          )
+        }
+      })
+  })
 }
 
 test('desktop notices use only fresh, live, project-scoped issues', async (t) => {
@@ -71,8 +92,12 @@ test('desktop notices use only fresh, live, project-scoped issues', async (t) =>
         if (enabled && !localStorage.getItem('relay:alerts')) localStorage.setItem('relay:alerts', 'on')
         window.EventSource = class {
           constructor() {
-            window.publish = (projects) =>
-              this.onmessage({ data: JSON.stringify({ projects, online: true, signedIn: true }) })
+            window.publish = (projects, lastEventId) =>
+              this.onmessage({
+                lastEventId,
+                data: JSON.stringify({ projects, online: true, signedIn: true }),
+              })
+            window.disconnect = () => this.onerror()
           }
           close() {}
         }
@@ -110,10 +135,10 @@ test('desktop notices use only fresh, live, project-scoped issues', async (t) =>
       await page.waitForFunction(() => !!window.publish)
       return page
     }
-    const publish = async (projects) => {
+    const publish = async (projects, targets = pages, cursor) => {
       await Promise.all(
-        pages.map(async (page) => {
-          await page.evaluate((data) => window.publish(data), projects)
+        targets.map(async (page) => {
+          await page.evaluate(({ data, cursor }) => window.publish(data, cursor), { data: projects, cursor })
           await page.locator('header h1').waitFor()
           await page.evaluate(
             () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
@@ -272,14 +297,7 @@ test('desktop notices use only fresh, live, project-scoped issues', async (t) =>
     assert.ok(await toggle(page).isVisible())
 
     // Stall the claim so the issue disappears between scheduling and display.
-    await page.evaluate(() => {
-      const request = navigator.locks.request.bind(navigator.locks)
-      navigator.locks.request = (key, options, callback) =>
-        new Promise((resolve) => {
-          window.release = () => resolve(request(key, options, callback))
-          navigator.locks.request = request
-        })
-    })
+    await holdNextClaim(page)
     p.issues.push(issue('expired'))
     await publish([p])
     await page.waitForFunction(() => !!window.release)
@@ -345,18 +363,258 @@ test('desktop notices use only fresh, live, project-scoped issues', async (t) =>
     assert.match(await page.title(), /^\(2\)/)
   })
 
-  await t.test('without Web Locks, tabs still share opaque recent claims', async (t) => {
+  for (const failure of ['missing', 'refused'])
+    await t.test('tabs share opaque claims when Web Locks are ' + failure, async (t) => {
+      const { tab, publish, count } = await fixture(t, { enabled: true })
+      const p = project('sensitive')
+      for (const page of [await tab(), await tab()])
+        await page.evaluate((mode) => {
+          if (mode === 'missing') Object.defineProperty(navigator, 'locks', { value: undefined })
+          else
+            navigator.locks.request = async () => {
+              throw new DOMException('Locks disabled', 'SecurityError')
+            }
+        }, failure)
+      await publish([p])
+      p.issues.push(issue('secret'))
+      await publish([p])
+      await count(1)
+      await publish([p])
+      await count(1)
+    })
+
+  await t.test(
+    'a quiet review alerts once if it becomes a blocker or a pinned decision changes',
+    async (t) => {
+      const { tab, publish, count } = await fixture(t, { enabled: true })
+      const a = await tab()
+      const p = project('reviews')
+      await a.evaluate(() => localStorage.setItem('relay:alerts:important', 'on'))
+      await publish([p])
+      p.workers.push({ ...p.workers[0], id: 'api', name: 'Jan' })
+      const task = (id, worker = 'owner') => ({ id, title: id, status: 'blocked', worker, deps: [], at: 1 })
+      p.tasks = [task('ui'), task('api', 'api')]
+      p.issues = p.tasks.map(({ id, worker }) => ({ ...issue(id, 'review'), worker, task: id }))
+      await publish([p])
+      await a.evaluate(() => window.dispatchEvent(new Event('focus')))
+      p.tasks.push({ ...task('test'), status: 'waiting', codeDeps: ['ui'] })
+      p.issues[1].reviewChanges = [{ id: 'policy', revision: 1 }]
+      await publish([p])
+      const alerts = await count(2)
+      assert.deepEqual(alerts.map((n) => n.body).sort(), p.issues.map((i) => i.title).sort())
+      p.tasks[2].status = 'completed'
+      p.issues[1].reviewChanges = []
+      await publish([p])
+      assert.ok((await count(2)).every((n) => n.closed))
+      p.tasks[2].status = 'waiting'
+      p.issues[1].reviewChanges = [{ id: 'policy', revision: 2 }]
+      p.issues.push(issue('permission', 'permission'))
+      await publish([p])
+      await publish([p])
+      assert.equal((await count(3))[2].body, 'Private /work/permission')
+    },
+  )
+
+  await t.test(
+    'a sibling that resolves a hold retires a disconnected owner before the same ID reopens',
+    async (t) => {
+      const { tab, publish, count, click } = await fixture(t, { enabled: true })
+      const a = await tab(),
+        b = await tab()
+      const p = project('held')
+      await publish([p], [a, b], 'boot:1')
+      p.issues = [issue('budget:task:report', 'budget')]
+      await publish([p], [a], 'boot:2')
+      const [banner] = await count(1)
+      await publish([p], [b], 'boot:2')
+      await a.evaluate(() => window.disconnect())
+      p.issues = []
+      await publish([p], [b], 'boot:3')
+      await a.waitForFunction(() => window.notices[0].closed)
+      await click(banner)
+      assert.equal(await a.getByRole('dialog').count(), 0)
+      p.issues = [issue('budget:task:report', 'budget')]
+      await publish([p], [b], 'boot:4')
+      const fresh = (await count(2)).find((n) => !n.closed)
+      assert.equal(fresh.tab, 1)
+      await publish([p], [a], 'boot:4')
+      await publish([{ ...p, issues: [] }], [a, b], 'boot:3')
+      await publish([p], [a, b], 'boot:5')
+      await count(2)
+    },
+  )
+
+  await t.test('a lagging tab receives a dismissal before its old open snapshot', async (t) => {
     const { tab, publish, count } = await fixture(t, { enabled: true })
-    const p = project('sensitive')
-    for (const page of [await tab(), await tab()])
-      await page.evaluate(() => Object.defineProperty(navigator, 'locks', { value: undefined }))
-    await publish([p])
-    p.issues.push(issue('secret'))
-    await publish([p])
+    const a = await tab(),
+      b = await tab()
+    const p = project('delivery')
+    await publish([p], [a, b], 'live:1')
+    p.issues = [issue('failed-delivery', 'delivery')]
+    await publish([p], [a], 'live:2')
     await count(1)
-    await publish([p])
+    const resolved = { ...p, issues: [{ ...p.issues[0], closed: 'Dismiss' }] }
+    await publish([resolved], [a], 'live:3')
+    assert.ok((await count(1))[0].closed)
+    // This frame is newer than B's own cursor. A has already seen the dismissal.
+    await publish([p], [b], 'live:2')
+    await publish([resolved], [b], 'live:3')
     await count(1)
   })
+
+  await t.test('a background tab retires detailed alerts when a privacy update is delayed', async (t) => {
+    const { tab, publish, count, click } = await fixture(t, { enabled: true })
+    const a = await tab()
+    const p = project('hidden')
+    await publish([p])
+    p.issues.push(issue('before'))
+    await publish([p])
+    const [banner] = await count(1)
+    // Simulate a suspended tab which missed its storage event.
+    await a.evaluate(() => {
+      localStorage.setItem('relay:alerts:hidden', 'on')
+      Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true })
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    assert.ok((await count(1))[0].closed)
+    await click(banner)
+    assert.equal(await a.getByRole('dialog').count(), 0)
+    p.issues.push(issue('later', 'permission'))
+    await publish([p])
+    const privateNotice = (await count(2))[1]
+    assert.equal(privateNotice.title, 'Relay')
+    assert.doesNotMatch(JSON.stringify(privateNotice), /Secret|Private|hidden|work|later|owner/)
+  })
+
+  await t.test(
+    'a delayed privacy restriction protects a pending banner even after the setting changes again',
+    async (t) => {
+      const { tab, publish, count } = await fixture(t, { enabled: true })
+      const page = await tab()
+      const p = project('locked')
+      await publish([p])
+      await holdNextClaim(page)
+      p.issues.push(issue('hidden-request'))
+      await publish([p])
+      await page.waitForFunction(() => !!window.release)
+      await page.evaluate(() => {
+        // Both events from another tab can arrive together after a suspension.
+        const key = 'relay:alerts:hidden'
+        localStorage.setItem(key, 'off')
+        for (const newValue of ['on', 'off'])
+          window.dispatchEvent(new StorageEvent('storage', { key, newValue }))
+        window.release()
+      })
+      const [hidden] = await count(1)
+      assert.equal(hidden.title, 'Relay')
+      assert.equal(hidden.body, 'Open your Inbox to review a new request.')
+      p.issues.push(issue('public-again'))
+      await publish([p])
+      assert.equal((await count(2))[1].body, 'Private /work/public-again')
+    },
+  )
+
+  await t.test('a delayed tab does not show an already issued notification after owner reload', async (t) => {
+    const { tab, publish, count } = await fixture(t, { enabled: true })
+    const a = await tab(),
+      b = await tab()
+    const p = project('reload')
+    await publish([p])
+    await holdNextClaim(b)
+    p.issues = [issue('duplicate')]
+    await publish([p], [b])
+    await b.waitForFunction(() => !!window.release)
+    await publish([p], [a])
+    assert.equal((await count(1))[0].tab, 0)
+    await a.reload()
+    await a.waitForFunction(() => !!window.publish)
+    await publish([p], [a])
+    await b.evaluate(() => {
+      // A background claim may outlive the one-minute deduplication window.
+      const now = performance.now.bind(performance)
+      performance.now = () => now() + 70_000
+      window.release()
+    })
+    await b.waitForFunction(() => window.settled)
+    await count(0)
+  })
+
+  await t.test(
+    'a burst follows Inbox priority and each grouped question opens its own recommendation',
+    async (t) => {
+      const { tab, publish, count, click } = await fixture(t, { enabled: true })
+      const page = await tab()
+      const a = project('clients'),
+        b = project('ops')
+      await publish([a, b])
+      const title = 'Keep existing links?'
+      a.workers.push({ ...a.workers[0], id: 'reviewer', name: 'Jan' })
+      a.tasks = a.workers.map(({ id }) => ({
+        id,
+        title: 'Check ' + id,
+        worker: id,
+        status: 'blocked',
+        deps: [],
+        at: 1,
+      }))
+      const dependent = {
+        id: 'audit',
+        title: 'Audit links',
+        worker: 'owner',
+        status: 'waiting',
+        deps: ['reviewer'],
+        at: 2,
+        dueAt: Date.now() + 60_000,
+      }
+      a.tasks.push(dependent)
+      a.issues = a.workers.map(({ id }, i) => ({
+        ...issue(id),
+        title,
+        task: id,
+        worker: id,
+        recommendation: i ? 'Retire them' : 'Keep them',
+      }))
+      b.issues = [issue('owner', 'permission')]
+      const projects = [a, b]
+      const group = decisionGroups(projects).find((g) => g.issues.length === 2)
+      assert.ok(answerScope(group))
+      assert.equal(workGate(a, dependent).issue.id, 'reviewer')
+      assert.equal(attentionSignals(projects, dependent.dueAt - 60_000).urgent[0].label, 'Due soon')
+      assert.equal(attentionSignals(projects, dependent.dueAt).urgent[0].label, 'Overdue')
+      assert.deepEqual(
+        rankedDecisions(projects).map(({ issue }) => issue.kind),
+        ['permission', 'question', 'question'],
+      )
+      // The OS controls display order. Check the sequence submitted by Relay.
+      await page.evaluate(() => {
+        const request = navigator.locks.request.bind(navigator.locks)
+        window.claims = []
+        navigator.locks.request = (tag, ...args) => {
+          window.claims.push(tag)
+          return request(tag, ...args)
+        }
+      })
+      await publish(projects)
+      const banners = await count(3)
+      const claims = await page.evaluate(() => window.claims)
+      assert.equal(claims[0], banners.find((n) => n.body === 'Private /work/owner').tag)
+      for (const [i, advice] of ['Retire them', 'Keep them'].entries()) {
+        const banner = banners.find((n) => n.tag === claims[i + 1])
+        assert.equal(banner.body, title)
+        await click(banner)
+        await page.getByRole('dialog').getByText(advice, { exact: true }).waitFor()
+        assert.equal(await page.evaluate(() => localStorage.getItem('relay:project')), a.id)
+        await page.keyboard.press('Escape')
+      }
+      a.issues.forEach((i) => (i.closed = 'Responded'))
+      b.issues[0].closed = 'Declined'
+      b.issues.push({ ...issue('delivery', 'delivery'), closed: 'Dismiss' })
+      await publish(projects)
+      await page.evaluate(() => window.disconnect())
+      await publish(projects)
+      assert.ok((await count(3)).every((n) => n.closed))
+    },
+  )
 
   for (const permission of ['default', 'denied', 'unsupported'])
     await t.test('phone settings with permission ' + permission, async (t) => {

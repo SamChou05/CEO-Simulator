@@ -824,6 +824,94 @@ test('manual preview checks', async (t) => {
     assert.equal(requests.length, 2)
   })
 
+  for (const phase of ['check edit', 'confirmation', 'loaded retest', 'queued pass']) {
+    await t.test('restoring a check in another tab cannot revive a ' + phase, async (t) => {
+      const { page, saveCheck, reopen, retest, button, requests } = await setup(t)
+      await saveCheck()
+      await reopen(1)
+      const peer = await page.context().newPage()
+      await peer.goto(relay)
+      const other = (name) => peer.getByRole('button', { name, exact: true })
+      await other('Checks').click()
+      async function edit(value) {
+        await other('Edit check ' + label).click()
+        await peer.getByLabel('Actual result').fill(value)
+        await other('Save check').click()
+        await other('Retest ' + label).waitFor()
+      }
+
+      const editing = phase === 'check edit'
+      const loaded = phase === 'loaded retest' || phase === 'queued pass'
+      const notes = 'The address changed after refreshing.'
+      if (editing) {
+        await button('Edit check ' + label).click()
+        await page.getByLabel('Actual result').fill(notes)
+      } else await retest.click()
+      if (loaded) {
+        await button('Open preview').click()
+        await page.getByRole('button', { name: 'Pass', disabled: false }).waitFor()
+        await page.getByLabel('Retest notes').fill(notes)
+      }
+      if (phase === 'queued pass') {
+        await attach(page, blue)
+        // Delay acquisition, leaving the real lock free for the other tab's edits.
+        await page.evaluate(() => {
+          const request = navigator.locks.request.bind(navigator.locks)
+          const gate = Promise.withResolvers()
+          window.release = gate.resolve
+          navigator.locks.request = (...args) => {
+            navigator.locks.request = request
+            window.queued = gate.promise.then(() => request(...args))
+            return window.queued
+          }
+        })
+        await button('Pass').click()
+        await page.waitForFunction(() => !!window.queued)
+      }
+      const changed = page.getByText(/checklist changed in another tab/).first()
+      await edit('Different observation')
+      await changed.waitFor()
+      await page.evaluate(() => {
+        window.addEventListener('storage', () => (window.restored = true), { once: true })
+      })
+      await edit(actual)
+      await page.waitForFunction(() => window.restored)
+      if (phase === 'queued pass') {
+        await page.evaluate(() => {
+          window.release()
+          return window.queued
+        })
+        await page.getByText('Saving check…').waitFor({ state: 'hidden' })
+        await page.getByText(/Reattach it after reviewing/).waitFor()
+        await expectStoredShots(page, 0)
+      }
+      const [stored] = await page.evaluate(() =>
+        JSON.parse(localStorage.getItem('relay:preview:checks:Garden')),
+      )
+      assert.equal(stored.actual, actual)
+      assert.equal(stored.result, undefined)
+      assert.ok(await changed.isVisible())
+      if (loaded || editing) {
+        const recovery = page.getByRole('textbox', { name: 'Unsaved notes' })
+        const text = await recovery.inputValue()
+        for (const value of editing ? [steps, expected, notes] : [notes]) assert.ok(text.includes(value))
+        assert.ok(await recovery.evaluate((el) => el.readOnly))
+      }
+      assert.equal(await button('Save check').count(), 0)
+      assert.equal(await button('Pass').count(), 0)
+      assert.equal(await button('Open preview').count(), 0)
+      assert.equal(await page.locator('.pv-highlight').count(), 0)
+      assert.equal(requests.length, loaded ? 2 : 1)
+      await button('Back to checks').click()
+      await page.getByText('Not retested', { exact: true }).waitFor()
+      await retest.click()
+      await button('Open preview').click()
+      await button('Pass').click()
+      await page.locator('[data-result="pass"]').waitFor()
+      assert.equal(requests.length, loaded ? 3 : 2)
+    })
+  }
+
   await t.test('concurrent retests of one observation cannot overwrite each other', async (t) => {
     const { page, saveCheck, reopen } = await setup(t)
     await saveCheck()

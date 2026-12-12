@@ -21,6 +21,7 @@ import {
   Link2,
   MessageSquare,
   MailPlus,
+  UserSearch,
   X,
 } from 'lucide-react'
 import type { Action, Panel, Project, Status, Task, Worker } from './types'
@@ -35,6 +36,7 @@ import { connections, kinds, waitHint, waitingForCode } from './office/connectio
 import { type Point, clamp, deskLayout, routeLayout } from './office/layout'
 import { Routes, colors, icons } from './office/Routes'
 import { ConnectionPicker } from './office/ConnectionPicker'
+import { DeskFinder } from './office/DeskFinder'
 import { useUnreadReplies } from './office/unread'
 import type { WorkspacePrefs } from './preferences'
 import './office.css'
@@ -119,7 +121,11 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope }: Prop
 
   const view = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ width: 960, height: 720 })
-  const zoom = saved.zoom ?? 1
+  const findButton = useRef<HTMLButtonElement>(null)
+  const located = useRef<HTMLButtonElement>(null)
+  const [finding, setFinding] = useState(false)
+  const [jump, setJump] = useState<{ worker: string; mission?: string; zoom?: number }>()
+  const zoom = jump?.zoom ?? saved.zoom ?? 1
   const [menu, setMenu] = useState(false)
   const [fit, setFit] = useState<boolean>()
   const [picker, setPicker] = useState<string>()
@@ -140,6 +146,12 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope }: Prop
   // worker, even if a project reuses the same local IDs.
   const available =
     workers.length > 1 && new Set(p.workers.map((w) => w.id).filter(Boolean)).size === p.workers.length
+  if (finding && !available) setFinding(false)
+  if (
+    jump &&
+    (!available || jump.mission !== scope?.mission.id || !workers.some((w) => w.id === jump.worker))
+  )
+    setJump(undefined)
   const sender = draft?.from && workers.find((w) => w.id === draft.from)
   if (
     draft &&
@@ -156,11 +168,12 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope }: Prop
     open({ kind: 'message', worker: sender.id, source: worker.id })
   }
   const rows = Math.max(2, Math.ceil(workers.length / 3))
-  const scale = Math.min(1.17, Math.max(0.71, Math.min(size.width / 855, size.height / 690))) * zoom
+  const base = Math.min(1.17, Math.max(0.71, Math.min(size.width / 855, size.height / 690)))
+  const scale = base * zoom
   const width = Math.max(size.width, workers.length <= 1 ? 310 : workers.length === 2 ? 450 : 585)
   const height = Math.max(size.height, rows <= 2 ? 606 : rows * 365 + 120)
   const space = { width: Math.max(size.width, width * zoom), height: Math.max(size.height, height * zoom) }
-  const fitting = fit ?? saved.zoom === undefined
+  const fitting = !jump?.zoom && (fit ?? saved.zoom === undefined)
   const { compact, stage, w, h, coords } = deskLayout(workers, {
     size,
     space,
@@ -174,6 +187,23 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope }: Prop
   const external = new Set(scope && p.tasks.filter((t) => scope.prerequisites.has(t.id)).map((t) => t.worker))
   const notes = new Map(p.messages.map((m) => [m.id, m]))
   const paths = routeLayout(pairs, coords, w, h, stage)
+  function jumpTo(worker: string) {
+    setFinding(false)
+    pointer.current = null
+    // A temporary close-up must never overwrite the saved zoom or coordinates.
+    const tiny = compact && (compact.w < 125 || !compact.detail)
+    setJump({ worker, mission: scope?.mission.id, zoom: tiny ? Math.round(10 / base) / 10 : jump?.zoom })
+  }
+  const point = jump && coords.get(jump.worker)
+  useLayoutEffect(() => {
+    if (jump) located.current?.focus({ preventScroll: true })
+  }, [jump])
+  useLayoutEffect(() => {
+    const el = view.current
+    if (!el || !point || drag || document.activeElement !== located.current) return
+    el.scrollLeft = point.x - el.clientWidth / 2
+    el.scrollTop = point.y - (el.clientHeight - 68) / 2
+  }, [jump, point?.x, point?.y, size.width, size.height])
   function down(e: PointerEvent, id: string) {
     if (e.button !== 0) return
     const start = coords.get(id)!
@@ -210,6 +240,7 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope }: Prop
     const el = view.current!,
       left = (el.scrollLeft + size.width / 2) / stage.width,
       top = (el.scrollTop + size.height / 2) / stage.height
+    setJump(undefined)
     setFit(fit)
     saveView(p.id, { zoom: fit ? undefined : next })
     requestAnimationFrame(() => {
@@ -228,7 +259,14 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope }: Prop
       data-detail={compact?.detail}
       data-drafting={!!draft || undefined}
       onKeyDown={(e) => {
-        if (!draft || e.key !== 'Escape' || e.nativeEvent.isComposing) return
+        if (e.nativeEvent.isComposing) return
+        if (e.key === '/' && available && !draft && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) {
+          e.preventDefault()
+          setMenu(false)
+          setFinding(true)
+          return
+        }
+        if (!draft || e.key !== 'Escape') return
         e.preventDefault()
         setDraft(undefined)
         messageButton.current?.focus()
@@ -241,7 +279,12 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope }: Prop
         if (draft && (e.target as Element).closest('.thought,.route')) setDraft(undefined)
       }}
     >
-      <div className="pan" ref={view} onClick={() => setMenu(false)}>
+      <div
+        className="pan"
+        ref={view}
+        style={jump && !fitting ? { paddingBottom: 68 } : undefined}
+        onClick={() => setMenu(false)}
+      >
         <div style={{ ...stage, position: 'relative', overflow: 'hidden' }}>
           {room !== 'plain' && <OfficeArt key={room} night={room === 'night'} />}
           <Routes
@@ -324,6 +367,7 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope }: Prop
               <div
                 key={worker.id}
                 data-mission-work={mark?.work}
+                data-located={jump?.worker === worker.id || undefined}
                 className={'station' + (drag?.id === worker.id ? ' dragging' : '')}
                 style={{
                   left: pos.x,
@@ -338,6 +382,17 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope }: Prop
               >
                 <button
                   className="select-agent"
+                  ref={jump?.worker === worker.id ? located : undefined}
+                  onKeyDown={(e) => {
+                    if (jump?.worker !== worker.id || draft) return
+                    if (e.key === 'Enter' && e.repeat) e.preventDefault()
+                    if (e.key === 'Escape') {
+                      e.preventDefault()
+                      setJump(undefined)
+                      if (jump.zoom) view.current?.scrollTo(0, 0)
+                      findButton.current?.focus()
+                    }
+                  }}
                   aria-label={action + ' ' + worker.name + ' · ' + worker.role}
                   aria-pressed={draft ? sender === worker : undefined}
                   title={[
@@ -463,12 +518,14 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope }: Prop
         <b />
         <button
           title="Fit to view"
+          aria-label="Fit to view"
+          className={jump?.zoom ? 'return-fit' : undefined}
           aria-pressed={!!compact}
           onClick={() => {
             changeZoom(1, true)
           }}
         >
-          <Maximize size={15} />
+          {jump?.zoom ? 'Fit' : <Maximize size={15} />}
         </button>
         <button title={focusMode ? 'Exit focus mode' : 'Focus mode'} onClick={toggleFocus}>
           {focusMode ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
@@ -476,6 +533,7 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope }: Prop
       </div>
       <div
         className="tools layers"
+        data-compact={size.width < 360 ? 'icons' : size.width < 570 ? 'short' : undefined}
         onKeyDown={(e) => {
           if (menu && e.key === 'Escape') {
             e.stopPropagation()
@@ -484,6 +542,23 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope }: Prop
           }
         }}
       >
+        {available && (
+          <button
+            ref={findButton}
+            title="Find agent"
+            aria-label="Find agent"
+            aria-keyshortcuts="/"
+            aria-haspopup="dialog"
+            onClick={(e) => {
+              e.currentTarget.focus({ preventScroll: true })
+              setMenu(false)
+              setFinding(true)
+            }}
+          >
+            <UserSearch size={16} />
+            {size.width >= 360 && 'Find'}
+          </button>
+        )}
         {draft && (
           <span className="desk-prompt" role="status">
             {sender && <strong>From {sender.name}</strong>}
@@ -573,6 +648,25 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope }: Prop
           </div>
         )}
       </div>
+      {finding && available && (
+        <DeskFinder
+          project={p}
+          workers={
+            scope
+              ? [...workers].sort(
+                  (a, b) => Number(scope.participants.has(b.id)) - Number(scope.participants.has(a.id)),
+                )
+              : workers
+          }
+          relation={(worker) =>
+            scope &&
+            (missionDesk(scope, worker, currentTask(p, worker), external)?.description ||
+              'Outside this mission')
+          }
+          jump={jumpTo}
+          close={() => setFinding(false)}
+        />
+      )}
       {picker && (
         <ConnectionPicker
           key={JSON.stringify([p.id, scope?.mission.id, picker])}

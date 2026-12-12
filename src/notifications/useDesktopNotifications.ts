@@ -1,8 +1,9 @@
 import { useLayoutEffect, useRef } from 'react'
-import { impactedTasks } from '../attention/decisions.mjs'
+import { impactedTasks, rankedDecisions } from '../attention/decisions.mjs'
 import { uniqueById } from '../missions/missionChoices'
 import type { Issue, Project, Snapshot } from '../types'
 import { newIntentKey } from '../useIntentKey'
+import { moment, noticeChannel } from './noticeChannel'
 import { readAlerts, watchAlerts } from './settings'
 
 type Route = (project: Project, issue: Issue) => void
@@ -11,6 +12,10 @@ type Entry = {
   issue: Issue
   notice?: Notification
   hidden: boolean
+  opened: number
+  tag?: string
+  quietReview?: boolean
+  retired?: boolean
   cancelled?: boolean
   release?: () => void
 }
@@ -55,6 +60,25 @@ function dismiss(entry: Entry) {
   }
 }
 
+function reconcile(
+  entry: Entry,
+  settings: ReturnType<typeof readAlerts>,
+  eligible = allowed(entry, settings),
+) {
+  if (!settings.enabled || settings.permission !== 'granted' || !settings.important) entry.quietReview = false
+  if (!eligible) entry.cancelled = true
+  if (entry.cancelled || (settings.hidden && !entry.hidden)) dismiss(entry)
+  if (settings.hidden) entry.hidden = true
+}
+
+function retire(entry: Entry) {
+  entry.retired = true
+  entry.cancelled = true
+  dismiss(entry)
+  entry.release?.()
+  entry.release = undefined
+}
+
 // Without Web Locks, let concurrent tabs settle on one recent claim.
 // Cache only opaque tags for a short window. The native tag still coalesces
 // banners if storage is unavailable or two tabs race the final check.
@@ -79,48 +103,66 @@ async function fallback(tag: string, entry: Entry) {
     }
   }
   await new Promise((resolve) => setTimeout(resolve, 25))
-  return !recent().some(([id, owner]) => id === tag && owner !== token)
+  return recent().some(([id, owner]) => id === tag && owner === token)
 }
 
 // Neither the project nor issue ID belongs in OS-visible metadata.
 // A matching tag also replaces duplicate notices in browsers without Web Locks.
-async function deliver(key: string, entry: Entry, current: () => Route | undefined) {
+async function noticeTag(key: string) {
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key))
+  return 'relay:' + btoa(String.fromCharCode(...new Uint8Array(hash)))
+}
+
+async function deliver(
+  tag: string,
+  entry: Entry,
+  channel: ReturnType<typeof noticeChannel>,
+  current: () => Route | undefined,
+) {
   try {
-    const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key))
-    const tag = 'relay:' + btoa(String.fromCharCode(...new Uint8Array(hash)))
+    entry.tag = tag
     function show() {
       const settings = readAlerts()
-      if (!current() || entry.cancelled || !allowed(entry, settings)) return
+      if (!current() || entry.cancelled || !allowed(entry, settings) || channel.skip(tag, entry.opened))
+        return
       const hidden = settings.hidden || entry.hidden
       const notice = hidden
         ? new Notification('Relay', { body: 'Open your Inbox to review a new request.', tag })
         : new Notification(entry.project.name + ' needs your input', { body: entry.issue.title, tag })
       entry.notice = notice
       entry.hidden = hidden
+      channel.publish(tag, 'shown')
       notice.onclick = () => {
         const route = current()
+        reconcile(entry, readAlerts())
         if (entry.notice !== notice) return
         dismiss(entry)
-        if (!route || !allowed(entry)) return
+        if (!route) return
         window.focus()
         route(entry.project, entry.issue)
       }
     }
     if (!current()) return
-    if (!navigator.locks) {
-      if (await fallback(tag, entry).catch(() => true)) show()
-      return
-    }
-    // One tab owns this opening, even after its banner is clicked. Release
-    // on resolution or unmount so a later hold with the same ID can alert.
-    await navigator.locks.request(tag, { ifAvailable: true }, (lock) => {
-      if (!lock) return
-      show()
-      if (entry.notice)
-        return new Promise<void>((release) => {
-          entry.release = release
+    // One tab owns this opening, even after its banner is clicked. Only
+    // fall back for a refused lock API, never after a delivery attempt.
+    if (navigator.locks) {
+      let entered = false
+      try {
+        await navigator.locks.request(tag, { ifAvailable: true }, (lock) => {
+          entered = true
+          if (!lock) return
+          show()
+          if (entry.notice)
+            return new Promise<void>((release) => {
+              entry.release = release
+            })
         })
-    })
+        return
+      } catch {
+        if (entered) return
+      }
+    }
+    if (await fallback(tag, entry).catch(() => true)) show()
   } catch {
     // The browser can expose Notification but refuse desktop delivery.
   }
@@ -129,55 +171,98 @@ async function deliver(key: string, entry: Entry, current: () => Route | undefin
 export function useDesktopNotifications(snapshot: Snapshot | undefined, open: Route) {
   const active = useRef<Map<string, Entry> | undefined>(undefined)
   const route = useRef(open)
+  const channel = useRef<ReturnType<typeof noticeChannel> | undefined>(undefined)
   useLayoutEffect(() => {
     route.current = open
   })
   useLayoutEffect(() => {
-    const stop = watchAlerts(() => {
-      const settings = readAlerts()
+    channel.current = noticeChannel((tag, through) => {
+      for (const entry of active.current?.values() ?? []) {
+        if (entry.tag === tag && (through === undefined || entry.opened <= through)) retire(entry)
+      }
+    })
+    const stop = watchAlerts((_, restriction) => {
+      const settings = { ...readAlerts(), ...restriction }
       for (const entry of active.current?.values() ?? []) {
         // Apply stricter choices to both visible and queued banners. Relaxing
         // a setting later must never replay an older request.
-        if (!allowed(entry, settings)) entry.cancelled = true
-        if (entry.cancelled || (settings.hidden && !entry.hidden)) dismiss(entry)
-        if (settings.hidden) entry.hidden = true
+        reconcile(entry, settings)
       }
     })
     return () => {
       stop()
-      for (const entry of active.current?.values() ?? []) {
-        dismiss(entry)
-        entry.release?.()
-      }
+      channel.current?.stop()
+      channel.current = undefined
+      for (const entry of active.current?.values() ?? []) retire(entry)
       active.current = undefined
     }
   }, [])
   useLayoutEffect(() => {
-    if (!snapshot) return
+    const sync = channel.current
+    if (!snapshot || !sync) return
     const previous = active.current
     const next = new Map<string, Entry>()
     const settings = readAlerts()
-    for (const project of uniqueById(snapshot.projects)) {
-      if (project.demo) continue
+    const projects = uniqueById(snapshot.projects).filter((p) => !p.demo)
+    const queued: [string, Entry][] = []
+    const resolved = new Set<string>()
+    for (const project of projects) {
       for (const issue of uniqueById(project.issues)) {
-        if (issue.closed) continue
         const key = JSON.stringify([project.id, issue.id])
+        if (issue.closed) {
+          if (previous?.has(key)) resolved.add(key)
+          continue
+        }
         const prior = previous?.get(key)
-        const entry = prior ?? { project, issue, hidden: settings.hidden }
-        entry.project = project
-        entry.issue = issue
-        if (entry.notice && !allowed(entry, settings)) dismiss(entry)
-        next.set(key, entry)
-        // Seed the first snapshot silently and remember muted requests too.
-        if (previous && !prior && allowed(entry, settings))
-          void deliver(key, entry, () => (active.current?.get(key) === entry ? route.current : undefined))
+        const candidate: Entry = { project, issue, hidden: settings.hidden, opened: moment() }
+        // A routine result can acquire a dependent or a changed decision
+        // without a new issue ID. Promote once, never on a preference toggle.
+        const eligible = allowed(candidate, settings)
+        const promoted = prior?.quietReview && !prior.retired && settings.important && eligible
+        if (prior && !promoted) {
+          prior.project = project
+          prior.issue = issue
+          reconcile(prior, settings, eligible)
+          next.set(key, prior)
+          continue
+        }
+        next.set(key, candidate)
+        candidate.quietReview =
+          issue.kind === 'review' &&
+          settings.enabled &&
+          settings.permission === 'granted' &&
+          settings.important &&
+          !eligible
+        if (previous && eligible) queued.push([key, candidate])
       }
     }
     active.current = next
+    // Only simultaneous new alerts need ranking. Hashing may finish out of
+    // order, but submit claims in Inbox order and keep one route per issue.
+    if (queued.length > 1) {
+      const rank = new Map(rankedDecisions(projects).map(({ issue }, i) => [issue, i]))
+      queued.sort(([, a], [, b]) => rank.get(a.issue)! - rank.get(b.issue)!)
+    }
+    if (queued.length) {
+      void Promise.all(queued.map(([key]) => noticeTag(key).catch(() => ''))).then((tags) => {
+        queued.forEach(([key, entry], i) => {
+          if (!tags[i] || entry.retired) return
+          void deliver(tags[i], entry, sync, () =>
+            active.current?.get(key) === entry ? route.current : undefined,
+          )
+        })
+      })
+    }
     for (const [key, entry] of previous ?? []) {
-      if (next.has(key)) continue
-      dismiss(entry)
-      entry.release?.()
+      if (next.has(key) || entry.retired) continue
+      retire(entry)
+      const at = moment()
+      const state = resolved.has(key) ? 'resolved' : 'removed'
+      if (entry.tag) sync.publish(entry.tag, state, at)
+      else if (settings.enabled)
+        void noticeTag(key)
+          .then((tag) => sync.publish(tag, state, at))
+          .catch(() => {})
     }
   }, [snapshot])
 }

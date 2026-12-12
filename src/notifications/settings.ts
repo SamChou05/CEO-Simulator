@@ -31,19 +31,32 @@ export function readAlerts() {
   }
 }
 
-export function watchAlerts(refresh: (optInChanged?: boolean) => void) {
+export function watchAlerts(
+  refresh: (optInChanged?: boolean, restriction?: Partial<ReturnType<typeof readAlerts>>) => void,
+) {
   const update = () => refresh()
   function external(event: StorageEvent) {
-    if (!event.key || Object.values(keys).includes(event.key))
-      refresh(!event.key || event.key === keys.enabled)
+    if (event.key && !Object.values(keys).includes(event.key)) return
+    // A suspended tab may receive several changes after storage already
+    // contains a newer value. Apply every restriction to pending banners.
+    const optInChanged = !event.key || event.key === keys.enabled
+    const restriction: Partial<ReturnType<typeof readAlerts>> = {}
+    if (optInChanged && event.newValue !== 'on') restriction.enabled = false
+    if (event.key === keys.hidden && event.newValue === 'on') restriction.hidden = true
+    if (event.key === keys.important && event.newValue === 'on') restriction.important = true
+    refresh(optInChanged, restriction)
   }
   changes.addEventListener('change', update)
   window.addEventListener('storage', external)
   window.addEventListener('focus', update)
+  window.addEventListener('pageshow', update)
+  document.addEventListener('visibilitychange', update)
   return () => {
     changes.removeEventListener('change', update)
     window.removeEventListener('storage', external)
     window.removeEventListener('focus', update)
+    window.removeEventListener('pageshow', update)
+    document.removeEventListener('visibilitychange', update)
   }
 }
 

@@ -10,6 +10,7 @@ import { MissionBudgets } from './MissionBudgets'
 import { projectRuns, TurnSources } from './TurnSources'
 import { budgetProgress } from './progress.mjs'
 import Quota from './Quota'
+import ModelUsage from './ModelUsage'
 import './usage.css'
 
 type AgentUsage = {
@@ -287,6 +288,7 @@ export default function Usage({ p, act, open, close, snapshot, panel }: DetailPr
                 act={act}
               />
             )}
+            <ModelUsage key={p.id} p={p} open={open} />
             <div className="usage-switch">
               <div className="seg" role="group" aria-label="Show usage by">
                 {views.map((label) => (
