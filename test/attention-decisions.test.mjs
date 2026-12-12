@@ -140,3 +140,57 @@ test('a failed peer delivery holds the sender until the question is answered or 
   message.dismissed = true
   assert.deepEqual(decisionGroups([p])[0].tasks, [])
 })
+
+test('one exchange links the senders of all open held questions, even after an ordinary note', () => {
+  const question = (id, task, extra) => ({ id, task, from: task, kind: 'question', state: 'sent', ...extra })
+  const p = project({
+    tasks: [task('a'), task('b'), task('next', ['a', 'b']), task('other')],
+    messages: [
+      { id: 'note', kind: 'message', task: 'other', state: 'sent' },
+      question('one', 'a'),
+      question('two', 'a'),
+      question('three', 'b'),
+      question('dismissed', 'other', { dismissed: true }),
+      question('answered', 'other', { state: 'acted' }),
+      question('stale', 'other', { from: 'former-owner' }),
+    ],
+  })
+  p.issues = [
+    issue('exchange:1', { kind: 'exchange', task: undefined, message: 'note', deliveries: ids(p.messages) }),
+  ]
+  const groups = decisionGroups([p])
+  assert.equal(groups.length, 1)
+  assert.deepEqual(ids(groups[0].tasks), ['a', 'b'])
+  assert.deepEqual(ids(groups[0].blocked), ['next'])
+})
+
+test('budget impact merges matching denied assignments and asking tasks without counting capacity or other roots', () => {
+  const root = 'mission:release'
+  const waiting = (id, extra) => ({ kind: 'mission', root, worker: id, task: id, ...extra })
+  const p = project({
+    tasks: [
+      ...['qa', 'web', 'other', 'slot'].map((id) => task(id, [], { status: 'queued' })),
+      task('ask'),
+      task('shared', ['qa', 'web']),
+      task('publish', ['shared', 'ask']),
+    ],
+    issues: [issue('budget:' + root, { kind: 'budget', task: 'qa', worker: 'qa' })],
+    messages: [{ id: 'question', task: 'ask', from: 'ask', to: 'docs', kind: 'question', state: 'sent' }],
+    usage: {
+      waits: [
+        waiting('qa'),
+        waiting('web'),
+        waiting('docs', { task: undefined, message: 'question' }),
+        waiting('slot', { kind: 'capacity' }),
+        waiting('other', { root: 'mission:other' }),
+      ],
+    },
+  })
+  const before = structuredClone(p)
+  const [group] = decisionGroups([p])
+  assert.deepEqual(ids(group.tasks), ['qa', 'web', 'ask'])
+  assert.deepEqual(ids(group.blocked), ['shared', 'publish'])
+  assert.deepEqual(p, before)
+  p.usage.waits = []
+  assert.deepEqual(ids(decisionGroups([p])[0].tasks), ['qa'])
+})

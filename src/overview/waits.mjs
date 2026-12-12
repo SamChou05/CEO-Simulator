@@ -4,6 +4,7 @@ import { attentionSignals } from '../attention/signals.mjs'
 /** @typedef {import('../types').Task} Task */
 /** @typedef {import('../types').Message} Message */
 /** @typedef {import('../types').Panel} Panel */
+/** @typedef {{task:string, run:import('../checks/types').CheckRun}} RunningCheck */
 /** @typedef {{kind: 'capacity'|'turns'|'peer'|'mission', reason:string, worker:string, root:string, task?:string, message?:string}} Wait */
 /** @typedef {{label:string, detail?:string, secondary?:{label:string, panel:Panel}, routine?:boolean}} Reason */
 /** @typedef {Reason & {project:Project, worker:string, panel:Panel, key:string, at:number, title:string}} WorkSignal */
@@ -27,9 +28,10 @@ function usage(hold) {
  * @param {Map<string, Task>} tasks
  * @param {Message | undefined} question
  * @param {Wait | undefined} hold
+ * @param {RunningCheck | undefined} check
  * @returns {Reason | undefined}
  */
-function waiting(p, task, tasks, question, hold) {
+function waiting(p, task, tasks, question, hold, check) {
   const { id, worker } = task
   if (task.waitReason)
     return {
@@ -52,6 +54,13 @@ function waiting(p, task, tasks, question, hold) {
       }
     pending.push(dep)
   }
+  if (check?.task === id)
+    return {
+      label: 'Check running',
+      detail: check.run.name,
+      routine: true,
+      secondary: { label: 'View check', panel: { kind: 'task', id, tab: 'checks', source: check.run.id } },
+    }
   if (pending.length)
     return {
       label: 'Waiting on work',
@@ -61,13 +70,33 @@ function waiting(p, task, tasks, question, hold) {
     }
 
   const run = p.workers.find((w) => w.id === worker)?.run
-  if (run?.checking && run.task === id)
+  if (run?.checking && run.task === id) {
+    if (task.requireCheck)
+      return {
+        label: 'Verifying check',
+        detail: task.codeDeps?.length
+          ? 'Verifying prerequisite commits and the required check before starting.'
+          : 'Confirming the recorded check still matches this checkout.',
+        routine: true,
+        secondary: { label: 'View check', panel: { kind: 'task', id, tab: 'checks' } },
+      }
     return {
       label: 'Checking code',
       detail: 'Verifying prerequisite commits in the receiving checkout.',
       routine: true,
     }
+  }
   if (hold) return usage(hold)
+  if (check && task.status === 'queued' && !p.paused)
+    return {
+      label: 'Waiting for check',
+      detail: 'A check is running in this checkout · ' + check.run.name,
+      routine: true,
+      secondary: {
+        label: 'View check',
+        panel: { kind: 'task', id: check.task, tab: 'checks', source: check.run.id },
+      },
+    }
   if (question) {
     const recipient = p.workers.find((w) => w.id === question.to)
     return {
@@ -97,6 +126,22 @@ export function workSignals(projects, now) {
     const claimedMessages = new Set(open.flatMap((i) => [i.message, ...(i.deliveries ?? [])]))
     const decisions = new Set(open.map((i) => i.id))
     const tasks = new Map(project.tasks.map((t) => [t.id, t]))
+    // A local command locks its checkout. A later verification reserves a
+    // turn slot only for the assignment whose evidence is being checked.
+    const checkouts = new Map(project.workers.map((w) => [w.id, w.cwd || project.cwd]))
+    /** @type {Map<string, RunningCheck>} */
+    const checks = new Map()
+    for (const task of project.tasks) {
+      if (task.status !== 'waiting' || !task.requireCheck || !Array.isArray(task.checkRuns)) continue
+      const run = task.checkRuns.at(-1)
+      if (
+        run?.status === 'running' &&
+        run.worker === task.worker &&
+        run.cwd &&
+        run.cwd === checkouts.get(task.worker)
+      )
+        checks.set(run.cwd, { task: task.id, run })
+    }
     const waits = project.usage?.waits
     const holds = Array.isArray(waits) ? waits : []
     const byTask = new Map(holds.map((h) => [h.task, h]))
@@ -181,7 +226,15 @@ export function workSignals(projects, now) {
         }
       } else if (status === 'waiting' || status === 'queued') {
         const hold = byTask.get(id)
-        reason = waiting(project, task, tasks, questions.get(id), hold?.worker === worker ? hold : undefined)
+        const cwd = checkouts.get(worker)
+        reason = waiting(
+          project,
+          task,
+          tasks,
+          questions.get(id),
+          hold?.worker === worker ? hold : undefined,
+          cwd ? checks.get(cwd) : undefined,
+        )
         // The delivery row already explains the peer wait. Preserve any
         // independent checkout, prerequisite or deadline evidence.
         if (!reason && !reported.has(id)) {

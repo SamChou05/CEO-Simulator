@@ -239,5 +239,37 @@ test('overview routes overlapping IDs and isolates demo history', { timeout: 25_
   await follow(button('Previous launch'), busy, { kind: 'missions', id: 'done' })
   await follow(button('Project brief for Studio'), busy, { kind: 'brief' })
   await follow(card.getByRole('button', { name: '2 agents' }), busy, 'list')
+
+  const held = project('Grouped')
+  held.workers.forEach((worker) => delete worker.run)
+  held.tasks[1].status = held.tasks[2].status = 'queued'
+  held.usage.waits = held.tasks.slice(1, 3).map(({ worker, id }) => ({
+    worker,
+    task: id,
+    kind: 'mission',
+    root: 'mission:launch',
+  }))
+  held.issues = [{ ...budget, task: 'test' }]
+  await render([held])
+  const request = signal('Needs you', budget.title)
+  assert.equal(await request.count(), 1)
+  assert.match(await request.innerText(), /2 directly affected tasks/)
+  assert.match(await request.innerText(), /1 downstream task/)
+  await follow(request, held, { kind: 'usage', id: budget.id })
+
+  held.cwd = '/fixture'
+  held.tasks = [
+    {
+      ...held.tasks[1],
+      status: 'waiting',
+      requireCheck: true,
+      checkRuns: [{ id: 'run', worker: 'lead', cwd: held.cwd, name: 'Lint', status: 'running' }],
+    },
+  ]
+  held.usage.waits = []
+  held.issues = []
+  await render([held])
+  await button(/Check running/).waitFor()
+  await follow(button('View check'), held, { kind: 'task', id: 'policy', tab: 'checks', source: 'run' })
   assert.deepEqual(errors, [])
 })

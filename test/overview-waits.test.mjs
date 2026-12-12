@@ -208,3 +208,43 @@ test('a failed peer turn leaves independent checkout and deadline evidence visib
     ['Message turn failed', 'Overdue'],
   )
 })
+
+test('a running local check links to its receipt and only holds queued work in the same checkout', () => {
+  const run = { id: 'latest', status: 'running', worker: 'w', cwd: '/repo', name: 'lint' }
+  const p = project([
+    task('gate', 'waiting', { requireCheck: true, checkRuns: [run] }),
+    task('other', 'queued', { worker: 'peer' }),
+    task('independent', 'queued', { worker: 'isolated' }),
+  ])
+  p.cwd = '/repo'
+  p.workers.push({ id: 'isolated', cwd: '/branch' })
+  const signals = rows(p)
+  assert.deepEqual(
+    signals.map((r) => [r.panel.id, r.label]),
+    [
+      ['gate', 'Check running'],
+      ['other', 'Waiting for check'],
+    ],
+  )
+  for (const row of signals) {
+    assert.ok(row.routine)
+    assert.deepEqual(row.secondary.panel, { kind: 'task', id: 'gate', tab: 'checks', source: 'latest' })
+  }
+  p.tasks[0].checkRuns.push({ ...run, id: 'newer', status: 'cancelled' })
+  p.issues = [{ kind: 'check', id: 'task-check:gate', worker: 'w', task: 'gate' }]
+  assert.deepEqual(rows(p), [])
+})
+
+test('dispatch verification of a passed check makes no commit claim without code prerequisites', () => {
+  const t = task('release', 'waiting', { requireCheck: true, codeDeps: [] })
+  const p = project([t])
+  p.workers[0].run = { task: t.id, checking: true }
+  const [check] = rows(p)
+  assert.equal(check.label, 'Verifying check')
+  assert.doesNotMatch(check.detail, /commit/)
+  assert.deepEqual(check.secondary.panel, { kind: 'task', id: t.id, tab: 'checks' })
+  t.codeDeps = ['api']
+  t.deps = ['api']
+  p.tasks.push(task('api', 'completed'))
+  assert.match(rows(p)[0].detail, /commits and the required check/)
+})
