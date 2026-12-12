@@ -12,6 +12,7 @@ type Props = {
   setFilter: (filter: string) => void
   path?: string
   select: (path: string) => void
+  searchHere: (folder: string) => void
 }
 
 function parents(path = '') {
@@ -67,7 +68,9 @@ export default function Navigator({
   setFilter,
   path,
   select,
+  searchHere,
 }: Props) {
+  const [folder, setFolder] = useState('')
   const [expanded, setExpanded] = useState(() => parents(path))
   const [limit, setLimit] = useState(150)
   const buttons = useRef<HTMLDivElement>(null)
@@ -81,11 +84,14 @@ export default function Navigator({
   )
 
   function change(value: string) {
+    setFolder('')
     setFilter(value)
     setLimit(150)
     buttons.current?.scrollTo(0, 0)
   }
   function pick(row: Row) {
+    // The initial preview may already have opened this folder.
+    setFolder(row.folder ? row.path : '')
     const next = new Set(expanded)
     if (row.folder) {
       if (next.has(row.path)) next.delete(row.path)
@@ -133,6 +139,20 @@ export default function Navigator({
           </button>
         )}
       </div>
+      {folder && (
+        <button
+          className="files-search-here"
+          aria-label={'Search here in ' + folder}
+          title={'Search here in ' + folder}
+          onClick={() => searchHere(folder)}
+        >
+          <Search size={13} />
+          Search here
+          <span>
+            <bdi>{folder}/</bdi>
+          </span>
+        </button>
+      )}
       <div
         className="files-list"
         ref={buttons}

@@ -8,6 +8,7 @@ export type Signals = {
   checksState?: string
   reviewDecision?: string
   oid?: string
+  baseHash?: string
   checksHash?: string
   reviewsHash?: string
 }
@@ -46,6 +47,16 @@ function fingerprint(rows: (string | undefined)[][]) {
   return (hash >>> 0).toString(16).padStart(8, '0')
 }
 
+// A capped list name might be truncated. Only a complete detail can disambiguate it.
+export function observedBase(item: Item | Detail) {
+  const base = item.base
+  if (
+    base?.trim() &&
+    (base.length < 256 || (base.length === 256 && 'truncated' in item && item.truncated === false))
+  )
+    return base
+}
+
 function signals(item: Item | Detail, last?: Signals) {
   if (!isState(item.state, item.kind)) throw new Error('Invalid GitHub status.')
   const next: Signals = {
@@ -56,16 +67,26 @@ function signals(item: Item | Detail, last?: Signals) {
     const value = item[field]
     if (value && allowed[field].includes(value)) next[field] = value
   }
-  // List reads omit commit and evidence details. Carry them forward while the
-  // rollup is unchanged, otherwise the next detail read seeds fresh evidence.
-  if ('oid' in item && typeof item.oid === 'string' && oidPattern.test(item.oid)) next.oid = item.oid
-  else if (last?.oid) next.oid = last.oid
+  if (typeof item.oid === 'string' && oidPattern.test(item.oid)) next.oid = item.oid
+  else if (
+    !('oid' in item) &&
+    !('checks' in item) &&
+    item.checksState &&
+    last?.oid &&
+    item.checksState === last.checksState
+  )
+    next.oid = last.oid // Legacy list response without a revision.
+  const base = observedBase(item)
+  if (base) next.baseHash = fingerprint([[base]])
+  // List reads omit individual results. Never move their fingerprints to a different head.
+  const sameRevision = next.oid === last?.oid && next.baseHash === last?.baseHash
   if ('checks' in item && item.checks) {
     next.checksHash = fingerprint(item.checks.map((check) => [check.name, check.state]))
-  } else if (last?.checksHash && next.checksState === last.checksState) next.checksHash = last.checksHash
+  } else if (sameRevision && last?.checksHash && next.checksState === last.checksState)
+    next.checksHash = last.checksHash
   if ('reviews' in item && item.reviews) {
     next.reviewsHash = fingerprint(item.reviews.map((r) => [r.author, r.state, r.oid, r.submittedAt]))
-  } else if (last?.reviewsHash && next.reviewDecision === last.reviewDecision)
+  } else if (sameRevision && last?.reviewsHash && next.reviewDecision === last.reviewDecision)
     next.reviewsHash = last.reviewsHash
   return next
 }
@@ -87,6 +108,7 @@ function differences(from: Signals, to: Signals) {
   if (to.state === 'OPEN' || to.state === 'DRAFT') status('Merge', from.mergeState, to.mergeState)
   status('Checks', from.checksState, to.checksState, 'No status')
   status('Review', from.reviewDecision, to.reviewDecision, 'No decision')
+  if (from.baseHash && to.baseHash && from.baseHash !== to.baseHash) lines.push('Base branch changed')
   if (from.oid && to.oid && from.oid !== to.oid)
     lines.push(`Head · ${from.oid.slice(0, 8)} → ${to.oid.slice(0, 8)}`)
   if (
@@ -142,7 +164,7 @@ function readSignals(value: unknown, kind: Watch['kind']): Signals | undefined {
     if (typeof field !== 'string' || !allowed[key].includes(field)) return
     result[key] = field
   }
-  for (const key of ['oid', 'checksHash', 'reviewsHash'] as const) {
+  for (const key of ['oid', 'baseHash', 'checksHash', 'reviewsHash'] as const) {
     const field = raw[key]
     if (field === undefined) continue
     if (typeof field !== 'string' || !(key === 'oid' ? oidPattern : hashPattern).test(field)) return

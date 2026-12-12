@@ -1,12 +1,13 @@
 import { useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, ArrowRight, ExternalLink, GitBranch } from 'lucide-react'
 import type { GitHubProps } from './GitHub'
+import type { Task } from '../types'
 import { DraftAction, RelatedTasks } from './RelatedTasks'
 import { linkedTasks, type GitHubDraftPanel } from './taskLinks'
 import { draftContext, label, stateOf, type Detail, type Selection } from './model'
 import { Heading, ItemIcon, Notice, Signal, useRead } from './Shared'
 import { TrackingControls } from './Tracking'
-import { changes, refreshWatch } from './watch'
+import { changes, refreshWatch, type Signals } from './watch'
 import { observedFollowUp } from './followUp'
 import type { Target, Tracking } from './useWatches'
 
@@ -25,7 +26,7 @@ function Evidence({ item }: { item: Detail }) {
             </div>
           ))
         ) : (
-          <p>No checks reported for this head commit.</p>
+          <p>No check results available for this head commit.</p>
         )}
       </div>
       <div>
@@ -128,8 +129,59 @@ function Summary({ item, children }: { item: Detail; children: ReactNode }) {
 
 type ItemProps = GitHubProps & { selected: Target; tracking: Tracking; repo: string }
 
+type Snapshot = { at: Date; previous?: Signals; completed: Set<string> }
+
+function completion(task: Task) {
+  return JSON.stringify([task.id, task.attempts?.at(-1)?.id])
+}
+
+// A local completion and the fetched rollup have independent provenance. The
+// editable task reference is never used to infer a revision or a check result.
+function CheckSnapshot({
+  item,
+  snapshot,
+  tasks,
+  reload,
+}: {
+  item: Detail
+  snapshot: Snapshot
+  tasks: Task[]
+  reload: () => void
+}) {
+  const completed = tasks.filter((task) => task.status === 'completed')
+  if (!completed.length) return null
+  const { previous, at } = snapshot
+  const stale = completed.some((task) => !snapshot.completed.has(completion(task)))
+  const different =
+    previous && ((previous.oid && previous.oid !== item.oid) || previous.checksState !== item.checksState)
+  function result({ checksState, oid }: Pick<Signals, 'checksState' | 'oid'>) {
+    return (
+      <span title={oid}>
+        {checksState ? label(checksState) : 'No status'}
+        {oid && ' at ' + oid.slice(0, 8)}
+      </span>
+    )
+  }
+  return (
+    <section className="gh-check-snapshot" aria-label="GitHub check snapshot">
+      <div>
+        <strong>GitHub checks</strong> · <time dateTime={at.toISOString()}>{at.toLocaleString()}</time>
+        {different && <div>Previous read · {result(previous)}</div>}
+        <div>Latest read · {result(item)}</div>
+        {stale && (
+          <div role="status">A linked task completed since this read began. Refresh to check the PR.</div>
+        )}
+      </div>
+      <button className="btn" onClick={reload}>
+        Refresh checks
+      </button>
+    </section>
+  )
+}
+
 function FollowUp({
   item,
+  checkSnapshot,
   p,
   panel,
   open,
@@ -141,7 +193,13 @@ function FollowUp({
   reload,
   busy,
   error,
-}: ItemProps & { item?: Detail; reload: () => void; busy: boolean; error?: string }) {
+}: ItemProps & {
+  item?: Detail
+  checkSnapshot?: Snapshot
+  reload: () => void
+  busy: boolean
+  error?: string
+}) {
   const github = useMemo(
     () => ({ repo, kind: selected.kind, number: selected.number }),
     [repo, selected.kind, selected.number],
@@ -171,8 +229,15 @@ function FollowUp({
   }
 
   const change = useMemo(() => item && watch && observedFollowUp(item, watch), [item, watch])
+  const hasReference = (text: string) =>
+    tasks.some((task) => task.evidence?.kind === 'github' && task.evidence.text === text)
   const repeated =
-    change && tasks.some((task) => task.evidence?.kind === 'github' && task.evidence.text === change.text)
+    change &&
+    (hasReference(change.text)
+      ? 'A linked task already has this reference.'
+      : change.legacyText && hasReference(change.legacyText)
+        ? 'A linked task has matching evidence without a recorded base branch.'
+        : undefined)
   const version = change && worker && JSON.stringify([scope, repeated, change.version])
   const [review, setReview] = useState<string>()
   const [changed, setChanged] = useState(false)
@@ -199,7 +264,7 @@ function FollowUp({
   const needsOwner = !owner && (!!watch || people.length > 0)
   const links = <RelatedTasks tasks={tasks} workers={p.workers} onOpenTask={onOpenTask} />
   if (review && review === version && change && owner) {
-    const separate = unfinished.length > 0 || repeated
+    const separate = unfinished.length > 0 || !!repeated
     return (
       <>
         <div className="gh-scroll" key="follow-up">
@@ -208,10 +273,7 @@ function FollowUp({
             <p>Refresh to check this snapshot against GitHub. Add your own goal in the task form.</p>
             {separate && (
               <div className="gh-partial" role="status">
-                {repeated
-                  ? 'A linked task already has this reference.'
-                  : 'Unfinished work is linked to this PR.'}{' '}
-                Review it before drafting separate work.
+                {repeated || 'Unfinished work is linked to this PR.'} Review it before drafting separate work.
               </div>
             )}
             {links}
@@ -294,6 +356,9 @@ function FollowUp({
               choose={setChosen}
             />
             {links}
+            {watch && item.kind === 'pr' && checkSnapshot && (
+              <CheckSnapshot item={item} snapshot={checkSnapshot} tasks={tasks} reload={reload} />
+            )}
           </Summary>
         )}
       </div>
@@ -326,8 +391,21 @@ function FollowUp({
 export function ItemDetail(props: ItemProps & { back: () => void }) {
   const { act, close, selected, repo, back, tracking } = props
   const { number, kind } = selected
-  const { value, busy, error, reload } = useRead(async () => {
+  const { value, busy, error, reload, at } = useRead(async () => {
     const before = tracking.records
+    const watch = tracking.find(selected)
+    const observed = watch?.current ?? watch?.baseline
+    // Legacy list records could retain an earlier head for a changed rollup.
+    const previous =
+      observed && !observed.baseHash && !observed.checksHash
+        ? { state: observed.state, checksState: observed.checksState }
+        : observed
+    // Capture at request start. A task can finish while gh is still reading.
+    const completed = new Set(
+      linkedTasks(props.p, { repo, kind, number })
+        .tasks.filter((task) => task.status === 'completed')
+        .map(completion),
+    )
     const response = await act('githubDetail', { repo, kind, number })
     const item: Detail = response?.item
     const origin = response?.repo
@@ -339,7 +417,7 @@ export function ItemDetail(props: ItemProps & { back: () => void }) {
       item.url !== `https://github.com/${origin}/${kind === 'pr' ? 'pull' : 'issues'}/${number}`
     )
       throw new Error('The item or repository changed. Check the project origin and refresh GitHub.')
-    return { item, before, origin }
+    return { item, before, origin, previous, completed }
   })
   const watch = tracking.find(selected)
   const compare = useEffectEvent(() => {
@@ -381,6 +459,7 @@ export function ItemDetail(props: ItemProps & { back: () => void }) {
         error={error}
         repo={value?.origin ?? repo}
         item={stale ? undefined : value?.item}
+        checkSnapshot={value && at && { at, completed: value.completed, previous: value.previous }}
       />
     </>
   )

@@ -8,6 +8,7 @@ export type Item = {
   updatedAt: string
   labels: string[]
   draft?: boolean
+  oid?: string
   head?: string
   base?: string
   mergeState?: string
@@ -17,7 +18,6 @@ export type Item = {
 
 export type Detail = Item & {
   body: string
-  oid?: string
   checks?: { name: string; state: string }[]
   reviews?: { author: string; state: string; body: string; oid?: string; submittedAt?: string }[]
   truncated?: boolean

@@ -1,5 +1,4 @@
 .files-switch,
-.files-repo-search form,
 .files-match > span,
 .files-partial span {
   display: flex;
@@ -35,8 +34,66 @@
     0 0 0 1px var(--line);
 }
 .files-repo-search form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   padding: 12px 12px 8px;
-  gap: 4px;
+  gap: 7px 4px;
+}
+.files-search-path {
+  grid-column: 1 / -1;
+}
+.files-repo-search form .files-search.files-search-path input {
+  padding-left: 30px;
+}
+.files-scope-summary {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.files-scope-summary bdi {
+  font-weight: 600;
+  color: var(--active);
+}
+.files-search-here,
+.files-pager {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--active);
+  background: var(--tint);
+}
+.files-search-here {
+  padding: 8px 10px;
+  margin: 0 12px 8px;
+  border-radius: 7px;
+  font-weight: 560;
+  white-space: nowrap;
+}
+.files-search-here:hover {
+  text-decoration: underline;
+}
+.files-search-here span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  direction: rtl;
+  text-align: right;
+  text-overflow: ellipsis;
+  font-weight: 450;
+}
+.files-pager {
+  justify-content: space-between;
+  padding: 5px 10px;
+  border-top: 1px solid var(--line);
+}
+.files-pager button {
+  width: 34px;
+  height: 32px;
+}
+.files-repo-search .files-count {
+  min-height: 38px;
+  padding: 7px 12px;
+  font-size: 11px;
 }
 .files-repo-search form .files-search input {
   padding-left: 9px;

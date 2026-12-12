@@ -1,0 +1,209 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { build } from 'esbuild'
+import { chromium } from 'playwright'
+import { examples } from '../server/files/demo.mjs'
+import { filesAction } from '../server/files/index.mjs'
+
+const path = 'src/[entry].ts'
+const query = 'Rate.*'
+const project = {
+  id: 'sample',
+  name: 'Sample',
+  demo: true,
+  workers: [{ id: 'solo', name: 'Solo', cwd: '/fixture/solo' }],
+}
+
+async function openFiles(t) {
+  let browser
+  try {
+    browser = await chromium.launch()
+  } catch (error) {
+    if (!error.message.includes("Executable doesn't exist")) throw error
+    return t.skip('Install Playwright Chromium for file search checks')
+  }
+  t.after(() => browser.close())
+  const { outputFiles } = await build({
+    stdin: {
+      resolveDir: fileURLToPath(new URL('..', import.meta.url)),
+      loader: 'tsx',
+      contents: `
+        import { createRoot } from 'react-dom/client'
+        import './src/style.css'
+        import './src/workspace.css'
+        import './src/themes.css'
+        import Files from './src/files/Files'
+        window.drafts = []
+        async function read(type, args) {
+          const result = await window.action(type, args)
+          if (type === 'searchFiles' && window.hold) {
+            window.hold = false
+            await new Promise(resolve => { window.release = resolve })
+          }
+          return result
+        }
+        createRoot(document.querySelector('.modal')).render(<Files p={window.project}
+          panel={{kind:'files'}} act={read} open={draft => window.drafts.push(draft)} />)
+      `,
+    },
+    jsx: 'automatic',
+    bundle: true,
+    write: false,
+    outdir: 'memory',
+  })
+  const page = await browser.newPage({ offline: true, viewport: { width: 390, height: 844 }, hasTouch: true })
+  page.setDefaultTimeout(5000)
+  const errors = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  const calls = []
+  await page.exposeFunction('action', (type, args) => {
+    if (type === 'searchFiles') calls.push(args)
+    return filesAction(project, { type, ...args })
+  })
+  // Give Web Crypto a local secure origin while keeping all requests offline.
+  const origin = 'http://127.0.0.1:49197/'
+  const body = '<!doctype html><div class="shade panel-files"><div class="modal"></div></div>'
+  await page.route('**/*', (route) =>
+    route.request().url() === origin ? route.fulfill({ contentType: 'text/html', body }) : route.abort(),
+  )
+  await page.goto(origin)
+  await page.evaluate((p) => {
+    window.project = p
+  }, project)
+  const output = (ext) => outputFiles.find((file) => file.path.endsWith(ext)).text
+  await page.addStyleTag({ content: output('.css') })
+  await page.addScriptTag({ content: output('.js') })
+  return { page, calls, errors }
+}
+
+test('scoped search on a phone keeps page and excerpt ownership and drops late replies', async (t) => {
+  // Exercise real server paging without granting the browser filesystem access.
+  const lines = Array.from({ length: 101 }, (_, i) => query + ' ' + (i + 1))
+  examples.set(path, [...lines, 'rate.* lowercase', 'Rate123'].join('\n'))
+  examples.set('src-copy/other.ts', query + ' outside')
+  t.after(() => {
+    examples.delete(path)
+    examples.delete('src-copy/other.ts')
+  })
+  const fixture = await openFiles(t)
+  if (!fixture) return
+  const { page, calls, errors } = fixture
+  const button = (name) => page.getByRole('button', { name, exact: true })
+  const tap = (name) => button(name).tap()
+  const field = page.getByLabel('Search file contents')
+  const scope = page.getByLabel('Search path', { exact: true })
+  const results = page.locator('.files-match')
+
+  async function holdSearch() {
+    await page.evaluate(() => {
+      window.hold = true
+      window.release = undefined
+    })
+    await field.press('Enter')
+    await page.waitForFunction(() => !!window.release)
+  }
+  async function releaseSearch() {
+    await page.evaluate(() => {
+      window.release()
+      return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    })
+    assert.equal(await results.count(), 0)
+  }
+
+  await tap('Search')
+  await field.fill(query)
+  await tap('Match case')
+  await tap('Files')
+  await tap('src')
+  const here = page.getByRole('button', { name: /^Search here/ })
+  await here.waitFor()
+  await tap('src')
+  assert.equal(await button('src').getAttribute('aria-expanded'), 'false')
+  await here.tap()
+  assert.equal(await scope.inputValue(), 'src/')
+  assert.equal(await field.inputValue(), query)
+  assert.equal(await button('Match case').getAttribute('aria-pressed'), 'true')
+  assert.equal(calls.length, 0)
+  await field.press('Enter')
+  await button('Next page').waitFor()
+  await page.getByText('Partial search', { exact: true }).waitFor()
+  assert.equal(await results.count(), 100)
+  const layout = page.locator('.files-view, .files-repo-search, .files-repo-search .files-list')
+  assert.ok(
+    await layout.evaluateAll((nodes) => nodes.every((node) => node.scrollWidth <= node.clientWidth + 1)),
+  )
+  await tap('Next page')
+  await button(path + ', line 101').waitFor()
+  assert.equal(await results.count(), 1)
+  assert.ok(await button('Next page').isDisabled())
+  await tap('Previous page')
+  await button(path + ', line 1').waitFor()
+  assert.ok(await button('Previous page').isDisabled())
+  await tap('Next page')
+  await button(path + ', line 101').waitFor()
+  // A finished page survives tab changes without a fresh scan.
+  await tap('Files')
+  await tap('Search')
+  await button(path + ', line 101').waitFor()
+  assert.equal(calls.length, 4)
+  for (const args of calls) {
+    assert.equal(args.query, query)
+    assert.equal(args.caseSensitive, true)
+    assert.equal(args.scope, 'src/')
+  }
+  assert.ok(calls[1].cursor)
+  assert.ok(calls[2].cursor && calls[2].cursor !== calls[1].cursor)
+  assert.ok(calls[3].cursor)
+  await tap(path + ', line 101')
+  await page.locator('.files-code mark').waitFor()
+  await tap('Add excerpt')
+  await button('Review excerpts').waitFor()
+  await tap('Back to files')
+  await scope.fill(path)
+  assert.equal(await results.count(), 0)
+  await holdSearch()
+  assert.equal(calls.at(-1).scope, path)
+  assert.ok(!calls.at(-1).cursor)
+  await tap('Files')
+  await tap('Search')
+  await releaseSearch()
+  assert.equal(await scope.inputValue(), path)
+  await tap('Clear search path')
+  assert.equal(await scope.inputValue(), '')
+  assert.equal(await field.inputValue(), query)
+  assert.equal(calls.length, 5)
+
+  await tap('Review excerpts')
+  await tap('New task from excerpts')
+  await page.waitForFunction(() => window.drafts.length)
+  const [draft] = await page.evaluate(() => window.drafts)
+  assert.equal(draft.contextDraft, 'Source excerpt from ' + path + '#L101\n~~~\nRate.* 101\n~~~')
+  assert.equal(draft.fileEvidence.worker, '')
+  assert.equal(draft.fileEvidence.ranges[0].start, 101)
+  await tap('Continue browsing')
+
+  await holdSearch()
+  assert.ok(!calls.at(-1).scope)
+  await page.getByLabel('Checkout').selectOption('solo')
+  await tap('Search')
+  await releaseSearch()
+  assert.equal(await button('Review excerpts').count(), 0)
+  await page.setViewportSize({ width: 1200, height: 820 })
+  await field.fill(query)
+  await scope.fill('../src')
+  await scope.press('Enter')
+  await page.getByText(/relative to this checkout/i).waitFor()
+  assert.equal(await scope.inputValue(), '../src')
+  assert.equal(await results.count(), 0)
+  await scope.fill('src/missing.ts')
+  await scope.press('Enter')
+  await page.getByText(/No searchable files/i).waitFor()
+  assert.equal(await results.count(), 0)
+  await scope.fill(path)
+  await scope.press('Enter')
+  await button(path + ', line 1').waitFor()
+  assert.equal(calls.at(-1).worker, 'solo')
+  assert.equal(calls.at(-1).scope, path)
+  assert.deepEqual(errors, [])
+})

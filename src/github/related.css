@@ -95,3 +95,19 @@ button.gh-related-row:hover strong {
     flex: none;
   }
 }
+.gh-check-snapshot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+  align-items: center;
+  font-size: 12px;
+  color: var(--secondary);
+  margin-top: 12px;
+}
+.gh-check-snapshot strong {
+  color: var(--ink);
+}
+.gh-check-snapshot [role='status'] {
+  color: var(--gh-amber);
+}

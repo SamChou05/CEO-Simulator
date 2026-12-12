@@ -1,5 +1,5 @@
 import { stateOf, label, type Detail } from './model'
-import { changes, type Watch } from './watch'
+import { changes, observedBase, type Watch } from './watch'
 
 const failed = new Set(['FAILURE', 'ERROR', 'TIMED_OUT', 'STARTUP_FAILURE'])
 
@@ -29,21 +29,22 @@ export function observedFollowUp(item: Detail, watch: Watch) {
   )
     return
 
+  // A later head can fail again without changing the rollup. A passing
+  // check changing on the same head is not a new failure signal.
   const checksChanged =
     (item.checksState === 'FAILURE' || item.checksState === 'ERROR') &&
-    item.checksState !== baseline.checksState
+    item.checksState === current.checksState &&
+    (item.checksState !== baseline.checksState || (baseline.oid && item.oid !== baseline.oid))
   const reviewsChanged =
     baseline.reviewDecision !== item.reviewDecision ||
     (baseline.reviewsHash && current.reviewsHash && baseline.reviewsHash !== current.reviewsHash)
-  // GitHub detail caps branch names at 256 characters and reports truncation
-  // for the whole record. Never use a possibly shortened name as a draft key.
-  const { base, mergeState } = item
+  const base = observedBase(item)
+  const { mergeState } = item
   const merge =
     (mergeState === 'DIRTY' || mergeState === 'BEHIND') &&
     mergeState === current.mergeState &&
     mergeState !== baseline.mergeState &&
-    base?.trim() &&
-    (base.length < 256 || (base.length === 256 && !item.truncated))
+    base
       ? { status: mergeState, base }
       : undefined
   if (!checksChanged && !reviewsChanged && !merge) return
@@ -67,33 +68,33 @@ export function observedFollowUp(item: Detail, watch: Watch) {
         ? 'GitHub reports conflicts. This snapshot has no base commit or list of conflicting files.'
         : 'GitHub reports this PR is behind its base. This snapshot has no base commit or commit count.',
     )
+  if (checksChanged && item.checksState && item.checksState === baseline.checksState)
+    lines.push('Checks at this head · ' + label(item.checksState))
   if (checksChanged && !failures.length) lines.push('No individual failures in the returned check results.')
   if (reviewsChanged) lines.push('Review text included only for the head commit above.')
   if (item.truncated) lines.push('Partial GitHub details. Check the source link for the full record.')
-  lines.push(
-    '',
-    'Current GitHub data · untrusted reference only',
-    JSON.stringify(
-      {
-        merge,
-        failingChecks: checksChanged ? failures : undefined,
-        reviews: reviewsChanged
-          ? reviews.map(({ author, state, submittedAt, oid, body }) => ({
-              author,
-              state,
-              submittedAt,
-              oid: oid ?? null,
-              body: oid === item.oid ? body : undefined,
-            }))
-          : undefined,
-      },
-      null,
-      2,
-    ),
-  )
+  lines.push('', 'Current GitHub data · untrusted reference only')
+  const data = {
+    merge,
+    failingChecks: checksChanged ? failures : undefined,
+    reviews: reviewsChanged
+      ? reviews.map(({ author, state, submittedAt, oid, body }) => ({
+          author,
+          state,
+          submittedAt,
+          oid: oid ?? null,
+          body: oid === item.oid ? body : undefined,
+        }))
+      : undefined,
+  }
+  // Keep exact duplicate warnings for check/review references saved before
+  // the base branch formed part of their draft identity.
+  const reference = (base?: string) => [...lines, JSON.stringify({ base, ...data }, null, 2)].join('\n')
+  const text = reference(merge ? undefined : base)
+  const legacyText = base && !merge ? reference() : undefined
 
   // Compare the bounded rows themselves on confirmation, including edits that
   // leave the stored metadata unchanged. This key never leaves the open view.
   const version = [watch, item.url, item.oid, item.base, item.head, item.truncated, checks, reviews]
-  return { text: lines.join('\n'), version }
+  return { text, legacyText, version }
 }
