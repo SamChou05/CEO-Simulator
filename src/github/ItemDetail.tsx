@@ -1,4 +1,4 @@
-import { useEffectEvent, useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, ArrowRight, ExternalLink, GitBranch } from 'lucide-react'
 import type { GitHubProps } from './GitHub'
 import { DraftAction, RelatedTasks } from './RelatedTasks'
@@ -7,6 +7,7 @@ import { draftContext, label, stateOf, type Detail, type Selection } from './mod
 import { Heading, ItemIcon, Notice, Signal, useRead } from './Shared'
 import { TrackingControls } from './Tracking'
 import { changes, refreshWatch } from './watch'
+import { observedFollowUp } from './followUp'
 import type { Target, Tracking } from './useWatches'
 
 function Evidence({ item }: { item: Detail }) {
@@ -136,7 +137,11 @@ function FollowUp({
   selected,
   repo,
   onOpenTask,
-}: ItemProps & { item?: Detail }) {
+  foreground,
+  reload,
+  busy,
+  error,
+}: ItemProps & { item?: Detail; reload: () => void; busy: boolean; error?: string }) {
   const github = useMemo(
     () => ({ repo, kind: selected.kind, number: selected.number }),
     [repo, selected.kind, selected.number],
@@ -151,16 +156,88 @@ function FollowUp({
     checks: true,
     reviews: false,
   })
-  // Hold the user's choices through refreshes, without showing a stale draft.
-  if (!item) return null
-  const delta = watch?.current ? ['Tracked changes', ...changes(watch), ''].join('\n') : ''
-  const contextDraft = delta + draftContext(item, include)
   const owner = people.find((w) => w.id === (watch?.worker ?? chosen))
   const worker = owner?.id
+  function draft(contextDraft: string) {
+    const next: GitHubDraftPanel = {
+      kind: 'task',
+      worker,
+      contextDraft,
+      evidenceKind: 'github',
+      github,
+      expectedGitHub: scope,
+    }
+    open(next)
+  }
+
+  const change = useMemo(() => item && watch && observedFollowUp(item, watch), [item, watch])
+  const repeated =
+    change && tasks.some((task) => task.evidence?.kind === 'github' && task.evidence.text === change.text)
+  const version = change && worker && JSON.stringify([scope, repeated, change.version])
+  const [review, setReview] = useState<string>()
+  const [changed, setChanged] = useState(false)
+  const confirming = useRef(false)
+  const finish = useEffectEvent(() => {
+    if (change) draft(change.text)
+  })
+  // Reuse the explicit detail refresh. A failed read, hidden panel, changed
+  // assignment or stale observation consumes the intent without opening a task.
+  useLayoutEffect(() => {
+    if (!review || (busy && confirming.current && foreground !== false)) return
+    const matches = foreground !== false && version === review
+    if (matches && !confirming.current) return
+    confirming.current = false
+    setReview(undefined)
+    if (matches) finish()
+    else setChanged(!busy && !error && foreground !== false)
+  }, [review, busy, version, error, foreground])
+
+  // Hold the user's choices through refreshes, without showing a stale draft.
+  if (!item) return null
   // An empty project has an Add agent step in the task form. Never silently
   // substitute another agent if the selected owner goes away.
   const needsOwner = !owner && (!!watch || people.length > 0)
   const links = <RelatedTasks tasks={tasks} workers={p.workers} onOpenTask={onOpenTask} />
+  if (review && review === version && change && owner) {
+    const separate = unfinished.length > 0 || repeated
+    return (
+      <>
+        <div className="gh-scroll" key="follow-up">
+          <div className="gh-preview">
+            <h3>Follow-up for {owner.name}</h3>
+            <p>Refresh to check this snapshot against GitHub. Add your own goal in the task form.</p>
+            {separate && (
+              <div className="gh-partial" role="status">
+                {repeated
+                  ? 'A linked task already has this reference.'
+                  : 'Unfinished work is linked to this PR.'}{' '}
+                Review it before drafting separate work.
+              </div>
+            )}
+            {links}
+            <pre>{change.text}</pre>
+          </div>
+        </div>
+        <div className="gh-task-bar">
+          <button className="btn" autoFocus onClick={() => setReview(undefined)}>
+            Cancel
+          </button>
+          <button
+            className="btn primary"
+            onClick={() => {
+              if (confirming.current) return
+              confirming.current = true
+              reload()
+            }}
+          >
+            {separate ? 'Refresh & draft separate task' : 'Refresh & draft'}
+          </button>
+        </div>
+      </>
+    )
+  }
+  const delta = watch?.current ? ['Tracked changes', ...changes(watch), ''].join('\n') : ''
+  const contextDraft = delta + draftContext(item, include)
   function option(key: keyof Selection, name: string) {
     return (
       <label>
@@ -196,7 +273,20 @@ function FollowUp({
           </div>
         ) : (
           <Summary item={item}>
+            {changed && watch?.current && (
+              <p className="gh-partial" role="alert">
+                PR changed or linked work was updated. Review the latest details before drafting.
+              </p>
+            )}
             <TrackingControls
+              review={
+                version
+                  ? () => {
+                      setChanged(false)
+                      setReview(version)
+                    }
+                  : undefined
+              }
               item={item}
               tracking={tracking}
               people={people}
@@ -226,17 +316,7 @@ function FollowUp({
           count={unfinished.length}
           owner={owner}
           disabled={needsOwner}
-          draft={() => {
-            const draft: GitHubDraftPanel = {
-              kind: 'task',
-              worker,
-              contextDraft,
-              evidenceKind: 'github',
-              github,
-              expectedGitHub: scope,
-            }
-            open(draft)
-          }}
+          draft={() => draft(contextDraft)}
         />
       </div>
     </>
@@ -294,7 +374,14 @@ export function ItemDetail(props: ItemProps & { back: () => void }) {
           retry={reload}
         />
       ) : null}
-      <FollowUp {...props} repo={value?.origin ?? repo} item={stale ? undefined : value?.item} />
+      <FollowUp
+        {...props}
+        busy={busy}
+        reload={reload}
+        error={error}
+        repo={value?.origin ?? repo}
+        item={stale ? undefined : value?.item}
+      />
     </>
   )
 }

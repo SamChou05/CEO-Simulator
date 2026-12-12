@@ -116,12 +116,14 @@ export function TrackingControls({
   people,
   worker,
   choose,
+  review,
 }: {
   item: Detail
   tracking: Tracking
   people: Worker[]
   worker?: string
   choose: (id: string) => void
+  review?: () => void
 }) {
   const watch = tracking.find(item)
   const full = tracking.records.length >= watchLimit
@@ -186,6 +188,11 @@ export function TrackingControls({
             <strong>Unacknowledged changes</strong>
             <Deltas watch={watch} />
           </div>
+          {review && (
+            <button className="btn" onClick={review}>
+              Review follow-up
+            </button>
+          )}
           <button className="btn" onClick={() => tracking.put(acknowledgeWatch(watch))}>
             <Check size={14} />
             Acknowledge
