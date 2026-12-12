@@ -4,6 +4,7 @@ import { delegationFields } from './delegation-policy.mjs'
 import { githubRef } from './github/ref.mjs'
 import { githubAssignment } from './github/related.mjs'
 import { codeDependencies } from './handoffs.mjs'
+import { checkHandoffUpdate, verifyHandoffEvidence } from './handoff-evidence.mjs'
 import { verifyFinding } from './finding-evidence.mjs'
 import { verifyReply } from './reply-evidence.mjs'
 import { owner, revisedDeps, task, validateDeps } from './scheduling.mjs'
@@ -16,6 +17,7 @@ export function newTask(p, w, a) {
   const title = required(a.title, 'Goal')
   const evidence = verifyReply(p, a.evidence)
   verifyFinding(p, evidence, w, a.worker)
+  verifyHandoffEvidence(p, w, a, evidence)
   check(
     a.handoff === undefined && evidence?.kind !== 'result',
     'Share a result from the completed source task.',
@@ -59,9 +61,10 @@ export function newTask(p, w, a) {
   return t
 }
 
-// A cross-project share names a specific recipient. Protect this before
+// A shared result or incoming handoff names a specific recipient. Protect this before
 // initiating an asynchronous stop as well as when editing a queued task.
 export function checkResultUpdate(t, next, a) {
+  checkHandoffUpdate(t, next, a)
   const message = 'This result is bound to its recipient. Share it again from the source for another agent.'
   check(a.handoff === undefined, message)
   if (!t.handoff && t.evidence?.kind !== 'result') {

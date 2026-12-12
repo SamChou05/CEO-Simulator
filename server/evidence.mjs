@@ -3,7 +3,9 @@
 /** @typedef {{kind: 'reply', text: string, edited: false, source: ReplySource}} ReplyEvidence */
 /** @typedef {{project: string, note: string, revision: number, start: number, end: number, digest: string}} FindingSource */
 /** @typedef {{kind: 'finding', text: string, edited: false, source: FindingSource}} FindingEvidence */
-/** @typedef {{kind: 'github' | 'files' | 'terminal' | 'review' | 'preview', text: string, edited: boolean} | ReplyEvidence | FindingEvidence | {kind: 'result', text: string, edited: false}} TaskEvidence */
+/** @typedef {{project: string, message: string, from: string|null, to: string, at: number, createdByUser: boolean, task: string|null, replyTo: string|null}} HandoffSource */
+/** @typedef {{kind: 'handoff', text: string, edited: false, source: HandoffSource}} HandoffEvidence */
+/** @typedef {{kind: 'github' | 'files' | 'terminal' | 'review' | 'preview', text: string, edited: boolean} | ReplyEvidence | FindingEvidence | HandoffEvidence | {kind: 'result', text: string, edited: false}} TaskEvidence */
 
 const encoder = new TextEncoder()
 const limit = 96 * 1024
@@ -67,6 +69,33 @@ function findingSource(value, text) {
   return { ...passage(data, text), note, revision }
 }
 
+/** @param {unknown} value @returns {HandoffSource} */
+function handoffSource(value) {
+  const data = record(value)
+  const project = field(data, 'project')
+  const message = field(data, 'message')
+  const from = field(data, 'from')
+  const to = field(data, 'to')
+  const at = field(data, 'at')
+  const createdByUser = field(data, 'createdByUser')
+  const task = field(data, 'task')
+  const replyTo = field(data, 'replyTo')
+  if (
+    ![project, message, to].every(validId) ||
+    ![from, task, replyTo].every((id) => id === null || validId(id)) ||
+    !Number.isSafeInteger(at) ||
+    at < 0 ||
+    typeof createdByUser !== 'boolean'
+  )
+    throw new Error(invalid)
+  return { project, message, from, to, at, createdByUser, task, replyTo }
+}
+
+/** @param {HandoffSource | undefined} s */
+export function handoffSourceTuple(s) {
+  return s ? [s.project, s.message, s.from, s.to, s.at, s.createdByUser, s.task, s.replyTo] : []
+}
+
 /** @param {FindingSource | undefined} source */
 export function findingSourceTuple(source) {
   if (!source) return []
@@ -103,8 +132,10 @@ function prepare(value) {
       kind !== 'review' &&
       kind !== 'reply' &&
       kind !== 'finding' &&
+      kind !== 'handoff' &&
       kind !== 'result') ||
-    ((kind === 'reply' || kind === 'finding' || kind === 'result') && edited !== false) ||
+    ((kind === 'reply' || kind === 'finding' || kind === 'handoff' || kind === 'result') &&
+      edited !== false) ||
     typeof text !== 'string' ||
     typeof edited !== 'boolean'
   )
@@ -118,9 +149,11 @@ function prepare(value) {
       ? { kind, text, edited: false, source: replySource(field(data, 'source'), text) }
       : kind === 'finding'
         ? { kind, text, edited: false, source: findingSource(field(data, 'source'), text) }
-        : kind === 'result'
-          ? { kind, text, edited: false }
-          : { kind, text, edited }
+        : kind === 'handoff'
+          ? { kind, text, edited: false, source: handoffSource(field(data, 'source')) }
+          : kind === 'result'
+            ? { kind, text, edited: false }
+            : { kind, text, edited }
   // Source provenance stays local. Only the reviewed excerpt travels.
   // Codex wraps each chunk in external tags. Escape after JSON encoding so
   // decoding restores the exact selection, including literal backslashes.

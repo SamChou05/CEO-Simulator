@@ -76,7 +76,10 @@ export function TaskPanel() {
     github,
     fileEvidence: panel.fileEvidence,
     evidence: source
-      ? !t && (source.evidence?.kind === 'result' || source.evidence?.kind === 'finding')
+      ? !t &&
+        (source.evidence?.kind === 'result' ||
+          source.evidence?.kind === 'finding' ||
+          source.evidence?.kind === 'handoff')
         ? undefined
         : source.evidence
       : panel.evidenceKind === 'reply'
@@ -86,6 +89,7 @@ export function TaskPanel() {
         : panel.evidenceKind &&
             panel.evidenceKind !== 'result' &&
             panel.evidenceKind !== 'finding' &&
+            panel.evidenceKind !== 'handoff' &&
             panel.contextDraft
           ? { kind: panel.evidenceKind, text: panel.contextDraft, edited: false }
           : undefined,
@@ -174,7 +178,8 @@ export function TaskPanel() {
     setReview(undefined)
   } else if (changed && review.target) setReview({ ...review, target: '' })
   const destinations = t.planOnly ? people.filter((w) => w.lead) : people
-  const moving = review?.intent === 'move' && !changed
+  const boundRecipient = !!t.handoff || t.evidence?.kind === 'handoff'
+  const moving = review?.intent === 'move' && !changed && !boundRecipient
   const cancel = review?.intent === 'cancel' && !changed
 
   const editable = !checking && !active(t) && !done(t)
@@ -467,7 +472,7 @@ export function TaskPanel() {
               </div>
             ) : (
               <div className="rd-inline rd-wrap">
-                {!t.handoff && destinations.some((w) => w.id !== t.worker) && (
+                {!boundRecipient && destinations.some((w) => w.id !== t.worker) && (
                   <button
                     className="rd-btn rd-mini"
                     disabled={actionsBlocked}

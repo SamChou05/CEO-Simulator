@@ -105,7 +105,7 @@ Open **Tools** in the toolbar or press **Cmd/Ctrl+Shift+P**. Choose a different 
 
 When you assign from Files, Relay rereads the cited ranges and compares them with the originals. If they changed, review a proposed refresh or keep the current text. A different checkout requires a new selection. These checks apply to the open draft. They cannot lock the source or refresh an already saved task.
 
-Open **Files** and select a path to preview it. **Pin file** saves up to eight paths for that checkout and branch in this browser. **Recent** shows up to six other paths opened in this tab. These shortcuts save paths only. Opening one reads the current file, including after a branch is recreated at the same location.
+Open **Files** and select a path to preview it. Choose **Go to line** or press **Cmd/Ctrl+G** to select a line or range such as `42-57` in the loaded preview. Press Escape to cancel the jump. **Pin file** saves up to eight paths for that checkout and branch in this browser. **Recent** shows up to six other paths opened in this tab. These shortcuts save paths only. Opening one reads the current file, including after a branch is recreated at the same location.
 
 ### Schedule a workflow review
 
@@ -278,6 +278,8 @@ Agents can request findings. Peer communication stays within a project. A fork i
 | Sent | Relay stored the message. |
 | Received | Codex accepted the turn or steering input. |
 | Acted on | The recipient reported an action, answered a question, or the developer recorded an action. Manual responses are labeled. |
+
+On a received handoff, choose **Prepare assignment** to give the recipient a follow-up task. Enter the goal, review the result, remaining work and file names, then assign. The task keeps a read-only copy of the handoff and a link to the original. File names in that copy do not reserve files. The handoff keeps its delivery status. If someone already assigned work from the same handoff, you can open that task or explicitly create another.
 
 A steering draft stays with the run you were viewing. If that run ends, choose a new target before sending. Retrying an unchanged submission checks the original receipt. If Relay can’t confirm delivery, inspect the original conversation before creating a new message. A new submission can repeat an instruction Codex already received.
 
