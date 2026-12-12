@@ -1,4 +1,6 @@
-import { useLayoutEffect, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { useLocalText } from './localDrafts'
+import { changes, mergePreferences } from './preferenceChanges'
 import type { Project, Worker } from './types'
 import type { Page } from './Work'
 
@@ -146,9 +148,73 @@ export function chord(e: KeyboardEvent) {
     .filter(Boolean)
     .join('+')
 }
+
+const settingsKey = 'relay:prefs'
+function readSettings() {
+  try {
+    const stored = JSON.parse(localStorage.getItem(settingsKey) ?? '{}')
+    if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return
+    const mirror = localStorage.getItem('relay:send') === 'mod' ? 'mod' : 'enter'
+    const prefs: Prefs = { ...defaults, send: mirror, ...stored }
+    if (
+      !prefs.keys ||
+      !prefs.projectViews ||
+      !Array.isArray(prefs.savedViews) ||
+      !Object.hasOwn(colors, prefs.color)
+    )
+      return
+    return { prefs, mirror }
+  } catch {
+    // Never replace inaccessible settings with this tab's defaults.
+    return undefined
+  }
+}
+
 export function useSettings() {
-  const [prefs, set] = useState<Prefs>(() => ({ ...defaults, ...read('relay:prefs', {}) }))
+  const [prefs, set] = useState<Prefs>(() => readSettings()?.prefs ?? defaults)
   const [unsaved, setUnsaved] = useState(false)
+  const memory = useRef({ saved: prefs, local: prefs })
+  const send = useLocalText('relay:send')
+
+  // Storage events can arrive after another local action, or out of date.
+  // Read through on each action, including two updates in the same handler.
+  function sync(patch?: Partial<Prefs>, direct = false) {
+    const stored = readSettings()
+    const { saved, local } = memory.current
+    const base = stored?.prefs ?? saved
+    const latest = saved === local ? base : mergePreferences(base, saved, changes(saved, local))
+    const next = patch ? mergePreferences(latest, prefs, patch, direct) : latest
+    let persisted = !!stored && !patch && saved === local
+    if (patch && stored) {
+      try {
+        localStorage.setItem(settingsKey, JSON.stringify(next))
+        persisted = true
+      } catch {
+        // Retain unsaved edits in this tab and rebase them on the next edit.
+      }
+    }
+    memory.current = { saved: persisted ? next : base, local: next }
+    setUnsaved(!persisted)
+    set(next)
+    // Keep mounted chat composers in sync through their existing subscription.
+    if (patch?.send !== undefined || (patch && send.temporary) || (persisted && next.send !== stored?.mirror))
+      send.setText(next.send)
+  }
+
+  useLayoutEffect(() => {
+    function receive(event: StorageEvent) {
+      if (event.key === settingsKey || event.key === null) sync()
+    }
+    window.addEventListener('storage', receive)
+    sync()
+    return () => window.removeEventListener('storage', receive)
+  }, [])
+
+  // A failed mirror write can leave a tab-local value after a remote reset.
+  useLayoutEffect(() => {
+    if (send.temporary && send.text !== prefs.send) send.setText(prefs.send)
+  }, [send.temporary, send.text, prefs.send])
+
   const [dark, setDark] = useState(() => matchMedia('(prefers-color-scheme: dark)').matches)
   useLayoutEffect(() => {
     const media = matchMedia('(prefers-color-scheme: dark)')
@@ -168,21 +234,10 @@ export function useSettings() {
     root.style.setProperty('--primary', colors[prefs.color][0])
     root.style.setProperty('--side-size', prefs.sidebarWidth ? prefs.sidebarWidth + 'px' : 'var(--sidebar)')
     root.style.setProperty('--chat-size', (prefs.chatWidth || 430) + 'px')
-    try {
-      localStorage.setItem('relay:prefs', JSON.stringify(prefs))
-      localStorage.setItem('relay:send', prefs.send)
-      setUnsaved(false)
-    } catch {
-      setUnsaved(true)
-    }
   }, [prefs, theme])
-  const update: Update = (change) => set((old) => ({ ...old, ...change }))
-  const view = (id: string, change: ProjectView) =>
-    set((old) => ({
-      ...old,
-      projectViews: { ...old.projectViews, [id]: { ...old.projectViews[id], ...change } },
-    }))
-  return { theme, prefs, update, view, unsaved }
+  const update: Update = sync
+  const view = (id: string, change: ProjectView) => sync({ projectViews: { [id]: change } }, true)
+  return { theme, prefs, update, view, unsaved: unsaved || send.temporary }
 }
 export type WorkspacePrefs = ReturnType<typeof useSettings>
 
