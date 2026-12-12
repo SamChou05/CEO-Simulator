@@ -17,9 +17,9 @@ async function config(cwd, file) {
     if (bytesRead !== stat.size) throw new Error('File changed during review')
     const json = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, bytesRead)))
     if (!json || typeof json !== 'object' || Array.isArray(json)) throw new Error('Expected a JSON object')
-    return json
+    return { json, digest: createHash('sha256').update(bytes.subarray(0, bytesRead)).digest('hex') }
   } catch (error) {
-    if (error.code === 'ENOENT') return {}
+    if (error.code === 'ENOENT') return { json: {}, digest: null }
     throw new Error('Could not read ' + file + '. Check the file and its JSON syntax.')
   } finally {
     await handle?.close()
@@ -38,6 +38,8 @@ function relayVersion(manifest) {
   return 1
 }
 
+const hiddenControls = /[\x00-\x08\x0b-\x1f\x7f-\x9f\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u
+
 function parseAction(value, version) {
   const legacy = typeof value === 'string'
   const command = legacy ? value : value?.command
@@ -51,7 +53,7 @@ function parseAction(value, version) {
   if (!purposes.has(purpose)) return
   // Preserve exact shell whitespace, including tabs and line breaks. Reject
   // hidden controls in new descriptors before they enter a review.
-  if (/[\x00-\x08\x0b-\x1f\x7f-\x9f\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(command)) return
+  if (hiddenControls.test(command)) return
   if (
     description !== undefined &&
     (typeof description !== 'string' ||
@@ -63,14 +65,51 @@ function parseAction(value, version) {
   return description === undefined ? { command, purpose } : { command, purpose, description }
 }
 
+function lifecycle(scripts, name) {
+  return ['pre' + name, name, 'post' + name]
+    .filter((n) => typeof scripts[n] === 'string')
+    .map((n) => ({ name: n, command: scripts[n] }))
+}
+
+// Expand only literal root scripts, including the documented "npm run check && npm test".
+// Never rewrite the shell command or infer steps from arbitrary shell syntax.
+function npmSteps(scripts, command) {
+  if (!scripts || typeof scripts !== 'object' || Array.isArray(scripts)) return
+  const parts = command.split('&&')
+  if (parts.length > 8) return
+  const steps = []
+  for (const part of parts) {
+    const match = /^[ \t\n]*npm[ \t]+(?:run(?:-script)?[ \t]+(\S+)|(test|start|stop|restart))[ \t\n]*$/.exec(
+      part,
+    )
+    const name = match?.[1] ?? match?.[2]
+    if (!name || !actionName.test(name) || typeof scripts?.[name] !== 'string') return
+    steps.push(...lifecycle(scripts, name))
+  }
+  return steps
+}
+
+// Never multiply one large hook into an unbounded preview across a chain.
+function reviewable(steps) {
+  return (
+    steps.every(({ command }) => command.length <= 8000 && !hiddenControls.test(command)) &&
+    steps.reduce((size, s) => size + s.command.length, 0) <= 24000
+  )
+}
+
 export async function actionCatalog(cwd, { checksOnly = false } = {}) {
   const actions = [],
     warnings = []
   let truncated = false
+  let skippedHooks = false
+  const pkg = await config(cwd, 'package.json').catch((error) => {
+    warnings.push(error.message)
+  })
   for (const source of ['relay.json', 'package.json']) {
     try {
-      const manifest = await config(cwd, source)
       const packageAction = source === 'package.json'
+      const manifest = packageAction ? pkg?.json : (await config(cwd, source)).json
+      if (!manifest) continue
       const version = packageAction ? undefined : relayVersion(manifest)
       const scripts = packageAction ? manifest.scripts : manifest.actions
       if (scripts === undefined && version === undefined) continue
@@ -95,14 +134,19 @@ export async function actionCatalog(cwd, { checksOnly = false } = {}) {
           truncated = true
           continue
         }
-        const steps = packageAction
-          ? ['pre' + name, name, 'post' + name]
-              .filter((n) => typeof scripts[n] === 'string')
-              .map((n) => ({ name: n, command: scripts[n] }))
-          : [{ name, command }]
+        const usesNpm = metadata.purpose && /\bnpm\b/.test(command)
+        const npm = packageAction ? lifecycle(scripts, name) : usesNpm && npmSteps(pkg?.json.scripts, command)
+        if ((usesNpm && !pkg) || (npm && !reviewable(npm))) {
+          skippedHooks = true
+          continue
+        }
+        const steps = npm || [{ name, command }]
         const launch = packageAction ? 'npm run ' + name : command
         // Existing check receipts hash precisely these four fields in order.
         const identity = { source, name, steps, launch }
+        // Nested scripts and more complex shell forms can depend on other entries.
+        // Bind structured npm launchers to the whole root manifest, even when ignored.
+        if (usesNpm) identity.packageDigest = pkg.digest
         const fingerprint = createHash('sha256')
           .update(JSON.stringify(metadata.purpose ? { version, ...identity, ...metadata } : identity))
           .digest('hex')
@@ -116,6 +160,8 @@ export async function actionCatalog(cwd, { checksOnly = false } = {}) {
       warnings.push(error.message)
     }
   }
+  if (skippedHooks)
+    warnings.push('Skipped actions with unreadable, oversized or invalid npm scripts or hooks.')
   if (truncated)
     warnings.push('Showing the first 100 eligible actions. Review relay.json and package.json for more.')
   return { actions, warnings }

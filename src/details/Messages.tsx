@@ -20,6 +20,8 @@ import { DeferredReceipt, DeliveryTiming } from '../DeferredDelivery'
 import { label as name, status } from '../model'
 import type { Message, Project } from '../types'
 import { holdsQuestion } from './StopReview'
+import { DeliveryReviews, ReplyReceipt } from './ReplyReceipt'
+import { messageLinks } from '../messageExchange'
 import { usePanel } from './context'
 import { submit, value, Rich, Head, Footer, Block } from './Panel'
 import { date, time, kinds } from './format'
@@ -211,9 +213,28 @@ export function MessageDetail({ m }: { m: Message }) {
   const { p, run, open, close, busy } = usePanel()
   const question = m.kind === 'question'
   const [respond, setRespond] = useState(false)
-  const origin = p.tasks.find((t) => t.id === m.task)
-  const reply = p.messages.find((q) => q.replyTo === m.id)
-  const held = question && p.issues.some((issue) => holdsQuestion(p, issue, m))
+  const links = messageLinks(p)(m)
+  if (!links)
+    return (
+      <Head
+        icon={<MessageSquare size={18} />}
+        title="Message unavailable"
+        detail="This message ID is ambiguous."
+      />
+    )
+  const { origin, request } = links
+  const original = m.replyTo && links.question
+  const result = m.result || (question && links.reply?.text)
+  const sender = p.workers.find((w) => w.id === m.from)?.run
+  const stopping =
+    !!m.task &&
+    m.state === 'sent' &&
+    !m.attempt &&
+    !m.failed &&
+    !m.dismissed &&
+    sender?.task === m.task &&
+    !!sender.stop
+  const held = question && (stopping || p.issues.some((issue) => holdsQuestion(p, issue, m)))
   const names = [held ? 'On hold' : 'Sent', 'Received', 'Acted on']
   const times = [m.at, m.receivedAt, m.actedAt]
   const current = ['sent', 'received', 'acted'].indexOf(m.state)
@@ -244,12 +265,17 @@ export function MessageDetail({ m }: { m: Message }) {
         <div className="rd-box">
           <Rich text={m.text} />
         </div>
-        {m.replyTo && (
-          <button className="rd-link" onClick={() => open({ kind: 'message', id: m.replyTo })}>
-            View original question
-            <ChevronRight size={13} />
-          </button>
-        )}
+        {original ? (
+          <div className="rd-stack rd-tight">
+            <Block label={'Question from ' + name(p, original.from)} text={original.text} />
+            <button className="rd-link" onClick={() => open({ kind: 'message', id: original.id })}>
+              View original question
+              <ChevronRight size={13} />
+            </button>
+          </div>
+        ) : m.replyTo ? (
+          <p className="rd-muted">Original question unavailable.</p>
+        ) : null}
         {m.files && <Block label="Relevant files" text={m.files} />}
         {m.remaining && <Block label="Remaining work" text={m.remaining} />}
         <div className="rd-track">
@@ -273,17 +299,15 @@ export function MessageDetail({ m }: { m: Message }) {
           busy={busy}
           dismiss={() => run('dismissDeferred', { id: m.id })}
         />
-        {m.failed && (
-          <div className="rd-box rd-callout">Delivery needs review. Check the inbox before resending.</div>
-        )}
+        <DeliveryReviews message={m} />
         {m.dismissed ? (
           <div className="rd-muted">
             {question ? 'This question is no longer waiting for an answer.' : 'This delivery was dismissed.'}
             {m.dismissReason && ' ' + m.dismissReason}
           </div>
-        ) : m.result ? (
+        ) : result ? (
           <div className="rd-box rd-success">
-            <Block label={question ? 'Answer' : 'Action taken'} text={m.result} />
+            <Block label={question ? 'Answer' : 'Action taken'} text={result} />
           </div>
         ) : (
           current === 1 && (
@@ -296,15 +320,22 @@ export function MessageDetail({ m }: { m: Message }) {
         {m.actedByUser && (
           <span className="rd-muted">You recorded this {question ? 'answer' : 'action'}.</span>
         )}
-        {reply && (
-          <button className="rd-link" onClick={() => open({ kind: 'message', id: reply.id })}>
-            View reply
-            <ChevronRight size={13} />
-          </button>
+        {question && links.reply && <ReplyReceipt reply={links.reply} />}
+        {original && request && request !== origin && (
+          <div className="rd-stack rd-tight">
+            <span className="rd-name">Requesting task</span>
+            <TaskRow task={request} person />
+          </div>
         )}
         {origin && (
           <div className="rd-stack rd-tight">
-            <span className="rd-name">Related task</span>
+            <span className="rd-name">
+              {question || request === origin
+                ? 'Requesting task'
+                : original
+                  ? 'Sender’s task'
+                  : 'Related task'}
+            </span>
             <TaskRow task={origin} person />
             {m.kind === 'handoff' && <AttemptHistory p={p} open={open} attempts={origin.attempts} />}
           </div>

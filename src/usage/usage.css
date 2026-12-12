@@ -72,6 +72,21 @@
 .usage-stats dt {
   font-weight: 520;
 }
+.usage-stats dt button,
+.usage-agents thead button {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.usage-stats dt button,
+.usage-agents thead button:hover,
+.usage-agents [aria-sort] {
+  color: var(--active);
+}
+.usage-stats dt button:hover,
+.usage-agents thead button:hover {
+  text-decoration: underline;
+}
 .usage-stats dd {
   margin: 1px 0 0;
   font-size: 24px;
@@ -155,6 +170,38 @@
 }
 .usage th:nth-child(2) {
   width: 15%;
+}
+.usage .usage-agents th:nth-child(2) {
+  width: 18%;
+}
+.usage .usage-agents th:last-child {
+  width: 29%;
+}
+.usage-agents thead button {
+  min-height: 24px;
+}
+.usage-sources {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.25fr;
+  gap: 6px;
+  margin: 0;
+  padding: 9px 12px;
+  border-radius: 9px;
+  background: var(--subtle);
+}
+.usage-sources dd {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+.usage .usage-runs th:first-child {
+  width: 75%;
+}
+.usage .usage-runs th:nth-child(2) {
+  width: 25%;
+}
+.usage-runs svg {
+  flex: none;
 }
 .usage-item {
   display: flex;
@@ -252,6 +299,16 @@
   }
   .usage-item {
     gap: 4px;
+  }
+  .usage .usage-agents th:first-child {
+    width: 34%;
+  }
+  .usage-switch .seg button {
+    padding-inline: 7px;
+    font-size: 12px;
+  }
+  .usage-sources dt {
+    font-size: 11px;
   }
 }
 .usage-hold[data-selected='true'] {

@@ -17,6 +17,8 @@ import {
 } from 'lucide-react'
 import { toolIcons } from './ProjectTools'
 import { Avatar } from './Avatar'
+import { messageLinks, messageCaption, messageSearch } from './messageExchange'
+import { deliveryLabel } from './messageDelivery'
 import { isPermission } from './attention/signals.mjs'
 import { label, status, statuses } from './model'
 import { planningReplies, proposalSearch } from './proposalSearch'
@@ -32,6 +34,7 @@ import {
   type SavedView,
 } from './preferences'
 import './quick-search.css'
+import './message-exchange.css'
 
 const filters = ['All', 'Agents', 'Tasks', 'Messages', 'Projects', 'Commands'] as const
 type Result = {
@@ -196,16 +199,24 @@ function search(
         icon: BookOpenText,
         action: () => jump(p, { kind: 'brief', id: n.id }),
       })
-    for (const m of p.messages)
-      add({
-        key: 'message:' + m.id,
-        group: 'Messages',
-        title: preview(m.text, terms[0]),
-        detail: project + ' · ' + label(p, m.from) + ' → ' + label(p, m.to),
-        source: [m.text, m.remaining, m.files, m.result, m.kind].join(' '),
-        icon: MessageSquare,
-        action: () => jump(p, { kind: 'message', id: m.id }),
-      })
+    if (section === 'All' || section === 'Messages') {
+      const lookup = messageLinks(p)
+      for (const m of p.messages) {
+        const links = lookup(m)
+        if (!links) continue
+        const hit = q ? messageSearch(m, links, terms) : undefined
+        add({
+          key: 'message:' + m.id,
+          group: 'Messages',
+          title: hit?.label === '' && hit.preview ? hit.preview : preview(m.text, terms[0]),
+          detail: [project, label(p, m.from) + ' → ' + label(p, m.to), messageCaption(m, links)].join(' · '),
+          context: hit?.label ? hit.preview : undefined,
+          source: [m.kind, deliveryLabel(m), ...(hit?.source ?? [])].join(' '),
+          icon: MessageSquare,
+          action: () => jump(p, { kind: 'message', id: m.id }),
+        })
+      }
+    }
     if (q && (section === 'All' || section === 'Messages')) {
       const isDraft = planningReplies(p)
       for (const w of p.workers) {
@@ -363,7 +374,11 @@ export function QuickOpen(props: Props) {
                   <strong title={title}>{title}</strong>
                   <small title={detail}>{detail}</small>
                   {goal && <WorkerGoalMatch match={goal} />}
-                  {context && <small title={context}>{context}</small>}
+                  {context && (
+                    <small className={group === 'Messages' ? 'message-match' : undefined} title={context}>
+                      {context}
+                    </small>
+                  )}
                 </div>
                 {pin && <Pin size={13} />}
                 {shortcut ? (

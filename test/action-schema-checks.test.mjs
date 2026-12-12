@@ -40,7 +40,6 @@ test('task checks filter both preview and launch, and bind the pass to reviewed 
     }
     writeFileSync(join(cwd, 'relay.json'), JSON.stringify({ version: 1, actions }))
   }
-  configure('Quick pass')
   const review = async () => {
     const preview = await service.preview(project, { task: task.id })
     assert.deepEqual(
@@ -49,6 +48,32 @@ test('task checks filter both preview and launch, and bind the pass to reviewed 
     )
     return { task: task.id, review: preview.review, fingerprint: preview.actions[0].fingerprint }
   }
+  // An ignored package.json can change behind a versioned check without changing HEAD.
+  const npm = { purpose: 'check', command: 'npm run verify && npm test' }
+  const manifest = (file, value) => writeFileSync(join(cwd, file), JSON.stringify(value))
+  manifest('relay.json', { version: 1, actions: { smoke: npm } })
+  const scripts = {
+    preverify: 'printf pre',
+    verify: 'printf verify',
+    postverify: 'printf post',
+    test: 'printf test',
+  }
+  for (const name of Object.keys(scripts)) {
+    manifest('package.json', { scripts })
+    const { review, actions } = await service.preview(project, { task: task.id })
+    const [{ launch, fingerprint, steps }] = actions
+    assert.equal(launch, npm.command)
+    assert.deepEqual(
+      steps,
+      Object.entries(scripts).map(([name, command]) => ({ name, command })),
+    )
+    manifest('package.json', { scripts: { ...scripts, [name]: 'printf revised > receipt' } })
+    await assert.rejects(service.start(project, { task: task.id, review, fingerprint }), /changed/)
+  }
+  assert.ok(!existsSync(receipt) && !task.checkRuns)
+  rmSync(join(cwd, 'package.json'))
+  configure('Quick pass')
+
   const old = await review()
   const all = await actionCatalog(cwd)
   const cleanup = all.actions.find((a) => a.name === 'cleanup')

@@ -1,4 +1,4 @@
-import { ActionOptions, ActionPurpose } from '../ProjectActions'
+import { ActionCommands, ActionOptions, ActionPurpose } from '../ProjectActions'
 import { useId, useRef, useState } from 'react'
 import { FileCheck2, LoaderCircle, Play, Square, TriangleAlert } from 'lucide-react'
 import type { Action, Project, Task } from '../types'
@@ -35,26 +35,6 @@ function validate(data: CheckPreview, worker: string, cwd?: string) {
   )
     throw new Error('The check preview is incomplete or ambiguous. Review checks again.')
   return data
-}
-
-function Commands({ action }: { action: CheckAction }) {
-  const { name, source, launch, steps } = action
-  const direct = steps.length === 1 && steps[0].name === name && steps[0].command === launch
-  return (
-    <div className="tc-commands">
-      <div>
-        <span>Launch · {source}</span>
-        <code>{launch}</code>
-      </div>
-      {!direct &&
-        steps.map((step, index) => (
-          <div key={index}>
-            <span>{step.name}</span>
-            <code>{step.command}</code>
-          </div>
-        ))}
-    </div>
-  )
 }
 
 function Review({
@@ -114,7 +94,7 @@ function Review({
       {action && (
         <>
           <ActionPurpose action={action} />
-          <Commands action={action} />
+          <ActionCommands action={action} className="tc-commands" />
           <div id={warning} className="rd-inline rd-box rd-callout tc-risk">
             <TriangleAlert size={15} aria-hidden />
             <p>

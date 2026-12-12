@@ -1,4 +1,5 @@
 import { deliveryLabel } from '../messageDelivery'
+import { messageLinks, messageCaption, messageSearch } from '../messageExchange'
 import type { runSelection } from '../missions/runSelection'
 import { messageTaskIds } from '../missions/scope'
 import { taskMissionNames } from '../missions/taskMissionNames'
@@ -49,11 +50,13 @@ export function taskRows(projects: Project[], { query, filter, matchesAgent, sel
 export function messageRows(projects: Project[], { query, filter, matchesAgent, selectedRuns }: Filters) {
   const matches = matchQuery(query)
   const kind = ['All', 'Awaiting action'].includes(filter) ? undefined : filter.toLowerCase()
-  const rows: { p: Project; m: Message; mission?: string }[] = []
+  const rows: { p: Project; m: Message; mission?: string; caption: string; preview?: string }[] = []
+  const term = query.trim().toLowerCase()
   for (const p of projects) {
     const selected = selectedRuns?.get(p.id)
     if (selectedRuns && !selected) continue
     const names = taskMissionNames(p)
+    const lookup = messageLinks(p)
     const sources = names.size ? messageTaskIds(p.messages) : undefined
     for (const m of p.messages) {
       if (selected && !selected.messages.has(m.id)) continue
@@ -61,21 +64,17 @@ export function messageRows(projects: Project[], { query, filter, matchesAgent, 
       if (kind !== undefined && m.kind + 's' !== kind) continue
       if (filter === 'Awaiting action' && (m.state === 'acted' || m.dismissed)) continue
       const mission = names.get(sources?.get(m.id) ?? '')
+      const links = lookup(m)
+      if (!links) continue
+      const caption = messageCaption(m, links)
+      const match = term ? messageSearch(m, links, [term]) : undefined
       if (
-        query &&
-        !matches(
-          label(p, m.from),
-          label(p, m.to),
-          m.text,
-          m.files,
-          m.remaining,
-          m.result,
-          mission,
-          deliveryLabel(m),
-        )
+        match &&
+        !match.preview &&
+        !matches(label(p, m.from), label(p, m.to), ...match.source, mission, deliveryLabel(m), caption)
       )
         continue
-      rows.push({ p, m, mission })
+      rows.push({ p, m, mission, caption, preview: match?.preview })
     }
   }
   return rows.sort((a, b) => b.m.at - a.m.at)

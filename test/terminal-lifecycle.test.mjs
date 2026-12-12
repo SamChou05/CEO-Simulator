@@ -205,6 +205,58 @@ async function terminalPage(t) {
   return { page, sent, errors, openTab }
 }
 
+test('Terminal shows the launch, declared hooks and checkout on a phone before Run', async (t) => {
+  const context = await terminalPage(t)
+  if (!context) return
+  const { page, sent } = context
+  await page.setViewportSize({ width: 320, height: 568 })
+  const name = 'a'.repeat(80)
+  const launch = "  printf '%s' '" + 'x'.repeat(7000) + "'\n\tprintf ok  "
+  const action = {
+    name,
+    source: 'relay.json',
+    purpose: 'check',
+    launch,
+    steps: [{ name, command: launch }],
+    fingerprint: 'one',
+  }
+  const npm = {
+    name: 'test',
+    source: 'package.json',
+    launch: 'npm run test',
+    fingerprint: 'two',
+    steps: ['pretest', 'test', 'posttest'].map((name) => ({ name, command: 'printf ' + name })),
+  }
+  await page.evaluate(
+    (actions) =>
+      window.socket.emit({
+        type: 'catalog',
+        branch: 'checkout/release',
+        cwd: '/isolated',
+        warnings: [],
+        actions,
+      }),
+    [action, npm],
+  )
+  const pick = page.getByLabel('Project action')
+  const panel = page.locator('.term-review')
+  await pick.selectOption('one')
+  await panel.waitFor()
+  assert.match(await panel.innerText(), /checkout\/release/)
+  assert.deepEqual(await panel.locator('code').allTextContents(), [launch])
+  await panel.getByRole('button', { name: 'Run ' + name }).scrollIntoViewIfNeeded()
+  assert.ok(await panel.evaluate((el) => el.clientWidth >= el.scrollWidth - 1 && el.scrollTop > 0))
+  await pick.selectOption('two')
+  await panel.getByText('npm run test', { exact: true }).waitFor()
+  assert.equal(await panel.evaluate((el) => el.scrollTop), 0)
+  assert.deepEqual(await panel.locator('code').allTextContents(), [
+    npm.launch,
+    ...npm.steps.map((s) => s.command),
+  ])
+  await panel.getByRole('button', { name: 'Cancel' }).click()
+  assert.deepEqual(await sent('start'), [])
+})
+
 test('terminal panel keeps selection and input scoped across reconnects and worker changes', async (t) => {
   const context = await terminalPage(t)
   if (!context) return

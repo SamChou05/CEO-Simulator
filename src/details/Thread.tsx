@@ -920,6 +920,15 @@ export function Thread({ w }: { w: Worker }) {
           >
             <textarea
               ref={composer}
+              autoFocus={
+                panel.focusComposer &&
+                foreground !== false &&
+                !running &&
+                !current &&
+                !queued.length &&
+                !issue &&
+                !chat.length
+              }
               aria-label={'Message ' + w.name}
               rows={2}
               placeholder={

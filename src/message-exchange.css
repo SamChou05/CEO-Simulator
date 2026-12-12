@@ -1,0 +1,14 @@
+.record .grow > .message-match,
+.quick-text .message-match {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-height: 1.4;
+}
+@media (max-width: 560px) {
+  .record .grow:has(> .message-match) {
+    min-width: calc(100% - 56px);
+  }
+}

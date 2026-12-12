@@ -114,7 +114,13 @@ export function useModalFocus(layer: Layer, panel?: Panel) {
         !scope.contains(document.activeElement) &&
         !(layer === 'dock' && preferred === document.activeElement)
       ) {
-        remembered.current.get(scope)?.focus({ preventScroll: true })
+        const trigger = remembered.current.get(scope)
+        // The empty-office action disappears when the first desk replaces it.
+        const desk =
+          !layer && trigger?.closest('.empty-office') && !trigger.isConnected
+            ? scope.querySelector<HTMLElement>('.office .select-agent')
+            : null
+        ;(desk || trigger)?.focus({ preventScroll: true })
         if (!scope.contains(document.activeElement)) {
           const initial = scope.querySelector<HTMLElement>('.tl-heading select, .quick-input input')
           const fallback = initial || (layer ? scope : tabbable(scope)[0])

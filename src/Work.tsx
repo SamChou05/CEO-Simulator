@@ -31,13 +31,14 @@ import {
 import { Avatar } from './Avatar'
 import { Pill } from './Office'
 import { deliveryLabel, deliveryState } from './messageDelivery'
+import './message-exchange.css'
 import { useUnreadReplies } from './office/unread'
 import { EventRow, Face } from './EventRow'
 import { Overview } from './overview/Overview'
 import { proposalSearch } from './proposalSearch'
 import { matchWorkerGoal, WorkerGoalMatch } from './WorkerGoalMatch'
 import { blocksWorker, currentTask, label, elapsed, status, statuses, live, priorityIssue } from './model'
-import type { Panel, Project, Issue, Message, Log, Worker } from './types'
+import type { Panel, Project, Issue, Log, Worker } from './types'
 import './office/thread-list.css'
 export type Page = 'office' | 'inbox' | 'messages' | 'tasks' | 'overview' | 'activity' | 'list'
 export const titles = {
@@ -218,7 +219,14 @@ const receiptIcons = {
   received: CheckCheck,
   acted: CheckCheck,
 }
-function MessageItem({ p, m, go, mission }: { p: Project; m: Message; go: Go; mission?: string }) {
+function MessageItem({
+  p,
+  m,
+  go,
+  mission,
+  caption,
+  preview,
+}: ReturnType<typeof messageRows>[number] & { go: Go }) {
   const state = deliveryState(m)
   const Icon = receiptIcons[state]
   return (
@@ -230,11 +238,11 @@ function MessageItem({ p, m, go, mission }: { p: Project; m: Message; go: Go; mi
           <ArrowRight size={14} />
           {label(p, m.to)}
         </strong>
-        <small title={[p.name, mission, m.kind].filter(Boolean).join(' · ')}>
+        <small title={[p.name, mission, caption].filter(Boolean).join(' · ')}>
           {p.name} · {mission && mission + ' · '}
-          {m.kind}
+          {caption}
         </small>
-        <span>{m.text}</span>
+        <span className={preview ? 'message-match' : undefined}>{preview || m.text}</span>
       </div>
       <div
         className={'receipt ' + state}

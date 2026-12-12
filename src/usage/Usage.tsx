@@ -1,11 +1,13 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ChartNoAxesColumn, X } from 'lucide-react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { ArrowDown, ArrowUp, ArrowUpDown, ChartNoAxesColumn, ChevronRight, X } from 'lucide-react'
 import { Avatar } from '../Avatar'
+import type { MissionProject } from '../missions/plan'
 import type { DetailProps, Project } from '../types'
 import { LimitForm, type Limits } from './Limits'
 import BudgetProgress, { BudgetSource } from './BudgetProgress'
 import Waits from './Waits'
 import { MissionBudgets } from './MissionBudgets'
+import { projectRuns, TurnSources } from './TurnSources'
 import { budgetProgress } from './progress.mjs'
 import Quota from './Quota'
 import './usage.css'
@@ -49,6 +51,11 @@ export type ProgressRow = {
 }
 type TableProps = Pick<DetailProps, 'p' | 'open'> & { usage: UsageSnapshot }
 const number = (n: number) => n.toLocaleString()
+function tokenCount(tokens: number | undefined, turns: number, demo?: boolean) {
+  if (demo) return '—'
+  if (tokens != null) return number(tokens)
+  return turns ? 'Unknown' : '—'
+}
 const count = (n: number, limit: number) => (
   <>
     {number(n)}
@@ -67,6 +74,32 @@ function duration(ms: number) {
 
 function Agents({ p, open, usage }: TableProps) {
   const [now, setNow] = useState(Date.now)
+  type Column = 'turns' | 'tokens'
+  const [sort, setSort] = useState<{ by: Column; ascending: boolean }>({ by: 'turns', ascending: false })
+  const workers = useMemo(() => new Map(p.workers.map((w) => [w.id, w])), [p.workers])
+  const ranked = useMemo(
+    () =>
+      [...usage.workers].sort((a, b) => {
+        const x = a[sort.by],
+          y = b[sort.by]
+        // Unknown counts always follow reported counts, including a reported zero.
+        if (x == null || y == null) return Number(x == null) - Number(y == null)
+        return sort.ascending ? x - y : y - x
+      }),
+    [usage.workers, sort],
+  )
+  function heading(by: Column, label: string) {
+    const selected = sort.by === by
+    const Icon = !selected ? ArrowUpDown : sort.ascending ? ArrowUp : ArrowDown
+    return (
+      <th aria-sort={selected ? (sort.ascending ? 'ascending' : 'descending') : undefined}>
+        <button type="button" onClick={() => setSort({ by, ascending: selected && !sort.ascending })}>
+          {label}
+          <Icon aria-hidden size={12} />
+        </button>
+      </th>
+    )
+  }
   const running = usage.workers.some((w) => w.startedAt != null)
   useEffect(() => {
     if (!running) return
@@ -76,18 +109,18 @@ function Agents({ p, open, usage }: TableProps) {
   if (!usage.workers.length) return <p>Add an agent and start a task to track usage here.</p>
   return (
     <>
-      <table aria-label="Usage by agent">
+      <table className="usage-agents" aria-label="Usage by agent">
         <thead>
           <tr>
             <th>Agent</th>
-            <th>Turns</th>
+            {heading('turns', 'Turns')}
             <th>Elapsed</th>
-            <th>Tokens</th>
+            {p.demo ? <th>Tokens</th> : heading('tokens', 'Tokens')}
           </tr>
         </thead>
         <tbody>
-          {usage.workers.map(({ worker, active, turns, elapsedMs, startedAt, tokens, partial }) => {
-            const w = p.workers.find((w) => w.id === worker)
+          {ranked.map(({ worker, active, turns, elapsedMs, startedAt, tokens, partial }) => {
+            const w = workers.get(worker)
             const elapsed = elapsedMs + (startedAt == null ? 0 : Math.max(0, now - startedAt))
             return (
               <tr key={worker}>
@@ -109,7 +142,7 @@ function Agents({ p, open, usage }: TableProps) {
                 <td>{number(turns)}</td>
                 <td>{!p.demo && (turns || elapsed) ? duration(elapsed) : '—'}</td>
                 <td>
-                  {p.demo || tokens == null ? '—' : number(tokens)}
+                  {tokenCount(tokens, turns, p.demo)}
                   {!p.demo && partial && tokens != null && <small>Partial</small>}
                 </td>
               </tr>
@@ -119,8 +152,8 @@ function Agents({ p, open, usage }: TableProps) {
       </table>
       {!p.demo && (
         <p>
-          Elapsed time covers observed turns in Relay. Tokens include only usage reported by Codex. A dash
-          means no data.
+          Elapsed time covers observed turns in Relay. Tokens reflect Codex reports by agent. Partial counts
+          may be low. Unknown means no reliable count.
         </p>
       )}
     </>
@@ -158,17 +191,25 @@ function Budgets({ rows, open, usage }: Omit<TableProps, 'p'> & { rows: Progress
   )
 }
 
+const views = ['Agents', 'Turn sources', 'Task budgets'] as const
+
 export default function Usage({ p, act, open, close, snapshot, panel }: DetailProps) {
-  const [budgets, setBudgets] = useState(false)
-  const usage = (p as Project & { usage?: UsageSnapshot }).usage
+  const [view, setView] = useState<(typeof views)[number]>('Agents')
+  const budgets = view === 'Task budgets'
+  const { missions, usage: ledger } = p as MissionProject & { usage?: UsageSnapshot }
+  const runs = useMemo(() => projectRuns(missions), [missions])
+  const usage = ledger && {
+    ...ledger,
+    missions: ledger.missions?.map((m) => ({ ...m, goal: runs.byId.get(m.id)?.name ?? m.goal })),
+  }
   const rows = usage ? budgetProgress(p, usage) : []
   const target = panel.id?.startsWith('budget:') ? panel.id.slice('budget:'.length) : undefined
-  const budgetButton = useRef<HTMLButtonElement>(null)
+  const viewButton = useRef<HTMLButtonElement>(null)
   useLayoutEffect(() => {
-    if (!budgets) return
-    budgetButton.current?.focus({ preventScroll: true })
-    budgetButton.current?.scrollIntoView({ block: 'start' })
-  }, [budgets])
+    if (view === 'Agents') return
+    viewButton.current?.focus({ preventScroll: true })
+    viewButton.current?.scrollIntoView({ block: 'start' })
+  }, [view])
   const workers = usage?.workers ?? []
   const active = workers.filter((w) => w.active).length
   const turns = workers.reduce((sum, w) => sum + w.turns, 0)
@@ -205,12 +246,20 @@ export default function Usage({ p, act, open, close, snapshot, panel }: DetailPr
                 <dd>{count(active, usage.limits.concurrent)}</dd>
               </div>
               <div>
-                <dt>Turns started</dt>
+                <dt>
+                  {turns && view !== 'Turn sources' ? (
+                    <button type="button" title="Show turn sources" onClick={() => setView('Turn sources')}>
+                      Turns started <ChevronRight size={13} aria-hidden />
+                    </button>
+                  ) : (
+                    'Turns started'
+                  )}
+                </dt>
                 <dd>{number(turns)}</dd>
               </div>
               <div>
                 <dt>Tokens{tokens != null && partial && ' · Partial'}</dt>
-                <dd>{tokens == null ? '—' : number(tokens)}</dd>
+                <dd>{tokenCount(tokens, turns, p.demo)}</dd>
               </div>
             </dl>
             {p.demo ? (
@@ -228,34 +277,31 @@ export default function Usage({ p, act, open, close, snapshot, panel }: DetailPr
                 rows={rows.filter((row) => row.highlight)}
                 limits={usage.limits}
                 open={open}
-                showAll={() => setBudgets(true)}
+                showAll={() => setView('Task budgets')}
               />
             )}
             {!p.demo && <Quota key={`${p.id}:${snapshot?.online}:${snapshot?.signedIn}`} act={act} />}
             <div className="usage-switch">
               <div className="seg" role="group" aria-label="Show usage by">
-                <button
-                  type="button"
-                  className={budgets ? '' : 'chosen'}
-                  aria-pressed={!budgets}
-                  onClick={() => setBudgets(false)}
-                >
-                  Agents
-                </button>
-                <button
-                  type="button"
-                  ref={budgetButton}
-                  className={budgets ? 'chosen' : ''}
-                  aria-pressed={budgets}
-                  onClick={() => setBudgets(true)}
-                >
-                  Task budgets
-                </button>
+                {views.map((label) => (
+                  <button
+                    key={label}
+                    type="button"
+                    ref={view === label ? viewButton : undefined}
+                    className={view === label ? 'chosen' : ''}
+                    aria-pressed={view === label}
+                    onClick={() => setView(label)}
+                  >
+                    {label}
+                  </button>
+                ))}
               </div>
               {usage.since != null && <small>Since {new Date(usage.since).toLocaleDateString()}</small>}
             </div>
             {budgets ? (
               <Budgets rows={rows} open={open} usage={usage} />
+            ) : view === 'Turn sources' ? (
+              <TurnSources runs={runs} roots={usage.roots} turns={turns} open={open} />
             ) : (
               <Agents p={p} open={open} usage={usage} />
             )}

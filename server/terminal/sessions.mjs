@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { isAbsolute } from 'node:path'
+import { lstatSync } from 'node:fs'
+import { isAbsolute, join } from 'node:path'
 import { createRequire } from 'node:module'
 import { dispatchBranches } from '../git.mjs'
 import { actionCatalog } from './actions.mjs'
@@ -14,6 +15,16 @@ export function scopeFor(projects, project, worker) {
   const w = worker && p.workers.find((w) => w.id === worker && !w.archived)
   if (worker && !w) throw new Error('Choose an active agent.')
   return { project: p.id, root: p.cwd, cwd: w?.cwd || p.cwd }
+}
+
+// A path and branch can be reused by another checkout between review and launch.
+function checkoutIdentity(cwd) {
+  return [cwd, join(cwd, '.git')]
+    .map((path) => {
+      const { dev, ino, birthtimeNs } = lstatSync(path, { bigint: true })
+      return [dev, ino, birthtimeNs].join(':')
+    })
+    .join('/')
 }
 
 function dimensions({ cols, rows }) {
@@ -141,7 +152,7 @@ export class Terminals {
     const changed = () => {
       for (const peer of this.connections) if (peer.sameProject({ scope })) peer.list()
     }
-    let reviewedBranch,
+    let review,
       selected = null,
       disposed = false
     const detach = () => {
@@ -172,10 +183,12 @@ export class Terminals {
         )
     }
     const refresh = async () => {
+      review = undefined
       const branch = validate()
+      const identity = checkoutIdentity(scope.cwd)
       const catalog = await actionCatalog(scope.cwd)
       if (disposed) return
-      reviewedBranch = branch
+      review = { branch, identity, offered: new Set(catalog.actions.map((a) => a.fingerprint)) }
       send({ type: 'catalog', cwd: scope.cwd, branch, ...catalog })
       list()
     }
@@ -192,11 +205,19 @@ export class Terminals {
           const branch = validate()
           if (message.fingerprint !== undefined) {
             checkAvailable()
+            const approved = review
+            if (!approved?.offered.has(message.fingerprint))
+              throw new Error('This action changed. Refresh and review the new command.')
             const { actions } = await actionCatalog(scope.cwd)
             action = actions.find((a) => a.fingerprint === message.fingerprint)
             if (!action) throw new Error('This action changed. Refresh and review the new command.')
-            if (branch !== reviewedBranch || validate() !== branch)
-              throw new Error('The checkout branch changed. Refresh and review the action again.')
+            if (
+              approved !== review ||
+              branch !== approved.branch ||
+              validate() !== branch ||
+              checkoutIdentity(scope.cwd) !== approved.identity
+            )
+              throw new Error('The checkout or branch changed. Refresh and review the action again.')
           }
           if (disposed || this.closed) return
           const sessions = local()
