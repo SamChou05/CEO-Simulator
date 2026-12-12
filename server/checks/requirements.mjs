@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto'
 
-const validStream = (s) => Number.isSafeInteger(s?.bytes) && s.bytes >= 0 && /^[a-f0-9]{64}$/.test(s.digest)
+const validStream = (s) =>
+  Number.isSafeInteger(s?.bytes) &&
+  s.bytes >= 0 &&
+  typeof s.digest === 'string' &&
+  /^[a-f0-9]{64}$/.test(s.digest)
 export const latestCheck = (t) => (Array.isArray(t?.checkRuns) ? t.checkRuns.at(-1) : undefined)
 
 export function checkPending(t) {
@@ -27,7 +31,10 @@ export function passingCheck(p, t) {
   if (
     !worker ||
     worker.archived ||
-    !last?.id ||
+    typeof last?.id !== 'string' ||
+    !last.id.trim() ||
+    t.checkRuns.findIndex((row) => row?.id === last.id) !== t.checkRuns.length - 1 ||
+    last.reason !== undefined ||
     last.status !== 'passed' ||
     last.code !== 0 ||
     last.signal ||
@@ -36,6 +43,7 @@ export function passingCheck(p, t) {
     last.startedAt < 1 ||
     !Number.isSafeInteger(last.endedAt) ||
     last.endedAt < last.startedAt ||
+    !Number.isFinite(new Date(last.endedAt).getTime()) ||
     !last.source ||
     !last.name ||
     !validStream(last.stdout) ||

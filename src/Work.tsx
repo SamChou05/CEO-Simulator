@@ -12,6 +12,9 @@ import {
   UserRoundPlus,
   Check,
   CheckCheck,
+  CircleAlert,
+  CircleX,
+  Clock3,
   Activity,
   MessagesSquare,
   Bell,
@@ -19,6 +22,7 @@ import {
 } from 'lucide-react'
 import { Avatar } from './Avatar'
 import { Pill } from './Office'
+import { deliveryLabel, deliveryState } from './messageDelivery'
 import { EventRow, Face } from './EventRow'
 import { Overview } from './overview/Overview'
 import { blocksWorker, currentTask, label, elapsed, status, statuses, live, priorityIssue } from './model'
@@ -200,7 +204,17 @@ function TaskItem({ p, t, go }: { p: Project; t: Task; go: Go }) {
     </button>
   )
 }
+const receiptIcons = {
+  dismissed: CircleX,
+  failed: CircleAlert,
+  deferred: Clock3,
+  sent: Check,
+  received: CheckCheck,
+  acted: CheckCheck,
+}
 function MessageItem({ p, m, go }: { p: Project; m: Message; go: Go }) {
+  const state = deliveryState(m)
+  const Icon = receiptIcons[state]
   return (
     <button className="record" onClick={() => go({ kind: 'message', id: m.id }, p)}>
       <Face p={p} id={m.from} size={34} />
@@ -215,17 +229,16 @@ function MessageItem({ p, m, go }: { p: Project; m: Message; go: Go }) {
         </strong>
         <span>{m.text}</span>
       </div>
-      <div className={'receipt ' + m.state}>
-        {m.state === 'sent' ? <Check size={15} /> : <CheckCheck size={16} />}
-        {m.dismissed
-          ? 'Closed'
-          : m.failed
-            ? 'Review'
-            : m.state === 'acted'
-              ? 'Acted on'
-              : m.state === 'sent'
-                ? 'Sent'
-                : 'Received'}
+      <div
+        className={'receipt ' + state}
+        title={
+          state === 'deferred'
+            ? 'Saved for ' + label(p, m.to) + '’s next assignment. No turn starts automatically.'
+            : undefined
+        }
+      >
+        <Icon size={15} />
+        {deliveryLabel(m)}
       </div>
       <time>{elapsed(m.at)}</time>
     </button>
@@ -436,7 +449,15 @@ export function Work({
         .filter(
           ({ p, m }) =>
             matchesAgent(m.to, m.from) &&
-            matches(label(p, m.from), label(p, m.to), m.text, m.files, m.remaining, m.result) &&
+            matches(
+              label(p, m.from),
+              label(p, m.to),
+              m.text,
+              m.files,
+              m.remaining,
+              m.result,
+              deliveryLabel(m),
+            ) &&
             (filter === 'All' ||
               (filter === 'Awaiting action'
                 ? m.state !== 'acted' && !m.dismissed

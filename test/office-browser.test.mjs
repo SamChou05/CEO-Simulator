@@ -99,7 +99,7 @@ async function fixture(t) {
         const ui=useSettings()
         const go=(target,project=p)=>window.actions.push([project.id,target])
         if(view==='feed')return <Feed p={p} go={go} nav={()=>{}}/>
-        if(view==='list')return <Work p={p} projects={[p]} ui={ui} go={go} nav={()=>{}} page="list" history={{}}/>
+        if(view==='list'||view==='messages')return <Work key={view} p={p} projects={[p]} ui={ui} go={go} nav={()=>{}} page={view} history={{}}/>
         return <Office key={p.id} p={p} ui={ui} open={go}
           act={async (type,data)=>window.actions.push([type,data])} toggleFocus={()=>{}} focusMode={false}/>
       }
@@ -296,6 +296,92 @@ test(
     assert.equal(actions.length, 1)
     assert.equal(actions[0][0], 'move')
     assert.equal(actions[0][1].id, 'w0')
+    assert.deepEqual(errors, [])
+  },
+)
+
+test(
+  'saved messages and handoffs wait quietly for an assignment, then show normal receipts',
+  { timeout: 20000 },
+  async (t) => {
+    const app = await fixture(t)
+    if (!app) return
+    const { page, render, errors } = app
+    const p = project('Garden', 12)
+    Object.assign(p, { name: 'Garden', workers: p.workers.slice(0, 3), tasks: [], issues: [], messages: [] })
+    const saved = {
+      id: 'note',
+      from: 'w0',
+      to: 'w1',
+      text: 'Check schema',
+      at: Date.now(),
+      kind: 'message',
+      state: 'sent',
+      defer: true,
+    }
+    const handoff = { ...saved, id: 'patch', to: 'w2', kind: 'handoff', text: 'Review patch' }
+    const removed = { ...saved, id: 'scratch', from: 'w2', text: 'Old notes' }
+    const desks = () => page.locator('.desk canvas').evaluateAll((nodes) => nodes.map((el) => el.toDataURL()))
+    const traffic = page.locator('.office-traffic')
+    const button = (name) => page.getByRole('button', { name })
+    await render(p)
+    const rest = await desks()
+    for (const m of [saved, handoff, removed]) {
+      p.messages.unshift(m)
+      p.events.unshift({ id: 'queued-' + m.id, worker: m.from, kind: m.kind, ref: m.id })
+    }
+    await render(p)
+    assert.equal(await traffic.count(), 0)
+    assert.deepEqual(await desks(), rest)
+    await button(/Message · Next assignment · Check schema/).waitFor()
+    await button(/Handoff · Next assignment · Review patch/).click()
+    assert.deepEqual(await page.evaluate(() => window.actions.splice(0)), [
+      [p.id, { kind: 'message', id: handoff.id }],
+    ])
+
+    removed.dismissed = true
+    p.events.unshift({ id: 'dismiss', worker: removed.to, kind: 'message', ref: removed.id })
+    await render(p)
+    assert.equal(await traffic.count(), 0)
+    assert.equal(await button(/Old notes/).count(), 0)
+    assert.deepEqual(await desks(), rest)
+
+    saved.attempt = 'turn'
+    await render(p)
+    await button(/Message · Sent · Check schema/).waitFor()
+    assert.equal(await traffic.count(), 1)
+    await traffic.waitFor({ state: 'detached' })
+    saved.state = 'received'
+    p.events.unshift({ id: 'received', worker: saved.to, kind: 'message', ref: saved.id })
+    await render(p)
+    await button(/Message · Received · Check schema/).waitFor()
+    assert.equal(await traffic.count(), 0)
+    assert.equal((await desks())[0], rest[0])
+    saved.state = 'acted'
+    await render(p)
+    await button(/Message · Acted on · Check schema/).waitFor()
+    assert.equal(await traffic.count(), 0)
+
+    // Reservations, failures and already delivered notes retain the original defer flag.
+    p.messages.push(
+      { ...saved, id: 'reserved', text: 'Reserved', state: 'sent' },
+      { ...saved, id: 'read', text: 'Read', state: 'received' },
+      { ...saved, id: 'failed', text: 'Stopped', state: 'sent', attempt: undefined, failed: true },
+    )
+    await page.setViewportSize({ width: 390, height: 844 })
+    await render(p, 'messages')
+    const receipt = (text) =>
+      page.locator('.record').filter({ hasText: text }).locator('.receipt').innerText()
+    assert.equal(await receipt(handoff.text), 'Next assignment')
+    assert.equal(await receipt(removed.text), 'Dismissed')
+    assert.equal(await receipt(saved.text), 'Acted on')
+    assert.equal(await receipt('Reserved'), 'Sent')
+    assert.equal(await receipt('Read'), 'Received')
+    assert.equal(await receipt('Stopped'), 'Failed')
+    await page.getByRole('searchbox').fill('Next assignment')
+    assert.equal(await page.locator('.record').count(), 1)
+    await button(/Review patch/).click()
+    assert.deepEqual(await page.evaluate(() => window.actions), [[p.id, { kind: 'message', id: handoff.id }]])
     assert.deepEqual(errors, [])
   },
 )

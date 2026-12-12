@@ -113,6 +113,7 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus }: Props) {
     }
   })
   const pairs = connections(p, saved.hiddenLayers)
+  const deferred = new Map(p.messages.filter((m) => m.defer).map((m) => [m.id, m]))
   const paths = routeLayout(pairs, coords, w, h, stage)
   function down(e: PointerEvent, id: string) {
     if (e.button !== 0) return
@@ -206,11 +207,14 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus }: Props) {
                 .join(' · ')
             const waiting = waitHint(p, t)
             const reason = waiting?.text
-            const event = p.events.find(
-              (e) =>
-                e.worker === worker.id &&
-                ['command', 'file', 'reply', 'message', 'handoff', 'question'].includes(e.kind),
-            )
+            const event = p.events.find((e) => {
+              if (e.worker !== worker.id) return false
+              if (['command', 'file', 'reply'].includes(e.kind)) return true
+              if (!['message', 'handoff', 'question'].includes(e.kind)) return false
+              // Saving or dismissing context doesn't start either worker.
+              const note = e.ref && deferred.get(e.ref)
+              return !note || (note.to === worker.id && !note.dismissed && note.state !== 'sent')
+            })
             return (
               <div
                 key={worker.id}

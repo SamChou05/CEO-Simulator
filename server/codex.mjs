@@ -30,6 +30,11 @@ export const tools = [
       files: 'Relevant file paths',
       remaining: 'What remains to be done',
       replyTo: 'Question ID when answering',
+      defer: {
+        type: 'boolean',
+        description:
+          'Send a routine message or handoff with the next assignment without interrupting the recipient or starting work. Never defer a question or a reply.',
+      },
     },
     ['to', 'kind', 'text'],
   ),
@@ -89,7 +94,7 @@ export const input = (text) => [{ type: 'text', text, text_elements: [] }]
 
 // Codex truncates the middle of individual context entries above 4 KB.
 // Separate entries preserve task criteria and prerequisite results.
-export function contextEntries(text) {
+export function contextEntries(text, kind = 'application') {
   const chunks = ['']
   let bytes = 0
   for (const char of text) {
@@ -103,8 +108,12 @@ export function contextEntries(text) {
   }
   return Object.fromEntries(
     chunks.map((value, i) => [
-      i ? 'relay' + String(i).padStart(5, '0') : 'relay',
-      { kind: 'application', value },
+      kind === 'untrusted'
+        ? 'relayDeferred' + String(i).padStart(3, '0')
+        : i
+          ? 'relay' + String(i).padStart(5, '0')
+          : 'relay',
+      { kind, value },
     ]),
   )
 }

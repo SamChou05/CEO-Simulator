@@ -1,6 +1,16 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { ArrowRightLeft, ChevronRight, GitFork, Hourglass, MessageSquare, Network, X } from 'lucide-react'
+import {
+  ArrowRightLeft,
+  ChevronRight,
+  Clock3,
+  GitFork,
+  Hourglass,
+  MessageSquare,
+  Network,
+  X,
+} from 'lucide-react'
 import type { Panel, Project } from '../types'
+import { pendingAssignment } from '../messageDelivery'
 import type { Pair } from './connections'
 import type { routeLayout } from './layout'
 
@@ -17,7 +27,9 @@ function useTraffic(p: Project, motion: boolean) {
   const [traffic, setTraffic] = useState(new Set<string>())
   useLayoutEffect(() => {
     const keys = new Set([
-      ...p.messages.map((m) => 'message:' + m.id),
+      ...p.messages
+        .filter((m) => !m.dismissed && !m.failed && !pendingAssignment(m))
+        .map((m) => 'message:' + m.id),
       ...p.tasks.map((t) => 'delegation:' + t.id),
     ])
     const previous = seen.current
@@ -52,7 +64,7 @@ export function Routes({ paths, p, motion, dark, focus, open, choose }: RoutePro
           const { route, badge, links } = pair
           const [first] = links
           const { kind } = first
-          const moving = motion && links.find((l) => traffic.has(l.key))
+          const moving = motion && links.find((l) => !l.pending && traffic.has(l.key))
           const stem = badge && (route.vertical ? badge.x !== route.x : badge.y !== route.y)
           return (
             <g key={pair.key} opacity={faded(pair) ? 0.25 : 1}>
@@ -93,10 +105,14 @@ export function Routes({ paths, p, motion, dark, focus, open, choose }: RoutePro
         const { links, badge } = pair
         if (!badge) return null
         const [first] = links
-        const Icon = icons[first.kind]
+        const pending = links.filter((l) => l.pending).length
+        const Icon = pending === links.length ? Clock3 : icons[first.kind]
         const many = links.length > 1
         const title = many
-          ? links.length + ' connections · ' + first.heading
+          ? links.length +
+            ' connections · ' +
+            first.heading +
+            (pending ? ' · ' + pending + ' for next assignment' : '')
           : first.heading + ' · ' + first.state + ' · ' + first.detail
         return (
           <button
@@ -154,7 +170,7 @@ export function ConnectionPicker({ pairs, close, open }: { pairs: Pair[]; close:
         <div className="office-links-list">
           {!links.length && <p>No visible connections.</p>}
           {links.map((l) => {
-            const Icon = icons[l.kind]
+            const Icon = l.pending ? Clock3 : icons[l.kind]
             return (
               <button
                 key={l.key}

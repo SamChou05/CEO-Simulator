@@ -4,13 +4,15 @@ const limit = 6
 const windowMs = 60_000
 
 // post() binds replyTo only after matching the outstanding question and the
-// two endpoints. Neither an answer nor a developer intervention spends quota.
+// two endpoints. Answers, developer interventions and findings that never
+// steer an active turn are outside both the limit and exchange dismissals.
 const pending = (m) =>
   m?.from &&
   m.to &&
   m.from !== m.to &&
   !m.createdByUser &&
   !m.replyTo &&
+  !m.defer &&
   m.state === 'sent' &&
   !m.dismissed &&
   !m.failed &&

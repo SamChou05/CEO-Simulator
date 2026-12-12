@@ -1,4 +1,5 @@
 import { label, live, statuses } from '../model'
+import { deliveryLabel, pendingAssignment } from '../messageDelivery'
 import type { Panel, Project, Task } from '../types'
 
 export const kinds = ['message', 'handoff', 'dependency', 'delegation'] as const
@@ -11,11 +12,10 @@ export type Link = {
   heading: string
   detail: string
   state: string
+  pending?: boolean
   target: Panel
 }
 export type Pair = { key: string; links: Link[] }
-
-const delivery = { sent: 'Sent', received: 'Received', acted: 'Acted on' }
 
 export function waitHint(p: Project, t?: Task) {
   if (!t || t.status !== 'waiting') return
@@ -83,10 +83,11 @@ export function connections(p: Project, hidden: string[] = []) {
       key: 'message:' + m.id,
       heading: agents.get(m.from) + ' → ' + agents.get(m.to),
       detail: m.text,
+      pending: pendingAssignment(m),
       state:
         (m.kind === 'handoff' ? 'Handoff' : m.kind === 'question' ? 'Question' : 'Message') +
         ' · ' +
-        (m.failed ? 'Failed' : delivery[m.state]),
+        deliveryLabel(m),
       target: { kind: 'message', id: m.id },
     })
   }
