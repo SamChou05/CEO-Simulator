@@ -1,0 +1,84 @@
+.gh-inline {
+  scroll-margin-top: var(--gh-pad);
+}
+.gh-inline h3,
+.gh-inline-file,
+.gh-inline-meta,
+.gh-inline-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 9px;
+}
+.gh-inline h3 span,
+.gh-inline-file span,
+.gh-inline-actions,
+.gh-inline-meta {
+  font-size: 12px;
+  font-weight: 450;
+  color: var(--secondary);
+}
+.gh-inline h3 span {
+  margin-left: auto;
+}
+.gh-inline .gh-partial,
+.gh-inline-hint {
+  font-size: 12px;
+  margin: 0 0 10px;
+}
+.gh-inline article {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px 22px;
+  padding-block: 14px;
+  border-top: 1px solid var(--line);
+}
+.gh-inline-file code {
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: pre-wrap;
+}
+.gh-inline-meta {
+  margin: 4px 0 7px;
+}
+.gh-inline-resolved {
+  color: var(--gh-green);
+}
+.gh-inline-meta span {
+  color: var(--gh-amber);
+}
+.gh-inline-comment {
+  border-left: 2px solid var(--line);
+  padding-left: 10px;
+  margin-top: 7px;
+  font-size: 12.5px;
+}
+.gh-inline-comment strong {
+  color: var(--text);
+}
+.gh-inline-comment p {
+  margin: 1px 0 0;
+}
+.gh-inline-actions {
+  align-self: start;
+  justify-content: space-between;
+  flex-direction: column;
+  gap: 10px;
+}
+@container github (max-width: 580px) {
+  .gh-inline article {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .gh-inline-actions {
+    flex-direction: row;
+  }
+  .gh-inline-actions .btn {
+    padding-inline: 9px;
+  }
+}
+
+@media (hover: none) {
+  .gh-inline-actions :is(a, .btn) {
+    min-height: 40px;
+  }
+}

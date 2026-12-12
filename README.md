@@ -110,6 +110,8 @@ The host stores timing, a template ID and a fingerprint. Template text and revie
 
 ### Planning and following up
 
+In a pull request, open **Inline reviews** to see file locations, discussion excerpts and resolved or outdated labels. Relay reads up to eight threads and the first two comments in each. Follow the GitHub link for the full discussion. Choose **Review follow-up**, check the recipient and any related work, then choose **Refresh & draft**. Relay rechecks the PR and opens an editable task with the selected feedback as a reference. You write the instructions and decide whether to assign it.
+
 - In **Missions → Plan → JSON**, inspect a workflow, preview an import and choose the agents. Apply it to a draft and launch when ready. Team templates also support JSON import and export. Check exported text for project details or secrets. Shared templates include your typed fields and can contain names.
 - Mission previews estimate contention from the latest snapshot and declared file scopes. “Independent” means the stage has no prerequisites. In **Preview → What if?**, try a concurrency limit to estimate which stages can take a first turn. Enter zero to try unlimited slots. This leaves project settings and the queue unchanged. The scheduler checks actual conditions at dispatch.
 - Choose **Add excerpt** to collect up to six ranges from one checkout. **Review excerpts** shows the combined text and file scope before you create the task. File searches stop at 750 files, 8 MiB read or 100 matching lines. The preview indicates incomplete results. Review the exact source text before submitting an assignment. Source-based drafts stay in memory when you go back to their tool. Closing the parent tool discards those edits.
