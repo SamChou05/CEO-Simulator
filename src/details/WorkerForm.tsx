@@ -19,10 +19,11 @@ import {
 } from 'lucide-react'
 import { Avatar } from '../Avatar'
 import { by as byId } from '../model'
-import type { Worker } from '../types'
+import type { Panel, Worker } from '../types'
 import { usePanel } from './context'
 import { submit, value, Head, Footer, Missing } from './Panel'
 import { RolePicker, roleSettings, type RoleDraft } from './RolePicker'
+import { ReplyBoundary, sameReply, useReplyFork } from './ReplyFork'
 
 type Draft = RoleDraft & {
   fromPreset?: boolean
@@ -41,7 +42,7 @@ function AgentSettings({
   draft,
   change,
 }: {
-  source?: Worker
+  source?: Pick<Worker, 'cwd' | 'branch'>
   allowCheckout: boolean
   draft: Draft
   change: (patch: Partial<Draft>) => void
@@ -80,7 +81,8 @@ function AgentSettings({
         <div className="rd-stack rd-tight">
           <span className="rd-name rd-inline">
             <GitBranch size={14} />
-            {source?.cwd ? 'Isolated worktree' : 'Shared checkout'} · {source?.branch || p.branch}
+            {source?.cwd && source.cwd !== p.cwd ? 'Isolated worktree' : 'Shared checkout'} ·{' '}
+            {source?.branch || p.branch}
           </span>
           <span className="rd-muted">{source?.cwd || p.cwd}</span>
         </div>
@@ -162,11 +164,18 @@ function AgentSettings({
 
 type ImportThread = { id: string; name: string; preview: string }
 
+// If a response is lost, Back and reselect must retain the submitted fields
+// (including the automatically chosen skin) and key for that exact source.
+type ForkRetry = { selection: NonNullable<Panel['replyFork']>; draft: Draft; attempts: Map<string, string> }
+const retries = new WeakMap<Panel, ForkRetry>()
+
 export function WorkerForm() {
-  const { p, panel, run, open, close, busy, snapshot, foreground } = usePanel()
+  const { p, panel, parentPanel, run, open, close, busy, snapshot, foreground } = usePanel()
   const w = byId(p, panel.id),
     fork = byId(p, panel.worker)
-  const intent = useIntentKey()
+  const reply = useReplyFork(fork)
+  const { selection } = reply
+  const forking = !!panel.worker
   const keyboardSubmit = useRef(false)
   const delegationHint = useId()
   const [importing, setImporting] = useState(false)
@@ -191,9 +200,17 @@ export function WorkerForm() {
     receiveDelegation: savedDelegation,
     expectedReceiveDelegation: savedDelegation,
   }
+  const [retry] = useState(() => {
+    if (!selection || !parentPanel) return
+    const previous = retries.get(parentPanel)
+    return previous && sameReply(selection, previous.selection)
+      ? previous
+      : { selection, draft: initial, attempts: new Map<string, string>() }
+  })
+  const intent = useIntentKey(retry?.attempts)
   // Imports and new agents have separate drafts. Switching tabs must never
   // carry a preset onto an existing Codex thread or erase unsaved edits.
-  const [createDraft, setCreateDraft] = useState(initial)
+  const [createDraft, setCreateDraft] = useState(retry?.draft ?? initial)
   const [importDraft, setImportDraft] = useState(initial)
   const draft = importing ? importDraft : createDraft
   const { name: workerName, skin, lead, expectedLeadId, receiveDelegation, expectedReceiveDelegation } = draft
@@ -207,6 +224,7 @@ export function WorkerForm() {
   const unavailable = creating && !!settings.warning && !!(draft.fromPreset || draft.model || draft.effort)
   const changingLead = lead || !!w?.lead
   const leadChanged = changingLead && (currentLead?.id ?? null) !== expectedLeadId
+  const blocked = leadChanged || delegationChanged || unavailable || (!!selection && !reply.point)
   const currentCount = p.workers.filter((x) => !x.archived).length + (w ? 0 : 1)
   const extra = Math.max((p.workerLimit || 0) - currentCount, 0)
 
@@ -234,7 +252,7 @@ export function WorkerForm() {
     run('listThreads', {}, (items) => setListing({ cwd, items }))
   }
   function save(fields: FormData) {
-    if (leadChanged || delegationChanged || unavailable) return
+    if (blocked) return
     if (importing && (!canImport || fields.get('importId') !== selected.id)) return
     const data = {
       name: workerName.trim(),
@@ -253,10 +271,17 @@ export function WorkerForm() {
         open({ kind: 'thread', id: w.id }),
       )
     else {
-      const payload = { ...data, fork: fork?.id, importId: importing ? selected?.id : undefined }
+      const payload = {
+        ...data,
+        fork: fork?.id,
+        ...(reply.point && { forkPoint: reply.point }),
+        importId: importing ? selected?.id : undefined,
+      }
+      if (retry && parentPanel) retries.set(parentPanel, { ...retry, draft })
       const focusComposer = creating && keyboardSubmit.current
       run('worker', { ...payload, key: intent.keyFor(payload) }, (id) => {
         intent.clear()
+        if (retry && parentPanel) retries.delete(parentPanel)
         if (panel.onWorkerCreated) {
           panel.onWorkerCreated(id)
           close()
@@ -279,7 +304,8 @@ export function WorkerForm() {
       })
     }
   }
-  if ((panel.id && !w) || (panel.worker && !fork)) return <Missing />
+  if (('replyFork' in panel || selection) && (!selection || !panel.worker || panel.id)) return <Missing />
+  if ((panel.id && !w) || (panel.worker && !fork && !selection)) return <Missing />
   if (creating && picking)
     return (
       <RolePicker
@@ -291,14 +317,21 @@ export function WorkerForm() {
         }}
       />
     )
+  const forkTitle = selection ? 'Fork from this reply' : fork && 'Fork ' + fork.name
   return (
     <>
       <Head
-        icon={fork ? <GitFork size={19} /> : w ? <Pencil size={18} /> : <UserRoundPlus size={18} />}
-        title={w ? 'Edit agent' : fork ? 'Fork ' + fork.name : importing ? 'Import a thread' : 'Add agent'}
+        icon={forking ? <GitFork size={19} /> : w ? <Pencil size={18} /> : <UserRoundPlus size={18} />}
+        title={w ? 'Edit agent' : forkTitle || (importing ? 'Import a thread' : 'Add agent')}
         detail={p.demo ? p.name + ' · Demo' : p.name}
       />
+      {selection && reply.warning && (
+        <div className="rd-alert" role="alert">
+          {reply.warning}
+        </div>
+      )}
       <form
+        aria-label={selection ? 'Fork from this reply' : undefined}
         onSubmit={submit(save)}
         className="rd-form"
         onClickCapture={(event) => {
@@ -314,7 +347,7 @@ export function WorkerForm() {
         }}
       >
         <div className="rd-body">
-          {!p.demo && !w && !fork && (
+          {!p.demo && !w && !forking && (
             <div className="rd-tabs">
               <button type="button" aria-pressed={!importing} onClick={() => setImporting(false)}>
                 Create
@@ -391,7 +424,8 @@ export function WorkerForm() {
               )}
             </div>
           )}
-          {fork && (
+          {selection && <ReplyBoundary selection={selection} />}
+          {fork && !selection && (
             <div className="rd-box">
               The new thread inherits {fork.name}’s conversation. Its assignments stay separate.
             </div>
@@ -423,7 +457,7 @@ export function WorkerForm() {
             Agent name
             <input
               required
-              autoFocus={!importing}
+              autoFocus={!importing && !selection}
               value={workerName}
               onChange={(e) => change({ name: e.target.value, nameEdited: !!e.target.value.trim() })}
               placeholder="e.g. Nova"
@@ -515,10 +549,10 @@ export function WorkerForm() {
             )}
           </div>
           <AgentSettings
-            source={source}
+            source={selection || source}
             draft={draft}
             change={change}
-            allowCheckout={!w && !fork && !importing && !panel.file && panel.evidenceKind !== 'review'}
+            allowCheckout={creating && !panel.file && panel.evidenceKind !== 'review'}
           />
           {unavailable && (
             <div className="rd-box rd-callout" role="alert">
@@ -575,11 +609,9 @@ export function WorkerForm() {
           )}
         </div>
         <Footer
-          disabled={
-            leadChanged || delegationChanged || unavailable || !workerName.trim() || (importing && !canImport)
-          }
-          label={w ? 'Save changes' : fork ? 'Fork thread' : importing ? 'Import thread' : 'Create agent'}
-          icon={w ? <Check size={15} /> : fork ? <GitFork size={15} /> : <Plus size={16} />}
+          disabled={blocked || !workerName.trim() || (importing && !canImport)}
+          label={w ? 'Save changes' : forking ? 'Fork thread' : importing ? 'Import thread' : 'Create agent'}
+          icon={w ? <Check size={15} /> : forking ? <GitFork size={15} /> : <Plus size={16} />}
         />
       </form>
     </>

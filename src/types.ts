@@ -3,6 +3,7 @@ export type Status =
 export type TurnSettings = { model?: string; effort?: string }
 export type WorkerGoal = import('../server/worker-goals.mjs').WorkerGoal
 export type Worker = {
+  forkPoint?: { worker: string; turn: string; item: string; digest: string; at: number }
   scheduleVersion?: string
   receiveDelegation?: boolean
   queuePaused?: boolean
@@ -263,6 +264,18 @@ export type Snapshot = {
   projects: Project[]
 }
 export type Panel = {
+  replyFork?: {
+    project: string
+    worker: string
+    codex: string
+    cwd: string
+    branch?: string
+    name: string
+    item: string
+    text: string
+    at: number
+  }
+  forkOrigin?: Worker['forkPoint']
   scheduleRevision?: number
   focusComposer?: boolean
   proposal?: { task: string; id: string }

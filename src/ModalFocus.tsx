@@ -26,6 +26,7 @@ export function panelLabel(panel: Panel, project: Project) {
     const worker = project.workers.find((w) => w.id === panel.id)
     return worker ? 'Thread with ' + worker.name : 'Agent thread'
   }
+  if (panel.kind === 'worker' && panel.replyFork) return 'Fork from this reply'
   if (panel.kind === 'worker') return panel.id ? 'Edit agent' : 'Add agent'
   if (panel.kind === 'codeReview')
     return panel.tab === 'producer' ? 'Code destinations' : 'Code prerequisites'

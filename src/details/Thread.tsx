@@ -38,7 +38,8 @@ import { Checkout } from './AgentRows'
 import { deliveryLabel } from '../messageDelivery'
 import { markRepliesRead } from '../office/unread'
 import { useChatDraft, useLocalText } from '../localDrafts'
-import { planningReplies } from '../proposalSearch'
+import { replyIndex } from './replyIndex'
+import { ForkHistory, hasForkSource, replyForkPanel, useForkOrigin } from './ReplyFork'
 import { blocksWorker, priorityIssue, currentTask, by as byId, label as name } from '../model'
 import type { Worker, Task, Panel, Log, Project, Snapshot } from '../types'
 import type { UsageSnapshot } from '../usage/Usage'
@@ -146,6 +147,7 @@ export function Thread({ w }: { w: Worker }) {
   const [confirmArchive, setConfirmArchive] = useState(false)
   const area = useRef<HTMLDivElement>(null)
   const focus = useRef<HTMLDivElement>(null)
+  const revealedOrigin = useRef<HTMLDivElement | null>(null)
   const popover = useRef<HTMLDivElement>(null)
   const composer = useRef<HTMLTextAreaElement>(null)
   const pinned = useRef(!panel.source)
@@ -170,29 +172,9 @@ export function Thread({ w }: { w: Worker }) {
   const retryLabel = retry === 'steer' ? 'steering message' : retry === 'queue' ? 'queued task' : 'assignment'
   const inbox = p.messages.filter((m) => m.to === w.id || m.from === w.id)
   const byMessage = new Map(inbox.map((m) => [m.id, m]))
-  const proposals = new Map(
-    tasks.flatMap((task) => (task.proposal?.message ? [[task.proposal.message, task] as const] : [])),
-  )
-  const isPlanning = planningReplies(p)
-  const chatIds = new Set<string>()
-  const replies = new Map<string, string>()
-  const canCite = !w.archived && p.workers.filter((worker) => worker.id === w.id).length === 1
-  for (const c of w.chat) {
-    // A duplicate item ID cannot identify one particular source.
-    if (chatIds.has(c.id)) replies.delete(c.id)
-    else if (
-      canCite &&
-      c.role === 'agent' &&
-      c.completedReply === true &&
-      !('planningReply' in c && c.planningReply) &&
-      c.id &&
-      !isPlanning(w, c) &&
-      !proposals.has(c.id) &&
-      c.text.trim()
-    )
-      replies.set(c.id, c.text)
-    chatIds.add(c.id)
-  }
+  const { proposals, isPlanning, chatIds, replies } = replyIndex(p, w, tasks)
+  const canFork = !running && hasForkSource(p, w)
+  const { sourceItem, warning } = useForkOrigin(w, replies)
   const reference = useReplyReference(w.id, replies, tab === 'Chat')
   const chat = [
     ...w.chat,
@@ -225,15 +207,23 @@ export function Thread({ w }: { w: Worker }) {
   const last = chat.at(-1)
   useLayoutEffect(() => {
     if (tab !== 'Chat') return
-    if (panel.source && focus.current) {
-      focus.current.scrollIntoView({ block: 'center' })
+    // Verification may finish behind another panel. Reveal the row once
+    // it is visible, then preserve any manual scroll on subsequent Back.
+    if (panel.forkOrigin) {
+      if (!sourceItem || foreground === false || revealedOrigin.current === focus.current) return
+      revealedOrigin.current = focus.current
+    }
+    if (sourceItem && focus.current) {
+      const oversized =
+        panel.forkOrigin && area.current && focus.current.offsetHeight > area.current.clientHeight
+      focus.current.scrollIntoView({ block: oversized ? 'start' : 'center' })
       pinned.current = false
     } else if (area.current) {
       const overflow = area.current.scrollHeight - area.current.clientHeight
       pinned.current = overflow <= 0 || overflow > 95 || !!w.run
       area.current.scrollTop = pinned.current ? overflow : 0
     }
-  }, [tab, panel.source])
+  }, [tab, sourceItem, panel.forkOrigin && foreground])
   useLayoutEffect(() => {
     if (!find.active && tab === 'Chat' && area.current && pinned.current)
       area.current.scrollTop = area.current.scrollHeight
@@ -417,6 +407,12 @@ export function Thread({ w }: { w: Worker }) {
         }
       />
       <Checkout worker={w} withModel />
+      {w.forkPoint && <ForkHistory worker={w} point={w.forkPoint} />}
+      {warning && (
+        <div className="rd-strip rd-muted" role="status">
+          {warning}
+        </div>
+      )}
       <WorkerGoal worker={w} />
       <div className="rd-tabs rd-thread-tabs">
         {tabs.map((item) => (
@@ -534,7 +530,7 @@ export function Thread({ w }: { w: Worker }) {
             {chat.map((c) => {
               const user = c.role === 'user',
                 peer = c.role === 'peer'
-              const source = panel.source === c.id
+              const source = sourceItem === c.id
               const proposal = c.role === 'agent' ? proposals.get(c.id) : undefined
               const drafting = w.run?.planningMessage === c.id
               const saved = p.notes.find(
@@ -602,6 +598,18 @@ export function Thread({ w }: { w: Worker }) {
                     <span className="rd-muted rd-fill" title={date(c.at)}>
                       {time(c.at)}
                     </span>
+                    {canFork && replies.has(c.id) && (
+                      <button
+                        type="button"
+                        className="rd-icon rd-bookmark"
+                        title="Fork from this reply"
+                        aria-label="Fork from this reply"
+                        disabled={busy}
+                        onClick={() => open(replyForkPanel(p, w, c))}
+                      >
+                        <GitFork size={15} />
+                      </button>
+                    )}
                     {replies.has(c.id) && (
                       <button
                         type="button"
