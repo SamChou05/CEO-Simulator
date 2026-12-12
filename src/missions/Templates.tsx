@@ -1,9 +1,15 @@
 import { useMemo, useState } from 'react'
-import { BookmarkPlus, LayoutTemplate, Trash2 } from 'lucide-react'
+import { BookmarkPlus, FileJson, LayoutTemplate, Trash2 } from 'lucide-react'
 import { useLocalText } from '../localDrafts'
 import { instantiate, readTemplates, type Plan, type Template } from './plan'
 
-type Props = { project: string; plan: Plan; update: (next: Plan) => void; reset: () => void }
+type Props = {
+  project: string
+  plan: Plan
+  update: (next: Plan) => void
+  reset: () => void
+  editJson: () => void
+}
 type Mode = 'browse' | 'save' | 'load' | 'delete' | 'update' | 'clear'
 const labels = {
   save: 'Save template',
@@ -23,7 +29,7 @@ function promptFor(mode: Mode, selected?: Template) {
   return 'Replace “' + selected.name + '” with the current plan?'
 }
 
-export default function Templates({ project, plan, update, reset }: Props) {
+export default function Templates({ project, plan, update, reset, editJson }: Props) {
   const store = useLocalText('relay:missions:templates:' + project)
   const templates = useMemo(() => readTemplates(store.text), [store.text])
   const [mode, setMode] = useState<Mode>()
@@ -85,9 +91,20 @@ export default function Templates({ project, plan, update, reset }: Props) {
           onChange={(e) => update({ ...plan, goal: e.target.value })}
         />
       </label>
-      <button className="btn" aria-expanded={!!mode} onClick={() => show(mode ? undefined : 'browse')}>
-        <LayoutTemplate size={15} /> Templates{templates.length ? ' (' + templates.length + ')' : ''}
-      </button>
+      <div className="ms-row ms-goal-actions">
+        <button
+          type="button"
+          className="btn"
+          data-workflow-json
+          title="Edit, import or export workflow JSON"
+          onClick={editJson}
+        >
+          <FileJson size={15} /> JSON
+        </button>
+        <button className="btn" aria-expanded={!!mode} onClick={() => show(mode ? undefined : 'browse')}>
+          <LayoutTemplate size={15} /> Templates{templates.length ? ' (' + templates.length + ')' : ''}
+        </button>
+      </div>
       {mode && (
         <section className="ms-templates" aria-label="Workflow templates">
           {mode === 'browse' ? (

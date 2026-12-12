@@ -1,11 +1,13 @@
-import { useMemo, useState } from 'react'
-import { ArrowRight, Bookmark, Copy, Pencil, Plus, Trash2, Users, X } from 'lucide-react'
+import { useMemo, useRef, useState } from 'react'
+import { ArrowRight, Bookmark, Copy, Download, Pencil, Plus, Trash2, Upload, Users, X } from 'lucide-react'
 import { Avatar } from '../Avatar'
 import { useLocalText } from '../localDrafts'
 import type { DetailProps } from '../types'
 import { Editor, type Draft } from './Editor'
 import { MemberSummary } from './Member'
 import { Preview } from './Preview'
+import { PresetTransfer } from './PresetTransfer'
+import { commitLibrary } from './library.mjs'
 import { captureTeam, emptyRole, readPresets, starters, uniqueName, type Preset } from './presets.mjs'
 import '../details.css'
 import './teams.css'
@@ -72,7 +74,10 @@ function Library({
 
 function TeamLibrary(props: DetailProps) {
   const { p, snapshot, panel, close } = props
-  const store = useLocalText(p.demo ? 'relay:teams:v1:demo' : 'relay:teams:v1')
+  const key = p.demo ? 'relay:teams:v1:demo' : 'relay:teams:v1'
+  const store = useLocalText(key)
+  const writing = useRef(false)
+  const [writeError, setWriteError] = useState('')
   const saved = useMemo(() => readPresets(store.text), [store.text])
   const library = [...saved, ...starters]
   const [selectedId, setSelectedId] = useState(panel.id)
@@ -84,6 +89,7 @@ function TeamLibrary(props: DetailProps) {
   const [deleting, setDeleting] = useState<Preset>()
   const [draft, setDraft] = useState<Draft>()
   const [preview, setPreview] = useState<Preset>()
+  const [transfer, setTransfer] = useState<'import' | Preset>()
   const [message, setMessage] = useState('')
   const available = p.workers.some((w) => !w.archived)
 
@@ -109,19 +115,35 @@ function TeamLibrary(props: DetailProps) {
     })
     setDeleting(undefined)
   }
-  function save(next: Preset) {
-    store.setText(JSON.stringify([next, ...saved.filter((item) => item.id !== next.id)]))
-    setDraft(undefined)
-    choose(next.id)
-    setMessage(next.kind === 'team' ? 'Team template saved.' : 'Role preset saved.')
+  async function save(next?: Preset) {
+    if (writing.current) return
+    writing.current = true
+    setWriteError('')
+    try {
+      const expected = next ? draft?.original?.id === next.id ? draft.original : undefined : deleting
+      await commitLibrary(key, store, expected, next)
+      setDraft(undefined)
+      setTransfer(undefined)
+      choose(next?.id)
+      setMessage(!next ? 'Preset deleted.' : next.kind === 'team' ? 'Team template saved.' : 'Role preset saved.')
+    } catch (error) {
+      setWriteError((error as Error).message)
+    } finally {
+      writing.current = false
+    }
   }
-  const title = draft
-    ? draft.capture
-      ? 'Capture team'
-      : (draft.original ? 'Edit ' : 'New ') + (draft.preset.kind === 'team' ? 'team template' : 'role preset')
-    : preview
-      ? 'Preview · ' + preview.name
-      : 'Roles & teams'
+  const title = transfer
+    ? transfer === 'import'
+      ? 'Import preset'
+      : 'Export preset'
+    : draft
+      ? draft.capture
+        ? 'Capture team'
+        : (draft.original ? 'Edit ' : 'New ') +
+          (draft.preset.kind === 'team' ? 'team template' : 'role preset')
+      : preview
+        ? 'Preview · ' + preview.name
+        : 'Roles & teams'
   const confirming = custom && deleting && JSON.stringify(deleting) === JSON.stringify(selected)
   return (
     <div className="rd relay-teams">
@@ -137,7 +159,7 @@ function TeamLibrary(props: DetailProps) {
             {p.name} · {p.demo ? 'Demo' : 'Local repository'}
           </div>
         </div>
-        {!draft && !preview && (
+        {!draft && !preview && !transfer && (
           <div className="rd-inline rt-start">
             <button className="rd-btn rd-mini" onClick={() => start('role')}>
               <Plus size={14} /> New role
@@ -164,7 +186,21 @@ function TeamLibrary(props: DetailProps) {
           Browser storage unavailable. Changes last until this page closes.
         </div>
       )}
-      {draft ? (
+      {writeError && (
+        <div className="rd-alert rd-inline" role="alert">
+          <span className="rd-fill">{writeError}</span>
+          <button aria-label="Dismiss save error" onClick={() => setWriteError('')}><X size={14}/></button>
+        </div>
+      )}
+      {transfer ? (
+        <PresetTransfer
+          source={transfer}
+          library={library}
+          p={p}
+          onSave={save}
+          onCancel={() => setTransfer(undefined)}
+        />
+      ) : draft ? (
         <Editor
           draft={draft}
           library={library}
@@ -174,7 +210,7 @@ function TeamLibrary(props: DetailProps) {
           onCancel={() => setDraft(undefined)}
         />
       ) : preview ? (
-        <Preview {...props} preset={preview} back={() => setPreview(undefined)} />
+        <Preview {...props} preset={preview} latest={library.find((item) => item.id === preview.id)} back={() => setPreview(undefined)} />
       ) : (
         <>
           <div className="rt-split rt-scroll">
@@ -221,11 +257,7 @@ function TeamLibrary(props: DetailProps) {
                     </button>
                     <button
                       className="rd-danger rd-mini"
-                      onClick={() => {
-                        store.setText(JSON.stringify(saved.filter((item) => item.id !== selected.id)))
-                        choose()
-                        setMessage('Preset deleted.')
-                      }}
+                      onClick={() => save()}
                     >
                       Delete preset
                     </button>
@@ -238,6 +270,17 @@ function TeamLibrary(props: DetailProps) {
             </div>
           </div>
           <div className="rd-foot">
+            <button className="rd-link" disabled={!!confirming} onClick={() => setTransfer('import')}>
+              <Upload size={14} /> Import JSON
+            </button>
+            <button
+              className="rd-link"
+              disabled={!!confirming}
+              title={'Export ' + selected.name}
+              onClick={() => setTransfer(selected)}
+            >
+              <Download size={14} /> Export JSON
+            </button>
             <span role="status" className="rd-muted rd-fill">
               {message ||
                 (p.demo

@@ -21,7 +21,7 @@ import { catchUp, type Change } from './catchup.mjs'
 import { decisionGroups, type DecisionGroup } from './decisions.mjs'
 import { Age, permission, projectLabel, Review, stamp, type Jump } from './Review'
 import { SharedAnswer, type ActFor } from './SharedAnswer'
-import { isPermission, threadKey, visitTime } from './signals.mjs'
+import { attentionScope, isPermission, threadKey, visitTime } from './signals.mjs'
 import { useAttention, type AttentionState } from './useAttention'
 import './attention.css'
 
@@ -128,7 +128,6 @@ function Threads({ projects, focus, jump }: { projects: Project[]; focus: Attent
       (a, b) =>
         Number(!!b.quiet) - Number(!!a.quiet) ||
         (a.quiet?.until ?? Infinity) - (b.quiet?.until ?? Infinity) ||
-        Number(!!a.p.demo) - Number(!!b.p.demo) ||
         a.p.name.localeCompare(b.p.name) ||
         a.w.name.localeCompare(b.w.name),
     )
@@ -220,9 +219,26 @@ function Threads({ projects, focus, jump }: { projects: Project[]; focus: Attent
 type Props = DetailProps & { jump: Jump; actFor?: ActFor }
 type View = 'review' | 'catchup' | 'threads'
 
-export default function Attention({ p, snapshot, panel, close, jump, actFor }: Props) {
-  const projects = snapshot?.projects ?? [p]
-  const focus = useAttention(projects)
+export default function Attention(props: Props) {
+  const all = props.snapshot?.projects ?? [props.p]
+  const focus = useAttention(all)
+  const { projects, visitKey, quiet, urgent } = attentionScope(all, props.p, focus)
+  // Switching between demo and live must discard the old review, its selected
+  // recipients and its frozen catch-up date, even in a reused modal.
+  return (
+    <Inbox
+      key={visitKey}
+      {...props}
+      projects={projects}
+      visitKey={visitKey}
+      focus={{ ...focus, quiet, urgent }}
+    />
+  )
+}
+
+type InboxProps = Props & { projects: Project[]; focus: AttentionState; visitKey: string }
+
+function Inbox({ p, projects, visitKey, focus, panel, close, jump, actFor }: InboxProps) {
   const groups = useMemo(() => decisionGroups(projects), [projects])
   const permissions = groups.filter(permission)
   const needs = groups.reduce((n, group) => n + group.issues.length, focus.urgent.length)
@@ -233,17 +249,17 @@ export default function Attention({ p, snapshot, panel, close, jump, actFor }: P
   // Keep the original recipients available even when the coordinator publishes
   // updated issues before the resolveGroup request returns.
   const [batch, setBatch] = useState<DecisionGroup>()
-  const visit = useLocalText('relay:attention:visit:v1')
+  const visit = useLocalText(visitKey)
   const [since] = useState(() => visitTime(visit.text, Date.now()))
   const visited = useRef(false)
   // Opening a decision or managing a thread doesn't consume the catch-up.
   // Freeze this visit's baseline so incoming updates never clear the report.
   useEffect(() => {
-    if (view === 'catchup' && !visited.current) {
+    if (view === 'catchup' && projects.length && !visited.current) {
       visited.current = true
       visit.setText(String(Date.now()))
     }
-  }, [view, visit])
+  }, [view, visit, projects.length])
   const changes = useMemo(() => catchUp(projects), [projects])
   const rows = changes.filter(
     (row) =>
@@ -258,16 +274,17 @@ export default function Attention({ p, snapshot, panel, close, jump, actFor }: P
     ['catchup', 'Catch up', updates],
     ['threads', 'Threads', focus.quiet.size],
   ] as const
-  const live = projects.filter((x) => !x.demo).length
-  const scope = live
-    ? live + (live === 1 ? ' project' : ' projects') + (live < projects.length ? ' + demo' : '')
-    : 'Demo'
+  const scope = p.demo
+    ? projectLabel(p)
+    : projects.length + (projects.length === 1 ? ' repository' : ' repositories')
   return (
     <div className="attention-center">
       <div className="ac-heading ac-line">
         <BellRing size={19} />
         <h2>Attention</h2>
-        <small>{scope}</small>
+        <small className="ac-clip" title={scope}>
+          {scope}
+        </small>
         {permissions.length > 0 && (
           <button
             className="ac-line ac-permission"

@@ -20,9 +20,10 @@ export function MemberSummary({
   member,
   p,
   snapshot,
+  portable,
   actions,
   children,
-}: Destination & { member: Role; actions?: ReactNode; children?: ReactNode }) {
+}: Destination & { member: Role; portable?: boolean; actions?: ReactNode; children?: ReactNode }) {
   const { model, projectModel, effort } = defaults({ p, snapshot }, member)
   const reasoning = member.effort || effort
   return (
@@ -40,14 +41,29 @@ export function MemberSummary({
           {actions && <span className="rd-inline rd-wrap rt-actions">{actions}</span>}
         </div>
         {member.instructions && <p className="rd-copy">{member.instructions}</p>}
-        {!p.demo && (
+        {portable ? (
           <div className="rd-inline rd-muted rd-wrap rt-runtime">
             <GitBranch size={13} />
-            <span>{(member.isolated ?? p.isolated) ? 'New worktree' : 'Shared checkout'}</span>
-            <span>·</span>
-            <span>{model?.name || member.model || projectModel || 'Codex default'}</span>
-            {reasoning && <span>· {reasoning} reasoning</span>}
+            <span>
+              {member.isolated === null
+                ? 'Project checkout default'
+                : member.isolated
+                  ? 'New worktree'
+                  : 'Shared checkout'}
+            </span>
+            <span>· {member.model || 'Default model'}</span>
+            <span>· {member.effort || 'Default'} reasoning</span>
           </div>
+        ) : (
+          !p.demo && (
+            <div className="rd-inline rd-muted rd-wrap rt-runtime">
+              <GitBranch size={13} />
+              <span>{(member.isolated ?? p.isolated) ? 'New worktree' : 'Shared checkout'}</span>
+              <span>·</span>
+              <span>{model?.name || member.model || projectModel || 'Codex default'}</span>
+              {reasoning && <span>· {reasoning} reasoning</span>}
+            </div>
+          )
         )}
         {children}
       </div>

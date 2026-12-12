@@ -5,6 +5,7 @@ import {
   Bookmark,
   ExternalLink,
   Link2,
+  ListChecks,
   Monitor,
   RefreshCw,
   ScanLine,
@@ -15,16 +16,15 @@ import {
 import type { DetailProps } from '../types'
 import type { Viewport } from './annotations'
 import { useBookmarks } from './bookmarks'
+import { CheckPane, type CheckView } from './Checks'
 import { FeedbackPane, useFeedback } from './Feedback'
 import { PreviewStage } from './PreviewStage'
+import { checkLimit, useReproChecks, viewports } from './repro'
 import { validatePreviewUrl } from './url'
 import './preview.css'
 
-const devices = [
-  { Icon: Monitor, size: { name: 'Desktop', width: 1280, height: 800 } },
-  { Icon: Tablet, size: { name: 'Tablet', width: 768, height: 1024 } },
-  { Icon: Smartphone, size: { name: 'Mobile', width: 390, height: 844 } },
-]
+const deviceIcons = [Monitor, Tablet, Smartphone]
+type Side = CheckView | { kind: 'annotate' }
 
 export default function Preview(props: DetailProps) {
   return <ProjectPreview key={props.p.id} {...props} />
@@ -35,28 +35,40 @@ function ProjectPreview({ p, panel, open, close }: DetailProps) {
   const [error, setError] = useState('')
   const [url, setUrl] = useState('')
   const [revision, setRevision] = useState(0)
-  const [viewport, setViewport] = useState<Viewport>(devices[0].size)
-  const [annotating, setAnnotating] = useState(false)
-  const [worker, setWorker] = useState(panel.worker ?? '')
+  const [viewport, setViewport] = useState<Viewport>(viewports[0])
+  const [side, show] = useState<Side>()
+  const annotating = side?.kind === 'annotate'
+  // Keep the initial owner stable if the roster changes while a draft is open.
+  const [worker, setWorker] = useState(() => panel.worker || p.workers.find((w) => !w.archived)?.id || '')
   const bookmarks = useBookmarks(p.id)
   const feedback = useFeedback(url, viewport)
-  const editing = !!feedback.draft
+  const store = useReproChecks(p.id)
+  const reviewing = side && side.kind !== 'annotate' ? side : undefined
+  const editing = !!feedback.draft || (!!reviewing && reviewing.kind !== 'checks')
   const saved = bookmarks.urls.includes(url)
   const saveLabel = saved ? 'Remove bookmark' : 'Bookmark preview'
   const externalOnly = !!url && new URL(url).hostname === '[::1]'
   const current = !!url && url === input
 
+  function back() {
+    if (feedback.draft) feedback.setDraft(undefined)
+    else if (side?.kind === 'create') show({ kind: 'annotate' })
+    else if (reviewing && reviewing.kind !== 'checks') show({ kind: 'checks' })
+    else show(undefined)
+  }
+
   function load(address: string) {
     const result = validatePreviewUrl(address, window.location.href)
     if ('error' in result) {
       setError(result.error)
-      return
+      return false
     }
     setError('')
     setUrl(result.url)
     setInput(result.url)
     setRevision((value) => value + 1)
-    if (new URL(result.url).hostname === '[::1]') setAnnotating(false)
+    if (annotating && new URL(result.url).hostname === '[::1]') show(undefined)
+    return true
   }
 
   return (
@@ -64,11 +76,11 @@ function ProjectPreview({ p, panel, open, close }: DetailProps) {
       className="pv"
       onKeyDown={(e) => {
         if (e.key !== 'Escape' || e.nativeEvent.isComposing) return
-        if (editing) feedback.setDraft(undefined)
+        if (editing) back()
         else if (input !== url || error) {
           setInput(url)
           setError('')
-        } else if (annotating) setAnnotating(false)
+        } else if (side) back()
         else return
         e.preventDefault()
       }}
@@ -85,25 +97,41 @@ function ProjectPreview({ p, panel, open, close }: DetailProps) {
           </small>
         </div>
         <div className="pv-devices" role="group" aria-label="Viewport">
-          {devices.map(({ Icon, size }) => (
-            <button
-              key={size.name}
-              aria-label={size.name}
-              title={size.name + ' · ' + size.width + ' × ' + size.height}
-              aria-pressed={size === viewport}
-              disabled={editing}
-              onClick={() => setViewport(size)}
-            >
-              <Icon size={15} />
-              <span>{size.name}</span>
-            </button>
-          ))}
+          {viewports.map((size, index) => {
+            const Icon = deviceIcons[index]
+            return (
+              <button
+                key={size.name}
+                aria-label={size.name}
+                title={size.name + ' · ' + size.width + ' × ' + size.height}
+                aria-pressed={size === viewport}
+                disabled={editing}
+                onClick={() => setViewport(size)}
+              >
+                <Icon size={15} />
+                <span>{size.name}</span>
+              </button>
+            )
+          })}
         </div>
+        {(store.checks.length > 0 || reviewing) && (
+          <button
+            className="btn pv-annotate pv-check-toggle"
+            aria-label="Checks"
+            aria-pressed={!!reviewing}
+            disabled={editing}
+            title="Reproduction checks"
+            onClick={() => show(reviewing ? undefined : { kind: 'checks' })}
+          >
+            <ListChecks size={15} />
+            <span>Checks ({store.checks.length})</span>
+          </button>
+        )}
         <button
           className="btn pv-annotate"
           disabled={!url || externalOnly || editing}
           aria-pressed={annotating}
-          onClick={() => setAnnotating(!annotating)}
+          onClick={() => show(annotating ? undefined : { kind: 'annotate' })}
         >
           <ScanLine size={15} />
           Annotate{feedback.notes.length ? ' (' + feedback.notes.length + ')' : ''}
@@ -217,60 +245,94 @@ function ProjectPreview({ p, panel, open, close }: DetailProps) {
           Bookmarks are in memory only. Browser storage is unavailable.
         </small>
       )}
-      {!url || externalOnly ? (
-        <div className="pv-empty">
-          <AppWindow size={30} />
-          {externalOnly ? (
-            <>
-              <h3>Open this IPv6 address in a new tab</h3>
-              <p>
-                Browsers can block [::1] in the preview’s frame policy. Try localhost if your app also listens
-                there.
-              </p>
-            </>
-          ) : (
-            <>
-              <h3>Preview a running app</h3>
-              <p>
-                Start your dev server and enter its full HTTP or HTTPS URL above. Use localhost or 127.x.x.x
-                on a different port from Relay.
-              </p>
-              <p>
-                Only open trusted apps. Bookmarks and task drafts include the full URL, so leave out secrets.
-              </p>
-            </>
-          )}
-        </div>
-      ) : (
-        <>
-          <div className="pv-workspace">
-            <PreviewStage
-              url={url}
-              revision={revision}
-              viewport={viewport}
-              feedback={annotating ? feedback : undefined}
-            />
-            {annotating && (
-              <FeedbackPane
-                feedback={feedback}
-                p={p}
-                worker={worker}
-                onWorker={setWorker}
-                open={open}
-                onEdit={(note) => {
-                  if (note.url !== url || !current) load(note.url)
-                  setViewport(note.viewport)
-                  feedback.setDraft(note)
-                }}
-              />
+      {store.temporary && (
+        <small role="status" className="pv-info">
+          Checks are in memory only. Browser storage is unavailable. Reloading will lose these changes.
+        </small>
+      )}
+      <div className="pv-workspace">
+        {!url || externalOnly ? (
+          <div className="pv-empty">
+            <AppWindow size={30} />
+            {reviewing ? (
+              <>
+                <h3>Review a saved check</h3>
+                <p>Check the URL before opening the app. You’ll repeat the steps and record the result.</p>
+              </>
+            ) : externalOnly ? (
+              <>
+                <h3>Open this IPv6 address in a new tab</h3>
+                <p>
+                  Browsers can block [::1] in the preview’s frame policy. Try localhost if your app also
+                  listens there.
+                </p>
+              </>
+            ) : (
+              <>
+                <h3>Preview a running app</h3>
+                <p>
+                  Start your dev server and enter its full HTTP or HTTPS URL above. Use localhost or 127.x.x.x
+                  on a different port from Relay.
+                </p>
+                <p>
+                  Only open trusted apps. Bookmarks and task drafts include the full URL, so leave out
+                  secrets.
+                </p>
+              </>
             )}
           </div>
-          <small className="pv-info">
-            {current
-              ? 'Blank or blocked? The sandbox can limit scripts, storage and sign-in. Try opening in a new tab.'
-              : 'Still previewing ' + url}
-          </small>
-        </>
+        ) : (
+          <PreviewStage
+            url={url}
+            revision={revision}
+            viewport={viewport}
+            feedback={annotating ? feedback : undefined}
+            highlight={side?.kind === 'retest' ? side.check.annotation.rect : undefined}
+          />
+        )}
+        {annotating && (
+          <FeedbackPane
+            feedback={feedback}
+            p={p}
+            worker={worker}
+            onWorker={setWorker}
+            open={open}
+            checksFull={store.checks.length >= checkLimit}
+            onCheck={(annotation, worker) =>
+              show({
+                kind: 'create',
+                check: { id: crypto.randomUUID(), annotation, worker, expected: '', actual: '' },
+              })
+            }
+            onEdit={(note) => {
+              if (note.url !== url || !current) load(note.url)
+              setViewport(note.viewport)
+              feedback.setDraft(note)
+            }}
+          />
+        )}
+        {reviewing && (
+          <CheckPane
+            p={p}
+            open={open}
+            view={reviewing}
+            store={store}
+            show={show}
+            cancel={back}
+            start={(check) => {
+              if (!load(check.annotation.url)) return
+              setViewport(check.annotation.viewport)
+              show({ kind: 'retest', check })
+            }}
+          />
+        )}
+      </div>
+      {url && !externalOnly && (
+        <small className="pv-info">
+          {current
+            ? 'Blank preview? The sandbox can block Vite modules, storage or sign-in. Try opening in a new tab.'
+            : 'Still previewing ' + url}
+        </small>
       )}
     </section>
   )

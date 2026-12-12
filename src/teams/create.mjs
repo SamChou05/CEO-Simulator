@@ -17,6 +17,8 @@ export function workerPayload(member, p) {
     instructions: member.instructions.trim(),
     skin: member.skin,
     lead: member.lead,
+    // Hold the approved lead ID across the entire batch, including worktree preparation.
+    ...(member.lead && { expectedLeadId: p.workers?.find((w) => w.lead && !w.archived)?.id ?? null }),
   }
   if (p.demo) return fields
   return {

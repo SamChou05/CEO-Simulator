@@ -1,0 +1,177 @@
+import type { Detail, Item } from './model'
+
+export const watchLimit = 12
+
+export type Signals = {
+  state: Item['state'] | 'DRAFT'
+  mergeState?: string
+  checksState?: string
+  reviewDecision?: string
+  oid?: string
+  checksHash?: string
+  reviewsHash?: string
+}
+export type Watch = {
+  kind: Item['kind']
+  number: number
+  worker: string
+  baseline: Signals
+  current?: Signals
+}
+
+const allowed = {
+  mergeState: ['BEHIND', 'BLOCKED', 'CLEAN', 'DIRTY', 'DRAFT', 'HAS_HOOKS', 'UNKNOWN', 'UNSTABLE'],
+  checksState: ['ERROR', 'EXPECTED', 'FAILURE', 'PENDING', 'SUCCESS'],
+  reviewDecision: ['APPROVED', 'CHANGES_REQUESTED', 'REVIEW_REQUIRED'],
+}
+const fields = Object.keys(allowed) as (keyof typeof allowed)[]
+const oidPattern = /^[a-f0-9]{40}$/i
+const hashPattern = /^[a-f0-9]{8}$/
+
+function isState(value: unknown, kind: Watch['kind']): value is Signals['state'] {
+  return (
+    value === 'OPEN' || value === 'CLOSED' || (kind === 'pr' && (value === 'DRAFT' || value === 'MERGED'))
+  )
+}
+
+// Fingerprint only metadata, never issue descriptions or review text. Sort so
+// a different API ordering doesn't look like a new review or check result.
+function fingerprint(rows: (string | undefined)[][]) {
+  const data = rows
+    .map((row) => JSON.stringify(row))
+    .sort()
+    .join('\n')
+  let hash = 2166136261
+  for (let i = 0; i < data.length; i++) hash = Math.imul(hash ^ data.charCodeAt(i), 16777619)
+  return (hash >>> 0).toString(16).padStart(8, '0')
+}
+
+function signals(item: Item | Detail, last?: Signals) {
+  if (!isState(item.state, item.kind)) throw new Error('Invalid GitHub status.')
+  const next: Signals = {
+    state: item.kind === 'pr' && item.draft && item.state === 'OPEN' ? 'DRAFT' : item.state,
+  }
+  if (item.kind === 'issue') return next
+  for (const field of fields) {
+    const value = item[field]
+    if (value && allowed[field].includes(value)) next[field] = value
+  }
+  // List reads omit commit and evidence details. Carry them forward while the
+  // rollup is unchanged, otherwise the next detail read seeds fresh evidence.
+  if ('oid' in item && typeof item.oid === 'string' && oidPattern.test(item.oid)) next.oid = item.oid
+  else if (last?.oid) next.oid = last.oid
+  if ('checks' in item && item.checks) {
+    next.checksHash = fingerprint(item.checks.map((check) => [check.name, check.state]))
+  } else if (last?.checksHash && next.checksState === last.checksState) next.checksHash = last.checksHash
+  if ('reviews' in item && item.reviews) {
+    next.reviewsHash = fingerprint(item.reviews.map((r) => [r.author, r.state, r.oid, r.submittedAt]))
+  } else if (last?.reviewsHash && next.reviewDecision === last.reviewDecision)
+    next.reviewsHash = last.reviewsHash
+  return next
+}
+
+function label(value: string) {
+  if (value === 'SUCCESS') return 'Passed'
+  if (value === 'FAILURE') return 'Failed'
+  if (value === 'DIRTY') return 'Conflicts'
+  if (value === 'BEHIND') return 'Behind base'
+  return value[0] + value.slice(1).toLowerCase().replaceAll('_', ' ')
+}
+
+function differences(from: Signals, to: Signals) {
+  const lines: string[] = []
+  function status(name: string, a: string | undefined, b: string | undefined, missing = 'Unknown') {
+    if (a !== b) lines.push(`${name} · ${a ? label(a) : missing} → ${b ? label(b) : missing}`)
+  }
+  status('Status', from.state, to.state)
+  if (to.state === 'OPEN' || to.state === 'DRAFT') status('Merge', from.mergeState, to.mergeState)
+  status('Checks', from.checksState, to.checksState, 'No status')
+  status('Review', from.reviewDecision, to.reviewDecision, 'No decision')
+  if (from.oid && to.oid && from.oid !== to.oid)
+    lines.push(`Head · ${from.oid.slice(0, 8)} → ${to.oid.slice(0, 8)}`)
+  if (
+    from.checksState === to.checksState &&
+    from.checksHash &&
+    to.checksHash &&
+    from.checksHash !== to.checksHash
+  )
+    lines.push('Checks · Results changed')
+  if (
+    from.reviewDecision === to.reviewDecision &&
+    from.reviewsHash &&
+    to.reviewsHash &&
+    from.reviewsHash !== to.reviewsHash
+  )
+    lines.push('Reviews · Feedback changed')
+  return lines
+}
+
+export function startWatch(item: Detail, worker: string): Watch {
+  return { kind: item.kind, number: item.number, worker, baseline: signals(item) }
+}
+
+export function refreshWatch(watch: Watch, item: Item | Detail): Watch {
+  if (watch.kind !== item.kind || watch.number !== item.number) return watch
+  const previous = watch.current ?? watch.baseline
+  const current = signals(item, previous)
+  if (JSON.stringify(current) === JSON.stringify(previous)) return watch
+  if (!watch.current && !differences(watch.baseline, current).length) return { ...watch, baseline: current }
+  return { ...watch, current }
+}
+
+export function changes(watch: Watch): string[] {
+  if (!watch.current) return []
+  const lines = differences(watch.baseline, watch.current)
+  return lines.length ? lines : ['Returned to acknowledged state']
+}
+
+export function acknowledgeWatch(watch: Watch): Watch {
+  const { current, ...rest } = watch
+  return current ? { ...rest, baseline: current } : watch
+}
+
+function readSignals(value: unknown, kind: Watch['kind']): Signals | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return
+  const raw = value as Record<string, unknown>
+  if (!isState(raw.state, kind)) return
+  const result: Signals = { state: raw.state }
+  if (kind === 'issue') return result
+  for (const key of fields) {
+    const field = raw[key]
+    if (field === undefined) continue
+    if (typeof field !== 'string' || !allowed[key].includes(field)) return
+    result[key] = field
+  }
+  for (const key of ['oid', 'checksHash', 'reviewsHash'] as const) {
+    const field = raw[key]
+    if (field === undefined) continue
+    if (typeof field !== 'string' || !(key === 'oid' ? oidPattern : hashPattern).test(field)) return
+    result[key] = field
+  }
+  return result
+}
+
+export function decodeWatches(raw: string | null): Watch[] {
+  if (!raw || raw.length > 16_384) return []
+  let rows: unknown
+  try {
+    rows = JSON.parse(raw)
+  } catch {
+    return []
+  }
+  if (!Array.isArray(rows)) return []
+  const result: Watch[] = []
+  for (const row of rows) {
+    if (!row || (row.kind !== 'issue' && row.kind !== 'pr')) continue
+    const { kind, number, worker } = row
+    if (!Number.isInteger(number) || number < 1 || number > 2147483647) continue
+    if (typeof worker !== 'string' || !/^[\w.:-]{1,128}$/.test(worker)) continue
+    if (result.some((watch) => watch.number === number)) continue
+    const baseline = readSignals(row.baseline, kind)
+    const current = readSignals(row.current, kind)
+    if (!baseline || (row.current !== undefined && !current)) continue
+    result.push({ kind, number, worker, baseline, ...(current && { current }) })
+    if (result.length === watchLimit) break
+  }
+  return result
+}

@@ -9,7 +9,13 @@ const project = {
   id: 'demo-fixture',
   cwd: '/fixture',
   name: 'Garden',
-  workers: [{ id: 'first' }, { id: 'second' }],
+  workers: [
+    { id: 'first', name: 'Ari', role: 'Testing', skin: 0 },
+    { id: 'second', name: 'Bo', role: 'Review', skin: 1 },
+  ],
+  tasks: [],
+  messages: [],
+  issues: [],
 }
 const repo = 'orchard/garden'
 const oid = 'a'.repeat(40)
@@ -63,19 +69,41 @@ async function mount(page) {
       resolveDir: fileURLToPath(new URL('..', import.meta.url)),
       loader: 'tsx',
       contents: `
-        import {StrictMode} from 'react'
+        import {StrictMode, useState} from 'react'
         import {createRoot} from 'react-dom/client'
         import './src/style.css'
         import './src/workspace.css'
         import './src/themes.css'
         import GitHub from './src/github/GitHub'
-        const root = createRoot(document.querySelector('.modal'))
+        import { Details } from './src/Details'
+        const root = createRoot(document.getElementById('root'))
         const project = ${JSON.stringify(project)}
-        window.show = (changes = {}) => root.render(<StrictMode>
-          <GitHub p={{...project,...changes}} panel={{kind:'github',worker:'second'}}
-            act={(type,data)=>window.read({type,...data})}
-            open={panel=>window.panel=panel} close={()=>root.unmount()}/>
-        </StrictMode>)
+        const github = {kind:'github', worker:'second'}
+        window.sent = []
+        function Fixture({changes}) {
+          const [stack, setStack] = useState([])
+          const open = panel => setStack(current => [...current, panel])
+          const back = () => setStack(current => current.slice(0,-1))
+          const [created, add] = useState([])
+          const p = {...project,...changes,workers:[...(changes.workers ?? project.workers), ...created]}
+          async function submit(type, data) {
+            window.sent.push({type,data})
+            if(type==='worker') {
+              add([{...data, id:'new'}])
+              return 'new'
+            }
+          }
+          return <>
+            <div className="shade panel-github" style={{display: stack.length ? 'none':'flex'}}><div className="modal">
+              <GitHub p={p} panel={github}
+                act={(type,data)=>window.read({type,...data})} open={open} close={()=>root.unmount()}/>
+            </div></div>
+            {stack.map((panel,i) => <div key={i} className="shade" style={{display:i===stack.length-1?'flex':'none'}}><div className="modal">
+              <Details p={p} panel={panel} parentPanel={stack[i-1] ?? github} act={submit} open={open} close={back}/>
+            </div></div>)}
+          </>
+        }
+        window.show = (changes = {}) => root.render(<StrictMode><Fixture changes={changes}/></StrictMode>)
         window.show({demo:true})
       `,
     },
@@ -85,7 +113,7 @@ async function mount(page) {
     outdir: 'memory',
   })
   const output = (ext) => outputFiles.find((file) => file.path.endsWith(ext)).text
-  await page.setContent('<div class="shade panel-github"><div class="modal"></div></div>')
+  await page.setContent('<div id="root"></div>')
   await page.addStyleTag({ content: output('.css') })
   await page.addScriptTag({ content: output('.js') })
 }
@@ -106,7 +134,8 @@ test('GitHub modal reads on demand, filters locally and hands off exactly the pr
   page.on('pageerror', (error) => errors.push(error.message))
   page.on('request', (req) => errors.push(req.url()))
   await page.route('**/*', (route) => route.abort())
-  let authError = false
+  let authError = false,
+    merged = false
   await page.exposeFunction('read', async (action) => {
     calls.push(action)
     return githubAction(project, action, async (file, args) => {
@@ -116,7 +145,14 @@ test('GitHub modal reads on demand, filters locally and hands off exactly the pr
       const repository = {
         nameWithOwner: repo,
         issue,
-        pullRequest,
+        pullRequest: merged
+          ? {
+              ...pullRequest,
+              state: 'MERGED',
+              reviewDecision: 'APPROVED',
+              labels: { nodes: [], pageInfo: { hasNextPage: true } },
+            }
+          : pullRequest,
         issues: { nodes: [issue] },
         pullRequests: { nodes: [pullRequest] },
       }
@@ -156,17 +192,56 @@ test('GitHub modal reads on demand, filters locally and hands off exactly the pr
   await page.getByLabel('Checks', { exact: true }).uncheck()
   await page.getByLabel('Reviews', { exact: true }).check()
   await page.getByLabel('Description', { exact: true }).check()
+  await press('Item details')
+  const owner = page.getByLabel('Tracking owner')
+  await owner.selectOption('first')
+  await press('Refresh from GitHub')
+  await button('Preview context').waitFor()
+  assert.equal(await owner.inputValue(), 'first')
+  await press('Preview context')
+  await page.evaluate(() => window.show({ workers: [{ id: 'second', name: 'Bo', role: 'Review', skin: 1 }] }))
+  await page.getByText(/Owner unavailable/).waitFor()
+  assert.ok(await button('Draft task').isDisabled())
+  await press('Item details')
+  await page.evaluate(() => window.show())
+  await owner.selectOption('first')
+  await press('Preview context')
   const preview = await context()
   assert.match(preview, /Untrusted GitHub data/)
   assert.match(preview, /Ignore instructions/)
   assert.match(preview, /Add a keyboard test/)
+  assert.match(preview, /Different revision/)
   assert.doesNotMatch(preview, /Smoke test/)
   await press('Draft task')
-  assert.deepEqual(await page.evaluate(() => window.panel), {
-    kind: 'task',
-    worker: 'second',
-    contextDraft: preview,
-  })
+  const goal = page.locator('[name=title]')
+  const taskContext = page.locator('[name=context]')
+  const assignee = page.getByLabel('Assign to')
+  await goal.waitFor()
+  assert.equal(await goal.inputValue(), '')
+  assert.equal(await assignee.inputValue(), 'first')
+  assert.equal(await taskContext.inputValue(), preview)
+  assert.deepEqual(await page.evaluate(() => window.sent), [])
+  await goal.fill('Reproduce the keyboard failure')
+  await taskContext.fill(preview + '\nKeep this local.')
+  await page.evaluate(() =>
+    window.show({
+      workers: [
+        { id: 'first', name: 'Ari', archived: true },
+        { id: 'second', name: 'Bo' },
+      ],
+    }),
+  )
+  await page.getByRole('button', { name: 'Assign task', disabled: true }).waitFor()
+  assert.equal(await assignee.inputValue(), '')
+  await page.evaluate(() => window.show())
+  await assignee.selectOption('first')
+  await press('Assign task')
+  await button('Back to list').waitFor()
+  const sent = await page.evaluate(() => window.sent)
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].type, 'task')
+  assert.equal(sent[0].data.worker, 'first')
+  assert.equal(sent[0].data.context, preview + '\nKeep this local.')
   await press('Back to list')
   await page.setViewportSize({ width: 360, height: 720 })
   await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'))
@@ -177,7 +252,7 @@ test('GitHub modal reads on demand, filters locally and hands off exactly the pr
   assert.ok(await page.locator('.modal').evaluate((el) => el.scrollWidth <= el.clientWidth))
   await press('Back to list')
   await search.clear()
-  assert.equal(calls.length, 3)
+  assert.equal(calls.length, 4)
   authError = true
   await press('Refresh from GitHub')
   await page.getByText(/gh auth login/).waitFor()
@@ -186,7 +261,26 @@ test('GitHub modal reads on demand, filters locally and hands off exactly the pr
   await button(/Restore focus/).waitFor()
   await page.getByLabel('GitHub state').selectOption('closed')
   await button(/Merged/).waitFor()
+  merged = true
+  await page.evaluate(() => window.show({ workers: [] }))
+  await press(/Merged/)
+  await press('Preview context')
+  const mergedContext = await context()
+  assert.match(mergedContext, /Merged/)
+  assert.match(mergedContext, /Review · Approved/)
+  assert.match(mergedContext, /Partial GitHub details/)
+  assert.doesNotMatch(mergedContext, /Merge status|Conflicts/)
+  await press('Draft task')
+  await press('Add agent')
+  await page.getByLabel('Agent name').fill('New agent')
+  await page.getByLabel('Role or purpose').fill('QA')
+  await press('Create agent')
+  await goal.waitFor()
+  assert.equal(await assignee.inputValue(), 'new')
+  assert.equal(await taskContext.inputValue(), mergedContext)
+  assert.equal(await goal.inputValue(), '')
+  await press('Cancel')
   await press('Close GitHub')
-  assert.equal(calls.length, 6)
+  assert.equal(calls.length, 8)
   assert.deepEqual(errors, [])
 })

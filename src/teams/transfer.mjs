@@ -1,0 +1,121 @@
+import { uniqueName, validatePreset } from './presets.mjs'
+
+/** @typedef {import('./presets.mjs').Preset} Preset */
+
+export const MAX_TRANSFER_BYTES = 512 * 1024
+const format = 'relay.team-preset'
+const version = 1
+const envelopeFields = ['format', 'version', 'preset']
+const presetFields = ['kind', 'name', 'members']
+const roleFields = ['name', 'role', 'instructions', 'skin', 'lead', 'model', 'effort', 'isolated']
+
+/** @param {string} raw */
+function tooLarge(raw) {
+  return raw.length > MAX_TRANSFER_BYTES || new TextEncoder().encode(raw).length > MAX_TRANSFER_BYTES
+}
+
+/** @param {string} value @param {string} label */
+function singleLine(value, label) {
+  if (/[\p{Cc}\p{Bidi_Control}\u2028\u2029]/u.test(value))
+    throw new Error(label + ' must be a single line without control characters.')
+  return value.trim()
+}
+
+/** @param {unknown} value @param {string[]} keys @param {string} label */
+function exactFields(value, keys, label) {
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    throw new Error(label + ' must be an object.')
+  if (Object.keys(value).some((key) => !keys.includes(key)))
+    throw new Error(label + ' contains an unknown field. Extra settings and permissions are not supported.')
+  const missing = keys.find((key) => !Object.hasOwn(value, key))
+  if (missing) throw new Error(label + ' is missing the “' + missing + '” field.')
+}
+
+// JSON.parse keeps only the last value for a repeated key. Once the exact schema
+// is known, every extra colon outside strings reveals a shadowed key.
+/** @param {string} raw @param {number} members */
+function checkDuplicates(raw, members) {
+  let quoted = false
+  let keys = 0
+  for (let i = 0; i < raw.length; i++) {
+    if (raw[i] === '"') quoted = !quoted
+    else if (quoted && raw[i] === '\\') i++
+    else if (!quoted && raw[i] === ':') keys++
+  }
+  if (keys !== envelopeFields.length + presetFields.length + members * roleFields.length)
+    throw new Error('Duplicate JSON fields are not allowed.')
+}
+
+// Build a fresh document from portable settings only. Keep the same normalization
+// as browser storage so the reviewed values match what will be saved.
+/** @param {Preset} preset @param {boolean} incoming */
+function portable(preset, incoming) {
+  if (!Array.isArray(preset?.members) || !preset.members.length || preset.members.length > 100)
+    throw new Error('A preset must contain between 1 and 100 agents.')
+  for (const [index, member] of preset.members.entries()) {
+    const label = 'Agent ' + (index + 1)
+    if (incoming) exactFields(member, roleFields, label)
+    if (typeof member?.lead !== 'boolean') throw new Error(label + ' needs a true or false lead setting.')
+    if (member.isolated !== null && typeof member.isolated !== 'boolean')
+      throw new Error(label + ' needs a true, false or null isolated setting.')
+  }
+  const issue = validatePreset(preset, [])
+  if (issue) throw new Error(issue)
+  return {
+    kind: preset.kind,
+    name: singleLine(preset.name, 'The preset name'),
+    members: preset.members.map((member) => ({
+      name: singleLine(member.name, 'The agent name'),
+      role: singleLine(member.role, 'The role'),
+      instructions: member.instructions.trim(),
+      skin: member.skin,
+      lead: member.lead,
+      model: singleLine(member.model, 'The model'),
+      effort: singleLine(member.effort, 'The reasoning effort'),
+      isolated: member.isolated,
+    })),
+  }
+}
+
+/** @param {Preset} preset */
+export function exportPreset(preset) {
+  const document = { format, version, preset: portable(preset, false) }
+  const pretty = JSON.stringify(document, null, 2) + '\n'
+  if (!tooLarge(pretty)) return pretty
+  // A compact file at the byte limit still needs to round-trip.
+  const compact = JSON.stringify(document)
+  if (tooLarge(compact)) throw new Error('A preset file cannot exceed 512 KiB.')
+  return compact
+}
+
+/**
+ * Prepare an unsaved copy with a fresh caller-provided ID. Pass the entire
+ * destination library, including starters, for collision-free naming.
+ * @param {string} raw
+ * @param {Preset[]} library
+ * @param {string} id
+ * @returns {{preset: Preset, originalName: string}}
+ */
+export function importPreset(raw, library, id) {
+  if (typeof raw !== 'string' || !raw) throw new Error('Choose a nonempty preset JSON file.')
+  if (tooLarge(raw)) throw new Error('A preset file cannot exceed 512 KiB.')
+  let data
+  try {
+    data = JSON.parse(raw)
+  } catch {
+    throw new Error('Invalid JSON. Choose a file exported from Roles & teams.')
+  }
+  exactFields(data, envelopeFields, 'The file')
+  if (data.format !== format) throw new Error('This file is not a Relay team preset.')
+  if (data.version !== version) throw new Error('Unsupported preset version. Choose a version 1 file.')
+  const source = data.preset
+  exactFields(source, presetFields, 'The preset')
+  const copy = portable({ ...source, id }, true)
+  checkDuplicates(raw, copy.members.length)
+  if (library.some((item) => item.id === id)) throw new Error('The new preset ID is already in use.')
+  const name = uniqueName(
+    copy.name,
+    library.map((item) => item.name),
+  )
+  return { preset: { ...copy, id, name }, originalName: copy.name }
+}

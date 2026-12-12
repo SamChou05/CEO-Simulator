@@ -419,9 +419,15 @@
 
 @container attention (max-width: 480px) {
   .attention-center {
-    .ac-heading small,
     .ac-report > svg {
       display: none;
+    }
+    .ac-heading:has(.ac-permission) {
+      flex-wrap: wrap;
+    }
+    .ac-heading:has(.ac-permission) small {
+      order: 1;
+      flex-basis: 100%;
     }
     .ac-heading,
     .ac-tabs,

@@ -1,0 +1,145 @@
+.gh-view .gh-tracked-toggle {
+  gap: 5px;
+  padding: 0 9px;
+}
+.gh-tracked-toggle span {
+  color: var(--gh-amber);
+  padding-inline: 6px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--gh-amber) 12%, var(--surface));
+}
+.gh-by .gh-watched,
+.gh-watch-controls,
+.gh-watch-controls label,
+.gh-changed,
+.gh-tracked-row,
+.gh-tracked-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.gh-by .gh-watched {
+  flex: none;
+  gap: 4px;
+}
+.gh-by:has(.gh-watched) {
+  flex-wrap: wrap;
+  row-gap: 1px;
+}
+.gh-by:has(.gh-watched) > span:not(.gh-signal) {
+  flex: 1 1 55px;
+  max-width: max-content;
+}
+.gh-by .gh-watched:not(.gh-waiting) {
+  color: var(--active);
+}
+.gh-watch,
+.gh-tracked-hint {
+  color: var(--secondary);
+  font-size: 12px;
+}
+.gh-watch {
+  margin-top: 14px;
+}
+.gh-watch-controls {
+  flex-wrap: wrap;
+}
+.gh-watch-controls label {
+  color: var(--text);
+  font-weight: 530;
+}
+.gh-watch-controls select {
+  padding: 6px 8px;
+  min-width: 0;
+  height: 33px;
+  max-width: 180px;
+  text-overflow: ellipsis;
+}
+.gh-watch-controls > span {
+  flex: 1 1 180px;
+}
+.gh-summary .gh-watch .gh-storage,
+.gh-storage {
+  margin-top: 6px;
+  color: var(--gh-amber);
+}
+.gh-changed {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--gh-amber) 7%, var(--surface));
+  color: var(--ink);
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.gh-changed > div {
+  flex: 1 1 210px;
+}
+.gh-deltas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  font-size: 12px;
+  color: var(--gh-amber);
+  margin-top: 4px;
+}
+.gh-tracked-hint {
+  line-height: 1.55;
+  padding: 15px var(--gh-pad);
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+}
+.gh-tracked-hint strong {
+  color: var(--ink);
+  font-size: 13px;
+}
+.gh-tracked-row {
+  padding-right: var(--gh-pad);
+  border-bottom: 1px solid var(--line);
+}
+.gh-tracked-item {
+  flex: 1;
+  padding: 14px 8px 14px var(--gh-pad);
+  text-align: left;
+  overflow-wrap: anywhere;
+  justify-content: space-between;
+  line-height: 1.5;
+}
+.gh-tracked-item:focus-visible {
+  outline-offset: -2px;
+}
+.gh-tracked-item:hover {
+  background: var(--subtle);
+  color: var(--active);
+}
+.gh-owner-info {
+  display: block;
+  color: var(--secondary);
+  font-size: 12px;
+  margin-top: 3px;
+}
+@container github (max-width: 505px) {
+  .gh-by {
+    flex-wrap: wrap;
+    gap: 1px 6px;
+  }
+  .gh-tracked-toggle svg {
+    display: none;
+  }
+  .gh-top:has(.gh-tracked-toggle) .gh-readonly {
+    display: none;
+  }
+  .gh-watch-controls label {
+    flex: 1;
+  }
+  .gh-watch-controls select {
+    flex: 1;
+  }
+  .gh-watch-controls > span {
+    flex-basis: 100%;
+  }
+  .gh-watch-controls .btn {
+    padding-inline: 8px;
+  }
+}

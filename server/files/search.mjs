@@ -1,10 +1,10 @@
+import { excerpt } from './excerpt.mjs'
 import { examples } from './demo.mjs'
 import { readPreview } from './preview.mjs'
 
 const hitLimit = 100
 const fileLimit = 750
 const byteLimit = 8 * 1024 * 1024
-const snippetLimit = 240
 const unavailable = 'Private or unavailable files skipped.'
 
 export function literalPattern(query, caseSensitive = false) {
@@ -19,23 +19,6 @@ export function literalPattern(query, caseSensitive = false) {
   if (typeof caseSensitive !== 'boolean') throw new Error('Choose whether to match case.')
   // Match the original text so Unicode case folding never shifts source offsets.
   return new RegExp(query.replace(/[.*+?^$()|[\]{}\\]/g, '\\$&'), caseSensitive ? 'gu' : 'giu')
-}
-
-function excerpt(row, offset, length, truncated) {
-  let start = 0
-  let end = row.length
-  if (end + Number(truncated) > snippetLimit) {
-    const width = snippetLimit - 2 // reserve an ellipsis at each edge
-    start = Math.max(0, Math.min(end - width, offset - Math.floor((width - length) / 2)))
-    end = start + width
-    // Keep both ends on UTF-16 character boundaries.
-    if (/[\udc00-\udfff]/.test(row[start])) start++
-    if (/[\ud800-\udbff]/.test(row[end - 1])) end--
-  }
-  const prefix = start ? '…' : ''
-  const snippet = prefix + row.slice(start, end) + (truncated || end < row.length ? '…' : '')
-  const from = prefix.length + offset - start
-  return { snippet, from, to: from + length }
 }
 
 function collect(path, { text, truncated }, pattern, matches) {

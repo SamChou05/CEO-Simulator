@@ -236,3 +236,24 @@ export function visitTime(text, now) {
   const at = Number(text)
   return Number.isSafeInteger(at) && at > 0 && at <= now ? at : 0
 }
+
+/**
+ * Project the shared thread state after evaluating wake-ups across the whole
+ * snapshot. Never write these filtered preferences back to browser storage.
+ * @param {Project[]} projects
+ * @param {Project} active
+ * @param {{quiet: Map<string, Quiet>, urgent: Urgent[]}} state
+ */
+export function attentionScope(projects, active, state) {
+  const visible = projects.filter((p) => (active.demo ? p.demo && p.id === active.id : !p.demo))
+  const ids = new Set(visible.map((p) => p.id))
+  // Keep the existing workspace timestamp for live repositories. A demo has
+  // its own timeline, even when it's the only project in the snapshot.
+  const visitKey = 'relay:attention:visit:v1' + (active.demo ? ':demo:' + active.id : '')
+  return {
+    projects: visible,
+    visitKey,
+    quiet: new Map([...state.quiet].filter(([, q]) => ids.has(q.project))),
+    urgent: state.urgent.filter((item) => ids.has(item.project.id)),
+  }
+}

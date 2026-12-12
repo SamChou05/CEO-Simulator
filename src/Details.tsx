@@ -50,7 +50,7 @@ import { TaskTemplates } from './TaskTemplates'
 import { TurnSettings } from './TurnSettings'
 import Recovery from './recovery/Recovery'
 import { AttemptHistory } from './TaskEvidence'
-import type { TaskContent } from './TaskTemplates'
+import { useTaskDraft } from './useTaskDraft'
 import { clearSentDraft, draftKey, useLocalText } from './localDrafts'
 import { assignment, by as byId, label as name } from './model'
 import type { DetailProps, Worker, Task, Issue, Message, Note, Panel, Log } from './types'
@@ -464,7 +464,11 @@ function WorkerForm() {
   const [workerName, setName] = useState(w?.name || (fork ? fork.name + ' fork' : ''))
   const [lead, setLead] = useState(w?.lead || false)
   const [confirmArchive, setConfirmArchive] = useState(false)
-  const otherLead = p.workers.find((x) => x.lead && !x.archived && x !== w)
+  const currentLead = p.workers.find((x) => x.lead && !x.archived)
+  const otherLead = currentLead !== w ? currentLead : undefined
+  const [expectedLeadId, expectLead] = useState(currentLead?.id ?? null)
+  const changingLead = lead || !!w?.lead
+  const leadChanged = changingLead && (currentLead?.id ?? null) !== expectedLeadId
   const currentCount = p.workers.filter((x) => !x.archived).length + (w ? 0 : 1)
   const extra = Math.max((p.workerLimit || 0) - currentCount, 0)
   function getItems() {
@@ -475,11 +479,13 @@ function WorkerForm() {
     )
   }
   function save(fields: FormData) {
+    if (leadChanged) return
     const data = {
       name: workerName.trim(),
       role: value(fields, 'role'),
       skin,
       lead,
+      expectedLeadId: changingLead ? expectedLeadId : w ? (currentLead?.id ?? null) : undefined,
       model: value(fields, 'model'),
       effort: value(fields, 'effort'),
       instructions: value(fields, 'instructions'),
@@ -618,7 +624,14 @@ function WorkerForm() {
           </label>
           <div className="rd-box">
             <label className="rd-check">
-              <input type="checkbox" checked={lead} onChange={(e) => setLead(e.target.checked)} />
+              <input
+                type="checkbox"
+                checked={lead}
+                onChange={(e) => {
+                  setLead(e.target.checked)
+                  expectLead(currentLead?.id ?? null)
+                }}
+              />
               <Crown size={15} />
               <span className="rd-name">Team lead</span>
             </label>
@@ -630,6 +643,16 @@ function WorkerForm() {
                   ? ' This project has room for ' + extra + ' more agents.'
                   : ' The lead can only use existing agents.')}
             </p>
+            {leadChanged && (
+              <div className="rd-warn" role="alert">
+                {currentLead
+                  ? currentLead.name + ' is now the team lead.'
+                  : 'The project no longer has a lead.'}{' '}
+                <button type="button" className="rd-link" onClick={() => expectLead(currentLead?.id ?? null)}>
+                  {lead ? 'Confirm lead selection' : 'Confirm removal'}
+                </button>
+              </div>
+            )}
             {lead && !p.demo && (
               <button
                 type="button"
@@ -670,7 +693,7 @@ function WorkerForm() {
           )}
         </div>
         <Footer
-          disabled={!workerName.trim() || (importing && !importId)}
+          disabled={leadChanged || !workerName.trim() || (importing && !importId)}
           label={w ? 'Save changes' : fork ? 'Fork thread' : importing ? 'Import thread' : 'Create agent'}
           icon={w ? <Check size={15} /> : fork ? <GitFork size={15} /> : <Plus size={16} />}
         />
@@ -679,10 +702,18 @@ function WorkerForm() {
   )
 }
 
-function DependencyChoice({ task, editing, assigned }: { task: Task; editing?: Task; assigned?: Worker }) {
+function DependencyChoice({
+  task,
+  form,
+  assigned,
+}: {
+  task: Task
+  form: ReturnType<typeof useTaskDraft>
+  assigned?: Worker
+}) {
   const { p } = usePanel()
-  const [chosen, setChosen] = useState(!!editing?.deps.includes(task.id))
-  const [requireCode, setRequireCode] = useState(!!editing?.codeDeps?.includes(task.id))
+  const chosen = form.deps.includes(task.id)
+  const requireCode = form.codeDeps.includes(task.id)
   const otherCheckout = (byId(p, task.worker)?.cwd || p.cwd) !== (assigned?.cwd || p.cwd)
   return (
     <div>
@@ -692,7 +723,7 @@ function DependencyChoice({ task, editing, assigned }: { task: Task; editing?: T
           name="deps"
           value={task.id}
           checked={chosen}
-          onChange={(e) => setChosen(e.target.checked)}
+          onChange={(e) => form.select(task.id, e.target.checked, requireCode)}
         />
         <span className="rd-fill">
           {task.title}
@@ -711,7 +742,7 @@ function DependencyChoice({ task, editing, assigned }: { task: Task; editing?: T
                 type="radio"
                 name={'condition-' + task.id}
                 checked={!requireCode}
-                onChange={() => setRequireCode(false)}
+                onChange={() => form.select(task.id, true, false)}
               />
               Result available
             </label>
@@ -720,7 +751,7 @@ function DependencyChoice({ task, editing, assigned }: { task: Task; editing?: T
                 type="radio"
                 name={'condition-' + task.id}
                 checked={requireCode}
-                onChange={() => setRequireCode(true)}
+                onChange={() => form.select(task.id, true, true)}
                 disabled={p.demo}
               />
               Code present
@@ -765,7 +796,7 @@ function RecoveryOption({ task, message }: { task?: Task; message?: Message }) {
 }
 
 function TaskPanel() {
-  const { p, panel, run, open, close, busy } = usePanel()
+  const { p, panel, parentPanel, run, open, close, busy } = usePanel()
   const t = p.tasks.find((x) => x.id === panel.id)
   const parent = p.tasks.find((x) => x.id === (t?.parent || panel.source))
   const [edit, setEdit] = useState(!panel.id || panel.tab === 'edit')
@@ -782,16 +813,22 @@ function TaskPanel() {
   const copy = p.tasks.find((x) => x.id === panel.task)
   const source = t || copy
   const draft = panel.reviewDraft
-  const [worker, setWorker] = useState(
-    t?.worker || people.find((w) => w.id === (panel.worker || copy?.worker))?.id || people[0]?.id || '',
-  )
-  const [content, setContent] = useState<TaskContent>(() => ({
-    title: source?.title || draft?.title || (panel.file ? 'Review changes to ' + panel.file : ''),
-    context: source?.context || draft?.context || panel.contextDraft || '',
-    files: source?.files || draft?.files || panel.file || '',
-    expected: source?.expected || draft?.expected || '',
-    review: source ? !!source.review : !!p.defaultReview,
-  }))
+  const excerpt = !!(panel.file && panel.contextDraft && !draft && parentPanel?.kind !== 'git')
+  const form = useTaskDraft(parentPanel, panel, {
+    worker: t?.worker || panel.worker || copy?.worker || people[0]?.id || '',
+    deps: t?.deps || [],
+    codeDeps: t?.codeDeps || [],
+    delegate: false,
+    content: {
+      title:
+        source?.title || draft?.title || (panel.file && !excerpt ? 'Review changes to ' + panel.file : ''),
+      context: source?.context || draft?.context || panel.contextDraft || '',
+      files: source?.files || draft?.files || panel.file || '',
+      expected: source?.expected || draft?.expected || '',
+      review: source ? !!source.review : !!p.defaultReview,
+    },
+  })
+  const { worker, setWorker, content, setContent } = form
   if (panel.id && !t) return <Missing />
   const needs = t && p.issues.find((i) => i.task === t.id && !i.closed)
   const peers = p.messages.filter(
@@ -802,9 +839,10 @@ function TaskPanel() {
       !m.dismissed &&
       (!m.task || m.task === t?.id),
   )
-  const assigned = byId(p, worker)
+  const assigned = people.find((w) => w.id === worker)
   const slots = Math.max(0, (p.workerLimit || 0) - p.workers.filter((w) => !w.archived).length)
   function save(fields: FormData) {
+    if (!assigned) return
     const direction = fields.has('delegate')
       ? 'Break this goal into independently verifiable tasks. Delegate with relay_delegate, then review the results and report what remains.'
       : ''
@@ -850,14 +888,14 @@ function TaskPanel() {
         />
         {!people.length && panel.file && fileOwner?.cwd ? (
           <div className="rd-body">
-            <p>Restore the agent for this worktree to review its changes.</p>
+            <p>Restore the agent for this worktree to assign the task.</p>
             <OpenWorker id={fileOwner.id} />
           </div>
         ) : !people.length ? (
           <div className="rd-body">
             <p>
               {panel.file
-                ? 'Add an agent in the shared checkout to review this change.'
+                ? 'Add an agent in the shared checkout to work on this file.'
                 : 'Add an agent to own this task.'}
             </p>
             <button
@@ -899,7 +937,12 @@ function TaskPanel() {
                 Assign to
                 <span className="rd-inline">
                   <Avatar skin={assigned?.skin} size={30} />
-                  <select value={worker} required onChange={(e) => setWorker(e.target.value)}>
+                  <select value={assigned?.id || ''} required onChange={(e) => setWorker(e.target.value)}>
+                    {!assigned && (
+                      <option value="" disabled>
+                        Agent unavailable · Choose another
+                      </option>
+                    )}
                     <ThreadList workers={people} />
                   </select>
                 </span>
@@ -912,7 +955,13 @@ function TaskPanel() {
               {!t && assigned?.lead && !p.demo && (
                 <div className="rd-stack rd-tight">
                   <label className="rd-check">
-                    <input type="checkbox" name="delegate" disabled={people.length === 1 && !slots} />
+                    <input
+                      type="checkbox"
+                      name="delegate"
+                      checked={form.delegate}
+                      onChange={(e) => form.update({ delegate: e.target.checked })}
+                      disabled={people.length === 1 && !slots}
+                    />
                     <span>Ask {assigned.name} to plan and delegate this work</span>
                   </label>
                   <div className="rd-inline rd-wrap">
@@ -971,7 +1020,7 @@ function TaskPanel() {
                 <span>Ask me to review the result before marking this task complete</span>
               </label>
               {dependencies.length > 0 && (
-                <details className="rd-deps" open={!!t?.deps.length}>
+                <details className="rd-deps" open={!!form.deps.length}>
                   <summary>
                     <Link2 size={15} />
                     Start after…
@@ -979,13 +1028,14 @@ function TaskPanel() {
                   </summary>
                   <div className="rd-choices">
                     {dependencies.map((v) => (
-                      <DependencyChoice key={v.id} task={v} editing={t} assigned={assigned} />
+                      <DependencyChoice key={v.id} task={v} form={form} assigned={assigned} />
                     ))}
                   </div>
                 </details>
               )}
             </div>
             <Footer
+              disabled={!assigned}
               label={t ? 'Save changes' : parent ? 'Delegate task' : 'Assign task'}
               icon={t ? <Check size={15} /> : <ArrowRight size={15} />}
             />
@@ -1140,7 +1190,12 @@ function TaskPanel() {
               <div className="rd-box">
                 <label className="rd-field">
                   Reassign to
-                  <select value={worker} onChange={(e) => setWorker(e.target.value)}>
+                  <select value={assigned?.id || ''} onChange={(e) => setWorker(e.target.value)}>
+                    {!assigned && (
+                      <option value="" disabled>
+                        Choose an active agent
+                      </option>
+                    )}
                     <ThreadList workers={people} />
                   </select>
                 </label>
@@ -1149,7 +1204,7 @@ function TaskPanel() {
                 )}
                 <button
                   className="rd-primary"
-                  disabled={busy || t.worker === worker}
+                  disabled={busy || !assigned || t.worker === worker}
                   onClick={() => run('reassign', { id: t.id, worker }, close)}
                 >
                   Reassign task

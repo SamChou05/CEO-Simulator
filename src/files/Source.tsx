@@ -2,12 +2,16 @@ import { PureComponent, useEffect, useMemo, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import { BookOpen, ChevronDown, ChevronUp, Code2, Plus, Search, TriangleAlert, X } from 'lucide-react'
 import Lines, { type Target } from './Lines'
+import type { SearchHit } from './RepositorySearch'
+import { excerpt } from '../../server/files/excerpt.mjs'
 
 type Props = {
   path: string
+  hit?: SearchHit
   text: string
   truncated: boolean
   archived: boolean
+  checking: boolean
   draft: (context: string) => void
 }
 
@@ -71,7 +75,16 @@ class Rendered extends PureComponent<{ text: string }> {
   }
 }
 
-export default function Source({ path, text, truncated, archived, draft }: Props) {
+function locate(lines: string[], partial: boolean, hit?: SearchHit): Target | undefined {
+  if (!hit || hit.line > lines.length) return
+  const from = hit.column - 1
+  const length = hit.to - hit.from
+  const actual = excerpt(lines[hit.line - 1], from, length, partial && hit.line === lines.length)
+  if (actual.from === hit.from && actual.snippet === hit.snippet)
+    return { line: hit.line, from, to: from + length }
+}
+
+export default function Source({ path, text, hit, truncated, archived, checking, draft }: Props) {
   const lines = useMemo(() => {
     const rows = text.split(/\r\n?|\n/)
     if (!rows.at(-1)) rows.pop()
@@ -80,9 +93,11 @@ export default function Source({ path, text, truncated, archived, draft }: Props
   const [rendered, setRendered] = useState(false)
   const [term, setTerm] = useState('')
   const [index, setIndex] = useState(0)
-  const [anchor, setAnchor] = useState(0)
-  const [cursor, setCursor] = useState(0)
-  const [jump, setJump] = useState<Target>()
+  const partialLine = truncated && !/[\r\n]$/.test(text)
+  const [initial] = useState(() => locate(lines, partialLine, hit))
+  const [anchor, setAnchor] = useState(initial?.line || 0)
+  const [cursor, setCursor] = useState(initial?.line || 0)
+  const [jump, setJump] = useState<Target | undefined>(initial)
   const input = useRef<HTMLInputElement>(null)
   const root = useRef<HTMLDivElement>(null)
   const hits = useMemo(() => search(lines, term), [lines, term])
@@ -90,7 +105,7 @@ export default function Source({ path, text, truncated, archived, draft }: Props
   const start = Math.min(anchor, cursor)
   const end = Math.max(anchor, cursor)
   const snippet = useMemo(() => (start ? lines.slice(start - 1, end).join('\n') : ''), [lines, start, end])
-  const partial = truncated && end === lines.length && !/[\r\n]$/.test(text)
+  const partial = partialLine && end === lines.length
   const warning = archived
     ? 'Restore this agent to assign a task.'
     : snippet.length > contextLimit
@@ -108,6 +123,7 @@ export default function Source({ path, text, truncated, archived, draft }: Props
     if (count) setIndex((index + direction + count) % count)
   }
   function choose(line: number, extend: boolean) {
+    setJump(undefined)
     if (!extend || !anchor) setAnchor(line)
     setCursor(line)
   }
@@ -122,7 +138,13 @@ export default function Source({ path, text, truncated, archived, draft }: Props
 
   useEffect(() => {
     function find(event: KeyboardEvent) {
-      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'f' || event.altKey) return
+      if (
+        !(event.metaKey || event.ctrlKey) ||
+        event.key.toLowerCase() !== 'f' ||
+        event.altKey ||
+        event.shiftKey
+      )
+        return
       if (!root.current?.getClientRects().length) return
       event.preventDefault()
       setRendered(false)
@@ -133,7 +155,7 @@ export default function Source({ path, text, truncated, archived, draft }: Props
   }, [])
 
   return (
-    <div className="files-source" ref={root}>
+    <div className="files-source" ref={root} inert={checking} aria-busy={checking}>
       <div className="files-toolbar">
         {!rendered && (
           <div className="files-find">
@@ -226,6 +248,12 @@ export default function Source({ path, text, truncated, archived, draft }: Props
           </button>
         )}
       </div>
+      {hit && !initial && !start && (
+        <div role="status" className="files-warning">
+          <TriangleAlert size={14} />
+          The file changed. Search again to locate this match.
+        </div>
+      )}
       {truncated && (
         <div role="status" className="files-warning">
           <TriangleAlert size={14} />

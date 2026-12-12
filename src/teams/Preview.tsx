@@ -1,24 +1,25 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { flushSync } from 'react-dom'
 import { Check, ChevronRight, LoaderCircle, Pencil, UserRoundPlus } from 'lucide-react'
 import type { DetailProps } from '../types'
 import { MemberFields, MemberSummary } from './Member'
-import { createMembers, type Creation } from './create.mjs'
-import { resolveNames, validateMembers, type Preset, type Role } from './presets.mjs'
+import { createMembers } from './create.mjs'
+import { previewBatch, reconcileRows, type Row } from './batch.mjs'
+import { validateMembers, type Preset, type Role } from './presets.mjs'
 
-type Row = { slot: number; member: Role; result: Creation; attemptedName?: string }
-type Props = DetailProps & { preset: Preset; back: () => void }
+type Props = DetailProps & { preset: Preset; latest?: Preset; back: () => void }
 
-export function Preview({ preset, p, snapshot, act, back, close, open }: Props) {
-  const [rows, setRows] = useState<Row[]>(() =>
-    resolveNames(preset.members, p.workers).map((member, slot) => ({
-      slot,
-      member,
-      result: { status: 'pending' },
-    })),
-  )
+export function Preview({ preset, latest, p, snapshot, act, back, close, open }: Props) {
+  const [batch] = useState(() => previewBatch(p, preset))
+  const stored = useSyncExternalStore(batch.subscribe, batch.read)
+  const rows = reconcileRows(stored, p.workers)
+  useLayoutEffect(() => {
+    if (rows !== stored) batch.update(rows)
+  }, [batch, rows, stored])
+  const stale = JSON.stringify(latest) !== JSON.stringify(batch.preset)
   const [editing, setEditing] = useState<Row>()
   const [consent, setConsent] = useState('')
-  const [busy, setBusy] = useState(false)
+  const busy = rows.some((r) => r.result.status === 'creating')
   const [leadChanged, setLeadChanged] = useState(false)
   const body = useRef<HTMLDivElement>(null)
   const mounted = useRef(true)
@@ -30,7 +31,8 @@ export function Preview({ preset, p, snapshot, act, back, close, open }: Props) 
     }
   }, [])
 
-  const pending = rows.filter((r) => r.result.status !== 'created')
+  const pending = rows.filter((r) => r.result.status !== 'created' && r.result.status !== 'found')
+  const found = rows.filter((r) => r.result.status === 'found')
   const created = rows.filter((r) => r.result.status === 'created')
   const failed = pending.find((r) => r.result.status === 'failed')
   // Account for confirmed workers even if the next snapshot has not arrived yet.
@@ -42,13 +44,13 @@ export function Preview({ preset, p, snapshot, act, back, close, open }: Props) 
   const proposed = pending.find((r) => r.member.lead)?.member
   const current = p.workers.find((w) => w.lead && !w.archived)
   const replacement = current && proposed ? JSON.stringify([current.id, current.name, proposed.name]) : ''
-  const latestReplacement = useRef(replacement)
-  useLayoutEffect(() => {
-    latestReplacement.current = replacement
-  }, [replacement])
   const issues = validate(pending.map((r) => r.member))
+  const latestCheck = useRef({ replacement, stale, invalid: issues.some(Boolean) })
+  useLayoutEffect(() => {
+    latestCheck.current = { replacement, stale, invalid: issues.some(Boolean) }
+  })
   const ready =
-    !busy && pending.length > 0 && !issues.some(Boolean) && (!replacement || replacement === consent)
+    !busy && !stale && pending.length > 0 && !issues.some(Boolean) && (!replacement || replacement === consent)
   const isolated = !p.demo && pending.some(({ member }) => member.isolated ?? p.isolated)
 
   async function create() {
@@ -56,8 +58,7 @@ export function Preview({ preset, p, snapshot, act, back, close, open }: Props) 
     lock.current = true
     body.current?.scrollTo(0, 0)
     setLeadChanged(false)
-    setRows(rows.map((r) => (r.result.status === 'failed' ? { ...r, result: { status: 'pending' } } : r)))
-    setBusy(true)
+    batch.update(rows.map((r) => (r.result.status === 'failed' ? { ...r, result: { status: 'pending' } } : r)))
     try {
       await createMembers(
         pending.map((r) => r.member),
@@ -65,15 +66,16 @@ export function Preview({ preset, p, snapshot, act, back, close, open }: Props) 
         act,
         (index, result) => {
           const { slot, member } = pending[index]
-          if (mounted.current)
-            setRows((previous) =>
-              previous.map((r) => (r.slot === slot ? { ...r, result, attemptedName: member.name } : r)),
-            )
+          // Commit the preceding response before checking the latest roster for the next request.
+          flushSync(() => batch.update(
+            batch.read().map((r) => (r.slot === slot ? { ...r, result, attemptedName: member.name } : r)),
+          ))
         },
         () => {
           if (!mounted.current) return false
           // Another client may have installed a different lead while a worktree was being prepared.
-          if (latestReplacement.current === replacement) return true
+          const check = latestCheck.current
+          if (check.replacement === replacement) return !check.stale && !check.invalid
           setLeadChanged(true)
           setConsent('')
           return false
@@ -81,7 +83,6 @@ export function Preview({ preset, p, snapshot, act, back, close, open }: Props) 
       )
     } finally {
       lock.current = false
-      if (mounted.current) setBusy(false)
     }
   }
 
@@ -114,7 +115,7 @@ export function Preview({ preset, p, snapshot, act, back, close, open }: Props) 
             className="rd-primary"
             disabled={!!issue}
             onClick={() => {
-              setRows(
+              batch.update(
                 rows.map((row) => {
                   if (row.slot === editing.slot)
                     return {
@@ -144,7 +145,19 @@ export function Preview({ preset, p, snapshot, act, back, close, open }: Props) 
     <>
       <div className="rt-scroll rt-page" ref={body}>
         <div className="rd-stack rd-tight">
-          {!pending.length ? (
+          {stale && pending.length > 0 && (
+            <p className="rd-box rd-callout" role="alert">
+              This preset changed or was deleted. Go back to review the current library before creating more agents.
+            </p>
+          )}
+          {found.length > 0 && (
+            <div className="rd-box rd-callout" role="status">
+              <strong>{created.length} confirmed · {found.length} on roster · {pending.length} remaining</strong>
+              Relay did not confirm the request. An agent with the requested name appeared on the roster.
+              Verify that agent before continuing. It will be skipped.
+            </div>
+          )}
+          {!pending.length ? !found.length && (
             <div className="rd-box rd-success" role="status">
               <strong>
                 {created.length === 1 ? 'Agent created' : created.length + ' agents created'} in {p.name}.
@@ -208,21 +221,22 @@ export function Preview({ preset, p, snapshot, act, back, close, open }: Props) 
         </div>
         {rows.map((row) => {
           const { member, result, slot } = row
-          const done = result.status === 'created'
+          const done = result.status === 'created' || result.status === 'found'
+          const worker = done && p.workers.find((w) => w.id === result.id)
           const error = !busy && !done && issues[pending.indexOf(row)]
-          const original = preset.members[slot].name
+          const original = batch.preset.members[slot].name
           return (
             <MemberSummary
               key={slot}
               p={p}
               snapshot={snapshot}
-              member={member}
+              member={worker ? { ...member, name:worker.name, role:worker.role, lead:!!worker.lead, skin:worker.skin, instructions:worker.instructions || '', effort:worker.effort || '', model:worker.model || '', isolated:!!worker.cwd } : member}
               actions={
                 <>
                   {done ? (
                     <>
-                      <span className="rd-pill" data-status="completed">
-                        Created
+                      <span className="rd-pill" data-status={result.status === 'found' ? 'waiting' : 'completed'}>
+                        {result.status === 'found' ? 'On roster' : 'Created'}
                       </span>
                       <button
                         className="rd-link"
@@ -252,7 +266,7 @@ export function Preview({ preset, p, snapshot, act, back, close, open }: Props) 
                         <button
                           className="rd-link"
                           aria-label={'Skip ' + member.name}
-                          onClick={() => setRows(rows.filter((r) => r.slot !== slot))}
+                          onClick={() => batch.update(rows.filter((r) => r.slot !== slot))}
                         >
                           Skip
                         </button>
@@ -262,6 +276,8 @@ export function Preview({ preset, p, snapshot, act, back, close, open }: Props) 
                 </>
               }
             >
+              {worker && worker.name !== member.name && <span className="rd-muted">Previously {member.name}</span>}
+              {worker && worker.archived && <span className="rd-muted">Archived</span>}
               {!done && original !== member.name && (
                 <span className="rd-muted">Renamed from {original} for this project.</span>
               )}
@@ -271,7 +287,10 @@ export function Preview({ preset, p, snapshot, act, back, close, open }: Props) 
         })}
       </div>
       <div className="rd-foot">
-        <button className="rd-btn" disabled={busy} onClick={back}>
+        <button className="rd-btn" disabled={busy} onClick={() => {
+          if (!pending.length || stale) batch.dismiss()
+          back()
+        }}>
           Back to presets
         </button>
         <span role="status" className="rd-muted rd-fill">
@@ -284,7 +303,10 @@ export function Preview({ preset, p, snapshot, act, back, close, open }: Props) 
                 : ''}
         </span>
         {pending.length || busy ? (
-          <button className="rd-primary" disabled={!ready} onClick={create}>
+          <button className="rd-primary" disabled={!ready} onClick={(event) => {
+            // Preview and Done editing occupy this same position. Ignore the second click of a double-click.
+            if (event.detail <= 1) void create()
+          }}>
             {busy ? <LoaderCircle className="rd-spin" size={15} /> : <UserRoundPlus size={15} />}
             {busy
               ? 'Creating…'
@@ -295,7 +317,11 @@ export function Preview({ preset, p, snapshot, act, back, close, open }: Props) 
                   : 'Create ' + pending.length + ' agents'}
           </button>
         ) : (
-          <button className="rd-primary" onClick={close}>
+          <button className="rd-primary" onClick={(event) => {
+            if (event.detail > 1) return
+            batch.dismiss()
+            close()
+          }}>
             Done
           </button>
         )}

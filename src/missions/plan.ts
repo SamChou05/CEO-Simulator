@@ -92,6 +92,7 @@ export function removeStep(steps: Step[], id: string) {
 
 export function problem(plan: Plan, owners: Worker[]) {
   if (!plan.goal.trim()) return { message: 'Enter a mission goal.' }
+  if (!layers(plan.steps)) return { message: 'Fix missing prerequisites or a cycle before launch.' }
   for (const [index, step] of plan.steps.entries()) {
     if (!step.title.trim()) return { message: 'Enter a goal for stage ' + (index + 1) + '.', step }
     if (!owners.some((w) => w.id === step.worker && !w.archived))

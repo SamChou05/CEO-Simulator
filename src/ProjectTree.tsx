@@ -30,7 +30,7 @@ import type { Project, Worker } from './types'
 import { arrange, colors, type WorkspacePrefs } from './preferences'
 import { status } from './model'
 import { draftKey, useLocalText } from './localDrafts'
-import { isPermission } from './attention/signals.mjs'
+import { attentionScope, isPermission } from './attention/signals.mjs'
 import { useAttention } from './attention/useAttention'
 import './navigation.css'
 
@@ -60,6 +60,7 @@ type Menu = { project: string; worker?: string; anchor: HTMLElement }
 export function ProjectTree({ projects, current, page, go, nav, ui, active }: Props) {
   const { prefs, view } = ui
   const focus = useAttention(projects)
+  const hiddenCount = attentionScope(projects, current, focus).quiet.size
   const visible = (p: Project) => arrange(p, prefs).filter((w) => !focus.hidden(p, w))
   const [menu, setMenu] = useState<Menu>()
   const popup = useRef<HTMLDivElement>(null)
@@ -232,14 +233,14 @@ export function ProjectTree({ projects, current, page, go, nav, ui, active }: Pr
   }
   return (
     <div className="projects">
-      {focus.quiet.size > 0 && (
+      {hiddenCount > 0 && (
         <button
           className="hidden-threads"
           onClick={() => go({ kind: 'attention', tab: 'threads' })}
           title="Manage snoozed and settled threads"
         >
           <Moon size={15} />
-          {focus.quiet.size} hidden {focus.quiet.size === 1 ? 'thread' : 'threads'}
+          {hiddenCount} hidden {hiddenCount === 1 ? 'thread' : 'threads'}
           <ChevronRight size={14} />
         </button>
       )}

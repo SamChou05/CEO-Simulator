@@ -1,0 +1,44 @@
+import { useLayoutEffect, useState } from 'react'
+import type { Panel } from './types'
+import type { TaskContent } from './TaskTemplates'
+
+type Draft = {
+  worker: string
+  content: TaskContent
+  deps: string[]
+  codeDeps: string[]
+  delegate: boolean
+}
+
+// Keep edits while navigating back to a source tool. Forget them when the
+// tool closes. File excerpts, review text and terminal output stay in memory.
+const drafts = new WeakMap<Panel, Map<string, Draft>>()
+
+export function useTaskDraft(parent: Panel | undefined, panel: Panel, initial: Draft) {
+  const [key] = useState(() =>
+    parent && !panel.id && (panel.contextDraft || panel.reviewDraft)
+      ? JSON.stringify([panel.worker, panel.file, panel.contextDraft, panel.reviewDraft])
+      : '',
+  )
+  const [draft, set] = useState(() => (key && parent && drafts.get(parent)?.get(key)) || initial)
+  useLayoutEffect(() => {
+    if (!parent || !key) return
+    const cache = drafts.get(parent) ?? new Map<string, Draft>()
+    cache.delete(key)
+    cache.set(key, draft)
+    if (cache.size > 8) cache.delete(cache.keys().next().value!)
+    drafts.set(parent, cache)
+  }, [draft, parent, key])
+  const update = (change: Partial<Draft>) => set((d) => ({ ...d, ...change }))
+  const setWorker = (worker: string) => update({ worker, delegate: false })
+  const setContent = (content: TaskContent) => update({ content })
+  const select = (task: string, include: boolean, code: boolean) =>
+    set((current) => {
+      const deps = current.deps.filter((id) => id !== task)
+      const codeDeps = current.codeDeps.filter((id) => id !== task)
+      if (include) deps.push(task)
+      if (code && include) codeDeps.push(task)
+      return { ...current, deps, codeDeps }
+    })
+  return { ...draft, update, select, setWorker, setContent }
+}

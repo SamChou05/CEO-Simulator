@@ -1,8 +1,11 @@
-import { useState } from 'react'
+import { useEffectEvent, useLayoutEffect, useState, type ReactNode } from 'react'
 import { ArrowLeft, ArrowRight, ExternalLink, GitBranch, Plus } from 'lucide-react'
 import type { DetailProps } from '../types'
-import { draftContext, label, stateOf, type Detail, type Item, type Selection } from './model'
+import { draftContext, label, stateOf, type Detail, type Selection } from './model'
 import { Heading, ItemIcon, Notice, Signal, useRead } from './Shared'
+import { TrackingControls } from './Tracking'
+import { changes, refreshWatch } from './watch'
+import type { Target, Tracking } from './useWatches'
 
 function Evidence({ item }: { item: Detail }) {
   return (
@@ -55,7 +58,7 @@ function Evidence({ item }: { item: Detail }) {
   )
 }
 
-function Summary({ item }: { item: Detail }) {
+function Summary({ item, children }: { item: Detail; children: ReactNode }) {
   const pr = item.kind === 'pr'
   return (
     <div className="gh-summary">
@@ -72,6 +75,7 @@ function Summary({ item }: { item: Detail }) {
         <span>@{item.author}</span>
         <time dateTime={item.updatedAt}>Updated {new Date(item.updatedAt).toLocaleString()}</time>
       </div>
+      {children}
       {pr && (
         <div className="gh-branch">
           <GitBranch size={14} />
@@ -119,16 +123,27 @@ function Summary({ item }: { item: Detail }) {
   )
 }
 
-function FollowUp({ item, p, panel, open }: DetailProps & { item: Detail }) {
+type ItemProps = DetailProps & { selected: Target; tracking: Tracking }
+
+function FollowUp({ item, p, panel, open, tracking, selected }: ItemProps & { item?: Detail }) {
+  const watch = tracking.find(selected)
+  const people = p.workers.filter((w) => !w.archived)
   const [preview, setPreview] = useState(false)
+  const [chosen, setChosen] = useState(watch?.worker ?? panel.worker ?? people[0]?.id)
   const [include, setInclude] = useState<Selection>({
     description: false,
-    checks: !!item.checks?.length,
+    checks: true,
     reviews: false,
   })
-  const contextDraft = draftContext(item, include)
-  const people = p.workers.filter((w) => !w.archived)
-  const worker = people.find((w) => w.id === panel.worker)?.id || people[0]?.id
+  // Hold the user's choices through refreshes, without showing a stale draft.
+  if (!item) return null
+  const delta = watch?.current ? ['Tracked changes', ...changes(watch), ''].join('\n') : ''
+  const contextDraft = delta + draftContext(item, include)
+  const owner = people.find((w) => w.id === (watch?.worker ?? chosen))
+  const worker = owner?.id
+  // An empty project has an Add agent step in the task form. Never silently
+  // substitute another agent if the selected owner goes away.
+  const needsOwner = !owner && (!!watch || people.length > 0)
   function option(key: keyof Selection, name: string) {
     return (
       <label>
@@ -148,13 +163,28 @@ function FollowUp({ item, p, panel, open }: DetailProps & { item: Detail }) {
           <div className="gh-preview">
             <h3>Task context</h3>
             <p>
-              Review the excerpts below. You can edit the context and choose the goal and agent in the task
-              draft.
+              {owner ? (
+                <>
+                  Draft for <strong>{owner.name}</strong>. You can edit the context and goal before assigning.
+                </>
+              ) : needsOwner ? (
+                'Owner unavailable. Return to item details to choose an active agent.'
+              ) : (
+                'Add an agent in the task form to continue with this context.'
+              )}
             </p>
             <pre>{contextDraft}</pre>
           </div>
         ) : (
-          <Summary item={item} />
+          <Summary item={item}>
+            <TrackingControls
+              item={item}
+              tracking={tracking}
+              people={people}
+              worker={worker}
+              choose={setChosen}
+            />
+          </Summary>
         )}
       </div>
       <div className="gh-task-bar">
@@ -168,7 +198,14 @@ function FollowUp({ item, p, panel, open }: DetailProps & { item: Detail }) {
         <button className="btn" aria-pressed={preview} onClick={() => setPreview(!preview)}>
           {preview ? 'Item details' : 'Preview context'}
         </button>
-        <button className="btn primary" onClick={() => open({ kind: 'task', worker, contextDraft })}>
+        <button
+          className="btn primary"
+          disabled={needsOwner}
+          title={
+            owner ? 'Draft task for ' + owner.name : needsOwner ? 'Choose an active owner first' : undefined
+          }
+          onClick={() => open({ kind: 'task', worker, contextDraft })}
+        >
           <Plus size={15} />
           Draft task
         </button>
@@ -177,12 +214,26 @@ function FollowUp({ item, p, panel, open }: DetailProps & { item: Detail }) {
   )
 }
 
-export function ItemDetail(props: DetailProps & { repo: string; selected: Item; back: () => void }) {
-  const { act, close, selected, repo, back } = props
-  const { number, kind, url } = selected
-  const { value, busy, error, reload } = useRead<{ repo: string; item: Detail }>(() =>
-    act('githubDetail', { repo, kind, number }),
-  )
+export function ItemDetail(props: ItemProps & { repo: string; back: () => void }) {
+  const { act, close, selected, repo, back, tracking } = props
+  const { number, kind } = selected
+  const url = `https://github.com/${repo}/${kind === 'pr' ? 'pull' : 'issues'}/${number}`
+  const { value, busy, error, reload } = useRead(async () => {
+    const before = tracking.records
+    const response = await act('githubDetail', { repo, kind, number })
+    const item: Detail = response?.item
+    if (response?.repo !== repo || item?.kind !== kind || item.number !== number || item.url !== url)
+      throw new Error('The item or repository changed. Return to the list and refresh GitHub.')
+    return { item, before }
+  })
+  const watch = tracking.find(selected)
+  const compare = useEffectEvent(() => {
+    if (value) tracking.observe([value.item], value.before)
+  })
+  useLayoutEffect(() => {
+    compare()
+  }, [value])
+  const stale = value && watch && refreshWatch(watch, value.item) !== watch
   return (
     <>
       <Heading repo={repo} close={close} reload={reload} busy={busy} />
@@ -199,9 +250,14 @@ export function ItemDetail(props: DetailProps & { repo: string; selected: Item; 
         <Notice title={'Loading #' + number + '…'} loading />
       ) : error ? (
         <Notice title={'Couldn’t read #' + number} message={error} retry={reload} />
-      ) : (
-        value && <FollowUp {...props} item={value.item} />
-      )}
+      ) : stale ? (
+        <Notice
+          title="Refresh this item"
+          message="Tracking changed in another view. Refresh before drafting or acknowledging changes."
+          retry={reload}
+        />
+      ) : null}
+      <FollowUp {...props} item={stale ? undefined : value?.item} />
     </>
   )
 }

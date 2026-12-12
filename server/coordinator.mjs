@@ -1,5 +1,6 @@
 import { resolveGroup } from './decisions.mjs'
 import { launchMission } from './missions/index.mjs'
+import { owner, schedule, task, terminal, validateDeps, waitForChildren, waiting } from './scheduling.mjs'
 import { resolveTurnSettings } from './turn-settings.mjs'
 import { createReaders, presentProject } from './workspace-tools.mjs'
 import {
@@ -34,23 +35,10 @@ const check = (ok, why) => {
   return ok
 }
 const required = (s, label = 'Text') => check(typeof s === 'string' && s.trim(), label + ' is required')
-const owner = (p, key) =>
-  check(
-    p.workers.find((w) => w.id === key),
-    'Thread not found',
-  )
-const task = (p, key) =>
-  check(
-    p.tasks.find((t) => t.id === key),
-    'Task not found',
-  )
 const active = (p, key) => p.tasks.find((t) => t.worker === key && ['working', 'blocked'].includes(t.status))
 const open = (p, key) => p.issues.find((i) => i.worker === key && !i.closed)
 const sent = (p, key) =>
   p.messages.filter((m) => m.to === key && m.state === 'sent' && !m.failed && !m.dismissed)
-const waiting = (p, key) =>
-  p.messages.filter((m) => m.from === key && m.kind === 'question' && m.state !== 'acted' && !m.dismissed)
-const terminal = (t) => ['completed', 'cancelled'].includes(t.status)
 const short = (s) => (s.length > 100 ? s.slice(0, 99) + '…' : s)
 const addChat = (w, role, text, key = id(), at = Date.now()) => {
   const existing = w.chat.find((c) => c.id === key)
@@ -111,49 +99,6 @@ const pathList = (s) =>
 const overlaps = (a, b) => a === b || a.startsWith(b + '/') || b.startsWith(a + '/')
 const resultOf = (t) =>
   t.status === 'cancelled' ? 'Cancelled by developer. Do not repeat: ' + t.title : t.result || t.title
-function schedule(p) {
-  for (const t of p.tasks) {
-    if (['queued', 'waiting'].includes(t.status)) {
-      const run = t.codeDeps?.length && owner(p, t.worker).run
-      const checking = run?.checking && run.task === t.id
-      const waitingOnPeer = t.peer && waiting(p, t.worker).some((m) => m.task === t.id)
-      const satisfied = t.deps.every((k) => {
-        const dep = task(p, k)
-        // A cancelled dependency is not a success. A lead reviewing its own
-        // children must still receive the cancellation in its final report.
-        return dep.status === 'completed' || (dep.parent === t.id && dep.status === 'cancelled')
-      })
-      t.status = !waitingOnPeer && satisfied && !checking && !t.waitReason ? 'queued' : 'waiting'
-    } else delete t.waitReason
-  }
-}
-
-function waitForChildren(p, t) {
-  const children = p.tasks.filter((x) => x.parent === t.id && !t.deps.includes(x.id))
-  if (!children.length) return false
-  t.deps.push(...children.map((x) => x.id))
-  t.status = 'waiting'
-  t.continuation = 'Review delegated results and finish. Do not re-delegate.'
-  return true
-}
-
-function validateDeps(p, deps, self) {
-  check(Array.isArray(deps), 'Dependencies must be a list of tasks')
-  const seen = new Set()
-  function inspect(key) {
-    check(key !== self, 'This would create a circular dependency')
-    if (seen.has(key)) return
-    seen.add(key)
-    const t = task(p, key)
-    check(t.status !== 'cancelled', 'Choose a prerequisite that has not been cancelled')
-    t.deps.forEach(inspect)
-    // A lead waits for its children once it finishes planning. Count this
-    // implicit dependency even before it has entered the waiting state.
-    p.tasks.filter((child) => child.parent === t.id && !terminal(child)).forEach((child) => inspect(child.id))
-  }
-  deps.forEach(inspect)
-  return [...new Set(deps)]
-}
 
 function repository(path) {
   const location = resolve(required(path, 'Repository path').replace(/^~(?=\/|$)/, homedir()))
@@ -1426,7 +1371,18 @@ export class Coordinator {
     )
     return { model, effort }
   }
+  checkLead(p, a) {
+    if (a.expectedLeadId === undefined) return
+    const current = p.workers.find((w) => w.lead && !w.archived)
+    check(
+      (current?.id ?? null) === a.expectedLeadId,
+      'The project lead changed. Review the current lead before saving.',
+    )
+  }
   workerFields(p, a, except) {
+    // Called both before asynchronous setup and at insertion. A different
+    // tab may have installed a new lead while a thread was being prepared.
+    this.checkLead(p, a)
     const name = required(a.name, 'Name')
     check(
       !p.workers.some(
@@ -1721,6 +1677,7 @@ export class Coordinator {
         const fields = this.workerFields(p, a, w)
         if (w.codex && w.name !== fields.name)
           await this.client.rpc('thread/name/set', { threadId: w.codex, name: fields.name })
+        this.checkLead(p, a)
         if (fields.lead) p.workers.forEach((x) => (x.lead = false))
         Object.assign(w, fields)
         this.log(p, w.id, 'worker', 'Updated worker profile', w.id)

@@ -1,0 +1,113 @@
+.files-switch,
+.files-repo-search form,
+.files-match > span,
+.files-partial span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.files-switch {
+  margin: 12px 12px 0;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--panel);
+}
+.files-switch button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: 1;
+  min-height: 28px;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--secondary);
+  border-radius: 7px;
+}
+.files-switch button:hover {
+  color: var(--ink);
+}
+.files-switch button[aria-pressed='true'] {
+  color: var(--ink);
+  background: var(--surface);
+  box-shadow:
+    0 1px 3px #10132319,
+    0 0 0 1px var(--line);
+}
+.files-repo-search form {
+  padding: 12px 12px 8px;
+  gap: 4px;
+}
+.files-repo-search form .files-search input {
+  padding-left: 9px;
+}
+.files-repo-search form .files-search:not(:has(button)) input {
+  padding-right: 5px;
+}
+.files-repo-search form > button.btn {
+  width: 32px;
+  padding: 0;
+}
+.files-repo-search form > button[aria-pressed='true'] {
+  background: var(--tint);
+  color: var(--active);
+}
+.files-repo-search .files-hint {
+  overflow-wrap: anywhere;
+}
+.files-search-summary {
+  padding: 4px 6px 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--secondary);
+}
+.files-partial {
+  margin-top: 8px;
+  padding: 8px 10px;
+  font-size: 11.5px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.files-partial span {
+  margin-bottom: 2px;
+  color: light-dark(#955614, #ffd093);
+  font-weight: 620;
+}
+.files-match {
+  display: block;
+  width: 100%;
+  padding: 9px 8px;
+  border-radius: 8px;
+  text-align: left;
+  font-size: 12px;
+}
+.files-match:hover {
+  background: var(--hover);
+}
+.files-match[aria-current='true'] {
+  color: var(--active);
+  background: var(--tint);
+}
+.files-match strong {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+}
+.files-match small {
+  flex: none;
+  font-size: 11px;
+}
+.files-match code {
+  display: block;
+  margin-top: 5px;
+  color: var(--text);
+  font: 11.5px/1.5 var(--code-font);
+  letter-spacing: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 2;
+}

@@ -141,7 +141,10 @@ export default function StageEditor({ p, open, steps, step, change, remove }: Pr
         </span>
       </label>
       {!owners.length && (
-        <button className="btn" onClick={() => open({ kind: 'worker' })}>
+        <button
+          className="btn"
+          onClick={() => open({ kind: 'worker', onWorkerCreated: (id: string) => change({ worker: id }) })}
+        >
           <UserRoundPlus size={15} /> Add agent
         </button>
       )}
