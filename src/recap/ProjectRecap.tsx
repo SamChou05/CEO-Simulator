@@ -9,11 +9,12 @@ import {
   TriangleAlert,
 } from 'lucide-react'
 import type { Go } from '../Work'
-import { attentionState, readQuiet, visitTime } from '../attention/signals.mjs'
+import { attentionState, readQuiet } from '../attention/signals.mjs'
 import { useLocalText } from '../localDrafts'
 import { by, elapsed } from '../model'
 import type { Project } from '../types'
 import { recap, type RecapRow } from './summary.mjs'
+import { nextReview, readReview } from './review.mjs'
 import './recap.css'
 
 const groups = {
@@ -79,30 +80,30 @@ export function ProjectRecap({ p, go, id }: Props & { id: string }) {
   const mute = useLocalText('relay:recap:mute:v1:' + scope)
   const [includeHidden, setIncludeHidden] = useState(false)
   const now = Date.now()
-  const since = visitTime(review.text, now)
+  const marker = readReview(review.text, now)
+  const { at: since, seen } = marker
   const muted = mute.text === 'on'
   // Read the shared thread preferences without pruning records for other projects.
   const threads = useLocalText('relay:attention:threads:v1')
   const quiet = threads.text ? attentionState([p], readQuiet(threads.text), now).quiet : undefined
-  const filtered = recap(p, since, { muted, quiet })
-  const all = muted || quiet?.size ? recap(p, since) : filtered
+  const filtered = recap(p, since, { muted, quiet, seen })
+  const all = muted || quiet?.size ? recap(p, since, { seen }) : filtered
   const hidden =
     all.finished.length + all.evidence.length - filtered.finished.length - filtered.evidence.length
   const summary = includeHidden ? all : filtered
   const changes = [...summary.finished, ...summary.decisions, ...summary.evidence]
   // A newer snapshot may still be in flight. Do not mark up to the wall clock
   // or let the date on a persistent open request advance the review marker.
-  const through = changes.reduce((last, { at }) => (at && at <= now ? Math.max(last, at) : last), since)
-  const canMark = through > since && (!hidden || includeHidden)
-  const markHint = canMark
-    ? `Mark updates through ${stamp(through)} reviewed for ${p.name}. Open requests stay visible.`
+  const next = hidden && !includeHidden ? undefined : nextReview(marker, changes, now)
+  const markHint = next
+    ? `Mark updates through ${stamp(next.at)} reviewed for ${p.name}. Open requests stay visible.`
     : hidden && !includeHidden
       ? 'Include hidden updates to review this project'
       : 'No dated changes to mark'
 
   function mark() {
-    if (!canMark) return
-    review.setText(String(through))
+    if (!next) return
+    review.setText(JSON.stringify(next))
     setIncludeHidden(false)
   }
 
@@ -151,7 +152,7 @@ export function ProjectRecap({ p, go, id }: Props & { id: string }) {
         ) : (
           <span>{reviewStatus(changes.length, summary.risks.length, since)}</span>
         )}
-        <button className="link" disabled={!canMark} onClick={mark} title={markHint}>
+        <button className="link" disabled={!next} onClick={mark} title={markHint}>
           <CheckCheck size={15} /> Mark project reviewed
         </button>
       </div>

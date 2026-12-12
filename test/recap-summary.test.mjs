@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { threadKey } from '../src/attention/signals.mjs'
 import { recap } from '../src/recap/summary.mjs'
+import { nextReview, readReview } from '../src/recap/review.mjs'
 
 const project = (extra) => ({
   id: 'release',
@@ -234,6 +235,7 @@ test('bounded history, invalid cutoffs, key collisions and timestamp ties are de
   const summary = recap(p, 0)
   assert.equal(summary.limited, true)
   assert.equal(recap(p, 10).limited, false)
+  assert.equal(recap(p, 10, { seen: new Set() }).limited, true)
   const all = [...summary.finished, ...summary.risks, ...summary.evidence]
   assert.equal(new Set(all.map((row) => row.key)).size, 4)
   assert.deepEqual(recap(p, 0), summary)
@@ -244,5 +246,41 @@ test('bounded history, invalid cutoffs, key collisions and timestamp ties are de
     assert.deepEqual(result.finished, [])
     assert.deepEqual(result.evidence, [])
     assert.deepEqual(ids(result.risks), ['x'])
+  }
+})
+
+test('a review remembers only the newest millisecond and distinguishes revisions and destinations', () => {
+  const p = project({
+    tasks: [task('x', 'completed', { attempts: [ended(20)] })],
+    notes: [
+      { id: 'x', text: 'Original', decision: true, at: 20 },
+      { id: 'older', text: 'Earlier', at: 19 },
+    ],
+  })
+  const mark = (marker) => {
+    const { finished, decisions, evidence } = recap(p, marker.at, { seen: marker.seen })
+    const next = nextReview(marker, [...finished, ...decisions, ...evidence], 25)
+    return next && readReview(JSON.stringify(next), 25)
+  }
+  const first = mark({ at: 0 })
+  assert.equal(first.at, 20)
+  assert.equal(first.seen.size, 2)
+  assert.equal(mark(first), undefined)
+  Object.assign(p.notes[0], { text: 'Revised', revision: 2, updatedAt: 20 })
+  p.tasks = []
+  const second = mark(first)
+  assert.equal(second.seen.size, 3)
+  assert.equal(mark(second), undefined)
+  p.notes.push({ id: 'later', text: 'Later', at: 21 }, { id: 'future', text: 'Future', at: 26 })
+  const third = mark(second)
+  assert.equal(third.at, 21)
+  assert.equal(third.seen.size, 1)
+  assert.equal(mark(third), undefined)
+})
+
+test('legacy review times stay exclusive and invalid or future markers leave history available', () => {
+  assert.deepEqual(readReview('10', 20), { at: 10 })
+  for (const text of ['', 'bad', '{', '21', '{"v":2,"at":21,"seen":[]}', '{"v":2,"at":10,"seen":[2]}']) {
+    assert.deepEqual(readReview(text, 20), { at: 0 })
   }
 })
