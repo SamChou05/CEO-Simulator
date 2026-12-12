@@ -233,3 +233,144 @@ test('a final imported decision survives restart without a live provider request
   assert.equal(recovered.tasks[0].status, 'working')
   assert.match(JSON.stringify(f.starts[1]), /Use version 2/)
 })
+
+async function finalQuestions(f, names) {
+  const p = makeProject('Local questions', '/fixture', 'main')
+  f.c.projects.push(p)
+  const issues = []
+  for (const name of names) {
+    const worker = await f.act(p, 'worker', { name, role: 'Test' })
+    const w = p.workers.find((row) => row.id === worker)
+    w.imported = true
+    await f.act(p, 'task', { worker, title: 'Update ' + name })
+    await flush()
+    f.event(w, 'item/completed', {
+      turnId: w.run.turn,
+      item: { type: 'agentMessage', id: id(), text: 'RELAY_' + w.run.key + ' ' + JSON.stringify(decision) },
+    })
+    f.finish(w)
+    await flush()
+    const issue = p.issues.find((row) => row.worker === worker)
+    assert.equal(issue.kind, 'question')
+    assert.equal(issue.request, undefined)
+    assert.ok(!issue.peerQuestion && !w.run)
+    assert.equal(p.tasks.find((row) => row.worker === worker).status, 'blocked')
+    issues.push(issue.id)
+  }
+  await f.act(p, 'pause', { paused: true, expectedRevision: 0 })
+  return { p, ids: issues }
+}
+
+function decisionState(project, issueId) {
+  const issue = project.issues.find((row) => row.id === issueId)
+  const task = project.tasks.find((row) => row.id === issue.task)
+  const worker = project.workers.find((row) => row.id === issue.worker)
+  return {
+    closed: issue.closed,
+    status: task.status,
+    refs: task.decisionRefs,
+    continuation: task.continuation,
+    chat: worker.chat,
+    thread: worker.codex,
+    worker: worker.id,
+  }
+}
+
+for (const grouped of [false, true]) {
+  test(
+    grouped
+      ? 'a failed second final-line decision keeps only the first source and resumes only its owner'
+      : 'a rejected final-line answer cannot close, annotate or restart a blocked task',
+    async (t) => {
+      const f = fixture(t)
+      const { p, ids } = await finalQuestions(f, grouped ? ['A', 'B', 'C'] : ['A'])
+      const accepted = grouped ? 1 : 0
+      const pending = ids.slice(accepted)
+      const answer = 'Use version 2'
+      const type = grouped ? 'resolveGroup' : 'resolve'
+      const request = grouped
+        ? { key: id(), ids, title: decision.arguments.question, answer }
+        : { key: id(), id: ids[0], answer }
+      const load = () => f.db.load().find((row) => row.id === p.id)
+      const before = load()
+      const state = (project) => pending.map((key) => decisionState(project, key))
+      const threads = ids.map((key) => decisionState(before, key).thread)
+      // Stop only at the requested decision, leaving earlier writes and the group receipt available.
+      f.db.db.exec(`CREATE TEMP TRIGGER fail BEFORE INSERT ON history
+        WHEN json_extract(NEW.event, '$.kind') = 'decision'
+          AND (SELECT count(*) FROM history
+               WHERE project = NEW.project AND json_extract(event, '$.kind') = 'decision') = ${accepted}
+        BEGIN SELECT RAISE(ABORT, 'decision write unavailable'); END`)
+      try {
+        if (grouped) {
+          const result = await f.act(p, type, request)
+          assert.deepEqual(result.resolved, [ids[0]])
+          assert.deepEqual(result.remaining, pending)
+          assert.ok(result.error)
+          assert.deepEqual(await f.act(p, type, request), result)
+        } else {
+          await assert.rejects(f.act(p, type, request), /decision write unavailable/)
+        }
+      } finally {
+        f.db.db.exec('DROP TRIGGER fail')
+      }
+
+      // Capture both views before a successful write can accidentally persist a leaked answer.
+      const memory = structuredClone(f.project(p))
+      const saved = load()
+      await f.act(p, 'pause', { paused: false, expectedRevision: 1 })
+      await flush()
+      const resumed = () => f.starts.slice(ids.length).map((s) => s.threadId)
+      assert.deepEqual(
+        { memory: state(memory), saved: state(saved), resumed: resumed() },
+        { memory: state(before), saved: state(before), resumed: threads.slice(0, accepted) },
+      )
+      for (const view of [memory, saved]) {
+        assert.equal(view.notes.length, accepted)
+        if (!grouped) {
+          assert.ok(!view.calls['action:' + request.key])
+          continue
+        }
+        const [note] = view.notes
+        const first = decisionState(view, ids[0])
+        assert.equal(first.closed, answer)
+        assert.equal(first.status, 'queued')
+        assert.deepEqual(first.refs, [{ id: note.id, revision: 1 }])
+        assert.equal(first.chat.at(-1).text, answer)
+        assert.deepEqual(note.sources, [
+          { worker: first.worker, issue: ids[0], source: first.chat.at(-1).id },
+        ])
+      }
+
+      const decisions = () =>
+        f.db
+          .history(p)
+          .filter((e) => e.kind === 'decision')
+          .map((e) => e.ref)
+      assert.deepEqual(decisions(), ids.slice(0, accepted))
+      const retry = grouped ? { ...request, key: id(), ids: pending } : request
+      const result = await f.act(p, type, retry)
+      if (grouped) assert.deepEqual(result, { resolved: pending, remaining: [] })
+      assert.deepEqual(await f.act(p, type, retry), result)
+      await flush()
+      assert.deepEqual(resumed().sort(), threads.sort())
+      assert.deepEqual(f.answers, [])
+      assert.deepEqual(decisions().sort(), [...ids].sort())
+      const done = load()
+      assert.equal(done.notes.length, accepted + 1)
+      if (grouped) {
+        assert.deepEqual(done.notes[1], saved.notes[0])
+        assert.deepEqual(
+          done.notes[0].sources.map((source) => source.issue),
+          pending,
+        )
+      }
+      for (const key of pending) {
+        const row = decisionState(done, key)
+        assert.equal(row.closed, answer)
+        assert.deepEqual(row.refs, [{ id: done.notes[0].id, revision: 1 }])
+        assert.equal(row.chat.filter((line) => line.text === answer).length, 1)
+      }
+    },
+  )
+}
