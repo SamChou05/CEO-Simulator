@@ -1,0 +1,399 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { EventEmitter } from 'node:events'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { devNull, tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
+import { Coordinator } from '../server/coordinator.mjs'
+import { id, makeProject, Store } from '../server/store.mjs'
+
+async function until(condition, description) {
+  const deadline = performance.now() + 15000
+  while (!condition()) {
+    if (performance.now() >= deadline) assert.fail('Timed out waiting for ' + description)
+    await delay(10)
+  }
+}
+
+// Only synthetic inputs belong to the worktree. Keep the database, fake home and
+// execution trace outside it so a normal check leaves the checkout clean.
+function fixture(t) {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'relay-check-coordinator-')))
+  const cwd = join(dir, 'repo')
+  mkdirSync(cwd)
+  const file = join(dir, 'workspace.sqlite')
+  const trace = join(dir, 'commands')
+  const release = join(dir, 'release')
+  const previous = { HOME: process.env.HOME, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME }
+  process.env.HOME = process.env.XDG_CONFIG_HOME = dir
+  let c, p, store
+  t.after(async () => {
+    await c?.checks.close()
+    store?.close()
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  const git = (args, input) =>
+    execFileSync('git', ['-c', 'core.hooksPath=/dev/null', ...args], {
+      cwd,
+      input,
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH, HOME: dir, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: devNull },
+    }).trim()
+  git(['init', '--quiet', '--template=', '-b', 'main'])
+  const quote = (value) => "'" + value.replaceAll("'", "'\\''") + "'"
+  const node = (code) => quote(process.execPath) + ' -e ' + quote(code) + ' >> ' + quote(trace)
+  const actions = {
+    pass: node('console.log("pass")'),
+    fail: node('console.log("fail"); process.exitCode=7'),
+    // Let the test stop or dirty a running check without racing a short sleep.
+    hold: node(`
+      const { existsSync } = require('node:fs')
+      console.log('hold')
+      setInterval(() => {
+        if (existsSync(${JSON.stringify(release)})) process.exit(0)
+      }, 20)
+      setTimeout(() => process.exit(1), 20_000)
+    `),
+  }
+  let head
+  function checkout(revision) {
+    git(['update-ref', 'refs/heads/main', revision])
+    git(['read-tree', '--reset', '-u', revision])
+    assert.equal(git(['status', '--porcelain']), '')
+    head = revision
+    return head
+  }
+  // Literal objects let us change HEAD independently of the approved command.
+  function version(message, commands = actions, source) {
+    const entry = (file, text) =>
+      '100644 blob ' + git(['hash-object', '-w', '--stdin'], text) + '\t' + file + '\n'
+    const files = entry('relay.json', JSON.stringify({ actions: commands }))
+    const tree = git(['mktree'], files + (source ? entry('feature.js', source) : ''))
+    const author = 'Fixture <fixture@example.invalid> 1700000000 +0000'
+    const parent = head ? 'parent ' + head + '\n' : ''
+    const commit =
+      'tree ' + tree + '\n' + parent + 'author ' + author + '\ncommitter ' + author + '\n\n' + message + '\n'
+    return checkout(git(['hash-object', '-w', '-t', 'commit', '--stdin'], commit))
+  }
+  const revision = version('initial')
+  const initial = makeProject('Checks', cwd, 'main')
+  initial.workers = ['A', 'B'].map((name) => ({ id: name, name, role: 'Developer', chat: [] }))
+  const starts = []
+  function connect(seed) {
+    store = new Store(file)
+    if (seed) store.save(seed)
+    const client = Object.assign(new EventEmitter(), { online: true, signedIn: true })
+    client.rpc = async (method, args) => {
+      if (method === 'thread/start' || method === 'thread/resume')
+        return { thread: { id: args.threadId || id() } }
+      if (method === 'turn/start') {
+        starts.push(args)
+        return { turn: { id: id() } }
+      }
+      assert.equal(method, 'thread/name/set')
+      return {}
+    }
+    c = new Coordinator(store, client)
+    p = c.projects[0]
+    client.emit('ready')
+  }
+  connect(initial)
+  const act = (type, data) => c.action({ type, project: p.id, key: id(), ...data })
+  const task = (key) => p.tasks.find((t) => t.id === key)
+  const preview = (key) => act('checkPreview', { task: key })
+  const request = (key, review, name = 'pass') => ({
+    task: key,
+    review: review.review,
+    fingerprint: review.actions.find((a) => a.name === name).fingerprint,
+  })
+  const run = async (key, name) => act('runCheck', request(key, await preview(key), name))
+  const commands = () =>
+    existsSync(trace) ? readFileSync(trace, 'utf8').trim().split('\n').filter(Boolean) : []
+  function held(key) {
+    assert.equal(task(key).requireCheck, true)
+    assert.equal(task(key).status, 'waiting')
+    assert.equal(task(key).attempts?.length ?? 0, 0)
+    assert.ok(!p.workers.some((w) => w.run))
+    assert.deepEqual(starts, [])
+    assert.deepEqual(c.snapshot().projects[0].usage.roots, [])
+  }
+  async function checkEnded(key, expected) {
+    const last = () => task(key).checkRuns?.at(-1)
+    await until(() => last() && last().status !== 'running', 'check result')
+    assert.equal(last().status, expected)
+  }
+  async function released(key, runId) {
+    await checkEnded(key, 'passed')
+    await until(() => task(key).attempts?.[0]?.turn, 'confirmed task turn')
+    assert.equal(starts.length, 1)
+    assert.equal(task(key).status, 'working')
+    assert.equal(task(key).attempts[0].before.revision, task(key).checkRuns.at(-1).revision)
+    assert.deepEqual(
+      task(key).attempts.map((a) => a.checkRunId),
+      [runId],
+    )
+    const { usage } = c.snapshot().projects[0]
+    assert.deepEqual(
+      usage.roots.map((r) => [r.root, r.turns, r.total]),
+      [['task:' + key, 1, 1]],
+    )
+    assert.equal(
+      usage.workers.reduce((n, w) => n + w.turns, 0),
+      1,
+    )
+  }
+  return {
+    act,
+    task,
+    preview,
+    request,
+    run,
+    held,
+    released,
+    checkEnded,
+    commands,
+    checkout,
+    starts,
+    version,
+    actions,
+    cwd,
+    revision,
+    assign: (worker = 'A') => act('task', { worker, title: 'Check the layout', requireCheck: true }),
+    dirty: () => writeFileSync(join(cwd, 'untracked'), 'changed'),
+    release: () => writeFileSync(release, 'done'),
+    finish(worker) {
+      const w = p.workers.find((w) => w.id === worker)
+      return c.finish(p, w, { id: w.run.turn, status: 'completed' })
+    },
+    get project() {
+      return p
+    },
+    async restart({ crash = false } = {}) {
+      // Preserve the durable pre-crash image while still reaping the child.
+      // A graceful shutdown alone would persist a cancellation instead.
+      const interrupted = crash ? store.load()[0] : undefined
+      await c.checks.close()
+      store.close()
+      connect(interrupted)
+    },
+  }
+}
+
+test('preview is read-only and duplicate approval releases exactly one task and charges one turn', async (t) => {
+  const f = fixture(t)
+  const task = await f.assign()
+  const other = await f.assign('B')
+  f.held(task)
+  const before = structuredClone(f.project)
+  const preview = await f.preview(task)
+  assert.deepEqual(f.project, before)
+  assert.deepEqual(
+    [preview.worker, preview.cwd, preview.branch, preview.revision],
+    ['A', f.cwd, 'main', f.revision],
+  )
+  assert.deepEqual(preview.warnings, [])
+  const action = preview.actions.find((a) => a.name === 'pass')
+  assert.equal(action.source, 'relay.json')
+  assert.equal(action.steps[0].command, f.actions.pass)
+  const request = { ...f.request(task, preview), key: id() }
+  await assert.rejects(f.act('runCheck', { task, fingerprint: action.fingerprint }))
+  await assert.rejects(f.act('runCheck', { ...request, task: other, key: id() }))
+  assert.deepEqual(f.commands(), [])
+  const [run, duplicate] = await Promise.all([f.act('runCheck', request), f.act('runCheck', request)])
+  assert.ok(run)
+  assert.equal(duplicate, run)
+  assert.equal(f.task(task).checkRuns[0].status, 'running')
+  await f.released(task, run)
+  assert.equal(await f.act('runCheck', request), run)
+  assert.deepEqual(
+    f.task(task).checkRuns.map((r) => r.id),
+    [run],
+  )
+  assert.deepEqual(f.commands(), ['pass'])
+  assert.equal(f.task(other).status, 'waiting')
+})
+
+test('changed commands, old fingerprints and a clean new HEAD cannot authorize a check', async (t) => {
+  const f = fixture(t)
+  const key = await f.assign()
+  const old = f.request(key, await f.preview(key))
+  const changed = { ...f.actions, pass: f.actions.fail }
+  f.version('changed action', changed)
+  await assert.rejects(f.act('runCheck', old))
+  const updated = f.request(key, await f.preview(key))
+  assert.notEqual(updated.fingerprint, old.fingerprint)
+  await assert.rejects(f.act('runCheck', { ...updated, fingerprint: old.fingerprint }))
+  const current = await f.preview(key)
+  assert.notEqual(f.version('same tree', changed), current.revision)
+  await assert.rejects(f.act('runCheck', f.request(key, current)))
+  const pending = f.request(key, await f.preview(key))
+  await f.restart()
+  await assert.rejects(f.act('runCheck', pending))
+  f.held(key)
+  assert.equal(f.task(key).checkRuns?.length ?? 0, 0)
+  assert.deepEqual(f.commands(), [])
+})
+
+test('independent reviews competing for one checkout admit one command and cancellation releases no task', async (t) => {
+  const f = fixture(t)
+  const keys = [await f.assign(), await f.assign('B')]
+  const requests = await Promise.all(keys.map(async (key) => f.request(key, await f.preview(key), 'hold')))
+  const results = await Promise.allSettled(requests.map((r) => f.act('runCheck', r)))
+  assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1)
+  const winner = results.findIndex((r) => r.status === 'fulfilled')
+  const task = keys[winner],
+    run = results[winner].value
+  await until(() => f.commands().length, 'running command')
+  await assert.rejects(f.act('stopCheck', { task, run: id() }))
+  await f.act('stopCheck', { task, run })
+  await f.checkEnded(task, 'cancelled')
+  assert.deepEqual(f.commands(), ['hold'])
+  assert.equal(f.task(keys[1 - winner]).checkRuns?.length ?? 0, 0)
+  for (const key of keys) f.held(key)
+})
+
+test('failure holds the task until a fresh approved run succeeds', async (t) => {
+  const f = fixture(t)
+  const key = await f.assign()
+  const failed = await f.run(key, 'fail')
+  await f.checkEnded(key, 'failed')
+  f.held(key)
+  const passed = await f.run(key, 'pass')
+  assert.notEqual(passed, failed)
+  await f.released(key, passed)
+  assert.deepEqual(
+    f.task(key).checkRuns.map((r) => r.status),
+    ['failed', 'passed'],
+  )
+  assert.deepEqual(f.commands(), ['fail', 'pass'])
+})
+
+test('restart interrupts a pending check and replaying its request does not run it again', async (t) => {
+  const f = fixture(t)
+  const key = await f.assign()
+  const request = { ...f.request(key, await f.preview(key), 'hold'), key: id() }
+  const run = await f.act('runCheck', request)
+  await until(() => f.commands().length, 'running command')
+  await f.restart({ crash: true })
+  assert.equal(f.task(key).checkRuns.at(-1).status, 'interrupted')
+  assert.equal(await f.act('runCheck', request), run)
+  assert.equal(f.task(key).checkRuns.length, 1)
+  f.held(key)
+  assert.deepEqual(f.commands(), ['hold'])
+})
+
+for (const change of ['dirty checkout', 'new HEAD']) {
+  test('a ' + change + ' after paused success prevents dispatch and survives restart', async (t) => {
+    const f = fixture(t)
+    await f.act('pause', { paused: true })
+    const key = await f.assign()
+    await f.run(key, 'pass')
+    await f.checkEnded(key, 'passed')
+    assert.ok(!f.task(key).checkReason)
+    assert.equal(f.task(key).attempts?.length ?? 0, 0)
+    if (change === 'dirty checkout') f.dirty()
+    else assert.notEqual(f.version('new HEAD'), f.revision)
+    await f.act('pause', { paused: false })
+    await until(() => f.task(key).checkReason && !f.project.workers[0].run, 'checkout revalidation')
+    f.held(key)
+    await f.restart()
+    assert.ok(!f.project.paused)
+    f.held(key)
+    assert.deepEqual(f.commands(), ['pass'])
+  })
+}
+
+test('a checkout dirtied during the command leaves durable stale evidence', async (t) => {
+  const f = fixture(t)
+  const key = await f.assign()
+  await f.run(key, 'hold')
+  await until(() => f.commands().length, 'running command')
+  f.dirty()
+  f.release()
+  await f.checkEnded(key, 'stale')
+  f.held(key)
+  await f.restart()
+  f.held(key)
+  assert.equal(f.task(key).checkRuns.at(-1).status, 'stale')
+  assert.deepEqual(f.commands(), ['hold'])
+})
+
+test('code and check evidence must match the receiving checkout together across restart', async (t) => {
+  const f = fixture(t)
+  const producer = await f.act('task', { worker: 'A', title: 'Implement feature' })
+  await until(() => f.task(producer).attempts?.[0]?.turn, 'producer turn')
+  const task = await f.act('task', {
+    worker: 'B',
+    title: 'Verify feature',
+    deps: [producer],
+    codeDeps: [producer],
+    requireCheck: true,
+  })
+  function noConsumerTurn() {
+    assert.equal(f.task(task).status, 'waiting')
+    assert.equal(f.task(task).attempts?.length ?? 0, 0)
+    assert.equal(f.starts.length, 1)
+    assert.equal(f.project.usage.roots['task:' + task], undefined)
+  }
+
+  // The producer really changes a tracked tree, with Relay observing both ends.
+  const revision = f.version('implementation', f.actions, 'export const ready = true')
+  await f.finish('A')
+  assert.equal(f.task(producer).status, 'completed')
+  assert.equal(f.task(producer).attempts[0].after.revision, revision)
+  await f.act('recheck', { task })
+  noConsumerTurn()
+
+  // Even a passing check cannot substitute for the missing producer commit.
+  f.checkout(f.revision)
+  const old = await f.run(task, 'pass')
+  await f.checkEnded(task, 'passed')
+  await until(() => f.task(task).waitReason, 'missing code hold')
+  noConsumerTurn()
+  await f.restart()
+  noConsumerTurn()
+
+  // Bringing in the commit invalidates the check of the old tree.
+  f.checkout(revision)
+  await f.act('recheck', { task })
+  await until(() => f.task(task).checkReason && !f.project.workers[1].run, 'stale check hold')
+  assert.ok(!f.task(task).waitReason)
+  noConsumerTurn()
+
+  await f.act('pause', { paused: true })
+  const run = await f.run(task, 'pass')
+  assert.notEqual(run, old)
+  await f.checkEnded(task, 'passed')
+  await f.restart()
+  assert.equal(f.starts.length, 1)
+  const resume = { key: id(), paused: false }
+  await Promise.all([f.act('pause', resume), f.act('pause', resume)])
+  await until(() => f.task(task).attempts?.[0]?.turn, 'verified consumer turn')
+  const [attempt] = f.task(task).attempts
+  assert.equal(attempt.before.revision, revision)
+  assert.deepEqual(attempt.verified, [{ task: producer, revision }])
+  assert.equal(attempt.checkRunId, run)
+  assert.equal(f.starts[1].clientUserMessageId, attempt.id)
+  await f.finish('B')
+  await f.restart()
+  assert.equal(f.task(task).status, 'completed')
+  assert.equal(f.task(task).attempts.length, 1)
+  assert.equal(f.starts.length, 2)
+  assert.equal(f.project.usage.roots['task:' + task].total, 1)
+  assert.deepEqual(f.commands(), ['pass', 'pass'])
+})

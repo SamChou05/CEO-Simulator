@@ -64,6 +64,7 @@ const pages = [
   ['activity', Activity],
 ] as const
 const localReads = new Set([
+  'checkPreview',
   'changes',
   'diff',
   'listFiles',
@@ -484,6 +485,8 @@ function App() {
   const back = () => setPanels((x) => x.slice(0, -1))
   const modal = (panel: Frame, index: number) => {
     if (panel.kind === 'issue' && panel.id?.startsWith('budget:')) panel = { ...panel, kind: 'usage' }
+    if (panel.kind === 'issue' && panel.id?.startsWith('task-check:'))
+      panel = { ...panel, kind: 'task', id: panel.id.slice('task-check:'.length) }
     if (panel.kind === 'issue' && panel.id?.startsWith('decision-change:'))
       panel = { ...panel, kind: 'task', id: panel.id.slice('decision-change:'.length) }
     const drawer = ['thread', 'brief'].includes(panel.kind)
@@ -738,13 +741,19 @@ function App() {
             <div className="seg view">
               <button
                 title="Office"
+                aria-pressed={page === 'office'}
                 className={page === 'office' ? 'chosen' : ''}
                 onClick={() => nav('office')}
               >
                 <Armchair size={16} />
                 <span>Office</span>
               </button>
-              <button title="List" className={page === 'list' ? 'chosen' : ''} onClick={() => nav('list')}>
+              <button
+                title="List"
+                aria-pressed={page === 'list'}
+                className={page === 'list' ? 'chosen' : ''}
+                onClick={() => nav('list')}
+              >
                 <List size={16} />
                 <span>List</span>
               </button>

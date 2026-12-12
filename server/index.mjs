@@ -91,16 +91,22 @@ if (process.argv.includes('--dev')) {
 const mask = process.umask(0o077)
 store = new Store(process.env.RELAY_DB || join(homedir(), '.relay', 'workspace.sqlite'))
 process.umask(mask)
-workspace = new Coordinator(store, codex, events.publish)
-const terminals = mountTerminals(server, port, () => workspace.projects)
+workspace = new Coordinator(store, codex, events.publish, { terminalBusy: (cwd) => terminals.busy(cwd) })
+const terminals = mountTerminals(
+  server,
+  port,
+  () => workspace.projects,
+  (cwd) => workspace.checks.busy(cwd),
+)
 server.listen(port, '127.0.0.1', () => {
   console.log('Relay available at http://127.0.0.1:' + port)
   codex.connect().catch((err) => console.warn('Codex unavailable:', err.message))
 })
-function close() {
+async function close() {
   server.close()
   events.close()
   terminals.close()
+  await workspace.checks.close()
   codex.close()
   store.close()
   process.exit(0)

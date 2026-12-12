@@ -91,15 +91,19 @@ async function fixture(t) {
       import './src/workspace.css'
       import './src/themes.css'
       import {Office} from './src/Office'
+      import {Feed, Work} from './src/Work'
       import {useSettings} from './src/preferences'
       const root=createRoot(document.getElementById('root'))
       window.actions=[]
-      function App({p}) {
+      function App({p,view}) {
         const ui=useSettings()
-        return <Office key={p.id} p={p} ui={ui} open={target=>window.actions.push([p.id,target])}
+        const go=(target,project=p)=>window.actions.push([project.id,target])
+        if(view==='feed')return <Feed p={p} go={go} nav={()=>{}}/>
+        if(view==='list')return <Work p={p} projects={[p]} ui={ui} go={go} nav={()=>{}} page="list" history={{}}/>
+        return <Office key={p.id} p={p} ui={ui} open={go}
           act={async (type,data)=>window.actions.push([type,data])} toggleFocus={()=>{}} focusMode={false}/>
       }
-      window.render=p=>flushSync(()=>root.render(<App p={p}/>))
+      window.render=(p,view)=>flushSync(()=>root.render(<App p={p} view={view}/>))
     `,
     },
     loader: { '.woff2': 'dataurl' },
@@ -125,12 +129,15 @@ async function fixture(t) {
     route.request().url() === origin ? route.fulfill({ contentType: 'text/html', body }) : route.abort(),
   )
   await page.goto(origin)
-  const render = async (data) =>
-    page.evaluate(async (p) => {
-      window.render(p)
-      await document.fonts.ready
-      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-    }, data)
+  const render = async (data, view = 'office') =>
+    page.evaluate(
+      async ([p, view]) => {
+        window.render(p, view)
+        await document.fonts.ready
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      },
+      [data, view],
+    )
   return { page, render, errors }
 }
 
@@ -172,8 +179,8 @@ test(
           return blocked
         })
         assert.deepEqual(hidden, [])
-        await button(/^Integrate Brook’s patch in this checkout.$/).click()
-        await button('Waiting for Atlas').first().click()
+        await button(/^Hazel · Integrate Brook’s patch in this checkout.$/).click()
+        await button('Kestrel · Waiting for Atlas').click()
         await button('Approve release?').click()
         await button(/Open Willow/).click()
         assert.deepEqual(await actions(), [
@@ -289,6 +296,99 @@ test(
     assert.equal(actions.length, 1)
     assert.equal(actions[0][0], 'move')
     assert.equal(actions[0][1].id, 'w0')
+    assert.deepEqual(errors, [])
+  },
+)
+
+test(
+  'Office, List and Feed prioritize live permissions and leave unrelated work available',
+  { timeout: 25000 },
+  async (t) => {
+    const app = await fixture(t)
+    if (!app) return
+    const { page, render, errors } = app
+    const p = project('Garden', 12)
+    p.name = 'Garden'
+    const atlas = p.workers[0],
+      iris = p.workers[4],
+      willow = p.workers[2]
+    atlas.run = { task: 't0', turn: 'active' }
+    iris.run = { turn: 'standalone' }
+    willow.run = { task: 't2', turn: 'awaiting' }
+    p.tasks[2].status = 'blocked'
+    p.workers[5].archived = true
+    p.tasks[10].status = 'completed'
+    const permission = {
+      id: 'permission',
+      kind: 'permission',
+      task: 't2',
+      worker: willow.id,
+      title: 'Allow formatter?',
+      at: Date.now(),
+    }
+    const question = { ...permission, id: 'question', kind: 'question', title: 'Which data format?' }
+    p.issues = [
+      { ...permission, id: 'closed', closed: 'Decline' },
+      { id: 'check', kind: 'check', title: 'Review CI', worker: 'w1', task: 't1' },
+      { id: 'exchange', kind: 'exchange', title: 'Review exchange', worker: atlas.id },
+      question,
+      permission,
+    ]
+    const button = (name) => page.getByRole('button', { name })
+    const activate = async (control, target) => {
+      await control.focus()
+      await page.keyboard.press('Enter')
+      assert.deepEqual(await page.evaluate(() => window.actions.splice(0)), [[p.id, target]])
+    }
+    await render(p)
+    const approval = { kind: 'issue', id: permission.id }
+    await activate(button(/Willow · Review permission · Allow formatter.*2 open requests/), approval)
+    assert.match(await button(/Open Atlas/).getAttribute('aria-description'), /^Working/)
+    assert.match(await button(/Open Kestrel/).getAttribute('aria-description'), /^Waiting/)
+    assert.match(await button(/Open Iris/).getAttribute('title'), /Reviewing message/)
+    assert.doesNotMatch(await button(/Open Iris/).getAttribute('aria-description'), /Build Iris/)
+    await render(p, 'feed')
+    await activate(button(/Allow formatter.*Review permission/), approval)
+    await page.setViewportSize({ width: 390, height: 844 })
+    await render(p, 'list')
+    const row = (name) =>
+      page
+        .locator('.thread-item')
+        .filter({ has: page.getByRole('button', { name: name + ' Engineer', exact: true }) })
+    await activate(button(/Needs you · Review permission · Willow/), approval)
+    assert.match(await row('Kestrel').innerText(), /Waiting/)
+    assert.match(await row('Atlas').innerText(), /Working/)
+    assert.match(await row('Iris').innerText(), /Reviewing message/)
+    assert.doesNotMatch(await row('Iris').innerText(), /Build Iris/)
+    await activate(button('Reviewing message · Iris'), { kind: 'thread', id: iris.id, tab: 'messages' })
+    await activate(button('Assign a task · Sage'), { kind: 'task', worker: 'w10' })
+    const search = page.getByRole('searchbox')
+    for (const [query, name] of [
+      ['working', 'Iris'],
+      ['waiting', 'Kestrel'],
+      ['patch', 'Hazel'],
+      ['Needs you', 'Willow'],
+      ['permission', 'Willow'],
+    ]) {
+      await search.fill(query)
+      assert.equal(await row(name).count(), 1)
+    }
+    await search.fill('')
+    permission.closed = 'Decline'
+    await render(p, 'list')
+    await activate(button(/Needs you · Review · Willow · Which data format/), {
+      kind: 'issue',
+      id: question.id,
+    })
+    assert.equal(await button('Active').getAttribute('aria-pressed'), 'true')
+    await button('Archived').click()
+    assert.equal(
+      await page.getByRole('button', { name: 'Archived', exact: true }).getAttribute('aria-pressed'),
+      'true',
+    )
+    assert.equal(await page.locator('.thread-item button').count(), 1)
+    assert.doesNotMatch(await page.locator('.records').innerText(), /Idle|Message/)
+    await activate(button('Open archived thread · Brook'), { kind: 'thread', id: 'w5' })
     assert.deepEqual(errors, [])
   },
 )

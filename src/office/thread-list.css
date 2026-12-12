@@ -1,0 +1,17 @@
+.thread-item > .inline.archived-thread {
+  width: 100%;
+}
+.thread-item .thread-review {
+  padding: 4px 0;
+  flex: none;
+}
+.thread-review .pill {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 25%, transparent);
+}
+.thread-item .thread-reason {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}

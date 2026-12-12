@@ -80,6 +80,16 @@ Terminals run on the Relay host with your local account’s access. Opening a sh
 
 Review the command and any npm pre/post steps, then choose **Run**. A change to the reviewed command requires a new review. Shells and recent output survive panel and browser closure while the server is running. Stop shells explicitly before shutting down Relay. Archiving a worker leaves its shell running. If no active agent has access to that checkout, you can stop it with confirmation from **Project shells**. Press **Shift+Escape** to move keyboard focus out of the terminal. Output stays out of the shared project record unless you send an excerpt. Demo projects have no shell.
 
+### Require a check before work starts
+
+1. Select **Require a passing check before starting** on a local assignment. Open the waiting task from Tasks or Inbox.
+2. Select **Review checks**, then choose a command from `relay.json` or an npm script in `package.json`. Inspect the checkout, revision, command and lifecycle steps. Only **Run check** starts the command. An approval expires after five minutes.
+3. The command must exit successfully in the same clean Git checkout. Other prerequisites, pauses and turn limits still apply. Open the task to inspect its check history or stop a running check. A failed, interrupted or stale check needs a fresh review.
+
+Checks require a named branch, a committed revision, no Git-visible changes, and no active Relay turns or terminals in that checkout. They run on macOS or Linux with closed input, a temporary home and a two-minute command limit. Review only commands you trust. They run with your local account’s file and network access. Ignored files, external inputs and changes made and reverted between observations fall outside the evidence. Submodules and sparse or hidden index entries are unsupported.
+
+Relay retains exit status, timing, revision, command fingerprint, byte counts and output digests. It discards the output itself. The exact successful run is linked from the assignment attempt. Editing or reassigning the task requires a new pass. After an unexpected shutdown, inspect the checkout and any remaining processes before trying again.
+
 ## Choose defaults and organize the workspace
 
 | Scope | Example |

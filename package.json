@@ -13,7 +13,7 @@
     "test": "node --test --test-concurrency=4 test/*.test.mjs",
     "check": "tsc --noEmit",
     "test:cli": "node --test test/codex.integration.mjs",
-    "test:ui": "npm run build && node test/browser.mjs && node test/workspace.mjs --built && node test/decisions.mjs --built && node test/keyboard.mjs --built",
+    "test:ui": "npm run build && node test/browser.mjs && node test/workspace.mjs --built && node test/decisions.mjs --built && node test/keyboard.mjs --built && node test/checks-flow.mjs --built",
     "verify": "npm run check && npm test && npm run test:cli && npm run test:ui",
     "format": "prettier --write src server test index.html vite.config.js",
     "postinstall": "node scripts/prepare-pty.mjs"

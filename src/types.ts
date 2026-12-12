@@ -36,6 +36,7 @@ export type Revision = {
 export type GitHubRef = { repo: string; kind: 'issue' | 'pr'; number: number }
 export type DecisionRef = { id: string; revision: number }
 export type Attempt = {
+  checkRunId?: string
   deliveries?: string[]
   decisionRefs?: DecisionRef[]
   settings?: TurnSettings
@@ -54,6 +55,10 @@ export type Attempt = {
   verified?: { task: string; revision: string }[]
 }
 export type Task = {
+  requireCheck?: boolean
+  checkGeneration?: string
+  checkRuns?: import('./checks/types').CheckRun[]
+  checkReason?: string
   github?: GitHubRef | null
   id: string
   title: string

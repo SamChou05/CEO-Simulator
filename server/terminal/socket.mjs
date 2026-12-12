@@ -10,9 +10,9 @@ export function terminalOrigin(req, port) {
   )
 }
 
-export function mountTerminals(server, port, projects) {
+export function mountTerminals(server, port, projects, blocked) {
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 128 * 1024, perMessageDeflate: false })
-  const service = new Terminals(projects)
+  const service = new Terminals(projects, undefined, blocked)
   server.on('upgrade', (req, socket, head) => {
     if (req.url?.split('?')[0] !== '/api/terminal') return
     if (!terminalOrigin(req, port)) {
@@ -54,5 +54,6 @@ export function mountTerminals(server, port, projects) {
       sockets.close()
     },
     count: () => [...service.sessions.values()].filter((s) => !s.exit).length,
+    busy: (cwd) => service.busy(cwd),
   }
 }

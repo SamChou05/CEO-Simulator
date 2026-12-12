@@ -9,6 +9,8 @@ type Draft = {
   codeDeps: string[]
   decisionRefs: DecisionRef[]
   linked: boolean
+  requireCheck: boolean
+  checkGeneration: string | null
   delegate: boolean
 }
 

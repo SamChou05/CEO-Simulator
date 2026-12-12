@@ -20,6 +20,9 @@ import { claimPeerSteer, peerGuardIssues, prunePeerGuards, resolvePeerGuard } fr
 import { launchMission } from './missions/index.mjs'
 import { owner, schedule, task, terminal, validateDeps, waitForChildren, waiting } from './scheduling.mjs'
 import { resolveTurnSettings } from './turn-settings.mjs'
+import { applyTaskStop, beginStop, checkStopTarget, clearStop, rollbackStop } from './stop.mjs'
+import { TaskChecks } from './checks/service.mjs'
+import { setCheckRequirement, checkPending, recoverChecks } from './checks/requirements.mjs'
 import { createReaders, presentProject } from './workspace-tools.mjs'
 import {
   canStartTurn,
@@ -150,10 +153,17 @@ function repository(path) {
   return { cwd, branch, name: basename(cwd) }
 }
 export class Coordinator {
-  constructor(store, client, changed = () => {}, { worktreeRoot, observeCheckout = observe } = {}) {
+  constructor(
+    store,
+    client,
+    changed = () => {},
+    { worktreeRoot, observeCheckout = observe, terminalBusy } = {},
+  ) {
     this.store = store
     this.client = client
+    this.checks = new TaskChecks(this, { terminalBusy })
     this.readers = createReaders(client)
+    this.readers.set('checkPreview', (p, a) => this.checks.preview(p, a))
     this.changed = changed
     this.loaded = new Set()
     this.inflight = new Map()
@@ -170,7 +180,10 @@ export class Coordinator {
     this.projects = store.load()
     for (const p of this.projects) {
       for (const w of p.workers) if (w.run) usageEnded(p, w, null)
-      if (!p.demo && migrateDecisionPrompts(p)) this.save(p)
+      if (!p.demo) {
+        const recovered = recoverChecks(p)
+        if (migrateDecisionPrompts(p) || recovered) this.save(p)
+      }
     }
     if (!this.projects.length) this.reset()
     this.recover('The workspace restarted during this turn. Check the last changes before resuming.')
@@ -275,6 +288,7 @@ export class Coordinator {
   fail(p, w, reason, status = 'failed') {
     const r = w.run
     if (!r) return
+    clearStop(r)
     this.patches.delete(w)
     this.loaded.delete(w.codex)
     this.expireRequests(w)
@@ -380,6 +394,7 @@ export class Coordinator {
       review: !!(a.review ?? p.defaultReview),
     }
     check(!p.tasks.some((x) => x.id === t.id), 'Task already exists')
+    if (a.requireCheck !== undefined) setCheckRequirement(p, t, a.requireCheck)
     const next = a.next ? p.tasks.findIndex((x) => x.worker === w.id && x.status === 'queued') : -1
     if (next < 0) p.tasks.push(t)
     else p.tasks.splice(next, 0, t)
@@ -556,7 +571,7 @@ export class Coordinator {
   pump(p) {
     if (p.paused) return
     for (const w of p.workers) {
-      if (w.archived || this.archiving.has(w) || open(p, w.id)) continue
+      if (w.archived || this.archiving.has(w) || open(p, w.id) || this.checks.busy(checkout(p, w))) continue
       const m = nextDelivery(p, w.id)
       if (w.run) {
         // A reply resumes its own assignment. Never steer it into another
@@ -739,7 +754,7 @@ export class Coordinator {
     const r = (w.run = { key: id(), task: t?.id, delivery: m?.id })
     if (messages.length > 1) r.deliveries = Object.freeze(messages.map((item) => item.id))
     const cwd = checkout(p, w)
-    if (t?.codeDeps?.length) r.checking = true
+    if (t?.codeDeps?.length || t?.requireCheck) r.checking = true
     else {
       if (t) t.status = 'working'
       for (const item of messages) item.attempt = r.key
@@ -747,7 +762,7 @@ export class Coordinator {
     const text = m ? deliveryText(p, messages) : t.title
     this.save(p)
     try {
-      const proof = r.checking && (await verifyHandoff(p, t, cwd))
+      const proof = t?.codeDeps?.length && (await verifyHandoff(p, t, cwd))
       if (w.run !== r) return
       if (proof?.reason || p.paused) return this.deferStart(p, w, t, messages, proof?.reason)
       const fresh = !w.codex
@@ -755,6 +770,12 @@ export class Coordinator {
       if (w.run !== r) return
       const before = await this.observeCheckout(cwd)
       if (w.run !== r) return
+      const checked = t?.requireCheck ? await this.checks.verify(p, t, cwd) : undefined
+      if (w.run !== r) return
+      if (checked && (checked.reason || before.dirty !== false || before.revision !== checked.revision)) {
+        t.checkReason = checked.reason || 'The checkout changed before dispatch. Run the check again.'
+        return this.deferStart(p, w, t, messages)
+      }
       if (
         p.paused ||
         messages.some((item) => item.dismissed) ||
@@ -763,13 +784,14 @@ export class Coordinator {
       )
         return this.deferStart(p, w, t, messages)
       if (r.checking) {
-        const reason = targetIssue(before, proof.target)
+        const reason = proof && targetIssue(before, proof.target)
         if (reason) return this.deferStart(p, w, t, messages, reason)
         delete r.checking
         t.status = 'working'
         for (const item of messages) item.attempt = r.key
       }
       const attempt = recordAttempt(p, w, r, t || m, before, proof?.verified)
+      if (checked) attempt.checkRunId = checked.id
       if (r.deliveries) attempt.deliveries = r.deliveries
       // Resolve once after binding. The durable attempt, live run and RPC
       // must agree even if preferences change before Codex confirms the turn.
@@ -1179,14 +1201,13 @@ export class Coordinator {
   }
   async finish(p, w, turn) {
     const r = w.run
-    if (!r || r.finishing) return
+    if (!r || r.finishing || (turn.id && turn.id !== r.turn)) return
     r.finishing = true
     this.expireRequests(w)
     // A request to interrupt is only intent. A successful completion can
     // overtake that RPC. Moving finished work would run it a second time.
     if (r.stop && turn.status !== 'interrupted') {
-      delete r.stop
-      delete r.move
+      clearStop(r)
       this.log(p, w.id, 'task', 'The turn ended before it could be interrupted', r.task)
     }
     usageEnded(p, w)
@@ -1220,6 +1241,13 @@ export class Coordinator {
           return
         }
     }
+    if (r.move && !p.workers.some((x) => x.id === r.move && !x.archived && !this.archiving.has(x)))
+      return this.fail(
+        p,
+        w,
+        'The destination is unavailable. Choose an active thread to reassign.',
+        'interrupted',
+      )
     endAttempt(p, r, r.stop ? (r.stop === 'cancel' ? 'cancelled' : 'interrupted') : 'completed')
     w.run = null
     if (r.stop) {
@@ -1230,12 +1258,7 @@ export class Coordinator {
           i.closed = 'Interrupted'
       if (t) {
         this.closeTaskIssues(p, t, 'Interrupted')
-        t.status = r.stop === 'cancel' ? 'cancelled' : 'interrupted'
-        if (r.move) {
-          t.worker = r.move
-          t.status = 'queued'
-          t.allowOverlap = false
-        }
+        applyTaskStop(p, t, r.stop, r.move)
       }
       this.log(
         p,
@@ -1634,24 +1657,19 @@ export class Coordinator {
     delete t.peer
   }
   async stop(p, w, stop, move) {
-    const r = check(w.run, 'No active turn')
-    check(r.turn && !r.stop && !r.finishing, 'Wait for the current request to finish connecting')
-    r.stop = stop
-    r.move = move
+    const r = beginStop(w, stop, move)
     this.save(p)
     try {
       await this.client.rpc('turn/interrupt', { threadId: w.codex, turnId: r.turn })
     } catch (err) {
-      if (w.run === r) {
-        delete r.stop
-        delete r.move
+      if (rollbackStop(w, r)) {
         this.save(p)
         throw err
       }
     }
     check(
       r.stop,
-      'The turn ended before it could be interrupted. Review the result before assigning more work.',
+      'The turn ended before interruption was confirmed. Review the result before assigning more work.',
     )
   }
   async updateTask(p, a) {
@@ -1659,6 +1677,7 @@ export class Coordinator {
     const w = owner(p, t.worker)
     const next = a.worker && this.pick(p, a.worker)
     check(!terminal(t), 'This assignment has already ended.')
+    check(!checkPending(t), 'Stop the running check before changing this assignment.')
     if (a.type === 'cancel' && a.queuedOnly)
       check(
         t.status === 'queued' && t.worker === a.worker,
@@ -1693,6 +1712,13 @@ export class Coordinator {
         )
       }
       check(next, 'Choose a worker')
+      if (a.expectedCheckGeneration !== undefined || (t.requireCheck && a.requireCheck === false))
+        check(
+          a.expectedCheckGeneration === (t.checkGeneration ?? null),
+          'Check requirements changed in another tab. Reopen this assignment.',
+        )
+      if (t.requireCheck || a.requireCheck !== undefined)
+        setCheckRequirement(p, t, a.requireCheck === undefined ? true : a.requireCheck)
       if (t.worker !== next.id) this.closeTaskIssues(p, t, 'Reassigned')
       for (const issue of p.issues)
         if (issue.task === t.id && issue.kind === 'dependency' && !issue.closed)
@@ -1733,16 +1759,12 @@ export class Coordinator {
       }
     } else {
       const move = a.type === 'reassign'
+      checkStopTarget(w, t, a)
       if (move) check(next && next !== w, 'Choose another worker')
       if (w.run?.task === t.id)
         return this.stop(p, w, move ? 'interrupt' : a.type, move ? next.id : undefined)
       this.closeTaskIssues(p, t, move ? 'Reassigned' : 'Stopped')
-      if (move) {
-        t.worker = next.id
-        t.status = 'queued'
-        t.allowOverlap = false
-        delete t.waitReason
-      } else t.status = a.type === 'cancel' ? 'cancelled' : 'interrupted'
+      applyTaskStop(p, t, a.type, move ? next.id : undefined)
       this.log(
         p,
         w.id,
@@ -1825,6 +1847,10 @@ export class Coordinator {
         if (!!w.archived === archive) return
         if (archive) {
           check(
+            !p.workers.some((source) => source.run?.move === w.id),
+            'Wait for the pending reassignment before archiving this worker.',
+          )
+          check(
             !w.run && !open(p, w.id) && !p.tasks.some((t) => t.worker === w.id && !terminal(t)),
             'Cancel or reassign open work before archiving this worker.',
           )
@@ -1872,6 +1898,10 @@ export class Coordinator {
         this.save(p)
         return
       }
+      case 'runCheck':
+        return this.checks.start(p, a)
+      case 'stopCheck':
+        return this.checks.stop(p, a)
       case 'task':
         return this.createTask(p, a)
       case 'confirmDecision': {
@@ -1934,8 +1964,10 @@ export class Coordinator {
       }
       case 'interrupt': {
         const w = this.pick(p, a.worker)
+        const t = w.run ? w.run.task && task(p, w.run.task) : active(p, w.id)
+        checkStopTarget(w, t, a)
         if (w.run) return this.stop(p, w, 'interrupt')
-        return this.updateTask(p, { type: 'interrupt', id: active(p, w.id)?.id })
+        return this.updateTask(p, { type: 'interrupt', id: t?.id })
       }
       case 'editTask':
       case 'resume':

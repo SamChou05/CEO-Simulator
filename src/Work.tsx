@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { arrange, type SavedView, type WorkspacePrefs, type ViewFilters } from './preferences'
 import { SavedViews } from './SavedViews'
-import { attentionSignals } from './attention/signals.mjs'
+import { attentionSignals, isPermission } from './attention/signals.mjs'
 import {
   ArrowUpRight,
   ArrowRight,
@@ -21,8 +21,9 @@ import { Avatar } from './Avatar'
 import { Pill } from './Office'
 import { EventRow, Face } from './EventRow'
 import { Overview } from './overview/Overview'
-import { assignment, label, elapsed, status, live } from './model'
+import { blocksWorker, currentTask, label, elapsed, status, statuses, live, priorityIssue } from './model'
 import type { Panel, Project, Task, Issue, Message, Log, Worker } from './types'
+import './office/thread-list.css'
 export type Page = 'office' | 'inbox' | 'messages' | 'tasks' | 'overview' | 'activity' | 'list'
 export const titles = {
   office: 'Office',
@@ -62,7 +63,7 @@ function Attention({ p, i, go }: { p: Project; i: Issue; go: Go }) {
       <p>{i.title}</p>
       <div className="inline">
         <span className="review">
-          Review <ArrowRight size={14} />
+          {isPermission(i) ? 'Review permission' : 'Review'} <ArrowRight size={14} />
         </span>
         {deps.length > 0 && (
           <small>
@@ -105,9 +106,10 @@ function InboxAttention({ projects, go }: { projects: Project[]; go: Go }) {
 }
 export function Feed({ p, go, nav }: { p: Project; go: Go; nav: Nav }) {
   const alerts = p.issues.filter((i) => !i.closed)
+  const first = priorityIssue(alerts)
   return (
     <aside className="feed">
-      {!!alerts.length && (
+      {first && (
         <section>
           <h3>
             <Bell size={17} />
@@ -118,7 +120,7 @@ export function Feed({ p, go, nav }: { p: Project; go: Go; nav: Nav }) {
               </button>
             )}
           </h3>
-          <Attention p={p} i={alerts[0]} go={go} />
+          <Attention p={p} i={first} go={go} />
         </section>
       )}
       <div className="activity-head">
@@ -159,7 +161,7 @@ function waitingOn(p: Project, t: Task) {
   for (const m of p.messages)
     if (m.task === t.id && !m.dismissed && m.kind === 'question' && m.state !== 'acted')
       reasons.push(label(p, m.to) + ' · ' + m.text)
-  const blocker = p.issues.find((i) => !i.closed && i.task === t.id)
+  const blocker = priorityIssue(p.issues.filter((i) => i.task === t.id))
   return blocker ? blocker.title : reasons.length ? 'Waiting for ' + reasons.join(', ') : ''
 }
 function TaskItem({ p, t, go }: { p: Project; t: Task; go: Go }) {
@@ -229,12 +231,45 @@ function MessageItem({ p, m, go }: { p: Project; m: Message; go: Go }) {
     </button>
   )
 }
-function ThreadItem({ p, w, go }: { p: Project; w: Worker; go: Go }) {
-  const t = assignment(p, w)
-  const why = t && waitingOn(p, t)
+function threadSummary(p: Project, w: Worker) {
+  const t = currentTask(p, w)
+  const issue = priorityIssue(p.issues.filter((i) => i.worker === w.id))
+  const blocker = issue && blocksWorker(issue) ? issue : undefined
+  const why = blocker?.title || (t && waitingOn(p, t))
+  const state = status(p, w)
+  const title = t?.title || (w.run ? 'Reviewing message' : '+ Assign a task')
+  return { w, t, why, title, state, blocker }
+}
+function ThreadItem({ p, entry, go }: { p: Project; entry: ReturnType<typeof threadSummary>; go: Go }) {
+  const { w, t, why, title, state, blocker } = entry
+  if (w.archived)
+    return (
+      <div className="record thread-item">
+        <button
+          className="inline archived-thread"
+          aria-label={'Open archived thread · ' + w.name}
+          aria-description={w.role}
+          onClick={() => go({ kind: 'thread', id: w.id }, p)}
+        >
+          <Avatar skin={w.skin} size={38} />
+          <div className="grow">
+            <strong>{w.name}</strong>
+            <small>{w.role}</small>
+          </div>
+          <span className="pill">Archived</span>
+          <ChevronRight size={16} />
+        </button>
+      </div>
+    )
+  const review =
+    blocker && [isPermission(blocker) ? 'Review permission' : 'Review', w.name, blocker.title].join(' · ')
   return (
     <div className="record thread-item">
-      <button className="inline" onClick={() => go({ kind: 'thread', id: w.id }, p)}>
+      <button
+        className="inline"
+        aria-description={[statuses[state], title, why].filter(Boolean).join(' · ')}
+        onClick={() => go({ kind: 'thread', id: w.id }, p)}
+      >
         <Avatar skin={w.skin} size={38} />
         <div>
           <strong>
@@ -245,21 +280,34 @@ function ThreadItem({ p, w, go }: { p: Project; w: Worker; go: Go }) {
       </button>
       <button
         className="grow"
+        aria-label={[title, w.name, why].filter(Boolean).join(' · ')}
+        title={why || title}
         onClick={() =>
           go(
-            w.archived
-              ? { kind: 'thread', id: w.id }
-              : t
-                ? { kind: 'task', id: t.id }
+            t
+              ? { kind: 'task', id: t.id }
+              : w.run
+                ? { kind: 'thread', id: w.id, tab: 'messages' }
                 : { kind: 'task', worker: w.id },
             p,
           )
         }
       >
-        <strong>{w.archived ? 'Archived thread' : t?.title || '+ Assign a task'}</strong>
-        <small>{why || t?.files || p.name}</small>
+        <strong>{title}</strong>
+        <small className={why ? 'thread-reason' : undefined}>{why || t?.files || p.name}</small>
       </button>
-      <Pill value={status(p, w)} />
+      {blocker ? (
+        <button
+          className="thread-review"
+          title={review}
+          aria-label={'Needs you · ' + review}
+          onClick={() => go({ kind: 'issue', id: blocker.id }, p)}
+        >
+          <Pill value={state} />
+        </button>
+      ) : (
+        <Pill value={state} />
+      )}
       <button
         className="icon-btn"
         title={'Message ' + w.name}
@@ -326,10 +374,14 @@ export function Work({
   const content = () => {
     if (page === 'list')
       return (filter === 'Archived' ? p.workers : arrange(p, ui.prefs))
-        .filter(
-          (w) => !!w.archived === (filter === 'Archived') && matches(w.name, w.role, assignment(p, w)?.title),
+        .filter((w) => !!w.archived === (filter === 'Archived'))
+        .map((w) => threadSummary(p, w))
+        .filter(({ w, title, state, why, blocker }) =>
+          w.archived
+            ? matches(w.name, w.role, 'Archived')
+            : matches(w.name, w.role, title, statuses[state], why, blocker?.kind),
         )
-        .map((w) => <ThreadItem key={w.id} w={w} p={p} go={go} />)
+        .map((entry) => <ThreadItem key={entry.w.id} entry={entry} p={p} go={go} />)
     if (page === 'inbox')
       return set
         .flatMap((p) => p.issues.map((i) => ({ i, p, deps: impact(p, i.task) })))
@@ -425,7 +477,12 @@ export function Work({
             <div className="inline list-controls">
               <div className="seg">
                 {options.map((f) => (
-                  <button key={f} className={f === filter ? 'chosen' : ''} onClick={() => setFilter(f)}>
+                  <button
+                    key={f}
+                    aria-pressed={f === filter}
+                    className={f === filter ? 'chosen' : ''}
+                    onClick={() => setFilter(f)}
+                  >
                     {f}
                   </button>
                 ))}

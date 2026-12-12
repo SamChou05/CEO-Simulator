@@ -1,3 +1,4 @@
+import { passingCheck } from './checks/requirements.mjs'
 import { decisionWaitReason } from './decision-gates.mjs'
 
 // Task graph rules operate on project state alone. The coordinator persists
@@ -48,7 +49,7 @@ export function waitForChildren(p, t) {
 export function schedule(p) {
   for (const t of p.tasks) {
     if (['queued', 'waiting'].includes(t.status)) {
-      const run = t.codeDeps?.length && owner(p, t.worker).run
+      const run = (t.codeDeps?.length || t.requireCheck) && owner(p, t.worker).run
       const checking = run?.checking && run.task === t.id
       const waitingOnPeer = t.peer && waiting(p, t.worker).some((m) => m.task === t.id)
       const satisfied = t.deps.every((k) => {
@@ -62,6 +63,7 @@ export function schedule(p) {
         satisfied &&
         !checking &&
         !t.waitReason &&
+        (!t.requireCheck || passingCheck(p, t)) &&
         !(t.decisionRefs?.length && decisionWaitReason(p, t))
           ? 'queued'
           : 'waiting'

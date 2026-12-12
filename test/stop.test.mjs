@@ -1,0 +1,286 @@
+import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
+import test from 'node:test'
+import { setImmediate as flush } from 'node:timers/promises'
+import { Coordinator } from '../server/coordinator.mjs'
+import { Store, makeProject, id } from '../server/store.mjs'
+
+function fixture(t) {
+  const db = new Store(':memory:')
+  t.after(() => db.close())
+  const project = makeProject('Stops', '/fixture', 'main')
+  project.workers = ['A', 'B'].map((name) => ({ name, id: name, codex: name, chat: [] }))
+  db.save(project)
+  const starts = [],
+    interrupts = []
+  const client = Object.assign(new EventEmitter(), { online: true, signedIn: true })
+  client.rpc = async (method, params) => {
+    if (method === 'turn/start') {
+      starts.push(params.threadId)
+      return { turn: { id: 'turn-' + starts.length } }
+    }
+    if (method === 'turn/interrupt') {
+      interrupts.push(params.turnId)
+      return client.stop?.promise
+    }
+    if (method === 'thread/archive') return client.archive?.promise
+    return {}
+  }
+  const c = new Coordinator(db, client, undefined, {
+    observeCheckout: () => ({ branch: 'main', dirty: false }),
+  })
+  c.bind = async () => {}
+  const [p] = c.projects
+  const [a, b] = p.workers
+  const act = async (type, params) => {
+    const value = await c.action({ project: p.id, type, key: id(), ...params })
+    await flush()
+    return value
+  }
+  const assign = () => act('task', { worker: 'A', title: 'Build API' })
+  const finish = async (status, turn = a.run.turn) => {
+    client.emit('event', {
+      method: 'turn/completed',
+      params: { threadId: a.codex, turn: { id: turn, status } },
+    })
+    await flush()
+  }
+  const restart = () => new Coordinator(db, new EventEmitter()).projects[0]
+  return { p, a, b, c, client, starts, interrupts, act, assign, finish, restart }
+}
+
+test('a stale interrupt cannot stop the next task or the retry of the same task', async (t) => {
+  const { act, assign, finish, a, interrupts } = fixture(t)
+  const first = await assign()
+  const old = a.run.turn
+  const second = await assign()
+  await finish('completed')
+  await assert.rejects(act('interrupt', { worker: 'A', id: first }), /assignment changed/)
+  await assert.rejects(act('interrupt', { worker: 'A', expectedTurnId: old }), /turn changed/)
+  const current = { id: second, expectedTurnId: a.run.turn, expectedWorker: 'A', expectedStatus: 'working' }
+  await act('interrupt', { ...current, worker: 'A' })
+  await finish('interrupted')
+  await act('resume', { id: second })
+  for (const type of ['interrupt', 'cancel', 'reassign'])
+    await assert.rejects(act(type, { ...current, worker: type === 'reassign' ? 'B' : 'A' }), /turn changed/)
+  assert.deepEqual(interrupts, [current.expectedTurnId])
+  assert.ok(!a.run.stop)
+})
+
+test('a message-only turn accepts a matching turn token but no unrelated task ID', async (t) => {
+  const { act, a, interrupts } = fixture(t)
+  await act('message', { to: 'A', kind: 'message', text: 'Check schema' })
+  const target = { worker: 'A', expectedTurnId: a.run.turn }
+  await assert.rejects(act('interrupt', { ...target, id: 'other' }), /assignment changed/)
+  await act('interrupt', target)
+  assert.deepEqual(interrupts, [target.expectedTurnId])
+})
+
+test('idle controls apply only to the selected assignment, even when the worker is busy', async (t) => {
+  const { act, assign, finish, p, interrupts } = fixture(t)
+  await assign()
+  const queued = { id: await assign(), expectedStatus: 'queued', expectedTurnId: null, expectedWorker: 'A' }
+  const later = await assign()
+  await act('cancel', { id: later, worker: 'A', queuedOnly: true, expectedTurnId: null })
+  await assert.rejects(act('cancel', { ...queued, expectedStatus: 'waiting' }), /assignment changed/)
+  await assert.rejects(act('reassign', { ...queued, worker: 'B', expectedWorker: 'B' }), /assignment changed/)
+  await finish('completed')
+  for (const type of ['cancel', 'reassign'])
+    await assert.rejects(act(type, { ...queued, worker: 'B' }), /turn changed/)
+  assert.deepEqual(interrupts, [])
+  assert.deepEqual(
+    p.tasks.map((x) => x.status),
+    ['completed', 'working', 'cancelled'],
+  )
+})
+
+test('pending moves reserve the destination through checkout observation, including while paused', async (t) => {
+  const { act, assign, finish, c, p, a, starts, restart } = fixture(t)
+  const task = await assign()
+  const after = Promise.withResolvers()
+  c.observeCheckout = () => after.promise
+  await act('reassign', { id: task, worker: 'B', expectedTurnId: a.run.turn })
+  await assert.rejects(act('archive', { id: 'B' }), /pending reassignment/)
+  await act('pause', { paused: true })
+  await finish('interrupted')
+  await assert.rejects(act('archive', { id: 'B' }), /pending reassignment/)
+  after.resolve({ branch: 'main', dirty: false })
+  await flush()
+  assert.equal(p.tasks[0].worker, 'B')
+  assert.equal(p.tasks[0].status, 'queued')
+  await assert.rejects(act('archive', { id: 'B' }), /open work/)
+  assert.deepEqual(starts, ['A'])
+  assert.equal(restart().tasks[0].worker, 'B')
+  await act('pause', { paused: false })
+  assert.deepEqual(starts, ['A', 'B'])
+})
+
+test('an archive already in progress prevents a move before any interrupt', async (t) => {
+  const { act, assign, client, interrupts } = fixture(t)
+  const task = await assign()
+  const gate = (client.archive = Promise.withResolvers())
+  const archive = act('archive', { id: 'B' })
+  await assert.rejects(act('reassign', { id: task, worker: 'B' }), /active thread/)
+  gate.resolve()
+  await archive
+  assert.deepEqual(interrupts, [])
+})
+
+test('a rejected interrupt on a live turn releases its pending reassignment', async (t) => {
+  const { act, assign, a, b, client } = fixture(t)
+  const task = await assign()
+  const gate = (client.stop = Promise.withResolvers())
+  const moving = act('reassign', { id: task, worker: 'B' })
+  gate.reject(new Error('Cannot interrupt'))
+  await assert.rejects(moving, /Cannot interrupt/)
+  assert.ok(!a.run.stop && !a.run.move)
+  await act('archive', { id: 'B' })
+  assert.ok(b.archived)
+})
+
+test('a pending move reserves only the worker in the same project', async (t) => {
+  const { act, assign, c } = fixture(t)
+  const task = await assign()
+  await act('reassign', { id: task, worker: 'B' })
+  const other = makeProject('Other', '/other', 'main')
+  const worker = { id: 'B', name: 'B', chat: [] }
+  other.workers.push(worker)
+  c.projects.push(other)
+  await act('archive', { project: other.id, id: 'B' })
+  assert.ok(worker.archived)
+  await assert.rejects(act('archive', { id: 'B' }), /pending reassignment/)
+})
+
+test('a restart after acknowledgement cannot move work without a confirmed interruption', async (t) => {
+  const { act, assign, restart, starts } = fixture(t)
+  const task = await assign()
+  await act('reassign', { id: task, worker: 'B' })
+  const saved = restart()
+  assert.equal(saved.tasks[0].worker, 'A')
+  assert.equal(saved.tasks[0].status, 'interrupted')
+  assert.equal(saved.issues[0].kind, 'interrupted')
+  assert.equal(saved.workers[0].run, null)
+  assert.deepEqual(starts, ['A'])
+})
+
+test('a duplicate completion after cancellation cannot stop or settle the next task', async (t) => {
+  const { act, assign, a, finish, p, starts, interrupts } = fixture(t)
+  const task = await assign()
+  const turn = a.run.turn
+  const next = await assign()
+  const request = { id: task, expectedTurnId: turn, key: id() }
+  await act('cancel', request)
+  await finish('interrupted')
+  await act('cancel', request)
+  await finish('interrupted', turn)
+  assert.equal(p.tasks[0].status, 'cancelled')
+  assert.equal(p.tasks[0].attempts[0].status, 'cancelled')
+  assert.equal(a.run.task, next)
+  assert.ok(!a.run.stop)
+  assert.deepEqual(starts, ['A', 'A'])
+  assert.deepEqual(interrupts, [turn])
+})
+
+test('a vanished destination leaves the original owner with one recovery decision', async (t) => {
+  const { act, assign, b, p, finish, starts } = fixture(t)
+  const task = await assign()
+  await act('reassign', { id: task, worker: 'B' })
+  b.archived = true
+  await finish('interrupted')
+  assert.equal(p.tasks[0].worker, 'A')
+  assert.equal(p.tasks[0].status, 'interrupted')
+  assert.equal(p.issues.length, 1)
+  assert.match(p.issues[0].reason, /destination/)
+  assert.deepEqual(starts, ['A'])
+})
+
+for (const duringObservation of [false, true]) {
+  test(
+    'pending reassign rejects on disconnect ' +
+      (duringObservation ? 'during final checkout' : 'before confirmation'),
+    async (t) => {
+      const { act, assign, c, client, finish, restart, starts } = fixture(t)
+      const task = await assign()
+      const gate = (client.stop = Promise.withResolvers())
+      const after = Promise.withResolvers()
+      c.observeCheckout = () => after.promise
+      const key = id()
+      const moving = act('reassign', { id: task, worker: 'B', key })
+      if (duringObservation) await finish('interrupted')
+      // The real transport rejects pending RPCs and emits offline in the same tick.
+      client.online = false
+      gate.reject(new Error('Offline'))
+      client.emit('offline', 'Lost connection')
+      await assert.rejects(moving, /ended before/)
+      after.resolve({ branch: 'main', dirty: false })
+      await flush()
+      const saved = restart()
+      assert.equal(saved.calls['action:' + key], undefined)
+      assert.equal(saved.tasks[0].worker, 'A')
+      assert.equal(saved.tasks[0].status, 'interrupted')
+      assert.deepEqual(
+        saved.issues.map((i) => i.kind),
+        ['interrupted'],
+      )
+      assert.deepEqual(starts, ['A'])
+    },
+  )
+}
+
+for (const outcome of ['interrupted', 'completed', 'failed']) {
+  for (const delayed of [false, true]) {
+    test(
+      'late interrupt rejection respects ' + outcome + (delayed ? ' during checkout' : ' after checkout'),
+      async (t) => {
+        const { act, assign, c, p, a, client, finish, starts } = fixture(t)
+        const task = await assign()
+        const gate = (client.stop = Promise.withResolvers())
+        const after = Promise.withResolvers()
+        c.observeCheckout = () => after.promise
+        const moving = act('reassign', { id: task, worker: 'B' })
+        const turn = a.run.turn
+        await finish(outcome)
+        if (!delayed) {
+          after.resolve({ branch: 'main', dirty: false })
+          await flush()
+        }
+        gate.reject(new Error('Already ended'))
+        if (outcome === 'interrupted') await moving
+        else await assert.rejects(moving, /ended before/)
+        after.resolve({ branch: 'main', dirty: false })
+        await flush()
+        await finish(outcome, turn)
+        const moved = outcome === 'interrupted'
+        assert.equal(p.tasks[0].worker, moved ? 'B' : 'A')
+        assert.equal(p.tasks[0].status, moved ? 'working' : outcome)
+        assert.equal(p.tasks[0].attempts[0].status, outcome)
+        assert.deepEqual(starts, moved ? ['A', 'B'] : ['A'])
+      },
+    )
+  }
+}
+
+test('inactive and interrupted moves both invalidate checkout-specific check results', async (t) => {
+  const { act, assign, p, finish, starts } = fixture(t)
+  const task = await assign()
+  const first = p.tasks[0]
+  Object.assign(first, { requireCheck: true, checkGeneration: 'old', allowOverlap: true })
+  await act('reassign', { id: task, worker: 'B' })
+  await finish('interrupted')
+  assert.notEqual(first.checkGeneration, 'old')
+  assert.equal(first.worker, 'B')
+  assert.equal(first.status, 'waiting')
+  assert.equal(first.allowOverlap, false)
+  const generation = first.checkGeneration
+  await act('reassign', {
+    id: task,
+    worker: 'A',
+    expectedTurnId: null,
+    expectedWorker: 'B',
+    expectedStatus: 'waiting',
+  })
+  assert.notEqual(first.checkGeneration, generation)
+  assert.equal(first.worker, 'A')
+  assert.equal(first.status, 'waiting')
+  assert.deepEqual(starts, ['A'])
+})

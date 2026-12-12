@@ -1,4 +1,5 @@
 import type { Issue, Project, Status, Worker, Task, Panel, Log } from './types'
+import { isPermission } from './attention/signals.mjs'
 export const statuses: Record<Status, string> = {
   idle: 'Idle',
   working: 'Working',
@@ -16,9 +17,21 @@ export function assignment(p: Project, w: Worker) {
     .map((s) => p.tasks.find((t) => t.worker === w.id && t.status === s))
     .find(Boolean)
 }
+// A standalone message turn can run while a different assignment waits.
+export function currentTask(p: Project, w: Worker) {
+  if (!w.run) return assignment(p, w)
+  return p.tasks.find((t) => t.worker === w.id && t.id === w.run?.task)
+}
 // These reviews hold one exchange or assignment. Other work can continue.
 export const blocksWorker = (issue: Issue) =>
   !issue.closed && !['exchange', 'check', 'decision change'].includes(issue.kind)
+export function priorityIssue(issues: readonly Issue[]) {
+  return (
+    issues.find((i) => !i.closed && isPermission(i)) ||
+    issues.find(blocksWorker) ||
+    issues.find((i) => !i.closed)
+  )
+}
 export function status(p: Project, w: Worker): Status {
   if (p.issues.some((i) => i.worker === w.id && blocksWorker(i))) return 'blocked'
   if (w.run) return 'working'
