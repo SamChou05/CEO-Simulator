@@ -18,18 +18,45 @@ import { useTerminal } from './useTerminal'
 import './terminal.css'
 
 type Checkout = { worker: string; initialSession?: string | null }
-type ShellProps = Pick<DetailProps, 'p' | 'open'> & Checkout & { navigate(checkout: Checkout): void }
+type ShellProps = Pick<DetailProps, 'p' | 'open' | 'foreground'> &
+  Checkout & { navigate(checkout: Checkout): void }
 
-function Shell({ p, worker, initialSession, open, navigate }: ShellProps) {
-  const { host, active, sessions, running, catalog, connected, error, pending, start, send, selection } =
-    useTerminal(p.id, worker, initialSession)
+function Shell({ p, worker, initialSession, open, navigate, foreground }: ShellProps) {
+  const {
+    host,
+    active,
+    session,
+    liveDevelopment,
+    sessions,
+    running,
+    catalog,
+    connected,
+    error,
+    pending,
+    start,
+    send,
+    selection,
+  } = useTerminal(p.id, worker, initialSession, foreground)
   const [overview, setOverview] = useState(initialSession === null)
   const [action, setAction] = useState('')
   useEffect(() => setAction(''), [catalog])
   const [stop, setStop] = useState('')
   const [tip, setTip] = useState('')
-  const session = sessions.find((s) => s.id === active)
   const chosen = catalog?.actions.find((a) => a.fingerprint === action)
+  // The selected checkout can differ from the one that opened Terminal.
+  // Only the attached session knows the purpose of its reviewed launch.
+  const root = p.cwd
+  const owners = worker ? p.workers.filter((w) => w.id === worker) : []
+  const cwd = worker ? owners.length === 1 && !owners[0].archived && (owners[0].cwd || root) : root
+  const canPreview =
+    liveDevelopment &&
+    !chosen &&
+    !overview &&
+    !p.demo &&
+    !!root &&
+    !!cwd &&
+    catalog?.root === root &&
+    catalog.cwd === cwd
   const attach = () => {
     const data = selection()
     if (!data) {
@@ -220,6 +247,18 @@ function Shell({ p, worker, initialSession, open, navigate }: ShellProps) {
                   ? 'Stopping…'
                   : session.action || 'Interactive shell'}
             </small>
+            {canPreview && (
+              <button
+                className="btn term-preview"
+                onClick={() => {
+                  setStop('')
+                  setTip('')
+                  open({ kind: 'preview', worker: worker || undefined, terminalCheckout: { root, cwd } })
+                }}
+              >
+                Open Preview
+              </button>
+            )}
             <button
               className="btn"
               onClick={attach}
@@ -261,7 +300,7 @@ function Shell({ p, worker, initialSession, open, navigate }: ShellProps) {
   )
 }
 
-export default function TerminalPanel({ p, panel, open, close }: DetailProps) {
+export default function TerminalPanel({ p, panel, open, close, foreground }: DetailProps) {
   const [checkout, navigate] = useState<Checkout>({ worker: panel.worker || '' })
   const { worker } = checkout
   const owner = p.workers.find((w) => w.id === worker && !w.archived)
@@ -307,6 +346,7 @@ export default function TerminalPanel({ p, panel, open, close }: DetailProps) {
           key={JSON.stringify([p.id, p.cwd, worker, owner?.cwd])}
           p={p}
           {...checkout}
+          foreground={foreground}
           navigate={navigate}
           open={open}
         />

@@ -76,6 +76,7 @@ class Session {
       exit: this.exit,
       stopping: this.stopping,
       action: this.action?.launch,
+      purpose: this.action?.purpose,
     }
   }
   stop() {
@@ -189,7 +190,7 @@ export class Terminals {
       const catalog = await actionCatalog(scope.cwd)
       if (disposed) return
       review = { branch, identity, offered: new Set(catalog.actions.map((a) => a.fingerprint)) }
-      send({ type: 'catalog', cwd: scope.cwd, branch, ...catalog })
+      send({ type: 'catalog', root: scope.root, cwd: scope.cwd, branch, ...catalog })
       list()
     }
     const handle = async (message) => {

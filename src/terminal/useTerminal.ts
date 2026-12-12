@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import type { ProjectAction } from '../ProjectActions'
 
-type Catalog = { actions: ProjectAction[]; warnings: string[]; cwd: string; branch: string }
+type Catalog = { actions: ProjectAction[]; warnings: string[]; root?: string; cwd: string; branch: string }
 type Session = {
   id: string
   title: string
@@ -12,6 +12,7 @@ type Session = {
   exit: null | { exitCode: number; signal?: number }
   stopping: boolean
   action?: string
+  purpose?: ProjectAction['purpose']
 }
 export type RunningShell = Pick<Session, 'id' | 'title' | 'openedAt' | 'stopping'> & { cwd: string }
 type Packet =
@@ -44,11 +45,29 @@ function remember(key: string, id: string) {
   }
 }
 
-export function useTerminal(project: string, worker: string, initialSession?: string | null) {
+export function useTerminal(
+  project: string,
+  worker: string,
+  initialSession?: string | null,
+  foreground = true,
+) {
   const host = useRef<HTMLDivElement>(null)
+  // A changed checkout remounts Shell. Don't connect to the replacement
+  // under another panel or carry the previous checkout's selection into it.
+  const [startup, setStartup] = useState<'restore' | 'defer' | 'detached'>(foreground ? 'restore' : 'defer')
+  if (foreground && startup === 'defer') setStartup('detached')
+  // Keep the socket and scrollback while covered. Even passive output can
+  // make xterm send a query response, and replay must not steal focus.
+  const visible = useRef(foreground)
+  useLayoutEffect(() => {
+    visible.current = foreground
+    return () => {
+      visible.current = false
+    }
+  }, [foreground])
   const [sessions, setSessions] = useState<Session[]>([])
   const [running, setRunning] = useState<RunningShell[]>([])
-  const [active, setActive] = useState('')
+  const [attachment, setAttachment] = useState<{ id: string; readOnly: boolean }>()
   const [catalog, setCatalog] = useState<Catalog>()
   const [error, setError] = useState('')
   const [connected, setConnected] = useState(false)
@@ -56,6 +75,7 @@ export function useTerminal(project: string, worker: string, initialSession?: st
   const send = useRef<Send>(() => {})
   const display = useRef<Terminal | null>(null)
   useEffect(() => {
+    if (startup === 'defer') return
     const search = new URLSearchParams({ project, worker }).toString()
     const key = 'relay.terminal.selection.v1.' + search
     const url = 'ws://' + location.host + '/api/terminal?' + search
@@ -87,16 +107,17 @@ export function useTerminal(project: string, worker: string, initialSession?: st
       disposed = false,
       retry = 0,
       selected = '',
-      target = initialSession,
+      target = startup === 'detached' ? null : initialSession,
       revision = 0,
       replaying = false,
+      coveredWrites = 0,
       readOnly = true,
       attempts = 0
     const transmit: Send = (packet) => {
       if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(packet))
     }
     term.onData((data) => {
-      if (disposed || !selected || replaying || readOnly) return
+      if (disposed || !visible.current || coveredWrites || !selected || replaying || readOnly) return
       for (let i = 0; i < data.length; i += 16384)
         transmit({ type: 'input', id: selected, data: data.slice(i, i + 16384) })
     })
@@ -108,19 +129,22 @@ export function useTerminal(project: string, worker: string, initialSession?: st
       selected = ''
       readOnly = true
       replaying = false
-      setActive('')
+      setAttachment(undefined)
       term.options.disableStdin = true
       term.reset()
       remember(key, '')
     }
     function connect() {
       let restore = true
+      // Reconnection may span a trip to Preview and back.
+      let focusRequested = revision === 0 || el.contains(document.activeElement)
       let listed: Session[] = []
       // An empty request ID means a new shell. Undefined means no request.
       let requested: string | undefined
       socket = new WebSocket(url, 'relay.terminal.v1')
       send.current = (packet) => {
         if (packet.type === 'start' || packet.type === 'attach') {
+          focusRequested = true
           // If the acknowledgement is lost, never fall back to the old process.
           requested = typeof packet.id === 'string' ? packet.id : ''
           target = undefined
@@ -200,6 +224,7 @@ export function useTerminal(project: string, worker: string, initialSession?: st
             replaying = true
             term.options.disableStdin = true
             const current = ++revision
+            const focus = focusRequested && visible.current
             // xterm parses writes asynchronously. Flush old output before
             // resetting, and suppress terminal query replies during replay.
             term.write('', () => {
@@ -209,15 +234,22 @@ export function useTerminal(project: string, worker: string, initialSession?: st
               if (disposed || revision !== current) return
               replaying = false
               term.options.disableStdin = readOnly
-              setActive(selected)
+              setAttachment({ id: selected, readOnly: message.readOnly })
               resize()
               transmit({ type: 'resize', id: selected, cols: term.cols, rows: term.rows })
-              term.focus()
+              if (focus && visible.current) term.focus()
             })
             break
           }
           case 'data':
-            if (message.id === selected) term.write(message.data)
+            if (message.id !== selected) break
+            if (visible.current) term.write(message.data)
+            else {
+              // Parsing can finish after Back. Suppress responses until all
+              // writes queued under the covering panel have drained.
+              coveredWrites++
+              term.write(message.data, () => coveredWrites--)
+            }
             break
         }
       }
@@ -228,7 +260,7 @@ export function useTerminal(project: string, worker: string, initialSession?: st
         setCatalog(undefined)
         revision++
         selected = ''
-        setActive('')
+        setAttachment(undefined)
         setSessions([])
         setRunning([])
         term.options.disableStdin = true
@@ -244,7 +276,7 @@ export function useTerminal(project: string, worker: string, initialSession?: st
       term.dispose()
       display.current = null
     }
-  }, [project, worker, initialSession])
+  }, [project, worker, initialSession, startup])
   const start = (fingerprint?: string) => {
     const t = display.current
     if (!connected || !t || pending) return
@@ -252,9 +284,21 @@ export function useTerminal(project: string, worker: string, initialSession?: st
     setError('')
     send.current({ type: 'start', cols: t.cols, rows: t.rows, fingerprint })
   }
+  const active = attachment?.id ?? ''
+  const session = sessions.find((s) => s.id === active)
+  const liveDevelopment =
+    connected &&
+    !pending &&
+    !error &&
+    attachment?.readOnly === false &&
+    session?.purpose === 'dev' &&
+    session.exit === null &&
+    session.stopping === false
   return {
     host,
     active,
+    session,
+    liveDevelopment,
     sessions,
     running,
     catalog,
