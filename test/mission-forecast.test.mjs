@@ -197,6 +197,22 @@ const snapshot = (limit, occupied, connecting = 0) => ({
   workspaceCapacity: { limit, occupied, connecting, revision: 1 },
 })
 
+test('a stale connection or storage hold cannot advertise starts from an earlier signed-in snapshot', () => {
+  const p = project('a', 'b')
+  const steps = [stage('a'), stage('b')]
+  const live = snapshot(3, 0)
+  for (const hold of [{ activityStale: true }, { storageHold: { id: 'save', since: 1 } }]) {
+    const unavailable = { ...p, ...hold }
+    const info = capacityPreview(unavailable, steps, live)
+    assert.equal(info.free, undefined)
+    assert.equal(info.workspace, null)
+    const estimate = trial(unavailable, steps, 3, 0, live)
+    assert.equal(estimate.possible, undefined)
+    assert.deepEqual(reasons(estimate), ['Availability unknown', 'Availability unknown'])
+  }
+  assert.equal(trial(p, steps, 3, 0, live).possible, 2)
+})
+
 test('project trials respect the workspace cap and count connecting runs exactly once', () => {
   const p = project('x', 'y', 'z', 'w')
   p.usage.limits.concurrent = 1
