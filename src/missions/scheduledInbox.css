@@ -1,0 +1,84 @@
+.scheduled-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+.sidebar nav .scheduled-count {
+  margin-left: auto;
+}
+.sidebar nav em + .scheduled-count {
+  margin-left: 0;
+}
+.scheduled-inbox {
+  margin-top: 24px;
+  color: var(--secondary);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.scheduled-inbox h2 {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  color: var(--ink);
+  font-size: 15px;
+  margin: 0;
+}
+.scheduled-inbox h2 span {
+  color: var(--active);
+  background: var(--tint);
+  border-radius: 8px;
+  padding: 2px 7px;
+  font-size: 12px;
+  font-weight: 550;
+}
+.scheduled-inbox p {
+  margin: 4px 0 12px;
+}
+.scheduled-inbox article,
+.scheduled-inbox .scheduled-empty,
+.scheduled-inbox .scheduled-note {
+  padding: 14px 16px;
+}
+.scheduled-inbox .scheduled-empty:not(:only-child) {
+  display: none;
+}
+.scheduled-inbox article {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+.scheduled-inbox article > div:first-child {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.scheduled-inbox strong {
+  display: block;
+  margin: 2px 0;
+  color: var(--ink);
+  font-size: 14px;
+}
+.scheduled-inbox .scheduled-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.scheduled-inbox .scheduled-actions .btn:first-child {
+  color: var(--active);
+  background: var(--tint);
+  border-color: transparent;
+}
+.scheduled-inbox .scheduled-actions .btn:first-child:hover {
+  border-color: currentColor;
+}
+@media (hover: none) {
+  .scheduled-inbox .btn {
+    min-height: 42px;
+  }
+}

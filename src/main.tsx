@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { pruneInboxAnswerDrafts } from './details/useInboxAnswerDraft'
 import { codexStatus } from './codexStatus'
+import { useScheduledReviews, ReviewCount } from './missions/ScheduledInbox'
 import { SnapshotOrder } from './snapshotOrder.mjs'
 import '@fontsource-variable/inter/index.css'
 import './style.css'
@@ -71,6 +72,7 @@ const pages = [
   ['activity', Activity],
 ] as const
 const localReads = new Set([
+  'reviewMissionSchedule',
   'checkPreview',
   'reviewIntegration',
   'changes',
@@ -218,6 +220,7 @@ function App() {
   useReplyTracking(projects)
   const real = projects.filter((x) => !x.demo)
   const all = real.length ? real : projects
+  const due = useScheduledReviews(all)
   const available = page === 'office' || page === 'list' ? projects : all
   const p = available.find((v) => v.id === selected) || all[0]
   // Keep the initial project selected if a later snapshot reorders the list.
@@ -732,6 +735,7 @@ function App() {
                   <Icon size={17} />
                   {id === 'inbox' && repoInbox ? 'Repository inbox' : titles[id]}
                   {id === 'inbox' && !!openIssues.length && <em>{openIssues.length}</em>}
+                  {id === 'inbox' && <ReviewCount count={due.length} />}
                 </button>
               ))}
               <MissionsShortcut p={p} go={go} />
@@ -808,20 +812,24 @@ function App() {
             )
           )}
           <div className="spacer" />
-          {(!sidebar || focusMode) && !!openIssues.length && page !== 'inbox' && (
+          {(!sidebar || focusMode) && (openIssues.length > 0 || due.length > 0) && page !== 'inbox' && (
             <button
               className="shortcut-inbox"
               title="Open inbox"
-              aria-label={
-                (repoInbox ? 'Open repo inbox · ' : 'Open inbox · ') +
-                openIssues.length +
-                (openIssues.length === 1 ? ' decision' : ' decisions')
-              }
+              aria-label={[
+                repoInbox ? 'Open repo inbox' : 'Open inbox',
+                openIssues.length &&
+                  openIssues.length + (openIssues.length === 1 ? ' decision' : ' decisions'),
+                due.length && due.length + (due.length === 1 ? ' scheduled review' : ' scheduled reviews'),
+              ]
+                .filter(Boolean)
+                .join(' · ')}
               aria-description={inboxScope}
               onClick={() => nav('inbox')}
             >
               {repoInbox ? <span>Repo inbox</span> : <Inbox size={16} />}
-              <em>{openIssues.length}</em>
+              {!!openIssues.length && <em>{openIssues.length}</em>}
+              <ReviewCount count={due.length} />
             </button>
           )}
           <button
@@ -984,6 +992,7 @@ function App() {
             />
           ) : (
             <Work
+              due={due}
               ui={ui}
               scope={scope}
               requested={requested}

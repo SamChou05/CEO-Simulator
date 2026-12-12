@@ -1,0 +1,400 @@
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { CalendarClock, ChevronLeft, X } from 'lucide-react'
+import type { ScheduleReview } from '../../server/missions/schedules.mjs'
+import { resolveCalendar } from '../../server/missions/calendar.mjs'
+import type { DetailProps } from '../types'
+import type { View } from './Flow'
+import type { MissionProject, Plan } from './plan'
+import { resolveScheduleSource, type ScheduleSource } from './scheduleSource'
+import { covers, owners, readScheduledPlan, scheduledPlan, scheduledSlot } from './scheduledDraft'
+import { useMissionDraft } from './useMissionDraft'
+import { useMissionText } from './useMissionText'
+import './scheduledReview.css'
+
+export type PlannerSession = {
+  slot: string
+  display: { view: View; change: (value: View) => void }
+  editingJson: boolean
+  setEditingJson: (value: boolean) => void
+  review: (plan: Plan) => void
+  reset: () => Plan
+  back: () => void
+}
+type Confirmation = { review: ScheduleReview; plan?: Plan; workers: string; text: string }
+type Props = DetailProps & { p: MissionProject; children: (session: PlannerSession) => ReactNode }
+
+function read(key: string) {
+  try {
+    return localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
+export function ScheduledReview({ p, panel, open, close, act, foreground, children }: Props) {
+  const matches = p.missionSchedules?.filter((s) => s.id === panel.id) ?? []
+  const current = !p.demo && matches.length === 1 ? matches[0] : undefined
+  const [revision] = useState(panel.scheduleRevision ?? current?.revision)
+  const schedule =
+    current?.revision === revision && current?.state === 'active' && current.next ? current : undefined
+  const winner = p.missions?.find((m) => m.schedule?.id === panel.id && m.schedule?.revision === revision)
+  const slot = scheduledSlot(p.id, panel.id ?? '', revision ?? 0)
+  const draft = useMissionDraft(slot)
+  const key = 'relay:missions:templates:' + p.id
+  const store = useMissionText(key)
+  const [resolved, setResolved] = useState<{ raw: string; source: ScheduleSource }>()
+  const [view, change] = useState<View>('graph')
+  const [editingJson, setEditingJson] = useState(false)
+  const [editing, setEditing] = useState(false)
+  const [confirmation, setConfirmation] = useState<Confirmation>()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [settled, setSettled] = useState('')
+  const [discarding, setDiscarding] = useState<string>()
+  const submitting = useRef(false)
+  const root = useRef<HTMLDivElement>(null)
+  const source = resolved?.raw === store.text && !store.temporary ? resolved.source : undefined
+  const template = source?.status === 'ready' ? source.template : undefined
+  const due = schedule?.next && schedule.next.instant <= Date.now()
+  const preview = readScheduledPlan(draft.text)
+  const winnerId = winner?.id ?? (settled && settled !== 'skip' ? settled : undefined)
+  const active = !!due && !winnerId && !settled
+  const managing = () => open({ kind: 'missions', tab: 'schedules', id: current?.id })
+  const previous = p.missions?.find(
+    (m) =>
+      m.schedule?.id === panel.id &&
+      m.steps.some((step) =>
+        p.tasks.some((t) => t.id === step.task && !['cancelled', 'completed'].includes(t.status)),
+      ),
+  )
+  useEffect(() => {
+    if (!schedule || store.temporary) return
+    let valid = true
+    void resolveScheduleSource(p.id, store.text, schedule.templateId, schedule.fingerprint).then((result) => {
+      if (valid) setResolved({ raw: store.text, source: result })
+    })
+    return () => {
+      valid = false
+    }
+  }, [p.id, schedule?.templateId, schedule?.fingerprint, store.text, store.temporary])
+
+  // An approval must never migrate to a different local edit or recipient.
+  const stale =
+    !!confirmation &&
+    (draft.text !== confirmation.text ||
+      (confirmation.plan && !template) ||
+      confirmation.workers !== JSON.stringify(owners(p, confirmation.plan)))
+  useLayoutEffect(() => {
+    if (stale) {
+      setConfirmation(undefined)
+      setError('The workflow or an agent changed. Review it again.')
+    }
+  }, [stale])
+  useLayoutEffect(() => {
+    if (foreground !== false) root.current?.querySelector<HTMLElement>('[data-review-heading]')?.focus()
+  }, [!!confirmation, editing, active])
+
+  function edit() {
+    if (!template || !active || !draft.current() || read(key) !== store.text) return
+    if (!draft.text && !draft.setText(JSON.stringify(scheduledPlan(template)))) return
+    setError('')
+    setEditing(true)
+  }
+  function back() {
+    setConfirmation(undefined)
+    setEditingJson(false)
+    setError('')
+    setEditing(false)
+  }
+  async function review(plan?: Plan) {
+    if (!active || !schedule || submitting.current || !draft.current() || foreground === false) return
+    const workers = owners(p, plan)
+    if (!workers) return setError('Refresh the workspace and check each assigned agent before launching.')
+    if (plan && (!template || plan.missionId !== preview?.missionId || read(key) !== store.text))
+      return setError('The saved workflow changed. Return to the review and check its source.')
+    submitting.current = true
+    setBusy(true)
+    setError('')
+    try {
+      const value: ScheduleReview = await act('reviewMissionSchedule', {
+        id: schedule.id,
+        expectedRevision: schedule.revision,
+        workers,
+      })
+      if (!covers(value, schedule) || !draft.current() || (plan && read(key) !== store.text))
+        throw new Error('The schedule or draft changed. Review the latest version.')
+      setConfirmation({ review: value, plan, workers: JSON.stringify(workers), text: draft.text })
+      setEditing(false)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not check this review.')
+    } finally {
+      submitting.current = false
+      setBusy(false)
+    }
+  }
+  async function settle() {
+    if (!confirmation || !active || !schedule || submitting.current || stale || foreground === false) return
+    const { review, plan } = confirmation
+    submitting.current = true
+    setBusy(true)
+    setError('')
+    try {
+      const latest = resolveCalendar(schedule.rule, Date.now(), schedule.through).due
+      if (!covers(review, schedule) || latest?.date !== review.through || !draft.current())
+        throw new Error('The due dates or draft changed. Check the current review before confirming.')
+      if (plan && (!template || store.temporary || read(key) !== store.text || !store.current()))
+        throw new Error('The saved workflow changed. Check the template before launching.')
+      const result = plan
+        ? await act('launchScheduledMission', {
+            missionId: plan.missionId,
+            goal: plan.goal,
+            steps: plan.steps,
+            ...(plan.turnLimit && { turnLimit: plan.turnLimit }),
+            schedule: review,
+          })
+        : await act('skipMissionSchedule', { schedule: review })
+      if (result !== (plan?.missionId ?? schedule.id))
+        throw new Error('The receipt could not be confirmed. Refresh before retrying.')
+      if (plan && draft.current()) draft.setText('')
+      setSettled(plan?.missionId ?? 'skip')
+      setConfirmation(undefined)
+    } catch (e) {
+      setConfirmation(undefined)
+      setError(e instanceof Error ? e.message : 'Check the schedule before retrying.')
+    } finally {
+      submitting.current = false
+      setBusy(false)
+    }
+  }
+
+  const approval = confirmation?.review
+  const plan = confirmation?.plan
+  const busyPlan = editing && template && active && !confirmation
+  const showHeader = !busyPlan || !editingJson
+  const range =
+    approval &&
+    (approval.first === approval.through ? approval.first : approval.first + ' through ' + approval.through)
+  const held = !active && draft.text && winnerId !== preview?.missionId
+  return (
+    <div className="missions" ref={root}>
+      {showHeader && (
+        <div className="ms-row ms-head">
+          <span className="ms-symbol">
+            <CalendarClock size={18} />
+          </span>
+          <div className="ms-fill">
+            <h2 tabIndex={-1} data-review-heading>
+              Scheduled review
+            </h2>
+            <p className="ms-muted ms-truncate">
+              {p.name}
+              {template && ' · ' + template.name}
+            </p>
+          </div>
+          {busyPlan && (
+            <button type="button" className="btn" onClick={back} disabled={busy}>
+              <ChevronLeft size={14} /> Back to summary
+            </button>
+          )}
+          <button type="button" className="icon-btn" onClick={close} aria-label="Close">
+            <X size={18} />
+          </button>
+        </div>
+      )}
+      {error && (
+        <p className="ms-danger ms-schedule-error" role="alert">
+          {error}
+        </p>
+      )}
+      {busyPlan ? (
+        <div className="ms-plan" inert={busy}>
+          {children({
+            slot,
+            display: { view, change },
+            editingJson,
+            setEditingJson,
+            review,
+            back,
+            reset: () => scheduledPlan(template),
+          })}
+        </div>
+      ) : (
+        <div className="ms-scheduled-review" aria-busy={busy}>
+          {!active ? (
+            <>
+              <h3>
+                {winnerId
+                  ? 'Mission launched'
+                  : settled === 'skip'
+                    ? 'Review skipped'
+                    : 'This review is no longer available'}
+              </h3>
+              {winnerId ? (
+                <>
+                  {winner && <p>{winner.goal}</p>}
+                  <button className="btn primary" onClick={() => open({ kind: 'missions', id: winnerId })}>
+                    Open mission
+                  </button>
+                </>
+              ) : (
+                <p className="ms-muted">
+                  {settled === 'skip'
+                    ? 'No work was started.'
+                    : 'The schedule may have changed or another tab resolved this review.'}
+                </p>
+              )}
+              {held && (
+                <details>
+                  <summary>Your separate draft</summary>
+                  <p className="ms-muted">
+                    These edits were not submitted. Copy the text to keep it for another plan.
+                  </p>
+                  <textarea aria-label="Unsubmitted draft" value={draft.text} readOnly />
+                </details>
+              )}
+              {!p.demo && (
+                <button className="btn" onClick={managing}>
+                  Manage schedules
+                </button>
+              )}
+            </>
+          ) : approval && !stale ? (
+            <>
+              <h3>{plan ? 'Launch this mission once?' : 'Skip this review?'}</h3>
+              <p className="ms-muted">
+                {range} · {schedule.rule.time} · {schedule.rule.timeZone}
+              </p>
+              {plan ? (
+                <>
+                  <p className="ms-schedule-goal">{plan.goal}</p>
+                  <ol>
+                    {plan.steps.map((step) => {
+                      const w = p.workers.find((worker) => worker.id === step.worker)!
+                      const settings = w.nextSettings
+                      return (
+                        <li key={step.id}>
+                          <strong>{step.title}</strong>
+                          <div className="ms-muted">
+                            {[
+                              w.name,
+                              settings?.model,
+                              settings?.effort,
+                              w.cwd || p.cwd,
+                              w.queuePaused && 'Queue paused',
+                              step.review && 'Review required',
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </div>
+                        </li>
+                      )
+                    })}
+                  </ol>
+                  <p>
+                    {plan.turnLimit
+                      ? `Up to ${plan.turnLimit} ${plan.turnLimit === 1 ? 'turn' : 'turns'} for this mission.`
+                      : 'No mission turn limit.'}{' '}
+                    Project limits still apply.
+                  </p>
+                  <p className="ms-muted">
+                    Approval covers these dates only. Queued work can start later when pauses, capacity and
+                    connectivity allow.
+                  </p>
+                </>
+              ) : (
+                <p>These dates will be marked skipped. No work will start.</p>
+              )}
+              <div className="ms-row ms-wrap">
+                <button
+                  className="btn"
+                  disabled={busy}
+                  onClick={() => {
+                    setError('')
+                    setConfirmation(undefined)
+                    setEditing(!!plan)
+                  }}
+                >
+                  {plan ? 'Back to plan' : 'Cancel'}
+                </button>
+                <button className="btn primary" disabled={busy} onClick={settle}>
+                  {busy ? 'Saving…' : plan ? 'Launch once' : 'Confirm skip'}
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <h3>{template?.name || 'Review scheduled workflow'}</h3>
+              <p className="ms-muted">
+                Due {schedule.next!.date} · {schedule.rule.time} · {schedule.rule.timeZone}
+              </p>
+              <p>One decision covers any missed dates. Later reviews will still need your approval.</p>
+              {previous && (
+                <button className="ms-link" onClick={() => open({ kind: 'missions', id: previous.id })}>
+                  Previous run unfinished · {previous.goal}
+                </button>
+              )}
+              {!template ? (
+                <p role="status" className="ms-caution">
+                  {!source && !store.temporary
+                    ? 'Checking this browser’s saved workflow…'
+                    : 'The saved workflow changed or is unavailable in this browser. Relink it before launching.'}
+                </p>
+              ) : draft.text && !preview ? (
+                <p role="alert" className="ms-danger">
+                  The saved draft could not be read. Copy it before starting over.
+                </p>
+              ) : (
+                <>
+                  <p>{preview?.goal || template.goal}</p>
+                  <p className="ms-muted">
+                    {preview ? 'Saved review draft' : 'Editable copy'} · {(preview || template).steps.length}{' '}
+                    {(preview || template).steps.length === 1 ? 'stage' : 'stages'}
+                  </p>
+                </>
+              )}
+              {draft.text && (!preview || !template) && (
+                <textarea aria-label="Saved draft" readOnly value={draft.text} />
+              )}
+              <div className="ms-row ms-wrap">
+                {template &&
+                  (draft.text && !preview ? (
+                    discarding === draft.text ? (
+                      <>
+                        <button className="btn" disabled={busy} onClick={() => setDiscarding(undefined)}>
+                          Keep draft
+                        </button>
+                        <button
+                          className="btn"
+                          disabled={busy}
+                          onClick={() => {
+                            draft.setText('')
+                            setDiscarding(undefined)
+                          }}
+                        >
+                          Confirm deletion
+                        </button>
+                      </>
+                    ) : (
+                      <button className="btn" disabled={busy} onClick={() => setDiscarding(draft.text)}>
+                        Clear unreadable draft
+                      </button>
+                    )
+                  ) : (
+                    <button className="btn primary" disabled={busy} onClick={edit}>
+                      Review plan
+                    </button>
+                  ))}
+                <button className="btn" disabled={busy} onClick={() => review()}>
+                  Skip review
+                </button>
+                <button className="ms-link" disabled={busy} onClick={managing}>
+                  Manage schedule
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}

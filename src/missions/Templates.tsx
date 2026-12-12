@@ -4,6 +4,7 @@ import { useMissionText } from './useMissionText'
 import { draftLimit, instantiate, readTemplates, validTurnLimit, type Plan, type Template } from './plan'
 
 type Props = {
+  schedule?: (templateId?: string) => void
   project: string
   proposal: boolean
   plan: Plan
@@ -33,7 +34,16 @@ function promptFor(mode: Mode, selected?: Template) {
   return 'Replace “' + selected.name + '” with the current plan?'
 }
 
-export default function Templates({ project, proposal, plan, update, current, reset, editJson }: Props) {
+export default function Templates({
+  schedule,
+  project,
+  proposal,
+  plan,
+  update,
+  current,
+  reset,
+  editJson,
+}: Props) {
   const store = useMissionText('relay:missions:templates:' + project)
   const templates = useMemo(() => readTemplates(store.text), [store.text])
   const [panel, setPanel] = useState<{ mode: Mode; plan: Plan; template?: Template }>()
@@ -184,6 +194,11 @@ export default function Templates({ project, proposal, plan, update, current, re
                 <button className="btn" onClick={() => show('save')}>
                   <BookmarkPlus size={14} /> Save as template
                 </button>
+                {schedule && (
+                  <button type="button" className="btn" onClick={() => schedule(selected?.id)}>
+                    {selected ? 'Schedule review' : 'Scheduled reviews'}
+                  </button>
+                )}
                 <button className="ms-link" onClick={() => show('clear')}>
                   {proposal ? 'Restore proposal' : 'Clear draft'}
                 </button>

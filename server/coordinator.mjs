@@ -48,6 +48,8 @@ import {
 import { checkDeferred, deferredFor, dismissDeferred, reserveDeferred } from './deferred-messages.mjs'
 import { claimPeerSteer, peerGuardIssues, prunePeerGuards, resolvePeerGuard } from './peer-guard.mjs'
 import { launchMission, declineProposal } from './missions/index.mjs'
+import { isScheduleAction, scheduleAction } from './missions/schedules.mjs'
+import { presentScheduleVersions, reviewMissionSchedule } from './missions/schedule-review.mjs'
 import { parseProposal } from './missions/proposals.mjs'
 import { Planning } from './missions/planning.mjs'
 import { guardPlanning } from './missions/planning-guard.mjs'
@@ -165,6 +167,7 @@ export class Coordinator {
     this.readers.set('readRecovery', (p, a) => inspectRecovery(this, p, a))
     this.readers.set('history', (p) => this.store.history(p))
     this.readers.set('listThreads', (p) => this.listThreads(p))
+    this.readers.set('reviewMissionSchedule', (p, a) => reviewMissionSchedule(p, a, this))
     this.readers.set('checkPreview', (p, a) => this.checks.preview(p, a))
     this.changed = changed
     this.loaded = new Set()
@@ -243,13 +246,16 @@ export class Coordinator {
       error: this.connectionError,
       ...catalog,
       projects: this.projects.map((p) =>
-        presentProject(
-          p,
+        presentScheduleVersions(
+          presentProject(
+            p,
+            catalog,
+            (w) =>
+              (p.demo || (this.client.online && this.client.signedIn)) &&
+              !this.archiving.has(w) &&
+              !this.checks.busy(checkout(p, w)),
+          ),
           catalog,
-          (w) =>
-            (p.demo || (this.client.online && this.client.signedIn)) &&
-            !this.archiving.has(w) &&
-            !this.checks.busy(checkout(p, w)),
         ),
       ),
     }
@@ -2124,11 +2130,15 @@ export class Coordinator {
       throw new Error('This request key already belongs to a queue action.')
     const sync = a.type === 'sync'
     const op = 'action:' + key
-    if (a.type === 'withdrawMessage') {
+    if (a.type === 'withdrawMessage' || isScheduleAction(a.type)) {
       check(!this.inflight.has(JSON.stringify([p.id, key])), 'Another action is using this request key.')
-      return withdrawMessage(this, p, a, op)
+      if (a.type === 'withdrawMessage') return withdrawMessage(this, p, a, op)
+      return scheduleAction(p, a, this, op)
     }
-    if (!sync && p.calls[op]) return p.calls[op].result
+    if (!sync && p.calls[op]) {
+      check(!p.calls[op].scheduleRequest, 'This request key already belongs to a scheduled review.')
+      return p.calls[op].result
+    }
     // Sync writes chat history but must never consume a mutation key. Only
     // coalesce concurrent refreshes for the same project, worker and request.
     const flight = JSON.stringify(sync ? [p.id, 'sync', a.id, key] : [p.id, key])

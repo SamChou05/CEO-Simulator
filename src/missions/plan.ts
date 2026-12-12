@@ -2,6 +2,7 @@ import type { Panel, Project, Worker } from '../types'
 
 export type MissionSource = { github: import('../types').GitHubRef; stepId: string }
 export type Mission = {
+  schedule?: import('../../server/missions/schedules.mjs').ScheduleOrigin
   source?: MissionSource
   id: string
   at: number
