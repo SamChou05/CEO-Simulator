@@ -1,8 +1,9 @@
 import { isAbsolute, relative, resolve, sep } from 'node:path'
-import { codexId, codexTime, listThreads, previewText } from './thread-lifecycle.mjs'
+import { codexId, codexTime, listThreads, previewText, threadScope } from './thread-lifecycle.mjs'
+import { belongsTo } from './accounts/routing.mjs'
 import { check } from './validation.mjs'
 
-const fields = new Set(['type', 'project', 'key', 'threadId'])
+const fields = new Set(['type', 'project', 'key', 'threadId', 'accountId'])
 const maxTurns = 3
 const maxItems = 200
 const maxFiles = 8
@@ -104,45 +105,34 @@ function previewTurn(threadId, cwd, turn) {
 }
 
 export async function previewThread(c, p, a) {
-  const { threadId } = a
-  const { client, connection } = c
-  const scoped = client.forAccount?.('default') ?? client
-  const { cwd } = p
-  function current() {
-    check(
-      c.client === client &&
-        c.connection === connection &&
-        scoped.online &&
-        scoped.signedIn !== false &&
-        c.projects.includes(p) &&
-        !p.demo &&
-        p.id === a.project &&
-        p.cwd === cwd &&
-        !c.find(threadId).w,
-      unavailable,
-    )
-  }
-  async function read(method, options) {
-    current()
-    const response = await scoped.rpc(method, { threadId, ...options })
-    current()
-    check(response.threadId === undefined || response.threadId === threadId, unavailable)
-    return response
-  }
-  async function confirm() {
-    const { thread } = await read('thread/read', { includeTurns: false })
-    check(thread?.id === threadId && thread.cwd === cwd && !thread.archived, unavailable)
-  }
+  const { threadId, accountId = 'default' } = a
   try {
+    const { scoped, cwd, current: checkScope } = threadScope(c, p, accountId)
+    function current() {
+      checkScope()
+      check(scoped.online && p.id === a.project && !c.find(threadId).w, unavailable)
+    }
+    async function read(method, options) {
+      current()
+      const response = await scoped.rpc(method, { threadId, ...options })
+      current()
+      check(response.threadId === undefined || response.threadId === threadId, unavailable)
+      return response
+    }
+    async function confirm() {
+      const { thread } = await read('thread/read', { includeTurns: false })
+      check(thread?.id === threadId && thread.cwd === cwd && !thread.archived, unavailable)
+    }
     check(
       a.type === 'previewThread' &&
         Object.keys(a).every((k) => fields.has(k)) &&
         codexId(threadId) &&
+        belongsTo(c.client, threadId, accountId) &&
         isAbsolute(cwd),
       unavailable,
     )
     current()
-    const choices = await listThreads(c, p)
+    const choices = await listThreads(c, p, accountId)
     current()
     check(
       choices.some((row) => row.id === threadId),

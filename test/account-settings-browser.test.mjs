@@ -62,7 +62,7 @@ test('connection settings refresh all accounts and keep single-account guidance 
   assert.match(await rows.nth(0).innerText(), /Studio\s+Codex · Default model · studio-large\s+Online/)
   assert.match(await rows.nth(1).innerText(), /Default\s+Codex\s+Signed out/)
   assert.match(await rows.nth(2).innerText(), /Remote\s+Codex · Last known default · remote-small\s+Offline/)
-  await panel.getByText(/imports use the default Codex account/).waitFor()
+  await panel.getByText(/Choose an account in Find Codex threads/).waitFor()
   await button('Project').click()
   await panel.getByLabel('Team size limit').fill('7')
   await button('Connection').click()

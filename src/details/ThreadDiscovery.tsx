@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 import type { Action } from '../types'
 import { usePanel } from './context'
+import { AccountSelect, workerAccount } from './AccountSelect'
 import { Head } from './Panel'
 import { date } from './format'
 import { ThreadPreview, type ThreadRecord } from './ThreadPreview'
@@ -18,6 +19,7 @@ import './thread-discovery.css'
 
 type Choice = { id: string; name: string; preview: string; updatedAt?: number }
 const name = (row: Choice) => row.name || row.preview || 'Untitled thread'
+const accountFields = (accountId: string) => (accountId === 'default' ? {} : { accountId })
 
 function Notice({ title, body, action }: { title: string; body?: string; action?: React.ReactNode }) {
   return (
@@ -30,9 +32,9 @@ function Notice({ title, body, action }: { title: string; body?: string; action?
   )
 }
 
-// Reads are scoped to the mounted project and thread. Changing the selection,
+// Reads are scoped to the mounted project, account and thread. Changing the selection,
 // refreshing, or losing the connection retires any pending response.
-function useRead<T>(type: 'listThreads' | 'previewThread', id?: string) {
+function useRead<T>(type: 'listThreads' | 'previewThread', accountId: string, id?: string) {
   const { act } = usePanel()
   const reader = useRef<Action>(act)
   useLayoutEffect(() => {
@@ -41,7 +43,7 @@ function useRead<T>(type: 'listThreads' | 'previewThread', id?: string) {
   const [result, set] = useState<T | null>()
   useEffect(() => {
     let live = true
-    reader.current(type, id ? { threadId: id } : {}).then(
+    reader.current(type, { ...accountFields(accountId), ...(id && { threadId: id }) }).then(
       (value) => {
         if (!live) return
         const valid = id ? value?.id === id && Array.isArray(value.turns) : Array.isArray(value)
@@ -54,11 +56,11 @@ function useRead<T>(type: 'listThreads' | 'previewThread', id?: string) {
     return () => {
       live = false
     }
-  }, [type, id])
+  }, [type, accountId, id])
   return result
 }
 
-function HistoryPane({ row, back }: { row: Choice; back: () => void }) {
+function HistoryPane({ accountId, row, back }: { accountId: string; row: Choice; back: () => void }) {
   const { p, open, foreground } = usePanel()
   const [revision, refresh] = useState(0)
   const heading = useRef<HTMLHeadingElement>(null)
@@ -96,18 +98,29 @@ function HistoryPane({ row, back }: { row: Choice; back: () => void }) {
       </div>
       <Preview
         key={revision}
+        accountId={accountId}
         id={row.id}
         retry={() => refresh((n) => n + 1)}
         setup={() => {
           if (p.cwd && foreground !== false)
-            open({ kind: 'worker', importThread: { id: row.id, cwd: p.cwd } })
+            open({ kind: 'worker', importThread: { id: row.id, cwd: p.cwd, ...accountFields(accountId) } })
         }}
       />
     </div>
   )
 }
-function Preview({ id, setup, retry }: { id: string; setup: () => void; retry: () => void }) {
-  const record = useRead<ThreadRecord>('previewThread', id)
+function Preview({
+  accountId,
+  id,
+  setup,
+  retry,
+}: {
+  accountId: string
+  id: string
+  setup: () => void
+  retry: () => void
+}) {
+  const record = useRead<ThreadRecord>('previewThread', accountId, id)
   if (record === undefined) return <Notice title="Reading recent turns…" />
   if (!record)
     return (
@@ -137,9 +150,9 @@ function Preview({ id, setup, retry }: { id: string; setup: () => void; retry: (
   )
 }
 
-function Directory({ retry }: { retry: () => void }) {
+function Directory({ accountId, retry }: { accountId: string; retry: () => void }) {
   const { p, snapshot } = usePanel()
-  const items = useRead<Choice[]>('listThreads')
+  const items = useRead<Choice[]>('listThreads', accountId)
   const [query, search] = useState('')
   const [id, choose] = useState('')
   const limit = 40
@@ -240,7 +253,7 @@ function Directory({ retry }: { retry: () => void }) {
         </div>
       </div>
       {selected ? (
-        <HistoryPane key={selected.id} row={selected} back={back} />
+        <HistoryPane key={selected.id} accountId={accountId} row={selected} back={back} />
       ) : (
         <div className="td-placeholder">
           <History size={27} aria-hidden />
@@ -253,14 +266,17 @@ function Directory({ retry }: { retry: () => void }) {
 }
 
 export function ThreadDiscovery() {
-  const { p, open, snapshot } = usePanel()
+  const scope = usePanel()
+  const { p, open, snapshot } = scope
+  const [accountId, choose] = useState('default')
   const [revision, refresh] = useState(0)
   const reload = () => refresh((n) => n + 1)
   const local = !p.demo && !!p.cwd
-  const account = snapshot?.accounts?.find((a) => a.id === 'default')
+  const picker = workerAccount(scope, accountId)
+  const account = picker ? picker.selected : snapshot?.accounts?.find((a) => a.id === 'default')
   const connected =
     !p.activityStale &&
-    (snapshot?.accounts
+    (picker || snapshot?.accounts
       ? !!account?.online && account.signedIn
       : snapshot?.online !== false && snapshot?.signedIn !== false)
   return (
@@ -268,7 +284,7 @@ export function ThreadDiscovery() {
       <Head
         icon={<MessagesSquare size={19} />}
         title="Find Codex threads"
-        detail={account ? p.name + ' · ' + account.name + ' account' : p.name}
+        detail={!picker && account ? p.name + ' · ' + account.name + ' account' : p.name}
         actions={
           local &&
           connected && (
@@ -284,6 +300,19 @@ export function ThreadDiscovery() {
           )
         }
       />
+      {local && (connected || picker) && (
+        <div className="td-location">
+          {picker && (
+            <div className="td-account" title={account?.name}>
+              <AccountSelect account={picker} mode="discover" choose={choose} />
+            </div>
+          )}
+          <code title={p.cwd} dir="ltr">
+            {p.cwd}
+          </code>
+          <span>Read-only history · Live activity in other sessions is unknown.</span>
+        </div>
+      )}
       {!local ? (
         <Notice
           title="Choose a local repository"
@@ -296,8 +325,16 @@ export function ThreadDiscovery() {
         />
       ) : !connected ? (
         <Notice
-          title="Connect to Codex to find threads"
-          body="Recent conversations will be available when the connection is restored."
+          title={
+            picker?.problem
+              ? 'Codex account ' + picker.problem.toLowerCase()
+              : 'Connect to Codex to find threads'
+          }
+          body={
+            picker?.problem
+              ? 'Choose another account or check the connection settings.'
+              : 'Recent conversations will be available when the connection is restored.'
+          }
           action={
             <button
               className="rd-btn"
@@ -309,15 +346,7 @@ export function ThreadDiscovery() {
           }
         />
       ) : (
-        <>
-          <div className="td-location">
-            <code title={p.cwd} dir="ltr">
-              {p.cwd}
-            </code>
-            <span>Read-only history · Live activity in other sessions is unknown.</span>
-          </div>
-          <Directory key={revision} retry={reload} />
-        </>
+        <Directory key={accountId + ':' + revision} accountId={accountId} retry={reload} />
       )}
     </>
   )

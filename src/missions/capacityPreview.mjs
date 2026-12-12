@@ -45,16 +45,16 @@ function accountHolds(p, snapshot) {
   /** @type {Map<string, string>} */
   const holds = new Map()
   if (p.demo || !snapshot || p.activityStale || p.storageHold) return holds
-  const accounts = snapshot.accounts
+  const accounts = Array.isArray(snapshot.accounts) ? snapshot.accounts : []
   /** @type {Map<string, import('../types').Account | undefined>} */
   const byId = new Map()
-  for (const account of accounts || []) {
+  for (const account of accounts) {
     if (account?.id) byId.set(account.id, byId.has(account.id) ? undefined : account)
   }
   for (const { id, accountId = 'default', archived } of p.workers) {
     // Without the pool the host reports only the default connection.
     // An agent bound to a removed account must never inherit that status.
-    if (archived || (accountId === 'default' && !accounts?.length)) continue
+    if (archived || (accountId === 'default' && !accounts.length)) continue
     const account = byId.get(accountId)
     if (!account) {
       holds.set(id, 'Account unavailable')
@@ -64,7 +64,7 @@ function accountHolds(p, snapshot) {
     if (status !== 'online') {
       const reason =
         status === 'offline' ? 'Offline' : status === 'signed-out' ? 'Signed out' : 'Connection unknown'
-      holds.set(id, account.name + ' · ' + reason)
+      holds.set(id, (account.name || accountId) + ' · ' + reason)
     }
   }
   return holds

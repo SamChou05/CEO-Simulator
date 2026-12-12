@@ -54,6 +54,10 @@ test('a removed or ambiguous account cannot inherit an online host after the poo
     assert.equal(result.possible, 2)
     assert.equal(result.rows[2].reason, 'Account unavailable')
   }
+  assert.deepEqual(
+    forecast(p, [work], undefined, 0).rows.map((row) => row.reason),
+    ['Account unavailable', 'Account unavailable', 'Could start'],
+  )
   assert.equal(forecast(p, [primary, { ...work, signedIn: undefined }], undefined, 0).possible, 2)
   p.demo = true
   assert.equal(forecast(p, [primary], undefined, 0).possible, 3)

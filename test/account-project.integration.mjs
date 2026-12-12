@@ -5,7 +5,7 @@ import { copyFileSync, mkdirSync } from 'node:fs'
 import { join, sep } from 'node:path'
 import test from 'node:test'
 import { CodexPool } from '../server/accounts/pool.mjs'
-import { Codex } from '../server/codex.mjs'
+import { Codex, input, options } from '../server/codex.mjs'
 import { Coordinator } from '../server/coordinator.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
 import { isolated, tool, until } from './helpers/codex-loopback.mjs'
@@ -119,6 +119,76 @@ test(
       writerGate.resolve('Stopped.')
       checkerGate.resolve('Stopped.')
       const exits = [c, work].filter((client) => client.proc).map((client) => once(client.proc, 'exit'))
+      pool.close()
+      await Promise.all(exits)
+    }
+  },
+)
+
+test(
+  'secondary discovery and import preserve history and send the first assignment to its original CLI',
+  { timeout: 20000 },
+  async (t) => {
+    const { root, c, requests } = await isolated(t, ({ input: items }) => {
+      const last = items.findLast((item) => item.role === 'user').content[0].text
+      if (last === 'Studio prompt') return 'Studio answer'
+      assert.equal(last, 'Continue in Studio')
+      assert.ok(JSON.stringify(items).includes('Studio answer'))
+      return 'Follow-up checked.'
+    })
+    const home = join(root, 'studio-home')
+    mkdirSync(home)
+    copyFileSync(join(root, 'config.toml'), join(home, 'config.toml'))
+    const studio = new Codex({ home })
+    const pool = new CodexPool([
+      { id: 'default', name: 'Default', client: c },
+      { id: 'work', name: 'Studio', client: studio },
+    ])
+    const cwd = temporaryRepository(t)
+    const store = new Store(':memory:')
+    t.after(() => store.close())
+    store.save(makeProject('Import', cwd, 'main'))
+    try {
+      await pool.connect()
+      const { thread } = await studio.rpc('thread/start', options(cwd))
+      assert.equal(thread.modelProvider, 'relay_mock')
+      const complete = new Set()
+      studio.on('event', ({ method, params }) => {
+        if (method === 'turn/completed') complete.add(params.turn.id)
+      })
+      const { turn } = await studio.rpc('turn/start', { threadId: thread.id, input: input('Studio prompt') })
+      await until(() => complete.has(turn.id), 'original thread completed')
+      const coordinator = new Coordinator(store, pool)
+      const [p] = coordinator.projects
+      const act = (type, data) => coordinator.action({ type, project: p.id, key: id(), ...data })
+      const accountId = 'work'
+      assert.deepEqual(await act('listThreads'), [])
+      const primary = t.mock.method(c, 'rpc')
+      const rows = await act('listThreads', { accountId })
+      assert.equal(rows.length, 1)
+      const threadId = rows[0].id
+      assert.equal(pool.accountOf(threadId), accountId)
+      const preview = await act('previewThread', { accountId, threadId })
+      assert.equal(preview.turns[0].reply, 'Studio answer')
+      assert.equal(p.workers.length, 0)
+      const worker = await act('worker', {
+        name: 'Existing',
+        role: 'Developer',
+        importId: threadId,
+        accountId,
+      })
+      assert.equal(p.workers[0].accountId, accountId)
+      assert.ok(JSON.stringify(p.workers[0].chat).includes('Studio answer'))
+      assert.deepEqual(await act('listThreads', { accountId }), [])
+      assert.equal(requests.length, 1)
+      await act('task', { worker, title: 'Continue in Studio' })
+      await until(() => !p.workers[0].run, 'imported assignment')
+      assert.equal(p.tasks[0].status, 'completed', p.issues[0]?.reason)
+      assert.equal(p.tasks[0].result, 'Follow-up checked.')
+      assert.equal(requests.length, 2)
+      assert.equal(primary.mock.calls.length, 0)
+    } finally {
+      const exits = [c, studio].filter((client) => client.proc).map((client) => once(client.proc, 'exit'))
       pool.close()
       await Promise.all(exits)
     }

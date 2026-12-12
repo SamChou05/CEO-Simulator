@@ -68,9 +68,12 @@ test('agent account choices and model catalogs stay scoped to the correct thread
         import './src/themes.css'
         const root = createRoot(document.querySelector('.modal'))
         window.calls=[]
+        window.list = ({accountId}) => [
+          {id:'existing', name:accountId === 'studio' ? 'Studio release' : 'Imported'}
+        ]
         async function act(type,data) {
           window.calls.push({type,...data})
-          return type === 'listThreads' ? [{id:'existing',name:'Imported'}] : 'created'
+          return type === 'listThreads' ? window.list(data) : 'created'
         }
         window.show = ([p, snapshot, panel]) => flushSync(() => root.render(
           <Details p={p} snapshot={snapshot} panel={panel} act={act} close={()=>{}} open={()=>{}}/>
@@ -105,6 +108,8 @@ test('agent account choices and model catalogs stay scoped to the correct thread
   const button = (name) => page.getByRole('button', { name, exact: true })
   const input = (label) => page.getByLabel(label, { exact: true })
   const account = input('Codex account')
+  const thread = input('Codex thread')
+  const name = input('Agent name')
   const model = input('Model')
   const effort = input('Reasoning effort')
   const role = input('Role or purpose')
@@ -148,10 +153,9 @@ test('agent account choices and model catalogs stay scoped to the correct thread
     await model.selectOption('delta')
     await effort.selectOption('high')
     await button('Import from Codex').click()
-    await input('Codex thread').waitFor()
-    assert.equal(await account.count(), 0)
+    await thread.waitFor()
+    assert.equal(await account.inputValue(), 'default')
     assert.deepEqual(await options(model), ['', 'alpha'])
-    await page.getByText(/Imports use the default/).waitFor()
     assert.deepEqual(await calls(), [{ type: 'listThreads' }])
     await button('Create').click()
     assert.equal(await account.inputValue(), studio.id)
@@ -218,19 +222,142 @@ test('agent account choices and model catalogs stay scoped to the correct thread
     }
   })
 
-  await t.test('the import draft always uses the default account, including its availability', async () => {
+  await t.test('an unscoped preview uses the default account, including its availability', async () => {
     const panel = { importThread: { id: 'existing', cwd: project.cwd } }
     await show(panel, [{ ...primary, online: false }, studio])
     await page.getByText(/Reconnect to Codex/).waitFor()
     assert.deepEqual(await calls(), [])
     await show(panel)
     await page.getByTitle('Refresh threads').click()
-    await input('Codex thread').selectOption('existing')
+    await thread.selectOption('existing')
     await role.fill('Review the API')
     assert.deepEqual(await calls(), [{ type: 'listThreads' }])
     const action = await submit('Import thread')
     assert.equal(action.importId, 'existing')
     assert.ok(!Object.hasOwn(action, 'accountId'))
+  })
+
+  const studioPreview = { importThread: { id: 'existing', cwd: project.cwd, accountId: studio.id } }
+  const listDefault = { type: 'listThreads' }
+  const listStudio = { type: 'listThreads', accountId: studio.id }
+  await t.test('manual imports recheck the chosen account and thread across tab changes', async () => {
+    await show({ tab: 'manual-import' })
+    await button('Import from Codex').click()
+    await thread.selectOption('existing')
+    assert.equal(await name.inputValue(), 'Imported')
+    await role.fill('Review the release')
+    await account.selectOption(studio.id)
+    assert.equal(await thread.inputValue(), '')
+    assert.equal(await name.inputValue(), '')
+    assert.ok(await button('Import thread').isDisabled())
+    assert.deepEqual(await options(model), ['', 'beta', 'delta'])
+    await thread.selectOption('existing')
+    assert.equal(await name.inputValue(), 'Studio release')
+    await page.locator('.rd-agent-options summary').click()
+    await model.selectOption('delta')
+    await effort.selectOption('high')
+    await button('Create').click()
+    assert.equal(await account.inputValue(), 'default')
+    assert.equal(await role.inputValue(), '')
+    await button('Import from Codex').click()
+    assert.equal(await account.inputValue(), studio.id)
+    assert.equal(await thread.inputValue(), 'existing')
+    assert.equal(await name.inputValue(), 'Studio release')
+    assert.equal(await role.inputValue(), 'Review the release')
+    assert.deepEqual(await calls(), [listDefault, listStudio, listStudio])
+    const action = await submit('Import thread')
+    assert.equal(action.accountId, studio.id)
+    assert.equal(action.importId, 'existing')
+    assert.equal(action.model, 'delta')
+    assert.equal(action.effort, 'high')
+  })
+
+  await t.test('a preview is bound to its account even when two accounts list the same ID', async () => {
+    await show(studioPreview, [{ ...primary, online: false }, studio])
+    assert.equal(await thread.inputValue(), 'existing')
+    assert.equal(await account.inputValue(), studio.id)
+    assert.equal(await name.inputValue(), 'Studio release')
+    await role.fill('Studio only')
+    assert.deepEqual(await calls(), [listStudio])
+    const action = await submit('Import thread')
+    assert.equal(action.accountId, studio.id)
+    assert.equal(action.importId, 'existing')
+    await show({ importThread: { id: 'existing', cwd: project.cwd } })
+    assert.equal(await thread.inputValue(), 'existing')
+    assert.equal(await account.inputValue(), 'default')
+    assert.equal(await name.inputValue(), 'Imported')
+    assert.equal(await role.inputValue(), '')
+    assert.deepEqual(await calls(), [listDefault])
+    await page.locator('.rd-agent-options summary').click()
+    await model.selectOption('alpha')
+    await effort.selectOption('high')
+    await account.selectOption(studio.id)
+    assert.equal(await thread.inputValue(), '')
+    assert.equal(await name.inputValue(), '')
+    assert.equal(await model.inputValue(), '')
+    assert.equal(await effort.inputValue(), '')
+    assert.deepEqual(await calls(), [listStudio])
+    assert.ok(await button('Import thread').isDisabled())
+  })
+
+  await t.test(
+    'missing accounts never fall back and a lost selection stays cleared on reconnect',
+    async () => {
+      await show(studioPreview, [primary])
+      assert.equal(await account.inputValue(), '')
+      assert.equal(await thread.count(), 0)
+      assert.deepEqual(await calls(), [])
+      await show(studioPreview)
+      await page.getByTitle('Refresh threads').click()
+      assert.equal(await thread.inputValue(), '')
+      await thread.selectOption('existing')
+      await name.fill('My name')
+      await role.fill('Release audit')
+      await button('Create').click()
+      await show(studioPreview, [primary, { ...studio, signedIn: false }])
+      await show(studioPreview)
+      await button('Import from Codex').click()
+      assert.equal(await account.inputValue(), studio.id)
+      assert.equal(await thread.inputValue(), '')
+      assert.equal(await name.inputValue(), 'My name')
+      assert.deepEqual(await calls(), [listStudio, listStudio])
+      await thread.selectOption('existing')
+      await show(studioPreview, [])
+      assert.equal(await thread.count(), 0)
+      assert.ok(await button('Import thread').isDisabled())
+      await account.selectOption('default')
+      assert.equal(await thread.inputValue(), '')
+      assert.equal(await name.inputValue(), 'My name')
+      assert.equal(await role.inputValue(), 'Release audit')
+      assert.deepEqual(await calls(), [listDefault])
+    },
+  )
+
+  await t.test('stale reads cannot auto-select even after switching accounts twice', async () => {
+    await page.evaluate(() => {
+      const list = window.list
+      window.list = () => {
+        window.list = list
+        return new Promise((resolve) => (window.finish = resolve))
+      }
+    })
+    await show({ ...studioPreview, tab: 'slow-import' })
+    await page.getByText('Reading Codex threads…').waitFor()
+    await account.selectOption('default')
+    await thread.selectOption('existing')
+    await account.selectOption(studio.id)
+    assert.equal(await thread.inputValue(), '')
+    await page.evaluate(() => window.finish([{ id: 'late', name: 'Previous list' }]))
+    await thread.selectOption('existing')
+    assert.deepEqual(await options(thread), ['', 'existing'])
+    assert.equal(await name.inputValue(), 'Studio release')
+    assert.deepEqual(await calls(), [listStudio, listDefault, listStudio])
+    await role.fill('Review dates')
+    await account.evaluate((el) => {
+      el.value = 'default'
+      el.form.requestSubmit()
+    })
+    assert.deepEqual(await calls(), [])
   })
 
   await t.test('role presets must review an override absent from this account', async () => {

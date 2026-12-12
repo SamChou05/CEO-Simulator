@@ -49,13 +49,13 @@ export function workerAccount(scope: Scope, id: string) {
 
 type Props = {
   account: NonNullable<ReturnType<typeof workerAccount>>
-  mode: 'create' | 'edit' | 'fork' | 'import'
+  mode: 'create' | 'edit' | 'fork' | 'import' | 'discover'
   choose: (id: string) => void
 }
 
 export function AccountSelect({ account, mode, choose }: Props) {
   const { id, selected, choices, problem } = account
-  if (mode !== 'create')
+  if (mode === 'edit' || mode === 'fork')
     return (
       <div className="rd-stack rd-tight">
         <span className="rd-name rd-inline">
@@ -63,11 +63,9 @@ export function AccountSelect({ account, mode, choose }: Props) {
           Codex account · {selected?.name || 'Unavailable'}
         </span>
         <span className="rd-muted">
-          {mode === 'import'
-            ? 'Imports use the default Codex account.'
-            : mode === 'fork'
-              ? 'Forks keep the original thread’s account.'
-              : 'This account is fixed for the life of the agent.'}
+          {mode === 'fork'
+            ? 'Forks keep the original thread’s account.'
+            : 'This account is fixed for the life of the agent.'}
         </span>
         {problem && (
           <span role="status" className="rd-warn">
@@ -76,40 +74,46 @@ export function AccountSelect({ account, mode, choose }: Props) {
         )}
       </div>
     )
+  const field = (
+    <label className="rd-field">
+      Codex account
+      <select
+        aria-label="Codex account"
+        name="accountId"
+        value={selected ? id : ''}
+        required
+        onChange={(event) => choose(event.target.value)}
+      >
+        {!selected && (
+          <option value="" disabled>
+            Account unavailable
+          </option>
+        )}
+        {choices.map((option) => {
+          const reason = unavailable(option)
+          return (
+            <option key={option.id} value={option.id} disabled={!!reason}>
+              {option.name}
+              {reason && ' · ' + reason}
+            </option>
+          )
+        })}
+      </select>
+    </label>
+  )
+  if (mode === 'discover') return field
   return (
     <div className="rd-stack rd-tight">
-      <label className="rd-field">
-        Codex account
-        <select
-          aria-label="Codex account"
-          name="accountId"
-          value={selected ? id : ''}
-          required
-          onChange={(event) => choose(event.target.value)}
-        >
-          {!selected && (
-            <option value="" disabled>
-              Account unavailable
-            </option>
-          )}
-          {choices.map((option) => {
-            const reason = unavailable(option)
-            return (
-              <option key={option.id} value={option.id} disabled={!!reason}>
-                {option.name}
-                {reason && ' · ' + reason}
-              </option>
-            )
-          })}
-        </select>
-      </label>
+      {field}
       {problem ? (
         <span className="rd-warn" role="alert">
           Account {problem.toLowerCase()}. Reconnect or choose another account.
         </span>
       ) : (
         <span className="rd-muted">
-          This agent and its forks will use this account. Changing it here resets model and reasoning choices.
+          {mode === 'import'
+            ? 'Changing accounts clears the selected thread, model and reasoning choices.'
+            : 'This agent and its forks will use this account. Changing it here resets model and reasoning choices.'}
         </span>
       )}
     </div>

@@ -27,26 +27,29 @@ export function workerAccount(c, w) {
 export function validateWorkerAccount(c, p, a) {
   const explicit = Object.hasOwn(a, 'accountId')
   const editing = a.type === 'editWorker'
-  if (explicit) {
+  const importing = a.importId !== undefined
+  if (explicit || importing) {
     check(
-      a.type === 'worker' &&
-        !p.demo &&
-        a.fork === undefined &&
-        a.forkPoint === undefined &&
-        a.importId === undefined,
-      'Choose a Codex account only when creating a new agent.',
+      a.type === 'worker' && !p.demo && a.fork === undefined && a.forkPoint === undefined,
+      'Choose a Codex account only when creating or importing an agent.',
     )
-    check(typeof a.accountId === 'string', unavailable)
+    if (explicit) check(typeof a.accountId === 'string', unavailable)
   }
-  let target = { accountId: a.accountId }
+  let target = { accountId: explicit ? a.accountId : 'default' }
+  if (importing) {
+    check(
+      (!explicit || a.accountId !== 'default') && typeof a.importId === 'string' && a.importId.trim(),
+      'Choose a thread from the selected Codex account to import.',
+    )
+    checkThreadAccount(c, target.accountId, a.importId)
+  }
   if (editing || a.fork) {
     const matches = p.workers.filter((w) => w.id === (editing ? a.id : a.fork))
     check(matches.length === 1, 'Choose one active agent by ID.')
     target = matches[0]
   }
-  if (a.importId) checkThreadAccount(c, 'default', a.importId)
   const accountId = workerAccount(c, target)
-  if (!editing && (explicit || accountId !== 'default' || (a.importId && c.client.forAccount))) {
+  if (!editing && (explicit || accountId !== 'default' || (importing && c.client.forAccount))) {
     const client = c.transport({ accountId })
     check(client?.online && client.signedIn, unavailable)
   }

@@ -8,6 +8,9 @@ const now = Date.UTC(2026, 6, 14, 15)
 const release = { id: 'release-id', name: 'Release notes', preview: 'Review the changelog', updatedAt: now }
 const audit = { id: 'audit-id', name: 'Layout audit', preview: 'Check narrow screens' }
 const listing = [release, audit]
+const workThread = { id: 'acct:work:cmVsZWFzZS1pZA', name: 'Work notes', preview: 'Check the handoff' }
+const primary = { id: 'default', name: 'Default', provider: 'codex', online: true, signedIn: true }
+const work = { ...primary, id: 'work', name: 'Studio and customer projects' }
 
 function preview(thread) {
   return {
@@ -51,13 +54,13 @@ async function fixture(t) {
         const root = createRoot(document.querySelector('.modal'))
         window.requests = []
         window.opened = []
-        window.show = ([projects, foreground, panel]) => {
+        window.show = ([projects, foreground, panel, accounts]) => {
           const [p] = projects
           document.querySelector('.shade').className = 'shade panel-' + panel.kind
           const act = (type, data = {}) => new Promise((resolve, reject) =>
             window.requests.push({call: {type, data, project: p.id}, resolve, reject}))
           flushSync(() => root.render(<Details p={p} foreground={foreground} panel={panel}
-            snapshot={{projects, online:true, signedIn:true}} act={act}
+            snapshot={{projects, accounts, online:true, signedIn:true}} act={act}
             open={panel => window.opened.push(panel)} close={() => {}}/>))
         }
       `,
@@ -68,7 +71,7 @@ async function fixture(t) {
     outdir: 'memory',
   })
   const output = (ext) => outputFiles.find((f) => f.path.endsWith(ext)).text
-  return async function tab(t, mobile = false) {
+  return async function tab(t, mobile = false, accounts) {
     const projects = ['east', 'west'].map((id) => ({
       id,
       name: 'Garden',
@@ -104,7 +107,7 @@ async function fixture(t) {
     await page.addStyleTag({ content: output('.css') })
     await page.addScriptTag({ content: output('.js') })
     const publish = (foreground = true, panel = { kind: 'discover' }) =>
-      page.evaluate((args) => window.show(args), [projects, foreground, panel])
+      page.evaluate((args) => window.show(args), [projects, foreground, panel, accounts])
     const button = (name) => page.getByRole('button', { name, exact: true })
     const result = (item) => page.getByRole('button', { name: item.name })
     const setup = button('Set up import')
@@ -113,13 +116,13 @@ async function fixture(t) {
     let next = 0
     // Hold each call independently so the test can deliver stale responses
     // after a snapshot change, without racing timers or a live Codex process.
-    async function pending(thread) {
+    async function pending(thread, accountId) {
       const index = next++
       await page.waitForFunction((i) => !!window.requests[i], index)
       assert.deepEqual(await page.evaluate((i) => window.requests[i].call, index), {
         project: projects[0].id,
         type: thread ? 'previewThread' : 'listThreads',
-        data: thread ? { threadId: thread.id } : {},
+        data: { ...(thread && { threadId: thread.id }), ...(accountId && { accountId }) },
       })
       return (value) =>
         page.evaluate(
@@ -132,8 +135,8 @@ async function fixture(t) {
           [index, value, value instanceof Error ? value.message : null],
         )
     }
-    const respond = async (thread, value = thread ? preview(thread) : listing) => {
-      const finish = await pending(thread)
+    const respond = async (thread, value = thread ? preview(thread) : listing, accountId) => {
+      const finish = await pending(thread, accountId)
       await finish(value)
     }
     const calls = () => page.evaluate(() => window.requests.map((r) => r.call))
@@ -165,6 +168,7 @@ test('Discover Codex threads before importing', { timeout: 40000 }, async (t) =>
 
   await t.test('search is local and only explicit setup forwards the reviewed ID and checkout', async (t) => {
     const { page, projects, publish, respond, blocked, idle, opened, result, setup } = await tab(t, true)
+    assert.equal(await page.getByLabel('Codex account').count(), 0)
     await respond()
     await result(release).waitFor()
     const search = page.getByLabel('Search threads')
@@ -215,6 +219,92 @@ test('Discover Codex threads before importing', { timeout: 40000 }, async (t) =>
     await respond(undefined, [{ ...release, name: audit.name }, audit])
     assert.equal(await page.getByLabel('Codex thread', { exact: true }).inputValue(), audit.id)
   })
+
+  await t.test(
+    'switching accounts retires the old preview and forwards the reviewed account on mobile',
+    async (t) => {
+      const { page, projects, publish, pending, respond, blocked, opened, result, setup } = await tab(
+        t,
+        true,
+        [primary, work],
+      )
+      const picker = page.getByRole('combobox', { name: 'Codex account' })
+      assert.equal(await picker.inputValue(), 'default')
+      await respond()
+      await page.getByLabel('Search threads').fill('changelog')
+      await result(release).tap()
+      const oldPreview = await pending(release)
+      await picker.selectOption(work.id)
+      await respond(undefined, [workThread], work.id)
+      assert.equal(await page.getByLabel('Search threads').inputValue(), '')
+      assert.equal(await result(release).count(), 0)
+      await blocked()
+      await result(workThread).tap()
+      await respond(workThread, preview(workThread), work.id)
+      await oldPreview(preview(release))
+      assert.equal(await page.getByText(preview(release).turns[0].reply).count(), 0)
+      assert.ok(await page.getByText(preview(workThread).turns[0].reply).isVisible())
+      const overflow = await page
+        .locator('.modal, .td-location, .td-account, .td-scroll')
+        .evaluateAll((rows) =>
+          rows.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.className),
+        )
+      assert.deepEqual(overflow, [])
+      await setup.tap()
+      const panels = await opened()
+      assert.deepEqual(panels, [
+        {
+          kind: 'worker',
+          importThread: { id: workThread.id, cwd: projects[0].cwd, accountId: work.id },
+        },
+      ])
+      await publish(true, panels[0])
+      await respond(undefined, [workThread], work.id)
+      assert.equal(await picker.inputValue(), work.id)
+      assert.equal(await page.getByLabel('Codex thread', { exact: true }).inputValue(), workThread.id)
+    },
+  )
+
+  await t.test(
+    'a disconnected or removed selection never falls through to a different account',
+    async (t) => {
+      const accounts = [primary, { ...work }]
+      const { page, pending, respond, publish, blocked, result } = await tab(t, false, accounts)
+      const picker = page.getByRole('combobox', { name: 'Codex account' })
+      const oldList = await pending()
+      await picker.press('s')
+      await respond(undefined, [workThread], work.id)
+      await oldList([release])
+      assert.ok(await result(workThread).isVisible())
+      assert.equal(await result(release).count(), 0)
+      accounts[1].online = false
+      await publish()
+      await page.getByText('Codex account offline').waitFor()
+      assert.equal(await result(workThread).count(), 0)
+      await blocked()
+      accounts[1].online = true
+      accounts[1].signedIn = false
+      await publish()
+      await page.getByText('Codex account signed out').waitFor()
+      await blocked()
+      accounts[1].signedIn = true
+      await publish()
+      await respond(undefined, [workThread], work.id)
+      await result(workThread).click()
+      const late = await pending(workThread, work.id)
+      accounts.pop()
+      await publish()
+      await late(preview(workThread))
+      await page.getByText('Codex account unavailable').waitFor()
+      assert.equal(await picker.inputValue(), '')
+      assert.equal(await page.getByRole('region', { name: 'Recent turns' }).count(), 0)
+      await blocked()
+      await picker.selectOption('default')
+      await respond()
+      assert.equal(await picker.count(), 0)
+      assert.ok(await result(release).isVisible())
+    },
+  )
 
   await t.test('an archived owner in another project invalidates an in-flight preview', async (t) => {
     const { page, projects, publish, pending, respond, result, blocked, setup } = await tab(t)

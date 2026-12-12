@@ -249,9 +249,17 @@ function AccountFinder({ workers, focus }: { workers: Worker[]; focus: (id: stri
             {matches.map((worker) => {
               const account = lookup(worker)
               return (
-                <button type="button" key={worker.id} onClick={() => select(worker)}>
+                <button
+                  type="button"
+                  key={worker.id}
+                  title={worker.name + ' · ' + accountText(account)}
+                  onClick={() => select(worker)}
+                >
                   <strong dir="auto">{worker.name}</strong>
-                  <span data-warning={!!account.problem}>{accountText(account)}</span>
+                  <span data-warning={!!account.problem}>
+                    {account.name && <bdi>{account.name}</bdi>}
+                    {account.problem}
+                  </span>
                 </button>
               )
             })}
