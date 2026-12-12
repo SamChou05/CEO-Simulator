@@ -17,7 +17,7 @@ import { OpenWorker, ThreadList } from './AgentRows'
 import { RecoveryOption } from './RecoveryOption'
 import { AttemptHistory } from '../TaskEvidence'
 import { DeferredReceipt, DeliveryTiming } from '../DeferredDelivery'
-import { label as name } from '../model'
+import { label as name, status } from '../model'
 import type { Message, Project } from '../types'
 import { usePanel } from './context'
 import { submit, value, Rich, Head, Footer, Block } from './Panel'
@@ -25,8 +25,13 @@ import { date, time, kinds } from './format'
 import { TaskRow } from './TaskRows'
 
 function sourceLabel(p: Project, source: QuestionSource) {
-  if (source.task) return p.tasks.find((t) => t.id === source.task)?.title
-  return source.run || source.turn ? 'No linked task' : 'Idle · No linked task'
+  if (!source.task) return 'No linked task'
+  const task = p.tasks.find((t) => t.id === source.task)
+  if (!task) return
+  const duplicate = p.tasks.some(
+    (t) => t.id !== task.id && t.worker === source.worker && t.title === task.title,
+  )
+  return duplicate ? task.title + ' · ' + task.id : task.title
 }
 
 export function ComposeMessage() {
@@ -43,8 +48,8 @@ export function ComposeMessage() {
   const handoff = kind === 'handoff',
     question = kind === 'question'
   const sender = p.workers.find((w) => w.id === from)
-  const missingSender = !!from && (!sender || sender.archived)
-  const missingRecipient = !!to && !people.some((w) => w.id === to)
+  const missingSender = !!from && (!sender || !!sender.archived)
+  const missingRecipient = !!to && !people.some((w) => w.id === to && w.id !== from)
   const current = question && from && !missingSender ? questionSource(p, from) : undefined
   const changed = current && !sameQuestionSource(source, current)
   const title = current && sourceLabel(p, current)
@@ -114,9 +119,7 @@ export function ComposeMessage() {
           </div>
           {(missingSender || missingRecipient) && (
             <div className="rd-box rd-callout" role="alert">
-              {missingSender
-                ? 'This sender is unavailable. Choose a sender.'
-                : 'Choose an available recipient.'}
+              {missingSender ? 'Choose an available sender.' : 'Choose an available recipient.'}
             </div>
           )}
           {current && source && sender && (
@@ -133,6 +136,7 @@ export function ComposeMessage() {
               )}
               <span>
                 {changed ? 'Current source' : 'Question source'} ·{' '}
+                {!current.task && status(p, sender) === 'idle' && 'Idle · '}
                 <strong>{title || 'Task unavailable'}</strong>
               </span>
               <span>{sender.name} will wait for a reply before taking another assignment.</span>

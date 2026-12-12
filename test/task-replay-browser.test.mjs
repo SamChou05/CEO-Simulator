@@ -23,6 +23,13 @@ async function fixture(t, browser, output, parentStatus) {
     lead: skin === 0,
     chat: [],
   }))
+  seed.workers[0].chat.push({
+    id: 'reply',
+    role: 'agent',
+    at: 1,
+    completedReply: true,
+    text: 'The contract is ready to review.',
+  })
   store.save(seed)
   const turns = []
   const errors = []
@@ -155,6 +162,31 @@ async function fixture(t, browser, output, parentStatus) {
   }
 }
 
+// The POST is committed. Hold only the refresh awaited by the real app so
+// the developer can navigate before the submitting panel gets its receipt.
+async function delayAssignment({ page, button }, title) {
+  const gate = Promise.withResolvers()
+  await page.route(
+    '**/api/state',
+    async (route) => {
+      await gate.promise
+      await route.fallback()
+    },
+    { times: 1 },
+  )
+  await Promise.all([page.waitForRequest('**/api/state'), button('Assign task').click()])
+  return async () => {
+    gate.resolve()
+    await page.locator('main').getByText(title, { exact: true }).first().waitFor({ state: 'attached' })
+  }
+}
+
+async function openReplyDraft({ quick, button, field }, title) {
+  await quick('June')
+  await button('New task from reply').click()
+  await field('title').fill(title)
+}
+
 test('task and agent submissions survive lost receipts and navigation', async (t) => {
   let browser
   try {
@@ -175,6 +207,140 @@ test('task and agent submissions survive lost receipts and navigation', async (t
   })
   const output = (ext) => outputFiles.find((file) => file.path.endsWith(ext)).text
   const setup = (t, status) => fixture(t, browser, output, status)
+
+  await t.test('Back and reopen preserves a lost assignment receipt key only for that draft', async (t) => {
+    const f = await setup(t)
+    const title = 'Check the contract'
+    await openReplyDraft(f, title)
+    await f.lose('Assign task')
+    await f.publish()
+    await f.button('Back').click()
+    await f.button('New task from reply').click()
+    assert.equal(await f.field('title').inputValue(), title)
+    await f.submit('Assign task')
+    await f.dialog.waitFor({ state: 'hidden' })
+    assert.deepEqual(f.actions[1], f.actions[0])
+    assert.equal(f.saved().tasks.length, 1)
+
+    await openReplyDraft(f, title)
+    await f.submit('Assign task')
+    await f.dialog.waitFor({ state: 'hidden' })
+    assert.notEqual(f.actions[2].key, f.actions[0].key)
+    assert.equal(f.saved().tasks.length, 2)
+  })
+
+  await t.test('late success retires only the submitting form and its source draft', async (t) => {
+    const f = await setup(t)
+    const title = 'Check the contract'
+    await openReplyDraft(f, title)
+    const finish = await delayAssignment(f, title)
+    await f.button('Open original reply').click()
+    await f.button('New task from reply').click()
+    await f.field('title').fill('Unsent follow-up')
+    await finish()
+    assert.equal(await f.field('title').inputValue(), 'Unsent follow-up')
+    await f.button('Back').click()
+    await f.button('Back').click()
+    await f.button('New task from reply').click()
+    assert.equal(await f.field('title').inputValue(), '')
+    assert.equal(f.saved().tasks.length, 1)
+  })
+
+  await t.test('a newer edit to the same source survives an unmounted form’s success', async (t) => {
+    const f = await setup(t)
+    const title = 'Check the contract'
+    await openReplyDraft(f, title)
+    const finish = await delayAssignment(f, title)
+    await f.button('Back').click()
+    await f.button('New task from reply').click()
+    await f.field('title').fill('Inspect the migration')
+    await finish()
+    await f.button('Back').click()
+    await f.button('New task from reply').click()
+    assert.equal(await f.field('title').inputValue(), 'Inspect the migration')
+    await f.submit('Assign task')
+    assert.notEqual(f.actions[0].key, f.actions[1].key)
+    assert.equal(f.saved().tasks.length, 2)
+  })
+
+  async function pendingGitReview(f) {
+    const { page, dialog, button, field, quick } = f
+    await page.route('**/api/action', (route) => {
+      const { type } = route.request().postDataJSON()
+      const path = 'src/api.js'
+      if (type === 'changes') {
+        const files = [{ path, status: 'untracked', staged: false, unstaged: true, additions: 1, deletions: 0 }]
+        return route.fulfill({ json: { result: { cwd: '/fixture/catalog', branch: 'main', files } } })
+      }
+      if (type === 'diff') {
+        const diff = `diff --git a/${path} b/${path}\n--- /dev/null\n+++ b/${path}\n@@ -0,0 +1,1 @@\n+const api = 1\n`
+        return route.fulfill({ json: { result: { diff } } })
+      }
+      return route.fallback()
+    })
+    const git = async () => {
+      await quick('June')
+      await button('Git changes').click()
+      await dialog.locator('.git-line.git-add').first().hover()
+    }
+    const draft = async () => {
+      await dialog.getByRole('button', { name: /^Review\s*1$/ }).click()
+      await button('Draft task').click()
+      await field('confirmScope').check()
+    }
+    await git()
+    await button('Comment on line 1').click()
+    await dialog.getByLabel('Review comment').fill('First review')
+    await button('Add to review').click()
+    await draft()
+    const finish = await delayAssignment(f, await field('title').inputValue())
+    await button('Back').click()
+    return { git, draft, finish }
+  }
+
+  await t.test('late Git task success clears unchanged comments on the open board', async (t) => {
+    const f = await setup(t)
+    const { finish } = await pendingGitReview(f)
+    await finish()
+    await f.dialog.getByText('No comments yet').waitFor()
+    assert.ok(await f.button('Draft task').isDisabled())
+  })
+
+  await t.test('late Git task success never tears down an active comment editor', async (t) => {
+    const f = await setup(t)
+    const { finish, git, draft } = await pendingGitReview(f)
+    await f.button('Edit comment').click()
+    const comment = f.dialog.getByLabel('Review comment')
+    await comment.fill('Still editing the review')
+    await finish()
+    assert.equal(await comment.inputValue(), 'Still editing the review')
+    await f.button('Save comment').click()
+    await f.button('Close Git changes').click()
+    await git()
+    await draft()
+    assert.match(await f.field('context').inputValue(), /Still editing the review/)
+  })
+
+  await t.test('late Git task success keeps newer notes, normal success clears its own', async (t) => {
+    const f = await setup(t)
+    const { finish, git, draft } = await pendingGitReview(f)
+    const { button, dialog, field } = f
+    await button('Edit comment').click()
+    await dialog.getByLabel('Review comment').fill('Revised review')
+    await button('Save comment').click()
+    await finish()
+    await button('Close Git changes').click()
+
+    await git()
+    await draft()
+    assert.match(await field('context').inputValue(), /Revised review/)
+    await f.submit('Assign task')
+    await dialog.waitFor({ state: 'hidden' })
+    await git()
+    await button('Review').click()
+    await dialog.getByText('No comments yet').waitFor()
+    assert.equal(f.saved().tasks.length, 2)
+  })
 
   for (const edit of [false, true]) {
     await t.test(

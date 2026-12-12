@@ -23,28 +23,45 @@ type Draft = {
 
 // Keep edits while navigating back to a source tool. Forget them when the
 // tool closes. File excerpts, review text and terminal output stay in memory.
-const drafts = new WeakMap<Panel, Map<string, Draft>>()
+type SavedDraft = Draft & { attempts: Map<string, string> }
+const drafts = new WeakMap<Panel, Map<string, SavedDraft>>()
+
+function draftKey(panel: Panel) {
+  if (panel.id || !(panel.contextDraft || panel.reviewDraft)) return ''
+  return JSON.stringify([
+    panel.worker,
+    panel.file,
+    panel.contextDraft,
+    panel.evidenceKind,
+    panel.replySource,
+    panel.reviewDraft,
+    panel.github,
+    panel.fileEvidence,
+    panel.previewCheck?.key,
+  ])
+}
+
+// Capture the submitted version before the POST. Back may unmount the form
+// and a newer edit to the same source must survive the old receipt.
+export function taskReceipt(parent: Panel | undefined, panel: Panel) {
+  const cache = parent && drafts.get(parent)
+  if (!cache) return
+  const key = draftKey(panel)
+  const sent = cache.get(key)
+  if (!sent) return
+  return () => {
+    if (cache.get(key) === sent) cache.delete(key)
+  }
+}
 
 export function useTaskDraft(parent: Panel | undefined, panel: Panel, initial: Draft) {
-  const [key] = useState(() =>
-    parent && !panel.id && (panel.contextDraft || panel.reviewDraft)
-      ? JSON.stringify([
-          panel.worker,
-          panel.file,
-          panel.contextDraft,
-          panel.evidenceKind,
-          panel.replySource && JSON.stringify(panel.replySource),
-          panel.reviewDraft,
-          panel.github,
-          panel.fileEvidence,
-          panel.previewCheck?.key,
-        ])
-      : '',
+  const [key] = useState(() => (parent ? draftKey(panel) : ''))
+  const [draft, set] = useState<SavedDraft>(
+    () => (key && parent && drafts.get(parent)?.get(key)) || { ...initial, attempts: new Map() },
   )
-  const [draft, set] = useState(() => (key && parent && drafts.get(parent)?.get(key)) || initial)
   useLayoutEffect(() => {
     if (!parent || !key) return
-    const cache = drafts.get(parent) ?? new Map<string, Draft>()
+    const cache = drafts.get(parent) ?? new Map<string, SavedDraft>()
     cache.delete(key)
     cache.set(key, draft)
     if (cache.size > 8) cache.delete(cache.keys().next().value!)
@@ -64,5 +81,6 @@ export function useTaskDraft(parent: Panel | undefined, panel: Panel, initial: D
     })
   // Reading a task is not the start of an edit session. Begin or reload
   // from the latest *entire* assignment, leaving a live draft alone.
-  return { ...draft, draft, reload: () => set(initial), update, select, setWorker, setContent }
+  const reload = () => set({ ...initial, attempts: draft.attempts })
+  return { ...draft, draft, reload, update, select, setWorker, setContent }
 }

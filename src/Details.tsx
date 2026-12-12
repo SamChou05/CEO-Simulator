@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { clearSentDraft } from './localDrafts'
 import { by as byId } from './model'
 import type { DetailProps } from './types'
+import { taskReceipt } from './useTaskDraft'
 import { type Scope, Context, usePanel } from './details/context'
 import { Missing } from './details/Panel'
 import { TaskPanel } from './details/TaskPanel'
@@ -40,19 +41,24 @@ function DetailView(props: DetailProps) {
   const [busy, setBusy] = useState(false)
   const lock = useRef(false)
   const live = useRef(true)
-  useEffect(() => {
+  const foreground = useRef(true)
+  useLayoutEffect(() => {
     live.current = true
+    foreground.current = props.foreground !== false
     return () => {
       live.current = false
     }
-  }, [])
+  }, [props.foreground])
   const drawer = panel.kind === 'thread' || panel.kind === 'brief'
   const run: Scope['run'] = async (type, data, done) => {
     if (lock.current) return
     lock.current = true
     setBusy(true)
     try {
+      const creating = panel.kind === 'task' && type === 'task'
+      const accept = creating && taskReceipt(props.parentPanel, panel)
       const result = await act(type, data)
+      if (accept) accept()
       if (type === 'task' && typeof result === 'string' && panel.previewCheck) {
         // An unavailable local attachment must not make a saved assignment
         // appear to have failed or invite the user to launch it again.
@@ -68,14 +74,16 @@ function DetailView(props: DetailProps) {
         if (typeof sent === 'string')
           clearSentDraft(props.p.id, data.worker, sent, typeof data.key === 'string' ? data.key : undefined)
       }
-      if (type === 'task' && panel.reviewDraft?.key.startsWith('relay:review:')) {
+      if (creating) {
         try {
-          sessionStorage.removeItem(panel.reviewDraft.key)
+          panel.reviewDraft?.created?.()
         } catch {
           // A browser storage restriction does not affect the saved task.
         }
       }
-      if (live.current) done?.(result)
+      if (!live.current) return
+      if (!foreground.current && (creating || type === 'editTask')) props.retire?.()
+      else done?.(result)
     } catch {
       /* The app presents API errors in a toast. */
     } finally {

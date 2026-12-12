@@ -541,6 +541,8 @@ function App() {
     const drawer = ['thread', 'brief'].includes(panel.kind)
     const depth = index + 1
     const detail = {
+      // A late success should retire its own form without closing a newer one.
+      retire: () => setPanels((stack) => stack.filter((entry) => entry.frameId !== panel.frameId)),
       foreground: depth === panels.length && (layer === 'panel' || layer === 'dock'),
       p: contextual,
       snapshot: s,

@@ -125,7 +125,6 @@ export function TaskPanel() {
   const { p, panel, parentPanel, run, act, open, close, busy, foreground } = usePanel()
   const t = p.tasks.find((x) => x.id === panel.id)
   const parent = p.tasks.find((x) => x.id === (t?.parent || panel.source))
-  const intent = useIntentKey()
   const [previewChanged, setPreviewChanged] = useState(false)
   const [edit, setEdit] = useState(!panel.id || panel.tab === 'edit')
   const [review, setReview] = useState<{ intent: 'move' | 'cancel'; target: string }>()
@@ -180,6 +179,7 @@ export function TaskPanel() {
       review: source ? !!source.review : !!p.defaultReview,
     },
   })
+  const intent = useIntentKey(form.attempts)
   const fileReview = useFileReview(p, form, act, foreground)
   const github = edit ? form.github : savedLink
   const githubAssignment = useGitHubAssignment(p, panel, form.linked)

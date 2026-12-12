@@ -177,4 +177,32 @@ test('on-behalf questions keep their reviewed source', async (t) => {
       assert.equal(personal.to, 'a')
     },
   )
+
+  await t.test(
+    'identical titles remain distinguishable and ordinary messages stay independent',
+    async (t) => {
+      const { p, push, page, button, sent, blocked } = await mount(t)
+      const status = page.getByRole('status')
+      p.tasks[1].title = p.tasks[0].title
+      p.tasks[0].status = 'completed'
+      p.tasks[1].status = 'working'
+      p.workers[0].run = { task: 'logs', key: 'r2', turn: 't2' }
+      await push()
+      await button('Question').click()
+      await blocked()
+      assert.match(await status.innerText(), /form · form[\s\S]+form · logs/)
+      await button('Message').click()
+      await button('Send message').click()
+      const [message] = await sent()
+      assert.equal(message.from, 'b')
+      assert.equal(message.expectedSource, undefined)
+      delete p.workers[0].run
+      p.tasks[1].status = 'waiting'
+      await push()
+      await button('Question').click()
+      await blocked()
+      assert.match(await status.innerText(), /No linked task/)
+      assert.doesNotMatch(await status.innerText(), /Idle/)
+    },
+  )
 })

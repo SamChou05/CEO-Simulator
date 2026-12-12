@@ -228,7 +228,14 @@ export type Panel = {
   contextDraft?: string
   evidenceKind?: TaskEvidence['kind']
   replySource?: import('../server/evidence.mjs').ReplySource
-  reviewDraft?: { title: string; context: string; files: string; expected: string; key: string }
+  reviewDraft?: {
+    title: string
+    context: string
+    files: string
+    expected: string
+    key: string
+    created?: () => void
+  }
 }
 export type Action = (type: string, data?: Record<string, unknown>) => Promise<any>
 export type DetailProps = {
