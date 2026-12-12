@@ -6,6 +6,7 @@ import { runSelection, type RunRef } from './missions/runSelection'
 import { missionWork, type MissionScope } from './missions/scope'
 import { activityRows, taskResults, messageRows, matchQuery, type TaskRow } from './work/projection'
 import { taskContext, type TaskContext } from './work/tasks'
+import { projectFilter } from './work/ProjectFilter'
 import { agentFilter } from './AgentFilter'
 import { SavedViews } from './SavedViews'
 import { attentionSignals, isPermission } from './attention/signals.mjs'
@@ -113,12 +114,36 @@ function Attention({ p, i, go }: { p: Project; i: Issue; go: Go }) {
     </button>
   )
 }
-function InboxAttention({ projects, go }: { projects: Project[]; go: Go }) {
+function InboxAttention({
+  projects,
+  members,
+  due,
+  go,
+}: {
+  projects: Project[]
+  members: Project[]
+  due: ScheduledReview[]
+  go: Go
+}) {
+  const included = new Set(members.map((p) => p.id))
+  const outside = projects
+    .filter((p) => !included.has(p.id))
+    .flatMap((p) => p.issues.filter((i) => !i.closed))
+  const permissions = outside.filter(isPermission).length
+  const scheduled = due.filter(({ project }) => !included.has(project.id)).length
+  const count = (n: number, item: string) => n + ' ' + item + (n === 1 ? '' : 's')
+  const detail = permissions ? ' (' + count(permissions, 'permission') + ')' : ''
+  const hidden = [
+    outside.length && count(outside.length, 'open decision') + detail,
+    scheduled && count(scheduled, 'scheduled review') + ' due',
+  ]
+    .filter(Boolean)
+    .join(' · ')
   const { urgent } = attentionSignals(projects, Date.now())
   const tasks = urgent.filter((u) => u.panel.kind === 'task').length
   const messages = urgent.length - tasks
   const alerts = [
-    tasks && tasks + (tasks === 1 ? ' task' : ' tasks'),
+    tasks && count(tasks, 'task'),
     messages && messages + (messages === 1 ? ' failed delivery' : ' failed deliveries'),
   ]
     .filter(Boolean)
@@ -134,9 +159,9 @@ function InboxAttention({ projects, go }: { projects: Project[]; go: Go }) {
       <span className="summary">
         <strong>Attention center</strong>
         <small id="attention-summary">
-          {alerts
-            ? 'Review ' + alerts + ' across the workspace.'
-            : 'Review decisions, catch up on activity and manage snoozed threads.'}
+          {hidden && 'Outside this project filter · ' + hidden + '. '}
+          {alerts && 'Review ' + alerts + ' across the workspace.'}
+          {!hidden && !alerts && 'Review decisions, catch up on activity and manage snoozed threads.'}
         </small>
       </span>
       <ChevronRight size={16} />
@@ -531,11 +556,13 @@ export function Work({
   const [query, setQuery] = useState('')
   const [rosterStatus, setRosterStatus] = useState('')
   const statusMenu = useRef<HTMLSelectElement>(null)
-  const [selection, setSelection] = useState(page === 'list' ? p.id : 'all')
+  const [selection, setSelection] = useState('all')
   const [filter, setFilter] = useState(page === 'inbox' ? 'Open' : page === 'list' ? 'Active' : 'All')
-  const set = selection === 'all' ? projects : projects.filter((x) => x.id === selection)
+  const projectMenu = useRef<HTMLSelectElement>(null)
+  const filterable = page === 'list' || page === 'overview' ? [] : projects
+  const project = projectFilter(filterable, ui.prefs.projectViews, selection, chooseProject, projectMenu)
+  const { set, unavailable } = project
   const canFilterRuns = page === 'tasks' || page === 'messages'
-  const missingProject = canFilterRuns && selection !== 'all' && !set.length
   const [runs, setRuns] = useState<RunRef[]>([])
   const selectedRuns = canFilterRuns ? runSelection(projects, runs) : undefined
   const showScheduled =
@@ -551,7 +578,7 @@ export function Work({
   function apply(view: ViewFilters) {
     // A damaged saved filter must stay visibly unavailable until cleared.
     setRuns(view.runs === undefined ? [] : view.runs)
-    setSelection(view.selection)
+    setSelection(typeof view.selection === 'string' ? view.selection : '')
     setFilter(view.filter)
     setAgent({ agent: view.agent, agentProject: view.agentProject })
     setQuery(view.query)
@@ -688,29 +715,35 @@ export function Work({
           </button>
         </>
       )
-    if (page === 'inbox') return emptyInbox(projects, filters)
-    const otherProjects = selection !== 'all' && !!selectedRuns?.size && !selectedRuns.has(selection)
-    const showProjects = missingProject || otherProjects
+    if (page === 'inbox' && !unavailable) return emptyInbox(projects, filters)
+    const otherProjects = !!selectedRuns?.size && !set.some((p) => selectedRuns.has(p.id))
+    const showProjects = !!unavailable || otherProjects
     if (!showProjects && selectedRuns?.size !== 0) {
       return query || selectedRuns ? 'No matches found.' : 'Nothing here yet.'
     }
     return (
       <>
-        <div role="status">
-          {missingProject
-            ? 'The selected project is unavailable.'
-            : otherProjects
-              ? 'No selected missions match this project.'
-              : 'No work could be matched to the selected missions.'}
+        <div className="project-filter-message" role={page === 'inbox' ? undefined : 'status'}>
+          {unavailable ||
+            (otherProjects
+              ? 'No selected missions match ' + project.subject + '.'
+              : 'No work could be matched to the selected missions.')}
           {showProjects && agent.agent && ' Showing all projects also clears the agent filter.'}
         </div>
         <div className="run-recovery">
           {showProjects && (
-            <button type="button" className="btn" onClick={() => chooseProject('all')}>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => {
+                chooseProject('all')
+                projectMenu.current?.focus()
+              }}
+            >
               Show all projects
             </button>
           )}
-          {!missingProject && (
+          {!unavailable && (
             <button type="button" className="btn" onClick={() => setRuns([])}>
               Clear mission filter
             </button>
@@ -727,7 +760,9 @@ export function Work({
           <Overview projects={projects} go={go} nav={nav} />
         ) : (
           <>
-            {page === 'inbox' && <InboxAttention projects={projects} go={go} />}
+            {page === 'inbox' && (
+              <InboxAttention projects={projects} members={project.members} due={due} go={go} />
+            )}
             <div className="inline list-controls">
               <div className="seg">
                 {options.map((f) => (
@@ -745,27 +780,9 @@ export function Work({
                 ))}
               </div>
               {roster?.control}
-              {page !== 'list' && (projects.length > 1 || missingProject) && (
-                <select
-                  aria-label="Filter by project"
-                  value={selection}
-                  onChange={(e) => chooseProject(e.target.value)}
-                >
-                  <option value="all">All projects</option>
-                  {selection !== 'all' && !projects.some((v) => v.id === selection) && (
-                    <option value={selection} disabled>
-                      Missing project
-                    </option>
-                  )}
-                  {projects.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.name}
-                    </option>
-                  ))}
-                </select>
-              )}
+              {page !== 'list' && project.control}
               {page !== 'list' && agentPicker}
-              {canFilterRuns && <RunPicker projects={projects} value={runs} onChange={setRuns} />}
+              {canFilterRuns && <RunPicker projects={project.catalog} value={runs} onChange={setRuns} />}
               <div className={page === 'list' ? 'search worker-search' : 'search'}>
                 <Search size={15} />
                 <input
@@ -791,7 +808,7 @@ export function Work({
                 )}
               </div>
             )}
-            {showScheduled && <ScheduledInbox projects={set} go={go} due={due} query={query} />}
+            {showScheduled && <ScheduledInbox projects={project.members} go={go} due={due} query={query} />}
             {page === 'list' && (
               <button className="btn add-under" onClick={() => go({ kind: 'worker' })}>
                 <UserRoundPlus size={16} />

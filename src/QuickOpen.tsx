@@ -6,6 +6,7 @@ import {
   CalendarClock,
   CheckSquare2,
   Folder,
+  History,
   Inbox,
   MessageSquare,
   Search,
@@ -20,6 +21,7 @@ import {
 import { toolIcons } from './ProjectTools'
 import { Avatar } from './Avatar'
 import { quickMissions } from './quickMissions'
+import type { RecentThread } from './recentThreads'
 import { uniqueById } from './missions/missionChoices'
 import { messageLinks, messageCaption, messageSearch } from './messageExchange'
 import { deliveryLabel } from './messageDelivery'
@@ -41,13 +43,24 @@ import './quick-search.css'
 import './message-exchange.css'
 
 const resultLimit = 75
-const filters = ['All', 'Agents', 'Tasks', 'Missions', 'Messages', 'Projects', 'Commands'] as const
+const recentGroup = 'Recent threads'
+const filters = [
+  'All',
+  'Agents',
+  recentGroup,
+  'Tasks',
+  'Missions',
+  'Messages',
+  'Projects',
+  'Commands',
+] as const
 type Result = {
   key: string
   title: string
   detail: string
   context?: string
   group: string
+  groupLabel?: string
   source?: string
   action: () => void
   icon: LucideIcon
@@ -61,8 +74,11 @@ type Result = {
   goalTitle?: string
   timestamp?: string
   priority?: number
+  fixedTarget?: boolean
 }
 type Props = {
+  recent?: RecentThread[]
+  previous?: RecentThread
   openSavedView: (view: SavedView) => void
   projects: Project[]
   active: Project
@@ -77,7 +93,7 @@ function preview(text: string, term: string) {
   return (start ? '…' : '') + text.slice(start, start + 150).replace(/\s+/g, ' ')
 }
 function search(
-  { projects, active, prefs, run, jump, openSavedView }: Props,
+  { projects, active, prefs, run, jump, openSavedView, recent = [], previous }: Props,
   query: string,
   section: string,
 ) {
@@ -103,6 +119,32 @@ function search(
     else rows.push({ ...result, key, score, goal })
   }
 
+  const projectName = (p: Project) => {
+    const duplicate = projects.some((other) => other.id !== p.id && other.name === p.name)
+    return p.name + (p.demo ? ' · Demo' : '') + (duplicate ? ' · ' + p.id : '')
+  }
+  if (section === recentGroup) {
+    // Keep visit order even while filtering. Resolve names from this snapshot.
+    for (const { project: p, worker: w, current } of recent) {
+      collect(
+        {
+          key: JSON.stringify([w.id, !!p.demo]),
+          group: recentGroup,
+          groupLabel: current ? 'Current' : 'Recent',
+          title: w.name,
+          detail: [projectName(p), w.role, statuses[status(p, w)]].join(' · '),
+          source: w.branch,
+          icon: History,
+          worker: w,
+          fixedTarget: true,
+          action: () => jump(p, { kind: 'thread', id: w.id }),
+        },
+        p.id,
+      )
+    }
+    return rows
+  }
+
   const byScore = (a: { score: number }, b: { score: number }) => b.score - a.score
   if (section === 'Missions' || (section === 'All' && q)) {
     const unique = uniqueById(projects)
@@ -116,6 +158,7 @@ function search(
           {
             ...row,
             group: 'Missions',
+            fixedTarget: true,
             icon: panel.tab ? CalendarClock : Workflow,
             action: () => jump(p, panel),
           },
@@ -128,7 +171,7 @@ function search(
   }
 
   const actions = commands
-    .filter((k) => k !== 'palette')
+    .filter((k) => k !== 'palette' && k !== 'lastThread')
     .map((id): Result => ({
       key: id,
       title: bindings[id][0],
@@ -279,6 +322,23 @@ function search(
     }
   }
   for (const result of actions.slice(5)) collect(result)
+  // Keep empty All unchanged. A command selected before a live update
+  // must never silently switch to a different recent destination.
+  if (previous && (section === 'Commands' || q)) {
+    const { project, worker } = previous
+    collect({
+      key: JSON.stringify(['lastThread', project.id, worker.id, !!project.demo]),
+      title: bindings.lastThread[0],
+      group: 'Commands',
+      detail: 'Previous conversation',
+      context: worker.name + ' · ' + projectName(project),
+      source: 'lastThread',
+      icon: History,
+      fixedTarget: true,
+      shortcut: displayKey(shortcut(prefs, 'lastThread')),
+      action: () => run('lastThread'),
+    })
+  }
   rows.sort(byScore)
   // Prioritize open matches within the Inbox slots before limiting results.
   // Keep other results in place and preserve relevance within each state.
@@ -307,7 +367,7 @@ function search(
 export function QuickOpen(props: Props) {
   const [query, setQuery] = useState('')
   const [section, select] = useState<string>('All')
-  const [selection, setSelection] = useState<Pick<Result, 'key' | 'group'>>()
+  const [selection, setSelection] = useState<Pick<Result, 'key' | 'fixedTarget'>>()
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const value = useDeferredValue(query)
@@ -315,16 +375,13 @@ export function QuickOpen(props: Props) {
   const results = matches.slice(0, resultLimit)
   const index = results.findIndex((row) => row.key === selection?.key)
   const stale =
-    value === query &&
-    !!selection &&
-    index < 0 &&
-    (selection.group === 'Missions' || results[0]?.group === 'Missions')
+    value === query && !!selection && index < 0 && (selection.fixedTarget || results[0]?.fixedTarget)
   const selected = stale ? -1 : Math.max(0, index)
-  // Refreshes can reorder runs or replace a due revision. Pin even the
-  // initial mission selection and never let Enter open a different record.
-  const first = !selection && value === query && results[0]?.group === 'Missions' ? results[0].key : undefined
+  // Pin even the initial selection for exact targets. A refresh can retire
+  // a thread, reorder runs, or replace a due revision.
+  const first = !selection && value === query && results[0]?.fixedTarget ? results[0].key : undefined
   useLayoutEffect(() => {
-    if (first) setSelection({ key: first, group: 'Missions' })
+    if (first) setSelection({ key: first, fixedTarget: true })
   }, [first])
   useLayoutEffect(() => {
     list.current?.children[selected]?.scrollIntoView({ block: 'nearest' })
@@ -343,8 +400,8 @@ export function QuickOpen(props: Props) {
           const down = e.key === 'ArrowDown'
           const from = stale && !down ? 0 : selected
           const next = (from + (down ? 1 : -1) + results.length) % results.length
-          const { key, group } = results[next]
-          setSelection({ key, group })
+          const { key, fixedTarget } = results[next]
+          setSelection({ key, fixedTarget })
         } else if (e.key === 'Enter') {
           e.preventDefault()
           const row = value === query ? results[selected] : search(props, query, section)[0]
@@ -376,9 +433,11 @@ export function QuickOpen(props: Props) {
             placeholder={
               section === 'Missions'
                 ? 'Goal, stage, or owner…'
-                : section === 'Agents'
-                  ? 'Search by name, role, or goal…'
-                  : 'Search projects, agents, goals, tasks, or commands…'
+                : section === recentGroup
+                  ? 'Search recent threads…'
+                  : section === 'Agents'
+                    ? 'Search by name, role, or goal…'
+                    : 'Search projects, agents, goals, tasks, or commands…'
             }
             onChange={(e) => {
               setQuery(e.target.value)
@@ -424,18 +483,23 @@ export function QuickOpen(props: Props) {
                 goal,
                 action,
                 group,
+                groupLabel,
                 shortcut,
                 pin,
                 request,
                 state,
                 timestamp,
                 priority,
+                fixedTarget,
               },
               i,
             ) => (
               <button
                 role="option"
                 data-mission={state ? true : undefined}
+                data-recent={
+                  group === recentGroup || (group === 'Commands' && fixedTarget) ? true : undefined
+                }
                 tabIndex={-1}
                 id={'quick-' + i}
                 key={key}
@@ -443,7 +507,8 @@ export function QuickOpen(props: Props) {
                 onClick={action}
                 onMouseDown={(e) => e.preventDefault()}
                 onMouseMove={(e) => {
-                  if ((e.movementX || e.movementY) && key !== selection?.key) setSelection({ key, group })
+                  if ((e.movementX || e.movementY) && key !== selection?.key)
+                    setSelection({ key, fixedTarget })
                 }}
               >
                 <div className="quick-symbol">
@@ -469,7 +534,7 @@ export function QuickOpen(props: Props) {
                   <small className={(request || state) && 'quick-request'}>
                     {request && <span data-open={request === 'Open'}>{request}</span>}
                     {state && <span data-open={priority === 0}>{state}</span>}
-                    <span>{group}</span>
+                    <span>{groupLabel || group}</span>
                   </small>
                 )}
               </button>
@@ -478,11 +543,15 @@ export function QuickOpen(props: Props) {
         </div>
         {!results.length && (
           <div className="blank" role="status">
-            {section === 'Missions'
+            {section === recentGroup
               ? value.trim()
-                ? 'No matching missions. Try a goal, stage, or owner.'
-                : 'No mission runs or scheduled reviews due.'
-              : 'No matches. Try another name or phrase.'}
+                ? 'No matching recent threads.'
+                : 'Open a conversation to see it here in this tab.'
+              : section === 'Missions'
+                ? value.trim()
+                  ? 'No matching missions. Try a goal, stage, or owner.'
+                  : 'No mission runs or scheduled reviews due.'
+                : 'No matches. Try another name or phrase.'}
           </div>
         )}
         <div className="quick-footer">

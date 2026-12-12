@@ -24,7 +24,7 @@
   color: var(--secondary);
   line-height: 1.35;
 }
-@media (max-width: 500px) {
+@media (max-width: 615px) {
   .palette .quick-filters {
     flex-wrap: wrap;
     padding-inline: 9px;
@@ -33,13 +33,17 @@
     flex: 1 1 22%;
     padding: 7px 3px;
   }
+}
+@media (max-width: 500px) {
   .quick-mission-time {
     display: none;
   }
+  #quick-results [data-recent],
   #quick-results [data-mission] {
     gap: 8px;
     padding-inline: 8px;
   }
+  #quick-results [data-recent] .quick-text > *,
   #quick-results [data-mission] .quick-text > * {
     display: -webkit-box;
     -webkit-box-orient: vertical;

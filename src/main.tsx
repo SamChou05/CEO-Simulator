@@ -46,6 +46,7 @@ const Git = lazy(() => import('./Git').then((module) => ({ default: module.Git }
 import { PanelBoundary } from './PanelBoundary'
 import { panelLabel, useModalFocus } from './ModalFocus'
 import { QuickOpen } from './QuickOpen'
+import { ThreadVisit, useRecentThreads } from './useRecentThreads'
 const PreferencesPanel = lazy(() =>
   import('./PreferencesPanel').then((module) => ({ default: module.PreferencesPanel })),
 )
@@ -248,6 +249,11 @@ function App() {
     (docked && 'dock') ||
     null
   const focus = useModalFocus(layer, current)
+  const threads = useRecentThreads(
+    s && projects,
+    contextual,
+    current?.kind === 'thread' ? current.id : undefined,
+  )
   const openIssues = all.flatMap((x) => x.issues.filter((i) => !i.closed))
   const repoInbox = p?.demo && real.length > 0
   const inboxScope = real.length ? 'Decisions across your repositories. Excludes the demo.' : 'Demo decisions'
@@ -436,7 +442,11 @@ function App() {
   const close = () => setPanels([])
   const choose = (id: string) => {
     setSelected(id)
-    localStorage.setItem('relay:project', id)
+    try {
+      localStorage.setItem('relay:project', id)
+    } catch {
+      // Keep the active project and destination panel together even at quota.
+    }
     // On mobile the tree unmounts while navigating. Reveal a destination
     // here so reopening the sidebar also shows the selected project.
     const projectView = prefs.projectViews[id]
@@ -495,6 +505,12 @@ function App() {
   const run = (key: Command) => {
     setSearching(false)
     switch (key) {
+      case 'lastThread': {
+        const target = threads.previous
+        if (target) jump(target.project, { kind: 'thread', id: target.worker.id })
+        else notify('No other recent thread in this tab.')
+        break
+      }
       case 'sidebar':
         toggleSidebar()
         break
@@ -694,6 +710,7 @@ function App() {
               ) : (
                 <Details {...detail} close={panel.onWorkerCreated ? back : close} />
               )}
+              {detail.foreground && threads.visit && <ThreadVisit visit={threads.visit} />}
             </Suspense>
           </PanelBoundary>
         </div>
@@ -1032,6 +1049,8 @@ function App() {
       {visiblePanels.map(modal)}
       {searching && (
         <QuickOpen
+          recent={threads.recent}
+          previous={threads.previous}
           openSavedView={openSavedView}
           projects={projects.filter((x) => !x.demo || p.demo || prefs.showDemo)}
           active={contextual}
