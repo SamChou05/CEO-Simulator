@@ -173,6 +173,9 @@ export type Message = {
   attempts?: Attempt[]
 }
 export type Note = {
+  sourceAt?: number
+  sourceRole?: string
+  sourceDigest?: string
   id: string
   worker?: string
   text: string

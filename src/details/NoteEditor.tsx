@@ -1,9 +1,55 @@
-import { useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Trash2 } from 'lucide-react'
-import type { Note } from '../types'
+import type { Note, Project } from '../types'
+import { replyDigest } from '../digest'
 import { usePanel } from './context'
 import { submit, value } from './Panel'
 import { done } from './TaskRows'
+
+function chatItem(p: Project, worker?: string, source?: string) {
+  if (!worker || !source) return
+  const matches = p.workers.filter((w) => w.id === worker)
+  if (matches.length !== 1) return
+  const items = matches[0].chat.filter((c) => c.id === source)
+  if (items.length === 1) return items[0]
+}
+
+// Never use a previous hash while a refreshed body is being checked.
+function useChatDigest(text?: string) {
+  const [proof, setProof] = useState<{ text: string; hash: string | null }>()
+  useEffect(() => {
+    if (text === undefined) return
+    let live = true
+    const finish = (hash: string | null) => {
+      if (live) setProof({ text, hash })
+    }
+    replyDigest(text).then(finish, () => finish(null))
+    return () => {
+      live = false
+    }
+  }, [text])
+  return proof && proof.text === text ? proof.hash : undefined
+}
+
+// Only Chat bookmarks carry this proof. Keep issue and legacy links usable.
+export function NoteSourceGuard({ note, children }: { note: Note; children: ReactNode }) {
+  const { p } = usePanel()
+  const item = chatItem(p, note.worker, note.source)
+  const digest = useChatDigest(note.sourceDigest ? item?.text : undefined)
+  if (!note.source || note.issue) return children
+  if (!item) return <span className="rd-muted">Original chat item unavailable.</span>
+  if (note.sourceDigest === undefined && note.sourceRole === undefined && note.sourceAt === undefined)
+    return (
+      <>
+        {children}
+        <span className="rd-muted">Original version unverified.</span>
+      </>
+    )
+  if (note.sourceDigest && digest === undefined) return <span className="rd-muted">Checking source…</span>
+  if (!digest || digest !== note.sourceDigest || note.sourceRole !== item.role || note.sourceAt !== item.at)
+    return <span className="rd-muted">Original chat item changed or could not be verified.</span>
+  return children
+}
 
 export function NoteEditor({
   note,
@@ -20,15 +66,40 @@ export function NoteEditor({
 }) {
   const { run, busy, p } = usePanel()
   const [confirm, setConfirm] = useState(false)
-  const [expectedRevision] = useState(note?.decision ? (note.revision ?? 1) : undefined)
-  const stale = note?.decision && expectedRevision !== (note.revision ?? 1)
+  const item = chatItem(p, worker, source)
+  const [initial] = useState(() => ({
+    text,
+    worker,
+    source,
+    sourceRole: item?.role,
+    sourceAt: item?.at,
+    revision: note ? (note.revision ?? 1) : undefined,
+  }))
+  const expectedRevision = initial.revision
+  const sourceDigest = useChatDigest(initial.source ? initial.text : undefined)
+  const matches = note ? p.notes.filter((n) => n.id === note.id) : []
+  const current = matches[0]
+  const changed = note && (matches.length !== 1 || expectedRevision !== (current.revision ?? 1))
+  const sourceChanged =
+    initial.source &&
+    (worker !== initial.worker ||
+      source !== initial.source ||
+      !item ||
+      item.text !== initial.text ||
+      item.at !== initial.sourceAt ||
+      item.role !== initial.sourceRole ||
+      sourceDigest === null)
+  const same = (n: Pick<Note, 'worker' | 'source'>) => n.worker === worker && n.source === source
+  const bookmarked = source && p.notes.some((n) => same(n) || n.sources?.some(same))
+  const blocked = busy || !!changed || !!bookmarked || !!sourceChanged || (!!initial.source && !sourceDigest)
   const references = note?.decision
     ? p.tasks.filter((t) => !done(t) && t.decisionRefs?.some((ref) => ref.id === note.id)).length
     : 0
   return (
     <form
       className="rd-stack rd-tight rd-box"
-      onSubmit={submit((fields) =>
+      onSubmit={submit((fields) => {
+        if (blocked) return
         run(
           'note',
           {
@@ -36,12 +107,15 @@ export function NoteEditor({
             text: value(fields, 'text'),
             worker,
             source,
+            sourceDigest,
+            sourceRole: initial.sourceRole,
+            sourceAt: initial.sourceAt,
             expectedRevision,
             decision: fields.has('decision'),
           },
           exit,
-        ),
-      )}
+        )
+      })}
     >
       <label className="rd-field">
         {note ? 'Edit ' + (note.decision ? 'decision' : 'finding') : 'Save to project brief'}
@@ -49,7 +123,7 @@ export function NoteEditor({
           required
           name="text"
           rows={3}
-          defaultValue={text}
+          defaultValue={initial.text}
           autoFocus
           placeholder="Keep a concise, reusable finding…"
         />
@@ -72,16 +146,26 @@ export function NoteEditor({
             : 'Edits keep earlier versions.'}
         </div>
       )}
-      {stale && (
-        <span role="alert">This decision changed while you were editing. Reopen it to compare versions.</span>
+      {changed && (
+        <span role="alert">
+          This {note.decision ? 'decision' : 'finding'} {current ? 'changed' : 'was removed'} while you were
+          editing. Copy your draft before closing.
+        </span>
       )}
+      {sourceChanged ? (
+        <span role="alert">
+          The original chat item changed or could not be verified. Copy your draft and reopen the item.
+        </span>
+      ) : bookmarked ? (
+        <span role="alert">This chat item is already in the brief. Copy your draft before closing.</span>
+      ) : null}
       <div className="rd-inline rd-wrap">
         {note &&
           (confirm ? (
             <button
               type="button"
               className="rd-danger rd-mini"
-              disabled={busy || stale}
+              disabled={blocked}
               onClick={() => run('deleteNote', { id: note.id, expectedRevision }, exit)}
             >
               {note.decision ? 'Confirm withdrawal' : 'Confirm removal'}
@@ -90,6 +174,7 @@ export function NoteEditor({
             <button
               type="button"
               className="rd-icon"
+              disabled={blocked}
               onClick={() => setConfirm(true)}
               title={note.decision ? 'Withdraw decision' : 'Delete note'}
             >
@@ -100,7 +185,7 @@ export function NoteEditor({
         <button className="rd-btn rd-mini" type="button" onClick={exit}>
           Cancel
         </button>
-        <button className="rd-primary rd-mini" disabled={busy || stale}>
+        <button className="rd-primary rd-mini" disabled={blocked}>
           Save
         </button>
       </div>

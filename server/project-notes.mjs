@@ -1,35 +1,72 @@
-import { affectedTasks, decisionBlocks, decisionRevision, decisionWaitReason } from './decision-gates.mjs'
+import { createHash } from 'node:crypto'
+import { affectedTasks, decisionBlocks, decisionWaitReason } from './decision-gates.mjs'
+
+// A refresh can reuse both item ID and timestamp with different text. Verify
+// the raw Chat item independently of the developer's editable summary.
+function attachSource(p, a, note) {
+  if ([a.worker, a.source, a.sourceRole, a.sourceAt, a.sourceDigest].every((v) => v === undefined)) return
+  const workers = p.workers.filter((w) => w.id === a.worker)
+  if (typeof a.worker !== 'string' || !a.worker || workers.length !== 1) throw new Error('Thread not found')
+  const items = (workers[0].chat ?? []).filter((c) => c.id === a.source)
+  const item = items[0]
+  const stale = 'The original chat item changed or is unavailable. Reopen it before saving.'
+  if (
+    typeof a.source !== 'string' ||
+    !a.source.trim() ||
+    items.length !== 1 ||
+    typeof item.text !== 'string' ||
+    typeof item.role !== 'string' ||
+    item.role !== a.sourceRole ||
+    !Number.isFinite(item.at) ||
+    item.at !== a.sourceAt
+  )
+    throw new Error(stale)
+  const sourceDigest = createHash('sha256').update(JSON.stringify(item.text)).digest('hex')
+  if (sourceDigest !== a.sourceDigest) throw new Error(stale)
+  const same = (n) => n.worker === a.worker && n.source === item.id
+  if (p.notes.some((n) => same(n) || n.sources?.some(same)))
+    throw new Error('This chat item is already saved in the project brief.')
+  Object.assign(note, {
+    worker: a.worker,
+    source: item.id,
+    sourceRole: item.role,
+    sourceAt: item.at,
+    sourceDigest,
+  })
+}
 
 // Source links are immutable. Only the text in the brief can be corrected.
 // Withdrawing a decision keeps its history for work that used it.
 export function updateNote(p, a, now = Date.now()) {
-  const note = a.id ? p.notes.find((item) => item.id === a.id) : { id: a.key, at: now }
-  if (!note) throw new Error('Note not found')
-  if (note.withdrawn) throw new Error('This decision has been withdrawn.')
   const remove = a.type === 'deleteNote'
   if (!remove && (typeof a.text !== 'string' || !a.text.trim())) throw new Error('Note is required')
-  if (!a.id) {
-    if (remove) throw new Error('Note not found')
-    if (p.notes.some((n) => n.id === note.id)) throw new Error('Note already exists')
-    if (a.worker) {
-      if (!p.workers.some((worker) => worker.id === a.worker)) throw new Error('Thread not found')
-      note.worker = a.worker
-    }
-    if (a.source) note.source = a.source
-    if (a.decision === true) Object.assign(note, { decision: true, revision: 1 })
-    note.text = a.text.trim()
+  if (a.id === undefined) {
+    if (remove || a.expectedRevision !== undefined) throw new Error('Note not found')
+    if (p.notes.some((n) => n.id === a.key)) throw new Error('Note already exists')
+    const note = { id: a.key, at: now, revision: 1, text: a.text.trim() }
+    attachSource(p, a, note)
+    if (a.decision === true) note.decision = true
     p.notes.unshift(note)
     return { note, event: note.decision ? 'Recorded a decision' : 'Saved a note' }
   }
+  const matches = p.notes.filter((item) => item.id === a.id)
+  if (matches.length !== 1) throw new Error('Note not found')
+  const [note] = matches
+  if (note.withdrawn) throw new Error('This decision has been withdrawn.')
+  // A legacy or agent-created finding has no stored revision until first edit.
+  const revision = note.revision === undefined ? 1 : note.revision
+  if (!Number.isSafeInteger(revision) || revision < 1 || a.expectedRevision !== revision)
+    throw new Error(
+      `This ${note.decision ? 'decision' : 'finding'} changed. Reopen it to review the latest version.`,
+    )
+  if (!remove && a.text.trim() === note.text) return { note }
+  if ((note.decision || !remove) && !Number.isSafeInteger(revision + 1))
+    throw new Error('Note revision limit reached.')
   if (!note.decision) {
     if (remove) p.notes = p.notes.filter((item) => item !== note)
-    else note.text = a.text.trim()
+    else Object.assign(note, { text: a.text.trim(), revision: revision + 1, updatedAt: now })
     return { note, event: remove ? 'Removed note' : 'Updated note' }
   }
-  const revision = decisionRevision(note)
-  if (a.expectedRevision !== revision)
-    throw new Error('This decision changed. Reopen it to review the latest version.')
-  if (!remove && a.text.trim() === note.text) return { note }
   note.history ??= []
   note.history.push({ revision, text: note.text, at: note.updatedAt ?? note.at })
   note.revision = revision + 1
@@ -51,7 +88,7 @@ export function pinnedDecisions(p, t) {
   return t.decisionRefs.map(({ id, revision }) => ({
     id,
     revision,
-    text: p.notes.find((note) => note.id === id)?.text,
+    text: p.notes.find((note) => note.id === id && note.decision && !note.withdrawn)?.text,
   }))
 }
 
