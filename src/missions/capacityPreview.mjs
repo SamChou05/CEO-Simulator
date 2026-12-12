@@ -1,0 +1,95 @@
+/** @typedef {import('../types').Project & { usage?: import('../usage/Usage').UsageSnapshot }} Project */
+/** @typedef {{ worker: import('../types').Worker, stages: number[], busy: boolean, queued: number, issue?: import('../types').Issue, question?: import('../types').Message }} Owner */
+
+/** @param {number | undefined} value */
+const validLimit = (value) =>
+  value !== undefined && Number.isSafeInteger(value) && value >= 0 ? value : undefined
+
+/** @returns {'demo' | 'offline' | 'signed-out' | 'online' | 'unknown'} */
+function connection(demo, snapshot) {
+  if (demo) return 'demo'
+  if (snapshot?.online === false) return 'offline'
+  if (snapshot?.online !== true) return 'unknown'
+  if (snapshot.signedIn === false) return 'signed-out'
+  return snapshot.signedIn === true ? 'online' : 'unknown'
+}
+
+// Relay includes a usage row for every worker, including archived agents.
+// A partial or mismatched roster cannot tell us how many slots remain.
+function activeWorkers(workers, rows) {
+  if (!Array.isArray(rows) || rows.length !== workers.size) return
+  const seen = new Set()
+  const active = new Set()
+  for (const row of rows) {
+    const owner = workers.get(row?.worker)
+    if (!owner || seen.has(owner.id) || typeof row.active !== 'boolean') return
+    if (owner.run && !row.active) return
+    seen.add(owner.id)
+    if (row.active) active.add(owner.id)
+  }
+  return active
+}
+
+/**
+ * Project facts at the last snapshot. Roots describe the graph only.
+ * @param {Project} p
+ * @param {ReadonlyArray<Pick<import('./plan').Step, 'worker' | 'deps'>>} steps
+ * @param {Pick<import('../types').Snapshot, 'online' | 'signedIn'>} [snapshot]
+ */
+export function capacityPreview(p, steps, snapshot) {
+  const workers = new Map(p.workers.map((w) => [w.id, w]))
+  const occupied = activeWorkers(workers, p.usage?.workers)
+  const active = occupied?.size
+  const limits = p.usage?.limits
+  const limit = validLimit(limits?.concurrent)
+  const free = limit && active !== undefined ? Math.max(0, limit - active) : undefined
+  /** @type {Map<string, Owner>} */
+  const owners = new Map()
+  /** @type {number[]} */
+  const roots = []
+  /** @type {number[]} */
+  const unassigned = []
+  steps.forEach((step, index) => {
+    const number = index + 1
+    if (!step.deps.length) roots.push(number)
+    const worker = workers.get(step.worker)
+    if (!worker || worker.archived) {
+      unassigned.push(number)
+      return
+    }
+    const owner = owners.get(worker.id)
+    if (owner) owner.stages.push(number)
+    else {
+      const busy = !!worker.run || !!occupied?.has(worker.id)
+      owners.set(worker.id, { worker, stages: [number], busy, queued: 0 })
+    }
+  })
+
+  // Reviews can tie up an owner without consuming a turn slot.
+  for (const task of p.tasks) {
+    const owner = owners.get(task.worker)
+    if (!owner) continue
+    if (task.status === 'working' || task.status === 'blocked') owner.busy = true
+    if (task.status === 'queued') owner.queued++
+  }
+  for (const issue of p.issues) {
+    const owner = owners.get(issue.worker)
+    if (owner && !issue.closed) owner.issue ??= issue
+  }
+  for (const message of p.messages) {
+    const owner = message.from && owners.get(message.from)
+    if (owner && message.kind === 'question' && message.state !== 'acted' && !message.dismissed)
+      owner.question ??= message
+  }
+  return {
+    roots,
+    owners: [...owners.values()],
+    unassigned,
+    connection: connection(p.demo, snapshot),
+    active,
+    limit,
+    free,
+    turns: validLimit(limits?.turns),
+    peer: validLimit(limits?.peer),
+  }
+}

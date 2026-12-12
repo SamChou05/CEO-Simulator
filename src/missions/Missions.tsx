@@ -3,6 +3,7 @@ import { GitFork, Play, Plus, Target, X } from 'lucide-react'
 import { useLocalText } from '../localDrafts'
 import type { DetailProps } from '../types'
 import { Flow, ViewPicker, type View } from './Flow'
+import LaunchPreview from './LaunchPreview'
 import Progress from './Progress'
 import WorkflowEditor from './WorkflowEditor'
 import StageEditor from './StageEditor'
@@ -55,7 +56,6 @@ function Planner({
   const invalid = problem(plan, p.workers)
   const stages = steps.map((s) => ({ ...s, owner: p.workers.find((w) => w.id === s.worker && !w.archived) }))
   const full = steps.length >= stageLimit
-  const offline = !p.demo && snapshot && (!snapshot.online || !snapshot.signedIn)
   const submitted = p.missions?.some((m) => m.id === plan.missionId)
 
   // Another window may have written before its storage event reached React.
@@ -193,7 +193,7 @@ function Planner({
               {full
                 ? 'This plan has reached the 50-stage limit.'
                 : steps.length === 1
-                  ? 'Add a stage to run after this one, or add a parallel stage to start alongside it.'
+                  ? 'Add a stage to wait for this one, or add a parallel stage with the same prerequisites.'
                   : 'Select a stage to edit it. Stages with the same owner run one at a time.'}
               {display.view === 'graph' &&
                 steps.some((s) => s.codeDeps.length) &&
@@ -211,40 +211,33 @@ function Planner({
           />
         </div>
       </div>
-      <div className="ms-row ms-footer">
-        <div className="ms-fill">
-          {error && (
-            <p className="ms-danger" role="alert">
-              {error}
-            </p>
-          )}
-          {invalid ? (
-            <button className="ms-link" onClick={focusProblem}>
-              {invalid.message}
-            </button>
-          ) : (
-            <strong>
-              {steps.length} {steps.length === 1 ? 'stage' : 'stages'} ·{' '}
-              {steps.filter((s) => !s.deps.length).length} with no prerequisites
-            </strong>
-          )}
-          <p className="ms-muted">
-            {p.paused
-              ? 'Project paused. Tasks will queue until you resume.'
-              : offline
-                ? 'Codex offline. Tasks will queue until you reconnect.'
-                : p.demo
-                  ? 'Demo tasks use no model calls.'
-                  : 'Live tasks can use Codex credits.'}
+      <LaunchPreview
+        p={p}
+        steps={steps}
+        snapshot={snapshot}
+        open={open}
+        edit={edit}
+        busy={busy}
+        launchButton={
+          <button className="btn primary" disabled={!!invalid || busy || submitted} onClick={launch}>
+            <Play size={15} /> {busy ? 'Launching…' : 'Launch mission'}
+          </button>
+        }
+      >
+        {error && (
+          <p className="ms-danger" role="alert">
+            {error}
           </p>
-          {draft.temporary && (
-            <span className="ms-danger">Draft storage unavailable. Changes last until the page closes.</span>
-          )}
-        </div>
-        <button className="btn primary" disabled={!!invalid || busy || submitted} onClick={launch}>
-          <Play size={15} /> {busy ? 'Launching…' : 'Launch mission'}
-        </button>
-      </div>
+        )}
+        {invalid && (
+          <button className="ms-link" onClick={focusProblem}>
+            {invalid.message}
+          </button>
+        )}
+        {draft.temporary && (
+          <span className="ms-danger">Draft storage unavailable. Changes last until the page closes.</span>
+        )}
+      </LaunchPreview>
     </>
   )
 }
