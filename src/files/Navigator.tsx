@@ -1,9 +1,10 @@
-import { useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { ChevronDown, ChevronRight, FileCode2, FileText, Folder, Search, X } from 'lucide-react'
 
 export type FileEntry = { path: string; untracked: boolean }
 type Row = { path: string; depth: number; folder?: boolean; untracked?: boolean }
 type Props = {
+  shortcuts?: ReactNode
   files?: FileEntry[]
   truncated?: boolean
   total?: number
@@ -60,6 +61,7 @@ function rowsFor(files: FileEntry[], query: string, expanded: Set<string>): Row[
 }
 
 export default function Navigator({
+  shortcuts,
   files,
   total,
   truncated,
@@ -139,6 +141,7 @@ export default function Navigator({
           </button>
         )}
       </div>
+      {!query && shortcuts}
       {folder && (
         <button
           className="files-search-here"
@@ -163,7 +166,8 @@ export default function Navigator({
       >
         {!rows.length && (
           <div className="files-hint" role="status">
-            {error || (!files ? 'Searching…' : 'No matching files')}
+            {error ||
+              (!files ? 'Searching…' : query ? 'No matching files' : 'No files available in this checkout.')}
           </div>
         )}
         {rows.slice(0, limit).map((row, i) => {

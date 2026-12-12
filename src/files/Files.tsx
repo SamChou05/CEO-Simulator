@@ -15,6 +15,8 @@ import { checkoutChanged, validCheckoutId } from '../../server/files/scope.mjs'
 import Navigator, { type FileEntry } from './Navigator'
 import RepositorySearch, { type SearchHit, type SearchOptions } from './RepositorySearch'
 import Source from './Source'
+import { FileIntroduction, PinFile, QuickFiles } from './QuickFiles'
+import { relativeFile, useFileShortcuts } from './shortcuts'
 import { ExcerptBar, ExcerptReview } from './ExcerptReview'
 import { checkedRead, combine, unchanged, type Preview, type Selection } from './excerpts'
 import { captureRange, type CapturedExcerpt, type FileEvidence } from './provenance'
@@ -109,10 +111,13 @@ function CopyPath({ path }: { path: string }) {
 
 export default function Files(props: DetailProps) {
   const { p, panel } = props
-  return <ProjectFiles key={JSON.stringify([p.id, panel.worker, panel.file])} {...props} />
+  // A direct file request belongs only to the initially requested checkout.
+  const [initial, setInitial] = useState(panel.file)
+  useEffect(() => setInitial(undefined), [])
+  return <ProjectFiles key={JSON.stringify([p.id, panel.worker, panel.file])} {...props} initial={initial} />
 }
 
-function ProjectFiles(props: DetailProps) {
+function ProjectFiles(props: DetailProps & { initial?: string }) {
   const { p, panel } = props
   const [worker, setWorker] = useState(() => {
     const initial = p.workers.find((w) => w.id === panel.worker)
@@ -135,39 +140,52 @@ function Checkout({
   open,
   close,
   act,
+  initial,
+  foreground,
   worker,
   choose,
 }: DetailProps & {
+  initial?: string
   worker: string
   choose: (id: string) => void
 }) {
   const [revision, setRevision] = useState(0)
   const [filter, setFilter] = useState('')
-  const [selection, setSelection] = useState(panel.file)
+  const request = useRef(initial)
+  const [selection, setSelection] = useState<{ path: string; checkoutId: string; revision: number }>()
   const [searching, setSearching] = useState(false)
   const [search, setSearch] = useState<SearchOptions>({ query: '', scope: '', caseSensitive: false })
   const [hit, setHit] = useState<SearchHit>()
   const [readVersion, setReadVersion] = useState(0)
+  const [discovered, setDiscovered] = useState<string[]>([])
   const [pending, setPending] = useState<Selection>()
   const [failed, setFailed] = useState<Selection>()
   const [excerpts, setExcerpts] = useState<CapturedExcerpt[]>([])
   const [reviewing, setReviewing] = useState(false)
   const view = useRef<HTMLElement>(null)
   const searchField = useRef<HTMLInputElement>(null)
-  const [showFile, setShowFile] = useState(!!panel.file)
+  const [showFile, setShowFile] = useState(false)
   const selected = p.workers.find((w) => w.id === worker)
   const agents = p.workers.filter((w) => !w.archived && (w.cwd || p.cwd) === (selected?.cwd || p.cwd))
   // For a shared checkout without an explicit owner, the task form chooses a
   // shared agent. Keep the draft key stable when it creates the first one.
   const assignee = agents.find((w) => w.id === (worker || panel.worker)) || (worker ? agents[0] : undefined)
   const archived = !!worker && (!selected || !assignee)
+  function clearPreview() {
+    setSelection(undefined)
+    setHit(undefined)
+    setShowFile(false)
+  }
   function refresh() {
+    setDiscovered([])
+    if (!showFile && window.matchMedia('(max-width: 740px)').matches) clearPreview()
     setReviewing(false)
     setPending(undefined)
     setHit(undefined)
     setRevision((n) => n + 1)
   }
-  const result = useRead<Listing>(act, 'listFiles', worker, revision, '')
+  const unavailable = !!worker && !selected?.cwd
+  const result = useRead<Listing>(act, 'listFiles', worker, revision, unavailable ? undefined : '')
   // A late failure from an earlier request cannot expire a refreshed list.
   const [expired, setExpired] = useState(-1)
   const stale = expired === revision || (!!result?.value && !validCheckoutId(result.value.checkoutId))
@@ -177,18 +195,62 @@ function Checkout({
   useLayoutEffect(() => {
     if (!list) return
     // A refresh can discover a different checkout at the identical path.
-    if (previousCheckout.current && previousCheckout.current !== list.checkoutId) setExcerpts([])
+    if (previousCheckout.current && previousCheckout.current !== list.checkoutId) {
+      clearPreview()
+      setExcerpts([])
+    }
     previousCheckout.current = list.checkoutId
-  }, [list])
+    if (relativeFile(request.current)) {
+      setSelection({ path: request.current, checkoutId: list.checkoutId, revision })
+      request.current = undefined
+      setShowFile(true)
+    }
+  }, [list, revision])
   const query = filter.trim()
-  const remote = !searching && list?.truncated && query ? query : undefined
+  const remote = !searching && !reviewing && list?.truncated && query ? query : undefined
   const matches = useRead<Listing>(readHere, 'listFiles', worker, revision, remote, 160)
   const branch = list?.branch
 
-  const path =
-    list && (selection || list.files.find((f) => /^readme\.md$/i.test(f.path))?.path || list.files[0]?.path)
-  const read = useRead<Preview>(readHere, 'readFile', worker, revision + readVersion, path)
-  const preview = read?.value
+  const shortcuts = useFileShortcuts(p, worker, list)
+  // Never read a default or remembered file. Even Refresh cannot transfer
+  // the selected path to a replacement checkout with the same location.
+  const path = list && selection?.checkoutId === list.checkoutId ? selection.path : undefined
+  const listed = (value: string) =>
+    !!list && (list.truncated || list.files.some((file) => file.path === value))
+  // An explicit search can find new files created since the directory listing.
+  const missing = !!path && selection?.revision !== revision && !listed(path)
+  const read = useRead<Preview>(
+    readHere,
+    'readFile',
+    worker,
+    revision + readVersion,
+    missing ? undefined : path,
+  )
+  const preview = read?.value?.path === path ? read?.value : undefined
+  const available = (item: string) => listed(item) || discovered.includes(item)
+  const remembered = useRef<typeof selection>(undefined)
+  useEffect(() => {
+    if (
+      !shortcuts.ready ||
+      !preview ||
+      !selection ||
+      remembered.current === selection ||
+      foreground === false ||
+      !showFile ||
+      reviewing
+    )
+      return
+    remembered.current = selection
+    // Preserve fresh search discoveries until the next explicit listing.
+    if (!listed(preview.path)) {
+      const kept = new Set([...shortcuts.pins.paths, ...shortcuts.recent.paths])
+      setDiscovered((paths) => [
+        preview.path,
+        ...paths.filter((item) => item !== preview.path && kept.has(item)),
+      ])
+    }
+    shortcuts.recent.change(preview.path, true)
+  }, [shortcuts, selection, preview, foreground, showFile, reviewing])
   function draft(items: CapturedExcerpt[]) {
     if (!list) return
     const { paths, context } = combine(items)
@@ -241,7 +303,7 @@ function Checkout({
       active = false
     }
   }, [pending])
-  const busy = !stale && (!result || (!!path && !read) || checking)
+  const busy = !unavailable && !stale && (!result || (!!path && !missing && !read) || checking)
   const split = path ? path.lastIndexOf('/') + 1 : 0
   const filtered = remote ? matches?.value : list
   function leaveFile() {
@@ -250,11 +312,12 @@ function Checkout({
     if (!pending?.add || !checking) setPending(undefined)
   }
   function select(path: string, match?: SearchHit) {
+    if (!list) return
     leaveFile()
     // Recheck permissions and line contents even for a match in the open file.
     setReadVersion((n) => n + 1)
     setHit(match)
-    setSelection(path)
+    setSelection({ path, checkoutId: list.checkoutId, revision })
     setShowFile(true)
   }
   function openSearch() {
@@ -272,9 +335,10 @@ function Checkout({
       event.preventDefault()
       openSearch()
     }
+    if (foreground === false) return
     window.addEventListener('keydown', shortcut)
     return () => window.removeEventListener('keydown', shortcut)
-  }, [])
+  }, [foreground])
 
   return (
     <section className="files-view" ref={view}>
@@ -284,7 +348,7 @@ function Checkout({
         </span>
         <div className="files-heading">
           <h2>Project files</h2>
-          <div title={selected?.cwd || p.cwd}>
+          <div title={unavailable ? undefined : selected?.cwd || p.cwd}>
             {p.demo && <strong>Demo</strong>}
             <span>{p.name}</span>
             {branch && (
@@ -297,12 +361,12 @@ function Checkout({
         </div>
         <select
           aria-label="Checkout"
-          title={selected?.cwd || p.cwd}
+          title={unavailable ? undefined : selected?.cwd || p.cwd}
           value={worker}
           onChange={(e) => choose(e.target.value)}
         >
           <option value="">{p.demo ? 'Example checkout' : 'Shared checkout'}</option>
-          {worker && !selected && <option value={worker}>Unavailable checkout</option>}
+          {unavailable && <option value={worker}>Unavailable checkout</option>}
           {p.workers
             .filter((w) => w.cwd)
             .map((w) => (
@@ -317,7 +381,7 @@ function Checkout({
           title="Refresh files"
           aria-label="Refresh files"
           onClick={refresh}
-          disabled={busy}
+          disabled={busy || unavailable}
         >
           <RefreshCw size={16} className={busy ? 'files-busy' : ''} />
         </button>
@@ -325,6 +389,11 @@ function Checkout({
           <X size={18} />
         </button>
       </div>
+      {list && (shortcuts.pins.temporary || shortcuts.recent.temporary) && (
+        <div className="files-warning" role="status">
+          Browser storage unavailable. File shortcuts may be lost on reload.
+        </div>
+      )}
       {list && changed && checkedPath !== path && !reviewing && (
         <div className="files-warning" role="status">
           <span>Could not add {pending.excerpt.citation}. The file changed or is unavailable.</span>
@@ -353,17 +422,19 @@ function Checkout({
             if (excerpts.length === 1) setReviewing(false)
           }}
           invalidate={(items) => {
-            if (path && items.some((item) => item.source.path === path)) select(path)
+            if (path && items.some((item) => item.source.path === path)) clearPreview()
           }}
           draft={() => draft(excerpts)}
         />
       )}
-      {stale ? (
+      {unavailable ? (
+        <Notice message="This checkout is unavailable. Choose an agent in this project or select the shared checkout." />
+      ) : stale ? (
         <Notice message={checkoutChanged} retry={refresh} retryLabel="Refresh file list" />
-      ) : !list || (!list.files.length && !path) ? (
+      ) : !list ? (
         !reviewing && (
           <Notice
-            message={list ? 'No files available in this checkout.' : result?.error || 'Reading files…'}
+            message={result?.error || 'Reading files…'}
             retry={result?.error ? refresh : undefined}
             busy={!result}
           />
@@ -384,6 +455,9 @@ function Checkout({
               </button>
             </div>
             <Navigator
+              shortcuts={
+                <QuickFiles shortcuts={shortcuts} available={available} select={select} path={path} />
+              }
               files={filtered?.files}
               total={filtered?.total}
               truncated={filtered?.truncated}
@@ -409,6 +483,7 @@ function Checkout({
               choose={(item) => select(item.path, item)}
             />
           </div>
+          {!path && <FileIntroduction />}
           {path && (
             <section className="files-preview" key={path} aria-label="File preview">
               <div className="files-path">
@@ -426,6 +501,9 @@ function Checkout({
                   <span>{path.slice(0, split)}</span>
                   <strong>{path.slice(split)}</strong>
                 </div>
+                {preview && !(changed && checkedPath === path) && (
+                  <PinFile path={path} shortcuts={shortcuts} />
+                )}
                 <CopyPath path={path} />
                 {preview && (
                   <small>
@@ -435,9 +513,12 @@ function Checkout({
               </div>
               {!preview ? (
                 <Notice
-                  message={read?.error || 'Reading file…'}
-                  retry={read?.error ? refresh : undefined}
-                  busy={!read}
+                  message={
+                    read?.error ||
+                    (missing || read ? 'This file is unavailable in this checkout.' : 'Reading file…')
+                  }
+                  retry={missing || read ? refresh : undefined}
+                  busy={!missing && !read}
                 />
               ) : changed && checkedPath === path ? (
                 <Notice

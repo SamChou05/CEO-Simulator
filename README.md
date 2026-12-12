@@ -30,6 +30,7 @@ Open [Relay on port 4321](http://127.0.0.1:4321). To serve the production build,
 Choose **Open repository**, enter a local Git checkout, and select **Add agent**. Name the agent and give it a purpose, or import a Codex thread from that checkout. A new agent connects to a persistent Codex thread on its first assignment. To reuse one member of a team, select **Use a role preset**, review the instructions and model, then **Apply role**. Check the name, lead permissions and checkout before creating the agent.
 
 - **Fork from this reply** creates a separate agent with the original conversation through the selected final reply. Open an idle agent and choose the action on a completed answer. Both agents use the current files in the same checkout. Tasks and goals stay with the original. The new thread links back to the source reply. Relay checks the exact history before adding the agent. If Codex created a thread but Relay lost confirmation, check the Codex thread list before trying again.
+- When two tabs edit the same agent, **Edit agent** shows what changed. Choose which edits to keep for conflicting fields. Your other draft edits stay in place. A remote rename can finish before a conflicting local save. If Relay reports a mismatch, check the thread name in Codex.
 - **Set goal** gives one agent standing context for future assignments. Saving a goal uses no turns. A running turn keeps its original goal. Open the task’s attempt history to see which version was sent. Clearing the goal stops Relay from adding it to new turns. Codex may replay earlier goals from conversation history, including on a fork with an empty goal field. Use a fresh agent for a clean start. Search the current goal from Quick Search or the agent list.
 - **Chat** starts an assignment when idle. While a turn is active, **Steer now** changes direction and **Queue next** schedules a separate assignment. Quote a reply to keep the relevant text in view. You can edit or cancel queued work. Chat shows the next queued assignment and known reasons it is waiting, including a paused queue, missing connection or usage limit. The thread menu supports interrupt, fork, refresh and archive. Restore an agent from **List → Archived**.
 - **Thread options → Pause agent queue** holds new assignments and incoming messages for just that agent. Submitted turns keep running and you can still steer them. **Resume** in the thread releases the queue. The project pause and all prerequisites and budgets still apply. The setting survives a restart. A lead can see paused queues when choosing teammates.
@@ -100,6 +101,8 @@ Open **Tools** in the toolbar or press **Cmd/Ctrl+Shift+P**. Choose a different 
 | Project brief | Edit goals, constraints and conventions. Correct a decision or finding and follow it back to its source. |
 
 When you assign from Files, Relay rereads the cited ranges and compares them with the originals. If they changed, review a proposed refresh or keep the current text. A different checkout requires a new selection. These checks apply to the open draft. They cannot lock the source or refresh an already saved task.
+
+Open **Files** and select a path to preview it. **Pin file** saves up to eight paths for that checkout and branch in this browser. **Recent** shows up to six other paths opened in this tab. These shortcuts save paths only. Opening one reads the current file, including after a branch is recreated at the same location.
 
 ### Schedule a workflow review
 
@@ -189,6 +192,8 @@ To organize multiple checkouts, set a **Project group** under **Settings → Pro
 Filter **Tasks**, **Messages**, **Activity** and **Inbox** to a project group or your pinned projects, then save the view. Membership follows your sidebar changes. Inbox shows a count of open decisions outside the filter. Press **Home** in the project picker to return to all projects.
 
 In **List**, search the roster and filter by status. Counts follow the current search and mission. A worker waiting on a peer can also need a decision for a different task. Choose a waiting badge to see the blocker or open the title to inspect the assignment.
+
+Open **Correspondence** on a task to see its linked messages, questions, replies and handoffs. Select a row for the delivery receipt. An answer can be on its way back to the asker while the original exchange is still open.
 
 In **Messages**, open a question to follow its answer back to the requester. An agent can answer a question before the original sender has received or acted on that answer. Each reply keeps its own delivery status. Search for the answer, files or remaining work to reopen the exchange.
 

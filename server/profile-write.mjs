@@ -29,8 +29,11 @@ export function checkProfileReplay(a, receipt, run) {
   const hash = run ? pending.get(run) : receipt.profileRequest
   const conflict = 'This request key belongs to a different action. Review the agent and try again.'
   if (hash) check(isProfileWrite(a.type) && hash === signature(a), conflict)
-  // Never treat an old, unbound receipt as a historical fork.
-  else check(!a.forkPoint && !(run && isProfileWrite(a.type)), conflict)
+  // An unbound receipt cannot confirm a historical fork or a versioned save.
+  else {
+    const guarded = a.type === 'editWorker' && a.expectedProfileRevision !== undefined
+    check(!a.forkPoint && !guarded && !(run && isProfileWrite(a.type)), conflict)
+  }
 }
 
 function event(worker, text, detail) {
@@ -97,6 +100,15 @@ export function saveGoal(c, p, a) {
   return worker.id
 }
 
+function profileRevision(worker) {
+  const revision = worker.profileRevision === undefined ? 0 : worker.profileRevision
+  check(
+    Number.isSafeInteger(revision) && revision >= 0 && revision < Number.MAX_SAFE_INTEGER,
+    'This agent’s saved profile revision is invalid.',
+  )
+  return revision
+}
+
 function writeWorker(c, p, a, worker, fields, events) {
   const creating = a.type === 'worker'
   const revoke = (w) => (fields.lead ? w !== worker : w === worker)
@@ -104,6 +116,8 @@ function writeWorker(c, p, a, worker, fields, events) {
     if (w !== worker && !revoke(w)) return w
     const next = { ...w, ...(w === worker && fields) }
     if (revoke(w)) {
+      // Promoting or creating a lead also edits the previous lead's profile.
+      if (w !== worker && w.lead) next.profileRevision = profileRevision(w) + 1
       if (w.run) next.run = { ...w.run }
       revokeLead(next)
     }
@@ -113,7 +127,11 @@ function writeWorker(c, p, a, worker, fields, events) {
   commit(c, p, a, worker.id, { workers }, events)
 
   // Live RPC requests refer to these exact worker and run objects.
-  for (const w of p.workers) if (revoke(w)) revokeLead(w)
+  for (const [index, w] of p.workers.entries()) {
+    if (!revoke(w)) continue
+    if (w !== worker && w.lead) w.profileRevision = workers[index].profileRevision
+    revokeLead(w)
+  }
   if (creating) p.workers.push(worker)
   else Object.assign(worker, fields)
   c.changed()
@@ -132,16 +150,55 @@ export function registerWorker(c, p, a, extra, isolated = false) {
   return writeWorker(c, p, a, worker, worker, events)
 }
 
+function editFields(c, p, a, w) {
+  const revision = profileRevision(w)
+  if (a.expectedProfileRevision !== undefined) {
+    const matches = p.workers.filter((row) => row.id === a.id)
+    check(
+      c.projects.includes(p) &&
+        typeof a.id === 'string' &&
+        a.id.trim() &&
+        matches.length === 1 &&
+        matches[0] === w,
+      'Choose one active agent by ID.',
+    )
+    check(!w.archived && !c.archiving.has(w), 'Restore the agent before editing its profile.')
+    check(
+      a.expectedProfileRevision === revision,
+      'This agent’s profile changed. Review the latest profile before saving.',
+    )
+  }
+  // Legacy saves still invalidate every open versioned editor.
+  return { ...workerFields(p, a, c.modelCatalog(), w), profileRevision: revision + 1 }
+}
+
+const renaming = new WeakSet()
+
 export async function editWorker(c, p, a) {
   const w = owner(p, a.id)
-  let fields = workerFields(p, a, c.modelCatalog(), w)
-  if (w.codex && w.name !== fields.name) {
-    const previous = receivesDelegation(w)
-    await c.client.rpc('thread/name/set', { threadId: w.codex, name: fields.name })
-    if (fields.receiveDelegation !== undefined) checkDelegationChoice(w, previous)
-    // Recheck names, lead transfer and model compatibility after the RPC.
-    fields = workerFields(p, a, c.modelCatalog(), w)
+  let fields = editFields(c, p, a, w)
+  const rename = w.codex && w.name !== fields.name
+  const previous = receivesDelegation(w)
+  if (rename) {
+    check(!renaming.has(w), 'Another rename is in progress. Review the agent when it finishes.')
+    renaming.add(w)
+    try {
+      await c.client.rpc('thread/name/set', { threadId: w.codex, name: fields.name })
+    } finally {
+      renaming.delete(w)
+    }
   }
-  writeWorker(c, p, a, w, fields, [event(w.id, 'Updated worker profile')])
+  try {
+    if (rename) {
+      if (fields.receiveDelegation !== undefined) checkDelegationChoice(w, previous)
+      // Recheck the profile, name, lead transfer and model after the RPC.
+      fields = editFields(c, p, a, w)
+    }
+    writeWorker(c, p, a, w, fields, [event(w.id, 'Updated worker profile')])
+  } catch (error) {
+    // A rollback rename could overwrite another client's choice.
+    if (rename) throw new Error(error.message + ' Codex already accepted the thread name.', { cause: error })
+    throw error
+  }
   return w.id
 }

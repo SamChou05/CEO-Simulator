@@ -22,17 +22,15 @@ import { by as byId } from '../model'
 import type { Panel, Worker } from '../types'
 import { usePanel } from './context'
 import { submit, value, Head, Footer, Missing } from './Panel'
-import { RolePicker, roleSettings, type RoleDraft } from './RolePicker'
+import { RolePicker, roleSettings } from './RolePicker'
+import { ProfileChanges, type Profile } from './ProfileChanges'
 import { ReplyBoundary, sameReply, useReplyFork } from './ReplyFork'
 
-type Draft = RoleDraft & {
+type Draft = Profile & {
   fromPreset?: boolean
   nameEdited?: boolean
-  skin: number
   isolated: boolean
-  lead: boolean
   expectedLeadId: string | null
-  receiveDelegation: boolean
   expectedReceiveDelegation: boolean
 }
 
@@ -215,6 +213,38 @@ export function WorkerForm() {
   const draft = importing ? importDraft : createDraft
   const { name: workerName, skin, lead, expectedLeadId, receiveDelegation, expectedReceiveDelegation } = draft
   const delegationChanged = !!w && expectedReceiveDelegation !== savedDelegation
+  // A live snapshot supplies the comparison, never the revision submitted
+  // with an already-open draft. Only an explicit merge advances the base.
+  const revision = w?.profileRevision ?? 0
+  const [base, setBase] = useState({ revision, fields: initial, merged: false })
+  const stale = !!w && base.revision !== revision
+  const profileNotice = useRef<HTMLDivElement>(null)
+  const restoreFocus = useRef(false)
+  const profileBlocked = stale || !!w?.archived
+  useLayoutEffect(() => {
+    if (profileBlocked) {
+      setConfirmArchive(false)
+      // The notice can push the field being typed in behind the sticky footer.
+      // Keep the caret visible without taking focus away from the draft.
+      const field = document.activeElement
+      const form = profileNotice.current?.closest('form')
+      if (field instanceof HTMLElement && form?.contains(field) && field.matches('input,textarea,select'))
+        field.scrollIntoView({ block: 'center' })
+    }
+    if (restoreFocus.current) {
+      restoreFocus.current = false
+      profileNotice.current?.focus()
+    }
+  }, [profileBlocked, base, revision])
+  function merge(patch: Partial<Profile>) {
+    change({
+      ...patch,
+      ...(patch.lead !== undefined && { expectedLeadId: initial.expectedLeadId }),
+      ...(patch.receiveDelegation !== undefined && { expectedReceiveDelegation: savedDelegation }),
+    })
+    restoreFocus.current = true
+    setBase({ revision, fields: initial, merged: true })
+  }
   function change(patch: Partial<Draft>) {
     const update = importing ? setImportDraft : setCreateDraft
     update((prev) => ({ ...prev, ...patch }))
@@ -224,7 +254,8 @@ export function WorkerForm() {
   const unavailable = creating && !!settings.warning && !!(draft.fromPreset || draft.model || draft.effort)
   const changingLead = lead || !!w?.lead
   const leadChanged = changingLead && (currentLead?.id ?? null) !== expectedLeadId
-  const blocked = leadChanged || delegationChanged || unavailable || (!!selection && !reply.point)
+  const blocked =
+    profileBlocked || leadChanged || delegationChanged || unavailable || (!!selection && !reply.point)
   const currentCount = p.workers.filter((x) => !x.archived).length + (w ? 0 : 1)
   const extra = Math.max((p.workerLimit || 0) - currentCount, 0)
 
@@ -252,23 +283,27 @@ export function WorkerForm() {
     run('listThreads', {}, (items) => setListing({ cwd, items }))
   }
   function save(fields: FormData) {
-    if (blocked) return
+    if (busy || blocked) return
     if (importing && (!canImport || fields.get('importId') !== selected.id)) return
+    // The demo hides model settings. Editing other fields must preserve
+    // values from the reviewed draft even when no select is rendered.
     const data = {
       name: workerName.trim(),
-      role: value(fields, 'role'),
+      role: w ? draft.role.trim() : value(fields, 'role'),
       skin,
       lead,
       receiveDelegation,
       expectedLeadId: changingLead ? expectedLeadId : w ? (currentLead?.id ?? null) : undefined,
-      model: value(fields, 'model'),
-      effort: value(fields, 'effort'),
-      instructions: value(fields, 'instructions'),
+      model: w ? draft.model : value(fields, 'model'),
+      effort: w ? draft.effort : value(fields, 'effort'),
+      instructions: w ? draft.instructions.trim() : value(fields, 'instructions'),
       isolated: fields.get('checkout') === 'isolated',
     }
     if (w)
-      run('editWorker', { ...data, id: w.id, expectedReceiveDelegation }, () =>
-        open({ kind: 'thread', id: w.id }),
+      run(
+        'editWorker',
+        { ...data, id: w.id, expectedReceiveDelegation, expectedProfileRevision: base.revision },
+        () => open({ kind: 'thread', id: w.id }),
       )
     else {
       const payload = {
@@ -346,7 +381,28 @@ export function WorkerForm() {
           }
         }}
       >
-        <div className="rd-body">
+        <div className="rd-body" inert={!!w && busy}>
+          {w && !busy && (profileBlocked || base.merged) && (
+            <div ref={profileNotice} tabIndex={-1}>
+              {w.archived ? (
+                <p className="rd-box rd-callout" role="alert">
+                  This agent was archived. You can copy your edits or restore the agent before saving.
+                </p>
+              ) : stale ? (
+                <ProfileChanges
+                  key={revision}
+                  before={base.fields}
+                  draft={draft}
+                  saved={initial}
+                  apply={merge}
+                />
+              ) : (
+                <p role="status" className="rd-muted">
+                  Draft updated. Review your edits before saving.
+                </p>
+              )}
+            </div>
+          )}
           {!p.demo && !w && !forking && (
             <div className="rd-tabs">
               <button type="button" aria-pressed={!importing} onClick={() => setImporting(false)}>
@@ -492,7 +548,7 @@ export function WorkerForm() {
                   ? ' This project has room for ' + extra + ' more agents.'
                   : ' The lead can only use existing agents.')}
             </p>
-            {leadChanged && (
+            {!profileBlocked && leadChanged && (
               <div className="rd-warn" role="alert">
                 {currentLead
                   ? currentLead.name + ' is now the team lead.'
@@ -533,7 +589,7 @@ export function WorkerForm() {
               Only applies to new tasks delegated by the lead. Existing work, direct assignments, manual
               missions and messages are unaffected.
             </p>
-            {delegationChanged && (
+            {!profileBlocked && delegationChanged && (
               <div className="rd-warn" role="alert">
                 The saved setting is now {savedDelegation ? 'on' : 'off'}.{' '}
                 <button
@@ -582,7 +638,7 @@ export function WorkerForm() {
               )}
             </div>
           )}
-          {w && !w.archived && (
+          {w && !profileBlocked && (
             <div className="rd-inline rd-wrap">
               {confirmArchive ? (
                 <>
@@ -612,7 +668,13 @@ export function WorkerForm() {
           disabled={blocked || !workerName.trim() || (importing && !canImport)}
           label={w ? 'Save changes' : forking ? 'Fork thread' : importing ? 'Import thread' : 'Create agent'}
           icon={w ? <Check size={15} /> : forking ? <GitFork size={15} /> : <Plus size={16} />}
-        />
+        >
+          {profileBlocked && !busy && (
+            <button type="button" className="rd-btn rd-mini" onClick={() => profileNotice.current?.focus()}>
+              {w?.archived ? 'Agent archived' : 'Review changes'}
+            </button>
+          )}
+        </Footer>
       </form>
     </>
   )
