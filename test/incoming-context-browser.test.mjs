@@ -275,7 +275,11 @@ test('Incoming context in the real workspace', async (t) => {
       await modal.getByText(/Historical excerpt/).waitFor()
       await inspect.nth(1).click()
       await button('Open current decision').click()
-      await modal.getByText(/Unsaved task edits will be lost/).waitFor()
+      await modal
+        .getByText(
+          /Copy any edits you need before switching. Only ordinary new tasks are recoverable in this tab/,
+        )
+        .waitFor()
       await button('Leave draft and open').click()
       await modal.getByText('A later decision').waitFor()
       assert.deepEqual(actions, [])

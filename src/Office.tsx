@@ -21,6 +21,7 @@ import {
   Link2,
   MessageSquare,
   MailPlus,
+  Activity,
   UserSearch,
   X,
 } from 'lucide-react'
@@ -37,6 +38,8 @@ import { type Point, clamp, deskLayout, routeLayout } from './office/layout'
 import { Routes, colors, icons } from './office/Routes'
 import { TraceBar, tracedConnections, type Trace } from './office/ConnectionTrace'
 import { ConnectionPicker } from './office/ConnectionPicker'
+import { DeskActivity } from './office/DeskActivity'
+import { turnPhase } from './office/observations'
 import { DeskFinder } from './office/DeskFinder'
 import { useUnreadReplies } from './office/unread'
 import type { WorkspacePrefs } from './preferences'
@@ -123,6 +126,8 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope, reveal
 
   const view = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ width: 960, height: 720 })
+  const activityButton = useRef<HTMLButtonElement>(null)
+  const [activity, setActivity] = useState<{ project: string; agent: string; trigger: HTMLButtonElement }>()
   const findButton = useRef<HTMLButtonElement>(null)
   const located = useRef<HTMLButtonElement>(null)
   const [finding, setFinding] = useState(false)
@@ -149,6 +154,13 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope, reveal
   // worker, even if a project reuses the same local IDs.
   const unique = new Set(p.workers.map((w) => w.id).filter(Boolean)).size === p.workers.length
   const available = workers.length > 1 && unique
+  if (activity && activity.project !== p.id) setActivity(undefined)
+  function inspect(trigger: HTMLButtonElement, w: Worker) {
+    trigger.focus({ preventScroll: true })
+    pointer.current = null
+    setMenu(false)
+    setActivity({ project: p.id, agent: w.id, trigger })
+  }
   if (finding && !available) setFinding(false)
   if (jump && (!unique || jump.mission !== scope?.mission.id || !workers.some((w) => w.id === jump.worker)))
     setJump(undefined)
@@ -185,6 +197,9 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope, reveal
   })
   const pairs = connections(p, saved.hiddenLayers, scope)
   const external = new Set(scope && p.tasks.filter((t) => scope.prerequisites.has(t.id)).map((t) => t.worker))
+  const missionRelation = (worker: Worker) =>
+    scope &&
+    (missionDesk(scope, worker, currentTask(p, worker), external)?.description || 'Outside this mission')
   const notes = new Map(p.messages.map((m) => [m.id, m]))
   const traced = trace && tracedConnections(trace, unique ? p.workers : [], pairs)
   const browse = picker === '*' || picker === 'trace'
@@ -395,6 +410,8 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope, reveal
               ]
                 .filter(Boolean)
                 .join(' · ')
+            const inspectable = !draft && unique
+            const shortcut = inspectable && 'Press A for activity'
             const waiting = waitHint(p, t, gate)
             const reason = waiting?.text
             const animate =
@@ -435,6 +452,19 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope, reveal
                   className="select-agent"
                   ref={jump?.worker === worker.id ? located : undefined}
                   onKeyDown={(e) => {
+                    if (
+                      inspectable &&
+                      e.key === 'a' &&
+                      !e.repeat &&
+                      !e.metaKey &&
+                      !e.ctrlKey &&
+                      !e.altKey &&
+                      !e.nativeEvent.isComposing
+                    ) {
+                      e.preventDefault()
+                      inspect(e.currentTarget, worker)
+                      return
+                    }
                     if (jump?.worker !== worker.id || draft) return
                     if (e.key === 'Enter' && e.repeat) e.preventDefault()
                     if (e.key === 'Escape') {
@@ -446,6 +476,7 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope, reveal
                     }
                   }}
                   aria-label={action + ' ' + worker.name + ' · ' + worker.role}
+                  aria-keyshortcuts={inspectable ? 'A' : undefined}
                   aria-pressed={draft ? sender === worker : undefined}
                   title={[
                     tracing,
@@ -456,6 +487,7 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope, reveal
                     reason,
                     other && review,
                     queue,
+                    shortcut,
                   ]
                     .filter(Boolean)
                     .join(' · ')}
@@ -469,6 +501,7 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope, reveal
                     other?.detail,
                     issue?.title,
                     queue,
+                    shortcut,
                   ]
                     .filter(Boolean)
                     .join(' · ')}
@@ -544,6 +577,17 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope, reveal
                     {issues.length > 1 ? issues.length : '!'}
                   </button>
                 )}
+                {inspectable && !p.demo && worker.run && !issue && !waiting && (
+                  <button
+                    className="desk-pulse"
+                    aria-label={'Activity for ' + worker.name}
+                    aria-haspopup="dialog"
+                    title={worker.name + ' · ' + turnPhase(p, worker) + ' · View activity'}
+                    onClick={(e) => inspect(e.currentTarget, worker)}
+                  >
+                    <Activity size={15} aria-hidden="true" />
+                  </button>
+                )}
                 {waiting && !issue && (
                   <button
                     className="thought wait"
@@ -559,7 +603,7 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope, reveal
           })}
         </div>
       </div>
-      <div className="zoom tools">
+      <div className="zoom tools" data-tight={size.width < 360 || undefined}>
         <button title="Zoom out" onClick={() => changeZoom(zoom - 0.1)} disabled={!!compact || zoom <= 0.7}>
           <Minus size={16} />
         </button>
@@ -587,7 +631,7 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope, reveal
       </div>
       <div
         className="tools layers"
-        data-compact={size.width < 360 ? 'icons' : size.width < 570 ? 'short' : undefined}
+        data-compact={size.width < 405 ? 'icons' : size.width < 620 ? 'short' : undefined}
         onKeyDown={(e) => {
           if (menu && e.key === 'Escape') {
             e.stopPropagation()
@@ -610,7 +654,7 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope, reveal
             }}
           >
             <UserSearch size={16} />
-            {size.width >= 360 && 'Find'}
+            {size.width >= 405 && 'Find'}
           </button>
         )}
         {draft && (
@@ -635,6 +679,25 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope, reveal
           >
             {draft ? <X size={16} /> : <MailPlus size={16} />}
             <span>{draft ? 'Cancel' : 'Message'}</span>
+          </button>
+        )}
+        {unique && workers.length > 0 && (
+          <button
+            ref={activityButton}
+            aria-label="Agent activity"
+            title="Agent activity"
+            aria-haspopup="dialog"
+            onClick={(e) =>
+              inspect(
+                e.currentTarget,
+                workers.find((w) => w.id === jump?.worker) ??
+                  workers.find((w) => w.run?.turn) ??
+                  workers.find((w) => w.run) ??
+                  workers[0],
+              )
+            }
+          >
+            <Activity size={16} aria-hidden="true" />
           </button>
         )}
         <button
@@ -702,6 +765,19 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope, reveal
           </div>
         )}
       </div>
+      {activity?.project === p.id && (
+        <DeskActivity
+          project={p}
+          workers={unique ? workers : []}
+          initial={activity.agent}
+          relation={missionRelation}
+          open={open}
+          close={() => {
+            setActivity(undefined)
+            if (!activity.trigger.isConnected) activityButton.current?.focus({ preventScroll: true })
+          }}
+        />
+      )}
       {finding && available && (
         <DeskFinder
           project={p}
@@ -712,11 +788,7 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope, reveal
                 )
               : workers
           }
-          relation={(worker) =>
-            scope &&
-            (missionDesk(scope, worker, currentTask(p, worker), external)?.description ||
-              'Outside this mission')
-          }
+          relation={missionRelation}
           jump={jumpTo}
           close={() => setFinding(false)}
         />

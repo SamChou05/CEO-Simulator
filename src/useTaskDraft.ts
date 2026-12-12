@@ -1,5 +1,6 @@
 import { useLayoutEffect, useState } from 'react'
-import type { DecisionRef, Panel, TaskEvidence, Delegation } from './types'
+import { pendingTaskReceipt, useTaskRecovery } from './taskRecovery'
+import type { DecisionRef, Panel, TaskEvidence, Delegation, Project } from './types'
 import type { TaskContent } from './TaskTemplates'
 
 type Draft = {
@@ -29,7 +30,7 @@ type Draft = {
 
 // Keep edits while navigating back to a source tool. Forget them when the
 // tool closes. File excerpts, review text and terminal output stay in memory.
-type SavedDraft = Draft & { attempts: Map<string, string> }
+export type SavedDraft = Draft & { attempts: Map<string, string> }
 const drafts = new WeakMap<Panel, Map<string, SavedDraft>>()
 
 function draftKey(panel: Panel) {
@@ -50,6 +51,8 @@ function draftKey(panel: Panel) {
 // Capture the submitted version before the POST. Back may unmount the form
 // and a newer edit to the same source must survive the old receipt.
 export function taskReceipt(parent: Panel | undefined, panel: Panel) {
+  const pending = pendingTaskReceipt(panel)
+  if (pending) return pending
   const cache = parent && drafts.get(parent)
   if (!cache) return
   const key = draftKey(panel)
@@ -60,7 +63,7 @@ export function taskReceipt(parent: Panel | undefined, panel: Panel) {
   }
 }
 
-export function useTaskDraft(parent: Panel | undefined, panel: Panel, initial: Draft) {
+export function useTaskDraft(parent: Panel | undefined, panel: Panel, project: Project, initial: Draft) {
   const [key] = useState(() => (parent ? draftKey(panel) : ''))
   const [draft, set] = useState<SavedDraft>(
     () => (key && parent && drafts.get(parent)?.get(key)) || { ...initial, attempts: new Map() },
@@ -88,5 +91,6 @@ export function useTaskDraft(parent: Panel | undefined, panel: Panel, initial: D
   // Reading a task is not the start of an edit session. Begin or reload
   // from the latest *entire* assignment, leaving a live draft alone.
   const reload = () => set({ ...initial, attempts: draft.attempts })
-  return { ...draft, draft, reload, update, select, setWorker, setContent }
+  const recovery = useTaskRecovery(project, panel, draft, set)
+  return { ...draft, draft, recovery, reload, update, select, setWorker, setContent }
 }

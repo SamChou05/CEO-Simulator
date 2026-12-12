@@ -6,14 +6,15 @@ export const newIntentKey = () =>
 // Source-backed drafts keep the same attempts across Back and reopen.
 // A successful submit ends this set of attempts.
 export function useIntentKey(saved?: Map<string, string>) {
-  const attempts = useRef(saved ?? new Map<string, string>())
+  const local = useRef(new Map<string, string>())
+  const attempts = saved ?? local.current
   function keyFor(payload: unknown) {
     const signature = JSON.stringify(payload)
-    const previous = attempts.current.get(signature)
+    const previous = attempts.get(signature)
     if (previous) return previous
     const key = newIntentKey()
-    attempts.current.set(signature, key)
+    attempts.set(signature, key)
     return key
   }
-  return { keyFor, clear: () => attempts.current.clear() }
+  return { keyFor, clear: () => attempts.clear() }
 }
