@@ -63,6 +63,12 @@ export function verdict(p: Project, task: Task, { check, status, conflict }: Lin
   }
   if (status !== 'due') return 'Manual ' + status + ' · Latest run'
   if (!result) return 'Manual retest due'
+  const previous = earlierAttempt(p, task, check)
+  const label = previous ? ' (attempt ' + previous + ')' : ''
+  return 'Retest due · Prior manual ' + result.status + label
+}
+
+export function earlierAttempt(p: Project, task: Task, check: ReproCheck) {
   const run = recordedRun(p, check)
   const attempts = task.attempts ?? []
   const previous = run?.task === task.id ? unique(attempts, run.attempt) : undefined
@@ -70,6 +76,5 @@ export function verdict(p: Project, task: Task, { check, status, conflict }: Lin
     previous && previous.turn === run?.turn && previous.worker === run?.worker
       ? attempts.indexOf(previous)
       : -1
-  const label = index >= 0 && index < attempts.length - 1 ? ' (attempt ' + (index + 1) + ')' : ''
-  return 'Retest due · Prior manual ' + result.status + label
+  if (index >= 0 && index < attempts.length - 1) return index + 1
 }

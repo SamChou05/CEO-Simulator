@@ -1,5 +1,6 @@
 import { useId, useState } from 'react'
 import type { Project } from '../types'
+import { usePanel } from '../details/context'
 import { CheckObservations } from './Checks'
 import { actionKey, type LinkedRetest } from './linkedRetests'
 import { recordedRun } from './taskReceipt'
@@ -29,13 +30,14 @@ function reviewVerdict({ check: { result }, status }: LinkedRetest) {
 
 export default function ReviewChecks({ p, links, foreground, follow }: Props) {
   const label = useId()
+  const panel = usePanel()?.panel
   // Start with outstanding work. Preserve this exact ID across Back and
   // reorders, even if another check has the same label, address and viewport.
-  const [selected, select] = useState(
-    () =>
-      (links.find((row) => row.status === 'due') ?? links.find((row) => row.status === 'fail') ?? links[0])
-        .check.id,
-  )
+  const [selected, select] = useState(() => {
+    if (panel?.kind === 'issue' && panel.task === links[0].check.taskId && panel.target) return panel.target
+    const initial = links.find((row) => row.status === 'due') ?? links.find((row) => row.status === 'fail')
+    return (initial ?? links[0]).check.id
+  })
   if (foreground === false) return null
   const row = links.find(({ check }) => check.id === selected)
   const check = row?.check

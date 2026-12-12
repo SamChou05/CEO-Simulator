@@ -15,6 +15,7 @@ function ChangedAssignments({
   confirm: () => void
 }) {
   const missions = [...work.activeMissions, ...work.staleMissions]
+  const names = new Map(work.missions.map((run) => [run.id, run.name]))
   const tasks = [...work.unfinished, ...work.stages.values()]
   const overlaps = !!(tasks.length || missions.length)
   const notice = useRef<HTMLDivElement>(null)
@@ -38,7 +39,7 @@ function ChangedAssignments({
         <ul aria-label={missions.length ? 'Linked GitHub work' : 'Unfinished GitHub tasks'}>
           {missions.map((run) => (
             <li key={'mission:' + run.id}>
-              <strong>Mission · {run.goal}</strong>
+              <strong title={run.goal}>Mission · {names.get(run.id) ?? run.goal}</strong>
               <span>
                 {run.unfinished} unfinished{run.unavailable ? ' · ' + run.unavailable + ' unavailable' : ''}
               </span>
@@ -49,6 +50,7 @@ function ChangedAssignments({
               <strong>{task.title}</strong>
               <span>
                 {taskOwner(project.workers, task.worker)} · {statuses[task.status]}
+                {work.taskRuns.has(task.id) && ' · ' + work.taskRuns.get(task.id)}
               </span>
             </li>
           ))}
@@ -65,8 +67,8 @@ export function useGitHubAssignment(project: Project, panel: GitHubDraftPanel, l
   const ref = panel.kind === 'task' && !panel.id ? panel.github : undefined
   const current = useMemo(() => ref && linkedTasks(project, ref), [project, ref])
   const [confirmed, setConfirmed] = useState(() => {
-    // The item preview only showed directly linked tasks. Require a review of
-    // other stages here even on a freshly opened form.
+    // The item summarizes mission progress. Require review of the actual
+    // unfinished assignments here even on a freshly opened form.
     if (current?.activeMissions.length || current?.staleMissions.length) return undefined
     return panel.expectedGitHub ?? (current?.unfinished.length ? undefined : current?.scope)
   })

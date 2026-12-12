@@ -1052,3 +1052,58 @@ test('a buffered delegation rechecks decisions after turn acknowledgment', async
   assert.match(replies.get(key).contentItems[0].text, /v1 to v2/i)
   assert.equal(p.tasks.length, 1)
 })
+
+for (const failure of ['bind', 'context', 'submission', 'storage outage']) {
+  test('a peer review survives restart after pre-dispatch failure in ' + failure, async (t) => {
+    const { db, c, p, lead, builder, act, finish, starts, tool } = fixture(t)
+    const parent = await act('task', { worker: lead.id, title: 'Review the API' })
+    assert.equal((await tool('relay_delegate', work)).success, true)
+    const [task, child] = p.tasks
+    const ask = { to: builder.id, kind: 'question', text: 'Which field?' }
+    assert.equal((await tool('relay_send', ask)).success, true)
+    const { message } = c.agent(p, builder, 'relay_send', {
+      to: lead.id,
+      kind: 'message',
+      text: 'Use displayName.',
+      replyTo: p.messages[0].id,
+    })
+    builder.run.output = 'Checked the API.'
+    await finish(builder)
+    if (failure === 'bind')
+      c.bind = async () => {
+        throw new Error('Binding failed')
+      }
+    else if (failure === 'context') c.context = () => 'x'.repeat(500000)
+    else {
+      const condition =
+        failure === 'submission'
+          ? "json_extract(NEW.data,'$.tasks[0].attempts[1].status')='working'"
+          : "json_array_length(NEW.data,'$.tasks[0].attempts')=2"
+      db.db.exec(`CREATE TEMP TRIGGER reject BEFORE INSERT ON projects WHEN ${condition}
+        BEGIN SELECT RAISE(ABORT,'Storage unavailable'); END`)
+    }
+    await finish(lead)
+    assert.equal(task.status, 'failed')
+    assert.deepEqual(starts, ['Lead', 'Builder'])
+    assert.equal(!!c.snapshot().projects[0].storageHold, failure === 'storage outage')
+    const f = fixture(t, undefined, db.load()[0])
+    const [issue] = f.p.issues.filter((i) => !i.closed)
+    assert.equal(issue.task, parent)
+    assert.equal(issue.message, message)
+    assert.deepEqual(f.starts, [])
+    assert.equal(f.c.snapshot().projects[0].usage.roots[0].total, 2)
+    const resume = { id: issue.id, answer: 'Resume', key: id() }
+    await f.act('resolve', resume)
+    await f.act('resolve', resume)
+    assert.deepEqual(f.starts, ['Lead'])
+    assert.equal(f.lead.run.delivery, message)
+    const repeat = await f.tool('relay_delegate', work)
+    assert.equal(repeat.success, false)
+    assert.match(repeat.contentItems[0].text, /review/i)
+    assert.deepEqual(f.p.tasks[0].deps, [child.id])
+    assert.equal(JSON.parse(groupText(f.inputs[0].additionalContext, 'relayResults'))[0].text, child.result)
+    await f.finish(f.lead)
+    assert.equal(f.p.tasks[0].status, 'completed')
+    assert.deepEqual(f.starts, ['Lead'])
+  })
+}

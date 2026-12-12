@@ -18,7 +18,7 @@ const delegate = {
   arguments: { to: 'Peer', goal: 'Check v3', context: 'API', expected: 'Report compatibility' },
 }
 
-async function fixture(t) {
+async function fixture(t, review = false) {
   const db = new Store(':memory:')
   t.after(() => db.close())
   const p = makeProject('Retry', '/fixture', 'main')
@@ -52,7 +52,7 @@ async function fixture(t) {
     await flush()
     return result
   }
-  const task = await act('task', { worker: 'Lead', title: 'Design API' })
+  const task = await act('task', { worker: 'Lead', title: 'Design API', review })
   const view = () => c.snapshot().projects[0]
   const turn = () => view().workers[0].run.turn
   const open = () => view().issues.filter((i) => !i.closed)
@@ -262,6 +262,41 @@ test('a durable answer can replay on explicit Resume but cannot transfer to a di
   f.rejected(3)
   assert.equal(f.view().notes.length, 1)
   assert.deepEqual(f.open(), [])
+})
+
+test('review feedback separates decision receipts while unchanged Resume still replays', async (t) => {
+  const f = await fixture(t, true)
+  f.fire(1)
+  await f.reply(f.open()[0])
+  const original = f.turn()
+  const revise = async () => {
+    await f.finish()
+    const [review] = f.open()
+    assert.equal(review.kind, 'review')
+    await f.act('resolve', { id: review.id, revise: true, answer: 'Switch this release to v4.' })
+  }
+  await revise()
+  f.fire(2, decision, 'op', original)
+  f.rejected(2)
+  f.fire(3)
+  f.rejected(3)
+  assert.deepEqual(f.open(), [])
+
+  f.fire(4, decision, 'revised')
+  await f.act('resolve', { id: f.open()[0].id, answer: 'Use v4' })
+  assert.equal(JSON.parse(f.success(4).contentItems[0].text), 'Use v4')
+  await f.restart()
+  f.fire(5)
+  f.rejected(5)
+  f.fire(6, decision, 'revised')
+  assert.deepEqual(f.success(6), f.success(4))
+
+  // Repeating the same feedback still starts a distinct revision.
+  await revise()
+  f.fire(7, decision, 'revised')
+  f.rejected(7)
+  assert.deepEqual(f.open(), [])
+  assert.equal(f.view().notes.length, 2)
 })
 
 for (const action of ['note', 'deleteNote'])

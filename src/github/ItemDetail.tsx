@@ -1,9 +1,8 @@
 import { useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react'
 import { ArrowLeft, ArrowRight, ExternalLink, GitBranch } from 'lucide-react'
 import type { GitHubProps } from './GitHub'
-import type { Task } from '../types'
 import { DraftAction, RelatedTasks } from './RelatedTasks'
-import { linkedOwnerVersion, linkedTasks, type GitHubDraftPanel } from './taskLinks'
+import { linkedOwnerVersion, linkedTasks, type Completion, type GitHubDraftPanel } from './taskLinks'
 import { draftContext, label, stateOf, type Detail, type Selection } from './model'
 import { Heading, ItemIcon, Notice, Signal, useRead } from './Shared'
 import { PersonalReview, TrackingControls } from './Tracking'
@@ -159,11 +158,7 @@ function Summary({
 
 type ItemProps = GitHubProps & { selected: Target; tracking: Tracking; repo: string }
 
-type Snapshot = { at: Date; previous?: Signals; completed: Set<string>; priorMark?: string }
-
-function completion(task: Task) {
-  return JSON.stringify([task.id, task.attempts?.at(-1)?.id])
-}
+type Snapshot = { at: Date; previous?: Signals; completed: Map<string, Completion>; priorMark?: string }
 
 // A local completion and the fetched rollup have independent provenance. The
 // editable task reference is never used to infer a revision or a check result.
@@ -175,7 +170,7 @@ function CheckSnapshot({
 }: {
   item: Detail
   snapshot: Snapshot
-  stale: boolean
+  stale?: Completion
   reload: () => void
 }) {
   const { previous, at } = snapshot
@@ -196,7 +191,10 @@ function CheckSnapshot({
         {different && <div>Previous read · {result(previous)}</div>}
         <div>Latest read · {result(item)}</div>
         {stale && (
-          <div role="status">A linked task completed since this read began. Refresh to check the PR.</div>
+          <div role="status">
+            {stale.run && <strong>{stale.run} · </strong>}A linked {stale.kind} completed since this read
+            began. Refresh to check the PR.
+          </div>
         )}
       </div>
       <button className="btn" onClick={reload}>
@@ -231,7 +229,8 @@ function FollowUp({
     () => ({ repo, kind: selected.kind, number: selected.number }),
     [repo, selected.kind, selected.number],
   )
-  const { tasks, unfinished, scope } = useMemo(() => linkedTasks(p, github), [p, github])
+  const work = useMemo(() => linkedTasks(p, github), [p, github])
+  const { tasks, unfinished, scope, completed } = work
   const watch = tracking.find(selected)
   const people = p.workers.filter((w) => !w.archived)
   const [preview, setPreview] = useState(false)
@@ -287,9 +286,7 @@ function FollowUp({
   const change = snapshot(review?.thread)
   const { version, repeated } = change ?? {}
   // A repair may start and finish during the read, leaving the same unfinished set.
-  const completed = tasks.filter((task) => task.status === 'completed')
-  const staleChecks =
-    !!checkSnapshot && completed.some((task) => !checkSnapshot.completed.has(completion(task)))
+  const staleChecks = checkSnapshot && [...completed].find(([id]) => !checkSnapshot.completed.has(id))?.[1]
   const [changed, setChanged] = useState(false)
   const confirming = useRef(false)
   const finish = useEffectEvent(() => {
@@ -312,9 +309,16 @@ function FollowUp({
   // An empty project has an Add agent step in the task form. Never silently
   // substitute another agent if the selected owner goes away.
   const needsOwner = !owner && (!!watch || people.length > 0)
-  const links = <RelatedTasks tasks={tasks} workers={p.workers} onOpenTask={onOpenTask} />
+  const links = (
+    <RelatedTasks
+      work={work}
+      workers={p.workers}
+      onOpenTask={onOpenTask}
+      openMission={(id) => open({ kind: 'missions', id })}
+    />
+  )
   if (review && review.version === version && change && owner) {
-    const separate = unfinished.length > 0 || !!repeated
+    const separate = unfinished.length > 0 || !!repeated || work.runs.length > 0
     return (
       <>
         <div className="gh-scroll" key="follow-up">
@@ -328,7 +332,11 @@ function FollowUp({
             </p>
             {separate && (
               <div className="gh-partial" role="status">
-                {repeated || 'Unfinished work is linked to this PR.'} Review it before drafting separate work.
+                {repeated ||
+                  (work.staleMissions.length
+                    ? 'Some linked mission stages are unavailable.'
+                    : 'Unfinished work is linked to this PR.')}{' '}
+                Review it before drafting separate work.
               </div>
             )}
             {links}
@@ -409,14 +417,14 @@ function FollowUp({
                 at={checkSnapshot.at}
                 watch={watch}
                 tracking={tracking}
-                stale={staleChecks || foreground === false}
+                stale={!!staleChecks || foreground === false}
                 priorMark={checkSnapshot.priorMark}
               />
             )}
-            {links}
-            {watch && item.kind === 'pr' && checkSnapshot && completed.length > 0 && (
+            {watch && item.kind === 'pr' && checkSnapshot && completed.size > 0 && (
               <CheckSnapshot item={item} snapshot={checkSnapshot} stale={staleChecks} reload={reload} />
             )}
+            {links}
           </Summary>
         )}
       </div>
@@ -451,6 +459,7 @@ export function ItemDetail(props: ItemProps & { back: () => void }) {
   const { act, close, selected, repo, back, tracking } = props
   const { number, kind } = selected
   const overview = props.panel.tab === 'overview'
+  const backLabel = props.parentPanel?.kind === 'missions' ? 'Back to mission' : 'Back to task'
   const repeated =
     overview && props.snapshot?.projects.some((p) => p.id !== props.p.id && p.cwd === props.p.cwd)
   const { value, busy, error, reload, at } = useRead(async () => {
@@ -463,11 +472,7 @@ export function ItemDetail(props: ItemProps & { back: () => void }) {
         ? { state: observed.state, checksState: observed.checksState }
         : observed
     // Capture at request start. A task can finish while gh is still reading.
-    const completed = new Set(
-      linkedTasks(props.p, { repo, kind, number })
-        .tasks.filter((task) => task.status === 'completed')
-        .map(completion),
-    )
+    const { completed } = linkedTasks(props.p, { repo, kind, number })
     const { item, origin } = await readDetail(act, { repo, kind, number })
     return { item, before, origin, previous, completed, priorMark: JSON.stringify(watch?.reviewed) }
   })
@@ -497,7 +502,7 @@ export function ItemDetail(props: ItemProps & { back: () => void }) {
       <div className="gh-actions">
         <button autoFocus onClick={back}>
           <ArrowLeft size={14} />
-          {overview ? 'Back to overview' : props.panel.github ? 'Back to task' : 'Back to list'}
+          {overview ? 'Back to overview' : props.panel.github ? backLabel : 'Back to list'}
         </button>
         {overview && (
           <span className="gh-checkout">

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { assignmentState } from '../server/github/links.mjs'
 import { reviewMissionSource, validateMissionSource } from '../server/github/mission-source.mjs'
 
 const github = { repo: 'Example-1/Relay.UI', kind: 'pr', number: 7 }
@@ -212,4 +213,31 @@ test('two tabs agree across reorder and progress, then invalidate a review on a 
   )
   assert.notEqual(review(tasks, [{ ...missions[0], id: 'new' }, missions[1]]).scope, scope)
   assert.deepEqual({ tasks, missions }, original)
+})
+
+test('linked run history retains only matching stages and leaves active assignment guards unchanged', () => {
+  const sourceTask = task('one-fix', 'completed', { github })
+  const verify = task('one-verify', 'completed', { mission: 'one', step: 'verify', github: null })
+  const tasks = [sourceTask, verify]
+  const direct = assignmentState({ id: 'project', tasks }, github)
+  const linked = (mission, stage = verify) =>
+    assignmentState({ id: 'project', tasks: [sourceTask, stage], missions: [mission] }, github)
+  for (const mission of [run('one'), run('one', { source: undefined })]) {
+    const history = linked(mission)
+    assert.deepEqual(history.relatedRuns.get('one'), { assignments: tasks, unavailable: 0 })
+    assert.deepEqual(history.tasks, [sourceTask])
+    assert.equal(history.scope, direct.scope)
+    assert.equal(history.stages.size, 0)
+    assert.deepEqual(history.runs, [])
+    for (const mismatch of [{ mission: 'other' }, { step: 'another' }]) {
+      const missing = linked(mission, { ...verify, ...mismatch })
+      assert.deepEqual(missing.relatedRuns.get('one'), { assignments: [sourceTask], unavailable: 1 })
+      assert.notEqual(missing.scope, direct.scope)
+    }
+  }
+  for (const change of [{ repo: 'fork/Relay.UI' }, { kind: 'issue' }, { number: 8 }]) {
+    const other = { ...source, github: { ...github, ...change } }
+    assert.equal(linked(run('one', { source: other })).relatedRuns.size, 0)
+  }
+  assert.equal(linked(run('one', { source: null })).relatedRuns.size, 0)
 })

@@ -723,7 +723,7 @@ export class Coordinator {
       check(!r.planning || w.lead, 'The project lead changed. Reassign this plan to the current lead.')
       const policy = this.planning.forTurn(w.codex, t)
       // The last child may have finished during checkout verification.
-      if (m?.resume) includeReadyReports(p, t)
+      if (m?.resume) includeReadyReports(p, t, m)
       const attempt = recordAttempt(p, w, r, t || m, before, proof?.verified)
       if (r.planning) attempt.planning = true
       if (checked) attempt.checkRunId = checked.id

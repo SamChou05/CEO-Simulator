@@ -53,6 +53,8 @@ From a GitHub issue or pull request, choose **Plan mission** to prepare a saved 
 
 If someone edits a linked task, launches another mission for the item or changes the intended agent, review the updated work and recipient before assigning again. These checks use Relay’s local records. Refresh GitHub separately to see remote changes.
 
+GitHub item details group related mission runs and show outstanding stages. Open a run to inspect its progress. If another stage completes after you fetched the pull request checks, refresh GitHub before relying on that comparison. A successful local task does not establish that CI ran on its changes.
+
 Once a mission launches, use **All missions** in **Office** or **List** to focus on one run. Office keeps everyone visible, highlights participants and shows when an owner is working on something else. List narrows to participants. Select the task or message count to inspect that run. **Fit** temporarily arranges desks in a grid if your saved positions would overlap on this screen.
 
 In **Tasks** and **Messages**, filter by one or more mission runs across repositories, then use **Save view**. The view follows the original assignments, delegated work and linked conversations through renames and reassignments. A missing run stays marked as unavailable. The **Needs action** filter shows assignments with a direct request, including those sharing a turn limit. Open a task to see which prerequisite needs attention. Inbox remains independent of mission selection.
@@ -72,6 +74,8 @@ If the check or target changes during a retest, copy any notes before going back
 In **Preview → Checkout shortcut**, select a checkout, load a trusted loopback page and choose **Remember server**. The shortcut keeps only the server origin in this browser. **Use URL** fills the address bar without making a request. Confirm which app is running before pressing **Load**. Bookmarks and saved checks may include the full URL.
 
 For completed fixes and pending reviews, **Preview checks** shows whether a linked check still needs a manual retest for that attempt. An earlier pass stays attached to the earlier attempt. Choose **Retest fix** to inspect the URL before loading it.
+
+Under **Preview → Checks**, choose **Due** for the latest linked attempts still awaiting a verdict or **Failed** to revisit a manual failure. **All** includes historical and unlinked checks. Open the linked review or task to inspect the work. Only **Open preview** loads the app.
 
 A check keeps its current task link and up to four earlier task links in this browser. A previous task can lead you to the current fix. Inspect recorded turns and checkout information under **Checks**. Choose **Retest fix** in a linked task to inspect the saved URL and viewport before loading the app. Repeat the steps manually. For a completed Codex turn, Relay associates your observation with its assignment version, owner, turn and available Git details. A later attempt makes it a prior result. Check which build is serving the URL yourself. A page load alone cannot verify the build or prove a fix. A manual pass does not satisfy a required command check.
 

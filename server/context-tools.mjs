@@ -16,6 +16,14 @@ const conflict = () =>
 function signature(p, w, q) {
   const task = w.run.task && p.tasks.find((t) => t.id === w.run.task)
   const scope = task ? ['task', assignmentVersion(task)] : ['delivery', w.run.delivery]
+  // Feedback can change the decision without editing the assignment. Each
+  // review has a distinct ID even with identical feedback. Resume keeps it.
+  if (task && q.tool === 'relay_decide') {
+    const review = p.issues.find(
+      (i) => i.task === task.id && i.kind === 'review' && i.closed && !i.acceptance,
+    )
+    if (review) scope.push('review', review.id)
+  }
   const args = q.arguments ?? {}
   const fields = Object.keys(args)
     .sort()
