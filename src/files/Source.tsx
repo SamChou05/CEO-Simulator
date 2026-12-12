@@ -1,21 +1,39 @@
 import { PureComponent, useEffect, useMemo, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
-import { BookOpen, ChevronDown, ChevronUp, Code2, Plus, Search, TriangleAlert, X } from 'lucide-react'
+import {
+  BookOpen,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Code2,
+  ListPlus,
+  Plus,
+  Search,
+  TriangleAlert,
+  X,
+} from 'lucide-react'
 import Lines, { type Target } from './Lines'
 import type { SearchHit } from './RepositorySearch'
 import { excerpt } from '../../server/files/excerpt.mjs'
+import {
+  addWarning,
+  cite,
+  contextLimit,
+  unchanged,
+  type Excerpt,
+  type Preview,
+  type Selection,
+} from './excerpts'
 
 type Props = {
-  path: string
+  source: Preview
+  excerpts: Excerpt[]
   hit?: SearchHit
-  text: string
-  truncated: boolean
   archived: boolean
   checking: boolean
-  draft: (context: string) => void
+  draft: (selection: Selection) => void
 }
 
-const contextLimit = 12000
 const hitLimit = 10000
 
 function search(lines: string[], term: string) {
@@ -30,25 +48,6 @@ function search(lines: string[], term: string) {
     }
   }
   return hits
-}
-
-// A longer fence keeps snippets containing fenced code blocks intact.
-function context(path: string, start: number, end: number, snippet: string, partial: boolean) {
-  const range = '#L' + start + (end > start ? '-L' + end : '')
-  const length = Math.max(2, ...Array.from(snippet.matchAll(/~+/g), (match) => match[0].length)) + 1
-  const fence = '~'.repeat(length)
-  return (
-    'Source excerpt from ' +
-    path +
-    range +
-    (partial ? ' (last line truncated)' : '') +
-    '\n' +
-    fence +
-    '\n' +
-    snippet +
-    '\n' +
-    fence
-  )
 }
 
 class Rendered extends PureComponent<{ text: string }> {
@@ -84,7 +83,8 @@ function locate(lines: string[], partial: boolean, hit?: SearchHit): Target | un
     return { line: hit.line, from, to: from + length }
 }
 
-export default function Source({ path, text, hit, truncated, archived, checking, draft }: Props) {
+export default function Source({ source, excerpts, hit, archived, checking, draft }: Props) {
+  const { path, text, truncated } = source
   const lines = useMemo(() => {
     const rows = text.split(/\r\n?|\n/)
     if (!rows.at(-1)) rows.pop()
@@ -106,11 +106,21 @@ export default function Source({ path, text, hit, truncated, archived, checking,
   const end = Math.max(anchor, cursor)
   const snippet = useMemo(() => (start ? lines.slice(start - 1, end).join('\n') : ''), [lines, start, end])
   const partial = partialLine && end === lines.length
+  // File scope is a comma-separated list of trimmed paths without escaping.
   const warning = archived
     ? 'Restore this agent to assign a task.'
-    : snippet.length > contextLimit
-      ? 'Select up to 12,000 characters.'
-      : ''
+    : path.includes(',') || path.trim() !== path
+      ? 'Task scope cannot include paths with commas or outer spaces.'
+      : snippet.length > contextLimit
+        ? 'Select up to 12,000 characters.'
+        : ''
+  const pick = useMemo(
+    () => (start && !warning ? cite(source, start, end, snippet, partial) : undefined),
+    [source, start, end, snippet, partial, warning],
+  )
+  const added =
+    pick && excerpts.some((item) => item.citation === pick.citation && unchanged(source, item.source))
+  const reason = pick && !added ? addWarning(excerpts, pick) : warning
   const markdown = /\.(md|markdown|mdown|mkd|mdx)$/i.test(path)
   const canRender = markdown && !truncated && text.length <= 65536
 
@@ -292,23 +302,50 @@ export default function Source({ path, text, hit, truncated, archived, checking,
               </button>
             </div>
           )}
-          {warning && (
+          {reason && (
             <span role="status" className="files-limit">
-              {warning}
+              {reason}
             </span>
           )}
-          <button
-            className="btn primary"
-            disabled={!start || !!warning}
-            title={
-              warning ||
-              (start ? 'Use selected lines as task context' : 'Select a line number to include source')
-            }
-            onClick={() => draft(context(path, start, end, snippet, partial))}
-          >
-            <Plus size={14} />
-            New task
-          </button>
+          <div className="files-actions">
+            <button
+              className={'btn' + (excerpts.length && !added ? ' primary' : '')}
+              aria-label="Add excerpt"
+              disabled={!pick || added || !!reason}
+              title={
+                added
+                  ? 'Already added'
+                  : reason || 'Collect up to 6 excerpts across files for one task (12,000 characters total)'
+              }
+              onClick={() => pick && draft({ excerpt: pick, add: true })}
+            >
+              {added ? (
+                <>
+                  <Check size={15} />
+                  Added
+                </>
+              ) : (
+                <>
+                  <ListPlus size={15} />
+                  Add excerpt
+                </>
+              )}
+            </button>
+            {!excerpts.length && (
+              <button
+                className="btn primary"
+                disabled={!pick}
+                title={
+                  warning ||
+                  (start ? 'Use selected lines as task context' : 'Select a line number to include source')
+                }
+                onClick={() => pick && draft({ excerpt: pick, add: false })}
+              >
+                <Plus size={14} />
+                New task
+              </button>
+            )}
+          </div>
         </div>
       )}
     </div>

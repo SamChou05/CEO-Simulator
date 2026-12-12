@@ -1,0 +1,123 @@
+import { decisionGroups, impactedTasks } from '../attention/decisions.mjs'
+import { isPermission } from '../attention/signals.mjs'
+
+/** @typedef {import('./waits.mjs').Project} Project */
+/** @typedef {import('./waits.mjs').WorkSignal & {impact?:import('../types').Task[]}} Row */
+
+/** @type {Record<string, string>} */
+const kinds = {
+  budget: 'Turn limit',
+  'decision change': 'Decision changed',
+  review: 'Review',
+  question: 'Question',
+  input: 'Input',
+  overlap: 'File conflict',
+  dependency: 'Prerequisite',
+  failed: 'Failed',
+  interrupted: 'Interrupted',
+  delivery: 'Delivery',
+}
+
+/**
+ * Each button opens one actual request. Duplicate questions can have entirely
+ * different downstream work, so never attribute the whole group to one answer.
+ * @param {Project[]} projects
+ */
+export function decisionRows(projects) {
+  const requests = decisionGroups(projects).flatMap(({ project, issues, tasks, blocked }) =>
+    issues.map((issue) => {
+      const task = tasks.find((t) => t.id === issue.task)
+      const impact = issues.length === 1 ? blocked : task ? impactedTasks(project, [task.id]) : []
+      return { project, issue, task, impact }
+    }),
+  )
+  requests.sort(
+    (a, b) =>
+      Number(isPermission(b.issue)) - Number(isPermission(a.issue)) ||
+      b.impact.length - a.impact.length ||
+      a.issue.at - b.issue.at,
+  )
+  /** @type {Row[]} */
+  const decisions = []
+  /** @type {Row[]} */
+  const interruptions = []
+  for (const { project, issue, task, impact } of requests) {
+    const { id, kind, worker, at, title } = issue
+    const stopped = ['interrupted', 'failed', 'delivery'].includes(kind)
+    const rows = stopped ? interruptions : decisions
+    rows.push({
+      key: JSON.stringify([project.id, 'issue', id]),
+      project,
+      panel: { kind: kind === 'budget' ? 'usage' : 'issue', id },
+      worker,
+      at,
+      label: isPermission(issue) ? 'Permission' : kinds[kind] || 'Decision',
+      title,
+      detail: issue.reason || (issue.recommendation && 'Suggested by the agent · ' + issue.recommendation),
+      impact,
+      secondary:
+        stopped && task
+          ? { label: 'Open task · ' + task.title, panel: { kind: 'task', id: task.id } }
+          : undefined,
+    })
+  }
+  return { decisions, interruptions }
+}
+
+/** @param {import('../missions/plan').MissionProject} p */
+export function missionProgress(p) {
+  const status = new Map(p.tasks.map((t) => [t.id, t.status]))
+  return (p.missions || [])
+    .map(({ id, goal, steps, at }) => {
+      const stages = steps.map((s) => status.get(s.task))
+      const complete = stages.filter((s) => s === 'completed').length
+      const cancelled = stages.filter((s) => s === 'cancelled').length
+      const missing = stages.filter((s) => !s).length
+      const total = stages.length
+      return { id, goal, at, complete, total, cancelled, missing, active: complete + cancelled < total }
+    })
+    .sort((a, b) => Number(b.active) - Number(a.active) || b.at - a.at)
+}
+
+/** @param {Project} p */
+export function capacity(p) {
+  // Usage counts reservations and message turns, even when there is no
+  // working task. The team size limit controls hiring, not concurrency.
+  const active =
+    p.usage?.workers?.filter((w) => w.active).length ??
+    p.workers.filter((w) => w.run || p.tasks.some((t) => t.worker === w.id && t.status === 'working')).length
+  const limit = p.usage?.limits?.concurrent
+  return { active, limit }
+}
+
+/**
+ * Show concrete waits first. Don't repeat tasks already shown in either
+ * action list, including a queued task with a pending budget decision.
+ * @param {Project} project @param {Row[]} signals @returns {Row[]}
+ */
+export function assignments(project, signals) {
+  const reported = new Set(project.issues.filter((i) => !i.closed).map((i) => i.task))
+  // Several stage owners can share a single mission budget decision.
+  for (const hold of project.usage?.waits ?? []) reported.add(hold.task)
+  const rows = []
+  for (const row of signals) {
+    if (row.project.id !== project.id) continue
+    if (row.panel.kind === 'task') reported.add(row.panel.id)
+    if (row.routine) rows.push(row)
+  }
+  for (const status of ['working', 'queued']) {
+    for (const task of project.tasks) {
+      if (task.status !== status || reported.has(task.id)) continue
+      rows.push({
+        key: JSON.stringify([project.id, 'task', task.id]),
+        project,
+        panel: { kind: 'task', id: task.id },
+        title: task.title,
+        label: status === 'working' ? 'Working' : 'Queued',
+        at: task.at,
+        worker: task.worker,
+      })
+    }
+  }
+  return rows
+}

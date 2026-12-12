@@ -14,10 +14,11 @@ import type { Action, DetailProps } from '../types'
 import Navigator, { type FileEntry } from './Navigator'
 import RepositorySearch, { type SearchHit } from './RepositorySearch'
 import Source from './Source'
+import { ExcerptBar, ExcerptReview } from './ExcerptReview'
+import { unchanged, type Excerpt, type Preview, type Selection } from './excerpts'
 import './files.css'
 
 type Listing = { files: FileEntry[]; total: number; truncated: boolean; branch: string }
-type Preview = { path: string; text: string; binary: boolean; size: number; truncated: boolean }
 type Result<T> = { key: string; value?: T; error?: string }
 
 // Project events recreate act even when the checkout hasn't changed. Only an explicit
@@ -105,7 +106,15 @@ function ProjectFiles(props: DetailProps) {
     const initial = p.workers.find((w) => w.id === panel.worker)
     return initial && !initial.cwd ? '' : panel.worker || ''
   })
-  return <Checkout {...props} key={worker} worker={worker} choose={setWorker} />
+  const cwd = p.workers.find((w) => w.id === worker)?.cwd
+  return (
+    <Checkout
+      {...props}
+      key={JSON.stringify([worker, cwd, p.cwd, p.demo])}
+      worker={worker}
+      choose={setWorker}
+    />
+  )
 }
 
 function Checkout({
@@ -126,7 +135,9 @@ function Checkout({
   const [searching, setSearching] = useState(false)
   const [hit, setHit] = useState<SearchHit>()
   const [readVersion, setReadVersion] = useState(0)
-  const [pending, setPending] = useState<string>()
+  const [pending, setPending] = useState<Selection>()
+  const [excerpts, setExcerpts] = useState<Excerpt[]>([])
+  const [reviewing, setReviewing] = useState(false)
   const view = useRef<HTMLElement>(null)
   const searchField = useRef<HTMLInputElement>(null)
   const [showFile, setShowFile] = useState(!!panel.file)
@@ -135,7 +146,9 @@ function Checkout({
   // For a shared checkout without an explicit owner, the task form chooses a
   // shared agent. Keep the draft key stable when it creates the first one.
   const assignee = agents.find((w) => w.id === (worker || panel.worker)) || (worker ? agents[0] : undefined)
+  const archived = !!worker && (!selected || !assignee)
   function refresh() {
+    setReviewing(false)
     setPending(undefined)
     setHit(undefined)
     setRevision((n) => n + 1)
@@ -153,28 +166,28 @@ function Checkout({
   const preview = read?.value
   // A preview can stay open while another worker edits or removes the file.
   // Validate again at handoff, without replacing a user's selection silently.
-  const check = useRead<Preview>(act, 'readFile', worker, revision + readVersion, pending ? path : undefined)
-  const current = check?.value
-  const changed =
-    pending &&
-    check &&
-    (!current ||
-      current.binary ||
-      current.path !== path ||
-      current.text !== preview?.text ||
-      current.size !== preview.size ||
-      current.truncated !== preview.truncated)
+  const checkedPath = pending?.excerpt.source.path
+  const check = useRead<Preview>(act, 'readFile', worker, revision, checkedPath)
+  const changed = pending && check && !unchanged(pending.excerpt.source, check.value)
+  const checking = !!pending && !check
   useEffect(() => {
-    if (!pending || !check || changed || !path) return
+    if (!pending || !check || changed) return
     setPending(undefined)
-    if (worker && !assignee) return
-    open({ kind: 'task', worker: assignee?.id, file: path, contextDraft: pending })
-  }, [pending, check, changed, path, worker, assignee, open])
-  const busy = !result || (!!path && !read)
+    if (archived) return
+    if (pending.add) setExcerpts((items) => [...items, pending.excerpt])
+    else
+      open({ kind: 'task', worker: assignee?.id, file: checkedPath, contextDraft: pending.excerpt.context })
+  }, [pending, check, changed, checkedPath, archived, assignee, open])
+  const busy = !result || (!!path && !read) || checking
   const split = path ? path.lastIndexOf('/') + 1 : 0
   const filtered = remote ? matches?.value : list
+  function leaveFile() {
+    // Let Add finish against the original file while the user browses onward.
+    // A direct task draft, however, should never open after leaving its file.
+    if (!pending?.add || !checking) setPending(undefined)
+  }
   function select(path: string, match?: SearchHit) {
-    setPending(undefined)
+    leaveFile()
     // Recheck permissions and line contents even for a match in the open file.
     setReadVersion((n) => n + 1)
     setHit(match)
@@ -182,6 +195,8 @@ function Checkout({
     setShowFile(true)
   }
   function openSearch() {
+    setPending((choice) => (choice?.add ? choice : undefined))
+    setReviewing(false)
     setSearching(true)
     setShowFile(false)
     requestAnimationFrame(() => searchField.current?.select())
@@ -247,16 +262,49 @@ function Checkout({
           <X size={18} />
         </button>
       </div>
-      {!list ? (
-        <Notice
-          message={result?.error || 'Reading files…'}
-          retry={result?.error ? refresh : undefined}
-          busy={!result}
+      {changed && checkedPath !== path && !reviewing && (
+        <div className="files-warning" role="status">
+          <span>Could not add {pending.excerpt.citation}. The file changed or is unavailable.</span>
+          <button className="icon-btn" aria-label="Dismiss warning" onClick={() => setPending(undefined)}>
+            <X size={14} />
+          </button>
+        </div>
+      )}
+      {excerpts.length > 0 && (
+        <ExcerptBar
+          excerpts={excerpts}
+          reviewing={reviewing}
+          canSwitch={p.workers.some((w) => w.cwd)}
+          busy={checking}
+          toggle={() => setReviewing(!reviewing)}
         />
-      ) : !list.files.length && !path ? (
-        <Notice message="No files available in this checkout." />
+      )}
+      {reviewing && (
+        <ExcerptReview
+          act={act}
+          worker={worker}
+          excerpts={excerpts}
+          archived={archived}
+          remove={(item) => {
+            setExcerpts(excerpts.filter((x) => x !== item))
+            if (excerpts.length === 1) setReviewing(false)
+          }}
+          invalidate={(items) => {
+            if (path && items.some((item) => item.source.path === path)) select(path)
+          }}
+          draft={(file, contextDraft) => open({ kind: 'task', worker: assignee?.id, file, contextDraft })}
+        />
+      )}
+      {!list || (!list.files.length && !path) ? (
+        !reviewing && (
+          <Notice
+            message={list ? 'No files available in this checkout.' : result?.error || 'Reading files…'}
+            retry={result?.error ? refresh : undefined}
+            busy={!result}
+          />
+        )
       ) : (
-        <div className="files-body" data-preview={showFile}>
+        <div className="files-body" data-preview={showFile} hidden={reviewing}>
           <div className="files-rail" data-search={searching}>
             <div className="files-switch" role="group" aria-label="Project navigation">
               <button aria-pressed={!searching} onClick={() => setSearching(false)}>
@@ -295,7 +343,7 @@ function Checkout({
                   className="icon-btn files-back"
                   aria-label="Back to files"
                   onClick={() => {
-                    setPending(undefined)
+                    leaveFile()
                     setShowFile(false)
                   }}
                 >
@@ -318,7 +366,7 @@ function Checkout({
                   retry={read?.error ? refresh : undefined}
                   busy={!read}
                 />
-              ) : changed ? (
+              ) : changed && checkedPath === path ? (
                 <Notice
                   message="This file changed or is unavailable. Refresh and select the lines again."
                   retry={refresh}
@@ -329,12 +377,11 @@ function Checkout({
                 <Notice message="This file is empty." />
               ) : (
                 <Source
-                  path={path}
-                  text={preview.text}
+                  source={preview}
+                  excerpts={excerpts}
                   hit={hit}
-                  truncated={preview.truncated}
-                  archived={!!worker && !assignee}
-                  checking={!!pending}
+                  archived={archived}
+                  checking={checking}
                   draft={setPending}
                 />
               )}
