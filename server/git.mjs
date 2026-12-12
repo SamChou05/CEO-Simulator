@@ -33,7 +33,7 @@ function gitEnvironment() {
   })
 }
 
-async function git(cwd, args, limit = 16 * 1024 * 1024, stdin) {
+export async function git(cwd, args, limit = 16 * 1024 * 1024, stdin) {
   try {
     const result = run(
       'git',
@@ -209,7 +209,7 @@ async function compareReplacement(cwd, state, row, preview) {
     row.additions = Number(added) || 0
     row.deletions = Number(deleted) || 0
     row.binary = added === '-'
-    return
+    return !!text
   }
   const name = row.path.replaceAll('\n', '\\n')
   const patch = text
@@ -224,6 +224,7 @@ async function compareReplacement(cwd, state, row, preview) {
 function parseCounts(raw, rows) {
   const parts = raw.split('\0')
   const renames = new Map([...rows.values()].filter((r) => r.oldPath).map((r) => [r.oldPath, r]))
+  const present = new Set()
   for (let i = 0; i < parts.length; i++) {
     if (!parts[i]) continue
     const [added, deleted, ...rest] = parts[i].split('\t')
@@ -235,12 +236,14 @@ function parseCounts(raw, rows) {
     }
     const row = rows.get(path) || renames.get(path)
     if (!row) continue
+    present.add(row.path)
     if (added === '-' || deleted === '-') row.binary = true
     else {
       row.additions += Number(added)
       row.deletions += Number(deleted)
     }
   }
+  return present
 }
 
 // Untracked paths are absent from git diff. Read only a fresh status entry
@@ -292,7 +295,7 @@ async function untracked(cwd, row, preview) {
   return { diff: text.slice(0, previewLimit), truncated: truncated || text.length > previewLimit }
 }
 
-async function inspect(cwd) {
+export async function inspect(cwd, { evidence = false } = {}) {
   await verifyCheckout(cwd)
   // Status and diff can otherwise invoke arbitrary clean filters (including
   // filters that write local caches). Inspect the checkout's bytes directly.
@@ -316,26 +319,163 @@ async function inspect(cwd) {
     '--porcelain=v2',
     '-z',
     '--branch',
-    '--untracked-files=all',
+    evidence ? '--untracked-files=normal' : '--untracked-files=all',
     '--renames',
-    '--ignore-submodules=all',
+    evidence ? '--ignore-submodules=none' : '--ignore-submodules=all',
   ])
   const state = parseStatus(raw)
-  if (state.head === '(initial)')
-    state.head = (await git(cwd, ['hash-object', '-t', 'tree', '/dev/null'])).trim()
-  return { ...state, overrides }
+  const unborn = state.head === '(initial)'
+  if (unborn)
+    state.head = evidence ? undefined : (await git(cwd, ['hash-object', '-t', 'tree', '/dev/null'])).trim()
+  return { ...state, overrides, unborn }
 }
 
-export async function changes(cwd) {
-  const state = await inspect(cwd)
-  const { branch, head, rows, overrides } = state
+// A branch means changes since that branch and HEAD diverged. A specific
+// commit means a direct comparison to that snapshot. Both include local
+// changes, even on an isolated worktree. No ref is fetched or checked out.
+async function branchRefs(cwd) {
+  const rows = await git(cwd, [
+    'for-each-ref',
+    '--format=%(refname)%00%(objectname)%00%(symref)',
+    'refs/heads',
+    'refs/remotes',
+  ])
+  return rows
+    .trimEnd()
+    .split('\n')
+    .flatMap((line) => {
+      const [value, revision, symbolic] = line.split('\0')
+      if (!value || symbolic) return []
+      return [
+        {
+          value,
+          revision,
+          name: value.replace(/^refs\/(heads|remotes)\//, ''),
+          kind: value.startsWith('refs/heads/') ? 'local' : 'remote',
+        },
+      ]
+    })
+}
+async function recentCommits(cwd, head) {
+  const lines = await git(cwd, ['log', '--no-show-signature', '--format=%H%x00%s', '-n', '16', head, '--'])
+  return lines
+    .trimEnd()
+    .split('\n')
+    .flatMap((line) => {
+      const [value, title] = line.split('\0')
+      if (!value || value === head) return []
+      return [{ value, name: value.slice(0, 8) + ' · ' + (title || '').slice(0, 80), kind: 'commit' }]
+    })
+}
+
+const hash = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
+async function resolveBase(cwd, base, head, refs) {
+  // Never pass arbitrary revision syntax, filenames or options to Git.
+  if (typeof base !== 'string') throw new Error('Choose a valid branch or commit.')
+  if (hash.test(base)) {
+    try {
+      const revision = (
+        await git(cwd, ['rev-parse', '--verify', '--end-of-options', base + '^{commit}'])
+      ).trim()
+      if (revision === base) return { kind: 'commit', name: base.slice(0, 8), revision }
+    } catch {
+      /* A stored revision may have been pruned. */
+    }
+    throw new Error('This commit is unavailable in this checkout. Choose another base.')
+  }
+  const available = refs ?? (await branchRefs(cwd))
+  const branch = available.find((b) => b.value === base) || available.find((b) => b.name === base)
+  if (!branch) throw new Error('This branch is unavailable. Refresh and choose a valid comparison base.')
+  try {
+    const revision = (await git(cwd, ['merge-base', branch.revision, head])).trim()
+    return { kind: 'branch', name: branch.name, revision }
+  } catch {
+    throw new Error('No common commit is available with this branch. Try a different base.')
+  }
+}
+
+async function againstBase(cwd, state, base, target, refs) {
+  const exact = target !== undefined && target !== null && target !== ''
+  if (
+    exact &&
+    (typeof base !== 'string' || !hash.test(base) || typeof target !== 'string' || !hash.test(target))
+  )
+    throw new Error('A run comparison requires two full commit IDs.')
+  if (!exact && state.unborn) throw new Error('A branch comparison needs a committed HEAD.')
+  const comparison = await resolveBase(cwd, base, state.head, refs)
+  if (exact) comparison.target = (await resolveBase(cwd, target, state.head)).revision
+  const revisions = exact ? [comparison.revision, comparison.target] : [comparison.revision]
+  const names = await git(cwd, [
+    ...state.overrides,
+    ...diffOptions,
+    '--name-status',
+    '-z',
+    ...revisions,
+    '--',
+  ])
+  const parts = names.split('\0')
+  const rows = new Map()
+  const recreated = new Set()
+  for (let i = 0; parts[i]; i++) {
+    const code = parts[i][0]
+    const oldPath = code === 'R' ? parts[++i] : undefined
+    const path = parts[++i]
+    const local = exact ? undefined : state.rows.get(path)
+    const modified = { A: 'added', D: 'deleted', R: 'renamed', U: 'conflict' }[code] || 'modified'
+    const status = local?.status === 'conflict' ? 'conflict' : modified
+    rows.set(path, {
+      path,
+      oldPath,
+      status,
+      additions: 0,
+      deletions: 0,
+      staged: !!local?.staged,
+      unstaged: !!local?.unstaged,
+    })
+  }
+  // Never fold today's staged, modified, or untracked paths into a
+  // recorded commit pair, even when the same paths changed in that run.
+  if (exact) return { ...state, rows, recreated, comparison, revisions }
+  for (const row of state.rows.values()) {
+    if (row.status !== 'untracked' && !state.recreated.has(row.path)) continue
+    // A file deleted since the base may now be present as an untracked
+    // replacement. Diff its actual bytes against the original blob.
+    if (rows.get(row.path)?.status === 'deleted') {
+      rows.get(row.path).status = 'modified'
+      recreated.add(row.path)
+    } else if (!rows.has(row.path)) {
+      rows.set(row.path, { ...row, status: 'untracked' })
+    }
+  }
+  return { ...state, rows, recreated, comparison, head: comparison.revision, revisions }
+}
+
+export async function changes(cwd, base = '', target = '') {
+  const current = await inspect(cwd)
+  const [refs, commits] = current.unborn
+    ? [[], []]
+    : await Promise.all([branchRefs(cwd), recentCommits(cwd, current.head)])
+  const state =
+    (base ?? '') === '' && (target ?? '') === ''
+      ? current
+      : await againstBase(cwd, current, base, target, refs)
+  const { branch, rows, overrides, revisions = [current.head] } = state
   const files = [...rows.values()].slice(0, fileLimit)
   let truncated = rows.size > fileLimit
-  if (files.some((row) => row.status !== 'untracked'))
-    parseCounts(await git(cwd, [...overrides, ...diffOptions, '--numstat', '-z', head, '--']), rows)
+  if (files.some((row) => row.status !== 'untracked')) {
+    const present = parseCounts(
+      await git(cwd, [...overrides, ...diffOptions, '--numstat', '-z', ...revisions, '--']),
+      rows,
+    )
+    // --name-status can include a stale stat entry without an index
+    // refresh. --numstat compares content, including 0/0 mode changes.
+    if (state.comparison)
+      for (const row of files) if (row.status === 'modified' && !present.has(row.path)) rows.delete(row.path)
+  }
   for (const row of files) {
     if (state.recreated.has(row.path)) {
-      await compareReplacement(cwd, state, row, false)
+      const changed = await compareReplacement(cwd, state, row, false)
+      if (!changed && state.comparison) rows.delete(row.path)
       continue
     }
     if (row.status !== 'untracked') continue
@@ -345,18 +485,28 @@ export async function changes(cwd) {
       truncated = true
     }
   }
-  return { branch, cwd, files, truncated }
+  return {
+    branch,
+    cwd,
+    files: files.filter((row) => rows.has(row.path)),
+    truncated,
+    revision: current.unborn ? undefined : current.head,
+    bases: [...refs, ...commits],
+    comparison: state.comparison,
+  }
 }
 
-export async function diff(cwd, path) {
-  const state = await inspect(cwd)
-  const { head, rows, overrides } = state
+export async function diff(cwd, path, base = '', target = '') {
+  const current = await inspect(cwd)
+  const state =
+    (base ?? '') === '' && (target ?? '') === '' ? current : await againstBase(cwd, current, base, target)
+  const { rows, overrides, revisions = [current.head] } = state
   const row = rows.get(path)
   if (!row) throw new Error('Select a changed file in this checkout. Refresh if it has moved.')
   if (state.recreated.has(path)) return compareReplacement(cwd, state, row, true)
   if (row.status === 'untracked') return untracked(cwd, row, true)
   const paths = row.oldPath ? [row.oldPath, row.path] : [row.path]
-  const text = await git(cwd, [...overrides, ...diffOptions, head, '--', ...paths], previewLimit)
+  const text = await git(cwd, [...overrides, ...diffOptions, ...revisions, '--', ...paths], previewLimit)
   const binary = /^Binary files .* differ$/m.test(text)
   return { diff: text, binary, truncated: Buffer.byteLength(text) >= previewLimit - 4 }
 }

@@ -63,7 +63,9 @@ class Client extends EventEmitter {
 async function fixture(t) {
   const db = new Store(':memory:')
   const client = new Client()
-  const c = new Coordinator(db, client)
+  const c = new Coordinator(db, client, undefined, {
+    observeCheckout: () => ({ branch: 'mock', dirty: false }),
+  })
   const p = makeProject('test', process.cwd(), 'main')
   c.projects.push(p)
   const action = (type, data = {}) => c.action({ type, key: id(), project: p.id, ...data })
@@ -237,7 +239,9 @@ test('restart preserves identity, flags uncertain work and never replays it auto
   const { p, a, assign, db } = await fixture(t)
   const task = await assign(a)
   const fresh = new Client()
-  const c = new Coordinator(db, fresh)
+  const c = new Coordinator(db, fresh, undefined, {
+    observeCheckout: () => ({ branch: 'mock', dirty: false }),
+  })
   const restored = c.projects.find((x) => x.id === p.id)
   fresh.emit('ready')
   await flush()

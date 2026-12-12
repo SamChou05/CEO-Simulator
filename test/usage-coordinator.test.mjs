@@ -1,0 +1,173 @@
+import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
+import test from 'node:test'
+import { setImmediate as flush } from 'node:timers/promises'
+import { Coordinator } from '../server/coordinator.mjs'
+import { id, makeProject, Store } from '../server/store.mjs'
+
+// Exercise the real pump and persistence layer without checking out a
+// repository, launching Codex or writing a user's database.
+function fixture(t) {
+  const db = new Store(':memory:')
+  t.after(() => db.close())
+  const project = makeProject('Usage', '/fixture', 'main')
+  project.workers = ['Lead', 'Web', 'API'].map((name, i) => ({
+    id: name,
+    name,
+    role: name,
+    lead: i === 0,
+    chat: [],
+  }))
+  db.save(project)
+  const client = new EventEmitter()
+  client.online = client.signedIn = true
+  const turns = [],
+    steering = []
+  client.rpc = async (method, args) => {
+    if (method === 'turn/steer') steering.push(args)
+    if (method !== 'turn/start') return {}
+    const turn = { id: id() }
+    turns.push(args.threadId)
+    // Codex can send updates before the turn/start response is processed.
+    const packet = {
+      method: 'thread/tokenUsage/updated',
+      params: {
+        threadId: args.threadId,
+        turnId: turn.id,
+        tokenUsage: { total: { totalTokens: turns.length * 7 }, last: { totalTokens: 7 } },
+      },
+    }
+    client.emit('event', packet)
+    client.emit('event', packet)
+    return { turn }
+  }
+  const c = new Coordinator(db, client, undefined, { observeCheckout: () => ({ dirty: false }) })
+  c.bind = async (_, worker) => {
+    worker.codex ??= 'thread-' + worker.id
+  }
+  const p = c.projects[0]
+  const act = (type, data) => c.action({ type, project: p.id, key: id(), ...data })
+  const view = () => c.snapshot().projects[0]
+  const finish = async (worker) => {
+    await c.finish(p, worker, { id: worker.run.turn, status: 'completed' })
+    await flush()
+  }
+  return { c, p, act, view, finish, turns, steering }
+}
+
+test('the pump releases capacity automatically but waits for one explicit decision on a delegated budget', async (t) => {
+  const { c, p, act, view, finish, turns, steering } = fixture(t)
+  const [lead, web, api] = p.workers
+  await act('usageLimits', { concurrent: 1, turns: 2, peer: 0 })
+  const parent = await act('task', { worker: lead.id, title: 'Plan and delegate' })
+  await flush()
+  for (const worker of [web, api]) {
+    c.agent(p, lead, 'relay_delegate', { goal: 'Implement ' + worker.name, to: worker.name })
+  }
+  await act('chat', { worker: lead.id, text: 'Keep the existing interface.' })
+  assert.equal(steering.length, 1)
+  assert.deepEqual(turns, ['thread-Lead'])
+  assert.deepEqual(
+    view().usage.waits.map((x) => x.kind),
+    ['capacity', 'capacity'],
+  )
+  assert.equal(view().issues.length, 0)
+  assert.equal(view().usage.workers[0].tokens, 7)
+  await finish(lead)
+  assert.deepEqual(turns, ['thread-Lead', 'thread-Web'])
+  assert.equal(view().usage.waits[0].kind, 'turns')
+  await finish(web)
+  c.pump(p)
+  c.pump(p)
+  const snapshot = view()
+  assert.equal(snapshot.issues.length, 1)
+  assert.equal(snapshot.issues[0].kind, 'budget')
+  assert.equal(p.issues.length, 0)
+  assert.equal(p.tasks[2].status, 'queued')
+  assert.equal(p.events.filter((e) => e.kind === 'warning').length, 1)
+  const [budget] = snapshot.usage.roots
+  assert.equal(budget.task, parent)
+  assert.equal(budget.total, 2)
+  const renew = { key: id(), root: budget.root, total: budget.total }
+  await act('usageRenew', renew)
+  await act('usageRenew', renew)
+  await flush()
+  assert.equal(turns.length, 3)
+  assert.deepEqual(view().issues, [])
+  await finish(api)
+  await finish(lead)
+  assert.deepEqual(turns, ['thread-Lead', 'thread-Web', 'thread-API', 'thread-Lead'])
+  assert.equal(view().usage.roots[0].turns, 2)
+  assert.equal(view().usage.roots[0].total, 4)
+  assert.equal(p.tasks[0].status, 'completed')
+})
+
+test('queued peer ping-pong stops without marking a message delivered, then restarts once', async (t) => {
+  const { c, p, act, view, finish, turns } = fixture(t)
+  const [lead, web] = p.workers
+  await act('usageLimits', { concurrent: 1, turns: 0, peer: 1 })
+  await act('task', { worker: lead.id, title: 'Coordinate' })
+  await flush()
+  c.post(p, { kind: 'message', to: web.id, text: 'Review this.' }, lead.id)
+  await finish(lead)
+  c.post(p, { kind: 'message', to: lead.id, text: 'Review this again.' }, web.id)
+  await finish(web)
+  const [pending, delivered] = p.messages
+  assert.equal(delivered.state, 'received')
+  assert.equal(pending.state, 'sent')
+  assert.equal(pending.attempt, undefined)
+  assert.equal(view().usage.waits[0].kind, 'peer')
+  assert.equal(view().usage.roots[0].peer, 1)
+  await act('pause', { paused: true })
+  await act('usageLimits', { concurrent: 1, turns: 0, peer: 2 })
+  assert.equal(view().issues.length, 0)
+  assert.equal(turns.length, 2)
+  await act('pause', { paused: false })
+  await flush()
+  assert.equal(pending.state, 'received')
+  assert.deepEqual(turns, ['thread-Lead', 'thread-Web', 'thread-Lead'])
+  assert.equal(view().usage.roots[0].peer, 2)
+})
+
+test('an unsuccessful bind frees a slot for unrelated work without charging an initiation', async (t) => {
+  const { c, p, act, view, turns } = fixture(t)
+  await act('pause', { paused: true })
+  await act('usageLimits', { concurrent: 1, turns: 1, peer: 0 })
+  for (const worker of ['Lead', 'Web']) await act('task', { worker, title: 'Check ' + worker })
+  const bind = c.bind
+  c.bind = async (p, w) => {
+    if (w.id === 'Lead') throw new Error('Connection failed')
+    await bind(p, w)
+  }
+  await act('pause', { paused: false })
+  await flush()
+  assert.deepEqual(turns, ['thread-Web'])
+  assert.equal(p.tasks[0].status, 'failed')
+  assert.deepEqual(
+    view().usage.workers.map((w) => w.turns),
+    [0, 1, 0],
+  )
+  assert.deepEqual(view().usage.waits, [])
+})
+
+test('the Orbit question retains its simulated slot and Reset demo clears limits and usage', async (t) => {
+  const db = new Store(':memory:')
+  t.after(() => db.close())
+  const c = new Coordinator(db, new EventEmitter())
+  const act = (type, data) => c.action({ type, project: 'demo', key: id(), ...data })
+  const view = () => c.snapshot().projects[0]
+  const [question] = view().issues
+  await act('usageLimits', { concurrent: 4, turns: 2, peer: 1 })
+  assert.equal(view().usage.workers.filter((w) => w.active).length, 4)
+  await act('resolve', { id: question.id, answer: '15 minutes' })
+  assert.equal(view().usage.workers.filter((w) => w.active).length, 4)
+  assert.equal(view().usage.roots.length, 0)
+  await act('complete', { id: question.task })
+  assert.equal(view().usage.roots[0].total, 1)
+  assert.equal(view().usage.workers.find((w) => w.worker === 'Pip').turns, 1)
+  await act('reset')
+  const restored = new Coordinator(db, new EventEmitter()).snapshot().projects[0]
+  assert.deepEqual(restored.usage.limits, { concurrent: 0, peer: 0, turns: 0 })
+  assert.deepEqual(restored.usage.roots, [])
+  assert.ok(restored.usage.workers.every((w) => w.turns === 0 && w.tokens === undefined))
+})
