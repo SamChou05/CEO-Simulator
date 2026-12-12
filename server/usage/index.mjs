@@ -1,6 +1,7 @@
 import { charge, ledger, limitsOf, runCharge, turnSlots, usageWaits, workerKey } from './budget.mjs'
 import { missionSnapshot } from './missions.mjs'
 import { recordTokens, tokenSummary } from './telemetry.mjs'
+import { ambiguousTurn, attemptEnded, attemptTokens, bindAttempt } from './attempt.mjs'
 
 export { canStartTurn, tagUsageMessage, usageAction, usageGate } from './budget.mjs'
 export { hasUsageLimits } from './missions.mjs'
@@ -27,6 +28,7 @@ export function usageStarted(p, w, { fresh = false, demoTask, now = Date.now() }
     worker.startedAt = now
     worker.observedAt = now
     worker.meter.fresh = fresh && worker.turns === 1
+    bindAttempt(worker, w)
     delete worker.lastTurn
   }
   return true
@@ -40,8 +42,9 @@ export function usageEvent(p, w, packet, now = Date.now()) {
   const q = packet.params
   if (!worker || !q?.turnId || q.threadId !== w.codex) return false
   const turn = w.run && worker.key === w.run.key ? w.run.turn : worker.lastTurn
-  if (q.turnId !== turn) return false
-  if (!recordTokens(worker.meter, packet)) return false
+  if (q.turnId !== turn || ambiguousTurn(worker, w, turn)) return false
+  const updated = attemptTokens(p, w, worker, packet)
+  if (!recordTokens(worker.meter, packet) && !updated) return false
   if (worker.startedAt != null) worker.observedAt = now
   return true
 }
@@ -51,6 +54,7 @@ export function usageEvent(p, w, packet, now = Date.now()) {
 export function usageEnded(p, w, now = Date.now()) {
   const worker = p.usage?.workers[workerKey(w)]
   if (worker?.startedAt == null || worker.key !== w.run?.key) return false
+  attemptEnded(p, w, worker, now)
   worker.elapsedMs += Math.max(0, (now ?? worker.observedAt) - worker.startedAt)
   worker.lastTurn = w.run.turn
   delete worker.startedAt

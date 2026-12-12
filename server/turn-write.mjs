@@ -1,3 +1,4 @@
+import { assignmentVersion } from './assignment-version.mjs'
 import { reserveDeferred } from './deferred-messages.mjs'
 import { runCharge, workerKey } from './usage/budget.mjs'
 import { usageStarted } from './usage/index.mjs'
@@ -27,11 +28,17 @@ export function saveDispatch(c, p, w, submission) {
       p.usage = chargeLedger(p, w)
       usageStarted(p, w, { fresh })
       reserveDeferred(attempt, deferred)
+      // After interruption the same task can be edited in place. Only a
+      // dispatch-time binding can prove which assignment Codex received.
+      const task = w.run.task && !w.run.delivery && p.tasks.find((t) => t.id === w.run.task)
+      if (task && w.codex && !attempt.planning && !attempt.deferred)
+        attempt.recovery = { thread: w.codex, task: task.id, version: assignmentVersion(task) }
     }
     c.persist(p)
   } catch (cause) {
     if (submission) {
       p.usage = previous
+      delete submission.attempt.recovery
       delete submission.attempt.deferred
       for (const m of submission.deferred) delete m.attempt
     }

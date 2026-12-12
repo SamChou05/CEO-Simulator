@@ -1,5 +1,6 @@
 import { handleCodexEvent } from './codex-events.mjs'
 import { handleCodexRequest, reviewDenied } from './codex-requests.mjs'
+import { recoverResult, reviewRecovery } from './recovery/reconcile.mjs'
 import { saveDispatch } from './turn-write.mjs'
 import { RuntimeWrites } from './runtime-writes.mjs'
 import { questionSource, sameQuestionSource } from './message-source.mjs'
@@ -171,6 +172,7 @@ export class Coordinator {
     this.client = client
     this.checks = new TaskChecks(this, { terminalBusy })
     this.readers = createReaders(client)
+    this.readers.set('reviewRecovery', (p, a) => reviewRecovery(this, p, a))
     this.readers.set('readRecovery', (p, a) => inspectRecovery(this, p, a))
     this.readers.set('history', (p) => this.store.history(p))
     this.readers.set('listThreads', (p) => this.listThreads(p))
@@ -1959,6 +1961,7 @@ export class Coordinator {
     )
     const reader = this.readers.get(a.type)
     if (reader) return reader(p, a)
+    if (a.type === 'recoverResult') return recoverResult(this, p, a)
     if (a.type === 'retryStorage') {
       const hold = this.runtimeWrites.hold(p)
       if (!hold) return
@@ -1990,6 +1993,7 @@ export class Coordinator {
     }
     if (!sync && p.calls[op]) {
       check(!p.calls[op].updateRequest, 'This request key already belongs to a team update.')
+      check(!p.calls[op].recoveryRequest, 'This request key already belongs to a recovered result.')
       check(!p.calls[op].scheduleRequest, 'This request key already belongs to a scheduled review.')
       check(!p.calls[op].usageRequest, 'This request key already belongs to a budget action.')
       if (!p.calls[op].steer) return p.calls[op].result

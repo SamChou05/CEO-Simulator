@@ -51,6 +51,14 @@ export type Revision = {
 export type GitHubRef = { repo: string; kind: 'issue' | 'pr'; number: number }
 export type DecisionRef = { id: string; revision: number }
 export type Attempt = {
+  recoveredAt?: number
+  recoveredItem?: string
+  meter?: {
+    tokens?: number
+    partial?: boolean
+    elapsedMs?: number
+    timePartial?: boolean
+  }
   brief?: { revision: number; decisions: DecisionRef[] }
   goal?: WorkerGoal
   deferred?: string[]
@@ -127,6 +135,7 @@ export type Task = {
   review?: boolean
 }
 export type Issue = {
+  recoveredReview?: string
   cancelledPrerequisites?: string[]
   requestActor?: { project: string; name: string; role: string; checkout: string }
   turn?: string

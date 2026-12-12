@@ -1,0 +1,71 @@
+.panel-issue .modal:has(.permission-details[data-long='true']) {
+  width: min(720px, 94vw);
+}
+.rd .permission-agent {
+  row-gap: 4px;
+}
+.rd .permission-agent .rd-identity {
+  min-width: 0;
+}
+.rd .permission-agent .rd-identity span {
+  white-space: normal;
+}
+.rd .permission-agent .rd-muted {
+  flex: 1 1 88px;
+  min-width: 0;
+}
+.rd .permission-origin {
+  gap: 4px;
+  padding: 9px 12px;
+  line-height: 1.4;
+}
+.rd .permission-origin code {
+  white-space: pre-wrap;
+  background: none;
+  padding: 0;
+}
+.rd .permission-details {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.rd .permission-details .rd-link {
+  min-height: 28px;
+}
+.rd .permission-details pre {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--rd-line);
+  border-radius: 8px;
+  background: var(--rd-soft);
+  color: var(--rd-ink);
+  font:
+    12px/1.55 ui-monospace,
+    SFMono-Regular,
+    monospace;
+  tab-size: 2;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  direction: ltr;
+}
+.rd .permission-details pre[data-scroll='true'] {
+  max-height: clamp(108px, 90dvh - 452px, 42dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.rd .permission-details pre:focus-visible,
+.rd .permission-origin:focus-visible {
+  outline: 2px solid var(--rd-accent);
+  outline-offset: 2px;
+}
+
+@media (max-height: 625px) {
+  .rd .rd-issue:has(.permission-origin) {
+    gap: 7px;
+    padding-block: 10px;
+  }
+  .rd-modal:has(.permission-origin) .rd-head {
+    padding-block: 12px;
+  }
+}

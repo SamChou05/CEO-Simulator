@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { ArrowRight, Check, ChevronRight, Inbox, Lightbulb, Send, ShieldQuestion } from 'lucide-react'
 import { DecisionRequirements } from '../decision-gates'
 import { OpenWorker, Checkout } from './AgentRows'
-import { RecoveryOption } from './RecoveryOption'
+import { RecoveredReview, RecoveryOption } from './RecoveryOption'
 import { DependencyReview } from './DependencyReview'
 import { HeldQuestions, holdsQuestion, liveStop, StopOutcome, StopReview } from './StopReview'
 import { AttemptHistory } from '../TaskEvidence'
@@ -15,6 +15,7 @@ import { date } from './format'
 import { done, TaskRow, resumeTarget } from './TaskRows'
 import { Proposal } from './Proposal'
 import { ReviewReceipt } from './ReviewReceipt'
+import { PermissionActions, PermissionDetails, PermissionOrigin } from './Permission'
 import { inboxAnswerScope, useInboxAnswerDraft } from './useInboxAnswerDraft'
 
 export function IssueDetail({ i }: { i: Issue }) {
@@ -35,6 +36,7 @@ export function IssueDetail({ i }: { i: Issue }) {
       i.turn,
       'request' in i ? i.request : null,
       i.reviewChanges,
+      i.kind === 'input' ? i.questions : undefined,
     ])
   return <IssueBody key={key} i={i} scope={scope} />
 }
@@ -99,22 +101,21 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
       />
       <div className="rd-body rd-issue">
         <div className="rd-inline rd-space">
-          <OpenWorker id={i.worker} />
+          {permission ? (
+            <div className="rd-inline rd-wrap rd-fill permission-agent">
+              <OpenWorker id={i.worker} />
+              {agent?.role && <span className="rd-muted">{agent.role}</span>}
+            </div>
+          ) : (
+            <OpenWorker id={i.worker} />
+          )}
           {!i.closed && (
             <span className="rd-pill" data-status="blocked">
               {stopping ? 'Stopping' : 'Needs you'}
             </span>
           )}
         </div>
-        {permission && (
-          <div className="rd-box rd-stack rd-tight">
-            <strong>
-              {p.name}
-              {p.demo ? ' · Demo' : ''}
-            </strong>
-            {!p.demo && <code className="rd-copy">{agent?.cwd || p.cwd}</code>}
-          </div>
-        )}
+        {permission && <PermissionOrigin issue={i} worker={agent} />}
         <h3 className="rd-title">{i.title}</h3>
         {receipt ? (
           <ReviewReceipt issue={i} />
@@ -148,7 +149,7 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
               <p className="rd-copy">{i.reason}</p>
             </details>
           ) : permission ? (
-            <code className="rd-copy">{i.reason}</code>
+            <PermissionDetails text={i.reason} />
           ) : (
             <p className="rd-copy">{i.reason}</p>
           ))}
@@ -209,6 +210,7 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
           !receipt && (
             <div className="rd-box rd-success">
               <Block label="Response" text={i.closed} />
+              {i.kind === 'interrupted' && i.recoveredReview && <RecoveredReview issue={i} />}
             </div>
           )
         ) : i.kind === 'stop' ? (
@@ -304,7 +306,7 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
                     <textarea
                       required
                       rows={2}
-                      value={answers[q.id] || ''}
+                      value={Object.hasOwn(answers, q.id) ? answers[q.id] : ''}
                       onChange={(e) => setAnswers({ ...answers, [q.id]: e.target.value })}
                     />
                   </label>
@@ -355,6 +357,8 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
               Send and resume
             </button>
           </form>
+        ) : permission ? (
+          <PermissionActions issue={i} resolve={resolve} />
         ) : (
           <div className="rd-inline rd-wrap">
             {i.stop && !checkingOrActive && (
@@ -368,16 +372,16 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
             <button
               className="rd-btn rd-fill"
               disabled={busy || checkingOrActive}
-              onClick={() => resolve(permission ? 'Decline' : overlap ? 'Proceed' : 'Dismiss')}
+              onClick={() => resolve(overlap ? 'Proceed' : 'Dismiss')}
             >
-              {permission ? 'Decline' : overlap ? 'Proceed anyway' : 'Dismiss'}
+              {overlap ? 'Proceed anyway' : 'Dismiss'}
             </button>
             <button
               className="rd-primary rd-fill"
               disabled={busy || checkingOrActive}
-              onClick={() => resolve(permission ? 'Allow once' : overlap ? 'Wait' : 'Resume')}
+              onClick={() => resolve(overlap ? 'Wait' : 'Resume')}
             >
-              {permission ? 'Allow once' : overlap ? 'Wait for task' : 'Resume'}
+              {overlap ? 'Wait for task' : 'Resume'}
             </button>
           </div>
         )}
