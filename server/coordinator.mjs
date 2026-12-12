@@ -59,6 +59,7 @@ import { deliveryBatch, includesDelivery, nextDelivery, resumeTask, sent } from 
 import { checkDeferred, deferredFor, dismissDeferred } from './deferred-messages.mjs'
 import { peerGuardIssues, prunePeerGuards } from './peer-guard.mjs'
 import { checkManualTarget, checkToolTarget, rememberDelegates } from './delegation-target.mjs'
+import { missionVersion } from './missions/authority.mjs'
 import { launchMission, declineProposal } from './missions/index.mjs'
 import { isScheduleAction, scheduleAction } from './missions/schedules.mjs'
 import { presentScheduleVersions, reviewMissionSchedule } from './missions/schedule-review.mjs'
@@ -458,6 +459,13 @@ export class Coordinator {
     }
     const w = this.pick(p, a.worker)
     if (a.parent) checkManualTarget(p, w, a)
+    if (a.github && a.expectedGitHubOwner !== undefined)
+      check(
+        w.id === a.worker &&
+          !p.workers.some((other) => other !== w && other.id === w.id) &&
+          a.expectedGitHubOwner === missionVersion(p, w, this.modelCatalog()),
+        'The GitHub task recipient changed. Review the agent and checkout before assigning.',
+      )
     const t = newTask(p, w, a)
     writeAssignment(this, p, a, t)
     this.pump(p)

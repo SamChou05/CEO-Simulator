@@ -1,0 +1,29 @@
+.rd .rd-command-host > .rd-inline:has(.rd-task-files) {
+  container-type: inline-size;
+  gap: 4px;
+}
+.rd .rd-task-files {
+  flex: none;
+  color: var(--rd-accent);
+}
+@container (max-width: 425px) {
+  .rd .rd-task-files,
+  .rd .rd-task-files ~ .rd-btn {
+    padding-inline: 6px;
+  }
+  .rd .rd-task-files ~ .rd-fill {
+    font-size: 11px;
+    line-height: 1.15;
+    white-space: normal;
+  }
+}
+@container (min-width: 332px) and (max-width: 398px) {
+  .rd .rd-task-files:has(~ .rd-btn) svg {
+    display: none;
+  }
+}
+@container (width < 332px) {
+  .rd .rd-task-files:has(~ .rd-btn) span {
+    display: none;
+  }
+}

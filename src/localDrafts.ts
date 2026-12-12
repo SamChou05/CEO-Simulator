@@ -160,6 +160,12 @@ export function useChatDraft(project: string, worker: string, run?: Run, demo = 
     temporary: temporary.has(storage),
     intentKey: saved?.key,
     setText: edit,
+    // A file-backed assignment is a copy. Recheck storage at click time without
+    // consuming the message, changing its queue position or marking it as sent.
+    copyForTask() {
+      if (!saved?.key || saved.submitted || changed || read(storage) !== raw) return
+      return { goal: text, key: saved.key }
+    },
     // A local command may open a panel. Never consume an unconfirmed
     // submission or replace another tab's newer text.
     localCommand(open: () => boolean) {

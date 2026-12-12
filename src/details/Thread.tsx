@@ -15,12 +15,14 @@ import {
   Clock3,
   Crown,
   Ellipsis,
+  FilePlus2,
   FileText,
   GitFork,
   ListEnd,
   ListPlus,
   ListStart,
   LoaderCircle,
+  LocateFixed,
   MessageSquare,
   Network,
   Pause,
@@ -50,6 +52,8 @@ import { usePanel } from './context'
 import { Rich, Head } from './Panel'
 import { WorkerGoal, type OpenGoal } from './WorkerGoal'
 import { useThreadCommands } from './ThreadCommands'
+import { threadTarget } from '../files/threadTask'
+import './ThreadFiles.css'
 import { date, time, kinds } from './format'
 import { active, done, TaskRow, Delegation } from './TaskRows'
 import { Queue } from './Queue'
@@ -322,6 +326,12 @@ export function Thread({ w }: { w: Worker }) {
     if (queueHint) return 'Queue an assignment for ' + w.name + '…'
     return 'Give ' + w.name + ' an assignment…'
   }
+  function prepareFileTask() {
+    if (busy || foreground === false || commands.active) return
+    const copy = draft.copyForTask()
+    const target = threadTarget(p, w.id)
+    if (copy && target) open({ kind: 'files', worker: w.id, threadTask: { ...copy, target } })
+  }
   const send = () => {
     if (commands.active) return commands.select()
     if (busy || !text.trim() || unavailable) return
@@ -393,9 +403,13 @@ export function Thread({ w }: { w: Worker }) {
               <Ellipsis size={19} />
             </button>
             {menu && (
-              <div className="rd-popup">
+              <div className="rd-popup" style={{ maxHeight: 'calc(100dvh - 110px)', overflowY: 'auto' }}>
                 {!w.archived && (
                   <>
+                    <button onClick={() => open({ kind: 'desk', id: w.id })}>
+                      <LocateFixed size={15} />
+                      Show in Office
+                    </button>
                     <button onClick={() => open({ kind: 'worker', id: w.id })}>
                       <Pencil size={15} />
                       Edit agent
@@ -984,6 +998,20 @@ export function Thread({ w }: { w: Worker }) {
               <button type="button" className="rd-icon" onClick={compose} title="Send to a teammate">
                 <Network size={17} />
               </button>
+              {text.trim() && !commands.active && !retry && !changed && (p.demo || p.cwd) && (
+                <button
+                  key={'files:' + draft.intentKey}
+                  type="button"
+                  className="rd-btn rd-mini rd-task-files"
+                  title="Copy these instructions into a separate editable task with file excerpts. Your chat draft stays here."
+                  aria-label="Task with files"
+                  disabled={busy}
+                  onClick={prepareFileTask}
+                >
+                  <FilePlus2 size={15} />
+                  <span>Task with files</span>
+                </button>
+              )}
               {!text && (
                 <button
                   type="button"

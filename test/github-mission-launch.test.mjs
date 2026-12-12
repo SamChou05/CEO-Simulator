@@ -254,3 +254,30 @@ test('an explicitly detached draft preserves the ordinary mission shape and retr
   assert.equal(Object.hasOwn(missions[0], 'source'), false)
   assert.ok(tasks.every((task) => task.github === null && task.evidence === undefined))
 })
+
+test('both reviews bind pending stage revisions and unavailable stages after the source completes', async (t) => {
+  const { project, snapshot, launch, act } = fixture(t)
+  const first = plan(snapshot())
+  await launch(first)
+  const [linked, next] = project.tasks
+  linked.status = 'completed'
+  const task = (expectedGitHub) => act('task', { github, worker: 'bea', title: 'Separate', expectedGitHub })
+  const scope = () => assignmentState(snapshot(), github).scope
+  const prior = scope()
+  const mission = plan(snapshot())
+  await assert.rejects(task(), /Linked GitHub tasks changed/)
+  next.title = 'Updated private assignment'
+  assert.doesNotMatch(scope(), /private assignment/)
+  await assert.rejects(task(prior), /Linked GitHub tasks changed/)
+  await assert.rejects(launch(mission), /Linked work changed/)
+  assert.equal(await launch(first), first.missionId)
+  const active = scope()
+  project.tasks.pop()
+  await assert.rejects(task(active), /Linked GitHub tasks changed/)
+  await assert.rejects(task(), /Linked GitHub tasks changed/)
+  assert.equal(project.tasks.length, 1)
+  await task(scope())
+  assert.equal(project.tasks.length, 2)
+  const fresh = plan(snapshot())
+  assert.equal(await launch(fresh), fresh.missionId)
+})

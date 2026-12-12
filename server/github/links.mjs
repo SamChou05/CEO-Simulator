@@ -67,5 +67,94 @@ export function assignmentState(p, ref, versionOf = (task) => task.assignmentVer
       return revision ? [task.id, task.worker, revision] : [task.id, task.worker]
     })
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-  return { tasks, unfinished, scope: JSON.stringify([p.id, repo, ref.kind, ref.number, assignments]) }
+  const { activeMissions, staleMissions, stages, runs } = linkedMissions(p, ref, tasks, versionOf)
+  // Preserve the existing task token for items with no outstanding missions.
+  const key = [p.id, repo, ref.kind, ref.number, assignments]
+  const directScope = JSON.stringify(key)
+  const scope = runs.length ? JSON.stringify([...key, runs]) : directScope
+  return { tasks, unfinished, activeMissions, staleMissions, stages, scope, directScope, runs }
+}
+
+/** @typedef {{ id: string, goal: string, unfinished: number, unavailable: number }} MissionSummary */
+/** @typedef {import('../../src/types').Task & {mission?: string, step?: string}} StageTask */
+/** @typedef {import('../../src/missions/plan').Mission} Run */
+/** @typedef {[taskId: string, worker: string | null, version?: string] | [missingStage: string]} PendingTask */
+
+/** @param {[string, ...unknown[]]} left @param {[string, ...unknown[]]} right */
+const byId = (left, right) => (left[0] < right[0] ? -1 : left[0] > right[0] ? 1 : 0)
+
+/**
+ * Related runs can outlive their linked stage. Include each pending assignment
+ * in both review paths without marking unrelated stages as GitHub tasks.
+ * @param {{tasks: readonly StageTask[], missions?: readonly Run[]}} project
+ * @param {import('../../src/types').GitHubRef} github
+ * @param {readonly StageTask[]} linked
+ * @param {(task: StageTask) => string | undefined} versionOf
+ */
+function linkedMissions(project, github, linked, versionOf) {
+  /** @type {MissionSummary[]} */
+  const activeMissions = []
+  /** @type {MissionSummary[]} */
+  const staleMissions = []
+  /** @type {[string, PendingTask[]][]} */
+  const runs = []
+  /** @type {Map<string, StageTask>} */
+  const stages = new Map()
+
+  if (!project.missions?.length) return { activeMissions, staleMissions, stages, runs }
+  const linkedIds = new Set(linked.map((t) => t.id))
+  const tasks = new Map(project.tasks.map((t) => [t.id, t]))
+  for (const mission of project.missions) {
+    const { id, goal, source: saved } = mission
+    const steps = Array.isArray(mission.steps) ? mission.steps : []
+    // An explicit run link survives completion or removal of its source task.
+    // For older runs only, follow recorded stage assignments, including finished ones.
+    if (saved !== undefined) {
+      const ref = saved?.github
+      if (
+        typeof ref?.repo !== 'string' ||
+        ref.repo.toLowerCase() !== github.repo.toLowerCase() ||
+        ref.kind !== github.kind ||
+        ref.number !== github.number
+      )
+        continue
+    } else if (!linkedIds.size || !steps.some((s) => linkedIds.has(s?.task))) continue
+
+    let matches = saved !== undefined
+    let unavailable = 0
+    /** @type {PendingTask[]} */
+    const pending = []
+    // A partial snapshot may have lost the entire source stage, including its task ID.
+    if (saved && !steps.some((s) => s?.id === saved.stepId)) {
+      unavailable++
+      pending.push([saved.stepId])
+    }
+    for (const step of steps) {
+      const task = tasks.get(step?.task)
+      if (
+        !task ||
+        (task.mission != null && task.mission !== id) ||
+        (task.step != null && task.step !== step.id)
+      ) {
+        unavailable++
+        pending.push([step?.task ?? '', null])
+        continue
+      }
+      if (linkedIds.has(task.id)) matches = true
+      if (task.status !== 'completed' && task.status !== 'cancelled') {
+        const version = versionOf(task)
+        pending.push(version ? [task.id, task.worker, version] : [task.id, task.worker])
+      }
+    }
+    if (!matches || !pending.length) continue
+    for (const [key, worker] of pending) {
+      const stage = worker && tasks.get(key)
+      if (stage && !linkedIds.has(key)) stages.set(key, stage)
+    }
+    const summary = { id, goal, unfinished: pending.length - unavailable, unavailable }
+    if (summary.unfinished) activeMissions.push(summary)
+    else staleMissions.push(summary)
+    runs.push([id, pending.sort(byId)])
+  }
+  return { activeMissions, staleMissions, stages, runs: runs.sort(byId) }
 }

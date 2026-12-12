@@ -15,6 +15,7 @@ import { checkoutChanged, validCheckoutId } from '../../server/files/scope.mjs'
 import Navigator, { type FileEntry } from './Navigator'
 import RepositorySearch, { type SearchHit, type SearchOptions } from './RepositorySearch'
 import Source from './Source'
+import { threadTarget } from './threadTask'
 import { FileIntroduction, PinFile, QuickFiles } from './QuickFiles'
 import { relativeFile, useFileShortcuts } from './shortcuts'
 import { ExcerptBar, ExcerptReview } from './ExcerptReview'
@@ -114,6 +115,24 @@ export default function Files(props: DetailProps) {
   // A direct file request belongs only to the initially requested checkout.
   const [initial, setInitial] = useState(panel.file)
   useEffect(() => setInitial(undefined), [])
+  // Never fall back to a different agent. Once the thread is lost, even a
+  // later snapshot with the same path must not reopen this copy automatically.
+  const mismatch = !!panel.threadTask && panel.threadTask.target !== threadTarget(p, panel.worker)
+  const [lost, setLost] = useState(false)
+  useLayoutEffect(() => {
+    if (mismatch) setLost(true)
+  }, [mismatch])
+  if (mismatch || (panel.threadTask && lost))
+    return (
+      <section className="files-view">
+        <div className="files-notice" role="alert">
+          This thread’s checkout changed or the agent is unavailable. Reopen Files from the thread.
+          <button className="btn" aria-label="Close project files" onClick={props.close}>
+            Back to thread
+          </button>
+        </div>
+      </section>
+    )
   return <ProjectFiles key={JSON.stringify([p.id, panel.worker, panel.file])} {...props} initial={initial} />
 }
 
@@ -165,12 +184,14 @@ function Checkout({
   const view = useRef<HTMLElement>(null)
   const searchField = useRef<HTMLInputElement>(null)
   const [showFile, setShowFile] = useState(false)
+  const thread = panel.threadTask
   const selected = p.workers.find((w) => w.id === worker)
   const agents = p.workers.filter((w) => !w.archived && (w.cwd || p.cwd) === (selected?.cwd || p.cwd))
   // For a shared checkout without an explicit owner, the task form chooses a
   // shared agent. Keep the draft key stable when it creates the first one.
-  const assignee = agents.find((w) => w.id === (worker || panel.worker)) || (worker ? agents[0] : undefined)
-  const archived = !!worker && (!selected || !assignee)
+  const assignee =
+    agents.find((w) => w.id === (worker || panel.worker)) || (worker && !thread ? agents[0] : undefined)
+  const archived = thread ? !assignee : !!worker && (!selected || !assignee)
   function clearPreview() {
     setSelection(undefined)
     setHit(undefined)
@@ -188,12 +209,18 @@ function Checkout({
   const result = useRead<Listing>(act, 'listFiles', worker, revision, unavailable ? undefined : '')
   // A late failure from an earlier request cannot expire a refreshed list.
   const [expired, setExpired] = useState(-1)
-  const stale = expired === revision || (!!result?.value && !validCheckoutId(result.value.checkoutId))
+  // Refresh may replace a normal Files selection. A chat assignment must
+  // stay with its first verified checkout, even at an identical path.
+  const [origin, setOrigin] = useState<string>()
+  const replaced = !!(origin && result?.value && origin !== result.value.checkoutId)
+  const stale =
+    replaced || expired === revision || (!!result?.value && !validCheckoutId(result.value.checkoutId))
   const list = stale ? undefined : result?.value
   const readHere = checkedRead(act, list?.checkoutId, () => setExpired((n) => Math.max(n, revision)))
   const previousCheckout = useRef<string>(undefined)
   useLayoutEffect(() => {
     if (!list) return
+    if (thread && !origin) setOrigin(list.checkoutId)
     // A refresh can discover a different checkout at the identical path.
     if (previousCheckout.current && previousCheckout.current !== list.checkoutId) {
       clearPreview()
@@ -205,7 +232,7 @@ function Checkout({
       request.current = undefined
       setShowFile(true)
     }
-  }, [list, revision])
+  }, [list, revision, thread, origin])
   const query = filter.trim()
   const remote = !searching && !reviewing && list?.truncated && query ? query : undefined
   const matches = useRead<Listing>(readHere, 'listFiles', worker, revision, remote, 160)
@@ -252,8 +279,9 @@ function Checkout({
     shortcuts.recent.change(preview.path, true)
   }, [shortcuts, selection, preview, foreground, showFile, reviewing])
   function draft(items: CapturedExcerpt[]) {
-    if (!list) return
+    if (!list || (thread && (foreground === false || assignee?.id !== panel.worker))) return
     const { paths, context } = combine(items)
+    const file = paths.join(', ')
     const fileEvidence: FileEvidence = {
       project: p.id,
       checkoutId: list.checkoutId,
@@ -264,7 +292,10 @@ function Checkout({
     open({
       kind: 'task',
       worker: assignee?.id,
-      file: paths.join(', '),
+      file,
+      ...(thread && {
+        reviewDraft: { title: thread.goal, key: thread.key, context: '', files: file, expected: '' },
+      }),
       evidenceKind: 'files',
       contextDraft: context,
       fileEvidence,
@@ -275,10 +306,13 @@ function Checkout({
   const checkedPath = pending?.excerpt.source.path
   const changed = pending && failed === pending
   const checking = !!pending && !changed
-  const capture = useEffectEvent(async ({ excerpt }: Selection, active: () => boolean) => {
+  const capture = useEffectEvent(async ({ excerpt, add }: Selection, active: () => boolean) => {
     // Leave the checked read until last, even if computing the digest stalls.
     const range = await captureRange(excerpt)
     if (!active()) return
+    // Review verifies every file before revealing the preview. Avoid reading
+    // the same file twice in succession for the direct Review excerpt path.
+    if (thread && !add) return { ...excerpt, range }
     const current = await readHere('readFile', { worker, path: excerpt.source.path })
     if (unchanged(excerpt.source, current)) return { ...excerpt, range }
   })
@@ -288,7 +322,10 @@ function Checkout({
     setPending(undefined)
     if (archived) return
     if (choice.add) setExcerpts((items) => [...items, item])
-    else draft([item])
+    else if (thread) {
+      setExcerpts([item])
+      setReviewing(true)
+    } else draft([item])
   })
   useEffect(() => {
     setFailed(undefined)
@@ -361,9 +398,10 @@ function Checkout({
         </div>
         <select
           aria-label="Checkout"
+          disabled={!!thread}
           title={unavailable ? undefined : selected?.cwd || p.cwd}
           value={worker}
-          onChange={(e) => choose(e.target.value)}
+          onChange={thread ? undefined : (e) => choose(e.target.value)}
         >
           <option value="">{p.demo ? 'Example checkout' : 'Shared checkout'}</option>
           {unavailable && <option value={worker}>Unavailable checkout</option>}
@@ -381,7 +419,7 @@ function Checkout({
           title="Refresh files"
           aria-label="Refresh files"
           onClick={refresh}
-          disabled={busy || unavailable}
+          disabled={busy || unavailable || replaced}
         >
           <RefreshCw size={16} className={busy ? 'files-busy' : ''} />
         </button>
@@ -389,6 +427,15 @@ function Checkout({
           <X size={18} />
         </button>
       </div>
+      {thread && assignee && (
+        <div className="files-thread-task">
+          <strong title={assignee.name + ' · ' + assignee.id}>
+            Separate task for {assignee.name}
+            {branch && <span className="files-thread-branch"> · {branch}</span>}
+          </strong>
+          <span>Your draft stays in chat. This won’t steer the agent.</span>
+        </div>
+      )}
       {list && (shortcuts.pins.temporary || shortcuts.recent.temporary) && (
         <div className="files-warning" role="status">
           Browser storage unavailable. File shortcuts may be lost on reload.
@@ -406,13 +453,14 @@ function Checkout({
         <ExcerptBar
           excerpts={excerpts}
           reviewing={reviewing}
-          canSwitch={p.workers.some((w) => w.cwd)}
+          canSwitch={!thread && p.workers.some((w) => w.cwd)}
           busy={checking}
           toggle={() => setReviewing(!reviewing)}
         />
       )}
       {list && reviewing && (
         <ExcerptReview
+          goal={thread?.goal}
           act={readHere}
           worker={worker}
           excerpts={excerpts}
@@ -429,6 +477,12 @@ function Checkout({
       )}
       {unavailable ? (
         <Notice message="This checkout is unavailable. Choose an agent in this project or select the shared checkout." />
+      ) : replaced ? (
+        <Notice
+          message="This thread’s checkout changed. Reopen Files from the thread."
+          retry={close}
+          retryLabel="Back to thread"
+        />
       ) : stale ? (
         <Notice message={checkoutChanged} retry={refresh} retryLabel="Refresh file list" />
       ) : !list ? (
@@ -532,6 +586,7 @@ function Checkout({
               ) : (
                 <Source
                   source={preview}
+                  reviewFirst={!!thread}
                   foreground={foreground !== false && !reviewing}
                   excerpts={excerpts}
                   hit={hit}

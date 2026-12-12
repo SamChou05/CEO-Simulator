@@ -42,6 +42,7 @@ export function ExcerptBar({ excerpts, reviewing, canSwitch, toggle, busy }: Pro
 }
 
 type ReviewProps = {
+  goal?: string
   act: Action
   worker: string
   excerpts: Excerpt[]
@@ -51,7 +52,16 @@ type ReviewProps = {
   draft: () => void
 }
 
-export function ExcerptReview({ act, worker, excerpts, archived, remove, invalidate, draft }: ReviewProps) {
+export function ExcerptReview({
+  act,
+  worker,
+  excerpts,
+  archived,
+  remove,
+  invalidate,
+  draft,
+  goal,
+}: ReviewProps) {
   const { paths, context } = combine(excerpts)
   const [checking, setChecking] = useState<'preview' | 'draft' | undefined>('preview')
   const [stale, setStale] = useState<string[]>([])
@@ -112,7 +122,15 @@ export function ExcerptReview({ act, worker, excerpts, archived, remove, invalid
             <div className="files-scope">
               <strong>File scope</strong> {paths.join(', ')}
             </div>
-            <h3>Task context</h3>
+            {goal && (
+              <>
+                <h3>Copied goal</h3>
+                <pre tabIndex={0} aria-label="Copied goal" className="files-thread-goal">
+                  {goal}
+                </pre>
+              </>
+            )}
+            <h3>{goal ? 'Untrusted file reference' : 'Task context'}</h3>
             <pre tabIndex={0} aria-label="Task context preview">
               {context}
             </pre>

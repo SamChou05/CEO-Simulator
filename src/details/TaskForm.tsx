@@ -8,6 +8,7 @@ import { delegationContext, LeadPolicy, leadPolicy, useCopiedDirection } from '.
 import { DecisionChooser } from '../decision-gates'
 import { TaskTemplates } from '../TaskTemplates'
 import { useGitHubAssignment } from '../github/Assignment'
+import { linkedOwnerVersion } from '../github/taskLinks'
 import { useFileReview } from '../FileReview'
 import { useIntentKey } from '../useIntentKey'
 import type { useTaskDraft } from '../useTaskDraft'
@@ -123,7 +124,12 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
   const [expectedRecipient, setExpectedRecipient] = useState(() =>
     delegating ? recipientKey(p, assigned) : undefined,
   )
-  const changedRecipient = delegating && assigned && expectedRecipient !== recipientKey(p, assigned)
+  const linkedDraft = !t && !!github && form.linked
+  const [githubOwner, setGitHubOwner] = useState(() => linkedOwnerVersion(assigned))
+  const changedRecipient =
+    assigned &&
+    ((delegating && expectedRecipient !== recipientKey(p, assigned)) ||
+      (linkedDraft && githubOwner !== linkedOwnerVersion(assigned)))
   const duplicateNames = delegating && new Set(people.map((w) => w.name.toLowerCase())).size < people.length
   const policy = leadPolicy(p, assigned, form, t, delegating || !!t?.parent)
   const copied = useCopiedDirection(form, !p.demo && !t && !delegating && !!panel.task, assigned)
@@ -175,10 +181,9 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
       target.focus({ preventScroll: true })
   }, [busy, foreground])
   function chooseWorker(id: string) {
-    if (delegating) {
-      const next = people.find((w) => w.id === id)
-      setExpectedRecipient(recipientKey(p, next))
-    }
+    const next = people.find((w) => w.id === id)
+    if (delegating) setExpectedRecipient(recipientKey(p, next))
+    if (!t && github) setGitHubOwner(linkedOwnerVersion(next))
     setWorker(id)
   }
   function save(fields: FormData) {
@@ -204,6 +209,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
       ...(!p.demo && { requireCheck: form.requireCheck, expectedCheckGeneration: t && form.checkGeneration }),
       ...(github ? { github: form.linked ? github : null } : {}),
       ...githubAssignment.fields,
+      ...(linkedDraft && githubOwner !== undefined && { expectedGitHubOwner: githubOwner }),
       ...policy.fields,
       review: form.planOnly || fields.has('review'),
       ...(!t && form.planOnly && { planOnly: true }),
@@ -347,7 +353,9 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                 </span>
                 {changedRecipient && (
                   <span className="rd-muted" role="alert">
-                    The agent’s name, role or checkout changed. Choose an agent again to confirm.
+                    {linkedDraft
+                      ? 'Agent settings or checkout changed. Review the agent and choose again to confirm.'
+                      : 'The agent’s name, role or checkout changed. Choose an agent again to confirm.'}
                   </span>
                 )}
                 {checkout && (

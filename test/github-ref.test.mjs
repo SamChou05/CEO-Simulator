@@ -101,7 +101,7 @@ function fixture(t, seed = []) {
   const tasks = () => snapshot().tasks
   const task = (key) => tasks().find((row) => row.id === key)
   const state = (ref = link) => assignmentState(snapshot(), ref)
-  return { act, restore, tasks, task, state }
+  return { act, restore, tasks, task, state, snapshot }
 }
 
 test('Coordinator persists a task link across context edits and only allows removing it', async (t) => {
@@ -197,4 +197,26 @@ test('legacy reassignment and cancellation invalidate confirmation but deliberat
     state().unfinished.map((row) => row.id),
     [replacement],
   )
+})
+
+test('linked recipient pins reject another worker or stale profile while allowing exact replay and unlink', async (t) => {
+  const { act, snapshot, state, tasks } = fixture(t)
+  const version = () => snapshot().workers.find((w) => w.id === 'ari').missionVersion
+  const reviewed = { github: link, expectedGitHub: state().scope, expectedGitHubOwner: version() }
+  const changedOwner = /GitHub task recipient changed/
+  assert.ok(reviewed.expectedGitHubOwner)
+  await assert.rejects(act('task', { ...reviewed, worker: 'bea' }), changedOwner)
+  await act('editWorker', { id: 'ari', name: 'Drew', role: 'Design' })
+  await assert.rejects(act('task', reviewed), changedOwner)
+  assert.deepEqual(tasks(), [])
+  const current = { ...reviewed, expectedGitHubOwner: version(), key: id() }
+  const saved = await act('task', current)
+  await act('editWorker', { id: 'ari', name: 'Drew', role: 'Review' })
+  assert.equal(await act('task', current), saved)
+  await act('task', { ...reviewed, github: null })
+  assert.deepEqual(
+    tasks().map((task) => task.github),
+    [link, null],
+  )
+  assert.ok(tasks().every((task) => !Object.hasOwn(task, 'expectedGitHubOwner')))
 })

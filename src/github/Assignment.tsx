@@ -1,19 +1,22 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { TriangleAlert } from 'lucide-react'
 import { statuses } from '../model'
-import type { Project, Task } from '../types'
+import type { Project } from '../types'
 import { linkedTasks, taskOwner, type GitHubDraftPanel } from './taskLinks'
 import './assignment.css'
 
 function ChangedAssignments({
   project,
-  tasks,
+  work,
   confirm,
 }: {
   project: Project
-  tasks: Task[]
+  work: ReturnType<typeof linkedTasks>
   confirm: () => void
 }) {
+  const missions = [...work.activeMissions, ...work.staleMissions]
+  const tasks = [...work.unfinished, ...work.stages.values()]
+  const overlaps = !!(tasks.length || missions.length)
   const notice = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     notice.current?.scrollIntoView({ block: 'nearest' })
@@ -22,18 +25,27 @@ function ChangedAssignments({
     <div className="rd-box rd-callout gh-assignment" ref={notice}>
       <div role="alert">
         <strong className="rd-inline">
-          <TriangleAlert size={15} /> Linked GitHub tasks changed
+          <TriangleAlert size={15} />{' '}
+          {missions.length ? 'Review linked GitHub work' : 'Linked GitHub tasks changed'}
         </strong>
-        {tasks.length ? (
+        {overlaps ? (
           <p>Review the unfinished work before assigning a separate task.</p>
         ) : (
           <p>No unfinished tasks are linked now. Confirm to continue.</p>
         )}
       </div>
-      {!!tasks.length && (
-        <ul aria-label="Unfinished GitHub tasks">
+      {overlaps && (
+        <ul aria-label={missions.length ? 'Linked GitHub work' : 'Unfinished GitHub tasks'}>
+          {missions.map((run) => (
+            <li key={'mission:' + run.id}>
+              <strong>Mission · {run.goal}</strong>
+              <span>
+                {run.unfinished} unfinished{run.unavailable ? ' · ' + run.unavailable + ' unavailable' : ''}
+              </span>
+            </li>
+          ))}
           {tasks.map((task) => (
-            <li key={task.id}>
+            <li key={'task:' + task.id}>
               <strong>{task.title}</strong>
               <span>
                 {taskOwner(project.workers, task.worker)} · {statuses[task.status]}
@@ -43,7 +55,7 @@ function ChangedAssignments({
         </ul>
       )}
       <button type="button" className="rd-btn rd-mini" onClick={confirm}>
-        {tasks.length ? 'Confirm separate task' : 'Confirm updated list'}
+        {overlaps ? 'Confirm separate task' : 'Confirm updated list'}
       </button>
     </div>
   )
@@ -52,9 +64,12 @@ function ChangedAssignments({
 export function useGitHubAssignment(project: Project, panel: GitHubDraftPanel, linked: boolean) {
   const ref = panel.kind === 'task' && !panel.id ? panel.github : undefined
   const current = useMemo(() => ref && linkedTasks(project, ref), [project, ref])
-  const [confirmed, setConfirmed] = useState(
-    () => panel.expectedGitHub ?? (current?.unfinished.length ? undefined : current?.scope),
-  )
+  const [confirmed, setConfirmed] = useState(() => {
+    // The item preview only showed directly linked tasks. Require a review of
+    // other stages here even on a freshly opened form.
+    if (current?.activeMissions.length || current?.staleMissions.length) return undefined
+    return panel.expectedGitHub ?? (current?.unfinished.length ? undefined : current?.scope)
+  })
   // Never re-accept a superseded confirmation if the old set later returns.
   const scope = current?.scope
   useLayoutEffect(() => {
@@ -70,7 +85,7 @@ export function useGitHubAssignment(project: Project, panel: GitHubDraftPanel, l
       <ChangedAssignments
         key={current.scope}
         project={project}
-        tasks={current.unfinished}
+        work={current}
         confirm={() => setConfirmed(current.scope)}
       />
     ) : null,

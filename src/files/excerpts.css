@@ -4,6 +4,33 @@
 .files-view .files-footer {
   flex-wrap: wrap;
 }
+.files-thread-task {
+  display: flex;
+  align-items: baseline;
+  gap: 4px 12px;
+  flex-wrap: wrap;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--secondary);
+}
+.files-thread-task strong {
+  color: var(--active);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (min-width: 476px) {
+  .files-thread-branch {
+    display: none;
+  }
+}
+.files-context .files-thread-goal {
+  font-family: inherit;
+  margin-bottom: 16px;
+  max-height: 12em;
+  overflow: auto;
+}
 .files-warning span {
   overflow-wrap: anywhere;
 }
@@ -101,6 +128,7 @@
   }
   .files-picks,
   .files-context,
+  .files-thread-task,
   .files-collection {
     padding: 8px 10px;
   }

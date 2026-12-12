@@ -39,7 +39,7 @@ const manual = { missionId: 'manual', goal: 'Independent draft', steps: [templat
 
 // The application, GitHub origin checks, task scheduler, SQLite store and
 // launch guards are real. Only Git, gh, Codex and the HTTP transport are fake.
-async function fixture(t, browser, output, archived = false) {
+async function fixture(t, browser, output, archived = false, allowed = []) {
   const store = new Store(':memory:')
   t.after(() => store.close())
   const project = makeProject('Garden', '/fixture/garden', 'main')
@@ -106,7 +106,7 @@ async function fixture(t, browser, output, archived = false) {
     if (path === '/relay.svg') return route.fulfill({ status: 204 })
     if (path === '/api/state') return route.fulfill({ json: relay.snapshot() })
     const action = path === '/api/action' && request.postDataJSON()
-    if (!['githubList', 'githubDetail', 'launchMission', 'reassign'].includes(action.type)) {
+    if (!['githubList', 'githubDetail', 'launchMission', 'reassign', ...allowed].includes(action.type)) {
       errors.push(action || path)
       return route.abort()
     }
@@ -315,6 +315,123 @@ test('GitHub workflows use the verified item, a single stage and the reviewed sc
     )
   })
 
+  async function submit(tab, type) {
+    const [response] = await Promise.all([
+      tab.page.waitForResponse(
+        (r) => r.url().endsWith('/api/action') && r.request().postDataJSON().type === type,
+      ),
+      type === 'task' ? tab.click('Assign task') : tab.launch.click(),
+    ])
+    return response
+  }
+
+  await t.test(
+    'a stale PR task cannot duplicate a mission after its linked first stage finishes',
+    async (t) => {
+      const { tab, relay, p } = await fixture(t, browser, output, false, ['task'])
+      const a = await tab()
+      const b = await tab()
+      await a.quick(github)
+      await a.modal.getByText(pullRequest.title, { exact: true }).click()
+      await a.click('Draft task')
+      const goal = a.modal.locator('[name=title]')
+      await goal.fill(template.steps[1].title)
+      await a.modal.getByLabel('Assign to').selectOption('bea')
+
+      await b.quick(github)
+      await b.plan(pullRequest)
+      await b.prepare(1)
+      await b.launch.click()
+      await b.button('Open GitHub item').waitFor()
+      p.paused = false
+      relay.pump(p)
+      await flush()
+      const ari = p.workers.find((worker) => worker.id === 'ari')
+      p.paused = true
+      await relay.finish(p, ari, { id: ari.run.turn, status: 'completed' })
+      await flush()
+      const pending = () =>
+        p.tasks.filter((task) => task.worker === 'bea' && task.title === template.steps[1].title)
+      assert.equal(pending().length, 1)
+      assert.equal(pending()[0].status, 'queued')
+      const work = reviewMissionSource(relay.snapshot().projects[0], p.missions[0].source)
+      assert.equal(work.unfinished.length, 0)
+      assert.equal(work.activeMissions[0].unfinished, 1)
+
+      // Tab A missed both snapshots. The list of directly linked unfinished tasks is empty again.
+      const response = await submit(a, 'task')
+      assert.equal(pending().length, 1, 'The active PR mission already has this assignment queued')
+      assert.equal(response.ok(), false)
+      // The dismissal button can overlap the footer during the retry.
+      await a.page
+        .locator('.toast')
+        .filter({ hasText: /Linked GitHub tasks changed/ })
+        .click()
+      assert.ok(await a.button('Assign task').isEnabled())
+      await a.publish()
+      await a.page.getByRole('button', { name: 'Assign task', exact: true, disabled: true }).waitFor()
+      assert.equal(await goal.inputValue(), template.steps[1].title)
+      const workList = a.modal.getByRole('list', { name: 'Linked GitHub work' })
+      await workList.getByText(template.steps[1].title, { exact: true }).waitFor()
+      await a.click('Confirm separate task')
+      await a.button('Confirm separate task').waitFor({ state: 'hidden' })
+      await a.page.getByRole('button', { name: 'Assign task', exact: true, disabled: false }).waitFor()
+      assert.ok((await submit(a, 'task')).ok())
+      assert.equal(pending().length, 2)
+    },
+  )
+
+  await t.test('an edited linked assignment invalidates a separate mission approval', async (t) => {
+    const { tab, relay, p, rejected } = await fixture(t, browser, output, false, ['editTask'])
+    const title = 'Investigate keyboard focus'
+    await relay.action({
+      type: 'task',
+      key: id(),
+      project: p.id,
+      title,
+      worker: 'ari',
+      github: pr,
+    })
+    const a = await tab()
+    const b = await tab()
+    await a.quick(github)
+    await a.plan(pullRequest)
+    await a.prepare(1)
+    const review = a.modal.getByRole('checkbox', { name: /reviewed this work/ })
+    await review.check()
+    assert.ok(await a.launch.isEnabled())
+    const draft = await a.draft(pr)
+    assert.equal(draft.steps[0].worker, 'ari')
+
+    // The existing task now covers the exact same work for the same agent.
+    await b.quick(title)
+    await b.click('Edit')
+    await b.modal.locator('[name=title]').fill(draft.steps[0].title)
+    await b.click('Save changes')
+    await b.button('Save changes').waitFor({ state: 'hidden' })
+
+    assert.equal(p.tasks[0].title, draft.steps[0].title)
+
+    // Tab A has not received the new snapshot. The host must reject before staging.
+    const response = await submit(a, 'launchMission')
+    assert.equal(p.missions?.length ?? 0, 0, 'Reviewed scope changed before launch')
+    assert.equal(response.ok(), false)
+    assert.equal(p.tasks.length, 1)
+    assert.equal(rejected.length, 1)
+    await a.page
+      .locator('.toast')
+      .filter({ hasText: /Linked work changed/ })
+      .click()
+    assert.deepEqual(await a.draft(pr), draft)
+    await a.publish()
+    await a.modal.getByRole('list', { name: 'Linked work' }).getByText(draft.steps[0].title).waitFor()
+    await a.modal.getByRole('checkbox', { name: /reviewed this work/, checked: false }).waitFor()
+    assert.ok(await a.launch.isDisabled())
+    await review.check()
+    assert.ok((await submit(a, 'launchMission')).ok())
+    assert.equal(p.missions.length, 1)
+  })
+
   await t.test('a second tab changing linked ownership invalidates a reviewed mission launch', async (t) => {
     const { tab, relay, p, actions, rejected } = await fixture(t, browser, output)
     const existing = 'Investigate picker'
@@ -337,7 +454,7 @@ test('GitHub workflows use the verified item, a single stage and the reviewed sc
     assert.ok(await a.launch.isDisabled())
     await review.check()
     const plan = await a.draft(issue)
-    const scope = reviewMissionSource(p, plan.source).scope
+    const scope = reviewMissionSource(relay.snapshot().projects[0], plan.source).scope
     await b.quick(existing)
     await b.click('Reassign')
     await b.modal.getByLabel(/^Reassign to/).selectOption('cam')
@@ -356,7 +473,7 @@ test('GitHub workflows use the verified item, a single stage and the reviewed sc
     assert.equal(await review.isChecked(), false)
     assert.ok(await a.launch.isDisabled())
     await review.check()
-    const fresh = reviewMissionSource(p, plan.source).scope
+    const fresh = reviewMissionSource(relay.snapshot().projects[0], plan.source).scope
     assert.notEqual(scope, fresh)
     await a.launch.click()
     await a.button('Open GitHub item').waitFor()

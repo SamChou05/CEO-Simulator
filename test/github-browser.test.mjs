@@ -263,6 +263,29 @@ test('two GitHub task forms must reconfirm new, revised or reassigned work befor
   await second.getByText('GitHub · Untrusted · Edited', { exact: true }).waitFor()
   await confirm.click()
   assert.equal(snapshot().tasks.length, 1)
+
+  // The assignment set can stay unchanged while the selected recipient changes.
+  await act('editWorker', { id: 'second', name: 'Bo', role: 'Review', instructions: 'Review mobile' })
+  await assign.click()
+  await second.getByRole('button', { name: 'Assign task', disabled: false }).waitFor()
+  assert.match(rejected[1], /GitHub task recipient changed/)
+  assert.equal(snapshot().tasks.length, 1)
+  await render(second)
+  await second.getByText(/Agent settings or checkout changed/).waitFor()
+  assert.ok(await assign.isDisabled())
+  await checkbox.uncheck()
+  assert.ok(await assign.isEnabled())
+  await checkbox.check()
+  assert.ok(await assign.isDisabled())
+  assert.equal(await reference.inputValue(), revision)
+  const recipient = second.getByLabel('Assign to')
+  await recipient.selectOption('second')
+  assert.ok(await assign.isEnabled())
+  relay.projects[0].branch = 'release'
+  await render(second)
+  await second.getByText(/Agent settings or checkout changed/).waitFor()
+  assert.ok(await assign.isDisabled())
+  await recipient.selectOption('second')
   await assign.click()
   await button(second, 'Back to task').waitFor()
   const separate = snapshot().tasks[1]
@@ -292,7 +315,7 @@ test('two GitHub task forms must reconfirm new, revised or reassigned work befor
   await empty.click()
   assert.ok(await button(first, 'Assign task').isEnabled())
   assert.ok(snapshot().tasks.every((task) => task.status === 'cancelled'))
-  assert.equal(rejected.length, 1)
+  assert.equal(rejected.length, 2)
   assert.deepEqual(reads, Array(2).fill({ type: 'githubDetail', ...link }))
 })
 

@@ -3,7 +3,7 @@ import { ArrowLeft, ArrowRight, ExternalLink, GitBranch } from 'lucide-react'
 import type { GitHubProps } from './GitHub'
 import type { Task } from '../types'
 import { DraftAction, RelatedTasks } from './RelatedTasks'
-import { linkedTasks, type GitHubDraftPanel } from './taskLinks'
+import { linkedOwnerVersion, linkedTasks, type GitHubDraftPanel } from './taskLinks'
 import { draftContext, label, stateOf, type Detail, type Selection } from './model'
 import { Heading, ItemIcon, Notice, Signal, useRead } from './Shared'
 import { PersonalReview, TrackingControls } from './Tracking'
@@ -242,6 +242,7 @@ function FollowUp({
   })
   const owner = people.find((w) => w.id === (watch?.worker ?? chosen))
   const worker = owner?.id
+  const ownerVersion = linkedOwnerVersion(owner)
   function draft(contextDraft: string) {
     const next: GitHubDraftPanel = {
       kind: 'task',
@@ -268,7 +269,7 @@ function FollowUp({
       : 'legacyText' in source && source.legacyText && hasReference(source.legacyText)
         ? 'A linked task has matching evidence without a recorded base branch.'
         : undefined
-    const version = JSON.stringify([scope, worker, repeated, source.version])
+    const version = JSON.stringify([scope, worker, ownerVersion, repeated, source.version])
     return { text: source.text, repeated, version }
   }
   function beginReview(thread?: string) {
@@ -385,7 +386,7 @@ function FollowUp({
           <Summary item={item} tracked={!!watch} reviewThread={worker ? beginReview : undefined}>
             {changed && (
               <p className="gh-partial" role="alert">
-                PR changed or linked work was updated. Review the latest details before drafting.
+                PR changed, or the owner or linked work changed. Review the latest details before drafting.
               </p>
             )}
             <TrackingControls
@@ -428,6 +429,7 @@ function FollowUp({
           Plan mission
         </button>
         <DraftAction
+          key={ownerVersion}
           scope={scope}
           count={unfinished.length}
           owner={owner}
