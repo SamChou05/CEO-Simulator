@@ -1,0 +1,96 @@
+.office-links-filter .trace-start {
+  background: var(--tint);
+  border-color: var(--accent);
+  color: var(--active);
+  justify-content: center;
+}
+.office-links-filter .trace-start:hover {
+  background: var(--primary);
+  color: white;
+}
+
+.office[data-tracing] .pan {
+  top: 40px;
+}
+/* When the fitted rows still need scrolling, keep keyboard focus above the
+   zoom and layer controls, including when the trace strip shortens the room. */
+.office .pan {
+  scroll-padding-block: 7px 68px;
+}
+.office .trace-bar,
+.office .trace-bar button {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 6px;
+}
+.office .trace-bar {
+  width: 100%;
+  container: trace / inline-size;
+  height: 40px;
+  padding: 3px 6px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+.office .trace-bar button {
+  height: 32px;
+  padding: 0 7px;
+  border-radius: 7px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.office .trace-bar button:first-child {
+  color: var(--active);
+  background: var(--tint);
+}
+.office .trace-bar button:last-child {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+.office .trace-bar button:hover {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.office .trace-bar :is(svg, span) {
+  flex-shrink: 0;
+}
+.office .trace-bar strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.office .trace-bar button > span {
+  color: var(--secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+@container trace (max-width: 460px) {
+  .trace-bar strong span {
+    display: none;
+  }
+}
+@container trace (max-width: 340px) {
+  .trace-bar .trace-arrow {
+    display: none;
+  }
+}
+
+/* Leave all labels and approval badges at full contrast. Use line style as
+   well as color so a traced agent remains distinct from each direct peer. */
+.office[data-tracing] .station[data-trace] {
+  border-radius: 13px;
+  outline: 2px dashed light-dark(#137b71, #6de0c9);
+  outline-offset: 2px;
+  background: light-dark(#94eed745, #58e3c619);
+}
+.office[data-tracing] .station[data-trace='source'] {
+  outline: 3px solid var(--accent);
+  background: color-mix(in srgb, var(--tint) 75%, transparent);
+}
+.office[data-tracing] .station:not([data-trace]) .select-agent:not(:hover, :focus) .desk {
+  filter: grayscale(80%);
+  opacity: 0.5;
+}
+/* Distinguish keyboard focus from a persistent trace outline. */
+.office[data-tracing] .station[data-trace='source'] .select-agent:focus-visible .worker-tag {
+  outline: 2px solid var(--active);
+  outline-offset: -3px;
+}

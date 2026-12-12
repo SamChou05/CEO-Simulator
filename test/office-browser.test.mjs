@@ -1314,3 +1314,208 @@ test('Find agent preserves custom layout, zoom and mission scope across live ros
   assert.deepEqual(await page.evaluate(() => window.actions), [])
   assert.deepEqual(errors, [])
 })
+
+test('Office traces one agent across pointer changes without hiding desks, permissions or the selected mission', async (t) => {
+  const app = await fixture(t, { hasTouch: true, offline: true })
+  if (!app) return
+  const { page, render, errors } = app
+  const trigger = page.getByTitle('Connection settings')
+  const dialog = page.getByRole('dialog', { name: 'Office connections' })
+  const select = dialog.getByRole('combobox')
+  const trace = dialog.getByRole('button', { name: 'Trace in Office' })
+  const root = page.locator('[data-trace="source"] .select-agent')
+  const peers = page.locator('[data-trace="peer"] .select-agent')
+  const bar = page.locator('.trace-bar')
+  const paths = page.locator('.routes g')
+  const traffic = page.locator('.office-traffic')
+  const desk = page.getByRole('button', { name: 'Open Sage · Engineer' })
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: width === 320 ? 457 : 810 })
+    const p = project('scope' + width, 15)
+    p.tasks[2].parent = 't1'
+    p.messages.push({ ...p.messages[0], id: 'prior', state: 'acted', text: 'Historical exchange' })
+    p.issues[0].kind = 'permission'
+    p.missions = [
+      { id: 'm1', goal: 'Release', steps: [{ task: 't1' }] },
+      { id: 'm2', goal: 'Docs', steps: [{ task: 't6' }] },
+    ]
+    const press = (el) => (width === 1440 ? el.press('Enter') : el.tap())
+    await page.evaluate((dark) => {
+      localStorage.setItem('relay:prefs', JSON.stringify({ theme: dark ? 'dark' : 'light' }))
+      window.dispatchEvent(new StorageEvent('storage', { key: 'relay:prefs' }))
+    }, width === 390)
+    await render(p)
+    assert.equal(await bar.count(), 0)
+    const total = await paths.count()
+    await press(trigger)
+    await press(page.getByRole('button', { name: 'All connections' }))
+    assert.equal(await trace.count(), 0)
+    await select.selectOption('w1')
+    await press(dialog.getByRole('button', { name: 'Open 6' }))
+    if (width === 1440) {
+      await page.keyboard.press('Tab')
+      await page.keyboard.press('Tab')
+      assert.ok(await trace.evaluate((el) => el === document.activeElement))
+    }
+    await press(trace)
+    await bar.waitFor()
+    assert.equal(await paths.count(), 4)
+    assert.equal(await peers.count(), 4)
+    assert.equal(await page.locator('.station').count(), 15)
+    assert.ok(await root.evaluate((el) => el === document.activeElement))
+    assert.match(await root.getAttribute('aria-label'), /Kestrel/)
+    assert.match(await peers.first().getAttribute('aria-description'), /Direct connection to Kestrel/)
+    assert.equal(await traffic.count(), 0)
+    if (width === 320) {
+      // The fourth row is under the floating toolbar in a short phone room.
+      await page.getByRole('button', { name: 'Open Echo · Engineer' }).focus()
+      await page.keyboard.press('Tab')
+      assert.ok(await desk.evaluate((el) => el === document.activeElement))
+      assert.ok(
+        (await desk.boundingBox()).y + (await desk.boundingBox()).height <
+          (await page.locator('.zoom').boundingBox()).y,
+      )
+    }
+    await desk.hover()
+    assert.deepEqual(
+      await paths.evaluateAll((nodes) => nodes.map((n) => n.getAttribute('opacity'))),
+      Array(4).fill('1'),
+    )
+    assert.match(await bar.innerText(), /4 peers · 6 open/)
+    const pair = page.getByRole('button', { name: /3 connections/ })
+    await press(pair)
+    assert.equal(await dialog.locator('.office-links-list button').count(), 3)
+    assert.doesNotMatch(await dialog.innerText(), /Historical exchange/)
+    await page.keyboard.press('Escape')
+    await press(page.getByRole('button', { name: /Sage · Review permission/ }))
+    await press(desk)
+    assert.deepEqual(await page.evaluate(() => window.actions.splice(0)), [
+      [p.id, { kind: 'issue', id: 'question' }],
+      [p.id, { kind: 'thread', id: 'w10' }],
+    ])
+    await press(bar.getByRole('button', { name: /View connections for Kestrel/ }))
+    assert.equal(await select.inputValue(), 'w1')
+    assert.equal(await dialog.getByRole('button', { name: 'Open 6' }).getAttribute('aria-pressed'), 'true')
+    await page.keyboard.press('Escape')
+    assert.equal(await paths.count(), 4)
+
+    p.focused = 'm1'
+    p.workers[1].name = 'Infrastructure'.repeat(6)
+    await render(p)
+    assert.equal(await page.locator('.office').getAttribute('data-mission'), 'm1')
+    assert.equal(await paths.count(), 2)
+    assert.match(await bar.innerText(), /Infrastructure.*2 peers · 2 open/s)
+    assert.ok(await bar.evaluate((el) => el.scrollWidth === el.clientWidth))
+    p.focused = 'm2'
+    await render(p)
+    assert.equal(await paths.count(), 0)
+    assert.match(await bar.innerText(), /0 open shown/)
+    assert.match(await root.getAttribute('aria-description'), /Outside this mission/)
+    p.focused = undefined
+    await render(p)
+    assert.equal(await paths.count(), 4)
+    p.workers[1].archived = true
+    p.workers[8].name = p.workers[1].name
+    await render(p)
+    assert.equal(await paths.count(), 0)
+    assert.equal(await root.count(), 0)
+    assert.match(await bar.innerText(), /Archived/)
+    await press(bar.getByRole('button', { name: /View connections for Infrastructure/ }))
+    assert.equal(await select.inputValue(), 'w1')
+    assert.match(await select.locator('option:checked').innerText(), /Infrastructure/)
+    assert.equal(await trace.count(), 0)
+    await page.keyboard.press('Escape')
+    await press(bar.getByRole('button', { name: 'End trace' }))
+    assert.ok(await trigger.evaluate((el) => document.activeElement === el))
+    assert.equal(await bar.count(), 0)
+    assert.ok((await paths.count()) > 0 && (await paths.count()) < total)
+    assert.equal(await traffic.count(), 0)
+  }
+  assert.deepEqual(errors, [])
+})
+
+test('Office tracing follows hidden layers and fresh receipts, including a last-row desk on a small phone', async (t) => {
+  const app = await fixture(t, { hasTouch: true, offline: true, viewport: { width: 320, height: 568 } })
+  if (!app) return
+  const { page, render, errors } = app
+  const p = project('layers', 15)
+  const note = { id: 'target', from: 'w14', to: 'w13', state: 'sent', kind: 'handoff', text: 'Draft review' }
+  p.messages.push(note)
+  const trigger = page.getByTitle('Connection settings')
+  const bar = page.locator('.trace-bar')
+  const traffic = page.locator('.office-traffic')
+  const routes = page.locator('.routes g')
+  const start = async () => {
+    await trigger.tap()
+    await page.getByRole('button', { name: 'All connections' }).tap()
+    const dialog = page.getByRole('dialog', { name: 'Office connections' })
+    await dialog.getByRole('combobox').selectOption('w14')
+    await dialog.getByRole('button', { name: /^Open 1$/ }).tap()
+    await dialog.getByRole('button', { name: 'Trace in Office' }).tap()
+  }
+  await render(p)
+  await start()
+  await page.waitForFunction(() => {
+    const el = document.querySelector('[data-trace="source"] .select-agent')
+    return (
+      el &&
+      el === document.activeElement &&
+      el.getBoundingClientRect().bottom < document.querySelector('.zoom').getBoundingClientRect().top
+    )
+  })
+  await trigger.tap()
+  const handoffs = page.locator('.layer-pop').getByRole('button', { name: 'Handoffs' })
+  await handoffs.tap()
+  assert.equal(await routes.count(), 0)
+  assert.match(await bar.innerText(), /0 open shown/)
+  await bar.getByRole('button', { name: /connection layers hidden/ }).waitFor()
+  note.state = 'received'
+  await render(p)
+  assert.equal(await traffic.count(), 0)
+  await handoffs.tap()
+  await page.keyboard.press('Escape')
+  assert.equal(await routes.count(), 1)
+  assert.equal(await traffic.count(), 0)
+  note.state = 'acted'
+  await render(p)
+  assert.equal(await routes.count(), 0)
+  assert.match(await bar.innerText(), /0 open shown/)
+  const other = { ...note, id: 'other', from: 'w4', state: 'received' }
+  p.messages.push(other)
+  await render(p)
+  assert.equal(await traffic.count(), 0)
+  p.messages.push({ ...note, id: 'new', to: 'w12', state: 'received', text: 'Completed patch' })
+  await render(p)
+  assert.equal(await traffic.count(), 1)
+  assert.equal(await routes.count(), 1)
+  await page.locator('[data-trace="source"] .select-agent').press('Escape')
+  assert.equal(await bar.count(), 0)
+  assert.equal(await traffic.count(), 1)
+  await start()
+  const update = async (name) => {
+    await bar.getByRole('button', { name: /View connections for Sophie/ }).tap()
+    const dialog = page.getByRole('dialog', { name: 'Office connections' })
+    await dialog.getByRole('button', { name }).tap()
+    await dialog.getByRole('button', { name: 'Trace in Office' }).tap()
+  }
+  await update('Acted on 1')
+  assert.equal(await page.locator('.route').getAttribute('data-receipt'), 'acted')
+  assert.match(await bar.innerText(), /1 peer · 1 acted on/)
+  await update('All 2')
+  assert.match(await bar.innerText(), /2 peers · 2 links/)
+  assert.equal(await traffic.count(), 0)
+  // A crowded aisle can lack space for its badge. Keep the real exchange reachable.
+  await bar.getByRole('button', { name: /View connections for Sophie/ }).tap()
+  const links = page.locator('.office-links-list')
+  assert.equal(await links.locator('button').count(), 2)
+  await links.getByRole('button', { name: /To Ash.*Completed patch/ }).tap()
+  assert.deepEqual(await page.evaluate(() => window.actions.splice(0)), [
+    [p.id, { kind: 'message', id: 'new' }],
+  ])
+  await render({ ...p, id: 'another' })
+  assert.equal(await bar.count(), 0)
+  assert.ok((await routes.count()) > 1)
+  assert.equal(await traffic.count(), 0)
+  assert.deepEqual(await page.evaluate(() => window.actions), [])
+  assert.deepEqual(errors, [])
+})

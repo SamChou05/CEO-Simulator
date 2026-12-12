@@ -34,6 +34,9 @@ function receipt(m: Message) {
 }
 
 export const acted = (link: Link) => link.receipt?.state === 'acted'
+export type ConnectionStatus = 'All' | 'Open' | 'Acted on'
+export const matchesStatus = (link: Link, filter: ConnectionStatus) =>
+  filter === 'All' || acted(link) === (filter === 'Acted on')
 export const latest = (m?: Message) => m?.actedAt ?? m?.receivedAt ?? m?.at ?? 0
 
 // Keep actionable holds ahead of ordinary traffic. Sorting the flattened

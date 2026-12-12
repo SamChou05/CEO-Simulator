@@ -3,6 +3,7 @@ import { ChartNoAxesColumn, ChevronDown, ChevronRight } from 'lucide-react'
 import type { Go } from '../Work'
 import type { Project } from '../types'
 import { budgetOverview, type Counter } from './budgets'
+import { ProjectUsage, projectLabel } from './ProjectUsage'
 import './turn-budgets.css'
 
 type Entry = ReturnType<typeof budgetOverview>[number]
@@ -77,13 +78,11 @@ export function TurnBudgets({ projects, go }: { projects: Project[]; go: Go }) {
           <ChevronDown size={15} aria-hidden />
         </button>
       </h2>
+      {open && entries.length > 1 && <ProjectUsage entries={entries} go={go} />}
       {entries.map((entry) => {
         const { project, rows, holds } = entry
         if (!open && !holds.length) return null
-        const others = entries.filter((e) => e !== entry && e.project.name === project.name)
-        const path =
-          project.cwd && !others.some((e) => e.project.cwd === project.cwd) ? project.cwd : project.id
-        const label = project.name + (others.length ? ' · ' + path : '')
+        const label = projectLabel(entries, project)
         const slots = occupancy(entry)
         return (
           <div className="ov-budget-project" key={project.id}>
