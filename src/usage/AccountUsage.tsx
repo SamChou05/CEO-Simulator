@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { accountUsage } from '../../server/accounts/usage.mjs'
 import type { DetailProps } from '../types'
+import { observeQuota } from './quotaObservation'
 import Quota from './Quota'
 import './AccountUsage.css'
 
@@ -23,7 +24,11 @@ function AccountQuota({ data, snapshot, act }: Props) {
     <Quota
       key={JSON.stringify([account.id, account.name, account.online, account.signedIn])}
       snapshot={snapshot?.accounts ? account : snapshot}
-      act={snapshot?.accounts || data ? (type) => act(type, { accountId: account.id }) : act}
+      act={
+        snapshot?.accounts || data
+          ? (type) => observeQuota(account, () => act(type, { accountId: account.id }))
+          : act
+      }
     />
   ) : (
     <p role="status">This account is unavailable. Select a configured account to check quota.</p>

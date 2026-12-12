@@ -1,19 +1,23 @@
 import { unique } from '../records'
 import type { DetailProps } from '../types'
 import type { capacityPreview } from './capacityPreview.mjs'
+import { AccountAdvice, type AdviceControls } from './AccountAdvice'
+import { capacityEvidence } from './compareAccounts'
 import './AccountReadiness.css'
 
-type Props = Pick<DetailProps, 'p' | 'snapshot'> & {
-  info: ReturnType<typeof capacityPreview>
-}
+type Props = AdviceControls &
+  Pick<DetailProps, 'p' | 'snapshot'> & {
+    info: ReturnType<typeof capacityPreview>
+  }
 
 function listed(selection: string, options?: string[]) {
   if (!options?.length) return 'Support unknown'
   return options.includes(selection) ? 'Listed' : 'Not listed'
 }
 
-export function AccountReadiness({ p, snapshot, info }: Props) {
+export function AccountReadiness({ p, snapshot, info, ...controls }: Props) {
   if (p.demo || !info.owners.length) return null
+  const suggest = !!p.accountRecommendations?.order.length
   const accounts = snapshot?.accounts ?? []
   const stale = p.activityStale ? 'Stale snapshot' : p.storageHold ? 'Storage hold' : undefined
   const rows = info.owners.map(({ worker, stages }) => {
@@ -60,6 +64,12 @@ export function AccountReadiness({ p, snapshot, info }: Props) {
           {missing > 0 && ' · ' + missing + ' with unlisted settings'}
         </span>
       </summary>
+      {suggest && (
+        <p className="ms-muted">
+          Suggestions only. Launch keeps the selected agents. Pins hide alternatives for this preview.{' '}
+          {capacityEvidence(info)}. Slots are shared across accounts.
+        </p>
+      )}
       <ul aria-label="Selected owners and accounts">
         {rows.map(({ worker, stages, name, status, connected, model, support, effort, reasoning }) => (
           <li key={worker.id}>
@@ -91,11 +101,24 @@ export function AccountReadiness({ p, snapshot, info }: Props) {
                 </div>
               )}
             </div>
+            {suggest && (
+              <AccountAdvice
+                {...controls}
+                p={p}
+                snapshot={snapshot}
+                worker={worker}
+                stages={stages}
+                name={name}
+              />
+            )}
           </li>
         ))}
       </ul>
       <p className="ms-muted">
-        Next-turn settings reflect the latest snapshot. A listing doesn’t guarantee access. Quota unchecked.
+        Next-turn settings reflect the latest snapshot. A listing doesn’t guarantee access.{' '}
+        {suggest
+          ? 'Permissions unverified. Quota checks in this tab expire after five minutes or a reported reset. Other limits may apply.'
+          : 'Quota unchecked.'}{' '}
         Check each account in Usage &amp; limits.
       </p>
     </details>

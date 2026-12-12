@@ -67,6 +67,8 @@ export function retireStaleReplies(p, candidates = p.messages) {
 export function nextDelivery(p, workerId, { steerOnly = false } = {}) {
   const first = sent(p, workerId).findLast((m) => {
     if (m.defer || m.attempt || heldByPeerGuard(p, m) || heldByStop(p, m)) return false
+    // Keep the developer's mission question out of unrelated active turns.
+    if (m.missionQuestion && steerOnly) return false
     if (!m.resume) return true
     // Keep assignment-bound replies queued without hiding later messages
     // that can be steered into the current turn.

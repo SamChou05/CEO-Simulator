@@ -2,7 +2,7 @@
 
 **Goal** — Give the captain one assignment, let specialists work through it and return one review with the evidence. If an account goes offline, the developer should be able to continue the same task without reconstructing the conversation.
 
-This checklist turns the [roadmap](ROADMAP.md) and the Turnstone and Grok Bot research into proposed work. Start with **1 and 2**. The mission conversation and result card can proceed independently. When closing an item, link the test or trial that demonstrates the pass condition. Label simulated and live results separately.
+This checklist turns the [roadmap](ROADMAP.md) and the Turnstone and Grok Bot research into proposed work. Start with **1 and 2**. When closing an item, link the test or trial that demonstrates the pass condition. Label simulated and live results separately.
 
 ## P0 · Keep work moving across accounts
 
@@ -11,7 +11,7 @@ This checklist turns the [roadmap](ROADMAP.md) and the Turnstone and Grok Bot re
 ### Verified steps
 
 - [x] **Choose a Codex profile per team role.** The [offline browser test](test/teams-accounts-browser.test.mjs) confirms setup resumes after a disconnect without creating duplicate agents.
-- [x] **Preview account availability.** [Simulated connections](test/mission-account-capacity.test.mjs) show which stages can start and which wait for their selected profile. Automatic recommendations remain open in item 4.
+- [x] **Preview account availability.** [Simulated connections](test/mission-account-capacity.test.mjs) show which stages can start and which wait for their selected profile. Item 4 covers account recommendations and the remaining dispatch checks.
 - [x] **Review a manual reassignment.** The [browser test](test/move-review-browser.test.mjs) covers Reassign and Edit. Both reject a changed destination. The [restart test](test/account-continuity.test.mjs) preserves decisions and separates approvals and usage across simulated accounts sharing a checkout. The [installed CLI trial](test/account-host.mjs) uses scripted inference to verify a duplicate move request starts only one new attempt after a restart. Items 1–3 cover live identities, exact context and separate worktrees.
 
 ### Remaining verification and implementation
@@ -30,7 +30,7 @@ This checklist turns the [roadmap](ROADMAP.md) and the Turnstone and Grok Bot re
   - **Pass** — QA waits when the commit is missing or the previous check is stale. After the developer integrates the change and the check passes, QA starts once. Rechecking never copies files or merges branches.
 
 - [ ] **4. Recommend an eligible account before launch.** In project settings, let the developer rank approved accounts and pin exceptions per task. Use one eligibility check in [mission preview](src/missions/firstTurns.mjs) and [dispatch](server/coordinator.mjs). Show model support, permissions, capacity, quota freshness and the reason for the choice. Keep explicit selection as the default.
-  - **Verified offline** — [Accounts & models](test/mission-account-readiness-browser.test.mjs) shows each owner’s stages, account status and next model and effort. Missing catalogs stay unknown. This view does not read quotas, recommend alternatives or change the routing decision.
+  - **Verified offline** — [Accounts & models](test/mission-account-readiness-browser.test.mjs) shows each owner’s stages, account status and next model and effort. Missing catalogs stay unknown. [Project preferences](test/account-recommendations.test.mjs) save the approved order. [Offline preview tests](test/account-recommendations-browser.test.mjs) cover disconnects, role models, preview pins and recent quota observations. Suggestions leave bindings unchanged. Durable pins, provider permissions and shared eligibility checks at dispatch remain open.
   - **Pass** — Disconnect the preferred account after preview. The captain proposes an eligible alternative or explains the wait. A pinned task stays put. An interrupted turn follows steps 2–3 and never silently retries.
 
 - [ ] **4a. Enforce project role policies.** Configure tiers, defaults, permitted efforts and optional accounts in [project settings](server/project-defaults.mjs). Explain inheritance and incompatible overrides before launch. Verify model, reasoning and Fast support for the selected account again before dispatch.
@@ -44,8 +44,9 @@ This checklist turns the [roadmap](ROADMAP.md) and the Turnstone and Grok Bot re
 
 ## P1 · Manage a mission from one conversation
 
-- [ ] **6. Give the captain a mission conversation.** Combine [task correspondence](src/details/correspondence.ts) and [lead reports](src/details/leadReports.ts) by mission ID. Show each stage’s owner, current wait and latest handoff. Route an @mention to the selected worker ID and link to its receipt. Keep approvals in Inbox. See [Grok Bot group chat](https://docs.grok.com/grok-bot/chat-and-collaboration).
-  - **Verified offline** — [Mission conversation](test/mission-conversation-browser.test.mjs) groups exchanges and reports by stage, updates delivery receipts and opens exact sources. [Message receipts](test/message-receipt-names-browser.test.mjs) keep same-named agents distinct. Sending a targeted question from this view and following its reply across views remain open.
+- [x] **6. Give the captain a mission conversation.** Combine [task correspondence](src/details/correspondence.ts) and [lead reports](src/details/leadReports.ts) by mission ID. Show each stage’s owner, current wait and latest handoff. Route an @mention to the selected worker ID and link to its receipt. Keep approvals in Inbox. See [Grok Bot group chat](https://docs.grok.com/grok-bot/chat-and-collaboration).
+  - **Verified offline** — [Mission conversation](test/mission-conversation-browser.test.mjs) groups exchanges and reports by stage, updates delivery receipts and opens exact sources. [Message receipts](test/message-receipt-names-browser.test.mjs) keep same-named agents distinct. [Ask an agent](test/mission-question-browser.test.mjs) targets the selected ID and opens one receipt from both Mission and Map. [Draft recovery](test/mission-question-draft-browser.test.mjs) protects newer edits. [Coordinator tests](test/mission-question.test.mjs) cover permissions, budget holds and replay. [Delivery isolation](test/mission-question-isolation.test.mjs) keeps unrelated incoming messages out of the answer. [Reasoning holds](test/mission-question-policy.test.mjs) clear after catalog recovery.
+  - **Installed CLI with scripted responses** — [Two agents shared the name QA](test/mission-question.integration.mjs). Only the selected thread received the question. Its answer survived a Coordinator reload. A live trial remains open.
   - **Pass** — Ask QA a question while two workers share a display name. Only the selected worker receives it. Its reply appears once in the mission and opens the same receipt from Team Map. Reading the conversation starts no turns.
 
 - [ ] **7. Propose a missing specialist.** From the [lead’s plan](src/details/Proposal.tsx), offer an editable role, instructions, account, checkout, file scope, first assignment and expected result. Reuse [team preview](src/teams/Preview.tsx). Keep the suggestion separate from executable stages until an existing or newly approved worker is selected. See [Turnstone’s chief of staff](https://myturnstone.ai/).

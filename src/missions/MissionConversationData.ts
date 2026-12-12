@@ -83,7 +83,7 @@ export function missionConversation(p: MissionProject, run: string) {
   }
   for (const m of p.messages) {
     const group = stage(origins.get(m.id))
-    if (!group) continue
+    if (!group || (m.missionQuestion && m.missionQuestion !== run)) continue
     // Dedicated message turns can inherit a mission root without an
     // active sender task. Keep these receipts in the same conversation.
     const pair = links(m)
@@ -102,6 +102,7 @@ export function missionConversation(p: MissionProject, run: string) {
               : 'Message',
       receipt: deliveryLabel(m) + (pair.paused ? ' · Queue paused' : ''),
     }
+    if (m.missionQuestion && !m.dismissed && !m.failed && m.state === 'acted') entry.receipt = 'Answered'
     if (m.state === 'sent' && !m.dismissed && !m.failed) {
       const sender = m.from && workers.get(m.from)?.run
       const held = sender && sender.stop && sender.task === m.task && unsentQuestion(p, m)

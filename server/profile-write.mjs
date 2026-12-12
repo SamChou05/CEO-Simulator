@@ -19,7 +19,15 @@ import {
   workerFields,
 } from './worker-profiles.mjs'
 
-const actions = new Set(['worker', 'editWorker', 'workerGoal', 'limits', 'archive', 'restore'])
+const actions = new Set([
+  'worker',
+  'editWorker',
+  'workerGoal',
+  'accountRecommendations',
+  'limits',
+  'archive',
+  'restore',
+])
 export const isProfileWrite = (type) => actions.has(type)
 const reviewsPolicy = (a) =>
   a.type === 'limits' && (Object.hasOwn(a, 'effortPolicy') || a.expectedDefaults?.effortPolicy !== undefined)
@@ -64,6 +72,7 @@ export function checkProfileReplay(a, receipt, run) {
   // Guard actions where an unbound receipt cannot establish the target.
   else {
     const guarded =
+      a.type === 'accountRecommendations' ||
       a.type === 'archive' ||
       a.type === 'restore' ||
       (a.type === 'editWorker' && a.expectedProfileRevision !== undefined)
@@ -106,6 +115,45 @@ function commit(c, p, a, result, changes, events) {
   saveDraft(c, p, draft, events)
   p.calls[op] = receipt
   p.events = draft.events
+}
+
+// This list authorizes suggestions only. It is independent of defaults,
+// mission authority and worker bindings. Keep a revision even when disabled.
+export function saveRecommendations(c, p, a) {
+  check(!p.demo, 'Choose a real project to approve accounts.')
+  check(!c.runtimeWrites.hold(p), 'Retry saving the project before changing recommendations.')
+  const revision = p.accountRecommendations?.revision ?? 0
+  check(
+    Number.isSafeInteger(revision) &&
+      revision >= 0 &&
+      revision < Number.MAX_SAFE_INTEGER &&
+      a.expectedRevision === revision,
+    'The account order changed. Review the current order.',
+  )
+  const accounts = c.modelCatalog().accounts ?? []
+  check(Array.isArray(a.order) && a.order.length <= accounts.length, 'Review the approved account list.')
+  const approved = new Set()
+  const order = []
+  for (const entry of a.order) {
+    const account = accounts.filter((row) => row.id === entry?.id)
+    check(
+      entry &&
+        Object.keys(entry).length === 2 &&
+        account.length === 1 &&
+        account[0].name === entry.name &&
+        !approved.has(entry.id),
+      'Approve each configured account once. Review missing or renamed accounts.',
+    )
+    approved.add(entry.id)
+    order.push({ id: entry.id, name: entry.name })
+  }
+  const accountRecommendations = { revision: revision + 1, order }
+  const text = order.length
+    ? 'Updated mission account recommendations'
+    : 'Disabled mission account recommendations'
+  commit(c, p, a, undefined, { accountRecommendations }, [event(null, text)])
+  p.accountRecommendations = accountRecommendations
+  c.changed()
 }
 
 export function saveDefaults(c, p, a) {

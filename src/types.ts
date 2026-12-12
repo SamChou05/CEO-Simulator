@@ -211,6 +211,7 @@ export type Issue = {
   message?: string
 }
 export type Message = {
+  missionQuestion?: string
   noteSource?: {
     project: string
     note: string
@@ -303,6 +304,7 @@ export type Project = {
   paused?: boolean
   queueRevision?: number
   workerLimit?: number
+  accountRecommendations?: { revision: number; order: Pick<Account, 'id' | 'name'>[] }
   effortPolicy?: 'off' | 'medium' | 'high'
   leadModel?: string
   workerModel?: string

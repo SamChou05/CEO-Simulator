@@ -17,8 +17,11 @@ import { TurnSettings } from '../TurnSettings'
 import { gateAction, workGate } from '../attention/workGate.mjs'
 import { workerWait } from '../attention/workerWait'
 import { missionWork, type MissionScope } from '../missions/scope'
+import { uniqueById } from '../records'
+import { date } from '../details/format'
+import { deliveryLabel, effortHoldsDelivery } from '../messageDelivery'
 import { currentTask, priorityIssue, statuses } from '../model'
-import type { Panel, Project, Worker } from '../types'
+import type { Message, Panel, Project, Worker } from '../types'
 import type { Link, Pair } from './connections'
 import { accountText, checkoutGroup, MapAccounts } from './MapCard'
 import { reportedTurn } from './observations'
@@ -104,8 +107,21 @@ function ConnectionRows({ pair, pairs, open, inspect }: Pick<Props, 'pair' | 'pa
   })
 }
 
+function questionStatus(p: Project, m: Message) {
+  if (m.state === 'acted') return m.actedByUser ? 'Answer recorded by you' : 'Answered'
+  if (m.state === 'sent' && p.issues.some((issue) => effortHoldsDelivery(issue, m))) return 'On hold'
+  return deliveryLabel(m)
+}
+
 function CurrentWork({ p, worker, scope, open }: Pick<Props, 'p' | 'scope' | 'open'> & { worker: Worker }) {
   const account = useContext(MapAccounts)?.(worker)
+  // Questions from the developer have one recipient and no agent-to-agent edge.
+  const questions = uniqueById(p.messages).filter(
+    (m) =>
+      m.missionQuestion &&
+      m.to === worker.id &&
+      (!scope || (scope.mission.id === m.missionQuestion && scope.messages.has(m.id))),
+  )
   const task = currentTask(p, worker)
   const work = scope && missionWork(scope, worker, task)
   const gate = workGate(p, task)
@@ -145,6 +161,30 @@ function CurrentWork({ p, worker, scope, open }: Pick<Props, 'p' | 'scope' | 'op
           <Send size={14} aria-hidden /> Message
         </button>
       </div>
+      {!!questions.length && (
+        <details className="mi-questions">
+          <summary>Mission questions ({questions.length})</summary>
+          {questions.map((m) => (
+            <button
+              type="button"
+              className="mi-task"
+              key={m.id}
+              onClick={() => open({ kind: 'message', id: m.id })}
+            >
+              <span className="mi-copy">
+                <span className="mi-state">
+                  {questionStatus(p, m)} · {date(m.at)}
+                </span>
+                <strong>{m.text.slice(0, 160)}</strong>
+                {m.state === 'acted' && m.result && (
+                  <span className="mi-snippet">{m.result.slice(0, 160)}</span>
+                )}
+              </span>
+              <ChevronRight size={14} aria-hidden />
+            </button>
+          ))}
+        </details>
+      )}
       {task ? (
         <button type="button" className="mi-task" onClick={() => open({ kind: 'task', id: task.id })}>
           <span className="mi-copy">

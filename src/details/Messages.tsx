@@ -32,7 +32,13 @@ import { holdsQuestion } from './StopReview'
 import { DeliveryReviews, RecipientQueue, ReplyReceipt } from './ReplyReceipt'
 import { HandoffAssignment } from './HandoffAssignment'
 import { Withdrawal } from './Withdrawal'
-import { deliveryLabel, deliveryState, effortHoldsDelivery, priorReceipt } from '../messageDelivery'
+import {
+  deliveryLabel,
+  deliveryState,
+  effortHoldsDelivery,
+  priorReceipt,
+  unansweredMissionQuestion,
+} from '../messageDelivery'
 import { messageLinks } from '../messageExchange'
 import { Context, usePanel } from './context'
 import { submit, value, Rich, Head, Footer, Block } from './Panel'
@@ -322,6 +328,7 @@ export function MessageDetail({ m }: { m: Message }) {
   const effortHold = p.issues.some((issue) => effortHoldsDelivery(issue, m))
   const held = effortHold || (question && (stopping || p.issues.some((issue) => holdsQuestion(p, issue, m))))
   const delivery = deliveryState(m)
+  const unanswered = unansweredMissionQuestion(m)
   const queued = delivery === 'queued'
   const withdrawn = delivery === 'withdrawn'
   const prior = priorReceipt(m)
@@ -441,6 +448,19 @@ export function MessageDetail({ m }: { m: Message }) {
           <div className="rd-box rd-success">
             <Block label={question ? 'Answer' : 'Action taken'} text={result} />
           </div>
+        ) : unanswered ? (
+          <div className="rd-box rd-stack rd-tight" role="status">
+            <strong>{unanswered}</strong>
+            <p>
+              The agent received your question. Relay couldn’t link an answer to it. Check the conversation
+              before recording an answer yourself or asking again.
+            </p>
+            {p.workers.filter((w) => w.id === m.to).length === 1 && (
+              <button type="button" className="rd-link" onClick={() => open({ kind: 'thread', id: m.to })}>
+                Review conversation
+              </button>
+            )}
+          </div>
         ) : (
           current === 1 && (
             <div className="rd-muted">
@@ -532,7 +552,7 @@ export function MessageDetail({ m }: { m: Message }) {
             {receipt && (
               <button className="rd-primary" onClick={() => setRespond(receipt)}>
                 {question ? <Reply size={14} /> : <Check size={14} />}
-                {question ? 'Answer question' : 'Record action'}
+                {unanswered ? 'Record answer' : question ? 'Answer question' : 'Record action'}
               </button>
             )}
           </div>

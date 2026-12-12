@@ -22,7 +22,7 @@ const messages = {
 }
 
 type Reading = { status: 'ok'; checkedAt: number; buckets: Bucket[] }
-type Report = Reading | { status: keyof typeof messages }
+export type Report = Reading | { status: keyof typeof messages }
 type Props = { act: Action; snapshot?: Pick<Snapshot, 'online' | 'signedIn'> }
 
 // A display reminder only. Codex reports reset times, not a guarantee of freshness.

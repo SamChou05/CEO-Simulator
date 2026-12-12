@@ -298,3 +298,12 @@
     gap: 4px;
   }
 }
+.mi-questions summary {
+  color: var(--active);
+  cursor: pointer;
+  font-weight: 600;
+  padding: 6px 0;
+}
+.mi-questions .mi-task {
+  width: 100%;
+}

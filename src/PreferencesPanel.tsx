@@ -19,6 +19,7 @@ import {
 import { ProjectAlerts } from './notifications/ProjectAlerts'
 import { useAlertSettings } from './notifications/settings'
 import { codexStatus } from './codexStatus'
+import { AccountOrder } from './AccountOrder'
 import { RoleEffortPolicy } from './RoleEffortPolicy'
 import type { Account, DetailProps, Snapshot } from './types'
 import './account-settings.css'
@@ -429,6 +430,7 @@ export function PreferencesPanel({
   const [section, setSection] = useState<Section>(tabs.find((x) => x[0] === initial)?.[0] || 'project')
   const { prefs, view } = ui
   const stored = prefs.projectViews[p.id] || {}
+  const [orderOpen, editOrder] = useState(false)
   const [initialView] = useState(stored)
   const [baseline, setBaseline] = useState(() => projectDefaults(p))
   const [group, setGroup] = useState(stored.group ?? '')
@@ -475,6 +477,7 @@ export function PreferencesPanel({
   const stale = !matchesDefaults(p, baseline)
   const missingCatalog =
     missingRole || ((model !== baseline.model || effort !== baseline.effort) && !s.models?.length)
+  const orderButton = useRef<HTMLButtonElement>(null)
   const projectContent = useRef<HTMLDivElement>(null)
   const lastControl = useRef<HTMLElement | null>(null)
   const restore = useRef(false)
@@ -489,6 +492,11 @@ export function PreferencesPanel({
     const focused = document.activeElement
     if (focused && content.contains(focused)) focused.scrollIntoView({ block: 'nearest' })
   }, [stale, missingCatalog])
+  const returning = useRef(false)
+  useLayoutEffect(() => {
+    if (returning.current && !orderOpen) orderButton.current?.focus()
+    returning.current = orderOpen
+  }, [orderOpen])
   function reloadDefaults() {
     restore.current = true
     const saved = projectDefaults(p)
@@ -591,6 +599,8 @@ export function PreferencesPanel({
             Preferences, templates and drafts stay in this browser.
           </p>
         </div>
+      ) : orderOpen ? (
+        <AccountOrder key={p.id} p={p} accounts={accounts} act={act} back={() => editOrder(false)} />
       ) : (
         <form
           className="project-preferences"
@@ -705,6 +715,21 @@ export function PreferencesPanel({
                   </label>
                 )}
               </>
+            )}
+            {!p.demo && (multiple || !!p.accountRecommendations?.order.length) && (
+              <div className="pref-row">
+                <div>
+                  Account recommendations
+                  <small>
+                    {p.accountRecommendations?.order.length
+                      ? p.accountRecommendations.order.length + ' approved · Mission previews only'
+                      : 'Off · Mission previews only'}
+                  </small>
+                </div>
+                <button ref={orderButton} type="button" className="btn" onClick={() => editOrder(true)}>
+                  Review accounts
+                </button>
+              </div>
             )}
             {!p.demo && (
               <RoleEffortPolicy
