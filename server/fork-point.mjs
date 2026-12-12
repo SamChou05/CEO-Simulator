@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { options } from './codex.mjs'
+import { checkForkHistory, options } from './codex.mjs'
 import { conversation } from './conversation.mjs'
 import { dispatchBranches } from './git.mjs'
 import { registerWorker } from './profile-write.mjs'
@@ -149,6 +149,7 @@ export async function forkAtReply(c, p, a, fields) {
   current()
   const history = await read(c.client, threadId, cwd)
   const expected = prefix(history, item, text)
+  checkForkHistory(expected)
   const turn = expected.at(-1)
   check(
     !p.tasks.some((t) => t.planOnly && t.attempts?.some((x) => x.worker === source.id && x.turn === turn.id)),

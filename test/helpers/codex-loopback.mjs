@@ -88,7 +88,8 @@ export async function isolated(t, respond, dynamicTools = tools) {
       server.close()
       server.closeAllConnections()
       process.env = env
-      rmSync(root, { recursive: true, force: true })
+      // A CLI helper can finish writing to the disposable home just after exit.
+      rmSync(root, { recursive: true, force: true, maxRetries: 5 })
     }
     assert.deepEqual(errors, [])
   })
@@ -125,6 +126,9 @@ requires_openai_auth = false
 enabled = false
 [feedback]
 enabled = false
+# Never start a background plugin clone in a disposable test profile.
+[features]
+plugins = false
 `,
   )
   await c.connect()

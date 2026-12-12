@@ -3,7 +3,7 @@ import { rememberDelegationScope } from './delegation-deps.mjs'
 import { assignmentVersion } from './assignment-version.mjs'
 import { messageReceipt } from './message-receipt.mjs'
 import { lookupNotes, recordLookup } from './project-lookup.mjs'
-import { toolResult } from './codex.mjs'
+import { guidanceLimit, toolResult } from './codex.mjs'
 import { addChat } from './conversation.mjs'
 import { writeQueue } from './queue-write.mjs'
 import { id } from './store.mjs'
@@ -26,6 +26,8 @@ function signature(p, w, q) {
     if (review) scope.push('review', review.id)
   }
   const args = q.arguments ?? {}
+  // Older servers hashed extra arguments even when only the finding was saved.
+  if (q.tool === 'relay_note' && Object.hasOwn(args, 'suggestedGuidance')) scope.push('finding-guidance-v1')
   const fields = Object.keys(args)
     .sort()
     .map((key) => [key, args[key]])
@@ -109,13 +111,36 @@ export function requestContext(c, p, w, q, request) {
 }
 
 export function saveFinding(c, p, w, a, ticket) {
-  const text = required(a.text)
+  if (
+    !a ||
+    typeof a !== 'object' ||
+    Array.isArray(a) ||
+    Object.keys(a).some((key) => key !== 'text' && key !== 'suggestedGuidance')
+  )
+    throw new Error('Supply a finding and optional suggested guidance only.')
+  const text = required(a.text, 'Finding')
+  let suggestedGuidance
+  if (Object.hasOwn(a, 'suggestedGuidance')) {
+    // Imported text commands are part of a shareable task result and have no tool receipt.
+    if (!ticket) throw new Error('Propose guidance only through the structured relay_note tool.')
+    const value = a.suggestedGuidance
+    if (
+      typeof value !== 'string' ||
+      !value.trim() ||
+      value.length > guidanceLimit ||
+      value.includes('\0') ||
+      !value.isWellFormed()
+    )
+      throw new Error(`Suggested guidance must be nonempty text of at most ${guidanceLimit} characters.`)
+    suggestedGuidance = value.trim()
+  }
   const at = Date.now()
   const worker = { ...w, chat: [...w.chat] }
   const note = {
     id: id(),
     worker: w.id,
     text,
+    ...(suggestedGuidance && { suggestedGuidance }),
     at,
     revision: 1,
     source: addChat(worker, 'agent', text, id(), at),

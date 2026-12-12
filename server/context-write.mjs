@@ -19,16 +19,26 @@ export function writeContext(c, p, a) {
     // updateNote may insert, remove or edit one row and append to its history.
     // Keep existing source links and references to all surviving notes intact.
     const current = a.id === undefined ? undefined : p.notes.find((n) => n.id === a.id)
-    draft.notes = p.notes.map((n) =>
-      n === current ? { ...n, ...(n.history && { history: n.history.slice() }) } : n,
-    )
+    // Approving a suggestion changes both its finding and the decision.
+    // Keep both rows private until the same strict save commits.
+    const source = a.guidance?.source?.id
+    const staged = new Map()
+    draft.notes = p.notes.map((n) => {
+      if (n !== current && n.id !== source) return n
+      const next = { ...n, ...(n.history && { history: n.history.slice() }) }
+      staged.set(n, next)
+      return next
+    })
     const { note, event, detail } = updateNote(draft, a)
     if (event) {
       log(null, 'note', event, note.id, detail)
       onCommit(() => {
         if (!current) p.notes.unshift(note)
         else if (a.type === 'deleteNote' && !note.decision) p.notes = draft.notes
-        else Object.assign(current, note)
+        for (const [row, next] of staged) {
+          for (const key of Object.keys(row)) if (!Object.hasOwn(next, key)) delete row[key]
+          Object.assign(row, next)
+        }
       })
     }
     if (note.decision && a.id) recheck = true

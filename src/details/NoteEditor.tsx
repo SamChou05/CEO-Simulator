@@ -75,13 +75,18 @@ export function NoteEditor({
     source,
     sourceRole: item?.role,
     sourceAt: item?.at,
+    expectedSuggestion: note?.suggestedGuidance,
     revision: note ? (note.revision ?? 1) : undefined,
   }))
   const expectedRevision = initial.revision
   const sourceDigest = useChatDigest(initial.source ? initial.text : undefined)
   const matches = note ? p.notes.filter((n) => n.id === note.id) : []
   const current = matches[0]
-  const changed = note && (matches.length !== 1 || expectedRevision !== (current.revision ?? 1))
+  const changed =
+    note &&
+    (matches.length !== 1 ||
+      expectedRevision !== (current.revision ?? 1) ||
+      initial.expectedSuggestion !== current.suggestedGuidance)
   const sourceChanged =
     initial.source &&
     (worker !== initial.worker ||
@@ -98,7 +103,12 @@ export function NoteEditor({
   async function send(type: 'note' | 'deleteNote', data: Record<string, unknown>) {
     if (blocked) return
     setSending(true)
-    const saved = await run(type, data)
+    const saved = await run(
+      type,
+      initial.expectedSuggestion === undefined
+        ? data
+        : { ...data, expectedSuggestion: initial.expectedSuggestion },
+    )
     // Chat can switch to another bookmark before the request returns.
     if (!form.current) return
     setSending(false)
@@ -143,6 +153,9 @@ export function NoteEditor({
           <input type="checkbox" name="decision" disabled={sending} />
           <span>Record as a decision that tasks can require</span>
         </label>
+      )}
+      {initial.expectedSuggestion && (
+        <p className="rd-warn">Changing or removing this finding also clears its suggested rule.</p>
       )}
       {note?.decision && (
         <div className="rd-muted">

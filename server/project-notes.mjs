@@ -1,3 +1,4 @@
+import { checkGuidance } from './finding-guidance.mjs'
 import { createHash } from 'node:crypto'
 import { affectedTasks, decisionBlocks, decisionWaitReason } from './decision-gates.mjs'
 
@@ -38,6 +39,23 @@ function attachSource(p, a, note) {
 // Source links are immutable. Only the text in the brief can be corrected.
 // Withdrawing a decision keeps its history for work that used it.
 export function updateNote(p, a, now = Date.now()) {
+  if (a.guidance === undefined) return applyNote(p, a, now)
+  const finding = checkGuidance(p, a)
+  // The saved text and its revision stay unchanged. Removing the reviewed
+  // suggestion invalidates a second approval or decline even at that revision.
+  if (a.guidance.decline) {
+    delete finding.suggestedGuidance
+    return { note: finding, event: 'Declined a suggested rule' }
+  }
+  const result = applyNote(p, a, now)
+  const { id, at, revision = 1 } = finding
+  result.note.guidanceSource = { id, at, revision }
+  delete finding.suggestedGuidance
+  const origin = 'From finding ' + id + ' · v' + revision + '.'
+  return { ...result, detail: [origin, result.detail].filter(Boolean).join(' ') }
+}
+
+function applyNote(p, a, now) {
   const remove = a.type === 'deleteNote'
   if (!remove && (typeof a.text !== 'string' || !a.text.trim())) throw new Error('Note is required')
   if (a.id === undefined) {
@@ -59,16 +77,25 @@ export function updateNote(p, a, now = Date.now()) {
     throw new Error(
       `This ${note.decision ? 'decision' : 'finding'} changed. Reopen it to review the latest version.`,
     )
+  if (a.expectedSuggestion !== note.suggestedGuidance)
+    throw new Error('The suggestion changed. Reopen the finding before editing.')
   if (!remove && a.text.trim() === note.text) return { note }
   if ((note.decision || !remove) && !Number.isSafeInteger(revision + 1))
     throw new Error('Note revision limit reached.')
   if (!note.decision) {
+    delete note.suggestedGuidance
     if (remove) p.notes = p.notes.filter((item) => item !== note)
     else Object.assign(note, { text: a.text.trim(), revision: revision + 1, updatedAt: now })
     return { note, event: remove ? 'Removed note' : 'Updated note' }
   }
   note.history ??= []
-  note.history.push({ revision, text: note.text, at: note.updatedAt ?? note.at })
+  note.history.push({
+    revision,
+    text: note.text,
+    at: note.updatedAt ?? note.at,
+    ...(note.guidanceSource && { guidanceSource: note.guidanceSource }),
+  })
+  delete note.guidanceSource
   note.revision = revision + 1
   note.updatedAt = now
   if (remove) note.withdrawn = true

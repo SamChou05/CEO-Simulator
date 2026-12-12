@@ -1,5 +1,8 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { BookOpenText, CirclePlus, ExternalLink, Pencil, Share2 } from 'lucide-react'
+import { eligibleEntry } from '../../server/finding-guidance.mjs'
+import { GuidanceLink } from './GuidanceLink'
+import { FindingGuidance } from './FindingGuidance'
 import { Avatar } from '../Avatar'
 import { DecisionHistory } from '../decision-gates'
 import { by as byId, label as name } from '../model'
@@ -15,6 +18,15 @@ export function Brief() {
   const { p, panel, open, snapshot } = usePanel()
   const shares = noteShares(p, snapshot?.projects)
   const [note, setNote] = useState<Note | 'new'>()
+  const [finding, setFinding] = useState<Note>()
+  const origin = useRef<HTMLButtonElement>(null)
+  const locked = !!note || !!finding
+  useLayoutEffect(() => {
+    if (!finding && origin.current) {
+      origin.current.focus()
+      origin.current = null
+    }
+  }, [finding])
   // Keep the same editor mounted when a second tab removes the note.
   // The stale form stays readable so the author can recover their draft.
   const editing = note && note !== 'new' ? note : undefined
@@ -31,10 +43,11 @@ export function Brief() {
         <div className="rd-divider" />
         <div className="rd-inline rd-space">
           <h3 className="rd-title">Decisions &amp; findings</h3>
-          <button className="rd-icon" title="Add finding" disabled={!!note} onClick={() => setNote('new')}>
+          <button className="rd-icon" title="Add finding" disabled={locked} onClick={() => setNote('new')}>
             <CirclePlus size={18} />
           </button>
         </div>
+        {finding && <FindingGuidance finding={finding} exit={() => setFinding(undefined)} />}
         {note === 'new' && <NoteEditor text="" exit={() => setNote(undefined)} />}
         {!rows.length && note !== 'new' && (
           <p className="rd-muted">Bookmark a thread response or add a finding here.</p>
@@ -56,7 +69,7 @@ export function Brief() {
                 </span>
                 <span className="rd-muted rd-fill">{date(n.updatedAt ?? n.at)}</span>
                 {!n.withdrawn && (
-                  <button className="rd-icon" title="Edit note" disabled={!!note} onClick={() => setNote(n)}>
+                  <button className="rd-icon" title="Edit note" disabled={locked} onClick={() => setNote(n)}>
                     <Pencil size={14} />
                   </button>
                 )}
@@ -68,6 +81,7 @@ export function Brief() {
               ) : (
                 <p className="rd-copy">{n.text}</p>
               )}
+              {n.decision && n.guidanceSource && <GuidanceLink p={p} open={open} source={n.guidanceSource} />}
               {n.decision && <DecisionHistory p={p} note={n} open={open} />}
               {n.sources?.length
                 ? n.sources.map(({ worker, issue }) => (
@@ -100,10 +114,31 @@ export function Brief() {
                       </button>
                     </NoteSourceGuard>
                   )}
+              {!n.decision && !n.withdrawn && n.suggestedGuidance && (
+                <details className="rd-output">
+                  <summary>Suggested rule · Pending review</summary>
+                  <p className="rd-copy" dir="auto">
+                    {n.suggestedGuidance}
+                  </p>
+                </details>
+              )}
+              {eligibleEntry(n, false) && (
+                <button
+                  type="button"
+                  className="rd-link"
+                  disabled={locked}
+                  onClick={(e) => {
+                    origin.current = e.currentTarget
+                    setFinding(n)
+                  }}
+                >
+                  {n.suggestedGuidance ? 'Review suggestion' : 'Propose guidance'}
+                </button>
+              )}
               {shares.available.has(n) && (
                 <button
                   className="rd-link rd-share-note"
-                  disabled={!!note}
+                  disabled={locked}
                   onClick={() => open({ kind: 'shareNote', id: n.id })}
                 >
                   <Share2 size={13} /> Share passage

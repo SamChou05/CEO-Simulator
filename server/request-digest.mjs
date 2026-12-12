@@ -15,6 +15,10 @@ export function requestDigest(a) {
   return createHash('sha256').update(data).digest('hex')
 }
 
+const reviewedGuidance = (request) =>
+  (request.type === 'note' && request.guidance !== undefined) ||
+  (['note', 'deleteNote'].includes(request.type) && request.expectedSuggestion !== undefined)
+
 // A note edit accepts only new text at a pinned revision. Old clients can
 // resend the original source fields, but an edit never replaces that source.
 export function actionDigest(request) {
@@ -24,6 +28,7 @@ export function actionDigest(request) {
     return requestDigest(['reviewed-move-commit', request])
   if ((request.type === 'reassign' || request.type === 'editTask') && request.moveNote !== undefined)
     return requestDigest([request.type + '-with-note', request])
+  if (reviewedGuidance(request)) return requestDigest(['reviewed-guidance', request])
   if (request.type === 'note' && request.id !== undefined) {
     const { type, key, project, id, text, expectedRevision } = request
     return requestDigest({ type, key, project, id, text, expectedRevision })
@@ -39,6 +44,8 @@ export function actionReceipt(request, result) {
 }
 
 export function checkActionReplay(request, receipt) {
+  if (reviewedGuidance(request) && !receipt.actionRequest)
+    throw new Error('This request key cannot confirm the reviewed guidance.')
   if (receipt.actionRequest && receipt.actionRequest !== actionDigest(request))
     throw new Error('This request key belongs to a different action. Review the latest state and try again.')
 }

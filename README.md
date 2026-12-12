@@ -412,6 +412,10 @@ In **Office**, use **All connections** to follow one agent’s messages, handoff
 
 **Project brief** saves each revision of goals, constraints and conventions. When another tab updates the brief, compare your edits before saving. Unpublished edits stay in this tab until reload. **Run history → Project brief at dispatch** shows the brief and up to ten recent decisions included when Relay prepared the turn. Later edits and withdrawals leave that record intact. Required decisions are listed separately.
 
+A worker can save a finding with a suggested rule using `relay_note`. The finding is shared immediately. Relay keeps the proposed wording out of other agents’ instructions, team summaries and searches. Codex retains the original tool arguments even after a suggestion is declined. Relay blocks forks that would copy those arguments. Choose a reply before the suggestion or start a new agent.
+
+In **Project brief**, choose **Review suggestion** or **Propose guidance** on a saved finding. Edit the rule, then choose **Review guidance** to see the affected assignments and the decisions future turns will receive. Approve a new decision, update an existing one or decline the suggestion. Declining preserves the finding. Editing the finding clears its pending suggestion. Each accepted version links to the exact finding revision while it remains available.
+
 In **New task**, choose **Attach saved finding** to share a selection or the entire finding with the assignee. Confirm the original text in **Reference**. The assignment keeps that excerpt even if you later edit or delete the finding. To send an outdated excerpt to a different agent, remove it and select the current source. Agents can still request recent project findings through the team tool.
 
 A bookmark keeps your own summary in the project brief. Open **View source** to revisit the original chat item. Relay checks new links for changes and identifies older links whose original text is unverified. Updating a finding in another tab invalidates an open edit.
