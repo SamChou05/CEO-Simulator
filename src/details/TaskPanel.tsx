@@ -130,12 +130,16 @@ export function TaskPanel() {
   const [edit, setEdit] = useState(!panel.id || panel.tab === 'edit')
   const [review, setReview] = useState<{ intent: 'move' | 'cancel'; target: string }>()
   // A diff can describe uncommitted files found in this checkout only.
+  // An unusual filename may be unsafe in comma-separated scope. The
+  // reference still belongs to its source checkout when that field is empty.
+  const gitReview = panel.evidenceKind === 'review'
+  const checkoutOnly = !!panel.file || gitReview
   const fileOwner = byId(p, panel.worker)
   const people = p.workers.filter(
     (x) =>
       !x.archived &&
       x.id !== parent?.worker &&
-      (!panel.file || (x.cwd || p.cwd) === (fileOwner?.cwd || p.cwd)),
+      (!checkoutOnly || (x.cwd || p.cwd) === (fileOwner?.cwd || p.cwd)),
   )
   const copy = p.tasks.find((x) => x.id === panel.task)
   const source = t || copy
@@ -167,7 +171,9 @@ export function TaskPanel() {
     planOnly: !!source?.planOnly,
     content: {
       title:
-        source?.title || draft?.title || (panel.file && !excerpt ? 'Review changes to ' + panel.file : ''),
+        source?.title ||
+        draft?.title ||
+        (gitReview ? 'Review Git changes' : panel.file && !excerpt ? 'Review changes to ' + panel.file : ''),
       context: source?.context || draft?.context || (!panel.evidenceKind && panel.contextDraft) || '',
       files: source?.files || draft?.files || panel.file || '',
       expected: source?.expected || draft?.expected || '',
@@ -196,7 +202,7 @@ export function TaskPanel() {
   const blankGoal = !!content.title && !content.title.trim()
   // File names originate in the checkout. Only a reviewed scope belongs
   // alongside the user's instructions and in the public ownership list.
-  const confirmScope = panel.evidenceKind === 'files' && !!content.files.trim()
+  const confirmScope = (panel.evidenceKind === 'files' || gitReview) && !!content.files.trim()
   const scopePending = confirmScope && form.confirmedScope !== content.files
   const referenceBlocked = edit && !!referenceError(form.evidence)
   const invalidCodeGate =
@@ -269,7 +275,7 @@ export function TaskPanel() {
           title={t ? 'Edit task' : parent ? 'Delegate task' : 'New task'}
           detail={parent ? name(p, parent.worker) + ' · ' + parent.title : p.name}
         />
-        {!people.length && panel.file && fileOwner?.cwd ? (
+        {!people.length && checkoutOnly && fileOwner?.cwd ? (
           <div className="rd-body">
             <p>Restore the agent for this worktree to assign the task.</p>
             <OpenWorker id={fileOwner.id} />
@@ -277,7 +283,7 @@ export function TaskPanel() {
         ) : !people.length ? (
           <div className="rd-body">
             <p>
-              {panel.file
+              {checkoutOnly
                 ? 'Add an agent in the shared checkout to work on this file.'
                 : 'Add an agent to own this task.'}
             </p>
@@ -287,6 +293,7 @@ export function TaskPanel() {
                 open({
                   kind: 'worker',
                   file: panel.file,
+                  evidenceKind: panel.evidenceKind,
                   onWorkerCreated: setWorker,
                 })
               }
@@ -356,7 +363,7 @@ export function TaskPanel() {
                     <ThreadList workers={people} />
                   </select>
                 </span>
-                {panel.file && (
+                {checkoutOnly && (
                   <span className="rd-muted">
                     Showing agents in {assigned?.branch || p.branch || 'this checkout'}.
                   </span>

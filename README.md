@@ -44,7 +44,9 @@ From a GitHub issue or pull request, choose **Plan mission** to prepare a saved 
 
 Mission drafts and saved workflows detect edits from other tabs. Review a changed draft before launching. The same protection applies to JSON preview and import.
 
-New tasks from **Files**, **GitHub** and **Terminal** separate the selected **Reference** from the instructions you type in **Context**. Review the reference, edit it or remove it before assigning. Confirm any file paths you want the team to treat as the assignment’s scope. References stay with the task and are sent to Codex as untrusted material, even after editing. Templates exclude them. The encoded limit is 96 KiB. Previous tasks retain their original context.
+New tasks from **Files**, **GitHub**, **Git review** and **Terminal** separate the selected **Reference** from the instructions you type in **Context**. Review the reference, edit it or remove it before assigning. Confirm any file paths you want the team to treat as the assignment’s scope. References stay with the task and are sent to Codex as untrusted material, even after editing. Templates exclude them. The encoded limit is 96 KiB. Previous tasks retain their original context.
+
+When you draft a task from a Git review, your comments stay in **Context**. Each numbered comment points to the matching code and line in **Reference**. Check the paths before assigning and remove anything the agent should not receive.
 
 In a conversation, use **New task from reply** on a completed answer. Select text first to share just that passage. If the rendered selection is ambiguous, choose the exact passage from the original text. The new task carries a read-only reference. Relay rechecks the source before saving, and keeps the saved excerpt if the original later changes. Older conversations may need **Refresh from Codex** before a reply can be referenced.
 

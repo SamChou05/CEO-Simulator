@@ -27,6 +27,7 @@ import {
 import type { Action, DetailProps, ChangedFile } from './types'
 import { Avatar } from './Avatar'
 import { InlineReview, ReviewBoard, useReview } from './GitReview'
+import { quote, safeReviewPath } from './gitReviewDraft'
 import './git.css'
 
 const groups = {
@@ -368,13 +369,30 @@ export function Git({ p, panel, act, close, open }: DetailProps) {
     setFilter('')
   }
   function task() {
+    if (!changes || !file) return
+    // A branch name or filename can resemble instructions. Keep Git metadata
+    // in the review reference and use only the resolved commits for a run.
+    const details = {
+      Path: file.path,
+      'Previous path': file.oldPath,
+      Checkout: changes.cwd,
+      Branch: changes.branch,
+      Scope: scope,
+      'Base ref': comparison?.kind === 'branch' ? base : undefined,
+      Base: comparison?.revision,
+      Target: comparison?.target,
+      HEAD: comparison?.target ? undefined : changes.revision,
+      Status: file.status,
+      Stage: stage(file, !!comparison),
+    }
     open({
       kind: 'task',
-      file: file.path,
+      file: safeReviewPath(file.path) ? file.path : undefined,
       worker: assignee?.id,
-      contextDraft: base
-        ? scope + '. Review the whole-checkout diff for this file. Verify current contents before editing.'
-        : undefined,
+      evidenceKind: 'review',
+      contextDraft: Object.entries(details)
+        .flatMap(([label, value]) => (value ? [label + ' ' + quote(value)] : []))
+        .join('\n'),
     })
   }
   const counts = (
