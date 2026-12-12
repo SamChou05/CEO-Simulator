@@ -180,4 +180,35 @@ test('preview caps saved checks and detects stale snapshots before storage event
   assert.equal(snapshot.current(), true)
   storage.delete(key)
   assert.equal(snapshot.current(), false)
+  snapshot.save(check)
+  assert.equal(storage.has(key), false, 'An old instance must not resurrect deleted checks')
+  read().save({ ...check, result })
+  snapshot.remove('0')
+  assert.deepEqual(JSON.parse(storage.get(key)), [{ ...check, result }])
+})
+
+test('preview rejects obsolete in-memory instances and rechecks the base before a smaller retry', () => {
+  const { read, storage, localStorage } = fixture()
+  const write = localStorage.setItem
+  read().save(check)
+  localStorage.setItem = () => {
+    throw new Error('Quota exceeded')
+  }
+  read().save({ ...check, worker: 'first' })
+  const old = read()
+  old.save({ ...check, worker: 'second' })
+  localStorage.setItem = write
+  assert.equal(old.current(), false)
+  old.remove(check.id)
+  assert.equal(read().checks[0].worker, 'second')
+  const peer = { ...check, result, taskId: 'original-task' }
+  localStorage.setItem = () => {
+    write(key, JSON.stringify([peer]))
+    localStorage.setItem = write
+    throw new Error('Quota exceeded')
+  }
+  const withImage = { ...check, before: { id: 'new-picture', addedAt: 123 } }
+  assert.equal(read().save(withImage, check), undefined)
+  assert.deepEqual(JSON.parse(storage.get(key)), [peer])
+  assert.equal(read().current(), false)
 })

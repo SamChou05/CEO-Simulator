@@ -112,6 +112,7 @@ test('saved Preview checks hand off to the real task form without exposing local
   const draft = button('Draft feedback for Save')
   const goal = page.locator('textarea[name=title]')
   const text = page.locator('textarea[name=context]')
+  const reference = page.locator('textarea[name=evidence]')
   const owner = page.locator('.rd-form .rd-field select').first()
   async function reopen() {
     await page.goto(relay)
@@ -128,7 +129,7 @@ test('saved Preview checks hand off to the real task form without exposing local
   await draft.last().click()
   assert.equal(await owner.inputValue(), 'b')
   assert.equal(await goal.inputValue(), '')
-  assert.ok((await text.inputValue()).includes(check.annotation.note))
+  assert.ok((await reference.inputValue()).includes(check.annotation.note))
   await button('Back').click()
   await draft.first().click()
   assert.equal(await text.inputValue(), 'Private edit')
@@ -141,6 +142,8 @@ test('saved Preview checks hand off to the real task form without exposing local
   assert.equal(sent.length, 1)
   assert.equal(sent[0].type, 'task')
   assert.equal(sent[0].data.worker, 'b')
+  assert.equal(sent[0].data.context, '')
+  assert.equal(sent[0].data.evidence.kind, 'preview')
   assert.doesNotMatch(JSON.stringify(sent), /private-photo-id|second-check|previewCheck|Private edit/)
   assert.deepEqual(
     (await read()).map((c) => c.taskId),
@@ -172,7 +175,7 @@ test('saved Preview checks hand off to the real task form without exposing local
   assert.deepEqual(await page.evaluate(() => window.sent), [])
   await button('Back').click()
   await draft.click()
-  assert.match(await text.inputValue(), /PASS/)
+  assert.match(await reference.inputValue(), /PASS/)
   await goal.fill('Review the pass')
   await page.evaluate(() => (window.hold = true))
   await button('Assign task').click()
@@ -187,7 +190,7 @@ test('saved Preview checks hand off to the real task form without exposing local
   assert.equal(await page.getByLabel('Include original note in feedback').isChecked(), true)
   await button('Save check').click()
   await draft.click()
-  assert.ok((await text.inputValue()).includes(check.annotation.note))
+  assert.ok((await reference.inputValue()).includes(check.annotation.note))
   assert.equal((await read())[0].before, undefined)
   assert.deepEqual(errors, [])
 })
