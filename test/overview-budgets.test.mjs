@@ -42,6 +42,7 @@ test('reservations, capacity and charged starts follow the server even across pa
   usageGate(p, ben, p.tasks[1])
   const reserved = overview(p)
   assert.deepEqual([reserved.active, reserved.limit, reserved.connecting, reserved.waiting], [1, 1, 1, 1])
+  assert.deepEqual(reserved.holds, [])
   assert.equal(reserved.rows.length, 1)
   assert.deepEqual(
     reserved.rows[0].counters.map((c) => [c.used, c.cap]),
@@ -69,6 +70,7 @@ test('a connecting mission stage can reserve the final allowance while a project
   assert.equal(usageGate(p, p.workers[1], p.tasks[1]).kind, 'capacity')
   const info = overview(p)
   assert.deepEqual([info.active, info.limit, info.connecting, info.waiting], [1, 2, 1, 1])
+  assert.deepEqual(info.holds, [])
   const mission = info.rows.find((row) => row.key === 'mission:ship')
   assert.deepEqual(mission.counters, [{ label: 'lifetime turns', used: 18, cap: 19 }])
   assert.equal(mission.atLimit, false)
@@ -94,13 +96,23 @@ test('mission lifetime survives renewal and follows delegated work and immediate
 
 test('a real mission hold replaces its root and cumulative advisories even under project pause', () => {
   const p = project()
-  p.missions = [{ id: 'ship', goal: 'Ship', steps: [{ task: 'docs' }], turnLimit: 18 }]
+  p.missions = [{ id: 'ship', goal: 'Ship', steps: [{ task: 'docs' }, { task: 'tests' }], turnLimit: 18 }]
   p.paused = true
   const [at, near] = overview(p).rows
   assert.ok(at.atLimit && !near.atLimit)
   assert.equal(usageGate(p, p.workers[0], p.tasks[0]).kind, 'mission')
-  assert.deepEqual(overview(p).rows, [])
+  assert.equal(usageGate(p, p.workers[1], p.tasks[1]).kind, 'mission')
+  const current = overview(p)
+  assert.deepEqual(current.rows, [])
+  assert.deepEqual(
+    current.holds.map((h) => h.key),
+    ['mission:ship'],
+  )
+  assert.deepEqual(current.holds[0].counter, { label: 'lifetime turns', used: 18, cap: 18 })
   p.workers[0].queuePaused = true
+  assert.equal(overview(p).holds.length, 1)
+  p.workers[1].queuePaused = true
+  assert.deepEqual(overview(p).holds, [])
   assert.equal(overview(p).rows.length, 2)
 })
 
@@ -115,6 +127,7 @@ test('unlimited, inactive, unknown and demo usage never inflate cross-project to
   assert.deepEqual([peer.key, peer.counters[0].label, peer.title], ['message:docs', 'peer turns', 'Question'])
   p.issues.push({ id: 'budget:message:docs', kind: 'budget' })
   assert.deepEqual(overview(p).rows, [])
+  assert.deepEqual(overview(p).holds, [])
   p.issues = []
   p.usage.limits = { concurrent: 0, turns: 0, peer: 0 }
   const live = snapshot(p)
@@ -126,4 +139,33 @@ test('unlimited, inactive, unknown and demo usage never inflate cross-project to
   assert.equal(row.active, undefined)
   assert.deepEqual(row.rows, [])
   assert.deepEqual(live, before)
+})
+
+test('same-named task and message budgets have separate holds, never additional warnings', () => {
+  const p = project()
+  p.usage.roots['task:docs'].turns = 10
+  p.usage.roots['message:docs'] = { turns: 7, peer: 4, total: 7 }
+  const message = { id: 'docs', from: 'Ada', to: 'Ben', text: 'Question', state: 'sent' }
+  p.messages.push(message)
+  assert.equal(usageGate(p, p.workers[0], p.tasks[0]).kind, 'turns')
+  assert.equal(usageGate(p, p.workers[1], undefined, message).kind, 'peer')
+  const live = snapshot(p)
+  live.issues = live.usage.waits.map((w) => ({ kind: 'budget', id: 'budget:' + w.root }))
+  const [view] = budgetOverview([live])
+  assert.deepEqual(view.rows, [])
+  assert.deepEqual(
+    view.holds.map(({ key, counter }) => [key, counter.label, counter.used, counter.cap]),
+    [
+      ['task:docs', 'turns', 10, 10],
+      ['message:docs', 'peer turns', 4, 4],
+    ],
+  )
+  // A missing counter does not erase an actual decision or invent usage.
+  live.usage.roots = []
+  const [partial] = budgetOverview([live])
+  assert.deepEqual(
+    partial.holds.map((h) => h.limit),
+    ['Turn limit', 'Peer limit'],
+  )
+  assert.ok(partial.holds.every((h) => !h.counter))
 })

@@ -56,6 +56,7 @@ async function fixture(t) {
       if (path === '/api/state') return route.fulfill({ json: snapshot() })
       if (path === '/api/action') {
         const a = request.postDataJSON()
+        if (a.type === 'history') return route.fulfill({ json: { result: [] } })
         actions.push(a.type)
         if (a.type === 'reconnect') return route.fulfill({ json: { result: null } })
         if (a.type === 'open') {
@@ -754,6 +755,141 @@ test('project groups stay local and cannot overwrite newer project defaults', as
       assert.equal(await groups.count(), 0)
       assert.deepEqual(await names(), ['Toolbox', 'Catalog', 'Portal'])
       await page.close()
+    })
+  }
+})
+
+test('Overview, Office, Inbox and Next agree on each decision across projects', async (t) => {
+  const open = await fixture(t)
+  if (!open) return
+  for (const width of [1280, 390]) {
+    await t.test(width + 'px', async (t) => {
+      function project(name, names) {
+        const p = makeProject(name, '/fixture/' + name, 'main')
+        p.workers = names.map((id, skin) => ({ id, name: id, skin, role: 'Developer', chat: [] }))
+        p.tasks = names.map((worker) => ({
+          id: worker,
+          worker,
+          title: worker + ' assignment',
+          status: 'blocked',
+          deps: [],
+          at: 1,
+        }))
+        return p
+      }
+      const permission = (worker, at) => ({
+        id: 'ask',
+        worker,
+        task: worker,
+        kind: 'permission',
+        title: 'Allow this command?',
+        reason: 'npm test',
+        at,
+      })
+      const beacon = project('Beacon', ['Maya', 'Iris', 'Noah', 'Jun', 'Sol', 'Pip'])
+      const mobile = project('Mobile', ['Ari', 'Zoe'])
+      const docs = project('Docs', ['Bea', 'Will'])
+      const [lead, child, client, qa] = beacon.tasks
+      lead.status = 'working'
+      beacon.workers[0].lead = true
+      beacon.workers[0].run = { turn: 'turn', task: lead.id }
+      child.parent = lead.id
+      Object.assign(client, { status: 'waiting', deps: [child.id] })
+      Object.assign(qa, { status: 'waiting', deps: [client.id] })
+      beacon.issues = [
+        permission('Iris', 20),
+        {
+          id: 'done',
+          worker: 'Iris',
+          task: 'Iris',
+          kind: 'question',
+          title: 'Older response',
+          at: 2,
+          closed: 'Yes',
+        },
+      ]
+      mobile.tasks[1].deps = ['Ari']
+      mobile.tasks.push({ ...mobile.tasks[1], id: 'preview', title: 'Refresh Android preview' })
+      mobile.issues = [permission('Ari', 30)]
+      docs.issues = [
+        { id: 'review', worker: 'Bea', task: 'Bea', kind: 'review', title: 'Review notes', at: 1 },
+        {
+          id: 'done',
+          worker: 'Will',
+          task: 'Will',
+          kind: 'review',
+          title: 'Newer response',
+          at: 10,
+          closed: 'Accepted',
+        },
+      ]
+      const projects = [beacon, mobile, docs]
+      const { page, actions, sidebar, publish } = await open(width, projects)
+      t.after(() => page.close())
+      const activate = (el) => (width === 390 ? el.tap() : el.press('Enter'))
+      const nav = async (name) => {
+        await sidebar()
+        await activate(page.locator('nav button').filter({ hasText: name }))
+      }
+      const dialog = page.getByRole('dialog')
+      const approval = dialog.getByRole('button', { name: 'Allow once' })
+      const summary = dialog.locator('summary').filter({ hasText: '3 downstream tasks' })
+      const close = () => page.keyboard.press('Escape')
+      if (width === 1280) {
+        const card = page.locator('.attention-card')
+        assert.match(await card.innerText(), /Iris.*3 downstream tasks/s)
+        await activate(card)
+        await approval.waitFor()
+        await close()
+      }
+      await nav('Overview')
+      const top = page.getByRole('region', { name: 'Needs you' }).locator('.ov-main').first()
+      assert.match(await top.innerText(), /Beacon · Iris.*3 downstream tasks/s)
+      await activate(top)
+      await approval.waitFor()
+      assert.match(await summary.innerText(), /Maya, Noah, Jun/)
+      assert.ok(await approval.evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight))
+      await activate(summary)
+      const affected = dialog.locator('details[open]').filter({ hasText: 'downstream tasks' })
+      assert.match(
+        await affected.innerText(),
+        /Maya · Delegated to Iris.*Noah · Depends on Iris.*Jun · Depends on Noah/s,
+      )
+      await activate(affected.getByRole('button', { name: /Jun assignment/ }))
+      await dialog.getByText('Jun assignment', { exact: true }).first().waitFor()
+      await activate(dialog.getByRole('button', { name: 'Back', exact: true }))
+      await approval.waitFor()
+      await close()
+      await nav('Inbox')
+      const rows = page.locator('.decision-row')
+      assert.match(await rows.first().innerText(), /Beacon · Iris.*3 downstream tasks · Maya, Noah, Jun/s)
+      assert.match(await rows.nth(1).innerText(), /Mobile · Ari.*2 downstream tasks · Zoe/s)
+      const search = page.getByRole('searchbox')
+      await search.fill('Mobile')
+      assert.equal(await rows.count(), 1)
+      await search.blur()
+      await page.keyboard.press('Control+Shift+J')
+      await summary.waitFor()
+      await dialog.getByText('/fixture/Beacon', { exact: true }).waitFor()
+      await close()
+      assert.equal(await search.inputValue(), 'Mobile')
+      await search.clear()
+      await activate(page.getByRole('button', { name: 'Resolved', exact: true }))
+      assert.deepEqual(await rows.locator('strong').allInnerTexts(), ['Newer response', 'Older response'])
+      await activate(page.getByRole('button', { name: 'Open', exact: true }))
+      beacon.issues[0].closed = 'Declined'
+      await publish()
+      await rows.first().filter({ hasText: 'Mobile' }).waitFor()
+      await page.keyboard.press('Control+Shift+J')
+      await dialog.getByText('/fixture/Mobile', { exact: true }).waitFor()
+      await close()
+      const orbit = demo()
+      projects.splice(0, projects.length, orbit)
+      await publish()
+      await rows.filter({ hasText: orbit.issues[0].title }).waitFor()
+      await page.keyboard.press('Control+Shift+J')
+      await dialog.getByText(orbit.issues[0].title, { exact: true }).first().waitFor()
+      assert.deepEqual(actions, [])
     })
   }
 })

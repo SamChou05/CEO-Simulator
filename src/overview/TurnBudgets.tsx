@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { ChartNoAxesColumn, ChevronDown, ChevronRight } from 'lucide-react'
 import type { Go } from '../Work'
 import type { Project } from '../types'
-import { budgetOverview } from './budgets'
+import { budgetOverview, type Counter } from './budgets'
 import './turn-budgets.css'
 
 type Entry = ReturnType<typeof budgetOverview>[number]
@@ -13,7 +13,13 @@ function threshold({ counters, atLimit }: Entry['rows'][number]) {
   return (atLimit ? 'At ' : 'Near ') + (first.label === 'peer turns' ? 'peer limit' : 'limit')
 }
 
-function occupancy({ project, active, limit, connecting, unreserved, waiting }: Entry) {
+const holdCount = (n: number) => n + (n === 1 ? ' hold' : ' holds')
+
+function amount({ label, used, cap }: Counter) {
+  return used.toLocaleString() + ' / ' + cap.toLocaleString() + ' ' + label
+}
+
+function occupancy({ project, active, limit, connecting, unreserved, waiting, holds }: Entry) {
   const use =
     active === undefined
       ? 'Slot use unknown'
@@ -25,6 +31,7 @@ function occupancy({ project, active, limit, connecting, unreserved, waiting }: 
   const hasRoom = limit === 0 || (active !== undefined && limit !== undefined && active < limit)
   return [
     use,
+    holds.length && holdCount(holds.length),
     connecting && connecting + ' connecting',
     unreserved &&
       unreserved + (unreserved === 1 ? ' connection without a slot' : ' connections without a slot'),
@@ -42,9 +49,12 @@ export function TurnBudgets({ projects, go }: { projects: Project[]; go: Go }) {
   const watched = entries.flatMap(({ rows }) => rows)
   const at = watched.filter((row) => row.atLimit).length
   const near = watched.length - at
+  const held = entries.reduce((n, entry) => n + entry.holds.length, 0)
   const total = entries.reduce((n, entry) => n + (entry.active ?? 0), 0)
   const status =
-    [at && at + ' at limit', near && near + ' near limit'].filter(Boolean).join(' · ') ||
+    [held && holdCount(held), at && at + ' at limit', near && near + ' near limit']
+      .filter(Boolean)
+      .join(' · ') ||
     (entries.some(({ active }) => active === undefined)
       ? 'Partial slot data'
       : total + (total === 1 ? ' slot in use' : ' slots in use'))
@@ -59,62 +69,85 @@ export function TurnBudgets({ projects, go }: { projects: Project[]; go: Go }) {
         >
           <ChartNoAxesColumn size={16} aria-hidden />
           Turn budgets
-          <small data-alert={!!watched.length}>{status}</small>
+          <small data-alert={!!(held || watched.length)}>{status}</small>
           <ChevronDown size={15} aria-hidden />
         </button>
       </h2>
-      {open && (
-        <>
-          {entries.map((entry) => {
-            const { project, rows } = entry
-            const others = entries.filter((e) => e !== entry && e.project.name === project.name)
-            const path =
-              project.cwd && !others.some((e) => e.project.cwd === project.cwd) ? project.cwd : project.id
-            const label = project.name + (others.length ? ' · ' + path : '')
-            const slots = occupancy(entry)
-            return (
-              <div className="ov-budget-project" key={project.id}>
+      {entries.map((entry) => {
+        const { project, rows, holds } = entry
+        if (!open && !holds.length) return null
+        const others = entries.filter((e) => e !== entry && e.project.name === project.name)
+        const path =
+          project.cwd && !others.some((e) => e.project.cwd === project.cwd) ? project.cwd : project.id
+        const label = project.name + (others.length ? ' · ' + path : '')
+        const slots = occupancy(entry)
+        return (
+          <div className="ov-budget-project" key={project.id}>
+            {open && (
+              <button
+                type="button"
+                className="ov-budget-usage"
+                aria-label={'Open Usage for ' + label + ' · ' + slots}
+                title={'Usage & limits · ' + label}
+                onClick={() => go({ kind: 'usage' }, project)}
+              >
+                <strong className="ov-clamp">{label}</strong>
+                <span>{slots}</span>
+                <b>
+                  Usage <ChevronRight size={14} aria-hidden />
+                </b>
+              </button>
+            )}
+            {holds.map(({ key, scope, source, limit, counter }) => {
+              const detail = counter ? amount(counter) : limit
+              const title = [label, scope, source, detail].join(' · ')
+              return (
                 <button
                   type="button"
-                  aria-label={'Open Usage for ' + label + ' · ' + slots}
-                  title={'Usage & limits · ' + label}
-                  onClick={() => go({ kind: 'usage' }, project)}
+                  key={key}
+                  className="ov-budget-hold"
+                  aria-label={'Review hold for ' + title}
+                  title={title}
+                  onClick={() => go({ kind: 'usage', id: 'budget:' + key }, project)}
                 >
-                  <strong className="ov-clamp">{label}</strong>
-                  <span>{slots}</span>
+                  <strong className="ov-clamp">
+                    {open ? scope : label} · {source}
+                  </strong>
+                  <span>{detail}</span>
                   <b>
-                    Usage <ChevronRight size={14} aria-hidden />
+                    Review hold <ChevronRight size={14} aria-hidden />
                   </b>
                 </button>
-                {rows.map((row) => (
-                  <div className="ov-budget-row" key={row.key}>
-                    <div>
-                      <span className="ov-clamp" title={row.source}>
-                        {row.source}
-                      </span>
-                      <strong className="ov-clamp" title={row.title}>
-                        {row.title}
-                      </strong>
-                    </div>
-                    <span>
-                      {row.counters.map(({ label, used, cap }) => (
-                        <span key={label}>
-                          {used.toLocaleString()} / {cap.toLocaleString()} {label}
-                        </span>
-                      ))}
+              )
+            })}
+            {open &&
+              rows.map((row) => (
+                <div className="ov-budget-row" key={row.key}>
+                  <div>
+                    <span className="ov-clamp" title={row.source}>
+                      {row.source}
                     </span>
-                    <b>{threshold(row)}</b>
+                    <strong className="ov-clamp" title={row.title}>
+                      {row.title}
+                    </strong>
                   </div>
-                ))}
-              </div>
-            )
-          })}
-          <p>
-            Slots include reservations.{' '}
-            {watched.length > 0 &&
-              'Near limit means at least 80% used or one turn left. Peer turns count toward the total. Mission totals carry across renewals.'}
-          </p>
-        </>
+                  <span>
+                    {row.counters.map((count) => (
+                      <span key={count.label}>{amount(count)}</span>
+                    ))}
+                  </span>
+                  <b>{threshold(row)}</b>
+                </div>
+              ))}
+          </div>
+        )
+      })}
+      {open && (
+        <p>
+          Slots include reservations.{' '}
+          {watched.length > 0 &&
+            'Near limit means at least 80% used or one turn left. Peer turns count toward the total. Mission totals carry across renewals.'}
+        </p>
       )}
     </section>
   )

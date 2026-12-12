@@ -3,7 +3,7 @@ import { ArrowRight, Check, ChevronRight, Inbox, Lightbulb, Send, ShieldQuestion
 import { DecisionRequirements } from '../decision-gates'
 import { OpenWorker, Checkout } from './AgentRows'
 import { RecoveredReview, RecoveryOption } from './RecoveryOption'
-import { DependencyReview } from './DependencyReview'
+import { CancellationReceipt, DependencyReview } from './DependencyReview'
 import { HeldQuestions, holdsQuestion, liveStop, StopOutcome, StopReview } from './StopReview'
 import { AttemptHistory } from '../TaskEvidence'
 import { LinkedChecks } from '../preview/LinkedChecks'
@@ -12,7 +12,9 @@ import type { Issue } from '../types'
 import { usePanel } from './context'
 import { submit, Rich, Head, Block } from './Panel'
 import { date } from './format'
-import { done, TaskRow, resumeTarget } from './TaskRows'
+import { TaskRow, resumeTarget } from './TaskRows'
+import { dismissalNotice, recordedOutcome } from '../work/decisionRecord'
+import { DecisionImpact } from './DecisionImpact'
 import { Proposal } from './Proposal'
 import { ReviewReceipt } from './ReviewReceipt'
 import { PermissionActions, PermissionDetails, PermissionOrigin } from './Permission'
@@ -66,17 +68,19 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
   const agent = byId(p, i.worker)
   const proposal = i.kind === 'review' && !!(i.proposalId || t?.planOnly || t?.proposal)
   const receipt = i.kind === 'review' && i.closed === 'Accept result' && !proposal
-  const affected = p.tasks.filter((other) => t && other.deps.includes(t.id) && !done(other))
   const permission = i.kind === 'permission',
     overlap = i.kind === 'overlap',
     input = i.kind === 'input',
     question = i.kind === 'question'
+  const closedDependency = i.kind === 'dependency' && !!i.closed
   const closedStop = i.kind === 'stop' && !!i.closed
   const stopping = !i.closed && 'request' in i && i.request != null && !!agent?.run?.stop
   const stop = stopping && p.issues.find((v) => v.worker === i.worker && v.task === i.task && liveStop(p, v))
   const onHold = i.stop ? setCheckingOrActive : undefined
+  const outcome = recordedOutcome(i)
+  const dismissal = dismissalNotice(p, i)
   const title = i.closed
-    ? 'Resolved'
+    ? (outcome?.state ?? (closedDependency ? 'Prerequisite review' : 'Resolved'))
     : permission
       ? 'Permission request'
       : overlap
@@ -106,7 +110,9 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
         detail={
           receipt
             ? p.name + ' · Requested ' + date(i.at)
-            : [p.name, p.demo ? 'Demo' : agent?.branch || p.branch, date(i.at)].filter(Boolean).join(' · ')
+            : closedDependency
+              ? p.name + ' · Opened ' + date(i.at)
+              : [p.name, p.demo ? 'Demo' : agent?.branch || p.branch, date(i.at)].filter(Boolean).join(' · ')
         }
       />
       <div className="rd-body rd-issue">
@@ -129,6 +135,8 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
         <h3 className="rd-title">{i.title}</h3>
         {receipt ? (
           <ReviewReceipt issue={i} />
+        ) : closedDependency ? (
+          <CancellationReceipt issue={i} />
         ) : (
           <>
             {(i.kind === 'review' || (i.kind === 'stop' && !i.closed)) && agent && (
@@ -145,6 +153,7 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
             <RecoveryOption onHold={onHold} message={p.messages.find((m) => m.id === i.message)} />
           ))}
         {!closedStop &&
+          !closedDependency &&
           i.reason &&
           (!i.closed && i.stop ? (
             <details className="rd-output">
@@ -163,14 +172,16 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
           ) : (
             <p className="rd-copy">{i.reason}</p>
           ))}
-        {(t || affected.length > 0) && (
-          <div className="rd-stack rd-tight">
-            <span className="rd-name">Affected work</span>
-            {t && <TaskRow task={t} person />}
-            {affected.map((v) => (
-              <TaskRow key={v.id} task={v} person />
-            ))}
-          </div>
+        {closedDependency ? (
+          t && (
+            <div className="rd-stack rd-tight">
+              <span className="rd-name">Current work</span>
+              <AttemptHistory p={p} open={open} attempts={t.attempts} />
+              <TaskRow task={t} person />
+            </div>
+          )
+        ) : (
+          <DecisionImpact issue={i} task={t} />
         )}
         {(i.deliveries ?? (i.message ? [i.message] : [])).map((id) => (
           <button key={id} className="rd-btn" onClick={() => open({ kind: 'message', id })}>
@@ -217,9 +228,18 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
             )}
           </div>
         ) : i.closed ? (
-          !receipt && (
-            <div className="rd-box rd-success">
-              <Block label="Response" text={i.closed} />
+          !receipt &&
+          !closedDependency && (
+            <div
+              className={
+                outcome
+                  ? outcome.state === 'Unconfirmed'
+                    ? 'rd-box rd-callout'
+                    : 'rd-box'
+                  : 'rd-box rd-success'
+              }
+            >
+              <Block label={outcome ? 'Recorded outcome' : 'Response'} text={outcome?.text ?? i.closed} />
               {i.kind === 'interrupted' && i.recoveredReview && <RecoveredReview issue={i} />}
             </div>
           )
@@ -388,6 +408,11 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
           <PermissionActions issue={i} resolve={resolve} />
         ) : (
           <div className="rd-inline rd-wrap">
+            {dismissal && (
+              <p className="rd-muted" style={{ flexBasis: '100%' }}>
+                {dismissal}
+              </p>
+            )}
             {i.stop && !checkingOrActive && (
               <p className="rd-muted" style={{ flexBasis: '100%' }}>
                 Dismiss and Resume can both start queued work for {name(p, i.worker)}.

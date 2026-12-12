@@ -138,6 +138,12 @@ export type Task = {
 export type Issue = {
   recoveredReview?: string
   cancelledPrerequisites?: string[]
+  cancellationReceipt?: {
+    at: number
+    task: string
+    title: string
+    entries: { id: string; title: string; code: boolean }[]
+  }
   requestActor?: { project: string; name: string; role: string; checkout: string }
   turn?: string
   stopRevision?: number

@@ -174,7 +174,7 @@ Relay retains exit status, timing, revision, command fingerprint, byte counts an
 
 Under **Settings → Workspace → Notifications**, opt into desktop alerts for live projects while Relay is open. **Only blockers and decisions** skips routine result reviews unless other work depends on them. **Hide details** replaces names and issue text with a generic prompt. The full Inbox stays available. Delivery depends on browser permissions. Duplicate suppression across tabs is best effort in browsers without Web Locks.
 
-Press **Cmd/Ctrl+K** to search projects, agents, tasks, messages, chat, decisions and findings, or run commands. Use the arrow keys and Enter to open a match. **Cmd/Ctrl+Shift+J** opens the oldest pending decision, **Cmd/Ctrl+Shift+D** opens Git changes, and **Cmd/Ctrl+Shift+L** switches office and list. Remap or clear shortcuts in **Settings → Shortcuts**.
+Press **Cmd/Ctrl+K** to search projects, agents, tasks, messages, chat, decisions and findings, or run commands. Use the arrow keys and Enter to open a match. **Cmd/Ctrl+Shift+J** opens the highest-priority pending decision across repositories, **Cmd/Ctrl+Shift+D** opens Git changes, and **Cmd/Ctrl+Shift+L** switches office and list. Remap or clear shortcuts in **Settings → Shortcuts**.
 
 In **Office**, choose **Message**, then select the sender’s desk and the recipient’s desk. Check both names, choose a message, question or handoff, then send when ready. Escape cancels desk selection.
 
@@ -184,13 +184,15 @@ For a longer conversation, open **Find in chat** or **Find in activity** in an a
 
 To organize multiple checkouts, set a **Project group** under **Settings → Project**. Enter a name or pick one you already use. Pinned projects stay above groups. Fold a group to see its project count and open issues, or search for its name with **Cmd/Ctrl+K**. Clear the group field to remove a project. Saving only display changes leaves agent defaults untouched. If another tab changed those defaults, **Reload defaults** preserves the unsaved group, label and color.
 
+**Inbox**, **Overview**, the office and **Next decision** use the same priorities within their scope. Permissions come first, followed by ordinary decisions and recovery items. Within a group, requests affecting more downstream work come first, then older requests. Expand affected work to see the assignments. The resolved history keeps the prerequisites reviewed at cancellation, including which ones required code. Search by the saved names or IDs.
+
 Filter **Tasks**, **Messages**, **Activity** and **Inbox** to a project group or your pinned projects, then save the view. Membership follows your sidebar changes. Inbox shows a count of open decisions outside the filter. Press **Home** in the project picker to return to all projects.
 
 In **List**, search the roster and filter by status. Counts follow the current search and mission. A worker waiting on a peer can also need a decision for a different task. Choose a waiting badge to see the blocker or open the title to inspect the assignment.
 
 In **Messages**, open a question to follow its answer back to the requester. An agent can answer a question before the original sender has received or acted on that answer. Each reply keeps its own delivery status. Search for the answer, files or remaining work to reopen the exchange.
 
-In **Overview**, expand **Turn budgets** to compare occupied slots and upcoming turn limits across projects. Open a project’s **Usage** to inspect the allowance. Work already waiting for a budget decision appears in **Inbox**.
+In **Overview**, expand **Turn budgets** to compare occupied slots and upcoming turn limits across projects. Open a project’s **Usage** to inspect the allowance. An active hold shows its affected work and limit here, even when its decision is collapsed. Open **Inbox** to review the hold.
 
 In **Usage**, select **Turns started** for the breakdown by mission, other tasks and independent messages. Sort **Agents** by turns or reported tokens. Missing token reports stay separate from reported zeroes.
 

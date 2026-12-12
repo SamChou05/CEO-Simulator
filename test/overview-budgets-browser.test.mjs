@@ -79,7 +79,7 @@ test('Overview opens the right Usage panel by keyboard without quota reads or du
   const budgets = page.getByRole('region', { name: 'Turn budgets' })
   const toggle = budgets.getByRole('button', { name: /Turn budgets/ })
   const route = async (p) => {
-    await budgets.getByRole('button', { name: new RegExp(p.cwd) }).press('Enter')
+    await budgets.getByRole('button', { name: new RegExp('^Open Usage for .*' + p.cwd) }).press('Enter')
     const target = page.locator('#target')
     await target.getByRole('heading', { name: 'Usage & limits' }).waitFor()
     assert.doesNotMatch(await target.innerText(), /no longer needs|No budget decision/)
@@ -145,6 +145,69 @@ test('Overview opens the right Usage panel by keyboard without quota reads or du
   assert.doesNotMatch(await budgets.innerText(), /Compile alpha/)
   await toggle.press('Enter')
   assert.equal(await toggle.getAttribute('aria-expanded'), 'false')
+  assert.deepEqual(await calls(), [])
+
+  // Three live projects, two with the exact same task and decision IDs.
+  // The compact header and expanded project row both lead to the affected budget.
+  const harbor = project('harbor')
+  harbor.name = 'Harbor Docs'
+  harbor.usage.limits.concurrent = 4
+  harbor.usage.roots[0].turns = 10
+  harbor.usage.waits = structuredClone(a.usage.waits)
+  harbor.issues = [{ ...a.issues[0], title: 'Review Harbor limit' }]
+  const portfolio = [demo, a, b, harbor]
+  const hold = (name) => budgets.getByRole('button', { name })
+  const review = async (p, name) => {
+    await hold(name).press('Enter')
+    const target = page.locator('#target')
+    const selected = target.locator('.usage-hold[data-selected=true]:focus')
+    await selected.waitFor()
+    assert.equal(await selected.getAttribute('aria-label'), 'Budget decision for ' + p.tasks[0].title)
+    assert.deepEqual(await calls(), [[{ kind: 'usage', id: 'budget:task:build' }, p.id]])
+    await target.getByRole('button', { name: 'Close' }).press('Enter')
+  }
+  const fits = () =>
+    budgets.evaluate((el) =>
+      [el, ...el.querySelectorAll('button')].every(
+        (node) =>
+          node.scrollWidth <= node.clientWidth + 1 && node.getBoundingClientRect().right <= innerWidth,
+      ),
+    )
+  await show(portfolio)
+  assert.match(await toggle.innerText(), /2 holds · 1 at limit · 1 near limit/)
+  assert.equal(await hold(/^Review hold for/).count(), 2)
+  assert.match(await hold(/Review hold for Harbor Docs/).innerText(), /10 \/ 10 turns/)
+  assert.ok(await fits())
+  await review(harbor, /Review hold for Harbor Docs/)
+  await toggle.press('Space')
+  assert.match(await hold(/Open Usage for Harbor Docs/).innerText(), /0 \/ 4 slots in use · 1 hold/)
+  assert.equal(await hold(/^Review hold for/).count(), 2)
+  assert.ok(await fits())
+  await review(a, /Review hold for Catalog · \/repo\/alpha/)
+
+  await route(a)
+
+  // With the allowance restored, an occupied slot can still delay the task.
+  const busy = { ...harbor.workers[0], id: 'ben', name: 'Ben', run: { key: 'busy', turn: 'busy' } }
+  harbor.workers.push(busy)
+  harbor.usage.limits.concurrent = 1
+  harbor.usage.workers.push({
+    ...harbor.usage.workers[0],
+    worker: busy.id,
+    active: true,
+    startedAt: Date.now(),
+  })
+  harbor.usage.roots[0].turns = 9
+  harbor.usage.waits[0] = {
+    ...harbor.usage.waits[0],
+    kind: 'capacity',
+    reason: 'Waiting for a project turn slot to open.',
+  }
+  harbor.issues = []
+  await show(portfolio)
+  assert.equal(await hold(/Review hold for Harbor Docs/).count(), 0)
+  assert.match(await hold(/Open Usage for Harbor Docs/).innerText(), /1 waiting for capacity/)
+  assert.match(await toggle.innerText(), /1 hold · 1 at limit · 2 near limit/)
   assert.deepEqual(await calls(), [])
   assert.deepEqual(errors, [])
 })

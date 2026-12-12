@@ -27,6 +27,7 @@ import { messageLinks, messageCaption, messageSearch } from './messageExchange'
 import { deliveryLabel } from './messageDelivery'
 import { isPermission } from './attention/signals.mjs'
 import { label, status, statuses } from './model'
+import { decisionRecord } from './work/decisionRecord'
 import { planningReplies, proposalSearch } from './proposalSearch'
 import { matchWorkerGoal, WorkerGoalMatch } from './WorkerGoalMatch'
 import type { Panel, Project, Worker } from './types'
@@ -68,7 +69,7 @@ type Result = {
   goal?: ReturnType<typeof matchWorkerGoal>
   shortcut?: string
   pin?: boolean
-  request?: 'Open' | 'Resolved' | 'Expired'
+  request?: ReturnType<typeof decisionRecord>['state']
   permission?: boolean
   state?: string
   goalTitle?: string
@@ -235,15 +236,17 @@ function search(
     for (const i of p.issues) {
       if (!q && i.closed) continue
       const plan = proposal(i)
+      const record = decisionRecord(p, i, q)
       add({
         key: i.id,
         group: 'Inbox',
-        request: !i.closed ? 'Open' : i.closed === 'Expired' ? 'Expired' : 'Resolved',
+        request: record.state,
         permission: !i.closed && isPermission(i),
         title: plan?.title ?? i.title,
         detail: [project, label(p, i.worker), plan?.state].filter(Boolean).join(' · '),
-        context: plan?.context,
-        source: [i.reason, i.closed, i.kind, plan?.source].join(' '),
+        context:
+          plan?.context || record.match || (record.context !== record.state ? record.context : undefined),
+        source: [record.source, plan?.source].join(' '),
         icon: Inbox,
         action: () => jump(p, plan?.panel ?? { kind: 'issue', id: i.id }),
       })

@@ -78,8 +78,8 @@ function canAnswer(project, issue, owner) {
   return !!issue.task && !owner.run
 }
 
-/** @param {Project[]} projects @returns {DecisionGroup[]} */
-export function decisionGroups(projects) {
+/** @param {Project[]} projects @param {boolean} grouped @returns {DecisionGroup[]} */
+function collectDecisions(projects, grouped) {
   /** @type {DecisionGroup[]} */
   const groups = []
   for (const project of projects) {
@@ -111,7 +111,7 @@ export function decisionGroups(projects) {
     /** @type {Map<string, Issue[]>} */
     const byQuestion = new Map()
     for (const issue of open.sort((a, b) => a.at - b.at || a.id.localeCompare(b.id))) {
-      const question = plainQuestion(issue)
+      const question = grouped && plainQuestion(issue)
       const key = JSON.stringify(
         question ? [project.id, 'question', question] : [project.id, 'issue', issue.id],
       )
@@ -140,7 +140,12 @@ export function decisionGroups(projects) {
     }
   }
 
-  return groups.sort(
+  return groups
+}
+
+/** @param {Project[]} projects */
+export function decisionGroups(projects) {
+  return collectDecisions(projects, true).sort(
     (a, b) =>
       Number(isPermission(b.issues[0])) - Number(isPermission(a.issues[0])) ||
       Number(!!a.project.demo) - Number(!!b.project.demo) ||
@@ -148,6 +153,49 @@ export function decisionGroups(projects) {
       b.tasks.length - a.tasks.length ||
       a.at - b.at ||
       a.key.localeCompare(b.key),
+  )
+}
+
+// Individual decisions keep independent answers and downstream counts, even
+// for identical questions that can be reviewed together in Attention center.
+// Recovery is surfaced separately as Work to check in Overview.
+/** @param {Project[]} projects */
+export function rankedDecisions(projects) {
+  return collectDecisions(projects, false)
+    .map(({ project, issues: [issue], tasks: affected, blocked: impact, key }) => ({
+      project,
+      issue,
+      affected,
+      impact,
+      key,
+      recovery: ['interrupted', 'failed', 'delivery'].includes(issue.kind),
+    }))
+    .sort(
+      (a, b) =>
+        Number(isPermission(b.issue)) - Number(isPermission(a.issue)) ||
+        Number(a.recovery) - Number(b.recovery) ||
+        b.impact.length - a.impact.length ||
+        a.issue.at - b.issue.at ||
+        a.key.localeCompare(b.key),
+    )
+}
+
+/** @param {number} count */
+export function downstreamLabel(count) {
+  return count + (count === 1 ? ' downstream task' : ' downstream tasks')
+}
+
+/** @param {Project} project @param {Task[]} tasks */
+export function downstreamSummary(project, tasks) {
+  const owners = [...new Set(tasks.map((task) => task.worker))]
+  const names = owners
+    .slice(0, 3)
+    .map((id) => project.workers.find((w) => w.id === id)?.name || 'Unknown agent')
+  return (
+    downstreamLabel(tasks.length) +
+    ' · ' +
+    names.join(', ') +
+    (owners.length > names.length ? ' +' + (owners.length - names.length) : '')
   )
 }
 

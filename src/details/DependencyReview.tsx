@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { Avatar } from '../Avatar'
 import { by } from '../model'
+import { cancellationRecord } from '../cancellationReceipt'
 import type { Issue, Task } from '../types'
 import { usePanel } from './context'
 import './dependencyReview.css'
@@ -16,13 +17,18 @@ function displayId(ids: string[]) {
   return (id: string) => id
 }
 
+function uniqueTasks(tasks: Task[]) {
+  const byId = new Map<string, Task | undefined>()
+  for (const row of tasks) byId.set(row.id, byId.has(row.id) ? undefined : row)
+  return byId
+}
+
 export function DependencyReview({ issue, task }: { issue: Issue; task?: Task }) {
   const { p, run, busy, close, open } = usePanel()
   const [reviewed, setReviewed] = useState(false)
   const [failed, setFailed] = useState(false)
   const ids = issue.cancelledPrerequisites
-  const byId = new Map<string, Task | undefined>()
-  for (const row of p.tasks) byId.set(row.id, byId.has(row.id) ? undefined : row)
+  const byId = uniqueTasks(p.tasks)
   const cancelled = (task?.deps || [])
     .map((id) => byId.get(id))
     .filter((dep): dep is Task => dep?.status === 'cancelled' && dep.parent !== task?.id)
@@ -113,5 +119,83 @@ export function DependencyReview({ issue, task }: { issue: Issue; task?: Task })
         </button>
       </div>
     </div>
+  )
+}
+
+export function CancellationReceipt({ issue }: { issue: Issue }) {
+  const { p, open } = usePanel()
+  const { ids, receipt, skipped } = cancellationRecord(issue)
+  const byId = uniqueTasks(p.tasks)
+  const heading = receipt
+    ? skipped
+      ? 'Skipped prerequisites'
+      : 'Prerequisites at cancellation'
+    : 'Recorded prerequisite IDs'
+  return (
+    <>
+      <div className="rd-box rd-tight">
+        {receipt ? (
+          <>
+            <strong>{skipped ? 'Cancelled prerequisites skipped' : 'Task cancelled'}</strong>
+            <span>{receipt.title}</span>
+            <span className="rd-muted">
+              Recorded {new Date(receipt.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
+            </span>
+          </>
+        ) : (
+          <>
+            <strong>Closed · {issue.closed}</strong>
+            <span className="rd-muted">
+              {ids.length
+                ? 'Original titles and requirement types are unavailable. These IDs do not confirm what was reviewed.'
+                : 'No exact list of prerequisites or requirements was saved.'}
+            </span>
+            {issue.reason && (
+              <details>
+                <summary>Original notice</summary>
+                <p className="rd-copy">{issue.reason}</p>
+              </details>
+            )}
+          </>
+        )}
+      </div>
+      {ids.length > 0 && (
+        <details className="rd-deps rd-cancellations">
+          <summary>
+            {heading} ({ids.length})<ChevronRight size={14} />
+          </summary>
+          <div className="rd-stack rd-tight">
+            <p className="rd-muted">
+              {receipt && 'Titles and requirements are from the decision. '}Links open current task details.
+            </p>
+            {ids.map((id, index) => {
+              const recorded = receipt?.entries[index]
+              const content = (
+                <span className="rd-fill">
+                  {recorded && (
+                    <>
+                      {recorded.title}
+                      <span className="rd-muted">{recorded.code ? 'Require code' : 'Result only'}</span>
+                    </>
+                  )}
+                  <span className="rd-muted">{id}</span>
+                </span>
+              )
+              return byId.get(id) ? (
+                <button type="button" className="rd-row" key={id} onClick={() => open({ kind: 'task', id })}>
+                  {content}
+                  <ChevronRight size={14} />
+                </button>
+              ) : (
+                <div key={id} className="rd-row">
+                  {content}
+                  <span className="rd-muted">Unavailable</span>
+                </div>
+              )
+            })}
+          </div>
+        </details>
+      )}
+    </>
   )
 }
