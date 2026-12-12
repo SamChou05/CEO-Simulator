@@ -29,7 +29,7 @@ Open [Relay on port 4321](http://127.0.0.1:4321). To serve the production build,
 
 Choose **Open repository**, enter a local Git checkout, and select **Add agent**. Name the agent and give it a purpose, or import a Codex thread from that checkout. A new agent connects to a persistent Codex thread on its first assignment.
 
-- **Set goal** gives one agent standing context for future assignments. Saving a goal uses no turns. A running turn keeps its original goal. Open the task’s attempt history to see which version was sent. Clearing the goal stops Relay from adding it to new turns. Codex may replay earlier goals from conversation history, including on a fork with an empty goal field. Use a fresh agent for a clean start.
+- **Set goal** gives one agent standing context for future assignments. Saving a goal uses no turns. A running turn keeps its original goal. Open the task’s attempt history to see which version was sent. Clearing the goal stops Relay from adding it to new turns. Codex may replay earlier goals from conversation history, including on a fork with an empty goal field. Use a fresh agent for a clean start. Search the current goal from Quick Search or the agent list.
 - **Chat** starts an assignment when idle. While a turn is active, **Steer now** changes direction and **Queue next** schedules a separate assignment. Quote a reply to keep the relevant text in view. You can edit or cancel queued work. The thread menu supports interrupt, fork, refresh and archive. Restore an agent from **List → Archived**.
 - **New task** captures a goal, context, expected result and file scope. Choose prerequisites under **Start after…**. From an agent’s **Tasks** tab, move an urgent queued assignment to the front. Active work continues and prerequisites still apply. Enable review to hold dependent tasks until you accept the result. Request changes to send feedback to the owner.
 - **Task templates** cover reviews, bug fixes, tests and planning. Save a custom template for recurring work. It remembers the task fields and review preference. Pick the owner and prerequisites for each assignment.
@@ -53,6 +53,8 @@ In a conversation, use **New task from reply** on a completed answer. Select tex
 When a response is lost, retry an unchanged submission from the same form. Relay reuses its request ID. A chat retry keeps the original target turn and action, including across tabs. Editing the draft starts a new request.
 
 Editing a task starts from its latest saved fields. If another tab changes the assignment, your draft stays visible. Copy any edits you want to keep before choosing **Reload assignment**. Relay also checks the current owner and turn before cancelling or moving work.
+
+When you ask a question on behalf of an agent, check **Question source**. If the sender changes turns while you type, Relay keeps the draft. Review the new assignment before choosing **Use current source**. Only send if that work should wait for the answer.
 
 When two agents attempt more than six automatic messages to active turns in a minute, Relay holds the exchange for review in the inbox. Inspect the pending messages and allow six more or stop the exchange. Stopping dismisses the held messages and interrupts assignments waiting for those answers. Direct instructions, replies to open questions and unrelated work can continue.
 

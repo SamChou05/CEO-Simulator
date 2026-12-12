@@ -1,3 +1,4 @@
+import { questionSource } from '../server/message-source.mjs'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import test from 'node:test'
@@ -96,7 +97,13 @@ test('an outstanding manual question suspends a task-only hold until its answer 
   assert.equal(snapshot().usage.waits[0].task, task)
   assert.equal(inbox().length, 1)
 
-  const question = await act('message', { from: web.id, to: docs.id, kind: 'question', text: 'Which URL?' })
+  const question = await act('message', {
+    from: web.id,
+    to: docs.id,
+    kind: 'question',
+    text: 'Which URL?',
+    expectedSource: questionSource(p, web.id),
+  })
   assert.equal(docs.run.delivery, question)
   assert.deepEqual(snapshot().usage.waits, [])
   assert.deepEqual(inbox(), [])

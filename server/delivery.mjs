@@ -25,14 +25,6 @@ export function includesDelivery(record, message) {
   return record.delivery === message || record.message === message || record.deliveries?.includes(message)
 }
 
-// A review or overlap issue can keep a task blocked after its turn ended.
-// A run still owns its task during the asynchronous final checkout read.
-export function questionTask(p, from) {
-  if (p.demo) return p.tasks.find((t) => t.worker === from && t.status === 'working')?.id
-  const run = p.workers.find((w) => w.id === from)?.run
-  return run?.turn && !run.planning && !run.stop ? run.task : undefined
-}
-
 // Older reviews could strand a reply on an assignment that cannot resume.
 // Keep the exchange readable. Dropping the resume link would silently start
 // a new turn or steer unrelated work on the previous owner.
