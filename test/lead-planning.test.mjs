@@ -133,7 +133,7 @@ function readOnly(start) {
   assert.equal(start.sandboxPolicy.type, 'readOnly')
   assert.equal(start.sandboxPolicy.networkAccess, false)
   assert.equal(start.outputSchema.additionalProperties, false)
-  assert.deepEqual(start.outputSchema.required.toSorted(), ['goal', 'steps'])
+  assert.deepEqual(start.outputSchema.required.toSorted(), ['goal', 'specialist', 'steps'])
   assert.deepEqual(
     start.outputSchema.properties.steps.items.required.toSorted(),
     Object.keys(draft.steps[0]).sort(),

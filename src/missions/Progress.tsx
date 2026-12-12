@@ -1,3 +1,4 @@
+import { prerequisiteReview } from '../attention/codeWait.mjs'
 import { ChevronRight, CopyPlus, Plus } from 'lucide-react'
 import type { DetailProps, Panel, Project, Task, Worker } from '../types'
 import { codexStatus } from '../codexStatus'
@@ -88,11 +89,14 @@ function describe(
     return { priority: 3, hint: owner?.run?.finishing ? 'Finishing this turn.' : undefined, links: [thread] }
   const shared = delegatedWait(p, task)
   if (shared) return { priority: 1, hint: shared.text, links: [action('Open blocking task', shared.panel)] }
-  if (task.waitReason)
+  const review = prerequisiteReview(p, task, summary.tasks)
+  if (review)
     return {
       priority: 0,
-      hint: task.waitReason,
-      links: [action('Review prerequisites'), action('Inspect checkout', { kind: 'git', worker })],
+      hint: review.hint,
+      links: review.panel
+        ? [action(review.action, review.panel)]
+        : [action(review.action), action('Inspect checkout', { kind: 'git', worker })],
     }
   const waits = (p as Project & { usage?: { waits?: UsageWait[] } }).usage?.waits
   const held =

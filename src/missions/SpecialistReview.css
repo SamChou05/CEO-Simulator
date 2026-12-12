@@ -1,0 +1,92 @@
+.ms-specialist {
+  flex: none;
+  min-width: 0;
+  padding: 9px var(--ms-pad);
+  border-bottom: 1px solid var(--line);
+  background: var(--subtle);
+  overflow-wrap: anywhere;
+}
+.ms-specialist-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  max-height: min(42dvh, 425px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin-top: 8px;
+  padding: 3px;
+}
+.ms-specialist-body dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 12px;
+}
+.ms-specialist-body :is(p, dl, dd) {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.ms-specialist-body dt {
+  color: var(--secondary);
+}
+.ms-specialist-body .ms-fill {
+  flex-basis: 155px;
+}
+.ms-specialist-body .btn[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--accent) 10%, var(--subtle));
+  border-color: var(--accent);
+}
+.ms-specialist-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.ms-specialist-wide {
+  grid-column: 1 / -1;
+}
+.ms-specialist .rt-account {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 5px;
+}
+/* Share the space left after the launch footer. On short desktops scroll
+   the plan instead of collapsing the graph between its toolbar and caption. */
+@media (min-width: 761px) and (min-height: 571px) {
+  .ms-plan:has(> .ms-specialist .ms-specialist-body) {
+    overflow: auto;
+    scroll-padding-block: 8px;
+  }
+  .ms-plan > .ms-specialist:has(> .ms-specialist-body) {
+    display: flex;
+    flex-direction: column;
+    max-height: clamp(220px, 34%, 425px);
+  }
+  .ms-plan:has(> .ms-specialist .ms-specialist-body) > .ms-body {
+    min-height: 290px;
+  }
+  .ms-plan:has(> .ms-specialist .ms-specialist-body)
+    :is(.ms-specialist-body, .ms-editor, .ms-list, .ms-graph) {
+    overscroll-behavior-y: auto;
+  }
+}
+@media (max-width: 760px), (max-height: 570px) {
+  .ms-specialist-body {
+    max-height: none;
+    overflow: visible;
+  }
+}
+@media (max-width: 540px) {
+  .ms-specialist-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ms-specialist-body dl {
+    grid-template-columns: 6em minmax(0, 1fr);
+  }
+  .ms-specialist .ms-truncate {
+    flex-basis: 100%;
+  }
+}

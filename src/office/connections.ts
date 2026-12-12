@@ -1,3 +1,4 @@
+import { waitingForCode } from '../attention/codeWait.mjs'
 import { gateAction, workGate } from '../attention/workGate.mjs'
 import { delegatedWait } from '../attention/delegatedWait.mjs'
 import { isPermission } from '../attention/signals.mjs'
@@ -89,21 +90,7 @@ export function missionLabels(p: MissionProject) {
   return (id?: string) => (names.size ? (id && names.get(id)) || 'Outside missions' : undefined)
 }
 
-// A code hold is only possible after the prerequisites have completed.
-// A cancelled delegate is reported back to its lead without holding the lead.
-export function waitingForCode(p: Project, t?: Task): boolean {
-  if (t?.status !== 'waiting' || !t.waitReason || !t.codeDeps?.length) return false
-  return (
-    t.codeDeps.every((id) => t.deps.includes(id)) &&
-    t.deps.every((id) => {
-      const dep = p.tasks.find((item) => item.id === id)
-      return (
-        dep?.status === 'completed' ||
-        (dep?.status === 'cancelled' && dep.parent === t.id && !t.codeDeps?.includes(id))
-      )
-    })
-  )
-}
+export { waitingForCode }
 
 export function waitHint(p: Project, t?: Task, gate = t?.status === 'waiting' ? workGate(p, t) : undefined) {
   const wait = workerWait(p, t, gate)
@@ -146,21 +133,26 @@ export function connections(p: Project, hidden: string[] = [], scope?: MissionSc
   for (const t of active) {
     const wait = delegatedWait(p, t)
     if (wait) shared.set(t.parent === wait.blocker.id ? t.id : wait.blocker.id, wait)
-    const code = waitingForCode(p, t)
+    const code = waitingForCode(p, t, tasks)
     for (const id of t.deps) {
       const pre = tasks.get(id)
       if (!pre || pre.parent === t.id) continue
       const checkout = code && t.codeDeps?.includes(id)
       if (pre.status === 'completed' && !checkout) continue
+      // A move pin has no edge of its own. When it accompanies a real
+      // code dependency, the snapshot does not identify which revision failed.
+      const combined = checkout && !!t.moveCommit
       const cancelled = pre.status === 'cancelled'
       const review = action(t, pre)
       const state = cancelled
         ? 'Prerequisite cancelled'
-        : checkout
-          ? 'Waiting for code'
-          : scope?.prerequisites.has(id)
-            ? 'External prerequisite'
-            : 'Dependency'
+        : combined
+          ? 'Check receiving checkout'
+          : checkout
+            ? 'Waiting for code'
+            : scope?.prerequisites.has(id)
+              ? 'External prerequisite'
+              : 'Dependency'
       add({
         a: pre.worker,
         b: t.worker,
@@ -177,10 +169,12 @@ export function connections(p: Project, hidden: string[] = [], scope?: MissionSc
         key: JSON.stringify([t.id, id]),
         heading: cancelled
           ? agents.get(t.worker) + ' needs a replacement for ' + agents.get(pre.worker) + '’s task'
-          : checkout
-            ? agents.get(t.worker) + ' needs code from ' + agents.get(pre.worker)
-            : agents.get(t.worker) + ' is waiting on ' + agents.get(pre.worker),
-        detail: join(t.title, checkout ? t.waitReason : pre.title, review?.hint),
+          : combined
+            ? agents.get(t.worker) + ' · Code from ' + agents.get(pre.worker) + '’s completed task'
+            : checkout
+              ? agents.get(t.worker) + ' needs code from ' + agents.get(pre.worker)
+              : agents.get(t.worker) + ' is waiting on ' + agents.get(pre.worker),
+        detail: join(t.title, checkout && !combined ? t.waitReason : pre.title, review?.hint),
         state: join(state, review?.label || (cancelled && 'Edit prerequisites'), mission(t.id)),
         target: review?.panel || { kind: 'task', id: t.id, ...(cancelled && { tab: 'edit' }) },
         priority: review?.priority ?? (cancelled ? 1 : undefined),

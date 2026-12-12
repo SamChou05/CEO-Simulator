@@ -131,6 +131,8 @@ export function turnContext(p, w, t, deferred, availableSlots) {
   const lines = [
     planning &&
       'Draft a mission for developer review. This is a read-only planning turn. Do not modify files, act externally, send messages or delegate. The only allowed Relay tool is relay_team. Return only the requested JSON with one to twelve concrete stages, exact active worker IDs, success criteria and acyclic prerequisites. Use codeDeps only for prerequisites requiring committed code. The receiveDelegation setting only limits automatic delegation. You may propose any active worker for developer review. No work starts until the developer approves.',
+    planning &&
+      'Set specialist to null unless a stage needs expertise missing from the team. You may suggest one specialist for developer review using that exact stage ID. Keep an active worker ID on every step. The suggestion creates no agent and assigns no work.',
     'Relay thread: ' +
       w.name +
       ' — ' +

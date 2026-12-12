@@ -4,6 +4,7 @@ import { Avatar } from '../Avatar'
 import { DecisionRequirements } from '../decision-gates'
 import { validWorkflow, type Step } from '../missions/plan'
 import { resolveProposal, type ProposalState } from '../missions/proposal'
+import { specialistStage } from '../missions/specialistStage'
 import { by } from '../model'
 import type { Issue, Task } from '../types'
 import { usePanel } from './context'
@@ -161,6 +162,7 @@ export function Proposal({ task, issue }: { task: Task; issue?: Issue }) {
     p.issues.find(
       (i) => i.kind === 'review' && !i.closed && i.task === task.id && (!issue || i.id === issue.id),
     )
+  const offer = review && specialistStage(plan)
   const unavailable = plan.steps.flatMap((step, index) => {
     const owner = by(p, step.worker)
     return !owner || owner.archived ? [index + 1] : []
@@ -189,6 +191,27 @@ export function Proposal({ task, issue }: { task: Task; issue?: Issue }) {
               Choose a new owner for {unavailable.length === 1 ? 'stage' : 'stages'} {unavailable.join(', ')}{' '}
               in the planner.
             </p>
+          )}
+          {offer && (
+            <details className="rd-box">
+              <summary>
+                Optional specialist · Stage {plan.steps.indexOf(offer.stage) + 1} ·{' '}
+                <bdi>{offer.suggestion.name}</bdi>
+              </summary>
+              <div className="rd-stack rd-tight">
+                <strong>
+                  {offer.suggestion.role} · {offer.stage.title}
+                </strong>
+                <p className="rd-copy">{offer.suggestion.reason}</p>
+                {offer.suggestion.instructions && (
+                  <p className="rd-copy">Instructions · {offer.suggestion.instructions}</p>
+                )}
+                <p className="rd-muted">
+                  Review this suggestion in the planner. The proposed owner stays assigned unless you change
+                  it.
+                </p>
+              </div>
+            </details>
           )}
           <Review key={JSON.stringify([review.id, plan.id, block])} task={task} id={plan.id} block={block} />
         </>
