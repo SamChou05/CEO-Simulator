@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { fileURLToPath } from 'node:url'
-import { build } from 'esbuild'
 import { chromium } from 'playwright'
+import { workspaceBundle } from './helpers/workspace-bundle.mjs'
 import { rankedDecisions, decisionGroups, answerScope } from '../src/attention/decisions.mjs'
 import { workGate } from '../src/attention/workGate.mjs'
 import { attentionSignals } from '../src/attention/signals.mjs'
@@ -52,16 +51,7 @@ test('desktop notices use only fresh, live, project-scoped issues', async (t) =>
     return t.skip('Install Playwright Chromium for desktop notification checks')
   }
   t.after(() => browser.close())
-  const { outputFiles } = await build({
-    absWorkingDir: fileURLToPath(new URL('..', import.meta.url)),
-    entryPoints: ['src/main.tsx'],
-    loader: { '.woff2': 'dataurl' },
-    jsx: 'automatic',
-    bundle: true,
-    write: false,
-    outdir: 'memory',
-  })
-  const output = (ext) => outputFiles.find((f) => f.path.endsWith(ext)).text
+  const output = await workspaceBundle({ fonts: true })
   const html =
     '<!doctype html><meta name="viewport" content="width=device-width"><style>' +
     output('.css') +

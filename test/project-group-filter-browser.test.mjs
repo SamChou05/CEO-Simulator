@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { fileURLToPath } from 'node:url'
-import { build } from 'esbuild'
 import { chromium } from 'playwright'
+import { workspaceBundle } from './helpers/workspace-bundle.mjs'
 import { makeProject } from '../server/store.mjs'
 
 const studio = 'Studio: QA / β · “2”'
@@ -167,16 +166,7 @@ test('project groups and pins filter work without changing global attention', as
     return t.skip('Install Playwright Chromium for project group tests')
   }
   t.after(() => browser.close())
-  const { outputFiles } = await build({
-    absWorkingDir: fileURLToPath(new URL('..', import.meta.url)),
-    entryPoints: ['src/main.tsx'],
-    loader: { '.woff2': 'dataurl' },
-    jsx: 'automatic',
-    bundle: true,
-    write: false,
-    outdir: 'memory',
-  })
-  const output = (ext) => outputFiles.find((f) => f.path.endsWith(ext)).text
+  const output = await workspaceBundle({ fonts: true })
   for (const width of [1440, 390, 320])
     await t.test('project filters at ' + width, async (t) => {
       const { page, button, nav, select, agent, group, update, fits, expectRows } = await workspace(

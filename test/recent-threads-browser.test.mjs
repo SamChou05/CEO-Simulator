@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { fileURLToPath } from 'node:url'
-import { build } from 'esbuild'
 import { chromium } from 'playwright'
+import { workspaceBundle } from './helpers/workspace-bundle.mjs'
 
 // IDs and names collide. Only the project and actual conversation identify the thread.
 function project(name, demo = false) {
@@ -31,16 +30,7 @@ async function workspace(t) {
     return t.skip('Install Playwright Chromium for recent threads')
   }
   t.after(() => browser.close())
-  const { outputFiles } = await build({
-    absWorkingDir: fileURLToPath(new URL('..', import.meta.url)),
-    entryPoints: ['src/main.tsx'],
-    loader: { '.woff2': 'dataurl' },
-    jsx: 'automatic',
-    bundle: true,
-    write: false,
-    outdir: 'memory',
-  })
-  const output = (ext) => outputFiles.find((f) => f.path.endsWith(ext)).text
+  const output = await workspaceBundle({ fonts: true })
   const context = await browser.newContext({
     offline: true,
     serviceWorkers: 'block',

@@ -1,13 +1,18 @@
-import { ChevronRight, CircleAlert, CopyPlus, Plus } from 'lucide-react'
+import { ChevronRight, CopyPlus, Plus } from 'lucide-react'
 import type { DetailProps, Panel, Project, Task, Worker } from '../types'
 import { blocksWorker, by, statuses } from '../model'
-import { gateAction, workGate } from '../attention/workGate.mjs'
+import { gateAction } from '../attention/workGate.mjs'
+import { delegatedWait } from '../attention/delegatedWait.mjs'
+import { pausedRecipient } from '../attention/pausedRecipient.mjs'
+import { missionStalls } from './ProgressStalls.mjs'
+import ProgressBlockers from './ProgressBlockers'
 import { Flow, ViewPicker, type Stage, type View } from './Flow'
 import { missionTurns } from './missionUsage.mjs'
 import MissionReport from './MissionReport'
 import ProposalOrigin from './ProposalOrigin'
 import type { Mission } from './plan'
 
+type Summary = ReturnType<typeof missionStalls>
 type Link = { label: string; panel: Panel }
 type Row = Stage & { links: Link[]; priority: number; number: number }
 type UsageWait = { task?: string; worker: string; kind: string; reason: string }
@@ -16,11 +21,18 @@ function pausedQueue({ id, name }: Worker): Link {
   return { label: 'Queue paused · Open ' + name + ' to resume', panel: { kind: 'thread', id } }
 }
 
-function describe(p: Project, task: Task, owner: Worker | undefined, offline: boolean, queuePaused: boolean) {
+function describe(
+  p: Project,
+  task: Task,
+  owner: Worker | undefined,
+  offline: boolean,
+  queuePaused: boolean,
+  summary: Summary,
+) {
   const { id, worker, status } = task
   const action = (label: string, panel: Panel = { kind: 'task', id }): Link => ({ label, panel })
   const thread = action('Open thread', { kind: 'thread', id: worker })
-  const gate = workGate(p, task)
+  const gate = summary.gates.get(task.id)
   if (gate) {
     const { label, hint, panel } = gateAction(p, gate)
     const links = [action(label, panel)]
@@ -35,22 +47,24 @@ function describe(p: Project, task: Task, owner: Worker | undefined, offline: bo
     } else if (panel.kind !== 'task') {
       links.push(action('Open prerequisite', { kind: 'task', id: gate.task }))
     }
+    // Dismissing a failed turn's issue leaves the task recoverable even
+    // when a delegate still has a separate request.
+    if (!gate.direct && (status === 'failed' || status === 'interrupted')) {
+      links.unshift(action('Inspect task'))
+      return { priority: 0, hint, links }
+    }
     return { priority: gate.direct ? 0 : 1, hint, links }
   }
   // A thread-level request can stop the next start even when no assignment
   // owns it. Keep this distinct from a decision about the stage itself.
-  const first = p.tasks.find((t) => t.worker === worker && t.status === 'queued')
-  if (first === task) {
-    const requests = p.issues.filter(
-      (i) => !i.task && i.worker === worker && i.kind !== 'budget' && blocksWorker(i),
-    )
-    if (requests.length)
-      return {
-        priority: 0,
-        hint: 'The owner has an open inbox item.',
-        links: requests.map((i) => action(i.title, { kind: 'issue', id: i.id })),
-      }
-  }
+  const first = summary.first.get(worker)
+  const requests = summary.threads.get(id)
+  if (requests)
+    return {
+      priority: 0,
+      hint: 'The owner has an open inbox item.',
+      links: requests.map((i) => action(i.title, { kind: 'issue', id: i.id })),
+    }
   if (status === 'failed' || status === 'interrupted' || status === 'blocked')
     return {
       priority: 0,
@@ -62,6 +76,8 @@ function describe(p: Project, task: Task, owner: Worker | undefined, offline: bo
     return { priority: 4, hint: 'Cancelled stages do not count as completed.', links: [] }
   if (status === 'working')
     return { priority: 3, hint: owner?.run?.finishing ? 'Finishing this turn.' : undefined, links: [thread] }
+  const shared = delegatedWait(p, task)
+  if (shared) return { priority: 1, hint: shared.text, links: [action('Open blocking task', shared.panel)] }
   if (task.waitReason)
     return {
       priority: 0,
@@ -81,15 +97,27 @@ function describe(p: Project, task: Task, owner: Worker | undefined, offline: bo
       links: [action('Usage & limits', { kind: 'usage' })],
     }
   if (status === 'waiting') {
+    const check = task.requireCheck && task.checkRuns?.at(-1)
+    if (check && check.status === 'running' && check.worker === worker)
+      return {
+        priority: 1,
+        hint: 'Project check running · ' + check.name,
+        links: [action('View check', { kind: 'task', id, tab: 'checks', source: check.id })],
+      }
     // Live prerequisites may include tasks outside this mission, including
     // work delegated by a lead. A cancelled child is reported back to its lead.
+    const deps = new Set(task.deps)
     const waiting = p.tasks.filter(
-      (t) =>
-        task.deps.includes(t.id) &&
-        t.status !== 'completed' &&
-        !(t.status === 'cancelled' && t.parent === id),
+      (t) => deps.has(t.id) && t.status !== 'completed' && !(t.status === 'cancelled' && t.parent === id),
     )
     const cancelled = waiting.some((t) => t.status === 'cancelled')
+    const missing = task.deps.some((dep) => !summary.tasks.has(dep))
+    if (missing)
+      return {
+        priority: 0,
+        hint: 'A prerequisite is missing.',
+        links: [action('Edit prerequisites', { kind: 'task', id, tab: 'edit' })],
+      }
     if (waiting.length)
       return {
         priority: cancelled ? 0 : 1,
@@ -103,8 +131,12 @@ function describe(p: Project, task: Task, owner: Worker | undefined, offline: bo
     if (owner?.run?.checking && owner.run.task === id)
       return {
         priority: 1,
-        hint: 'Verifying code in the owner’s checkout.',
-        links: [action('Check prerequisites')],
+        hint: task.requireCheck
+          ? 'Verifying the project check before starting.'
+          : 'Verifying code in the owner’s checkout.',
+        links: task.requireCheck
+          ? [action('View check', { kind: 'task', id, tab: 'checks' })]
+          : [action('Check prerequisites')],
       }
   }
   const questions = p.messages.filter(
@@ -118,15 +150,8 @@ function describe(p: Project, task: Task, owner: Worker | undefined, offline: bo
     // Received questions and messages already in delivery are unaffected.
     const linked = new Set([worker])
     for (const m of questions) {
-      if (m.state !== 'sent' || m.attempt || m.failed || m.defer || linked.has(m.to)) continue
-      const recipient = by(p, m.to)
-      if (
-        !recipient?.queuePaused ||
-        recipient.archived ||
-        recipient.run?.delivery === m.id ||
-        recipient.run?.deliveries?.includes(m.id)
-      )
-        continue
+      const recipient = pausedRecipient(p, m)
+      if (!recipient || linked.has(m.to)) continue
       links.push(pausedQueue(recipient))
       linked.add(m.to)
     }
@@ -156,10 +181,10 @@ function describe(p: Project, task: Task, owner: Worker | undefined, offline: bo
   }
 }
 
-function stagesFor(p: Project, mission: Mission, offline: boolean): Row[] {
+function stagesFor(p: Project, mission: Mission, offline: boolean, summary: Summary): Row[] {
   const ids = new Set(mission.steps.map((s) => s.task))
   return mission.steps.map(({ task: id }, i) => {
-    const task = p.tasks.find((t) => t.id === id)
+    const task = summary.tasks.get(id)
     if (!task)
       return {
         id,
@@ -177,7 +202,7 @@ function stagesFor(p: Project, mission: Mission, offline: boolean): Row[] {
       !owner.archived &&
       (task.status === 'queued' || task.status === 'waiting') &&
       owner.run?.task !== task.id
-    const detail = describe(p, task, owner, offline, queuePaused)
+    const detail = describe(p, task, owner, offline, queuePaused, summary)
     return {
       id,
       number: i + 1,
@@ -228,7 +253,9 @@ export default function Progress({ p, snapshot, open, missions, run, show, plan,
       </div>
     )
   const offline = !!(!p.demo && snapshot && (!snapshot.online || !snapshot.signedIn))
-  const stages = stagesFor(p, mission, offline)
+  const requests = p.issues.filter((i) => !i.task && i.kind !== 'budget' && blocksWorker(i))
+  const summary = missionStalls(p, mission, requests)
+  const stages = stagesFor(p, mission, offline, summary)
   const completed = stages.filter((s) => s.status === 'completed').length
   const cancelled = stages.filter((s) => s.status === 'cancelled').length
   const attention = stages.filter((s) => s.priority === 0).length
@@ -330,13 +357,8 @@ export default function Progress({ p, snapshot, open, missions, run, show, plan,
                 <CopyPlus size={14} aria-hidden="true" /> Reuse stage layout
               </button>
             )}
-            {!!attention && (
-              <span className="ms-row ms-warning">
-                <CircleAlert size={14} />
-                {attention === 1 ? '1 stage needs attention' : attention + ' stages need attention'}
-              </span>
-            )}
           </div>
+          <ProgressBlockers summary={summary} open={open} />
           <Flow stages={stages} choose={task} view={display.view} />
           <p className="ms-caption ms-muted">
             Open a stage for task details, controls and results.
@@ -346,7 +368,14 @@ export default function Progress({ p, snapshot, open, missions, run, show, plan,
           </p>
         </section>
         <aside className="ms-side" aria-label="Stage updates">
-          <h3>Stage updates</h3>
+          <div className="ms-row ms-wrap">
+            <h3>Stage updates</h3>
+            {!!attention && (
+              <span className="ms-warning">
+                {attention === 1 ? '1 stage needs attention' : attention + ' stages need attention'}
+              </span>
+            )}
+          </div>
           {ordered.map((s) => (
             <div className="ms-update" data-alert={s.priority === 0} key={s.id}>
               <button className="ms-row ms-title" disabled={s.unavailable} onClick={() => task(s.id)}>

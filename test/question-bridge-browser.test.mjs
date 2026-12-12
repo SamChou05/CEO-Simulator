@@ -2,9 +2,8 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import test from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
-import { fileURLToPath } from 'node:url'
-import { build } from 'esbuild'
 import { chromium } from 'playwright'
+import { workspaceBundle } from './helpers/workspace-bundle.mjs'
 import { toolResult } from '../server/codex.mjs'
 import { Coordinator } from '../server/coordinator.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
@@ -67,18 +66,7 @@ test('Relay checks the questions and recipients reviewed in the browser', async 
     return t.skip('Install Playwright Chromium for answer version tests')
   }
   t.after(() => browser.close())
-  const { outputFiles } = await build({
-    absWorkingDir: fileURLToPath(new URL('..', import.meta.url)),
-    entryPoints: ['src/main.tsx'],
-    loader: { '.woff2': 'empty' },
-    jsx: 'automatic',
-    bundle: true,
-    minify: true,
-    write: false,
-    outdir: 'memory',
-    define: { 'process.env.NODE_ENV': '"production"' },
-  })
-  const output = (ext) => outputFiles.find((f) => f.path.endsWith(ext)).text
+  const output = await workspaceBundle({ production: true })
   const html = '<style>' + output('.css') + '</style><div id="root"></div><script src="/app.js"></script>'
 
   async function fixture(t, names, beforeSend) {

@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import test from 'node:test'
-import { fileURLToPath } from 'node:url'
-import { build } from 'esbuild'
 import { chromium } from 'playwright'
+import { workspaceBundle } from './helpers/workspace-bundle.mjs'
 import { assignmentVersion } from '../server/assignment-version.mjs'
 import { sendResult } from '../server/send-result.mjs'
 
@@ -176,16 +175,7 @@ test('explicit cross-project result assignment in the real panel', async (t) => 
     return t.skip('Install Playwright Chromium to run result handoff tests')
   }
   t.after(() => browser.close())
-  const { outputFiles } = await build({
-    absWorkingDir: fileURLToPath(new URL('..', import.meta.url)),
-    entryPoints: ['src/main.tsx'],
-    loader: { '.woff2': 'empty' },
-    jsx: 'automatic',
-    bundle: true,
-    write: false,
-    outdir: 'memory',
-  })
-  const output = (ext) => outputFiles.find((f) => f.path.endsWith(ext)).text
+  const output = await workspaceBundle()
   const setup = (t, width) => fixture(t, browser, output, width)
 
   await t.test('repeated agent names keep their distinguishing IDs through review and receipt', async (t) => {

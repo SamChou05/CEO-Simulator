@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { fileURLToPath } from 'node:url'
-import { build } from 'esbuild'
 import { chromium } from 'playwright'
+import { workspaceBundle } from './helpers/workspace-bundle.mjs'
 import { makeProject } from '../server/store.mjs'
 
 const error =
@@ -17,16 +16,7 @@ test('storage holds are visible across projects and retries are bound to one exa
     return t.skip('Install Playwright Chromium for storage alert checks')
   }
   t.after(() => browser.close())
-  const { outputFiles } = await build({
-    absWorkingDir: fileURLToPath(new URL('..', import.meta.url)),
-    entryPoints: ['src/main.tsx'],
-    loader: { '.woff2': 'dataurl' },
-    jsx: 'automatic',
-    bundle: true,
-    write: false,
-    outdir: 'memory',
-  })
-  const output = (ext) => outputFiles.find((f) => f.path.endsWith(ext)).text
+  const output = await workspaceBundle({ fonts: true })
   for (const width of [1440, 390, 320])
     await t.test('retry and reconcile at ' + width, async (t) => {
       const page = await browser.newPage({

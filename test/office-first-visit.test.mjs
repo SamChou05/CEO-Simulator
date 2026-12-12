@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { fileURLToPath } from 'node:url'
-import { build } from 'esbuild'
 import { chromium } from 'playwright'
+import { workspaceBundle } from './helpers/workspace-bundle.mjs'
 import { demo } from '../server/demo.mjs'
 import { makeProject } from '../server/store.mjs'
 
@@ -17,16 +16,7 @@ async function fixture(t) {
     return t.skip('Install Playwright Chromium for browser tests')
   }
   t.after(() => browser.close())
-  const { outputFiles } = await build({
-    absWorkingDir: fileURLToPath(new URL('..', import.meta.url)),
-    entryPoints: ['src/main.tsx'],
-    loader: { '.woff2': 'dataurl' },
-    jsx: 'automatic',
-    bundle: true,
-    write: false,
-    outdir: 'memory',
-  })
-  const output = (ext) => outputFiles.find((file) => file.path.endsWith(ext)).text
+  const output = await workspaceBundle({ fonts: true })
   const errors = []
   t.after(() => assert.deepEqual(errors, []))
   return async (width, projects, runtime = { online: true, signedIn: true }) => {

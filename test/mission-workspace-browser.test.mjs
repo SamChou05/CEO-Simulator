@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import test from 'node:test'
-import { fileURLToPath } from 'node:url'
-import { build } from 'esbuild'
 import { chromium } from 'playwright'
+import { workspaceBundle } from './helpers/workspace-bundle.mjs'
 import { Coordinator } from '../server/coordinator.mjs'
 import { makeProject, Store } from '../server/store.mjs'
 
@@ -171,16 +170,7 @@ test('mission focus across the workspace', async (t) => {
     return t.skip('Install Playwright Chromium for mission workspace tests')
   }
   t.after(() => browser.close())
-  const { outputFiles } = await build({
-    absWorkingDir: fileURLToPath(new URL('..', import.meta.url)),
-    entryPoints: ['src/main.tsx'],
-    loader: { '.woff2': 'dataurl' },
-    jsx: 'automatic',
-    bundle: true,
-    write: false,
-    outdir: 'memory',
-  })
-  const output = (ext) => outputFiles.find((f) => f.path.endsWith(ext)).text
+  const output = await workspaceBundle({ fonts: true })
 
   await t.test('the sidebar and keyboard open the focused mission over a newer run', async (t) => {
     const { page, local } = await workspace(t, browser, output, false)

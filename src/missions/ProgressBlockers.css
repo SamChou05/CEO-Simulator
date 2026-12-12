@@ -1,0 +1,96 @@
+.ms-blockers {
+  flex: none;
+  min-width: 0;
+  font-size: 12px;
+}
+.ms-blocker-toggle,
+.ms-blocker-action {
+  display: grid;
+  width: 100%;
+  gap: 3px 8px;
+  align-items: center;
+  text-align: left;
+  overflow-wrap: anywhere;
+  padding: 9px var(--ms-pad);
+  border-bottom: 1px solid var(--line);
+}
+.ms-blocker-toggle {
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  color: var(--ms-warn);
+  background: var(--subtle);
+}
+.ms-blocker-toggle span {
+  justify-self: end;
+  color: var(--secondary);
+}
+.ms-blocker-toggle .ms-blocker-breakdown {
+  grid-column: 2 / 4;
+  justify-self: start;
+}
+.ms-blocker-toggle[aria-expanded='true'] svg:last-of-type {
+  transform: rotate(180deg);
+}
+.ms-blockers section > p {
+  padding: 7px var(--ms-pad);
+}
+.ms-blockers section {
+  max-height: min(30dvh, 260px);
+  overflow: auto;
+  scroll-padding: 5px;
+}
+.ms-blocker-action {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  color: var(--text);
+}
+.ms-blocker-action strong {
+  color: var(--active);
+}
+.ms-blocker-action svg {
+  grid-area: 1 / 3 / 3;
+}
+.ms-blocker-title {
+  grid-column: 1 / 3;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.ms-blockers button:hover {
+  background: var(--tint);
+}
+.ms-blockers :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+}
+@media (max-width: 500px) {
+  .ms-blocker-toggle {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .ms-blocker-toggle span {
+    grid-area: 2 / 2;
+    justify-self: start;
+  }
+  .ms-blocker-toggle .ms-blocker-breakdown {
+    grid-area: 3 / 2 / 4 / 4;
+  }
+  .ms-blocker-action {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .ms-blocker-action svg {
+    grid-area: 1 / 2 / 4;
+  }
+  .ms-blocker-title {
+    grid-column: 1;
+  }
+}
+
+/* Tall headers can leave no room for the graph above the phone breakpoint.
+   Let the workflow scroll rather than tabbing into a zero-height graph. */
+@media (min-width: 761px) and (min-height: 571px) {
+  .ms-workflow:has(> .ms-blockers > .ms-blocker-toggle) {
+    overflow-y: auto;
+  }
+  .ms-blockers:has(> .ms-blocker-toggle) + :is(.ms-list, .ms-graph) {
+    min-height: 150px;
+  }
+}
