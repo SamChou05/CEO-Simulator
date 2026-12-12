@@ -74,24 +74,28 @@ For the human comparison, give the same developer equivalent tasks and checkouts
 
 ## Efficiency per correct result
 
-Run `npm run trial:efficiency` with the installed Codex CLI. This is part of `npm run verify`. Each path uses a fresh thread in the same disposable checkout, the same goal, model, reasoning effort, permissions and acceptance checks. The [inventory trial](test/efficiency-solo.integration.mjs) reads eight batches, ignores duplicate and voided entries and carries balances forward. The [delegation trial](test/efficiency-delegated.integration.mjs) asks a captain to combine two workers’ signed subtotals. Direct Codex computes both subtotals itself.
+Run `npm run trial:efficiency` with the installed Codex CLI. This is part of `npm run verify`. Each path uses a fresh thread in the same disposable checkout, the same goal, model, reasoning effort, permissions and acceptance checks. The [inventory trial](test/efficiency-solo.integration.mjs) reads eight batches, ignores duplicate and voided entries and carries balances forward. The [subtotal trial](test/efficiency-delegated.integration.mjs) runs the same four goals three ways. Direct Codex and a solo Relay agent each compute both subtotals themselves. The third script tells a captain to combine results from two workers. Both Relay paths expose all eight tools. The test chooses the strategy explicitly, so it cannot measure how often a real model would delegate.
 
 In a December 12 run with the scripted loopback endpoint, each path passed every acceptance check. These are **total serialized UTF-8 bytes** across all requests including history and tool follow-ups. The first goal is part of the session. Native and Relay tools appear in the schema column. Bytes per result divide the sum of both columns by correct results.
 
 | Path | Correct | Starts | Requests | Input | Schemas | Bytes per result |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Inventory · direct, first | 1 | 1 | 2 | 23,035 | 11,420 | 34,455 |
-| Inventory · Relay, first | 1 | 1 | 2 | 28,970 | 21,440 | 50,410 |
+| Inventory · Relay, first | 1 | 1 | 2 | 28,526 | 21,440 | 49,966 |
 | Inventory · direct, session | 8 | 8 | 16 | 237,801 | 91,360 | 41,145 |
-| Inventory · Relay, session | 8 | 8 | 16 | 430,808 | 171,520 | 75,291 |
+| Inventory · Relay, session | 8 | 8 | 16 | 338,776 | 171,520 | 63,787 |
 | Subtotals · direct, first | 1 | 1 | 1 | 11,147 | 5,710 | 16,857 |
+| Subtotals · Relay solo, first | 1 | 1 | 1 | 13,878 | 10,720 | 24,598 |
 | Subtotals · delegated, first | 1 | 4 | 7 | 118,516 | 75,040 | 193,556 |
-| Subtotals · direct, session | 4 | 4 | 4 | 46,942 | 22,840 | 17,446 |
+| Subtotals · direct, session | 4 | 4 | 4 | 46,944 | 22,840 | 17,446 |
+| Subtotals · Relay solo, session | 4 | 4 | 4 | 64,000 | 42,880 | 26,720 |
 | Subtotals · delegated, session | 4 | 16 | 28 | 856,176 | 300,160 | 289,084 |
 
-Both inventory paths performed eight file reads. The delegated session used eight helper turns, four initial captain turns, four reviews and twelve team or delegation tool follow-ups. Neither trial retried or woke extra workers. Small subtotals are intentionally a poor reason to delegate. Use one agent for work this small. Compare quality and rework on substantial projects before drawing conclusions about useful delegation.
+Both inventory paths performed eight file reads. On subtotals, direct Codex and solo Relay each used one request per goal. The delegated session used eight helper turns, four initial captain turns, four reviews and twelve team or delegation tool follow-ups. No path retried or woke extra workers. Small subtotals are intentionally a poor reason to delegate. Use one agent for work this small. Compare quality and rework on substantial projects before drawing conclusions about useful delegation.
 
-Relative to the same fixtures on `2c22c1a`, shortening repeated instructions and tool descriptions reduced inventory traffic from 79,817 to 75,291 bytes per result and delegated traffic from 303,550 to 289,084. All eight Relay tools remain available. In the [two-turn comparison](test/helpers/capacity-baseline.mjs), repeated lines fell to 933 bytes and the extra schema size per request to 5,010. The remaining context and calls warrant further work.
+Relative to the same fixtures on `2c22c1a`, shortening repeated instructions and tool descriptions reduced inventory traffic from 79,817 to 75,291 bytes per result and delegated traffic from 303,550 to 289,084. All eight Relay tools remain available. In the [two-turn comparison](test/helpers/capacity-baseline.mjs), repeated lines fell to 933 bytes and the extra schema size per request to 5,010. A further [solo context change](test/solo-ownership.integration.mjs) reduced inventory traffic to 63,787 bytes per result. The same eight correct outcomes required 16 requests on each path.
+
+On eligible solo turns the user message already supplies the goal and the active marker identifies the assignment. Removing the second copy from the ownership list lets Codex reuse unchanged instructions from history. Cumulative input in the inventory trial dropped from 430,808 to 338,776 bytes. The [installed CLI trial](test/solo-ownership.integration.mjs) checks the current assignment, restart, explicit compaction and restoration of the full list when a teammate joins. This optimization leaves the live team lookup unchanged. Longer sessions and automatic compaction during a turn still need evaluation.
 
 **Real tokens per correct result remain unknown.** The loopback supplies fixed synthetic usage. [Accounting tests](test/coordination-usage.test.mjs) exercise chronological provider events, including retries and helper turns. The collector deduplicates readings per account, thread and turn. Cached input is part of input and reasoning output is part of output. Missing or inconsistent coverage leaves totals unknown. Investigate unexplained increases in turns, requests or context before expanding scope. A live comparison needs independently accepted results and complete provider readings.
 

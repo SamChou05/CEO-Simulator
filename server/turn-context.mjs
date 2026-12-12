@@ -44,6 +44,31 @@ export const team = (p, includeIds = false, scope) =>
         })),
     }))
 
+// Only the dispatch prompt can omit the sole assignment. The user input
+// carries its full title and relayActive names the exact task and attempt.
+// Keeping that changing pair out of relayBody lets Codex reuse it in history.
+function promptTeam(p, w, t, deferred, scope) {
+  const roster = team(p, t?.planOnly, scope)
+  if (roster.length !== 1 || w.archived || w.lead || w.imported || !p.workers.includes(w)) return roster
+  const run = w.run
+  if (!t?.id || t.status !== 'working' || t.worker !== w.id || run?.task !== t.id) return roster
+  if (run.delivery || run.deliveries || deferred.length || t.peer || t.handoff || t.evidence) return roster
+  if (run.planning || t.planOnly || t.mission || t.step || t.parent || t.delegation) return roster
+  if (t.review || t.requireCheck || t.checkAfterDelegation || t.delegationOrigin) return roster
+  if (t.files || t.deps?.length || t.codeDeps?.length || t.decisionRefs?.length || t.github) return roster
+  // Reassignment before the first attempt also resets the overlap flag.
+  if (t.continuation || t.moveNote || t.moveCommit || t.allowOverlap !== undefined) return roster
+  if (t.attempts?.length !== 1 || t.attempts[0].id !== run.key || t.attempts[0].worker !== w.id) return roster
+  if (
+    roster[0].assignments.length !== 1 ||
+    p.tasks.some((other) => other !== t && (!terminal(other) || other.parent === t.id))
+  )
+    return roster
+
+  delete roster[0].assignments
+  return roster
+}
+
 const noteText = (m) =>
   [m.text, m.files && 'Files: ' + m.files, m.remaining && 'Remaining work: ' + m.remaining]
     .filter(Boolean)
@@ -180,7 +205,7 @@ export function turnContext(p, w, t, deferred, availableSlots) {
       'Use exact task IDs from relay_team assignments or earlier delegation results. Never depend on the current task or work that waits on it. If the tool advertises deps, list 1 to 50 distinct prerequisite IDs there. Use codeDeps only for the subset requiring verified committed code on the destination checkout. For one prerequisite you can instead use after and optional boolean requireCode. Never mix forms or omit a prerequisite. If the tool cannot express the requirements, ask the developer. This does not authorize commits or merges. End your turn after arranging the subtasks. You will resume with their results.',
     t?.parent &&
       'Your final answer returns to your lead automatically. Include results, files, tests and remaining work there. Do not use relay_send for a completion message or handoff to your lead.',
-    'Team and file ownership: ' + JSON.stringify(team(p, planning, scope)),
+    'Team and file ownership: ' + JSON.stringify(promptTeam(p, w, t, deferred, scope)),
     'Shared brief: ' + JSON.stringify(brief(p, required)),
     !planning &&
       p.notes.length > 0 &&
