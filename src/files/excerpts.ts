@@ -1,26 +1,37 @@
 import type { Action } from '../types'
 
 export type Preview = { path: string; text: string; binary: boolean; size: number; truncated: boolean }
-export type Excerpt = { source: Preview; citation: string; context: string }
+export type Excerpt = {
+  source: Preview
+  start: number
+  end: number
+  snippet: string
+  citation: string
+  context: string
+}
 export type Selection = { excerpt: Excerpt; add: boolean }
 
 export const excerptLimit = 6
 export const contextLimit = 12000
 
-export function cite(
-  source: Preview,
-  start: number,
-  end: number,
-  snippet: string,
-  partial: boolean,
-): Excerpt {
-  const citation = source.path + '#L' + start + (end > start ? '-L' + end : '')
+export function sourceLines(text: string) {
+  const rows = text.split(/\r\n?|\n/)
+  if (!rows.at(-1)) rows.pop()
+  return rows
+}
+
+export function citationFor(path: string, start: number, end: number) {
+  return path + '#L' + start + (end > start ? '-L' + end : '')
+}
+
+export function cite(source: Preview, start: number, end: number, snippet: string): Excerpt {
+  const citation = citationFor(source.path, start, end)
   // A longer fence keeps snippets containing fenced code blocks intact.
   let length = 3
   for (const run of snippet.matchAll(/~+/g)) length = Math.max(length, run[0].length + 1)
   const fence = '~'.repeat(length)
-  const label = 'Source excerpt from ' + citation + (partial ? ' (last line truncated)' : '')
-  return { source, citation, context: [label, fence, snippet, fence].join('\n') }
+  const label = 'Source excerpt from ' + citation
+  return { source, start, end, snippet, citation, context: [label, fence, snippet, fence].join('\n') }
 }
 
 export function combine(excerpts: Excerpt[]) {
@@ -51,17 +62,32 @@ export function unchanged(source: Preview, current?: Preview) {
 
 // Read once per distinct file via the same checkout, ignore and private-content
 // checks as the viewer. Compare each pick against its original bounded preview.
-export async function checkExcerpts(act: Action, worker: string, excerpts: Excerpt[]) {
-  const { paths } = combine(excerpts)
+export async function readSources(act: Action, worker: string, paths: string[]) {
   const fresh = new Map<string, Preview>()
   await Promise.all(
-    paths.map(async (path) => {
+    [...new Set(paths)].map(async (path) => {
       try {
-        fresh.set(path, await act('readFile', { worker, path }))
+        const source: Preview = await act('readFile', { worker, path })
+        if (
+          source.path === path &&
+          !source.binary &&
+          typeof source.text === 'string' &&
+          source.text.length <= 256 * 1024
+        )
+          fresh.set(path, source)
       } catch {
         // Missing and newly restricted files are both unavailable.
       }
     }),
+  )
+  return fresh
+}
+
+export async function checkExcerpts(act: Action, worker: string, excerpts: Excerpt[]) {
+  const fresh = await readSources(
+    act,
+    worker,
+    excerpts.map(({ source }) => source.path),
   )
   return excerpts.filter(({ source }) => !unchanged(source, fresh.get(source.path)))
 }

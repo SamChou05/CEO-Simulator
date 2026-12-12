@@ -52,7 +52,9 @@ export function budgetProgress(p, usage) {
     if (t.status === 'working') active.add(key)
   }
   for (const m of p.messages) {
-    if (m.state === 'sent' && !m.dismissed && !m.failed) pending.add(messageRoot(m))
+    // Deferred context and in-flight steers cannot start another turn.
+    // Dedicated deliveries already in progress are covered by run below.
+    if (m.state === 'sent' && !m.defer && !m.attempt && !m.dismissed && !m.failed) pending.add(messageRoot(m))
   }
   for (const { run } of p.workers) {
     if (run) active.add(run.task ? taskRoot(run.task) : messageRoot(messages.get(run.delivery)))

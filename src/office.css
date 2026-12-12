@@ -171,3 +171,8 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.office .worker-tag strong .reply-marker {
+  color: var(--active);
+  fill: none;
+  flex: none;
+}

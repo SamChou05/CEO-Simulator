@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -14,6 +15,12 @@ const two = 'src/two.ts'
 const restricted = 'content-before-restriction'
 const credential = 'ghp_' + 'x'.repeat(36)
 const citation = (ref, text) => 'Source excerpt from ' + ref + '\n~~~\n' + text + '\n~~~'
+const range = (path, start, end, text) => ({
+  path,
+  start,
+  end,
+  digest: createHash('sha256').update(text).digest('hex'),
+})
 
 function fixture(t) {
   const home = temporaryRepository(t)
@@ -37,6 +44,8 @@ function fixture(t) {
     ['one', 'two', 'three', 'four', 'five', 'six', 'seven', boundary, boundary + 'x'].join('\n'),
   )
   const write = (path, text) => writeFileSync(join(linked, path), text)
+  // Hash only the selected lines, normalized to LF, without the file's final newline.
+  write(one, 'alpha\r\nbeta\r\ngamma\r\n')
   write(two, 'second file\n')
   write('src/stale.ts', 'original\n')
   write('src/restricted.ts', restricted + '\n')
@@ -45,7 +54,7 @@ function fixture(t) {
     { id: 'shared', name: 'Shared' },
     { id: 'solo', name: 'Solo', cwd: linked },
   ]
-  return { project: { id: 'project', cwd, workers }, first, write }
+  return { project: { id: 'project', cwd, workers }, linked, first, write }
 }
 
 test('multi-file task excerpts stay in one checkout and validate the reviewed context before handoff', async (t) => {
@@ -57,7 +66,7 @@ test('multi-file task excerpts stay in one checkout and validate the reviewed co
     return t.skip('Install Playwright Chromium for file excerpt checks')
   }
   t.after(() => browser.close())
-  const { project, first, write } = fixture(t)
+  const { project, linked, first, write } = fixture(t)
   const { outputFiles } = await build({
     stdin: {
       resolveDir: fileURLToPath(new URL('..', import.meta.url)),
@@ -92,7 +101,12 @@ test('multi-file task excerpts stay in one checkout and validate the reviewed co
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
   await page.exposeFunction('action', (type, args) => filesAction(project, { type, ...args }))
-  await page.setContent('<div class="shade panel-files"><div class="modal"></div></div>')
+  const origin = 'http://127.0.0.1:49197/'
+  const body = '<!doctype html><div class="shade panel-files"><div class="modal"></div></div>'
+  await page.route('**/*', (route) =>
+    route.request().url() === origin ? route.fulfill({ contentType: 'text/html', body }) : route.abort(),
+  )
+  await page.goto(origin)
   await page.evaluate((p) => {
     window.project = p
   }, project)
@@ -124,7 +138,13 @@ test('multi-file task excerpts stay in one checkout and validate the reviewed co
 
   await click('Line 1')
   await click('New task')
-  assert.deepEqual(await draft(), { kind: 'task', worker: 'shared', file: one, contextDraft: first })
+  assert.deepEqual(await draft(), {
+    kind: 'task',
+    worker: 'shared',
+    file: one,
+    contextDraft: first,
+    fileEvidence: { project: project.id, worker: '', cwd: project.cwd, ranges: [range(one, 1, 1, 'one')] },
+  })
 
   // The combined limit includes both citations and the two separating newlines.
   await add(1)
@@ -201,6 +221,12 @@ test('multi-file task excerpts stay in one checkout and validate the reviewed co
     worker: 'solo',
     file: one + ', ' + two,
     contextDraft: combined,
+    fileEvidence: {
+      project: project.id,
+      worker: 'solo',
+      cwd: linked,
+      ranges: [range(one, 1, 2, 'alpha\nbeta'), range(two, 1, 1, 'second file'), range(one, 3, 3, 'gamma')],
+    },
   })
   // Leaving the checkout during a draft check must cancel that handoff.
   await holdRead('New task from excerpts')

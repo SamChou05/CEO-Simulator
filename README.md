@@ -58,6 +58,8 @@ Open **Tools** in the toolbar or press **Cmd/Ctrl+Shift+P**. Choose a different 
 | Preview | Open a trusted loopback app, bookmark it, mark a location and draft feedback for an agent. **Save check** records steps and observations. **Retest** lets you repeat the steps and record a manual verdict. Bookmarks require an explicit load. Some apps block framing or require cookies. |
 | Project brief | Edit goals, constraints and conventions. Correct a decision or finding and follow it back to its source. |
 
+When you assign from Files, Relay rereads the cited ranges and compares them with the originals. If they changed, review a proposed refresh or keep the current text. A different checkout requires a new selection. These checks apply to the open draft. They cannot lock the source or refresh an already saved task.
+
 ### Planning and following up
 
 - In **Missions → Plan → JSON**, inspect a workflow, preview an import and choose the agents. Apply it to a draft and launch when ready. Team templates also support JSON import and export. Check exported text for project details or secrets. Shared templates include your typed fields and can contain names.
@@ -103,6 +105,8 @@ Relay retains exit status, timing, revision, command fingerprint, byte counts an
 
 Press **Cmd/Ctrl+K** to search projects, agents, tasks, messages, chat, decisions and findings, or run commands. Use the arrow keys and Enter to open a match. **Cmd/Ctrl+Shift+J** opens the oldest pending decision, **Cmd/Ctrl+Shift+D** opens Git changes, and **Cmd/Ctrl+Shift+L** switches office and list. Remap or clear shortcuts in **Settings → Shortcuts**.
 
+A dot on a thread in Office or List means a new agent reply arrived in this browser. Open Chat and scroll to the latest reply to mark it read. Activity and approval indicators are separate.
+
 Open **Overview → Since last review** on any project to catch up on finished work, decisions and evidence. **Mark project reviewed** advances a marker in this browser. Open requests stay visible, even when you mute routine updates. The first review shows available history.
 
 **Saved views** keep frequently used filters one click away. For example, open **Messages → Handoffs**, choose the lead under **All agents**, then **Save view**. Open it later from Messages or Quick search to see new matches. Tasks, Inbox and Activity also support saved views.
@@ -126,6 +130,8 @@ Each assignment includes the brief, recent decisions, team scopes and relevant p
 - If a required decision changes while a task waits, open it from **Inbox** and compare the two versions. Accept the new version for that task or edit its requirements. Withdrawing a decision keeps the history. Remove or replace the requirement to continue.
 - An active turn can finish. Relay requires a result review before releasing dependents if the decision changed. Confirm that the result still applies or request changes. Completed work retains the original versions.
 - When an answer resumes a stopped question in a new turn, Relay pins it automatically. A live Codex question receives your reply directly. Changing the brief cannot recall text already received by an agent.
+
+Older Codex threads can retain the tool definitions from when they were created. If an agent does not see deferred delivery in its tools, the message form still offers it.
 
 For routine findings, choose **Deliver with next assignment** on a message or handoff. The recipient gets it as reference material when an assignment starts or resumes. Waiting items consume no turn, and you can dismiss them from the message. Each agent can have eight such items totaling 16 KiB. Questions and replies use immediate delivery. An idle agent can stay idle indefinitely. Review or dismiss pending messages before archiving.
 

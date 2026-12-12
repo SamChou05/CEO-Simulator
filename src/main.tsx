@@ -53,6 +53,7 @@ import {
   type SavedView,
   type Command,
 } from './preferences'
+import { useReplyTracking } from './office/unread'
 import './workspace.css'
 import './themes.css'
 
@@ -194,6 +195,7 @@ function App() {
         Number(!!prefs.projectViews[b.id]?.pin) - Number(!!prefs.projectViews[a.id]?.pin) ||
         Number(!!a.demo) - Number(!!b.demo),
     )
+  useReplyTracking(projects)
   const real = projects.filter((x) => !x.demo)
   const all = real.length ? real : projects
   const available = page === 'office' || page === 'list' ? projects : all
@@ -497,6 +499,7 @@ function App() {
     const drawer = ['thread', 'brief'].includes(panel.kind)
     const depth = index + 1
     const detail = {
+      foreground: depth === panels.length && (layer === 'panel' || layer === 'dock'),
       p: contextual,
       snapshot: s,
       panel,

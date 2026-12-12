@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import {
   ArrowLeft,
   Check,
@@ -15,7 +15,8 @@ import Navigator, { type FileEntry } from './Navigator'
 import RepositorySearch, { type SearchHit } from './RepositorySearch'
 import Source from './Source'
 import { ExcerptBar, ExcerptReview } from './ExcerptReview'
-import { unchanged, type Excerpt, type Preview, type Selection } from './excerpts'
+import { combine, unchanged, type Preview, type Selection } from './excerpts'
+import { captureRange, type CapturedExcerpt, type FileEvidence } from './provenance'
 import './files.css'
 
 type Listing = { files: FileEntry[]; total: number; truncated: boolean; branch: string }
@@ -136,7 +137,8 @@ function Checkout({
   const [hit, setHit] = useState<SearchHit>()
   const [readVersion, setReadVersion] = useState(0)
   const [pending, setPending] = useState<Selection>()
-  const [excerpts, setExcerpts] = useState<Excerpt[]>([])
+  const [failed, setFailed] = useState<Selection>()
+  const [excerpts, setExcerpts] = useState<CapturedExcerpt[]>([])
   const [reviewing, setReviewing] = useState(false)
   const view = useRef<HTMLElement>(null)
   const searchField = useRef<HTMLInputElement>(null)
@@ -164,20 +166,56 @@ function Checkout({
     list && (selection || list.files.find((f) => /^readme\.md$/i.test(f.path))?.path || list.files[0]?.path)
   const read = useRead<Preview>(act, 'readFile', worker, revision + readVersion, path)
   const preview = read?.value
+  function draft(items: CapturedExcerpt[]) {
+    const { paths, context } = combine(items)
+    const fileEvidence: FileEvidence = {
+      project: p.id,
+      worker,
+      cwd: p.demo ? '' : selected?.cwd || p.cwd || '',
+      ranges: items.map(({ range }) => ({ ...range })),
+    }
+    const task = {
+      kind: 'task',
+      worker: assignee?.id,
+      file: paths.join(', '),
+      contextDraft: context,
+      fileEvidence,
+    }
+    open(task)
+  }
   // A preview can stay open while another worker edits or removes the file.
   // Validate again at handoff, without replacing a user's selection silently.
   const checkedPath = pending?.excerpt.source.path
-  const check = useRead<Preview>(act, 'readFile', worker, revision, checkedPath)
-  const changed = pending && check && !unchanged(pending.excerpt.source, check.value)
-  const checking = !!pending && !check
-  useEffect(() => {
-    if (!pending || !check || changed) return
+  const changed = pending && failed === pending
+  const checking = !!pending && !changed
+  const capture = useEffectEvent(async ({ excerpt }: Selection) => {
+    const [current, range] = await Promise.all([
+      act('readFile', { worker, path: excerpt.source.path }),
+      captureRange(excerpt),
+    ])
+    if (unchanged(excerpt.source, current)) return { ...excerpt, range }
+  })
+  const accept = useEffectEvent((choice: Selection, item?: CapturedExcerpt) => {
+    if (pending !== choice) return
+    if (!item) return setFailed(choice)
     setPending(undefined)
     if (archived) return
-    if (pending.add) setExcerpts((items) => [...items, pending.excerpt])
-    else
-      open({ kind: 'task', worker: assignee?.id, file: checkedPath, contextDraft: pending.excerpt.context })
-  }, [pending, check, changed, checkedPath, archived, assignee, open])
+    if (choice.add) setExcerpts((items) => [...items, item])
+    else draft([item])
+  })
+  useEffect(() => {
+    setFailed(undefined)
+    if (!pending) return
+    let active = true
+    capture(pending)
+      .catch(() => undefined)
+      .then((item) => {
+        if (active) accept(pending, item)
+      })
+    return () => {
+      active = false
+    }
+  }, [pending])
   const busy = !result || (!!path && !read) || checking
   const split = path ? path.lastIndexOf('/') + 1 : 0
   const filtered = remote ? matches?.value : list
@@ -292,7 +330,7 @@ function Checkout({
           invalidate={(items) => {
             if (path && items.some((item) => item.source.path === path)) select(path)
           }}
-          draft={(file, contextDraft) => open({ kind: 'task', worker: assignee?.id, file, contextDraft })}
+          draft={() => draft(excerpts)}
         />
       )}
       {!list || (!list.files.length && !path) ? (

@@ -48,7 +48,7 @@ type ReviewProps = {
   archived: boolean
   remove: (item: Excerpt) => void
   invalidate: (items: Excerpt[]) => void
-  draft: (file: string, context: string) => void
+  draft: () => void
 }
 
 export function ExcerptReview({ act, worker, excerpts, archived, remove, invalidate, draft }: ReviewProps) {
@@ -63,7 +63,7 @@ export function ExcerptReview({ act, worker, excerpts, archived, remove, invalid
     setChecking(undefined)
     setStale(failed.map((item) => item.citation))
     if (failed.length) invalidate(failed)
-    else if (checking === 'draft' && !archived) draft(paths.join(', '), context)
+    else if (checking === 'draft' && !archived) draft()
   })
   useEffect(() => {
     if (!checking) return

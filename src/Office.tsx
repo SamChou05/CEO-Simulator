@@ -6,6 +6,7 @@ import {
   Maximize,
   Minimize2,
   Maximize2,
+  Mail,
   Settings2,
   Crown,
   Hourglass,
@@ -23,6 +24,7 @@ import { isPermission } from './attention/signals.mjs'
 import { connections, kinds, waitHint } from './office/connections'
 import { type Point, clamp, fittedRoom, routeLayout } from './office/layout'
 import { ConnectionPicker, Routes, colors, icons } from './office/Routes'
+import { useUnreadReplies } from './office/unread'
 import type { WorkspacePrefs } from './preferences'
 import './office.css'
 type Props = {
@@ -67,6 +69,7 @@ export function Pill({ value, text }: { value: Status; text?: string }) {
 }
 export function Office({ p, act, open, ui, focusMode, toggleFocus }: Props) {
   const { prefs, theme, view: saveView } = ui
+  const unread = useUnreadReplies(p)
   const room = prefs.room === 'auto' ? (theme === 'dark' ? 'night' : 'day') : prefs.room
   const saved = prefs.projectViews[p.id] || {}
 
@@ -190,6 +193,7 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus }: Props) {
           )}
           {workers.map((worker) => {
             const s = status(p, worker)
+            const reply = unread.has(worker.id) && 'New reply'
             const t = currentTask(p, worker)
             const title = t?.title || (worker.run ? 'Reviewing message' : '')
             const pos = coords.get(worker.id)!
@@ -231,8 +235,10 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus }: Props) {
                 <button
                   className="select-agent"
                   aria-label={'Open ' + worker.name + ' · ' + worker.role}
-                  title={[worker.role, title || 'No active task', reason].filter(Boolean).join(' · ')}
-                  aria-description={[statuses[s], title, reason, issue?.title].filter(Boolean).join(' · ')}
+                  title={[reply, worker.role, title || 'No active task', reason].filter(Boolean).join(' · ')}
+                  aria-description={[statuses[s], reply, title, reason, issue?.title]
+                    .filter(Boolean)
+                    .join(' · ')}
                   onPointerDown={(e) => down(e, worker.id)}
                   onPointerMove={move}
                   onPointerUp={up}
@@ -254,6 +260,7 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus }: Props) {
                   >
                     <div>
                       <strong>
+                        {reply && <Mail className="reply-marker" size={13} strokeWidth={2.5} aria-hidden />}
                         <span>{worker.name}</span>
                         {worker.lead && <Crown size={14} strokeWidth={2.2} />}
                       </strong>

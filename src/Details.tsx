@@ -55,6 +55,8 @@ import { TaskChecks } from './checks/TaskChecks'
 import { useGitHubAssignment } from './github/Assignment'
 import { DeferredReceipt, DeliveryTiming } from './DeferredDelivery'
 import { deliveryLabel } from './messageDelivery'
+import { markRepliesRead } from './office/unread'
+import { useFileReview } from './FileReview'
 import { useTaskDraft } from './useTaskDraft'
 import { clearSentDraft, draftKey, useLocalText } from './localDrafts'
 import { assignment, blocksWorker, priorityIssue, currentTask, by as byId, label as name } from './model'
@@ -801,7 +803,7 @@ function RecoveryOption({ task, message }: { task?: Task; message?: Message }) {
 }
 
 function TaskPanel() {
-  const { p, panel, parentPanel, run, act, open, close, busy } = usePanel()
+  const { p, panel, parentPanel, run, act, open, close, busy, foreground } = usePanel()
   const t = p.tasks.find((x) => x.id === panel.id)
   const parent = p.tasks.find((x) => x.id === (t?.parent || panel.source))
   const [edit, setEdit] = useState(!panel.id || panel.tab === 'edit')
@@ -827,6 +829,7 @@ function TaskPanel() {
     acceptedRefs: t?.decisionRefs || [],
     assignmentVersion: t?.assignmentVersion,
     github: savedLink,
+    fileEvidence: panel.fileEvidence,
     linked: !!savedLink,
     requireCheck: !!source?.requireCheck,
     checkGeneration: t?.checkGeneration ?? null,
@@ -840,6 +843,7 @@ function TaskPanel() {
       review: source ? !!source.review : !!p.defaultReview,
     },
   })
+  const fileReview = useFileReview(p, form, act, foreground)
   const github = edit ? form.github : savedLink
   const githubAssignment = useGitHubAssignment(p, panel, form.linked)
   const { worker, setWorker, content, setContent } = form
@@ -857,8 +861,9 @@ function TaskPanel() {
   )
   const assigned = people.find((w) => w.id === worker)
   const slots = Math.max(0, (p.workerLimit || 0) - p.workers.filter((w) => !w.archived).length)
+  const blankGoal = !!content.title && !content.title.trim()
   function save(fields: FormData) {
-    if (!assigned || stale || locked || githubAssignment.blocked) return
+    if (!assigned || stale || locked || githubAssignment.blocked || !value(fields, 'title')) return
     const direction = fields.has('delegate')
       ? 'Break this goal into independently verifiable tasks. Delegate with relay_delegate, then review the results and report what remains.'
       : ''
@@ -879,10 +884,12 @@ function TaskPanel() {
       ...githubAssignment.fields,
       review: fields.has('review'),
     }
-    run(
-      t ? 'editTask' : 'task',
-      { ...data, id: t?.id, parent: parent?.id },
-      parent ? () => open({ kind: 'task', id: parent.id }) : close,
+    fileReview.verify(() =>
+      run(
+        t ? 'editTask' : 'task',
+        { ...data, id: t?.id, parent: parent?.id },
+        parent ? () => open({ kind: 'task', id: parent.id }) : close,
+      ),
     )
   }
   function dependsOn(x: Task, seen = new Set<string>()): boolean {
@@ -968,7 +975,13 @@ function TaskPanel() {
                   placeholder="What should the agent accomplish?"
                   value={content.title}
                   onChange={(e) => setContent({ ...content, title: e.target.value })}
+                  aria-invalid={blankGoal}
                 />
+                {blankGoal && (
+                  <span className="rd-muted" role="alert">
+                    Enter a goal before assigning this task.
+                  </span>
+                )}
               </label>
               <label className="rd-field">
                 Assign to
@@ -1111,9 +1124,12 @@ function TaskPanel() {
                   </div>
                 </details>
               )}
+              {fileReview.notice}
             </div>
             <Footer
-              disabled={!assigned || stale || locked || githubAssignment.blocked}
+              disabled={
+                !assigned || blankGoal || stale || locked || githubAssignment.blocked || fileReview.blocked
+              }
               label={t ? 'Save changes' : parent ? 'Delegate task' : 'Assign task'}
               icon={t ? <Check size={15} /> : <ArrowRight size={15} />}
             />
@@ -2316,7 +2332,7 @@ function QueuedTask({ task, index }: { task: Task; index: number }) {
   )
 }
 function Thread({ w }: { w: Worker }) {
-  const { p, panel, open, run, busy } = usePanel()
+  const { p, panel, open, run, busy, foreground } = usePanel()
   const tabs = ['Chat', 'Tasks', 'Messages', 'Activity']
   const [tab, setTab] = useState(tabs.find((v) => v.toLowerCase() === panel.tab?.toLowerCase()) || 'Chat')
   const { text, setText, temporary } = useLocalText(draftKey(p.id, w.id))
@@ -2381,7 +2397,28 @@ function Thread({ w }: { w: Worker }) {
   }, [tab, panel.source])
   useLayoutEffect(() => {
     if (tab === 'Chat' && area.current && pinned.current) area.current.scrollTop = area.current.scrollHeight
-  }, [last?.text, chat.length, tab])
+  }, [last?.text, chat.length, tab, foreground])
+  // A covered panel stays mounted in the back stack. Mark replies only
+  // when the conversation and its newest content are actually visible.
+  function markVisibleReplies() {
+    const el = area.current
+    if (
+      tab === 'Chat' &&
+      foreground !== false &&
+      !document.hidden &&
+      el &&
+      !el.closest('[inert], [aria-hidden="true"]') &&
+      el.getClientRects().length &&
+      el.scrollHeight - el.scrollTop - el.clientHeight < 48
+    )
+      markRepliesRead(p, w)
+  }
+  useLayoutEffect(() => {
+    if (tab !== 'Chat') return
+    markVisibleReplies()
+    document.addEventListener('visibilitychange', markVisibleReplies)
+    return () => document.removeEventListener('visibilitychange', markVisibleReplies)
+  })
   useEffect(() => {
     if (!menu) return
     function hide(e: PointerEvent) {
@@ -2564,6 +2601,7 @@ function Thread({ w }: { w: Worker }) {
         onScroll={(e) => {
           const el = e.currentTarget
           pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48
+          if (pinned.current) markVisibleReplies()
         }}
       >
         {tab === 'Chat' && (

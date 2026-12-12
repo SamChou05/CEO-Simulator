@@ -1,6 +1,11 @@
 .thread-item > .inline.archived-thread {
   width: 100%;
 }
+.thread-item .reply-marker {
+  color: var(--active);
+  vertical-align: -0.15em;
+  margin-right: 4px;
+}
 .thread-item .thread-review {
   padding: 4px 0;
   flex: none;

@@ -19,6 +19,7 @@ import {
   addWarning,
   cite,
   contextLimit,
+  sourceLines,
   unchanged,
   type Excerpt,
   type Preview,
@@ -83,13 +84,20 @@ function locate(lines: string[], partial: boolean, hit?: SearchHit): Target | un
     return { line: hit.line, from, to: from + length }
 }
 
+function selectionWarning(path: string, archived: boolean, partial: boolean, length: number) {
+  if (archived) return 'Restore this agent to assign a task.'
+  // File scope is a comma-separated list of trimmed paths without escaping.
+  if (path.includes(',') || path.trim() !== path)
+    return 'Task scope cannot include paths with commas or outer spaces.'
+  if (partial) return 'The last line is cut off. Select complete lines for a task.'
+  if (!globalThis.crypto?.subtle) return 'Use localhost or HTTPS to verify source excerpts.'
+  if (length > contextLimit) return 'Select up to 12,000 characters.'
+  return ''
+}
+
 export default function Source({ source, excerpts, hit, archived, checking, draft }: Props) {
   const { path, text, truncated } = source
-  const lines = useMemo(() => {
-    const rows = text.split(/\r\n?|\n/)
-    if (!rows.at(-1)) rows.pop()
-    return rows
-  }, [text])
+  const lines = useMemo(() => sourceLines(text), [text])
   const [rendered, setRendered] = useState(false)
   const [term, setTerm] = useState('')
   const [index, setIndex] = useState(0)
@@ -106,17 +114,10 @@ export default function Source({ source, excerpts, hit, archived, checking, draf
   const end = Math.max(anchor, cursor)
   const snippet = useMemo(() => (start ? lines.slice(start - 1, end).join('\n') : ''), [lines, start, end])
   const partial = partialLine && end === lines.length
-  // File scope is a comma-separated list of trimmed paths without escaping.
-  const warning = archived
-    ? 'Restore this agent to assign a task.'
-    : path.includes(',') || path.trim() !== path
-      ? 'Task scope cannot include paths with commas or outer spaces.'
-      : snippet.length > contextLimit
-        ? 'Select up to 12,000 characters.'
-        : ''
+  const warning = selectionWarning(path, archived, partial, snippet.length)
   const pick = useMemo(
-    () => (start && !warning ? cite(source, start, end, snippet, partial) : undefined),
-    [source, start, end, snippet, partial, warning],
+    () => (start && !warning ? cite(source, start, end, snippet) : undefined),
+    [source, start, end, snippet, warning],
   )
   const added =
     pick && excerpts.some((item) => item.citation === pick.citation && unchanged(source, item.source))

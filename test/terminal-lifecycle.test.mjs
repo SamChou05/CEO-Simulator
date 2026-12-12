@@ -184,17 +184,25 @@ async function terminalPage(t) {
     write: false,
     outdir: 'memory',
   })
-  const page = await browser.newPage({ offline: true })
-  page.setDefaultTimeout(4000)
+  const context = await browser.newContext({ offline: true })
+  context.setDefaultTimeout(4000)
   const errors = []
-  page.on('pageerror', (error) => errors.push(error.message))
-  await page.setContent('<main style="height:500px;display:flex"></main>')
   const text = (extension) => outputFiles.find((file) => file.path.endsWith(extension)).text
-  await page.addStyleTag({ content: text('.css') })
-  await page.addScriptTag({ content: text('.js') })
-  await page.getByText('Connected', { exact: true }).waitFor()
-  const sent = (type) => page.evaluate((type) => window.sent.filter((p) => p.type === type), type)
-  return { page, sent, errors }
+  // A synthetic origin gives each tab real sessionStorage across reloads.
+  const url = 'http://terminal.test/'
+  const body = `<!doctype html><style>${text('.css')}</style>
+    <main style="height:500px;display:flex"></main><script>${text('.js')}</script>`
+  await context.route(url, (route) => route.fulfill({ contentType: 'text/html', body }))
+  async function openTab() {
+    const tab = await context.newPage()
+    tab.on('pageerror', (error) => errors.push(error.message))
+    await tab.goto(url)
+    await tab.getByText('Connected', { exact: true }).waitFor()
+    return tab
+  }
+  const page = await openTab()
+  const sent = (type, tab = page) => tab.evaluate((type) => window.sent.filter((p) => p.type === type), type)
+  return { page, sent, errors, openTab }
 }
 
 test('terminal panel keeps selection and input scoped across reconnects and worker changes', async (t) => {
@@ -219,6 +227,16 @@ test('terminal panel keeps selection and input scoped across reconnects and work
   await page.evaluate(() => {
     window.socket.emit({ type: 'data', id: 'one', data: 'a' })
     window.socket.emit({ type: 'data', id: 'one', data: 'previous-session' })
+    window.socket.emit({
+      type: 'sessions',
+      items: [
+        { id: 'one', title: 'Shell' },
+        { id: 'two', title: 'Target', action: 'check' },
+      ],
+    })
+  })
+  await page.getByRole('button', { name: 'Target' }).click()
+  await page.evaluate(() => {
     window.socket.emit({ type: 'attached', id: 'two', buffer: 'target-session', readOnly: false })
   })
   await rows.filter({ hasText: 'target-session' }).waitFor()
@@ -227,7 +245,10 @@ test('terminal panel keeps selection and input scoped across reconnects and work
   await page.waitForFunction(() => window.socket.readyState === WebSocket.OPEN)
   await page.getByText('Connected', { exact: true }).waitFor()
   await page.evaluate(() => window.socket.emit({ type: 'sessions', items: [{ id: 'one', title: 'Shell' }] }))
-  assert.equal((await sent('attach')).length, 1, 'Never switch to a different terminal on reconnect')
+  assert.deepEqual(
+    (await sent('attach')).map((packet) => packet.id),
+    ['one', 'two'],
+  )
   await page.evaluate(() => window.show(true))
   await page.getByRole('alert').waitFor()
   assert.equal(await page.getByLabel('Terminal checkout').inputValue(), 'a')
@@ -235,6 +256,133 @@ test('terminal panel keeps selection and input scoped across reconnects and work
   assert.equal(await newShell.count(), 0)
   await page.getByLabel('Terminal checkout').selectOption('')
   await newShell.waitFor()
+  assert.deepEqual(errors, [])
+})
+
+test('terminal selection survives reload per tab and never redirects input after removal', async (t) => {
+  const context = await terminalPage(t)
+  if (!context) return
+  const { page, openTab, sent, errors } = context
+  const [backend, frontend] = ['backend', 'frontend'].map((id) => ({
+    id,
+    title: id,
+    action: 'private command',
+    exit: null,
+    stopping: false,
+  }))
+  const list = async (tab, items) => {
+    await tab.getByText('Connected', { exact: true }).waitFor()
+    await tab.evaluate((items) => window.socket.emit({ type: 'sessions', items }), items)
+  }
+  const detached = async (tab) => {
+    await tab.getByText('Select a terminal tab to reconnect').waitFor()
+    await tab.locator('.xterm-helper-textarea').focus()
+    await tab.keyboard.type('x')
+    assert.deepEqual(await sent('attach', tab), [])
+    assert.deepEqual(await sent('input', tab), [])
+  }
+  const confirm = async (tab, id) => {
+    assert.deepEqual(await sent('attach', tab), [{ type: 'attach', id }])
+    await tab.evaluate(
+      (id) => window.socket.emit({ type: 'attached', id, buffer: 'private output', readOnly: false }),
+      id,
+    )
+    await tab.getByRole('button', { name: id, pressed: true }).waitFor()
+  }
+  await list(page, [backend, frontend])
+  await detached(page)
+  await page.reload()
+  await list(page, [backend])
+  await detached(page)
+  await page.getByRole('button', { name: 'backend' }).click()
+  await confirm(page, 'backend')
+  assert.doesNotMatch(await page.evaluate(() => JSON.stringify(sessionStorage)), /private/)
+
+  const other = await openTab()
+  await list(other, [backend, frontend])
+  await detached(other)
+  await other.getByRole('button', { name: 'frontend' }).click()
+  await confirm(other, 'frontend')
+  await page.reload()
+  await list(page, [backend, frontend])
+  await confirm(page, 'backend')
+  await other.reload()
+  await list(other, [backend])
+  await detached(other)
+  await other.reload()
+  await list(other, [frontend])
+  await detached(other)
+
+  await page.evaluate(() => {
+    window.sent = []
+    window.socket.emit({ type: 'removed', id: 'backend' })
+    window.socket.close()
+  })
+  await page.waitForFunction(() => window.socket.readyState === WebSocket.OPEN)
+  await list(page, [frontend])
+  await detached(page)
+  await page.reload()
+  await list(page, [frontend])
+  await detached(page)
+  await page.getByRole('button', { name: 'frontend' }).click()
+  await confirm(page, 'frontend')
+  await page.keyboard.type('a')
+  assert.deepEqual(await sent('input'), [{ type: 'input', id: 'frontend', data: 'a' }])
+  assert.deepEqual(errors, [])
+})
+
+test('terminal switching stays detached after a lost reply even without browser storage', async (t) => {
+  const context = await terminalPage(t)
+  if (!context) return
+  const { page, sent, errors } = context
+  const first = { id: 'first', title: 'First', action: 'one' }
+  const second = { id: 'second', title: 'Second', action: 'two' }
+  const list = (items) => page.evaluate((items) => window.socket.emit({ type: 'sessions', items }), items)
+  const reconnect = async () => {
+    await page.evaluate(() => {
+      window.sent = []
+      window.socket.close()
+    })
+    await page.waitForFunction(() => window.socket.readyState === WebSocket.OPEN)
+  }
+  const attachFirst = () =>
+    page.evaluate(() => window.socket.emit({ type: 'attached', id: 'first', buffer: '', readOnly: false }))
+  await page.evaluate(() => {
+    Object.defineProperty(window, 'sessionStorage', {
+      get() {
+        throw new Error('Storage unavailable')
+      },
+    })
+  })
+  await list([first, second])
+  await page.getByRole('button', { name: 'First' }).click()
+  await attachFirst()
+  await page.getByRole('button', { name: 'First', pressed: true }).waitFor()
+  await reconnect()
+  await list([first, second])
+  assert.deepEqual(await sent('attach'), [{ type: 'attach', id: 'first' }])
+
+  // The first reply arrives after a newer request. The second reply never arrives.
+  await page.getByRole('button', { name: 'Second' }).click()
+  await attachFirst()
+  await page.locator('.xterm-helper-textarea').focus()
+  await page.keyboard.type('x')
+  assert.deepEqual(await sent('input'), [])
+  await reconnect()
+  await list([first])
+  await page.getByText('Select a terminal tab to reconnect').waitFor()
+  assert.deepEqual(await sent('attach'), [])
+
+  // A launch can overtake a switch. Its new ID arrives before the updated tab list.
+  await page.evaluate(() => window.socket.emit({ type: 'catalog', actions: [], warnings: [] }))
+  await page.getByRole('button', { name: 'First' }).click()
+  await page.getByRole('button', { name: 'New shell' }).click()
+  await attachFirst()
+  await page.evaluate(() => window.socket.emit({ type: 'attached', id: 'new', buffer: '', readOnly: false }))
+  await list([first, { id: 'new', title: 'Shell' }])
+  await page.getByRole('button', { name: 'Shell 2', pressed: true }).waitFor()
+  await page.keyboard.type('z')
+  assert.deepEqual(await sent('input'), [{ type: 'input', id: 'new', data: 'z' }])
   assert.deepEqual(errors, [])
 })
 
