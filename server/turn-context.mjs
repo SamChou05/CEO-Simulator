@@ -141,7 +141,7 @@ export function turnContext(p, w, t, deferred, availableSlots) {
     canDelegate &&
       'Use exact task IDs from relay_team assignments or earlier delegation results. Never depend on the current task or work that waits on it. If the tool advertises deps, list 1 to 50 distinct prerequisite IDs there. Use codeDeps only for the subset requiring verified committed code on the destination checkout. For one prerequisite you can instead use after and optional boolean requireCode. Never mix forms or omit a prerequisite. If the tool cannot express the requirements, ask the developer. This does not authorize commits or merges. End your turn after arranging the subtasks. You will resume with their results.',
     t?.parent &&
-      'Your final answer returns to your lead automatically. Do not send a separate message to report completion.',
+      'Your final answer returns to your lead automatically. Include results, files, tests and remaining work there. Do not use relay_send for a completion message or handoff to your lead.',
     'Team and file ownership: ' + JSON.stringify(team(p, planning, scope)),
     'Shared brief: ' + JSON.stringify(brief(p)),
     !planning &&

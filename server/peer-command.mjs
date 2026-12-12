@@ -36,6 +36,22 @@ function priorSend(p, w, q, previous) {
 
 export const peerKey = (w, callId) => 'peer:' + JSON.stringify([w.id, callId])
 
+// A child report already wakes a waiting lead. Give a live tool caller a
+// chance to avoid spending another turn on the same handoff. Preserve
+// explicit delivery choices, question replies and user-authored sends.
+function checkLeadHandoff(c, p, w, args) {
+  if (args.kind !== 'handoff' || args.defer !== undefined || args.replyTo || !w.run.task) return
+  const child = p.tasks.find((t) => t.id === w.run.task && t.worker === w.id)
+  if (!child?.parent) return
+  const parent = p.tasks.find((t) => t.id === child.parent)
+  if (parent?.status !== 'waiting' || !parent.deps.includes(child.id)) return
+  const lead = c.pick(p, args.to)
+  if (lead.id !== parent.worker || lead.run) return
+  throw new Error(
+    'Handoff not sent. Your lead is waiting for this subtask and will receive your final answer automatically. Include the result, files and remaining work there. For a separate handoff, set defer to true for the next assignment or false to wake the lead now.',
+  )
+}
+
 // Bind retries to the logical assignment or dedicated delivery. Resuming
 // changes the run and turn IDs. A different tool or payload is never a retry.
 function peerCommand(c, p, w, q, request) {
@@ -56,6 +72,7 @@ function peerCommand(c, p, w, q, request) {
   const previous = p.calls['tool:' + w.id + ':' + q.callId]
   if (previous) return priorSend(p, w, q, previous) ? previous : conflict()
   try {
+    if (q.tool === 'relay_send') checkLeadHandoff(c, p, w, args)
     c.agent(p, w, q.tool, args, request, { op, signature })
     return p.calls[op].response
   } catch (error) {

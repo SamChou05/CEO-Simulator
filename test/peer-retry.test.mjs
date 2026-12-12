@@ -65,6 +65,50 @@ function fixture(t) {
   }
 }
 
+for (const delivery of ['report', 'deferred', 'immediate', 'other agent']) {
+  test('a waiting lead receives the chosen delivery exactly once · ' + delivery, async (t) => {
+    const f = fixture(t)
+    const [lead, builder] = f.p.workers
+    lead.lead = true
+    const parent = await f.task()
+    await f.c.agent(f.p, lead, 'relay_delegate', { to: 'B', goal: 'Implement the contract' })
+    const finish = async (worker) => {
+      worker.run.output = 'Result from ' + worker.name
+      await f.c.finish(f.p, worker, { id: worker.run.turn, status: 'completed' })
+      await flush()
+    }
+    await finish(lead)
+    assert.equal(f.p.tasks[0].status, 'waiting')
+    const send = (args) => f.tool({ ...handoff, to: 'A', ...args }, 'result', 'relay_send', builder)
+    const unconfirmed = send({})
+    assert.equal(unconfirmed.success, false)
+    assert.match(unconfirmed.contentItems[0].text, /final answer automatically/)
+    await flush()
+    assert.equal(f.db.load()[0].messages.length, 0)
+    assert.deepEqual(f.starts, ['A', 'B'])
+    if (delivery !== 'report') {
+      const choice = delivery === 'other agent' ? { to: 'C' } : { defer: delivery === 'deferred' }
+      const response = send(choice)
+      assert.equal(response.success, true)
+      assert.deepEqual(send(choice), response)
+      await flush()
+      assert.equal(f.p.messages.length, 1)
+      assert.equal(f.p.messages[0].state, delivery === 'deferred' ? 'sent' : 'received')
+      if (delivery !== 'deferred') {
+        assert.deepEqual(f.starts, ['A', 'B', delivery === 'immediate' ? 'A' : 'C'])
+        return
+      }
+    }
+    await finish(builder)
+    assert.equal(lead.run.task, parent)
+    if (delivery === 'deferred') assert.equal(f.p.messages[0].state, 'received')
+    await finish(lead)
+    assert.equal(f.p.tasks[0].status, 'completed')
+    assert.deepEqual(f.starts, ['A', 'B', 'A'])
+    assert.equal(f.p.usage.roots['task:' + parent].total, 3)
+  })
+}
+
 test('a crash after the first durable handoff cannot create a second delivery on resume', async (t) => {
   const f = fixture(t)
   const parent = await f.task()
