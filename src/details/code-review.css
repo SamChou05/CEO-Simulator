@@ -1,0 +1,94 @@
+.panel-codeReview .modal {
+  width: min(640px, 94vw);
+  scroll-padding-top: 90px;
+}
+.rd .cr-body h3 {
+  font-size: 14px;
+  line-height: 1.4;
+  font-weight: 640;
+}
+.cr-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.cr-checkout {
+  border: 1px solid var(--rd-line);
+  border-radius: 12px;
+}
+.cr-checkout > div {
+  padding: 12px 14px;
+}
+.cr-checkout > .cr-target {
+  background: var(--rd-soft);
+  border-radius: 11px 11px 0 0;
+}
+.cr-checkout > .cr-target:only-child {
+  border-radius: 11px;
+}
+.cr-checkout > div + div {
+  border-top: 1px solid var(--rd-line);
+}
+.cr-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 8px;
+  padding: 4px 8px;
+  font-size: 12px;
+  font-weight: 570;
+}
+.rd .cr-task {
+  flex: 1 1 220px;
+  max-width: 100%;
+  min-width: 0;
+  justify-content: flex-start;
+  color: var(--rd-accent);
+}
+.rd .cr-task .rd-muted {
+  display: block;
+  margin-top: 3px;
+}
+.cr-task:hover .rd-name {
+  text-decoration: underline;
+}
+.cr-recorded {
+  font-size: 12px;
+  color: var(--rd-muted);
+}
+.cr-recorded summary {
+  font-weight: 540;
+  padding: 5px 0;
+}
+.cr-recorded summary:hover {
+  color: var(--rd-ink);
+}
+.cr-recorded .rd-stack {
+  padding-block: 6px;
+  align-items: flex-start;
+}
+.cr-recorded .rd-stack > * {
+  max-width: 100%;
+}
+.cr-body code {
+  min-width: 0;
+  user-select: all;
+}
+@media (max-width: 460px) {
+  .panel-codeReview .rd .rd-head {
+    gap: 6px;
+  }
+  .panel-codeReview .rd-symbol {
+    display: none;
+  }
+  .rd .cr-body .rd-link,
+  .cr-recorded summary {
+    min-height: 34px;
+    padding-block: 8px;
+  }
+  .cr-checkout > div {
+    padding-inline: 11px;
+  }
+}

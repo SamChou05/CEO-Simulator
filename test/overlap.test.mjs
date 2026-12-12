@@ -663,3 +663,189 @@ test('restart releases an interrupted lead, and explicit resume waits for a runn
   assert.equal(next.app.run.task, lead.id)
   assert.equal(next.starts.length, 2)
 })
+
+function specialistTool(f, sender, args, tool = 'relay_send') {
+  let result
+  f.client.answer = (_, response) => (result = response)
+  f.client.emit('request', {
+    id: id(),
+    method: 'item/tool/call',
+    params: { threadId: sender.codex, turnId: sender.run.turn, tool, arguments: args, callId: id() },
+  })
+  assert.equal(result?.success, true, result?.contentItems?.[0]?.text)
+  return JSON.parse(result.contentItems[0].text)
+}
+
+function specialistItem(f, item, started = false) {
+  f.client.emit('event', {
+    method: started ? 'item/started' : 'item/completed',
+    params: { threadId: f.api.codex, turnId: f.api.run.turn, item },
+  })
+}
+
+async function specialistQuestion(f, owner, text) {
+  const { message } = specialistTool(f, owner, { kind: 'question', to: f.api.id, text })
+  await flush()
+  return f.p.messages.find((m) => m.id === message)
+}
+
+const color = () => ({ type: 'agentMessage', id: id(), phase: 'final_answer', text: 'The icon is red.' })
+const openQuestions = (p) => p.issues.filter((i) => i.peerQuestion && !i.closed)
+
+for (const mode of ['two senders', 'same sender', 'pending steer', 'explicit reply']) {
+  test(
+    'a specialist receiving two questions cannot answer the wrong assignment with final prose: ' + mode,
+    async (t) => {
+      const f = leadFixture(t)
+      const { p, app, api, design, assign, c, delegate, waitFor, act } = f
+      const same = mode === 'same sender'
+      if (!same) await assign(design, 'docs')
+      const lead = await assign(app, 'src')
+      const child = delegate()
+      assert.deepEqual(waitFor(child), blocker(lead))
+      const first = await specialistQuestion(f, app, 'What type should profileId use?')
+      assert.equal(api.run.delivery, first.id)
+      const pending = mode === 'pending steer' && Promise.withResolvers()
+      if (pending) f.client.steer = pending.promise
+      const second = await specialistQuestion(f, same ? app : design, 'Is the icon red or blue?')
+      assert.equal(first.state, 'received')
+      assert.equal(second.state, pending ? 'sent' : 'received')
+      assert.equal(second.attempt, first.attempt)
+      await c.finish(p, app, { status: 'completed' })
+      if (!same) await c.finish(p, design, { status: 'completed' })
+      const explicit = mode === 'explicit reply'
+      if (explicit)
+        specialistTool(f, api, { kind: 'message', to: design.id, text: 'Red', replyTo: second.id })
+      const output = color()
+      specialistItem(f, output)
+      await c.finish(p, api, { status: 'completed' })
+      if (pending) pending.resolve()
+      await flush()
+      assert.equal(first.state, 'received')
+      assert.equal(first.result, undefined)
+      assert.equal(second.state, explicit ? 'acted' : 'received')
+      assert.equal(second.result, explicit ? 'Red' : undefined)
+      assert.equal(openQuestions(p).length, explicit ? 1 : 2)
+      assert.equal(p.messages.filter((m) => m.replyTo).length, explicit ? 1 : 0)
+      assert.ok(api.chat.some((row) => row.id === output.id && row.text === output.text))
+      assert.equal(api.run.task, child.id)
+      for (const issue of openQuestions(p)) {
+        await act('resolve', { id: issue.id, answer: issue.message === first.id ? 'string' : 'Red' })
+      }
+      await flush()
+      assert.equal(first.result, 'string')
+      assert.equal(second.result, 'Red')
+      assert.deepEqual(waitFor(lead), blocker(child))
+      await c.finish(p, api, { status: 'completed' })
+      await flush()
+      assert.equal(app.run.task, lead.id)
+      assert.equal(lead.attempts.length, 2)
+      assert.equal(child.attempts.length, 1)
+      assert.equal(openQuestions(p).length, 0)
+      assert.equal(p.messages.filter((m) => m.replyTo).length, 2)
+    },
+  )
+}
+
+for (const mode of ['chat', 'handoff', 'external input', 'commentary', 'stop']) {
+  test('standalone question requires an explicit reply after ' + mode, async (t) => {
+    const f = leadFixture(t)
+    const { p, c, app, api, assign, act, delegate } = f
+    await assign(app, 'src')
+    const child = delegate()
+    const question = await specialistQuestion(f, app, 'What type should profileId use?')
+    if (mode === 'chat') await act('chat', { worker: api.id, text: 'Check colors instead.' })
+    if (mode === 'handoff') specialistTool(f, app, { kind: 'handoff', to: api.id, text: 'Review icons.' })
+    if (mode === 'external input')
+      specialistItem(f, { type: 'userMessage', id: id(), content: [{ type: 'text', text: 'Check colors.' }] })
+    if (mode === 'stop') await act('interrupt', { worker: api.id, expectedTurnId: api.run.turn })
+    await flush()
+    specialistItem(f, { ...color(), phase: mode === 'commentary' ? 'commentary' : 'final_answer' })
+    await c.finish(p, api, { status: 'completed' })
+    await flush()
+    assert.equal(question.state, 'received')
+    assert.deepEqual(
+      openQuestions(p).map((i) => i.message),
+      [question.id],
+    )
+    assert.equal(child.status, 'queued')
+    assert.equal(
+      p.messages.some((m) => m.replyTo),
+      false,
+    )
+  })
+}
+
+for (const reverse of [false, true]) {
+  test(
+    'one question still resumes exactly once through shared-file holds and budget renewal, reverse=' +
+      reverse,
+    async (t) => {
+      const f = leadFixture(t)
+      const { p, c, app, api, assign, delegate, act, starts } = f
+      if (reverse) p.workers.reverse()
+      await act('usageLimits', { concurrent: 1, turns: 2, peer: 0 })
+      const lead = await assign(app, 'src')
+      const child = delegate()
+      const question = await specialistQuestion(f, app, 'What type should profileId use?')
+      await c.finish(p, app, { status: 'completed' })
+      await flush()
+      assert.equal(api.run.delivery, question.id)
+      const initial = {
+        type: 'userMessage',
+        id: id(),
+        content: starts.at(-1).input,
+        clientId: reverse ? null : api.run.key,
+      }
+      specialistItem(f, initial, true)
+      specialistItem(f, initial)
+      specialistItem(f, { type: 'agentMessage', id: id(), phase: 'commentary', text: 'Checking' })
+      specialistItem(f, {
+        type: 'agentMessage',
+        id: id(),
+        phase: reverse ? null : 'final_answer',
+        text: 'string',
+      })
+      await c.finish(p, api, { status: 'completed' })
+      await flush()
+      assert.equal(question.result, 'string')
+      assert.equal(question.state, 'acted')
+      assert.equal(p.messages.length, 2)
+      assert.equal(openQuestions(p).length, 0)
+      assert.equal(starts.length, 2)
+      const root = 'task:' + lead.id
+      await act('usageRenew', { root, total: 2 })
+      await flush()
+      const first = reverse ? api : app
+      const second = reverse ? app : api
+      assert.equal(first.run.task, reverse ? child.id : lead.id)
+      assert.ok(!second.run)
+      await c.finish(p, first, { status: 'completed' })
+      await flush()
+      assert.equal(second.run.task, reverse ? lead.id : child.id)
+      assert.equal(p.messages[0].state, 'received')
+      assert.equal(lead.attempts.length, 2)
+      assert.equal(child.attempts.length, 1)
+    },
+  )
+}
+
+test('a direct question accepts simple final prose and preserves explicit acknowledgements after steering', async (t) => {
+  const f = leadFixture(t)
+  const { p, c, api, act } = f
+  for (const explicit of [false, true]) {
+    await act('message', { kind: 'question', to: api.id, text: 'Which type?' })
+    await flush()
+    const [question] = p.messages
+    if (explicit) {
+      await act('chat', { worker: api.id, text: 'Also review the icon color.' })
+      specialistTool(f, api, { id: question.id, result: 'string' }, 'relay_ack')
+    }
+    specialistItem(f, { ...color(), text: explicit ? 'The icon is red.' : 'string' })
+    await c.finish(p, api, { status: 'completed' })
+    await flush()
+    assert.equal(question.state, 'acted')
+    assert.equal(question.result, 'string')
+    assert.equal(p.issues.length, 0)
+  }
+})

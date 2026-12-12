@@ -69,6 +69,7 @@ const pages = [
 ] as const
 const localReads = new Set([
   'checkPreview',
+  'reviewIntegration',
   'changes',
   'diff',
   'listFiles',
@@ -124,13 +125,16 @@ function Repo({
       className="utility"
       onSubmit={async (e) => {
         e.preventDefault()
+        if (busy) return
+        const picker = e.currentTarget
         setBusy(true)
         try {
           const key = await act('open', { cwd })
-          openProject(key)
+          // Dismissing this picker leaves the server request in flight.
+          if (picker.isConnected) openProject(key)
         } catch {
         } finally {
-          setBusy(false)
+          if (picker.isConnected) setBusy(false)
         }
       }}
     >
@@ -148,19 +152,20 @@ function Repo({
           autoFocus
           placeholder="~/Projects/my-app"
           value={cwd}
+          readOnly={busy}
           onChange={(e) => setCwd(e.target.value)}
           required
         />
       </label>
       {base && (
-        <button className="quick-path" type="button" onClick={() => setCwd(base)}>
+        <button className="quick-path" type="button" disabled={busy} onClick={() => setCwd(base)}>
           <Folder size={17} />
           Use current folder<small>{base}</small>
         </button>
       )}
       <div className="ends">
         <button className="btn" type="button" onClick={close}>
-          Cancel
+          {busy ? 'Dismiss' : 'Cancel'}
         </button>
         <button disabled={!cwd.trim() || busy} className="btn primary">
           {busy ? 'Opening…' : 'Open repository'}

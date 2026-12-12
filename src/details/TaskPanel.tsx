@@ -762,6 +762,16 @@ export function TaskPanel() {
             }
           />
         )}
+        {!p.demo && t.status === 'waiting' && !!t.codeDeps?.length && (
+          <button
+            type="button"
+            className="rd-btn"
+            onClick={() => open({ kind: 'codeReview', tab: 'consumer', id: t.id })}
+          >
+            <GitBranch size={15} />
+            Inspect code prerequisites
+          </button>
+        )}
         {(t.waitReason || (!gate && t.status === 'waiting' && !!t.codeDeps?.length)) && (
           <div className="rd-box rd-callout">
             <span className="rd-name rd-inline">
@@ -835,6 +845,16 @@ export function TaskPanel() {
             )}
           </div>
         )}
+        {!p.demo && t.status === 'completed' && !t.planOnly && t.attempts?.length ? (
+          <button
+            type="button"
+            className="rd-btn"
+            onClick={() => open({ kind: 'codeReview', tab: 'producer', id: t.id })}
+          >
+            <GitBranch size={15} />
+            Inspect code destinations
+          </button>
+        ) : null}
         <LinkedChecks p={p} task={t} open={open} />
         <ResultLinks task={t} />
         <AttemptHistory p={p} open={open} attempts={t.attempts} />

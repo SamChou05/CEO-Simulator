@@ -1,3 +1,4 @@
+import { reviewIntegration } from './integration-review.mjs'
 import { assignmentVersion } from './assignment-version.mjs'
 import { delegatedWaits } from './delegation-scope.mjs'
 import { checkAlerts } from './checks/requirements.mjs'
@@ -26,6 +27,7 @@ function gitReader(p, a) {
 // contain local source code, patches or details from private remote repositories.
 export function createReaders(client) {
   return new Map([
+    ['reviewIntegration', reviewIntegration],
     ['changes', gitReader],
     ['diff', gitReader],
     ['listFiles', filesAction],
