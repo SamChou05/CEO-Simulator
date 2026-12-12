@@ -115,7 +115,7 @@ function reassignmentContext(w, t) {
     shared
       ? 'You share a checkout. Existing edits may belong to other workers.'
       : 'Checkout continuity is unverified. Previous local edits may be absent.',
-    'Last observed revision at the end of that attempt: ' + revision(prior.after?.revision) + '.',
+    // Historical revisions are opt-in and travel once with the reviewed note.
     'Your starting revision: ' + revision(current.before?.revision) + '.',
     current.before?.dirty && 'Your checkout already had uncommitted changes.',
     'Inspect the current state before repeating work. If a side effect is uncertain, ask for review before retrying it. Prior permissions do not transfer.',

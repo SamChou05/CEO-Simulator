@@ -236,5 +236,122 @@ test('read-only checkout comparison during reassignment', async (t) => {
       },
     ])
   })
+  const binding = 'e'.repeat(64)
+  const option = {
+    revision: source.revision,
+    binding,
+    count: 2,
+    files: ['lib/' + 'a'.repeat(100) + '.ts', 'index.ts'],
+  }
+  const offered = { ...observation(to), requirements: [option] }
+
+  await t.test(
+    'a missing commit is opt-in and a stale choice cannot silently become an ordinary move',
+    async () => {
+      await choose(task)
+      await read(compare)
+      await reply(offered)
+      const choice = review.getByRole('checkbox', { name: /Require current source commit/ })
+      assert.equal(await choice.isChecked(), false)
+      await review.getByText(/Committed changes/).click()
+      assert.match(await review.innerText(), /index.ts/)
+      assert.ok(await review.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+      await choice.press('Space')
+      assert.deepEqual(await calls(), [])
+      await select.selectOption(other.id)
+      assert.ok(await submit.isDisabled())
+      await button('Remove commit selection').click()
+      assert.ok(await submit.isEnabled())
+      await select.selectOption(to.id)
+      await read(compare)
+      await reply(offered)
+      await choice.check()
+      await button('Refresh comparison').click()
+      assert.ok(await submit.isDisabled())
+      assert.deepEqual(await calls(), [{ type: 'readMoveCheckout', data: scope(to) }])
+      const fresh = { ...option, binding: 'f'.repeat(64) }
+      await reply({ ...offered, requirements: [fresh] })
+      assert.ok(await submit.isDisabled())
+      assert.equal(await choice.isChecked(), false)
+      await choice.check()
+      await submit.press('Enter')
+      assert.deepEqual(await calls(), [
+        {
+          type: 'reassign',
+          data: {
+            id: task.id,
+            worker: to.id,
+            expectedWorker: from.id,
+            expectedOwner: to.missionVersion,
+            expectedStatus: task.status,
+            expectedAssignmentVersion: task.assignmentVersion,
+            expectedTurnId: null,
+            moveCommit: { attempt: last.id, revision: source.revision, binding: fresh.binding },
+          },
+        },
+      ])
+    },
+  )
+
+  await t.test(
+    'the earlier commit and the later source have distinct choices, including after a tab switch',
+    async () => {
+      await choose(task)
+      await read(compare)
+      const earlier = { ...option, binding: '9'.repeat(64), revision: recorded.revision }
+      const both = { ...offered, recordedInTarget: 'missing', requirements: [earlier, option] }
+      await reply(both)
+      const radio = review.getByRole('radio', { name: /Require last attempt commit/ })
+      await radio.check()
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+      await compare.waitFor()
+      assert.ok(await submit.isDisabled())
+      await compare.click()
+      assert.deepEqual(await calls(), [{ type: 'readMoveCheckout', data: scope(to) }])
+      await reply(both)
+      assert.ok(await radio.isChecked())
+      await review.getByRole('radio', { name: /Require current source commit/ }).check()
+      assert.equal(await radio.isChecked(), false)
+      await radio.check()
+      await page.getByText('Add continuation note', { exact: true }).click()
+      await page.getByRole('textbox', { name: 'Remaining work' }).fill('Verify the API')
+      await submit.click()
+      const [request] = await calls()
+      assert.deepEqual(request.data.moveCommit, {
+        attempt: last.id,
+        revision: recorded.revision,
+        binding: earlier.binding,
+      })
+      assert.deepEqual(request.data.moveNote, { attempt: last.id, remaining: 'Verify the API' })
+    },
+  )
+
+  await t.test('a pending requirement can be rechecked or explicitly removed in Edit', async () => {
+    const pending = {
+      ...task,
+      worker: to.id,
+      status: 'waiting',
+      assignmentVersion: 'v2',
+      waitReason: 'Commit missing',
+      moveCommit: { ...option, attempt: last.id, worker: to.id, branch: 'docs', base: '7'.repeat(40) },
+    }
+    await show(pending)
+    const region = page.getByRole('region', { name: 'Required commit' })
+    assert.match(await region.innerText(), new RegExp(source.revision))
+    assert.equal(await button('Reassign').count(), 0)
+    await button('Recheck code').click()
+    assert.deepEqual(await calls(), [
+      { type: 'recheck', data: { task: task.id, expectedAssignmentVersion: 'v2' } },
+    ])
+    await button('Edit').click()
+    const remove = page.getByRole('checkbox', { name: 'Remove commit requirement' })
+    assert.equal(await remove.isChecked(), false)
+    await remove.check()
+    await button('Save changes').click()
+    const [save] = await calls()
+    assert.equal(save.type, 'editTask')
+    assert.equal(save.data.removeMoveCommit, true)
+    assert.equal(save.data.expectedAssignmentVersion, 'v2')
+  })
   assert.deepEqual(errors, [])
 })

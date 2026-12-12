@@ -2,6 +2,8 @@ import { assignmentVersion } from './assignment-version.mjs'
 import { checkCheckout } from './checks/checkout.mjs'
 import { dispatchBranches } from './git.mjs'
 import { checkoutIssue } from './handoff-files.mjs'
+import { matchesRequiredCheckout } from './move-checkout-git.mjs'
+import { moveDifferences, moveRequirement } from './move-inspection.mjs'
 import { checkRequiredRevision, handoffProof } from './handoffs.mjs'
 
 const unavailable = 'Restore the registered checkout on a local branch and check its Git state, then refresh.'
@@ -47,7 +49,7 @@ function select(p, a) {
   const requirements = a.view === 'requirements'
   if (
     requirements
-      ? anchor.status !== 'waiting' || !anchor.codeDeps?.length
+      ? anchor.status !== 'waiting' || (!anchor.codeDeps?.length && !anchor.moveCommit)
       : anchor.status !== 'completed' || anchor.planOnly
   )
     throw new Error('Choose a waiting assignment with code prerequisites or a completed producer.')
@@ -74,6 +76,7 @@ function select(p, a) {
     if (!validId(id)) throw new Error('Invalid prerequisite ID.')
     return requirement(tasks.get(id), id)
   })
+  if (requirements && anchor.moveCommit) refs.unshift(moveRequirement(anchor))
   const versions = [...new Set([...receiving, ...ids.map((id) => tasks.get(id))])]
     .filter(Boolean)
     .map((t) => [t.status, assignmentVersion(t)])
@@ -132,13 +135,25 @@ async function reviewTarget({ root, refs }, { cwd, workers, dependents }, budget
   const result = { project: cwd === root, workers, dependents, items: [] }
   const skip = budget.checkouts-- <= 0 || performance.now() > budget.until
   const state = !skip && (await inspectTarget(root, cwd))
-  for (const { row, ref, error } of refs) {
+  for (const requirement of refs) {
+    const { row, ref, error, pin } = requirement
     let outcome
     if (error) outcome = invalid(error)
     else if (!state) outcome = invalid(skip ? limited : unavailable)
     else if (state.dirty)
       outcome = { status: 'dirty', reason: 'This checkout has local changes. Review them and refresh.' }
-    else outcome = await inspectItem(state, ref, budget)
+    else if (pin && !(await matchesRequiredCheckout(state, pin)))
+      outcome = invalid(
+        'The reviewed worktree, branch or Git history could not be confirmed. Restore it and refresh.',
+      )
+    else {
+      outcome = await inspectItem(state, ref, budget)
+      if (pin) {
+        const differences = await moveDifferences(state, requirement, outcome.status, budget)
+        if (differences) outcome.differences = differences
+        budget.pins.push({ state, pin })
+      }
+    }
     result.items.push({ ...row, ...outcome })
   }
   if (state && !state.dirty) {
@@ -171,6 +186,7 @@ export async function reviewIntegration(p, a) {
       until: performance.now() + 10000,
       states: [],
       footprints: [],
+      pins: [],
     }
     const targets = []
     for (const group of scope.groups) targets.push(await reviewTarget(scope, group, budget))
@@ -180,6 +196,9 @@ export async function reviewIntegration(p, a) {
       const after = await checkCheckout(scope.root, state.cwd).catch(() => null)
       if (!after || ['identity', 'cwd', 'branch', 'revision'].some((k) => after[k] !== state[k]))
         throw new Error(stale)
+    }
+    for (const { state, pin } of budget.pins) {
+      if (!(await matchesRequiredCheckout(state, pin))) throw new Error(stale)
     }
     if (budget.footprints.some((files) => checkoutIssue(files))) throw new Error(stale)
     try {

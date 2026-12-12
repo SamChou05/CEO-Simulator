@@ -5,17 +5,20 @@ import { observeQuota } from './quotaObservation'
 import Quota from './Quota'
 import './AccountUsage.css'
 
-type Props = Pick<DetailProps, 'act' | 'snapshot'> & {
+type Props = Pick<DetailProps, 'act' | 'snapshot' | 'p'> & {
   data: ReturnType<typeof accountUsage>
 }
 
-function AccountQuota({ data, snapshot, act }: Props) {
+function AccountQuota({ data, snapshot, act, p }: Props) {
   // Keep the choice by ID even if the account disappears. Pool-level
   // connection flags can be true when only a different account is online.
   const [selected, select] = useState('default')
   const accounts = snapshot?.accounts ?? [
     { id: 'default', name: 'Default', online: snapshot?.online ?? false, signedIn: snapshot?.signedIn },
   ]
+  // An event-stream disconnect can leave the last online catalog in the UI.
+  // Unmount its report while preserving the user's account selection.
+  if (p.activityStale) return <p role="status">Reconnect to Relay before checking quota.</p>
   if (!accounts.length) return <p>No Codex accounts are available to check quota.</p>
   const account = accounts.find((a) => a.id === selected)
   // Remount on any identity or connection change. An outstanding read can

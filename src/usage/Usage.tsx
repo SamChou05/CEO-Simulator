@@ -314,7 +314,7 @@ export default function Usage({ p, act, open, close, snapshot, panel }: DetailPr
               />
             )}
             {!p.demo && (
-              <AccountUsage key={'accounts:' + p.id} data={accounts} snapshot={snapshot} act={act} />
+              <AccountUsage key={'accounts:' + p.id} p={p} data={accounts} snapshot={snapshot} act={act} />
             )}
             {!p.demo && <CrossAccountUsage key={'attempts:' + p.id} p={p} snapshot={snapshot} open={open} />}
             <ModelUsage key={p.id} p={p} open={open} />

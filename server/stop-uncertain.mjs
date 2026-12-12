@@ -166,7 +166,7 @@ export function inspectRecovery(c, p, a) {
 
 // Revalidate just before committing. No task edits, question retirement or
 // scheduler wakeups are allowed between the lookup and this decision.
-export async function releaseStop(c, p, issue, action, commit) {
+export async function releaseStop(c, p, issue, action, commit, prepare) {
   check(!checking.has(issue), 'A stop recovery check is already in progress.')
   const stop = issue.stop
   const before = stopBinding(p, issue)
@@ -200,6 +200,9 @@ export async function releaseStop(c, p, issue, action, commit) {
     const state = await readStopState(c.transport(before.worker), before, () => {
       if (current()) noteActive(c, p, issue)
     })
+    // Keep the stop probe active while a reviewed Git prerequisite is
+    // revalidated. An active-turn notification must still veto the move.
+    const prepared = prepare && terminal(state) ? await prepare() : undefined
     check(current(), stale)
     check(state !== 'changed', 'The thread or checkout changed. Inspect the original turn in Codex.')
     check(!probe.active && state !== 'active' && state !== 'busy', busy)
@@ -215,7 +218,7 @@ export async function releaseStop(c, p, issue, action, commit) {
     // review until the newly selected recipient has also been checked.
     checkReviewedMove(c, p, action)
     if (terminal(state)) delete stop.active
-    return commit()
+    return commit(prepared)
   } finally {
     checking.delete(issue)
   }

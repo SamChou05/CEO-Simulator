@@ -1,0 +1,23 @@
+.rd .rd-move-evidence summary {
+  font-variant-numeric: tabular-nums;
+}
+.rd .rd-move-options {
+  margin-top: 6px;
+  max-height: 32dvh;
+  overflow-y: auto;
+  padding-inline: 4px;
+  scroll-padding: 6px;
+}
+.rd .rd-move-option {
+  padding-block: 8px;
+  border-top: 1px solid var(--rd-line);
+}
+.rd .rd-move-option .rd-check {
+  align-items: flex-start;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.rd .rd-move-option .rd-link {
+  margin: 3px 0 0 22px;
+  min-height: 24px;
+}

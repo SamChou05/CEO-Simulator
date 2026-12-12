@@ -119,7 +119,7 @@ export function includeReadyReports(p, t, answer) {
 export function schedule(p, tasks = p.tasks) {
   for (const t of tasks) {
     if (['queued', 'waiting'].includes(t.status)) {
-      const run = (t.codeDeps?.length || t.requireCheck) && owner(p, t.worker).run
+      const run = (t.codeDeps?.length || t.moveCommit || t.requireCheck) && owner(p, t.worker).run
       const checking = run?.checking && run.task === t.id
       const waitingOnPeer = t.peer && waiting(p, t.worker).some((m) => m.task === t.id)
       const satisfied = t.deps.every((k) => {

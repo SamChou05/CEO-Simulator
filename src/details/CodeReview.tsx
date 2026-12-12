@@ -13,6 +13,7 @@ import {
 import type { Project, Task } from '../types'
 import { taskMissionNames } from '../missions/taskMissionNames'
 import { usePanel } from './context'
+import { matchesMove, MoveInspection, type CommitEvidence } from './MoveInspection'
 import { Head, Missing } from './Panel'
 import './code-review.css'
 
@@ -24,12 +25,8 @@ const labels = {
   unverifiable: 'Unverifiable',
 }
 
-type Item = {
+type Item = CommitEvidence & {
   task: string
-  worker?: string
-  attempt?: string
-  base?: string
-  revision?: string
   status: keyof typeof labels
   reason: string
 }
@@ -79,6 +76,7 @@ function scope(p: Project, task: Task, view: Review['view']) {
       t.status,
       t.review,
       t.codeDeps,
+      t.moveCommit,
       t.attempts?.map((a) => [a.id, a.worker, a.cwd, a.status, a.turn, a.concurrent, a.before, a.after]),
     ]),
     p.workers
@@ -97,6 +95,8 @@ function matches(p: Project, task: Task, view: Review['view'], result: Review) {
   )
     return false
   const expected = new Set(view === 'targets' ? [task.id] : task.codeDeps)
+  const move = view === 'requirements' && !!task.moveCommit
+  if (move) expected.add(task.id)
   // The client can already be behind when the read starts. Checking only
   // the returned edges would accept a complete response missing a destination.
   const dependents = new Set(view === 'targets' ? p.tasks.filter((t) => receives(t, task)) : [])
@@ -129,10 +129,22 @@ function matches(p: Project, task: Task, view: Review['view'], result: Review) {
       if (worker) paths.add(worker.cwd || p.cwd)
     }
     if (paths.size > 1) return false
+    if (move && !target.items.some((item) => item.task === task.id)) return false
     if (!result.partial && target.items.length !== expected.size) return false
     const pending = new Set(expected)
     return target.items.every((item) => {
       if (!pending.delete(item.task) || !Object.hasOwn(labels, item.status)) return false
+      if (move && item.task === task.id)
+        return (
+          commit(item.revision) &&
+          commit(item.base) &&
+          matchesMove(task, item) &&
+          (item.status !== 'present' ||
+            (commit(target.revision) &&
+              !item.differences?.length &&
+              (!target.branch || target.branch === task.moveCommit?.branch)))
+        )
+      if (item.move) return false
       const source = unique(p.tasks, item.task)
       const attempt = source?.attempts?.at(-1)
       return (
@@ -323,10 +335,12 @@ function TaskLink({ id, names }: { id: string; names: Map<string, string> }) {
 }
 
 function Checkout({
+  task,
   target,
   producer,
   names,
 }: {
+  task: Task
   target: Target
   producer: boolean
   names: Map<string, string>
@@ -364,11 +378,18 @@ function Checkout({
         : target.items.map((row) => (
             <div key={row.task} className="rd-stack rd-tight">
               <div className="rd-inline rd-space rd-wrap">
-                <TaskLink id={row.task} names={names} />
+                {row.move ? <strong>Reassignment commit</strong> : <TaskLink id={row.task} names={names} />}
                 <State item={row} />
               </div>
               <p>{row.reason}</p>
-              <Recorded item={row} />
+              {row.move ? (
+                <>
+                  <Revision key={row.revision} value={row.revision!} />
+                  <MoveInspection task={task} differences={row.differences} />
+                </>
+              ) : (
+                <Recorded item={row} />
+              )}
             </div>
           ))}
     </section>
@@ -435,7 +456,7 @@ function Inspection({ task, view }: { task: Task; view: Review['view'] }) {
             )}
             {!data.targets.length && <p role="status">No checkout available for inspection.</p>}
             {data.targets.map((target, i) => (
-              <Checkout key={i} target={target} producer={producer} names={names} />
+              <Checkout key={i} task={task} target={target} producer={producer} names={names} />
             ))}
           </>
         )}

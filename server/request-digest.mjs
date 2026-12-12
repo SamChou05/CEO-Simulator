@@ -20,8 +20,10 @@ export function requestDigest(a) {
 export function actionDigest(request) {
   // Older servers hashed unknown fields even when they ignored them. Their
   // reassignment receipts cannot confirm that a note was actually queued.
-  if (request.type === 'reassign' && request.moveNote !== undefined)
-    return requestDigest(['reassign-with-note', request])
+  if (request.moveCommit !== undefined || request.removeMoveCommit !== undefined)
+    return requestDigest(['reviewed-move-commit', request])
+  if ((request.type === 'reassign' || request.type === 'editTask') && request.moveNote !== undefined)
+    return requestDigest([request.type + '-with-note', request])
   if (request.type === 'note' && request.id !== undefined) {
     const { type, key, project, id, text, expectedRevision } = request
     return requestDigest({ type, key, project, id, text, expectedRevision })

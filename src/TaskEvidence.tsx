@@ -86,7 +86,8 @@ function MoveReceipt({ p, attempt }: Pick<Props, 'p'> & { attempt: Attempt }) {
   const destination = note.worker && note.worker === attempt.worker
   const confirmed = destination && typeof attempt.turn === 'string' && attempt.turn.trim()
   const fields = [note.completed, note.remaining, note.caution].filter((value) => value !== undefined)
-  const readable = fields.length && fields.every((value) => typeof value === 'string')
+  const readable =
+    (fields.length || note.evidence?.length) && fields.every((value) => typeof value === 'string')
   return (
     <details className="rd-continuation-preview">
       <summary className="rd-wrap">
@@ -185,7 +186,7 @@ export function AttemptHistory({ p, open, attempts, commandTask }: Props) {
         <ChevronRight size={15} />
       </summary>
       {recent.map((a) => (
-        <article key={a.id} className="rd-stack rd-tight">
+        <article key={a.id} className="rd-stack rd-tight" data-attempt={a.id} tabIndex={-1}>
           <div className="rd-inline rd-space">
             <span className="rd-name" title={a.worker}>
               {owners.get(a.worker)?.name || 'Agent unavailable'}
@@ -268,6 +269,12 @@ export function AttemptHistory({ p, open, attempts, commandTask }: Props) {
               </button>
             )
           })}
+          {a.moveCommit && (
+            <p className="rd-muted">
+              Verified reassignment commit on <bdi>{a.moveCommit.branch}</bdi> ·{' '}
+              <code className="rd-copy">{a.moveCommit.revision}</code>
+            </p>
+          )}
           {a.verified?.map((v) => (
             <button
               key={v.task}

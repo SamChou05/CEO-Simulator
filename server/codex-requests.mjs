@@ -82,5 +82,7 @@ export async function handleCodexRequest(c, { method, id: request, params: q }) 
   if (!permission) return reject('Request unavailable in Relay')
   const requestActor = { project: p.name, name: w.name, role: w.role ?? '', checkout: checkout(p, w) }
   c.ask(p, w, { method, request, kind: 'permission', requestActor, ...permission })
+  if (method === 'item/commandExecution/requestApproval')
+    Object.assign(c.requests.get(request), { commandItem: q.itemId, commandKind: q.kind })
   if (method === 'item/fileChange/requestApproval') c.requests.get(request).fileItem = q.itemId
 }

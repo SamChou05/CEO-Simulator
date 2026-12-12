@@ -37,6 +37,7 @@ export function assignmentVersion(task) {
     delegationRecipients: task.delegation?.recipients,
     delegatedByLead: task.delegatedByLead,
     moveNote: task.moveNote,
+    moveCommit: task.moveCommit,
   })
   // Compare immutable strings directly to avoid copying or hashing long
   // instructions on each snapshot. Never cache a mutable text value by identity.

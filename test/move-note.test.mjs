@@ -5,6 +5,7 @@ import test from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
 import { CodexPool } from '../server/accounts/pool.mjs'
 import { Coordinator } from '../server/coordinator.mjs'
+import { moveEvidenceOptions } from '../server/move-evidence.mjs'
 import { formatMoveNote } from '../server/move-note.mjs'
 import { requestDigest } from '../server/request-digest.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
@@ -253,3 +254,56 @@ for (const type of ['reassign', 'editTask']) {
     for (const line of Object.values(note)) assert.equal(JSON.stringify(f.starts[1]).includes(line), false)
   })
 }
+
+test('only selected historical observations reach the receiving turn, once, without logs or private text', async (t) => {
+  let f = await fixture(t, 'failed')
+  const prior = f.task.attempts.at(-1)
+  prior.before = { branch: 'main', dirty: false, revision: 'a'.repeat(40) }
+  prior.after = { branch: 'private-branch', dirty: true, revision: 'b'.repeat(40) }
+  const check = {
+    id: 'check',
+    worker: 'A',
+    cwd: prior.cwd,
+    branch: 'main',
+    source: 'package.json',
+    name: 'lint',
+    revision: 'c'.repeat(40),
+    startedAt: 1,
+    endedAt: 2,
+    status: 'failed',
+    code: 1,
+    reason: 'Private diagnostic',
+    stdout: { text: 'Private output' },
+  }
+  f.task.checkRuns = [check]
+  const evidence = moveEvidenceOptions(f.task).filter((row) => row.kind !== 'before')
+  assert.deepEqual(
+    evidence.map((row) => row.kind),
+    ['after', 'check'],
+  )
+  const request = { ...f.move('B'), moveNote: { attempt: prior.id, evidence } }
+  check.worker = 'C'
+  await assert.rejects(f.act('reassign', request), /evidence/i)
+  assert.equal(f.task.worker, 'A')
+  check.worker = 'A'
+  await f.act('reassign', { ...request, key: id() })
+  const sealed = evidence.map(({ kind, id, summary }) => ({ kind, id, summary }))
+  assert.deepEqual(f.task.moveNote.evidence, sealed)
+  f = await f.restart()
+  assert.equal(f.starts.length, 2)
+  const turn = f.starts[1]
+  assert.equal(turn.account, 'work')
+  assert.ok(turn.input[0].text.includes(formatMoveNote(request.moveNote)))
+  assert.deepEqual(f.task.attempts.at(-1).moveNote.evidence, sealed)
+  const body = JSON.stringify(turn)
+  for (const row of evidence) assert.equal(body.split(row.summary).length, 2)
+  assert.doesNotMatch(
+    body,
+    /a{40}|Private draft|Private instructions|Private diagnostic|Private output|private-branch/,
+  )
+  await f.finish('interrupted')
+  f = await f.restart()
+  await f.act('resume', { id: request.id })
+  assert.equal(f.starts.length, 3)
+  assert.doesNotMatch(JSON.stringify(f.starts[2]), /Selected history|b{40}|c{40}/)
+})
