@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { BookOpenCheck, ChevronRight, ExternalLink, History } from 'lucide-react'
 import { statuses } from '../model'
 import type { DecisionRef, DetailProps, Note, Project, Task } from '../types'
@@ -114,11 +114,37 @@ export function DecisionChooser({ p, selected, onChange }: ChooserProps) {
   )
 }
 
+// A live change can replace the assignment while the user is scrolled
+// to a decision. Only the exact pin advance requested here may carry the
+// review forward to the next decision without reopening task details.
+function approvalFields(task: Task, decisionRefs = task.decisionRefs) {
+  const { assignmentVersion, attempts, checkRuns, result, ...fields } = task
+  return JSON.stringify({ ...fields, decisionRefs })
+}
+
+function useApprovalScope(task: Task, enabled: boolean) {
+  const [seen, setSeen] = useState(enabled ? task.assignmentVersion : undefined)
+  const expected = useRef<string | undefined>(undefined)
+  useLayoutEffect(() => {
+    const requested = expected.current
+    expected.current = undefined
+    if (!enabled) setSeen(undefined)
+    else if (!seen || (requested && approvalFields(task) === requested)) setSeen(task.assignmentVersion)
+  }, [task.assignmentVersion, enabled])
+  function choosing(ref: DecisionRef, revision: number) {
+    const pins = task.decisionRefs?.map((pin) => (pin.id === ref.id ? { id: pin.id, revision } : pin))
+    expected.current = approvalFields(task, pins)
+  }
+  return { changed: !!seen && !!task.assignmentVersion && task.assignmentVersion !== seen, choosing }
+}
+
 export function DecisionRequirements({ p, task, open, busy, onConfirm }: RequirementsProps) {
   const prefix = useId()
   const refs = task.decisionRefs
+  const index = decisions(refs?.length ? p.notes : [])
+  const needsReview = refs?.some((ref) => changed(index.get(ref.id), ref))
+  const scope = useApprovalScope(task, !!onConfirm && !!needsReview)
   if (!refs?.length) return null
-  const index = decisions(p.notes)
   const ended = task.status === 'completed' || task.status === 'cancelled'
   const proposal = task.status === 'blocked' && task.planOnly && task.proposal && !!onConfirm
   const active =
@@ -127,7 +153,6 @@ export function DecisionRequirements({ p, task, open, busy, onConfirm }: Require
     p.workers.some((w) => w.run?.task === task.id)
   const editable =
     !active && (proposal || ['queued', 'waiting', 'failed', 'interrupted'].includes(task.status))
-  const needsReview = refs.some((ref) => changed(index.get(ref.id), ref))
   return (
     <section className="rd-stack rd-tight dg-required">
       <h4 className="rd-name rd-inline">
@@ -182,18 +207,37 @@ export function DecisionRequirements({ p, task, open, busy, onConfirm }: Require
                 {note?.withdrawn ? 'withdrawn decision' : 'unavailable requirement'}.
               </p>
             )}
-            {onConfirm && editable && !invalid && revised && (
-              <button
-                type="button"
-                key={JSON.stringify([task.assignmentVersion, ref.revision, current])}
-                className="rd-btn rd-mini"
-                disabled={busy || !task.assignmentVersion}
-                aria-describedby={description + '-latest'}
-                onClick={() => onConfirm(ref, current)}
-              >
-                Use v{current}
-              </button>
-            )}
+            {onConfirm &&
+              editable &&
+              !invalid &&
+              revised &&
+              (scope.changed ? (
+                <div className="rd-stack rd-tight">
+                  <span role="status">The assignment changed while you were reviewing this decision.</span>
+                  <button
+                    type="button"
+                    className="rd-btn rd-mini"
+                    disabled={busy}
+                    onClick={() => open({ kind: 'task', id: task.id })}
+                  >
+                    Review updated task <ChevronRight size={14} />
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  key={JSON.stringify([task.assignmentVersion, ref.revision, current])}
+                  className="rd-btn rd-mini"
+                  disabled={busy || !task.assignmentVersion}
+                  aria-describedby={description + '-latest'}
+                  onClick={() => {
+                    scope.choosing(ref, current)
+                    onConfirm(ref, current)
+                  }}
+                >
+                  Use v{current}
+                </button>
+              ))}
           </article>
         )
       })}

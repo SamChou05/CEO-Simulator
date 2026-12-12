@@ -261,6 +261,10 @@ test('decision changes require review and closed or mismatched proposals cannot 
   await show(project)
   await page.keyboard.up('Space')
   assert.deepEqual(await commands(), [])
+  assert.equal(await confirm.count(), 0)
+  await button('Review updated task').click()
+  assert.deepEqual(await commands(), [{ open: { kind: 'task', id: task.id } }])
+  await show(project, 'task')
   await confirm.click()
   assert.deepEqual(await commands(), [
     {
