@@ -1,0 +1,28 @@
+.rd .rd-result-evidence {
+  gap: 10px;
+  padding: 12px;
+}
+.rd .rd-result-verification {
+  border-top: 1px solid var(--rd-line);
+  padding-top: 10px;
+  font-size: 12px;
+}
+.rd .rd-result-run summary {
+  color: var(--rd-accent);
+  font-weight: 560;
+}
+.rd .rd-result-run[open] summary {
+  margin-bottom: 5px;
+}
+.rd .rd-result-evidence code {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.rd .rd-result-evidence .rd-link {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.rd .rd-result-preview > p:last-child:not(:only-child) {
+  display: none;
+}

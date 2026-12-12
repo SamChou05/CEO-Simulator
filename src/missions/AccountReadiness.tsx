@@ -1,0 +1,94 @@
+import { unique } from '../records'
+import type { DetailProps } from '../types'
+import type { capacityPreview } from './capacityPreview.mjs'
+import './AccountReadiness.css'
+
+type Props = Pick<DetailProps, 'p' | 'snapshot'> & {
+  info: ReturnType<typeof capacityPreview>
+}
+
+function listed(selection: string, options?: string[]) {
+  if (!options?.length) return 'Support unknown'
+  return options.includes(selection) ? 'Listed' : 'Not listed'
+}
+
+export function AccountReadiness({ p, snapshot, info }: Props) {
+  if (p.demo || !info.owners.length) return null
+  const accounts = snapshot?.accounts ?? []
+  const stale = p.activityStale ? 'Stale snapshot' : p.storageHold ? 'Storage hold' : undefined
+  const rows = info.owners.map(({ worker, stages }) => {
+    const id = worker.accountId ?? 'default'
+    // The host catalog describes Default only. A missing pool entry must
+    // never inherit the model list or connection of a different account.
+    const single = id === 'default' && !accounts.length
+    const account = unique(accounts, id)
+    const catalog = single ? snapshot : account
+    const name = account?.name || (id === 'default' ? 'Default' : id)
+    const hold = info.accountHolds.get(worker.id)
+    const connected = !stale && !hold && catalog?.online && catalog.signedIn
+    let status = 'Connection unknown'
+    if (stale) status = stale
+    else if (snapshot && !catalog) status = 'Unavailable'
+    else if (catalog?.online === false) status = 'Offline'
+    else if (catalog?.signedIn === false) status = 'Signed out'
+    else if (connected) status = 'Signed in'
+    // Current turns and saved preferences can differ from the projected
+    // settings for a new stage. Never fill an absent setting from defaults.
+    const { model, effort } = worker.nextSettings ?? {}
+    const models = connected ? catalog.models : undefined
+    const support = model
+      ? listed(
+          model,
+          models?.map((m) => m.id),
+        )
+      : 'Model unknown'
+    const reasoning = effort && listed(effort, unique(models ?? [], model)?.efforts)
+    return { worker, stages, name, status, connected, model, support, effort, reasoning }
+  })
+  const unavailable = rows.filter((r) => !r.connected).length
+  const missing = rows.filter((r) => r.support === 'Not listed' || r.reasoning === 'Not listed').length
+  return (
+    <details className="ms-accounts">
+      <summary>
+        Accounts &amp; models
+        <span className={unavailable || missing ? 'ms-caution' : 'ms-muted'}>
+          {' · '}
+          {rows.length} {rows.length === 1 ? 'owner' : 'owners'}
+          {stale ? ' · Status unconfirmed' : unavailable > 0 && ' · ' + unavailable + ' unconfirmed'}
+          {missing > 0 && ' · ' + missing + ' with unlisted settings'}
+        </span>
+      </summary>
+      <ul aria-label="Selected owners and accounts">
+        {rows.map(({ worker, stages, name, status, connected, model, support, effort, reasoning }) => (
+          <li key={worker.id}>
+            <span>
+              <strong>{worker.name}</strong> · {stages.length === 1 ? 'Stage' : 'Stages'} {stages.join(', ')}
+            </span>
+            <span className={connected ? undefined : 'ms-caution'}>
+              <bdi>{name}</bdi> · {status}
+            </span>
+            <div>
+              <span className={support === 'Not listed' ? 'ms-caution' : undefined}>
+                {model && (
+                  <>
+                    <bdi>{model}</bdi> ·{' '}
+                  </>
+                )}
+                {support}
+              </span>
+              {effort && (
+                <div className={reasoning === 'Not listed' ? 'ms-caution' : 'ms-muted'}>
+                  <bdi>{effort}</bdi> reasoning · {reasoning}
+                </div>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
+      <p className="ms-muted">
+        Next-turn settings reflect the latest snapshot. A listing doesn’t guarantee access. Quota unchecked.
+        Check each account in Usage &amp; limits.
+      </p>
+    </details>
+  )
+}

@@ -9,6 +9,7 @@ import { missionStalls } from './ProgressStalls.mjs'
 import ProgressBlockers from './ProgressBlockers'
 import ProgressPins from './ProgressPins'
 import ProgressCompare from './ProgressCompare'
+import MissionConversation from './MissionConversation'
 import { missionChoices } from './missionChoices'
 import { Flow, ViewPicker, type Stage, type View } from './Flow'
 import { missionTurns } from './missionUsage.mjs'
@@ -381,6 +382,7 @@ export default function Progress({ p, snapshot, open, missions, run, show, plan,
               </>
             }
           >
+            <MissionConversation p={p} run={mission.id} stages={stages} open={open} />
             <ProgressPins p={p} run={mission.id} open={open} />
             <ProgressBlockers summary={summary} open={open} />
             <Flow stages={stages} choose={task} view={display.view} />

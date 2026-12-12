@@ -1,0 +1,62 @@
+.ms-conversation {
+  flex: none;
+  min-width: 0;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.ms-conversation button {
+  width: 100%;
+  text-align: left;
+  padding: 9px var(--ms-pad);
+}
+.ms-conversation > button {
+  background: var(--subtle);
+}
+.ms-conversation > button[aria-expanded='true'] svg:last-child {
+  transform: rotate(180deg);
+}
+.ms-conversation section {
+  max-height: min(45dvh, 405px);
+  overflow: auto;
+  scroll-padding: 5px;
+}
+.ms-conversation article + article {
+  border-top: 1px solid var(--line);
+}
+.ms-conversation article button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+.ms-conversation article button:not(.ms-thread-stage) {
+  padding-inline-start: calc(var(--ms-pad) + 12px);
+  border-top: 1px dashed var(--line);
+}
+.ms-conversation .ms-thread-stage strong {
+  color: var(--active);
+}
+.ms-conversation .ms-thread-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  justify-content: space-between;
+}
+.ms-conversation p {
+  padding: 3px var(--ms-pad) 9px;
+}
+.ms-conversation button:hover {
+  background: var(--tint);
+}
+.ms-conversation button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+}
+@media (min-width: 761px) and (min-height: 571px) {
+  .ms-workflow:has(.ms-conversation section) {
+    overflow-y: auto;
+  }
+  .ms-workflow:has(.ms-conversation section) > :is(.ms-list, .ms-graph) {
+    min-height: 150px;
+  }
+}
