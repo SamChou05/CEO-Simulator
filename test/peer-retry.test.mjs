@@ -1,0 +1,262 @@
+import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
+import test from 'node:test'
+import { setImmediate as flush } from 'node:timers/promises'
+import { Coordinator } from '../server/coordinator.mjs'
+import { Store, makeProject, id } from '../server/store.mjs'
+
+const handoff = { kind: 'handoff', to: 'B', text: 'Contract ready', files: 'api.ts', remaining: 'Test' }
+
+function fixture(t) {
+  const db = new Store(':memory:')
+  t.after(() => db.close())
+  const project = makeProject('Review', '/fixture', 'main')
+  project.workers = ['A', 'B', 'C'].map((key) => ({ name: key, id: key, codex: key, chat: [] }))
+  db.save(project)
+  let c, client, p
+  const starts = []
+  const steers = []
+  const restart = () => {
+    client = Object.assign(new EventEmitter(), { online: true, signedIn: true })
+    client.rpc = async (method, args) => {
+      if (method === 'turn/start') {
+        starts.push(args.threadId)
+        return { turn: { id: id() } }
+      }
+      if (method === 'turn/steer') steers.push(args.threadId)
+      return {}
+    }
+    c = new Coordinator(db, client, undefined, { observeCheckout: () => ({ branch: 'main', dirty: false }) })
+    c.bind = async () => {}
+    p = c.projects[0]
+    client.emit('ready')
+  }
+  restart()
+  const act = async (type, args) => {
+    const result = await c.action({ type, key: id(), project: p.id, ...args })
+    await flush()
+    return result
+  }
+  const task = (worker = 'A') => act('task', { worker, title: 'Build ' + worker })
+  const tool = (args, callId = 'send', name = 'relay_send', w = p.workers[0]) => {
+    let reply
+    client.answer = (_, output) => (reply = output)
+    client.emit('request', {
+      id: id(),
+      method: 'item/tool/call',
+      params: { threadId: w.codex, turnId: w.run.turn, callId, tool: name, arguments: args },
+    })
+    return reply
+  }
+  return {
+    db,
+    starts,
+    steers,
+    restart,
+    act,
+    task,
+    tool,
+    get p() {
+      return p
+    },
+    get c() {
+      return c
+    },
+  }
+}
+
+test('a crash after the first durable handoff cannot create a second delivery on resume', async (t) => {
+  const f = fixture(t)
+  const parent = await f.task()
+  f.c.changed = () => {
+    throw new Error('Lost connection immediately after commit')
+  }
+  f.tool(handoff)
+  const [sent] = f.db.load()[0].messages
+  assert.equal(sent.state, 'sent')
+  f.restart()
+  await flush()
+  await f.act('resume', { id: parent })
+  const result = f.tool(handoff)
+  await flush()
+  assert.equal(result.success, true)
+  assert.equal(f.p.messages.length, 1)
+  assert.equal(JSON.parse(result.contentItems[0].text).message, sent.id)
+  assert.deepEqual(f.starts, ['A', 'B', 'A'])
+  assert.deepEqual(f.steers, [])
+})
+
+test('a changed recipient or command under a previous call ID cannot receive unrelated success', async (t) => {
+  const f = fixture(t)
+  await f.task()
+  const first = f.tool(handoff)
+  assert.equal(first.success, true)
+  assert.equal(f.tool({ ...handoff, to: 'C' }).success, false)
+  assert.equal(f.tool({ id: 'unrelated', result: 'Ignored' }, 'send', 'relay_ack').success, false)
+  assert.equal(f.tool({ text: 'different tool' }, 'send', 'relay_note').success, false)
+  assert.equal(f.p.notes.length, 0)
+  assert.equal(f.p.messages.length, 1)
+})
+
+test('a mismatched tool receipt cannot claim a real message was sent', async (t) => {
+  const f = fixture(t)
+  await f.task()
+  const first = f.tool({ text: 'Before' }, 'collision', 'relay_note')
+  assert.equal(first.success, true)
+  const result = f.tool(handoff, 'collision')
+  assert.equal(result.success, false)
+  assert.equal(f.p.messages.length, 0)
+})
+
+test('a retry keeps the original recipient after a rename and avoids resending the handoff on new work', async (t) => {
+  const f = fixture(t)
+  await f.task()
+  const first = f.tool(handoff)
+  await flush()
+  const [a, b, c] = f.p.workers
+  b.name = 'Former B'
+  c.name = 'B'
+  const reordered = Object.fromEntries(Object.entries(handoff).reverse())
+  assert.deepEqual(f.tool(reordered), first)
+  assert.equal(f.p.messages[0].to, b.id)
+  assert.equal(f.p.messages.length, 1)
+  await f.c.finish(f.p, a, { id: a.run.turn, status: 'completed' })
+  await f.task()
+  assert.equal(f.tool(handoff).success, false)
+  assert.equal(f.p.messages.length, 1)
+  assert.deepEqual(f.starts, ['A', 'B', 'A'])
+})
+
+test('a failed answer write cannot consume the question, close a live issue or wake the asking assignment', async (t) => {
+  const f = fixture(t)
+  const parent = await f.task()
+  await f.task('B')
+  const [a, b] = f.p.workers
+  f.tool({ to: 'B', kind: 'question', text: 'Which endpoint?' })
+  await flush()
+  const [question] = f.p.messages
+  await f.c.finish(f.p, a, { id: a.run.turn, status: 'completed' })
+  await f.c.finish(f.p, b, { id: b.run.turn, status: 'completed' })
+  await flush()
+  const issue = f.p.issues.find((i) => i.peerQuestion && i.message === question.id)
+  assert.ok(issue)
+  await f.task('B')
+  const reply = { kind: 'message', to: 'A', replyTo: question.id, text: '/profile' }
+  const answer = () => f.tool(reply, 'answer', 'relay_send', b)
+  f.db.db.exec(`CREATE TRIGGER fail BEFORE INSERT ON history
+      BEGIN SELECT RAISE(ABORT, 'reply write failed'); END`)
+  const failed = answer()
+  assert.equal(failed.success, false)
+  assert.match(failed.contentItems[0].text, /reply write failed/)
+  assert.equal(question.state, 'received')
+  assert.equal(issue.closed, undefined)
+  assert.equal(f.p.messages.length, 1)
+  assert.equal(f.db.load()[0].messages.length, 1)
+  assert.equal(a.run, null)
+  f.db.db.exec('DROP TRIGGER fail')
+  const result = answer()
+  assert.equal(result.success, true)
+  assert.deepEqual(answer(), result)
+  await flush()
+  assert.equal(question.state, 'acted')
+  assert.equal(issue.closed, reply.text)
+  assert.equal(a.run.task, parent)
+  assert.equal(f.p.messages.length, 2)
+  assert.deepEqual(f.starts, ['A', 'B', 'B', 'A'])
+})
+
+test('an acknowledgement is durable across retries and cannot silently acknowledge a second message', async (t) => {
+  const f = fixture(t)
+  await f.task()
+  const task = await f.task('B')
+  f.tool(handoff)
+  await flush()
+  f.tool({ ...handoff, text: 'Second' }, 'next')
+  await flush()
+  const [second, first] = f.p.messages
+  const ack = (message) => f.tool({ id: message.id, result: 'Verified' }, 'ack', 'relay_ack', f.p.workers[1])
+  const result = ack(first)
+  assert.equal(result.success, true)
+  assert.equal(first.state, 'acted')
+  assert.equal(ack(second).success, false)
+  assert.equal(second.state, 'received')
+  f.restart()
+  await f.act('resume', { id: task })
+  assert.deepEqual(ack(first), result)
+  assert.equal(ack(second).success, false)
+  assert.equal(f.p.messages[0].state, 'received')
+  assert.equal(f.db.history(f.p).filter((e) => e.ref === first.id && e.text.startsWith('Acted')).length, 1)
+})
+
+test('ambiguous legacy receipts and forged message keys cannot redirect retries', async (t) => {
+  const f = fixture(t)
+  await f.task()
+  const first = f.tool(handoff)
+  f.p.calls['tool:A:legacy'] = first
+  assert.deepEqual(f.tool(handoff, 'legacy'), first)
+  assert.equal(f.tool({ ...handoff, to: 'C' }, 'legacy').success, false)
+  assert.equal(f.tool({ ...handoff, key: f.p.messages[0].id }, 'forged').success, false)
+  assert.equal(f.p.messages.length, 1)
+  await flush()
+})
+
+test('lost tool response survives a reconnect and a finishing turn cannot replay it', async (t) => {
+  const f = fixture(t)
+  const parent = await f.task()
+  const invoke = () =>
+    f.c.onRequest({
+      method: 'item/tool/call',
+      id: id(),
+      params: {
+        threadId: 'A',
+        turnId: f.p.workers[0].run.turn,
+        callId: 'lost',
+        tool: 'relay_send',
+        arguments: handoff,
+      },
+    })
+  f.c.client.answer = () => {
+    throw new Error('Codex is offline')
+  }
+  await assert.doesNotReject(invoke())
+  await flush()
+  f.restart()
+  await f.act('resume', { id: parent })
+  const result = f.tool(handoff, 'lost')
+  assert.equal(result.success, true)
+  assert.equal(f.p.messages.length, 1)
+  assert.equal(JSON.parse(result.contentItems[0].text).message, f.p.messages[0].id)
+  assert.deepEqual(f.steers, [])
+
+  const a = f.p.workers[0]
+  const observing = Promise.withResolvers()
+  f.c.observeCheckout = () => observing.promise
+  const finishing = f.c.finish(f.p, a, { id: a.run.turn, status: 'completed' })
+  let rejected
+  f.c.client.send = (packet) => {
+    rejected = packet.error
+  }
+  await invoke()
+  assert.match(rejected.message, /active turn/)
+  observing.resolve({ branch: 'main', dirty: false })
+  await finishing
+  assert.equal(f.p.messages.length, 1)
+})
+
+test('an independent delivery on the same worker never inherits another delivery’s handoff receipt', async (t) => {
+  const f = fixture(t)
+  const incoming = () => f.act('message', { to: 'A', kind: 'message', text: 'Investigate' })
+  const first = await incoming()
+  const a = f.p.workers[0]
+  assert.equal(a.run.delivery, first)
+  const response = f.tool(handoff)
+  assert.equal(response.success, true)
+  assert.deepEqual(f.tool(handoff), response)
+  await flush()
+  await f.c.finish(f.p, a, { id: a.run.turn, status: 'completed' })
+  const second = await incoming()
+  assert.equal(a.run.delivery, second)
+  assert.equal(f.tool(handoff).success, false)
+  assert.equal(f.p.messages.filter((m) => m.from === 'A').length, 1)
+  assert.deepEqual(f.starts, ['A', 'B', 'A'])
+})
