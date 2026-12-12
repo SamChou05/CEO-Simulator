@@ -33,7 +33,14 @@ import { WorkspaceTurns } from './WorkspaceTurns'
 import { workspaceWaiting } from './budgets'
 import './overview.css'
 
-type Props = { projects: Project[]; go: Go; nav: Nav; capacity?: WorkspaceCapacity; act?: Action }
+type Props = {
+  snapshot?: import('./accountWaits.mjs').Connections
+  projects: Project[]
+  go: Go
+  nav: Nav
+  capacity?: WorkspaceCapacity
+  act?: Action
+}
 
 function Signal({ row, go, local }: { row: Row; go: Go; local?: boolean }) {
   const { project, worker, title, label, panel, at, detail, secondary, impact } = row
@@ -283,7 +290,7 @@ function Activity({ projects, go, storageKey }: Pick<Props, 'projects' | 'go'> &
   )
 }
 
-export function Overview({ projects, go, nav, capacity, act }: Props) {
+export function Overview({ projects, go, nav, capacity, act, snapshot }: Props) {
   const real = projects.filter((p) => !p.demo)
   const visible = real.length ? real : projects
   const demo = !!visible[0]?.demo
@@ -295,7 +302,7 @@ export function Overview({ projects, go, nav, capacity, act }: Props) {
         .join(',')
     : 'relay:read'
   const { decisions, interruptions } = decisionRows(visible)
-  const signals = workSignals(visible, Date.now())
+  const signals = workSignals(visible, Date.now(), snapshot)
   const alerts = [...interruptions, ...signals.filter((row) => !row.routine)]
   return (
     <div className="ov" key={storageKey}>

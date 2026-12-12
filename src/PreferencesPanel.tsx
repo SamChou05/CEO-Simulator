@@ -19,6 +19,7 @@ import {
 import { ProjectAlerts } from './notifications/ProjectAlerts'
 import { useAlertSettings } from './notifications/settings'
 import { codexStatus } from './codexStatus'
+import { ConnectionRecovery, connectionState } from './ConnectionRecovery'
 import { AccountOrder } from './AccountOrder'
 import { RoleEffortPolicy } from './RoleEffortPolicy'
 import type { Account, DetailProps, Snapshot } from './types'
@@ -82,11 +83,8 @@ function AccountRoster({ accounts }: { accounts: Account[] }) {
     <>
       <ul className="pref-accounts" aria-label="Codex accounts">
         {accounts.map((account) => {
-          const [status, dot] = !account.online
-            ? ['Offline', 'waiting']
-            : account.signedIn
-              ? ['Online', 'working']
-              : ['Signed out', 'blocked']
+          const status = connectionState(account)
+          const dot = status === 'Online' ? 'working' : status === 'Offline' ? 'waiting' : 'blocked'
           return (
             <li className="pref-row" key={account.id}>
               <div>
@@ -114,8 +112,8 @@ function AccountRoster({ accounts }: { accounts: Account[] }) {
       </ul>
       <p>
         Refresh all retries offline connections and checks sign-in and models. Queued work may resume.
-        {accounts.some((account) => account.online && !account.signedIn) &&
-          ' Sign in to Codex for each signed-out account, then refresh again.'}
+        {accounts.some((account) => account.online && account.signedIn === false) &&
+          ' A failed check can also hide sign-in status.'}
       </p>
       <p>Choose an account in Find Codex threads. Each imported thread stays on its original account.</p>
     </>
@@ -426,7 +424,15 @@ export function PreferencesPanel({
   initial,
   originalName,
   snapshot,
-}: DetailProps & { s: Snapshot; ui: WorkspacePrefs; initial?: string; originalName: string }) {
+  open,
+  openProjectThread,
+}: DetailProps & {
+  s: Snapshot
+  ui: WorkspacePrefs
+  initial?: string
+  originalName: string
+  openProjectThread?: (projectId: string, workerId: string) => void
+}) {
   const [section, setSection] = useState<Section>(tabs.find((x) => x[0] === initial)?.[0] || 'project')
   const { prefs, view } = ui
   const stored = prefs.projectViews[p.id] || {}
@@ -451,12 +457,18 @@ export function PreferencesPanel({
   const [reset, setReset] = useState(false)
   const accounts = snapshot?.accounts ?? s.accounts ?? []
   const multiple = accounts.some((a) => a.id !== 'default')
-  const primary = !multiple && accounts.length ? { ...s, ...accounts[0] } : s
+  const primary = !multiple && accounts.length ? { ...s, ...accounts[0], signedIn: accounts[0].signedIn } : s
   const [checked, setChecked] = useState(false)
+  const projects = snapshot?.projects ?? s.projects
+  const disconnected = projects.some((project) => project.activityStale)
   const connectionHelp = multiple
     ? `${accounts.filter((a) => a.online && a.signedIn).length} of ${accounts.length} online`
-    : (checked && primary.online && primary.signedIn === false ? 'Still signed out. ' : '') +
-      codexStatus(primary).help
+    : connectionState(primary) === 'Unknown'
+      ? 'Codex status unknown. Reconnect to check again.'
+      : primary.online && primary.signedIn === false
+        ? (checked ? 'Still signed out or unconfirmed. ' : 'Signed out or unconfirmed. ') +
+          'Run codex login in the original Codex home if needed, then reconnect.'
+        : codexStatus(primary).help
   const selected = s.models?.find((m) => m.id === (model || s.defaultModel))
   const workers = p.workers.filter((w) => !w.archived)
   const lead = workers.find((w) => w.lead)
@@ -556,6 +568,12 @@ export function PreferencesPanel({
       ) : section === 'account' ? (
         <div className="pref-content">
           <h2>Connection</h2>
+          {disconnected && (
+            <p role="status">
+              Relay updates disconnected. All connection states and work counts below are last known and may
+              be stale.
+            </p>
+          )}
           <div className="pref-row">
             <div>
               {multiple ? 'Codex accounts' : 'Codex CLI'}
@@ -576,10 +594,23 @@ export function PreferencesPanel({
           {p.demo && <p>Demo agents are simulated. Your connection applies to local repositories.</p>}
           {!multiple && primary.defaultModel && (
             <div className="pref-row">
-              <div>Default model</div>
+              <div>
+                {disconnected || connectionState(primary) !== 'Online'
+                  ? 'Last known default'
+                  : 'Default model'}
+              </div>
               <small>{primary.defaultModel}</small>
             </div>
           )}
+          {!multiple && connectionState(primary) !== 'Online' && (
+            <p>Queued work may resume after reconnecting.</p>
+          )}
+          <ConnectionRecovery
+            snapshot={{ ...s, ...snapshot, projects }}
+            current={p.id}
+            openThread={(id) => open({ kind: 'thread', id })}
+            openProjectThread={openProjectThread}
+          />
           <details className="connection-details pref-account-setup">
             <summary>Set up additional accounts</summary>
             <p>
@@ -590,9 +621,9 @@ export function PreferencesPanel({
           </details>
           <p>
             Live agents work in the assigned checkout with write access. Permission requests go to the inbox.
-            Model use is billed through each agent’s Codex account.
+            Connection status does not verify identity, billing or quota.
           </p>
-          <NotificationSettings projects={snapshot?.projects ?? s.projects} />
+          <NotificationSettings projects={projects} />
           <h4>Data storage</h4>
           <p>
             Project history, task details and agent instructions stay in your local Relay database.

@@ -1,3 +1,4 @@
+import { accountWaits } from './accountWaits.mjs'
 import { attentionSignals } from '../attention/signals.mjs'
 import { delegatedWait } from '../attention/delegatedWait.mjs'
 import { pausedRecipient } from '../attention/pausedRecipient.mjs'
@@ -136,9 +137,11 @@ function waiting(p, task, tasks, question, hold, check) {
 /**
  * Project-local IDs can overlap across repositories and between tasks and messages.
  * Keep the primary evidence link even when the next action lives in another panel.
- * @param {Project[]} projects @param {number} now @returns {WorkSignal[]}
+ * @param {Project[]} projects @param {number} now
+ * @param {import('./accountWaits.mjs').Connections} [snapshot]
+ * @returns {WorkSignal[]}
  */
-export function workSignals(projects, now) {
+export function workSignals(projects, now, snapshot) {
   /** @type {{signal:WorkSignal,rank:number,due?:number}[]} */
   const rows = []
   for (const project of projects) {
@@ -169,6 +172,7 @@ export function workSignals(projects, now) {
     }
     const waits = project.usage?.waits
     const holds = Array.isArray(waits) ? waits : []
+    const connections = accountWaits(project, snapshot, tasks, checks, holds)
     const byTask = new Map(holds.map((h) => [h.task, h]))
     const byMessage = new Map(holds.map((h) => [h.message, h]))
 
@@ -216,7 +220,7 @@ export function workSignals(projects, now) {
             }
           : hold?.worker === m.to && m.state === 'sent'
             ? usage(hold)
-            : undefined
+            : connections.get(m)
       if (!reason) {
         if (source) questions.set(source, m)
         continue
@@ -275,6 +279,16 @@ export function workSignals(projects, now) {
               detail: 'Waiting for the scheduler to release this task.',
               routine: true,
             }
+          else {
+            reason = connections.get(task)
+            if (alert && reason)
+              reason = {
+                ...reason,
+                label: alert.label,
+                detail: reason.label + ' · ' + reason.detail,
+                routine: false,
+              }
+          }
         }
       }
       if (alert && !task.waitReason && (!reason || reason.routine))

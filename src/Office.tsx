@@ -25,7 +25,7 @@ import {
   UserSearch,
   X,
 } from 'lucide-react'
-import type { Action, Panel, Project, Status, Task, Worker } from './types'
+import type { Account, Action, Panel, Project, Status, Task, Worker } from './types'
 import { missionWork, type MissionScope } from './missions/scope'
 import { OfficeArt } from './OfficeArt'
 import { Desk } from './Avatar'
@@ -48,6 +48,7 @@ import type { WorkspacePrefs } from './preferences'
 import './office.css'
 import './office/mission-focus.css'
 type Props = {
+  accounts?: Account[]
   starter?: React.ReactNode
   p: Project
   scope?: MissionScope
@@ -121,7 +122,18 @@ export function Pill({ value, text }: { value: Status; text?: string }) {
     </span>
   )
 }
-export function Office({ starter, p, act, open, ui, focusMode, toggleFocus, scope, reveal }: Props) {
+export function Office({
+  starter,
+  p,
+  accounts,
+  act,
+  open,
+  ui,
+  focusMode,
+  toggleFocus,
+  scope,
+  reveal,
+}: Props) {
   const { prefs, theme, view: saveView } = ui
   const unread = useUnreadReplies(p)
   const room = prefs.room === 'auto' ? (theme === 'dark' ? 'night' : 'day') : prefs.room
@@ -384,7 +396,7 @@ export function Office({ starter, p, act, open, ui, focusMode, toggleFocus, scop
             const reply = unread.has(worker.id) && 'New reply'
             const queue = worker.queuePaused && 'Queue paused'
             // Reserve the desk corners for the mission mark and review button.
-            const hint = modelHint(p, worker)
+            const hint = modelHint(p, worker, accounts)
             const showHint = hint && (!compact || compact.deskWidth >= 88)
             const queueIconOnly = showHint || (compact && (compact.narrow || compact.deskWidth < 64))
             const t = currentTask(p, worker)

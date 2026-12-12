@@ -1,0 +1,134 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { workSignals } from '../src/overview/waits.mjs'
+import { assignments, decisionRows } from '../src/overview/summary.mjs'
+
+const ready = { online: true, signedIn: true }
+const primary = { id: 'default', name: 'Personal', provider: 'codex', ...ready }
+const work = { ...primary, id: 'work', name: 'Studio' }
+const snapshot = (...accounts) => ({ ...ready, accounts })
+const task = { id: 'task', title: 'Check release', worker: 'mira', status: 'queued', at: 1, deps: [] }
+const agent = { id: 'mira', name: 'Mira', accountId: 'work' }
+const message = {
+  id: 'delivery',
+  to: agent.id,
+  kind: 'message',
+  text: 'Check the build',
+  state: 'sent',
+  at: 1,
+}
+const project = (extra = {}) => ({
+  id: 'project',
+  workers: [agent],
+  tasks: [task],
+  issues: [],
+  messages: [],
+  events: [],
+  ...extra,
+})
+const read = (p, state = snapshot(primary)) => workSignals([p], 10, state)
+
+test('one queue head per affected agent, scoped to its project and configured account', () => {
+  const p = project({ tasks: [task, { ...task, id: 'next' }], workers: [agent, { ...agent, id: 'idle' }] })
+  const other = project({ id: 'garden', workers: [{ ...agent, accountId: 'default' }] })
+  const before = structuredClone(p)
+  const result = workSignals([p, other], 10, snapshot(primary))
+  assert.equal(result.length, 1)
+  const [signal] = result
+  assert.equal(signal.project, p)
+  assert.equal(signal.label, 'Account unavailable')
+  assert.match(signal.detail, /work/)
+  assert.ok(!signal.routine)
+  assert.deepEqual(signal.panel, { kind: 'task', id: task.id })
+  assert.deepEqual(signal.secondary.panel, { kind: 'settings', tab: 'account' })
+  assert.deepEqual(
+    assignments(p, result).map((r) => r.panel.id),
+    ['next'],
+  )
+  assert.equal(decisionRows([p]).decisions.length, 0)
+  assert.deepEqual(read(p, snapshot(primary, work)), [])
+  assert.deepEqual(p, before)
+})
+
+test('legacy hosts report Default only, stale or incomplete connections cannot assert a live failure', () => {
+  const p = project()
+  const legacy = project({ workers: [{ id: 'mira', name: 'Mira' }] })
+  assert.deepEqual(workSignals([p], 10), [])
+  for (const state of [ready, snapshot()]) {
+    assert.deepEqual(read(legacy, state), [])
+    assert.equal(read(p, state)[0].label, 'Account unavailable')
+    assert.equal(read(legacy, { ...state, signedIn: false })[0].label, 'Check sign-in')
+    assert.equal(read(legacy, { ...state, online: false })[0].label, 'Account offline')
+  }
+  assert.equal(read(legacy, snapshot(work))[0].label, 'Account unavailable')
+  assert.equal(read(p, snapshot(work, work))[0].label, 'Account unavailable')
+  const [signedOut] = read(p, snapshot(primary, { ...work, signedIn: false }))
+  assert.equal(signedOut.label, 'Check sign-in')
+  assert.match(signedOut.detail, /Studio.*work/)
+  assert.equal(read(p, snapshot(primary, { ...work, online: false }))[0].label, 'Account offline')
+  const [checking] = read(legacy, { online: true })
+  assert.ok(checking.routine)
+  assert.equal(checking.label, 'Checking account')
+  const [stale] = read({ ...p, activityStale: true })
+  assert.equal(stale.label, 'Last seen queued')
+  assert.ok(stale.routine)
+  assert.equal(stale.secondary, undefined)
+})
+
+test('existing decisions and actionable holds take precedence, deadlines retain one recovery route', () => {
+  const issue = { id: 'ask', worker: 'mira', kind: 'permission', title: 'Review', at: 1 }
+  for (const extra of [
+    { demo: true },
+    { storageHold: { id: 'stop' } },
+    { workers: [{ ...agent, archived: true }] },
+    { workers: [agent, agent] },
+    { workers: [{ ...agent, run: { key: 'turn' } }] },
+    { tasks: [task, { ...task, id: 'running', status: 'working' }] },
+    { issues: [issue] },
+    { issues: [{ ...issue, task: task.id }] },
+    { issues: [{ ...issue, kind: 'effort' }] },
+    { messages: [{ ...message, from: 'mira', to: 'peer', kind: 'question', state: 'received' }] },
+  ])
+    assert.deepEqual(read(project(extra)), [], JSON.stringify(extra))
+  assert.equal(read(project({ issues: [{ ...issue, closed: 'Expired' }] }))[0].label, 'Account unavailable')
+  assert.equal(read(project({ paused: true }))[0].label, 'Queue paused')
+  assert.equal(read(project({ workers: [{ ...agent, queuePaused: true }] }))[0].label, 'Agent queue paused')
+  assert.equal(
+    read(project({ tasks: [{ ...task, waitReason: 'Missing commit' }] }))[0].label,
+    'Checkout blocked',
+  )
+  const usage = { waits: [{ kind: 'capacity', worker: 'mira', task: 'task', reason: 'No slots' }] }
+  assert.equal(read(project({ usage }))[0].label, 'Waiting for capacity')
+  const alerts = read(project({ tasks: [{ ...task, deadline: 5 }] }))
+  assert.equal(alerts.length, 1)
+  assert.equal(alerts[0].label, 'Overdue')
+  assert.match(alerts[0].detail, /Account unavailable/)
+})
+
+test('a queued delivery precedes ordinary tasks but held or deferred notes never wake idle agents', () => {
+  const p = project({ messages: [message] })
+  assert.deepEqual(
+    read(p).map((r) => r.panel),
+    [{ kind: 'message', id: 'delivery' }],
+  )
+  const resumed = { ...task, id: 'resumed' }
+  assert.deepEqual(
+    read(project({ tasks: [task, resumed], messages: [{ ...message, resume: 'resumed' }] })).map(
+      (r) => r.panel,
+    ),
+    [{ kind: 'task', id: 'resumed' }],
+  )
+  for (const change of [
+    { defer: true },
+    { state: 'received' },
+    { dismissed: true },
+    { attempt: 'ongoing' },
+    { resume: 'unknown' },
+  ])
+    assert.deepEqual(read(project({ tasks: [], messages: [{ ...message, ...change }] })), [])
+  const q = { ...message, kind: 'question', task: 'sender-task', from: 'sender' }
+  const stop = { worker: 'sender', kind: 'interrupted', stop: { questions: [q.id] } }
+  assert.deepEqual(read(project({ tasks: [], messages: [q], issues: [stop] })), [])
+  const approval = { worker: 'mira', kind: 'permission', deliveries: [q.id] }
+  assert.deepEqual(read(project({ messages: [q], issues: [approval] })), [])
+})

@@ -8,6 +8,7 @@
   overflow-wrap: anywhere;
 }
 .preferences .pref-account-status {
+  max-width: 46%;
   display: inline-flex;
   flex: none;
   align-items: center;
@@ -25,4 +26,47 @@
 }
 .preferences .pref-account-setup p {
   margin-top: 6px;
+}
+.pref-recovery {
+  overflow-wrap: anywhere;
+}
+.pref-recovery-card {
+  margin-top: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+}
+.pref-recovery-card > strong {
+  color: var(--active);
+}
+.pref-recovery-card p {
+  margin-top: 4px;
+}
+.pref-recovery-project {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.pref-recovery-project small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+  margin-top: 2px;
+}
+.pref-recovery-agent {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+}
+.pref-recovery-agent > div {
+  min-width: 0;
+}
+.pref-recovery-agent .btn {
+  flex: none;
+  min-height: 34px;
+  font-size: 12px;
 }

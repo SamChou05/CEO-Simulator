@@ -5,6 +5,7 @@ import type { Plan, Step } from './plan'
 import { OwnerReview, OwnerSettings, type OwnerChanges } from './OwnerReview'
 import { firstTurns, forecastInputs, launchProject } from './firstTurns.mjs'
 import { StageForecast } from './StageForecast'
+import type { AdviceControls } from './AccountAdvice'
 import { AccountReadiness } from './AccountReadiness'
 import { capacityPreview } from './capacityPreview.mjs'
 import { scopePreview } from './scopePreview.mjs'
@@ -13,6 +14,7 @@ import './preflight.css'
 
 type Props = Pick<DetailProps, 'p' | 'snapshot' | 'open'> & {
   steps: Step[]
+  accountPins?: Omit<AdviceControls, 'steps'>
   decisions?: 'required' | 'stale'
   turnLimit?: Plan['turnLimit']
   proposal?: DetailProps['panel']['proposal']
@@ -171,6 +173,7 @@ function Scopes({
 }
 
 export default function LaunchPreview({
+  accountPins,
   p,
   snapshot,
   steps,
@@ -186,8 +189,7 @@ export default function LaunchPreview({
   children,
 }: Props) {
   const [expanded, expand] = useState(false)
-  // Pins affect suggestions in this open review only. Never include them
-  // in workflow JSON, templates, approval fingerprints or the launch body.
+  // Standalone previews have no draft to save to.
   const [pinned, pin] = useState<string[]>([])
   const toggle = useRef<HTMLButtonElement>(null)
   const [review, setReview] = useState<string>()
@@ -297,10 +299,11 @@ export default function LaunchPreview({
             snapshot={snapshot}
             info={info}
             steps={steps}
-            pinned={pinned}
-            toggle={(key) =>
-              pin((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]))
-            }
+            {...(accountPins ?? {
+              pinned,
+              toggle: (key: string) =>
+                pin((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key])),
+            })}
           />
           {!estimate ? (
             <p className="ms-caution">Review required decisions to see the first turn estimate.</p>

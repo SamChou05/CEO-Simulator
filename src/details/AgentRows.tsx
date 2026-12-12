@@ -1,6 +1,6 @@
 import { ChevronRight, FileDiff, GitBranch, Pencil } from 'lucide-react'
 import { Avatar } from '../Avatar'
-import { TurnSettings } from '../TurnSettings'
+import { confirmedNext, turnAccounts, TurnSettings } from '../TurnSettings'
 import { by as byId } from '../model'
 import type { Project, Worker } from '../types'
 import { workerAccount } from './AccountSelect'
@@ -71,7 +71,7 @@ export function DelegationNotice() {
 // from the project default or reuse the settings of an active turn.
 export function policyEffort(p: Project, worker: Worker) {
   if (p.demo || worker.archived || !p.effortPolicy || p.effortPolicy === 'off') return
-  return { hold: worker.effortHold, effort: worker.nextSettings?.effort }
+  return { hold: worker.effortHold }
 }
 
 export function EffortHold({ reason }: { reason: string }) {
@@ -91,9 +91,10 @@ export function Checkout({ worker, withModel = false }: { worker: Worker; withMo
   const { p, snapshot, open } = scope
   const account = workerAccount(scope, worker.accountId ?? 'default')
   const policy = withModel && !p.activityStale ? policyEffort(p, worker) : undefined
+  const next = withModel ? confirmedNext(p, worker, turnAccounts(snapshot)) : undefined
   const branch = worker.branch || p.branch || 'No branch'
   const cwd = worker.cwd || p.cwd
-  const id = worker.run ? worker.run.settings?.model : worker.nextSettings?.model
+  const id = worker.run ? worker.run.settings?.model : next?.model
   // A missing account or catalog must never borrow another account's model label.
   const models = account ? account.selected?.models : snapshot?.models
   const model = models?.find((m) => m.id === id)
@@ -128,7 +129,7 @@ export function Checkout({ worker, withModel = false }: { worker: Worker; withMo
             {p.demo ? 'Example checkout' : worker.cwd ? 'Isolated worktree' : 'Shared checkout'} · {branch}
           </span>
           {cwd && <code>{cwd}</code>}
-          {withModel && !p.demo && <TurnSettings worker={worker} />}
+          {withModel && !p.demo && <TurnSettings worker={worker} next={next} />}
           {!p.demo && worker.codex && !worker.managedDelegation && <DelegationNotice />}
           {withModel && !worker.archived && (
             <button className="rd-link" onClick={() => open({ kind: 'worker', id: worker.id })}>
@@ -142,9 +143,9 @@ export function Checkout({ worker, withModel = false }: { worker: Worker; withMo
         <FileDiff size={14} />
         Git changes
       </button>
-      {policy?.effort && !policy.hold && (
+      {policy && next?.effort && (
         <span className="rd-checkout-policy">
-          Next turn · <strong>{policy.effort} reasoning</strong> · Role effort policy
+          Next turn · <strong>{next.effort} reasoning</strong> · Role effort policy
         </span>
       )}
     </div>

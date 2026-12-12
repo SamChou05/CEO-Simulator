@@ -22,7 +22,10 @@ type Props = {
 // The graph, Files layer and inspector share the same account lookup. A
 // removed secondary account must never inherit the default connection.
 type AccountLabel = { name?: string; problem?: string }
-export const MapAccounts = createContext<((w: Worker) => AccountLabel) | undefined>(undefined)
+export const MapAccounts = createContext<{
+  accounts?: Account[]
+  lookup?: (w: Worker) => AccountLabel
+}>({})
 
 export function mapAccounts(p: Project, accounts: Account[] = []) {
   if (
@@ -71,7 +74,8 @@ function missionLabel(scope: MissionScope, w: Worker, task?: Task) {
 }
 
 export function MapCard({ p, w, scope, selected, compact, onSelect, open }: Props) {
-  const account = useContext(MapAccounts)?.(w)
+  const { accounts, lookup } = useContext(MapAccounts)
+  const account = lookup?.(w)
   const identity = account && 'Codex account · ' + accountText(account)
   const task = currentTask(p, w)
   const mission = scope && missionLabel(scope, w, task)
@@ -90,7 +94,7 @@ export function MapCard({ p, w, scope, selected, compact, onSelect, open }: Prop
   const branch = (isolated ? w.branch : p.branch) || 'No branch'
   const sharing = group.length > 1 ? 'shared ×' + group.length : isolated ? 'isolated' : 'solo'
   const checkout = [branch, sharing, ...group.slice(1).map((peer) => peer.name)].join(' · ')
-  const hint = modelHint(p, w)
+  const hint = modelHint(p, w, accounts)
   const details = [
     title,
     mission,

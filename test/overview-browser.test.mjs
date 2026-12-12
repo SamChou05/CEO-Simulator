@@ -75,8 +75,8 @@ async function harness() {
         window.calls = []
         const go = (panel, p) => window.calls.push(['go',panel,p?.id])
         const nav = (page, p) => window.calls.push(['nav',page,p?.id])
-        window.render = projects => flushSync(() => root.render(
-          <Overview projects={projects} go={go} nav={nav} />
+        window.render = (projects, snapshot) => flushSync(() => root.render(
+          <Overview snapshot={snapshot} projects={projects} go={go} nav={nav} />
         ))
       `,
     },
@@ -116,7 +116,7 @@ test('overview routes overlapping IDs and isolates demo history', { timeout: 25_
   page.on('pageerror', (e) => errors.push(e.message))
   page.setDefaultTimeout(3000)
   await page.goto(origin)
-  const render = (projects) => page.evaluate((data) => window.render(data), projects)
+  const render = (projects, snapshot) => page.evaluate((args) => window.render(...args), [projects, snapshot])
   const button = (name) => page.getByRole('button', { name })
   const signal = (region, name) => page.getByRole('region', { name: region }).getByRole('button', { name })
   const follow = async (link, p, target) => {
@@ -214,6 +214,47 @@ test('overview routes overlapping IDs and isolates demo history', { timeout: 25_
     },
   ])
   await page.getByText('Plan migration', { exact: true }).waitFor()
+
+  // Aggregate connectivity stays green while one account is missing.
+  // Both projects reuse the same local agent and task IDs.
+  const roster = {
+    ...queued,
+    workers: [{ ...queued.workers[0], run: undefined, accountId: 'work' }],
+    tasks: [pending],
+    missions: [],
+    usage: undefined,
+    issues: [],
+    events: [],
+  }
+  const neighbor = {
+    ...roster,
+    id: 'other',
+    name: 'Other',
+    workers: [{ ...roster.workers[0], accountId: 'default' }],
+  }
+  const online = { online: true, signedIn: true }
+  const primary = { ...online, provider: 'codex', id: 'default', name: 'Personal' }
+  const work = { ...primary, id: 'work', name: 'Studio' }
+  const projects = [neighbor, roster]
+  await render(projects, { ...online, accounts: [primary] })
+  const attention = page.getByRole('region', { name: 'Work to check' })
+  assert.equal(await attention.locator('.ov-signal').count(), 1)
+  assert.match(await attention.innerText(), /Account unavailable.*Solo.*Plan migration.*work/s)
+  assert.equal(await page.getByRole('region', { name: 'Needs you' }).count(), 0)
+  await follow(signal('Work to check', 'Plan migration'), roster, { kind: 'task', id: 'prep' })
+  await follow(attention.getByTitle('Open Nova thread in Solo'), roster, { kind: 'thread', id: 'lead' })
+  await follow(signal('Work to check', 'Connection settings'), roster, { kind: 'settings', tab: 'account' })
+  await render(projects, { ...online, accounts: [primary, { ...work, signedIn: false }] })
+  assert.match(await attention.innerText(), /Check sign-in.*Studio/s)
+  await render([neighbor, { ...roster, activityStale: true }], { ...online, accounts: [primary] })
+  assert.equal(await attention.count(), 0)
+  await page.getByText('Last seen queued', { exact: true }).waitFor()
+  await render(projects, { ...online, accounts: [primary, work] })
+  assert.equal(await attention.count(), 0)
+  assert.equal(await page.getByText('Queued', { exact: true }).count(), 2)
+  await render([{ ...roster, issues: [{ ...queued.issues[0], kind: 'permission', task: 'prep' }] }], online)
+  assert.equal(await attention.count(), 0)
+  assert.equal(await signal('Needs you', queued.issues[0].title).count(), 1)
 
   const busy = project('Studio')
   busy.paused = true
