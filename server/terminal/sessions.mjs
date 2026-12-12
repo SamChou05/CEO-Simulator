@@ -1,0 +1,209 @@
+import { randomUUID } from 'node:crypto'
+import { isAbsolute } from 'node:path'
+import { createRequire } from 'node:module'
+import { dispatchBranches } from '../git.mjs'
+import { actionCatalog } from './actions.mjs'
+
+const require = createRequire(import.meta.url)
+const maxBuffer = 256 * 1024
+const allowed = (n, min, max) => Number.isInteger(n) && n >= min && n <= max
+
+export function scopeFor(projects, project, worker) {
+  const p = projects.find((p) => p.id === project)
+  if (!p || !p.cwd || p.demo) throw new Error('Open a local repository to use the terminal.')
+  const w = worker && p.workers.find((w) => w.id === worker && !w.archived)
+  if (worker && !w) throw new Error('Choose an active agent.')
+  return { project: p.id, root: p.cwd, cwd: w?.cwd || p.cwd }
+}
+
+function dimensions({ cols, rows }) {
+  if (!allowed(cols, 10, 500) || !allowed(rows, 2, 260)) throw new Error('Invalid terminal size.')
+  return { cols, rows }
+}
+
+function launchShell(cwd, action, size) {
+  const shell = isAbsolute(process.env.SHELL || '') ? process.env.SHELL : '/bin/sh'
+  const args = action ? ['-c', action.launch] : ['-i']
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([key]) => !key.startsWith('GIT_') && !key.startsWith('RELAY_') && !key.startsWith('CODEX_'),
+    ),
+  )
+  env.COLORTERM = 'truecolor'
+  env.TERM_PROGRAM = 'Relay'
+  return require('node-pty').spawn(shell, args, { name: 'xterm-256color', cwd, env, ...size })
+}
+
+class Session {
+  id = randomUUID()
+  buffer = ''
+  exit = null
+  stopping = false
+  openedAt = Date.now()
+  listeners = new Set()
+  constructor(scope, pty, action, changed) {
+    this.scope = scope
+    this.pty = pty
+    this.action = action
+    this.title = action?.name || 'Shell'
+    pty.onData((data) => {
+      this.buffer = (this.buffer + data).slice(-maxBuffer)
+      for (const send of this.listeners) send({ type: 'data', id: this.id, data })
+    })
+    pty.onExit((exit) => {
+      this.exit = exit
+      this.stopping = false
+      this.pty = null
+      changed()
+    })
+  }
+  summary() {
+    return {
+      id: this.id,
+      title: this.title,
+      openedAt: this.openedAt,
+      exit: this.exit,
+      stopping: this.stopping,
+      action: this.action?.launch,
+    }
+  }
+  stop() {
+    if (this.exit || this.stopping) return
+    this.stopping = true
+    this.pty.kill('SIGHUP')
+    setTimeout(() => {
+      if (this.pty) this.pty.kill('SIGKILL')
+    }, 1800).unref()
+  }
+}
+
+// Sessions outlive browser tabs. Only the attaching client receives scrollback.
+// Commands and output never enter the global snapshot or the agent transcript.
+export class Terminals {
+  sessions = new Map()
+  connections = new Set()
+  closed = false
+  constructor(projects, launch = launchShell) {
+    this.projects = projects
+    this.launch = launch
+  }
+  connect(project, worker, send) {
+    const scope = scopeFor(this.projects(), project, worker)
+    const matches = (s) => s.scope.project === scope.project && s.scope.cwd === scope.cwd
+    const local = () => [...this.sessions.values()].filter(matches)
+    const list = () => send({ type: 'sessions', items: local().map((s) => s.summary()) })
+    const changed = () => {
+      for (const peer of this.connections) if (peer.matches({ scope })) peer.list()
+    }
+    let selected = null,
+      disposed = false
+    const detach = () => {
+      selected?.listeners.delete(send)
+      selected = null
+    }
+    const attach = (s) => {
+      detach()
+      selected = s
+      s.listeners.add(send)
+      send({ type: 'attached', id: s.id, buffer: s.buffer, readOnly: !!s.exit || s.stopping })
+    }
+    const find = (id) => {
+      const s = this.sessions.get(id)
+      if (!s || !matches(s)) throw new Error('Terminal not found in this checkout.')
+      return s
+    }
+    const validate = () => {
+      const fresh = scopeFor(this.projects(), project, worker)
+      if (fresh.root !== scope.root || fresh.cwd !== scope.cwd) throw new Error('Checkout changed. Open the terminal again.')
+      if (scope.root !== scope.cwd && !dispatchBranches(scope.root, scope.root).has(scope.cwd))
+        throw new Error('This checkout no longer belongs to the project.')
+      return dispatchBranches(scope.root, scope.cwd).get(scope.cwd)
+    }
+    const refresh = async () => {
+      const branch = validate()
+      const catalog = await actionCatalog(scope.cwd)
+      if (disposed) return
+      send({ type: 'catalog', cwd: scope.cwd, branch, ...catalog })
+      list()
+    }
+    const handle = async (message) => {
+      if (!message || disposed || this.closed) return
+      const { type, id } = message
+      switch (type) {
+        case 'refresh':
+          return refresh()
+        case 'start': {
+          const size = dimensions(message)
+          let action
+          validate()
+          if (message.fingerprint !== undefined) {
+            const { actions } = await actionCatalog(scope.cwd)
+            action = actions.find((a) => a.fingerprint === message.fingerprint)
+            validate()
+            if (!action) throw new Error('This action changed. Refresh and review the new command.')
+          }
+          if (disposed || this.closed) return
+          const sessions = local()
+          if (sessions.length >= 12 || this.sessions.size >= 48)
+            throw new Error('Close an unused terminal before starting another.')
+          const pty = this.launch(scope.cwd, action, size)
+          const s = new Session(scope, pty, action, changed)
+          this.sessions.set(s.id, s)
+          attach(s)
+          changed()
+          return
+        }
+        case 'attach':
+          return attach(find(id))
+        case 'input': {
+          if (!selected || selected.id !== id || !selected.pty || selected.stopping)
+            throw new Error('No live terminal selected.')
+          if (typeof message.data !== 'string' || message.data.length > 65536)
+            throw new Error('Invalid terminal input.')
+          selected.pty.write(message.data)
+          return
+        }
+        case 'resize': {
+          if (selected && selected.id === id && selected.pty) {
+            const { cols, rows } = dimensions(message)
+            selected.pty.resize(cols, rows)
+          }
+          return
+        }
+        case 'stop':
+          find(id).stop()
+          changed()
+          return
+        case 'remove': {
+          const s = find(id)
+          if (!s.exit) throw new Error('Stop this terminal before removing it.')
+          this.sessions.delete(id)
+          for (const notify of s.listeners) notify({ type: 'removed', id })
+          s.listeners.clear()
+          changed()
+          return
+        }
+        default:
+          throw new Error('Unknown terminal request.')
+      }
+    }
+    const client = {
+      handle,
+      matches,
+      list,
+      close: () => {
+        disposed = true
+        detach()
+        this.connections.delete(client)
+      },
+    }
+    this.connections.add(client)
+    return client
+  }
+  close() {
+    this.closed = true
+    for (const client of this.connections) client.close()
+    for (const session of this.sessions.values()) session.stop()
+    this.sessions.clear()
+  }
+}

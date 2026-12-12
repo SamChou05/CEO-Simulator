@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { Store } from './store.mjs'
 import { Codex } from './codex.mjs'
 import { Coordinator } from './coordinator.mjs'
+import { mountTerminals } from './terminal/socket.mjs'
 
 const port = Number(process.env.PORT || 4321)
 const clients = new Set()
@@ -30,6 +31,7 @@ function json(res, status, data) {
 async function api(req, res, path) {
   res.setHeader('Cache-Control', 'no-store')
   if (req.method === 'GET') {
+    if (path === '/api/terminal-count') return json(res, 200, { active: terminals.count() })
     if (path === '/api/cwd') return json(res, 200, { cwd: process.cwd() })
     if (path === '/api/state') return json(res, 200, workspace.snapshot())
     if (path === '/api/events') {
@@ -112,6 +114,7 @@ const mask = process.umask(0o077)
 store = new Store(process.env.RELAY_DB || join(homedir(), '.relay', 'workspace.sqlite'))
 process.umask(mask)
 workspace = new Coordinator(store, codex, publish)
+const terminals = mountTerminals(server, port, () => workspace.projects)
 const heartbeat = setInterval(() => {
   for (const client of clients) if (!client.writableNeedDrain) client.write(': heartbeat\n\n')
 }, 15000)
@@ -124,6 +127,7 @@ function close() {
   clearTimeout(timer)
   server.close()
   for (const client of clients) client.end()
+  terminals.close()
   codex.close()
   store.close()
   process.exit(0)
