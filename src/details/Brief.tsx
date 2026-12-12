@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { BookOpenText, CirclePlus, ExternalLink, Pencil } from 'lucide-react'
+import { BookOpenText, CirclePlus, ExternalLink, Pencil, Share2 } from 'lucide-react'
 import { Avatar } from '../Avatar'
 import { DecisionHistory } from '../decision-gates'
 import { by as byId, label as name } from '../model'
@@ -8,10 +8,12 @@ import { Head } from './Panel'
 import { BriefEditor } from './BriefEditor'
 import { date } from './format'
 import type { Note } from '../types'
+import { noteShares, SharedReceipts } from './ShareNote'
 import { NoteEditor, NoteSourceGuard } from './NoteEditor'
 
 export function Brief() {
-  const { p, panel, open } = usePanel()
+  const { p, panel, open, snapshot } = usePanel()
+  const shares = noteShares(p, snapshot?.projects)
   const [note, setNote] = useState<Note | 'new'>()
   // Keep the same editor mounted when a second tab removes the note.
   // The stale form stays readable so the author can recover their draft.
@@ -98,9 +100,20 @@ export function Brief() {
                       </button>
                     </NoteSourceGuard>
                   )}
+              {shares.available.has(n) && (
+                <button
+                  className="rd-link rd-share-note"
+                  disabled={!!note}
+                  onClick={() => open({ kind: 'shareNote', id: n.id })}
+                >
+                  <Share2 size={13} /> Share passage
+                </button>
+              )}
+              {!note && <SharedReceipts rows={shares.receipts.get(n)} />}
             </div>
           ),
         )}
+        {!note && <SharedReceipts rows={shares.receipts.get(undefined)} removed />}
       </div>
     </>
   )

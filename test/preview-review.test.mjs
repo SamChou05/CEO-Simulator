@@ -350,11 +350,16 @@ test('manual Preview evidence in a pending result review', async (t) => {
       await button('Actual size').press('Enter')
       assert.deepEqual(await images.first().evaluate((el) => [el.clientWidth, el.clientHeight]), [1600, 1200])
       assert.ok(await stage.evaluate((el) => Math.abs(el.scrollLeft + el.clientWidth / 2 - 800) <= 1))
+      // End animates in Chromium. Its final pixel can arrive after a new
+      // pan if we proceed as soon as the vertical position rounds near bottom.
+      await stage.evaluate((el) => {
+        el.addEventListener('scrollend', () => {
+          if (el.scrollTop > 0) window.endScrolled = true
+        })
+      })
       await stage.press('End')
-      await page.waitForFunction(
-        (el) => Math.abs(el.scrollTop + el.clientHeight - el.scrollHeight) <= 1,
-        await stage.elementHandle(),
-      )
+      await page.waitForFunction(() => window.endScrolled)
+      assert.ok(await stage.evaluate((el) => Math.abs(el.scrollTop + el.clientHeight - el.scrollHeight) <= 1))
       await stage.evaluate((el) => el.scrollTo(140, 180))
       if (width === 320) await button('Latest manual retest').tap()
       else await button('Latest manual retest').press('Enter')

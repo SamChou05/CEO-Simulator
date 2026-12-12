@@ -185,6 +185,15 @@ export type Issue = {
   message?: string
 }
 export type Message = {
+  noteSource?: {
+    project: string
+    note: string
+    at: number
+    revision: number
+    decision: boolean
+    start: number
+    end: number
+  }
   updateId?: string
   canWithdraw?: boolean
   withdrawalVersion?: string
@@ -325,6 +334,7 @@ export type Panel = {
 }
 export type Action = (type: string, data?: Record<string, unknown>) => Promise<any>
 export type DetailProps = {
+  openNoteLink?: (projectId: string, kind: 'brief' | 'message', id: string) => void
   openProjectTask?: (projectId: string, taskId: string) => void
   retire?: () => void
   foreground?: boolean
