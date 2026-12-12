@@ -39,6 +39,8 @@ To review a plan before any delegation, choose your lead in **New task**, check 
 
 Review the proposal in **Inbox** or the lead’s conversation. Decline it, or open a separate editable draft to adjust owners, dependencies, review requirements and a turn limit. Only **Launch mission** starts the stages. The original plan remains linked to the mission. If Relay cannot verify the thread’s original permissions, planning stops before dispatch. After planning, the next ordinary turn on the loaded thread explicitly restores its prior settings.
 
+From a GitHub issue or pull request, choose **Plan mission** to prepare a saved workflow. Select the one stage that should receive the item URL as a reference. The draft stays separate from your other drafts, with a fresh run ID and no inherited turn limit. Review existing linked work, repair unavailable owners, then launch. No issue body, reviewer discussion or GitHub URL is added to the saved workflow. The resulting mission links back to the original item.
+
 Mission drafts and saved workflows detect edits from other tabs. Review a changed draft before launching. The same protection applies to JSON preview and import.
 
 New tasks from **Files**, **GitHub** and **Terminal** separate the selected **Reference** from the instructions you type in **Context**. Review the reference, edit it or remove it before assigning. Confirm any file paths you want the team to treat as the assignment’s scope. References stay with the task and are sent to Codex as untrusted material, even after editing. Templates exclude them. The encoded limit is 96 KiB. Previous tasks retain their original context.
