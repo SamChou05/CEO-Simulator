@@ -6,6 +6,7 @@ import type { Project, Snapshot, Task, Worker } from '../types'
 import type { SavedDraft } from '../useTaskDraft'
 import { usePanel } from './context'
 import { MoveContents } from './MoveContents'
+import { MoveCheckout } from './MoveCheckout'
 import './move-review.css'
 
 function endpoint(p: Project, snapshot: Snapshot | undefined, worker: Worker) {
@@ -144,6 +145,7 @@ export function MoveReview({ task, from, to, history, draft }: Props) {
           ? 'Existing edits stay in place. Both agents can see uncommitted changes.'
           : 'Existing edits stay in the original checkout. Relay won’t copy or merge files.'}
       </p>
+      {!shared && <MoveCheckout task={task} from={from} to={to} />}
       <p>
         <strong>Moves with the task</strong> · {movingFields(task, draft)}.
       </p>
