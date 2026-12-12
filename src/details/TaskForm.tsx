@@ -3,6 +3,7 @@ import { ArrowRight, Check, ChevronRight, Link2, ListChecks, Plus } from 'lucide
 import { codexStatus } from '../codexStatus'
 import { Avatar } from '../Avatar'
 import { manualLead } from '../../server/manual-delegation.mjs'
+import { delegationContext, LeadPolicy, leadPolicy, useCopiedDirection } from './LeadPolicy'
 import { DecisionChooser } from '../decision-gates'
 import { TaskTemplates } from '../TaskTemplates'
 import { useGitHubAssignment } from '../github/Assignment'
@@ -118,7 +119,8 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
   const staleParent = delegating && (!lead || lead.run?.key !== panel.expectedParentAttempt)
   const locked = !!t && (active(t) || done(t) || t.checkRuns?.at(-1)?.status === 'running')
   const assigned = people.find((w) => w.id === worker)
-  const slots = Math.max(0, (p.workerLimit || 0) - p.workers.filter((w) => !w.archived).length)
+  const policy = leadPolicy(p, assigned, form, t, delegating || !!t?.parent)
+  const copied = useCopiedDirection(form, !p.demo && !t && !delegating && !!panel.task, assigned)
   const needsLead = form.planOnly && !assigned?.lead
   const blankGoal = !!content.title && !content.title.trim()
   // File names originate in the checkout. Only a reviewed scope belongs
@@ -139,6 +141,8 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
     busy ||
     !assigned ||
     needsLead ||
+    policy.blocked ||
+    copied.blocked ||
     scopePending ||
     referenceBlocked ||
     picker.pending ||
@@ -169,11 +173,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
       setPreviewChanged(true)
       return
     }
-    const direction =
-      !form.planOnly && fields.has('delegate')
-        ? 'Break this goal into independently verifiable tasks. Delegate with relay_delegate, then review the results and report what remains.'
-        : ''
-    const context = [value(fields, 'context'), direction].filter(Boolean).join('\n')
+    const context = delegationContext(value(fields, 'context'), policy.canAsk && fields.has('delegate'))
     const data = {
       worker,
       title: value(fields, 'title'),
@@ -190,6 +190,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
       ...(!p.demo && { requireCheck: form.requireCheck, expectedCheckGeneration: t && form.checkGeneration }),
       ...(github ? { github: form.linked ? github : null } : {}),
       ...githubAssignment.fields,
+      ...policy.fields,
       review: form.planOnly || fields.has('review'),
       ...(!t && form.planOnly && { planOnly: true }),
     }
@@ -373,33 +374,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                   )}
                 </div>
               )}
-              {!t && assigned?.lead && !p.demo && !form.planOnly && (
-                <div className="rd-stack rd-tight">
-                  <label className="rd-check">
-                    <input
-                      type="checkbox"
-                      name="delegate"
-                      checked={form.delegate}
-                      onChange={(e) => form.update({ delegate: e.target.checked })}
-                      disabled={people.length === 1 && !slots}
-                    />
-                    <span>Ask {assigned.name} to plan and delegate this work</span>
-                  </label>
-                  <div className="rd-inline rd-wrap">
-                    <span className="rd-muted rd-fill">
-                      {slots
-                        ? 'Can add up to ' + slots + ' more agent' + (slots === 1 ? '' : 's') + '.'
-                        : people.length > 1
-                          ? 'Can assign to existing teammates.'
-                          : 'Raise the limit or add another agent first.'}
-                    </span>
-                    <button className="rd-link" type="button" onClick={() => open({ kind: 'settings' })}>
-                      Agent limits
-                      <ChevronRight size={13} />
-                    </button>
-                  </div>
-                </div>
-              )}
+              <LeadPolicy form={form} task={t} assigned={assigned} policy={policy} />
               {github && (
                 <label className="rd-check">
                   <input
@@ -432,9 +407,11 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
               </span>
             )}
             <fieldset disabled={busy} style={{ display: 'contents' }}>
+              {copied.notice}
               <label className="rd-field">
                 Context
                 <textarea
+                  ref={copied.contextRef}
                   name="context"
                   rows={2}
                   placeholder="Constraints, links, or details for this task"

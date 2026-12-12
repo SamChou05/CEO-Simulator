@@ -1,5 +1,5 @@
 import { useLayoutEffect, useState } from 'react'
-import type { DecisionRef, Panel, TaskEvidence } from './types'
+import type { DecisionRef, Panel, TaskEvidence, Delegation } from './types'
 import type { TaskContent } from './TaskTemplates'
 
 type Draft = {
@@ -17,6 +17,7 @@ type Draft = {
   linked: boolean
   requireCheck: boolean
   checkGeneration: string | null
+  policy: { mode: Delegation['mode']; limit: string }
   delegate: boolean
   planOnly: boolean
 }

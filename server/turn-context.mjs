@@ -1,6 +1,7 @@
 import { batchIntro } from './conversation.mjs'
 import { activeEntries, contextEntries, evidenceEntries } from './context-entries.mjs'
 import { attemptOf } from './handoffs.mjs'
+import { delegationState } from './delegation-policy.mjs'
 import { pinnedDecisions } from './project-notes.mjs'
 import { brief } from './project-brief.mjs'
 import { prerequisiteInfo, resultEntries } from './prerequisite-results.mjs'
@@ -79,11 +80,9 @@ export function deliveryText(p, messages) {
   return [batchIntro, ...replies].join('\n\n')
 }
 
-const mayDelegate = (p, w, t) => !!(w.lead && t && !t.planOnly && !isChildReview(p, t))
-
 export function turnContext(p, w, t, deferred, availableSlots) {
   const planning = t?.planOnly
-  const canDelegate = mayDelegate(p, w, t)
+  const { delegate: canDelegate, delegation, newWorkerSlots } = delegationState(p, w, t, availableSlots)
   const lines = [
     planning &&
       'Draft a mission for developer review. This is a read-only planning turn. Do not modify files, act externally, send messages or delegate. The only allowed Relay tool is relay_team. Return only the requested JSON with one to twelve concrete stages, exact active worker IDs, success criteria and acyclic prerequisites. Use codeDeps only for prerequisites requiring committed code. The receiveDelegation setting only limits automatic delegation. You may propose any active worker for developer review. No work starts until the developer approves.',
@@ -102,12 +101,26 @@ export function turnContext(p, w, t, deferred, availableSlots) {
         '. Edit only this workspace. Work on other checkouts is separate. Report cross-checkout dependencies and do not merge, remove or overwrite another checkout.',
     canDelegate &&
       'Check relay_team before delegating to an existing worker. Only assign work to teammates with receiveDelegation set to true. Never use messages to bypass this choice.',
+    delegation?.mode === 'off' && 'Automatic delegation is disabled for this assignment.',
+    delegation?.limit &&
+      'Automatic child assignments remaining: ' +
+        delegation.remaining +
+        ' of ' +
+        delegation.limit +
+        ' over the lifetime of this assignment. Failed and cancelled tasks count.',
+    delegation?.remaining === 0 && 'The delegation limit is reached. Finish without assigning more work.',
     canDelegate &&
+      delegation.mode === 'existing' &&
+      'Use relay_delegate only with existing eligible workers. Creating a new worker is disabled for this assignment.',
+    canDelegate &&
+      delegation.mode === 'project' &&
       'You may use relay_delegate to create up to ' +
-        availableSlots() +
+        newWorkerSlots +
         ' additional workers by specifying a unique name and role. New workers use ' +
         (p.isolated ? 'isolated worktrees based on the project’s committed HEAD' : 'the shared checkout') +
-        '. Use after for a prerequisite task ID. Set requireCode to true when a task must run against that committed code. This does not authorize commits or merges. End your turn after delegating. You will be resumed automatically with their results.',
+        '.',
+    canDelegate &&
+      'Use after for a prerequisite task ID. Set requireCode to true when a task must run against that committed code. This does not authorize commits or merges. End your turn after delegating. You will be resumed automatically with their results.',
     t?.parent &&
       'Your final answer returns to your lead automatically. Do not send a separate message to report completion.',
     'Team and file ownership: ' + JSON.stringify(team(p, planning)),
@@ -150,6 +163,7 @@ export function turnContext(p, w, t, deferred, availableSlots) {
 // turns after a role change, a goal clear or a fork with copied history.
 export function turnEntries(p, w, t, deferred, instructions, version) {
   const mode = !t ? 'message' : t.planOnly ? 'plan' : t.continuation ? 'continuation' : 'assignment'
+  const { delegate, delegation } = delegationState(p, w, t)
   const current = {
     attempt: w.run.key,
     worker: w.id,
@@ -158,7 +172,8 @@ export function turnEntries(p, w, t, deferred, instructions, version) {
     step: t?.step ?? null,
     mode,
     lead: !!w.lead,
-    delegate: mayDelegate(p, w, t),
+    delegate,
+    ...(t?.delegation && { delegation }),
     checkout: w.cwd ? 'isolated' : 'shared',
     goal: {
       revision: w.goal?.revision ?? 0,

@@ -1,0 +1,236 @@
+import { useLayoutEffect, useRef, useState } from 'react'
+import { ChevronRight, Network } from 'lucide-react'
+import type { Project, Task, Worker, Delegation } from '../types'
+import type { useTaskDraft } from '../useTaskDraft'
+import { DelegationNotice } from './AgentRows'
+import { usePanel } from './context'
+
+type Form = ReturnType<typeof useTaskDraft>
+const direction =
+  'Break this goal into independently verifiable tasks. Delegate with relay_delegate, then review the results and report what remains.'
+
+const hasDirection = (text: string) => text.split(/\r?\n/).includes(direction)
+
+export function delegationContext(text: string, ask: boolean) {
+  if (!ask || hasDirection(text)) return text
+  return text ? text + '\n' + direction : direction
+}
+
+// Older tasks stored this request as plain text. Even an exact match may be
+// authored, so removal always requires a choice on the current copy.
+export function useCopiedDirection(form: Form, copy: boolean, assigned?: Worker) {
+  const { content, worker, policy, planOnly } = form
+  const [inherited] = useState(() => copy && hasDirection(content.context))
+  const [kept, setKept] = useState(false)
+  const contextRef = useRef<HTMLTextAreaElement>(null)
+  const reason = planOnly
+    ? 'Plans can’t delegate.'
+    : policy.mode === 'off'
+      ? 'Delegation is off.'
+      : !assigned?.lead
+        ? 'Only leads can delegate.'
+        : ''
+  useLayoutEffect(() => setKept(false), [content.context, worker, reason])
+
+  const lines = inherited && reason && !kept ? content.context.split(/\r?\n/) : []
+  const remaining = lines.filter((line) => line !== direction)
+  const matches = lines.length - remaining.length
+  function choose(keep: boolean) {
+    if (keep) setKept(true)
+    else form.setContent({ ...content, context: remaining.join('\n') })
+    contextRef.current?.focus()
+  }
+
+  const blocked = matches > 0
+  const notice = blocked && (
+    <div className="rd-box rd-callout">
+      <span role="alert">{reason} Keep this copied text?</span>
+      <span className="rd-muted">{direction}</span>
+      <div className="rd-inline rd-wrap">
+        <button type="button" className="rd-btn rd-mini" onClick={() => choose(false)}>
+          {matches === 1 ? 'Remove request' : 'Remove ' + matches + ' copies'}
+        </button>
+        <button type="button" className="rd-btn rd-mini" onClick={() => choose(true)}>
+          Keep as text
+        </button>
+      </div>
+    </div>
+  )
+  return { blocked, notice, contextRef }
+}
+
+const titles = { project: 'Project rules', existing: 'Existing agents only', off: 'Off' }
+const describe = ({ mode, limit }: Form['policy']) =>
+  titles[mode] + (limit && mode !== 'off' ? ' · up to ' + limit : '')
+
+export function policyDraft(t?: Task): Form['policy'] {
+  return { mode: t?.delegation?.mode ?? 'project', limit: String(t?.delegation?.limit ?? '') }
+}
+
+export function leadPolicy(p: Project, assigned: Worker | undefined, form: Form, task?: Task, child = false) {
+  const saved = policyDraft(task)
+  const { mode, limit } = form.policy
+  const changed = mode !== saved.mode || limit !== saved.limit
+  const enabled = !p.demo && !form.planOnly && !child
+  const editable = enabled && !!assigned?.lead
+  const conflict = enabled && !editable && changed
+  const invalid = editable && limit !== '' && !/^([1-9]|[1-4][0-9]|50)$/.test(limit)
+  const available = p.workers.filter(
+    (w) => !w.archived && w.id !== assigned?.id && w.receiveDelegation !== false,
+  )
+  const slots =
+    mode === 'project' ? Math.max(0, (p.workerLimit ?? 0) - p.workers.filter((w) => !w.archived).length) : 0
+  const canAsk = editable && mode !== 'off' && (!!available.length || slots > 0)
+  return {
+    saved,
+    editable,
+    conflict,
+    invalid,
+    canAsk,
+    slots,
+    available: available.length,
+    blocked: invalid || conflict || (enabled && form.delegate && !canAsk),
+    fields: editable && changed ? { delegation: { mode, ...(limit && { limit: Number(limit) }) } } : {},
+  }
+}
+
+function usage(p: Project, task: Task) {
+  const children = p.tasks.filter((t) => t.parent === task.id && t.delegatedByLead !== false)
+  const legacy = children.some((t) => t.delegatedByLead === undefined)
+  return children.length + ' used' + (legacy ? ' including older subtasks with unknown origin' : '')
+}
+
+export function PolicyReceipt({ p, task }: { p: Project; task: Task }) {
+  if (!task.delegation) return null
+  return (
+    <div className="rd-inline rd-wrap">
+      <Network size={15} />
+      <span className="rd-muted">
+        Automatic delegation · {describe(policyDraft(task))}
+        {task.delegation.limit && ' · ' + usage(p, task)}
+      </span>
+    </div>
+  )
+}
+
+export function LeadPolicy({
+  form,
+  task,
+  assigned,
+  policy,
+}: {
+  form: Form
+  task?: Task
+  assigned?: Worker
+  policy: ReturnType<typeof leadPolicy>
+}) {
+  const { p, open } = usePanel()
+  const { mode, limit } = form.policy
+  const { slots, canAsk, invalid, available } = policy
+  const reset = () => form.update({ policy: policy.saved, delegate: false })
+  if (!policy.editable || !assigned) {
+    if (policy.blocked)
+      return (
+        <div className="rd-box rd-stack rd-tight" role="alert">
+          Only the project lead can use these delegation changes. Choose the lead or discard the changes.
+          <button type="button" className="rd-link" onClick={reset}>
+            Discard delegation changes
+          </button>
+        </div>
+      )
+    return task ? <PolicyReceipt p={p} task={task} /> : null
+  }
+  function change(mode: Delegation['mode']) {
+    form.update({
+      policy: { mode, limit: mode === 'off' ? '' : limit },
+      delegate: form.delegate && mode !== 'off' && (mode !== 'existing' || !!available),
+    })
+  }
+  return (
+    <div className="rd-stack rd-tight">
+      {!task && mode !== 'off' && (
+        <label className="rd-check">
+          <input
+            type="checkbox"
+            name="delegate"
+            checked={form.delegate}
+            disabled={!canAsk && !form.delegate}
+            onChange={(e) => form.update({ delegate: e.target.checked })}
+          />
+          <span>Ask {assigned.name} to plan and delegate this work</span>
+        </label>
+      )}
+      <details className="rd-deps">
+        <summary>
+          <Network size={15} />
+          <span className="rd-fill">
+            Automatic delegation · {invalid ? 'Check limit' : describe(form.policy)}
+          </span>
+          <ChevronRight size={14} />
+        </summary>
+        <div className="rd-stack rd-tight">
+          <label className="rd-field">
+            Delegation rules
+            <select value={mode} onChange={(e) => change(e.target.value as Delegation['mode'])}>
+              {(['project', 'existing', 'off'] as const).map((m) => (
+                <option key={m} value={m}>
+                  {titles[m]}
+                </option>
+              ))}
+            </select>
+          </label>
+          {mode !== 'off' && (
+            <>
+              <label className="rd-field">
+                Subtask limit
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  placeholder="No assignment cap"
+                  value={limit}
+                  aria-invalid={invalid}
+                  onChange={(e) => form.update({ policy: { mode, limit: e.target.value } })}
+                />
+              </label>
+              {limit && task && <span className="rd-muted">{usage(p, task)}.</span>}
+              <span className="rd-muted">
+                The limit counts automatic subtasks across retries, including failed and cancelled work.
+              </span>
+              <div className="rd-inline rd-wrap">
+                <span className="rd-fill rd-muted">
+                  {available} eligible now{mode === 'project' && ' · ' + slots + ' new agent slots'}
+                </span>
+                <button className="rd-link" type="button" onClick={() => open({ kind: 'settings' })}>
+                  Agent limits <ChevronRight size={13} />
+                </button>
+              </div>
+            </>
+          )}
+          <span className="rd-muted">
+            {mode === 'off'
+              ? 'The lead cannot assign subtasks through Relay.'
+              : 'The lead may delegate even without an explicit request.'}{' '}
+            You can still delegate manually. Messages stay available.
+          </span>
+          {assigned.codex && !assigned.managedDelegation && <DelegationNotice />}
+        </div>
+      </details>
+      {invalid && (
+        <span role="alert" className="rd-warn">
+          Enter a whole number from 1 to 50 or clear the subtask limit.
+        </span>
+      )}
+      {!task && !canAsk && mode !== 'off' && (
+        <span className="rd-muted" role="status">
+          {mode === 'existing' ? 'No eligible existing agents.' : 'No eligible teammates or new agent slots.'}{' '}
+          {form.delegate
+            ? 'Clear the request to delegate or update the team.'
+            : mode === 'existing'
+              ? 'Check team settings or change the delegation rules.'
+              : 'Check team settings to enable delegation.'}
+        </span>
+      )}
+    </div>
+  )
+}

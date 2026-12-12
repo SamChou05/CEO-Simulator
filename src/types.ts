@@ -94,7 +94,10 @@ export type ResultSource = {
   start: number
   end: number
 }
+export type Delegation = { mode: 'project' | 'existing' | 'off'; limit?: number }
 export type Task = {
+  delegation?: Delegation
+  delegatedByLead?: boolean
   handoff?: { source: ResultSource; to: string; at: number; intent: string; hash: string }
   evidence?: TaskEvidence | null
   planOnly?: boolean

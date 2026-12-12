@@ -15,6 +15,7 @@ import {
   Send,
   Square,
 } from 'lucide-react'
+import { PolicyReceipt, policyDraft } from './LeadPolicy'
 import { DecisionRequirements } from '../decision-gates'
 import { OpenWorker, ThreadList, Checkout } from './AgentRows'
 import { RecoveryOption } from './RecoveryOption'
@@ -39,7 +40,7 @@ import { active, done, Status, TaskRow, Delegation, resumeTarget } from './TaskR
 export function TaskPanel() {
   const { p, panel, parentPanel, run, act, open, close, busy } = usePanel()
   const t = p.tasks.find((x) => x.id === panel.id)
-  const parent = p.tasks.find((x) => x.id === (t?.parent || panel.source))
+  const parent = p.tasks.find((x) => x.id === (t ? t.parent : panel.source))
   const [edit, setEdit] = useState<{ checkedStop?: string } | null>(
     !panel.id || panel.tab === 'edit' ? {} : null,
   )
@@ -92,6 +93,7 @@ export function TaskPanel() {
     linked: !!github,
     requireCheck: !!source?.requireCheck,
     checkGeneration: t?.checkGeneration ?? null,
+    policy: policyDraft(source),
     delegate: false,
     planOnly: !!source?.planOnly,
     content: {
@@ -291,6 +293,7 @@ export function TaskPanel() {
           </div>
         )}
         {byId(p, t.worker) && <Checkout worker={byId(p, t.worker)!} />}
+        <PolicyReceipt p={p} task={t} />
         <TaskChecks p={p} task={t} act={act} focusRun={panel.tab === 'checks' ? panel.source : undefined} />
         {t.proposal ? (
           <Proposal task={t} />

@@ -110,6 +110,8 @@ The host stores timing, a template ID and a fingerprint. Template text and revie
 
 ### Planning and following up
 
+In **Missions → Progress**, choose **Export summary** to preview a Markdown handoff. By default it uses stage numbers and agent aliases. You can include agent names, a verified GitHub link or specific excerpts from completed results. Inspect the exact text before copying or downloading. If progress changes while you review, refresh the summary and select any optional details again.
+
 In a pull request, open **Inline reviews** to see file locations, discussion excerpts and resolved or outdated labels. Relay reads up to eight threads and the first two comments in each. Follow the GitHub link for the full discussion. Choose **Review follow-up**, check the recipient and any related work, then choose **Refresh & draft**. Relay rechecks the PR and opens an editable task with the selected feedback as a reference. You write the instructions and decide whether to assign it.
 
 - In **Missions → Plan → JSON**, inspect a workflow, preview an import and choose the agents. Apply it to a draft and launch when ready. Team templates also support JSON import and export. Check exported text for project details or secrets. Shared templates include your typed fields and can contain names.
@@ -224,6 +226,10 @@ For a message or handoff still waiting for its first dispatch, open the receipt 
 Under **Attention → Threads → Project progress**, snooze routine results and findings in **Catch up** for 15 minutes to 24 hours. This timer runs in your browser and does not pause work. Decisions, risks and new messages stay visible.
 
 For routine findings, choose **Deliver with next assignment** on a message or handoff. The recipient gets it as reference material when an assignment starts or resumes. Waiting items consume no turn, and you can dismiss them from the message. Each agent can have eight such items totaling 16 KiB. Questions and replies use immediate delivery. An idle agent can stay idle indefinitely. Review or dismiss pending messages before archiving.
+
+For a top-level assignment on the project lead, expand **Automatic delegation**. **Project rules** keeps the current team and worker limits. **Existing agents only** prevents the lead from creating new workers for this task. **Off** blocks automatic delegation through Relay. The separate **Ask** checkbox adds a direction to the prompt. Clearing that checkbox alone still allows the lead to delegate under the selected rules.
+
+Optionally set **Subtask limit** from 1 to 50. Each automatic assignment counts once, including failed and cancelled work. Retries, reassignment and restarts preserve the count. Manual **Delegate task** actions are exempt. Older subtasks with unknown origin count toward the limit. The limits apply to Relay assignments. Messages and direct commands remain available, and older imported threads may retain other Codex tools.
 
 Turn off **Receive assignments from lead** in agent settings to reserve that agent for work you assign. The lead can see who accepts delegation via `relay_team`. Manual assignments, reviewed missions, messages and current tasks continue. This setting controls future Relay delegation. It does not change shell permissions or isolate files.
 

@@ -24,6 +24,8 @@ export function assignmentVersion(task) {
     requireCheck: task.requireCheck ?? false,
     checkGeneration: task.checkGeneration ?? null,
     parent: task.parent ?? null,
+    delegation: task.delegation && [task.delegation.mode, task.delegation.limit],
+    delegatedByLead: task.delegatedByLead,
   })
   // Compare immutable strings directly to avoid copying or hashing long
   // instructions on each snapshot. Never cache a mutable text value by identity.
