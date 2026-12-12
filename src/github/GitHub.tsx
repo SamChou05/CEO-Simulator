@@ -12,6 +12,7 @@ import './github.css'
 
 const kinds = { all: 'All', issue: 'Issues', pr: 'Pull requests' } as const
 type Kind = keyof typeof kinds
+export type GitHubProps = DetailProps & { onOpenTask?: (taskId: string) => void }
 
 function Row({
   item,
@@ -57,7 +58,7 @@ function Row({
   )
 }
 
-function Tracker(props: DetailProps) {
+function Tracker(props: GitHubProps) {
   const { act, p, close } = props
   const [state, setState] = useState('open')
   const [kind, setKind] = useState<Kind>('all')
@@ -240,7 +241,7 @@ function Tracker(props: DetailProps) {
   )
 }
 
-export default function GitHub(props: DetailProps) {
+export default function GitHub(props: GitHubProps) {
   const { p, close } = props
   return (
     <section className="gh-view">

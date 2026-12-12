@@ -89,8 +89,8 @@ export class Terminals {
   }
   connect(project, worker, notify) {
     const scope = scopeFor(this.projects(), project, worker)
-    const matches = (s) =>
-      s.scope.project === scope.project && s.scope.root === scope.root && s.scope.cwd === scope.cwd
+    const sameProject = (s) => s.scope.project === scope.project && s.scope.root === scope.root
+    const matches = (s) => sameProject(s) && s.scope.cwd === scope.cwd
     // Keep keystrokes and output bound to the original checkout without
     // running a Git command for every terminal packet.
     const checkBinding = () => {
@@ -109,9 +109,29 @@ export class Terminals {
       notify(message)
     }
     const local = () => [...this.sessions.values()].filter(matches)
-    const list = () => send({ type: 'sessions', items: local().map((s) => s.summary()) })
+    const list = () => {
+      // Keep tab numbers in sync with each checkout, including its exited tabs.
+      // Cross-checkout summaries never contain commands or scrollback.
+      const numbers = new Map()
+      const running = []
+      for (const session of this.sessions.values()) {
+        if (!sameProject(session)) continue
+        const {
+          id,
+          openedAt,
+          stopping,
+          scope: { cwd },
+        } = session
+        const number = (numbers.get(cwd) || 0) + 1
+        numbers.set(cwd, number)
+        if (session.exit) continue
+        const title = session.action ? session.title : 'Shell ' + number
+        running.push({ id, title, cwd, openedAt, stopping })
+      }
+      send({ type: 'sessions', items: local().map((s) => s.summary()), running })
+    }
     const changed = () => {
-      for (const peer of this.connections) if (peer.matches({ scope })) peer.list()
+      for (const peer of this.connections) if (peer.sameProject({ scope })) peer.list()
     }
     let reviewedBranch,
       selected = null,
@@ -196,6 +216,17 @@ export class Terminals {
           find(id).stop()
           changed()
           return
+        case 'stopDetached': {
+          const s = this.sessions.get(id)
+          if (!s || !sameProject(s) || s.exit) throw new Error('Running terminal not found in this project.')
+          if (message.confirmed !== true) throw new Error('Confirm before stopping a detached terminal.')
+          const p = this.projects().find((p) => p.id === project)
+          if (s.scope.cwd === scope.root || p.workers?.some((w) => !w.archived && w.cwd === s.scope.cwd))
+            throw new Error('This checkout is active. Open the terminal there to stop it.')
+          s.stop()
+          changed()
+          return
+        }
         case 'remove': {
           const s = find(id)
           if (!s.exit) throw new Error('Stop this terminal before removing it.')
@@ -211,7 +242,7 @@ export class Terminals {
     }
     const client = {
       handle,
-      matches,
+      sameProject,
       list,
       close: () => {
         disposed = true

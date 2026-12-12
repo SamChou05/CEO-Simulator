@@ -12,14 +12,17 @@ import {
   X,
 } from 'lucide-react'
 import type { DetailProps } from '../types'
+import ProjectShells from './ProjectShells'
 import { useTerminal } from './useTerminal'
 import './terminal.css'
 
-function Shell({ p, worker, open }: { p: DetailProps['p']; worker: string; open: DetailProps['open'] }) {
-  const { host, active, sessions, catalog, connected, error, pending, start, send, selection } = useTerminal(
-    p.id,
-    worker,
-  )
+type Checkout = { worker: string; initialSession?: string | null }
+type ShellProps = Pick<DetailProps, 'p' | 'open'> & Checkout & { navigate(checkout: Checkout): void }
+
+function Shell({ p, worker, initialSession, open, navigate }: ShellProps) {
+  const { host, active, sessions, running, catalog, connected, error, pending, start, send, selection } =
+    useTerminal(p.id, worker, initialSession)
+  const [overview, setOverview] = useState(initialSession === null)
   const [action, setAction] = useState('')
   useEffect(() => setAction(''), [catalog])
   const [stop, setStop] = useState('')
@@ -58,6 +61,7 @@ function Shell({ p, worker, open }: { p: DetailProps['p']; worker: string; open:
             onChange={(e) => {
               setAction(e.target.value)
               setTip('')
+              setOverview(false)
             }}
             disabled={!catalog?.actions.length || !connected}
           >
@@ -81,12 +85,43 @@ function Shell({ p, worker, open }: { p: DetailProps['p']; worker: string; open:
         >
           <RefreshCw size={15} />
         </button>
+        {(running.length > 0 || overview) && (
+          <button
+            className="btn"
+            aria-label="Project shells"
+            aria-expanded={overview}
+            disabled={!connected}
+            onClick={() => {
+              setOverview(!overview)
+              setStop('')
+              setAction('')
+            }}
+          >
+            <SquareTerminal size={15} />
+            Project shells · {running.length}
+          </button>
+        )}
         <span className="term-branch">{catalog?.branch}</span>
         <small className="term-indicator">
           <i className={'dot ' + (connected ? 'working' : 'blocked')} />
           {connected ? 'Connected' : 'Disconnected'}
         </small>
       </div>
+      {overview && connected && (
+        <ProjectShells
+          project={p}
+          running={running}
+          active={active}
+          onOpen={(worker, id) => {
+            if (sessions.some((s) => s.id === id)) {
+              setOverview(false)
+              setTip('')
+              send({ type: 'attach', id })
+            } else navigate({ worker, initialSession: id })
+          }}
+          onStop={(id) => send({ type: 'stopDetached', id, confirmed: true })}
+        />
+      )}
       {chosen && (
         <div className="term-review">
           <strong>Review project action</strong>
@@ -232,7 +267,8 @@ function Shell({ p, worker, open }: { p: DetailProps['p']; worker: string; open:
 }
 
 export default function TerminalPanel({ p, panel, open, close }: DetailProps) {
-  const [worker, setWorker] = useState(panel.worker || '')
+  const [checkout, navigate] = useState<Checkout>({ worker: panel.worker || '' })
+  const { worker } = checkout
   const owner = p.workers.find((w) => w.id === worker && !w.archived)
   const unavailable = !!worker && !owner
   return (
@@ -244,7 +280,7 @@ export default function TerminalPanel({ p, panel, open, close }: DetailProps) {
           title={unavailable ? 'Agent unavailable' : owner?.cwd || p.cwd}
           aria-label="Terminal checkout"
           value={worker}
-          onChange={(e) => setWorker(e.target.value)}
+          onChange={(e) => navigate({ worker: e.target.value })}
         >
           <option value="">{p.name} · Shared checkout</option>
           {unavailable && (
@@ -267,9 +303,18 @@ export default function TerminalPanel({ p, panel, open, close }: DetailProps) {
       {unavailable ? (
         <div role="alert" className="term-info">
           This agent is unavailable. Choose another checkout or restore the agent to reconnect.
+          <button className="btn" onClick={() => navigate({ worker: '', initialSession: null })}>
+            View project shells
+          </button>
         </div>
       ) : (
-        <Shell key={JSON.stringify([p.id, p.cwd, worker, owner?.cwd])} p={p} worker={worker} open={open} />
+        <Shell
+          key={JSON.stringify([p.id, p.cwd, worker, owner?.cwd])}
+          p={p}
+          {...checkout}
+          navigate={navigate}
+          open={open}
+        />
       )}
     </section>
   )

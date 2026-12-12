@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -10,16 +11,26 @@ import { temporaryRepository } from './temporary-repository.mjs'
 
 const start = { type: 'start', cols: 90, rows: 32 }
 
-function fixture(t) {
+function fixture(t, isolated = false) {
   const cwd = temporaryRepository(t)
   const worker = { id: 'worker' }
+  if (isolated) {
+    const git = (...args) =>
+      execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=fixture@example.org', ...args], {
+        cwd,
+        env: { PATH: process.env.PATH, HOME: cwd, GIT_CONFIG_NOSYSTEM: '1' },
+      })
+    worker.cwd = join(cwd, 'linked')
+    git('commit', '--allow-empty', '-qm', 'fixture')
+    git('worktree', 'add', '-q', '-b', 'codex/linked', worker.cwd)
+  }
   const project = { id: 'project', cwd, workers: [worker] }
   const events = [],
     launches = [],
     inputs = []
   let output
   const service = new Terminals(
-    () => [project],
+    () => [project, { id: 'other', cwd, workers: [] }],
     (_, action) => {
       launches.push(action?.launch)
       return {
@@ -40,7 +51,7 @@ function fixture(t) {
   )
   t.after(() => service.close())
   const client = service.connect(project.id, worker.id, (event) => events.push(event))
-  return { cwd, worker, events, launches, inputs, client, emit: (data) => output(data) }
+  return { cwd, worker, events, launches, inputs, client, service, project, emit: (data) => output(data) }
 }
 
 test('an archived worker loses access through an already attached terminal', async (t) => {
@@ -85,13 +96,58 @@ test('a branch switch requires reviewing an unchanged action again', async (t) =
   assert.deepEqual(launches, ['echo sample'])
 })
 
-test('terminal panel keeps selection and input scoped across reconnects and worker changes', async (t) => {
+test('project shells expose only metadata and require a confirmed, still-detached stop', async (t) => {
+  const { client, events, service, project, worker, inputs, emit } = fixture(t, true)
+  const sharedEvents = [],
+    otherEvents = []
+  const shared = service.connect(project.id, '', (event) => sharedEvents.push(event))
+  const other = service.connect('other', '', (event) => otherEvents.push(event))
+  writeFileSync(
+    join(worker.cwd, 'relay.json'),
+    JSON.stringify({ actions: { build: 'echo private-command' } }),
+  )
+  await client.handle({ type: 'refresh' })
+  await client.handle({ ...start, fingerprint: events[0].actions[0].fingerprint })
+  emit('private-output')
+  const id = events.find((e) => e.type === 'attached').id
+  const list = sharedEvents.at(-1)
+  assert.deepEqual(list.items, [])
+  assert.deepEqual(list.running, [
+    { id, title: 'build', cwd: worker.cwd, openedAt: service.sessions.get(id).openedAt, stopping: false },
+  ])
+  assert.doesNotMatch(JSON.stringify(sharedEvents), /private-/)
+  assert.deepEqual(otherEvents, [])
+  await other.handle({ type: 'refresh' })
+  assert.deepEqual(otherEvents.at(-1).running, [])
+  const stop = { type: 'stopDetached', id, confirmed: true }
+  await assert.rejects(shared.handle(stop), /active/)
+  worker.archived = true
+  await assert.rejects(other.handle(stop), /not found/)
+  await assert.rejects(shared.handle({ type: 'stopDetached', id }), /Confirm/)
+  await assert.rejects(shared.handle({ type: 'stop', id }), /not found/)
+  await assert.rejects(shared.handle({ type: 'attach', id }), /not found/)
+  await assert.rejects(shared.handle({ type: 'input', id, data: 'who' }), /No live/)
+  await assert.rejects(client.handle({ type: 'input', id, data: 'who' }), /active agent/)
+  assert.deepEqual(inputs, [])
+  // A fork can still be using the same checkout after its owner archives.
+  project.workers.push({ id: 'fork', cwd: worker.cwd })
+  await assert.rejects(shared.handle(stop), /active/)
+  project.workers.pop()
+  assert.equal(service.sessions.get(id).exit, null)
+  await shared.handle(stop)
+  assert.equal(service.sessions.get(id).exit.exitCode, 1)
+  assert.deepEqual(sharedEvents.at(-1).running, [])
+  await assert.rejects(shared.handle(stop), /not found/)
+})
+
+async function terminalPage(t) {
   let browser
   try {
     browser = await chromium.launch()
   } catch (error) {
     if (!error.message.includes("Executable doesn't exist")) throw error
-    return t.skip('Install Playwright Chromium for this browser test')
+    t.skip('Install Playwright Chromium for this browser test')
+    return
   }
   t.after(() => browser.close())
   const { outputFiles } = await build({
@@ -106,7 +162,8 @@ test('terminal panel keeps selection and input scoped across reconnects and work
         window.WebSocket=class {
           static OPEN=1
           readyState=1
-          constructor() {
+          constructor(url) {
+            this.url=url
             window.socket=this
             queueMicrotask(()=>this.onopen?.())
           }
@@ -137,6 +194,13 @@ test('terminal panel keeps selection and input scoped across reconnects and work
   await page.addScriptTag({ content: text('.js') })
   await page.getByText('Connected', { exact: true }).waitFor()
   const sent = (type) => page.evaluate((type) => window.sent.filter((p) => p.type === type), type)
+  return { page, sent, errors }
+}
+
+test('terminal panel keeps selection and input scoped across reconnects and worker changes', async (t) => {
+  const context = await terminalPage(t)
+  if (!context) return
+  const { page, sent, errors } = context
   await page.evaluate(() => {
     const list = { type: 'sessions', items: [{ id: 'one', title: 'Shell' }] }
     window.socket.emit(list)
@@ -171,5 +235,46 @@ test('terminal panel keeps selection and input scoped across reconnects and work
   assert.equal(await newShell.count(), 0)
   await page.getByLabel('Terminal checkout').selectOption('')
   await newShell.waitFor()
+  assert.deepEqual(errors, [])
+})
+
+test('shell overview confirms archived stops and opens the exact session in an active checkout', async (t) => {
+  const context = await terminalPage(t)
+  if (!context) return
+  const { page, sent, errors } = context
+  const active = { id: 'shared', title: 'Shell 1', cwd: '/root', openedAt: 1, stopping: false }
+  const isolated = { ...active, id: 'isolated', cwd: '/isolated', title: 'checks' }
+  const session = (id) => ({ id, title: 'Shell', exit: null, stopping: false })
+  const list = (items, running) =>
+    page.evaluate((packet) => window.socket.emit(packet), { type: 'sessions', items, running })
+  await page.evaluate(() => window.show(true))
+  await page.getByRole('button', { name: 'View project shells' }).click()
+  await page.waitForFunction(() => window.socket.url.endsWith('worker='))
+  await list([session(active.id)], [active, isolated])
+  const overview = page.getByRole('region', { name: 'Running project shells' })
+  const button = (name) => overview.getByRole('button', { name, exact: true })
+  await overview.getByText('checks · Agent · Archived').waitFor()
+  assert.deepEqual(await sent('attach'), [])
+  await button('Stop').click()
+  await button('Cancel').click()
+  await button('Stop').click()
+  await page.evaluate(() => window.show(false))
+  await overview.getByText('checks · Agent', { exact: true }).waitFor()
+  assert.equal(await button('Confirm stop').count(), 0)
+  assert.deepEqual(await sent('stopDetached'), [])
+  await page.evaluate(() => window.show(true))
+  await button('Stop').click()
+  await button('Confirm stop').click()
+  assert.deepEqual(await sent('stopDetached'), [{ type: 'stopDetached', id: 'isolated', confirmed: true }])
+  await list([session(active.id)], [active])
+  await overview.getByText(/Archived/).waitFor({ state: 'hidden' })
+  await page.evaluate(() => window.show(false))
+  const first = { ...isolated, id: 'first' }
+  await list([session(active.id)], [active, first, { ...isolated, id: 'second', title: 'build' }])
+  await overview.getByRole('group', { name: 'checks · Agent' }).getByRole('button', { name: 'Open' }).click()
+  await page.waitForFunction(() => window.socket.url.endsWith('worker=a'))
+  await list([session('first'), session('second')], [active, first])
+  assert.deepEqual(await sent('attach'), [{ type: 'attach', id: 'first' }])
+  assert.equal(await page.getByLabel('Terminal checkout').inputValue(), 'a')
   assert.deepEqual(errors, [])
 })

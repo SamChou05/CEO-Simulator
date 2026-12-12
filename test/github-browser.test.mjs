@@ -16,6 +16,7 @@ const project = {
   tasks: [],
   messages: [],
   issues: [],
+  notes: [],
 }
 const repo = 'orchard/garden'
 const oid = 'a'.repeat(40)
@@ -95,7 +96,7 @@ async function mount(page) {
           }
           return <>
             <div className="shade panel-github" style={{display: stack.length ? 'none':'flex'}}><div className="modal">
-              <GitHub p={p} panel={github}
+              <GitHub p={p} panel={github} onOpenTask={id=>open({kind:'task',id})}
                 act={(type,data)=>window.read({type,...data})} open={open} close={()=>root.unmount()}/>
             </div></div>
             {stack.map((panel,i) => <div key={i} className="shade" style={{display:i===stack.length-1?'flex':'none'}}><div className="modal">
@@ -242,12 +243,45 @@ test('GitHub modal reads on demand, filters locally and hands off exactly the pr
   assert.equal(sent[0].type, 'task')
   assert.equal(sent[0].data.worker, 'first')
   assert.equal(sent[0].data.context, preview + '\nKeep this local.')
-  await press('Back to list')
+  // A later project snapshot contains the saved, edited context. Navigate
+  // through the same stacked task panel the user would open in Relay.
   await page.setViewportSize({ width: 360, height: 720 })
   await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'))
+  const task = { ...sent[0].data, id: 'linked', at: 1, status: 'queued' }
+  const history = Array.from({ length: 4 }, (_, i) => ({
+    ...task,
+    id: 'history-' + i,
+    at: i + 2,
+    title: 'Earlier assignment ' + i + 'x'.repeat(150),
+    status: 'completed',
+    worker: 'unavailable',
+  }))
+  await page.evaluate((tasks) => window.show({ tasks }), [task, ...history])
+  await button('Next tasks').waitFor()
+  assert.equal(await button(/Earlier assignment/).count(), 4)
+  assert.match(
+    await button(/Earlier assignment/)
+      .first()
+      .innerText(),
+    /Owner unavailable/,
+  )
+  await press('Draft task')
+  await button('Draft separate task').waitFor()
+  assert.ok(await page.locator('.gh-task-bar').evaluate((el) => el.scrollWidth <= el.clientWidth))
+  await press('Cancel')
+  await press('Next tasks')
+  await press(/Reproduce the keyboard failure.*Ari.*Queued/)
+  await page.getByRole('heading', { name: 'Task details' }).waitFor()
+  await page.getByRole('heading', { name: task.title }).waitFor()
+  await press('Close')
+  await press('Previous tasks')
+  assert.equal(calls.length, 3)
+  assert.deepEqual(await page.evaluate(() => window.sent), sent)
+  await press('Back to list')
   await search.fill('#3')
   await press(/Escape closes/)
   await page.getByText(untrusted).waitFor()
+  assert.equal(await page.getByRole('region', { name: 'Related tasks' }).count(), 0)
   assert.equal(await page.locator('img').count(), 0)
   assert.ok(await page.locator('.modal').evaluate((el) => el.scrollWidth <= el.clientWidth))
   await press('Back to list')
