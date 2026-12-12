@@ -1,3 +1,5 @@
+import type { ProjectAction } from '../ProjectActions'
+
 export type CheckRun = {
   id: string
   worker: string
@@ -16,13 +18,7 @@ export type CheckRun = {
   stderr?: { bytes: number; digest: string }
 }
 
-export type CheckAction = {
-  source: string
-  name: string
-  launch: string
-  steps: { name: string; command: string }[]
-  fingerprint: string
-}
+export type CheckAction = ProjectAction & { purpose?: 'check' }
 
 export type CheckPreview = {
   review: string

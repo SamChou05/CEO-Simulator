@@ -12,7 +12,7 @@ const sameAction = (row, action) =>
   row.source === action.source && row.name === action.name && row.fingerprint === action.fingerprint
 async function inspect(p, cwd) {
   const state = await checkCheckout(p.cwd, cwd)
-  const data = await actionCatalog(cwd)
+  const data = await actionCatalog(cwd, { checksOnly: true })
   return { state, data }
 }
 
