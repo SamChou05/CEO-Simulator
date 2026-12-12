@@ -1,4 +1,5 @@
 import { resolveGroup } from './decisions.mjs'
+import { nextDelivery, resumeTask, sent } from './delivery.mjs'
 import { launchMission } from './missions/index.mjs'
 import { owner, schedule, task, terminal, validateDeps, waitForChildren, waiting } from './scheduling.mjs'
 import { resolveTurnSettings } from './turn-settings.mjs'
@@ -37,8 +38,6 @@ const check = (ok, why) => {
 const required = (s, label = 'Text') => check(typeof s === 'string' && s.trim(), label + ' is required')
 const active = (p, key) => p.tasks.find((t) => t.worker === key && ['working', 'blocked'].includes(t.status))
 const open = (p, key) => p.issues.find((i) => i.worker === key && !i.closed)
-const sent = (p, key) =>
-  p.messages.filter((m) => m.to === key && m.state === 'sent' && !m.failed && !m.dismissed)
 const short = (s) => (s.length > 100 ? s.slice(0, 99) + '…' : s)
 const addChat = (w, role, text, key = id(), at = Date.now()) => {
   const existing = w.chat.find((c) => c.id === key)
@@ -499,14 +498,7 @@ export class Coordinator {
     if (p.paused) return
     for (const w of p.workers) {
       if (w.archived || this.archiving.has(w) || open(p, w.id)) continue
-      const m = sent(p, w.id).findLast((message) => {
-        if (message.attempt) return false
-        if (!message.resume) return true
-        const target = task(p, message.resume)
-        // Keep a held reply attached to its assignment. Dispatching it as a
-        // standalone message would bypass a newly added Wait dependency.
-        return !target.waitReason && !(target.peer && target.status === 'waiting')
-      })
+      const m = nextDelivery(p, w.id)
       if (w.run) {
         // A reply resumes its own assignment. Never steer it into another
         // task that took the slot while the original assignment was waiting.
@@ -554,10 +546,9 @@ export class Coordinator {
       const delivery = p.demo ? undefined : m
       // A reply can restart a task whose files have changed owners while it
       // waited. Apply the same checks to the assignment that will actually run.
-      const t = p.tasks.find(
-        (x) =>
-          x.worker === w.id && x.status === 'queued' && (!delivery || (delivery.resume === x.id && x.peer)),
-      )
+      const t = delivery
+        ? delivery.resume && task(p, delivery.resume)
+        : p.tasks.find((x) => x.worker === w.id && x.status === 'queued')
       if (!delivery && (!t || waiting(p, w.id).length)) continue
       if (!p.demo && (!this.client.online || !this.client.signedIn)) continue
       if (t?.files && !t.allowOverlap) {
@@ -1330,10 +1321,10 @@ export class Coordinator {
       const m = p.messages.find((m) => m.id === i.message)
       if (answer === 'Resume') {
         if (t) {
-          t.status = 'queued'
+          resumeTask(p, t)
           t.continuation = 'Continue from the previous attempt. Verify changes before redoing any work.'
         }
-        if (m && m.state !== 'acted' && !m.dismissed && (!t || m.state === 'sent')) {
+        if (!t && m && m.state !== 'acted' && !m.dismissed) {
           m.failed = false
           m.attempt = null
           m.state = 'sent'
@@ -1582,8 +1573,9 @@ export class Coordinator {
     } else if (a.type === 'resume') {
       check(['interrupted', 'failed'].includes(t.status), 'Choose an interrupted or failed assignment')
       check(!w.archived, 'Restore this thread first')
-      this.closeTaskIssues(p, t, 'Resumed')
-      t.status = 'queued'
+      for (const i of p.issues)
+        if (i.task === t.id && !i.closed && ['interrupted', 'failed'].includes(i.kind)) i.closed = 'Resumed'
+      resumeTask(p, t)
       t.continuation =
         'Continue work after the interruption. Inspect the previous attempt before repeating any change.'
       this.log(p, t.worker, 'task', 'Resumed “' + short(t.title) + '”', t.id)

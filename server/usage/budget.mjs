@@ -1,3 +1,6 @@
+import { nextDelivery } from '../delivery.mjs'
+import { waiting } from '../scheduling.mjs'
+
 // Prefix keys because task and message IDs are user-supplied and may coincide.
 function taskRoot(p, id) {
   const seen = new Set()
@@ -145,18 +148,10 @@ export function usageWaits(p) {
     const w = p.workers.find((x) => x.id === saved.worker)
     if (!w || w.archived || activeWorker(p, w) || p.issues.some((i) => i.worker === w.id && !i.closed))
       continue
-    const m =
-      !p.demo &&
-      p.messages.findLast(
-        (x) =>
-          x.to === w.id &&
-          x.state === 'sent' &&
-          !x.attempt &&
-          !x.failed &&
-          !x.dismissed &&
-          !(x.resume && p.tasks.find((task) => task.id === x.resume)?.waitReason),
-      )
+    const m = p.demo ? undefined : nextDelivery(p, w.id)
     if (m?.id !== saved.message) continue
+    // Unanswered outbound questions block queued tasks but still allow incoming deliveries.
+    if (!m && waiting(p, w.id).length) continue
     const t = saved.task && p.tasks.find((x) => x.id === saved.task)
     if (saved.task && (t?.worker !== w.id || t.status !== 'queued')) continue
     if (!m && p.tasks.find((x) => x.worker === w.id && x.status === 'queued') !== t) continue
