@@ -48,11 +48,19 @@ async function harness() {
       window.calls=[]
       const log = (...args) => window.calls.push(args)
       window.paint = (current=true) => flushSync(() => root.render(<Details
-        p={structuredClone(p)} panel={{kind:'thread',id:'a'}} foreground={current}
+        p={structuredClone(p)} panel={{kind:'thread',id:'a',source:window.eventSource}} foreground={current}
         act={log} close={log} open={log} />))
       window.prepend = () => {
         events.unshift({worker:'a',id:'event',at:100,kind:'file',text:'Trace[42] received'})
         window.paint()
+      }
+      window.observe = ({run,current=true,demo=false,permission=false,activityStale=false}) => {
+        agent.run=run
+        p.demo=demo
+        p.activityStale=activityStale
+        p.issues=permission?[{id:'permit',kind:'permission',task:'t',worker:'a',title:'Allow checks?'}]:[]
+        events[0]={worker:'a',id:'old',at:200,kind:'command',text:'Command finished',detail:'private argument'}
+        window.paint(current)
       }
       window.stream = () => {
         agent.chat.at(-1).text += ' Test case [v2] ' + 'stream '.repeat(80)
@@ -69,7 +77,7 @@ async function harness() {
     <script>${output('.js')}</script>`
 }
 
-test('Thread find navigates rendered messages and activity without moving drafts or sending anything', async (t) => {
+async function openThread(t) {
   let browser
   try {
     browser = await chromium.launch()
@@ -95,6 +103,13 @@ test('Thread find navigates rendered messages and activity without moving drafts
   const body = page.locator('.rd-body')
   const scroll = () => body.evaluate((el) => el.scrollTop)
   const bottom = () => body.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)
+  return { page, errors, button, composer, body, scroll, bottom }
+}
+
+test('Thread find navigates rendered messages and activity without moving drafts or sending anything', async (t) => {
+  const ui = await openThread(t)
+  if (!ui) return
+  const { page, errors, button, composer, body, scroll, bottom } = ui
   const status = page.locator('.rd-find [role=status]')
   const hit = page.locator('.rd-find-hit')
   const input = page.getByRole('textbox', { name: 'Find in chat' })
@@ -181,6 +196,91 @@ test('Thread find navigates rendered messages and activity without moving drafts
   await composer.press('ControlOrMeta+f')
   assert.equal(await input.count(), 0)
   assert.deepEqual(await page.evaluate(() => window.globals), ['k', 'f'])
+  assert.deepEqual(await page.evaluate(() => window.calls), [])
+  assert.deepEqual(errors, [])
+})
+
+test('Chat reflects only current operations, preserves the reading position and opens the top of Activity', async (t) => {
+  const ui = await openThread(t)
+  if (!ui) return
+  const { page, errors, button, composer, body, scroll, bottom } = ui
+  const link = page.locator('.rd-turn-link')
+  const state = page.locator('.rd-turn-state')
+  const run = { turn: 'turn', task: 't', key: 'run' }
+  const observed = ['command', 'tool', 'file', 'lookup', 'message', 'search'].map((kind, i) => ({
+    kind,
+    count: i ? 1 : 2,
+    since: 1000 + i,
+    argument: 'private argument',
+  }))
+  const publish = async (data) => {
+    await page.evaluate((data) => window.observe(data), data)
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+  }
+  const full = () => ({ ...run, activity: observed })
+  await publish({ run })
+  assert.equal(await link.innerText(), 'June is working…')
+  assert.equal(await page.locator('.rd-spin').count(), 0)
+  await composer.fill('Keep draft')
+  await publish({ run: full() })
+  assert.ok((await bottom()) < 2)
+  assert.match(await link.innerText(), /Open now · 2 commands, 1 tool call/)
+  assert.doesNotMatch(await link.innerHTML(), /private|Command finished/)
+  assert.ok(await body.evaluate((el) => el.scrollWidth <= el.clientWidth))
+  await body.evaluate((el) => (el.scrollTop = 160))
+  await publish({ run: full() })
+  const start = await scroll()
+  await publish({ run, current: false })
+  await publish({ run: full(), current: false })
+  await publish({ run })
+  assert.equal(await scroll(), start)
+  await body.evaluate((el) => (el.scrollTop = el.scrollHeight))
+  await publish({ run })
+  await publish({ run: full(), current: false })
+  await publish({ run: full() })
+  assert.ok((await bottom()) < 2)
+  await link.press('Enter')
+  assert.equal(await scroll(), 0)
+  assert.ok(await button('Activity').evaluate((el) => el === document.activeElement))
+  assert.match(await state.innerText(), /Open now · 2 commands, 1 tool call/)
+  assert.doesNotMatch(await state.innerHTML(), /Command finished|private/)
+  await body.getByText('Recorded events', { exact: true }).waitFor()
+  await body.getByText('Command finished', { exact: true }).waitFor()
+  assert.equal(await body.locator('details[open]').count(), 0)
+  await publish({ run: full(), activityStale: true })
+  assert.equal(await state.innerText(), 'Live activity unavailable · reconnecting')
+  await publish({ run: full(), current: false })
+  assert.equal(await state.getAttribute('role'), null)
+  await publish({ run: { ...full(), finishing: true } })
+  assert.equal(await state.innerText(), 'Recording results')
+  await button('Chat').click()
+  assert.equal(await composer.inputValue(), 'Keep draft')
+  assert.equal(await link.innerText(), 'Recording results')
+  await publish({ run: full(), activityStale: true })
+  assert.equal(await link.innerText(), 'Live activity unavailable · reconnecting')
+  assert.doesNotMatch(await link.innerHTML(), /commands|tool call/)
+  await publish({ run: full() })
+  assert.match(await link.innerText(), /2 commands, 1 tool call \+4/)
+  assert.match(await link.getAttribute('aria-description'), /1 web search/)
+  await page.evaluate(() => {
+    window.eventSource = 'old'
+    window.paint()
+  })
+  await button('Activity').click()
+  assert.equal(await body.locator('details[open]').count(), 1)
+  await button('Chat').click()
+  await link.press('Enter')
+  assert.equal(await body.locator('details[open]').count(), 0)
+  assert.equal(await scroll(), 0)
+  await button('Chat').click()
+  await publish({ run: full(), permission: true })
+  assert.equal(await link.count(), 0)
+  await button('Allow checks?').waitFor()
+  await publish({ run: full(), demo: true })
+  assert.equal(await link.count(), 0)
+  await button('Activity').click()
+  assert.equal(await state.count(), 0)
+  await body.getByText('Simulated events', { exact: true }).waitFor()
   assert.deepEqual(await page.evaluate(() => window.calls), [])
   assert.deepEqual(errors, [])
 })

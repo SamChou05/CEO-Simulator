@@ -15,7 +15,7 @@ const text = ['function load() {', source, '}'].join('\n')
 const evidence = 'Source excerpt from ' + file + '#L2\n~~~\n' + source + '\n~~~'
 const goal = 'Check session handling\nKeep the current API.'
 
-async function workspace(t, cwd) {
+async function workspace(t, cwd, { branch = 'topic', beforeRead } = {}) {
   let browser
   try {
     browser = await chromium.launch()
@@ -96,7 +96,7 @@ async function workspace(t, cwd) {
       if (a.type === 'listFiles') {
         reads.push(a)
         return ok({
-          branch: 'topic',
+          branch,
           checkoutId,
           files: [{ path: file, untracked: false }],
           total: 1,
@@ -107,6 +107,7 @@ async function workspace(t, cwd) {
         reads.push(a)
         if (a.checkoutId !== checkoutId)
           return route.fulfill({ status: 409, json: { error: checkoutChanged } })
+        await beforeRead?.()
         return ok({ path: file, text, size: text.length, binary: false, truncated: false })
       }
       if (a.type === 'task') {
@@ -374,4 +375,64 @@ test('shared checkout keeps the second agent, full queue draft and separately ve
   await dialog.getByText(/Delivery unconfirmed/).waitFor()
   assert.equal(await button('Task with files').count(), 0)
   assert.deepEqual(writes, [])
+})
+
+test('the initial listing must be from the thread branch', async (t) => {
+  const fixture = await workspace(t, undefined, { branch: 'replacement' })
+  if (!fixture) return
+  const { page, message } = await fixture.tab()
+  await message.fill(goal)
+  const button = (name) => page.getByRole('dialog').getByRole('button', { name, exact: true })
+  await button('Task with files').click()
+  await page.getByText(/This thread’s checkout changed/).waitFor()
+  assert.equal(await button(file).count(), 0)
+  assert.deepEqual(
+    fixture.reads.map((a) => a.type),
+    ['listFiles'],
+  )
+  await button('Back to thread').click()
+  assert.equal(await message.inputValue(), goal)
+})
+
+test('a late successful source check cannot submit across a same-path branch change', async (t) => {
+  const release = Promise.withResolvers()
+  let delay = false
+  const fixture = await workspace(t, undefined, {
+    beforeRead: () => (delay ? release.promise : undefined),
+  })
+  if (!fixture) return
+  const { worker, writes } = fixture
+  const { page, message, publish } = await fixture.tab()
+  const dialog = page.getByRole('dialog')
+  const click = (name) => dialog.getByRole('button', { name, exact: true }).click()
+  await message.fill(goal)
+  await click('Task with files')
+  await click(file)
+  await click('Line 2')
+  await click('Review excerpt')
+  await click('New task from excerpts')
+  await dialog.locator('[name=confirmScope]').check()
+  const read = page.waitForRequest(
+    (r) => r.url().endsWith('/api/action') && r.postDataJSON().type === 'readFile',
+  )
+  delay = true
+  try {
+    await click('Assign task')
+    await read
+    worker.branch = 'replacement'
+    await publish()
+    await page
+      .locator('.files-notice')
+      .filter({ hasText: /checkout changed/ })
+      .waitFor({ state: 'attached' })
+  } finally {
+    release.resolve()
+  }
+  await dialog.getByText(/original project or checkout no longer matches/).waitFor()
+  assert.equal(await dialog.locator('[name=evidence]').inputValue(), evidence)
+  assert.equal(await dialog.getByRole('button', { name: 'Keep current reference' }).count(), 0)
+  assert.deepEqual(writes, [])
+  await click('Back')
+  await click('Close project files')
+  assert.equal(await message.inputValue(), goal)
 })

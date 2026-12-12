@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
+  Activity,
   Archive,
   ArchiveRestore,
   ArrowRight,
@@ -21,7 +22,6 @@ import {
   ListEnd,
   ListPlus,
   ListStart,
-  LoaderCircle,
   LocateFixed,
   MessageSquare,
   Network,
@@ -42,6 +42,8 @@ import { gateAction, workGate } from '../attention/workGate.mjs'
 import { useIncomingLink } from './IncomingContext'
 import { Checkout } from './AgentRows'
 import { deliveryLabel } from '../messageDelivery'
+import { turnActivity } from '../office/TurnActivity'
+import './thread-activity.css'
 import { markRepliesRead } from '../office/unread'
 import { useChatDraft, useLocalText } from '../localDrafts'
 import { replyIndex } from './replyIndex'
@@ -62,14 +64,28 @@ import { NoteEditor } from './NoteEditor'
 import { useThreadFind } from './ThreadFind'
 import { useReplyReference } from './ReplyReference'
 
-function ThreadActivity({ w }: { w: Worker }) {
-  const { p, open, panel } = usePanel()
+type Turn = ReturnType<typeof turnActivity>
+function chatStatus(signal: Turn, worker: Worker) {
+  const [first, second] = signal.groups
+  if (signal.groups.length > 2) {
+    const more = signal.total - first.count - second.count
+    return `Open now · ${first.label}, ${second.label} +${more}`
+  }
+  return (
+    signal.summary ||
+    (signal.phase === 'Assignment turn active' ? worker.name + ' is working…' : signal.phase)
+  )
+}
+
+function ThreadActivity({ w, signal, source }: { w: Worker; signal?: Turn; source?: string }) {
+  const { p, open, foreground } = usePanel()
+  const Current = signal?.groups[0]?.Icon ?? Activity
   const events = p.events.filter((e) => e.worker === w.id)
   const focus = useRef<HTMLDivElement>(null)
-  const selected = panel.source && events.find((e) => e.id === panel.source || e.ref === panel.source)
+  const selected = source && events.find((e) => e.id === source || e.ref === source)
   useLayoutEffect(() => {
     focus.current?.scrollIntoView({ block: 'center' })
-  }, [panel.source])
+  }, [source])
   function target(e: Log): Panel | undefined {
     if (!e.ref) return
     if (p.messages.some((m) => m.id === e.ref)) return { kind: 'message', id: e.ref }
@@ -80,7 +96,22 @@ function ThreadActivity({ w }: { w: Worker }) {
   }
   return (
     <div className="rd-stack">
-      {!events.length && <span className="rd-muted">Activity will appear here as this thread works.</span>}
+      {signal && (
+        <div className="rd-inline rd-turn-state" role={foreground === false ? undefined : 'status'}>
+          <Current size={16} aria-hidden="true" />
+          <div className="rd-fill">
+            <strong>{signal.phase}</strong>
+            {signal.summary && <div>{signal.summary}</div>}
+          </div>
+        </div>
+      )}
+      {events.length ? (
+        <h3 className="rd-title">{p.demo ? 'Simulated events' : 'Recorded events'}</h3>
+      ) : (
+        <span className="rd-muted">
+          {signal ? 'No recorded events yet.' : 'Activity will appear here as this thread works.'}
+        </span>
+      )}
       {events.map((e) => {
         const link = target(e)
         const Icon =
@@ -159,6 +190,10 @@ export function Thread({ w }: { w: Worker }) {
   const [saving, setSaving] = useState('')
   const [confirmArchive, setConfirmArchive] = useState(false)
   const area = useRef<HTMLDivElement>(null)
+  const activityTab = useRef<HTMLButtonElement>(null)
+  // Jumping to current work must not reopen a previous log's details.
+  const [skippedEvent, setSkippedEvent] = useState<string>()
+  const activitySource = panel.source === skippedEvent ? undefined : panel.source
   const focus = useRef<HTMLDivElement>(null)
   const revealedOrigin = useRef<HTMLDivElement | null>(null)
   const popover = useRef<HTMLDivElement>(null)
@@ -216,7 +251,16 @@ export function Thread({ w }: { w: Worker }) {
         at: m.from === w.id ? m.at : m.receivedAt || m.at,
       })),
   ].sort((a, b) => a.at - b.at)
-  const tick = p.events.find((e) => e.worker === w.id)
+  // Only the reported turn describes current work. The newest event may
+  // belong to a previous turn and can contain private command text.
+  const signal = w.run && !p.demo && !w.archived ? turnActivity(p, w) : undefined
+  const Current = signal?.groups[0]?.Icon ?? Activity
+  const activityText =
+    signal && (!issue || !blocksWorker(issue) || (issue.task && issue.task !== w.run?.task))
+      ? chatStatus(signal, w)
+      : undefined
+  const compact = signal && signal.groups.length > 2
+  const activityHint = compact ? 'Open thread activity · ' + signal.summary : 'Open thread activity'
   const muted = !running && !!issue && blocksWorker(issue)
   const front = !running && !w.archived && !(current && active(current)) ? queued[0] : undefined
   const wait =
@@ -245,6 +289,7 @@ export function Thread({ w }: { w: Worker }) {
   const incoming = useIncomingLink(w, running && !changed && !position ? 'steer' : 'thread')
   const last = chat.at(-1)
   useLayoutEffect(() => {
+    if (tab === 'Activity' && area.current && !activitySource) area.current.scrollTop = 0
     if (tab !== 'Chat') return
     // Verification may finish behind another panel. Reveal the row once
     // it is visible, then preserve any manual scroll on subsequent Back.
@@ -264,9 +309,9 @@ export function Thread({ w }: { w: Worker }) {
     }
   }, [tab, sourceItem, panel.forkOrigin && foreground])
   useLayoutEffect(() => {
-    if (!find.active && tab === 'Chat' && area.current && pinned.current)
+    if (foreground !== false && !find.active && tab === 'Chat' && area.current && pinned.current)
       area.current.scrollTop = area.current.scrollHeight
-  }, [last?.text, chat.length, tab, foreground, preview?.id, wait?.hint, !!incoming])
+  }, [last?.text, chat.length, tab, foreground, preview?.id, wait?.hint, !!incoming, activityText])
   // A covered panel stays mounted in the back stack. Mark replies only
   // when the conversation and its newest content are actually visible.
   function markVisibleReplies() {
@@ -495,7 +540,12 @@ export function Thread({ w }: { w: Worker }) {
       <WorkerGoal worker={w} opener={goal} />
       <div className="rd-tabs rd-thread-tabs">
         {tabs.map((item) => (
-          <button key={item} aria-pressed={tab === item} onClick={() => setTab(item)}>
+          <button
+            key={item}
+            ref={item === 'Activity' ? activityTab : undefined}
+            aria-pressed={tab === item}
+            onClick={() => setTab(item)}
+          >
             {item}
           </button>
         ))}
@@ -560,7 +610,7 @@ export function Thread({ w }: { w: Worker }) {
         className="rd-body"
         ref={area}
         onScroll={(e) => {
-          if (find.active) return
+          if (tab !== 'Chat' || foreground === false || find.active) return
           const el = e.currentTarget
           pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48
           if (pinned.current) markVisibleReplies()
@@ -797,19 +847,21 @@ export function Thread({ w }: { w: Worker }) {
                 {current === preview && <Delegation task={preview} compact />}
               </div>
             )}
-            {w.run && (!issue || !blocksWorker(issue)) && (
+            {activityText && (
               <button
-                className="rd-link"
-                onClick={() => setTab('Activity')}
-                style={{ alignSelf: 'flex-start' }}
+                type="button"
+                className="rd-link rd-turn-link"
+                title={activityHint}
+                aria-description={activityHint}
+                onClick={() => {
+                  setSkippedEvent(panel.source)
+                  activityTab.current?.focus({ preventScroll: true })
+                  setTab('Activity')
+                }}
               >
-                <LoaderCircle className="rd-spin" size={14} />
-                {transitioning
-                  ? waitingOn
-                  : tick && ['command', 'file'].includes(tick.kind)
-                    ? tick.text
-                    : w.name + ' is working…'}
-                <ChevronRight size={13} />
+                <Current size={15} aria-hidden="true" />
+                <span>{activityText}</span>
+                <ChevronRight size={13} aria-hidden="true" />
               </button>
             )}
           </>
@@ -863,7 +915,7 @@ export function Thread({ w }: { w: Worker }) {
             ))}
           </>
         )}
-        {tab === 'Activity' && <ThreadActivity w={w} />}
+        {tab === 'Activity' && <ThreadActivity w={w} signal={signal} source={activitySource} />}
       </div>
       {w.archived ? (
         <div className="rd-foot">

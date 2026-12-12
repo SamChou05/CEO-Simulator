@@ -14,6 +14,10 @@ import {
 
 type Range = { path: string; start: number; end: number; digest: string }
 
+// Symbol keys survive a refreshed draft spread, while staying out of the
+// serialized panel key, persisted state and task payload.
+export const checkoutLifetime = Symbol('checkoutLifetime')
+
 // Only this metadata travels with the editable panel. The original source text
 // stays in contextDraft and the viewer, never in the evidence record.
 export type FileEvidence = {
@@ -21,6 +25,8 @@ export type FileEvidence = {
   worker: string
   cwd: string
   checkoutId?: string
+  // Local only. Retire even a response that left the server before a checkout switch.
+  [checkoutLifetime]?: AbortSignal
   ranges: Range[]
 }
 export type CapturedExcerpt = Excerpt & { range: Range }
@@ -36,7 +42,8 @@ export async function captureRange({ source, start, end, snippet }: Excerpt): Pr
 }
 
 function sameCheckout(p: Project, worker: string, evidence: FileEvidence) {
-  if (p.id !== evidence.project || typeof evidence.worker !== 'string') return false
+  if (evidence[checkoutLifetime]?.aborted || p.id !== evidence.project || typeof evidence.worker !== 'string')
+    return false
   const owner = p.workers.find((w) => w.id === worker)
   const original = p.workers.find((w) => w.id === evidence.worker)
   if (!owner || owner.archived || (evidence.worker && !original)) return false

@@ -106,7 +106,7 @@ function safeEntry(state: Changes, file: ChangedFile) {
 
 export function canJump(
   p: Project,
-  worker: string,
+  owner: string,
   state: Changes,
   file: ChangedFile,
   patch: Diff,
@@ -120,8 +120,7 @@ export function canJump(
     !branch ||
     branch.length >= 256 ||
     /^[a-f0-9]{8}$/.test(branch) ||
-    !terminalTarget(p, worker, { root: p.cwd, cwd, branch }) ||
-    (worker && !p.workers.find((item) => item.id === worker)?.cwd)
+    !terminalTarget(p, owner, { root: p.cwd, cwd, branch })
   )
     return false
   if (
@@ -149,7 +148,7 @@ export function canJump(
 // to that token, then compare the live working diff with the reviewed copy.
 export async function jumpPanel(
   p: Project,
-  worker: string,
+  owner: string,
   state: Changes,
   file: ChangedFile,
   patch: Diff,
@@ -158,8 +157,9 @@ export async function jumpPanel(
   base = '',
 ): Promise<Panel> {
   const stale = new Error('The checkout or diff changed. Refresh Changes and try again.')
-  const target = terminalTarget(p, worker)
-  if (!target || !canJump(p, worker, state, file, patch, base, '', line)) throw stale
+  const target = terminalTarget(p, owner)
+  if (!target || !canJump(p, owner, state, file, patch, base, '', line)) throw stale
+  const worker = p.workers.find((w) => w.id === owner)?.cwd ? owner : ''
   const { path } = file
   const { branch, comparison } = state
   const list = await act('listFiles', { worker, query: path })
@@ -186,7 +186,7 @@ export async function jumpPanel(
   if (current.binary || current.truncated || current.diff !== patch.diff) throw stale
   return {
     kind: 'files',
-    worker: worker || undefined,
+    worker: owner || undefined,
     file: path,
     diffLocation: {
       target,
