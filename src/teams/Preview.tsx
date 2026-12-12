@@ -1,0 +1,305 @@
+import { useLayoutEffect, useRef, useState } from 'react'
+import { Check, ChevronRight, LoaderCircle, Pencil, UserRoundPlus } from 'lucide-react'
+import type { DetailProps } from '../types'
+import { MemberFields, MemberSummary } from './Member'
+import { createMembers, type Creation } from './create.mjs'
+import { resolveNames, validateMembers, type Preset, type Role } from './presets.mjs'
+
+type Row = { slot: number; member: Role; result: Creation; attemptedName?: string }
+type Props = DetailProps & { preset: Preset; back: () => void }
+
+export function Preview({ preset, p, snapshot, act, back, close, open }: Props) {
+  const [rows, setRows] = useState<Row[]>(() =>
+    resolveNames(preset.members, p.workers).map((member, slot) => ({
+      slot,
+      member,
+      result: { status: 'pending' },
+    })),
+  )
+  const [editing, setEditing] = useState<Row>()
+  const [consent, setConsent] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [leadChanged, setLeadChanged] = useState(false)
+  const body = useRef<HTMLDivElement>(null)
+  const mounted = useRef(true)
+  const lock = useRef(false)
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
+
+  const pending = rows.filter((r) => r.result.status !== 'created')
+  const created = rows.filter((r) => r.result.status === 'created')
+  const failed = pending.find((r) => r.result.status === 'failed')
+  // Account for confirmed workers even if the next snapshot has not arrived yet.
+  const occupied = [
+    ...p.workers,
+    ...created.map(({ result, member }) => ({ ...member, id: result.id!, chat: [] })),
+  ]
+  const validate = (members: Role[]) => validateMembers(members, { ...p, workers: occupied }, snapshot)
+  const proposed = pending.find((r) => r.member.lead)?.member
+  const current = p.workers.find((w) => w.lead && !w.archived)
+  const replacement = current && proposed ? JSON.stringify([current.id, current.name, proposed.name]) : ''
+  const latestReplacement = useRef(replacement)
+  useLayoutEffect(() => {
+    latestReplacement.current = replacement
+  }, [replacement])
+  const issues = validate(pending.map((r) => r.member))
+  const ready =
+    !busy && pending.length > 0 && !issues.some(Boolean) && (!replacement || replacement === consent)
+  const isolated = !p.demo && pending.some(({ member }) => member.isolated ?? p.isolated)
+
+  async function create() {
+    if (!ready || lock.current) return
+    lock.current = true
+    body.current?.scrollTo(0, 0)
+    setLeadChanged(false)
+    setRows(rows.map((r) => (r.result.status === 'failed' ? { ...r, result: { status: 'pending' } } : r)))
+    setBusy(true)
+    try {
+      await createMembers(
+        pending.map((r) => r.member),
+        p,
+        act,
+        (index, result) => {
+          const { slot, member } = pending[index]
+          if (mounted.current)
+            setRows((previous) =>
+              previous.map((r) => (r.slot === slot ? { ...r, result, attemptedName: member.name } : r)),
+            )
+        },
+        () => {
+          if (!mounted.current) return false
+          // Another client may have installed a different lead while a worktree was being prepared.
+          if (latestReplacement.current === replacement) return true
+          setLeadChanged(true)
+          setConsent('')
+          return false
+        },
+      )
+    } finally {
+      lock.current = false
+      if (mounted.current) setBusy(false)
+    }
+  }
+
+  if (editing) {
+    const next = editing.member
+    const others = pending.filter((r) => r.slot !== editing.slot)
+    const issue = validate([...others.map((r) => ({ ...r.member, lead: false })), next]).at(-1)
+    return (
+      <>
+        <div className="rt-scroll rt-single" key="edit">
+          <div className="rt-page rd-stack">
+            <h3>Edit for this project</h3>
+            <MemberFields
+              member={next}
+              p={p}
+              snapshot={snapshot}
+              otherLead={others.find((r) => r.member.lead)?.member.name}
+              onChange={(member) => setEditing({ ...editing, member })}
+            />
+          </div>
+        </div>
+        <div className="rd-foot">
+          <span role="status" className={'rd-muted rd-fill' + (issue ? ' rd-warn' : '')}>
+            {issue || 'The saved preset stays unchanged.'}
+          </span>
+          <button className="rd-btn" onClick={() => setEditing(undefined)}>
+            Cancel
+          </button>
+          <button
+            className="rd-primary"
+            disabled={!!issue}
+            onClick={() => {
+              setRows(
+                rows.map((row) => {
+                  if (row.slot === editing.slot)
+                    return {
+                      ...row,
+                      member: {
+                        ...next,
+                        name: next.name.trim(),
+                        role: next.role.trim(),
+                        instructions: next.instructions.trim(),
+                      },
+                    }
+                  if (next.lead && row.member.lead) return { ...row, member: { ...row.member, lead: false } }
+                  return row
+                }),
+              )
+              setEditing(undefined)
+            }}
+          >
+            <Check size={15} /> Done editing
+          </button>
+        </div>
+      </>
+    )
+  }
+
+  return (
+    <>
+      <div className="rt-scroll rt-page" ref={body}>
+        <div className="rd-stack rd-tight">
+          {!pending.length ? (
+            <div className="rd-box rd-success" role="status">
+              <strong>
+                {created.length === 1 ? 'Agent created' : created.length + ' agents created'} in {p.name}.
+              </strong>
+              <span>No tasks started. Open an agent to give it an assignment.</span>
+            </div>
+          ) : (
+            <>
+              <p>
+                {p.demo
+                  ? 'Adds demo agents only. No model calls or worktrees.'
+                  : 'Adds agents without starting tasks or changing the team size limit.'}
+              </p>
+              {isolated && (
+                <p className="rd-muted">
+                  Each new worktree starts on a new branch at the latest commit. Uncommitted changes stay in
+                  the shared checkout.
+                </p>
+              )}
+              {leadChanged && (
+                <span className="rd-warn" role="alert">
+                  The project lead changed. Review the remaining agents before continuing.
+                </span>
+              )}
+              {proposed && !current && (
+                <span className="rd-muted">
+                  {proposed.name} will be able to delegate to teammates as team lead.
+                </span>
+              )}
+              {current && proposed && (
+                <div className="rd-box rd-callout">
+                  <label className="rd-check">
+                    <input
+                      type="checkbox"
+                      checked={replacement === consent}
+                      disabled={busy}
+                      onChange={(e) => setConsent(e.target.checked ? replacement : '')}
+                    />
+                    Replace {current.name} with {proposed.name} as team lead
+                  </label>
+                  <span>
+                    Leads can delegate to teammates. To keep {current.name}, edit {proposed.name} and clear
+                    Team lead.
+                  </span>
+                </div>
+              )}
+              {failed && !busy && (
+                <div role="alert" className="rd-box rd-callout">
+                  <strong>
+                    Stopped at {failed.attemptedName}. {created.length} of {rows.length} confirmed.
+                  </strong>
+                  <span>{failed.result.error}</span>
+                  <span>
+                    Check the roster before retrying. Confirmed agents stay in the project and will be
+                    skipped.
+                  </span>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+        {rows.map((row) => {
+          const { member, result, slot } = row
+          const done = result.status === 'created'
+          const error = !busy && !done && issues[pending.indexOf(row)]
+          const original = preset.members[slot].name
+          return (
+            <MemberSummary
+              key={slot}
+              p={p}
+              snapshot={snapshot}
+              member={member}
+              actions={
+                <>
+                  {done ? (
+                    <>
+                      <span className="rd-pill" data-status="completed">
+                        Created
+                      </span>
+                      <button
+                        className="rd-link"
+                        disabled={busy}
+                        onClick={() => open({ kind: 'thread', id: result.id })}
+                      >
+                        Open <ChevronRight size={13} />
+                      </button>
+                    </>
+                  ) : busy ? (
+                    <span className="rd-muted">{result.status === 'creating' ? 'Creating…' : 'Pending'}</span>
+                  ) : (
+                    <>
+                      {result.status === 'failed' && (
+                        <span className="rd-pill" data-status="failed">
+                          Unconfirmed
+                        </span>
+                      )}
+                      <button
+                        className="rd-btn rd-mini"
+                        aria-label={'Edit ' + member.name}
+                        onClick={() => setEditing(row)}
+                      >
+                        <Pencil size={13} /> Edit
+                      </button>
+                      {rows.length > 1 && (
+                        <button
+                          className="rd-link"
+                          aria-label={'Skip ' + member.name}
+                          onClick={() => setRows(rows.filter((r) => r.slot !== slot))}
+                        >
+                          Skip
+                        </button>
+                      )}
+                    </>
+                  )}
+                </>
+              }
+            >
+              {!done && original !== member.name && (
+                <span className="rd-muted">Renamed from {original} for this project.</span>
+              )}
+              {error && <span className="rd-warn">{error}</span>}
+            </MemberSummary>
+          )
+        })}
+      </div>
+      <div className="rd-foot">
+        <button className="rd-btn" disabled={busy} onClick={back}>
+          Back to presets
+        </button>
+        <span role="status" className="rd-muted rd-fill">
+          {busy
+            ? created.length + ' of ' + rows.length + ' created. Closing stops after the current request.'
+            : issues.some(Boolean)
+              ? 'Edit the flagged agents before creating.'
+              : replacement && consent !== replacement
+                ? 'Confirm the lead change to continue.'
+                : ''}
+        </span>
+        {pending.length || busy ? (
+          <button className="rd-primary" disabled={!ready} onClick={create}>
+            {busy ? <LoaderCircle className="rd-spin" size={15} /> : <UserRoundPlus size={15} />}
+            {busy
+              ? 'Creating…'
+              : failed
+                ? 'Retry remaining'
+                : pending.length === 1
+                  ? 'Create agent'
+                  : 'Create ' + pending.length + ' agents'}
+          </button>
+        ) : (
+          <button className="rd-primary" onClick={close}>
+            Done
+          </button>
+        )}
+      </div>
+    </>
+  )
+}

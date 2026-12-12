@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { arrange, type SavedView, type WorkspacePrefs, type ViewFilters } from './preferences'
 import { SavedViews } from './SavedViews'
+import { attentionSignals } from './attention/signals.mjs'
 import {
   BookOpen,
   ArrowUpRight,
@@ -17,6 +18,7 @@ import {
   Activity,
   MessagesSquare,
   Bell,
+  BellRing,
 } from 'lucide-react'
 import { Avatar } from './Avatar'
 import { Pill } from './Office'
@@ -79,6 +81,36 @@ function Attention({ p, i, go }: { p: Project; i: Issue; go: Go }) {
           </small>
         )}
       </div>
+    </button>
+  )
+}
+function InboxAttention({ projects, go }: { projects: Project[]; go: Go }) {
+  const { urgent } = attentionSignals(projects, Date.now())
+  const tasks = urgent.filter((u) => u.panel.kind === 'task').length
+  const messages = urgent.length - tasks
+  const alerts = [
+    tasks && tasks + (tasks === 1 ? ' task' : ' tasks'),
+    messages && messages + (messages === 1 ? ' failed delivery' : ' failed deliveries'),
+  ]
+    .filter(Boolean)
+    .join(' and ')
+  return (
+    <button
+      className="inline inbox-attention"
+      aria-label="Attention center"
+      aria-describedby="attention-summary"
+      onClick={() => go({ kind: 'attention' })}
+    >
+      <BellRing size={18} />
+      <span className="summary">
+        <strong>Attention center</strong>
+        <small id="attention-summary">
+          {alerts
+            ? 'Review ' + alerts + ' across the workspace.'
+            : 'Review decisions, catch up on activity and manage snoozed threads.'}
+        </small>
+      </span>
+      <ChevronRight size={16} />
     </button>
   )
 }
@@ -489,6 +521,7 @@ export function Work({
           <Overview projects={projects} go={go} nav={nav} />
         ) : (
           <>
+            {page === 'inbox' && <InboxAttention projects={projects} go={go} />}
             <div className="inline list-controls">
               <div className="seg">
                 {options.map((f) => (
@@ -546,7 +579,7 @@ export function Work({
                   {query
                     ? 'No matches found.'
                     : page === 'inbox' && filter === 'Open'
-                      ? 'Nothing needs your attention.'
+                      ? 'No open decisions.'
                       : 'Nothing here yet.'}
                 </div>
               )}

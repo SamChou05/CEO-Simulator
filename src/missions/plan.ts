@@ -1,0 +1,148 @@
+import type { Project, Worker } from '../types'
+
+export type Mission = {
+  id: string
+  at: number
+  goal: string
+  steps: { id: string; task: string }[]
+}
+export type MissionProject = Project & { missions?: Mission[] }
+
+export type Vertex = { id: string; deps: string[] }
+export type Step = Vertex & {
+  title: string
+  worker: string
+  context: string
+  expected: string
+  files: string
+  review: boolean
+  codeDeps: string[]
+}
+export type Workflow = { goal: string; steps: Step[] }
+export type Plan = Workflow & { missionId: string }
+export type Template = Workflow & { id: string; name: string }
+export const stageLimit = 50
+
+export function blankStep(p: Project, owner?: string): Step {
+  const active = p.workers.filter((w) => !w.archived)
+  return {
+    id: crypto.randomUUID(),
+    title: '',
+    worker: active.find((w) => w.id === owner)?.id || (active.length === 1 ? active[0].id : ''),
+    context: '',
+    files: '',
+    expected: '',
+    review: !!p.defaultReview,
+    deps: [],
+    codeDeps: [],
+  }
+}
+
+export function newPlan(p: Project, owner?: string): Plan {
+  return { missionId: crypto.randomUUID(), goal: '', steps: [blankStep(p, owner)] }
+}
+
+export function instantiate({ goal, steps }: Workflow): Plan {
+  const ids = new Map(steps.map((s) => [s.id, crypto.randomUUID()]))
+  const map = (id: string) => ids.get(id)!
+  return {
+    missionId: crypto.randomUUID(),
+    goal,
+    steps: steps.map((s) => ({ ...s, id: map(s.id), deps: s.deps.map(map), codeDeps: s.codeDeps.map(map) })),
+  }
+}
+
+// Each row can start once all its incoming edges are satisfied. Keep input
+// order within a row, including when a user adds a prerequisite out of order.
+export function layers<T extends Vertex>(nodes: T[]): T[][] | undefined {
+  const pending = new Set(nodes.map((n) => n.id))
+  const seen = new Set<string>()
+  const rows: T[][] = []
+  if (pending.size !== nodes.length) return
+  while (pending.size) {
+    const row = nodes.filter((n) => pending.has(n.id) && n.deps.every((d) => seen.has(d)))
+    if (!row.length) return
+    for (const n of row) {
+      pending.delete(n.id)
+      seen.add(n.id)
+    }
+    rows.push(row)
+  }
+  return rows
+}
+
+// Connecting any of these nodes back to the selected stage would form a cycle.
+export function descendants(steps: Vertex[], id: string) {
+  const blocked = new Set([id])
+  for (const row of layers(steps) || []) {
+    for (const step of row) if (step.deps.some((dep) => blocked.has(dep))) blocked.add(step.id)
+  }
+  return blocked
+}
+
+export function removeStep(steps: Step[], id: string) {
+  return steps
+    .filter((s) => s.id !== id)
+    .map((s) => ({
+      ...s,
+      deps: s.deps.filter((d) => d !== id),
+      codeDeps: s.codeDeps.filter((d) => d !== id),
+    }))
+}
+
+export function problem(plan: Plan, owners: Worker[]) {
+  if (!plan.goal.trim()) return { message: 'Enter a mission goal.' }
+  for (const [index, step] of plan.steps.entries()) {
+    if (!step.title.trim()) return { message: 'Enter a goal for stage ' + (index + 1) + '.', step }
+    if (!owners.some((w) => w.id === step.worker && !w.archived))
+      return { message: 'Choose an active owner for stage ' + (index + 1) + '.', step }
+  }
+}
+
+const validId = (v: unknown) => typeof v === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(v)
+function links(v: unknown): v is string[] {
+  return Array.isArray(v) && v.length < stageLimit && v.every(validId) && new Set(v).size === v.length
+}
+function validWorkflow(v: Workflow) {
+  return (
+    typeof v?.goal === 'string' &&
+    v.goal.length <= 4000 &&
+    Array.isArray(v.steps) &&
+    v.steps.length > 0 &&
+    v.steps.length <= stageLimit &&
+    v.steps.every(
+      (s) =>
+        validId(s?.id) &&
+        [s.title, s.worker, s.context, s.expected, s.files].every((t) => typeof t === 'string') &&
+        typeof s.review === 'boolean' &&
+        links(s.deps) &&
+        links(s.codeDeps) &&
+        s.codeDeps.every((d) => s.deps.includes(d)),
+    ) &&
+    !!layers(v.steps)
+  )
+}
+
+export function readPlan(text: string): Plan | undefined {
+  if (!text) return
+  try {
+    const v = JSON.parse(text)
+    if (validId(v?.missionId) && validWorkflow(v)) return v
+  } catch {
+    /* Ignore incomplete browser data. */
+  }
+}
+
+export function readTemplates(text: string): Template[] {
+  if (!text) return []
+  try {
+    const rows = JSON.parse(text)
+    if (Array.isArray(rows))
+      return rows.filter(
+        (v) => validId(v?.id) && typeof v.name === 'string' && v.name.trim() && validWorkflow(v),
+      )
+  } catch {
+    /* Keep the editor usable when browser storage is corrupt. */
+  }
+  return []
+}

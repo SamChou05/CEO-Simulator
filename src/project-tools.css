@@ -1,0 +1,133 @@
+.panel-terminal .modal:has(> .relay-terminal) {
+  width: min(1050px, 95vw);
+  height: min(700px, 92dvh);
+  max-height: 92dvh;
+  overflow: hidden;
+}
+.panel-tools .modal {
+  width: min(720px, 95vw);
+}
+.tl-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 16px 18px 16px 24px;
+  border-bottom: 1px solid var(--line);
+}
+.tl-heading h2 {
+  font-size: 16px;
+  white-space: nowrap;
+  letter-spacing: -0.3px;
+}
+.tl-heading select {
+  min-width: 0;
+  max-width: 45%;
+  margin-left: auto;
+  font-size: 13px;
+  padding: 7px 9px;
+  text-overflow: ellipsis;
+}
+.tl-items {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px 12px;
+  padding: 12px;
+}
+.tl-item,
+.tl-launch,
+.tl-launch strong {
+  display: flex;
+  align-items: center;
+}
+.tl-item {
+  border-radius: 10px;
+  padding-right: 6px;
+}
+.tl-item:has(.tl-launch:hover),
+.tl-item:focus-within {
+  background: var(--subtle);
+}
+.tl-launch {
+  text-align: left;
+  gap: 13px;
+  flex: 1;
+  padding: 14px 4px 14px 13px;
+  border-radius: 9px;
+}
+.tl-launch > svg {
+  color: var(--accent);
+}
+.tl-launch strong {
+  font-weight: 590;
+  letter-spacing: -0.2px;
+  gap: 9px;
+  font-size: 14px;
+}
+.tl-launch kbd {
+  font-size: 10px;
+  font-weight: 480;
+  color: var(--muted);
+}
+.tl-launch small {
+  display: block;
+  color: var(--secondary);
+  font-size: 12px;
+  line-height: 1.4;
+  margin-top: 4px;
+}
+.tl-pin {
+  color: var(--muted);
+}
+.tl-pin[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--tint);
+}
+.tl-pin[aria-pressed='true'] svg {
+  fill: currentColor;
+}
+.tool-launcher p {
+  font-size: 12px;
+  color: var(--secondary);
+  border-top: 1px solid var(--line);
+  padding: 14px 24px;
+}
+@media (max-width: 670px) {
+  .tl-items {
+    grid-template-columns: 1fr;
+    padding: 8px;
+  }
+  .tl-heading {
+    position: sticky;
+    top: 0;
+    padding: 12px 12px 12px 18px;
+    gap: 7px;
+    background: var(--surface);
+    z-index: 1;
+  }
+  .tl-launch {
+    padding-block: 9px;
+  }
+}
+@container workspace (max-width:1000px) {
+  header .brief-btn:not(.tools-entry) span {
+    display: none;
+  }
+}
+@container workspace (max-width:455px) {
+  header .brief-btn:not(.git-entry, .tools-entry) {
+    display: none;
+  }
+}
+@container workspace (max-width:390px) {
+  header .git-entry {
+    display: none;
+  }
+}
+@container workspace (max-width:355px) {
+  header .brief-btn.tools-entry {
+    display: flex;
+  }
+  header .toggle-feed {
+    display: none;
+  }
+}

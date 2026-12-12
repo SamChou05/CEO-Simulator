@@ -1,0 +1,187 @@
+import type { ReactNode } from 'react'
+import { Crown, GitBranch } from 'lucide-react'
+import { Avatar } from '../Avatar'
+import type { DetailProps } from '../types'
+import type { Role } from './presets.mjs'
+
+export type Destination = Pick<DetailProps, 'p' | 'snapshot'>
+
+function defaults({ p, snapshot }: Destination, member: Role) {
+  const models = snapshot?.models ?? []
+  const projectModel = p.model || snapshot?.defaultModel
+  const model = models.find((m) => m.id === (member.model || projectModel))
+  const efforts = model?.efforts ?? []
+  const inherited = !efforts.length || efforts.includes(p.effort || '')
+  const effort = (inherited && p.effort) || model?.defaultEffort
+  return { models, projectModel, model, efforts, effort }
+}
+
+export function MemberSummary({
+  member,
+  p,
+  snapshot,
+  actions,
+  children,
+}: Destination & { member: Role; actions?: ReactNode; children?: ReactNode }) {
+  const { model, projectModel, effort } = defaults({ p, snapshot }, member)
+  const reasoning = member.effort || effort
+  return (
+    <div className="rt-member">
+      <Avatar skin={member.skin} size={37} />
+      <div className="rd-stack rd-tight">
+        <div className="rd-inline rd-wrap rt-member-head">
+          <strong>{member.name}</strong>
+          {member.lead && (
+            <span className="rt-lead">
+              <Crown size={13} /> Lead
+            </span>
+          )}
+          <span className="rt-purpose">{member.role}</span>
+          {actions && <span className="rd-inline rd-wrap rt-actions">{actions}</span>}
+        </div>
+        {member.instructions && <p className="rd-copy">{member.instructions}</p>}
+        {!p.demo && (
+          <div className="rd-inline rd-muted rd-wrap rt-runtime">
+            <GitBranch size={13} />
+            <span>{(member.isolated ?? p.isolated) ? 'New worktree' : 'Shared checkout'}</span>
+            <span>·</span>
+            <span>{model?.name || member.model || projectModel || 'Codex default'}</span>
+            {reasoning && <span>· {reasoning} reasoning</span>}
+          </div>
+        )}
+        {children}
+      </div>
+    </div>
+  )
+}
+
+export function MemberFields({
+  member,
+  p,
+  snapshot,
+  onChange,
+  otherLead,
+}: Destination & {
+  member: Role
+  onChange: (member: Role) => void
+  otherLead?: string
+}) {
+  const { models, model, projectModel, efforts, effort } = defaults({ p, snapshot }, member)
+  const patch = (change: Partial<Role>) => onChange({ ...member, ...change })
+  return (
+    <div className="rd-stack rt-fields">
+      <div className="rd-inline rt-identity">
+        <label className="rd-field rd-fill">
+          Agent name
+          <input
+            required
+            autoComplete="off"
+            placeholder="e.g. Nova"
+            value={member.name}
+            onChange={(e) => patch({ name: e.target.value })}
+          />
+        </label>
+        <div className="rd-field">
+          Avatar
+          <div className="rd-avatars" role="group" aria-label="Avatar">
+            {Array.from({ length: 6 }, (_, skin) => (
+              <button
+                key={skin}
+                type="button"
+                aria-label={'Avatar ' + (skin + 1)}
+                aria-pressed={member.skin % 6 === skin}
+                onClick={() => patch({ skin })}
+              >
+                <Avatar skin={skin} size={28} />
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+      <label className="rd-field">
+        Role or purpose
+        <input
+          required
+          value={member.role}
+          placeholder="e.g. Review changes for regressions"
+          onChange={(e) => patch({ role: e.target.value })}
+        />
+      </label>
+      <label className="rd-field">
+        Custom instructions
+        <textarea
+          rows={3}
+          value={member.instructions}
+          placeholder="How should this agent approach each assignment?"
+          onChange={(e) => patch({ instructions: e.target.value })}
+        />
+      </label>
+      <div className="rd-inline rd-wrap">
+        <label className="rd-check">
+          <input type="checkbox" checked={member.lead} onChange={(e) => patch({ lead: e.target.checked })} />
+          <Crown size={15} /> Team lead
+        </label>
+        <span className="rd-muted">
+          {otherLead
+            ? 'This agent would replace ' + otherLead + ' as lead.'
+            : 'Leads can delegate to teammates.'}
+        </span>
+      </div>
+      {!p.demo && (
+        <>
+          <div className="rd-pair">
+            <label className="rd-field">
+              Model
+              <select
+                aria-label="Model"
+                value={member.model}
+                onChange={(e) => patch({ model: e.target.value, effort: '' })}
+              >
+                <option value="">Project default{projectModel && ' · ' + projectModel}</option>
+                {member.model && !model && <option value={member.model}>{member.model} · unavailable</option>}
+                {models.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name || m.id}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="rd-field">
+              Reasoning effort
+              <select
+                aria-label="Reasoning effort"
+                value={member.effort}
+                onChange={(e) => patch({ effort: e.target.value })}
+              >
+                <option value="">Default{effort && ' · ' + effort}</option>
+                {member.effort && !efforts.includes(member.effort) && (
+                  <option value={member.effort}>{member.effort} · unavailable</option>
+                )}
+                {efforts.map((value) => (
+                  <option key={value} value={value}>
+                    {value === 'xhigh' ? 'Extra high' : value.charAt(0).toUpperCase() + value.slice(1)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          {!models.length && (
+            <span className="rd-muted">Connect to Codex to choose models and reasoning effort.</span>
+          )}
+          <label className="rd-field">
+            Checkout
+            <select
+              aria-label="Checkout"
+              value={member.isolated === null ? '' : member.isolated ? 'isolated' : 'shared'}
+              onChange={(e) => patch({ isolated: e.target.value ? e.target.value === 'isolated' : null })}
+            >
+              <option value="">Project default · {p.isolated ? 'New worktree' : 'Shared checkout'}</option>
+              <option value="shared">Shared checkout</option>
+              <option value="isolated">New isolated Git worktree</option>
+            </select>
+          </label>
+        </>
+      )}
+    </div>
+  )
+}

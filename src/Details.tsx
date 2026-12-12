@@ -26,12 +26,14 @@ import {
   Lightbulb,
   Link2,
   ListChecks,
+  ListPlus,
   LoaderCircle,
   MessageSquare,
   Network,
   Pencil,
   Play,
   Plus,
+  Quote,
   RefreshCw,
   Reply,
   Send,
@@ -45,6 +47,7 @@ import {
 } from 'lucide-react'
 import { Avatar } from './Avatar'
 import { TaskTemplates } from './TaskTemplates'
+import { AttemptHistory } from './TaskEvidence'
 import type { TaskContent } from './TaskTemplates'
 import { clearSentDraft, draftKey, useLocalText } from './localDrafts'
 import { assignment, by as byId, label as name } from './model'
@@ -170,7 +173,15 @@ function OpenWorker({ id, source }: { id: string; source?: string }) {
     </button>
   )
 }
-function TaskRow({ task, person = false }: { task: Task; person?: boolean }) {
+function TaskRow({
+  task,
+  person = false,
+  dependency,
+}: {
+  task: Task
+  person?: boolean
+  dependency?: string
+}) {
   const { p, open } = usePanel()
   return (
     <button type="button" className="rd-row" onClick={() => open({ kind: 'task', id: task.id })}>
@@ -180,6 +191,7 @@ function TaskRow({ task, person = false }: { task: Task; person?: boolean }) {
         {person && (
           <span className="rd-muted" style={{ display: 'block' }}>
             {name(p, task.worker)}
+            {dependency && ' · ' + dependency}
           </span>
         )}
       </span>
@@ -476,7 +488,17 @@ function WorkerForm() {
     if (w) run('editWorker', { ...data, id: w.id }, () => open({ kind: 'thread', id: w.id }))
     else
       run('worker', { ...data, fork: fork?.id, importId: importing ? importId : undefined }, (id) =>
-        open(panel.file ? { kind: 'task', worker: id, file: panel.file } : { kind: 'thread', id }),
+        open(
+          panel.file || panel.contextDraft
+            ? {
+                kind: 'task',
+                worker: id,
+                file: panel.file,
+                reviewDraft: panel.reviewDraft,
+                contextDraft: panel.contextDraft,
+              }
+            : { kind: 'thread', id },
+        ),
       )
   }
   return (
@@ -652,11 +674,73 @@ function WorkerForm() {
   )
 }
 
+function DependencyChoice({ task, editing, assigned }: { task: Task; editing?: Task; assigned?: Worker }) {
+  const { p } = usePanel()
+  const [chosen, setChosen] = useState(!!editing?.deps.includes(task.id))
+  const [requireCode, setRequireCode] = useState(!!editing?.codeDeps?.includes(task.id))
+  const otherCheckout = (byId(p, task.worker)?.cwd || p.cwd) !== (assigned?.cwd || p.cwd)
+  return (
+    <div>
+      <label className="rd-check">
+        <input
+          type="checkbox"
+          name="deps"
+          value={task.id}
+          checked={chosen}
+          onChange={(e) => setChosen(e.target.checked)}
+        />
+        <span className="rd-fill">
+          {task.title}
+          <span className="rd-muted" style={{ display: 'block' }}>
+            {name(p, task.worker)}
+            {otherCheckout && ' · Different checkout'}
+          </span>
+        </span>
+        <Status task={task} />
+      </label>
+      {chosen && (
+        <div className="rd-dep-options">
+          <div className="rd-inline rd-wrap rd-tight">
+            <label className="rd-check">
+              <input
+                type="radio"
+                name={'condition-' + task.id}
+                checked={!requireCode}
+                onChange={() => setRequireCode(false)}
+              />
+              Result available
+            </label>
+            <label className="rd-check">
+              <input
+                type="radio"
+                name={'condition-' + task.id}
+                checked={requireCode}
+                onChange={() => setRequireCode(true)}
+                disabled={p.demo}
+              />
+              Code present
+            </label>
+            {requireCode && <input type="hidden" value={task.id} name="codeDeps" />}
+          </div>
+          <p className="rd-muted">
+            {p.demo
+              ? 'Demo tasks share results only.'
+              : requireCode
+                ? 'Requires a new commit in a clean checkout without overlapping work. ' +
+                  (assigned?.name || 'The agent') +
+                  ' must have that commit with matching files in a clean checkout. Relay won’t merge changes.'
+                : 'Share the result when complete. Files stay in their checkout.'}
+          </p>
+        </div>
+      )}
+    </div>
+  )
+}
 function TaskPanel() {
   const { p, panel, run, open, close, busy } = usePanel()
   const t = p.tasks.find((x) => x.id === panel.id)
   const parent = p.tasks.find((x) => x.id === (t?.parent || panel.source))
-  const [edit, setEdit] = useState(!panel.id)
+  const [edit, setEdit] = useState(!panel.id || panel.tab === 'edit')
   const [moving, setMoving] = useState(false)
   const [cancel, setCancel] = useState(false)
   // A diff can describe uncommitted files found in this checkout only.
@@ -669,14 +753,15 @@ function TaskPanel() {
   )
   const copy = p.tasks.find((x) => x.id === panel.task)
   const source = t || copy
+  const draft = panel.reviewDraft
   const [worker, setWorker] = useState(
     t?.worker || people.find((w) => w.id === (panel.worker || copy?.worker))?.id || people[0]?.id || '',
   )
   const [content, setContent] = useState<TaskContent>(() => ({
-    title: source?.title || (panel.file ? 'Review changes to ' + panel.file : ''),
-    context: source?.context || '',
-    files: source?.files || panel.file || '',
-    expected: source?.expected || '',
+    title: source?.title || draft?.title || (panel.file ? 'Review changes to ' + panel.file : ''),
+    context: source?.context || draft?.context || panel.contextDraft || '',
+    files: source?.files || draft?.files || panel.file || '',
+    expected: source?.expected || draft?.expected || '',
     review: source ? !!source.review : !!p.defaultReview,
   }))
   if (panel.id && !t) return <Missing />
@@ -703,6 +788,7 @@ function TaskPanel() {
       expected: value(fields, 'expected'),
       files: value(fields, 'files'),
       deps: fields.getAll('deps'),
+      codeDeps: fields.getAll('codeDeps'),
       review: fields.has('review'),
     }
     run(
@@ -746,7 +832,17 @@ function TaskPanel() {
                 ? 'Add an agent in the shared checkout to review this change.'
                 : 'Add an agent to own this task.'}
             </p>
-            <button className="rd-primary" onClick={() => open({ kind: 'worker', file: panel.file })}>
+            <button
+              className="rd-primary"
+              onClick={() =>
+                open({
+                  kind: 'worker',
+                  file: panel.file,
+                  reviewDraft: draft,
+                  contextDraft: panel.contextDraft,
+                })
+              }
+            >
               <Plus size={16} />
               Add agent
             </button>
@@ -856,23 +952,7 @@ function TaskPanel() {
                   </summary>
                   <div className="rd-choices">
                     {dependencies.map((v) => (
-                      <label key={v.id} className="rd-check">
-                        <input
-                          type="checkbox"
-                          name="deps"
-                          value={v.id}
-                          defaultChecked={t?.deps.includes(v.id)}
-                        />
-                        <span className="rd-fill">
-                          {v.title}
-                          <span className="rd-muted" style={{ display: 'block' }}>
-                            {name(p, v.worker)}
-                            {(byId(p, v.worker)?.cwd || p.cwd) !== (assigned?.cwd || p.cwd) &&
-                              ' · Different checkout. Only the result is shared.'}
-                          </span>
-                        </span>
-                        <Status task={v} />
-                      </label>
+                      <DependencyChoice key={v.id} task={v} editing={t} assigned={assigned} />
                     ))}
                   </div>
                 </details>
@@ -935,6 +1015,31 @@ function TaskPanel() {
           </div>
         )}
         {byId(p, t.worker) && <Checkout worker={byId(p, t.worker)!} />}
+        {(t.waitReason || (t.status === 'waiting' && !!t.codeDeps?.length)) && (
+          <div className="rd-box rd-callout">
+            <span className="rd-name rd-inline">
+              <Clock3 size={15} />
+              Waiting for prerequisites
+            </span>
+            <span>
+              {t.waitReason ||
+                'Relay will check for the required commits when all prerequisite tasks finish.'}
+            </span>
+            {t.status === 'waiting' && !!t.codeDeps?.length && (
+              <>
+                <p>Once the required commits are in this checkout, recheck to start eligible work.</p>
+                <button
+                  className="rd-btn rd-mini"
+                  disabled={busy}
+                  onClick={() => run('recheck', { task: t.id })}
+                >
+                  <RefreshCw size={14} />
+                  Recheck code
+                </button>
+              </>
+            )}
+          </div>
+        )}
         {needs && (
           <button className="rd-row rd-callout" onClick={() => open({ kind: 'issue', id: needs.id })}>
             <CircleAlert size={15} />
@@ -957,7 +1062,12 @@ function TaskPanel() {
           <div className="rd-stack rd-tight">
             <span className="rd-name">Prerequisites</span>
             {deps.map((v) => (
-              <TaskRow task={v} key={v.id} person />
+              <TaskRow
+                task={v}
+                key={v.id}
+                person
+                dependency={t.codeDeps?.includes(v.id) ? 'Requires code' : 'Result only'}
+              />
             ))}
           </div>
         )}
@@ -975,6 +1085,7 @@ function TaskPanel() {
             <Rich text={t.result} />
           </div>
         )}
+        <AttemptHistory p={p} open={open} attempts={t.attempts} />
         {t.status === 'completed' && t.result && !byId(p, t.worker)?.archived && (
           <button
             className="rd-btn"
@@ -1281,8 +1392,15 @@ function MessageDetail({ m }: { m: Message }) {
           <div className="rd-stack rd-tight">
             <span className="rd-name">Related task</span>
             <TaskRow task={origin} person />
+            {m.kind === 'handoff' && <AttemptHistory p={p} open={open} attempts={origin.attempts} />}
           </div>
         )}
+        {m.attempts?.length ? (
+          <div className="rd-stack rd-tight">
+            <span className="rd-name">Recipient activity</span>
+            <AttemptHistory p={p} open={open} attempts={m.attempts} />
+          </div>
+        ) : null}
         {respond ? (
           <form
             className="rd-stack"
@@ -1365,6 +1483,7 @@ function IssueDetail({ i }: { i: Issue }) {
         </div>
         <h3 className="rd-title">{i.title}</h3>
         {i.kind === 'review' && byId(p, i.worker) && <Checkout worker={byId(p, i.worker)!} />}
+        {t && <AttemptHistory p={p} open={open} attempts={t.attempts} />}
         {i.reason &&
           (permission ? <code className="rd-copy">{i.reason}</code> : <p className="rd-copy">{i.reason}</p>)}
         {(t || affected.length > 0) && (
@@ -1771,11 +1890,75 @@ function ThreadActivity({ w }: { w: Worker }) {
     </div>
   )
 }
+function QueuedTask({ task, index }: { task: Task; index: number }) {
+  const { open, run, busy } = usePanel()
+  const [confirm, setConfirm] = useState(false)
+  return (
+    <div className="rd-queued-row">
+      <div className="rd-inline rd-tight">
+        <span className="rd-muted">{index + 1}</span>
+        <button
+          className="rd-fill rd-queue-title"
+          title="View task"
+          onClick={() => open({ kind: 'task', id: task.id })}
+        >
+          <span className="rd-fill">{task.title}</span>
+          <ChevronRight size={14} />
+        </button>
+      </div>
+      <div className="rd-inline rd-wrap rd-tight">
+        {confirm ? (
+          <>
+            <span className="rd-fill rd-muted">Remove this task?</span>
+            <button className="rd-btn rd-mini" onClick={() => setConfirm(false)}>
+              Keep
+            </button>
+            <button
+              className="rd-danger rd-mini"
+              disabled={busy}
+              onClick={() => run('cancel', { id: task.id, queuedOnly: true, worker: task.worker })}
+            >
+              Confirm cancellation
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              className="rd-link"
+              disabled={busy}
+              onClick={() => open({ kind: 'task', id: task.id, tab: 'edit' })}
+            >
+              <Pencil size={13} />
+              Edit
+            </button>
+            {index > 0 && (
+              <button
+                className="rd-link"
+                title={'Move to front · ' + task.title}
+                disabled={busy}
+                onClick={() => run('prioritize', { id: task.id, worker: task.worker })}
+              >
+                <ArrowUp size={14} />
+                Move to front
+              </button>
+            )}
+            <span className="rd-fill" />
+            <button className="rd-link rd-warn" disabled={busy} onClick={() => setConfirm(true)}>
+              Cancel
+            </button>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
 function Thread({ w }: { w: Worker }) {
   const { p, panel, open, run, busy } = usePanel()
   const tabs = ['Chat', 'Tasks', 'Messages', 'Activity']
   const [tab, setTab] = useState(tabs.find((v) => v.toLowerCase() === panel.tab?.toLowerCase()) || 'Chat')
   const { text, setText, temporary } = useLocalText(draftKey(p.id, w.id))
+  const mode = useLocalText('relay:composeMode:' + p.id + ':' + w.id)
+  const queueNext = mode.text === 'queue'
   const modSend = useLocalText('relay:send').text === 'mod'
   const [menu, setMenu] = useState(false)
   const [saving, setSaving] = useState('')
@@ -1786,6 +1969,7 @@ function Thread({ w }: { w: Worker }) {
   const composer = useRef<HTMLTextAreaElement>(null)
   const pinned = useRef(!panel.source)
   const tasks = p.tasks.filter((t) => t.worker === w.id)
+  const queued = tasks.filter((t) => t.status === 'queued')
   const issues = p.issues.filter((i) => !i.closed && i.worker === w.id)
   const current = assignment(p, w)
   const teammate = p.messages.find(
@@ -1808,7 +1992,19 @@ function Thread({ w }: { w: Worker }) {
   ].sort((a, b) => a.at - b.at)
   const tick = p.events.find((e) => e.worker === w.id)
   const muted = !!issues.length && !running
+  const transitioning = !!w.run && (!w.run.turn || w.run.checking || w.run.finishing || !!w.run.stop)
+  const unavailable = !queueNext && (muted || transitioning)
+  const waitingOn = w.run?.stop
+    ? 'Stopping…'
+    : w.run?.checking
+      ? 'Checking code…'
+      : w.run?.finishing
+        ? 'Recording results…'
+        : 'Connecting…'
   const last = chat.at(-1)
+  useEffect(() => {
+    if (queueNext && !running && !text) mode.setText('')
+  }, [queueNext, running, text])
   useLayoutEffect(() => {
     if (tab !== 'Chat') return
     if (panel.source && focus.current) {
@@ -1832,12 +2028,41 @@ function Thread({ w }: { w: Worker }) {
     return () => document.removeEventListener('pointerdown', hide)
   }, [menu])
   const send = () => {
-    if (busy || !text.trim() || muted) return
-    run('chat', { worker: w.id, text }, () => {
+    if (busy || !text.trim() || unavailable) return
+    // Sending from idle must create an assignment even if another turn starts
+    // between rendering and submission. Only an explicit steer targets a turn.
+    const action = running && !queueNext ? 'chat' : 'task'
+    const data = queueNext
+      ? { worker: w.id, title: text, next: true }
+      : running
+        ? { worker: w.id, text, expectedTurnId: w.run?.turn }
+        : { worker: w.id, title: text }
+    run(action, data, () => {
       pinned.current = true
-      setTab('Chat')
-      if (area.current) area.current.scrollTop = area.current.scrollHeight
+      if (!queueNext) {
+        setTab('Chat')
+        if (area.current) area.current.scrollTop = area.current.scrollHeight
+      }
       composer.current?.focus()
+    })
+  }
+  const quote = (bubble: Element | null, message: Worker['chat'][number]) => {
+    const selection = window.getSelection()
+    const selected =
+      selection &&
+      !selection.isCollapsed &&
+      bubble?.contains(selection.anchorNode) &&
+      bubble.contains(selection.focusNode)
+        ? selection.toString().trim()
+        : ''
+    const source = message.role === 'user' ? 'You' : w.name
+    const snippet = (selected || message.text).replace(/^/gm, '> ')
+    const next = (text ? text.trimEnd() + '\n\n' : '') + '> ' + source + ' wrote\n' + snippet + '\n\n'
+    setText(next)
+    requestAnimationFrame(() => {
+      composer.current?.focus()
+      composer.current?.setSelectionRange(next.length, next.length)
+      if (composer.current) composer.current.scrollTop = composer.current.scrollHeight
     })
   }
   const compose = () => open({ kind: 'message', worker: w.id })
@@ -1878,6 +2103,17 @@ function Thread({ w }: { w: Worker }) {
                       <Send size={15} />
                       Send to a teammate
                     </button>
+                    {!p.demo && (
+                      <button
+                        onClick={() => {
+                          setMenu(false)
+                          open({ kind: 'terminal', worker: w.id })
+                        }}
+                      >
+                        <Terminal size={15} />
+                        Open terminal
+                      </button>
+                    )}
                     {w.codex && (
                       <button
                         disabled={running || busy}
@@ -2046,6 +2282,17 @@ function Thread({ w }: { w: Worker }) {
                     <span className="rd-muted rd-fill" title={date(c.at)}>
                       {time(c.at)}
                     </span>
+                    {!w.archived && (
+                      <button
+                        type="button"
+                        className="rd-icon rd-bookmark"
+                        title="Quote reply"
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={(event) => quote(event.currentTarget.closest('.rd-chat'), c)}
+                      >
+                        <Quote size={14} />
+                      </button>
+                    )}
                     {saved ? (
                       <button className="rd-link" onClick={() => open({ kind: 'brief', id: saved.id })}>
                         <Check size={13} />
@@ -2075,13 +2322,11 @@ function Thread({ w }: { w: Worker }) {
                 style={{ alignSelf: 'flex-start' }}
               >
                 <LoaderCircle className="rd-spin" size={14} />
-                {w.run.stop
-                  ? 'Stopping…'
-                  : !w.run.turn
-                    ? 'Connecting…'
-                    : tick && ['command', 'file'].includes(tick.kind)
-                      ? tick.text
-                      : w.name + ' is working…'}
+                {transitioning
+                  ? waitingOn
+                  : tick && ['command', 'file'].includes(tick.kind)
+                    ? tick.text
+                    : w.name + ' is working…'}
                 <ChevronRight size={13} />
               </button>
             )}
@@ -2099,25 +2344,14 @@ function Thread({ w }: { w: Worker }) {
             {tasks.filter(active).map((t) => (
               <TaskRow key={t.id} task={t} />
             ))}
-            {tasks.some((t) => t.status === 'queued') && <h3 className="rd-title">Queue</h3>}
-            {tasks
-              .filter((t) => t.status === 'queued')
-              .map((t, i) => (
-                <div key={t.id} className="rd-inline rd-queued-row">
-                  <span className="rd-muted">{i + 1}</span>
-                  <TaskRow task={t} />
-                  {i > 0 && (
-                    <button
-                      className="rd-icon"
-                      disabled={busy}
-                      title={'Move to front · ' + t.title}
-                      onClick={() => run('prioritize', { id: t.id, worker: w.id })}
-                    >
-                      <ArrowUp size={16} />
-                    </button>
-                  )}
-                </div>
-              ))}
+            {!!queued.length && (
+              <div className="rd-stack">
+                <h3 className="rd-title">Queue</h3>
+                {queued.map((t, i) => (
+                  <QueuedTask key={t.id} task={t} index={i} />
+                ))}
+              </div>
+            )}
             {tasks.some((t) => !active(t) && t.status !== 'queued') && (
               <h3 className="rd-title">Other assignments</h3>
             )}
@@ -2165,6 +2399,47 @@ function Thread({ w }: { w: Worker }) {
         </div>
       ) : (
         <div className="rd-composer">
+          {(running || queueNext || !!queued.length) && (
+            <div className="rd-inline rd-wrap rd-send-options">
+              {(running || queueNext) && (
+                <div className="rd-inline rd-send-mode" role="group" aria-label="Send as">
+                  <button
+                    aria-pressed={!queueNext}
+                    title={running ? 'Change direction during the current turn' : 'Add an assignment'}
+                    onClick={() => {
+                      mode.setText('')
+                      composer.current?.focus()
+                    }}
+                  >
+                    <Send size={13} />
+                    {running ? 'Steer now' : 'Assign'}
+                  </button>
+                  <button
+                    aria-pressed={queueNext}
+                    title="Start a separate task at the front of this queue"
+                    onClick={() => {
+                      mode.setText('queue')
+                      composer.current?.focus()
+                    }}
+                  >
+                    <ListPlus size={15} />
+                    Queue next
+                  </button>
+                </div>
+              )}
+              {!!queued.length && (
+                <button
+                  className="rd-link"
+                  title={'Next · ' + queued[0].title}
+                  onClick={() => setTab('Tasks')}
+                >
+                  <Clock3 size={13} />
+                  {queued.length} queued
+                  <ChevronRight size={13} />
+                </button>
+              )}
+            </div>
+          )}
           <form
             onSubmit={(e) => {
               e.preventDefault()
@@ -2176,11 +2451,15 @@ function Thread({ w }: { w: Worker }) {
               aria-label={'Message ' + w.name}
               rows={2}
               placeholder={
-                muted
-                  ? 'Resolve the inbox item to continue…'
-                  : running
-                    ? 'Steer ' + w.name + '…'
-                    : 'Give ' + w.name + ' an assignment…'
+                queueNext
+                  ? 'Add a separate task at the front of the queue…'
+                  : muted
+                    ? 'Resolve the inbox item to continue…'
+                    : transitioning
+                      ? waitingOn
+                      : running
+                        ? 'Steer ' + w.name + '…'
+                        : 'Give ' + w.name + ' an assignment…'
               }
               value={text}
               onChange={(e) => setText(e.target.value)}
@@ -2223,7 +2502,7 @@ function Thread({ w }: { w: Worker }) {
                 <button
                   className="rd-btn rd-mini"
                   type="button"
-                  disabled={busy || !!w.run?.stop}
+                  disabled={busy || transitioning}
                   onClick={() => run('interrupt', { worker: w.id })}
                 >
                   <Square size={11} fill="currentColor" />
@@ -2233,11 +2512,14 @@ function Thread({ w }: { w: Worker }) {
               <button
                 type="submit"
                 className="rd-primary rd-send"
-                title={modSend ? 'Send (⌘ / Ctrl + Enter)' : 'Send (Enter)'}
+                title={
+                  (queueNext ? 'Queue next' : running ? 'Steer now' : 'Send') +
+                  (modSend ? ' (⌘ / Ctrl + Enter)' : ' (Enter)')
+                }
                 aria-label="Send"
-                disabled={!text.trim() || busy || muted}
+                disabled={!text.trim() || busy || unavailable}
               >
-                <ArrowUp size={18} />
+                {queueNext ? <ListPlus size={18} /> : <ArrowUp size={18} />}
               </button>
             </div>
           </form>
@@ -2287,8 +2569,17 @@ function DetailView(props: DetailProps) {
     setBusy(true)
     try {
       const result = await act(type, data)
-      if (type === 'chat' && typeof data?.worker === 'string' && typeof data.text === 'string') {
-        clearSentDraft(props.p.id, data.worker, data.text)
+      if (typeof data?.worker === 'string') {
+        const sent =
+          type === 'chat' ? data.text : type === 'task' && panel.kind === 'thread' ? data.title : null
+        if (typeof sent === 'string') clearSentDraft(props.p.id, data.worker, sent)
+      }
+      if (type === 'task' && panel.reviewDraft?.key.startsWith('relay:review:')) {
+        try {
+          sessionStorage.removeItem(panel.reviewDraft.key)
+        } catch {
+          // A browser storage restriction does not affect the saved task.
+        }
       }
       if (live.current) done?.(result)
     } catch {
@@ -2310,9 +2601,19 @@ export function Details(props: DetailProps) {
   const { panel, p } = props
   return (
     <DetailView
-      key={[p.id, panel.kind, panel.id, panel.worker, panel.source, panel.tab, panel.task, panel.file].join(
-        '|',
-      )}
+      key={[
+        p.id,
+        panel.kind,
+        panel.id,
+        panel.worker,
+        panel.source,
+        panel.tab,
+        panel.task,
+        panel.file,
+        panel.contextDraft,
+        panel.reviewDraft?.key,
+        panel.reviewDraft?.context,
+      ].join('|')}
       {...props}
     />
   )

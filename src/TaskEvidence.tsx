@@ -1,0 +1,123 @@
+import { CheckCircle2, ChevronRight, FileDiff, History, TriangleAlert } from 'lucide-react'
+import { by, label } from './model'
+import type { Attempt, DetailProps, Revision } from './types'
+
+const short = (hash: string) => hash.slice(0, 8)
+const when = (at: number) =>
+  new Date(at).toLocaleString([], {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    second: '2-digit',
+  })
+
+function change(a: Attempt) {
+  if (a.reason) return a.reason
+  if (a.before?.error || a.after?.error) return 'Git state unavailable'
+  if (a.before?.dirty || a.after?.dirty) return 'Uncommitted changes'
+  if (!a.endedAt) return 'In progress'
+  const from = a.before?.revision,
+    to = a.after?.revision
+  if (!from || !to) return 'Missing revision'
+  return from === to ? 'Same commit' : short(from) + ' → ' + short(to)
+}
+
+function GitState({ title, value }: { title: string; value?: Revision }) {
+  if (!value) return null
+  return (
+    <div className="rd-revision">
+      <span className="rd-muted">{title}</span>
+      <div>
+        {value.error || (
+          <>
+            <span>
+              {value.branch || 'Detached HEAD'}
+              {value.dirty === undefined ? '' : value.dirty ? ' · Uncommitted changes' : ' · Clean'}
+            </span>
+            {value.revision && <code>{value.revision}</code>}
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
+type Props = Pick<DetailProps, 'p' | 'open'> & { attempts?: Attempt[] }
+function CompareRun({ attempt: a, open }: { attempt: Attempt; open: DetailProps['open'] }) {
+  const source = a.before?.revision
+  const target = a.after?.revision === source ? undefined : a.after?.revision
+  if (!source) return null
+  return (
+    <button
+      className="rd-link"
+      title={
+        target
+          ? 'Compare committed changes between the recorded revisions. Local edits are excluded.'
+          : 'Includes all committed and local changes in this checkout since the starting commit.'
+      }
+      onClick={() => open({ kind: 'git', worker: a.worker, source, target })}
+    >
+      <FileDiff size={14} />
+      {target ? 'Compare run commits' : 'Compare checkout since this run started'}
+    </button>
+  )
+}
+export function AttemptHistory({ p, open, attempts }: Props) {
+  if (!attempts?.length) return null
+  const recent = [...attempts].sort((a, b) => b.startedAt - a.startedAt)
+  return (
+    <details className="rd-deps rd-evidence">
+      <summary>
+        <History size={16} />
+        <span>Run history ({recent.length})</span>
+        <span className="rd-muted rd-fill rd-ellipsis" title={change(recent[0])}>
+          {change(recent[0])}
+        </span>
+        <ChevronRight size={15} />
+      </summary>
+      {recent.map((a) => (
+        <article key={a.id} className="rd-stack rd-tight">
+          <div className="rd-inline rd-space">
+            <span className="rd-name">{label(p, a.worker)}</span>
+            <span className="rd-pill" data-status={a.status}>
+              {a.status}
+            </span>
+          </div>
+          <span className="rd-muted">
+            {when(a.startedAt)}
+            {a.endedAt && ' – ' + when(a.endedAt)}
+          </span>
+          <code>{a.cwd}</code>
+          <GitState title="Before" value={a.before} />
+          <GitState title="After" value={a.after} />
+          {a.reason && <p>{a.reason}</p>}
+          {(a.concurrent || a.shared) && (
+            <p className="rd-muted rd-inline">
+              <TriangleAlert size={14} />
+              {a.concurrent
+                ? 'Other work overlapped in this checkout. The commit cannot serve as proof of a code dependency.'
+                : 'Shared checkout. Revisions describe the entire checkout and may include work by others.'}
+            </p>
+          )}
+          {a.verified?.map((v) => (
+            <button
+              key={v.task}
+              type="button"
+              className="rd-link"
+              title={v.revision}
+              onClick={() => open({ kind: 'task', id: v.task })}
+            >
+              <CheckCircle2 size={14} />
+              <span>
+                Verified {short(v.revision)} from {p.tasks.find((t) => t.id === v.task)?.title || v.task}
+              </span>
+            </button>
+          ))}
+          {a.turn && <span className="rd-muted">Turn {a.turn}</span>}
+          {!p.demo && by(p, a.worker) && <CompareRun attempt={a} open={open} />}
+        </article>
+      ))}
+    </details>
+  )
+}

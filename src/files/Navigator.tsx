@@ -1,0 +1,199 @@
+import { useMemo, useRef, useState } from 'react'
+import { ChevronDown, ChevronRight, FileCode2, FileText, Folder, Search, X } from 'lucide-react'
+
+export type FileEntry = { path: string; untracked: boolean }
+type Row = { path: string; depth: number; folder?: boolean; untracked?: boolean }
+type Props = {
+  files?: FileEntry[]
+  truncated?: boolean
+  total?: number
+  error?: string
+  filter: string
+  setFilter: (filter: string) => void
+  path?: string
+  select: (path: string) => void
+}
+
+function parents(path = '') {
+  const dirs = new Set<string>()
+  for (let i = path.indexOf('/'); i !== -1; i = path.indexOf('/', i + 1)) dirs.add(path.slice(0, i))
+  return dirs
+}
+
+// Build only the visible part of the tree. Search is always flat, including closed folders.
+function rowsFor(files: FileEntry[], query: string, expanded: Set<string>): Row[] {
+  if (query) return files.filter((f) => f.path.toLowerCase().includes(query)).map((f) => ({ ...f, depth: 0 }))
+  const children = new Map<string, Row[]>()
+  function add(parent: string, row: Row) {
+    if (!children.has(parent)) children.set(parent, [])
+    children.get(parent)!.push(row)
+  }
+  const folders = new Set<string>()
+  files.forEach((file) => {
+    let parent = ''
+    let depth = 0
+    const path = file.path
+    for (let i = path.indexOf('/'); i !== -1; i = path.indexOf('/', i + 1)) {
+      const dir = path.slice(0, i)
+      if (!folders.has(dir)) {
+        add(parent, { path: dir, depth, folder: true })
+        folders.add(dir)
+      }
+      if (!expanded.has(dir)) return
+      parent = dir
+      depth++
+    }
+    add(parent, { ...file, depth })
+  })
+  const rows: Row[] = []
+  function append(parent: string) {
+    const group = children.get(parent) || []
+    group.sort((a, b) => Number(!!b.folder) - Number(!!a.folder) || a.path.localeCompare(b.path))
+    for (const row of group) {
+      rows.push(row)
+      if (row.folder && expanded.has(row.path)) append(row.path)
+    }
+  }
+  append('')
+  return rows
+}
+
+export default function Navigator({
+  files,
+  total,
+  truncated,
+  error,
+  filter,
+  setFilter,
+  path,
+  select,
+}: Props) {
+  const [expanded, setExpanded] = useState(() => parents(path))
+  const [limit, setLimit] = useState(150)
+  const buttons = useRef<HTMLDivElement>(null)
+  const search = useRef<HTMLInputElement>(null)
+  const query = filter.trim().toLowerCase()
+  const rows = useMemo(() => rowsFor(files || [], query, expanded), [files, query, expanded])
+  const count = truncated ? total : query && files ? rows.length : files?.length
+  const tabStop = Math.max(
+    0,
+    rows.slice(0, limit).findIndex((row) => row.path === path),
+  )
+
+  function change(value: string) {
+    setFilter(value)
+    setLimit(150)
+    buttons.current?.scrollTo(0, 0)
+  }
+  function pick(row: Row) {
+    const next = new Set(expanded)
+    if (row.folder) {
+      if (next.has(row.path)) next.delete(row.path)
+      else next.add(row.path)
+    } else {
+      for (const parent of parents(row.path)) next.add(parent)
+      select(row.path)
+    }
+    setExpanded(next)
+  }
+  function focus(index: number) {
+    if (index < 0) search.current?.focus()
+    else buttons.current?.querySelectorAll('button')[index]?.focus()
+  }
+  return (
+    <section className="files-nav" aria-label="Project file list">
+      <div className="files-search">
+        <Search size={14} />
+        <input
+          aria-label="Filter files"
+          placeholder="Filter files…"
+          value={filter}
+          ref={search}
+          maxLength={256}
+          onChange={(e) => change(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return
+            if (e.key === 'Enter' && rows.length) pick(rows[0])
+            else if (e.key === 'ArrowDown') focus(0)
+            else if (e.key === 'Escape' && filter) change('')
+            else return
+            e.preventDefault()
+          }}
+        />
+        {filter && (
+          <button
+            className="icon-btn"
+            aria-label="Clear filter"
+            onClick={() => {
+              change('')
+              search.current?.focus()
+            }}
+          >
+            <X size={14} />
+          </button>
+        )}
+      </div>
+      <div
+        className="files-list"
+        ref={buttons}
+        onScroll={(e) => {
+          const { scrollHeight, clientHeight, scrollTop } = e.currentTarget
+          if (rows.length > limit && scrollHeight - clientHeight - scrollTop < 140) setLimit(limit + 150)
+        }}
+      >
+        {!rows.length && (
+          <div className="files-hint" role="status">
+            {error || (!files ? 'Searching…' : 'No matching files')}
+          </div>
+        )}
+        {rows.slice(0, limit).map((row, i) => {
+          const slash = row.path.lastIndexOf('/') + 1
+          const open = expanded.has(row.path)
+          const Icon = row.folder ? Folder : /\.(md|mdx|markdown|txt)$/i.test(row.path) ? FileText : FileCode2
+          return (
+            <button
+              key={row.path}
+              className="files-item"
+              aria-label={row.path}
+              aria-expanded={row.folder ? open : undefined}
+              aria-current={row.path === path ? 'true' : undefined}
+              tabIndex={i === tabStop ? 0 : -1}
+              title={row.path + (row.untracked ? ' · Untracked' : '')}
+              style={{ paddingLeft: 8 + 14 * Math.min(row.depth, 6) }}
+              onClick={() => pick(row)}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowDown') focus(i + 1)
+                else if (e.key === 'ArrowUp') focus(i - 1)
+                else if (row.folder && e.key === (open ? 'ArrowLeft' : 'ArrowRight')) pick(row)
+                else return
+                e.preventDefault()
+              }}
+            >
+              {row.folder && (open ? <ChevronDown size={12} /> : <ChevronRight size={12} />)}
+              <Icon size={15} />
+              <span>
+                <span>{row.path.slice(slash)}</span>
+                {!!query && slash > 0 && <small>{row.path.slice(0, slash - 1)}</small>}
+              </span>
+              {row.untracked && <strong title="Untracked">U</strong>}
+            </button>
+          )
+        })}
+        {rows.length > limit && (
+          <button className="files-more" onClick={() => setLimit(limit + 150)}>
+            Show more
+          </button>
+        )}
+      </div>
+      <div className="files-count" role="status">
+        {count !== undefined && (
+          <span>
+            {truncated && files?.length + ' of '}
+            {count.toLocaleString()} {count === 1 ? 'file' : 'files'}
+          </span>
+        )}
+        <span>{truncated ? 'Filter to narrow' : 'Read-only'}</span>
+      </div>
+    </section>
+  )
+}

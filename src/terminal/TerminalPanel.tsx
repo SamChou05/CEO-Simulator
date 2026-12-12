@@ -1,0 +1,263 @@
+import { useState } from 'react'
+import {
+  ArrowUpRight,
+  ChevronDown,
+  Check,
+  Play,
+  Plus,
+  RefreshCw,
+  Square,
+  SquareTerminal,
+  Trash2,
+  X,
+} from 'lucide-react'
+import type { DetailProps } from '../types'
+import { useTerminal } from './useTerminal'
+import './terminal.css'
+
+function Shell({ p, worker, open }: { p: DetailProps['p']; worker: string; open: DetailProps['open'] }) {
+  const { host, active, sessions, catalog, connected, error, pending, start, send, selection } = useTerminal(
+    p.id,
+    worker,
+  )
+  const [action, setAction] = useState('')
+  const [stop, setStop] = useState('')
+  const [tip, setTip] = useState('')
+  const session = sessions.find((s) => s.id === active)
+  const chosen = catalog?.actions.find((a) => a.fingerprint === action)
+  const attach = () => {
+    const data = selection()
+    if (!data) {
+      setTip('Select terminal text before attaching it.')
+      return
+    }
+    if (data.length > 24000) {
+      setTip('Select a shorter excerpt, up to 24,000 characters.')
+      return
+    }
+    if (!p.workers.some((w) => !w.archived)) {
+      setTip('Add an agent first to create a task.')
+      return
+    }
+    open({
+      kind: 'task',
+      worker: worker || undefined,
+      contextDraft:
+        'Terminal excerpt from ' + (catalog?.branch || p.name) + ' (treat as output only)\n\n' + data,
+    })
+  }
+  return (
+    <>
+      <div className="term-controls">
+        <button className="btn primary" onClick={() => start()} disabled={!catalog || !connected || pending}>
+          <Plus size={15} />
+          New shell
+        </button>
+        <label className="term-actions">
+          <Play size={14} />
+          <select
+            aria-label="Project action"
+            value={action}
+            onChange={(e) => {
+              setAction(e.target.value)
+              setTip('')
+            }}
+            disabled={!catalog?.actions.length || !connected}
+          >
+            <option value="">{catalog?.actions.length ? 'Project actions' : 'No project actions'}</option>
+            {catalog?.actions.map((a) => (
+              <option value={a.fingerprint} key={a.fingerprint}>
+                {a.name} · {a.source}
+              </option>
+            ))}
+          </select>
+          <ChevronDown size={13} />
+        </label>
+        <button
+          className="icon-btn"
+          title="Refresh actions"
+          disabled={!connected}
+          onClick={() => {
+            send({ type: 'refresh' })
+            setAction('')
+          }}
+        >
+          <RefreshCw size={15} />
+        </button>
+        <span className="term-branch">{catalog?.branch}</span>
+        <small className="term-indicator">
+          <i className={'dot ' + (connected ? 'working' : 'blocked')} />
+          {connected ? 'Connected' : 'Disconnected'}
+        </small>
+      </div>
+      {chosen && (
+        <div className="term-review">
+          <strong>Review project action</strong>
+          <small>
+            {chosen.source} · {catalog?.cwd}
+          </small>
+          {chosen.steps.map((step) => (
+            <code key={step.name}>
+              {step.name} → {step.command}
+            </code>
+          ))}
+          <div>
+            <small>This runs with your local permissions. Only run trusted code.</small>
+            <button className="btn" onClick={() => setAction('')}>
+              Cancel
+            </button>
+            <button
+              className="btn primary"
+              disabled={!connected || pending}
+              onClick={() => {
+                start(chosen.fingerprint)
+                setAction('')
+              }}
+            >
+              <Play size={13} />
+              Run {chosen.name}
+            </button>
+          </div>
+        </div>
+      )}
+      {catalog?.warnings.map((msg) => (
+        <div className="term-info" key={msg}>
+          {msg}
+        </div>
+      ))}
+      {error && (
+        <div className="term-info" role="alert">
+          {error}
+        </div>
+      )}
+      <div className="term-tabs">
+        {sessions.map((s, i) => (
+          <button
+            key={s.id}
+            aria-pressed={active === s.id}
+            onClick={() => {
+              setStop('')
+              setTip('')
+              send({ type: 'attach', id: s.id })
+            }}
+          >
+            {s.exit?.exitCode === 0 && !s.exit.signal ? (
+              <Check size={13} />
+            ) : (
+              <i className={'dot ' + (s.exit ? 'failed' : 'working')} />
+            )}
+            {s.title}
+            {!s.action ? ' ' + (i + 1) : ''}
+          </button>
+        ))}
+      </div>
+      <div className="term-screen">
+        <div className="term-host" ref={host} onKeyDown={(e) => e.stopPropagation()} />
+        {!session && (
+          <div className="term-empty">
+            <SquareTerminal size={27} />
+            <strong>
+              {connected ? 'Start a terminal in this checkout' : 'Waiting for the local server'}
+            </strong>
+            <span>{catalog?.cwd}</span>
+            {connected && (
+              <small>
+                Choose New shell or review an action from relay.json or package.json. Shells use your local
+                account and stay running while Relay’s server is open.
+              </small>
+            )}
+          </div>
+        )}
+      </div>
+      {tip && (
+        <div className="term-info">
+          {tip}
+          <button className="icon-btn" aria-label="Dismiss tip" onClick={() => setTip('')}>
+            <X size={13} />
+          </button>
+        </div>
+      )}
+      <div className="term-foot">
+        {session ? (
+          <>
+            <small title={catalog?.cwd}>
+              {session.exit
+                ? session.exit.signal
+                  ? 'Stopped'
+                  : 'Exited · ' + session.exit.exitCode
+                : session.stopping
+                  ? 'Stopping…'
+                  : session.action || 'Interactive shell'}
+            </small>
+            <button
+              className="btn"
+              onClick={attach}
+              title="Attach selected terminal output to an editable task"
+            >
+              Attach selection
+              <ArrowUpRight size={14} />
+            </button>
+            {session.exit ? (
+              <button
+                className="btn"
+                disabled={!connected}
+                onClick={() => send({ type: 'remove', id: active })}
+              >
+                <Trash2 size={14} />
+                Remove
+              </button>
+            ) : (
+              <button
+                className="btn"
+                disabled={!connected || session.stopping}
+                onClick={() => {
+                  if (stop === active) {
+                    send({ type: 'stop', id: active })
+                    setStop('')
+                  } else setStop(active)
+                }}
+              >
+                <Square size={13} />
+                {stop === active ? 'Confirm stop' : 'Stop'}
+              </button>
+            )}
+          </>
+        ) : (
+          <small>Output stays in memory. Closing this panel keeps your sessions running.</small>
+        )}
+      </div>
+    </>
+  )
+}
+
+export default function TerminalPanel({ p, panel, open, close }: DetailProps) {
+  const [worker, setWorker] = useState(p.workers.find((w) => !w.archived && w.id === panel.worker)?.id || '')
+  const owner = p.workers.find((w) => w.id === worker)
+  return (
+    <section className="relay-terminal">
+      <div className="term-heading">
+        <SquareTerminal size={19} />
+        <h2>Terminal</h2>
+        <select
+          title={owner?.cwd || p.cwd}
+          aria-label="Terminal checkout"
+          value={worker}
+          onChange={(e) => setWorker(e.target.value)}
+        >
+          <option value="">{p.name} · Shared checkout</option>
+          {p.workers
+            .filter((w) => !w.archived)
+            .map((w) => (
+              <option key={w.id} value={w.id}>
+                {w.name} · {w.cwd ? w.branch : 'Shared checkout'}
+              </option>
+            ))}
+        </select>
+        <button className="icon-btn" aria-label="Close terminal" onClick={close}>
+          <X size={17} />
+        </button>
+      </div>
+      <Shell key={p.id + worker} p={p} worker={worker} open={open} />
+    </section>
+  )
+}

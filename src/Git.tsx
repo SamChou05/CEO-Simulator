@@ -16,6 +16,7 @@ import {
   GitBranch,
   GitCompare,
   LoaderCircle,
+  MessagesSquare,
   Plus,
   RefreshCw,
   Search,
@@ -25,6 +26,7 @@ import {
 } from 'lucide-react'
 import type { Action, DetailProps, ChangedFile } from './types'
 import { Avatar } from './Avatar'
+import { InlineReview, ReviewBoard, useReview } from './GitReview'
 import './git.css'
 
 const groups = {
@@ -35,7 +37,16 @@ const groups = {
   deleted: ['Deleted', FileMinus2],
   untracked: ['Untracked', FileQuestion],
 } as const
-type Changes = { branch: string; cwd: string; files: ChangedFile[]; truncated?: boolean }
+type Base = { value: string; name: string; kind: 'local' | 'remote' | 'commit' }
+type Changes = {
+  branch: string
+  cwd: string
+  files: ChangedFile[]
+  truncated?: boolean
+  revision?: string
+  bases?: Base[]
+  comparison?: { kind: 'branch' | 'commit'; name: string; revision: string; target?: string }
+}
 type Diff = { diff: string; binary?: boolean; truncated?: boolean }
 type Result<T> = { key: string; value?: T; error?: string }
 
@@ -46,16 +57,18 @@ function useGitRead<T>(
   action: 'changes' | 'diff',
   worker: string,
   revision: number,
+  base: string,
+  target: string,
   path?: string,
 ) {
-  const key = JSON.stringify([action, worker, revision, path])
+  const key = JSON.stringify([action, worker, revision, base, target, path])
   const [data, setData] = useState<Result<T>>()
   const api = useRef(act)
   api.current = act
   useEffect(() => {
     if (action === 'diff' && !path) return
     let current = true
-    api.current(action, { worker, path }).then(
+    api.current(action, { worker, path, base, target }).then(
       (value) => {
         if (current) setData({ key, value })
       },
@@ -66,7 +79,7 @@ function useGitRead<T>(
     return () => {
       current = false
     }
-  }, [action, key, path, revision, worker])
+  }, [action, key, base, target, path, revision, worker])
   return data?.key === key ? data : undefined
 }
 
@@ -181,7 +194,17 @@ function readPatch(diff: string) {
   }
   return rows
 }
-function Patch({ value, file, wrap }: { value: Diff; file: ChangedFile; wrap: boolean }) {
+function Patch({
+  value,
+  file,
+  wrap,
+  review,
+}: {
+  value: Diff
+  file: ChangedFile
+  wrap: boolean
+  review: ReturnType<typeof useReview>
+}) {
   const rows = useMemo(() => readPatch(value.diff), [value.diff])
   const [limit, setLimit] = useState(800)
   if (!rows.length && !value.truncated)
@@ -207,6 +230,18 @@ function Patch({ value, file, wrap }: { value: Diff; file: ChangedFile; wrap: bo
               </>
             )}
             <span className="git-text">{line.text}</span>
+            {(line.after || line.before) && (
+              <InlineReview
+                review={review}
+                anchor={{
+                  path: file.path,
+                  previousPath: file.oldPath,
+                  side: line.after ? 'current' : 'base',
+                  number: (line.after || line.before)!,
+                  text: line.text.slice(0, 300),
+                }}
+              />
+            )}
           </div>
         ))}
       </div>
@@ -226,9 +261,11 @@ function Patch({ value, file, wrap }: { value: Diff; file: ChangedFile; wrap: bo
   )
 }
 
-function stage(file: ChangedFile) {
+function stage(file: ChangedFile, comparing = false) {
   if (file.status === 'untracked') return 'Untracked'
   if (file.status === 'conflict') return 'Conflict'
+  if (!file.staged && !file.unstaged) return 'Committed'
+  if (comparing) return 'Includes local edits'
   return file.staged ? (file.unstaged ? 'Staged & unstaged' : 'Staged') : 'Unstaged'
 }
 
@@ -238,6 +275,8 @@ export function Git({ p, panel, act, close, open }: DetailProps) {
   const [path, setPath] = useState(panel.file || '')
   const [filter, setFilter] = useState('')
   const [revision, setRevision] = useState(0)
+  const [base, setBase] = useState(panel.source || '')
+  const [target, setTarget] = useState(panel.target || '')
   const [wrap, setWrap] = useState(() => window.innerWidth < 700)
   const selected = p.workers.find((w) => w.id === worker)
   const isolated = p.workers.filter((w) => w.cwd)
@@ -248,9 +287,34 @@ export function Git({ p, panel, act, close, open }: DetailProps) {
       : selected
     : shared.find((w) => w.id === panel.worker) || shared[0]
   const needsRestore = !!worker && !assignee
-  const result = useGitRead<Changes>(act, 'changes', worker, revision)
+  const result = useGitRead<Changes>(act, 'changes', worker, revision, base, target)
   const changes = result?.value
-  const branch = changes?.branch || selected?.branch || (!worker && p.branch)
+  const branch = changes?.branch || selected?.branch || p.branch
+  const comparison = changes?.comparison
+  const bases = changes?.bases || []
+  const lastBases = useRef<Base[]>([])
+  if (changes) lastBases.current = bases
+  const checkout = selected?.cwd || p.cwd || 'demo'
+  const originalCheckout = checkout === (initial?.cwd || p.cwd || 'demo')
+  const range =
+    originalCheckout && panel.source && panel.target
+      ? panel.source.slice(0, 8) + ' → ' + panel.target.slice(0, 8)
+      : ''
+  const scope = target
+    ? 'Run commits · ' + range + ' · Excludes local edits'
+    : comparison
+      ? (comparison.kind === 'branch' ? 'Merge base with ' + comparison.name + ' · ' : 'Commit ') +
+        comparison.revision.slice(0, 8) +
+        ' through current files'
+      : p.demo
+        ? 'Example changes'
+        : changes?.revision
+          ? 'Local changes from HEAD · ' + changes.revision.slice(0, 8)
+          : 'Local changes'
+  const review = useReview(
+    'relay:review:' + JSON.stringify([p.id, checkout, assignee?.id, branch, base, target]),
+    branch + ' · ' + scope,
+  )
   const files = changes?.files || []
   const groupsShown = useMemo(() => {
     const query = filter.trim().toLowerCase()
@@ -272,7 +336,15 @@ export function Git({ p, panel, act, close, open }: DetailProps) {
     shown.findIndex((f) => f.path === path),
   )
   const file = shown[index]
-  const patch = useGitRead<Diff>(act, 'diff', worker, revision, file?.binary ? undefined : file?.path)
+  const patch = useGitRead<Diff>(
+    act,
+    'diff',
+    worker,
+    revision,
+    comparison?.revision || base,
+    target,
+    file?.binary ? undefined : file?.path,
+  )
   const totals = files.reduce(
     (sum, f) => ({
       additions: sum.additions + f.additions,
@@ -288,11 +360,22 @@ export function Git({ p, panel, act, close, open }: DetailProps) {
   const busy = !result || (file && !file.binary && !patch)
   function pickCheckout(id: string) {
     setWorker(id)
+    setBase('')
+    setTarget('')
+    lastBases.current = []
+    review.showBoard(false)
     setPath('')
     setFilter('')
   }
   function task() {
-    open({ kind: 'task', file: file.path, worker: assignee?.id })
+    open({
+      kind: 'task',
+      file: file.path,
+      worker: assignee?.id,
+      contextDraft: base
+        ? scope + '. Review the whole-checkout diff for this file. Verify current contents before editing.'
+        : undefined,
+    })
   }
   const counts = (
     <span className="git-totals">
@@ -353,12 +436,92 @@ export function Git({ p, panel, act, close, open }: DetailProps) {
           <X size={18} />
         </button>
       </div>
-      {!result ? (
+      <div className="git-compare">
+        {p.demo ? (
+          <span>Example checkout</span>
+        ) : (
+          <label>
+            Compare
+            <select
+              aria-label="Comparison base"
+              value={target ? 'run' : base}
+              onChange={(e) => {
+                const run = e.target.value === 'run'
+                setBase(run ? panel.source! : e.target.value)
+                setTarget(run ? panel.target! : '')
+                setFilter('')
+                review.showBoard(false)
+              }}
+            >
+              <option value="">Local changes</option>
+              {range && <option value="run">Run commits · {range}</option>}
+              {originalCheckout && panel.source && (
+                <option value={panel.source}>Since run start · {panel.source.slice(0, 8)}</option>
+              )}
+              {base && base !== panel.source && !lastBases.current.some((b) => b.value === base) && (
+                <option value={base}>{base.slice(0, 8)} · Starting commit</option>
+              )}
+              {(['local', 'remote', 'commit'] as const).map((kind) => {
+                const list = lastBases.current.filter(
+                  (b) => b.kind === kind && (!originalCheckout || b.value !== panel.source),
+                )
+                return list.length ? (
+                  <optgroup
+                    key={kind}
+                    label={
+                      kind === 'local'
+                        ? 'Local branches'
+                        : kind === 'remote'
+                          ? 'Remote tracking branches'
+                          : 'Recent commits'
+                    }
+                  >
+                    {list.map((b) => (
+                      <option key={b.value} value={b.value}>
+                        {b.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                ) : null
+              })}
+            </select>
+          </label>
+        )}
+        <span className="git-scope" title={scope}>
+          {changes && (base ? scope : 'Staged, unstaged and untracked files')}
+        </span>
+        <button
+          className="btn"
+          disabled={!changes && !review.board}
+          onClick={() => review.showBoard(!review.board)}
+          aria-pressed={review.board}
+        >
+          <MessagesSquare size={15} />
+          Review{review.notes.length > 0 && <span>{review.notes.length}</span>}
+        </button>
+      </div>
+      {review.board && changes ? (
+        <ReviewBoard
+          review={review}
+          assignee={assignee?.name}
+          disabled={needsRestore}
+          draft={() => review.draft(open, assignee?.id)}
+        />
+      ) : !result ? (
         <Notice loading title="Reading changes…" />
       ) : result.error ? (
         <Notice title="Couldn’t read this checkout" hint={result.error} retry={refresh} />
       ) : !files.length ? (
-        <Notice title="No changes" hint="This checkout has no staged, unstaged, or untracked files." />
+        <Notice
+          title="No changes"
+          hint={
+            target
+              ? 'The recorded commits have identical files.'
+              : comparison
+                ? 'This checkout matches the selected base.'
+                : 'This checkout has no staged, unstaged, or untracked files.'
+          }
+        />
       ) : (
         <div className="git-main">
           <section className="git-rail" aria-label="Changed files">
@@ -398,13 +561,16 @@ export function Git({ p, panel, act, close, open }: DetailProps) {
                       aria-pressed={f === file}
                       ref={f === file ? activeRow : undefined}
                       onClick={() => setPath(f.path)}
-                      title={f.path + ' · ' + stage(f)}
+                      title={f.path + ' · ' + stage(f, !!comparison)}
                     >
                       <Icon size={15} />
                       <span className="git-filename">
                         <strong>{f.path.split('/').pop()}</strong>
                         <span>{f.path.includes('/') ? f.path.slice(0, f.path.lastIndexOf('/')) : './'}</span>
                       </span>
+                      {review.notes.some((n) => n.path === f.path) && (
+                        <MessagesSquare size={14} aria-label="Has feedback" />
+                      )}
                       {f.binary ? <span>Binary</span> : <Counts {...f} />}
                     </button>
                   ))}
@@ -442,7 +608,7 @@ export function Git({ p, panel, act, close, open }: DetailProps) {
                     <CopyPath key={file.path} path={file.path} />
                   </div>
                   <div>
-                    <span>{stage(file)}</span>
+                    <span>{stage(file, !!comparison)}</span>
                     {file.oldPath && (
                       <span className="git-old" title={file.oldPath}>
                         from {file.oldPath}
@@ -482,10 +648,22 @@ export function Git({ p, panel, act, close, open }: DetailProps) {
               ) : patch.error ? (
                 <Notice title="Couldn’t read this file" hint={patch.error} retry={refresh} />
               ) : (
-                patch.value && <Patch key={file.path} value={patch.value} file={file} wrap={wrap} />
+                patch.value && (
+                  <Patch key={file.path} value={patch.value} file={file} wrap={wrap} review={review} />
+                )
               )}
               <div className="git-footer">
-                <span>{needsRestore ? 'Archived agent' : p.demo ? 'Example changes' : 'Local changes'}</span>
+                <span>
+                  {needsRestore
+                    ? 'Archived agent'
+                    : review.temporary
+                      ? 'Review can’t be saved locally'
+                      : target
+                        ? 'Whole checkout · Committed only'
+                        : base
+                          ? 'Committed + local changes'
+                          : 'Comment beside a line to review'}
+                </span>
                 {changes?.truncated && (
                   <span role="status" className="git-mobile-limit">
                     Partial totals

@@ -1,0 +1,256 @@
+.panel-usage .modal {
+  width: min(950px, 95vw);
+  max-height: 90dvh;
+  overflow: hidden;
+}
+.usage {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.usage :is(p, small, dt, .usage-of) {
+  color: var(--secondary);
+  font-size: 12px;
+}
+.usage p[role='alert'] {
+  color: light-dark(#b42341, #ff9eac);
+}
+.usage-heading {
+  padding: 15px 18px;
+  border-bottom: 1px solid var(--line);
+}
+.usage-heading > span {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: var(--tint);
+  color: var(--accent);
+  flex: none;
+}
+.usage-heading > div {
+  flex: 1;
+  min-width: 0;
+}
+.usage-heading p,
+.usage-item span {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.usage-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(286px, 33%);
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+}
+.usage-monitor,
+.usage-limits {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 21px;
+  gap: 15px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.usage-stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.25fr;
+  margin: 0;
+}
+.usage-stats > div + div {
+  border-left: 1px solid var(--line);
+  padding-left: 18px;
+}
+.usage-stats dt {
+  font-weight: 520;
+}
+.usage-stats dd {
+  margin: 1px 0 0;
+  font-size: 24px;
+  font-weight: 640;
+  letter-spacing: -0.6px;
+}
+.usage .usage-of {
+  font-weight: 460;
+  letter-spacing: 0;
+}
+.usage-stats .usage-of {
+  font-size: 16px;
+}
+.usage-holds {
+  border-radius: 10px;
+  padding: 13px;
+  background: light-dark(#fff6e6, #442e21);
+}
+.usage-holds h3 {
+  color: light-dark(#97500f, #ffca84);
+  margin-bottom: 4px;
+  font-size: 13px;
+}
+.usage-holds p {
+  color: var(--text);
+}
+.usage-hold,
+.usage-capacity,
+.usage-switch {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.usage-hold {
+  padding-top: 10px;
+  margin-top: 10px;
+  border-top: 1px solid #b5824640;
+}
+.usage-hold > div {
+  min-width: 0;
+  flex: 1;
+}
+.usage-hold .btn {
+  font-size: 12px;
+  min-height: 32px;
+}
+.usage-capacity {
+  align-items: flex-start;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--subtle);
+  color: var(--secondary);
+}
+.usage-switch {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.usage table {
+  width: 100%;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  border-collapse: collapse;
+  table-layout: fixed;
+  text-align: right;
+}
+.usage th,
+.usage td {
+  font-weight: 500;
+  padding: 9px 0 9px 5px;
+  border-bottom: 1px solid var(--line);
+}
+.usage thead th {
+  padding-top: 0;
+  font-size: 12px;
+  color: var(--secondary);
+}
+.usage th:first-child {
+  text-align: left;
+  width: 36%;
+  padding-left: 0;
+}
+.usage th:nth-child(2) {
+  width: 15%;
+}
+.usage-item {
+  display: flex;
+  align-items: center;
+  max-width: 100%;
+  gap: 8px;
+  font-weight: 570;
+  min-height: 24px;
+  text-align: left;
+}
+.usage-item:hover {
+  color: var(--accent);
+}
+.usage-item svg {
+  color: var(--secondary);
+}
+.usage table small {
+  display: block;
+  font-size: 11px;
+}
+.usage .usage-live {
+  color: light-dark(#127752, #79e4bc);
+}
+.usage-limits {
+  margin: 0;
+  background: var(--bg);
+  border-left: 1px solid var(--line);
+}
+.usage-limits h3 {
+  margin-bottom: -9px;
+}
+.usage-field label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 9px;
+  font-weight: 570;
+  margin-bottom: 5px;
+}
+.usage-field input[type='number'] {
+  width: 78px;
+  min-width: 0;
+  padding: 6px 8px;
+}
+.usage-limits .btn {
+  font-size: 12.5px;
+}
+[data-density='compact'] .usage :is(td, tbody th) {
+  padding-block: 5px;
+}
+@media (max-width: 795px) {
+  .usage-body {
+    display: flex;
+    flex-direction: column;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  .usage-monitor,
+  .usage-limits {
+    overflow: visible;
+    flex: none;
+    padding: 16px;
+  }
+  .usage-limits {
+    border-left: none;
+    border-top: 1px solid var(--line);
+  }
+}
+@media (max-width: 500px) {
+  .usage-heading {
+    padding: 10px 13px;
+  }
+  .usage-monitor,
+  .usage-limits {
+    padding: 13px;
+    gap: 12px;
+  }
+  .usage-stats > div + div {
+    padding-left: 8px;
+  }
+  .usage-stats dd {
+    font-size: 18px;
+  }
+  .usage-hold {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .usage-hold > div {
+    max-width: 100%;
+  }
+  .usage table,
+  .usage thead th,
+  .usage-stats dt {
+    font-size: 11.5px;
+  }
+  .usage-item {
+    gap: 4px;
+  }
+}
