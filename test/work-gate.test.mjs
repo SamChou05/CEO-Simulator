@@ -187,3 +187,23 @@ test('ties resolve by proximity, age and stable IDs independent of snapshot orde
   p.issues.push(request('permission', 'deep', { at: 9 }))
   assert.equal(gate(p, 'qa').task, 'deep')
 })
+
+test('enumerating live review candidates does not change primary gate priority', () => {
+  const p = project(
+    [task('suite', ['qa', 'docs']), task('qa'), task('docs')],
+    [
+      request('review', 'qa'),
+      request('permission', 'docs'),
+      request('check', 'suite', { closed: 'Done' }),
+      request('approval', 'qa', { worker: 'former' }),
+    ],
+  )
+  const before = gate(p, 'suite')
+  const visited = []
+  assert.deepEqual(
+    workGate(p, p.tasks[0], (g) => visited.push(g.issue.id)),
+    before,
+  )
+  assert.deepEqual(visited, ['review:qa', 'permission:docs'])
+  assert.equal(before.issue.kind, 'permission')
+})

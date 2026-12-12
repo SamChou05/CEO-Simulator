@@ -32,9 +32,10 @@ function compare(a, b, distance) {
  * Return an open request for the affected assignment. Its ID can differ
  * from issue.task, e.g. a shared budget or a question held at a teammate.
  * @param {Project} p @param {Task | undefined} t
+ * @param {(gate: Gate) => void} [visit] Observe each matching edge without changing the primary request.
  * @returns {Gate | undefined}
  */
-export function workGate(p, t) {
+export function workGate(p, t, visit) {
   if (!t || t.status === 'completed' || t.status === 'cancelled' || !p.issues.some((i) => !i.closed)) return
   const tasks = new Map()
   const children = new Map()
@@ -63,6 +64,7 @@ export function workGate(p, t) {
   function offer(issue, id, worker) {
     if (!id || !distance.has(id) || (worker && tasks.get(id).worker !== worker)) return
     const candidate = { issue, task: id, direct: id === t.id }
+    visit?.(candidate)
     if (!best || compare(candidate, best, distance) < 0) best = candidate
   }
   // Only an unanswered question holds its sender's assignment. A finding

@@ -7,7 +7,7 @@ const { outputFiles } = await build({
   stdin: {
     resolveDir: fileURLToPath(new URL('../src/', import.meta.url)),
     contents: `
-      export { taskRows, messageRows, activityRows } from './work/projection'
+      export { taskRows, taskResults, messageRows, activityRows } from './work/projection'
       export { runSelection } from './missions/runSelection'
     `,
   },
@@ -15,7 +15,7 @@ const { outputFiles } = await build({
   format: 'esm',
   write: false,
 })
-const { taskRows, messageRows, activityRows, runSelection } = await import(
+const { taskRows, taskResults, messageRows, activityRows, runSelection } = await import(
   'data:text/javascript,' + encodeURIComponent(outputFiles[0].text)
 )
 
@@ -272,4 +272,67 @@ test('invalid stage references and duplicate task records cannot label unrelated
   const selectedRuns = runSelection([p], [{ project: 'p', mission: 'ok' }])
   assert.deepEqual(keys(taskRows([p], { ...all, selectedRuns })), ['p/safe'])
   assert.deepEqual(keys(messageRows([p], { ...all, selectedRuns })), ['p/old'])
+})
+
+test('task search includes project, status, failure detail and visible wait reasons', () => {
+  const p = project('Atlas')
+  p.tasks = [
+    task('build', 4, { status: 'failed' }),
+    task('verify', 3, { status: 'waiting', deps: ['build'] }),
+    task('other', 2, { waitReason: 'Checkout is dirty', status: 'waiting' }),
+    task('triage', 1, { status: 'interrupted' }),
+  ]
+  p.issues = [
+    {
+      id: 'f',
+      task: 'build',
+      worker: 'a',
+      at: 1,
+      kind: 'failed',
+      title: 'Turn failed',
+      reason: 'Missing locale table',
+    },
+  ]
+  const search = (query, filter = 'All') => keys(taskRows([p], { ...all, query, filter }))
+  assert.deepEqual(search(' Atlas '), keys(taskRows([p], all)))
+  assert.deepEqual(search('TURN FAILED', 'Needs action'), ['Atlas/build'])
+  assert.deepEqual(search('locale table', 'Needs action'), ['Atlas/build'])
+  assert.deepEqual(search('Prerequisite · build'), ['Atlas/verify'])
+  assert.deepEqual(search('Checkout is dirty'), ['Atlas/other'])
+  assert.deepEqual(search('Interrupted'), ['Atlas/triage'])
+  assert.deepEqual(search('failed', 'Completed'), [])
+})
+
+test('deduplicate external prerequisite links by project and request without broadening task ownership', () => {
+  const projects = ['Atlas', 'Beacon'].map(project)
+  for (const p of projects) {
+    p.tasks = [
+      task('a', 3, { status: 'queued' }),
+      task('b', 3, { status: 'queued' }),
+      task('qa', 2, { status: 'waiting', deps: ['a', 'b'] }),
+      task('launch', 1, { status: 'waiting', deps: ['qa', 'b'] }),
+    ]
+    p.missions = [
+      { id: 'run', goal: 'Release', at: 1, steps: ['qa', 'launch'].map((task) => ({ id: task, task })) },
+    ]
+    p.issues = [{ id: 'budget:unit', task: 'a', kind: 'budget', title: 'Turn limit', at: 1 }]
+    p.usage = { waits: ['a', 'b', 'a'].map((task) => ({ kind: 'turns', root: 'unit', worker: 'a', task })) }
+  }
+  const refs = projects.map((p) => ({ project: p.id, mission: 'run' }))
+  const list = () =>
+    taskResults(projects, { ...all, filter: 'Needs action', selectedRuns: runSelection(projects, refs) })
+  const { rows, reviews } = list()
+  assert.equal(rows.length, 0)
+  assert.deepEqual(
+    reviews.map((r) => [r.p.id, r.action.panel, r.affected.size]),
+    [
+      ['Atlas', { kind: 'usage', id: 'budget:unit' }, 2],
+      ['Beacon', { kind: 'usage', id: 'budget:unit' }, 2],
+    ],
+  )
+  projects[0].missions[0].steps.push({ id: 'a', task: 'a' })
+  projects[1].issues[0].closed = 'Resolved'
+  assert.deepEqual(keys(list().rows), ['Atlas/a'])
+  assert.deepEqual(list().reviews, [])
+  assert.deepEqual(taskResults(projects, { ...all, filter: 'Needs action' }).reviews, [])
 })
