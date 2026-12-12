@@ -244,7 +244,11 @@ test('unresponsive remote still allows explicit review, holding the original thr
   assert.equal(review.kind, 'interrupted')
   await f.finish('completed')
   assert.deepEqual(f.starts, ['Lead', 'Peer'])
-  await f.act('resolve', { id: review.id, answer: 'Dismiss' })
+  const dismiss = f.act('resolve', { id: review.id, answer: 'Dismiss' })
+  await flush()
+  assert.deepEqual(f.starts, ['Lead', 'Peer'])
+  t.mock.timers.tick(3000)
+  await dismiss
   assert.deepEqual(f.starts, ['Lead', 'Peer', 'Lead'])
 })
 
@@ -317,6 +321,10 @@ test('active thread evidence survives a hung history query, then restart uses no
   assert.equal(open.length, 1)
   assert.equal(open[0].kind, 'interrupted')
   assert.equal(open[0].stop.questions[0], p.messages[0].id)
+  await assert.rejects(
+    c.action({ project: p.id, type: 'resolve', key: id(), id: open[0].id, answer: 'Dismiss' }),
+    /active thread/,
+  )
   assert.deepEqual(f.starts, ['Lead'])
 })
 
@@ -420,4 +428,33 @@ test('a previously shared handoff stays independent of the sending turn', async 
   await f.finish('interrupted')
   assert.deepEqual(f.starts, ['Lead', 'Peer'])
   assert.equal(f.view().workers[1].run.delivery, f.view().messages[0].id)
+})
+
+test('a message-only stop requires the recipient turn to stop before either inbox action', async (t) => {
+  const f = await fixture(t)
+  await f.limit(2)
+  const message = await f.act('message', { to: 'Peer', kind: 'message', text: 'Review the contract' })
+  const turn = f.view().workers[1].run.turn
+  f.client.interrupt = () => {
+    throw Object.assign(new Error('Timeout'), { code: 'CODEX_RPC_TIMEOUT' })
+  }
+  await assert.rejects(f.act('interrupt', { worker: 'Peer', expectedTurnId: turn }), /confirm the stop/)
+  const stop = f.issue()
+  assert.equal(stop.message, message)
+  await f.resolve(detach, turn)
+  const review = f.view().issues.find((i) => i.stop && i.message === message)
+  assert.ok(review)
+  let active = true
+  f.client.read = (method, params) => {
+    assert.equal(params.threadId, 'Peer')
+    return method === 'thread/read'
+      ? { thread: { id: 'Peer', cwd: '/fixture', status: { type: active ? 'active' : 'idle' } } }
+      : { data: [{ id: turn, status: active ? 'inProgress' : 'interrupted' }] }
+  }
+  const resolve = (answer) => f.act('resolve', { id: review.id, answer })
+  for (const answer of ['Dismiss', 'Resume']) await assert.rejects(resolve(answer), /active thread/)
+  assert.deepEqual(f.starts, ['Lead', 'Peer'])
+  active = false
+  await resolve('Resume')
+  assert.deepEqual(f.starts, ['Lead', 'Peer', 'Peer'])
 })

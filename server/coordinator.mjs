@@ -72,10 +72,18 @@ import {
   checkStopTarget,
   clearStop,
   dismissStoppedQuestions,
+  heldByStop,
   rollbackStop,
   stopRecovery,
 } from './stop.mjs'
-import { closeStopReview, openStopReview, resolveStopReview } from './stop-uncertain.mjs'
+import {
+  closeStopReview,
+  openStopReview,
+  resolveStopReview,
+  inspectRecovery,
+  bindStopReview,
+  releaseStop,
+} from './stop-uncertain.mjs'
 import { checkAssignmentVersion } from './assignment-version.mjs'
 import { TaskChecks } from './checks/service.mjs'
 import { setCheckRequirement, checkPending, recoverChecks } from './checks/requirements.mjs'
@@ -154,6 +162,7 @@ export class Coordinator {
     this.client = client
     this.checks = new TaskChecks(this, { terminalBusy })
     this.readers = createReaders(client)
+    this.readers.set('readRecovery', (p, a) => inspectRecovery(this, p, a))
     this.readers.set('history', (p) => this.store.history(p))
     this.readers.set('listThreads', (p) => this.listThreads(p))
     this.readers.set('checkPreview', (p, a) => this.checks.preview(p, a))
@@ -283,8 +292,16 @@ export class Coordinator {
       }
       if (stale.length) this.save(p)
       for (const w of p.workers) {
-        if (w.run?.checking) {
-          // Verification precedes any turn/start. There is no turn to replay.
+        // If a sender stopped before its question was submitted, keep a
+        // single recovery decision on the sender, regardless of worker order.
+        const reserved =
+          w.run?.reservingQuestion &&
+          p.messages.find(
+            (m) => m.id === w.run.delivery && m.attempt === w.run.key && (m.dismissed || heldByStop(p, m)),
+          )
+        if (w.run?.checking || reserved) {
+          // Both reservations precede turn/start. There is no turn to replay.
+          if (reserved) delete reserved.attempt
           w.run = null
           this.save(p)
         } else if (w.run) this.fail(p, w, why, 'interrupted')
@@ -302,6 +319,7 @@ export class Coordinator {
     if (r.planningStop && r.stop === 'interrupt' && !r.move) clearStop(r)
     if (r.planningFailure) reason = [r.planningFailure, reason].filter(Boolean).join(' ')
     const review = stopRecovery(p, w, r, reason)
+    if (review.stop) bindStopReview(review, w, r)
     this.patches.delete(w)
     this.loaded.delete(w.codex)
     this.expireRequests(w)
@@ -695,17 +713,26 @@ export class Coordinator {
       for (const item of messages) item.attempt = r.key
     }
     const text = m ? deliveryText(p, messages) : t.title
+    if (m?.kind === 'question' && m.task) r.reservingQuestion = true
     this.questionTurns.begin(r, messages, text)
     this.save(p)
+    // A late steering failure may open a review on this worker, or a
+    // sender may stop while its question is reserved but not yet sent.
+    const blocked = () =>
+      p.paused ||
+      w.queuePaused ||
+      !this.client.online ||
+      !this.client.signedIn ||
+      open(p, w.id) ||
+      messages.some((item) => item.dismissed || heldByStop(p, item))
     try {
       const proof = t?.codeDeps?.length && (await verifyHandoff(p, t, cwd))
       if (w.run !== r) return
-      if (proof?.reason || p.paused || w.queuePaused || !this.client.online || !this.client.signedIn)
-        return this.deferStart(p, w, t, messages, proof?.reason)
+      if (proof?.reason || blocked()) return this.deferStart(p, w, t, messages, proof?.reason)
       const fresh = !w.codex
       await this.bind(p, w)
       if (w.run !== r) return
-      if (p.paused || w.queuePaused) return this.deferStart(p, w, t, messages)
+      if (blocked()) return this.deferStart(p, w, t, messages)
       const before = await this.observeCheckout(cwd)
       if (w.run !== r) return
       const checked = t?.requireCheck ? await this.checks.verify(p, t, cwd) : undefined
@@ -714,14 +741,9 @@ export class Coordinator {
         t.checkReason = checked.reason || 'The checkout changed before dispatch. Run the check again.'
         return this.deferStart(p, w, t, messages)
       }
-      // A user can sign out while checkout verification is pending.
-      // Recheck before reserving messages, spending usage or submitting.
+      // Recheck after checkout verification, before spending usage or submitting.
       if (
-        p.paused ||
-        w.queuePaused ||
-        !this.client.online ||
-        !this.client.signedIn ||
-        messages.some((item) => item.dismissed) ||
+        blocked() ||
         (t?.decisionRefs?.length && decisionWaitReason(p, t)) ||
         delegatedWait(p, w, t) ||
         !canStartTurn(p, w)
@@ -757,6 +779,7 @@ export class Coordinator {
       const additionalContext = turnEntries(p, w, t, deferred, extra, this.contextVersions.get(w))
       attempt.brief = briefReceipt(p)
       reserveDeferred(attempt, deferred)
+      delete r.reservingQuestion
       usageStarted(p, w, { fresh })
       this.save(p)
       const pending = []
@@ -2082,8 +2105,11 @@ export class Coordinator {
       case 'resume':
       case 'cancel':
       case 'reassign':
-      case 'complete':
+      case 'complete': {
+        const recovery = p.issues.find((i) => !i.closed && i.stop && i.task && i.task === a.id)
+        if (recovery) return releaseStop(this, p, recovery, a, () => this.updateTask(p, a))
         return this.updateTask(p, a)
+      }
       case 'message':
         return this.post(p, a, a.from ? this.pick(p, a.from).id : undefined, true)
       case 'dismissDeferred': {
@@ -2112,12 +2138,12 @@ export class Coordinator {
         if (result.resolved.length) this.pump(p)
         return result
       }
-      case 'resolve':
-        return this.resolve(
-          p,
-          p.issues.find((i) => i.id === a.id) || peerGuardIssues(p).find((i) => i.id === a.id),
-          a,
-        )
+      case 'resolve': {
+        const issue = p.issues.find((i) => i.id === a.id) || peerGuardIssues(p).find((i) => i.id === a.id)
+        if (issue?.stop && !issue.closed)
+          return releaseStop(this, p, issue, a, () => this.resolve(p, issue, a))
+        return this.resolve(p, issue, a)
+      }
       case 'brief':
         if (updateBrief(p, a)) this.log(p, null, 'note', 'Updated project brief to v' + p.briefRevision)
         return

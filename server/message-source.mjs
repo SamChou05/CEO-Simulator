@@ -36,3 +36,13 @@ export function sameQuestionSource(expected, current) {
     expected.turn === current.turn
   )
 }
+
+/** @param {import('../src/types').Project} p @param {import('../src/types').Message} m */
+export function unsentQuestion(p, m) {
+  if (!m.task || m.kind !== 'question' || m.state !== 'sent' || m.dismissed || m.failed) return false
+  if (!m.attempt) return true
+  // A dedicated delivery reserves the question before binding. Only that
+  // reservation is recallable, never a submitted turn or an in-flight steer.
+  const run = p.workers.find((w) => w.id === m.to)?.run
+  return run?.reservingQuestion && run.delivery === m.id && run.key === m.attempt
+}
