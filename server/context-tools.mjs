@@ -1,0 +1,101 @@
+import { createHash } from 'node:crypto'
+import { assignmentVersion } from './assignment-version.mjs'
+import { toolResult } from './codex.mjs'
+import { addChat } from './conversation.mjs'
+import { id } from './store.mjs'
+import { required } from './validation.mjs'
+
+const conflict = () =>
+  toolResult('This call ID belongs to different work. Check the thread before retrying.', false)
+
+// A Codex tool call can be repeated on a different transport request ID.
+// The logical operation survives reconnect, while transport IDs never do.
+function signature(p, w, q) {
+  const task = w.run.task && p.tasks.find((t) => t.id === w.run.task)
+  const scope = task ? ['task', assignmentVersion(task)] : ['delivery', w.run.delivery]
+  const args = q.arguments ?? {}
+  const fields = Object.keys(args)
+    .sort()
+    .map((key) => [key, args[key]])
+  return createHash('sha256')
+    .update(JSON.stringify([w.codex, q.tool, scope, fields]))
+    .digest('hex')
+}
+
+function issueResponse(c, p, w, q, request) {
+  const op = 'tool:' + w.id + ':' + q.callId
+  const ticket = { op, signature: signature(p, w, q) }
+  const prior = p.calls[op]
+  if (prior) {
+    if (prior.signature !== ticket.signature) return conflict()
+    if (prior.response) {
+      const notes = p.notes.filter((n) => n.id === prior.note)
+      const [note] = notes
+      if (notes.length !== 1 || note.withdrawn || (note.revision ?? 1) !== prior.revision)
+        return toolResult('The recorded note changed. Review the current project brief.', false)
+      return prior.response
+    }
+    if (prior.run === w.run.key) {
+      const issue = p.issues.find((i) => i.id === prior.issue && !i.closed)
+      const live = issue && c.requests.get(issue.request)
+      if (!live || live.issue !== issue || live.run !== w.run || live.w !== w || issue.op !== op)
+        return conflict()
+      c.requests.set(request, live)
+      return
+    }
+    // Expired, unanswered decisions need fresh consent on a resumed turn.
+    if (!p.issues.some((i) => i.id === prior.issue && i.closed === 'Expired')) return conflict()
+  }
+
+  const result = c.agent(p, w, q.tool, q.arguments, request, ticket)
+  if (result === null) return
+  return p.calls[op].response
+}
+
+export function requestContext(c, p, w, q, request) {
+  let response
+  try {
+    // A roster read has no side effects. Recompute the current roster instead
+    // of persisting a full copy of it and the brief for every request.
+    if (q.tool === 'relay_team') response = toolResult(c.agent(p, w, q.tool, q.arguments, request))
+    else if (!['relay_note', 'relay_decide'].includes(q.tool))
+      response = toolResult('Unsupported Relay tool', false)
+    else response = issueResponse(c, p, w, q, request)
+  } catch (error) {
+    response = toolResult(error.message, false)
+  }
+  if (!response) return
+  try {
+    c.client.answer(request, response)
+  } catch (error) {
+    // A closed transport after a successful write cannot undo the receipt.
+    if (c.client.online && error.message !== 'Codex is offline') throw error
+  }
+}
+
+export function saveFinding(c, p, w, a, ticket) {
+  const text = required(a.text)
+  const at = Date.now()
+  const note = {
+    id: id(),
+    worker: w.id,
+    text,
+    at,
+    revision: 1,
+    source: addChat(w, 'agent', text, id(), at),
+    sourceAt: at,
+    sourceRole: 'agent',
+    sourceDigest: createHash('sha256').update(JSON.stringify(text)).digest('hex'),
+  }
+  p.notes.unshift(note)
+  const result = { id: note.id }
+  if (ticket)
+    p.calls[ticket.op] = {
+      signature: ticket.signature,
+      response: toolResult(result),
+      note: note.id,
+      revision: 1,
+    }
+  c.log(p, w.id, 'note', 'Saved a finding', note.id, note.text)
+  return result
+}

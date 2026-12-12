@@ -1,5 +1,6 @@
 import { questionSource, sameQuestionSource } from './message-source.mjs'
 import { peerKey, recordPeer, requestPeer } from './peer-command.mjs'
+import { requestContext, saveFinding } from './context-tools.mjs'
 import { QuestionTurns } from './question-turns.mjs'
 import { brief, briefReceipt, updateBrief } from './project-brief.mjs'
 import { checkResultUpdate, editFields, newTask } from './assignments.mjs'
@@ -319,7 +320,8 @@ export class Coordinator {
       task: r.task,
       kind: status,
       ...review,
-      title: status === 'failed' ? 'Turn failed' : uncertain ? 'Review the previous turn' : 'Turn interrupted',
+      title:
+        status === 'failed' ? 'Turn failed' : uncertain ? 'Review the previous turn' : 'Turn interrupted',
       at: Date.now(),
       message: r.delivery,
     }
@@ -854,22 +856,21 @@ export class Coordinator {
           .slice(0, 10)
           .map(({ history, ...current }) => current),
       }
-    if (tool === 'relay_note') {
-      const text = required(a.text)
-      const n = { id: id(), worker: w.id, text, at: Date.now(), source: addChat(w, 'agent', text) }
-      p.notes.unshift(n)
-      this.log(p, w.id, 'note', 'Saved a finding', n.id, n.text)
-      return { id: n.id }
-    }
+    if (tool === 'relay_note') return saveFinding(this, p, w, a, ticket)
     if (tool === 'relay_decide') {
-      this.ask(p, w, {
-        kind: 'question',
-        title: required(a.question),
-        reason: required(a.reason),
-        recommendation: a.recommendation,
-        request,
-        method: 'relay',
-      })
+      this.ask(
+        p,
+        w,
+        {
+          kind: 'question',
+          title: required(a.question),
+          reason: required(a.reason),
+          recommendation: a.recommendation,
+          request,
+          method: 'relay',
+        },
+        ticket,
+      )
       return null
     }
     if (tool === 'relay_send') {
@@ -957,10 +958,14 @@ export class Coordinator {
     }
     throw new Error('Unsupported Relay tool')
   }
-  ask(p, w, data) {
+  ask(p, w, data, ticket) {
     const t = active(p, w.id)
     if (t) t.status = 'blocked'
     const i = { ...data, worker: w.id, task: t?.id, id: id(), at: Date.now() }
+    if (ticket) {
+      i.op = ticket.op
+      p.calls[i.op] = { signature: ticket.signature, run: w.run.key, issue: i.id }
+    }
     if (i.request != null)
       this.requests.set(i.request, { issue: i, w, run: w.run, turn: w.run.turn, thread: w.codex })
     p.issues.unshift(i)
@@ -1008,33 +1013,23 @@ export class Coordinator {
         return respond(toolResult('Only relay_team is available during planning.', false))
     }
     if (method === 'item/tool/call') {
+      if (q.tool === 'relay_team') return requestContext(this, p, w, q, request)
+      if (typeof q.callId !== 'string' || !q.callId.trim())
+        return respond(toolResult('Missing tool call ID.', false))
+      const delegate = 'delegate:' + JSON.stringify([w.id, w.run.task, q.callId])
+      if (
+        q.tool !== 'relay_delegate' &&
+        (p.calls[delegate] || this.pendingTools.has(JSON.stringify([p.id, delegate])))
+      )
+        return respond(toolResult('A delegation already used this call ID.', false))
       if (q.tool === 'relay_send' || q.tool === 'relay_ack') return requestPeer(this, p, w, q, request)
-      if (q.tool !== 'relay_team' && p.calls[peerKey(w, q.callId)])
+      if (p.calls[peerKey(w, q.callId)])
         return respond(toolResult('Another peer command already used this call ID.', false))
-      // A saved or in-flight delegation receipt cannot grant review authority.
-      // Preserve ordinary retries, but refresh roster and slot data per turn.
       if (q.tool === 'relay_delegate') {
         if (reviewing(p, w)) return respond(toolResult(reviewDenied, false))
         return requestDelegation(this, p, w, q, request)
       }
-      const op =
-        q.tool === 'relay_team'
-          ? 'team:' + JSON.stringify([w.id, w.run.key, q.callId])
-          : 'tool:' + w.id + ':' + q.callId
-      if (p.calls[op]) return respond(p.calls[op])
-      try {
-        const result = this.agent(p, w, q.tool, q.arguments, request)
-        if (result === null) {
-          p.issues.find((i) => i.request === request).op = op
-          this.save(p)
-          return
-        }
-        p.calls[op] = toolResult(result)
-        this.save(p)
-        return respond(p.calls[op])
-      } catch (err) {
-        return respond(toolResult(err.message, false))
-      }
+      return requestContext(this, p, w, q, request)
     }
     if (method === 'item/tool/requestUserInput') {
       if (q.questions.some((x) => x.isSecret)) return reject('Do not enter secrets in Relay.')
@@ -1106,6 +1101,14 @@ export class Coordinator {
       if (!live || live.w !== w || live.run !== r || live.turn !== r.turn) return
       this.requests.delete(q.requestId)
       const i = live.issue
+      const replacement = [...this.requests].find(([, value]) => value === live)
+      if (replacement) {
+        if (i.request === q.requestId) {
+          i.request = replacement[0]
+          this.save(p)
+        }
+        return
+      }
       i.closed = 'Resolved by Codex'
       const t = i.task && task(p, i.task)
       if (t?.status === 'blocked' && !open(p, w.id)) t.status = 'working'
@@ -1483,7 +1486,7 @@ export class Coordinator {
       } else if (i.request != null) {
         const output = toolResult(answer)
         this.answerRequest(w, i, output)
-        if (i.op) p.calls[i.op] = output
+        if (i.op) p.calls[i.op].response = output
       }
       const source = addChat(w, 'user', answer)
       let note = batch?.note
@@ -1503,6 +1506,7 @@ export class Coordinator {
           note.sources = []
         }
       }
+      if (i.op) Object.assign(p.calls[i.op], { note: note.id, revision: note.revision ?? 1 })
       batch?.note.sources.push({ worker: w.id, issue: i.id, source })
       if (t && !p.demo && !i.peerQuestion && i.request == null) {
         // No live request received this answer. Bind its version to the next
@@ -1569,6 +1573,20 @@ export class Coordinator {
     }
     if (t?.status === 'blocked' && !open(p, w.id)) t.status = 'working'
     this.log(p, w.id, 'decision', 'Resolved “' + short(i.title) + '”', i.id, answer)
+    // The primary response is already accepted and persisted. Fan out to
+    // exact live duplicates only. A lost duplicate must not reopen consent.
+    if (i.op) {
+      for (const [request, live] of this.requests) {
+        if (live.issue !== i) continue
+        this.requests.delete(request)
+        if (w.run !== live.run || w.run.stop || w.run.finishing || !this.client.online) continue
+        try {
+          this.client.answer(request, p.calls[i.op].response)
+        } catch {
+          this.log(p, w.id, 'issue', 'Could not confirm a repeated decision reply', i.id)
+        }
+      }
+    }
     if (!batch) this.pump(p)
   }
   preferences(p, a, existing = {}, project = false) {
