@@ -4,6 +4,9 @@ import test from 'node:test'
 import { chromium } from 'playwright'
 import { workspaceBundle } from './helpers/workspace-bundle.mjs'
 import { assignmentVersion } from '../server/assignment-version.mjs'
+import { missionVersion } from '../server/missions/authority.mjs'
+import { presentScheduleVersions } from '../server/missions/schedule-review.mjs'
+import { resolveTurnSettings } from '../server/turn-settings.mjs'
 import { sendResult } from '../server/send-result.mjs'
 
 const goal = 'Update client'
@@ -66,14 +69,28 @@ async function fixture(t, browser, output, width = 1200) {
     { ...project('demo'), demo: true },
     { ...project('alias'), cwd: from.cwd },
   ]
-  const relay = { projects, archiving: new WeakSet(), store: { save() {} }, changed() {}, pump() {} }
-  const state = { online: true, signedIn: true, projects }
+  const control = {}
+  const relay = {
+    projects,
+    archiving: new WeakSet(),
+    store: { save() {} },
+    changed() {},
+    pump() {},
+    modelCatalog: () => ({}),
+  }
+  const state = () => {
+    const rows = structuredClone(projects)
+    for (const project of rows) {
+      for (const worker of project.workers) worker.nextSettings = resolveTurnSettings(project, worker)
+      if (!control.omitVersions) presentScheduleVersions(project, relay.modelCatalog())
+    }
+    return { online: true, signedIn: true, projects: rows }
+  }
   const page = await browser.newPage({ offline: true, viewport: { width, height: 740 } })
   page.setDefaultTimeout(5000)
   const errors = []
   page.on('pageerror', (e) => errors.push(e.message))
   const actions = []
-  const control = {}
   t.after(async () => {
     await page.close()
     assert.deepEqual(errors, [])
@@ -83,7 +100,7 @@ async function fixture(t, browser, output, width = 1200) {
     const path = new URL(req.url()).pathname
     if (path === '/') return route.fulfill({ contentType: 'text/html', body: '<div id="root"></div>' })
     if (path === '/relay.svg') return route.fulfill({ status: 204 })
-    if (path === '/api/state') return route.fulfill({ json: state })
+    if (path === '/api/state') return route.fulfill({ json: state() })
     const command = path === '/api/action' && req.postDataJSON()
     if (command.type !== 'sendResult') {
       errors.push(command.type || path)
@@ -97,7 +114,7 @@ async function fixture(t, browser, output, width = 1200) {
       if (control.drop) return route.abort()
       return route.fulfill({ json: { result: receipt } })
     } catch (error) {
-      errors.push(error.message)
+      if (!control.expectedError?.test(error.message)) errors.push(error.message)
       return route.fulfill({ status: 400, json: { error: error.message } })
     }
   })
@@ -118,7 +135,7 @@ async function fixture(t, browser, output, width = 1200) {
         }
         close() {}
       }
-    }, state)
+    }, state())
     await page.addStyleTag({ content: output('.css') })
     await page.addScriptTag({ content: output('.js') })
     await page.locator('header h1').waitFor()
@@ -131,7 +148,7 @@ async function fixture(t, browser, output, width = 1200) {
     await button('Send to another project').click()
     await text.waitFor()
   }
-  const publish = () => page.evaluate((s) => window.publish(s), state)
+  const publish = () => page.evaluate((s) => window.publish(s), state())
   const choose = async () => {
     await label('Destination project').selectOption(target.id)
     assert.equal(await label('Destination agent').inputValue(), '')
@@ -248,6 +265,7 @@ test('explicit cross-project result assignment in the real panel', async (t) => 
         },
         destination: 'b',
         to: 'same',
+        expectedOwner: missionVersion(f.target, f.target.workers[0], {}),
         title: goal,
         expected,
         review: true,
@@ -362,6 +380,101 @@ test('explicit cross-project result assignment in the real panel', async (t) => 
       assert.deepEqual(f.actions, [])
     },
   )
+
+  await t.test(
+    'a changed owner invalidates review while preserving the excerpt and user instructions',
+    async (t) => {
+      const f = await setup(t, 340)
+      const owner = f.target.workers[0]
+      f.target.model = 'Atlas'
+      f.target.effort = 'medium'
+      f.target.workerLimit = 2
+      f.target.paused = false
+      Object.assign(owner, {
+        role: 'Maintainer',
+        lead: true,
+        instructions: 'Read the changelog before editing.',
+        goal: { revision: 1, text: 'Keep client compatibility.' },
+        branch: 'feature/clients',
+        queuePaused: true,
+      })
+      await f.publish()
+      await f.whole()
+      const settings = f.modal.getByRole('region', { name: 'Destination agent settings' })
+      await settings.waitFor()
+      const summary = await settings.innerText()
+      for (const value of [
+        'Maintainer',
+        'Team lead',
+        'Atlas',
+        'medium reasoning',
+        'feature/clients',
+        '1 new agent',
+        'Keep client compatibility.',
+        owner.instructions,
+      ])
+        assert.ok(summary.includes(value), value)
+      assert.match(await f.modal.innerText(), /agent’s queue is paused/)
+      assert.equal(await f.modal.evaluate((el) => el.scrollWidth - el.clientWidth), 0)
+      await f.assign.waitFor()
+      const previous = missionVersion(f.target, owner, {})
+      owner.instructions = 'Run the compatibility suite.'
+      await f.publish()
+      await f.review.waitFor()
+      await f.modal.getByText(/agent settings changed/).waitFor()
+      assert.equal(await f.label('Goal').inputValue(), goal)
+      assert.equal(await f.label('Expected result').inputValue(), expected)
+      assert.equal(await f.modal.locator('pre').textContent(), result)
+      assert.deepEqual(f.actions, [])
+      await f.review.click()
+      await settings.getByText(/Run the compatibility suite/).waitFor()
+      await f.assign.click()
+      await f.button('Open assigned task').waitFor()
+      assert.notEqual(f.actions[0].expectedOwner, previous)
+      assert.equal(f.actions[0].expectedOwner, missionVersion(f.target, owner, {}))
+      assert.doesNotMatch(JSON.stringify(f.actions), /compatibility suite|Keep client compatibility/)
+    },
+  )
+
+  await t.test('unversioned snapshots cannot enable a new assignment', async (t) => {
+    const f = await setup(t)
+    f.control.omitVersions = true
+    await f.publish()
+    await f.button('Use full result').click()
+    await f.choose()
+    await f.modal.getByText(/settings are unavailable/).waitFor()
+    assert.ok(await f.review.isDisabled())
+    f.control.omitVersions = false
+    await f.publish()
+    await f.review.click()
+    await f.assign.waitFor()
+    f.control.omitVersions = true
+    await f.publish()
+    await f.review.waitFor()
+    assert.ok(await f.review.isDisabled())
+    assert.deepEqual(f.actions, [])
+  })
+
+  await t.test('a rejected owner version requires a refreshed snapshot before review', async (t) => {
+    const f = await setup(t)
+    await f.whole()
+    await f.assign.waitFor()
+    f.control.expectedError = /Destination agent settings changed/
+    f.target.workers[0].model = 'Updated'
+    await f.assign.click()
+    await f.review.waitFor()
+    assert.equal(await f.button('Retry assignment').count(), 0)
+    assert.ok(await f.review.isDisabled())
+    assert.equal(f.target.tasks.length, 0)
+    assert.equal(await f.page.evaluate(() => sessionStorage.getItem('relay:sendResult')), null)
+    await f.publish()
+    await f.review.click()
+    await f.modal.getByText(/Updated ·/).waitFor()
+    await f.assign.click()
+    await f.button('Open assigned task').waitFor()
+    assert.notEqual(f.actions[0].intent, f.actions[1].intent)
+    assert.equal(f.target.tasks.length, 1)
+  })
 
   await t.test(
     'an uncertain receipt reuses only its intent after reload and a matching snapshot resolves it',

@@ -244,5 +244,31 @@ test('result stays bound to one recipient across tabs and restart', { timeout: 6
     [{ project: 'client', worker: 'ari', kind: 'task', ref: receipt.task }],
   )
   assert.doesNotMatch(JSON.stringify([after.client, after.history, payload]), /PRIVATE/)
+  // A stale repeat and an exact receipt lookup must remain distinct after
+  // a profile change, even when the tab hasn't received the latest SSE.
+  const post = (data) => context.request.post(url + '/api/action', { data: { ...data, key: randomUUID() } })
+  const owner = async () => {
+    const client = (await app.state()).projects.find((p) => p.id === 'client')
+    return client.workers.find((w) => w.id === 'ari').missionVersion
+  }
+  assert.equal(payload.expectedOwner, await owner())
+  const changed = await post({
+    type: 'workerGoal',
+    project: 'client',
+    worker: 'ari',
+    expectedRevision: 0,
+    text: 'Audit session expiry',
+  })
+  assert.equal(changed.status(), 200)
+  assert.notEqual(payload.expectedOwner, await owner())
+  const exact = await post(payload)
+  assert.deepEqual(await exact.json(), { result: receipt })
+  const repeat = { ...payload, intent: randomUUID(), prior: [receipt.task] }
+  for (const stale of [repeat, { ...repeat, expectedOwner: undefined }]) {
+    const rejected = await post(stale)
+    assert.equal(rejected.status(), 400)
+    assert.match((await rejected.json()).error, /Destination agent settings changed/)
+  }
+  assert.deepEqual(stored(app).client.tasks, after.client.tasks)
   assert.deepEqual(errors, [])
 })

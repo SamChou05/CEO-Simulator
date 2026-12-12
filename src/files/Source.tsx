@@ -16,6 +16,7 @@ import {
 } from 'lucide-react'
 import { chord, displayKey, read } from '../preferences'
 import GoToLine from './GoToLine'
+import { lineTarget, type FileLocation } from './location'
 import Lines, { type Target } from './Lines'
 import type { SearchHit } from './RepositorySearch'
 import { excerpt } from '../../server/files/excerpt.mjs'
@@ -36,6 +37,7 @@ type Props = {
   reviewFirst?: boolean
   excerpts: Excerpt[]
   hit?: SearchHit
+  location?: FileLocation
   archived: boolean
   checking: boolean
   draft: (selection: Selection) => void
@@ -112,6 +114,7 @@ export default function Source({
   reviewFirst,
   excerpts,
   hit,
+  location,
   archived,
   checking,
   draft,
@@ -122,8 +125,10 @@ export default function Source({
   const [term, setTerm] = useState('')
   const [index, setIndex] = useState(0)
   const partialLine = truncated && !/[\r\n]$/.test(text)
-  const [initial] = useState(() => locate(lines, partialLine, hit))
-  const [anchor, setAnchor] = useState(initial?.line || 0)
+  const [initial] = useState(() =>
+    location ? lineTarget(location, lines, partialLine) : locate(lines, partialLine, hit),
+  )
+  const [anchor, setAnchor] = useState(initial?.rangeStart || initial?.line || 0)
   const [cursor, setCursor] = useState(initial?.line || 0)
   const [jump, setJump] = useState<Target | undefined>(initial)
   const input = useRef<HTMLInputElement>(null)
@@ -350,6 +355,13 @@ export default function Source({
           </button>
         )}
       </div>
+      {location && !initial && !start && (
+        <div role="alert" className="files-warning">
+          <TriangleAlert size={14} />
+          The location is outside the loaded preview or points to an incomplete character or line. Choose a
+          complete line with Go to line.
+        </div>
+      )}
       {hit && !initial && !start && (
         <div role="status" className="files-warning">
           <TriangleAlert size={14} />

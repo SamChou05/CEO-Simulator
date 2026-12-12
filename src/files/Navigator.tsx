@@ -1,4 +1,6 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react'
+import LocationChoice, { type LocationAction } from './LocationChoice'
+import { parseLocation, type FileLocation, type Lookup } from './location'
 import { ChevronDown, ChevronRight, FileCode2, FileText, Folder, Search, X } from 'lucide-react'
 
 export type FileEntry = { path: string; untracked: boolean }
@@ -12,7 +14,9 @@ type Props = {
   filter: string
   setFilter: (filter: string) => void
   path?: string
-  select: (path: string) => void
+  select: (path: string, location?: FileLocation) => void
+  lookup?: Lookup
+  version: number
   searchHere: (folder: string) => void
 }
 
@@ -70,6 +74,8 @@ export default function Navigator({
   setFilter,
   path,
   select,
+  lookup,
+  version,
   searchHere,
 }: Props) {
   const [folder, setFolder] = useState('')
@@ -77,8 +83,13 @@ export default function Navigator({
   const [limit, setLimit] = useState(150)
   const buttons = useRef<HTMLDivElement>(null)
   const search = useRef<HTMLInputElement>(null)
+  const action = useRef<LocationAction>(null)
+  const [pasteError, setPasteError] = useState(false)
   const query = filter.trim().toLowerCase()
   const rows = useMemo(() => rowsFor(files || [], query, expanded), [files, query, expanded])
+  const exact = query ? rows.find((row) => row.path === filter) : undefined
+  const candidates = useMemo(() => parseLocation(filter), [filter])
+  const location = !pasteError && !!lookup && candidates.length > 0
   const count = truncated ? total : query && files ? rows.length : files?.length
   const tabStop = Math.max(
     0,
@@ -86,12 +97,13 @@ export default function Navigator({
   )
 
   function change(value: string) {
+    setPasteError(false)
     setFolder('')
     setFilter(value)
     setLimit(150)
     buttons.current?.scrollTo(0, 0)
   }
-  function pick(row: Row) {
+  function pick(row: Row, target?: FileLocation) {
     // The initial preview may already have opened this folder.
     setFolder(row.folder ? row.path : '')
     const next = new Set(expanded)
@@ -100,7 +112,7 @@ export default function Navigator({
       else next.add(row.path)
     } else {
       for (const parent of parents(row.path)) next.add(parent)
-      select(row.path)
+      select(row.path, target)
     }
     setExpanded(next)
   }
@@ -114,16 +126,38 @@ export default function Navigator({
         <Search size={14} />
         <input
           aria-label="Filter files"
-          placeholder="Filter files…"
+          placeholder="Filter or paste path:line…"
+          title="Filter files or open a location like src/app.ts:42:3 or src/app.ts#L42-L54"
+          autoComplete="off"
+          spellCheck={false}
+          autoCapitalize="off"
+          autoCorrect="off"
           value={filter}
           ref={search}
           maxLength={256}
+          onPaste={(e) => {
+            const field = e.currentTarget
+            const pasted = e.clipboardData.getData('text/plain')
+            const length = filter.length - (field.selectionEnd! - field.selectionStart!) + pasted.length
+            // A text input silently strips newlines and clips long pastes.
+            if (/[\r\n\0\u2028\u2029]/.test(pasted) || length > 256) {
+              e.preventDefault()
+              setPasteError(true)
+            }
+          }}
           onChange={(e) => change(e.target.value)}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return
-            if (e.key === 'Enter' && rows.length) pick(rows[0])
-            else if (e.key === 'ArrowDown') focus(0)
-            else if (e.key === 'Escape' && filter) change('')
+            if (e.key === 'Enter') {
+              if (!e.repeat && !pasteError) {
+                if (exact) pick(exact)
+                else if (location) action.current?.activate()
+                else if (rows.length) pick(rows[0])
+              }
+            } else if (e.key === 'ArrowDown') {
+              if (rows.length) focus(0)
+              else action.current?.focus()
+            } else if (e.key === 'Escape' && (filter || pasteError)) change('')
             else return
             e.preventDefault()
           }}
@@ -141,6 +175,22 @@ export default function Navigator({
           </button>
         )}
       </div>
+      {pasteError && (
+        <div className="files-hint" role="alert">
+          Paste one line of up to 256 characters.
+        </div>
+      )}
+      {location && (
+        <LocationChoice
+          key={JSON.stringify([filter, version])}
+          input={filter}
+          candidates={candidates}
+          action={action}
+          lookup={lookup}
+          exact={!!exact}
+          open={(path, target) => pick({ path, depth: 0 }, target)}
+        />
+      )}
       {!query && shortcuts}
       {folder && (
         <button
@@ -164,10 +214,16 @@ export default function Navigator({
           if (rows.length > limit && scrollHeight - clientHeight - scrollTop < 140) setLimit(limit + 150)
         }}
       >
-        {!rows.length && (
+        {!rows.length && !location && !pasteError && (
           <div className="files-hint" role="status">
             {error ||
-              (!files ? 'Searching…' : query ? 'No matching files' : 'No files available in this checkout.')}
+              (!files
+                ? 'Searching…'
+                : !query
+                  ? 'No files available in this checkout.'
+                  : /(?::[+-]?\d|#L\d)/.test(filter)
+                    ? 'No matching files. Try a relative path with a positive line, like src/app.ts:42 or src/app.ts#L42-L54.'
+                    : 'No matching files')}
           </div>
         )}
         {rows.slice(0, limit).map((row, i) => {
@@ -210,7 +266,7 @@ export default function Navigator({
         )}
       </div>
       <div className="files-count" role="status">
-        {count !== undefined && (
+        {count !== undefined && (count > 0 || !location) && (
           <span>
             {truncated && files?.length + ' of '}
             {count.toLocaleString()} {count === 1 ? 'file' : 'files'}

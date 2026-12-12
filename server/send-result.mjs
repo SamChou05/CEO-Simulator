@@ -1,9 +1,9 @@
 import { saveDraft } from './runtime-writes.mjs'
 import { createHash } from 'node:crypto'
-import { statSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { one, checkIsolation } from './cross-project.mjs'
 import { assignmentVersion } from './assignment-version.mjs'
 import { newTask } from './assignments.mjs'
+import { missionVersion } from './missions/authority.mjs'
 import { taskEvidence } from './evidence.mjs'
 import { id } from './store.mjs'
 import { check, required } from './validation.mjs'
@@ -13,6 +13,7 @@ const identifier = (s) =>
   typeof s === 'string' && s.length > 0 && s.length <= 256 && !/[\s\x00-\x1f\x7f]/.test(s)
 const stale = 'The completed result changed or is unavailable. Review the source task again.'
 const invalid = 'Invalid result handoff. Review the excerpt and recipient again.'
+const ownerChanged = 'Destination agent settings changed. Refresh and review the assignment again.'
 const conflict = 'This handoff no longer matches the original assignment. Review the destination tasks.'
 
 function exact(value, keys) {
@@ -26,15 +27,13 @@ function exact(value, keys) {
   )
 }
 
-function one(items, key, message) {
-  const matches = items.filter((item) => item.id === key)
-  check(matches.length === 1, message)
-  return matches[0]
-}
-
 // Intent identifies the reviewed operation. Its transport key may change on
 // every HTTP retry. Hash only the reviewed fields in a fixed order.
 function request(a) {
+  // A pre-version client may still retry a committed receipt. Preserve that
+  // exact hash for lookup only. New writes always require a reviewed owner.
+  const versioned = Object.hasOwn(a ?? {}, 'expectedOwner')
+  const expectedOwner = versioned ? a.expectedOwner : undefined
   exact(a, [
     'type',
     'project',
@@ -47,6 +46,7 @@ function request(a) {
     'expected',
     'review',
     'prior',
+    ...(versioned ? ['expectedOwner'] : []),
   ])
   exact(a.source, ['task', 'worker', 'attempt', 'version', 'digest', 'start', 'end'])
   const { task, worker, attempt, version, digest: result, start, end } = a.source
@@ -62,6 +62,7 @@ function request(a) {
       start >= 0 &&
       end > start &&
       typeof a.review === 'boolean' &&
+      (!versioned || (typeof expectedOwner === 'string' && /^[0-9a-f]{64}$/.test(expectedOwner))) &&
       Array.isArray(a.prior) &&
       a.prior.every((key, i) => identifier(key) && (!i || a.prior[i - 1] < key)),
     invalid,
@@ -73,8 +74,9 @@ function request(a) {
     'Use at most 500 characters for the goal and 2000 for the expected result.',
   )
   const source = { project: a.project, task, worker, attempt, version, digest: result, start, end }
-  const hash = digest([source, a.destination, a.to, a.title, a.expected, a.review, a.prior])
-  return { source, hash }
+  const fields = [source, a.destination, a.to, a.title, a.expected, a.review, a.prior]
+  if (versioned) fields.push(expectedOwner)
+  return { source, hash: digest(fields), expectedOwner }
 }
 
 function replay(projects, destination, a, hash) {
@@ -118,38 +120,10 @@ function excerpt(project, source) {
   return { worker, attempt, evidence: taskEvidence({ kind: 'result', edited: false, text }) }
 }
 
-// Compare existing directories by identity. This follows symlinks and
-// respects the volume's actual case rules. An older attempt can refer to
-// a checkout that has since disappeared, so retain its normalized path.
-function checkoutId(path) {
-  const stat = statSync(path, { bigint: true, throwIfNoEntry: false })
-  if (!stat) return resolve(path)
-  check(stat.isDirectory(), 'Review the project checkouts before sharing.')
-  return stat.dev + ':' + stat.ino
-}
-
-function checkIsolation(projects, p, worker, attempt, destination, target) {
-  check(p.cwd && destination.cwd, 'Both projects need an available checkout.')
-  const roots = [p.cwd, worker.cwd, attempt.cwd].filter(Boolean).map(checkoutId)
-  check(
-    ![destination.cwd, target.cwd].some((path) => path && roots.includes(checkoutId(path))),
-    'Choose a different project and checkout for this result.',
-  )
-  // Worker IDs are project-local. A Codex thread binding is workspace-wide.
-  for (const agent of [worker, target]) {
-    if (!agent.codex) continue
-    const bindings = projects.flatMap((project) => project.workers.filter((w) => w.codex === agent.codex))
-    check(
-      bindings.length === 1,
-      'This Codex thread is linked to more than one agent. Review its project before sharing.',
-    )
-  }
-}
-
 // Called before the ordinary per-project mutation cache. Keep validation,
 // replay detection and the destination transaction synchronous.
 export function sendResult(coordinator, a) {
-  const { source, hash } = request(a)
+  const { source, hash, expectedOwner } = request(a)
   const { projects } = coordinator
   const p = one(projects, a.project, stale)
   const destination = one(projects, a.destination, 'Choose an existing destination project.')
@@ -162,7 +136,7 @@ export function sendResult(coordinator, a) {
   const { worker, attempt, evidence } = excerpt(p, source)
   const target = one(destination.workers, a.to, 'Choose an active destination agent by ID.')
   check(!target.archived && !coordinator.archiving.has(target), 'Choose an active destination agent.')
-  checkIsolation(projects, p, worker, attempt, destination, target)
+  checkIsolation(projects, p, destination, target, worker, attempt)
 
   // Another tab may have sent the same result under a new intent. Include
   // cancelled tasks and remember the original recipient after later edits.
@@ -181,6 +155,10 @@ export function sendResult(coordinator, a) {
     'Prior assignments changed. Review this result’s destination tasks before assigning again.',
   )
 
+  check(
+    expectedOwner && expectedOwner === missionVersion(destination, target, coordinator.modelCatalog()),
+    ownerChanged,
+  )
   const task = newTask(destination, target, {
     worker: target.id,
     title: a.title,

@@ -1,5 +1,5 @@
 import { ScheduledInbox, type ScheduledReview } from './missions/ScheduledInbox'
-import { useState, useLayoutEffect, useRef } from 'react'
+import { lazy, Suspense, useState, useLayoutEffect, useRef } from 'react'
 import { arrange, type WorkspacePrefs, type ViewFilters } from './preferences'
 import { RunPicker } from './missions/RunPicker'
 import { runSelection, type RunRef } from './missions/runSelection'
@@ -38,13 +38,15 @@ import './message-exchange.css'
 import './work/task-reviews.css'
 import { useUnreadReplies } from './office/unread'
 import { EventRow, Face } from './EventRow'
-import { Overview } from './overview/Overview'
+import { PanelBoundary } from './PanelBoundary'
 import { proposalSearch } from './proposalSearch'
 import { decisionRecord } from './work/decisionRecord'
 import { matchWorkerGoal, WorkerGoalMatch } from './WorkerGoalMatch'
 import { blocksWorker, currentTask, label, elapsed, status, statuses, priorityIssue } from './model'
 import type { Action, Panel, Project, Log, Worker, WorkspaceCapacity } from './types'
 import './office/thread-list.css'
+const Overview = lazy(() => import('./overview/Overview').then((module) => ({ default: module.Overview })))
+
 export type Page = 'office' | 'inbox' | 'messages' | 'tasks' | 'overview' | 'activity' | 'list'
 export const titles = {
   office: 'Office',
@@ -757,7 +759,17 @@ export function Work({
     <section className="work">
       <div className="work-inner">
         {page === 'overview' ? (
-          <Overview projects={projects} go={go} nav={nav} capacity={capacity} act={act} />
+          <PanelBoundary close={() => nav('office')}>
+            <Suspense
+              fallback={
+                <div role="status" className="blank">
+                  Opening overview…
+                </div>
+              }
+            >
+              <Overview projects={projects} go={go} nav={nav} capacity={capacity} act={act} />
+            </Suspense>
+          </PanelBoundary>
         ) : (
           <>
             {page === 'inbox' && (
