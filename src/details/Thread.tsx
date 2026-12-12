@@ -41,7 +41,7 @@ import { delegatedWait } from '../attention/delegatedWait.mjs'
 import { gateAction, workGate } from '../attention/workGate.mjs'
 import { useIncomingLink } from './IncomingContext'
 import { workerAccount } from './AccountSelect'
-import { Checkout } from './AgentRows'
+import { Checkout, EffortHold, policyEffort } from './AgentRows'
 import { LeadChatHint } from './LeadPolicy'
 import { deliveryLabel } from '../messageDelivery'
 import { turnActivity } from '../office/TurnActivity'
@@ -220,6 +220,7 @@ export function Thread({ w }: { w: Worker }) {
         : codexStatus(account?.context.snapshot ?? snapshot).queue
       : undefined
   const paused = w.queuePaused || p.paused
+  const effortHold = policyEffort(p, w)?.hold
   const draft = useChatDraft(p.id, w.id, activeRun, p.demo)
   const { text, setText, temporary, position, retry, changed, missingRun } = draft
   const queueHint =
@@ -227,7 +228,7 @@ export function Thread({ w }: { w: Worker }) {
       ? w.queuePaused
         ? 'Agent queue paused.'
         : 'Project queue paused.'
-      : offline
+      : (offline ?? (!running || position ? effortHold : undefined))
   const goal = useRef<OpenGoal>(null)
   const commands = useThreadCommands(text, draft.intentKey, !retry && !w.archived, (name, argument) => {
     if (busy || foreground === false) return
@@ -360,7 +361,7 @@ export function Thread({ w }: { w: Worker }) {
     if (p.paused && !w.queuePaused) return 'Project queue paused. New tasks wait.'
     if (muted && issue?.kind !== 'budget')
       return position ? 'Queued work waits for the inbox item.' : 'Choose where to queue a separate task.'
-    if (running || paused) return
+    if (running || paused || effortHold) return
     // Budget alerts can cover multiple agents but only one task lineage.
     const hold = usageWait(p, w.id)
     if (issue?.kind === 'budget' || (hold && hold.kind !== 'capacity'))
@@ -538,6 +539,7 @@ export function Thread({ w }: { w: Worker }) {
         }
       />
       <Checkout worker={w} withModel />
+      {effortHold && <EffortHold reason={effortHold} />}
       {w.forkPoint && <ForkHistory worker={w} point={w.forkPoint} />}
       {warning && (
         <div className="rd-strip rd-muted" role="status">
@@ -646,12 +648,15 @@ export function Thread({ w }: { w: Worker }) {
                   <>
                     <h3>Queue an assignment</h3>
                     <p className="rd-muted">
-                      {offline} Relay can start your assignment automatically once connected.
+                      {offline}{' '}
+                      {!effortHold && 'Relay can start your assignment automatically once connected.'}
                     </p>
                     <button className="rd-link" onClick={() => open({ kind: 'settings', tab: 'account' })}>
                       Connection settings <ChevronRight size={13} />
                     </button>
                   </>
+                ) : effortHold ? (
+                  <h3>Queue an assignment</h3>
                 ) : (
                   <>
                     <h3>Ready for an assignment</h3>

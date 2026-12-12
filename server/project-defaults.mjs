@@ -8,6 +8,9 @@ export function projectDefaults(p) {
     effort: p.effort ?? '',
     isolated: !!p.isolated,
     defaultReview: !!p.defaultReview,
+    // First-assignment receipts and scheduled reviews also use this
+    // serialization. Keep the original keys when the policy is off.
+    ...(p.effortPolicy && p.effortPolicy !== 'off' && { effortPolicy: p.effortPolicy }),
   }
 }
 
@@ -18,6 +21,9 @@ export function projectDefaults(p) {
 export function matchesDefaults(project, expected) {
   return (
     !!expected &&
+    // The current projection no longer has this key after disabling.
+    (expected.effortPolicy === undefined ? 'off' : expected.effortPolicy) ===
+      (project.effortPolicy ?? 'off') &&
     Object.entries(projectDefaults(project)).every(([field, value]) => expected[field] === value)
   )
 }

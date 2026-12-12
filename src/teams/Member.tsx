@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { Crown, GitBranch } from 'lucide-react'
 import { Avatar } from '../Avatar'
+import { resolveTurnPlan } from '../../server/turn-settings.mjs'
 import type { DetailProps } from '../types'
 import { hasAccountPool, roleAccount, roleSettings, type DraftRole } from './presets.mjs'
 
@@ -37,7 +38,11 @@ export function MemberSummary({
   children?: ReactNode
 }) {
   const { model, projectModel, effort } = defaults({ p, snapshot }, member, !!account)
-  const reasoning = member.effort || effort
+  const plan =
+    !portable && !p.demo && p.effortPolicy && p.effortPolicy !== 'off'
+      ? resolveTurnPlan(p, { ...member, model: member.model.trim(), effort: member.effort.trim() }, snapshot)
+      : undefined
+  const reasoning = plan ? plan.settings.effort : member.effort || effort
   return (
     <div className="rt-member">
       <Avatar skin={member.skin} size={37} />
@@ -74,7 +79,12 @@ export function MemberSummary({
               <span>{(member.isolated ?? p.isolated) ? 'New worktree' : 'Shared checkout'}</span>
               <span>·</span>
               <span>{model?.name || member.model || projectModel || 'Codex default'}</span>
-              {reasoning && <span>· {reasoning} reasoning</span>}
+              {reasoning && (
+                <span>
+                  · {reasoning} reasoning{plan && ' · Role effort policy'}
+                </span>
+              )}
+              {plan?.hold && <span className="rd-warn">Next turn on hold. {plan.hold}</span>}
             </div>
           )
         )}

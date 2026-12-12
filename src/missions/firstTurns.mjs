@@ -130,10 +130,11 @@ export function launchQueue(p, projects = []) {
     else capacity.set(wait.worker, wait)
   }
   // When the project is full, a higher trial cap can make another
-  // in-flight bind eligible. A paused queue cannot reclaim a slot.
+  // in-flight bind eligible. Paused or policy-held queues cannot reclaim a slot.
   const displaced = new Set()
   if (!p.demo && cap && busy.size >= cap) {
-    for (const w of p.workers) if (w.run && !w.queuePaused && !busy.has(w.id)) displaced.add(w.id)
+    for (const w of p.workers)
+      if (w.run && !w.queuePaused && !w.effortHold && !busy.has(w.id)) displaced.add(w.id)
   }
   const budgets = queueBudgets(p, capacity, displaced)
   const queued = new Map()
@@ -175,9 +176,10 @@ export function launchQueue(p, projects = []) {
       const issue = issues.get(w.id)?.kind
       const mail = incoming.get(w.id)
       // Keep a running turn in the slot count and checkout conflicts. Only
-      // new assignments and deliveries are held by the queue pause.
+      // new assignments and deliveries are held by a pause or effort policy.
       const wait =
         (w.queuePaused ? queuePause : '') ||
+        (!p.demo && !p.activityStale && !p.storageHold && w.effortHold) ||
         (issue === 'review' ? 'Review pending' : issue ? 'Inbox decision pending' : '') ||
         (busy.has(w.id) || w.run ? 'Owner busy' : '') ||
         (checking.has(w.cwd || p.cwd) ? 'Checkout check running' : '') ||

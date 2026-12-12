@@ -275,6 +275,18 @@ If the latest check failed or timed out, choose **Prepare repair** to send the o
 | Sidebar | Pin projects and agents, drag agents to reorder them, and collapse inactive projects. Display names and folder colors are local labels. |
 | Settings → Workspace | Choose the starting view, theme, office backdrop, density, motion, agent labels, sorting, chat docking and send key. |
 
+### Set reasoning effort by role
+
+Open **Settings → Project → Role effort policy** in a local project. Choose **Medium** or **High** as the worker default and review the next settings for each agent before saving. The policy starts off and applies only to this project.
+
+- The designated lead uses the highest reasoning level Relay recognizes for that account and model. Calling an agent “Captain” in its role description does not make it the lead.
+- Other agents keep a supported Medium or High preference. Otherwise they use the worker default, then the other allowed level when necessary. An Extra High preset cannot raise a worker above High.
+- If Relay cannot confirm a compatible level, queued work waits. Inspect the reason on the task, thread or mission preview. Reconnect the account, choose a compatible model or change the policy. Resolving a hold can start queued work.
+
+Running turns keep their original settings. Switching the policy off restores the usual project and agent preferences for future turns. The policy leaves account bindings and Fast mode unchanged.
+
+### Notifications and shortcuts
+
 Under **Settings → Workspace → Notifications**, opt into desktop alerts for live projects while Relay is open. **Only blockers and decisions** skips routine result reviews unless other work depends on them. **Hide details** replaces names and issue text with a generic prompt. The full Inbox stays available. Delivery depends on browser permissions. Duplicate suppression across tabs is best effort in browsers without Web Locks.
 
 Expand **Project alerts** to limit an individual repository to **Blockers & decisions** or turn off its desktop alerts. **Use default** restores the global preference. These choices apply in this browser and leave the in-app Inbox intact.

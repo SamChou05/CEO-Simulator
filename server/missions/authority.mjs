@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { recipientKey } from '../delegation-target.mjs'
-import { resolveTurnSettings } from '../turn-settings.mjs'
+import { turnAuthority } from '../turn-settings.mjs'
 import { check } from '../validation.mjs'
 import { availableSlots, receivesDelegation } from '../worker-profiles.mjs'
 
@@ -26,7 +26,7 @@ export function delegationScope(p, lead, catalog) {
     recipients,
     slots,
     recipients.length || slots ? !!p.defaultReview : null,
-    slots ? [!!p.isolated, p.cwd, p.branch, resolveTurnSettings(p, { accountId }, catalog)] : null,
+    slots ? [!!p.isolated, p.cwd, p.branch, turnAuthority(p, { accountId }, catalog)] : null,
     ...(slots && accountId && accountId !== 'default' ? [accountId] : []),
   ]
 }
@@ -40,7 +40,7 @@ export function missionVersion(p, w, catalog) {
     w.instructions || '',
     w.goal?.revision,
     w.goal?.text,
-    resolveTurnSettings(p, w, catalog),
+    turnAuthority(p, w, catalog),
     w.lead ? delegationScope(p, w, catalog) : null,
   ]
   return createHash('sha256').update(JSON.stringify(scope)).digest('hex')

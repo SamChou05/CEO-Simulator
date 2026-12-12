@@ -20,6 +20,8 @@ import {
 
 const actions = new Set(['worker', 'editWorker', 'workerGoal', 'limits', 'archive', 'restore'])
 export const isProfileWrite = (type) => actions.has(type)
+const reviewsPolicy = (a) =>
+  a.type === 'limits' && (Object.hasOwn(a, 'effortPolicy') || a.expectedDefaults?.effortPolicy !== undefined)
 
 // The same transport key must never confirm a different creation request,
 // especially a different source reply. Hash names and instructions instead
@@ -32,6 +34,12 @@ export function trackProfileWrite(run, a) {
 export function checkProfileReplay(a, receipt, run) {
   const hash = run ? pending.get(run) : receipt.profileRequest
   const conflict = 'This request key belongs to a different action. Review the agent and try again.'
+  // A legacy server could hash policy fields without applying or checking them.
+  if (reviewsPolicy(a))
+    check(
+      hash && (run || receipt.profilePolicy === true),
+      'This request key cannot confirm the effort policy. Review the current project defaults.',
+    )
   // Earlier versions ignored unknown accountId fields even when hashing
   // the whole action. Only a new, account-aware receipt proves selection.
   if (Object.hasOwn(a, 'accountId'))
@@ -57,6 +65,7 @@ const profileReceipt = (a, result) => ({
   result,
   profileRequest: signature(a),
   ...(a.type === 'worker' && a.accountId && { profileAccount: a.accountId }),
+  ...(reviewsPolicy(a) && { profilePolicy: true }),
 })
 
 function event(worker, text, detail) {
@@ -89,18 +98,32 @@ function commit(c, p, a, result, changes, events) {
 }
 
 export function saveDefaults(c, p, a) {
+  const policy = Object.hasOwn(a, 'effortPolicy')
+  if (policy) check(!p.demo, 'Choose a real project to set a role effort policy.')
+  if (policy)
+    check(
+      ['off', 'medium', 'high'].includes(a.effortPolicy),
+      'Choose Off, Medium or High for the project effort policy.',
+    )
   check(
-    a.expectedDefaults === undefined || matchesDefaults(p, a.expectedDefaults),
+    (!policy && a.expectedDefaults === undefined) || matchesDefaults(p, a.expectedDefaults),
     'Project defaults changed. Reload the current defaults before saving.',
   )
   check(Number.isSafeInteger(a.workerLimit) && a.workerLimit >= 0, 'Enter a nonnegative worker limit')
   const next = { ...projectPreferences(p, a, c.modelCatalog()), workerLimit: a.workerLimit }
+  if (policy) next.effortPolicy = a.effortPolicy
   if (a.isolated !== undefined) next.isolated = !p.demo && !!a.isolated
   if (a.defaultReview !== undefined) next.defaultReview = !!a.defaultReview
   const text = a.workerLimit
     ? 'Set lead worker limit to ' + a.workerLimit
     : 'Disabled worker creation by the lead'
-  commit(c, p, a, undefined, next, [event(null, text)])
+  const detail =
+    policy && (p.effortPolicy ?? 'off') !== a.effortPolicy
+      ? a.effortPolicy === 'off'
+        ? 'Disabled the project effort policy'
+        : 'Worker effort policy · ' + a.effortPolicy
+      : undefined
+  commit(c, p, a, undefined, next, [event(null, text, detail)])
   Object.assign(p, next)
   c.changed()
 }

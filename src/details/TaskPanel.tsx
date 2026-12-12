@@ -15,7 +15,7 @@ import {
 } from 'lucide-react'
 import { PolicyReceipt, policyDraft } from './LeadPolicy'
 import { DecisionRequirements } from '../decision-gates'
-import { OpenWorker, ThreadList, Checkout } from './AgentRows'
+import { OpenWorker, ThreadList, Checkout, EffortHold, policyEffort } from './AgentRows'
 import { RecoveryOption } from './RecoveryOption'
 import { liveStop } from './StopReview'
 import { LinkedChecks } from '../preview/LinkedChecks'
@@ -172,6 +172,8 @@ export function TaskPanel() {
   const action = !shared && gate && !inline && gateAction(p, gate)
   const checking = t.checkRuns?.at(-1)?.status === 'running'
   const owner = byId(p, t.worker)
+  const effortHold =
+    owner && (t.status === 'queued' || t.status === 'waiting') ? policyEffort(p, owner)?.hold : undefined
   const turn = owner?.run
   const stopping = turn?.task === t.id && !!turn.stop
   const stopIssue = stopping && p.issues.find((issue) => issue.id === turn.stopIssue && liveStop(p, issue))
@@ -250,6 +252,7 @@ export function TaskPanel() {
           <Status task={t} />
         </div>
         <h3 className="rd-title">{t.title}</h3>
+        {effortHold && <EffortHold reason={effortHold} />}
         {owner?.queuePaused && (t.status === 'queued' || t.status === 'waiting') && (
           <button className="rd-row rd-callout" onClick={() => open({ kind: 'thread', id: owner.id })}>
             <Clock3 size={15} />

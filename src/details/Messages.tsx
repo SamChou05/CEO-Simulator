@@ -34,7 +34,7 @@ import { HandoffAssignment } from './HandoffAssignment'
 import { Withdrawal } from './Withdrawal'
 import { deliveryLabel, deliveryState, priorReceipt } from '../messageDelivery'
 import { messageLinks } from '../messageExchange'
-import { usePanel } from './context'
+import { Context, usePanel } from './context'
 import { submit, value, Rich, Head, Footer, Block } from './Panel'
 import { date, time, kinds } from './format'
 import { TaskRow } from './TaskRows'
@@ -272,12 +272,30 @@ function RetryWait({ message }: { message: Message }) {
   )
 }
 
+// Archived agents still appear in receipts. Keep these display names out of
+// handoff review and submission, which depend on the original worker records.
+function receiptLabels(p: Project) {
+  const counts = new Map<string, number>()
+  for (const w of p.workers) {
+    const key = w.name.toLowerCase()
+    counts.set(key, (counts.get(key) ?? 0) + 1)
+  }
+  if (counts.size === p.workers.length) return p
+  const workers = p.workers.map((w) =>
+    counts.get(w.name.toLowerCase())! > 1 ? { ...w, name: w.name + ' (' + w.id + ')' } : w,
+  )
+  return { ...p, workers }
+}
+
 export function MessageDetail({ m }: { m: Message }) {
-  const { p, run, open, close, busy } = usePanel()
+  const panel = usePanel()
+  const { p, run, open, close, busy } = panel
+  const labels = receiptLabels(p)
+  const display = { ...panel, p: labels }
   const question = m.kind === 'question'
   const [respond, setRespond] = useState<string>()
   const [preparing, setPreparing] = useState(false)
-  const links = messageLinks(p)(m)
+  const links = messageLinks(labels)(m)
   if (!links)
     return (
       <Head
@@ -334,25 +352,28 @@ export function MessageDetail({ m }: { m: Message }) {
         detail={m.noteSource ? p.name + ' · ' + date(m.at) : date(m.at)}
       />
       <div className="rd-body">
-        <div className="rd-inline rd-wrap">
-          {m.from ? <OpenWorker id={m.from} /> : <span className="rd-name">You</span>}
-          <ArrowRight size={15} />
-          {m.noteSource && p.workers.filter((w) => w.id === m.to).length !== 1 ? (
-            <span>Recipient unavailable</span>
-          ) : (
-            <OpenWorker id={m.to} />
-          )}
-          {m.noteSource && <bdi className="rd-muted">{m.to}</bdi>}
-        </div>
+        {/* Shared passages always show the exact recipient ID separately. */}
+        <Context.Provider value={m.noteSource ? panel : display}>
+          <div className="rd-inline rd-wrap">
+            {m.from ? <OpenWorker id={m.from} /> : <span className="rd-name">You</span>}
+            <ArrowRight size={15} />
+            {m.noteSource && p.workers.filter((w) => w.id === m.to).length !== 1 ? (
+              <span>Recipient unavailable</span>
+            ) : (
+              <OpenWorker id={m.to} />
+            )}
+            {m.noteSource && <bdi className="rd-muted">{m.to}</bdi>}
+          </div>
+        </Context.Provider>
         {m.from && m.createdByUser && (
-          <p className="rd-muted">You sent this on behalf of {name(p, m.from)}.</p>
+          <p className="rd-muted">You sent this on behalf of {name(labels, m.from)}.</p>
         )}
         <div className="rd-box">
           {m.noteSource ? <SharedPassage message={m} source={m.noteSource} /> : <Rich text={m.text} />}
         </div>
         {original ? (
           <div className="rd-stack rd-tight">
-            <Block label={'Question from ' + name(p, original.from)} text={original.text} />
+            <Block label={'Question from ' + name(labels, original.from)} text={original.text} />
             <button className="rd-link" onClick={() => open({ kind: 'message', id: original.id })}>
               View original question
               <ChevronRight size={13} />
@@ -367,7 +388,7 @@ export function MessageDetail({ m }: { m: Message }) {
           <div className="rd-box rd-tight" role="status">
             <strong>Withdrawn · {date(m.withdrawnAt!)}</strong>
             <span>
-              This {m.kind} was withdrawn before delivery to {name(p, m.to)}.
+              This {m.kind} was withdrawn before delivery to {name(labels, m.to)}.
             </span>
           </div>
         ) : (
@@ -399,7 +420,7 @@ export function MessageDetail({ m }: { m: Message }) {
         {queued && <Withdrawal message={m} origin={origin} />}
         {!prior && (
           <DeferredReceipt
-            p={p}
+            p={labels}
             message={m}
             open={open}
             busy={busy}
@@ -420,7 +441,7 @@ export function MessageDetail({ m }: { m: Message }) {
         ) : (
           current === 1 && (
             <div className="rd-muted">
-              {name(p, m.to)} received this {m.kind}.{' '}
+              {name(labels, m.to)} received this {m.kind}.{' '}
               {question ? 'Waiting for a response.' : 'The thread has not reported taking action yet.'}
             </div>
           )
@@ -428,11 +449,17 @@ export function MessageDetail({ m }: { m: Message }) {
         {m.actedByUser && (
           <span className="rd-muted">You recorded this {question ? 'answer' : 'action'}.</span>
         )}
-        {question && links.reply && <ReplyReceipt reply={links.reply} paused={links.paused} />}
+        {question && links.reply && (
+          <Context.Provider value={display}>
+            <ReplyReceipt reply={links.reply} paused={links.paused} />
+          </Context.Provider>
+        )}
         {original && request && request !== origin && (
           <div className="rd-stack rd-tight">
             <span className="rd-name">Requesting task</span>
-            <TaskRow task={request} person />
+            <Context.Provider value={display}>
+              <TaskRow task={request} person />
+            </Context.Provider>
           </div>
         )}
         {origin && (
@@ -444,7 +471,9 @@ export function MessageDetail({ m }: { m: Message }) {
                   ? 'Sender’s task'
                   : 'Related task'}
             </span>
-            <TaskRow task={origin} person />
+            <Context.Provider value={display}>
+              <TaskRow task={origin} person />
+            </Context.Provider>
             {m.kind === 'handoff' && <AttemptHistory p={p} open={open} attempts={origin.attempts} />}
           </div>
         )}
@@ -471,7 +500,9 @@ export function MessageDetail({ m }: { m: Message }) {
               </p>
             )}
             <label className="rd-field">
-              {question ? 'Answer for ' + name(p, m.to) : 'What action did ' + name(p, m.to) + ' take?'}
+              {question
+                ? 'Answer for ' + name(labels, m.to)
+                : 'What action did ' + name(labels, m.to) + ' take?'}
               <textarea autoFocus rows={3} required name="result" readOnly={respond !== receipt} />
             </label>
             <div className="rd-inline rd-wrap">

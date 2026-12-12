@@ -1,9 +1,22 @@
-.rd .rd-checkout:has(> .rd-checkout-account) {
+.rd .rd-checkout:has(> .rd-checkout-account, > .rd-checkout-policy) {
   flex-wrap: wrap;
   row-gap: 4px;
 }
-.rd .rd-checkout-account {
+.rd .rd-checkout-account,
+.rd .rd-checkout-policy {
   flex: 0 0 100%;
+}
+.rd .rd-effort-hold {
+  padding: 7px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+}
+.rd-drawer > .rd-effort-hold {
+  margin: 6px 15px 0;
+}
+.rd .rd-effort-hold .rd-link {
+  color: inherit;
+  text-decoration: underline;
 }
 .rd .rd-checkout-account .rd-warn {
   flex: none;
