@@ -1,0 +1,770 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+  Archive,
+  ArchiveRestore,
+  ArrowRight,
+  ArrowUp,
+  BookmarkPlus,
+  Check,
+  ChevronRight,
+  CircleAlert,
+  CircleHelp,
+  CirclePlus,
+  ClipboardList,
+  Clock3,
+  Crown,
+  Ellipsis,
+  FileText,
+  GitFork,
+  ListPlus,
+  LoaderCircle,
+  MessageSquare,
+  Network,
+  Pencil,
+  Plus,
+  Quote,
+  RefreshCw,
+  Send,
+  Square,
+  Terminal,
+} from 'lucide-react'
+import { Avatar } from '../Avatar'
+import { Checkout } from './AgentRows'
+import { deliveryLabel } from '../messageDelivery'
+import { markRepliesRead } from '../office/unread'
+import { draftKey, useLocalText } from '../localDrafts'
+import { blocksWorker, priorityIssue, currentTask, by as byId, label as name } from '../model'
+import type { Worker, Task, Panel, Log } from '../types'
+import { usePanel } from './context'
+import { Rich, Head } from './Panel'
+import { date, time, kinds } from './format'
+import { active, done, TaskRow, Delegation } from './TaskRows'
+import { NoteEditor } from './NoteEditor'
+
+function ThreadActivity({ w }: { w: Worker }) {
+  const { p, open, panel } = usePanel()
+  const events = p.events.filter((e) => e.worker === w.id)
+  const focus = useRef<HTMLDivElement>(null)
+  const selected = panel.source && events.find((e) => e.id === panel.source || e.ref === panel.source)
+  useLayoutEffect(() => {
+    focus.current?.scrollIntoView({ block: 'center' })
+  }, [panel.source])
+  function target(e: Log): Panel | undefined {
+    if (!e.ref) return
+    if (p.messages.some((m) => m.id === e.ref)) return { kind: 'message', id: e.ref }
+    if (p.tasks.some((t) => t.id === e.ref)) return { kind: 'task', id: e.ref }
+    if (p.issues.some((i) => i.id === e.ref)) return { kind: 'issue', id: e.ref }
+    if (p.notes.some((n) => n.id === e.ref)) return { kind: 'brief', id: e.ref }
+    if (w.chat.some((c) => c.id === e.ref)) return { kind: 'thread', id: w.id, source: e.ref }
+  }
+  return (
+    <div className="rd-stack">
+      {!events.length && <span className="rd-muted">Activity will appear here as this thread works.</span>}
+      {events.map((e) => {
+        const link = target(e)
+        const Icon =
+          e.kind === 'command'
+            ? Terminal
+            : e.kind === 'file'
+              ? FileText
+              : e.kind === 'task'
+                ? ClipboardList
+                : e.kind === 'issue'
+                  ? CircleAlert
+                  : MessageSquare
+        return (
+          <div
+            className={'rd-stack rd-tight' + (selected === e ? ' rd-highlight' : '')}
+            key={e.id}
+            ref={selected === e ? focus : null}
+          >
+            <div className="rd-inline rd-space">
+              <span className="rd-muted rd-inline">
+                <Icon size={14} />
+                {date(e.at)}
+              </span>
+              {link && (
+                <button className="rd-link" onClick={() => open(link)}>
+                  Open
+                  <ChevronRight size={12} />
+                </button>
+              )}
+            </div>
+            <p>{e.text}</p>
+            {e.detail && (
+              <details className="rd-output" open={selected === e}>
+                <summary>Details</summary>
+                <code className="rd-copy">{e.detail}</code>
+              </details>
+            )}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+function QueuedTask({ task, index }: { task: Task; index: number }) {
+  const { open, run, busy } = usePanel()
+  const [confirm, setConfirm] = useState(false)
+  return (
+    <div className="rd-queued-row">
+      <div className="rd-inline rd-tight">
+        <span className="rd-muted">{index + 1}</span>
+        <button
+          className="rd-fill rd-queue-title"
+          title="View task"
+          onClick={() => open({ kind: 'task', id: task.id })}
+        >
+          <span className="rd-fill">{task.title}</span>
+          <ChevronRight size={14} />
+        </button>
+      </div>
+      <div className="rd-inline rd-wrap rd-tight">
+        {confirm ? (
+          <>
+            <span className="rd-fill rd-muted">Remove this task?</span>
+            <button className="rd-btn rd-mini" onClick={() => setConfirm(false)}>
+              Keep
+            </button>
+            <button
+              className="rd-danger rd-mini"
+              disabled={busy}
+              onClick={() => run('cancel', { id: task.id, queuedOnly: true, worker: task.worker })}
+            >
+              Confirm cancellation
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              className="rd-link"
+              disabled={busy}
+              onClick={() => open({ kind: 'task', id: task.id, tab: 'edit' })}
+            >
+              <Pencil size={13} />
+              Edit
+            </button>
+            {index > 0 && (
+              <button
+                className="rd-link"
+                title={'Move to front · ' + task.title}
+                disabled={busy}
+                onClick={() => run('prioritize', { id: task.id, worker: task.worker })}
+              >
+                <ArrowUp size={14} />
+                Move to front
+              </button>
+            )}
+            <span className="rd-fill" />
+            <button className="rd-link rd-warn" disabled={busy} onClick={() => setConfirm(true)}>
+              Cancel
+            </button>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
+export function Thread({ w }: { w: Worker }) {
+  const { p, panel, open, run, busy, foreground } = usePanel()
+  const tabs = ['Chat', 'Tasks', 'Messages', 'Activity']
+  const [tab, setTab] = useState(tabs.find((v) => v.toLowerCase() === panel.tab?.toLowerCase()) || 'Chat')
+  const { text, setText, temporary } = useLocalText(draftKey(p.id, w.id))
+  const mode = useLocalText('relay:composeMode:' + p.id + ':' + w.id)
+  const queueNext = mode.text === 'queue'
+  const modSend = useLocalText('relay:send').text === 'mod'
+  const [menu, setMenu] = useState(false)
+  const [saving, setSaving] = useState('')
+  const [confirmArchive, setConfirmArchive] = useState(false)
+  const area = useRef<HTMLDivElement>(null)
+  const focus = useRef<HTMLDivElement>(null)
+  const popover = useRef<HTMLDivElement>(null)
+  const composer = useRef<HTMLTextAreaElement>(null)
+  const pinned = useRef(!panel.source)
+  const tasks = p.tasks.filter((t) => t.worker === w.id)
+  const queued = tasks.filter((t) => t.status === 'queued')
+  const issue = priorityIssue(p.issues.filter((i) => i.worker === w.id))
+  const current = currentTask(p, w)
+  const teammate = p.messages.find(
+    (m) => m.from === w.id && m.kind === 'question' && m.state !== 'acted' && !m.dismissed,
+  )
+  const running = !!w.run || !!(p.demo && current && active(current))
+  const inbox = p.messages.filter((m) => m.to === w.id || m.from === w.id)
+  const byMessage = new Map(inbox.map((m) => [m.id, m]))
+  const chatIds = new Set(w.chat.map((c) => c.id))
+  const chat = [
+    ...w.chat,
+    ...inbox
+      .filter((m) => !chatIds.has(m.id) && (m.from === w.id || m.state !== 'sent'))
+      .map((m) => ({
+        id: m.id,
+        role: 'peer',
+        text: m.text,
+        at: m.from === w.id ? m.at : m.receivedAt || m.at,
+      })),
+  ].sort((a, b) => a.at - b.at)
+  const tick = p.events.find((e) => e.worker === w.id)
+  const muted = !running && !!issue && blocksWorker(issue)
+  const transitioning = !!w.run && (!w.run.turn || w.run.checking || w.run.finishing || !!w.run.stop)
+  const unavailable = !queueNext && (muted || transitioning)
+  const waitingOn = w.run?.stop
+    ? 'Stopping…'
+    : w.run?.checking
+      ? 'Checking code…'
+      : w.run?.finishing
+        ? 'Recording results…'
+        : 'Connecting…'
+  const last = chat.at(-1)
+  useEffect(() => {
+    if (queueNext && !running && !text) mode.setText('')
+  }, [queueNext, running, text])
+  useLayoutEffect(() => {
+    if (tab !== 'Chat') return
+    if (panel.source && focus.current) {
+      focus.current.scrollIntoView({ block: 'center' })
+      pinned.current = false
+    } else if (area.current) {
+      const overflow = area.current.scrollHeight - area.current.clientHeight
+      pinned.current = overflow <= 0 || overflow > 95 || !!w.run
+      area.current.scrollTop = pinned.current ? overflow : 0
+    }
+  }, [tab, panel.source])
+  useLayoutEffect(() => {
+    if (tab === 'Chat' && area.current && pinned.current) area.current.scrollTop = area.current.scrollHeight
+  }, [last?.text, chat.length, tab, foreground])
+  // A covered panel stays mounted in the back stack. Mark replies only
+  // when the conversation and its newest content are actually visible.
+  function markVisibleReplies() {
+    const el = area.current
+    if (
+      tab === 'Chat' &&
+      foreground !== false &&
+      !document.hidden &&
+      el &&
+      !el.closest('[inert], [aria-hidden="true"]') &&
+      el.getClientRects().length &&
+      el.scrollHeight - el.scrollTop - el.clientHeight < 48
+    )
+      markRepliesRead(p, w)
+  }
+  useLayoutEffect(() => {
+    if (tab !== 'Chat') return
+    markVisibleReplies()
+    document.addEventListener('visibilitychange', markVisibleReplies)
+    return () => document.removeEventListener('visibilitychange', markVisibleReplies)
+  })
+  useEffect(() => {
+    if (!menu) return
+    function hide(e: PointerEvent) {
+      if (!popover.current?.contains(e.target as Node)) setMenu(false)
+    }
+    document.addEventListener('pointerdown', hide)
+    return () => document.removeEventListener('pointerdown', hide)
+  }, [menu])
+  const send = () => {
+    if (busy || !text.trim() || unavailable) return
+    // Sending from idle must create an assignment even if another turn starts
+    // between rendering and submission. Only an explicit steer targets a turn.
+    const action = running && !queueNext ? 'chat' : 'task'
+    const data = queueNext
+      ? { worker: w.id, title: text, next: true }
+      : running
+        ? { worker: w.id, text, expectedTurnId: w.run?.turn }
+        : { worker: w.id, title: text }
+    run(action, data, () => {
+      pinned.current = true
+      if (!queueNext) {
+        setTab('Chat')
+        if (area.current) area.current.scrollTop = area.current.scrollHeight
+      }
+      composer.current?.focus()
+    })
+  }
+  const quote = (bubble: Element | null, message: Worker['chat'][number]) => {
+    const selection = window.getSelection()
+    const selected =
+      selection &&
+      !selection.isCollapsed &&
+      bubble?.contains(selection.anchorNode) &&
+      bubble.contains(selection.focusNode)
+        ? selection.toString().trim()
+        : ''
+    const source = message.role === 'user' ? 'You' : w.name
+    const snippet = (selected || message.text).replace(/^/gm, '> ')
+    const next = (text ? text.trimEnd() + '\n\n' : '') + '> ' + source + ' wrote\n' + snippet + '\n\n'
+    setText(next)
+    requestAnimationFrame(() => {
+      composer.current?.focus()
+      composer.current?.setSelectionRange(next.length, next.length)
+      if (composer.current) composer.current.scrollTop = composer.current.scrollHeight
+    })
+  }
+  const compose = () => open({ kind: 'message', worker: w.id })
+  return (
+    <>
+      <Head
+        icon={<Avatar skin={w.skin} size={39} />}
+        title={
+          <span className="rd-inline">
+            <span className="rd-ellipsis">{w.name}</span>
+            {w.lead && <Crown size={15} color="#d19415" />}
+          </span>
+        }
+        detail={w.role}
+        actions={
+          <div className="rd-menu" ref={popover}>
+            <button
+              className="rd-icon"
+              title="Thread options"
+              aria-expanded={menu}
+              onClick={() => setMenu(!menu)}
+            >
+              <Ellipsis size={19} />
+            </button>
+            {menu && (
+              <div className="rd-popup">
+                {!w.archived && (
+                  <>
+                    <button onClick={() => open({ kind: 'worker', id: w.id })}>
+                      <Pencil size={15} />
+                      Edit agent
+                    </button>
+                    <button onClick={() => open({ kind: 'worker', worker: w.id })}>
+                      <GitFork size={15} />
+                      Fork thread
+                    </button>
+                    <button onClick={compose}>
+                      <Send size={15} />
+                      Send to a teammate
+                    </button>
+                    {!p.demo && (
+                      <button
+                        onClick={() => {
+                          setMenu(false)
+                          open({ kind: 'terminal', worker: w.id })
+                        }}
+                      >
+                        <Terminal size={15} />
+                        Open terminal
+                      </button>
+                    )}
+                    {w.codex && (
+                      <button
+                        disabled={running || busy}
+                        onClick={() => {
+                          setMenu(false)
+                          run('sync', { id: w.id })
+                        }}
+                      >
+                        <RefreshCw size={15} />
+                        Refresh from Codex
+                      </button>
+                    )}
+                    <button
+                      className="rd-warn"
+                      onClick={() => {
+                        setMenu(false)
+                        setConfirmArchive(true)
+                      }}
+                    >
+                      <Archive size={15} />
+                      Archive thread
+                    </button>
+                  </>
+                )}
+                {w.archived && (
+                  <button
+                    onClick={() => {
+                      setMenu(false)
+                      run('restore', { id: w.id })
+                    }}
+                  >
+                    <ArchiveRestore size={15} />
+                    Restore thread
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        }
+      />
+      <Checkout worker={w} withModel />
+      <div className="rd-tabs rd-thread-tabs">
+        {tabs.map((item) => (
+          <button key={item} aria-pressed={tab === item} onClick={() => setTab(item)}>
+            {item}
+          </button>
+        ))}
+      </div>
+      {confirmArchive && (
+        <div className="rd-strip rd-inline">
+          <span className="rd-fill">
+            Archive {w.name}
+            {!p.demo && w.codex ? ' in Codex' : ''}?
+          </span>
+          <button className="rd-btn rd-mini" onClick={() => setConfirmArchive(false)}>
+            Keep
+          </button>
+          <button
+            className="rd-danger rd-mini"
+            disabled={busy}
+            onClick={() => run('archive', { id: w.id }, () => setConfirmArchive(false))}
+          >
+            Archive
+          </button>
+        </div>
+      )}
+      {issue && (
+        <div className="rd-strip">
+          <button className="rd-row rd-callout" onClick={() => open({ kind: 'issue', id: issue.id })}>
+            <CircleAlert size={16} />
+            <span className="rd-fill">{issue.title}</span>
+            <ChevronRight size={15} />
+          </button>
+        </div>
+      )}
+      {tab === 'Chat' && current && (
+        <div className="rd-strip rd-stack rd-current">
+          <TaskRow task={current} />
+          <Delegation compact task={current} />
+        </div>
+      )}
+      <div
+        className="rd-body"
+        ref={area}
+        onScroll={(e) => {
+          const el = e.currentTarget
+          pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48
+          if (pinned.current) markVisibleReplies()
+        }}
+      >
+        {tab === 'Chat' && (
+          <>
+            {teammate && (
+              <button className="rd-row" onClick={() => open({ kind: 'message', id: teammate.id })}>
+                <CircleHelp size={15} />
+                <span className="rd-fill">
+                  Waiting on {name(p, teammate.to)} · {teammate.text}
+                </span>
+                <ChevronRight size={14} />
+              </button>
+            )}
+            {!chat.length && !running && (
+              <div className="rd-empty">
+                <Avatar skin={w.skin} size={52} />
+                <h3>Ready for an assignment</h3>
+                <p className="rd-muted">
+                  Send {w.name} a goal below, or create a task to specify context and prerequisites.
+                </p>
+              </div>
+            )}
+            {chat.map((c) => {
+              const user = c.role === 'user',
+                peer = c.role === 'peer'
+              const source = panel.source === c.id
+              const saved = p.notes.find(
+                (n) =>
+                  (n.source === c.id && n.worker === w.id) ||
+                  n.sources?.some((source) => source.worker === w.id && source.source === c.id),
+              )
+              const m = peer ? byMessage.get(c.id) : undefined
+              if (m && m.from === w.id)
+                return (
+                  <button
+                    key={m.id}
+                    className="rd-outgoing"
+                    title={m.text}
+                    onClick={() => open({ kind: 'message', id: m.id })}
+                  >
+                    <Send size={13} />
+                    <span>
+                      {kinds[m.kind]} to {name(p, m.to)}
+                    </span>
+                    <span className="rd-ellipsis rd-fill">{m.text}</span>
+                    <ChevronRight size={13} />
+                  </button>
+                )
+              if (m)
+                return (
+                  <button
+                    className={'rd-row rd-chat-message ' + (source ? 'rd-highlight' : '')}
+                    onClick={() => open({ kind: 'message', id: m.id })}
+                    key={m.id}
+                  >
+                    <Avatar skin={byId(p, m.from === w.id ? m.to : m.from)?.skin} size={24} />
+                    <span className="rd-fill rd-stack rd-tight">
+                      <span className="rd-inline rd-wrap rd-tight">
+                        <span className="rd-name">{name(p, m.from)}</span>
+                        <ArrowRight size={12} />
+                        <span className="rd-name">{name(p, m.to)}</span>
+                        <span className="rd-muted">{time(c.at)}</span>
+                      </span>
+                      <span className="rd-preview">{m.text}</span>
+                      <span className="rd-muted">
+                        {kinds[m.kind]} · {deliveryLabel(m)}
+                        {m.createdByUser ? ' · Sent by you' : ''}
+                      </span>
+                    </span>
+                    <ChevronRight size={15} />
+                  </button>
+                )
+              return (
+                <div
+                  className={'rd-chat ' + (source ? 'rd-highlight' : '')}
+                  ref={source ? focus : null}
+                  key={c.id}
+                >
+                  <div className="rd-inline">
+                    {!user && <Avatar skin={w.skin} size={22} />}
+                    <span className="rd-name">{user ? 'You' : peer ? 'Incoming message' : w.name}</span>
+                    <span className="rd-muted rd-fill" title={date(c.at)}>
+                      {time(c.at)}
+                    </span>
+                    {!w.archived && (
+                      <button
+                        type="button"
+                        className="rd-icon rd-bookmark"
+                        title="Quote reply"
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={(event) => quote(event.currentTarget.closest('.rd-chat'), c)}
+                      >
+                        <Quote size={14} />
+                      </button>
+                    )}
+                    {saved ? (
+                      <button className="rd-link" onClick={() => open({ kind: 'brief', id: saved.id })}>
+                        <Check size={13} />
+                        In brief
+                      </button>
+                    ) : (
+                      <button
+                        className="rd-icon rd-bookmark"
+                        title="Save to project brief"
+                        onClick={() => setSaving(c.id)}
+                      >
+                        <BookmarkPlus size={15} />
+                      </button>
+                    )}
+                  </div>
+                  {user ? <div className="rd-chat-user rd-copy">{c.text}</div> : <Rich text={c.text} />}
+                  {saving === c.id && (
+                    <NoteEditor text={c.text} worker={w.id} source={c.id} exit={() => setSaving('')} />
+                  )}
+                </div>
+              )
+            })}
+            {w.run && (!issue || !blocksWorker(issue)) && (
+              <button
+                className="rd-link"
+                onClick={() => setTab('Activity')}
+                style={{ alignSelf: 'flex-start' }}
+              >
+                <LoaderCircle className="rd-spin" size={14} />
+                {transitioning
+                  ? waitingOn
+                  : tick && ['command', 'file'].includes(tick.kind)
+                    ? tick.text
+                    : w.name + ' is working…'}
+                <ChevronRight size={13} />
+              </button>
+            )}
+          </>
+        )}
+        {tab === 'Tasks' && (
+          <>
+            {!w.archived && (
+              <button className="rd-btn" onClick={() => open({ kind: 'task', worker: w.id })}>
+                <Plus size={15} />
+                New task
+              </button>
+            )}
+            {!tasks.length && <p className="rd-muted">No assignments yet.</p>}
+            {tasks.filter(active).map((t) => (
+              <TaskRow key={t.id} task={t} />
+            ))}
+            {!!queued.length && (
+              <div className="rd-stack">
+                <h3 className="rd-title">Queue</h3>
+                {queued.map((t, i) => (
+                  <QueuedTask key={t.id} task={t} index={i} />
+                ))}
+              </div>
+            )}
+            {tasks.some((t) => !active(t) && t.status !== 'queued') && (
+              <h3 className="rd-title">Other assignments</h3>
+            )}
+            {tasks
+              .filter((t) => !active(t) && t.status !== 'queued')
+              .sort((a, b) => Number(done(a)) - Number(done(b)) || b.at - a.at)
+              .map((t) => (
+                <TaskRow key={t.id} task={t} />
+              ))}
+          </>
+        )}
+        {tab === 'Messages' && (
+          <>
+            {!w.archived && (
+              <button className="rd-btn" onClick={compose}>
+                <Send size={14} />
+                New message
+              </button>
+            )}
+            {!inbox.length && <p className="rd-muted">Messages and handoffs will appear here.</p>}
+            {inbox.map((m) => (
+              <button className="rd-row" key={m.id} onClick={() => open({ kind: 'message', id: m.id })}>
+                <div className="rd-stack rd-tight rd-fill">
+                  <span className="rd-inline">
+                    {name(p, m.from)} <ArrowRight size={13} /> {name(p, m.to)}
+                  </span>
+                  <span className="rd-copy">{m.text}</span>
+                  <span className="rd-muted">
+                    {kinds[m.kind]} · {deliveryLabel(m)} · {date(m.at)}
+                  </span>
+                </div>
+                <ChevronRight size={14} />
+              </button>
+            ))}
+          </>
+        )}
+        {tab === 'Activity' && <ThreadActivity w={w} />}
+      </div>
+      {w.archived ? (
+        <div className="rd-foot">
+          <span className="rd-fill">Archived thread</span>
+          <button className="rd-btn" disabled={busy} onClick={() => run('restore', { id: w.id })}>
+            Restore
+          </button>
+        </div>
+      ) : (
+        <div className="rd-composer">
+          {(running || queueNext || !!queued.length) && (
+            <div className="rd-inline rd-wrap rd-send-options">
+              {(running || queueNext) && (
+                <div className="rd-inline rd-send-mode" role="group" aria-label="Send as">
+                  <button
+                    aria-pressed={!queueNext}
+                    title={running ? 'Change direction during the current turn' : 'Add an assignment'}
+                    onClick={() => {
+                      mode.setText('')
+                      composer.current?.focus()
+                    }}
+                  >
+                    <Send size={13} />
+                    {running ? 'Steer now' : 'Assign'}
+                  </button>
+                  <button
+                    aria-pressed={queueNext}
+                    title="Start a separate task at the front of this queue"
+                    onClick={() => {
+                      mode.setText('queue')
+                      composer.current?.focus()
+                    }}
+                  >
+                    <ListPlus size={15} />
+                    Queue next
+                  </button>
+                </div>
+              )}
+              {!!queued.length && (
+                <button
+                  className="rd-link"
+                  title={'Next · ' + queued[0].title}
+                  onClick={() => setTab('Tasks')}
+                >
+                  <Clock3 size={13} />
+                  {queued.length} queued
+                  <ChevronRight size={13} />
+                </button>
+              )}
+            </div>
+          )}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              send()
+            }}
+          >
+            <textarea
+              ref={composer}
+              aria-label={'Message ' + w.name}
+              rows={2}
+              placeholder={
+                queueNext
+                  ? 'Add a separate task at the front of the queue…'
+                  : muted
+                    ? 'Resolve the inbox item to continue…'
+                    : transitioning
+                      ? waitingOn
+                      : running
+                        ? 'Steer ' + w.name + '…'
+                        : 'Give ' + w.name + ' an assignment…'
+              }
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => {
+                if (
+                  e.key === 'Enter' &&
+                  !e.shiftKey &&
+                  !e.nativeEvent.isComposing &&
+                  (!modSend || e.metaKey || e.ctrlKey)
+                ) {
+                  e.preventDefault()
+                  send()
+                }
+              }}
+            />
+            <div className="rd-inline rd-tight">
+              <button
+                type="button"
+                className="rd-icon"
+                onClick={() => open({ kind: 'task', worker: w.id })}
+                title="New task"
+              >
+                <CirclePlus size={17} />
+              </button>
+              <button type="button" className="rd-icon" onClick={compose} title="Send to a teammate">
+                <Network size={17} />
+              </button>
+              <span className="rd-fill rd-muted rd-ellipsis">
+                {text
+                  ? temporary
+                    ? 'Draft in memory'
+                    : 'Draft saved'
+                  : modSend
+                    ? '⌘ / Ctrl + Enter'
+                    : p.demo
+                      ? 'Demo'
+                      : 'Codex'}
+              </span>
+              {running && (
+                <button
+                  className="rd-btn rd-mini"
+                  type="button"
+                  disabled={busy || transitioning}
+                  onClick={() => run('interrupt', { worker: w.id, expectedTurnId: w.run?.turn ?? null })}
+                >
+                  <Square size={11} fill="currentColor" />
+                  Interrupt
+                </button>
+              )}
+              <button
+                type="submit"
+                className="rd-primary rd-send"
+                title={
+                  (queueNext ? 'Queue next' : running ? 'Steer now' : 'Send') +
+                  (modSend ? ' (⌘ / Ctrl + Enter)' : ' (Enter)')
+                }
+                aria-label="Send"
+                disabled={!text.trim() || busy || unavailable}
+              >
+                {queueNext ? <ListPlus size={18} /> : <ArrowUp size={18} />}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </>
+  )
+}

@@ -256,7 +256,6 @@ test('only the visible end of Chat acknowledges a reply, even with stacked panel
   await complete(5)
   await click('Back')
   const area = dialog.locator('.rd-body')
-  await area.evaluate((el) => (el.scrollTop = el.scrollHeight))
   await marker.waitFor({ state: 'detached' })
   await area.evaluate((el) => {
     el.scrollTop = 0
@@ -266,6 +265,7 @@ test('only the visible end of Chat acknowledges a reply, even with stacked panel
   await dialog.getByTitle('New task').click()
   await complete(7)
   await click('Back')
+  await area.getByText('Reply 7', { exact: true }).waitFor({ state: 'attached' })
   assert.equal(await area.evaluate((el) => el.scrollTop), 0)
   assert.equal(await marker.count(), 1)
   await area.evaluate((el) => (el.scrollTop = el.scrollHeight))
