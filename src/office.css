@@ -75,6 +75,42 @@ header .shortcut-inbox em {
   color: var(--secondary);
 }
 
+.office[data-drafting] .layers > :not(.desk-message, .desk-prompt) {
+  display: none;
+}
+.office .desk-prompt {
+  display: grid;
+  max-width: 132px;
+  padding-inline: 6px;
+  font-size: 12px;
+  font-weight: 550;
+  line-height: 1.2;
+}
+.office .desk-prompt strong {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--active);
+}
+.office[data-drafting] .select-agent {
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.office[data-drafting] .select-agent[aria-pressed='true'] .worker-tag {
+  background: var(--tint);
+  box-shadow: 0 0 0 3px var(--accent);
+}
+@container workspace (max-width:490px) {
+  .office .desk-message span {
+    display: none;
+  }
+  .office .desk-prompt {
+    max-width: 98px;
+    padding-inline: 3px;
+    font-size: 11px;
+  }
+}
+
 .office[data-fit] .select-agent {
   gap: 4px;
 }

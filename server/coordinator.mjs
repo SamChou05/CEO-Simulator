@@ -55,7 +55,15 @@ import {
   pathList,
 } from './delegation-scope.mjs'
 import { resolveTurnSettings } from './turn-settings.mjs'
-import { applyTaskStop, beginStop, checkStopTarget, clearStop, rollbackStop } from './stop.mjs'
+import {
+  applyTaskStop,
+  beginStop,
+  checkStopTarget,
+  clearStop,
+  dismissStoppedQuestions,
+  rollbackStop,
+  stopRecovery,
+} from './stop.mjs'
 import { checkAssignmentVersion } from './assignment-version.mjs'
 import { TaskChecks } from './checks/service.mjs'
 import { setCheckRequirement, checkPending, recoverChecks } from './checks/requirements.mjs'
@@ -277,7 +285,7 @@ export class Coordinator {
     const r = w.run
     if (!r) return
     let releasedDelegation = false
-    clearStop(r)
+    const review = stopRecovery(p, w, r, reason)
     this.patches.delete(w)
     this.loaded.delete(w.codex)
     this.expireRequests(w)
@@ -295,18 +303,19 @@ export class Coordinator {
       t.status = status
     }
     usageEnded(p, w)
-    endAttempt(p, r, status, reason)
+    endAttempt(p, r, status, review.reason)
     for (const m of p.messages.filter((m) => m.attempt === r.key && m.state === 'sent' && !m.dismissed)) {
       m.failed = true
       if (!includesDelivery(r, m.id)) this.failedDelivery(p, w, m, reason)
     }
+    clearStop(r)
     w.run = null
     const i = {
       id: id(),
       worker: w.id,
       task: r.task,
       kind: status,
-      reason,
+      ...review,
       title: status === 'failed' ? 'Turn failed' : 'Turn interrupted',
       at: Date.now(),
       message: r.delivery,
@@ -321,7 +330,7 @@ export class Coordinator {
     }
     p.issues.unshift(i)
     this.escalateUnanswered(p, w, r)
-    this.log(p, w.id, 'issue', i.title, i.id, reason)
+    this.log(p, w.id, 'issue', i.title, i.id, review.reason)
     if ((releasedDelegation || r.checking || hasUsageLimits(p)) && this.client.online)
       queueMicrotask(() => this.pump(p))
   }
@@ -1475,6 +1484,7 @@ export class Coordinator {
     } else {
       check(['Resume', 'Dismiss'].includes(answer), 'Choose whether to resume')
       const m = p.messages.find((m) => m.id === i.message)
+      if (answer === 'Dismiss') dismissStoppedQuestions(p, i)
       if (answer === 'Resume') {
         if (t) {
           checkResume(t, a)
@@ -1726,6 +1736,7 @@ export class Coordinator {
     } catch (err) {
       if (rollbackStop(w, r)) {
         this.save(p)
+        this.pump(p)
         throw err
       }
     }

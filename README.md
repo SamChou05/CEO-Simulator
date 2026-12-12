@@ -141,6 +141,8 @@ Relay retains exit status, timing, revision, command fingerprint, byte counts an
 
 Press **Cmd/Ctrl+K** to search projects, agents, tasks, messages, chat, decisions and findings, or run commands. Use the arrow keys and Enter to open a match. **Cmd/Ctrl+Shift+J** opens the oldest pending decision, **Cmd/Ctrl+Shift+D** opens Git changes, and **Cmd/Ctrl+Shift+L** switches office and list. Remap or clear shortcuts in **Settings → Shortcuts**.
 
+In **Office**, choose **Message**, then select the sender’s desk and the recipient’s desk. Check both names, choose a message, question or handoff, then send when ready. Escape cancels desk selection.
+
 A dot on a thread in Office or List means a new agent reply arrived in this browser. Open Chat and scroll to the latest reply to mark it read. Activity and approval indicators are separate.
 
 Open **Overview → Since last review** on any project to catch up on finished work, decisions and evidence. **Mark project reviewed** advances a marker in this browser. Open requests stay visible, even when you mute routine updates. The first review shows available history.
@@ -186,7 +188,7 @@ Agents can request findings. Peer communication stays within a project. A fork i
 | Received | Codex accepted the turn or steering input. |
 | Acted on | The recipient reported an action, answered a question, or the developer recorded an action. Manual responses are labeled. |
 
-Relay binds to loopback and stores plaintext project data in `~/.relay/workspace.sqlite`. Keep this file private. Override defaults with `RELAY_DB`, `PORT` or `CODEX_BIN`. After a disconnect or restart, inspect interrupted work before resuming. **Check turn** looks up the latest failed or interrupted attempt without resubmitting it. An unavailable or inconclusive lookup leaves the work on hold. Review the checkout for side effects before retrying. A permission request from a lost connection expires. It cannot be used to authorize a later turn.
+Relay binds to loopback and stores plaintext project data in `~/.relay/workspace.sqlite`. Keep this file private. Override defaults with `RELAY_DB`, `PORT` or `CODEX_BIN`. After a disconnect or restart, inspect interrupted work before resuming. If a cancellation, interruption or reassignment went unconfirmed, Relay holds the task’s unsent questions for review. **Resume** releases them and **Dismiss** retires them. Questions already accepted by Codex have their own delivery records. **Check turn** looks up the latest failed or interrupted attempt without resubmitting it. An unavailable or inconclusive lookup leaves the work on hold. Review the checkout for side effects before retrying. A permission request from a lost connection expires. It cannot be used to authorize a later turn.
 
 A specialist can answer a single question with a final chat reply. If additional input arrives during that turn, Relay keeps the reply in the conversation and requires an explicit answer linked to the question. Unanswered questions surface in the inbox.
 
