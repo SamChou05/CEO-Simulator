@@ -1,0 +1,44 @@
+.rd .rd-command-host {
+  position: relative;
+}
+.rd .rd-command-popup {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  inset-inline: 0;
+  background: var(--surface);
+  border: 1px solid var(--rd-line);
+  border-radius: 12px;
+  box-shadow: 0 8px 24px #0c112a24;
+  z-index: 6;
+  padding: 5px;
+}
+.rd .rd-command-popup [role='listbox'] {
+  position: relative;
+  max-height: min(270px, 28dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.rd .rd-command-popup button {
+  display: grid;
+  grid-template-columns: 16px 74px minmax(0, 1fr);
+  text-align: left;
+  width: 100%;
+  gap: 7px;
+  padding: 8px;
+  color: var(--rd-muted);
+  font-size: 12px;
+}
+.rd .rd-command-popup strong {
+  color: var(--rd-ink);
+  font-weight: 600;
+}
+.rd .rd-command-popup button[aria-selected='true'] {
+  background: color-mix(in srgb, var(--accent) 13%, var(--surface));
+  color: var(--rd-ink);
+}
+.rd .rd-command-help {
+  color: var(--rd-muted);
+  border-top: 1px solid var(--rd-line);
+  padding: 6px 5px 1px;
+  font-size: 11px;
+}

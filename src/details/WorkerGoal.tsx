@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { useImperativeHandle, type Ref, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Pencil, Target } from 'lucide-react'
 import type { Worker } from '../types'
 import { usePanel } from './context'
@@ -7,7 +7,9 @@ import './worker-goal.css'
 type Draft = { text: string; revision: number; clearing?: boolean }
 const limit = 2000
 
-export function WorkerGoal({ worker }: { worker: Worker }) {
+export type OpenGoal = (text?: string) => boolean
+
+export function WorkerGoal({ worker, opener }: { worker: Worker; opener?: Ref<OpenGoal> }) {
   const { run, busy, p } = usePanel()
   const [draft, setDraft] = useState<Draft>()
   const editor = useRef<HTMLTextAreaElement>(null)
@@ -19,6 +21,7 @@ export function WorkerGoal({ worker }: { worker: Worker }) {
   const revision = worker.goal?.revision ?? 0
   const turn = worker.run
   const previous = turn?.settings && !turn.checking && (turn.goal?.text || '') !== saved
+  const tooLong = !!draft && draft.text.length > limit
   const stale = draft && draft.revision !== revision
   const confirming = draft?.clearing && !stale
 
@@ -28,6 +31,16 @@ export function WorkerGoal({ worker }: { worker: Worker }) {
       trigger.current?.focus()
     }
   }, [draft])
+
+  useImperativeHandle(opener, () => (text) => {
+    if (worker.archived || busy) return false
+    if (draft) {
+      editor.current?.focus()
+      return !text
+    }
+    setDraft({ text: text || saved, revision })
+    return true
+  })
 
   function cancel() {
     restore.current = true
@@ -103,10 +116,16 @@ export function WorkerGoal({ worker }: { worker: Worker }) {
             placeholder="What should this agent aim for across assignments?"
             rows={3}
             maxLength={limit}
+            aria-invalid={tooLong || undefined}
             value={draft.text}
             onChange={(e) => setDraft({ ...draft, text: e.target.value })}
             readOnly={busy || confirming}
           />
+          {tooLong && !confirming && (
+            <p role="alert" className="rd-warn">
+              Shorten the goal to {limit} characters before saving. Your text is still here.
+            </p>
+          )}
           <p className="rd-muted" id={id} hidden={!!confirming || !!stale}>
             {p.demo ? 'Saved as an example in this demo.' : 'Applies to future assignments only.'} Saving
             won’t start work or change a running turn.
@@ -155,7 +174,9 @@ export function WorkerGoal({ worker }: { worker: Worker }) {
                 type="button"
                 key={confirming ? 'clear' : 'save'}
                 className={confirming ? 'rd-danger rd-mini' : 'rd-primary rd-mini'}
-                disabled={busy || (!confirming && (!draft.text.trim() || draft.text.trim() === saved))}
+                disabled={
+                  busy || (!confirming && (tooLong || !draft.text.trim() || draft.text.trim() === saved))
+                }
                 onClick={save}
               >
                 {confirming ? 'Confirm clear' : 'Save goal'}

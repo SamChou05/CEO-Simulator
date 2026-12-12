@@ -714,6 +714,84 @@ test('chat retries, shared drafts and queue confirmations', async (t) => {
     assert.deepEqual(calls, ['turn/start', 'turn/steer', 'turn/start'])
   })
 
+  await t.test('a held submit cannot follow a different draft from another tab', async (t) => {
+    const { tab, act, calls, actions } = await workspace(t, browser, output)
+    const a = await tab()
+    const b = await tab()
+    // Observe the synchronous browser submission as well as delivered actions.
+    // A missing network request alone could just be a delayed response.
+    await a.page.evaluate(() => {
+      window.submits = []
+      document.addEventListener('submit', (event) => window.submits.push(event.submitter?.ariaLabel), true)
+    })
+    async function replace(original, next, control = 'Send') {
+      await a.field.fill(original)
+      await b.text(original)
+      await a.button(control).focus()
+      await a.page.keyboard.down('Space')
+      try {
+        await b.field.fill(next)
+        await a.text(next)
+      } finally {
+        await a.page.keyboard.up('Space')
+      }
+      assert.deepEqual(await a.page.evaluate(() => window.submits), [])
+      assert.equal(await a.field.inputValue(), next)
+    }
+
+    await replace('Review migration', 'Another assignment')
+    await replace('/goal', 'A plain assignment', 'Open command')
+    await replace('A plain assignment', '/queue')
+    await replace('/goal First', '/goal Second', 'Open command')
+    assert.deepEqual(actions, [])
+    assert.deepEqual(calls, [])
+
+    await a.field.fill('')
+    await b.text('')
+    await act('task', { title: 'Build a release' })
+    await flush()
+    await a.publish()
+    await b.publish()
+    await replace('First direction', 'Check compatibility')
+    assert.deepEqual(actions, [])
+    assert.deepEqual(calls, ['turn/start'])
+    await a.button('Send').press('Space')
+    await a.text('')
+    assert.deepEqual(
+      actions.map((a) => [a.type, a.text]),
+      [['chat', 'Check compatibility']],
+    )
+    assert.deepEqual(calls, ['turn/start', 'turn/steer'])
+  })
+
+  await t.test('Escape authorizes literal text for one draft only across tabs', async (t) => {
+    const { tab, act, actions, calls } = await workspace(t, browser, output)
+    await act('task', { title: 'Active assignment' })
+    await flush()
+    const a = await tab()
+    const b = await tab()
+    const next = '/goal Review accessibility'
+    await a.field.fill('/goal A literal example')
+    await b.text('/goal A literal example')
+    await a.field.press('Escape')
+    await a.button('Send').waitFor()
+    await b.field.fill(next)
+    await a.text(next)
+    await a.button('Open command').waitFor()
+
+    // A fresh draft with identical text must not inherit the dismissal either.
+    await a.field.press('Escape')
+    await a.button('Send').waitFor()
+    await b.field.fill('')
+    await a.text('')
+    await b.field.fill(next)
+    await a.text(next)
+    await a.field.press('Enter')
+    assert.equal(await a.modal.getByLabel('Agent goal', { exact: true }).inputValue(), 'Review accessibility')
+    assert.deepEqual(actions, [])
+    assert.deepEqual(calls, ['turn/start'])
+  })
+
   await t.test('two tabs share one request and a late success preserves a new same-text draft', async (t) => {
     const { tab, p, network, actions } = await workspace(t, browser, output, true)
     const a = await tab()

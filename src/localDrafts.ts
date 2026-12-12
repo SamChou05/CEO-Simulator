@@ -158,7 +158,14 @@ export function useChatDraft(project: string, worker: string, run?: Run, demo = 
   return {
     text,
     temporary: temporary.has(storage),
+    intentKey: saved?.key,
     setText: edit,
+    // A local command may open a panel. Never consume an unconfirmed
+    // submission or replace another tab's newer text.
+    localCommand(open: () => boolean) {
+      if (retry || read(storage) !== raw) return
+      if (open() && read(storage) === raw) edit('')
+    },
     choose,
     submit,
     missingRun: !!run && !identified(run.key),
