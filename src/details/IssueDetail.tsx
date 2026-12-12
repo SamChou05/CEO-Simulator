@@ -3,6 +3,7 @@ import { ArrowRight, Check, ChevronRight, Inbox, Lightbulb, Send, ShieldQuestion
 import { DecisionRequirements } from '../decision-gates'
 import { OpenWorker, Checkout } from './AgentRows'
 import { RecoveryOption } from './RecoveryOption'
+import { HeldQuestions, StopReview } from './StopReview'
 import { AttemptHistory } from '../TaskEvidence'
 import { by as byId, label as name } from '../model'
 import type { Issue } from '../types'
@@ -29,6 +30,7 @@ export function IssueDetail({ i }: { i: Issue }) {
       !!i.closed,
       i.worker,
       i.task,
+      i.turn,
       'request' in i ? i.request : null,
       i.reviewChanges,
     ])
@@ -140,6 +142,7 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
             <ChevronRight size={14} />
           </button>
         ))}
+        <HeldQuestions issue={i} />
         {i.recommendation && (
           <div className="rd-box rd-suggest">
             <span className="rd-name rd-inline">
@@ -171,6 +174,8 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
               <Block label="Response" text={i.closed} />
             </div>
           )
+        ) : i.kind === 'stop' ? (
+          <StopReview issue={i} />
         ) : held ? (
           <div className="rd-stack" key={JSON.stringify(i.deliveries)}>
             {questioning && p.tasks.some((t) => questioning.has(t.id) && t.status === 'waiting') && (

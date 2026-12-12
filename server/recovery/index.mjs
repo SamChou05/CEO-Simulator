@@ -59,10 +59,10 @@ function milliseconds(value) {
 
 // The installed v2 protocol exposes turn IDs separately from turn items.
 // A missing turn or a page boundary never proves the request did not execute.
-async function findTurn(client, { threadId, turnId }) {
+async function findTurn(client, { threadId, turnId }, pages = maxPages) {
   const seen = new Set()
   let cursor
-  for (let i = 0; i < maxPages; i++) {
+  for (let i = 0; i < pages; i++) {
     const page = await client.rpc('thread/turns/list', {
       threadId,
       sortDirection: 'desc',
@@ -205,5 +205,39 @@ export async function readRecovery(client, p, a) {
     truncated: false,
     checkedAt: Date.now(),
     ...result,
+  }
+}
+
+// A live stop has no ended attempt yet. Inspect only the current thread
+// and recent turn IDs, never its items. A slow lookup must not prevent
+// explicit recovery. Preserve a positive active signal even if history hangs.
+export async function readStopState(client, { threadId, turnId, cwd }) {
+  let timer,
+    expired = false,
+    fallback = 'unknown'
+  async function probe() {
+    const { thread } = await client.rpc('thread/read', { threadId, includeTurns: false })
+    if (expired) return fallback
+    if (thread?.id !== threadId) return 'changed'
+    if (thread.status?.type === 'active') fallback = 'busy'
+    if (thread.cwd !== cwd) return fallback === 'busy' ? fallback : 'changed'
+    const { turn, newest } = await findTurn(client, { threadId, turnId }, 1)
+    if (fallback === 'busy' && newest && turn?.status === 'inProgress') return 'active'
+    if (thread.status?.type === 'idle' && ['completed', 'failed', 'interrupted'].includes(turn?.status))
+      return turn.status
+    return fallback
+  }
+  try {
+    const deadline = new Promise((resolve) => {
+      timer = setTimeout(() => {
+        expired = true
+        resolve(fallback)
+      }, 3000)
+    })
+    return await Promise.race([probe(), deadline])
+  } catch {
+    return fallback
+  } finally {
+    clearTimeout(timer)
   }
 }
