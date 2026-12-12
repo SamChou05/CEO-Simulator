@@ -7,6 +7,7 @@ import { GitHubSource, useGitHubSource } from './GitHubSource'
 import { Flow, ViewPicker, type View } from './Flow'
 import LaunchPreview from './LaunchPreview'
 import Progress from './Progress'
+import ReuseLayout, { layoutKey, standalonePlan } from './ReuseLayout'
 import ProposalOrigin from './ProposalOrigin'
 import { copyProposal, proposalKey, resolveProposal, type ProposalState } from './proposal'
 import WorkflowEditor from './WorkflowEditor'
@@ -40,21 +41,24 @@ function Planner({
   launched,
   editingJson,
   setEditingJson,
-  exitGitHub,
+  exitDraft,
+  layoutSlot,
 }: Props & {
   display: Display
   source?: ProposalState
   launched: (id: string) => void
   editingJson: boolean
   setEditingJson: (open: boolean) => void
-  exitGitHub?: () => void
+  exitDraft?: () => void
+  layoutSlot?: string
 }) {
   const draft = useMissionDraft(
-    panel.github
-      ? githubDraftKey(p.id, panel.github)
-      : panel.proposal
-        ? proposalKey(p.id, panel.proposal)
-        : 'relay:missions:draft:' + p.id,
+    layoutSlot ??
+      (panel.github
+        ? githubDraftKey(p.id, panel.github)
+        : panel.proposal
+          ? proposalKey(p.id, panel.proposal)
+          : 'relay:missions:draft:' + p.id),
   )
   // The current storage value can be newer than the plan the user saw when
   // they focused Launch. Local typing must not acknowledge a foreign change.
@@ -71,16 +75,21 @@ function Planner({
     setReviewed(text)
     draft.setText(text)
   }, [])
-  const savedPlan = useMemo(() => readPlan(draft.text), [draft.text])
+  const savedPlan = useMemo(() => {
+    const saved = readPlan(draft.text)
+    return saved && layoutSlot ? standalonePlan(saved) : saved
+  }, [draft.text, layoutSlot])
   const plan = savedPlan || empty
   const unavailable =
-    panel.github && !savedPlan
-      ? draft.text
-        ? 'This GitHub draft is unreadable. Reopen the item to recover the saved text.'
-        : 'This GitHub draft was cleared in another tab. Check mission progress before preparing it again.'
-      : source?.kind === 'unavailable'
-        ? source.reason
-        : undefined
+    layoutSlot && !savedPlan
+      ? 'This separate draft was cleared or cannot be read. Return to progress and reopen the layout.'
+      : panel.github && !savedPlan
+        ? draft.text
+          ? 'This GitHub draft is unreadable. Reopen the item to recover the saved text.'
+          : 'This GitHub draft was cleared in another tab. Check mission progress before preparing it again.'
+        : source?.kind === 'unavailable'
+          ? source.reason
+          : undefined
   const githubSource = useGitHubSource(p, panel.github, plan)
   const [selection, select] = useState('')
   const [error, setError] = useState('')
@@ -126,6 +135,7 @@ function Planner({
     // Replacement workflows have fresh stage IDs. The developer must choose
     // a recipient again before a linked mission can launch.
     if (panel.github && !next.source) next = { ...next, source: { github: panel.github, stepId: '' } }
+    if (layoutSlot) next = standalonePlan(next)
     const revision = next.missionId === plan.missionId ? { ...next, missionId: crypto.randomUUID() } : next
     const text = JSON.stringify(revision)
     if (!changedElsewhere) setReviewed(text)
@@ -245,11 +255,23 @@ function Planner({
       />
     )
   }
+  if (unavailable && layoutSlot)
+    return (
+      <div className="ms-empty" ref={root}>
+        <p role="alert">{unavailable}</p>
+        {unsaved !== undefined && (
+          <label className="ms-field">
+            Copy your unsaved text before leaving
+            <textarea name="unsaved" aria-label="Unsaved text" value={unsaved} readOnly />
+          </label>
+        )}
+      </div>
+    )
   if (unavailable && panel.github)
     return (
       <div className="ms-empty">
         <p role="alert">{unavailable}</p>
-        <button className="btn" onClick={exitGitHub}>
+        <button className="btn" onClick={exitDraft}>
           Return to GitHub workflow
         </button>
       </div>
@@ -266,10 +288,10 @@ function Planner({
           current={draft.current}
           editJson={() => setEditingJson(true)}
           reset={() => {
-            if (!panel.github) return update(freshPlan())
+            if (!panel.github && !layoutSlot) return update(freshPlan())
             if (!draft.current() || changedElsewhere) return false
-            draft.setText('')
-            exitGitHub?.()
+            if (!draft.setText('')) return false
+            exitDraft?.()
             return true
           }}
         />
@@ -449,22 +471,45 @@ function Workspace(
     !initialRun && (!!source || !!panel.github || panel.tab === 'plan' || !missions.length),
   )
   const [run, setRun] = useState(initialRun || missions[0]?.id)
-  const [launched, setLaunched] = useState(source?.kind === 'launched' ? source.mission : undefined)
+  const consumed = source?.kind === 'launched' ? source.mission : undefined
+  const [launched, setLaunched] = useState(consumed)
   const [view, change] = useState<View>('graph')
   const [editingJson, setEditingJson] = useState(false)
+  const [layout, setLayout] = useState<{ run: string; editing: boolean }>()
+  const restoring = useRef(false)
   const scroller = useRef<HTMLDivElement>(null)
+  // A proposal launched in another tab normally routes to its exact run.
+  // Keep an independent layout editor mounted, including unapplied JSON.
+  useLayoutEffect(() => {
+    if (!consumed || launched === consumed) return
+    setLaunched(consumed)
+    if (!layout) {
+      setEditingJson(false)
+      show(initialRun || consumed)
+    }
+  }, [consumed, launched, layout, initialRun])
   // The phone layout scrolls the entire panel. Only reset when switching
   // views or runs, so returning from a stacked task panel keeps its position.
   useLayoutEffect(() => {
     if (scroller.current) scroller.current.scrollTop = 0
-  }, [planning, run])
+    if (restoring.current) {
+      restoring.current = false
+      scroller.current?.querySelector<HTMLButtonElement>('[data-reuse-layout]')?.focus()
+    }
+  }, [planning, run, layout])
   // On return from JSON the planner has already focused and revealed the
   // first unassigned owner. A second scroll reset would hide that control.
   useLayoutEffect(() => {
     if (editingJson && scroller.current) scroller.current.scrollTop = 0
   }, [editingJson])
   const display = { view, change }
+  function backToProgress() {
+    if (!layout) return
+    restoring.current = true
+    show(layout.run)
+  }
   function show(id: string) {
+    setLayout(undefined)
     setRun(id)
     setPlanning(false)
   }
@@ -479,27 +524,35 @@ function Workspace(
             <Target size={20} />
           </span>
           <div className="ms-fill">
-            <h2>Missions</h2>
+            <h2>{layout ? (layout.editing ? 'Separate draft' : 'Reuse stage layout') : 'Missions'}</h2>
             <p className="ms-muted ms-truncate">
               {p.name} · {p.demo ? 'Demo' : 'Live'}
             </p>
           </div>
-          {!launched && (
-            <div className="ms-switch" role="group" aria-label="Missions">
-              <button aria-pressed={planning} onClick={() => setPlanning(true)}>
-                Plan
-              </button>
-              <button aria-pressed={!planning} onClick={() => setPlanning(false)}>
-                Progress ({missions.length})
-              </button>
-            </div>
+          {layout ? (
+            <button className="btn ms-layout-back" onClick={backToProgress}>
+              Back to progress
+            </button>
+          ) : (
+            !launched && (
+              <div className="ms-switch" role="group" aria-label="Missions">
+                <button aria-pressed={planning} onClick={() => setPlanning(true)}>
+                  Plan
+                </button>
+                <button aria-pressed={!planning} onClick={() => setPlanning(false)}>
+                  Progress ({missions.length})
+                </button>
+              </div>
+            )
           )}
           <button className="icon-btn" onClick={close} aria-label="Close" title="Close">
             <X size={18} />
           </button>
         </div>
       )}
-      {planning && !editingJson && source?.kind === 'unavailable' ? (
+      {layout && !layout.editing ? (
+        <ReuseLayout p={p} run={layout.run} edit={() => setLayout({ ...layout, editing: true })} />
+      ) : !layout && planning && !editingJson && source?.kind === 'unavailable' ? (
         <div className="ms-empty">
           <h3>Proposal unavailable</h3>
           <p className="ms-muted" role="alert">
@@ -511,11 +564,15 @@ function Workspace(
             </button>
           )}
         </div>
-      ) : planning && !launched ? (
+      ) : layout?.editing || (planning && !launched) ? (
         <Planner
           {...props}
-          source={source}
+          panel={layout ? { kind: 'missions' } : panel}
+          source={layout ? undefined : source}
+          layoutSlot={layout && layoutKey(p.id, layout.run)}
+          exitDraft={layout ? backToProgress : props.exitGitHub}
           launched={(id) => {
+            if (layout) return show(id)
             if (props.onGitHubLaunch) return props.onGitHubLaunch(id)
             if (source) setLaunched(id)
             show(id)
@@ -532,6 +589,7 @@ function Workspace(
           show={show}
           display={display}
           plan={() => setPlanning(true)}
+          reuse={(id) => setLayout({ run: id, editing: false })}
         />
       )}
     </div>
@@ -562,7 +620,6 @@ export default function Missions(props: DetailProps) {
   const ref = panel.proposal
   const source = ref && resolveProposal(p, ref)
   const initialRun = panel.id || (source?.kind === 'launched' ? source.mission : undefined)
-  // A newly consumed proposal takes priority over an unrelated recent run.
-  const key = JSON.stringify([p.id, ref?.task, ref?.id, panel.tab, initialRun, source?.kind === 'launched'])
+  const key = JSON.stringify([p.id, ref?.task, ref?.id, panel.tab, panel.id])
   return <Workspace key={key} {...props} source={source} initialRun={initialRun} />
 }

@@ -165,6 +165,123 @@ test('mission planner proposal copies, explicit launch and recovery', async (t) 
     return first
   }
 
+  function history() {
+    const p = consumed(project(), { missionId: 'prior', goal: 'Build form', steps, proposal: source })
+    const run = p.missions.at(-1)
+    for (const step of run.steps) {
+      const task = p.tasks.find((t) => t.id === step.task)
+      Object.assign(task, { mission: run.id, step: step.id, assignmentVersion: 'before' })
+    }
+    return p
+  }
+
+  await t.test(
+    'consuming a different proposal preserves unapplied JSON in the separate layout planner',
+    async (t) => {
+      const { page, show, sent } = await setup(t)
+      const previous = history()
+      const p = project()
+      const run = previous.missions.at(-1)
+      delete run.proposal
+      p.missions = [run]
+      p.tasks.push(...previous.tasks.slice(-2))
+      await show(p)
+      const click = (name) => page.getByRole('button', { name, exact: true }).click()
+      await click('Progress (1)')
+      await click('Reuse stage layout')
+      await click('Create separate draft')
+      await click('JSON')
+      const json = page.locator('.ms-json-source textarea')
+      await json.fill('Unapplied edit')
+      await show(consumed(p, { missionId: 'another', goal: 'New work', steps, proposal: source }))
+      assert.equal(await json.inputValue(), 'Unapplied edit')
+      await click('Back to plan')
+      await click('Discard edits')
+      await click('Back to progress')
+      assert.equal(await page.locator('.ms-picker select').inputValue(), run.id)
+      assert.deepEqual(await sent(), [])
+    },
+  )
+
+  await t.test(
+    'a resumed layout sends only visible settings, without the panel or stored sources',
+    async (t) => {
+      const { page, show, launch, sent } = await setup(t)
+      const p = history()
+      const key = 'relay:missions:layout:' + JSON.stringify([p.id, 'prior'])
+      const plan = { missionId: 'separate', goal: 'Independent plan', steps }
+      const github = { repo: 'org/forms', kind: 'issue', number: 7 }
+      // A browser template or stored draft can contain extra fields that
+      // pass workflow validation. Never submit them as part of this layout.
+      const draft = {
+        ...plan,
+        proposal: source,
+        source: { github, stepId: 'design' },
+        steps: steps.map((s) => ({
+          ...s,
+          github,
+          requireCheck: true,
+          parent: 'other',
+          decisionRefs: [{ id: 'pin', revision: 2 }],
+        })),
+      }
+      await page.evaluate(([key, draft]) => localStorage.setItem(key, JSON.stringify(draft)), [key, draft])
+      await show(p, { proposal: source }, true)
+      await page.getByRole('button', { name: 'Reuse stage layout' }).click()
+      await page.getByRole('button', { name: 'Resume draft' }).click()
+      await launch.click()
+      await page.getByText('Retry fixture').waitFor()
+      assert.deepEqual(await sent(), [{ type: 'launchMission', data: plan }])
+    },
+  )
+
+  await t.test(
+    'a separate layout from proposal progress requires current review and protects edits in a second tab',
+    async (t) => {
+      const { page, show, goal, launch, stored, sent, newTab } = await setup(t)
+      const button = (name) => page.getByRole('button', { name, exact: true })
+      const p = history()
+      const run = p.missions.at(-1)
+      const key = 'relay:missions:layout:' + JSON.stringify([p.id, run.id])
+      await page.setViewportSize({ width: 320, height: 568 })
+      await show(p)
+      const reuse = button('Reuse stage layout')
+      await reuse.click()
+      assert.ok(await page.locator('.missions').evaluate((el) => el.scrollWidth <= el.clientWidth))
+      const create = button('Create separate draft')
+      await create.focus()
+      await page.keyboard.down('Space')
+      p.tasks.at(-1).assignmentVersion = 'after'
+      await show(p)
+      await page.keyboard.up('Space')
+      await button('Review updated layout').click()
+      assert.equal(await stored(key), null)
+      await create.click()
+      await goal.fill('Separate plan')
+      assert.ok(await launch.isDisabled())
+      assert.equal(await button('Open planning task').count(), 0)
+      await button('Back to progress').click()
+      assert.ok(await reuse.evaluate((el) => el === document.activeElement))
+      await reuse.click()
+      await button('Discard draft').click()
+      await button('Confirm discard').waitFor()
+
+      const other = await newTab()
+      await other.show(p)
+      await other.page.getByRole('button', { name: 'Reuse stage layout' }).click()
+      await other.page.getByRole('button', { name: 'Resume draft' }).click()
+      await other.goal.fill('Edited elsewhere')
+      await page.getByText('Edited elsewhere', { exact: true }).waitFor()
+      assert.equal(await button('Confirm discard').count(), 0)
+      await button('Resume draft').click()
+      assert.equal(await goal.inputValue(), 'Edited elsewhere')
+      assert.equal(await stored('relay:missions:draft:forms'), normal)
+      assert.equal(await stored(copyKey(p.id, source)), null)
+      assert.deepEqual(await sent(), [])
+      assert.deepEqual(await other.sent(), [])
+    },
+  )
+
   await t.test(
     'copies are scoped to project, task and proposal and survive reload without templates',
     async (t) => {

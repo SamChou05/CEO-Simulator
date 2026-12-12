@@ -1,4 +1,4 @@
-import { ChevronRight, CircleAlert, Plus } from 'lucide-react'
+import { ChevronRight, CircleAlert, CopyPlus, Plus } from 'lucide-react'
 import type { DetailProps, Panel, Project, Task } from '../types'
 import { blocksWorker, by, statuses } from '../model'
 import { gateAction, workGate } from '../attention/workGate.mjs'
@@ -169,10 +169,11 @@ type Props = Pick<DetailProps, 'p' | 'open' | 'snapshot'> & {
   run?: string
   show: (id: string) => void
   plan: () => void
+  reuse: (id: string) => void
   display: { view: View; change: (v: View) => void }
 }
 
-export default function Progress({ p, snapshot, open, missions, run, show, plan, display }: Props) {
+export default function Progress({ p, snapshot, open, missions, run, show, plan, reuse, display }: Props) {
   const mission = run ? missions.find((m) => m.id === run) : missions[0]
   if (!mission)
     return (
@@ -272,6 +273,11 @@ export default function Progress({ p, snapshot, open, missions, run, show, plan,
         <section className="ms-workflow" aria-label="Mission progress">
           <div className="ms-toolbar ms-row ms-wrap">
             <ViewPicker {...display} />
+            {mission.steps.length > 1 && (
+              <button className="btn" data-reuse-layout onClick={() => reuse(mission.id)}>
+                <CopyPlus size={14} aria-hidden="true" /> Reuse stage layout
+              </button>
+            )}
             {!!attention && (
               <span className="ms-row ms-warning">
                 <CircleAlert size={14} />

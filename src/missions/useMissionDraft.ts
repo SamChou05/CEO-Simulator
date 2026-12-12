@@ -66,10 +66,10 @@ export function useMissionDraft(slot: string) {
   const latest = useRef(text)
   latest.current = text
   const current = () => latest.current === text && read(slot) === text
-  function setText(next: string) {
-    if (!current()) return
+  function setText(next: string, temporaryOnly = false) {
+    if (!current()) return false
     try {
-      if (memory.has(slot)) memory.set(slot, next)
+      if (temporaryOnly || memory.has(slot)) memory.set(slot, next)
       else publish(slot, text, next)
     } catch {
       // A receipt for an edit that only reached memory must never remove an
@@ -77,6 +77,7 @@ export function useMissionDraft(slot: string) {
       memory.set(slot, next)
     }
     changes.dispatchEvent(new Event('change'))
+    return true
   }
   return { text, setText, current, temporary: memory.has(slot) }
 }
