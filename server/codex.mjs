@@ -19,7 +19,11 @@ const tool = (name, description, fields, required = Object.keys(fields)) => ({
   },
 })
 export const tools = [
-  tool('relay_team', 'Get current thread names, scopes, open tasks, and shared brief.', {}),
+  tool(
+    'relay_team',
+    'Get current thread names, receiveDelegation settings, scopes, open tasks and shared brief.',
+    {},
+  ),
   tool(
     'relay_send',
     'Send a note, question, or handoff to a peer. Questions wait for a reply. Do not send courtesy replies.',
@@ -60,7 +64,7 @@ export const tools = [
   }),
   tool(
     'relay_delegate',
-    'Lead only. Queue one scoped task on another Relay thread. A new name requires an available worker slot and a role. Returns a task ID. Do not duplicate existing assignments.',
+    'Lead only. Queue one scoped task on another Relay thread. Check relay_team first. Existing agents must have receiveDelegation set to true. A new name requires an available worker slot and a role. Returns a task ID. Do not duplicate existing assignments.',
     {
       to: 'Exact thread name or a unique name for a new worker',
       role: 'Responsibility of a new worker',

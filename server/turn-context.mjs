@@ -5,6 +5,7 @@ import { pinnedDecisions } from './project-notes.mjs'
 import { brief } from './project-brief.mjs'
 import { prerequisiteInfo, resultEntries } from './prerequisite-results.mjs'
 import { isChildReview, owner, terminal } from './scheduling.mjs'
+import { receivesDelegation } from './worker-profiles.mjs'
 import { workerGoalContext } from './worker-goals.mjs'
 
 export const short = (s) => (s.length > 100 ? s.slice(0, 99) + '…' : s)
@@ -22,6 +23,7 @@ export const team = (p, includeIds = false) =>
       name: w.name,
       role: w.role,
       lead: w.lead,
+      receiveDelegation: receivesDelegation(w),
       ...(w.queuePaused && { queuePaused: true }),
       checkout: locationOf(p, w),
       assignments: p.tasks
@@ -84,7 +86,7 @@ export function turnContext(p, w, t, deferred, availableSlots) {
   const canDelegate = mayDelegate(p, w, t)
   const lines = [
     planning &&
-      'Draft a mission for developer review. This is a read-only planning turn. Do not modify files, act externally, send messages or delegate. The only allowed Relay tool is relay_team. Return only the requested JSON with one to twelve concrete stages, exact active worker IDs, success criteria and acyclic prerequisites. Use codeDeps only for prerequisites requiring committed code. No work starts until the developer approves.',
+      'Draft a mission for developer review. This is a read-only planning turn. Do not modify files, act externally, send messages or delegate. The only allowed Relay tool is relay_team. Return only the requested JSON with one to twelve concrete stages, exact active worker IDs, success criteria and acyclic prerequisites. Use codeDeps only for prerequisites requiring committed code. The receiveDelegation setting only limits automatic delegation. You may propose any active worker for developer review. No work starts until the developer approves.',
     'Relay thread: ' +
       w.name +
       ' — ' +
@@ -98,6 +100,8 @@ export function turnContext(p, w, t, deferred, availableSlots) {
       : 'Your workspace is the ' +
         locationOf(p, w) +
         '. Edit only this workspace. Work on other checkouts is separate. Report cross-checkout dependencies and do not merge, remove or overwrite another checkout.',
+    canDelegate &&
+      'Check relay_team before delegating to an existing worker. Only assign work to teammates with receiveDelegation set to true. Never use messages to bypass this choice.',
     canDelegate &&
       'You may use relay_delegate to create up to ' +
         availableSlots() +

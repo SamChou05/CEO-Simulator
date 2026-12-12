@@ -472,3 +472,124 @@ test('a message turn cannot offer the lead worker slots outside an assignment', 
   assert.equal(c.agent(p, lead, 'relay_team', {}).newWorkerSlots, 0)
   assert.throws(() => c.agent(p, lead, 'relay_delegate', work), /during an assignment/)
 })
+
+function receiveDelegation(act, { id, name, role, lead }, enabled) {
+  return act('editWorker', {
+    id,
+    name,
+    role,
+    lead,
+    receiveDelegation: enabled,
+    expectedReceiveDelegation: !enabled,
+  })
+}
+
+test('a lead sees a changed choice and cannot recreate an opted-out worker by varying case', async (t) => {
+  const { c, p, lead, builder, act, starts, tool } = fixture(t)
+  await receiveDelegation(act, lead, false)
+  await act('task', { worker: lead.id, title: 'Coordinate' })
+  const roster = async () => JSON.parse((await tool('relay_team', {}, 'team')).contentItems[0].text)
+  assert.equal((await roster()).team[1].receiveDelegation, true)
+  await receiveDelegation(act, builder, false)
+  const { team, newWorkerSlots } = await roster()
+  assert.equal(newWorkerSlots, 1)
+  assert.equal(team[1].receiveDelegation, false)
+  const instructions = c.context(p, lead, p.tasks[0])
+  assert.ok(instructions.includes(JSON.stringify(team)))
+  assert.match(instructions, /receiveDelegation set to true/)
+  const args = { ...work, to: '  bUiLDeR  ', role: 'Developer' }
+  const denied = await tool('relay_delegate', args)
+  assert.equal(denied.success, false)
+  assert.match(denied.contentItems[0].text, /delegat|assignment/i)
+  assert.equal(p.workers.length, 2)
+  assert.equal(p.tasks.length, 1)
+  assert.deepEqual(starts, ['Lead'])
+  await receiveDelegation(act, builder, true)
+  assert.equal((await tool('relay_delegate', args)).success, true)
+  assert.equal(p.tasks[1].worker, builder.id)
+  assert.deepEqual(starts, ['Lead', 'Builder'])
+})
+
+test('opting out preserves queued assignments and their receipts without authorizing more', async (t) => {
+  const { p, lead, builder, act, starts, tool } = fixture(t)
+  await act('pauseWorker', { worker: builder.id, paused: true, expectedRevision: 0 })
+  await act('task', { worker: lead.id, title: 'Coordinate' })
+  const receipt = await tool('relay_delegate', work, 'accepted')
+  assert.equal(receipt.success, true)
+  assert.equal(p.tasks[1].status, 'queued')
+  const child = structuredClone(p.tasks[1])
+  await receiveDelegation(act, builder, false)
+  assert.deepEqual(await tool('relay_delegate', work, 'accepted'), receipt)
+  assert.equal((await tool('relay_delegate', { ...work, goal: 'Additional work' })).success, false)
+  assert.deepEqual(p.tasks.slice(1), [child])
+  assert.deepEqual(starts, ['Lead'])
+  await act('pauseWorker', { worker: builder.id, paused: false, expectedRevision: 1 })
+  assert.equal(builder.run.task, child.id)
+  assert.deepEqual(starts, ['Lead', 'Builder'])
+})
+
+test('an imported lead’s final action checks the recipient again at delivery', async (t) => {
+  const { p, lead, builder, act, finish, starts } = fixture(t)
+  lead.imported = true
+  await act('task', { worker: lead.id, title: 'Coordinate' })
+  lead.run.output =
+    'RELAY_' + lead.run.key + ' ' + JSON.stringify({ tool: 'relay_delegate', arguments: work })
+  await receiveDelegation(act, builder, false)
+  await finish(lead)
+  assert.deepEqual(starts, ['Lead'])
+  assert.equal(p.tasks.length, 1)
+  assert.equal(p.tasks[0].status, 'failed')
+  assert.match(p.issues[0].reason, /delegat|assignment/i)
+})
+
+test('opt-out allows direct work, messages, developer-assigned children and manual missions', async (t) => {
+  const { p, lead, builder, act, finish, starts } = fixture(t)
+  await receiveDelegation(act, builder, false)
+  const direct = await act('task', { worker: builder.id, title: 'Direct request' })
+  assert.equal(builder.run.task, direct)
+  await finish(builder)
+  const message = await act('message', { to: builder.id, text: 'Project update', kind: 'message' })
+  assert.equal(p.messages.find((m) => m.id === message).state, 'received')
+  await finish(builder)
+  const parent = await act('task', { worker: lead.id, title: 'Lead work' })
+  const child = await act('task', { worker: builder.id, parent, title: 'Manual child' })
+  assert.equal(builder.run.task, child)
+  await finish(builder)
+  const missionId = id()
+  await act('launchMission', {
+    missionId,
+    goal: 'Manual mission',
+    steps: [{ id: 'step', worker: builder.id, title: 'Manual stage', deps: [] }],
+  })
+  assert.equal(p.tasks.find((t) => t.id === builder.run.task).mission, missionId)
+  assert.deepEqual(starts, ['Builder', 'Builder', 'Lead', 'Builder', 'Builder'])
+})
+
+test('a buffered lead request respects an opt-out before turn confirmation', async (t) => {
+  const { c, p, builder, lead, act, replies } = fixture(t)
+  const gate = Promise.withResolvers()
+  const turn = { id: id() }
+  const rpc = c.client.rpc
+  c.client.rpc = (method, data) =>
+    method === 'turn/start' && data.threadId === lead.codex ? gate.promise : rpc(method, data)
+  await act('task', { worker: lead.id, title: 'Coordinate' })
+  const request = id()
+  c.client.emit('request', {
+    id: request,
+    method: 'item/tool/call',
+    params: {
+      threadId: lead.codex,
+      turnId: turn.id,
+      callId: id(),
+      tool: 'relay_delegate',
+      arguments: work,
+    },
+  })
+  assert.equal(replies.has(request), false)
+  await receiveDelegation(act, builder, false)
+  gate.resolve({ turn })
+  await flush()
+  assert.equal(replies.get(request).success, false)
+  assert.match(replies.get(request).contentItems[0].text, /assignments from the lead/)
+  assert.equal(p.tasks.length, 1)
+})

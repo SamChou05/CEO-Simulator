@@ -1,0 +1,30 @@
+.rd .rd-queued-row .rd-queue-position {
+  min-width: 40px;
+  min-height: 32px;
+  padding-inline: 6px;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  gap: 3px;
+  color: var(--active);
+  background: var(--tint);
+}
+.rd .rd-queue-position:not(:disabled):is(:hover, [aria-expanded='true']) {
+  box-shadow: inset 0 0 0 1px var(--rd-accent);
+}
+.rd .rd-queued-row > .rd-position-picker:last-child {
+  gap: 6px;
+  padding-inline: 0;
+}
+.rd .rd-position-picker select {
+  padding: 6px;
+}
+.rd .rd-position-picker .rd-mini {
+  min-height: 32px;
+}
+.rd .rd-queued-row > .rd-cancel-actions:last-child {
+  row-gap: 6px;
+}
+.rd .rd-queued-row .rd-cancel-actions > .rd-muted:first-child {
+  flex: 1 0 max-content;
+  text-align: left;
+}

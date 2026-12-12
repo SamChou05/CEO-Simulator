@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { resolveTurnSettings } from '../../server/turn-settings.mjs'
 import { useIntentKey } from '../useIntentKey'
 import { DelegationNotice } from './AgentRows'
@@ -9,6 +9,7 @@ import {
   Crown,
   GitBranch,
   GitFork,
+  Inbox,
   Library,
   Pencil,
   Plus,
@@ -20,7 +21,7 @@ import { Avatar } from '../Avatar'
 import { by as byId } from '../model'
 import type { Worker } from '../types'
 import { usePanel } from './context'
-import { submit, value, Head, Footer } from './Panel'
+import { submit, value, Head, Footer, Missing } from './Panel'
 import { RolePicker, roleSettings, type RoleDraft } from './RolePicker'
 
 type Draft = RoleDraft & {
@@ -30,6 +31,8 @@ type Draft = RoleDraft & {
   isolated: boolean
   lead: boolean
   expectedLeadId: string | null
+  receiveDelegation: boolean
+  expectedReceiveDelegation: boolean
 }
 
 function AgentSettings({
@@ -165,6 +168,7 @@ export function WorkerForm() {
     fork = byId(p, panel.worker)
   const intent = useIntentKey()
   const keyboardSubmit = useRef(false)
+  const delegationHint = useId()
   const [importing, setImporting] = useState(false)
   const [listing, setListing] = useState<{ cwd?: string; items?: ImportThread[] }>()
   const [importId, setImportId] = useState<string | null>('')
@@ -173,6 +177,7 @@ export function WorkerForm() {
   const currentLead = p.workers.find((x) => x.lead && !x.archived)
   const otherLead = currentLead !== w ? currentLead : undefined
   const source = w || fork
+  const savedDelegation = w?.receiveDelegation === undefined || w.receiveDelegation === true
   const initial: Draft = {
     name: w?.name || (fork ? fork.name + ' fork' : ''),
     skin: w?.skin ?? p.workers.length % 6,
@@ -183,13 +188,16 @@ export function WorkerForm() {
     isolated: !!p.isolated,
     lead: w?.lead || false,
     expectedLeadId: currentLead?.id ?? null,
+    receiveDelegation: savedDelegation,
+    expectedReceiveDelegation: savedDelegation,
   }
   // Imports and new agents have separate drafts. Switching tabs must never
   // carry a preset onto an existing Codex thread or erase unsaved edits.
   const [createDraft, setCreateDraft] = useState(initial)
   const [importDraft, setImportDraft] = useState(initial)
   const draft = importing ? importDraft : createDraft
-  const { name: workerName, skin, lead, expectedLeadId } = draft
+  const { name: workerName, skin, lead, expectedLeadId, receiveDelegation, expectedReceiveDelegation } = draft
+  const delegationChanged = !!w && expectedReceiveDelegation !== savedDelegation
   function change(patch: Partial<Draft>) {
     const update = importing ? setImportDraft : setCreateDraft
     update((prev) => ({ ...prev, ...patch }))
@@ -226,20 +234,24 @@ export function WorkerForm() {
     run('listThreads', {}, (items) => setListing({ cwd, items }))
   }
   function save(fields: FormData) {
-    if (leadChanged || unavailable) return
+    if (leadChanged || delegationChanged || unavailable) return
     if (importing && (!canImport || fields.get('importId') !== selected.id)) return
     const data = {
       name: workerName.trim(),
       role: value(fields, 'role'),
       skin,
       lead,
+      receiveDelegation,
       expectedLeadId: changingLead ? expectedLeadId : w ? (currentLead?.id ?? null) : undefined,
       model: value(fields, 'model'),
       effort: value(fields, 'effort'),
       instructions: value(fields, 'instructions'),
       isolated: fields.get('checkout') === 'isolated',
     }
-    if (w) run('editWorker', { ...data, id: w.id }, () => open({ kind: 'thread', id: w.id }))
+    if (w)
+      run('editWorker', { ...data, id: w.id, expectedReceiveDelegation }, () =>
+        open({ kind: 'thread', id: w.id }),
+      )
     else {
       const payload = { ...data, fork: fork?.id, importId: importing ? selected?.id : undefined }
       const focusComposer = creating && keyboardSubmit.current
@@ -267,6 +279,7 @@ export function WorkerForm() {
       })
     }
   }
+  if ((panel.id && !w) || (panel.worker && !fork)) return <Missing />
   if (creating && picking)
     return (
       <RolePicker
@@ -439,7 +452,7 @@ export function WorkerForm() {
             </label>
             <p className="rd-muted">
               {lead && otherLead ? 'Replaces ' + otherLead.name + ' as lead. ' : ''}Leads can delegate tasks
-              to teammates.
+              to agents who accept them.
               {lead &&
                 (extra
                   ? ' This project has room for ' + extra + ' more agents.'
@@ -469,6 +482,36 @@ export function WorkerForm() {
                 Agent limits
                 <ChevronRight size={13} />
               </button>
+            )}
+            <label className="rd-check">
+              <input
+                type="checkbox"
+                name="receiveDelegation"
+                aria-describedby={delegationHint}
+                checked={receiveDelegation}
+                disabled={delegationChanged}
+                onChange={(e) => change({ receiveDelegation: e.target.checked })}
+              />
+              <Inbox size={15} />
+              <span className="rd-name">Receive assignments from lead</span>
+            </label>
+            <p id={delegationHint} className="rd-muted">
+              Only applies to new tasks delegated by the lead. Existing work, direct assignments, manual
+              missions and messages are unaffected.
+            </p>
+            {delegationChanged && (
+              <div className="rd-warn" role="alert">
+                The saved setting is now {savedDelegation ? 'on' : 'off'}.{' '}
+                <button
+                  type="button"
+                  className="rd-link"
+                  onClick={() =>
+                    change({ receiveDelegation: savedDelegation, expectedReceiveDelegation: savedDelegation })
+                  }
+                >
+                  Use saved setting
+                </button>
+              </div>
             )}
           </div>
           <AgentSettings
@@ -532,7 +575,9 @@ export function WorkerForm() {
           )}
         </div>
         <Footer
-          disabled={leadChanged || unavailable || !workerName.trim() || (importing && !canImport)}
+          disabled={
+            leadChanged || delegationChanged || unavailable || !workerName.trim() || (importing && !canImport)
+          }
           label={w ? 'Save changes' : fork ? 'Fork thread' : importing ? 'Import thread' : 'Create agent'}
           icon={w ? <Check size={15} /> : fork ? <GitFork size={15} /> : <Plus size={16} />}
         />
