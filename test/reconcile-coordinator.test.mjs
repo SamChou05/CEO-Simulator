@@ -4,27 +4,37 @@ import test from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
 import { Coordinator } from '../server/coordinator.mjs'
 import { handoffProof } from '../server/handoffs.mjs'
+import { withMoveNote } from '../server/move-note.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
 import { temporaryRepository } from './temporary-repository.mjs'
 
 // Dispatch a real assignment and retain the exact input Codex received.
 // The transport can later report completion even though Relay lost the turn.
-async function interrupted(t, { restart = true, review = false } = {}) {
+async function interrupted(t, { restart = true, review = false, moveNote } = {}) {
   const db = new Store(':memory:')
   t.after(() => db.close())
   const seed = makeProject('Recovery', temporaryRepository(t), 'main')
   seed.workers.push({ id: 'June', name: 'June', role: 'Engineer', skin: 0, chat: [] })
+  if (moveNote) seed.workers.push({ id: 'Ada', name: 'Ada', role: 'Writer', skin: 1, chat: [] })
   db.save(seed)
   const checkout = { branch: 'main', revision: 'a'.repeat(40), dirty: false }
   const final = { id: id(), type: 'agentMessage', phase: 'final_answer', text: 'Summary\n\nChecked 🧭.' }
   const turn = id()
   const thread = id()
+  const source = id()
+  const threads = moveNote ? [source, thread] : [thread]
+  const starts = threads.length
   const calls = []
   const hooks = {}
   let c, input, startedAt
   async function rpc(method, params) {
     calls.push(method)
-    if (method === 'thread/start') return { thread: { id: thread } }
+    if (method === 'thread/start') return { thread: { id: threads.shift() } }
+    if (params.threadId === source) {
+      if (method === 'turn/start') return { turn: { id: id() } }
+      assert.equal(method, 'thread/name/set')
+      return {}
+    }
     assert.equal(params.threadId, thread)
     if (method === 'turn/start') {
       startedAt = Math.floor(Date.now() / 1000)
@@ -53,10 +63,28 @@ async function interrupted(t, { restart = true, review = false } = {}) {
   }
   connect()
   const act = (type, fields) => c.action({ type, project: seed.id, key: id(), ...fields })
-  const task = await act('task', { title: 'Review catalog links', worker: 'June', review })
+  const task = await act('task', { title: 'Review catalog links', worker: moveNote ? 'Ada' : 'June', review })
   await flush()
+  if (moveNote) {
+    const [p] = c.projects
+    const ada = p.workers[1]
+    await c.finish(p, ada, { id: ada.run.turn, status: 'failed' })
+    const [view] = c.snapshot().projects
+    const [failed] = view.tasks
+    await act('reassign', {
+      id: task,
+      worker: 'June',
+      expectedOwner: view.workers[0].missionVersion,
+      expectedWorker: failed.worker,
+      expectedAssignmentVersion: failed.assignmentVersion,
+      expectedStatus: failed.status,
+      expectedTurnId: null,
+      moveNote: { ...moveNote, attempt: failed.attempts[0].id },
+    })
+    await flush()
+  }
   assert.equal(c.projects[0].workers[0].run?.turn, turn)
-  assert.equal(c.projects[0].usage.roots['task:' + task].total, 1)
+  assert.equal(c.projects[0].usage.roots['task:' + task].total, starts)
   if (restart) connect()
   else {
     c.client.online = false
@@ -76,8 +104,9 @@ async function interrupted(t, { restart = true, review = false } = {}) {
   assert.equal(c.projects[0].issues[0].kind, 'interrupted')
   t.after(() => {
     const writes = calls.filter((m) => !['thread/read', 'thread/turns/list', 'thread/items/list'].includes(m))
-    assert.deepEqual(writes, ['thread/start', 'turn/start', 'thread/name/set'])
-    assert.equal(c.projects[0].usage.roots['task:' + task].total, 1)
+    const dispatch = ['thread/start', 'turn/start', 'thread/name/set']
+    assert.deepEqual(writes, moveNote ? [...dispatch, ...dispatch] : dispatch)
+    assert.equal(c.projects[0].usage.roots['task:' + task].total, starts)
   })
   return {
     db,
@@ -86,6 +115,7 @@ async function interrupted(t, { restart = true, review = false } = {}) {
     calls,
     checkout,
     final,
+    input,
     hooks,
     thread,
     target,
@@ -100,6 +130,53 @@ async function interrupted(t, { restart = true, review = false } = {}) {
     },
   }
 }
+
+test('Check turn recovers an interrupted reassignment only with the exact dispatched continuation note', async (t) => {
+  const moveNote = { completed: 'Updated the catalog.', remaining: 'Check the links.' }
+  const f = await interrupted(t, { moveNote })
+  const [task] = f.p.tasks
+  const [source, attempt] = task.attempts
+  const local = f.p.workers[0].chat.find((row) => row.id === attempt.id)
+  const [remote] = f.input.content
+  const prompt = withMoveNote(task.title, moveNote)
+  assert.equal(task.moveNote, undefined)
+  assert.deepEqual(attempt.moveNote, { attempt: source.id, worker: 'June', ...moveNote })
+  assert.equal(local.text, prompt)
+  assert.equal(remote.text, prompt)
+  const { worker, attempt: key } = f.scope
+  const check = await f.act('readRecovery', { task: task.id, worker, attempt: key })
+  assert.equal(check.state, 'completed')
+  assert.equal(check.reply, f.final.text)
+
+  const before = f.db.load()
+  const changed = { ...attempt.moveNote, remaining: 'Publish now.' }
+  const prompts = [task.title, withMoveNote(task.title, changed)]
+  for (const [row, field, variants, reason] of [
+    [local, 'text', prompts, /conversation/],
+    [remote, 'text', prompts, /original input/],
+    [attempt, 'moveNote', [undefined, changed], /original input/],
+  ]) {
+    const original = row[field]
+    for (const value of variants) {
+      const report = await f.preview()
+      assert.ok(report.eligible, report.reason)
+      row[field] = value
+      const mismatch = await f.preview()
+      assert.equal(mismatch.eligible, false)
+      assert.match(mismatch.reason, reason)
+      await assert.rejects(f.commit(report.review))
+      assert.deepEqual(f.db.load(), before)
+      row[field] = original
+    }
+  }
+  const report = await f.preview()
+  assert.ok(report.eligible, report.reason)
+  const issue = await f.commit(report.review)
+  assert.equal(f.p.issues.find((i) => i.id === issue).kind, 'review')
+  assert.equal(task.result, f.final.text)
+  assert.equal(task.status, 'blocked')
+  assert.equal(task.attempts.at(-1).recoveredItem, f.final.id)
+})
 
 test('inspect after restart, recover for review and retry the receipt without accepting or repeating the turn', async (t) => {
   const f = await interrupted(t)

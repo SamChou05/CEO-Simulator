@@ -18,6 +18,10 @@ export function requestDigest(a) {
 // A note edit accepts only new text at a pinned revision. Old clients can
 // resend the original source fields, but an edit never replaces that source.
 export function actionDigest(request) {
+  // Older servers hashed unknown fields even when they ignored them. Their
+  // reassignment receipts cannot confirm that a note was actually queued.
+  if (request.type === 'reassign' && request.moveNote !== undefined)
+    return requestDigest(['reassign-with-note', request])
   if (request.type === 'note' && request.id !== undefined) {
     const { type, key, project, id, text, expectedRevision } = request
     return requestDigest({ type, key, project, id, text, expectedRevision })

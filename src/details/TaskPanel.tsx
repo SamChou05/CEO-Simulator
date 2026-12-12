@@ -23,6 +23,7 @@ import { ResultLinks } from './ResultLinks'
 import { ReviewHistory } from './ReviewHistory'
 import { PendingRevision } from './PendingRevision'
 import { pendingRevision } from '../../server/revision-input.mjs'
+import { moveNoteAttempt } from '../../server/move-note.mjs'
 import { AttemptHistory } from '../TaskEvidence'
 import { Proposal } from './Proposal'
 import { Reference } from './Reference'
@@ -39,6 +40,7 @@ import { TaskPath } from './TaskPath'
 import { TaskForm } from './TaskForm'
 import { moveRequest } from './moveRequest'
 import { currentDestination, type Destination, moveDestination, MoveReview } from './MoveReview'
+import { PendingContinuationNote, ReassignAction } from './ContinuationNote'
 import { active, done, Status, TaskRow, Delegation, resumeTarget } from './TaskRows'
 
 export function TaskPanel() {
@@ -194,6 +196,10 @@ export function TaskPanel() {
   const repair = t.evidence?.kind === 'check'
   const boundRecipient = !!t.handoff || t.evidence?.kind === 'handoff' || repair
   const moving = review?.intent === 'move' && !changed && !boundRecipient
+  const noteAttempt =
+    moving && pin?.missionVersion && owner && pin.id !== owner.id && t.assignmentVersion
+      ? moveNoteAttempt(p, t)
+      : undefined
   const cancel = review?.intent === 'cancel' && !changed
 
   const editable = !checking && !active(t) && !done(t)
@@ -379,6 +385,7 @@ export function TaskPanel() {
         {t.context && <Block label="Context" text={t.context} />}
         {t.expected && <Block label="Expected result" text={t.expected} />}
         <PendingRevision task={t} />
+        <PendingContinuationNote task={t} />
         {t.review && <span className="rd-muted">Requires your review before dependent tasks can start.</span>}
         {t.files && <Block label="File scope" text={t.files} />}
         {parent && (
@@ -460,6 +467,7 @@ export function TaskPanel() {
                   Reassign to
                   <select
                     autoFocus
+                    disabled={actionsBlocked}
                     value={assigned?.id || ''}
                     onChange={(event) => {
                       const next = unique(destinations, event.target.value)
@@ -489,17 +497,23 @@ export function TaskPanel() {
                 {active(t) && (
                   <p className="rd-muted">This interrupts the current assignment before it moves.</p>
                 )}
-                <button
-                  className="rd-primary"
+                {t.moveNote && pin && pin.id !== t.worker && (
+                  <p className="rd-warn">Reassigning will remove the pending continuation note.</p>
+                )}
+                <ReassignAction
+                  key={JSON.stringify([p.id, reviewed, pin, noteAttempt])}
+                  attempt={noteAttempt}
                   disabled={actionsBlocked || !assigned || !pin || t.worker === assigned.id}
-                  onClick={() => {
+                  submit={(moveNote) => {
                     if (!pin || !assigned || assigned.id === t.worker) return
                     const expected = pin.missionVersion ? { expectedOwner: pin.missionVersion } : {}
-                    run('reassign', { ...target, worker: pin.id, ...expected }, close)
+                    run(
+                      'reassign',
+                      { ...target, worker: pin.id, ...expected, ...(moveNote && { moveNote }) },
+                      close,
+                    )
                   }}
-                >
-                  Reassign task
-                </button>
+                />
               </div>
             )}
             {cancel ? (

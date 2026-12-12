@@ -4,6 +4,7 @@ import { saveDraft } from '../runtime-writes.mjs'
 import { id } from '../store.mjs'
 import { short } from '../turn-context.mjs'
 import { check } from '../validation.mjs'
+import { withMoveNote } from '../move-note.mjs'
 import { readOriginalAnswer, RecoveryHistoryError } from './reconcile-history.mjs'
 import {
   checkChat,
@@ -66,7 +67,7 @@ async function inspect(c, p, a) {
     cwd,
     attempt: a.attempt,
     turn: a.turn,
-    prompt: t.title,
+    prompt: withMoveNote(t.title, scope.attempt.moveNote),
   })
   requireRecovery(version(recoveryScope(c, p, a)) === original, stale)
   const checkout = cleanCheckout(await c.observeCheckout(cwd))

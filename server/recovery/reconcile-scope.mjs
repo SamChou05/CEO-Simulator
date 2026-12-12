@@ -1,4 +1,5 @@
 import { isAbsolute } from 'node:path'
+import { withMoveNote } from '../move-note.mjs'
 import { assignmentVersion } from '../assignment-version.mjs'
 import { decisionWaitReason } from '../decision-gates.mjs'
 import { workerKey } from '../usage/budget.mjs'
@@ -179,7 +180,7 @@ export function checkChat({ w, t, attempt }, { item, reply }) {
   const [row] = matches
   requireRecovery(
     input.role === 'user' &&
-      input.text === t.title &&
+      input.text === withMoveNote(t.title, attempt.moveNote) &&
       (!matches.length ||
         (matches.length === 1 &&
           row.role === 'agent' &&

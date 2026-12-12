@@ -37,6 +37,7 @@ import { withdrawMessage } from './withdraw-message.mjs'
 import { shareNote } from './share-note.mjs'
 import { sendResult } from './send-result.mjs'
 import { assignmentInput } from './revision-input.mjs'
+import { reviewedMoveNote } from './move-note.mjs'
 import { check, required } from './validation.mjs'
 import {
   nameOf,
@@ -1438,6 +1439,7 @@ export class Coordinator {
     } else {
       const move = a.type === 'reassign'
       checkStopTarget(w, t, a)
+      const note = reviewedMoveNote(p, t, a)
       if (move) check(next && next !== w, 'Choose another worker')
       if (w.run?.task === t.id)
         return move ? this.stop(p, w, 'interrupt', next.id, a.expectedOwner) : this.stop(p, w, a.type)
@@ -1445,6 +1447,7 @@ export class Coordinator {
         const t = task(p, a.id)
         this.closeTaskIssues(p, t, move ? 'Reassigned' : 'Stopped')
         applyTaskStop(p, t, a.type, move ? next.id : undefined)
+        if (note) t.moveNote = note
         log(
           w.id,
           'task',
@@ -1641,6 +1644,10 @@ export class Coordinator {
   async action(a) {
     const key = required(a.key, 'Request key')
     check(
+      a.type === 'reassign' || !Object.hasOwn(a, 'moveNote'),
+      'Only a reviewed reassignment can include a continuation note.',
+    )
+    check(
       a.type === 'editTask' || !Object.hasOwn(a, 'revisionFeedback'),
       'Edit the pending revision on its task.',
     )
@@ -1731,7 +1738,7 @@ export class Coordinator {
       checkRepairReplay(a, p.calls[op])
       checkProfileReplay(a, p.calls[op])
       checkMessageReplay(a, p.calls[op])
-      if (isReviewedMove(a))
+      if (isReviewedMove(a) || a.moveNote !== undefined)
         check(
           p.calls[op].actionRequest,
           'This request key cannot confirm the reviewed destination. Review the current assignment.',

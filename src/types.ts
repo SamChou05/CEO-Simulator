@@ -59,7 +59,15 @@ export type Revision = {
 }
 export type GitHubRef = { repo: string; kind: 'issue' | 'pr'; number: number }
 export type DecisionRef = { id: string; revision: number }
+export type MoveNote = {
+  attempt: string
+  worker: string
+  completed?: string
+  remaining?: string
+  caution?: string
+}
 export type Attempt = {
+  moveNote?: MoveNote
   accountId?: string
   recoveredAt?: number
   recoveredItem?: string
@@ -116,6 +124,7 @@ export type Delegation =
   | { mode: 'project' | 'existing' | 'off'; limit?: number }
   | { mode: 'shortlist'; recipients: string[]; limit?: number }
 export type Task = {
+  moveNote?: MoveNote
   continuation?: string
   delegation?: Delegation
   delegatedByLead?: boolean
