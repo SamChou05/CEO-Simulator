@@ -255,6 +255,6 @@ export function turnEntries(p, w, t, deferred, instructions, version) {
     contextEntries(instructions, 'application', 'relay', version),
     deferredEntries(p, deferred, version),
     evidenceEntries(turnEvidence(p, t, deferred), version),
-    resultEntries(p, t?.deps, version),
+    resultEntries(p, t?.deps, version, t?.moveNote?.omitResults),
   )
 }

@@ -15,6 +15,7 @@ import { usePanel } from './context'
 import { submit, Head, Block } from './Panel'
 import { date } from './format'
 import { TaskRow, resumeTarget } from './TaskRows'
+import { ResumeSharing } from './ContinuationNote'
 import { dismissalNotice, recordedOutcome } from '../work/decisionRecord'
 import { DecisionImpact } from './DecisionImpact'
 import { EffortIssue } from './EffortIssue'
@@ -387,6 +388,7 @@ function IssueBody({ i, scope }: { i: Issue; scope: string }) {
                 {dismissal}
               </p>
             )}
+            {!overlap && t && <ResumeSharing task={t} />}
             {i.stop && !checkingOrActive && (
               <p className="rd-muted" style={{ flexBasis: '100%' }}>
                 Dismiss and Resume can both start queued work for {name(p, i.worker)}.

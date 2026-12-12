@@ -1,5 +1,6 @@
 import { assignmentVersion } from './assignment-version.mjs'
 import { reserveDeferred } from './deferred-messages.mjs'
+import { requestDigest } from './request-digest.mjs'
 import { runCharge, workerKey } from './usage/budget.mjs'
 import { usageStarted } from './usage/index.mjs'
 
@@ -40,8 +41,13 @@ export function saveDispatch(c, p, w, submission) {
         attempt.moveNote = task.moveNote
         delete task.moveNote
       }
-      if (task && w.codex && !attempt.planning && !attempt.deferred)
+      if (task && w.codex && !attempt.planning && !attempt.deferred) {
         attempt.recovery = { thread: w.codex, task: task.id, version: assignmentVersion(task) }
+        // The user prompt names only the count. Bind the exact selection
+        // locally so a different subset of the same size can't reconcile.
+        if (attempt.moveNote?.omitResults)
+          attempt.recovery.omissions = requestDigest(attempt.moveNote.omitResults)
+      }
     }
     c.persist(p)
   } catch (cause) {

@@ -41,7 +41,8 @@ import { TaskForm } from './TaskForm'
 import { CommitFiles, type CommitChoice } from './MoveCheckout'
 import { moveRequest } from './moveRequest'
 import { currentDestination, type Destination, moveDestination, MoveReview } from './MoveReview'
-import { PendingContinuationNote, ReassignAction } from './ContinuationNote'
+import { PendingContinuationNote, ReassignAction, ResumeSharing } from './ContinuationNote'
+import { reportPicker, type ReportSelection } from './MoveReports'
 import { active, done, Status, TaskRow, Delegation, resumeTarget } from './TaskRows'
 
 export function TaskPanel() {
@@ -58,6 +59,7 @@ export function TaskPanel() {
     refreshId?: string
     commitCleared?: boolean
     commit?: CommitChoice
+    reports?: ReportSelection
   }>()
   const [visibleCommits, setVisibleCommits] = useState<string[]>([])
   const choice = review?.commit
@@ -225,6 +227,11 @@ export function TaskPanel() {
   const moving = review?.intent === 'move' && !changed && !boundRecipient
   const sourceAttempt = moving && t.assignmentVersion && owner ? moveSourceAttempt(p, t) : undefined
   const noteAttempt = pin?.missionVersion && pin.id !== t.worker ? sourceAttempt : undefined
+  const results = moving
+    ? reportPicker(p, t, noteAttempt, assigned, review.reports, actionsBlocked, (reports) =>
+        setReview((current) => current && { ...current, reports }),
+      )
+    : undefined
   const cancel = review?.intent === 'cancel' && !changed
 
   const editable = !checking && !active(t) && !done(t)
@@ -527,6 +534,7 @@ export function TaskPanel() {
                         intent: 'move',
                         target: reviewed,
                         destination: moveDestination(next),
+                        reports: review.reports,
                         commit: choice,
                         commitCleared: review.commitCleared,
                       })
@@ -550,6 +558,7 @@ export function TaskPanel() {
                     task={t}
                     from={owner}
                     to={assigned}
+                    results={results}
                     history={history}
                     picker={{
                       choice,
@@ -604,6 +613,7 @@ export function TaskPanel() {
                   task={t}
                   to={assigned}
                   attempt={noteAttempt}
+                  results={results}
                   disabled={actionsBlocked || staleCommit || !assigned || !pin || t.worker === assigned.id}
                   submit={(moveNote, outcomes) => {
                     if (review.commitCleared || staleCommit || !pin || !assigned || assigned.id === t.worker)
@@ -643,6 +653,7 @@ export function TaskPanel() {
               </div>
             ) : (
               <div className="rd-inline rd-wrap">
+                {!moving && <ResumeSharing task={t} />}
                 {!boundRecipient && destinations.some((w) => w.id !== t.worker) && (
                   <button
                     className="rd-btn rd-mini"
@@ -680,7 +691,7 @@ export function TaskPanel() {
                     Complete demo task
                   </button>
                 )}
-                {['failed', 'interrupted'].includes(t.status) && (
+                {!moving && ['failed', 'interrupted'].includes(t.status) && (
                   <button
                     className="rd-primary rd-mini"
                     disabled={actionsBlocked}

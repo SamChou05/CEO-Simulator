@@ -43,18 +43,25 @@ function report(dep, index, budget = Infinity) {
   return excerpt(chars.slice(low).join(''))
 }
 
-/** @param {{status:string,title:string,result?:string}[]} deps */
-export function prerequisiteReports(deps) {
+/**
+ * @param {{id?:string,status:string,title:string,result?:string}[]} deps
+ * @param {string[]} [omitResults]
+ */
+export function prerequisiteReports(deps, omitResults = []) {
+  // Keep the scheduler's source numbers, even across gaps. Omitted reports
+  // spend no bytes and can't force shorter excerpts for the remaining rows.
+  const omitted = new Set(Array.isArray(omitResults) ? omitResults : [])
+  const included = Array.from(deps.entries()).filter(([, dep]) => !omitted.has(dep.id))
   // Preserve all tails if possible. On overflow share the encoded budget
   // equally. Count one separator per row and one extra byte for brackets.
   let reports = []
   let bytes = 1
-  for (const [index, dep] of deps.entries()) {
+  for (const [index, dep] of included) {
     const row = report(dep, index)
     bytes += bytesOf(row) + 1
     if (bytes > limit) {
-      const budget = Math.floor((limit - 1) / deps.length) - 1
-      reports = deps.map((dep, i) => report(dep, i, budget))
+      const budget = Math.floor((limit - 1) / included.length) - 1
+      reports = included.map(([index, dep]) => report(dep, index, budget))
       break
     }
     reports.push(row)

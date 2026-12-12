@@ -28,7 +28,7 @@ async function fixture(t) {
       import './src/themes.css'
       import {Details} from './src/Details'
       const root=createRoot(document.querySelector('.modal'))
-      window.show=p=>flushSync(()=>root.render(<Details panel={{kind:'brief'}} p={p}
+      window.show=(p,id)=>flushSync(()=>root.render(<Details panel={{kind:'brief',id}} p={p}
         open={panel=>window.opened=panel} close={()=>{}} act={window.save} />))
     `,
     },
@@ -65,7 +65,7 @@ async function fixture(t) {
   const code = (ext) => outputFiles.find((file) => file.path.endsWith(ext)).text
   await page.addStyleTag({ content: code('.css') })
   await page.addScriptTag({ content: code('.js') })
-  const show = (next = p) => page.evaluate((p) => window.show(p), next)
+  const show = (next = p, noteId) => page.evaluate(([p, id]) => window.show(p, id), [next, noteId])
   await show()
   const button = (name) => page.getByRole('button', { name, exact: true })
   const propose = button('Propose guidance')
@@ -295,4 +295,97 @@ test('the finding editor warns before clearing a suggestion and blocks a stale e
   assert.equal(writes[0].expectedSuggestion, 'Initial suggestion')
   assert.equal(finding.suggestedGuidance, undefined)
   assert.equal(finding.revision, 3)
+})
+
+test('jump cycles through unique pending rules by source and preserves the active review', async (t) => {
+  const ui = await fixture(t)
+  if (!ui) return
+  const { show, page, p, button, editor, writes } = ui
+  const first = { id: 'one', at: 2, text: 'Lookup failed', suggestedGuidance: 'Confirm retries' }
+  const second = { ...first, id: 'two', text: 'Call timed out' }
+  const duplicate = { ...first, id: 'duplicate' }
+  const others = Array.from({ length: 16 }, (_, i) => ({
+    id: 'ordinary-' + i,
+    at: 3,
+    text: 'Unrelated finding ' + i,
+  }))
+  p.notes = [
+    duplicate,
+    first,
+    ...others,
+    second,
+    { ...duplicate },
+    { ...first, id: 'withdrawn', withdrawn: true },
+    { ...first, id: 'blank', suggestedGuidance: '  ' },
+    { ...first, id: 'rule', decision: true },
+  ]
+  await show()
+  const jump = (count) => button('Next rule (' + count + ') · Pending suggestions')
+  const focused = async (source) => {
+    const review = page.locator('button:focus')
+    assert.equal(await review.innerText(), 'Review suggestion')
+    assert.equal(
+      await review.evaluate((el) => document.getElementById(el.getAttribute('aria-describedby')).textContent),
+      source.text,
+    )
+    assert.equal(await review.evaluate((el) => el.closest('.rd-box').querySelector('details').open), true)
+    const bounds = await review.boundingBox()
+    assert.ok(bounds.y > 0 && bounds.y + bounds.height < page.viewportSize().height)
+  }
+  assert.equal(await button('Review suggestion').count(), 2)
+  assert.ok(await page.locator('.rd-head').evaluate((el) => el.scrollWidth <= el.clientWidth))
+  await jump(2).press('Enter')
+  await focused(first)
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Space')
+  await focused(second)
+  await page.keyboard.press('Enter')
+  assert.equal(await editor.inputValue(), second.suggestedGuidance)
+  assert.ok(await jump(2).isDisabled())
+  await button('Cancel').click()
+  await focused(second)
+  await jump(2).click()
+  await focused(first)
+
+  await page.keyboard.press('Enter')
+  await editor.fill('Keep this correction')
+  await show({ ...p, notes: p.notes.filter((n) => n !== first) })
+  assert.equal(await editor.inputValue(), 'Keep this correction')
+  assert.ok(await jump(1).isDisabled())
+  assert.ok(await button('Review guidance').isDisabled())
+  await button('Cancel').click()
+  assert.ok(await jump(1).evaluate((el) => el === document.activeElement))
+  await page.keyboard.press('Enter')
+  await focused(second)
+  await page.keyboard.press('Enter')
+  // A different tab resolves the current rule while its review is open.
+  await show({ ...p, notes: [first, ...others, { ...second, suggestedGuidance: undefined }] })
+  await button('Cancel').click()
+  assert.ok(await jump(1).evaluate((el) => el === document.activeElement))
+  await page.keyboard.press('Enter')
+  await focused(first)
+  await show({ ...p, notes: others })
+  assert.equal(await page.getByRole('button', { name: /Next rule/ }).count(), 0)
+  assert.deepEqual(writes, [])
+})
+
+test('a linked finding stays selected until a deliberate jump and editing disables jumps', async (t) => {
+  const ui = await fixture(t)
+  if (!ui) return
+  const { page, p, finding, show, button, writes } = ui
+  const other = { ...finding, id: 'second', text: 'Check two', suggestedGuidance: 'Rule two' }
+  finding.suggestedGuidance = 'Rule one'
+  p.notes = [finding, other]
+  await show(p, finding.id)
+  const row = page.locator('.rd-suggest').filter({ hasText: finding.text })
+  assert.equal(await row.count(), 1)
+  assert.equal(await page.locator('details[open]').count(), 0)
+  const jump = button('Next rule (2) · Pending suggestions')
+  await row.getByTitle('Edit note').click()
+  assert.ok(await jump.isDisabled())
+  await button('Cancel').click()
+  await jump.press('Enter')
+  await page.keyboard.press('Enter')
+  assert.equal(await ui.editor.inputValue(), other.suggestedGuidance)
+  assert.deepEqual(writes, [])
 })

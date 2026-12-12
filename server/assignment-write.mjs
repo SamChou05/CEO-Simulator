@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 import { newTask } from './assignments.mjs'
+import { retainMoveSelections } from './move-note.mjs'
 import { projectDefaults } from './project-defaults.mjs'
 import { writeQueue } from './queue-write.mjs'
 import { actionReceipt, requestDigest } from './request-digest.mjs'
@@ -31,6 +32,7 @@ function apply(c, p, a, t, fields) {
     if (issue.task === t.id && issue.kind === 'dependency' && !issue.closed)
       issue.closed = 'Dependencies changed'
   Object.assign(t, fields)
+  retainMoveSelections(t)
 }
 
 // Coordinator uses this guard for saved assignments and in-flight retries.

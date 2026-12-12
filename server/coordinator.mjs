@@ -1780,6 +1780,7 @@ export class Coordinator {
       a.type === 'reassign' || a.type === 'editTask' || !Object.hasOwn(a, 'moveNote'),
       'Only a reviewed reassignment can include a continuation note.',
     )
+    check(!Object.hasOwn(a, 'omitResults'), 'Select prerequisite results in the reassignment note.')
     check(
       a.type === 'editTask' || !Object.hasOwn(a, 'revisionFeedback'),
       'Edit the pending revision on its task.',
