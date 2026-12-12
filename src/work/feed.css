@@ -1,0 +1,25 @@
+.feed .activity-head .feed-privacy + button {
+  margin-left: 0;
+}
+.feed .activity-head p {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--secondary);
+  line-height: 1.5;
+}
+.feed .feed-summary {
+  align-items: center;
+  line-height: 1.4;
+}
+.feed-summary .user-badge {
+  width: 25px;
+}
+.feed .attention-card .inline + .review {
+  margin-top: 6px;
+}
+@media (max-width: 1239px) {
+  .feed .activity-head button {
+    width: 34px;
+    height: 34px;
+  }
+}

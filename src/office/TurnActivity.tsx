@@ -1,0 +1,65 @@
+import { Activity, BookOpen, FilePenLine, MessagesSquare, Search, SquareTerminal, Wrench } from 'lucide-react'
+import type { Project, Worker } from '../types'
+import { reportedTurn } from './observations'
+
+const operations = {
+  command: [SquareTerminal, 'command', 'commands'],
+  file: [FilePenLine, 'file change', 'file changes'],
+  tool: [Wrench, 'tool call', 'tool calls'],
+  search: [Search, 'web search', 'web searches'],
+  message: [MessagesSquare, 'message action', 'message actions'],
+  lookup: [BookOpen, 'context lookup', 'context lookups'],
+} as const
+
+export function turnActivity(p: Project, w: Worker) {
+  const { phase, activity } = reportedTurn(p, w)
+  // The server orders categories by latest start. "since" is the earliest
+  // open item in a category, so sorting by it would show the wrong icon.
+  const groups = Array.isArray(activity)
+    ? activity.flatMap((row) => {
+        if (!row || typeof row.kind !== 'string' || !Object.hasOwn(operations, row.kind)) return []
+        const { kind, count, since } = row
+        if (
+          !Number.isSafeInteger(count) ||
+          count < 1 ||
+          !Number.isSafeInteger(since) ||
+          since <= 0 ||
+          !Number.isFinite(new Date(since).valueOf())
+        )
+          return []
+        const [Icon, one, many] = operations[kind]
+        return [{ kind, Icon, count, since, label: count + ' ' + (count === 1 ? one : many) }]
+      })
+    : []
+  const summary = groups.length ? 'Open now · ' + groups.map((g) => g.label).join(', ') : undefined
+  const total = groups.reduce((sum, g) => sum + g.count, 0)
+  return { phase, groups, summary, total }
+}
+
+export function DeskSignal({
+  signal,
+  worker,
+  inspect,
+}: {
+  signal: ReturnType<typeof turnActivity>
+  worker: Worker
+  inspect: (trigger: HTMLButtonElement, w: Worker) => void
+}) {
+  const { phase, groups, summary, total } = signal
+  const Icon = groups[0]?.Icon ?? Activity
+  const description = [phase, summary].filter(Boolean).join(' · ')
+  return (
+    <button
+      className="desk-pulse"
+      data-operation={groups[0]?.kind}
+      aria-label={'Activity for ' + worker.name}
+      aria-description={description}
+      aria-haspopup="dialog"
+      title={worker.name + ' · ' + description + ' · View activity'}
+      onClick={(e) => inspect(e.currentTarget, worker)}
+    >
+      <Icon size={15} aria-hidden="true" />
+      {total > 1 && <span aria-hidden="true">{total > 9 ? '9+' : total}</span>}
+    </button>
+  )
+}

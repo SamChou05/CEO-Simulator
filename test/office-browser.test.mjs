@@ -1764,3 +1764,167 @@ test('Desk activity handles reservations, receipt evidence, demo and project swi
   assert.deepEqual(await page.evaluate(() => window.actions), [])
   assert.deepEqual(errors, [])
 })
+
+test('Office shows only reported operations, ordered by latest open group with its oldest start', async (t) => {
+  const app = await fixture(t, { offline: true, hasTouch: true, reducedMotion: 'reduce' })
+  if (!app) return
+  const { page, render, errors } = app
+  const { observeItem, liveActivity } = await import('../server/live-items.mjs')
+  const agent = page.getByRole('button', { name: 'Open Atlas · Engineer' })
+  const badge = page.getByRole('button', { name: 'Activity for Atlas' })
+  const modal = page.getByRole('dialog', { name: 'Agent activity' })
+  const groups = modal.getByRole('list', { name: 'Open operations' })
+  const phase = modal.getByRole('status').locator('strong')
+  const at = Date.UTC(2026, 0, 10)
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: width === 320 ? 568 : 844 })
+    const p = project('Team' + width, 15)
+    const worker = p.workers[0]
+    const r = (worker.run = { turn: 'turn', task: 't0' })
+    p.events = Array.from({ length: 5 }, (_, i) => ({
+      id: 'event' + i,
+      worker: worker.id,
+      kind: 'command',
+      text: 'Running command',
+      at: at - i,
+      detail: 'private command',
+    }))
+    const items = [
+      'commandExecution',
+      'webSearch',
+      'fileChange',
+      'relay_team',
+      'relay_ack',
+      'mcpToolCall',
+      'commandExecution',
+    ].map((type, i) => ({
+      type: type.startsWith('relay') ? 'dynamicToolCall' : type,
+      tool: type,
+      id: 'private-' + i,
+      command: 'private argument',
+    }))
+    const event = (i, done = false) => {
+      observeItem(r, r.turn, items[i], done, at + i * 1000)
+      r.activity = liveActivity(r)
+    }
+    items.forEach((_, i) => event(i))
+    await render(p)
+    assert.equal(await badge.getAttribute('data-operation'), 'command')
+    assert.equal(await badge.innerText(), '7')
+    assert.match(await agent.getAttribute('aria-description'), /Open now · 2 commands, 1 tool call/)
+    assert.doesNotMatch(await badge.getAttribute('title'), /private|relay_team|mcpToolCall/)
+    assert.ok(await badge.evaluate((el) => el.getAnimations({ subtree: true }).length === 0))
+    if (width === 1440) await agent.press('a')
+    else await badge.tap()
+    assert.equal(await phase.innerText(), 'Assignment turn active')
+    assert.match(await modal.getByRole('heading', { name: /Open now/ }).innerText(), /Open now · 7/)
+    const labels = await groups.locator('li > span').allTextContents()
+    assert.deepEqual(labels, [
+      '2 commands',
+      '1 tool call',
+      '1 message action',
+      '1 context lookup',
+      '1 file change',
+      '1 web search',
+    ])
+    assert.equal(await groups.locator('time').first().getAttribute('datetime'), new Date(at).toISOString())
+    assert.doesNotMatch(await modal.innerHTML(), /private|relay_team|mcpToolCall/)
+    assert.ok(
+      await modal.evaluate((el) => el.scrollWidth === el.clientWidth && el.scrollHeight <= el.clientHeight),
+    )
+    if (width === 320) {
+      const region = modal.getByRole('region', { name: 'Activity details' })
+      await region.press('End')
+      await page.waitForFunction(() => document.querySelector('.desk-activity-scroll').scrollTop > 0)
+      assert.ok(
+        await modal.getByRole('button', { name: 'Open thread activity' }).evaluate((el) => {
+          const b = el.getBoundingClientRect()
+          return (
+            b.bottom <= innerHeight &&
+            el.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2))
+          )
+        }),
+      )
+    }
+    event(6, true)
+    event(6)
+    await render(p)
+    assert.match(await groups.getByRole('listitem').first().innerText(), /1 tool call/)
+    await page.keyboard.press('Escape')
+    assert.equal(await badge.getAttribute('data-operation'), 'tool')
+    assert.equal(await badge.innerText(), '6')
+    for (let i = 0; i < 6; i++) event(i, true)
+    await render(p)
+    assert.equal(await badge.getAttribute('data-operation'), null)
+    assert.doesNotMatch(await agent.getAttribute('aria-description'), /Open now/)
+    assert.deepEqual(await page.evaluate(() => window.actions), [])
+  }
+  assert.deepEqual(errors, [])
+})
+
+test('Reported activity yields to current input, approval, held tasks and ending turns', async (t) => {
+  const app = await fixture(t, { offline: true })
+  if (!app) return
+  const { page, render, errors } = app
+  const p = project('Guards', 12)
+  const agent = page.getByRole('button', { name: 'Open Atlas · Engineer' })
+  const dialog = page.getByRole('dialog', { name: 'Agent activity' })
+  const live = dialog.getByRole('list', { name: 'Open operations' })
+  const w = p.workers[0]
+  const activity = [{ kind: 'file', count: 1, since: 1234, detail: 'sensitive' }]
+  w.run = { turn: 'run', task: 't0', activity }
+  const issue = {
+    id: 'hold',
+    kind: 'permission',
+    worker: w.id,
+    turn: 'run',
+    task: 't0',
+    title: 'Allow updates?',
+  }
+  p.issues = [issue]
+  const checkHeld = async (label) => {
+    await render(p)
+    assert.equal(await dialog.getByRole('status').innerText(), label)
+    assert.equal(await live.count(), 0)
+  }
+  await render(p)
+  assert.equal(await page.getByRole('button', { name: 'Activity for Atlas' }).count(), 0)
+  await agent.press('a')
+  await checkHeld('Awaiting permission')
+  issue.kind = 'input'
+  await checkHeld('Awaiting input')
+  issue.kind = 'question'
+  await checkHeld('Awaiting decision')
+  issue.task = 'unrelated'
+  await render(p)
+  assert.equal(await live.count(), 1)
+  p.tasks[0].status = 'waiting'
+  await checkHeld('Assignment waiting')
+  p.tasks[0].status = 'blocked'
+  await checkHeld('Assignment blocked')
+  p.tasks[0].status = 'working'
+  for (const [flags, label] of [
+    [{ stop: 'cancel' }, 'Stop requested'],
+    [{ stopIssue: 'uncertain' }, 'Stop unconfirmed'],
+    [{ checkingStop: true }, 'Checking stop request'],
+    [{ finishing: true }, 'Recording results'],
+    [{ checking: true }, 'Checking prerequisites'],
+    [{ turn: undefined }, 'Preparing turn'],
+  ]) {
+    w.run = { turn: 'run', task: 't0', activity, ...flags }
+    await checkHeld(label)
+  }
+  w.run = {
+    turn: 'run',
+    activity: [
+      { kind: 'sensitive', count: 1, since: 1234 },
+      { kind: 'file', count: 0, since: 1234 },
+      { kind: 'command', count: 1, since: 1e19 },
+    ],
+  }
+  await checkHeld('Turn active')
+  assert.doesNotMatch(await dialog.innerHTML(), /sensitive/)
+  delete w.run
+  await checkHeld('No active turn reported')
+  assert.deepEqual(errors, [])
+})

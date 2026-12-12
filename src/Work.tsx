@@ -30,6 +30,8 @@ import {
   MessagesSquare,
   Bell,
   BellRing,
+  Eye,
+  EyeOff,
 } from 'lucide-react'
 import { Avatar } from './Avatar'
 import { Pill } from './Office'
@@ -37,13 +39,15 @@ import { deliveryLabel, deliveryState } from './messageDelivery'
 import './message-exchange.css'
 import './work/task-reviews.css'
 import { useUnreadReplies } from './office/unread'
-import { EventRow, Face } from './EventRow'
+import { EventRow, Face, FeedTime } from './EventRow'
+import { useLocalText } from './localDrafts'
+import './work/feed.css'
 import { PanelBoundary } from './PanelBoundary'
 import { proposalSearch } from './proposalSearch'
 import { decisionRecord } from './work/decisionRecord'
 import { matchWorkerGoal, WorkerGoalMatch } from './WorkerGoalMatch'
 import { blocksWorker, currentTask, label, elapsed, status, statuses, priorityIssue } from './model'
-import type { Action, Panel, Project, Log, Worker, WorkspaceCapacity } from './types'
+import type { Action, Issue, Panel, Project, Log, Worker, WorkspaceCapacity } from './types'
 import './office/thread-list.css'
 const Overview = lazy(() => import('./overview/Overview').then((module) => ({ default: module.Overview })))
 
@@ -89,16 +93,40 @@ function inboxRows(projects: Project[], resolved: boolean) {
     .sort((a, b) => b.issue.at - a.issue.at)
 }
 
-function Attention({ decision, go }: { decision: ReturnType<typeof rankedDecisions>[number]; go: Go }) {
+function attentionSummary(issue: Issue) {
+  if (isPermission(issue)) return 'Permission request'
+  if (issue.kind === 'review') return 'Review requested'
+  if (issue.kind === 'question') return 'Question'
+  return 'Decision needed'
+}
+
+function Attention({
+  decision,
+  go,
+  hideDetails,
+}: {
+  decision: ReturnType<typeof rankedDecisions>[number]
+  go: Go
+  hideDetails: boolean
+}) {
   const { project: p, issue: i, impact } = decision
   return (
     <button className="attention-card" onClick={() => go({ kind: 'issue', id: i.id }, p)}>
       <div className="inline">
-        <Face p={p} id={i.worker} size={25} />
-        <strong>{label(p, i.worker)}</strong>
-        <time>{elapsed(i.at)}</time>
+        {hideDetails ? (
+          <>
+            <strong>{attentionSummary(i)}</strong>
+            <FeedTime at={i.at} />
+          </>
+        ) : (
+          <>
+            <Face p={p} id={i.worker} size={25} />
+            <strong>{label(p, i.worker)}</strong>
+            <time>{elapsed(i.at)}</time>
+          </>
+        )}
       </div>
-      <p>{i.title}</p>
+      {!hideDetails && <p>{i.title}</p>}
       {!!impact.length && <small>{downstreamLabel(impact.length)}</small>}
       <span className="review">
         {isPermission(i) ? 'Review permission' : 'Review'} <ArrowRight size={14} />
@@ -160,7 +188,19 @@ function InboxAttention({
     </button>
   )
 }
+// Another tab can mask a visible sidebar, but cannot reveal it during
+// screen sharing. Keep this tab's choice even if the sidebar is remounted.
+let maskedHere = false
 export function Feed({ p, go, nav }: { p: Project; go: Go; nav: Nav }) {
+  const privacy = useLocalText('relay:feed:hidden')
+  const [localMask, setLocalMask] = useState(maskedHere)
+  const hidden = localMask || privacy.text === 'on'
+  const externalMask = hidden && !localMask
+  useLayoutEffect(() => {
+    maskedHere = hidden
+    if (externalMask) setLocalMask(true)
+  }, [hidden, externalMask])
+  const toggle = hidden ? 'Show activity sidebar details' : 'Hide activity sidebar details'
   const alerts = rankedDecisions([p])
   const [first] = alerts
   return (
@@ -176,13 +216,29 @@ export function Feed({ p, go, nav }: { p: Project; go: Go; nav: Nav }) {
               </button>
             )}
           </h3>
-          <Attention decision={first} go={go} />
+          <Attention decision={first} go={go} hideDetails={hidden} />
         </section>
       )}
       <div className="activity-head">
         <h3>
           <Activity size={18} />
           Activity
+          {/* A held Space on Hide must not activate Show after a remote change. */}
+          <button
+            key={externalMask ? 'external' : 'local'}
+            className="icon-btn feed-privacy"
+            title={toggle}
+            aria-label={toggle}
+            onKeyDown={(event) => {
+              if (event.repeat && event.key === 'Enter') event.preventDefault()
+            }}
+            onClick={() => {
+              setLocalMask(!hidden)
+              privacy.setText(hidden ? '' : 'on')
+            }}
+          >
+            {hidden ? <EyeOff size={16} /> : <Eye size={16} />}
+          </button>
           <button
             className="icon-btn"
             aria-label="Expand activity"
@@ -192,10 +248,19 @@ export function Feed({ p, go, nav }: { p: Project; go: Go; nav: Nav }) {
             <ArrowUpRight size={17} />
           </button>
         </h3>
+        {(hidden || privacy.temporary) && (
+          <p role="status">
+            {hidden &&
+              (privacy.text === 'on'
+                ? 'Only sidebar previews are hidden. Open an item to see its details.'
+                : 'This tab hides sidebar details until reload. Other views show them.')}
+            {privacy.temporary && ' This setting could not be saved. It applies only until reload.'}
+          </p>
+        )}
       </div>
-      <div className="events">
+      <div className="events" key={hidden ? 'summary' : 'events'}>
         {p.events.slice(0, 24).map((e) => (
-          <EventRow key={e.id} e={e} p={p} go={go} />
+          <EventRow key={e.id} e={e} p={p} go={go} hideDetails={hidden} />
         ))}
         {!p.events.length && <div className="blank">New activity will appear here.</div>}
       </div>

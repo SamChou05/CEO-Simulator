@@ -3,10 +3,14 @@ import { isPermission } from '../attention/signals.mjs'
 
 // A start event can outlive the tool or even its turn. Only report turn state
 // from the current snapshot, independently of the thread's recorded events.
-export function turnPhase(p: Project, w: Worker) {
-  if (p.demo) return 'Simulated agent'
-  const r = w.run
-  if (!r) return 'No active turn reported'
+export function reportedTurn(p: Project, w: Worker) {
+  if (p.demo) return { phase: 'Simulated agent' }
+  if (!w.run) return { phase: 'No active turn reported' }
+  const hold = turnHold(p, w, w.run)
+  return hold ? { phase: hold } : { phase: activePhase(w.run), activity: w.run.activity }
+}
+
+function turnHold(p: Project, w: Worker, r: NonNullable<Worker['run']>) {
   if (r.finishing) return 'Recording results'
   if (r.checkingStop) return 'Checking stop request'
   if (r.stopIssue) return 'Stop unconfirmed'
@@ -18,6 +22,13 @@ export function turnPhase(p: Project, w: Worker) {
   )
   if (issues.some(isPermission)) return 'Awaiting permission'
   if (issues.some((i) => i.kind === 'input')) return 'Awaiting input'
+  if (issues.some((i) => i.kind === 'question')) return 'Awaiting decision'
+  const task = r.task && p.tasks.find((t) => t.id === r.task && t.worker === w.id)
+  if (task && task.status === 'blocked') return 'Assignment blocked'
+  if (task && task.status === 'waiting') return 'Assignment waiting'
+}
+
+function activePhase(r: NonNullable<Worker['run']>) {
   if (r.planning) return 'Planning turn active'
   if (r.task) return 'Assignment turn active'
   if (r.delivery) return 'Message turn active'
@@ -25,7 +36,7 @@ export function turnPhase(p: Project, w: Worker) {
 }
 
 // Never forward log text, detail, references or paths to the Office preview.
-function observation(p: Project, e: Log) {
+export function observation(p: Project, e: Log) {
   switch (e.kind) {
     case 'command':
       switch (e.text) {

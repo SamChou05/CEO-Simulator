@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { Activity, ArrowRight, FilePenLine, MessageSquare, SquareTerminal, X } from 'lucide-react'
 import type { Panel, Project, Worker } from '../types'
-import { recentEvents, turnPhase } from './observations'
+import { recentEvents } from './observations'
+import { turnActivity } from './TurnActivity'
 import './desk-activity.css'
 
 const stamp = new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'medium' })
@@ -21,6 +22,7 @@ export function DeskActivity({ project, workers, initial, relation, close, open 
   const worker = workers.find((w) => w.id === id)
   const events = worker ? recentEvents(project, id) : []
   const mission = worker && relation(worker)
+  const turn = worker && turnActivity(project, worker)
   useLayoutEffect(() => {
     const el = dialog.current!
     el.showModal()
@@ -66,39 +68,64 @@ export function DeskActivity({ project, workers, initial, relation, close, open 
             </option>
           ))}
         </select>
-        {worker ? (
+        {worker && turn ? (
           <>
             <div className="desk-activity-phase" role="status">
-              <strong>{turnPhase(project, worker)}</strong>
+              <strong>{turn.phase}</strong>
+              {turn.summary && <span className="desk-live-summary"> · {turn.summary}</span>}
               {mission && <small>{mission}</small>}
             </div>
-            <h3>{project.demo ? 'Simulated' : 'Recent'} thread events</h3>
-            {events.length ? (
-              <>
-                <ol>
-                  {events.map(({ kind, label, at }, i) => {
-                    const Icon =
-                      kind === 'command'
-                        ? SquareTerminal
-                        : kind === 'file'
-                          ? FilePenLine
-                          : kind === 'message' || kind === 'reply'
-                            ? MessageSquare
-                            : Activity
-                    return (
-                      <li key={i}>
+            <div
+              key={worker.id}
+              className="desk-activity-scroll"
+              role="region"
+              aria-label="Activity details"
+              tabIndex={turn.groups.length ? 0 : undefined}
+            >
+              {turn.groups.length > 0 && (
+                <>
+                  <h3 className="desk-live-heading">
+                    Open now · {turn.total} <small>Oldest start</small>
+                  </h3>
+                  <ul aria-label="Open operations">
+                    {turn.groups.map(({ kind, Icon, label, since }) => (
+                      <li key={kind}>
                         <Icon size={15} aria-hidden="true" />
-                        {label}
-                        <time dateTime={new Date(at).toISOString()}>{stamp.format(at)}</time>
+                        <span>{label}</span>
+                        <time dateTime={new Date(since).toISOString()}>{stamp.format(since)}</time>
                       </li>
-                    )
-                  })}
-                </ol>
-                <p>Events may be from earlier turns.</p>
-              </>
-            ) : (
-              <p>No recent thread events to preview.</p>
-            )}
+                    ))}
+                  </ul>
+                </>
+              )}
+              <h3>{project.demo ? 'Simulated' : 'Recent'} thread events</h3>
+              {events.length ? (
+                <>
+                  <ol>
+                    {events.map(({ kind, label, at }, i) => {
+                      const Icon =
+                        kind === 'command'
+                          ? SquareTerminal
+                          : kind === 'file'
+                            ? FilePenLine
+                            : kind === 'message' || kind === 'reply'
+                              ? MessageSquare
+                              : Activity
+                      return (
+                        <li key={i}>
+                          <Icon size={15} aria-hidden="true" />
+                          {label}
+                          <time dateTime={new Date(at).toISOString()}>{stamp.format(at)}</time>
+                        </li>
+                      )
+                    })}
+                  </ol>
+                  <p>Events may be from earlier turns.</p>
+                </>
+              ) : (
+                <p>No recent thread events to preview.</p>
+              )}
+            </div>
             <button
               className="desk-activity-open"
               onClick={() => {

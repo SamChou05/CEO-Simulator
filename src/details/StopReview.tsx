@@ -2,21 +2,11 @@ import { unsentQuestion } from '../../server/message-source.mjs'
 import { useState } from 'react'
 import { ChevronRight, RotateCcw } from 'lucide-react'
 import type { Issue, Message, Project } from '../types'
-import { by, label } from '../model'
+import { label } from '../model'
+import { liveStop } from '../attention/decisions.mjs'
 import { usePanel } from './context'
 
-export function liveStop(p: Project, issue: Issue) {
-  if (issue.kind !== 'stop' || issue.closed || !issue.turn) return
-  const run = by(p, issue.worker)?.run
-  if (
-    run?.turn === issue.turn &&
-    run.task === issue.task &&
-    run.stopIssue === issue.id &&
-    run.stop &&
-    !run.finishing
-  )
-    return run
-}
+export { liveStop }
 
 // Before recovery creates an explicit hold list, the live stop itself
 // holds this worker's unsent questions for this assignment.

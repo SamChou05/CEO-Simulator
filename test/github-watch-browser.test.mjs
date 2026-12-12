@@ -66,6 +66,7 @@ async function fixture(t, browser) {
       contents: `
         import {StrictMode} from 'react'
         import {createRoot} from 'react-dom/client'
+        import {flushSync} from 'react-dom'
         import './src/style.css'
         import './src/workspace.css'
         import './src/themes.css'
@@ -73,11 +74,11 @@ async function fixture(t, browser) {
         const root = createRoot(document.querySelector('.modal'))
         window.drafts = []
         window.opened = []
-        window.show = (p, navigate, github) => root.render(<StrictMode>
+        window.show = (p, navigate, github) => flushSync(() => root.render(<StrictMode>
           <GitHub p={p} panel={{kind:'github',worker:'one',github}} act={(type,data)=>window.read({type,...data})}
             onOpenTask={navigate ? id=>window.opened.push(id) : undefined}
             open={draft=>window.drafts.push(draft)} close={()=>root.render(null)}/>
-        </StrictMode>)
+        </StrictMode>))
       `,
     },
     bundle: true,
@@ -225,6 +226,43 @@ test('local GitHub tracking in an offline browser', async (t) => {
       await page.waitForFunction(() => window.drafts.length === 1)
     },
   )
+
+  await t.test('older open and unavailable issue runs stay visible ahead of completed runs', async (t) => {
+    const { page, render, press, button, calls } = await fixture(t, browser)
+    await page.setViewportSize({ width: 320, height: 690 })
+    const github = { kind: 'issue', repo, number: issue.number }
+    const missions = [6, 5, 4, 3, 2, 1].map((n) => ({
+      id: 'run-' + n,
+      at: n,
+      goal: 'Check the issue',
+      source: { github, stepId: 'check' },
+      steps: [{ id: 'check', task: 'check-' + n }],
+    }))
+    const tasks = missions
+      .map(({ id, steps }) => ({
+        id: steps[0].task,
+        mission: id,
+        step: 'check',
+        title: 'Check',
+        worker: 'one',
+        at: 1,
+        github: null,
+        status: id === 'run-1' ? 'blocked' : id === 'run-3' ? 'cancelled' : 'completed',
+      }))
+      .filter((task) => task.mission !== 'run-2')
+    await render({ missions, tasks })
+    await press(/Private issue title/)
+    const section = page.getByRole('region', { name: 'Related missions' })
+    await section.waitFor()
+    assert.match(await button(/Run 1 · Check/).innerText(), /1 unfinished/)
+    assert.match(await button(/Run 2 · Check/).innerText(), /1 unavailable/)
+    assert.ok(await section.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+    await button('Next missions').press('Enter')
+    assert.match(await button(/Run 3 · Check/).innerText(), /1 cancelled/)
+    await button(/Run 3 · Check/).press('Enter')
+    assert.deepEqual(await page.evaluate(() => window.drafts), [{ kind: 'missions', id: 'run-3' }])
+    assert.deepEqual(calls, ['githubList', 'githubDetail'])
+  })
 
   await t.test('returning to the list restores focus before the next search edit', async (t) => {
     const { page, button, press } = await fixture(t, browser)

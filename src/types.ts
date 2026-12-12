@@ -27,6 +27,11 @@ export type Worker = {
   managedDelegation?: boolean
   chat: { completedReply?: boolean; role: string; text: string; id: string; at: number }[]
   run?: {
+    activity?: {
+      kind: 'command' | 'file' | 'tool' | 'search' | 'message' | 'lookup'
+      count: number
+      since: number
+    }[]
     key?: string
     planning?: boolean
     delivery?: string

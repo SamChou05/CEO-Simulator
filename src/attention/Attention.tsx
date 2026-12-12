@@ -16,7 +16,7 @@ import type { DetailProps, Project } from '../types'
 import { catchUp, type Change } from './catchup.mjs'
 import { allUpdates, filterUpdates, reportDirectory } from './catchupFilter'
 import { categories, ReportFilters } from './ReportFilters'
-import { decisionGroups, type DecisionGroup } from './decisions.mjs'
+import { decisionGroups, nextDecision, type DecisionGroup } from './decisions.mjs'
 import { Age, permission, projectLabel, Review, stamp, type Jump } from './Review'
 import { ProjectSnooze, useProjectSnoozes, type ProjectSnoozes } from './ProjectSnooze'
 import { SharedAnswer, type ActFor } from './SharedAnswer'
@@ -377,7 +377,7 @@ function Inbox({ p, projects, visitKey, focus, panel, close, jump, actFor }: Inb
           <button
             className="ac-line ac-permission"
             onClick={() => {
-              const first = permissions[0]
+              const first = nextDecision(permissions)
               jump(first.project, { kind: 'issue', id: first.issues[0].id })
             }}
           >

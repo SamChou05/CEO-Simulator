@@ -39,7 +39,7 @@ import { Routes, colors, icons } from './office/Routes'
 import { TraceBar, tracedConnections, type Trace } from './office/ConnectionTrace'
 import { ConnectionPicker } from './office/ConnectionPicker'
 import { DeskActivity } from './office/DeskActivity'
-import { turnPhase } from './office/observations'
+import { DeskSignal, turnActivity } from './office/TurnActivity'
 import { DeskFinder } from './office/DeskFinder'
 import { useUnreadReplies } from './office/unread'
 import type { WorkspacePrefs } from './preferences'
@@ -411,6 +411,7 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope, reveal
                 .filter(Boolean)
                 .join(' · ')
             const inspectable = !draft && unique
+            const signal = inspectable && !p.demo && worker.run ? turnActivity(p, worker) : undefined
             const shortcut = inspectable && 'Press A for activity'
             const waiting = waitHint(p, t, gate)
             const reason = waiting?.text
@@ -487,6 +488,7 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope, reveal
                     reason,
                     other && review,
                     queue,
+                    signal?.summary,
                     shortcut,
                   ]
                     .filter(Boolean)
@@ -501,6 +503,7 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope, reveal
                     other?.detail,
                     issue?.title,
                     queue,
+                    signal?.summary,
                     shortcut,
                   ]
                     .filter(Boolean)
@@ -577,16 +580,8 @@ export function Office({ p, act, open, ui, focusMode, toggleFocus, scope, reveal
                     {issues.length > 1 ? issues.length : '!'}
                   </button>
                 )}
-                {inspectable && !p.demo && worker.run && !issue && !waiting && (
-                  <button
-                    className="desk-pulse"
-                    aria-label={'Activity for ' + worker.name}
-                    aria-haspopup="dialog"
-                    title={worker.name + ' · ' + turnPhase(p, worker) + ' · View activity'}
-                    onClick={(e) => inspect(e.currentTarget, worker)}
-                  >
-                    <Activity size={15} aria-hidden="true" />
-                  </button>
+                {signal && !issue && !waiting && (
+                  <DeskSignal signal={signal} worker={worker} inspect={inspect} />
                 )}
                 {waiting && !issue && (
                   <button

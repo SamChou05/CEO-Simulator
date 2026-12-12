@@ -44,6 +44,11 @@ export const tools = [
     ['to', 'kind', 'text'],
   ),
   tool(
+    'relay_receipt',
+    'Check one message you sent without waking a peer. Returns the last confirmed state (sent, received, acted), timestamps, original deferred flag, retryPending for a previously received delivery awaiting redelivery, and any issue (withdrawn, dismissed, failed). Acted on a question means an answer was authored, not necessarily delivered. Do not poll or resend.',
+    { id: 'Exact message ID returned in the message field of relay_send' },
+  ),
+  tool(
     'relay_ack',
     'Confirm only after acting on a received message. Answer questions via relay_send with replyTo.',
     {

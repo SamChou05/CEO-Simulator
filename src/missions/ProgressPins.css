@@ -1,0 +1,117 @@
+.ms-pins {
+  flex: none;
+  min-width: 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  container: mission-pins / inline-size;
+}
+.ms-pins .mp-toggle {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  gap: 3px 8px;
+  align-items: center;
+  width: 100%;
+  text-align: left;
+  padding: 9px var(--ms-pad);
+  background: var(--subtle);
+  border-bottom: 1px solid var(--line);
+}
+.ms-pins .mp-toggle > span {
+  justify-self: end;
+}
+.ms-pins .mp-toggle[aria-expanded='true'] svg:last-child {
+  transform: rotate(180deg);
+}
+.ms-pins section {
+  max-height: min(42dvh, 365px);
+  overflow: auto;
+  scroll-padding: 6px;
+  padding: 8px var(--ms-pad) 0;
+  border-bottom: 1px solid var(--line);
+}
+.ms-pins article {
+  padding-block: 10px;
+}
+.ms-pins article + article {
+  border-top: 1px solid var(--line);
+}
+.ms-pins h4 {
+  margin: 0 0 2px;
+  font-size: 13px;
+}
+.ms-pins .ms-warning {
+  margin-left: 0;
+}
+.ms-pins summary {
+  cursor: pointer;
+  padding-block: 5px;
+  color: var(--secondary);
+}
+.ms-pins summary:hover {
+  text-decoration: underline;
+}
+.ms-pins .mp-stages {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.ms-pins .mp-row {
+  display: grid;
+  grid-template-columns: minmax(0, 216px) minmax(0, 1fr);
+  align-items: center;
+  margin-top: 5px;
+  gap: 4px 10px;
+}
+.ms-pins .mp-stages button {
+  min-height: 29px;
+  max-width: 100%;
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  padding: 4px 8px;
+  font-weight: 550;
+  color: color-mix(in srgb, var(--active) 70%, var(--ink));
+  border: 1px solid var(--control);
+  border-radius: 7px;
+}
+.ms-pins .mp-name {
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: pre;
+}
+.ms-pins button:hover {
+  background: var(--tint);
+}
+.ms-pins :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+}
+@container mission-pins (max-width: 450px) {
+  .ms-pins .mp-name {
+    display: none;
+  }
+  .ms-pins .mp-row {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .ms-pins .mp-toggle {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .ms-pins .mp-toggle > span {
+    grid-area: 2/2;
+    justify-self: start;
+  }
+  .ms-pins .mp-stages button {
+    min-height: 36px;
+  }
+}
+@media (min-width: 761px) and (min-height: 571px) {
+  .ms-workflow:has(> .ms-pins) {
+    overflow-y: auto;
+  }
+  .ms-workflow:has(> .ms-pins) > :is(.ms-list, .ms-graph) {
+    min-height: 150px;
+  }
+}

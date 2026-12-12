@@ -884,6 +884,112 @@ test('Overview, Office, Inbox and Next agree on each decision across projects', 
   }
 })
 
+test('Next routes around a stopping request without hiding it or skipping a paused project', async (t) => {
+  const open = await fixture(t)
+  if (!open) return
+  for (const width of [1280, 390]) {
+    await t.test(width + 'px', async (t) => {
+      function pending(name, request) {
+        const p = makeProject(name, '/fixture/' + name, 'main')
+        p.workers = [
+          {
+            id: 'api',
+            name: 'Ari',
+            skin: 0,
+            role: 'Developer',
+            chat: [],
+            run: { turn: 'turn', task: 'build' },
+          },
+        ]
+        p.tasks = [{ id: 'build', worker: 'api', title: 'Build catalog', status: 'blocked', deps: [], at: 1 }]
+        p.issues = [
+          {
+            id: 'ask',
+            worker: 'api',
+            task: 'build',
+            kind: 'permission',
+            title: 'Allow tests?',
+            reason: 'npm test',
+            request,
+            at: 5,
+          },
+        ]
+        return p
+      }
+      const beacon = pending('Beacon', 0)
+      const mobile = pending('Mobile', 1)
+      // A stop timeout leaves the original provider request open for inspection.
+      const run = beacon.workers[0].run
+      Object.assign(run, { stop: 'cancel', stopIssue: 'hold' })
+      beacon.issues.unshift({
+        id: 'hold',
+        kind: 'stop',
+        worker: 'api',
+        task: 'build',
+        turn: run.turn,
+        title: 'Codex did not confirm the stop',
+        at: 10,
+      })
+      beacon.tasks.push({
+        id: 'release',
+        worker: 'api',
+        title: 'Publish catalog',
+        status: 'waiting',
+        deps: ['build'],
+        at: 2,
+      })
+      mobile.paused = true
+      mobile.workers[0].queuePaused = true
+      const { page, publish, actions, sidebar } = await open(width, [beacon, mobile])
+      t.after(() => page.close())
+      const dialog = page.getByRole('dialog')
+      const button = (name) => dialog.getByRole('button', { name, exact: true })
+      const close = () => page.keyboard.press('Escape')
+      const next = () => page.keyboard.press('Control+Shift+J')
+      await sidebar()
+      await page.locator('nav button').filter({ hasText: 'Inbox' }).press('Enter')
+      const rows = page.locator('.decision-row')
+      await rows.filter({ hasText: 'Beacon' }).filter({ hasText: 'Allow tests?' }).press('Enter')
+      await button('Review stop').waitFor()
+      assert.ok(await button('Allow once').isHidden())
+      await close()
+      assert.equal(await rows.count(), 3)
+      const mobilePermission = async () => {
+        const checkout = dialog.locator('.permission-origin code')
+        await checkout.waitFor()
+        assert.equal(await checkout.innerText(), '/fixture/Mobile')
+        assert.ok(await button('Allow once').isEnabled())
+        await close()
+      }
+      await next()
+      await mobilePermission()
+      await page.locator('.inbox-attention').press('Enter')
+      const selected = dialog.locator('.ac-preview[aria-pressed=true]')
+      assert.match(await selected.innerText(), /Mobile/)
+      await dialog.getByRole('button', { name: /Catch up/ }).press('Enter')
+      const filter = dialog.getByRole('searchbox', { name: 'Search updates' })
+      await filter.fill('release')
+      await next()
+      assert.equal(await filter.inputValue(), 'release')
+      await button('2 permissions').press('Enter')
+      await mobilePermission()
+      mobile.issues[0].closed = 'Decline'
+      await publish()
+      await rows.filter({ hasText: 'Mobile' }).waitFor({ state: 'hidden' })
+      await next()
+      await button('Retry interrupt').waitFor()
+      assert.ok(await button('Allow once').isHidden())
+      await close()
+      await page.locator('.inbox-attention').press('Enter')
+      assert.match(await selected.innerText(), /Codex did not confirm the stop/)
+      // The count and explicit permission shortcut still include the held request.
+      await button('1 permission').press('Enter')
+      await button('Review stop').waitFor()
+      assert.deepEqual(actions, [])
+    })
+  }
+})
+
 test('Show in Office follows a specific live agent from chat or the sidebar and keeps drafts local', async (t) => {
   const open = await fixture(t)
   if (!open) return

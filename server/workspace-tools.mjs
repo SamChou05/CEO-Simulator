@@ -1,3 +1,4 @@
+import { liveActivity } from './live-items.mjs'
 import { reviewIntegration } from './integration-review.mjs'
 import { presentMessages } from './withdraw-message.mjs'
 import { answerVersion } from './answer-version.mjs'
@@ -73,6 +74,7 @@ export function presentProject({ calls, ...project }, modelDefaults, available, 
     ? project.workers
     : project.workers.map((worker) => ({
         ...worker,
+        ...(worker.run && { run: { ...worker.run, activity: liveActivity(worker.run) } }),
         nextSettings: resolveTurnSettings(project, worker, modelDefaults),
       }))
   let tasksById

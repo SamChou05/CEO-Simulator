@@ -39,7 +39,7 @@ export function linkedTasks(project: MissionProject, github: GitHubRef) {
     const unfinished = run.assignments.length - done - cancelled
     return [{ id: mission.id, name, timestamp, done, cancelled, unfinished, unavailable: run.unavailable }]
   })
-  for (const task of work.tasks) record(task, 'task')
+  for (const task of work.tasks) if (!taskRuns.has(task.id)) record(task, 'task')
   // Keep open and incomplete runs on the first page, preserving the
   // project order and the original run numbers within each group.
   const pending = (run: (typeof missions)[number]) => Number(!!(run.unfinished || run.unavailable))

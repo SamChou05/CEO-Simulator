@@ -72,7 +72,13 @@ test(
     }
     const notes = structuredClone(p.notes)
     const calls = []
+    const activity = []
     c.on('event', ({ method, params }) => {
+      if (params.item?.type === 'dynamicToolCall' && ['item/started', 'item/completed'].includes(method)) {
+        const project = relay.snapshot().projects.find((project) => project.id === p.id)
+        const run = project.workers.find((worker) => worker.id === reader).run
+        activity.push([method, run?.activity?.map(({ kind, count }) => [kind, count])])
+      }
       if (method === 'item/completed' && params.item.type === 'dynamicToolCall')
         calls.push([params.item.tool, params.item.success])
     })
@@ -88,6 +94,13 @@ test(
       ['relay_lookup', false],
       ['relay_lookup', false],
     ])
+    assert.deepEqual(
+      activity,
+      calls.flatMap(() => [
+        ['item/started', [['lookup', 1]]],
+        ['item/completed', undefined],
+      ]),
+    )
     const entry = {
       id: finding,
       kind: 'finding',
