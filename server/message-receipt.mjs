@@ -2,6 +2,12 @@ import { check } from './validation.mjs'
 
 const validTime = (value) => Number.isSafeInteger(value) && value > 0
 
+// Resume queues a new attempt by returning the scheduler state to
+// 'sent'. That cannot undo a previously observed receipt.
+export function confirmedStage(m) {
+  return m.state === 'sent' && validTime(m.receivedAt) ? 'received' : m.state
+}
+
 // A sender can check an exact outbound ID, including after a restart.
 // Never bypass normal delivery by exposing the answer to a question,
 // a peer's action summary, another worker's message, or a pending issue.
@@ -33,10 +39,8 @@ export function messageReceipt(project, sender, args) {
   )
   // Keep the last confirmed stage separate from problems that happened
   // after receipt. A failed turn can still have received the handoff.
-  // Resume queues a new attempt by returning the scheduler state to
-  // 'sent'. That cannot undo a previously observed receipt.
-  const retry = m.state === 'sent' && validTime(m.receivedAt)
-  const state = retry ? 'received' : m.state
+  const state = confirmedStage(m)
+  const retry = state !== m.state
   const issue = m.dismissed
     ? state === 'sent' && validTime(m.withdrawnAt)
       ? 'withdrawn'

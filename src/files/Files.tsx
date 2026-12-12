@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
   Check,
@@ -117,29 +117,35 @@ export default function Files(props: DetailProps) {
   // A direct file request belongs only to the initially requested checkout.
   const [initial, setInitial] = useState(panel.file)
   useEffect(() => setInitial(undefined), [])
-  // A lost thread or terminal target must never fall back to another agent,
+  // A lost source target must never fall back to another agent,
   // even if a later snapshot brings back an identical path.
-  const terminal = panel.terminalLocation
+  const destination = panel.diffLocation || panel.terminalLocation
   const mismatch =
     (!!panel.threadTask && panel.threadTask.target !== threadTarget(p, panel.worker)) ||
-    (!!terminal &&
-      (terminal.target !== terminalTarget(p, panel.worker) ||
-        terminal.location.path !== panel.file ||
-        !validCheckoutId(terminal.checkoutId) ||
+    (!!destination &&
+      (destination.target !== terminalTarget(p, panel.worker) ||
+        (panel.diffLocation?.path || destination.location?.path) !== panel.file ||
+        !validCheckoutId(destination.checkoutId) ||
         (props.snapshot && props.snapshot.projects.filter((item) => item.id === p.id).length !== 1)))
   const [lost, setLost] = useState(false)
   useLayoutEffect(() => {
     if (mismatch) setLost(true)
   }, [mismatch])
-  if (mismatch || ((panel.threadTask || terminal) && lost))
+  if (mismatch || ((panel.threadTask || destination) && lost))
     return (
       <section className="files-view">
         <div className="files-notice" role="alert">
-          {terminal
-            ? 'The terminal checkout changed or is unavailable. Select the location again.'
-            : 'This thread’s checkout changed or the agent is unavailable. Reopen Files from the thread.'}
+          {panel.diffLocation
+            ? 'This checkout changed. Return to Changes and refresh.'
+            : panel.terminalLocation
+              ? 'The terminal checkout changed or is unavailable. Select the location again.'
+              : 'This thread’s checkout changed or the agent is unavailable. Reopen Files from the thread.'}
           <button className="btn" aria-label="Close project files" onClick={props.close}>
-            {terminal ? 'Back to terminal' : 'Back to thread'}
+            {panel.diffLocation
+              ? 'Back to Changes'
+              : panel.terminalLocation
+                ? 'Back to terminal'
+                : 'Back to thread'}
           </button>
         </div>
       </section>
@@ -201,8 +207,8 @@ function Checkout({
   const searchField = useRef<HTMLInputElement>(null)
   const [showFile, setShowFile] = useState(false)
   const thread = panel.threadTask
-  const terminal = panel.terminalLocation
-  const locked = !!thread || !!terminal
+  const destination = panel.diffLocation || panel.terminalLocation
+  const locked = !!thread || !!destination
   const selected = p.workers.find((w) => w.id === worker)
   const agents = p.workers.filter((w) => !w.archived && (w.cwd || p.cwd) === (selected?.cwd || p.cwd))
   // For a shared checkout without an explicit owner, the task form chooses a
@@ -227,20 +233,20 @@ function Checkout({
   // A late failure from an earlier request cannot expire a refreshed list.
   const [expired, setExpired] = useState(-1)
   const expire = () => setExpired((n) => Math.max(n, revision))
-  // Terminal already verified the path and checkout. Bind even the first
+  // The source panel already verified the checkout. Bind even the first
   // file listing and every refresh to that identity.
   const result = useRead<Listing>(
-    terminal ? checkedRead(act, terminal.checkoutId, expire) : act,
+    destination ? checkedRead(act, destination.checkoutId, expire) : act,
     'listFiles',
     worker,
     revision,
     unavailable ? undefined : '',
   )
-  const [origin, setOrigin] = useState<string | undefined>(terminal?.checkoutId)
+  const [origin, setOrigin] = useState<string | undefined>(destination?.checkoutId)
   const replaced = !!(
     origin &&
     result?.value &&
-    (origin !== result.value.checkoutId || (terminal && terminal.branch !== result.value.branch))
+    (origin !== result.value.checkoutId || (destination && destination.branch !== result.value.branch))
   )
   const stale =
     replaced || expired === revision || (!!result?.value && !validCheckoutId(result.value.checkoutId))
@@ -261,12 +267,12 @@ function Checkout({
         path: request.current,
         checkoutId: list.checkoutId,
         revision,
-        location: terminal?.location,
+        location: destination?.location,
       })
       request.current = undefined
       setShowFile(true)
     }
-  }, [list, revision, thread, terminal, origin])
+  }, [list, revision, thread, destination, origin])
   const query = filter.trim()
   const remote = !searching && !reviewing && list?.truncated && query ? query : undefined
   const matches = useRead<Listing>(readHere, 'listFiles', worker, revision, remote, 160)
@@ -287,8 +293,21 @@ function Checkout({
     revision + readVersion,
     missing ? undefined : path,
   )
-  const preview = read?.value?.path === path ? read?.value : undefined
+  const source = read?.value?.path === path ? read?.value : undefined
   const location = selection?.revision === revision ? selection.location : undefined
+  // Validate the bytes returned to the viewer, not only the earlier patch.
+  // A later manual Files navigation has its own location and validation.
+  const lineChanged = useMemo(
+    () =>
+      !!(
+        source &&
+        location &&
+        location === panel.diffLocation?.location &&
+        !panel.diffLocation.matches?.(source)
+      ),
+    [source, location, panel.diffLocation],
+  )
+  const preview = lineChanged ? undefined : source
   // A late preview must not move the cursor after the user leaves the filter.
   const browsing = foreground !== false && !searching && !reviewing
   useLayoutEffect(() => {
@@ -459,7 +478,7 @@ function Checkout({
           title="Refresh files"
           aria-label="Refresh files"
           onClick={refresh}
-          disabled={busy || unavailable || replaced || (!!terminal && stale)}
+          disabled={busy || unavailable || replaced || (!!destination && stale)}
         >
           <RefreshCw size={16} className={busy ? 'files-busy' : ''} />
         </button>
@@ -517,11 +536,15 @@ function Checkout({
       )}
       {unavailable ? (
         <Notice message="This checkout is unavailable. Choose an agent in this project or select the shared checkout." />
-      ) : terminal && stale ? (
+      ) : destination && stale ? (
         <Notice
-          message="The terminal checkout changed. Select the location again."
+          message={
+            panel.diffLocation
+              ? 'The checkout changed. Return to Changes and refresh.'
+              : 'The terminal checkout changed. Select the location again.'
+          }
           retry={close}
-          retryLabel="Back to terminal"
+          retryLabel={panel.diffLocation ? 'Back to Changes' : 'Back to terminal'}
         />
       ) : replaced ? (
         <Notice
@@ -624,7 +647,13 @@ function Checkout({
                   </small>
                 )}
               </div>
-              {!preview ? (
+              {lineChanged ? (
+                <Notice
+                  message="This line changed or is outside the loaded preview. Return to Changes and refresh."
+                  retry={close}
+                  retryLabel="Back to Changes"
+                />
+              ) : !preview ? (
                 <Notice
                   message={
                     read?.error ||

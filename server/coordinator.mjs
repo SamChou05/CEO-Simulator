@@ -1,3 +1,4 @@
+import { teamSignals } from './team-signals.mjs'
 import { ThreadActivity } from './thread-activity.mjs'
 import { handleCodexEvent } from './codex-events.mjs'
 import { handleCodexRequest, reviewDenied } from './codex-requests.mjs'
@@ -847,6 +848,7 @@ export class Coordinator {
       const scope = delegationState(p, w, w.run?.task && task(p, w.run.task), () => this.slots(p))
       return {
         team: team(p, planning, scope),
+        coordination: teamSignals(p),
         ...scope,
         brief: brief(p),
         findings: p.notes

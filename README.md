@@ -83,6 +83,8 @@ A check keeps its current task link and up to four earlier task links in this br
 
 Check the checkout path above the Git comparison. Use **Back to review** in a new task opened directly from Git to return to your comments and keep the draft. When you draft a task from a Git review, your comments stay in **Context**. Each numbered comment points to the matching code and line in **Reference**. Check the paths before assigning and remove anything the agent should not receive.
 
+In a working-tree diff, choose **Open in Files** or select an underlined new line number. Relay checks the checkout and patch again, then verifies the selected lines against the file before highlighting them. If the diff changed, return to **Changes** and review the current version. Removed lines and historical comparisons stay in the diff viewer.
+
 In a conversation, use **New task from reply** on a completed answer. Select text first to share just that passage. If the rendered selection is ambiguous, choose the exact passage from the original text. The new task carries a read-only reference. Relay rechecks the source before saving, and keeps the saved excerpt if the original later changes. Older conversations may need **Refresh from Codex** before a reply can be referenced.
 
 To pass a finished result between local projects, open a completed task and choose **Send to another project**. Select the passage to share, choose an existing agent in another checkout, write the goal and expected result, then review the destination and exact text. The destination gets a queued assignment under its own permissions, limits and review settings. Relay sends only the selected text as an untrusted reference alongside your new instructions. The receiving thread can retain or repeat that text. Check it for sensitive information.
@@ -225,6 +227,8 @@ Choose **Hide activity sidebar details** to replace names, questions and event t
 
 While a turn runs, a desk badge shows the latest reported operation and the total number still open. Open **Agent activity** to see commands, edits, searches, tool calls, message actions and context lookups grouped by category. Times come from observed starts. The display clears when the turn ends or the host loses contact.
 
+Switch to **List** for the same counts alongside the assignment. Search for an operation such as “command” or “web search” to find active work. When attention is required, the reason takes priority.
+
 Use **Quick Open → Recent threads** to revisit conversations you opened in this tab. **Cmd/Ctrl+Shift+1** switches to the last other thread. You can change that shortcut in settings. Relay keeps up to 20 recent thread references per tab and keeps demo visits separate.
 
 For a longer conversation, open **Find in chat** or **Find in activity** in an agent’s thread. **Cmd/Ctrl+F** focuses the search unless you assigned the shortcut elsewhere. Enter and Shift+Enter move between matching loaded entries. Escape returns to your previous position. Activity searches the recent event details Relay has loaded, including collapsed command output.
@@ -329,6 +333,8 @@ A delegated subtask cannot acquire automatic delegation by switching its assigne
 Optionally set **Subtask limit** from 1 to 50. Each automatic assignment counts once, including failed and cancelled work. Retries, reassignment and restarts preserve the count. Manual **Delegate task** actions are exempt. Older subtasks with unknown origin count toward the limit. The limits apply to Relay assignments. Messages and direct commands remain available, and older imported threads may retain other Codex tools.
 
 Turn off **Receive assignments from lead** in agent settings to reserve that agent for work you assign. The lead can see who accepts delegation via `relay_team`. Manual assignments, reviewed missions, messages and current tasks continue. This setting controls future Relay delegation. It does not change shell permissions or isolate files.
+
+On demand, `relay_team` returns a coordination summary alongside the roster. It shows observed turns and holds, unanswered peer questions, and pending prerequisites on waiting assignments. It omits question text, private chats and permission prompts. Each list is capped at 32 entries. A missing entry does not guarantee availability.
 
 A lead can use `relay_delegate` with up to 50 task IDs in `deps`. A subset in `codeDeps` also needs the prerequisite commits in the receiving checkout. The lead can refresh open task IDs with `relay_team`. Older Codex conversations may still expose only the single-prerequisite form.
 

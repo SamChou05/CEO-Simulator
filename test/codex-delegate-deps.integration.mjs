@@ -39,7 +39,7 @@ for (const legacy of [false, true]) {
     ? 'cold-resumed legacy after and requireCode'
     : 'two task IDs and a verified-code subset'
   test('Codex delegates with ' + scenario, { timeout: 20000 }, async (t) => {
-    let deps
+    let deps, coordination
     const { c, root, threadId, requests } = await isolated(
       t,
       (body, n) => {
@@ -47,7 +47,9 @@ for (const legacy of [false, true]) {
         if (n === 1 + Number(legacy)) return tool('relay_team', {})
         if (!deps) {
           // Use only assignment IDs returned through the actual tool response.
-          const { team } = JSON.parse(body.input.at(-1).output)
+          const roster = JSON.parse(body.input.at(-1).output)
+          const { team } = roster
+          coordination = roster.coordination
           deps = ['API', 'UI'].map((name) => team.find((w) => w.name === name).assignments[0].id)
           if (legacy) return tool('relay_delegate', { ...assignment, after: deps[0], requireCode: true })
           return tool('relay_delegate', { ...assignment, deps: [deps[0], 'missing-task'] })
@@ -97,6 +99,11 @@ for (const legacy of [false, true]) {
     await until(() => !p.workers[0].run && parent.status !== 'queued', 'lead to finish delegating')
     assert.equal(parent.status, 'waiting', p.issues[0]?.reason)
     assert.equal(requests.length, 4)
+    assert.deepEqual(coordination.threads, [
+      { thread: 'Lead', turn: 'active' },
+      { thread: 'API', queuePaused: true },
+      { thread: 'UI', queuePaused: true },
+    ])
     const schema = requests[Number(legacy)].tools.find((x) => x.name === 'relay_delegate').parameters
     assert.equal(schema.properties.after.type, 'string')
     assert.equal(schema.properties.requireCode.type, 'boolean')
