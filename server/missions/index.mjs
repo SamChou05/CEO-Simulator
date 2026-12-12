@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { checkReview } from '../project-notes.mjs'
 
 function check(ok, message) {
   if (!ok) throw new Error(message)
@@ -68,6 +69,68 @@ function dependencyOrder(steps) {
   return order
 }
 
+// Keep the same normalized property order for previously saved mission digests.
+export function normalizePlan(plan) {
+  const goal = text(plan.goal, 'Mission goal')
+  check(goal.length <= 4000, 'Mission goal must be 4000 characters or fewer')
+  check(
+    Array.isArray(plan.steps) && plan.steps.length >= 1 && plan.steps.length <= 50,
+    'Choose 1 to 50 mission steps',
+  )
+  const steps = Array.from(plan.steps, readStep)
+  return { goal, steps, order: dependencyOrder(steps) }
+}
+
+function proposalSource(p, a) {
+  if (a.proposal === undefined) return {}
+  const ref = a.proposal
+  check(
+    (a.project === undefined || a.project === p.id) &&
+      ref &&
+      typeof ref === 'object' &&
+      !Array.isArray(ref) &&
+      Object.keys(ref).length === 2 &&
+      Object.hasOwn(ref, 'task') &&
+      Object.hasOwn(ref, 'id') &&
+      typeof ref.task === 'string' &&
+      ref.task.trim(),
+    'Choose a proposal from this project.',
+  )
+  return { proposal: { task: ref.task, id: identifier(ref.id, 'proposal') } }
+}
+
+function pendingProposal(p, source, coordinator) {
+  const tasks = p.tasks.filter((t) => t.id === source.task)
+  const task = tasks[0]
+  const original = task?.proposal
+  const reviews = p.issues.filter((i) => !i.closed && i.task === source.task && i.kind === 'review')
+  const review = reviews[0]
+  check(
+    tasks.length === 1 &&
+      task.planOnly === true &&
+      task.status === 'blocked' &&
+      original?.id === source.id &&
+      !original.mission &&
+      !original.declinedAt &&
+      original.worker === task.worker &&
+      reviews.length === 1 &&
+      review.worker === task.worker &&
+      review.proposalId === source.id,
+    'This proposal changed or is no longer awaiting review.',
+  )
+  const owners = p.workers.filter((w) => w.id === task.worker)
+  check(owners.length === 1, 'The proposal owner is unavailable.')
+  coordinator.pick({ ...p, workers: owners }, task.worker)
+  check(!owners[0].run, 'The planning turn is still active.')
+  const latest = task.attempts?.at(-1)
+  if (latest)
+    check(
+      latest.id === original.attempt && latest.worker === task.worker,
+      'The planning attempt changed. Reopen the proposal.',
+    )
+  return { task, original, review }
+}
+
 // Keep createTask's validation and defaults, but isolate its immediate log and pump.
 // Only steps in this batch can be prerequisites, so no existing tasks are needed.
 function stage(p, mission, order, coordinator) {
@@ -78,6 +141,7 @@ function stage(p, mission, order, coordinator) {
     pick(project, worker) {
       // pick accepts names too. Never let a name shadow a saved worker ID.
       const workers = project.workers.filter((w) => w.id === worker)
+      check(workers.length === 1, 'Choose an active thread')
       return coordinator.pick({ ...project, workers }, worker)
     },
     log(_project, worker, kind, text, ref, detail) {
@@ -103,32 +167,34 @@ function stage(p, mission, order, coordinator) {
 
 export function launchMission(p, a, coordinator) {
   const id = identifier(a?.missionId, 'mission')
-  const goal = text(a.goal, 'Mission goal')
-  check(goal.length <= 4000, 'Mission goal must be 4000 characters or fewer')
+  const { goal, steps, order } = normalizePlan(a)
   const { turnLimit = 0 } = a
   check(
     Number.isSafeInteger(turnLimit) && turnLimit >= 0 && turnLimit <= 1_000_000,
     'Mission turn limit must be a whole number from 0 to 1,000,000',
   )
-  check(Array.isArray(a.steps) && a.steps.length >= 1 && a.steps.length <= 50, 'Choose 1 to 50 mission steps')
-  const steps = Array.from(a.steps, readStep)
-  const order = dependencyOrder(steps)
+  const source = proposalSource(p, a)
 
   // Omit unlimited caps to keep pre-limit digests valid. Retries compare the
   // original launch plan even if Usage has since increased the live limit.
   const limit = turnLimit ? { turnLimit } : {}
   const digest = createHash('sha256')
-    .update(JSON.stringify({ goal, steps, ...limit }))
+    .update(JSON.stringify({ goal, steps, ...limit, ...source }))
     .digest('hex')
   const prior = p.missions?.find((m) => m.id === id)
   if (prior) {
     check(prior.digest === digest, 'This mission ID has already been used for a different plan')
     return id
   }
+  // Only an exact replay can succeed once the proposal has been consumed.
+  const pending = source.proposal && pendingProposal(p, source.proposal, coordinator)
+  // Launch cannot implicitly accept decisions that changed after planning.
+  if (pending) checkReview(p, pending.task)
   const mission = {
     id,
     goal,
     ...limit,
+    ...source,
     digest,
     at: Date.now(),
     steps: steps.map((s) => ({ id: s.id, task: 'mission:' + id + ':' + s.id })),
@@ -136,14 +202,55 @@ export function launchMission(p, a, coordinator) {
   const keys = new Set(mission.steps.map((s) => s.task))
   check(!p.tasks.some((t) => keys.has(t.id)), 'A mission task already exists')
   const { tasks, events } = stage(p, mission, order, coordinator)
+  if (pending) {
+    const original = normalizePlan(pending.original)
+    mission.proposalEdited =
+      goal !== original.goal || JSON.stringify(steps) !== JSON.stringify(original.steps)
+  }
+  commit(p, coordinator, { pending, mission, tasks, events })
+  return id
+}
+
+// Declining cannot authorize work, including when a decision has changed.
+export function declineProposal(p, a, coordinator) {
+  const { proposal } = proposalSource(p, { project: a.project, proposal: { task: a.task, id: a.id } })
+  const pending = pendingProposal(p, proposal, coordinator)
+  commit(p, coordinator, { pending, events: [] })
+  return pending.task.id
+}
+
+function commit(p, coordinator, { pending, mission, tasks, events }) {
+  const at = mission?.at ?? Date.now()
+  const closed = mission ? 'Mission launched' : 'Declined proposal'
+  if (pending) {
+    events.push({
+      id: randomUUID(),
+      at,
+      worker: pending.task.worker,
+      kind: 'decision',
+      text: mission?.proposalEdited ? 'Launched edited proposal' : mission ? 'Launched proposal' : closed,
+      ref: pending.review.id,
+      detail: mission?.goal ?? pending.original.goal,
+    })
+  }
 
   // save schedules and prepends events before committing its SQLite transaction.
   const before = { ...p }
   const originals = p.tasks.map((t) => ({ ...t }))
-  p.tasks = [...p.tasks, ...tasks]
-  p.missions = [mission, ...(p.missions || [])]
+  if (mission) {
+    p.tasks = [...p.tasks, ...tasks]
+    p.missions = [mission, ...(p.missions || [])]
+  }
   p.events = [...p.events]
   try {
+    // save() prunes the pair histories in place before writing the project.
+    if (p.peerGuards) p.peerGuards = structuredClone(p.peerGuards)
+    if (pending) {
+      const result = mission ? { mission: mission.id } : { declinedAt: at }
+      pending.task.proposal = { ...structuredClone(pending.original), ...result }
+      pending.task.status = mission ? 'completed' : 'cancelled'
+      p.issues = p.issues.map((i) => (i === pending.review ? { ...i, closed } : i))
+    }
     coordinator.save(p, ...events)
   } catch (error) {
     Object.assign(p, before)
@@ -152,5 +259,4 @@ export function launchMission(p, a, coordinator) {
     throw error
   }
   coordinator.pump(p)
-  return id
 }

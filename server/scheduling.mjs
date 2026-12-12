@@ -19,21 +19,26 @@ export const terminal = (t) => ['completed', 'cancelled'].includes(t.status)
 export const waiting = (p, key) =>
   p.messages.filter((m) => m.from === key && m.kind === 'question' && m.state !== 'acted' && !m.dismissed)
 
+// A lead reports cancellation of its own delegated work. The child remains
+// unavailable as a prerequisite for any other assignment.
+const cancelledChild = (child, lead) => child.status === 'cancelled' && child.parent === lead.id
+
 export function validateDeps(p, deps, self) {
   if (!Array.isArray(deps)) throw new Error('Dependencies must be a list of tasks')
   const seen = new Set()
-  function inspect(key) {
+  function inspect(key, dependent) {
     if (key === self) throw new Error('This would create a circular dependency')
     if (seen.has(key)) return
-    seen.add(key)
     const t = task(p, key)
+    if (dependent && cancelledChild(t, dependent)) return
     if (t.status === 'cancelled') throw new Error('Choose a prerequisite that has not been cancelled')
-    t.deps.forEach(inspect)
+    seen.add(key)
+    t.deps.forEach((dep) => inspect(dep, t))
     // A lead waits for its children once it finishes planning. Count this
     // implicit dependency even before it has entered the waiting state.
     p.tasks.filter((child) => child.parent === t.id && !terminal(child)).forEach((child) => inspect(child.id))
   }
-  deps.forEach(inspect)
+  deps.forEach((key) => inspect(key))
   return [...new Set(deps)]
 }
 
@@ -54,9 +59,7 @@ export function schedule(p) {
       const waitingOnPeer = t.peer && waiting(p, t.worker).some((m) => m.task === t.id)
       const satisfied = t.deps.every((k) => {
         const dep = task(p, k)
-        // A cancelled dependency is not a success. A lead reviewing its own
-        // children must still receive the cancellation in its final report.
-        return dep.status === 'completed' || (dep.parent === t.id && dep.status === 'cancelled')
+        return dep.status === 'completed' || cancelledChild(dep, t)
       })
       t.status =
         !waitingOnPeer &&

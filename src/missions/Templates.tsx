@@ -5,6 +5,7 @@ import { draftLimit, instantiate, readTemplates, validTurnLimit, type Plan, type
 
 type Props = {
   project: string
+  proposal: boolean
   plan: Plan
   update: (next: Plan, input?: string) => boolean
   reset: () => boolean
@@ -32,7 +33,7 @@ function promptFor(mode: Mode, selected?: Template) {
   return 'Replace “' + selected.name + '” with the current plan?'
 }
 
-export default function Templates({ project, plan, update, current, reset, editJson }: Props) {
+export default function Templates({ project, proposal, plan, update, current, reset, editJson }: Props) {
   const store = useMissionText('relay:missions:templates:' + project)
   const templates = useMemo(() => readTemplates(store.text), [store.text])
   const [panel, setPanel] = useState<{ mode: Mode; plan: Plan; template?: Template }>()
@@ -184,7 +185,7 @@ export default function Templates({ project, plan, update, current, reset, editJ
                   <BookmarkPlus size={14} /> Save as template
                 </button>
                 <button className="ms-link" onClick={() => show('clear')}>
-                  Clear draft
+                  {proposal ? 'Restore proposal' : 'Clear draft'}
                 </button>
               </div>
               <p className="ms-muted" role="status">
@@ -213,7 +214,13 @@ export default function Templates({ project, plan, update, current, reset, editJ
                   )}
                 </label>
               ) : (
-                !stale && <span className="ms-fill">{promptFor(mode, selected)}</span>
+                !stale && (
+                  <span className="ms-fill">
+                    {proposal && mode === 'clear'
+                      ? 'Restore the original proposal? This replaces your edits and clears the turn limit.'
+                      : promptFor(mode, selected)}
+                  </span>
+                )
               )}
               {stale && (
                 <span className="ms-fill ms-danger" role="alert">
@@ -237,7 +244,7 @@ export default function Templates({ project, plan, update, current, reset, editJ
                   onClick={confirm}
                   disabled={mode === 'save' ? !name.trim() || conflict : mode !== 'clear' && !selected}
                 >
-                  {labels[mode]}
+                  {proposal && mode === 'clear' ? 'Confirm restore' : labels[mode]}
                 </button>
               )}
             </div>

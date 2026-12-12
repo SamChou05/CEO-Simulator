@@ -84,7 +84,12 @@ async function request(type: string, project: string, data: Record<string, unkno
   const response = await fetch('/api/action', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...data, type, project, key: crypto.randomUUID() }),
+    body: JSON.stringify({
+      ...data,
+      type,
+      project,
+      key: type === 'message' && typeof data.key === 'string' ? data.key : crypto.randomUUID(),
+    }),
   })
   const json = await response.json()
   if (!response.ok) throw new Error(json.error || 'Request failed')
@@ -372,11 +377,11 @@ function App() {
     const next = frame(panel, contextual.id)
     setPanels((stack) => {
       const top = stack.at(-1)
-      if (
-        top?.kind === 'worker' &&
-        top.frameId === current?.frameId &&
-        (panel.kind === 'thread' || panel.kind === 'task')
-      ) {
+      const sent = current?.kind === 'message' && !current.id && panel.kind === 'message' && panel.id
+      const created = current?.kind === 'worker' && (panel.kind === 'thread' || panel.kind === 'task')
+      if (sent || created) {
+        // The submitter may have left or switched projects before the response.
+        if (top?.frameId !== current?.frameId) return stack
         // Do not return to an already submitted creation form on Back.
         const previous = stack.at(-2)
         if (panel.kind === 'thread' && previous?.kind === 'thread' && previous.id === panel.id)

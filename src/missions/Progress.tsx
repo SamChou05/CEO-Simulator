@@ -3,6 +3,7 @@ import type { DetailProps, Issue, Panel, Project, Task } from '../types'
 import { blocksWorker, by, statuses } from '../model'
 import { Flow, ViewPicker, type Stage, type View } from './Flow'
 import { missionTurns } from './missionUsage.mjs'
+import ProposalOrigin from './ProposalOrigin'
 import type { Mission } from './plan'
 
 type Link = { label: string; panel: Panel }
@@ -184,9 +185,11 @@ export default function Progress({ p, snapshot, open, missions, run, show, plan,
             View latest mission
           </button>
         ) : (
-          <button className="btn primary" onClick={plan}>
-            <Plus size={15} /> Plan a mission
-          </button>
+          !run && (
+            <button className="btn primary" onClick={plan}>
+              <Plus size={15} /> Plan a mission
+            </button>
+          )
         )}
       </div>
     )
@@ -201,6 +204,14 @@ export default function Progress({ p, snapshot, open, missions, run, show, plan,
   const task = (id: string) => open({ kind: 'task', id })
   return (
     <>
+      {mission.proposal && (
+        <ProposalOrigin
+          p={p}
+          open={open}
+          task={p.tasks.find((item) => item.id === mission.proposal?.task)}
+          edited={mission.proposalEdited}
+        />
+      )}
       <div className="ms-goals">
         <label className="ms-field ms-fill ms-picker">
           Mission

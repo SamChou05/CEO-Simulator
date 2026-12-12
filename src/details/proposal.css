@@ -1,0 +1,49 @@
+.rd .rd-proposal-actions button {
+  flex: 1 1 140px;
+}
+.rd .rd-stages {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  background: var(--surface);
+  border: 1px solid var(--rd-line);
+  border-radius: 11px;
+}
+.rd .rd-stages li {
+  padding: 12px 14px;
+}
+.rd .rd-stages li + li {
+  border-top: 1px solid var(--rd-line);
+}
+.rd .rd-stage-number {
+  font-size: 12px;
+  font-weight: 630;
+  background: var(--tint);
+  color: var(--active);
+  border-radius: 6px;
+  min-width: 22px;
+  text-align: center;
+  line-height: 22px;
+}
+.rd .rd-stage-review {
+  gap: 4px;
+  color: var(--active);
+}
+.rd .rd-stages dl {
+  margin: 0;
+  display: grid;
+  gap: 3px 10px;
+  grid-template-columns: auto minmax(0, 1fr);
+  font-size: 12px;
+}
+.rd .rd-stages dt {
+  color: var(--rd-muted);
+}
+.rd .rd-stages dd {
+  margin: 0;
+}
+.rd .rd-stages summary {
+  color: var(--rd-accent);
+  font-weight: 540;
+  font-size: 12px;
+}

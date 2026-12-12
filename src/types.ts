@@ -17,6 +17,7 @@ export type Worker = {
   codex?: string
   chat: { role: string; text: string; id: string; at: number }[]
   run?: {
+    planningMessage?: string
     deliveries?: string[]
     settings?: TurnSettings
     turn?: string
@@ -55,7 +56,20 @@ export type Attempt = {
   reason?: string
   verified?: { task: string; revision: string }[]
 }
+export type MissionProposal = {
+  message?: string
+  id: string
+  at: number
+  attempt: string
+  worker: string
+  goal: string
+  steps: import('./missions/plan').Step[]
+  mission?: string
+  declinedAt?: number
+}
 export type Task = {
+  planOnly?: boolean
+  proposal?: MissionProposal
   assignmentVersion?: string
   requireCheck?: boolean
   checkGeneration?: string
@@ -80,6 +94,7 @@ export type Task = {
   review?: boolean
 }
 export type Issue = {
+  proposalId?: string
   deliveries?: string[]
   id: string
   worker: string
@@ -176,6 +191,7 @@ export type Snapshot = {
   projects: Project[]
 }
 export type Panel = {
+  proposal?: { task: string; id: string }
   previewCheck?: { key: string; current: () => boolean; created: (id: string) => void }
   fileEvidence?: import('./files/provenance').FileEvidence
   github?: GitHubRef

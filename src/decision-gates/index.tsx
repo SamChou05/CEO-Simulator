@@ -120,9 +120,13 @@ export function DecisionRequirements({ p, task, open, busy, onConfirm }: Require
   if (!refs?.length) return null
   const index = decisions(p.notes)
   const ended = task.status === 'completed' || task.status === 'cancelled'
+  const proposal = task.status === 'blocked' && task.planOnly && task.proposal && !!onConfirm
   const active =
-    task.status === 'working' || task.status === 'blocked' || p.workers.some((w) => w.run?.task === task.id)
-  const editable = !active && ['queued', 'waiting', 'failed', 'interrupted'].includes(task.status)
+    task.status === 'working' ||
+    (task.status === 'blocked' && !proposal) ||
+    p.workers.some((w) => w.run?.task === task.id)
+  const editable =
+    !active && (proposal || ['queued', 'waiting', 'failed', 'interrupted'].includes(task.status))
   const needsReview = refs.some((ref) => changed(index.get(ref.id), ref))
   return (
     <section className="rd-stack rd-tight dg-required">
@@ -172,7 +176,7 @@ export function DecisionRequirements({ p, task, open, busy, onConfirm }: Require
                 </p>
               </div>
             )}
-            {invalid && !ended && (
+            {invalid && !ended && !proposal && (
               <p className="rd-muted rd-warn">
                 Edit the task to remove this{' '}
                 {note?.withdrawn ? 'withdrawn decision' : 'unavailable requirement'}.
