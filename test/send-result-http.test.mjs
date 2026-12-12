@@ -198,7 +198,7 @@ test('result stays bound to one recipient across tabs and restart', { timeout: 6
   const failure = await rejected
   assert.equal(failure.status(), 400)
   assert.match((await failure.json()).error, /Prior assignments changed/)
-  await button(stale, 'Review assignment').press('Enter')
+  await button(stale, 'Review assignment').click({ timeout: 3500 })
   await button(stale, 'Assign again').waitFor()
   await dialog(stale).getByRole('alert').getByText(receipt.task, { exact: true }).waitFor()
   await stale.close()

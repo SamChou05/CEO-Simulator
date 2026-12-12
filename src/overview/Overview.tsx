@@ -25,6 +25,7 @@ import { ProjectRecap } from '../recap/ProjectRecap'
 import type { Project } from '../types'
 import { assignments, capacity, decisionRows, missionProgress, reviewActivity, type Row } from './summary.mjs'
 import { workSignals } from './waits.mjs'
+import { ResultHandoffs } from './ResultHandoffs'
 import './overview.css'
 
 type Props = { projects: Project[]; go: Go; nav: Nav }
@@ -303,6 +304,7 @@ export function Overview({ projects, go, nav }: Props) {
           <CircleCheck size={17} /> No open decisions or urgent work
         </div>
       )}
+      <ResultHandoffs projects={visible} go={go} priorities={[...decisions, ...alerts]} />
       <section aria-label="Projects">
         <div className="ov-heading">
           <h2>{demo ? 'Demo projects' : 'Projects'}</h2>

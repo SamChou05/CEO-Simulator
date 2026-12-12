@@ -188,6 +188,17 @@ test('explicit cross-project result assignment in the real panel', async (t) => 
   const output = (ext) => outputFiles.find((f) => f.path.endsWith(ext)).text
   const setup = (t, width) => fixture(t, browser, output, width)
 
+  await t.test('repeated agent names keep their distinguishing IDs through review and receipt', async (t) => {
+    const f = await setup(t)
+    f.target.workers.push({ ...f.target.workers[0], id: 'another-id', codex: 'another-thread' })
+    await f.publish()
+    await f.whole()
+    await f.modal.getByText('Ali · same', { exact: true }).waitFor()
+    await f.button('Assign task').click()
+    await f.button('Open assigned task').waitFor()
+    await f.modal.getByText('Ali · same', { exact: true }).waitFor()
+  })
+
   await t.test(
     'keyboard selection retains exact CRLF and emoji, sends only reviewed fields once',
     async (t) => {
