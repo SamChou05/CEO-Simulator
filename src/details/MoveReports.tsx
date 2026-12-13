@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { canOmitPendingResult } from '../../server/move-note.mjs'
-import { prerequisiteReports, reportId, sourceAttempt } from '../../server/prerequisite-reports.mjs'
+import { prerequisitePreview, reportId, sourceAttempt } from '../../server/prerequisite-reports.mjs'
 import { unique } from '../records'
 import type { Project, Task, Worker } from '../types'
 import { usePanel } from './context'
@@ -83,6 +83,45 @@ function sources(p: Project, { task, deps }: Props) {
   return rows
 }
 
+// Both versions end at the same character. Show the exact prefix that
+// would be added or left out so a long report needs no manual comparison.
+function Excerpt({ text, alternate }: { text: string; alternate?: string }) {
+  if (!alternate)
+    return (
+      <p dir="auto" className="rd-move-excerpt">
+        {text}
+      </p>
+    )
+  const more = alternate.length > text.length
+  const end = more ? text : alternate
+  const longer = more ? alternate : text
+  const marked = (
+    <>
+      <mark>{longer.slice(0, longer.length - end.length)}</mark>
+      {end}
+    </>
+  )
+  return (
+    <>
+      <details className="rd-other-size">
+        <summary>{more ? 'If more space is available' : 'If less space is available'}</summary>
+        <p className="rd-muted">
+          {more
+            ? 'This would add the highlighted beginning.'
+            : 'This would leave out the highlighted beginning of the current preview.'}
+        </p>
+        <p dir="auto" className="rd-alternate-excerpt">
+          {more ? marked : end}
+        </p>
+      </details>
+      <span className="rd-muted">Current preview</span>
+      <p dir="auto" className="rd-move-excerpt">
+        {more ? text : marked}
+      </p>
+    </>
+  )
+}
+
 function Reports(props: Props) {
   const { p, open } = usePanel()
   if (p.activityStale || p.storageHold)
@@ -102,19 +141,22 @@ function Reports(props: Props) {
           .map(({ dep }) => dep.id)
       : [],
   )
-  let reports
+  let reports, alternatives
   try {
     // Returned rows are dense. Match by the original R position, not array index.
-    reports = new Map(
-      prerequisiteReports(
-        rows.map(({ dep }) => dep),
-        omitted,
-        p.workers,
-      ).map((r) => [r.id, r]),
+    const preview = prerequisitePreview(
+      rows.map(({ dep }) => dep),
+      omitted,
+      p.workers,
     )
+    reports = new Map(preview.reports.map((r) => [r.id, r]))
+    alternatives = preview.alternatives
   } catch {
     return <p className="rd-warn">The prerequisite excerpts could not be prepared.</p>
   }
+  const finalSource = (dep: Task) =>
+    dep.status === 'completed' || (dep.status === 'cancelled' && dep.parent === props.task.id)
+  const variable = rows.some(({ dep }, i) => finalSource(dep) && alternatives.has(reportId(i)))
   return (
     <>
       <p className="rd-muted">
@@ -130,14 +172,20 @@ function Reports(props: Props) {
           “Include future excerpt” to omit one from the first attempt only.
         </p>
       )}
+      {variable && (
+        <p className="rd-warn">
+          Excerpts share a size limit. A pending result can change how much of another excerpt is sent. Expand
+          the affected rows to compare.
+        </p>
+      )}
       {rows.map(({ dep, owner }, index) => {
         const id = reportId(index)
         const skip = omitted.includes(dep.id)
         const pending = future.has(dep.id)
         const report = skip ? undefined : reports.get(id)
+        const alternate = alternatives.get(id)
         const attempt = sourceAttempt(dep)
-        const final =
-          dep.status === 'completed' || (dep.status === 'cancelled' && dep.parent === props.task.id)
+        const final = finalSource(dep)
         return (
           <article key={dep.id}>
             <strong>
@@ -185,11 +233,7 @@ function Reports(props: Props) {
                 </>
               )}
             </p>
-            {final && report && (
-              <p dir="auto" className="rd-move-excerpt">
-                {report.text}
-              </p>
-            )}
+            {final && report && <Excerpt text={report.text} alternate={alternate} />}
           </article>
         )
       })}

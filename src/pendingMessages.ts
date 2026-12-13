@@ -1,13 +1,14 @@
-import { accountId } from '../server/accounts/routing.mjs'
+import { accountId, attemptAccount } from '../server/accounts/routing.mjs'
 import { identifier, timestamp } from '../server/attempt-evidence.mjs'
 import { validDeferredId, validDeferredSelection } from '../server/deferred-messages.mjs'
 import { handoffClaim } from '../server/handoff-evidence.mjs'
+import { humanMessage } from '../server/message-source.mjs'
 import { canLeaveQueued } from '../server/move-note.mjs'
 import { validResultFilter } from '../server/result-filter.mjs'
 import { uniqueById } from './records'
-import { attemptReceipts } from './deferredAttachments'
+import { attemptReceipts, type MoveInfo } from './deferredAttachments'
 import { pendingAssignment } from './messageDelivery'
-import type { Message, Project, Task } from './types'
+import type { Attempt, Message, Project, Task } from './types'
 
 type Reviewed = {
   id: string
@@ -127,7 +128,15 @@ function lookup(p: Project, to: string) {
     return note
   }
 
-  function status(m: Message): Reviewed['status'] {
+  return { pending, status: deliveryStatus(p, to, receipts), message: receipts.message }
+}
+
+type Receipts = ReturnType<typeof attemptReceipts>
+
+// Pending selections and historical omissions both describe the current
+// message receipt. Only its own recorded attempt can establish delivery.
+function deliveryStatus(p: Project, to: string, receipts: Receipts) {
+  return function status(m: Message): Reviewed['status'] {
     if (
       !validDeferredId(m.id) ||
       receipts.message(m.id) !== m ||
@@ -171,7 +180,107 @@ function lookup(p: Project, to: string) {
     if (m.dismissed) return 'dismissed'
     return claim.task || m.attempt || m.failed ? 'held' : 'eligible'
   }
-  return { pending, status, message: receipts.message }
+}
+
+// The selected IDs belong to the dispatch. A separate, current receipt can
+// establish delivery elsewhere, never why this run omitted a selection.
+export function omittedMessages(p: Project, receipts: Receipts) {
+  const disputed = new Set<string>()
+  const claims = new Map<string, Attempt | undefined>()
+  let indexed = false
+
+  function matches(run: Attempt) {
+    const worker = receipts.worker(run.worker)
+    return (
+      worker &&
+      !worker.threadAccountMismatch &&
+      attemptAccount(run, worker) &&
+      (run.provider === undefined || run.provider === (worker.provider ?? 'codex'))
+    )
+  }
+
+  // Check contradictory confirmed deliveries once per history. A reservation
+  // without a turn may legitimately be retried on a different assignment.
+  function indexClaims() {
+    for (const records of [p.tasks, p.messages ?? []]) {
+      for (const row of records)
+        for (const run of row.attempts ?? []) {
+          if (!run.turn) continue
+          if (!matches(run) || !identifier(run.id)) disputed.add(run.turn)
+          if (Array.isArray(run.deferred)) {
+            for (const id of run.deferred) claims.set(id, claims.has(id) ? undefined : run)
+          }
+          if (Array.isArray(run.deliveries)) for (const id of run.deliveries) claims.set(id, undefined)
+        }
+    }
+    indexed = true
+  }
+
+  function receiptKey(task: Task, a: Attempt, message: Message) {
+    const other = message.attempt && receipts.confirmed(message.attempt)
+    if (
+      !other ||
+      other.task === task ||
+      message.failed ||
+      !other.attempt.turn ||
+      disputed.has(other.attempt.turn) ||
+      claims.get(message.id) !== other.attempt
+    )
+      return
+    const b = other.attempt
+    // Either run may have happened first, but the same worker cannot overlap.
+    if ((b.endedAt ?? Infinity) > a.startedAt && (a.endedAt ?? Infinity) > b.startedAt) return
+    if (b.deferredAuthors !== undefined) {
+      if (!Array.isArray(b.deferredAuthors) || b.deferredAuthors.length > 8) return
+      const saved = b.deferredAuthors.filter((row) => row?.message === message.id)
+      if (message.from ? saved.length !== 1 || saved[0].from !== message.from : saved.length) return
+    }
+    return JSON.stringify([
+      p.id,
+      [task.id, a.id, a.worker, accountId(a), a.turn],
+      [message.id, message.at, message.from],
+      [other.task.id, b.id, b.turn],
+    ])
+  }
+
+  return (attempt: Attempt, move: MoveInfo) => {
+    if (!move.valid || !move.queue) return
+    const selected = attempt.resultFilter?.onlyDeferred ?? attempt.moveNote?.onlyDeferred
+    if (!selected || selected.length === attempt.deferred?.length) return
+    const run = receipts.confirmed(attempt.id)
+    if (run && !indexed) indexClaims()
+    const current =
+      run?.attempt === attempt &&
+      !p.activityStale &&
+      !p.storageHold &&
+      identifier(p.id) &&
+      attempt.turn &&
+      !disputed.has(attempt.turn) &&
+      (attempt.endedAt === undefined ||
+        (timestamp(attempt.endedAt) && attempt.endedAt >= attempt.startedAt)) &&
+      (receipts.worker(attempt.worker)?.provider ?? 'codex') === 'codex' &&
+      (!move.source || matches(move.source))
+    const cutoff = attempt.resultFilter ? (run?.task.handoff?.at ?? 0) : attempt.startedAt
+    const status = deliveryStatus(p, attempt.worker, receipts)
+    return selected.flatMap((id, index) => {
+      if (attempt.deferred?.includes(id)) return []
+      const message = current && receipts.message(id)
+      const known =
+        message &&
+        timestamp(cutoff) &&
+        message.at <= cutoff &&
+        cutoff <= attempt.startedAt &&
+        (message.state !== 'sent' || !claims.has(id)) &&
+        (message.from != null || humanMessage(message))
+      let state: Reviewed['status'] = known ? status(message) : 'unknown'
+      let key: string | undefined
+      if (state === 'received' || state === 'acted') {
+        if (run && message) key = receiptKey(run.task, attempt, message)
+        if (!key) state = 'unknown'
+      }
+      return [{ id, position: index + 1, state, key }]
+    })
+  }
 }
 
 export function pendingResultFilter(p: Project, task: Task) {
