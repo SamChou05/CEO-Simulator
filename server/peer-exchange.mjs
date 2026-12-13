@@ -54,6 +54,8 @@ export function visibleEscalation(issue, m, task, recipient) {
   const deliveries = recipient?.run?.deliveries
   return (
     recipient &&
+    [issue.id, m.id, m.from, m.to].every(identifier) &&
+    (m.task == null || identifier(m.task)) &&
     receivedQuestion(m) &&
     !m.replyTo &&
     !m.resume &&

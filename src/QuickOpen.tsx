@@ -1,3 +1,4 @@
+import { inboxQuestions } from './inboxQuestions'
 import { peerLabels } from './peerLabels'
 import { agentLabel, agentLabels } from './agentLabel'
 import { useState, useRef, useLayoutEffect, useDeferredValue, useMemo } from 'react'
@@ -33,7 +34,7 @@ import { label, status, statuses } from './model'
 import { decisionRecord } from './work/decisionRecord'
 import { planningReplies, proposalSearch } from './proposalSearch'
 import { matchWorkerGoal, WorkerGoalMatch } from './WorkerGoalMatch'
-import type { Account, Panel, Project, Worker } from './types'
+import type { Account, Message, Panel, Project, Worker } from './types'
 import {
   bindings,
   commands,
@@ -63,6 +64,7 @@ type Result = {
   key: string
   title: string
   detail: string
+  exchange?: string
   context?: string
   group: string
   groupLabel?: string
@@ -115,7 +117,7 @@ function search(
     if (section !== 'All' && section !== result.group) return
     const title = result.title.toLowerCase()
     const detail = result.group === 'Missions' ? '' : result.detail
-    const corpus = (title + ' ' + detail + ' ' + (result.source || '')).toLowerCase()
+    const corpus = [title, detail, result.exchange, result.source].join(' ').toLowerCase()
     const direct = terms.every((word) => corpus.includes(word))
     const goal = !direct && result.worker ? matchWorkerGoal(result.worker, terms, corpus) : undefined
     if (!direct && !goal) return
@@ -280,18 +282,29 @@ function search(
       if (!p.activityStale) live[switchStates.indexOf(state)]?.push(suggestion)
     }
     if (emptyAll) continue
+    const conversations = section === 'All' || section === 'Messages'
+    const participants = conversations && roster.has(p) && peerLabels(p.workers)
+    const escalations = participants ? inboxQuestions(p) : new Set<Message>()
+    const routes = new Map<string, string>()
+    if (participants)
+      for (const m of escalations) routes.set(m.id, participants.sender(m) + ' → ' + participants.name(m.to))
     const proposal = proposalSearch(p, q)
-    for (const i of p.issues) {
+    for (const i of section === 'All' && participants ? uniqueById(p.issues) : []) {
       if (!q && i.closed) continue
       const plan = proposal(i)
+      const peer = i.kind === 'question' && 'peerQuestion' in i && i.peerQuestion === true
+      const exchange = peer && !i.closed && i.message ? routes.get(i.message) : undefined
+      const owner = peer && participants ? participants.name(i.worker) : label(p, i.worker)
       const record = decisionRecord(p, i, q)
       add({
         key: i.id,
         group: 'Inbox',
+        fixedTarget: peer,
         request: record.state,
         permission: !i.closed && isPermission(i),
         title: plan?.title ?? i.title,
-        detail: [project, label(p, i.worker), plan?.state].filter(Boolean).join(' · '),
+        exchange,
+        detail: exchange ? project : [project, owner, plan?.state].filter(Boolean).join(' · '),
         context:
           plan?.context || record.match || (record.context !== record.state ? record.context : undefined),
         source: [record.source, plan?.source].join(' '),
@@ -331,25 +344,29 @@ function search(
         icon: BookOpenText,
         action: () => jump(p, { kind: 'brief', id: n.id }),
       })
-    if (section === 'All' || section === 'Messages') {
-      const lookup = messageLinks(p)
-      const participants = peerLabels(p.workers)
+    if (participants) {
+      const lookup = messageLinks(p, escalations)
       for (const m of p.messages) {
         const links = lookup(m)
         if (!links) continue
         const hit = q ? messageSearch(m, links, terms) : undefined
+        const exchange = links.inbox ? routes.get(m.id) : undefined
         add({
           key: 'message:' + m.id,
+          fixedTarget: !!exchange,
           group: 'Messages',
           title: hit?.label === '' && hit.preview ? hit.preview : preview(m.text, terms[0]),
-          detail: [
-            deliveryLabel(m, links.hold),
-            project,
-            participants.sender(m) + ' → ' + participants.name(m.to),
-            messageCaption(m, links),
-          ].join(' · '),
+          exchange,
+          detail: exchange
+            ? deliveryLabel(m, links.hold) + ' · ' + project
+            : [
+                deliveryLabel(m, links.hold),
+                project,
+                participants.sender(m) + ' → ' + participants.name(m.to),
+                messageCaption(m, links),
+              ].join(' · '),
           context: hit?.label ? hit.preview : undefined,
-          source: [m.kind, ...(hit?.source ?? [])].join(' '),
+          source: [m.kind, exchange && messageCaption(m, links), ...(hit?.source ?? [])].join(' '),
           icon: MessageSquare,
           action: () => jump(p, { kind: 'message', id: m.id }),
         })
@@ -465,7 +482,7 @@ export function QuickOpen(props: Props) {
   }, [first])
   useLayoutEffect(() => {
     list.current?.children[selected]?.scrollIntoView({ block: 'nearest' })
-  }, [selected, value, section])
+  }, [selected, value, section, results[selected]?.exchange])
   return (
     <div
       className="shade palette-shade"
@@ -556,6 +573,7 @@ export function QuickOpen(props: Props) {
                 key,
                 title,
                 detail,
+                exchange,
                 context,
                 icon: Icon,
                 worker,
@@ -600,12 +618,24 @@ export function QuickOpen(props: Props) {
                 <div className="quick-text">
                   <strong title={title}>{title}</strong>
                   <small
-                    className={group === 'Messages' && !fixedTarget ? 'message-meta' : undefined}
+                    className={
+                      group === 'Messages' && (!fixedTarget || exchange) ? 'message-meta' : undefined
+                    }
                     title={timestamp ? detail + ' · ' + timestamp : detail}
                   >
+                    {exchange && group === 'Messages' && (
+                      <>
+                        <b className="quick-inbox">Answer in Inbox</b> ·{' '}
+                      </>
+                    )}
                     {detail}
                     {timestamp && <span className="quick-mission-time"> · {timestamp}</span>}
                   </small>
+                  {exchange && (
+                    <small className="message-meta quick-route" title={exchange}>
+                      {exchange}
+                    </small>
+                  )}
                   {account && (
                     <small style={{ display: 'block', whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
                       <bdi>{account}</bdi>

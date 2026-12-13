@@ -346,6 +346,56 @@ for (const quick of [false, true]) {
   )
 }
 
+test('Quick search keeps both sides of a peer question readable and never transfers an Inbox selection', async (t) => {
+  const state = snapshot()
+  const [p] = state.projects
+  const [issue] = p.issues
+  const ui = await workspace(t, state)
+  if (!ui) return
+  const { page, publish } = ui
+  await page.setViewportSize({ width: 320, height: 740 })
+  await page.locator('header h1').waitFor()
+  await page.keyboard.press('Control+k')
+  const dialog = page.getByRole('dialog', { name: 'Quick search' })
+  const search = dialog.getByRole('combobox')
+  const rows = dialog.getByRole('option')
+  const inbox = rows.filter({ hasText: 'Open' })
+  const message = rows.filter({ hasText: 'Received' })
+  await search.fill('endpoint expert')
+  await inbox.waitFor()
+  await message.waitFor()
+  assert.equal(await rows.count(), 2)
+  const cue = message.getByText('Answer in Inbox', { exact: true })
+  await cue.waitFor()
+  const fits = (el) => {
+    const box = el.closest('.quick-text').getBoundingClientRect()
+    const rect = el.getBoundingClientRect()
+    return rect.left >= box.left - 1 && rect.right <= box.right + 1 && el.scrollHeight <= el.clientHeight + 1
+  }
+  assert.ok(await cue.evaluate(fits))
+  for (const row of [inbox, message]) {
+    assert.match(await row.innerText(), /API Writer · asker → API +Writer · expert/)
+    assert.ok(await row.locator('.quick-route').evaluate(fits))
+  }
+  if ((await inbox.getAttribute('aria-selected')) !== 'true') await search.press('ArrowDown')
+  assert.equal(await inbox.getAttribute('aria-selected'), 'true')
+  p.workers[0].name = p.workers[1].name = 'Platform Writer'
+  p.workers.reverse()
+  await publish()
+  await inbox.getByText(/Platform Writer · asker → Platform Writer · expert/).waitFor()
+  assert.ok(await inbox.locator('.quick-route').evaluate(fits))
+  issue.closed = 'Answered'
+  await publish()
+  await inbox.waitFor({ state: 'detached' })
+  await dialog.getByText(/This selection changed/).waitFor()
+  await search.press('Enter')
+  assert.equal(await rows.count(), 1)
+  assert.doesNotMatch(await message.innerText(), /Answer in Inbox/)
+  await search.press('ArrowDown')
+  await search.press('Enter')
+  await page.getByRole('dialog').getByText(issue.title, { exact: true }).first().waitFor()
+})
+
 function recordReply(p, issue, q, text) {
   issue.closed = text
   delete issue.answerVersion

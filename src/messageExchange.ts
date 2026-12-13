@@ -15,10 +15,9 @@ export type MessageLinks = {
   inbox?: boolean
 }
 
-export function messageLinks(p: Project) {
+export function messageLinks(p: Project, inbox = inboxQuestions(p)) {
   const pair = messagePairs(p)
   const hold = deliveryHolds(p)
-  const inbox = inboxQuestions(p)
   const paused = pausedRecipientIndex(p)
   return (m: Message): MessageLinks | undefined => {
     const links = pair(m)

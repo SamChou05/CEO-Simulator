@@ -4,6 +4,8 @@ import { gateAction } from '../attention/workGate.mjs'
 import { workerWait } from '../attention/workerWait'
 import { pausedRecipient } from '../../server/paused-recipient.mjs'
 import { deliveryLabel, deliveryHolds } from '../messageDelivery'
+import { inboxQuestions } from '../inboxQuestions'
+import { peerLabels } from '../peerLabels'
 import { live, statuses } from '../model'
 import type { Task, Worker } from '../types'
 import { usePanel } from './context'
@@ -25,11 +27,22 @@ export function TaskPath({ task, highlighted }: { task: Task; highlighted?: stri
       (!showing || !live(t)),
   )
   const hold = useMemo(() => deliveryHolds(p), [p])
+  const { name: owner } = useMemo(() => peerLabels(p.workers), [p.workers])
+  // Check the original snapshot before the path filters out conflicting records.
+  const inbox = useMemo(() => (path?.questions.length ? inboxQuestions(p) : undefined), [p, path])
   const peers = path?.questions.filter((m) => m.task === task.id) ?? []
   return (
     <>
       {path && (
-        <Path hold={hold} task={task} path={path} expanded={expanded} toggle={() => setExpanded(!expanded)} />
+        <Path
+          owner={owner}
+          inbox={inbox}
+          hold={hold}
+          task={task}
+          path={path}
+          expanded={expanded}
+          toggle={() => setExpanded(!expanded)}
+        />
       )}
       {!!deps.length && (
         <div className="rd-stack rd-tight">
@@ -47,14 +60,16 @@ export function TaskPath({ task, highlighted }: { task: Task; highlighted?: stri
       {!showing &&
         peers.map((m) => {
           const held = hold(m)
+          const escalated = inbox?.has(m)
           return (
             <button className="rd-row" key={m.id} onClick={() => open({ kind: 'message', id: m.id })}>
               <CircleHelp size={15} />
               <span className="rd-fill">
                 <span>
-                  {held === 'stop' ? 'Question on hold for' : 'Waiting for'}{' '}
-                  {path?.workers.get(m.to)?.name || 'Unavailable agent'}
+                  {held === 'stop' ? 'Question on hold for' : escalated ? 'Question for' : 'Waiting for'}{' '}
+                  {owner(m.to)}
                 </span>
+                {escalated && ' · Answer in Inbox'}
                 {held && held !== 'stop' && ' · On hold'}
               </span>
               <ChevronRight size={14} />
@@ -66,13 +81,15 @@ export function TaskPath({ task, highlighted }: { task: Task; highlighted?: stri
 }
 
 type PathProps = {
+  owner: ReturnType<typeof peerLabels>['name']
+  inbox?: ReturnType<typeof inboxQuestions>
   hold: ReturnType<typeof deliveryHolds>
   task: Task
   path: NonNullable<ReturnType<typeof taskPath>>
   expanded: boolean
   toggle: () => void
 }
-function Path({ hold, task, path, expanded, toggle }: PathProps) {
+function Path({ owner, inbox, hold, task, path, expanded, toggle }: PathProps) {
   const { open } = usePanel()
   const id = useId()
   const { p, workers, tasks, upstream, downstream, questions, requests, repairs, cyclic } = path
@@ -84,16 +101,13 @@ function Path({ hold, task, path, expanded, toggle }: PathProps) {
   ]
     .filter(Boolean)
     .join(' · ')
-  function owner(id?: string) {
-    return (id && workers.get(id)?.name) || 'Unavailable agent'
-  }
   const pauses = new Set<string>()
   function paused(w: Worker) {
     if (pauses.has(w.id)) return null
     pauses.add(w.id)
     return (
       <button type="button" className="rd-link" onClick={() => open({ kind: 'thread', id: w.id })}>
-        {w.name}’s queue is paused <ChevronRight size={13} />
+        {owner(w.id)}’s queue is paused <ChevronRight size={13} />
       </button>
     )
   }
@@ -191,7 +205,7 @@ function Path({ hold, task, path, expanded, toggle }: PathProps) {
                     <CircleHelp size={14} />
                     <span className="rd-fill">
                       <strong>
-                        {owner(m.from)} → {owner(m.to)} · {deliveryLabel(m, hold(m))}
+                        {owner(m.from)} → {owner(m.to)} · {deliveryLabel(m, hold(m), inbox?.has(m))}
                       </strong>
                       <span title={m.text} className="rd-path-quote">
                         {m.text}

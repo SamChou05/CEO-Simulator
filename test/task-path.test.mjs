@@ -244,3 +244,90 @@ test('task details open exact decisions, questions, paused agents and affected t
   assert.equal(await toggle.count(), 0)
   assert.deepEqual(errors, [])
 })
+
+test('same-name question recipients keep exact receipt links and only a verified Inbox cue', async (t) => {
+  const ui = await detailsPage(t)
+  if (!ui) return
+  const { page, errors } = ui
+  const { p, question } = fixture()
+  for (const w of p.workers) {
+    if (['Dev', 'Lin', 'Cy'].includes(w.id)) w.name = 'Platform Writer'
+    w.chat.push({ id: 'private', role: 'agent', at: 2, text: 'PRIVATE FINAL' })
+  }
+  Object.assign(question, { state: 'received', receivedAt: 2, attempt: 'read' })
+  const other = { ...question, id: 'similar', to: 'Cy', attempt: 'second' }
+  p.messages.unshift(other)
+  const issue = {
+    id: 'review',
+    kind: 'question',
+    peerQuestion: true,
+    worker: question.from,
+    message: question.id,
+    task: question.task,
+    title: question.text,
+    at: 3,
+  }
+  p.issues.push(issue)
+  const show = () => page.evaluate((data) => window.show(data), [p, { kind: 'task', id: question.task }])
+  const button = (name) => page.getByRole('button', { name })
+  const toggle = button(/^Dependency path/)
+  const path = page.getByRole('region', { name: 'Dependency path' })
+  const cues = button(/Answer in Inbox/)
+  await show()
+  await toggle.focus()
+  await page.keyboard.press('Tab')
+  const waiting = button(/^Waiting for Platform Writer · Cy$/)
+  assert.equal(await waiting.count(), 1)
+  assert.ok(await waiting.evaluate((el) => document.activeElement === el))
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Tab')
+  p.workers.reverse()
+  await show()
+  assert.equal(await cues.count(), 1)
+  assert.match(await cues.innerText(), /Platform Writer · Lin/)
+  assert.ok(await cues.evaluate((el) => document.activeElement === el))
+  await page.keyboard.press('Enter')
+  await toggle.press('Enter')
+  await path.waitFor()
+  await page.keyboard.press('Tab')
+  const ordinary = path.getByRole('button', {
+    name: /Platform Writer · Dev → Platform Writer · Cy · Received/,
+  })
+  assert.ok(await ordinary.evaluate((el) => document.activeElement === el))
+  await page.keyboard.press('Tab')
+  assert.equal(await cues.count(), 1)
+  assert.match(
+    await cues.innerText(),
+    /Platform Writer · Dev → Platform Writer · Lin · Received · Answer in Inbox/,
+  )
+  assert.ok(await cues.evaluate((el) => document.activeElement === el))
+  await page.keyboard.press('Enter')
+  assert.deepEqual(await page.evaluate(() => window.events), [
+    { kind: 'message', id: other.id },
+    { kind: 'message', id: question.id },
+    { kind: 'message', id: question.id },
+  ])
+  assert.doesNotMatch(await path.innerText(), /PRIVATE FINAL/)
+  assert.ok(await path.evaluate((el) => el.scrollWidth <= el.clientWidth))
+  p.issues.push({ ...issue, id: 'conflict' })
+  await show()
+  assert.equal(await cues.count(), 0)
+  p.issues.pop()
+  issue.id = 'bad issue'
+  await show()
+  assert.equal(await cues.count(), 0)
+  issue.id = 'review'
+  const specialist = p.workers.find((w) => w.id === question.to)
+  specialist.id = question.to = 'bad worker'
+  await show()
+  assert.equal(await cues.count(), 0)
+  specialist.id = question.to = 'Lin'
+  await show()
+  assert.equal(await cues.count(), 1)
+  issue.closed = 'Resolved'
+  await show()
+  assert.equal(await cues.count(), 0)
+  await toggle.press('Enter')
+  assert.equal(await cues.count(), 0)
+  assert.deepEqual(errors, [])
+})
