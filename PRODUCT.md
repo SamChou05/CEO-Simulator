@@ -165,6 +165,23 @@ The [worker instructions trial](test/instructions-delta.integration.mjs) compare
 
 These totals include history, schemas and variable CLI metadata. The first request grew by 440 bytes. Across the first eight assignments, input fell from 522,196 to 276,768 bytes and schemas stayed at 81,632 bytes. The [split rules](test/instructions-delta.test.mjs) apply independently to each formatted line of instructions or shared brief at 3,600 UTF-8 bytes or more on a team or a file-scoped solo assignment. Relay falls back to inline text when needed to fit the existing limits. A [restart trial](test/instructions-resume.integration.mjs) checks edits, compaction, SQLite recovery, a fork and clearing. Previous wording can remain in conversation history even when it no longer applies.
 
+### Reusing the brief during delegation
+
+Relay can give the CLI a separate, reusable copy of a 1,536–3,599 byte shared brief on an automatically delegated assignment or when a captain collects the results. The same thread and account must have two confirmed starts with identical guidance and the surrounding instructions must change. A successful collection can keep an active copy for the next dispatch. Each turn still supplies the current text and decision versions. [Offline tests](test/brief-layout.test.mjs) check identity, part limits and fallback to inline text. [Ordinary work and Send back](test/team-brief-authority.test.mjs) stay out of this optimization.
+
+The [installed CLI comparison](test/team-brief.integration.mjs) runs a scripted captain and two helpers. Each answer uses the current fee, pinned adjustment and both subtotals. Both paths made four starts and five provider requests per verified result. Each included 51,020 bytes of tool schemas per result. The table shows input plus schemas per correct result, rounded to the nearest byte, for one run with a 2,048-byte brief. Full requests include the other fields and variable CLI metadata.
+
+| Goals | Guidance edits | Inline bytes per result | With reuse | Full request change |
+| ---: | --- | ---: | ---: | ---: |
+| 4 | None | 232,055 | 223,820 | −2.35% |
+| 4 | Every third goal | 231,995 | 227,055 | −1.42% |
+| 4 | Every second goal | 232,085 | 232,349 | +0.08% |
+| 12 | None | 457,393 | 386,333 | −12.36% |
+| 12 | Every third goal | 457,642 | 436,637 | −3.65% |
+| 12 | Every second goal | 457,672 | 458,728 | +0.17% |
+
+Changing guidance every second goal can retire a new copy before the next turn reuses it. The test limits this overhead to 0.5% of input and full request bytes. Run `RELAY_TRIAL_GOALS=12 node --test test/team-brief.integration.mjs` to repeat the longer comparison. A [separate restart trial](test/team-brief-recovery.integration.mjs) covers cold resume, compaction and changes to both decisions and guidance. The loopback reports synthetic usage. Live token cost and latency remain unknown.
+
 ### File assignments on a stable team
 
 The [scripted CLI comparison](test/scoped-assignment.integration.mjs) changes the goal, file scope, expected result and context over eight assignments. The responder computes a refund and reports the current paths from the delivered prompt. Each path used eight requests, one per accepted answer, with 81,632 bytes of tool schemas.

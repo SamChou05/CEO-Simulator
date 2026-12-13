@@ -8,6 +8,8 @@ A solo developer should still be able to start with one prompt. See the [README]
 
 Prioritize the amount of correct, reviewed work one person can direct across many threads. Start with the [full repair workflow](AGENT-MANAGEMENT.md#end-to-end-trial) and use the [agent management checklist](AGENT-MANAGEMENT.md) to track the evidence.
 
+**Engineering priority.** Check working open-source implementations and their tests before building equivalents. Start with [T3 Code and the reuse plan](#open-source-reuse). Keep Relay’s account boundaries, durable coordination and private conversations intact.
+
 1. Give the captain one goal. Run independent assignments in parallel. Bring one consequential decision to the developer. Verify the intended Git revision and return one result with the supporting checks.
 2. Prove the team uses its memory. Save a decision, restart, and have a fresh agent apply it. Ask a teammate directly about the one unresolved detail. Check that the result uses both answers and that a routine finding waits for the next turn.
 3. Repeat the [ten-thread, three-project trial](test/workspace-capacity.integration.mjs). Measure time to locate and act on the main blocker, repeated questions, manual forwards, unnecessary interruptions, avoidable queue waits, duplicate starts, revision mismatches, input and project-switch latency, turn count and context size. Compare with the same task in plain Codex when feasible. Keep human timing, scripted timing and real token use separate.
@@ -25,6 +27,8 @@ The [peer exchange trial](test/context-reuse.integration.mjs) used eight scripte
 In the [idle team trial](test/idle-roster.integration.mjs), one agent completed eight small tasks while three peers stayed idle. Reusing the unchanged roster reduced serialized input from 206,385 to 151,126 bytes across eight scripted requests. The same tools and peer details were available. Live token use and the impact on model judgment remain open.
 
 The [brief trial](test/brief-delta.integration.mjs) cut total serialized request bytes by about 41% for a solo agent working on eight different file scopes with the same large brief. One busy thread on a team saved about 40% and rotating across four threads saved about 10%. Editing the brief every turn cost about 0.5% more. These scripted CLI checks measure bytes. Live token costs per correct result remain unknown.
+
+For [delegated work with a stable 2,048-byte brief](PRODUCT.md#reusing-the-brief-during-delegation), the scripted CLI used 12.36% fewer full request bytes over twelve goals. Editing guidance every second goal increased bytes by 0.17%. The same answers, starts and schemas were verified. Live token savings remain unmeasured.
 
 The human target is under one minute to identify and act on the key blocker. The targets for manual forwarding, duplicate starts and incorrect revision checks are zero. Address the worst observed bottleneck first. Keep account continuity and live verification in scope. Broader provider support, new automation and unrelated visual changes follow the core workflow.
 
@@ -246,9 +250,22 @@ See the [scheduler](server/coordinator.mjs), [checkout verification](server/hand
 - **Integration evidence.** Explore verification of equivalent patches after a rebase or cherry-pick. Preserve the original evidence and require a fresh check in the receiving checkout. Never overwrite edits or merge to satisfy a dependency automatically.
 - **Multi-repository goals and remote workers.** Coordinate one mission across repositories and hosts with explicit permissions at each destination. Give a remote reviewer only the selected contract, patch and source links. Support phone notifications, evidence review, decisions and pause controls with an audit trail.
 
-## T3 Code design references
+## Open-source reuse
 
-These examples inform both existing features and future work.
+Start with working code, fixtures and tests. Pin the upstream revision and paths, preserve its license and copyright notice, and adapt the smallest compatible unit. Compare behavior against Relay’s current implementation with disposable repositories. If a candidate drops an existing safeguard, retain that safeguard and add the failing case to the regression suite. Keep simulated and live checks separate.
+
+The first review uses [T3 Code at da89351987](https://github.com/pingdotgg/t3code/blob/da89351987ae1da2309b270e913d699550f3e9d1/LICENSE). The following links point to that revision.
+
+| Priority | Upstream starting point | Relay acceptance check |
+| --- | --- | --- |
+| 1. Turn usage | [Codex counter](https://github.com/pingdotgg/t3code/blob/da89351987ae1da2309b270e913d699550f3e9d1/apps/server/src/provider/CodexTurnTokenUsage.ts) and [provider tests](https://github.com/pingdotgg/t3code/blob/da89351987ae1da2309b270e913d699550f3e9d1/apps/server/src/provider/TurnTokenUsage.test.ts) | Adapt input, cached input, output and reasoning for Usage. Preserve unknowns, persistent totals and partial readings. Replay 80 → 30 → 30 → 80 → 88 as 88 partial. Verify retries and identical native IDs across accounts. |
+| 2. Native connections | [Claude driver](https://github.com/pingdotgg/t3code/blob/da89351987ae1da2309b270e913d699550f3e9d1/apps/server/src/provider/Drivers/ClaudeDriver.ts) and [Antigravity driver](https://github.com/pingdotgg/t3code/blob/da89351987ae1da2309b270e913d699550f3e9d1/apps/server/src/provider/Drivers/AntigravityDriver.ts) | Check session, sign-in, tool and cancellation fixtures against each existing adapter. Require separate native verification before enabling a provider. |
+| 3. Account reporting | [Usage aggregation](https://github.com/pingdotgg/t3code/blob/da89351987ae1da2309b270e913d699550f3e9d1/apps/server/src/usage/usageAggregation.ts) | Reconcile every helper and retry once. Keep quotas separate by account and count cache and reasoning within the reported totals. |
+| 4. Portable handoffs | [Handoff limits](https://github.com/pingdotgg/t3code/blob/da89351987ae1da2309b270e913d699550f3e9d1/packages/provider-core/src/server/handoffBudget.ts) and [boundary tests](https://github.com/pingdotgg/t3code/blob/da89351987ae1da2309b270e913d699550f3e9d1/apps/server/src/orchestration-v2/ContextHandoffBudget.test.ts) | Apply limits to reviewed project records. Keep private chat and action approvals on the original thread. |
+
+T3’s [instruction reuse](https://github.com/pingdotgg/t3code/blob/da89351987ae1da2309b270e913d699550f3e9d1/packages/provider-core/src/server/orchestrationInstructions.ts) checks tool availability and mode. Relay’s [team brief selection](server/brief-layout.mjs) also checks prior confirmed starts, delegated reports and thread identity. Use the upstream [context budget tests](https://github.com/pingdotgg/t3code/blob/da89351987ae1da2309b270e913d699550f3e9d1/apps/server/src/provider/AgentContextBudget.test.ts) as a candidate for further checks on instruction and schema size.
+
+### T3 Code design references
 
 | Area | T3 Code reference | Design goal for Relay |
 | --- | --- | --- |

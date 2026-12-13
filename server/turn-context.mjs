@@ -1,6 +1,7 @@
 import { nameOf, checkout, locationOf, sameCheckout } from './worker-location.mjs'
 import { deferredPayload } from './deferred-context.mjs'
 import { unconfirmedRows } from './move-outcomes.mjs'
+import { minimumTeamBriefBytes } from './brief-layout.mjs'
 import { revisionFeedback } from './revision-input.mjs'
 import { batchIntro } from './conversation.mjs'
 import {
@@ -262,6 +263,32 @@ function reassignmentContext(w, t) {
     .join(' ')
 }
 
+// Only propose a smaller brief on an actual team dispatch. The coordinator
+// chooses the final layout after checking this thread’s confirmed history.
+function teamBriefCandidate(p, w, t, canDelegate) {
+  if (
+    !t ||
+    p.demo ||
+    w.archived ||
+    w.imported ||
+    t.planOnly ||
+    t.review ||
+    revisionFeedback(t) ||
+    t.worker !== w.id ||
+    w.run?.task !== t.id ||
+    !w.run?.key ||
+    w.run.delivery ||
+    t.peer ||
+    t.handoff ||
+    t.evidence ||
+    t.moveNote ||
+    t.moveCommit
+  )
+    return false
+  if (!t.parent) return w.lead && w.run.leadGrant && (canDelegate || isChildReview(p, t))
+  return t.delegatedByLead === true && !t.delegationOrigin?.reassigned
+}
+
 export function turnContext(p, w, t, deferred, availableSlots, splitBrief = false) {
   const planning = t?.planOnly
   const scope = delegationState(p, w, t, availableSlots)
@@ -371,8 +398,17 @@ export function turnContext(p, w, t, deferred, availableSlots, splitBrief = fals
   // Preserve the independent brief and instruction thresholds for scoped solo work.
   const scopedSolo = roster.length === 1 && typeof t?.files === 'string' && t.files.trim().length > 0
   const eligible = splitBrief && (roster.length > 1 || scopedSolo)
-  const splitShared = eligible && Buffer.byteLength(shared) >= bytesPerPart
+  const sharedBytes = eligible ? Buffer.byteLength(shared) : 0
   const splitInstructions = eligible && instructions && Buffer.byteLength(instructions) >= bytesPerPart
+  const splitShared =
+    sharedBytes >= bytesPerPart ||
+    (splitBrief?.teamBrief &&
+      sharedBytes >= minimumTeamBriefBytes &&
+      roster.length > 1 &&
+      !scoped &&
+      !splitInstructions &&
+      !deferred.length &&
+      teamBriefCandidate(p, w, t, canDelegate))
   // Reference only this worker's current assignment. Keep every other
   // roster field in the body and the original row for the inline fallback.
   const { files, context, expected } = t ?? {}
