@@ -481,6 +481,7 @@ export type Panel = {
   id?: string
   worker?: string
   source?: string
+  startedEvent?: Pick<Log, 'id' | 'at'> & { project: string }
   expectedRun?: { turn: string; accountId: string }
   expectedParentAttempt?: string
   tab?: string

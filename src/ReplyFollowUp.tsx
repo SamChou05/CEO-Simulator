@@ -3,6 +3,7 @@ import { Reply, X } from 'lucide-react'
 import { answerSources, answerStatus } from './details/peerAnswerSource'
 import { agentLabel } from './agentLabel'
 import { unique } from './records'
+import { displayKey } from './preferences'
 import type { DetailProps, Project } from './types'
 import type { Go } from './Work'
 import './reply-follow-up.css'
@@ -62,6 +63,7 @@ function verified(p: Project | undefined, target: Target) {
 }
 
 type Props = {
+  active: boolean
   target: Target
   projects: Project[]
   tags: Map<string, string>
@@ -69,9 +71,36 @@ type Props = {
   clear: () => void
 }
 
-export function ReplyFollowUp({ target, projects, tags, go, clear }: Props) {
+export function ReplyFollowUp({ active, target, projects, tags, go, clear }: Props) {
   const p = unique(projects, target.project)
   const proof = useMemo(() => verified(p, target), [p, target])
+  const view = useRef<HTMLButtonElement>(null)
+  const available = active && !!proof?.reply
+  // Evidence may arrive after focus has moved elsewhere. Only follow a
+  // deliberate shortcut, through the same opener that Escape returns to.
+  useLayoutEffect(() => {
+    if (!available) return
+    function onKey(e: KeyboardEvent) {
+      if (
+        !e.altKey ||
+        e.ctrlKey ||
+        e.metaKey ||
+        e.shiftKey ||
+        e.code !== 'KeyJ' ||
+        e.repeat ||
+        e.defaultPrevented ||
+        e.isComposing ||
+        (e.target instanceof Element &&
+          e.target.closest('input, textarea, select, [contenteditable], [role="textbox"]'))
+      )
+        return
+      e.preventDefault()
+      view.current?.focus()
+      view.current?.click()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [available])
   if (!p || !proof?.reply) return null
   const { asker, reply, task } = proof
   const tag = tags.get(p.id)
@@ -81,12 +110,22 @@ export function ReplyFollowUp({ target, projects, tags, go, clear }: Props) {
       <div role="status">
         <Reply size={16} aria-hidden />
         <strong>Reply · {answerStatus(p, reply)}</strong>
-        <bdi title={p.name}>{p.name}</bdi>
-        {tag && <bdi className="reply-project-tag">· {tag}</bdi>}
-        <bdi title={name}>→ {name}</bdi>
+        <span className="reply-project">
+          <bdi title={p.name}>{p.name}</bdi>
+          {tag && <bdi className="reply-project-tag">· {tag}</bdi>}
+        </span>
+        <bdi className="reply-recipient" title={name}>
+          → {name}
+        </bdi>
       </div>
-      <button type="button" className="link" onClick={() => go({ kind: 'message', id: reply.id }, p)}>
-        View reply
+      <button
+        ref={view}
+        type="button"
+        className="link"
+        aria-keyshortcuts="Alt+J"
+        onClick={() => go({ kind: 'message', id: reply.id }, p)}
+      >
+        View reply <kbd aria-hidden="true">{displayKey('alt+j')}</kbd>
       </button>
       {task && (
         <button

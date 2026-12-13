@@ -6,7 +6,7 @@ const fold = (title: string) => title.normalize().trim().replace(/\s+/gu, ' ').t
 
 // Match the requesting assignment across surfaces, even after the specialist
 // moves on. Count duplicates across the whole project before filtering.
-export function peerAssignments(p: Project) {
+export function assignmentLabels(p: Project) {
   const missions = taskMissionNames(p)
   const titles = new Map<string, string>()
   const counts = new Map<string, number>()

@@ -8,6 +8,7 @@ const { outputFiles } = await build({
     resolveDir: fileURLToPath(new URL('../src/', import.meta.url)),
     contents: `
       export { taskRows, taskResults, messageRows, activityRows } from './work/projection'
+      export { activityLabels } from './work/activityLabels'
       export { runSelection } from './missions/runSelection'
     `,
   },
@@ -15,7 +16,7 @@ const { outputFiles } = await build({
   format: 'esm',
   write: false,
 })
-const { taskRows, taskResults, messageRows, activityRows, runSelection } = await import(
+const { taskRows, taskResults, messageRows, activityRows, runSelection, activityLabels } = await import(
   'data:text/javascript,' + encodeURIComponent(outputFiles[0].text)
 )
 
@@ -170,6 +171,71 @@ test('activity merges history by project and ID before filtering and stable time
   assert.deepEqual(events({ filter: 'Communication', query: 'updated' }), ['p/same'])
   assert.deepEqual(events({ filter: 'Decisions', query: 'sam' }), ['q/same'])
   assert.deepEqual(events({ matchesAgent: (project, id) => project === q && id === 'b' }), ['q/same'])
+})
+
+test('activity search uses only unambiguous project and task captions', () => {
+  const p = project('p')
+  const live = { id: 'same', kind: 'task', ref: 'one', at: 1 }
+  p.events = [live]
+  p.tasks = [task('one', 1)]
+  p.missions = [{ id: 'ship', goal: 'Deploy release', at: 1, steps: [{ id: 'stage', task: 'one' }] }]
+  const search = (rows) =>
+    activityRows(rows, { ...all, query: 'Deploy release' }, {}, activityLabels(rows, new Map()))
+  assert.equal(search([p]).length, 1)
+  assert.equal(search([p, { ...p }]).length, 0)
+  assert.equal(search([{ ...p, tasks: [...p.tasks, ...p.tasks] }]).length, 0)
+  assert.equal(search([{ ...p, messages: [{ id: 'one' }] }]).length, 0)
+  assert.equal(search([{ ...p, issues: [{ id: 'one' }] }]).length, 0)
+})
+
+test('cached history cannot redirect a live task or replace its worker', () => {
+  const p = project('p')
+  const live = {
+    id: 'same',
+    kind: 'task',
+    at: 42,
+    ref: 'run-2',
+    worker: 'a',
+    startedAttempt: 'real',
+    text: 'Current result',
+  }
+  for (const edit of [
+    { ref: 'run-1' },
+    { worker: 'b' },
+    { kind: 'message' },
+    { startedAttempt: 'wrong' },
+    { startedAttempt: undefined },
+    { at: 41 },
+  ]) {
+    const stale = { ...live, ...edit, text: 'Other result' }
+    for (const [current, cached] of [
+      [live, stale],
+      [stale, live],
+    ]) {
+      p.events = [current]
+      assert.equal(activityRows([p], all, { p: [cached] })[0].e, current)
+    }
+  }
+})
+
+test('historical starts with conflicting event or attempt IDs cannot select a run by row order', () => {
+  const p = project('p')
+  p.events = []
+  const start = { id: 'start', kind: 'task', at: 42, ref: 'run', worker: 'a', startedAttempt: 'first' }
+  const other = { ...start, id: 'good', startedAttempt: 'verified' }
+  for (const conflict of [{ id: 'also' }, { startedAttempt: 'instead' }, { worker: 'b' }]) {
+    const disputed = { ...start, ...conflict }
+    for (const rows of [
+      [start, other, disputed],
+      [disputed, other, start],
+    ]) {
+      assert.deepEqual(
+        activityRows([p], all, { p: rows }).map(({ e }) => e),
+        [other],
+      )
+    }
+  }
+  assert.equal(activityRows([p], all, { p: [start] })[0].e, start)
 })
 
 test('brief lookups keep live navigation over cached links and stay scoped to each project', () => {

@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { EventRow } from '../EventRow'
+import type { activityLabels } from './activityLabels'
+import { fullEventRows } from '../EventRow'
 import type { Go } from '../Work'
 import type { activityRows } from './projection'
 
@@ -7,10 +8,12 @@ import type { activityRows } from './projection'
 // first. Excess activity should not slow typing or opening a receipt.
 export function ActivityResults({
   rows,
+  labels,
   go,
   scope,
 }: {
   rows: ReturnType<typeof activityRows>
+  labels: ReturnType<typeof activityLabels>
   go: Go
   scope: string
 }) {
@@ -34,9 +37,7 @@ export function ActivityResults({
           Showing {limit} of {rows.length} events. Search includes older events.
         </div>
       )}
-      {rows.slice(0, limit).map(({ p, e }) => (
-        <EventRow key={JSON.stringify([p.id, e.id])} p={p} e={e} go={go} full />
-      ))}
+      {rows.slice(0, limit).map(fullEventRows(labels, go))}
       {rows.length > limit && (
         <button
           className="record inline"

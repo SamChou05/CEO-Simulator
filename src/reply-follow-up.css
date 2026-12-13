@@ -14,8 +14,20 @@
 }
 .reply-follow [role='status'] {
   flex: 1;
+  flex-wrap: wrap;
+  row-gap: 2px;
 }
-.reply-follow bdi {
+.reply-follow .reply-project {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.reply-follow .reply-recipient {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.reply-follow .reply-project bdi {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;

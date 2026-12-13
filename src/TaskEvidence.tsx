@@ -64,6 +64,7 @@ function GitState({ title, value }: { title: string; value?: Revision }) {
 type Props = Pick<DetailProps, 'p' | 'open'> & {
   attempts?: Attempt[]
   commandTask?: string
+  linkedStart?: string
   moving?: boolean
 }
 
@@ -365,7 +366,7 @@ function attachmentAuthor(p: Project, a: Attempt, message: Message, confirmed: b
   }
 }
 
-export function AttemptHistory({ p, open, attempts, commandTask, moving }: Props) {
+export function AttemptHistory({ p, open, attempts, commandTask, moving, linkedStart }: Props) {
   const [expanded, setExpanded] = useState(false)
   const details = useRef<HTMLDetailsElement>(null)
   // Task, goal usage and move evidence links focus the exact article before
@@ -502,6 +503,7 @@ export function AttemptHistory({ p, open, attempts, commandTask, moving }: Props
       <>
         <div className="rd-inline rd-space">
           <span>
+            {linkedStart && linkedStart === a.id && <strong>Linked from Activity · </strong>}
             {number && <>Run {number} · </>}
             <span className="rd-name" title={a.worker}>
               {ownerName(a.worker)}

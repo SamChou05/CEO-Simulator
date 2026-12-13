@@ -34,9 +34,11 @@ import { DeliveryWait, DeliveryReviews, RecipientQueue, ReplyReceipt } from './R
 import { HandoffAssignment } from './HandoffAssignment'
 import { Withdrawal } from './Withdrawal'
 import { deliveryLabel, deliveryState, priorReceipt, unansweredMissionQuestion } from '../messageDelivery'
-import { agentLabel } from '../agentLabel'
+import { agentLabel, agentLabels } from '../agentLabel'
 import { ProjectName } from '../ProjectName'
 import { messageLinks } from '../messageExchange'
+import { AssignmentIdentity } from './AssignmentIdentity'
+import { receiptTasks } from './receiptTasks'
 import { Context, usePanel, useProjectTag } from './context'
 import { submit, value, Rich, Head, Footer, Block } from './Panel'
 import { date, time, kinds } from './format'
@@ -84,6 +86,15 @@ export function ComposeMessage() {
     question = kind === 'question'
   const sender = workers.find((w) => w.id === from)
   const recipient = recipients.find((w) => w.id === to)
+  // The native options already announce the full ID, but a closed select
+  // can clip it. Match names before filtering the sender out of To.
+  const duplicates = agentLabels(people)
+  const selectedId = (id: string) =>
+    duplicates.has(id) && (
+      <bdi className="rd-muted" aria-hidden="true">
+        {id}
+      </bdi>
+    )
   const missingSender = !!from && (!sender || !!sender.archived)
   const missingRecipient = !!to && !recipient
   const current = question && from && !missingSender ? questionSource(p, from) : undefined
@@ -140,6 +151,7 @@ export function ComposeMessage() {
                 )}
                 <ThreadList workers={people} />
               </select>
+              {selectedId(from)}
             </label>
             <label className="rd-field">
               To
@@ -152,6 +164,7 @@ export function ComposeMessage() {
                 )}
                 <ThreadList workers={recipients} />
               </select>
+              {selectedId(to)}
             </label>
           </div>
           {!from && kind === 'message' && !p.demo && people.length >= 2 && (
@@ -345,7 +358,7 @@ export function MessageDetail({ m }: { m: Message }) {
         </div>
       </>
     )
-  const { origin, request } = links
+  const { origin, request } = receiptTasks(p, m, links)
   const original = m.replyTo && links.question
   const originalAsker =
     original &&
@@ -585,8 +598,9 @@ export function MessageDetail({ m }: { m: Message }) {
         {original && request && request !== origin && (
           <div className="rd-stack rd-tight">
             <span className="rd-name">Requesting task</span>
+            <AssignmentIdentity task={request} />
             <Context.Provider value={display}>
-              <TaskRow task={request} person />
+              <TaskRow key={request.id} task={request} person />
             </Context.Provider>
           </div>
         )}
@@ -599,8 +613,9 @@ export function MessageDetail({ m }: { m: Message }) {
                   ? 'Sender’s task'
                   : 'Related task'}
             </span>
+            {(question || original) && <AssignmentIdentity task={origin} />}
             <Context.Provider value={display}>
-              <TaskRow task={origin} person />
+              <TaskRow key={origin.id} task={origin} person />
             </Context.Provider>
             {m.kind === 'handoff' && <AttemptHistory p={p} open={open} attempts={origin.attempts} />}
           </div>

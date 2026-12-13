@@ -23,9 +23,10 @@ import { peerLabels } from '../peerLabels'
 import { inboxQuestions } from '../inboxQuestions'
 import { projectTags } from '../projectLabels'
 import { uniqueById } from '../records'
-import { peerAssignments } from '../work/peerAssignments'
+import { assignmentLabels } from '../work/assignmentLabels'
 import { Avatar } from '../Avatar'
-import { EventRow } from '../EventRow'
+import { activityLabels } from '../work/activityLabels'
+import { fullEventRows } from '../EventRow'
 import type { Go, Nav } from '../Work'
 import { downstreamLabel } from '../attention/decisions.mjs'
 import { visitTime } from '../attention/signals.mjs'
@@ -61,7 +62,7 @@ function peerCues(projects: Project[]) {
     if (!identifier(p.id) || !p.issues.some(openPeerIssue)) continue
     const questions = new Map(Array.from(inboxQuestions(p), (m) => [m.id, m]))
     const peers = peerLabels(p.workers)
-    const assignment = peerAssignments(p)
+    const assignment = assignmentLabels(p)
     for (const issue of uniqueById(p.issues)) {
       if (!openPeerIssue(issue) || !identifier(issue.id)) continue
       // A unique issue may still be inspected if the exchange has gone stale.
@@ -380,7 +381,12 @@ function ProjectSummary({
   )
 }
 
-function Activity({ projects, go, storageKey }: Pick<Props, 'projects' | 'go'> & { storageKey: string }) {
+function Activity({
+  projects,
+  go,
+  storageKey,
+  tags,
+}: Pick<Props, 'projects' | 'go'> & { storageKey: string; tags: Map<string, string> }) {
   const [cutoff, setCutoff] = useState(() => {
     try {
       return visitTime(localStorage.getItem(storageKey) || '', Date.now())
@@ -419,9 +425,7 @@ function Activity({ projects, go, storageKey }: Pick<Props, 'projects' | 'go'> &
       )}
       <div className="records">
         {updates.length ? (
-          updates
-            .slice(0, expanded ? undefined : 5)
-            .map(({ e, p }) => <EventRow key={JSON.stringify([p.id, e.id])} p={p} e={e} go={go} full />)
+          updates.slice(0, expanded ? undefined : 5).map(fullEventRows(activityLabels(projects, tags), go))
         ) : (
           <div className="blank">You’re up to date.</div>
         )}
@@ -480,7 +484,7 @@ export function Overview({ projects, go, nav, capacity, act, snapshot }: Props) 
         </div>
       </section>
       {real.length > 0 && <GitHubChanges projects={real} go={go} />}
-      <Activity projects={visible} go={go} storageKey={storageKey} />
+      <Activity tags={tags} projects={visible} go={go} storageKey={storageKey} />
     </div>
   )
 }

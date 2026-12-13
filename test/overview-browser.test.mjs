@@ -239,7 +239,8 @@ test('overview routes overlapping IDs and isolates demo history', { timeout: 25_
     await follow(card.getByRole('button', { name: 'Check redirects' }), p, { kind: 'task', id: 'client' })
     await follow(card.getByRole('button', { name: 'Open prerequisite' }), p, { kind: 'task', id: 'policy' })
     await follow(button('Open ' + p.name + ' office'), p, 'office')
-    const mission = button(p.missions[0].goal)
+    // The same mission now labels its task history. Check both destinations.
+    const mission = card.getByRole('button', { name: p.missions[0].goal })
     assert.match(await mission.innerText(), /1 of 2 complete/)
     assert.equal(await mission.locator('progress').evaluate((el) => el.position), 0.5)
     await follow(mission, p, { kind: 'missions', id: 'launch' })
@@ -248,7 +249,9 @@ test('overview routes overlapping IDs and isolates demo history', { timeout: 25_
       p,
       { kind: 'usage' },
     )
-    await follow(button(p.events[0].text), p, { kind: 'task', id: 'prep' })
+    const event = button(p.events[0].text)
+    assert.ok((await event.innerText()).includes(p.missions[0].goal))
+    await follow(event, p, { kind: 'task', id: 'prep' })
   }
   await follow(signal('Work to check', 'Verify fixture changes'), live[1], { kind: 'task', id: 'verify' })
   await follow(signal('Work to check', 'Inspect checkout'), live[1], { kind: 'git', worker: 'qa' })

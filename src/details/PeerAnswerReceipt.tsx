@@ -9,6 +9,7 @@ import { unique } from '../records'
 import type { Issue, Message } from '../types'
 import { OpenWorker } from './AgentRows'
 import { usePanel } from './context'
+import { AssignmentIdentity } from './AssignmentIdentity'
 import { TaskRow } from './TaskRows'
 import { date } from './format'
 import { Block, Head } from './Panel'
@@ -99,6 +100,7 @@ export function PeerAnswerReceipt({ issue: i, local }: { issue: Issue; local?: L
           <>
             <div className="rd-stack rd-tight">
               <span className="rd-name">Current work · {agentLabel(p.workers, owner)}</span>
+              <AssignmentIdentity task={proof.task} />
               <TaskRow task={proof.task} />
             </div>
             <AttemptHistory p={p} open={open} attempts={proof.task.attempts} />
