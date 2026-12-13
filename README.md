@@ -419,6 +419,10 @@ When a linked decision changes before delivery, the paused queue shows **Histori
 
 When you send a message for an agent, Relay identifies you as its author in the receiving agent’s input, including deferred messages. This attribution grants no extra permissions. The sender’s checkout and the thread that should receive a reply stay the same.
 
+For repeated questions, check the mission run and task number in **Needs you** or **Inbox**. While Relay is sending a versioned answer, reopening the question or its message in the same tab still shows **Sending answer**. You can work on another question in the meantime.
+
+After answering directly from **Overview** or **Inbox**, use **View reply** to check delivery, or **Open task** to inspect the requesting assignment. This shortcut appears after Relay verifies the saved answer. It stays on the current page until dismissed or replaced. You can also find the receipt in **Messages**.
+
 If the connection drops while sending, use **Check saved answer** in the same tab. Relay reads the latest exchange without sending another reply. If delivery is unconfirmed and the same question is still open, you can review and send again. If you see **Answer saved**, a refresh is still pending. Relay keeps the send button unavailable for that version even if an older snapshot still shows the question as open. If the saved answer differs from your draft, copy the draft before clearing it and checking again. A late reply can also leave a read-only copy of your edit in the open panel. Copy it before closing or reloading.
 
 The resolved question shows the recorded answer and links to the reply when Relay can verify the exchange. **View decision** opens the linked project decision, including its current revision or withdrawal. An older answer can lack a verifiable source.

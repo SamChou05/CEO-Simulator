@@ -540,7 +540,7 @@ export function MessageDetail({ m }: { m: Message }) {
             <Block label={question ? 'Answer' : 'Action taken'} text={result} />
           </div>
         ) : peer ? (
-          !check.control && (
+          !check.guarding && (
             <p className="rd-muted">
               No linked answer was recorded. Replies here go to <bdi>{peer.from}</bdi> without adding a
               decision to the brief.
@@ -619,7 +619,7 @@ export function MessageDetail({ m }: { m: Message }) {
           <form
             className="rd-stack"
             onSubmit={submit((data) => {
-              if (busy || respond !== receipt || check.control) return
+              if (busy || respond !== receipt || !check.begin()) return
               const field = editor.current
               const submitted = field?.value
               run(
@@ -663,7 +663,7 @@ export function MessageDetail({ m }: { m: Message }) {
               <button className="rd-btn" type="button" onClick={() => setRespond(undefined)}>
                 Cancel
               </button>
-              {check.control || (
+              {check.progress || check.control || (
                 <button className="rd-primary" type="submit" disabled={busy || respond !== receipt}>
                   {question ? 'Submit answer' : 'Record action'}
                 </button>
@@ -682,8 +682,8 @@ export function MessageDetail({ m }: { m: Message }) {
               </button>
             )}
             <span className="rd-fill" />
-            {receipt && check.confirmed ? (
-              <form>{check.control}</form>
+            {receipt && (check.confirmed || check.pending) ? (
+              <form>{check.progress || check.control}</form>
             ) : (
               receipt && (
                 <>

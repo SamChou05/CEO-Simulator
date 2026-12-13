@@ -10,6 +10,8 @@ type Peer = NonNullable<ReturnType<typeof peerQuestion>>
 // Keep the guard across panel changes, including switching from Inbox to
 // the receipt. Only opaque review versions live here, never the answer.
 type Status = 'unconfirmed' | 'saved'
+// Never evict a request that's still running when trimming old receipts.
+const inFlight = new Set<string>()
 const unresolved = new Map<string, Status>()
 const listeners = new Set<() => void>()
 const subscribe = (listener: () => void) => {
@@ -54,18 +56,30 @@ export function usePeerAnswerCheck(peer?: Peer | null, recorded?: () => void) {
   const key = version && peer ? JSON.stringify([p.id, peer.issue.id, version]) : undefined
   const [checking, setChecking] = useState(false)
   const [notice, setNotice] = useState('')
-  const status = useSyncExternalStore(subscribe, () => (key ? unresolved.get(key) : undefined))
+  const status = useSyncExternalStore(subscribe, () =>
+    key && inFlight.has(key) ? 'pending' : key ? unresolved.get(key) : undefined,
+  )
+  const pending = status === 'pending'
   const confirmed = status === 'saved'
   const guarding = !!status
 
-  function settled(ok: boolean) {
-    if (!key || !refreshSnapshot) return
+  // Claim the version synchronously, even if a second form hasn't rerendered yet.
+  function begin() {
+    if (!key) return true
+    if (inFlight.has(key) || unresolved.has(key)) return false
+    inFlight.add(key)
     setNotice('')
-    mark(key, ok ? 'saved' : 'unconfirmed')
+    listeners.forEach((listener) => listener())
+    return true
+  }
+
+  function settled(ok?: boolean) {
+    if (!key || !inFlight.delete(key)) return
+    mark(key, !refreshSnapshot || ok === undefined ? undefined : ok ? 'saved' : 'unconfirmed')
   }
 
   async function check(form: HTMLFormElement) {
-    if (!refreshSnapshot || !peer || !key || !guarding || checking) return
+    if (!refreshSnapshot || !peer || !key || !guarding || pending || checking) return
     setChecking(true)
     const { message, issue } = peer
     let resolved = false
@@ -133,7 +147,12 @@ export function usePeerAnswerCheck(peer?: Peer | null, recorded?: () => void) {
     if (resolved) recorded?.()
   }
 
-  const control = guarding && (
+  const progress = pending && (
+    <span className="rd-muted" role="status">
+      Sending answer…
+    </span>
+  )
+  const control = guarding && !pending && (
     <div className="rd-stack rd-tight" role="status">
       <span className="rd-muted">
         {confirmed && 'Answer saved. '}
@@ -154,5 +173,5 @@ export function usePeerAnswerCheck(peer?: Peer | null, recorded?: () => void) {
       </button>
     </div>
   )
-  return { control, settled, guarding, confirmed }
+  return { begin, settled, pending, progress, control, guarding, confirmed }
 }

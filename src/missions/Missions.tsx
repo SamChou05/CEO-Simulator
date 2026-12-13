@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { GitFork, Play, Plus, Target, X } from 'lucide-react'
 import type { DetailProps } from '../types'
+import { ProjectName } from '../ProjectName'
+import { projectTags } from '../projectLabels'
 import { decisionBlocks, readableDecision } from '../../server/decision-gates.mjs'
 import { MissionDecisions } from './MissionDecisions'
 import { SpecialistReview } from './SpecialistReview'
@@ -785,6 +787,8 @@ function Workspace(
   },
 ) {
   const { p, panel, close, open, initialRun } = props
+  const projects = props.snapshot?.projects
+  const tag = useMemo(() => projectTags(projects ?? []).get(p.id), [projects, p.id])
   // Another tab can confirm a new decision without changing the proposal ID.
   // Keep this review tied to the assignment the user opened.
   const [reviewVersion] = useState(() =>
@@ -858,8 +862,8 @@ function Workspace(
           </span>
           <div className="ms-fill">
             <h2>{layout ? (layout.editing ? 'Separate draft' : 'Reuse stage layout') : 'Missions'}</h2>
-            <p className="ms-muted ms-truncate">
-              {p.name} · {p.demo ? 'Demo' : 'Live'}
+            <p className={tag ? 'ms-muted ms-project' : 'ms-muted ms-truncate'}>
+              {tag ? <ProjectName name={p.name} tag={tag} /> : p.name} · {p.demo ? 'Demo' : 'Live'}
             </p>
           </div>
           {layout ? (

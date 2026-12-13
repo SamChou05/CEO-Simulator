@@ -82,7 +82,7 @@ test('Overview keeps a same-name project identifiable through peer review and th
     if (path === '/relay.svg') return route.fulfill({ status: 204 })
     if (path === '/api/action') {
       posts.push(req.postDataJSON())
-      return route.fulfill({ json: { result: true } })
+      return route.fulfill({ json: { result: 'reply' } })
     }
     if (path === '/api/state') return route.fulfill({ json: state })
     errors.push(path)
@@ -144,6 +144,9 @@ test('Overview keeps a same-name project identifiable through peer review and th
     ['ack', east.id, 'question', 'Use the east endpoint.', 'a'.repeat(64)],
   )
 
+  const follow = page.getByRole('region', { name: 'Last peer reply' })
+  // The successful POST identifies the reply. Wait for matching durable evidence.
+  assert.equal(await follow.count(), 0)
   const [issue] = east.issues
   issue.closed = result
   issue.peerReply = { id: 'reply', decision: null }
@@ -164,6 +167,27 @@ test('Overview keeps a same-name project identifiable through peer review and th
   await publish()
   await row('east0001').waitFor({ state: 'detached' })
   await row('west0002').waitFor()
+  await follow.getByText('· east0001').waitFor()
+  assert.ok(await follow.evaluate(fits))
+  assert.match(await follow.innerText(), /Reply · Sent/)
+  const [reply] = east.messages
+  for (const override of [
+    { messages: [...east.messages, { ...reply }] },
+    { issues: [{ ...issue, peerReply: { id: 'other', decision: null } }] },
+    { issues: [{ ...issue, peerReply: { id: 'reply', decision: 'shared' } }] },
+    { cwd: '/different' },
+    { storageHold: { id: 'hold', since: Date.now() } },
+    { activityStale: true },
+  ]) {
+    await page.evaluate((s) => window.publish(s), { ...state, projects: [{ ...east, ...override }, west] })
+    await follow.waitFor({ state: 'detached' })
+    await publish()
+    await follow.waitFor()
+  }
+  await follow.getByRole('button', { name: 'Dismiss reply shortcut' }).press('Enter')
+  await follow.waitFor({ state: 'detached' })
+  await publish()
+  assert.equal(await follow.count(), 0)
   await page.keyboard.press('Control+k')
   await page.getByRole('combobox', { name: 'Search workspace' }).fill('east endpoint')
   await page.getByRole('option').filter({ hasText: 'Resolved' }).click()

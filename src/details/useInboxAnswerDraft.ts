@@ -188,10 +188,10 @@ export function pruneInboxAnswerDrafts(projects: Project[]) {
   }
 }
 
-// IssueDetail keys the editor by scope. The only state shared across mounts
-// is the unsent text, never a confirmation, a pending operation or a tool answer.
+// The draft cache shares only unsent text. Peer submissions have a separate
+// version guard shared with the message receipt.
 export function useInboxAnswerDraft(scope: string, i: Issue) {
-  const { p, act, close, foreground } = usePanel()
+  const { p, act, close, foreground, peerAnswered } = usePanel()
   const request = useMemo(() => scope && requestKey(p, i, scope), [scope, p, i])
   const [copy, setCopy] = useState(() => currentCopy(request))
   const [draft, setDraft] = useState<Draft>(() => {
@@ -240,35 +240,41 @@ export function useInboxAnswerDraft(scope: string, i: Issue) {
     else setDraft({ text })
   }
 
-  async function send(settled: (ok: boolean) => void, mode: 'decision' | 'reply' = 'decision') {
+  async function send(
+    check: { begin: () => boolean; settled: (ok?: boolean) => void },
+    mode: 'decision' | 'reply' = 'decision',
+  ) {
     if (!scope || sending.current || current.current !== draft || !draft.text.trim()) return
     if (mode === 'reply' && (!openPeerIssue(i) || !i.message || !i.answerVersion)) return
+    if (!check.begin()) return
     sending.current = true
     setPending(true)
     try {
       // Panel.run skips its success callback after a search jump. A receipt
       // must still retire the submitted revision, even after unmount.
       const answer = draft.text.trim()
+      let result
       if (mode === 'reply') {
-        await act('ack', { id: i.message, result: answer, expectedAnswerVersion: i.answerVersion })
+        result = await act('ack', { id: i.message, result: answer, expectedAnswerVersion: i.answerVersion })
       } else {
-        await act('resolve', {
+        result = await act('resolve', {
           id: i.id,
           answer,
           ...(i.answerVersion && { expectedAnswerVersion: i.answerVersion }),
         })
       }
-      settled(true)
+      check.settled(true)
       const unchanged = latestEdit.current === draft
       if (drafts.get(scope)?.draft === draft) remember(scope, p.id, i.id, request, resolved)
       // A snapshot can invalidate the editor while this request is in flight.
       if (copies.get(request)?.draft === draft) forget(copies, request)
       else discardCopy()
+      if (unchanged && openPeerIssue(i) && typeof result === 'string') peerAnswered?.(i, result, mode)
       if (active.current && unchanged) close()
     } catch (error) {
       // An explicit rejection can be corrected in place. A lost response
       // could mean the answer was already saved.
-      if (!(error as { rejected?: boolean })?.rejected) settled(false)
+      check.settled((error as { rejected?: boolean })?.rejected ? undefined : false)
     } finally {
       sending.current = false
       setPending(false)
