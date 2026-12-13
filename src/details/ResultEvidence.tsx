@@ -7,6 +7,7 @@ import type { Attempt, Issue, Project, Revision, Task } from '../types'
 import { AttemptCommands } from './AttemptCommands'
 import { usePanel } from './context'
 import { date } from './format'
+import { GoalUsage } from './GoalUsage'
 
 // A pending review has no attempt ID. Only its final recorded turn can
 // supply evidence, even if an earlier attempt produced identical text.
@@ -193,6 +194,7 @@ export function ResultEvidence({ task, attempt }: { task: Task; attempt?: Attemp
         <p className="rd-muted">Starting checks do not verify the finished result.</p>
       )}
       {attempt && <AttemptCommands task={task.id} attempt={attempt} />}
+      <GoalUsage taskId={task.id} />
     </div>
   )
 }

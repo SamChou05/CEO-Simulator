@@ -171,7 +171,7 @@ test('only exact project-local recipients and unambiguous records can expose att
     ({ p, recipient }) => p.workers.push({ ...recipient, accountId: 'personal' }),
     ({ p, sender }) => p.workers.push({ ...sender }),
     ({ p, message }) => p.messages.push({ ...message, to: 'other' }),
-    ({ p, task }) => p.tasks.push({ ...task, attempts: [] }),
+
     ({ p, task, run }) =>
       p.tasks.push({ ...task, id: 'other-task', attempts: [{ ...run, worker: 'other' }] }),
     ({ p, message, run }) => p.messages.push({ ...message, id: 'other-message', attempts: [run] }),
@@ -185,6 +185,14 @@ test('only exact project-local recipients and unambiguous records can expose att
     assert.doesNotMatch(body, /Private finding|Attached handoff/, String(change))
     assert.equal(await article.locator('button.rd-row').count(), 0, String(change))
   }
+  // An ambiguous task now withholds the entire panel, including all attachments.
+  const duplicate = fixture()
+  duplicate.p.tasks.push({ ...duplicate.task, attempts: [] })
+  await show(page, duplicate.p)
+  await page.getByText('Item unavailable').waitFor()
+  assert.equal(await article.count(), 0)
+  assert.doesNotMatch(await page.locator('.rd').innerText(), /Private finding|Attached handoff/)
+
   assert.deepEqual(await page.evaluate(() => window.events), [])
   assert.deepEqual(errors, [])
 })

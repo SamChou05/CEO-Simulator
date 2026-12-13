@@ -10,3 +10,20 @@
   padding: 7px 0;
   overflow-wrap: anywhere;
 }
+.rd .goal-usage-runs button {
+  width: 100%;
+  gap: 5px;
+  line-height: inherit;
+  overflow-wrap: anywhere;
+}
+.rd .goal-usage-runs button svg,
+.rd .goal-usage-runs button:hover {
+  color: var(--rd-accent);
+}
+.rd .goal-usage-action {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}

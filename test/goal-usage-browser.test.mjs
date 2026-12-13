@@ -3,7 +3,7 @@ import test from 'node:test'
 import { makeProject } from '../server/store.mjs'
 import { detailsPage } from './helpers/details-page.mjs'
 
-test('goal usage is opt-in and follows the whole assignment across refreshed snapshots', async (t) => {
+async function setup(t) {
   const ui = await detailsPage(t)
   if (!ui) return
   const { page, errors } = ui
@@ -54,6 +54,14 @@ test('goal usage is opt-in and follows the whole assignment across refreshed sna
     page.evaluate(([p, id]) => window.show([p, { kind: 'task', id }, { projects: [p] }]), [p, id])
   const toggle = page.locator('summary').filter({ hasText: 'Goal token usage' })
   const usage = page.getByRole('region', { name: 'Goal token usage' })
+  t.after(() => assert.deepEqual(errors, []))
+  return { page, p, root, child, show, run, toggle, usage }
+}
+
+test('goal usage is opt-in and follows the whole assignment across refreshed snapshots', async (t) => {
+  const ui = await setup(t)
+  if (!ui) return
+  const { page, p, root, child, show, run, toggle, usage } = ui
   await show()
   assert.equal(await page.locator('[aria-label="Goal token usage"]').count(), 0)
   await toggle.press('Enter')
@@ -131,5 +139,103 @@ test('goal usage is opt-in and follows the whole assignment across refreshed sna
   await show(root.id)
   assert.equal(await toggle.count(), 0)
   assert.deepEqual(await page.evaluate(() => window.events), [])
-  assert.deepEqual(errors, [])
+})
+
+test('goal usage opens exact sources and focuses local attempts without stacking another task', async (t) => {
+  const ui = await setup(t)
+  if (!ui) return
+  const { page, p, root, child, show, run, toggle, usage } = ui
+  const events = () => page.evaluate(() => window.events.splice(0))
+  const original = root.attempts[0]
+  root.worker = 'editor'
+  root.attempts.push({ ...run('new', 'editor', { tokens: 42 }), startedAt: 30, endedAt: 40 })
+  child.status = child.attempts[0].status = 'failed'
+  // Task and message IDs can overlap. Only the dedicated turn owns its receipt.
+  const message = {
+    id: root.id,
+    from: 'lead',
+    to: 'editor',
+    kind: 'message',
+    text: 'Private message',
+    state: 'acted',
+    at: 2,
+    usageRoot: 'task:' + root.id,
+    attempts: [run('peer', 'editor', { tokens: 3 })],
+  }
+  p.messages = [message]
+  await show()
+  await toggle.press('Enter')
+  await usage.waitFor()
+  const button = (name) => usage.getByRole('button', { name })
+  await button(/^Whole goal/).press('Enter')
+  assert.deepEqual(await events(), [{ kind: 'task', id: root.id }])
+  await button(/^Show in Run history/).press('Space')
+  const focused = page.locator('[data-attempt]:focus')
+  assert.equal(await focused.getAttribute('data-attempt'), 'child')
+  assert.ok(
+    await focused.evaluate(
+      (el) =>
+        el.closest('details').open &&
+        el.getBoundingClientRect().top >= document.querySelector('.rd-head').getBoundingClientRect().bottom,
+    ),
+  )
+  assert.deepEqual(await events(), [])
+  const peer = button(/^Open message receipt/)
+  assert.doesNotMatch(await usage.innerText(), /Private message/)
+  await peer.press('Enter')
+  assert.deepEqual(await events(), [{ kind: 'message', id: message.id }])
+
+  await peer.focus()
+  await page.keyboard.down('Space')
+  message.id = 'replacement'
+  await show()
+  await page.keyboard.up('Space')
+  assert.deepEqual(await events(), [])
+  message.to = 'lead'
+  await show()
+  assert.equal(await peer.count(), 0)
+  message.to = 'editor'
+  message.attempts[0].id = original.id
+  await show()
+  assert.equal(await peer.count(), 0)
+  const first = button(/^Open task attempt.*#first/)
+  assert.equal(await first.count(), 0)
+  message.attempts[0].id = 'peer'
+  p.activityStale = true
+  await show()
+  assert.equal(await usage.getByRole('button').count(), 0)
+  p.activityStale = false
+  await show()
+  await first.press('Enter')
+  const destinations = await events()
+  assert.deepEqual(destinations, [
+    { kind: 'task', id: root.id, tab: 'attempt', source: original.id, worker: original.worker },
+  ])
+  await page.evaluate(([p, panel]) => window.show([p, panel, { projects: [p] }]), [p, destinations[0]])
+  assert.equal(await focused.getAttribute('data-attempt'), original.id)
+  // A later refresh must never silently select an unrelated result.
+  const ambiguous = {
+    ...p,
+    tasks: [{ ...root, title: 'Wrong destination', result: 'Private report' }, ...p.tasks],
+  }
+  await page.evaluate(
+    ([p, panel]) => window.show([p, panel, { projects: [p] }]),
+    [ambiguous, destinations[0]],
+  )
+  await page.getByText('Item unavailable').waitFor()
+  assert.doesNotMatch(
+    await page.locator('.rd').innerText(),
+    /Wrong destination|Private report|Hand off result/i,
+  )
+  await page.evaluate(([p, panel]) => window.show([p, panel, { projects: [p] }]), [p, destinations[0]])
+  await toggle.press('Enter')
+  await button(/^Open task .*#child/).press('Enter')
+  assert.deepEqual(await events(), [{ kind: 'task', id: child.id }])
+  await peer.press('Enter')
+  const [receipt] = await events()
+  await page.evaluate(([p, panel]) => window.show([p, panel, { projects: [p] }]), [p, receipt])
+  await page.getByText(message.text, { exact: true }).waitFor()
+  await page.locator('summary').filter({ hasText: 'Run history' }).press('Enter')
+  assert.ok(await page.locator('[data-attempt="peer"]').isVisible())
+  assert.deepEqual(await events(), [])
 })
