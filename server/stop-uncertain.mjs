@@ -161,6 +161,7 @@ export function inspectRecovery(c, p, a) {
       )
       if (issue && (!issue.stop.attempt || issue.stop.attempt === attempt.id)) noteActive(c, p, issue)
     },
+    c,
   )
 }
 

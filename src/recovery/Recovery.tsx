@@ -22,6 +22,7 @@ type Props = {
   attempt: Attempt
   task?: string
   message?: string
+  submissionKey?: string
   original?: OriginalTask
   locked?: boolean
 }
@@ -36,6 +37,7 @@ const labels = {
 
 type Report = {
   state: keyof typeof labels
+  startMatch?: 'completed' | 'failed' | 'interrupted'
   summary: string
   attempt: string
   turn?: string
@@ -82,6 +84,7 @@ export function PreviousActivity({
 }
 
 function Check({ act, worker, attempt, task, message, onHold, stop, direct, original, locked }: Props) {
+  const submission = !attempt.turn
   const [latest, setLatest] = useState<{ report?: Report; afterActivity: boolean }>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -107,6 +110,22 @@ function Check({ act, worker, attempt, task, message, onHold, stop, direct, orig
       })
       if (result?.attempt !== attempt.id || result.turn !== attempt.turn)
         throw new Error('The recorded turn changed. Reopen the assignment to check it.')
+      // A submission check can only report a historical observation. Never
+      // upgrade it into turn evidence or expose files, replies or review actions.
+      if (
+        submission &&
+        (result.state !== 'unknown' ||
+          result.reply !== undefined ||
+          !Array.isArray(result.files) ||
+          result.files.length ||
+          typeof result.summary !== 'string' ||
+          !Number.isSafeInteger(result.checkedAt) ||
+          (result.threadActive !== undefined && typeof result.threadActive !== 'boolean') ||
+          (result.threadActive && result.startMatch !== undefined) ||
+          (result.startMatch !== undefined &&
+            !['completed', 'failed', 'interrupted'].includes(result.startMatch)))
+      )
+        throw new Error('The submission could not be verified. Check again.')
       setLatest({ report: result, afterActivity: observed })
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not check the turn. Try again.')
@@ -115,6 +134,14 @@ function Check({ act, worker, attempt, task, message, onHold, stop, direct, orig
     }
   }
   const [title, Icon] = report ? labels[report.state] : (['Codex history', History] as const)
+  const checkLabel = submission ? 'Check submission' : 'Check turn'
+  const heading = !submission
+    ? title
+    : report?.startMatch
+      ? 'Matching Codex turn · ' + report.startMatch
+      : report || error
+        ? 'Submission unconfirmed'
+        : 'Start not acknowledged'
   const history = report && (
     <>
       <p>{report.summary}</p>
@@ -162,7 +189,7 @@ function Check({ act, worker, attempt, task, message, onHold, stop, direct, orig
       <div className="rd-inline rd-wrap rd-space">
         <span className="rd-inline rd-name" role="status">
           <Icon aria-hidden size={15} />
-          {title}
+          {heading}
         </span>
         <button type="button" className="rd-btn rd-mini" onClick={check} disabled={busy || locked}>
           {busy ? (
@@ -170,9 +197,15 @@ function Check({ act, worker, attempt, task, message, onHold, stop, direct, orig
           ) : (
             <RefreshCw aria-hidden size={13} />
           )}
-          {busy ? 'Checking…' : report || error ? 'Check again' : 'Check turn'}
+          {busy ? 'Checking…' : report || error ? 'Check again' : checkLabel}
         </button>
       </div>
+      {submission && (
+        <p>
+          Relay didn’t receive a turn ID. Resume could repeat work. Inspect the checkout before retrying.
+          {report?.startMatch && ' This history match doesn’t change the task or verify its result.'}
+        </p>
+      )}
       {previous && <PreviousActivity direct={direct} again={busy || !!report || !!error} />}
       {error ? (
         <p role="alert" className="rd-warn">
@@ -185,6 +218,7 @@ function Check({ act, worker, attempt, task, message, onHold, stop, direct, orig
           history
         )
       ) : (
+        !submission &&
         !previous && <p className="rd-muted">Read the last turn’s status without restarting work.</p>
       )}
     </section>
@@ -195,7 +229,7 @@ export default function Recovery(props: Props) {
   const { worker, attempt, task, message } = props
   if (!attempt.turn && props.stop?.active)
     return <PreviousActivity unavailable direct={props.direct} onHold={props.onHold} />
-  if (!attempt.turn)
+  if (!attempt.turn && !props.submissionKey)
     return (
       <p className="rd-inline rd-muted">
         <CircleHelp aria-hidden size={15} />
@@ -203,5 +237,6 @@ export default function Recovery(props: Props) {
       </p>
     )
   // Drop even in-flight results when the same panel switches attempts.
-  return <Check key={JSON.stringify([worker, task, message, attempt.id, attempt.turn])} {...props} />
+  const key = props.submissionKey ?? JSON.stringify([worker, task, message, attempt.id, attempt.turn])
+  return <Check key={key} {...props} />
 }
