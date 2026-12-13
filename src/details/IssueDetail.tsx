@@ -17,6 +17,7 @@ import { threadAccounts, turnAccount } from '../work/threadAccount'
 import { inboxQuestions } from '../inboxQuestions'
 import { turnAccounts } from '../TurnSettings'
 import { unique } from '../records'
+import { peerAssignments } from '../work/peerAssignments'
 import { DecisionRequirements } from '../decision-gates'
 import { OpenWorker, Checkout } from './AgentRows'
 import { RecoveredReview, RecoveryOption } from './RecoveryOption'
@@ -33,7 +34,7 @@ import {
 import { AttemptHistory } from '../TaskEvidence'
 import { ResultReview } from './ResultReview'
 import { by as byId, label as name } from '../model'
-import type { Issue } from '../types'
+import type { Issue, Task } from '../types'
 import { usePanel, useProjectTag } from './context'
 import { submit, Head, Block } from './Panel'
 import { date } from './format'
@@ -138,6 +139,26 @@ type IssueProps = {
   keepLocal: (answer?: LocalAnswer) => void
   peer?: NonNullable<ReturnType<typeof peerQuestion>>
   accepted: React.RefObject<Issue | undefined>
+}
+
+// The affected-work row already links the task by title. Qualify that title
+// from the question's assignment, even if either worker is now on another run.
+function PeerAssignment({ task }: { task: Task }) {
+  const { p } = usePanel()
+  const { mission, tag } = useMemo(() => peerAssignments(p)(task.id), [p, task.id]) ?? {}
+  if (!mission && !tag) return null
+  return (
+    <span className="rd-muted">
+      {p.activityStale && 'Last known · '}
+      {mission && (
+        <>
+          Mission · <bdi>{mission}</bdi>
+        </>
+      )}
+      {mission && tag && ' · '}
+      {tag && <bdi>Task #{tag}</bdi>}
+    </span>
+  )
 }
 
 function IssueBody({ i, scope, accepted, peer, keepLocal }: IssueProps) {
@@ -292,6 +313,7 @@ function IssueBody({ i, scope, accepted, peer, keepLocal }: IssueProps) {
                   )}
                 </div>
               ))}
+              {peer.task && <PeerAssignment task={peer.task} />}
             </div>
           ) : permission || question ? (
             <div className="rd-inline rd-wrap rd-fill permission-agent">

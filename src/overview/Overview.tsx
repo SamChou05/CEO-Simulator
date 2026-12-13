@@ -23,6 +23,7 @@ import { peerLabels } from '../peerLabels'
 import { inboxQuestions } from '../inboxQuestions'
 import { projectTags } from '../projectLabels'
 import { uniqueById } from '../records'
+import { peerAssignments } from '../work/peerAssignments'
 import { Avatar } from '../Avatar'
 import { EventRow } from '../EventRow'
 import type { Go, Nav } from '../Work'
@@ -50,7 +51,7 @@ type Props = {
   act?: Action
 }
 
-type Peer = { owner: Worker; from: string; to: string; task?: string; note?: string }
+type Peer = { owner: Worker; from: string; to: string; mission?: string; task?: string; note?: string }
 
 // inboxQuestions verifies both endpoints, task ownership and the unique open issue.
 // Index once per project, even when many escalations are expanded together.
@@ -60,7 +61,7 @@ function peerCues(projects: Project[]) {
     if (!identifier(p.id) || !p.issues.some(openPeerIssue)) continue
     const questions = new Map(Array.from(inboxQuestions(p), (m) => [m.id, m]))
     const peers = peerLabels(p.workers)
-    const tasks = new Map(p.tasks.map((t) => [t.id, t.title]))
+    const assignment = peerAssignments(p)
     for (const issue of uniqueById(p.issues)) {
       if (!openPeerIssue(issue) || !identifier(issue.id)) continue
       // A unique issue may still be inspected if the exchange has gone stale.
@@ -70,11 +71,13 @@ function peerCues(projects: Project[]) {
       const asker = peers.worker(m.from)
       const specialist = peers.worker(m.to)
       if (!asker || !specialist) continue
+      const work = assignment(m.task)
       cues.set(issue, {
         owner: asker,
         from: questionAuthor(m, asker.name),
         to: specialist.name,
-        task: m.task ? tasks.get(m.task) : undefined,
+        mission: work?.mission,
+        task: work?.label,
       })
     }
   }
@@ -163,6 +166,11 @@ function Signal({
             {peer.note && (
               <span className="ov-detail ov-clamp" title={peer.note}>
                 {peer.note}
+              </span>
+            )}
+            {peer.mission && (
+              <span className="ov-detail ov-qualified">
+                Mission · <bdi>{peer.mission}</bdi>
               </span>
             )}
             {peer.task && (
