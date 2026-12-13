@@ -42,6 +42,8 @@ import { withdrawMessage } from './withdraw-message.mjs'
 import { shareNote } from './share-note.mjs'
 import { sendResult } from './send-result.mjs'
 import { assignmentInput } from './revision-input.mjs'
+import { confirmMoveBrief } from './move-brief-review.mjs'
+import { moveBriefWaitReason } from './move-brief-gate.mjs'
 import { reviewedMoveNote } from './move-note.mjs'
 import { requiredCheckout } from './move-checkout-git.mjs'
 import { readMoveCheckout, reviewedMoveCommit } from './move-checkout.mjs'
@@ -755,6 +757,7 @@ export class Coordinator {
       w.queuePaused ||
       !this.readyForTurn(p, w) ||
       openIssue(p, w.id) ||
+      moveBriefWaitReason(p, t) ||
       messages.some((item) => item.dismissed || heldByStop(p, item))
     try {
       saveDispatch(this, p, w)
@@ -1671,6 +1674,8 @@ export class Coordinator {
         return isCheckRepair(a) ? createCheckRepair(this, p, a) : this.createTask(p, a)
       case 'startFirstTask':
         return startFirstTask(this, p, a)
+      case 'confirmMoveBrief':
+        return confirmMoveBrief(this, p, a)
       case 'confirmDecision': {
         const t = task(p, a.task)
         requireAssignmentVersion(t, a)
@@ -1842,6 +1847,10 @@ export class Coordinator {
     check(
       a.type === 'reassign' || a.type === 'editTask' || !Object.hasOwn(a, 'moveNote'),
       'Only a reviewed reassignment can include a continuation note.',
+    )
+    check(
+      !Object.hasOwn(a, 'holdForBrief') && !Object.hasOwn(a, 'confirmedBrief'),
+      'Choose a shared guidance check in Reassign.',
     )
     check(!Object.hasOwn(a, 'omitResults'), 'Select prerequisite results in the reassignment note.')
     check(

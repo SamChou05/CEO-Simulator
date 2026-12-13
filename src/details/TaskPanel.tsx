@@ -64,14 +64,32 @@ export function TaskPanel() {
     commit?: CommitChoice
     reports?: ReportSelection
     skipFor?: string
+    holdFor?: string
   }>()
-  const moveBrief = useMoveBrief(review?.intent === 'move' ? t : undefined, review?.destination?.id)
   const [visibleCommits, setVisibleCommits] = useState<string[]>([])
   const choice = review?.commit
   const staleCommit = !!choice && !visibleCommits.includes(choice.binding)
   const history = useRef<HTMLDivElement>(null)
   const [stopHeld, setStopHeld] = useState(false)
   const actionsBlocked = busy || stopHeld
+  const owner = t && byId(p, t.worker)
+  const moveTask = review?.intent === 'move' ? t : undefined
+  const pin = review?.destination
+  const sourceAttempt = moveTask?.assignmentVersion && owner ? moveSourceAttempt(p, moveTask) : undefined
+  const noteAttempt = pin?.missionVersion && pin.id !== t?.worker ? sourceAttempt : undefined
+  const moveBrief = useMoveBrief(
+    moveTask,
+    pin?.id,
+    moveTask?.decisionRefs,
+    noteAttempt
+      ? {
+          checked: review?.holdFor === noteAttempt,
+          disabled: actionsBlocked,
+          change: (checked) =>
+            setReview((current) => current && { ...current, holdFor: checked ? noteAttempt : undefined }),
+        }
+      : undefined,
+  )
   // A diff can describe uncommitted files found in this checkout only.
   // An unusual filename may be unsafe in comma-separated scope. The
   // reference still belongs to its source checkout when that field is empty.
@@ -191,7 +209,6 @@ export function TaskPanel() {
       : p.tasks.some((child) => child.parent === t.id && child.id === gate.issue.task))
   const action = !shared && gate && !inline && gateAction(p, gate)
   const checking = t.checkRuns?.at(-1)?.status === 'running'
-  const owner = byId(p, t.worker)
   const effortHold =
     owner && (t.status === 'queued' || t.status === 'waiting') ? policyEffort(p, owner)?.hold : undefined
   const turn = owner?.run
@@ -204,10 +221,10 @@ export function TaskPanel() {
     expectedStatus: t.status,
     expectedTurnId: turn?.task === t.id ? (turn.turn ?? null) : null,
   }
-  const reviewed = JSON.stringify(target)
-  const changed = !!review && review.target !== reviewed
+  const reviewed = JSON.stringify([p.id, target])
+  const changed =
+    !!review && (review.target !== reviewed || (!!review.holdFor && review.holdFor !== noteAttempt))
   const destinations = t.planOnly ? people.filter((w) => w.lead) : people
-  const pin = review?.destination
   const assigned = unique(destinations, pin === null ? undefined : (pin?.id ?? t.worker))
   // Do not revive an earlier cancellation or agent selection when the
   // stop check finishes. Other assignment changes still need a notice.
@@ -221,6 +238,7 @@ export function TaskPanel() {
       ...review,
       destination: null,
       skipFor: undefined,
+      holdFor: undefined,
       refreshId: assigned?.id,
       commit: undefined,
       commitCleared: !!choice || review.commitCleared,
@@ -233,8 +251,6 @@ export function TaskPanel() {
   const paused = !!pausedMove(p, t)
   const canReassign = !boundRecipient && destinations.some((w) => w.id !== t.worker)
   const moving = review?.intent === 'move' && !changed && !boundRecipient
-  const sourceAttempt = moving && t.assignmentVersion && owner ? moveSourceAttempt(p, t) : undefined
-  const noteAttempt = pin?.missionVersion && pin.id !== t.worker ? sourceAttempt : undefined
   // The destination selector creates a new review. Keep the choice through
   // queue updates only for the reviewed recipient and exact Relay attempt.
   const queueChoice =
@@ -472,7 +488,7 @@ export function TaskPanel() {
         {t.context && <Block label="Context" text={t.context} />}
         {t.expected && <Block label="Expected result" text={t.expected} />}
         <PendingRevision task={t} />
-        <PendingContinuationNote task={t} />
+        <PendingContinuationNote task={t} reviewGuidance={!moving && !cancel} />
         {t.review && <span className="rd-muted">Requires your review before dependent tasks can start.</span>}
         {t.files && <Block label="File scope" text={t.files} />}
         {parent && (
@@ -605,7 +621,9 @@ export function TaskPanel() {
                   <p className="rd-warn">
                     {t.moveNote.skipDeferred
                       ? 'Reassigning will remove the pending options. The next agent can receive queued messages.'
-                      : 'Reassigning will remove the pending continuation note.'}
+                      : t.moveNote.holdForBrief === true
+                        ? 'Reassigning will remove the pending options, including the guidance pause.'
+                        : 'Reassigning will remove the pending continuation note.'}
                   </p>
                 )}
                 {review.commitCleared && pin && assigned && assigned.id !== t.worker && (
@@ -672,6 +690,9 @@ export function TaskPanel() {
                       assigned.id === t.worker
                     )
                       return
+                    const note = review.holdFor
+                      ? { ...moveNote, attempt: review.holdFor, holdForBrief: true }
+                      : moveNote
                     const expected = pin.missionVersion ? { expectedOwner: pin.missionVersion } : {}
                     run(
                       'reassign',
@@ -681,7 +702,7 @@ export function TaskPanel() {
                         ...expected,
                         ...moveBrief.fields,
                         ...outcomes,
-                        ...(moveNote && { moveNote }),
+                        ...(note && { moveNote: note }),
                         ...(choice && { moveCommit: choice }),
                       },
                       close,

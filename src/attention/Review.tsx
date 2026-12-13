@@ -17,6 +17,7 @@ import { Avatar } from '../Avatar'
 import { by, elapsed, statuses } from '../model'
 import type { Issue, Panel, Project, Task } from '../types'
 import { answerScope, impactedTasks, nextDecision, type DecisionGroup } from './decisions.mjs'
+import { isMoveBrief } from './workGate.mjs'
 import { deadline, isPermission, type Urgent } from './signals.mjs'
 
 export type Jump = (project: Project, panel?: Panel) => void
@@ -68,7 +69,7 @@ function describe(item: Item) {
   if (!('issues' in item))
     return { Icon: item.due ? Clock3 : TriangleAlert, label: item.label, title: item.title }
   const first = item.issues[0]
-  const label = kinds[first.kind] || 'Decision'
+  const label = isMoveBrief(first) ? 'Shared guidance changed' : kinds[first.kind] || 'Decision'
   const Icon = permission(item)
     ? ShieldQuestion
     : first.kind === 'review'
@@ -161,7 +162,9 @@ function Request({ project, issue, jump }: { project: Project; issue: Issue; jum
       ? 'Answer question'
       : issue.kind === 'effort'
         ? 'Review settings'
-        : 'Open decision'
+        : isMoveBrief(issue)
+          ? 'Review shared guidance'
+          : 'Open decision'
   return (
     <section className="ac-request">
       <div className="ac-line">

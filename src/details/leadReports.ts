@@ -1,5 +1,5 @@
 import { isPermission } from '../attention/signals.mjs'
-import { gateAction, workGate } from '../attention/workGate.mjs'
+import { derivedIssuePanel, gateAction, workGate } from '../attention/workGate.mjs'
 import { workerWait } from '../attention/workerWait'
 import { live } from '../model'
 import { uniqueById } from '../records'
@@ -168,7 +168,7 @@ function nextBlocker(rows: ChildRow[], p: Project) {
       const { kind, id } = link.panel
       if (kind === 'issue') {
         // The app redirects these reserved IDs to other panel types.
-        if (!id || /^(budget:|task-check:|decision-change:)/.test(id)) continue
+        if (!id || derivedIssuePanel(id)) continue
         offer(link, permissions.has(id) ? 0 : 1)
       } else if (kind === 'message') offer(link, 4)
       else offer(link, kind === 'usage' ? 1 : 3)

@@ -1,5 +1,7 @@
 import { passingCheck, setCheckRequirement } from './checks/requirements.mjs'
 import { decisionWaitReason } from './decision-gates.mjs'
+import { moveBriefWaitReason } from './move-brief-gate.mjs'
+import { briefReceipt } from './project-brief.mjs'
 import { owner } from './worker-location.mjs'
 
 export { owner }
@@ -143,6 +145,7 @@ export function includeReadyReports(p, t, answer) {
 }
 
 export function schedule(p, tasks = p.tasks) {
+  let guidance
   for (const t of tasks) {
     if (['queued', 'waiting'].includes(t.status)) {
       const run = (t.codeDeps?.length || t.moveCommit || t.requireCheck) && owner(p, t.worker).run
@@ -158,7 +161,8 @@ export function schedule(p, tasks = p.tasks) {
         !checking &&
         !t.waitReason &&
         (!t.requireCheck || passingCheck(p, t)) &&
-        !(t.decisionRefs?.length && decisionWaitReason(p, t))
+        !(t.decisionRefs?.length && decisionWaitReason(p, t)) &&
+        !(t.moveNote?.holdForBrief && moveBriefWaitReason(p, t, (guidance ??= briefReceipt(p))))
           ? 'queued'
           : 'waiting'
     } else delete t.waitReason

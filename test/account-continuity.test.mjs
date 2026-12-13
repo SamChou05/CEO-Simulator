@@ -140,7 +140,7 @@ async function interrupted(t) {
   return { source, target, decision, assignment, stale, attempt, restart: f.restart }
 }
 
-function checkDestination(p, b, decision) {
+function checkDestination(p, b, decision, { omitted = false } = {}) {
   const dispatch = b.calls.filter((r) => r.method !== 'thread/name/set')
   assert.deepEqual(
     dispatch.map((r) => r.method),
@@ -152,7 +152,8 @@ function checkDestination(p, b, decision) {
   assert.equal(resume.approvalPolicy, 'on-request')
   assert.equal(resume.approvalsReviewer, 'user')
   assert.equal(turn.cwd, p.cwd)
-  assert.equal(turn.input[0].text, 'Check the API')
+  const suffix = omitted ? '\n\n1 prerequisite result omitted for this attempt only.' : ''
+  assert.equal(turn.input[0].text, 'Check the API' + suffix)
   const body = groupText(turn.additionalContext)
   assert.match(body, /previous attempt was interrupted\. You share a checkout/)
   assert.match(body, /Your starting revision: unknown\./)
@@ -167,8 +168,11 @@ function checkDestination(p, b, decision) {
   ])
   for (const text of ['Test malformed requests', 'Report coverage', 'draft.txt', 'Target instructions'])
     assert.ok(body.includes(text), text)
-  const [report] = JSON.parse(groupText(turn.additionalContext, 'relayResults'))
-  assert.equal(report.text, 'Accepted API report')
+  const reports = groupText(turn.additionalContext, 'relayResults')
+  if (omitted) {
+    assert.equal(reports, '')
+    assert.doesNotMatch(JSON.stringify(b.calls), /Accepted API report|holdForBrief|confirmedBrief|atMove/)
+  } else assert.equal(JSON.parse(reports)[0].text, 'Accepted API report')
   assert.doesNotMatch(
     JSON.stringify(b.calls),
     /Interrupted draft|Private source instructions|approved-command|pending-command|Shared disk content|Use API v1/,
@@ -274,4 +278,115 @@ test('reassignment after a disconnect keeps decision checks, approvals and per-a
   await b.finish('Final coverage')
 
   checkHistory(restart(), original, b.turn)
+})
+
+test('a cross-account move keeps restored exclusions and requires both guidance and decision reviews', async (t) => {
+  const original = await interrupted(t)
+  const { source, target, assignment, decision, stale, restart, attempt } = original
+  let f = restart()
+  const task = () => f.task(assignment)
+  const view = () => f.c.snapshot().projects[0]
+  const recipient = () => ({
+    worker: target,
+    expectedOwner: view().workers.find((w) => w.id === target).missionVersion,
+    expectedAssignmentVersion: task().assignmentVersion,
+  })
+  const receipt = (revision) => ({ revision, decisions: [{ id: decision, revision: 2 }] })
+  const update = (expectedRevision, goals) =>
+    f.act('brief', { expectedRevision, goals, constraints: '', conventions: '' })
+  const confirmation = (revision) => ({
+    key: id(),
+    task: assignment,
+    ...recipient(),
+    brief: receipt(revision),
+  })
+  const waiting = () => {
+    assert.equal(task().status, 'waiting')
+    assert.equal(task().attempts.length, 1)
+    assert.equal(task().moveNote.holdForBrief, true)
+    assert.deepEqual(f.a.answers, [])
+    assert.deepEqual(f.a.calls, [])
+    assert.deepEqual(f.b.calls, [])
+    assert.deepEqual(f.b.answers, [])
+  }
+  const [dep] = task().deps
+  const edit = (deps) => {
+    const { title, context, expected, files, assignmentVersion } = task()
+    return f.act('editTask', {
+      id: assignment,
+      worker: target,
+      title,
+      context,
+      expected,
+      files,
+      deps,
+      expectedAssignmentVersion: assignmentVersion,
+    })
+  }
+  await f.act('note', { id: decision, expectedRevision: 1, text: 'Use API v2' })
+  const to = recipient()
+  await f.act('reassign', {
+    id: assignment,
+    ...to,
+    expectedWorker: source,
+    expectedStatus: 'interrupted',
+    expectedTurnId: null,
+    reviewedOutcomes: moveOutcomes(f.p, task(), target, to.expectedOwner, 'reassign').review,
+    expectedMoveBrief: receipt(1),
+    moveNote: { attempt: attempt.id, omitResults: [dep], holdForBrief: true },
+  })
+  await update(1, 'First update')
+  await edit([])
+  waiting()
+  f = restart()
+  assert.deepEqual(task().deps, [])
+  assert.deepEqual(task().moveNote.omitResults, [dep])
+  await edit([dep])
+  assert.deepEqual(task().deps, [dep])
+  waiting()
+
+  // Confirming the shared brief must not advance the separately pinned decision.
+  await f.act('confirmMoveBrief', confirmation(2))
+  assert.deepEqual(task().decisionRefs, [{ id: decision, revision: 1 }])
+  assert.deepEqual(task().moveNote.confirmedBrief, receipt(2))
+  waiting()
+  await update(2, 'Final guidance')
+  await f.act('confirmDecision', {
+    task: assignment,
+    id: decision,
+    previousRevision: 1,
+    revision: 2,
+    expectedAssignmentVersion: task().assignmentVersion,
+  })
+  waiting()
+
+  // The pin is current, but the previous guidance confirmation is now stale.
+  f = restart()
+  const alert = view().issues.find((i) => i.id === 'move-brief:' + assignment)
+  assert.equal(alert?.kind, 'decision change')
+  assert.equal(alert.worker, target)
+  assert.equal(alert.task, assignment)
+  assert.deepEqual(task().moveNote.atMove, receipt(1))
+  assert.deepEqual(task().moveNote.confirmedBrief, receipt(2))
+  await assert.rejects(f.act('confirmMoveBrief', confirmation(2)))
+  await assert.rejects(f.act('resolve', { id: stale.id, answer: 'Allow once' }), /already resolved/)
+  waiting()
+  const request = confirmation(3)
+  await f.act('confirmMoveBrief', request)
+  await f.act('confirmMoveBrief', request)
+  assert.deepEqual(f.a.calls, [])
+  assert.ok(!view().issues.some((issue) => issue.id === alert.id))
+  checkDestination(f.p, f.b, decision, { omitted: true })
+  assert.match(JSON.stringify(f.b.calls), /Final guidance/)
+  assert.doesNotMatch(JSON.stringify(f.b.calls), /First update/)
+  f.b.tokens(32, 27)
+  await f.b.finish('Final coverage')
+  const cold = restart()
+  checkHistory(cold, original, f.b.turn)
+  assert.equal(cold.task(assignment).moveNote, undefined)
+  const received = cold.task(assignment).attempts[1]
+  assert.deepEqual(received.moveNote.omitResults, [dep])
+  assert.deepEqual(received.moveNote.atMove, receipt(1))
+  assert.deepEqual(received.moveNote.confirmedBrief, receipt(3))
+  assert.deepEqual(received.brief, receipt(3))
 })

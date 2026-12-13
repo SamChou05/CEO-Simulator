@@ -3,6 +3,7 @@ import { ChevronRight, NotebookPen } from 'lucide-react'
 import { moveSourceAttempt } from '../../server/move-source.mjs'
 import { formatMoveNote, pendingMoveNote } from '../../server/move-note.mjs'
 import { unique } from '../records'
+import { MoveBriefHold } from './MoveBriefHold'
 import { useMoveOutcomes } from './MoveOutcomes'
 import type { MoveNote, Task, Worker } from '../types'
 import { usePanel } from './context'
@@ -39,7 +40,15 @@ export function ResumeSharing({ task }: { task: Task }) {
   )
 }
 
-export function PendingContinuationNote({ task, moving }: { task: Task; moving?: boolean }) {
+export function PendingContinuationNote({
+  task,
+  moving,
+  reviewGuidance,
+}: {
+  task: Task
+  moving?: boolean
+  reviewGuidance?: boolean
+}) {
   const { p } = usePanel()
   const raw = task.moveNote
   const pending = useRef<HTMLElement>(null)
@@ -51,14 +60,16 @@ export function PendingContinuationNote({ task, moving }: { task: Task; moving?:
   const note = pendingMoveNote(task)
   const removed = raw.omitResults?.filter((id) => !task.deps.includes(id))
   const skip = note?.skipDeferred === true
-  const heading = skip ? 'Pending reassignment options' : 'Pending continuation note'
+  const guarded = raw.holdForBrief === true
+  const options = skip || guarded
+  const heading = options ? 'Pending reassignment options' : 'Pending continuation note'
   const hasContent = note && (note.completed || note.remaining || note.caution || note.evidence?.length)
   return (
     <section ref={pending} className="rd-box rd-outline rd-continuation-preview" aria-label={heading}>
       <strong>{heading}</strong>
       {moving && (
         <p className="rd-warn">
-          {skip
+          {options
             ? 'Saving this change will remove these options.'
             : 'Saving this change will remove this note.'}
           {owner && (
@@ -69,6 +80,15 @@ export function PendingContinuationNote({ task, moving }: { task: Task; moving?:
           )}
         </p>
       )}
+      {guarded &&
+        owner &&
+        (reviewGuidance ? (
+          <MoveBriefHold task={task} owner={owner} />
+        ) : (
+          <p>
+            The next attempt for <bdi>{owner.name}</bdi> pauses if shared guidance changes.
+          </p>
+        ))}
       {skip && owner && (
         <p>
           This task’s next attempt will leave queued messages for later, including any that arrive before it
@@ -93,7 +113,7 @@ export function PendingContinuationNote({ task, moving }: { task: Task; moving?:
       )}
       {owner ? (
         <p className="rd-muted">
-          {skip ? (
+          {options ? (
             'These options won’t follow a new owner.'
           ) : (
             <>

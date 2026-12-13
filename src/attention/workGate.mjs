@@ -102,6 +102,21 @@ export function workGate(p, t, visit) {
   return best
 }
 
+const moveBriefPrefix = 'move-brief:'
+
+/** @param {Issue} issue */
+export function isMoveBrief(issue) {
+  return issue.kind === 'decision change' && !!issue.task && issue.id === moveBriefPrefix + issue.task
+}
+
+// Derived issue IDs open their source instead of a resolvable Inbox request.
+/** @param {string} id */
+export function derivedIssuePanel(id) {
+  if (id.startsWith('budget:')) return { kind: 'usage', id }
+  for (const prefix of ['task-check:', 'decision-change:', moveBriefPrefix])
+    if (id.startsWith(prefix)) return { kind: 'task', id: id.slice(prefix.length) }
+}
+
 /** @type {Record<string, string>} */
 const labels = {
   budget: 'Review budget',
@@ -132,6 +147,10 @@ export function gateAction(p, { issue, task, direct }) {
     : (kind === 'budget' || kind === 'effort') && issue.reason
       ? issue.reason
       : title
-  const label = isPermission(issue) ? 'Review permission' : labels[kind] || 'Review request'
+  const label = isPermission(issue)
+    ? 'Review permission'
+    : isMoveBrief(issue)
+      ? 'Review shared guidance'
+      : labels[kind] || 'Review request'
   return { label, hint, panel }
 }

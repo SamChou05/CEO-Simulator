@@ -1,4 +1,5 @@
 import { decisionRevision, readableDecision } from '../../server/decision-gates.mjs'
+import { derivedIssuePanel } from '../attention/workGate.mjs'
 import { live } from '../model'
 import type { DecisionRef, Issue, Panel, Task } from '../types'
 import { uniqueById } from './missionChoices'
@@ -43,7 +44,7 @@ function reviewFor(issues: Issue[]) {
       unique.has(issue) &&
       issue.worker === task.worker &&
       !issue.proposalId &&
-      !/^(budget:|task-check:|decision-change:)/.test(issue.id) &&
+      !derivedIssuePanel(issue.id) &&
       changes.length &&
       Array.isArray(issue.reviewChanges) &&
       issue.reviewChanges.length === changes.length &&

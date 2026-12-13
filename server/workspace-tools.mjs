@@ -8,6 +8,7 @@ import { delegatedWaits } from './delegation-scope.mjs'
 import { checkAlerts, pendingReportChecks } from './checks/requirements.mjs'
 import { decisionWaitReason, proposalReviewReason } from './decision-gates.mjs'
 import { peerGuardIssues } from './peer-guard.mjs'
+import { moveBriefAlerts } from './move-brief-gate.mjs'
 import { decisionAlerts, reviewChanges } from './project-notes.mjs'
 import { resolveTurnPlan } from './turn-settings.mjs'
 import { effortAlerts } from './effort-alerts.mjs'
@@ -122,6 +123,7 @@ export function presentProject({ calls, ...project }, modelDefaults, available, 
       ...holds.values(),
       ...effortAlerts(project, workers, usage),
       ...decisionAlerts(project),
+      ...moveBriefAlerts(project),
       ...peerGuardIssues(project),
       ...checkAlerts(project, pendingChecks),
       ...issues,

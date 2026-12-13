@@ -176,6 +176,47 @@ test('desktop notices use only fresh, live, project-scoped issues', async (t) =>
     return { tab, pages, publish, count, click }
   }
 
+  await t.test('a private shared guidance alert and Inbox open the exact handoff', async (t) => {
+    const { tab, publish, count, click } = await fixture(t, { enabled: true })
+    const page = await tab()
+    await page.evaluate(() => localStorage.setItem('relay:alerts:hidden', 'on'))
+    const p = project('private')
+    const task = {
+      id: 'stage:2',
+      title: 'Prepare release',
+      status: 'queued',
+      worker: 'owner',
+      deps: [],
+      at: 1,
+    }
+    p.tasks = [{ ...task, id: 'other', title: 'Unrelated task' }, task]
+    await publish([p])
+    p.issues = [
+      {
+        ...issue('move-brief:' + task.id, 'decision change'),
+        task: task.id,
+        title: 'Review shared guidance for ' + task.title,
+      },
+    ]
+    await publish([p])
+    const [notice] = await count(1)
+    assert.equal(notice.title, 'Relay')
+    assert.equal(notice.body, 'Open your Inbox to review a new request.')
+    assert.doesNotMatch(notice.tag, /private|owner|move-brief|stage/)
+    const target = page
+      .getByRole('dialog', { name: 'Task details' })
+      .getByRole('heading', { name: task.title })
+    await click(notice)
+    await target.waitFor()
+    await page.keyboard.press('Escape')
+    await page
+      .getByRole('navigation')
+      .getByRole('button', { name: /^Inbox/ })
+      .click()
+    await page.locator('.decision-row').filter({ hasText: 'shared guidance changed' }).click()
+    await target.waitFor()
+  })
+
   await t.test('keyboard project limits survive reorder and reload on a narrow screen', async (t) => {
     const { tab, publish } = await fixture(t, { width: 360, permission: 'default' })
     const page = await tab()

@@ -396,7 +396,11 @@ When you open **Preview shared brief and decisions** in Reassign or Edit, Relay 
 
 If the guidance you reviewed changes while Codex is stopping, the task stays with its original agent even if the turn fails. In **Inbox**, open the affected task, choose **Reassign**, select the recipient and reopen the preview before trying again. **Resume with original agent** keeps the existing owner. Review any unconfirmed actions separately.
 
-For a confirmed continuation note, open **Compare shared context** to see which version of the brief was saved at reassignment and which went to the recipient. **Shared context changed** flags edits to the brief or its ten recent decisions while work waited. **Preview matched when saved** means the versions at reassignment matched the open or previously collapsed preview. Later edits can still reach queued work. Required decision versions still have their own checks. Older notes may lack the comparison.
+By default the receiving agent starts with the latest shared guidance. For a failed or interrupted task, open **Reassign → Preview shared brief and decisions** and choose **Pause if shared guidance changes**. You can use this without writing a note. If the brief or its ten recent decisions change before Relay submits the first attempt, only that task waits.
+
+Open the task in **Inbox**, select **Review shared guidance** and compare the previous and current versions. **Confirm current guidance** lets work start once all other prerequisites are met. If guidance changes again before submission, Relay asks again. Pinned decisions still need their own review.
+
+In **Run history**, open **Compare shared context** to see which version of the brief was saved at reassignment and which went to the recipient. **Shared context changed** flags edits to the brief or its ten recent decisions while work waited. **Preview matched when saved** means the versions at reassignment matched the open or previously collapsed preview. Older notes may lack the comparison.
 
 If the selected agent’s profile changes during **Reassign**, choose that agent again to restore or discard your typed note. The draft only lasts while the review is open. Review attachments, commit choices and confirmations again. Switching agents clears the draft.
 
