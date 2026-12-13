@@ -345,3 +345,177 @@ for (const quick of [false, true]) {
     },
   )
 }
+
+function recordReply(p, issue, q, text) {
+  issue.closed = text
+  delete issue.answerVersion
+  Object.assign(q, { state: 'acted', result: text, actedAt: 10, actedByUser: true })
+  p.messages.unshift({
+    id: 'reply',
+    kind: 'message',
+    from: q.to,
+    to: q.from,
+    text,
+    at: 10,
+    state: 'sent',
+    replyTo: q.id,
+    resume: q.task,
+    createdByUser: true,
+  })
+}
+
+for (const inbox of [true, false]) {
+  test(
+    (inbox ? 'Inbox' : 'Receipt') + ' checks a lost peer answer without resending or replacing newer edits',
+    async (t) => {
+      const state = snapshot()
+      const [p] = state.projects
+      const [issue] = p.issues
+      const q = p.messages.find((m) => m.id === issue.message)
+      issue.answerVersion = 'a'.repeat(64)
+      p.tasks[0].assignmentVersion = '1'.repeat(64)
+      const ui = await workspace(t, state)
+      if (!ui) return
+      const { page } = ui
+      const answer = 'Use the profile endpoint'
+      const requests = []
+      const commands = []
+      // No SSE after boot. First POST never commits, second commits but loses its response.
+      await page.route('**/api/action', (route) => {
+        const command = route.request().postDataJSON()
+        requests.push(command.type)
+        commands.push(command)
+        if (commands.length === 2) {
+          const text = inbox ? command.answer : command.result
+          recordReply(p, issue, q, text)
+        }
+        return route.abort()
+      })
+      await page.route('**/api/state', (route) => {
+        requests.push(route.request().method())
+        return route.fulfill({ json: state })
+      })
+      await page
+        .locator('nav')
+        .getByRole('button', { name: /^Inbox/ })
+        .click()
+      const row = page.locator('.decision-row').filter({ hasText: q.text })
+      await row.press('Enter')
+      const modal = page.getByRole('dialog')
+      const button = (name) => modal.getByRole('button', { name, exact: true })
+      if (!inbox) {
+        await button('Review message').click()
+        await button('Answer question').click()
+      }
+      const draft = modal.getByRole('textbox', { name: inbox ? /Your decision/ : /Reply to/ })
+      const submit = button(inbox ? 'Send answer' : 'Submit answer')
+      const check = button('Check saved answer')
+      const post = inbox ? 'resolve' : 'ack'
+      async function lose() {
+        await submit.click()
+        await check.waitFor()
+        assert.equal(await submit.count(), 0)
+      }
+      await draft.fill(answer)
+      await lose()
+      if (inbox) {
+        await page.keyboard.press('Escape')
+        await modal.waitFor({ state: 'detached' })
+        await row.press('Enter')
+        assert.equal(await draft.inputValue(), answer)
+        assert.equal(await check.count(), 1, 'Reopening must retain the unconfirmed answer check')
+        assert.equal(await submit.count(), 0)
+      }
+      assert.deepEqual(requests, [post])
+      await check.click()
+      await submit.waitFor()
+      assert.deepEqual(requests, [post, 'GET'])
+      assert.equal(await draft.inputValue(), answer)
+      await lose()
+      for (const command of commands) {
+        assert.equal(command.id, inbox ? issue.id : q.id)
+        assert.equal(command.expectedAnswerVersion, 'a'.repeat(64))
+        assert.equal(inbox ? command.answer : command.result, answer)
+      }
+      await draft.fill('Keep this newer draft')
+      assert.deepEqual(requests, [post, 'GET', post])
+      await check.click()
+      await modal.getByText(/saved answer differs/i).waitFor()
+      assert.equal(await draft.inputValue(), 'Keep this newer draft')
+      assert.equal(await submit.count(), 0)
+      await draft.fill(inbox ? answer : '')
+      await check.click()
+      await check.waitFor({ state: 'detached' })
+      if (inbox) {
+        await modal.getByText(answer, { exact: true }).waitFor()
+        await button('Review message').click()
+      }
+      await button('View reply').click()
+      await button('View original question').waitFor()
+      assert.match(await modal.innerText(), new RegExp(answer))
+      assert.deepEqual(requests, [post, 'GET', post, 'GET', 'GET'])
+    },
+  )
+}
+
+for (const inbox of [true, false]) {
+  test(
+    (inbox ? 'Inbox after an open check' : 'Receipt during a successful send') +
+      ' keeps a newer edit when the answer arrives late',
+    async (t) => {
+      const state = snapshot()
+      const [p] = state.projects
+      const [issue] = p.issues
+      const q = p.messages.find((m) => m.id === issue.message)
+      issue.answerVersion = 'a'.repeat(64)
+      p.tasks[0].assignmentVersion = '1'.repeat(64)
+      const ui = await workspace(t, state)
+      if (!ui) return
+      const { page, publish } = ui
+      const answer = 'Use the profile endpoint'
+      const newer = 'I still need this edit'
+      let posts = 0
+      let complete
+      const pending = new Promise((resolve) => {
+        complete = resolve
+      })
+      await page.route('**/api/action', async (route) => {
+        posts++
+        if (inbox) return route.abort()
+        await pending
+        return route.fulfill({ json: { result: true } })
+      })
+      await page.route('**/api/state', (route) => route.fulfill({ json: state }))
+      await page
+        .locator('nav')
+        .getByRole('button', { name: /^Inbox/ })
+        .click()
+      await page.locator('.decision-row').filter({ hasText: q.text }).press('Enter')
+      const modal = page.getByRole('dialog')
+      const button = (name) => modal.getByRole('button', { name, exact: true })
+      if (!inbox) {
+        await button('Review message').click()
+        await button('Answer question').click()
+      }
+      const field = modal.getByRole('textbox')
+      await field.fill(answer)
+      const submit = button(inbox ? 'Send answer' : 'Submit answer')
+      await Promise.all([page.waitForRequest('**/api/action'), submit.click()])
+      if (inbox) {
+        await button('Check saved answer').click()
+        await submit.waitFor()
+      }
+      await field.fill(newer)
+      recordReply(p, issue, q, answer)
+      if (inbox) await publish()
+      else {
+        await Promise.all([page.waitForResponse('**/api/state'), Promise.resolve().then(complete)])
+      }
+      await modal.getByText(answer, { exact: true }).first().waitFor()
+      const unsent = modal.getByRole('textbox', { name: inbox ? /Unsent draft/ : /Unsent answer/ })
+      assert.equal(await unsent.inputValue(), newer)
+      assert.equal(await unsent.isEditable(), false)
+      assert.equal(posts, 1)
+    },
+  )
+}

@@ -236,7 +236,7 @@ export function useInboxAnswerDraft(scope: string, i: Issue) {
     else setDraft({ text })
   }
 
-  async function send() {
+  async function send(unconfirmed?: () => void) {
     if (!scope || sending.current || current.current !== draft || !draft.text.trim()) return
     sending.current = true
     setPending(true)
@@ -254,8 +254,10 @@ export function useInboxAnswerDraft(scope: string, i: Issue) {
       if (copies.get(request)?.draft === draft) forget(copies, request)
       else discardCopy()
       if (active.current && unchanged) close()
-    } catch {
-      // The app shows the error. Keep this answer available to retry.
+    } catch (error) {
+      // An explicit rejection can be corrected in place. A lost response
+      // could mean the answer was already saved.
+      if (!(error as { rejected?: boolean })?.rejected) unconfirmed?.()
     } finally {
       sending.current = false
       setPending(false)

@@ -401,6 +401,10 @@ If the turn ends without a linked answer, open **Inbox**. Search for **Answer in
 
 Both paths send the answer to the original asker. A paused queue can delay delivery. If the assignment or either agent changed while you were writing, review the current question before sending.
 
+If the connection drops while sending, use **Check saved answer** in the same tab. Relay reads the latest exchange without sending another reply. If the same question is still open, you can review and send again. If the saved answer differs from your draft, copy the draft before clearing it and checking again. A late reply can also leave a read-only copy of your edit in the open panel. Copy it before closing or reloading.
+
+The resolved question shows the recorded answer and links to the reply when Relay can verify the exchange. **View decision** opens the linked project decision, including its current revision or withdrawal. An older answer can lack a verifiable source.
+
 If a peer question hasn’t reached its recipient, open the question in **Messages**. When the original account is offline, **Connection settings** helps you reconnect it. A thread account mismatch links to the affected thread. After receipt, use **Answer question** to record an answer on the recipient’s behalf if needed. A separate message won’t resolve the question. A reply can also be waiting for its own recipient to reconnect. Open either side of the linked exchange for the current reason, even when there’s no task to resume. You don’t need to forward the answer.
 
 For an immediate message or handoff, open its receipt from the map or **Messages**. The account warning refers to the next delivery in the recipient’s queue. Deferred notes wait for an assignment.

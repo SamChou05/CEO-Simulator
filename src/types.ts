@@ -491,6 +491,7 @@ export type Panel = {
 }
 export type Action = (type: string, data?: Record<string, unknown>) => Promise<any>
 export type DetailProps = {
+  refreshSnapshot?: (accept: (snapshot: Snapshot) => boolean) => Promise<boolean>
   activityHistory?: Log[]
   openNoteLink?: (projectId: string, kind: 'brief' | 'message', id: string) => void
   openProjectTask?: (projectId: string, taskId: string) => void
