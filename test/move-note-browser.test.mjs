@@ -127,6 +127,59 @@ test('continuation notes in Reassign', async (t) => {
     assert.ok(text.includes(formatMoveNote(accepted)), text)
   })
 
+  await t.test('the note identifies its exact recipient beside submit after a roster reorder', async () => {
+    const assignment = task('twins')
+    const name = 'Review' + 'er'.repeat(28)
+    const east = { ...target, name, id: 'east-123456' }
+    const west = { ...peer, name, id: 'west-123456' }
+    const warning = page.getByText('Switching agents will clear the text you entered.')
+    const send = button('Reassign task')
+    const label = page.getByText('Note for ' + name + ' · ' + east.id, { exact: true })
+    await show(assignment, { workers: [owner, east, west] })
+    await button('Reassign').click()
+    await select.selectOption(east.id)
+    await blankNote()
+    assert.equal(await warning.count(), 0)
+    assert.equal(await label.count(), 0)
+    const text = 'Confirm the release. '.repeat(80).trim()
+    await remaining.fill(text)
+    await show(assignment, { workers: [west, owner, east] })
+    assert.ok(await remaining.evaluate((el) => document.activeElement === el))
+    assert.equal(await remaining.inputValue(), text)
+    assert.ok(await warning.isVisible())
+    await disclosure.press('Enter')
+    assert.ok(await warning.isVisible())
+    await preview.locator('.rd-copy').focus()
+    await page.keyboard.press('Tab')
+    assert.ok(await send.evaluate((el) => document.activeElement === el))
+    assert.equal(await send.getAttribute('aria-describedby'), await label.getAttribute('id'))
+    assert.ok(
+      await label.evaluate((el) => {
+        const body = el.closest('.rd-body')
+        const pane = body.getBoundingClientRect()
+        const bounds = el.getBoundingClientRect()
+        const action = el.nextElementSibling.getBoundingClientRect()
+        return (
+          body.scrollWidth <= body.clientWidth + 1 &&
+          bounds.top >= Math.max(0, pane.top) &&
+          bounds.bottom <= action.top &&
+          action.bottom <= Math.min(innerHeight, pane.bottom) + 1
+        )
+      }),
+    )
+    assert.deepEqual(await events(), [])
+    await page.keyboard.press('Enter')
+    const calls = await events()
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].data.worker, east.id)
+    assert.equal(calls[0].data.expectedOwner, east.missionVersion)
+    assert.deepEqual(calls[0].data.moveNote, { attempt: 'latest', remaining: text })
+    await select.selectOption(west.id)
+    await blankNote()
+    assert.equal(await warning.count(), 0)
+    assert.equal(await send.getAttribute('aria-describedby'), null)
+  })
+
   await t.test(
     'switching agents, keeping the old owner or retrying a failed task clears the prior note',
     async () => {

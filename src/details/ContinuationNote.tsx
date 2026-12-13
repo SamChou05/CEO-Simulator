@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ChevronRight, NotebookPen } from 'lucide-react'
 import { validResultBrief } from '../../server/result-brief.mjs'
 import { validResultFilter } from '../../server/result-filter.mjs'
@@ -6,9 +6,11 @@ import { validDeferredSelection } from '../../server/deferred-messages.mjs'
 import { moveSourceAttempt } from '../../server/move-source.mjs'
 import { formatMoveNote, pendingMoveNote } from '../../server/move-note.mjs'
 import { pendingResultFilter, reviewedMessages } from '../pendingMessages'
+import { agentLabel } from '../agentLabel'
 import { unique } from '../records'
 import { agentName } from './moveEndpoint'
 import { kinds } from './format'
+import { MoveReplies, useMoveReplies } from './MoveReplies'
 import { MoveBriefHold } from './MoveBriefHold'
 import { useMoveOutcomes } from './MoveOutcomes'
 import type { Message, MoveNote, Project, Task, Worker } from '../types'
@@ -23,7 +25,7 @@ const fields = [
   ['remaining', 'Remaining work', 'What should the next agent do?'],
   ['caution', 'Cautions', 'What might have changed or need checking?'],
 ] as const
-const empty = { completed: '', remaining: '', caution: '' }
+const empty = { completed: '', remaining: '', caution: '', copied: [] as string[] }
 const limit = 2000
 type Note = Omit<MoveNote, 'worker'>
 
@@ -333,14 +335,28 @@ export function ReassignAction({
   results,
   queueFilter,
 }: Props) {
+  const { p, snapshot } = usePanel()
+  const recipient = useMemo(() => agentLabel(p.workers, to), [p.workers, to])
+  const recipientId = useId()
+  const warningId = useId()
   const evidence = useMoveEvidence(task, attempt, to, disabled, 'reassign')
   const outcomes = useMoveOutcomes(task, to, 'reassign', evidence)
+  const replies = useMoveReplies(task, to)
   const [draft, setDraft] = useState(empty)
+  const [reviewed, setReviewed] = useState<string>()
+  const remaining = useRef<HTMLTextAreaElement>(null)
+  // Native Undo can restore inserted text after a temporary empty value.
+  // Keep its receipt markers for the editor lifetime. Explicitly removing
+  // the note also replaces the input and its undo stack.
+  const [editor, resetEditor] = useState(0)
+  const copying = draft.copied.length > 0 && !!draft.remaining.trim()
+  const unavailable =
+    copying && (p.activityStale || !!p.storageHold || !snapshot || unique(snapshot.projects, p.id) !== p)
   const [saved, setSaved] = useState<typeof empty>()
   // An invalidated destination unmounts the editor and resets both reviews.
-  // Retain only typed text in this recipient-scoped component.
+  // The draft and local copy markers stay scoped to this recipient.
   if (!to && draft !== empty) {
-    if (Object.values(draft).some((text) => text.trim())) setSaved(draft)
+    if (fields.some(([key]) => draft[key].trim())) setSaved(draft)
     setDraft(empty)
   }
   const details = useRef<HTMLDetailsElement>(null)
@@ -352,8 +368,21 @@ export function ReassignAction({
       if (text) note[key] = text
     }
   }
-  const included =
-    note && (note.completed || note.remaining || note.caution || note.evidence) ? note : undefined
+  const hasText = !!(note?.completed || note?.remaining || note?.caution)
+  const included = hasText || note?.evidence ? note : undefined
+  // Inserted answers become editable developer text. A receipt change
+  // must invalidate a review, never replace or silently erase the draft.
+  const keys = useMemo(
+    () => (copying ? new Set(replies.map((reply) => reply.key)) : undefined),
+    [copying, replies],
+  )
+  const missing = draft.copied.map((key) => !keys?.has(key))
+  const review =
+    copying && !unavailable && included && to
+      ? JSON.stringify([to.id, to.missionVersion, missing, formatMoveNote(included)])
+      : undefined
+  if (reviewed && reviewed !== review) setReviewed(undefined)
+  const needsReview = copying && (!review || reviewed !== review)
   const omissions = results?.omitted.length ? results : undefined
   const selection: ReassignNote | undefined =
     attempt && (omissions || queueFilter)
@@ -366,7 +395,13 @@ export function ReassignAction({
         }
       : included
   const blocked = !!omissions && (!attempt || omissions.stale || omissions.disabled)
+  function append(value: string, key: string) {
+    setDraft({ ...draft, remaining: value, copied: [...new Set([...draft.copied, key])] })
+    if (details.current) details.current.open = true
+    remaining.current?.focus()
+  }
   function remove() {
+    resetEditor((value) => value + 1)
     setDraft(empty)
     evidence.clear()
     if (!details.current) return
@@ -375,6 +410,17 @@ export function ReassignAction({
   }
   return (
     <>
+      {to && (
+        <MoveReplies
+          replies={replies}
+          to={to}
+          copy={
+            attempt && !saved
+              ? { remaining: draft.remaining, copied: draft.copied, limit, disabled, append }
+              : undefined
+          }
+        />
+      )}
       {saved && !to && (
         <p role="status">Choose the same agent to review your draft. Choosing another clears it.</p>
       )}
@@ -384,7 +430,7 @@ export function ReassignAction({
       {attempt && saved && to && (
         <section className="rd-box rd-outline rd-continuation-preview" aria-label="Saved draft">
           <strong>
-            Review draft for <bdi>{to.name}</bdi> · <bdi>{to.role}</bdi>
+            Review draft for <bdi>{recipient}</bdi> · <bdi>{to.role}</bdi>
           </strong>
           <p>The agent’s profile changed. Only the text was kept. Select any history again.</p>
           <div className="rd-copy" tabIndex={0}>
@@ -404,7 +450,7 @@ export function ReassignAction({
                 }
               }}
             >
-              {Object.values(draft).some(Boolean) ? 'Replace edits with draft' : 'Restore draft'}
+              {fields.some(([key]) => draft[key]) ? 'Replace edits with draft' : 'Restore draft'}
             </button>
             <button type="button" className="rd-link" disabled={disabled} onClick={() => setSaved(undefined)}>
               Discard draft
@@ -439,7 +485,10 @@ export function ReassignAction({
                   </span>
                 </span>
                 <textarea
+                  key={editor}
+                  ref={key === 'remaining' ? remaining : undefined}
                   aria-label={label}
+                  aria-describedby={hasText ? warningId : undefined}
                   rows={2}
                   maxLength={limit}
                   placeholder={placeholder}
@@ -452,8 +501,39 @@ export function ReassignAction({
           </div>
         </details>
       )}
+      {hasText && (
+        <p id={warningId} className="rd-muted" role="status">
+          Switching agents will clear the text you entered.
+        </p>
+      )}
       {evidence.picker}
       {included && <Preview note={included} disabled={disabled} remove={remove} />}
+      {copying &&
+        to &&
+        (unavailable ? (
+          <p role="alert">Wait for a fresh project snapshot to review the note.</p>
+        ) : (
+          <div className="rd-stack rd-tight">
+            {missing.includes(true) && (
+              <p className="rd-warn" role="alert">
+                An inserted answer can no longer be verified. Check the draft before sharing it as your own
+                note.
+              </p>
+            )}
+            <label className="rd-check">
+              <input
+                type="checkbox"
+                disabled={disabled}
+                key={missing.join()}
+                checked={!needsReview}
+                onChange={(event) => setReviewed(event.target.checked ? review : undefined)}
+              />
+              <span>
+                I reviewed the continuation note for <bdi>{recipient}</bdi>.
+              </span>
+            </label>
+          </div>
+        ))}
       {omissions && to && (
         <div className="rd-stack rd-tight" role="status">
           {omissions.stale ? (
@@ -477,12 +557,20 @@ export function ReassignAction({
         </div>
       )}
       {outcomes.panel}
+      {included && to && (
+        <p className="rd-muted" id={recipientId}>
+          Note for <bdi className="rd-name">{recipient}</bdi>
+        </p>
+      )}
       <button
         type="button"
         className="rd-primary"
-        disabled={disabled || commitCleared || !!saved || evidence.stale || outcomes.blocked || blocked}
+        aria-describedby={included && to ? recipientId : undefined}
+        disabled={
+          disabled || needsReview || commitCleared || !!saved || evidence.stale || outcomes.blocked || blocked
+        }
         onClick={() => {
-          if (blocked) return
+          if (blocked || needsReview) return
           submit(selection, outcomes.fields)
         }}
       >
