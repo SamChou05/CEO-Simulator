@@ -91,6 +91,7 @@ async function fixture(t, options = {}) {
       import './src/workspace.css'
       import './src/themes.css'
       import {Office} from './src/Office'
+      import {TeamMap} from './src/office/TeamMap'
       import {useFeedPrivacy} from './src/work/useFeedPrivacy'
       import {Feed, Work} from './src/Work'
       import {useSettings} from './src/preferences'
@@ -102,6 +103,7 @@ async function fixture(t, options = {}) {
         const privacy=useFeedPrivacy()
         const scope=missionScope(p,p.focused)
         const go=(target,project=p)=>window.actions.push([project.id,target])
+        if(view==='map')return <TeamMap key={p.id} p={p} scope={scope} motion open={go}/>
         if(view==='feed')return <Feed p={p} go={go} nav={()=>{}} privacy={privacy}/>
         if(view==='list'||view==='messages')return <Work key={view} scope={scope} p={p} projects={[p]} ui={ui} go={go} nav={()=>{}} page={view} history={{}}/>
         return <Office key={p.id} scope={scope} p={p} ui={ui} open={go}
@@ -1189,6 +1191,114 @@ test('the map and picker surface a pending reply before ordinary delegation and 
     assert.deepEqual(await page.evaluate(() => window.actions.splice(0)), [
       [p.id, { kind: 'issue', id: 'access' }],
     ])
+  }
+  assert.deepEqual(errors, [])
+})
+
+test('Office and Map surface the paused return trip and open its exact receipt', async (t) => {
+  const app = await fixture(t, { offline: true, hasTouch: true })
+  if (!app) return
+  const { page, render, errors } = app
+  const at = Date.now() - 60000
+  const question = {
+    id: 'q',
+    from: 'w1',
+    to: 'w0',
+    task: 't1',
+    kind: 'question',
+    text: 'Ship it?',
+    state: 'acted',
+    result: 'Yes',
+    at,
+    actedAt: at + 1000,
+  }
+  const sent = { from: 'w0', to: 'w1', kind: 'message', state: 'sent', at: question.actedAt }
+  const reply = { ...sent, id: 'answer', replyTo: question.id, resume: question.task, text: 'Yes' }
+  const note = {
+    id: 'note',
+    from: 'w1',
+    to: 'w0',
+    kind: 'message',
+    text: 'Lint passed',
+    state: 'received',
+    at: at + 2000,
+    receivedAt: at + 3000,
+  }
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: width > 700 ? 900 : 780 })
+    const activate = (el) => (width === 1440 ? el.click() : el.tap())
+    for (const view of ['office', 'map']) {
+      const p = project('Paused reply ' + width + view, 12)
+      p.workers = p.workers.slice(0, 2)
+      const kestrel = p.workers[1]
+      kestrel.queuePaused = true
+      p.tasks = p.tasks.slice(0, 2)
+      Object.assign(p.tasks[1], { status: 'queued', deps: [] })
+      p.issues = []
+      p.messages = [note, reply, question]
+      const map = view === 'map'
+      const edge = page.locator(map ? '.team-map-link' : '.route')
+      const rows = page.locator(map ? '.mi-list[data-detail] .mi-row' : '.office-links-list button')
+      const states = rows.locator(map ? '.mi-state' : 'small')
+      const refresh = async () => {
+        await render(p, view)
+        assert.equal(await page.locator('.office-traffic').count(), 0)
+      }
+      await refresh()
+      const paused = 'Reply · Sent · Queue paused'
+      assert.match(await edge.getAttribute('aria-label'), /Atlas → Kestrel · Reply · Sent · Queue paused/)
+      if (map) {
+        assert.match(await edge.innerText(), /Paused/)
+        assert.equal(await page.locator('.mi-row .mi-state').innerText(), paused)
+      } else if (width === 1440) assert.equal(await edge.getAttribute('data-caption'), 'Queue paused →')
+      await activate(edge)
+      assert.deepEqual(await states.allInnerTexts(), [paused, 'Message · Received', 'Question · Acted on'])
+      await activate(rows.first())
+      assert.deepEqual(await page.evaluate(() => window.actions.splice(0)), [
+        [p.id, { kind: 'message', id: reply.id }],
+      ])
+
+      // Leave the pair open while the queue changes. Resuming isn't a delivery.
+      if (!map) await activate(edge)
+      kestrel.queuePaused = false
+      await refresh()
+      const resumed = await edge.getAttribute('aria-label')
+      assert.match(resumed, /Kestrel → Atlas · Message · Received/)
+      assert.doesNotMatch(resumed, /Queue paused/)
+      if (map) assert.match(await edge.innerText(), /Message/)
+      else if (width === 1440) assert.equal(await edge.getAttribute('data-caption'), 'Received ←')
+      assert.deepEqual(await states.allInnerTexts(), [
+        'Message · Received',
+        'Reply · Sent',
+        'Question · Acted on',
+      ])
+
+      kestrel.queuePaused = true
+      p.tasks[1].parent = 't0'
+      p.issues = [
+        { id: 'access', task: 't1', worker: kestrel.id, kind: 'permission', title: 'Allow checks?' },
+      ]
+      await refresh()
+      assert.match(await states.first().innerText(), /Review permission/)
+      assert.equal(await states.nth(1).innerText(), paused)
+
+      // A paused queue must not overwrite a more specific delivery state.
+      delete p.tasks[1].parent
+      p.issues = [{ id: 'effort', kind: 'effort', worker: kestrel.id, message: reply.id }]
+      p.messages = [
+        question,
+        reply,
+        { ...sent, id: 'binding', text: 'Checking', attempt: 'run' },
+        { ...sent, id: 'saved', text: 'Read next', defer: true, reservedFor: 't1' },
+      ]
+      await refresh()
+      assert.deepEqual(await states.allInnerTexts(), [
+        'Reply · On hold',
+        'Message · Sent',
+        'Message · Reserved for task',
+        'Question · Acted on',
+      ])
+    }
   }
   assert.deepEqual(errors, [])
 })

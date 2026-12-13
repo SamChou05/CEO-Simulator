@@ -1,5 +1,13 @@
 import { createContext, useContext } from 'react'
-import { CircleAlert, Crown, GitBranch, MessageSquare, UserRound, UsersRound } from 'lucide-react'
+import {
+  CircleAlert,
+  CirclePause,
+  Crown,
+  GitBranch,
+  MessageSquare,
+  UserRound,
+  UsersRound,
+} from 'lucide-react'
 import { Avatar } from '../Avatar'
 import { modelHint, ModelHint } from './ModelHint'
 import { workGate } from '../attention/workGate.mjs'
@@ -73,6 +81,12 @@ function missionLabel(scope: MissionScope, w: Worker, task?: Task) {
   if (work === 'message') return 'Mission message'
 }
 
+// Pausing new starts does not stop an active turn or resolve its requests.
+export function mapPauseLabel(p: Project, w: Worker) {
+  if (p.activityStale) return
+  return [w.queuePaused && 'Queue paused', p.paused && 'Project paused'].filter(Boolean).join(' · ')
+}
+
 export function MapCard({ p, w, scope, selected, compact, onSelect, open }: Props) {
   const { accounts, lookup } = useContext(MapAccounts)
   const account = lookup?.(w)
@@ -84,7 +98,8 @@ export function MapCard({ p, w, scope, selected, compact, onSelect, open }: Prop
   const issue =
     priorityIssue(p.issues.filter((i) => i.worker === w.id)) ?? (gate?.direct ? gate.issue : undefined)
   const attention = !!issue || ['blocked', 'failed', 'interrupted'].includes(state)
-  const paused = !w.run && (p.paused || w.queuePaused) && (state === 'idle' || state === 'queued')
+  const queue = mapPauseLabel(p, w)
+  const paused = !w.run && !!queue && (state === 'idle' || state === 'queued')
   const phase = p.activityStale ? 'Offline' : paused ? 'Paused' : statuses[state]
   const title =
     task?.title ||
@@ -99,7 +114,8 @@ export function MapCard({ p, w, scope, selected, compact, onSelect, open }: Prop
     title,
     mission,
     w.lead && 'Team lead',
-    phase,
+    paused ? statuses[state] : phase,
+    queue,
     identity,
     hint?.label,
     issue?.title,
@@ -129,6 +145,11 @@ export function MapCard({ p, w, scope, selected, compact, onSelect, open }: Prop
         <span className="map-card-task" dir="auto">
           {title}
         </span>
+        {queue && (
+          <span className="map-card-pause" title={queue} aria-hidden>
+            <CirclePause size={15} />
+          </span>
+        )}
         <span className="map-card-head">
           <Avatar skin={w.skin} size={compact ? 32 : 38} model={hint?.model} />
           <span className="map-card-identity">

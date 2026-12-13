@@ -16,6 +16,10 @@
   background: #fff2eb;
   color: #aa3714;
 }
+.office .route[data-queue-paused] {
+  background: #fff6df;
+  color: #874200;
+}
 .office .route[data-caption] {
   display: flex;
   align-items: center;

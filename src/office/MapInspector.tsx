@@ -3,6 +3,7 @@ import {
   ArrowUpRight,
   ChevronRight,
   CircleAlert,
+  CirclePause,
   Clock3,
   FolderGit2,
   MessageSquare,
@@ -23,7 +24,7 @@ import { deliveryLabel, deliveryHolds, type DeliveryHold } from '../messageDeliv
 import { currentTask, priorityIssue, statuses } from '../model'
 import type { Message, Panel, Project, Worker } from '../types'
 import type { Link, Pair } from './connections'
-import { accountText, checkoutGroup, MapAccounts } from './MapCard'
+import { accountText, checkoutGroup, MapAccounts, mapPauseLabel } from './MapCard'
 import { reportedTurn } from './observations'
 import { colors, icons } from './Routes'
 import './map-inspector.css'
@@ -43,11 +44,14 @@ type Props = {
 type Row = { link: Link; more?: number; sameRequest?: string; visit: () => void }
 
 function ConnectionRow({ link, more = 0, sameRequest, visit }: Row) {
-  const Icon = icons[link.kind]
+  const Icon = link.queuePaused ? CirclePause : icons[link.kind]
   const receipt = link.receipt?.state
   const alert =
     link.priority === 0 || link.priority === 1 || receipt === 'failed' || !!link.message?.deliveryHold
-  const waiting = link.kind === 'dependency' || link.waits?.some((edge) => edge.relation === 'Shared files')
+  const waiting =
+    link.queuePaused ||
+    link.kind === 'dependency' ||
+    link.waits?.some((edge) => edge.relation === 'Shared files')
   return (
     <button
       type="button"
@@ -131,7 +135,7 @@ function CurrentWork({ p, worker, scope, open }: Pick<Props, 'p' | 'scope' | 'op
   const review = gate && gateAction(p, gate)
   const issue = !gate && priorityIssue(p.issues.filter((i) => i.worker === worker.id))
   const cause = wait ?? (review && { target: review.panel, text: review.label + ' · ' + review.hint })
-  const queue = p.paused ? ' · Project paused' : worker.queuePaused ? ' · Queue paused' : ''
+  const queue = mapPauseLabel(p, worker)
   return (
     <div className="mi-work">
       <div className="mi-person">
@@ -150,6 +154,13 @@ function CurrentWork({ p, worker, scope, open }: Pick<Props, 'p' | 'scope' | 'op
       )}
       {!p.demo && !p.activityStale && (worker.run?.settings || worker.nextSettings) && (
         <TurnSettings worker={worker} next={confirmedNext(p, worker, accounts)} />
+      )}
+      {queue && (
+        <div className="mi-state">
+          <CirclePause size={14} aria-hidden />
+          {queue}
+          {worker.run && ' · New turns wait'}
+        </div>
       )}
       <div className="mi-actions">
         <button type="button" className="mi-thread" onClick={() => open({ kind: 'thread', id: worker.id })}>
@@ -193,7 +204,6 @@ function CurrentWork({ p, worker, scope, open }: Pick<Props, 'p' | 'scope' | 'op
             <span className="mi-state">
               {work === 'other' ? 'Outside mission · ' : work === 'input' ? 'Prerequisite · ' : ''}
               {p.activityStale ? 'Reconnecting' : statuses[task.status]}
-              {queue}
             </span>
             <strong>{task.title}</strong>
           </span>
@@ -207,7 +217,6 @@ function CurrentWork({ p, worker, scope, open }: Pick<Props, 'p' | 'scope' | 'op
       ) : (
         <button type="button" className="mi-task" onClick={() => open({ kind: 'task', worker: worker.id })}>
           <Plus size={15} aria-hidden /> Assign task
-          {queue}
         </button>
       )}
       {cause ? (
