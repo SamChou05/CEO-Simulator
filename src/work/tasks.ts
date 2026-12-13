@@ -1,7 +1,26 @@
-import { gateAction, workGate } from '../attention/workGate.mjs'
+import { derivedIssuePanel, gateAction, workGate } from '../attention/workGate.mjs'
 import { delegatedWait } from '../attention/delegatedWait.mjs'
 import { label, live } from '../model'
-import type { Project, Task } from '../types'
+import type { MissionScope } from '../missions/scope'
+import { unique } from '../records'
+import type { Issue, Project, Task } from '../types'
+
+// A task can need review while the same agent processes a different
+// assignment or a message. Link only to a current, unambiguous task.
+export function otherTaskReview(p: Project, issues: Issue[], current?: Task, scope?: MissionScope) {
+  if (p.activityStale) return
+  for (const issue of issues) {
+    const { task, kind } = issue
+    if (issue.closed || !task || task === current?.id || (kind !== 'check' && kind !== 'decision change'))
+      continue
+    if (scope && !scope.tasks.has(task) && !scope.prerequisites.has(task)) continue
+    const target = derivedIssuePanel(issue.id)
+    if (target?.kind !== 'task' || target.id !== task) continue
+    const held = unique(p.tasks, task)
+    if (held && held.worker === issue.worker && (held.status === 'waiting' || held.status === 'queued'))
+      return { issue, held }
+  }
+}
 
 function groupBy<T>(rows: T[], key: (row: T) => string | undefined) {
   const groups = new Map<string, T[]>()

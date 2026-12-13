@@ -53,12 +53,16 @@ test('manual launch reviews changed owners and keeps the plan when a later edit 
   const p = makeProject('Profiles', '/fixture', 'main')
   p.paused = true
   p.workers = ['Sam', 'Jamie'].map((id, skin) => ({ id, name: id, role: 'Engineer', skin, chat: [] }))
+  Object.assign(p.workers[1], { model: 'FixtureModel', effort: 'high' })
   db.save(p)
   const c = new Coordinator(
     db,
     Object.assign(new EventEmitter(), {
       online: false,
-      models: [{ id: 'FixtureModel', efforts: ['high'] }],
+      models: [
+        { id: 'FixtureModel', efforts: ['high'] },
+        { id: 'HelperModel', efforts: ['medium'] },
+      ],
     }),
   )
   let browser
@@ -157,6 +161,25 @@ test('manual launch reviews changed owners and keeps the plan when a later edit 
   await refresh(plan)
   await review.click()
   assert.match(await settings.innerText(), /Verify release notes/)
+  // Jamie is eligible for delegation but owns no stage. Changing only
+  // Jamie’s turn settings must invalidate Sam’s open review.
+  const helper = settings.locator('p').filter({ hasText: 'Jamie' })
+  assert.match(await helper.innerText(), /FixtureModel · high reasoning/)
+  await editor.evaluate(() =>
+    window.dispatch('editWorker', {
+      id: 'Jamie',
+      name: 'Jamie',
+      role: 'Engineer',
+      skin: 1,
+      model: 'HelperModel',
+      effort: 'medium',
+    }),
+  )
+  await refresh(plan)
+  assert.equal(await accept.count(), 0, 'A stale helper review must not remain actionable')
+  assert.ok(!(await launch.count()) || (await launch.isDisabled()))
+  await review.press('Enter')
+  assert.match(await helper.innerText(), /HelperModel · medium reasoning/)
   await accept.click()
   assert.equal(await title.inputValue(), 'Check pricing and refunds')
   const draft = await plan.evaluate((id) => localStorage.getItem('relay:missions:draft:' + id), p.id)

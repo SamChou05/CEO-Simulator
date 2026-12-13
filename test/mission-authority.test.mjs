@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import test from 'node:test'
+import { setImmediate as flush } from 'node:timers/promises'
 import { CodexPool } from '../server/accounts/pool.mjs'
 import { Coordinator } from '../server/coordinator.mjs'
 import { missionVersion } from '../server/missions/authority.mjs'
 import { parseProposal } from '../server/missions/proposals.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
+import { temporaryRepository } from './temporary-repository.mjs'
 
 const api = { id: 'api', name: 'Bo', role: 'Developer' }
 const peer = { id: 'peer', name: 'Cy', role: 'Tester' }
@@ -201,6 +203,132 @@ test('a lead reviews newly delegated agents on its own account independently of 
   await assert.rejects(launch(reviewed.missionVersion), /Agent settings changed/)
   assert.equal(db.load()[0].tasks.length, 0)
   assert.equal(await launch(owner().missionVersion), 'release')
+})
+
+test('lead launch rechecks a delegate’s model, account effort support and policy hold', async (t) => {
+  const db = new Store(':memory:')
+  t.after(() => db.close())
+  const project = makeProject('Release', temporaryRepository(t), 'main')
+  project.effortPolicy = 'medium'
+  project.workers = [
+    { id: 'lead', name: 'Ada', role: 'Planner', lead: true, chat: [] },
+    { ...api, accountId: 'work', chat: [] },
+  ]
+  db.save(project)
+  const starts = []
+  function account(name) {
+    return Object.assign(new EventEmitter(), {
+      online: true,
+      signedIn: true,
+      accountDefault: 'Base',
+      models: ['Base', 'Other'].map((id) => ({ id, efforts: ['medium', 'high', 'xhigh'] })),
+      async rpc(method, params) {
+        if (method === 'thread/start') return { thread: { id: id(), status: { type: 'idle' } } }
+        if (method === 'turn/start') {
+          starts.push([name, params.model, params.effort])
+          return { turn: { id: id() } }
+        }
+        return {}
+      },
+    })
+  }
+  const work = account('Work')
+  const pool = new CodexPool([
+    { id: 'default', name: 'Default', client: account('Default') },
+    { id: 'work', name: 'Work', client: work },
+  ])
+  const c = new Coordinator(db, pool, undefined, { observeCheckout: () => ({ dirty: false }) })
+  const [p] = c.projects
+  const act = (type, fields) => c.action({ project: p.id, type, key: id(), ...fields })
+  const mission = { ...plan, missionId: id(), steps: [{ ...plan.steps[0], worker: 'lead' }] }
+  const review = () => c.snapshot().projects[0].workers
+  const launch = (lead) =>
+    act('launchMission', { ...mission, expectedOwners: [{ id: lead.id, version: lead.missionVersion }] })
+  async function rejectStale([lead]) {
+    const before = db.load()
+    assert.deepEqual(review()[0].nextSettings, lead.nextSettings)
+    await assert.rejects(launch(lead), /Agent settings changed/)
+    assert.deepEqual(db.load(), before)
+    assert.equal(p.tasks.length, 0)
+    assert.deepEqual(starts, [])
+  }
+
+  const original = review()
+  await act('editWorker', { ...api, model: 'Other' })
+  await rejectStale(original)
+  const medium = review()
+  assert.deepEqual(medium[1].nextSettings, { model: 'Other', effort: 'medium' })
+  work.models[1].efforts = ['high']
+  await rejectStale(medium)
+  const high = review()
+  assert.deepEqual(high[1].nextSettings, { model: 'Other', effort: 'high' })
+  work.models[1].efforts = []
+  await rejectStale(high)
+  const held = review()
+  assert.ok(held[1].effortHold)
+  // Unknown support and known incompatibility display different hold reasons.
+  work.models[1].efforts = ['low']
+  assert.deepEqual(review()[1].nextSettings, held[1].nextSettings)
+  assert.notEqual(review()[1].effortHold, held[1].effortHold)
+  await rejectStale(held)
+
+  work.models[1].efforts = ['high']
+  assert.equal(await launch(review()[0]), mission.missionId)
+  await flush()
+  c.agent(p, p.workers[0], 'relay_delegate', { to: api.name, goal: 'Verify release' })
+  await flush()
+  // Replay returns the already launched mission without running it again.
+  assert.equal(await launch(original[0]), mission.missionId)
+  await flush()
+  assert.deepEqual(starts, [
+    ['Default', 'Base', 'xhigh'],
+    ['Work', 'Other', 'high'],
+  ])
+  assert.equal(p.tasks.length, 2)
+})
+
+test('delegate review ignores unrelated activity and overridden defaults', () => {
+  const lead = { ...api, lead: true, model: 'Planner', effort: 'high' }
+  const recipient = { ...peer, model: 'Base', effort: 'medium' }
+  const excluded = { ...peer, id: 'other', name: 'Dee', receiveDelegation: false }
+  const archived = { ...peer, id: 'old', name: 'Eli', archived: true }
+  const p = { id: 'project', workerLimit: 0, workers: [lead, recipient, excluded, archived] }
+  const reviewed = missionVersion(p, lead, {})
+  Object.assign(recipient, { skin: 4, queuePaused: true, run: { turn: 'busy' } })
+  excluded.model = 'Other'
+  archived.model = 'Other'
+  assert.equal(missionVersion({ ...p, model: 'Other', effort: 'low' }, lead, {}), reviewed)
+  recipient.effort = 'high'
+  assert.notEqual(missionVersion(p, lead, {}), reviewed)
+})
+
+test('a scheduled lead review cannot launch after an existing recipient changes model', async (t) => {
+  let now = Date.parse('2030-04-02T08:59:59Z')
+  t.mock.method(Date, 'now', () => now)
+  const f = fixture(t)
+  const schedule = await f.act('createMissionSchedule', {
+    templateId: id(),
+    fingerprint: 'a'.repeat(64),
+    rule: { frequency: 'once', start: '2030-04-02', time: '09:00', timeZone: 'UTC' },
+  })
+  now += 1000
+  const lead = f.view().workers[0]
+  const review = {
+    id: schedule,
+    expectedRevision: 1,
+    workers: [{ id: lead.id, version: lead.scheduleVersion }],
+  }
+  const request = {
+    ...plan,
+    missionId: 'scheduled_' + id(),
+    steps: [{ ...plan.steps[0], worker: lead.id }],
+    schedule: await f.act('reviewMissionSchedule', review),
+  }
+  await f.act('editWorker', { ...api, model: 'Other' })
+  const before = f.saved()
+  await assert.rejects(f.act('reviewMissionSchedule', review), /settings changed/)
+  await assert.rejects(f.act('launchScheduledMission', request), /settings changed/)
+  assert.deepEqual(f.saved(), before)
 })
 
 test('review distinguishes owner and recipient accounts with identical models and preserves Default', () => {
