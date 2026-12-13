@@ -66,7 +66,7 @@ async function bundle() {
         const actFor = id => (type, payload) => new Promise((resolve,reject) => {
           window.calls.push([id,type,payload])
           window.respond = resolve
-          window.fail = message => reject(new Error(message))
+          window.fail = (message, receiptKey) => reject(Object.assign(new Error(message), { receiptKey }))
         })
         window.render = ({projects, enabled, active}) => flushSync(() => root.render(
           <Attention p={projects[active]} snapshot={{online:true,projects}} panel={{kind:'attention'}}
@@ -336,13 +336,207 @@ test('sharing an answer across plain questions', { timeout: 35_000 }, async (t) 
   )
 
   await scenario(
+    'checks the original subset in its own project after a lost report and live changes',
+    3,
+    async ({ page, projects, target, render, calls, button, include, textbox, start, review, send }) => {
+      await page.setViewportSize({ width: 320, height: 660 })
+      const versions = ['c', 'a', 'b'].map((c) => c.repeat(64))
+      target.issues.forEach((issue, i) => (issue.answerVersion = versions[i]))
+      await render(true, 1)
+      await page.locator('.ac-preview').filter({ hasText: target.name }).click()
+      await start()
+      await include('Pip').uncheck()
+      await textbox.fill(answer)
+      await review.click()
+      await send.click()
+      const ids = [target.issues[0].id, target.issues[2].id]
+      const payload = { ids, title, answer, expectedAnswerVersions: [...versions].sort() }
+      const post = [target.id, 'resolveGroup', payload]
+      const read = [target.id, 'readGroupAnswer', { ...payload, receiptKey: 'original-key' }]
+      assert.deepEqual(await calls(), [post])
+      // The same IDs are open in another project. All selected issues have
+      // disappeared from the first project's active queue before the POST fails.
+      projects[0] = { ...structuredClone(target), id: 'other', name: 'Other' }
+      target.issues.forEach((i) => (i.closed = answer))
+      target.workers[0].name = 'Renamed'
+      await render()
+      await page.evaluate(() => window.fail('Connection lost', 'original-key'))
+      const check = button('Check saved answers')
+      await check.waitFor()
+      await page.getByText('Delivery unconfirmed').waitFor()
+      assert.deepEqual(await calls(), [post])
+      const panel = page.getByRole('region', { name: 'Answer together' })
+      assert.doesNotMatch(await panel.innerText(), /Pip|Renamed|Other|original-key/)
+      assert.ok(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+      await check.press('Enter')
+      assert.ok(await check.isDisabled())
+      await check.evaluate((el) => el.click())
+      await render(true, 1)
+      assert.deepEqual(await calls(), [post, read])
+      await page.evaluate(() =>
+        window.respond({
+          resolved: ['garden-question-0'],
+          remaining: ['garden-question-2'],
+          error: 'Stopped after first answer.',
+        }),
+      )
+      await page.getByText('1 of 2 questions answered').waitFor()
+      await page.getByRole('button', { name: /Nova.*Answered/ }).waitFor()
+      await page.getByRole('button', { name: /Fern.*Review/ }).waitFor()
+      assert.equal(await check.count(), 0)
+      assert.equal(await send.count(), 0)
+      assert.deepEqual(await calls(), [post, read])
+    },
+  )
+
+  await scenario(
+    'retries the affected project save without losing a shared answer receipt',
+    2,
+    async ({ page, projects, target, render, calls, button, confirm, send }) => {
+      await page.setViewportSize({ width: 320, height: 660 })
+      target.issues.forEach((issue, i) => (issue.answerVersion = String(i).repeat(64)))
+      await render(true, 1)
+      await page.locator('.ac-preview').filter({ hasText: target.name }).click()
+      await confirm()
+      await send.click()
+      const [post] = await calls()
+      await page.evaluate(() => window.fail('Lost', 'original-key'))
+      await button('Check saved answers').waitFor()
+      target.issues.forEach((i) => (i.closed = answer))
+      target.storageHold = { id: 'held', since: Date.now() }
+      projects[0].storageHold = { id: 'held', since: Date.now() }
+      await render()
+      const region = page.getByRole('region', { name: 'Unsaved turn activity' })
+      const retry = region.getByRole('button', { name: 'Retry save for ' + target.name })
+      await retry.waitFor()
+      assert.equal(await region.getByRole('button').count(), 1)
+      assert.ok(await region.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+      await retry.click()
+      assert.deepEqual(await calls(), [post, [target.id, 'retryStorage', { id: 'held' }]])
+      await page.evaluate(() => window.respond(true))
+      delete target.storageHold
+      await render()
+      await region.waitFor({ state: 'detached' })
+      await button('Check saved answers').click()
+      assert.deepEqual((await calls())[2], [
+        target.id,
+        'readGroupAnswer',
+        { ...post[2], receiptKey: 'original-key' },
+      ])
+      await page.evaluate((resolved) => window.respond({ resolved, remaining: [] }), post[2].ids)
+      await page.getByText('2 of 2 questions answered').waitFor()
+      assert.equal((await calls()).length, 3)
+    },
+  )
+  await scenario(
+    'keeps unknown or malformed reads unconfirmed until an exact ordered receipt is found',
+    2,
+    async ({ page, target, render, calls, button, confirm, send }) => {
+      target.issues.forEach((issue, i) => (issue.answerVersion = String(i).repeat(64)))
+      const [a, b] = target.issues.map((i) => i.id)
+      await render()
+      await confirm()
+      await send.click()
+      await page.evaluate(() => window.fail('Lost', 'original-key'))
+      const check = button('Check saved answers')
+      async function unknown() {
+        await page.getByText('Delivery unconfirmed').waitFor()
+        assert.equal(await page.getByRole('button', { name: /Answered/ }).count(), 0)
+        assert.equal(await send.count(), 0)
+      }
+      await unknown()
+      await check.click()
+      await page.evaluate(() => window.respond(null))
+      await page.getByRole('alert').filter({ hasText: 'No saved report' }).waitFor()
+      await unknown()
+      await check.click()
+      await page.evaluate(() => window.fail('Read failed', 'unrelated-key'))
+      await page.getByRole('alert').filter({ hasText: 'Couldn’t check' }).waitFor()
+      for (const invalid of [
+        { resolved: [b], remaining: [a] },
+        { resolved: [a], remaining: [a] },
+        { resolved: [a], remaining: [] },
+        { resolved: [a], remaining: ['foreign'] },
+        { resolved: [a, b], remaining: [], error: {} },
+      ]) {
+        await check.click()
+        await page.evaluate((value) => window.respond(value), invalid)
+        await page.getByRole('alert').filter({ hasText: 'valid delivery report' }).waitFor()
+        await unknown()
+      }
+      await check.click()
+      await page.evaluate((resolved) => window.respond({ resolved, remaining: [] }), [a, b])
+      await page.getByText('2 of 2 questions answered').waitFor()
+      assert.equal(await check.count(), 0)
+      const [post, ...reads] = await calls()
+      assert.equal(post[1], 'resolveGroup')
+      assert.equal(reads.length, 8)
+      for (const read of reads)
+        assert.deepEqual(read, [target.id, 'readGroupAnswer', { ...post[2], receiptKey: 'original-key' }])
+    },
+  )
+
+  await scenario(
+    'rejects a reordered direct report and does not offer checks for an unversioned dispatch',
+    2,
+    async ({ page, confirm, send, button, calls, target }) => {
+      await confirm()
+      await send.click()
+      await page.evaluate(
+        (resolved) => window.respond({ resolved, remaining: [] }),
+        target.issues.map((i) => i.id).reverse(),
+      )
+      await page.getByText('Delivery unconfirmed').waitFor()
+      await page.getByRole('alert').filter({ hasText: 'valid delivery report' }).waitFor()
+      assert.equal(await button('Check saved answers').count(), 0)
+      await button('Done').click()
+      await confirm()
+      await send.click()
+      await page.evaluate(() => window.fail('Connection lost', 'legacy-key'))
+      await page.getByText('Delivery unconfirmed').waitFor()
+      assert.equal(await button('Check saved answers').count(), 0)
+      assert.equal((await calls()).length, 2)
+    },
+  )
+
+  await scenario(
+    'a late read cannot replace a new draft after Done',
+    2,
+    async ({ page, target, render, confirm, send, button, start, textbox, calls }) => {
+      target.issues.forEach((issue, i) => (issue.answerVersion = String(i).repeat(64)))
+      await render()
+      await confirm()
+      await send.click()
+      await page.evaluate(() => window.fail('Lost', 'receipt'))
+      await button('Check saved answers').click()
+      await button('Done').click()
+      await start()
+      await textbox.fill('Fresh draft')
+      await page.evaluate(
+        (resolved) => window.respond({ resolved, remaining: [] }),
+        target.issues.map((i) => i.id),
+      )
+      await render()
+      assert.equal(await textbox.inputValue(), 'Fresh draft')
+      assert.equal(await button('Check saved answers').count(), 0)
+      assert.deepEqual(
+        (await calls()).map(([, type]) => type),
+        ['resolveGroup', 'readGroupAnswer'],
+      )
+    },
+  )
+
+  await scenario(
     'surfaces a stale server rejection without retrying',
     2,
-    async ({ page, confirm, send, calls }) => {
+    async ({ page, confirm, send, calls, target, render, button }) => {
+      target.issues.forEach((issue, i) => (issue.answerVersion = String(i).repeat(64)))
+      await render()
       await confirm()
       await send.click()
       await page.evaluate(() => window.fail('Question was already answered elsewhere.'))
       await page.getByRole('alert').filter({ hasText: 'already answered elsewhere' }).waitFor()
+      assert.equal(await button('Check saved answers').count(), 0)
       assert.equal((await calls()).length, 1)
     },
   )

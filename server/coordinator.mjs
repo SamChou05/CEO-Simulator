@@ -83,7 +83,7 @@ import {
 } from './worker-profiles.mjs'
 import { addChat, addReply } from './conversation.mjs'
 import { answerVersion, peerAnswer } from './answer-version.mjs'
-import { resolveGroup, recordAnswer, answerLocally } from './decisions.mjs'
+import { resolveGroup, readGroupAnswer, recordAnswer, answerLocally } from './decisions.mjs'
 import { deliveryBatch, includesDelivery, nextDelivery, resumeTask, sent } from './delivery.mjs'
 import { waitActivity } from './wait-activity.mjs'
 import { checkDeferred, deferredFor, dismissDeferred, selectDeferred } from './deferred-messages.mjs'
@@ -215,6 +215,8 @@ export class Coordinator {
     this.client = client
     this.checks = new TaskChecks(this, { terminalBusy })
     this.readers = createReaders(client)
+    // An acknowledged provider answer can be ahead of the last saved prefix.
+    this.readers.set('readGroupAnswer', (p, a) => (this.runtimeWrites.hold(p) ? null : readGroupAnswer(p, a)))
     this.readers.set('readMoveCheckout', (p, a) => readMoveCheckout(this, p, a))
     this.readers.set('reviewRecovery', (p, a) => reviewRecovery(this, p, a))
     this.readers.set('readRecovery', (p, a) => inspectRecovery(this, p, a))

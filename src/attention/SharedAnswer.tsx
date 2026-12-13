@@ -1,3 +1,4 @@
+import { StorageAlert } from '../StorageAlert'
 import { useMemo, useRef } from 'react'
 import { ArrowRight, Check, ChevronRight, Send, TriangleAlert } from 'lucide-react'
 import { by } from '../model'
@@ -11,6 +12,7 @@ import './shared-answer.css'
 export type { ActFor } from './useGroupAnswer'
 type Props = {
   original: DecisionGroup
+  liveProject?: Project
   current?: DecisionGroup
   actFor?: ActFor
   done: () => void
@@ -18,15 +20,21 @@ type Props = {
 }
 function Outcome({
   project,
+  warning,
   issues,
   result,
+  checkSaved,
+  checking,
   answer,
   jump,
   done,
 }: {
   project: Project
+  warning?: React.ReactNode
   issues: Issue[]
   result: Result
+  checkSaved?: () => void
+  checking: boolean
   answer: string
   jump: Jump
   done: () => void
@@ -41,13 +49,22 @@ function Outcome({
             ? 'Delivery unconfirmed'
             : complete + ' of ' + issues.length + ' questions answered'}
         </h3>
-        {result.error && (
+        {warning}
+        {result.error && !checking && (
           <p className="ac-warning" role="alert">
             {result.error}
           </p>
         )}
-        {!!result.remaining.length && (
-          <p className="ac-muted">Check the remaining questions individually before sending again.</p>
+        {checkSaved ? (
+          <p className="ac-muted" role="status">
+            {checking
+              ? 'Checking saved answers…'
+              : 'Check the delivery report without sending the answer again.'}
+          </p>
+        ) : (
+          !!result.remaining.length && (
+            <p className="ac-muted">Check the remaining questions individually before sending again.</p>
+          )
         )}
         <p className="ac-answer-copy">{answer}</p>
         {issues.map((issue) => (
@@ -63,6 +80,11 @@ function Outcome({
         ))}
       </div>
       <div className="ac-line ac-batch-actions">
+        {checkSaved && (
+          <button type="button" className="btn" disabled={checking} onClick={checkSaved}>
+            Check saved answers
+          </button>
+        )}
         <button autoFocus className="btn primary" onClick={done}>
           Done
         </button>
@@ -71,7 +93,7 @@ function Outcome({
   )
 }
 
-export function SharedAnswer({ original, current, actFor, done, jump }: Props) {
+export function SharedAnswer({ original, liveProject, current, actFor, done, jump }: Props) {
   const { project, issues } = original
   const {
     ids,
@@ -85,6 +107,8 @@ export function SharedAnswer({ original, current, actFor, done, jump }: Props) {
     valid,
     sending,
     result,
+    checkSaved,
+    checking,
     send,
     remembered,
     temporary,
@@ -110,8 +134,13 @@ export function SharedAnswer({ original, current, actFor, done, jump }: Props) {
       {result ? (
         <Outcome
           project={project}
+          warning={
+            actFor && liveProject?.storageHold && <StorageAlert projects={[liveProject]} actionFor={actFor} />
+          }
           issues={selected}
           result={result}
+          checkSaved={checkSaved}
+          checking={checking}
           answer={answer.trim()}
           jump={jump}
           done={done}

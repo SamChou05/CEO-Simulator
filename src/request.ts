@@ -1,3 +1,4 @@
+import { deliveryReport } from '../server/group-report.mjs'
 import { digest } from './digest'
 
 const callerKeys = new Set([
@@ -22,16 +23,20 @@ export async function request(type: string, project: string, data: Record<string
     : callerKeys.has(type) && typeof data.key === 'string'
       ? data.key
       : crypto.randomUUID()
-  const response = await fetch('/api/action', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...data, type, project, key }),
-  })
-  const json = await response.json()
-  if (!response.ok)
-    throw Object.assign(new Error(json?.error || 'Request failed'), {
-      rejected: response.status >= 400 && response.status < 500,
-    })
+  const action = { ...data, type, project, key }
+  const reviewed = type === 'resolveGroup' && Array.isArray(data.expectedAnswerVersions)
+  let json
+  try {
+    json = await post(action)
+    if (reviewed && !deliveryReport(json?.result, data.ids)) throw new Error('Unrecognized delivery report.')
+  } catch (error) {
+    // Keep only the identity of an uncertain, reviewed delivery. The
+    // original panel can look up this receipt without retrying the write.
+    if (reviewed && !(error as { rejected?: boolean })?.rejected) {
+      throw Object.assign(new Error('Relay could not confirm the shared answer.'), { receiptKey: key })
+    }
+    throw error
+  }
   if (group) {
     const ids = json?.result
     const rows = data.items
@@ -44,4 +49,18 @@ export async function request(type: string, project: string, data: Record<string
       throw new Error('The confirmation receipt does not match the selected assignments.')
   }
   return json.result
+}
+
+async function post(action: Record<string, unknown>) {
+  const response = await fetch('/api/action', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(action),
+  })
+  const json = await response.json()
+  if (!response.ok)
+    throw Object.assign(new Error(json?.error || 'Request failed'), {
+      rejected: response.status >= 400 && response.status < 500,
+    })
+  return json
 }

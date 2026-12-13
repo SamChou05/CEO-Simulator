@@ -197,17 +197,25 @@
   .ac-outcome {
     flex: 1;
   }
+  /* Keep the retry inside the open delivery report, including on narrow screens. */
+  .ac-outcome .storage-alert {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 10px 14px;
+  }
+  .ac-outcome .storage-alert > div {
+    position: static;
+  }
   .ac-outcome h3,
   .ac-outcome p {
     margin-bottom: 12px;
   }
-  .ac-outcome button {
+  .ac-outcome > button {
     text-align: left;
     width: 100%;
     padding: 10px;
     border-radius: 7px;
   }
-  .ac-outcome button:hover {
+  .ac-outcome > button:hover {
     background: var(--hover);
   }
   .ac-batch .ac-warning {

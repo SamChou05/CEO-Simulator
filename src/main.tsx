@@ -104,6 +104,7 @@ const localReads = new Set([
   'githubDetail',
   'readQuota',
   'readRecovery',
+  'readGroupAnswer',
   'reviewRecovery',
   'searchFiles',
 ])
@@ -302,7 +303,13 @@ function App() {
     async (type, data) => {
       try {
         const result = await request(type, project, data)
-        if (!localReads.has(type) && !['history', 'listThreads'].includes(type)) {
+        if (type === 'readGroupAnswer') {
+          // The live stream may have gone down with the response. Refresh
+          // the individual review links without dispatching another answer.
+          // A missing report can mean the project is waiting for a save.
+          if (!(await refreshSnapshot()) && result)
+            notify('Saved report found. Refresh the workspace before reviewing individual questions.')
+        } else if (!localReads.has(type) && !['history', 'listThreads'].includes(type)) {
           // A saved action stays authoritative even when the follow-up read fails.
           if (!(await refreshSnapshot()))
             notify('Action saved. Could not refresh the workspace. Waiting for a live update.')

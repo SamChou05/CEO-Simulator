@@ -535,6 +535,10 @@ Relay saves a local decision, its history and the request receipt before it can 
 
 Before sending a group answer, Relay rechecks the entire comparison, including agents you deselected. If someone joined or left, or an agent’s assignment or profile changed, review the group again. Individual answers also check the question and recipient. Older browser tabs may lack these checks. Reload after updating Relay.
 
+If **Answer together** loses the delivery report, keep the panel open and choose **Check saved answers**. Relay looks up the original selection and answer without sending another reply. An unavailable report leaves delivery unconfirmed. Review any remaining questions individually.
+
+**Answered** means Relay accepted the response for that question. An agent may receive it before the database saves it. If a storage warning appears in the delivery panel, use **Retry save** there, even when every question says **Answered**. This saves pending updates without sending the answer again. If the report was missing, check it again once the warning clears.
+
 If **Retry save** appears, new dispatch in that project is on hold. An active Codex turn may still be running. Keep Relay open, check disk space and database access, then retry saving. This saves pending runtime activity before releasing the queue. Acknowledged work stays attached to its original turn. If Codex already received an answer, retrying the save records that answer without sending it again. If you restart while storage is unavailable, changes held only in memory can be lost.
 
 Office and Map connections show the direction and status of each exchange. Pending replies and delivery problems take priority over older completed work. A moving arrow marks a newly confirmed receipt or the first confirmed turn of a delegated task. Queued, blocked and historical connections stay still. Select a shared route to inspect its connections. The same records are available with reduced motion.

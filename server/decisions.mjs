@@ -1,7 +1,9 @@
+import { deliveryReport } from './group-report.mjs'
 import { plainQuestion } from './question-title.mjs'
 import { id } from './store.mjs'
 import { addChat, addReply } from './conversation.mjs'
 import { answerVersion } from './answer-version.mjs'
+import { actionDigest } from './request-digest.mjs'
 import { writeQueue } from './queue-write.mjs'
 import { interruptForDismissal } from './queue-decisions.mjs'
 import { decisionContinuation } from './project-notes.mjs'
@@ -77,18 +79,27 @@ export function answerLocally(c, live, worker, issue, a, answer, batch) {
   })
 }
 
+// Index before filtering. A closed question, permission or archived worker
+// sharing the same ID makes that address ambiguous in either order.
+function uniqueRows(rows) {
+  const index = new Map()
+  for (const row of rows) {
+    if (row.id) index.set(row.id, index.has(row.id) ? null : row)
+  }
+  return index
+}
+
 // Only ordinary matching questions in the selected project can share an
 // answer. In particular, never infer permission from a title or recommendation.
-function eligible(project, issue, title) {
+function eligible({ demo, workers, tasks }, issue, title) {
   if (!issue || plainQuestion(issue) !== title) return false
-  const owner = project.workers.find((w) => w.id === issue.worker)
+  const owner = workers.get(issue.worker)
   if (!owner || owner.archived || owner.run?.stop) return false
-  if (
-    issue.task &&
-    !project.tasks.some((t) => t.id === issue.task && t.worker === owner.id && t.status === 'blocked')
-  )
-    return false
-  if (project.demo) return issue.request == null
+  if (issue.task != null) {
+    const assignment = tasks.get(issue.task)
+    if (!assignment || assignment.worker !== owner.id || assignment.status !== 'blocked') return false
+  }
+  if (demo) return issue.request == null
   // A dynamic tool call waits on a live RPC. Imported threads can instead
   // leave a question as the final line of a completed turn.
   if (issue.request != null)
@@ -96,57 +107,104 @@ function eligible(project, issue, title) {
   return !!issue.task && !owner.run
 }
 
-export function resolveGroup(project, request, resolve) {
-  const { ids, title, answer, expectedAnswerVersions } = request
-  if (
-    !Array.isArray(ids) ||
-    ids.length < 2 ||
-    ids.length > 25 ||
-    new Set(ids).size !== ids.length ||
-    ids.some((id) => typeof id !== 'string' || !id) ||
-    typeof title !== 'string' ||
-    !title.trim() ||
-    typeof answer !== 'string' ||
-    !answer.trim()
+function validGroup({ ids, title, answer }) {
+  return (
+    Array.isArray(ids) &&
+    ids.length >= 2 &&
+    ids.length <= 25 &&
+    new Set(ids).size === ids.length &&
+    ids.every((id) => typeof id === 'string' && !!id) &&
+    typeof title === 'string' &&
+    !!title.trim() &&
+    typeof answer === 'string' &&
+    !!answer.trim()
   )
-    throw new Error('Select 2 to 25 matching questions and enter an answer.')
-  const issues = ids.map((id) => project.issues.find((i) => i.id === id))
+}
+
+const groupProgress = (ids, count) => ({
+  resolved: ids.slice(0, count),
+  remaining: ids.slice(count),
+  ...(count < ids.length && {
+    error: 'Delivery stopped. Check the connection and review unanswered questions before retrying.',
+  }),
+})
+
+// A receipt is about the original review, including unselected questions.
+// Never re-evaluate today's group or replay a mutation to discover its result.
+export function readGroupAnswer(p, a) {
+  const {
+    type,
+    key: readKey,
+    project,
+    receiptKey: key,
+    ids,
+    title,
+    answer,
+    expectedAnswerVersions,
+    ...extra
+  } = a
+  if (
+    type !== 'readGroupAnswer' ||
+    typeof readKey !== 'string' ||
+    !readKey.trim() ||
+    Object.keys(extra).length ||
+    project !== p.id ||
+    typeof key !== 'string' ||
+    !key.trim() ||
+    !validGroup(a) ||
+    !Array.isArray(expectedAnswerVersions) ||
+    expectedAnswerVersions.length < ids.length ||
+    !expectedAnswerVersions.every(
+      (v, i, versions) => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v) && (!i || v > versions[i - 1]),
+    )
+  )
+    return null
+  const receipt = p.calls?.['action:' + key.trim()]
+  const original = { type: 'resolveGroup', project, key, ids, title, answer, expectedAnswerVersions }
+  if (!receipt?.actionRequest || receipt.actionRequest !== actionDigest(original)) return null
+
+  // Only a positive prefix is committed alongside a decision. An empty report
+  // can remain in memory if the generic action receipt failed to save.
+  const report = deliveryReport(receipt.result, ids)
+  return report?.resolved.length ? groupProgress(ids, report.resolved.length) : null
+}
+
+export function resolveGroup(project, request, resolve) {
+  const { ids, title, expectedAnswerVersions } = request
+  if (!validGroup(request)) throw new Error('Select 2 to 25 matching questions and enter an answer.')
+  const byId = uniqueRows(project.issues)
+  const routes = {
+    demo: project.demo,
+    workers: uniqueRows(project.workers),
+    tasks: uniqueRows(project.tasks),
+  }
+  const issues = ids.map((id) => byId.get(id))
   // The user may deselect a recipient, but every recommendation in the
   // comparison informed the review. Check the entire set before any RPC.
   let current = true
   if (expectedAnswerVersions !== undefined) {
-    const reviewed = project.issues
-      .filter((i) => plainQuestion(i) === title)
-      .map((i) => answerVersion(project, i))
-      .sort()
+    const reviewed = project.issues.filter((i) => plainQuestion(i) === title)
     current =
       Array.isArray(expectedAnswerVersions) &&
       reviewed.length === expectedAnswerVersions.length &&
-      reviewed.every((version, index) => version === expectedAnswerVersions[index])
+      reviewed.every((i) => byId.get(i.id) === i && eligible(routes, i, title)) &&
+      reviewed
+        .map((i) => answerVersion(project, i))
+        .sort()
+        .every((version, index) => version === expectedAnswerVersions[index])
   }
-  if (!current || !issues.every((i) => eligible(project, i, title)))
+  if (!current || !issues.every((i) => eligible(routes, i, title)))
     throw new Error('These questions changed. Review the remaining requests before answering.')
 
-  // Validate the complete selection before the first reply. The provider
-  // cannot atomically commit several responses, so record each success and
-  // identify exactly what is left if the connection is lost part way through.
-  const progress = (count) => ({
-    resolved: ids.slice(0, count),
-    remaining: ids.slice(count),
-    ...(count < ids.length && {
-      error: 'Delivery stopped. Check the connection and review unanswered questions before retrying.',
-    }),
-  })
-  // Save each successful prefix under the original key in the very same
-  // write as that decision. A restart between replies can replay the exact
-  // durable subset without sending any of the remaining answers.
+  // The provider cannot commit replies atomically. Save each successful
+  // prefix with its decision so a restart never replays the remaining answers.
   const batch = {}
   for (const [index, issue] of issues.entries()) {
-    batch.progress = progress(index + 1)
+    batch.progress = groupProgress(ids, index + 1)
     try {
       resolve(issue, request, batch)
     } catch {
-      return progress(index)
+      return groupProgress(ids, index)
     }
   }
   return batch.progress
