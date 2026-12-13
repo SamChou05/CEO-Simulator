@@ -1,4 +1,5 @@
 import { matchesDeferredChoice } from '../server/deferred-messages.mjs'
+import { validResultFilter } from '../server/result-filter.mjs'
 import { identifier, timestamp } from '../server/attempt-evidence.mjs'
 import { uniqueById } from './records'
 import type { Attempt, Message, Project, Task } from './types'
@@ -93,6 +94,33 @@ export function attemptReceipts(p: Project) {
   // message receipt can link an attachment to this particular Relay attempt.
   function moveInfo(attempt: Attempt, commandTask?: string): MoveInfo {
     const note = attempt.moveNote
+    const filter = attempt.resultFilter
+    if (filter !== undefined) {
+      // A result handoff has no source attempt in this project. A failed
+      // bind can precede its first submission, and ownership can change later.
+      const run = runs().get(attempt.id)
+      const valid =
+        !!run &&
+        run.attempt === attempt &&
+        (!commandTask || run.task.id === commandTask) &&
+        !p.demo &&
+        !run.task.planOnly &&
+        !('planning' in attempt && attempt.planning) &&
+        identifier(run.task.id) &&
+        timestamp(attempt.startedAt) &&
+        ownsRun(attempt) &&
+        note === undefined &&
+        validResultFilter(run.task, filter) &&
+        filter.worker === attempt.worker &&
+        matchesDeferredChoice(filter, attempt.skippedDeferred, attempt.deferred) &&
+        !run.task.attempts?.some(
+          (other, index) =>
+            (other !== attempt && other.resultFilter !== undefined) ||
+            (index < run.index &&
+              (other.worker !== attempt.worker || other.turn || other.moveNote || other.deferred)),
+        )
+      return { queue: true, valid }
+    }
     const source = note && moveSource(attempt, commandTask)
     const queue = note?.skipDeferred !== undefined || note?.onlyDeferred !== undefined
     const valid = queue

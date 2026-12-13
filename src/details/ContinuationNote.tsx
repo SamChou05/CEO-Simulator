@@ -1,9 +1,10 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { ChevronRight, NotebookPen } from 'lucide-react'
+import { validResultFilter } from '../../server/result-filter.mjs'
 import { validDeferredSelection } from '../../server/deferred-messages.mjs'
 import { moveSourceAttempt } from '../../server/move-source.mjs'
 import { formatMoveNote, pendingMoveNote } from '../../server/move-note.mjs'
-import { reviewedMessages } from '../pendingMessages'
+import { pendingResultFilter, reviewedMessages } from '../pendingMessages'
 import { unique } from '../records'
 import { agentName } from './moveEndpoint'
 import { kinds } from './format'
@@ -26,14 +27,15 @@ const limit = 2000
 type Note = Omit<MoveNote, 'worker'>
 
 export function ResumeSharing({ task }: { task: Task }) {
-  if (task.moveNote || !['failed', 'interrupted'].includes(task.status)) return null
+  if (task.moveNote || task.resultFilter || !['failed', 'interrupted'].includes(task.status)) return null
   const last = task.attempts?.at(-1)
   const omitted = last?.moveNote?.omitResults
   const results = Array.isArray(omitted) && omitted.some((id) => task.deps.includes(id))
   const skipped =
-    (last?.moveNote?.skipDeferred === true || !!last?.moveNote?.onlyDeferred?.length) &&
-    last.moveNote.worker === task.worker &&
-    last.worker === task.worker
+    last?.worker === task.worker &&
+    ((last.moveNote?.worker === task.worker &&
+      (last.moveNote.skipDeferred === true || !!last.moveNote.onlyDeferred?.length)) ||
+      (last.resultFilter?.worker === task.worker && validResultFilter(task, last.resultFilter)))
   if (!results && !skipped) return null
   return (
     <p className="rd-warn" style={{ flexBasis: '100%' }}>
@@ -93,6 +95,30 @@ function SelectedMessages({ task, links }: { task: Task; links: boolean }) {
   )
 }
 
+function PendingResultFilter({ task, links }: { task: Task; links: boolean }) {
+  const { p } = usePanel()
+  const filter = pendingResultFilter(p, task)
+  if (!filter)
+    return <p className="rd-warn">Queued message selection unverified. Check the receiving assignment.</p>
+  return (
+    <section className="rd-box rd-outline rd-continuation-preview" aria-label="Handoff message limit">
+      <strong>Handoff message limit</strong>
+      {filter.skipDeferred ? (
+        <p>No queued messages will attach to the first attempt.</p>
+      ) : (
+        <details>
+          <summary>Messages eligible at handoff ({filter.onlyDeferred?.length})</summary>
+          <SelectedMessages task={task} links={links} />
+        </details>
+      )}
+      <p className="rd-muted">
+        Another assignment may receive a message first. Later turns, including automatic replies, can receive
+        new arrivals. This limit applies once. The agent can still see its thread history.
+      </p>
+    </section>
+  )
+}
+
 export function PendingContinuationNote({
   task,
   deps = task.deps,
@@ -110,7 +136,9 @@ export function PendingContinuationNote({
   useLayoutEffect(() => {
     if (moving) pending.current?.scrollIntoView({ block: 'start' })
   }, [moving])
-  if (p.demo || !raw) return null
+  if (p.demo) return null
+  if (task.resultFilter) return <PendingResultFilter task={task} links={!!reviewGuidance && !moving} />
+  if (!raw) return null
   const owner = raw.worker === task.worker && unique(p.workers, task.worker)
   const note = pendingMoveNote({ moveNote: raw, deps })
   const removed = raw.omitResults?.filter((id) => !deps.includes(id))

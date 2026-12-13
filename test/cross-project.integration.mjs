@@ -8,6 +8,7 @@ import { once } from 'node:events'
 import { join } from 'node:path'
 import test from 'node:test'
 import { setImmediate as drain } from 'node:timers/promises'
+import { resultContext } from '../server/result-context.mjs'
 import { Coordinator } from '../server/coordinator.mjs'
 import { Store, id, makeProject } from '../server/store.mjs'
 import { approveFromOverview } from './helpers/overview-approval.mjs'
@@ -17,21 +18,45 @@ import { isolated, tool, until } from './helpers/codex-loopback.mjs'
 test(
   'a reviewed contract crosses repositories, survives restart and releases QA after a peer reply',
   { timeout: 30000 },
-  async (t) => {
+  contractTrial(false),
+)
+
+test(
+  'a limited first attempt excludes a late message until the peer reply resumes the task',
+  { timeout: 30000 },
+  contractTrial(true),
+)
+
+function contractTrial(limited) {
+  return async (t) => {
     const passage = 'Expiry is seven days 🌿'
     const contract = 'GET /session returns expiresAt.'
     const draft = 'PRIVATE API research. ' + contract + ' PRIVATE migration notes.'
     const ask = 'How should an expired session appear?'
     const answer = 'Display the sign-in link.'
-    let web, message
+    const later = 'Use the new test environment for future checks.'
+    let web, message, late
     const turns = []
     const { c, root, requests } = await isolated(t, async ({ input }, n) => {
       if (n === 1) return draft
       assert.doesNotMatch(JSON.stringify(input), /PRIVATE/)
       const user = input
+        .slice(input.findLastIndex((row) => row.role === 'assistant') + 1)
         .filter((row) => row.role === 'user')
         .flatMap((row) => row.content.map((part) => part.text))
       const latest = user.at(-1)
+      // An incoming answer starts a second attempt. It can receive an
+      // unrelated deferred finding without waking the worker just for that.
+      if (limited) {
+        const resumed = latest.includes('Relay message from Design')
+        assert.equal(JSON.stringify(input).includes(later), resumed)
+        if (resumed && input.at(-1).type !== 'function_call_output') {
+          const { groups } = activeMarker(input)
+          assert.deepEqual(JSON.parse(providerGroup(user, 'relayDeferred', groups.relayDeferred)), [
+            { id: late, kind: 'message', from: 'You', text: later, files: '', remaining: '' },
+          ])
+        }
+      }
       if (latest === 'Implement login') {
         const calls = input.filter((x) => x.type === 'function_call_output').length
         if (!calls) {
@@ -158,8 +183,26 @@ test(
       end: offset + passage.length,
       text: passage,
     }
+    if (limited) {
+      message = (await relay.action(share)).message
+      const dest = relay.snapshot().projects.find((p) => p.id === webId)
+      const context = resultContext(
+        dest,
+        dest.workers.find((w) => w.id === client),
+      )
+      assert.deepEqual(context.messages, [message])
+      handoff.expectedContext = createHash('sha256').update(JSON.stringify(context)).digest('hex')
+      handoff.limitDeferred = true
+    }
     const result = await relay.action(handoff)
-    message = (await relay.action(share)).message
+    if (limited)
+      late = await act(webId, 'message', {
+        kind: 'message',
+        to: client,
+        text: later,
+        defer: true,
+      })
+    else message = (await relay.action(share)).message
     const verification = {
       project: webId,
       type: 'task',
@@ -183,7 +226,7 @@ test(
     assert.deepEqual(await relay.action(share), { project: webId, message })
     assert.equal(await relay.action(verification), verifyId)
     assert.equal(web.tasks.length, 2)
-    assert.equal(web.messages.length, 1)
+    assert.equal(web.messages.length, limited ? 2 : 1)
     await act(webId, 'pause', { paused: false, expectedRevision: 1 })
     await until(() => web.issues.some((i) => !i.closed), 'review')
     await until(() => web.workers.every((worker) => !worker.run), 'all peer turns to finish before review')
@@ -195,8 +238,23 @@ test(
     )
     assert.equal(openIssues[0].task, result.task)
     assert.equal(web.tasks[1].status, 'waiting')
-    assert.equal(web.messages.length, 3)
-    assert.ok(web.messages.every((row) => row.state === 'acted'))
+    assert.equal(web.messages.length, limited ? 4 : 3)
+    assert.equal(web.messages.filter((row) => row.state === 'acted').length, 3)
+    if (limited) {
+      const [first, followup] = web.tasks[0].attempts
+      assert.deepEqual(first.resultFilter, {
+        worker: client,
+        intent: handoff.intent,
+        onlyDeferred: [message],
+      })
+      assert.deepEqual(first.deferred, [message])
+      assert.equal(first.skippedDeferred, 1)
+      assert.equal(followup.resultFilter, undefined)
+      const received = web.messages.find((row) => row.id === late)
+      assert.equal(received.state, 'received')
+      assert.equal(received.attempt, followup.id)
+      assert.deepEqual(followup.deferred, [late])
+    }
     const accept = {
       type: 'resolve',
       project: webId,
@@ -211,6 +269,7 @@ test(
     assert.equal(web.tasks[1].attempts[0].before.revision, revision)
     assert.equal(web.issues.filter((i) => !i.closed).length, 0)
     assert.equal(turns.length, 5)
+    assert.equal(requests.length, 9)
     assert.equal(new Set(turns).size, 4)
     assert.deepEqual(
       web.tasks.map((row) => row.attempts.length),
@@ -220,8 +279,8 @@ test(
       project(apiId).tasks.map((row) => row.attempts.length),
       [1],
     )
-  },
-)
+  }
+}
 
 test(
   'a lost QA turn/start acknowledgement survives a cold restart and exact approval and task retries',

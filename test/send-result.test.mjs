@@ -138,6 +138,7 @@ test('one reviewed assignment survives key collisions, concurrent retries, a que
   assert.notEqual(task.id, a.key)
   assert.notEqual(task.id, a.intent)
   assert.equal(task.status, 'queued')
+  assert.ok(!Object.hasOwn(task, 'resultFilter'))
   assert.equal(task.worker, a.to)
   assert.equal(task.title, a.title)
   assert.equal(task.expected, a.expected)
@@ -745,6 +746,7 @@ test('a reviewed result rejects changed guidance or ready queue without writing 
     change(p)
     const before = structuredClone(p)
     await assert.rejects(f.c.action(a), /Destination context changed/)
+    await assert.rejects(f.c.action({ ...a, limitDeferred: true }), /Destination context changed/)
     assert.deepEqual(p, before)
     assert.deepEqual(f.c.store.history(p), [])
     assert.deepEqual(f.starts, [])
@@ -807,6 +809,8 @@ test('context-bound intent replays after restart and drift but cannot drop or re
       a.expectedContext,
     ]),
   )
+  assert.ok(!Object.hasOwn(task, 'resultFilter'))
+  await assert.rejects(f.c.action({ ...a, limitDeferred: true }), /original assignment/)
   assert.doesNotMatch(JSON.stringify(task), /LOCAL_DETAIL|Destination goal|Use v3|expectedContext/)
   p.messages = []
   f.c.store.save(p)
@@ -820,3 +824,160 @@ test('context-bound intent replays after restart and drift but cannot drop or re
   await assert.rejects(f.c.action(repeat), /Destination context changed/)
   assert.equal((await f.c.action({ ...repeat, expectedContext })).project, 'target')
 })
+
+test('a limited handoff pins only ready destination IDs and replays the same choice after restart', async (t) => {
+  const f = fixture(t, true)
+  const reviewed = destinationContext(f)
+  const a = { ...reviewed, limitDeferred: true }
+  const p = f.get('target')
+  const [worker] = p.workers
+  const reserved = { ...p.messages[0], id: 'reserved', kind: 'handoff' }
+  p.messages.unshift(reserved)
+  const { evidence } = reviewHandoff(p, reserved)
+  p.tasks.push({ ...newTask(p, worker, { title: 'Reserved work' }), evidence })
+  const before = structuredClone(p.messages)
+  const source = structuredClone(f.get('source'))
+  const receipt = await f.c.action(a)
+  const task = p.tasks.at(-1)
+  const filter = { worker: a.to, intent: a.intent, onlyDeferred: ['first', 'second'] }
+  assert.deepEqual(receipt, { project: p.id, task: task.id })
+  assert.equal(task.status, 'queued')
+  assert.deepEqual(task.resultFilter, filter)
+  assert.equal(task.moveNote, undefined)
+  assert.equal(task.attempts?.length ?? 0, 0)
+  assert.deepEqual(p.messages, before)
+  assert.deepEqual(f.get('source'), source)
+  assert.deepEqual(f.c.store.history(source), [])
+  assert.doesNotMatch(JSON.stringify(task), /LOCAL_DETAIL|Destination goal|Use v3|expectedContext/)
+  assert.equal(
+    task.handoff.hash,
+    digest([
+      { project: a.project, ...a.source },
+      a.destination,
+      a.to,
+      a.title,
+      a.expected,
+      a.review,
+      a.prior,
+      a.expectedOwner,
+      a.expectedContext,
+      true,
+    ]),
+  )
+  f.restart()
+  const target = f.get('target')
+  target.messages.unshift({ ...target.messages.at(-1), id: 'later' })
+  assert.deepEqual(await f.c.action({ ...a, key: id() }), receipt)
+  await assert.rejects(f.c.action(reviewed), /original assignment/)
+  const expectedContext = digest(resultContext(target, target.workers[0]))
+  await assert.rejects(f.c.action({ ...a, expectedContext }), /original assignment/)
+  const saved = target.tasks.at(-1)
+  assert.deepEqual(saved.resultFilter, filter)
+  // Once the choice is gone, replay the immutable handoff without rearming it.
+  saved.status = 'cancelled'
+  delete saved.resultFilter
+  assert.deepEqual(await f.c.action({ ...a, key: id() }), receipt)
+  assert.ok(!Object.hasOwn(saved, 'resultFilter'))
+  assert.deepEqual(
+    f.c.store.history(target).map((e) => e.ref),
+    [task.id],
+  )
+  assert.deepEqual(f.starts, [])
+})
+
+test('a reviewed empty queue excludes later arrivals only when explicitly limited', async (t) => {
+  const f = fixture(t)
+  const p = f.get('target')
+  const expectedContext = digest(resultContext(p, p.workers[0]))
+  const a = { ...f.a, expectedContext, limitDeferred: true }
+  const receipt = await f.c.action(a)
+  const filter = { worker: a.to, intent: a.intent, skipDeferred: true }
+  assert.deepEqual(p.tasks.at(-1).resultFilter, filter)
+  p.messages.push({
+    id: 'later',
+    to: a.to,
+    kind: 'message',
+    state: 'sent',
+    createdByUser: true,
+    defer: true,
+    at: 1,
+    text: 'Later arrival',
+  })
+  assert.deepEqual(await f.c.action(a), receipt)
+  assert.deepEqual(p.tasks.at(-1).resultFilter, filter)
+  await assert.rejects(
+    f.c.action({ ...a, intent: id(), prior: [receipt.task], key: id() }),
+    /Destination context changed/,
+  )
+  assert.deepEqual(f.starts, [])
+})
+
+test('only a literal opt-in with reviewed destination context can limit deferred messages', async (t) => {
+  const f = fixture(t)
+  const reviewed = destinationContext(f)
+  const a = { ...reviewed, limitDeferred: true }
+  const before = structuredClone(f.c.projects)
+  await assert.rejects(f.c.action({ ...f.a, limitDeferred: true }), /Invalid result handoff/)
+  for (const limitDeferred of [false, undefined, null, 1, 'true', {}, ['first']])
+    await assert.rejects(f.c.action({ ...a, limitDeferred }), /Invalid result handoff/)
+  for (const injected of [
+    { onlyDeferred: ['first'] },
+    { skipDeferred: true },
+    { resultFilter: { worker: a.to, intent: a.intent, onlyDeferred: ['first'] } },
+    { messages: ['first'] },
+  ])
+    assert.throws(() => sendResult(f.c, { ...a, ...injected }), /Invalid result handoff/)
+  assert.deepEqual(f.c.projects, before)
+  assert.deepEqual(f.starts, [])
+})
+
+for (const skip of [false, true]) {
+  test(
+    'a cancelled prerequisite ' + (skip ? 'keeps the filter on Skip' : 'removes it on cancellation'),
+    async (t) => {
+      const f = fixture(t, true)
+      const a = { ...destinationContext(f), limitDeferred: true }
+      const receipt = await f.c.action(a)
+      const get = () => f.get(a.destination).tasks.find((task) => task.id === receipt.task)
+      const act = (type, fields) => f.c.action({ type, project: a.destination, key: id(), ...fields })
+      const choice = structuredClone(get().resultFilter)
+      const key = get().id
+      assert.notEqual(assignmentVersion(get()), assignmentVersion({ ...get(), resultFilter: undefined }))
+      const p = f.get(a.destination)
+      p.workers.push(agent('extra', 'other-worker'))
+      await assert.rejects(act('reassign', { id: key, worker: 'other-worker' }), /bound to its recipient/)
+      await assert.rejects(
+        act('editTask', { id: key, worker: 'other-worker', title: 'Edited' }),
+        /bound to its recipient/,
+      )
+      const dep = await act('task', { worker: 'other-worker', title: 'Prepare API design' })
+      await act('editTask', { id: key, worker: a.to, title: 'Update after API', deps: [dep] })
+      assert.deepEqual(get().resultFilter, choice)
+      await act('cancel', { id: dep })
+      f.restart()
+      await act('pause', { paused: false })
+      await flush()
+      const issue = f
+        .get(a.destination)
+        .issues.find((i) => i.kind === 'dependency' && i.task === key && !i.closed)
+      assert.ok(issue)
+      await act('pause', { paused: true })
+      await act('resolve', {
+        id: issue.id,
+        answer: skip ? 'Skip cancelled prerequisites' : 'Cancel task',
+        cancelledPrerequisites: [dep],
+        expectedAssignmentVersion: assignmentVersion(get()),
+      })
+      f.restart()
+      assert.equal(get().status, skip ? 'queued' : 'cancelled')
+      assert.deepEqual(get().resultFilter, skip ? choice : undefined)
+      if (skip) {
+        await act('cancel', { id: key })
+        assert.equal(get().resultFilter, undefined)
+      }
+      assert.deepEqual(await f.c.action({ ...a, key: id() }), receipt)
+      assert.equal(get().resultFilter, undefined)
+      assert.deepEqual(f.starts, [])
+    },
+  )
+}

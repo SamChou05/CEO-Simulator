@@ -81,7 +81,12 @@ export function presentProject(
       at: source?.at || usage.since || 0,
     })
   }
-  const { queues, messages } = recipientReview(project, presentMessages(project), modelDefaults, mismatch)
+  const { queues, messages, taskVersions } = recipientReview(
+    project,
+    presentMessages(project),
+    modelDefaults,
+    mismatch,
+  )
   const workers = project.demo
     ? project.workers
     : project.workers.map((worker) => {
@@ -122,8 +127,9 @@ export function presentProject(
     ...(dispatchAfter && { dispatchAfter }),
     messages,
     tasks: project.tasks.map((task) => {
-      const { delegatedWait, ...row } = task
+      const { delegatedWait, resumeQueueVersion, ...row } = task
       row.assignmentVersion = assignmentVersion(task)
+      if (taskVersions.has(task.id)) row.resumeQueueVersion = taskVersions.get(task.id)
       if (pendingChecks.has(task.id)) row.checkWaitingForReports = true
       if (waits.has(task)) row.delegatedWait = waits.get(task)
       return row

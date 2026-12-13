@@ -3,6 +3,7 @@ import { withMoveNote } from '../move-note.mjs'
 import { assignmentVersion } from '../assignment-version.mjs'
 import { requestDigest } from '../request-digest.mjs'
 import { decisionWaitReason } from '../decision-gates.mjs'
+import { validResultFilter } from '../result-filter.mjs'
 import { matchesDeferredChoice } from '../deferred-messages.mjs'
 import { accountId, belongsTo } from '../accounts/routing.mjs'
 import { workerKey } from '../usage/budget.mjs'
@@ -163,7 +164,14 @@ export function recoveryScope(c, p, a) {
   )
   requireRecovery(
     binding.version === a.expectedAssignmentVersion &&
-      matchesDeferredChoice(attempt.moveNote, attempt.skippedDeferred) &&
+      t.resultFilter === undefined &&
+      (attempt.resultFilter === undefined
+        ? binding.resultFilter === undefined
+        : attempt.moveNote === undefined &&
+          validResultFilter(t, attempt.resultFilter) &&
+          attempt.resultFilter.worker === attempt.worker &&
+          binding.resultFilter === requestDigest(attempt.resultFilter)) &&
+      matchesDeferredChoice(attempt.resultFilter ?? attempt.moveNote, attempt.skippedDeferred) &&
       binding.skippedDeferred === attempt.skippedDeferred &&
       binding.onlyDeferred ===
         (attempt.moveNote?.onlyDeferred ? requestDigest(attempt.moveNote.onlyDeferred) : undefined) &&

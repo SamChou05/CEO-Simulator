@@ -15,7 +15,7 @@ const {
   bundle: true,
   minify: true,
 })
-const { reviewedMessages, pendingFilters } = await import(
+const { reviewedMessages, pendingFilters, pendingResultFilter } = await import(
   'data:text/javascript;base64,' + Buffer.from(bundle.contents).toString('base64')
 )
 
@@ -195,6 +195,110 @@ test('stale rows, mismatched ownership, reused Relay IDs and consumed moves fail
   ]) {
     const f = fixture()
     change(f)
+    assert.equal(reviewedMessages(f.p, f.task), undefined)
+    assert.equal(pendingFilters(f.p, f.first), undefined)
+  }
+})
+
+function resultFixture() {
+  const { p, first, second, task: move } = fixture()
+  const source = {
+    project: 'upstream',
+    task: 'source',
+    worker: 'author',
+    attempt: 'original',
+    version: 'a'.repeat(32),
+    digest: 'b'.repeat(64),
+    start: 0,
+    end: 6,
+  }
+  const task = {
+    id: 'destination',
+    title: 'Verify result',
+    at: 5,
+    status: 'queued',
+    worker: 'b',
+    handoff: { source, to: 'b', at: 5, intent: 'share', hash: 'c'.repeat(64) },
+    evidence: { kind: 'result', text: 'Result', edited: false },
+    resultFilter: { worker: 'b', intent: 'share', onlyDeferred: [first.id, second.id] },
+  }
+  const later = { ...second, id: 'later', at: 6 }
+  p.messages.unshift(later)
+  p.tasks = [task]
+  return { p, task, first, second, later, move }
+}
+
+test('a new result assignment limits later arrivals without a prior attempt or reservation', () => {
+  const { p, task, first, second, later, move } = resultFixture()
+  assert.equal(pendingResultFilter(p, task), task.resultFilter)
+  assert.deepEqual(
+    reviewedMessages(p, task),
+    [first, second].map((message) => ({ id: message.id, status: 'eligible', message })),
+  )
+  assert.deepEqual(pendingFilters(p, first), [{ task, included: true }])
+  assert.deepEqual(pendingFilters(p, later), [{ task, included: false }])
+  assert.deepEqual(deferredFor(p, 'b', move), [first, second, later])
+  second.dismissed = true
+  assert.equal(reviewedMessages(p, task)[1].status, 'dismissed')
+  assert.equal(pendingFilters(p, second), undefined)
+  // Empty destination queue at review time. Subsequent arrivals stay queued.
+  task.resultFilter = { worker: 'b', intent: 'share', skipDeferred: true }
+  p.tasks.push(move)
+  assert.equal(pendingResultFilter(p, task), task.resultFilter)
+  assert.equal(reviewedMessages(p, task), undefined)
+  assert.deepEqual(pendingFilters(p, first), [
+    { task, included: false },
+    { task: move, included: true },
+  ])
+  delete task.resultFilter
+  assert.deepEqual(pendingFilters(p, first), [{ task: move, included: true }])
+})
+
+test('result selection survives an unsubmitted bind only on the original recipient', () => {
+  const { p, task, first } = resultFixture()
+  const bind = { id: 'bind', worker: 'b', status: 'failed', startedAt: 7, endedAt: 8 }
+  task.status = 'failed'
+  task.attempts = [bind]
+  assert.equal(reviewedMessages(p, task)[0].message, first)
+  assert.deepEqual(pendingFilters(p, first), [{ task, included: true }])
+  bind.accountId = 'studio'
+  assert.equal(pendingResultFilter(p, task), task.resultFilter)
+  for (const change of [
+    { worker: 'a' },
+    { accountId: 'default' },
+    { turn: 'submitted' },
+    { skippedDeferred: 0 },
+    { resultFilter: task.resultFilter },
+    { deferred: [first.id] },
+    { status: 'completed' },
+  ]) {
+    task.attempts = [{ ...bind, ...change }]
+    assert.equal(pendingResultFilter(p, task), undefined)
+    assert.equal(reviewedMessages(p, task), undefined)
+    assert.equal(pendingFilters(p, first), undefined)
+  }
+})
+
+test('ambiguous or malformed pending result filters never expose a selection or imply normal delivery', () => {
+  for (const change of [
+    ({ task }) => (task.resultFilter = null),
+    ({ task }) => (task.resultFilter.intent = 'different'),
+    ({ task }) => (task.resultFilter.worker = 'a'),
+    ({ task }) => (task.resultFilter.onlyDeferred = ['one', 'one']),
+    ({ task }) => (task.resultFilter.skipDeferred = true),
+    ({ task }) => (task.handoff.to = 'a'),
+    ({ task }) => (task.worker = 'a'),
+    ({ task }) => (task.status = 'cancelled'),
+    ({ task }) => delete task.handoff,
+    ({ task }) => delete task.handoff.source.attempt,
+    ({ task }) => (task.evidence.edited = true),
+    ({ task, move }) => (task.moveNote = move.moveNote),
+    ({ p, task }) => p.tasks.push({ ...task }),
+    ({ p }) => (p.activityStale = true),
+  ]) {
+    const f = resultFixture()
+    change(f)
+    assert.equal(pendingResultFilter(f.p, f.task), undefined)
     assert.equal(reviewedMessages(f.p, f.task), undefined)
     assert.equal(pendingFilters(f.p, f.first), undefined)
   }

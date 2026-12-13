@@ -5,7 +5,7 @@ import { actionDecision, actionFinished } from './action-observations.mjs'
 import { attemptCommands } from './attempt-commands.mjs'
 import { handleCodexRequest, reviewDenied } from './codex-requests.mjs'
 import { recoverResult, reviewRecovery } from './recovery/reconcile.mjs'
-import { saveDispatch } from './turn-write.mjs'
+import { dispatchChoice, saveDispatch } from './turn-write.mjs'
 import { RuntimeWrites } from './runtime-writes.mjs'
 import { questionSource, sameQuestionSource } from './message-source.mjs'
 import { checkMessageReplay, manualMessage, recordPeer, reservePeerSteer } from './peer-command.mjs'
@@ -846,9 +846,9 @@ export class Coordinator {
         r.goal = attempt.goal
       }
       // Freeze the eligible set after binding and checkout checks. Only
-      // a regular assignment consumes a pending reassignment choice.
+      // a regular assignment consumes a pending queue choice.
       const queued = t && !r.planning ? deferredFor(p, w.id, t) : []
-      const choice = !m && !r.planning && t?.moveNote?.worker === w.id ? t.moveNote : undefined
+      const choice = dispatchChoice(t, w, attempt)
       const { deferred, skippedDeferred } = selectDeferred(queued, choice)
       // Bind the role and recipients before awaiting turn/start. Promoting a
       // subtask's owner cannot grant a fresh delegation allowance.
@@ -1859,6 +1859,10 @@ export class Coordinator {
       'Select prerequisite results in the reassignment note.',
     )
     check(
+      !Object.hasOwn(a, 'resultFilter') && (a.type === 'sendResult' || !Object.hasOwn(a, 'limitDeferred')),
+      'Limit destination messages when sending a result to another project.',
+    )
+    check(
       !Object.hasOwn(a, 'skipDeferred') &&
         !Object.hasOwn(a, 'onlyDeferred') &&
         !Object.hasOwn(a, 'skippedDeferred'),
@@ -1941,7 +1945,7 @@ export class Coordinator {
       this.pump(p)
       return
     }
-    if (a.type === 'pause' || a.type === 'pauseWorker' || a.type === 'resumeRecipient')
+    if (['pause', 'pauseWorker', 'resumeRecipient', 'resumeTaskQueue'].includes(a.type))
       return pauseQueue(this, p, a, key)
     if (a.type !== 'sync' && p.calls['action:' + key]?.pauseRequest)
       throw new Error('This request key already belongs to a queue action.')

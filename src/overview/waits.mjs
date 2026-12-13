@@ -1,3 +1,4 @@
+import { taskQueueReview } from '../taskQueue.mjs'
 import { accountWaits } from './accountWaits.mjs'
 import { attentionSignals } from '../attention/signals.mjs'
 import { delegatedWait } from '../attention/delegatedWait.mjs'
@@ -191,7 +192,9 @@ function waiting(p, task, tasks, question, hold, check, queue) {
     const reply = queue.replies.get(id)
     const detail = reply
       ? reply.detail + (p.paused ? '.' : ' · Resume the agent queue from the receipt.')
-      : 'Open ' + owner.name + ' to resume.'
+      : taskQueueReview(p, owner, task)
+        ? 'Review and resume ' + owner.name + '’s queue from this task.'
+        : 'Open ' + owner.name + ' to resume.'
     return {
       label: 'Agent queue paused',
       detail: detail + (p.paused ? ' The project queue is also paused.' : ''),
