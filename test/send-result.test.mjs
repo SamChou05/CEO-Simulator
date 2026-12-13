@@ -10,6 +10,7 @@ import { assignmentVersion } from '../server/assignment-version.mjs'
 import { newTask } from '../server/assignments.mjs'
 import { Coordinator } from '../server/coordinator.mjs'
 import { reviewHandoff } from '../server/handoff-evidence.mjs'
+import { validResultBrief } from '../server/result-brief.mjs'
 import { resultContext } from '../server/result-context.mjs'
 import { sendResult } from '../server/send-result.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
@@ -139,6 +140,7 @@ test('one reviewed assignment survives key collisions, concurrent retries, a que
   assert.notEqual(task.id, a.intent)
   assert.equal(task.status, 'queued')
   assert.ok(!Object.hasOwn(task, 'resultFilter'))
+  assert.ok(!Object.hasOwn(task, 'resultBrief'))
   assert.equal(task.worker, a.to)
   assert.equal(task.title, a.title)
   assert.equal(task.expected, a.expected)
@@ -747,6 +749,11 @@ test('a reviewed result rejects changed guidance or ready queue without writing 
     const before = structuredClone(p)
     await assert.rejects(f.c.action(a), /Destination context changed/)
     await assert.rejects(f.c.action({ ...a, limitDeferred: true }), /Destination context changed/)
+    await assert.rejects(f.c.action({ ...a, guardGuidance: true }), /Destination context changed/)
+    await assert.rejects(
+      f.c.action({ ...a, guardGuidance: true, limitDeferred: true }),
+      /Destination context changed/,
+    )
     assert.deepEqual(p, before)
     assert.deepEqual(f.c.store.history(p), [])
     assert.deepEqual(f.starts, [])
@@ -810,6 +817,7 @@ test('context-bound intent replays after restart and drift but cannot drop or re
     ]),
   )
   assert.ok(!Object.hasOwn(task, 'resultFilter'))
+  assert.ok(!Object.hasOwn(task, 'resultBrief'))
   await assert.rejects(f.c.action({ ...a, limitDeferred: true }), /original assignment/)
   assert.doesNotMatch(JSON.stringify(task), /LOCAL_DETAIL|Destination goal|Use v3|expectedContext/)
   p.messages = []
@@ -843,6 +851,7 @@ test('a limited handoff pins only ready destination IDs and replays the same cho
   assert.deepEqual(receipt, { project: p.id, task: task.id })
   assert.equal(task.status, 'queued')
   assert.deepEqual(task.resultFilter, filter)
+  assert.ok(!Object.hasOwn(task, 'resultBrief'))
   assert.equal(task.moveNote, undefined)
   assert.equal(task.attempts?.length ?? 0, 0)
   assert.deepEqual(p.messages, before)
@@ -981,3 +990,160 @@ for (const skip of [false, true]) {
     },
   )
 }
+
+test('only a literal guidance opt-in with a reviewed owner and context can create a guard', async (t) => {
+  const f = fixture(t)
+  const a = { ...destinationContext(f), guardGuidance: true }
+  const before = structuredClone(f.c.projects)
+  const { expectedOwner, ...noOwner } = a
+  await assert.rejects(f.c.action(noOwner), /Invalid result handoff/)
+  await assert.rejects(f.c.action({ ...f.a, guardGuidance: true }), /Invalid result handoff/)
+  for (const guardGuidance of [false, undefined, null, 1, 'true', {}, []])
+    await assert.rejects(f.c.action({ ...a, guardGuidance }), /Invalid result handoff/)
+  const atReview = { revision: 1, decisions: [] }
+  for (const injected of [
+    { atReview },
+    { confirmedBrief: atReview },
+    { resultBrief: { worker: a.to, intent: a.intent, atReview } },
+    { expectedOwner: null },
+    { expectedContext: atReview },
+  ])
+    assert.throws(() => sendResult(f.c, { ...a, ...injected }), /Invalid result handoff/)
+  await assert.rejects(f.c.action({ ...a, expectedOwner: digest('stale') }), /settings changed/)
+  assert.deepEqual(f.c.projects, before)
+  assert.deepEqual(f.c.store.history(f.get('target')), [])
+  assert.deepEqual(f.starts, [])
+})
+
+for (const limited of [false, true]) {
+  test(
+    'a guidance guard binds only destination references and replays with limitDeferred ' + limited,
+    async (t) => {
+      const f = fixture(t, true)
+      const reviewed = destinationContext(f)
+      const guarded = { ...reviewed, guardGuidance: true }
+      const both = { ...guarded, limitDeferred: true }
+      const a = limited ? both : guarded
+      const source = structuredClone(f.get('source'))
+      const receipt = await f.c.action(a)
+      const target = f.get('target')
+      const task = target.tasks.at(-1)
+      const guard = {
+        worker: a.to,
+        intent: a.intent,
+        atReview: { revision: 1, decisions: [{ id: 'decision', revision: 3 }] },
+      }
+      assert.deepEqual(task.resultBrief, guard)
+      assert.deepEqual(
+        task.resultFilter,
+        limited ? { worker: a.to, intent: a.intent, onlyDeferred: ['first', 'second'] } : undefined,
+      )
+      assert.doesNotMatch(
+        JSON.stringify(task),
+        /LOCAL_DETAIL|Destination goal|Use v3|expectedContext|PRIVATE-/,
+      )
+      assert.deepEqual(f.get('source'), source)
+      assert.equal(
+        task.handoff.hash,
+        digest([
+          { project: a.project, ...a.source },
+          a.destination,
+          a.to,
+          a.title,
+          a.expected,
+          a.review,
+          a.prior,
+          a.expectedOwner,
+          a.expectedContext,
+          ...(limited ? [true] : []),
+          'guardGuidance',
+        ]),
+      )
+      target.notes[0].revision++
+      target.messages = []
+      f.c.store.save(target)
+      f.restart()
+      const current = f.get('target')
+      const saved = current.tasks.at(-1)
+      assert.deepEqual(saved.resultBrief, guard)
+      assert.deepEqual(await f.c.action({ ...a, key: id() }), receipt)
+      for (const other of [reviewed, { ...reviewed, limitDeferred: true }, limited ? guarded : both])
+        await assert.rejects(f.c.action({ ...other, key: id() }), /original assignment/)
+      const expectedContext = digest(resultContext(current, current.workers[0]))
+      await assert.rejects(f.c.action({ ...a, expectedContext }), /original assignment/)
+      // Replaying a consumed guard returns the old receipt without rearming it.
+      saved.status = 'cancelled'
+      delete saved.resultBrief
+      delete saved.resultFilter
+      assert.deepEqual(await f.c.action({ ...a, key: id() }), receipt)
+      assert.ok(!Object.hasOwn(saved, 'resultBrief'))
+      assert.equal(current.tasks.length, 2)
+      assert.deepEqual(
+        f.c.store.history(current).map((e) => e.ref),
+        [receipt.task],
+      )
+      assert.deepEqual(f.starts, [])
+    },
+  )
+}
+
+test('result guidance validates both receipts and the immutable recipient independently of dispatch state', async (t) => {
+  const f = fixture(t)
+  await f.c.action({ ...destinationContext(f), guardGuidance: true })
+  const task = f.get('target').tasks.at(-1)
+  const guard = task.resultBrief
+  const version = assignmentVersion(task)
+  assert.ok(validResultBrief(task, guard))
+  assert.notEqual(version, assignmentVersion({ ...task, resultBrief: undefined }))
+  guard.confirmedBrief = { revision: 2, decisions: [] }
+  assert.ok(validResultBrief(task, guard))
+  const confirmed = assignmentVersion(task)
+  assert.notEqual(version, confirmed)
+  guard.atReview.decisions[0].revision++
+  assert.notEqual(confirmed, assignmentVersion(task))
+  delete task.resultBrief
+  task.status = 'working'
+  task.attempts = [{ worker: task.worker, resultBrief: guard }]
+  assert.ok(validResultBrief(task, guard))
+
+  for (const bad of [
+    null,
+    undefined,
+    { ...guard, intent: id() },
+    { ...guard, worker: id() },
+    { ...guard, text: 'Unexpected detail' },
+    { ...guard, onlyDeferred: ['first'] },
+  ])
+    assert.equal(validResultBrief(task, bad), false)
+  const ref = { id: 'decision', revision: 1 }
+  for (const bad of [
+    null,
+    undefined,
+    { revision: 0, decisions: [] },
+    { revision: 1, decisions: [], text: 'Unexpected detail' },
+    { revision: 1, decisions: {} },
+    { revision: 1, decisions: [null] },
+    { revision: 1, decisions: [{ ...ref, revision: 1.5 }] },
+    { revision: 1, decisions: [{ ...ref, id: 'bad id' }] },
+    { revision: 1, decisions: [{ ...ref, text: 'Unexpected detail' }] },
+    { revision: 1, decisions: [ref, { ...ref, revision: 2 }] },
+    { revision: 1, decisions: Array.from({ length: 11 }, () => ({ ...ref, id: id() })) },
+  ]) {
+    assert.equal(validResultBrief(task, { ...guard, atReview: bad }), false)
+    assert.equal(validResultBrief(task, { ...guard, confirmedBrief: bad }), false)
+  }
+  const { handoff, evidence } = task
+  for (const change of [
+    { planOnly: true },
+    { worker: id() },
+    { evidence: { ...evidence, edited: true } },
+    { evidence: { ...evidence, kind: 'reply' } },
+    { evidence: { ...evidence, text: 'Shorter' } },
+    { handoff: undefined },
+    { handoff: { ...handoff, to: id() } },
+    { handoff: { ...handoff, intent: id() } },
+    { handoff: { ...handoff, source: { ...handoff.source, attempt: '' } } },
+    { handoff: { ...handoff, source: { ...handoff.source, digest: 'bad digest' } } },
+  ])
+    assert.equal(validResultBrief({ ...task, ...change }, guard), false)
+})

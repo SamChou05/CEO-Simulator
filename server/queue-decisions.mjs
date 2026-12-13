@@ -148,6 +148,7 @@ export function resolveQueueIssue(c, live, w, issue, a, answer) {
         check(answer === 'Cancel task', 'Choose whether to skip the prerequisite')
         c.closeTaskIssues(p, t, answer)
         delete t.resultFilter
+        delete t.resultBrief
         t.status = 'cancelled'
       }
       Object.assign(i, review)

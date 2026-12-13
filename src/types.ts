@@ -80,6 +80,13 @@ export type MoveNote = {
   remaining?: string
   caution?: string
 }
+export type BriefReceipt = { revision: number; decisions: DecisionRef[] }
+export type ResultBrief = {
+  worker: string
+  intent: string
+  atReview: BriefReceipt
+  confirmedBrief?: BriefReceipt
+}
 export type ResultFilter = {
   worker: string
   intent: string
@@ -87,6 +94,7 @@ export type ResultFilter = {
   onlyDeferred?: string[]
 }
 export type Attempt = {
+  resultBrief?: ResultBrief
   resultFilter?: ResultFilter
   moveNote?: MoveNote
   accountId?: string
@@ -98,7 +106,7 @@ export type Attempt = {
     elapsedMs?: number
     timePartial?: boolean
   }
-  brief?: { revision: number; decisions: DecisionRef[] }
+  brief?: BriefReceipt
   goal?: WorkerGoal
   deferred?: string[]
   skippedDeferred?: number
@@ -150,6 +158,7 @@ export type Delegation =
   | { mode: 'shortlist'; recipients: string[]; limit?: number }
 export type Task = {
   resumeQueueVersion?: string
+  resultBrief?: ResultBrief
   resultFilter?: ResultFilter
   moveCommit?: NonNullable<Attempt['moveCommit']> & { worker: string; files: string[]; count: number }
   moveNote?: MoveNote

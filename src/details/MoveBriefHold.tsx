@@ -1,9 +1,9 @@
 import { useState } from 'react'
 import { identifier } from '../../server/attempt-evidence.mjs'
-import { moveBriefWaitReason } from '../../server/move-brief-gate.mjs'
+import { moveBriefWaitReason, pendingResultBrief } from '../../server/move-brief-gate.mjs'
 import { briefReceipt } from '../../server/project-brief.mjs'
 import { unique } from '../records'
-import type { DecisionRef, Task, Worker } from '../types'
+import type { DecisionRef, ResultBrief, Task, Worker } from '../types'
 import { BriefVersion, validReceipt } from './BriefReceipt'
 import { decisionById, textAt } from './decisionHistory'
 import { moveEndpoint } from './moveEndpoint'
@@ -99,13 +99,22 @@ function Review({
   )
 }
 
-export function MoveBriefHold({ task, owner }: { task: Task; owner: Worker }) {
+export function MoveBriefHold({
+  task,
+  owner,
+  interactive = true,
+}: {
+  task: Task
+  owner: Worker
+  interactive?: boolean
+}) {
   const { p, foreground, snapshot } = usePanel()
+  const result = task.resultBrief !== undefined
   const note = task.moveNote
-  if (!note?.holdForBrief) return null
-  const destination = moveEndpoint(p, snapshot, owner)
-  const recipient = <bdi>{destination.agent}</bdi>
-  const saved = note.confirmedBrief ?? note.atMove
+  if (!result && !note?.holdForBrief) return null
+  const guard: ResultBrief | undefined = result ? pendingResultBrief(task) : undefined
+  const record = result ? guard : note
+  const saved = record?.confirmedBrief ?? (result ? guard?.atReview : note?.atMove)
   const unavailable = (
     <p className="rd-warn" role="status">
       Shared guidance unavailable. Check the latest task and recipient.
@@ -122,23 +131,35 @@ export function MoveBriefHold({ task, owner }: { task: Task; owner: Worker }) {
     p.notes.some((n) => !n) ||
     !identifier(owner.id) ||
     !identifier(task.id) ||
-    !identifier(note.attempt) ||
+    !record ||
+    (!result && (!identifier(note?.attempt) || note?.previewMatched !== true)) ||
     !validReceipt(saved) ||
-    note.previewMatched !== true ||
+    (guard &&
+      (!compareBrief(guard.atReview, saved) ||
+        task.handoff?.source?.project === p.id ||
+        owner.threadAccountMismatch)) ||
     unique(p.tasks, task.id) !== task ||
     owner.archived ||
-    owner.id !== note.worker ||
+    owner.id !== record.worker ||
     task.worker !== owner.id
   )
     return unavailable
 
+  const destination = moveEndpoint(p, snapshot, owner)
+  const recipient = <bdi>{destination.agent}</bdi>
   const reason = moveBriefWaitReason(p, task)
+  if (guard && (!interactive || !['waiting', 'queued'].includes(task.status)) && reason)
+    return <p className="rd-warn">{reason}</p>
   if (!reason || !['waiting', 'queued'].includes(task.status))
     return (
       <p>
         Relay will pause {recipient}’s next attempt on this task if the shared brief or recent decisions
         change.
-        {note.confirmedBrief && <> Guidance confirmed · Brief v{saved.revision}.</>}
+        {record.confirmedBrief ? (
+          <> Guidance confirmed · Brief v{saved.revision}.</>
+        ) : (
+          guard && <> At handoff · Brief v{saved.revision}.</>
+        )}
       </p>
     )
 

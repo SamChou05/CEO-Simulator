@@ -189,7 +189,8 @@ Run `node --test test/cross-project.integration.mjs` to repeat the [two-reposito
 | --- | --- |
 | Backend defines the session contract in API. The developer sends one excerpt and one expiry rule to Client in Web. | Private migration notes and adjacent decision text stay out of the receiving project’s model inputs. |
 | The host restarts and earlier submissions are retried. | Web has one implementation task, one QA task and one shared passage. |
-| The limited variant queues one more finding after review. | The first Client turn sees only the selected rule. The later finding reaches Client when Design’s reply starts a second turn. Its receipt shows received, while the rule shows acted on. Neither variant adds a wake-up for the finding. |
+| The limited variant queues one more finding after review. | The first Client turn sees only the selected rule. The later finding reaches Client when Design’s reply starts a second turn. Its receipt shows received, while the rule shows acted on. The finding never starts a separate turn. |
+| In the guarded variant, Web revises the brief and expiry decision before Client starts. | The host restarts. A stale confirmation starts nothing. Client receives the current guidance and selected message once after confirmation. Replaying the confirmation starts no additional turn. |
 | Client asks Design about expired sessions. Design answers and Client resumes. | Both messages and the original passage reach the acted-on state without a developer forwarding the conversation. |
 | The developer returns to Overview. | One review shows Client’s result and identifies downstream QA. The QA assignment remains waiting. |
 | The developer accepts once. The test sends that request twice. | QA starts exactly once. The full exercise uses four distinct threads and five turns. |

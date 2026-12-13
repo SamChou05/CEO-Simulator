@@ -1870,6 +1870,10 @@ export class Coordinator {
       'Limit destination messages when sending a result to another project.',
     )
     check(
+      !Object.hasOwn(a, 'resultBrief') && (a.type === 'sendResult' || !Object.hasOwn(a, 'guardGuidance')),
+      'Choose a destination guidance check when sending a result to another project.',
+    )
+    check(
       !Object.hasOwn(a, 'skipDeferred') &&
         !Object.hasOwn(a, 'onlyDeferred') &&
         !Object.hasOwn(a, 'skippedDeferred'),

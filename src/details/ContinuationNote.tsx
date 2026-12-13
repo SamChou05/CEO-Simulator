@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { ChevronRight, NotebookPen } from 'lucide-react'
+import { validResultBrief } from '../../server/result-brief.mjs'
 import { validResultFilter } from '../../server/result-filter.mjs'
 import { validDeferredSelection } from '../../server/deferred-messages.mjs'
 import { moveSourceAttempt } from '../../server/move-source.mjs'
@@ -27,7 +28,13 @@ const limit = 2000
 type Note = Omit<MoveNote, 'worker'>
 
 export function ResumeSharing({ task }: { task: Task }) {
-  if (task.moveNote || task.resultFilter || !['failed', 'interrupted'].includes(task.status)) return null
+  if (
+    task.moveNote ||
+    task.resultFilter ||
+    task.resultBrief !== undefined ||
+    !['failed', 'interrupted'].includes(task.status)
+  )
+    return null
   const last = task.attempts?.at(-1)
   const omitted = last?.moveNote?.omitResults
   const results = Array.isArray(omitted) && omitted.some((id) => task.deps.includes(id))
@@ -36,12 +43,15 @@ export function ResumeSharing({ task }: { task: Task }) {
     ((last.moveNote?.worker === task.worker &&
       (last.moveNote.skipDeferred === true || !!last.moveNote.onlyDeferred?.length)) ||
       (last.resultFilter?.worker === task.worker && validResultFilter(task, last.resultFilter)))
-  if (!results && !skipped) return null
+  const consumed = last?.worker === task.worker && validResultBrief(task, last.resultBrief)
+  if (!results && !skipped && !consumed) return null
   return (
     <p className="rd-warn" style={{ flexBasis: '100%' }}>
       {results && 'Resume includes prerequisite excerpts omitted on the previous attempt. '}
       {skipped &&
         'Resume can receive queued messages. The delivery choice applied only to the previous attempt. '}
+      {consumed &&
+        'Resume won’t pause for guidance changes. The check applied only to the first submission. '}
       Check Run history before retrying.
     </p>
   )
@@ -137,7 +147,30 @@ export function PendingContinuationNote({
     if (moving) pending.current?.scrollIntoView({ block: 'start' })
   }, [moving])
   if (p.demo) return null
-  if (task.resultFilter) return <PendingResultFilter task={task} links={!!reviewGuidance && !moving} />
+  if (task.resultBrief !== undefined || task.resultFilter) {
+    const recipient = unique(p.workers, task.worker)
+    const interactive = !!reviewGuidance && !moving
+    return (
+      <>
+        {task.resultBrief !== undefined && (
+          <section
+            ref={pending}
+            className="rd-box rd-outline rd-continuation-preview"
+            aria-label="Destination guidance"
+          >
+            <strong>Destination guidance</strong>
+            {recipient ? (
+              <MoveBriefHold task={task} owner={recipient} interactive={interactive} />
+            ) : (
+              <p className="rd-warn">The recipient could not be verified.</p>
+            )}
+            <p className="rd-muted">First submission only. Cancelling this task removes the check.</p>
+          </section>
+        )}
+        {task.resultFilter && <PendingResultFilter task={task} links={interactive} />}
+      </>
+    )
+  }
   if (!raw) return null
   const owner = raw.worker === task.worker && unique(p.workers, task.worker)
   const note = pendingMoveNote({ moveNote: raw, deps })

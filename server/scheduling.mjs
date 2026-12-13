@@ -1,6 +1,6 @@
 import { passingCheck, setCheckRequirement } from './checks/requirements.mjs'
 import { decisionWaitReason } from './decision-gates.mjs'
-import { moveBriefWaitReason } from './move-brief-gate.mjs'
+import { hasBriefGuard, moveBriefWaitReason } from './move-brief-gate.mjs'
 import { briefReceipt } from './project-brief.mjs'
 import { owner } from './worker-location.mjs'
 
@@ -162,7 +162,7 @@ export function schedule(p, tasks = p.tasks) {
         !t.waitReason &&
         (!t.requireCheck || passingCheck(p, t)) &&
         !(t.decisionRefs?.length && decisionWaitReason(p, t)) &&
-        !(t.moveNote?.holdForBrief && moveBriefWaitReason(p, t, (guidance ??= briefReceipt(p))))
+        !(hasBriefGuard(t) && moveBriefWaitReason(p, t, (guidance ??= briefReceipt(p))))
           ? 'queued'
           : 'waiting'
     } else delete t.waitReason

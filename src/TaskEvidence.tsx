@@ -1,12 +1,13 @@
 import { CheckCircle2, ChevronRight, FileDiff, History, NotebookPen, TriangleAlert } from 'lucide-react'
-import { identifier } from '../server/attempt-evidence.mjs'
+import { validResultBrief } from '../server/result-brief.mjs'
+import { identifier, timestamp } from '../server/attempt-evidence.mjs'
 import { sameGuidance } from '../server/move-brief-gate.mjs'
 import { formatMoveNote } from '../server/move-note.mjs'
 import { attemptReceipts, type MoveInfo } from './deferredAttachments'
 import { unique } from './records'
 import { attemptCheck } from './checks/attemptCheck'
 import { decisionById, textAt } from './details/decisionHistory'
-import { BriefReceipt, validReceipt } from './details/BriefReceipt'
+import { BriefReceipt, BriefVersion, validReceipt } from './details/BriefReceipt'
 import { compareBrief, MoveBriefAudit } from './details/MoveBriefAudit'
 import { AttemptMeter } from './details/AttemptMeter'
 import { AttemptCommands } from './details/AttemptCommands'
@@ -203,6 +204,82 @@ function MoveReceipt({
   )
 }
 
+// A result was reviewed in the destination project before it had any local
+// attempt. Compare that receipt only with this submission, never live guidance.
+function ResultGuidanceReceipt({
+  p,
+  attempt,
+  commandTask,
+  receipts,
+}: Pick<Props, 'p' | 'commandTask'> & {
+  attempt: Attempt
+  receipts: ReturnType<typeof attemptReceipts>
+}) {
+  const run = receipts.run(attempt.id)
+  const owner = receipts.worker(attempt.worker)
+  const guard = attempt.resultBrief
+  const task = run?.task
+  const unavailable = <span className="rd-warn">Destination guidance · Guidance check unverified</span>
+  if (
+    !task ||
+    !guard ||
+    !owner ||
+    run.attempt !== attempt ||
+    (commandTask && task.id !== commandTask) ||
+    !identifier(task.id) ||
+    !identifier(attempt.id) ||
+    !timestamp(attempt.startedAt) ||
+    (attempt.accountId ?? 'default') !== (owner.accountId ?? 'default') ||
+    task.handoff?.source?.project === p.id ||
+    !validResultBrief(task, guard) ||
+    guard.worker !== attempt.worker ||
+    attempt.moveNote !== undefined ||
+    task.resultBrief !== undefined ||
+    task.attempts?.some(
+      (other, index) =>
+        (other !== attempt && other.resultBrief !== undefined) ||
+        (index < run.index &&
+          (other.turn || other.worker !== attempt.worker || other.moveNote || other.resultFilter)),
+    )
+  )
+    return unavailable
+  const reviewed = guard.confirmedBrief ?? guard.atReview
+  const audit = compareBrief(guard.atReview, attempt.brief)
+  if (!audit || !sameGuidance(reviewed, attempt.brief)) return unavailable
+  const status = !identifier(attempt.turn)
+    ? 'Turn unconfirmed'
+    : guard.confirmedBrief
+      ? 'Updated guidance confirmed'
+      : 'Guidance unchanged'
+  return (
+    <details className="rd-continuation-preview">
+      <summary className="rd-wrap">
+        Destination guidance · {status} · Brief v{audit.after}
+      </summary>
+      <div className="rd-box rd-stack rd-tight">
+        <strong>At handoff · Brief v{audit.before}</strong>
+        {audit.before !== audit.after && <BriefVersion p={p} revision={audit.before} />}
+        <span>Recent decisions at handoff ({guard.atReview.decisions.length})</span>
+        {guard.atReview.decisions.map(({ id, revision }) => (
+          <p key={id} className="rd-copy" tabIndex={0}>
+            v{revision} ·{' '}
+            <bdi>{textAt(decisionById(p.notes, id), revision) || 'Decision text unavailable'}</bdi>
+          </p>
+        ))}
+        <strong>At dispatch · Brief v{audit.after}</strong>
+        <span className="rd-muted">
+          {audit.reordered
+            ? 'Decision order changed. '
+            : audit.changes.length
+              ? 'Recent decisions changed. '
+              : ''}
+          See Project brief at dispatch for the submitted guidance. This check applied once.
+        </span>
+      </div>
+    </details>
+  )
+}
+
 function CompareRun({ attempt: a, open }: { attempt: Attempt; open: DetailProps['open'] }) {
   const source = a.before?.revision
   const target = a.after?.revision === source ? undefined : a.after?.revision
@@ -229,7 +306,8 @@ export function AttemptHistory({ p, open, attempts, commandTask }: Props) {
   // "You" or to a different worker with a reused name.
   const owners = new Map<string, Worker | undefined>()
   for (const w of p.workers) owners.set(w.id, owners.has(w.id) ? undefined : w)
-  const { moveInfo, lookup } = attemptReceipts(p)
+  const receipts = attemptReceipts(p)
+  const { moveInfo, lookup } = receipts
   const history = recent.map((attempt) => ({ attempt, move: moveInfo(attempt, commandTask) }))
   function attachments(a: Attempt) {
     if (a.deferred === undefined || a.moveNote?.skipDeferred === true) return null
@@ -324,6 +402,9 @@ export function AttemptHistory({ p, open, attempts, commandTask }: Props) {
               {a.settings.model || 'Uses thread settings'}
               {a.settings.effort && ' · ' + a.settings.effort + ' reasoning'}
             </span>
+          )}
+          {!p.demo && a.resultBrief !== undefined && (
+            <ResultGuidanceReceipt p={p} attempt={a} commandTask={commandTask} receipts={receipts} />
           )}
           {a.resultFilter !== undefined ? (
             <span className="rd-wrap">

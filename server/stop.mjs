@@ -48,8 +48,8 @@ function matchesMoveBrief(p, receipt) {
 const briefChanged =
   'Shared context changed. Review the latest brief and decisions before moving this assignment.'
 
-export function checkMoveBrief(p, receipt) {
-  if (!matchesMoveBrief(p, receipt)) throw new Error(briefChanged)
+export function checkMoveBrief(p, receipt, reason = briefChanged) {
+  if (!matchesMoveBrief(p, receipt)) throw new Error(reason)
 }
 
 // A second interruption cause (e.g. a changed destination) does not
@@ -138,6 +138,7 @@ export function applyTaskStop(project, task, kind, move) {
   if (move || kind === 'cancel') {
     delete task.moveNote
     delete task.resultFilter
+    delete task.resultBrief
   }
   if (!move) {
     task.status = kind === 'cancel' ? 'cancelled' : 'interrupted'

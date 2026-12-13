@@ -325,31 +325,37 @@ function App() {
         {disconnected ? 'Reconnecting to Relay…' : 'Opening Relay…'}
       </div>
     )
+  async function refreshSnapshot() {
+    const before = order.serial
+    try {
+      const response = await fetch('/api/state', { cache: 'no-store' })
+      if (!response.ok) throw new Error('Snapshot unavailable')
+      const next = await response.json()
+      if (!Array.isArray(next?.projects)) throw new Error('Invalid snapshot')
+      if (order.accept(response.headers.get('X-Relay-Snapshot'), before)) {
+        pruneInboxAnswerDrafts(next.projects)
+        setSnapshot(next)
+      }
+      return true
+    } catch {
+      return order.serial !== before
+    }
+  }
   const actionFor =
     (project: string): Action =>
     async (type, data) => {
       try {
         const result = await request(type, project, data)
         if (!localReads.has(type) && !['history', 'listThreads'].includes(type)) {
-          const before = order.serial
-          try {
-            const response = await fetch('/api/state', { cache: 'no-store' })
-            if (!response.ok) throw new Error('Snapshot unavailable')
-            const next = await response.json()
-            if (!Array.isArray(next?.projects)) throw new Error('Invalid snapshot')
-            if (order.accept(response.headers.get('X-Relay-Snapshot'), before)) {
-              pruneInboxAnswerDrafts(next.projects)
-              setSnapshot(next)
-            }
-          } catch {
-            // A successful POST is authoritative. A failed follow-up read
-            // must not invite the caller to submit the same work a second time.
-            if (order.serial === before)
-              notify('Action saved. Could not refresh the workspace. Waiting for a live update.')
-          }
+          // A saved action stays authoritative even when the follow-up read fails.
+          if (!(await refreshSnapshot()))
+            notify('Action saved. Could not refresh the workspace. Waiting for a live update.')
         }
         return result
       } catch (e) {
+        // The server may have a newer brief than the event stream. Refresh
+        // the review before restoring its controls. Never replay a decision.
+        if (type === 'confirmMoveBrief' && (e as { rejected?: boolean })?.rejected) await refreshSnapshot()
         // The specialist review handles rejections inline without showing checkout paths.
         const inline = type === 'worker' && !!data?.specialistFor
         if (!inline && !localReads.has(type) && type !== 'retryStorage') notify((e as Error).message)
