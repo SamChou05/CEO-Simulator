@@ -2,6 +2,7 @@ import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowRight, Check, ChevronRight, Link2, ListChecks, Plus } from 'lucide-react'
 import { codexStatus } from '../codexStatus'
 import { Avatar } from '../Avatar'
+import { decisionBlocks } from '../../server/decision-gates.mjs'
 import { recipientKey } from '../../server/delegation-target.mjs'
 import {
   delegationContext,
@@ -34,6 +35,7 @@ import { hasDelegatedReview, prerequisiteChoices } from './prerequisites'
 import { UnsentTasks } from './UnsentTasks'
 import { useIncomingLink } from './IncomingContext'
 import { usePanel } from './context'
+import { currentPinProject } from './decisionPin'
 import { useReplyDismissal } from './ReplyDismissal'
 import { submit, value, Head, Footer } from './Panel'
 import { active, done, Status } from './TaskRows'
@@ -223,8 +225,13 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
     return producer?.planOnly || producer?.status === 'cancelled'
   })
   const { dependencies, unavailable } = prerequisiteChoices(p.tasks, form.deps, t?.id, parent?.id)
+  const pin = panel.decisionPin
+  const uncertainProject = pin && !currentPinProject(p, panel, snapshot)
+  const staleDecision = pin && decisionBlocks(p, form).length > 0
   const blocked =
     busy ||
+    uncertainProject ||
+    staleDecision ||
     turnCeiling === null ||
     !assigned ||
     (moving && !!t.moveCommit && !removeCommit) ||
@@ -716,10 +723,17 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                 </>
               )}
               {manual.preview}
+              {staleDecision && (
+                <span className="rd-warn" role="alert">
+                  A required decision changed. Uncheck the outdated version, then select the current decision
+                  if it still applies.
+                </span>
+              )}
               <DecisionChooser
                 key={'decisions:' + form.assignmentVersion}
                 p={p}
                 selected={form.decisionRefs}
+                reselectCurrent={!!pin}
                 onChange={(decisionRefs) => form.update({ decisionRefs })}
               />
               {unavailable.map(({ id, title, reason }) => (
@@ -781,6 +795,11 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
             }
             icon={t ? <Check size={15} /> : <ArrowRight size={15} />}
           >
+            {uncertainProject && (
+              <span className="rd-warn" role="alert">
+                Wait for a current project snapshot before assigning.
+              </span>
+            )}
             {moveBrief.blocked && (
               <span className="rd-warn" role="status">
                 {owner ? 'Check the shared context above.' : 'Source agent unavailable.'}

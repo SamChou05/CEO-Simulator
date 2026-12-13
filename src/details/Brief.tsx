@@ -6,7 +6,7 @@ import { FindingGuidance } from './FindingGuidance'
 import { Avatar } from '../Avatar'
 import { DecisionHistory } from '../decision-gates'
 import { by as byId, label as name } from '../model'
-import { uniqueById } from '../records'
+import { unique, uniqueById } from '../records'
 import { usePanel } from './context'
 import { Head } from './Panel'
 import { BriefEditor } from './BriefEditor'
@@ -16,12 +16,22 @@ import { noteShares, SharedReceipts } from './ShareNote'
 import { NoteEditor, NoteSourceGuard } from './NoteEditor'
 
 export function Brief() {
-  const { p, panel, open, snapshot } = usePanel()
+  const { p, panel, open, snapshot, busy } = usePanel()
   const shares = noteShares(p, snapshot?.projects)
   const [note, setNote] = useState<Note | 'new'>()
   const [finding, setFinding] = useState<Note>()
   const origin = useRef<{ button: HTMLButtonElement; source: Note } | null>(null)
   const locked = !!note || !!finding
+  const canPin =
+    !locked &&
+    !busy &&
+    !p.demo &&
+    !p.activityStale &&
+    !p.storageHold &&
+    !!p.id?.trim() &&
+    snapshot &&
+    unique(snapshot.projects, p.id) === p &&
+    uniqueById(p.workers).some((worker) => !worker.archived)
   const notes = uniqueById(p.notes)
   const pending = new Set(
     notes.filter(
@@ -32,6 +42,39 @@ export function Brief() {
   const cursor = useRef(panel.id)
   const jump = useRef<HTMLButtonElement>(null)
   const add = useRef<HTMLButtonElement>(null)
+
+  function actions(n: Note, index: number) {
+    const share = shares.available.has(n)
+    const pin = canPin && eligibleEntry(n, true)
+    if (!share && !pin) return null
+    return (
+      <div className="rd-inline rd-wrap">
+        {share && (
+          <button
+            type="button"
+            className="rd-link rd-share-note"
+            disabled={locked}
+            onClick={() => open({ kind: 'shareNote', id: n.id })}
+          >
+            <Share2 size={13} /> Share passage
+          </button>
+        )}
+        {pin && (
+          <button
+            type="button"
+            key={JSON.stringify([n.at, n.revision ?? 1])}
+            className="rd-link rd-share-note"
+            aria-describedby={prefix + index}
+            onClick={() =>
+              open({ kind: 'task', decisionPin: { project: p.id, id: n.id, revision: n.revision ?? 1 } })
+            }
+          >
+            <CirclePlus size={13} aria-hidden /> Create task with decision
+          </button>
+        )}
+      </div>
+    )
+  }
 
   function nextRule(after = cursor.current) {
     // Start after the last source even if its suggestion has since been resolved.
@@ -209,15 +252,7 @@ export function Brief() {
                   )}
                 </div>
               )}
-              {shares.available.has(n) && (
-                <button
-                  className="rd-link rd-share-note"
-                  disabled={locked}
-                  onClick={() => open({ kind: 'shareNote', id: n.id })}
-                >
-                  <Share2 size={13} /> Share passage
-                </button>
-              )}
+              {actions(n, index)}
               {!note && <SharedReceipts rows={shares.receipts.get(n)} />}
             </div>
           ),

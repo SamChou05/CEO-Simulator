@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import { hasDelegatedReview } from './prerequisites'
 import { PolicyReceipt, policyDraft } from './LeadPolicy'
+import { decisionRefs } from '../../server/decision-gates.mjs'
 import { DecisionRequirements } from '../decision-gates'
 import { OpenWorker, ThreadList, Checkout, EffortHold, policyEffort } from './AgentRows'
 import { RecoveryOption } from './RecoveryOption'
@@ -24,6 +25,7 @@ import { ResultLinks } from './ResultLinks'
 import { GoalUsage } from './GoalUsage'
 import { ReviewHistory } from './ReviewHistory'
 import { PendingRevision } from './PendingRevision'
+import { accountId } from '../../server/accounts/routing.mjs'
 import { pendingRevision } from '../../server/revision-input.mjs'
 import { canLeaveQueued } from '../../server/move-note.mjs'
 import { moveSourceAttempt } from '../../server/move-source.mjs'
@@ -38,7 +40,7 @@ import { by as byId } from '../model'
 import { attemptReceipts } from '../deferredAttachments'
 import { unique } from '../records'
 import { workSignals } from '../overview/waits.mjs'
-import type { Task, Worker } from '../types'
+import type { DecisionRef, Task, Worker } from '../types'
 import { gateAction, workGate } from '../attention/workGate.mjs'
 import { usePanel } from './context'
 import { useReplyDismissal } from './ReplyDismissal'
@@ -46,6 +48,7 @@ import { Rich, Head, Block, Missing } from './Panel'
 import { TaskInputs } from './TaskInputs'
 import { TaskPath } from './TaskPath'
 import { TaskForm } from './TaskForm'
+import { currentPinProject } from './decisionPin'
 import { CommitFiles, type CommitChoice } from './MoveCheckout'
 import { moveRequest } from './moveRequest'
 import { reviewQueue, type QueueFilter } from './MoveDeferred'
@@ -83,6 +86,41 @@ function moveTarget(t: Task, owner?: Worker) {
 }
 
 export function TaskPanel() {
+  const { panel } = usePanel()
+  const pin = panel.decisionPin
+  if (pin === undefined) return <TaskSession />
+  return <PinnedTask key={JSON.stringify([pin?.project, pin?.id, pin?.revision])} />
+}
+
+function PinnedTask() {
+  const { p, panel, snapshot } = usePanel()
+  // Validate once on entry. A later revision belongs in the open draft’s
+  // decision chooser, never in its initial selection.
+  const [pin] = useState<DecisionRef | undefined>(() => {
+    const source = panel.decisionPin
+    if (!source || !currentPinProject(p, panel, snapshot)) return
+    try {
+      return decisionRefs(p, [source])[0]
+    } catch {
+      return
+    }
+  })
+  if (!pin)
+    return (
+      <>
+        <Head icon={<ClipboardList size={18} />} title="New task" detail={p.name} />
+        <div className="rd-body">
+          <p role="alert" className="rd-box rd-callout">
+            This decision changed, was withdrawn or cannot be verified in this project. Reopen the project
+            brief and choose a current decision.
+          </p>
+        </div>
+      </>
+    )
+  return <TaskSession initialDecision={pin} />
+}
+
+function TaskSession({ initialDecision }: { initialDecision?: DecisionRef }) {
   const { p, snapshot, panel, parentPanel, run, act, open, close, busy } = usePanel()
   const t = unique(p.tasks, panel.id)
   const parent = unique(p.tasks, t ? t.parent : panel.source)
@@ -112,7 +150,10 @@ export function TaskPanel() {
     report &&
     report.task === t &&
     report.attempt.worker === panel.worker &&
-    report.attempt.status === 'completed'
+    report.attempt.status === 'completed' &&
+    (panel.expectedRun === undefined ||
+      (panel.expectedRun.turn === report.attempt.turn &&
+        panel.expectedRun.accountId === accountId(report.attempt)))
       ? report.attempt.id
       : undefined
   const openedReport = useRef(false)
@@ -185,7 +226,7 @@ export function TaskPanel() {
       : t?.worker || panel.worker || copy?.worker || people[0]?.id || '',
     deps: t?.deps || [],
     codeDeps: t?.codeDeps || [],
-    decisionRefs: t?.decisionRefs || [],
+    decisionRefs: initialDecision ? [initialDecision] : t?.decisionRefs || [],
     acceptedRefs: t?.decisionRefs || [],
     assignmentVersion: t?.assignmentVersion,
     revision: feedback ? { original: feedback, text: feedback, goalOnly: false } : undefined,
@@ -597,12 +638,12 @@ export function TaskPanel() {
         <ResultLinks task={t} />
         <ReviewHistory task={t} />
         {panel.tab === 'attempt' && !reportTarget && (
-          <p role="status" className="rd-warn">
+          <p role={panel.expectedRun ? 'alert' : 'status'} className="rd-warn">
             The linked attempt is unavailable.
           </p>
         )}
         {!!t.attempts?.length && (
-          <div ref={history}>
+          <div ref={history} key={panel.expectedRun && !reportTarget ? 'unavailable' : 'history'}>
             <AttemptHistory p={p} open={open} attempts={t.attempts} commandTask={t.id} />
           </div>
         )}

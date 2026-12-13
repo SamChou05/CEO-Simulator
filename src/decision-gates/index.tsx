@@ -9,6 +9,7 @@ type Source = Pick<DetailProps, 'p' | 'open'>
 type ChooserProps = {
   p: Project
   selected: DecisionRef[]
+  reselectCurrent?: boolean
   onChange: (refs: DecisionRef[]) => void
 }
 type RequirementsProps = Source & {
@@ -130,14 +131,18 @@ export function LeadDecisions({
   )
 }
 
-export function DecisionChooser({ p, selected, onChange }: ChooserProps) {
+export function DecisionChooser({ p, selected, onChange, reselectCurrent }: ChooserProps) {
   // An edit can remove an existing pin. Restoring it must not accept a newer revision.
   const [original] = useState(() => new Map(selected.map((ref) => [ref.id, ref])))
   const index = decisions(p.notes)
   const pins = new Set(selected.map((ref) => ref.id))
   const choices = new Map<string, DecisionRef>()
   for (const [id, note] of index) {
-    if (note && !note.withdrawn) choices.set(id, original.get(id) ?? { id, revision: version(note) })
+    if (!note || note.withdrawn) continue
+    // In a new draft the developer can explicitly remove and reselect a pin.
+    // A still-selected revision always wins below, even after a refresh.
+    const saved = reselectCurrent ? undefined : original.get(id)
+    choices.set(id, saved ?? { id, revision: version(note) })
   }
   // Keep missing and withdrawn selections available for removal.
   for (const pin of selected) choices.set(pin.id, pin)
@@ -182,7 +187,7 @@ export function DecisionChooser({ p, selected, onChange }: ChooserProps) {
                   <span className="rd-muted rd-warn">
                     Current v{current} · {note.text}
                     <br />
-                    {original.has(id)
+                    {!reselectCurrent && original.has(id)
                       ? 'Review this change in task details.'
                       : 'Uncheck and reselect to use the current version.'}
                   </span>

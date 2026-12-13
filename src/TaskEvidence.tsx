@@ -1,4 +1,6 @@
 import { CheckCircle2, ChevronRight, FileDiff, History, NotebookPen, TriangleAlert } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
+import { accountId, attemptAccount } from '../server/accounts/routing.mjs'
 import { validResultBrief } from '../server/result-brief.mjs'
 import { identifier, timestamp } from '../server/attempt-evidence.mjs'
 import { sameGuidance } from '../server/move-brief-gate.mjs'
@@ -300,6 +302,20 @@ function CompareRun({ attempt: a, open }: { attempt: Attempt; open: DetailProps[
     </button>
   )
 }
+// A pending start can acquire its first native turn without losing focus.
+// Keep expanded receipts through a missing acknowledgement. Remember the
+// last confirmed turn so an intervening gap cannot mask its replacement.
+function RunCard({ attempt, children }: { attempt: Attempt; children: ReactNode }) {
+  const { turn } = attempt
+  const [run, setRun] = useState({ turn, key: 0 })
+  if (turn && turn !== run.turn) setRun({ turn, key: run.key + (run.turn ? 1 : 0) })
+  return (
+    <article key={run.key} className="rd-stack rd-tight" data-attempt={attempt.id} tabIndex={-1}>
+      {children}
+    </article>
+  )
+}
+
 export function AttemptHistory({ p, open, attempts, commandTask }: Props) {
   if (!attempts?.length) return null
   const recent = [...attempts].sort((a, b) => b.startedAt - a.startedAt)
@@ -383,7 +399,10 @@ export function AttemptHistory({ p, open, attempts, commandTask }: Props) {
         <ChevronRight size={15} />
       </summary>
       {history.map(({ attempt: a, move }) => (
-        <article key={a.id} className="rd-stack rd-tight" data-attempt={a.id} tabIndex={-1}>
+        <RunCard
+          key={JSON.stringify([a.id, a.worker, accountId(a), attemptAccount(a, owners.get(a.worker))])}
+          attempt={a}
+        >
           <div className="rd-inline rd-space">
             <span className="rd-name" title={a.worker}>
               {owners.get(a.worker)?.name || 'Agent unavailable'}
@@ -490,7 +509,7 @@ export function AttemptHistory({ p, open, attempts, commandTask }: Props) {
           ))}
           {a.turn && <span className="rd-muted">Turn {a.turn}</span>}
           {!p.demo && owners.get(a.worker) && <CompareRun attempt={a} open={open} />}
-        </article>
+        </RunCard>
       ))}
     </details>
   )
