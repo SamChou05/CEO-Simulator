@@ -17,7 +17,6 @@ export function replyIndex(p: Project, w: Worker, tasks = p.tasks.filter((task) 
       canCite &&
       c.role === 'agent' &&
       c.completedReply === true &&
-      !('planningReply' in c && c.planningReply) &&
       c.id &&
       !isPlanning(w, c) &&
       !proposals.has(c.id) &&

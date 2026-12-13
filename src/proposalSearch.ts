@@ -87,6 +87,8 @@ export function planningReplies(p: Project) {
   }
   return (w: Worker, c: Worker['chat'][number]) => {
     if (c.role !== 'agent') return false
+    // Forks inherit the marked reply without the source agent's planning task.
+    if (c.planningReply === true) return true
     if (w.run?.planningMessage === c.id || replies.get(w.id)?.has(c.id)) return true
     return (
       /^\s*\{/.test(c.text) && incomplete.some((a) => a.worker === w.id && c.at >= a.start && c.at <= a.end)

@@ -1,8 +1,19 @@
 import { useDeferredValue, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { unique } from '../records'
+import { unique, uniqueById } from '../records'
 import type { Worker } from '../types'
 
 export const chatPageSize = 60
+
+export type FindPages = { hidden: Set<string>; show: (id: string | null) => void }
+type ChatWindow = {
+  rows: (Worker['chat'][number] | null)[]
+  pending: boolean
+  expanded?: boolean
+  reveal?: FindPages
+  before?: React.ReactNode
+  gap?: (index: number) => React.ReactNode
+  pageFocus?: React.RefObject<HTMLElement | null>
+}
 
 // Keep the initial tail anchored by ID as snapshots append replies. A deep
 // link can reveal a second page around its target without mounting the gap.
@@ -11,9 +22,16 @@ export function useChatWindow(
   find: boolean,
   following: boolean,
   source: Worker['chat'][number] | undefined,
-  ...editing: (string | undefined)[]
-) {
+  saving?: string,
+  picking?: string,
+): ChatWindow {
+  const editing = [saving, picking]
   const [boundary, setBoundary] = useState(() => chat.at(-chatPageSize)?.id)
+  // Empty starts with just the original window, null keeps the full chat open.
+  const [page, setPage] = useState<string | null>('')
+  useLayoutEffect(() => {
+    if (!find) setPage('')
+  }, [find])
   const [older, setOlder] = useState(0)
   const [later, setLater] = useState(0)
   const anchor = useRef<{ row: Element; top: number; forward: boolean }>(null)
@@ -57,7 +75,7 @@ export function useChatWindow(
       row.focus({ preventScroll: true })
       pageFocus.current = row
     }
-  }, [older, later])
+  }, [older, later, page])
   // ThreadFind searches rendered Markdown. Keep the same keyed rows for
   // its scroll bookmark and never unmount an in-progress inline editor.
   function outsideWindow(id?: string) {
@@ -69,7 +87,73 @@ export function useChatWindow(
   // restore the original window immediately for the scroll bookmark.
   const searching = find && (start > 0 || end < tail)
   const expanded = useDeferredValue(searching)
-  if (searching && expanded) return { rows: chat, pending: false, expanded: true }
+  const results = useMemo(() => {
+    if (!searching || !expanded) return
+    const center = page ? chat.findIndex((row) => row.id === page) : -1
+    // Render every searchable field in order, but only lay out the existing
+    // window and one page around the current hit. Never guess a row by ID.
+    if (
+      page === null ||
+      chat.length <= chatPageSize * 5 ||
+      (page && center < 0) ||
+      uniqueById(chat).length !== chat.length
+    )
+      return { rows: chat, pending: false, expanded: true }
+
+    function expandAll(button: HTMLButtonElement) {
+      const row = button.nextElementSibling
+      if (row) anchor.current = { row, top: button.getBoundingClientRect().top, forward: false }
+      setPage(null)
+    }
+
+    const hidden = new Set<string>()
+    const rows: (Worker['chat'][number] | null)[] = []
+    const gaps = new Map<number, React.ReactNode>()
+    const skipped = (i: number) =>
+      (i < start || (i >= end && i < tail)) &&
+      (center < 0 || Math.abs(i - center) > chatPageSize / 2) &&
+      chat[i].id !== saving &&
+      chat[i].id !== picking
+    for (let i = 0; i < chat.length;) {
+      if (!skipped(i)) {
+        rows.push(chat[i++])
+        continue
+      }
+      const from = i
+      const index = rows.length
+      rows.push(null)
+      while (skipped(i)) {
+        hidden.add(chat[i].id)
+        rows.push(chat[i++])
+      }
+      gaps.set(
+        index,
+        <button
+          key={'find-gap:' + chat[from].id}
+          data-find-gap
+          type="button"
+          className="rd-btn"
+          onClick={(e) => expandAll(e.currentTarget)}
+        >
+          Show full chat ({i - from} hidden here)
+        </button>,
+      )
+    }
+    return {
+      rows,
+      pending: false,
+      expanded: true,
+      gap: (i: number) => gaps.get(i),
+      reveal: { hidden, show: setPage },
+    }
+  }, [searching, expanded, chat, page, start, end, tail, saving, picking])
+  // Appending past the paging threshold must not remove a focused action.
+  // Once all chat actions are available, retain them until Find closes.
+  const full = results?.expanded && !results.reveal
+  useLayoutEffect(() => {
+    if (full) setPage(null)
+  }, [full])
+  if (results) return results
   if (editing.some(outsideWindow)) return { rows: chat, pending: false }
   return {
     pending: searching,
@@ -80,7 +164,7 @@ export function useChatWindow(
       </button>
     ),
     rows: end < tail ? [...chat.slice(start, end), null, ...chat.slice(tail)] : chat.slice(start),
-    gap: (
+    gap: () => (
       <button key="gap" type="button" className="rd-btn" onClick={(e) => expand(e.currentTarget, true)}>
         Show later messages ({tail - end} hidden)
       </button>

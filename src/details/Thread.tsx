@@ -671,7 +671,7 @@ export function Thread({ w }: { w: Worker }) {
           </button>
         ))}
       </div>
-      {find.bar(history.pending)}
+      {find.bar(history.pending, history.reveal)}
       {w.queuePaused && !w.archived && (
         <div className="rd-strip rd-inline rd-tight" role="status">
           <span className="rd-fill rd-stack rd-tight">
@@ -814,8 +814,9 @@ export function Thread({ w }: { w: Worker }) {
               </div>
             )}
             {history.before}
-            {history.rows.map((c) => {
-              if (!c) return history.gap
+            {history.rows.map((c, i) => {
+              if (!c) return history.gap?.(i)
+              const hidden = history.reveal?.hidden.has(c.id)
               const user = c.role === 'user',
                 peer = c.role === 'peer'
               const source = sourceItem === c
@@ -837,6 +838,7 @@ export function Thread({ w }: { w: Worker }) {
                   <button
                     key={'chat:' + m.id}
                     data-find-row
+                    data-find-hidden={hidden ? c.id : undefined}
                     ref={link}
                     className="rd-outgoing"
                     title={m.text}
@@ -858,6 +860,7 @@ export function Thread({ w }: { w: Worker }) {
                 return (
                   <button
                     data-find-row
+                    data-find-hidden={hidden ? c.id : undefined}
                     ref={link}
                     className={'rd-row rd-chat-message ' + (source ? 'rd-highlight' : '')}
                     onClick={(event) => inspectReceipt(event.currentTarget, m.id)}
@@ -883,6 +886,13 @@ export function Thread({ w }: { w: Worker }) {
                   </button>
                 )
               const reply = replies.has(c.id)
+              const structured = c.role === 'agent' && c.planningReply && c.text.trimStart().startsWith('{')
+              const original = (proposal?.proposal || structured) && (
+                <details>
+                  <summary>Original response</summary>
+                  <div className="rd-copy">{c.text}</div>
+                </details>
+              )
               return (
                 <ChatRow
                   key={'chat:' + c.id}
@@ -894,6 +904,7 @@ export function Thread({ w }: { w: Worker }) {
                   skin={w.skin}
                   clock={clock}
                   source={link}
+                  hidden={hidden}
                   searchable={!!proposal || !isPlanning(w, c)}
                   canQuote={!w.archived}
                   canFork={canFork && reply}
@@ -927,13 +938,15 @@ export function Thread({ w }: { w: Worker }) {
                           {proposal.status === 'blocked' ? 'Review proposal' : 'View proposal'}
                           <ChevronRight size={14} />
                         </button>
-                        <details>
-                          <summary>Original response</summary>
-                          <div className="rd-copy">{c.text}</div>
-                        </details>
+                        {original}
                       </div>
                     ) : drafting ? (
                       <span className="rd-muted">Drafting mission…</span>
+                    ) : structured ? (
+                      <div className="rd-stack rd-tight">
+                        <span className="rd-muted">Mission draft</span>
+                        {original}
+                      </div>
                     ) : undefined
                   }
                 />

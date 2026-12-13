@@ -35,6 +35,7 @@ type ChatRowProps = Pick<Worker['chat'][number], 'id' | 'text' | 'at' | 'role'> 
   saved: string | null
   source?: (element: HTMLElement | null) => void
   searchable: boolean
+  hidden?: boolean
   actions: React.RefObject<ChatActions>
   picker?: React.ReactNode
   planning?: React.ReactNode
@@ -44,73 +45,16 @@ type ChatRowProps = Pick<Worker['chat'][number], 'id' | 'text' | 'at' | 'role'> 
 // Find can mount the whole thread. Compare visible fields and current
 // permissions by value, without retaining a snapshot or comparing by ID alone.
 export const ChatRow = memo(function ChatRow(row: ChatRowProps) {
-  const { id, text, at, role, name, skin, clock, source, searchable, actions } = row
-  const { canQuote, canFork, canCite, busy, picking, saved } = row
+  const { id, text, role, source, searchable } = row
   const user = role === 'user'
   return (
     <div
+      data-find-hidden={row.hidden ? id : undefined}
       data-find-row={searchable || undefined}
       className={'rd-chat ' + (source ? 'rd-highlight' : '')}
       ref={source}
     >
-      <div className="rd-inline rd-wrap">
-        {!user && <Avatar skin={skin} size={22} />}
-        <span className="rd-name">{name}</span>
-        <ChatTime at={at} clock={clock} />
-        {canFork && (
-          <button
-            type="button"
-            className="rd-icon rd-bookmark"
-            title="Fork from this reply"
-            aria-label="Fork from this reply"
-            disabled={busy}
-            onClick={() => actions.current.fork(id)}
-          >
-            <GitFork size={15} />
-          </button>
-        )}
-        {canCite && (
-          <button
-            type="button"
-            className="rd-icon rd-bookmark"
-            title="New task from reply"
-            aria-label="New task from reply"
-            disabled={picking}
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={(event) => actions.current.begin(id, event.currentTarget)}
-          >
-            <ListPlus size={15} />
-          </button>
-        )}
-        {canQuote && (
-          <button
-            type="button"
-            className="rd-icon rd-bookmark"
-            title="Quote reply"
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={(event) =>
-              actions.current.quote(event.currentTarget.closest('.rd-chat'), { role, text })
-            }
-          >
-            <Quote size={14} />
-          </button>
-        )}
-        {saved !== null ? (
-          <button className="rd-link" onClick={() => actions.current.open({ kind: 'brief', id: saved })}>
-            <Check size={13} />
-            In brief
-          </button>
-        ) : (
-          <button
-            className="rd-icon rd-bookmark"
-            title="Save to project brief"
-            onClick={() => actions.current.save(id)}
-          >
-            <BookmarkPlus size={15} />
-          </button>
-        )}
-      </div>
-
+      {!row.hidden && header(row)}
       {row.picker}
       {user ? (
         <div className="rd-chat-user rd-copy" data-find-text>
@@ -123,3 +67,66 @@ export const ChatRow = memo(function ChatRow(row: ChatRowProps) {
     </div>
   )
 })
+
+function header(row: ChatRowProps) {
+  const { id, text, at, role, name, skin, clock, actions } = row
+  const user = role === 'user'
+  const { canQuote, canFork, canCite, busy, picking, saved } = row
+  return (
+    <div className="rd-inline rd-wrap">
+      {!user && <Avatar skin={skin} size={22} />}
+      <span className="rd-name">{name}</span>
+      <ChatTime at={at} clock={clock} />
+      {canFork && (
+        <button
+          type="button"
+          className="rd-icon rd-bookmark"
+          title="Fork from this reply"
+          aria-label="Fork from this reply"
+          disabled={busy}
+          onClick={() => actions.current.fork(id)}
+        >
+          <GitFork size={15} />
+        </button>
+      )}
+      {canCite && (
+        <button
+          type="button"
+          className="rd-icon rd-bookmark"
+          title="New task from reply"
+          aria-label="New task from reply"
+          disabled={picking}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={(event) => actions.current.begin(id, event.currentTarget)}
+        >
+          <ListPlus size={15} />
+        </button>
+      )}
+      {canQuote && (
+        <button
+          type="button"
+          className="rd-icon rd-bookmark"
+          title="Quote reply"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={(event) => actions.current.quote(event.currentTarget.closest('.rd-chat'), { role, text })}
+        >
+          <Quote size={14} />
+        </button>
+      )}
+      {saved !== null ? (
+        <button className="rd-link" onClick={() => actions.current.open({ kind: 'brief', id: saved })}>
+          <Check size={13} />
+          In brief
+        </button>
+      ) : (
+        <button
+          className="rd-icon rd-bookmark"
+          title="Save to project brief"
+          onClick={() => actions.current.save(id)}
+        >
+          <BookmarkPlus size={15} />
+        </button>
+      )}
+    </div>
+  )
+}
