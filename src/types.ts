@@ -116,6 +116,7 @@ export type Attempt = {
   brief?: BriefReceipt
   goal?: WorkerGoal
   deferred?: string[]
+  deferredAuthors?: { message: string; from: string; name: string }[]
   skippedDeferred?: number
   checkRunId?: string
   deliveries?: string[]

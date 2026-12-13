@@ -361,7 +361,7 @@ To organize multiple checkouts, set a **Project group** under **Settings → Pro
 
 **Inbox**, **Overview**, the office and **Next decision** use the same priorities within their scope. Permissions come first, followed by ordinary decisions and recovery items. Within a group, requests affecting more downstream work come first, then older requests. Expand affected work to see the assignments. The resolved history keeps the prerequisites reviewed at cancellation, including which ones required code. Search by the saved names or IDs.
 
-**Activity** shows the 100 newest matching events first. Use **Show older events** to reveal another page. Search and filters cover the loaded history, including events you haven’t expanded.
+**Activity** shows the 100 newest matching events first. Use **Show older events** to reveal another page. Search and filters cover the loaded history, including events you haven’t expanded. Reopening Activity in the same tab fetches just the new entries for each project. After a restart or a history reset, Relay reloads the affected history.
 
 Filter **Tasks**, **Messages**, **Activity** and **Inbox** to a project group or your pinned projects, then save the view. Membership follows your sidebar changes. Inbox shows a count of open decisions outside the filter. Press **Home** in the project picker to return to all projects.
 
@@ -561,6 +561,8 @@ When reassigning a failed or interrupted task, you can control which queued mess
 Relay checks your selection again when you save. If a selected message disappears, review the queue again. Saving a selection does not reserve messages. Another task can receive them first. The recipient can still see its earlier conversation, including messages from those tasks. Immediate messages and prerequisite results follow their own rules.
 
 While a move is pending, expand **Only selected queued messages** on the task to check eligibility or open a receipt. From a waiting message, expand **Assignment filters** to see which pending tasks selected it or will leave it for later. Another assignment can still receive it first.
+
+If an agent changes names, **Run history** shows the name used when its message was attached and the current name. Older runs without a recorded sender name show only the current one.
 
 **Run history** shows how many messages you selected, how many Relay included at dispatch and how many it left for later. Open an attached message for its receipt. A connection or storage failure before Relay records the start keeps the choice pending. If Relay records the start but loses confirmation, check the conversation before retrying. **Resume** after a recorded attempt restores normal delivery.
 

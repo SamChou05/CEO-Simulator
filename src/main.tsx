@@ -47,13 +47,14 @@ import { Repo } from './Repo'
 import { nextDecision, rankedDecisions } from './attention/decisions.mjs'
 import { derivedIssuePanel } from './attention/workGate.mjs'
 import { useFeedPrivacy } from './work/useFeedPrivacy'
+import { useActivityHistory } from './work/useActivityHistory'
 import { Feed, Work, isProjectPage, projectPages, titles } from './Work'
 import type { Page, Go, Nav } from './Work'
 import { OverviewReturn } from './overview/OverviewReturn'
 const Details = lazy(() => import('./Details').then((module) => ({ default: module.Details })))
 const TeamMap = lazy(() => import('./office/TeamMap').then((module) => ({ default: module.TeamMap })))
 import { pruneQuota } from './usage/quotaObservation'
-import type { Snapshot, Panel, Action, Log, Project } from './types'
+import type { Snapshot, Panel, Action, Project } from './types'
 const Git = lazy(() => import('./Git').then((module) => ({ default: module.Git })))
 import { PanelBoundary } from './PanelBoundary'
 import { panelLabel, useModalFocus } from './ModalFocus'
@@ -139,7 +140,6 @@ function App() {
   const [feedOverlay, setFeedOverlay] = useState(false)
   const [panels, setPanels] = useState<Frame[]>([])
   const [toast, setToast] = useState('')
-  const [history, setHistory] = useState<Record<string, Log[]>>({})
 
   const [, update] = useState(0)
   const timer = useRef<number>(undefined)
@@ -245,25 +245,7 @@ function App() {
       (openIssues.length ? '(' + openIssues.length + ') ' : '') + (p?.name || 'Office') + ' · Relay'
   }, [openIssues.length, p?.name])
   useDesktopNotifications(s, (project, issue) => jump(project, { kind: 'issue', id: issue.id }))
-  // Opening another project's receipt changes the drawer, not the Activity
-  // collection. Reload history on entry, reconnect or project changes only.
-  const activityScope =
-    page === 'activity' && s && !disconnected ? JSON.stringify(all.map((project) => project.id).sort()) : ''
-  useEffect(() => {
-    if (!activityScope) return
-    let ignore = false
-    for (const a of all)
-      request('history', a.id)
-        .then((events) => {
-          if (!ignore) setHistory((x) => ({ ...x, [a.id]: events }))
-        })
-        .catch((e) => {
-          if (!ignore) notify(e.message)
-        })
-    return () => {
-      ignore = true
-    }
-  }, [activityScope])
+  const history = useActivityHistory(all, page === 'activity' && !disconnected, notify)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing || !s || !p) return
@@ -692,7 +674,8 @@ function App() {
                   </h2>
                   {contextual.events.find((e) => e.id === panel.id)?.text ??
                     panel.eventText ??
-                    history[contextual.id]?.find((e) => e.id === panel.id)?.text ??
+                    history[contextual.id]?.find((e) => e?.id === panel.id && typeof e.text === 'string')
+                      ?.text ??
                     'This activity is no longer available.'}
                 </div>
               ) : (

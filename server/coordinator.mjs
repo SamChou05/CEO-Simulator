@@ -206,7 +206,9 @@ export class Coordinator {
     this.readers.set('readMoveCheckout', (p, a) => readMoveCheckout(this, p, a))
     this.readers.set('reviewRecovery', (p, a) => reviewRecovery(this, p, a))
     this.readers.set('readRecovery', (p, a) => inspectRecovery(this, p, a))
-    this.readers.set('history', (p) => this.store.history(p))
+    this.readers.set('history', (p, a) =>
+      a?.incremental === true ? this.store.historyIncrement(p, a.after) : this.store.history(p),
+    )
     this.readers.set('attemptCommands', (p, a) => attemptCommands(this.store, p, a))
     this.readers.set('listThreads', (p, a) => listThreads(this, p, a.accountId))
     this.readers.set('previewThread', (p, a) => previewThread(this, p, a))
@@ -978,7 +980,13 @@ export class Coordinator {
         confirmReports,
       } = textTurn || this.prepareCodexTurn(p, w, r, t, attempt, text, settings, policy)
       for (const item of messages) rememberPeerAuthor(p, r, item)
-      for (const item of deferred) rememberPeerAuthor(p, r, item)
+      // Snapshot the exact name used by deferredPayload before turn/start
+      // yields. Keep it local to this attempt, never in provider input.
+      const deferredAuthors = []
+      for (const item of deferred) {
+        const sender = rememberPeerAuthor(p, r, item)
+        if (sender) deferredAuthors.push({ message: item.id, from: sender.id, name: sender.name })
+      }
       attempt.brief = briefReceipt(p)
       delete r.reservingQuestion
       saveDispatch(this, p, w, { fresh, attempt, deferred, skippedDeferred })
@@ -1009,6 +1017,8 @@ export class Coordinator {
       if (!claude) this.planning.accepted(w.codex, t, policy)
       r.turn = turn.id
       attempt.turn = turn.id
+      if (deferredAuthors.length && w.codex === threadId && !threadAccountMismatch(this.client, w))
+        attempt.deferredAuthors = deferredAuthors
       // Bind the original selection only once Codex confirms this turn.
       if (confirmReports?.(attempt) && !threadAccountMismatch(this.client, w)) {
         if (delegatedReports) attempt.delegatedReports = delegatedReports
