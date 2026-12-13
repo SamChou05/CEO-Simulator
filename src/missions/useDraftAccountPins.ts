@@ -90,6 +90,8 @@ export function useDraftAccountPins(
     carry,
     conflict,
     current: store.current,
+    // A fresh explicit pin edit must still be able to replace a torn write.
+    currentForSwitch: () => store.currentWithCopy(plan.missionId),
     temporary: store.temporary || draft.temporary,
   }
 }

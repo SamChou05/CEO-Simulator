@@ -253,3 +253,86 @@ test('missing scope, stale ownership or an unknown checkout cannot confirm an id
   steps[1].worker = 'Ada'
   assert.match(compare().conflict.reason, /ownership changed/)
 })
+
+test('a saved thread on another account cannot become an idle suggestion', async (t) => {
+  const db = new Store(':memory:')
+  t.after(() => db.close())
+  const pool = new CodexPool(
+    order.map((a) => ({
+      ...a,
+      client: Object.assign(new EventEmitter(), {
+        ...catalog,
+        accountDefault: 'Alpha',
+        async rpc(method) {
+          assert.equal(method, 'thread/start')
+          return { thread: { id: 'same' } }
+        },
+      }),
+    })),
+  )
+  const thread = async (account) => (await pool.forAccount(account).rpc('thread/start', {})).thread.id
+  const project = makeProject('Saved queues', '/fixture', 'main')
+  project.effortPolicy = 'medium'
+  const [ada, ben] = owners()
+  // The saved Studio worker still points to a Default thread. Both
+  // connections are live and advertise identical models and efforts.
+  ben.codex = await thread('default')
+  const cam = { ...ben, id: 'Cam', name: 'Cam', codex: await thread('work') }
+  project.workers = [ada, ben, cam]
+  db.save(project)
+  const c = new Coordinator(db, pool)
+  const act = (type, fields) => c.action({ type, key: id(), project: project.id, ...fields })
+  await act('accountRecommendations', { order, expectedRevision: 0 })
+  const snapshot = c.snapshot()
+  const [p] = snapshot.projects
+  const steps = [{ id: 'build', title: 'Build', worker: ada.id, files: 'api.ts', deps: [], codeDeps: [] }]
+  const { checks } = accountAdvice(p, p.workers[0], snapshot, Date.now())
+  assert.ok(checks[0].match)
+  const { primary, matches } = agentAvailability(p, snapshot, p.workers[0], checks, undefined, {
+    steps,
+    stages: [1],
+  })
+  const [live] = c.projects
+  assert.equal(p.workers[1].threadAccountMismatch, true)
+  assert.equal(p.workers[2].threadAccountMismatch, undefined)
+  assert.equal(live.workers[1].threadAccountMismatch, undefined)
+  assert.equal(c.readyForTurn(live, live.workers[1]), false)
+  assert.equal(c.readyForTurn(live, live.workers[2]), true)
+  await act('launchMission', {
+    missionId: 'release',
+    goal: 'Build API',
+    steps: [{ ...steps[0], worker: ben.id }],
+  })
+  await flush()
+  assert.equal(live.tasks[0].status, 'queued')
+  assert.equal(live.workers[1].run, undefined)
+  assert.equal(primary.id, cam.id)
+  assert.equal(primary.reason, undefined)
+  assert.match(matches.get('work').find((a) => a.id === ben.id).reason, /thread.*account/i)
+})
+
+test('preview follows the dispatch binding check even for malformed and restored native IDs', async (t) => {
+  const db = new Store(':memory:')
+  t.after(() => db.close())
+  const pool = new CodexPool(order.map((a) => ({ ...a, client: Object.assign(new EventEmitter(), catalog) })))
+  const project = makeProject('Routing', '/fixture', 'main')
+  project.workers = owners()
+  db.save(project)
+  const c = new Coordinator(db, pool)
+  const [live] = c.projects
+  for (const [index, codex, blocked] of [
+    [0, 'acct:work:c2FtZQ', true],
+    [0, 'same', false],
+    [1, 'acct:work2:c2FtZQ', true],
+    [1, 'acct:work:c2FtZQ:extra', true],
+    [1, 'acct:work:c2FtZQ', false],
+    [1, undefined, false],
+  ]) {
+    const w = live.workers[index]
+    w.codex = codex
+    const snapshot = c.snapshot()
+    const p = snapshot.projects[0]
+    assert.equal(c.readyForTurn(live, w), !blocked)
+    assert.equal(capacityPreview(p, [], snapshot).accountHolds.has(w.id), blocked)
+  }
+})

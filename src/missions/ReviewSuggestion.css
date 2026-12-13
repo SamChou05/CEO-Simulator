@@ -1,0 +1,39 @@
+.ms-preview-details:has(.ms-review-switch > section) {
+  max-height: min(46dvh, 326px);
+}
+.ms-review-switch > .ms-link {
+  padding-block: 4px;
+}
+.ms-review-switch > section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  padding: 8px 10px;
+  margin-block: 3px 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--subtle, var(--surface, #fff));
+  overflow-wrap: anywhere;
+}
+.ms-review-switch .ms-switch-owners {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 255px), 1fr));
+  gap: 6px 12px;
+}
+.ms-review-switch .ms-switch-actions {
+  position: sticky;
+  bottom: -1px;
+  margin-bottom: -8px;
+  background: var(--subtle, var(--surface, #fff));
+  border-top: 1px solid var(--line);
+  padding-block: 5px 8px;
+  justify-content: flex-end;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+}
+.ms-review-switch .ms-switch-actions button {
+  min-height: 32px;
+  font-size: 12px;
+}

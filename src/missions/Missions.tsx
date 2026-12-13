@@ -11,6 +11,9 @@ import { GitHubDraft, githubDraftKey } from './GitHubDraft'
 import { GitHubSource, useGitHubSource } from './GitHubSource'
 import { Flow, ViewPicker, type View } from './Flow'
 import { useMissionOwners } from './OwnerReview'
+import { agentName } from '../details/moveEndpoint'
+import { launchProject } from './firstTurns.mjs'
+import { ownerSuggestion, type OwnerSuggestion } from './ownerSuggestion'
 import LaunchPreview from './LaunchPreview'
 import Progress from './Progress'
 import ReuseLayout, { layoutKey, standalonePlan } from './ReuseLayout'
@@ -114,6 +117,12 @@ function Planner({
               : undefined
   const githubSource = useGitHubSource(p, panel.github, plan)
   const [selection, select] = useState('')
+  const [switching, reviewSwitch] = useState<string>()
+  const [switched, setSwitched] = useState<string>()
+  const switchNotice = useRef<HTMLSpanElement>(null)
+  useLayoutEffect(() => {
+    if (!switching && switched) switchNotice.current?.focus()
+  }, [switching, switched])
   const [reviewDecisions, showDecisions] = useState(false)
   const [discard, confirmDiscard] = useState<string>()
   useEffect(() => {
@@ -196,6 +205,7 @@ function Planner({
     const text = JSON.stringify(revision)
     if (!draft.setText(text)) return conflict()
     accountPins.carry(revision, next.missionId !== plan.missionId)
+    setSwitched(undefined)
     if (!changedElsewhere) setReviewed(text)
     return true
   }
@@ -246,6 +256,54 @@ function Planner({
       edit(stage.id, 'worker')
     },
   })
+  const canSwitch =
+    !!snapshot &&
+    !pinsDisabled &&
+    !accountPins.conflict &&
+    !owners.missing &&
+    !owners.changed.length &&
+    !reviewDecisions &&
+    !specialist.pending &&
+    unsaved === undefined
+
+  function applySuggestion(review: OwnerSuggestion) {
+    if (!root.current || !canSwitch || !snapshot || switching !== review.from.id || sending.current)
+      return false
+    const from = p.workers.find((worker) => worker.id === review.from.id)
+    // Quota observations can expire while the review is open. Compare again
+    // against the real queue, releasing only the proposal this launch consumes.
+    const stages = steps.flatMap((step, index) => (step.worker === from?.id ? [index + 1] : []))
+    const fresh =
+      from &&
+      ownerSuggestion(
+        launchProject(p, panel.proposal),
+        snapshot,
+        from,
+        steps,
+        stages,
+        accountPins.pinned,
+        Date.now(),
+      )
+    if (!fresh || fresh.stamp !== review.stamp) {
+      setError('Availability changed. Review the latest suggestion before switching.')
+      return false
+    }
+    // update also checks both browser storage revisions and carries untouched
+    // pins. Only the draft owner changes. The normal launch review still applies.
+    if (!accountPins.currentForSwitch()) {
+      setError('Account pins changed in another tab. Check the selected pins before switching.')
+      return false
+    }
+    const moving = new Set(fresh.stages)
+    const next = steps.map((step, index) => (moving.has(index + 1) ? { ...step, worker: fresh.to.id } : step))
+    if (!update({ ...plan, steps: next })) return false
+    const label = moving.size === 1 ? 'Stage ' : 'Stages '
+    setSwitched(
+      label + fresh.stages.join(', ') + ' assigned to ' + agentName(p, fresh.to) + ' in this draft.',
+    )
+    return true
+  }
+
   function add(parallel: boolean) {
     if (full) return
     const next = blankStep(p)
@@ -273,6 +331,7 @@ function Planner({
     const { missionId, goal, steps, turnLimit } = plan
     if (
       invalid ||
+      switching ||
       decisionChanges ||
       reviewDecisions ||
       owners.missing ||
@@ -537,6 +596,17 @@ function Planner({
         accountPins={{
           pinned: accountPins.pinned,
           toggle: toggleAccountPin,
+          switchReview: canSwitch
+            ? {
+                revision: plan.missionId,
+                active: switching,
+                review: (id) => {
+                  if (id) setSwitched(undefined)
+                  reviewSwitch(id)
+                },
+                apply: applySuggestion,
+              }
+            : undefined,
           temporary: accountPins.temporary,
           conflict: accountPins.conflict,
           disabled: pinsDisabled || accountPins.conflict,
@@ -583,6 +653,7 @@ function Planner({
               disabled={
                 !!invalid ||
                 !!decisionChanges ||
+                !!switching ||
                 owners.missing ||
                 githubSource.blocked ||
                 specialist.pending ||
@@ -596,6 +667,13 @@ function Planner({
           )
         }
       >
+        {switching ? (
+          <span>Apply the switch or keep the current owner before launch.</span>
+        ) : switched && !changedElsewhere ? (
+          <span ref={switchNotice} role="status" tabIndex={-1}>
+            {switched}
+          </span>
+        ) : null}
         {!manual && !p.demo && p.notes?.some((n) => readableDecision(n) && !n.withdrawn) && (
           <span>To require decisions on every stage, start a regular manual plan.</span>
         )}

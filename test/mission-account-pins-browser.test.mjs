@@ -3,6 +3,7 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { chromium } from 'playwright'
+import { missionVersion } from '../server/missions/authority.mjs'
 
 const plan = {
   missionId: 'revision-a',
@@ -23,6 +24,12 @@ const order = [
   { id: 'default', name: 'Default' },
   { id: 'account-private-id', name: 'Studio' },
 ]
+const catalog = {
+  online: true,
+  signedIn: true,
+  models: [{ id: 'A', efforts: ['medium'] }],
+  defaultModel: 'A',
+}
 function project(id = 'first') {
   const workers = ['qa', 'docs'].map((id, skin) => ({
     id,
@@ -45,6 +52,45 @@ function project(id = 'first') {
     notes: [],
     branch: 'main',
   }
+}
+
+function switchProject() {
+  const p = project()
+  p.cwd = '/fixture'
+  p.effort = 'medium'
+  p.accountRecommendations.order = [...order].reverse()
+  const [current, candidate] = p.workers
+  Object.assign(current, {
+    name: 'Ava',
+    accountId: 'default',
+    run: { key: 'busy', task: 'active', turn: 'turn' },
+  })
+  candidate.name = 'Bea'
+  // Bea shares Ava's checkout. Only stage 2 fits until the active work ends.
+  p.tasks.push({
+    id: 'active',
+    title: 'Ongoing work',
+    worker: current.id,
+    status: 'working',
+    files: 'part1/index.ts',
+    deps: [],
+  })
+  p.workers.push({
+    ...candidate,
+    id: 'backup',
+    name: 'Cole',
+    accountId: 'default',
+    cwd: '/backup',
+    branch: 'next',
+  })
+  p.usage = {
+    limits: { concurrent: 2 },
+    workers: p.workers.map((w) => ({ worker: w.id, active: w === current })),
+    waits: [],
+  }
+  const snapshot = { ...catalog, accounts: order.map((account) => ({ ...catalog, ...account })) }
+  for (const worker of p.workers) worker.missionVersion = missionVersion(p, worker, snapshot)
+  return p
 }
 const draft = (id) => 'relay:missions:draft:' + id
 const button = (page, name) => page.getByRole('button', { name, exact: true })
@@ -88,10 +134,10 @@ test('account preferences belong to one browser draft, never its launch or workf
           window.calls.push({type,data})
           if(window.lost) throw Error('No receipt')
         }
-        window.show=([p,{panel,offline}])=>{
-          const catalog={online:true,signedIn:true,models:[{id:'A',efforts:['medium']}],defaultModel:'A'}
+        window.show=([p,{panel,offline,workspaceCapacity}])=>{
+          const catalog=${JSON.stringify(catalog)}
           const accounts=p.accountRecommendations.order.map(account=>({...catalog,...account,online:!offline || account.id==='default'}))
-          flushSync(()=>root.render(<Missions p={p} panel={{kind:'missions',...panel}} snapshot={{...catalog,accounts,projects:[p]}}
+          flushSync(()=>root.render(<Missions p={p} panel={{kind:'missions',...panel}} snapshot={{...catalog,accounts,projects:[p],workspaceCapacity}}
             act={act} open={()=>{}} close={()=>{}}/>))
         }
       `,
@@ -130,6 +176,209 @@ test('account preferences belong to one browser draft, never its launch or workf
     t.after(() => assert.deepEqual(errors, []))
     return { page, tab }
   }
+
+  const capacity = { workspaceCapacity: { limit: 2, occupied: 1, connecting: 0, revision: 1 } }
+  async function reviewSwitch(t, beforeMount) {
+    const { page, tab } = await setup(t)
+    const p = switchProject()
+    await page.reload()
+    if (beforeMount) await page.evaluate(beforeMount)
+    await show(page, p, capacity)
+    await expand(page)
+    const status = page.locator('.ms-account-advice > [role=status]')
+    assert.match(await status.innerText(), /Idle alternative · Cole/)
+    await pin(page, 1, 'Default').press('Space')
+    assert.match(await status.innerText(), /Bea · Idle queue/)
+    // The native details toggle event enables review after the suggestion renders.
+    await button(page, 'Review switch').waitFor()
+    await enter(page, 'Review switch')
+    await button(page, 'Apply to draft').waitFor()
+    assert.deepEqual(await saved(page), plan)
+    assert.deepEqual(await page.evaluate(() => window.calls), [])
+    return { page, p, tab }
+  }
+
+  await t.test('review and switch only unpinned stages, then reload before explicit launch', async (t) => {
+    const { page, p } = await reviewSwitch(t)
+    await enter(page, 'Keep owner')
+    assert.deepEqual(await saved(page), plan)
+    assert.ok(await pin(page, 1, 'Default').isChecked())
+    await enter(page, 'Review switch')
+    await enter(page, 'Apply to draft')
+    const changed = await saved(page)
+    assert.ok(changed.missionId && changed.missionId !== plan.missionId)
+    assert.deepEqual(changed, {
+      ...plan,
+      missionId: changed.missionId,
+      steps: [plan.steps[0], { ...plan.steps[1], worker: 'docs' }],
+    })
+    assert.deepEqual(await page.evaluate(() => window.calls), [])
+    await load(page, p, capacity)
+    assert.deepEqual(await saved(page), changed)
+    assert.ok(await pin(page, 1, 'Default').isChecked())
+    assert.equal(await pin(page, 2, 'Studio').isChecked(), false)
+    assert.deepEqual(await page.evaluate(() => window.calls), [])
+    await enter(page, 'Launch mission')
+    const expectedOwners = p.workers.slice(0, 2).map((w) => ({ id: w.id, version: w.missionVersion }))
+    assert.deepEqual(await page.evaluate(() => window.calls), [
+      { type: 'launchMission', data: { ...changed, expectedOwners } },
+    ])
+  })
+
+  await t.test(
+    'a remote pin blocks Apply even before the reviewing tab processes storage events',
+    async (t) => {
+      const { page, p, tab } = await reviewSwitch(t, () => {
+        // Register before React subscribes. Delay notification, leaving
+        // both the published pin and its recovery copy visible to Apply.
+        function delay(event) {
+          event.stopImmediatePropagation()
+        }
+        window.addEventListener('storage', delay)
+        window.resumeStorage = () => {
+          window.removeEventListener('storage', delay)
+          window.dispatchEvent(new StorageEvent('storage'))
+        }
+      })
+      const other = await tab()
+      await load(other, p, capacity)
+      assert.ok(await pin(other, 1, 'Default').isChecked())
+      await pin(other, 2, 'Default').press('Space')
+      const storage = (tab) => tab.evaluate(() => ({ ...localStorage }))
+      const remote = await storage(other)
+      assert.ok(await pin(other, 2, 'Default').isChecked())
+      assert.deepEqual(await saved(other), plan)
+      await page.waitForFunction(
+        (expected) => Object.entries(expected).every(([key, value]) => localStorage.getItem(key) === value),
+        remote,
+      )
+      assert.deepEqual(await storage(page), remote)
+      assert.equal(await pin(page, 2, 'Default').isChecked(), false)
+      await enter(page, 'Apply to draft')
+      assert.deepEqual(await storage(page), remote)
+      await page.evaluate(() => window.resumeStorage())
+      await pin(page, 2, 'Default').and(page.locator(':checked')).waitFor()
+      assert.equal(await button(page, 'Apply to draft').count(), 0)
+      assert.ok(await button(page, 'Launch mission').isEnabled())
+
+      await pin(other, 2, 'Default').press('Space')
+      await button(page, 'Review switch').waitFor()
+      await enter(page, 'Review switch')
+      const summary = page.locator('.ms-accounts > summary')
+      await summary.press('Enter')
+      await button(page, 'Launch mission').and(page.locator(':enabled')).waitFor()
+      await summary.press('Enter')
+      await enter(page, 'Review switch')
+      await enter(page, 'Apply to draft')
+      const changed = await saved(page)
+      assert.notEqual(changed.missionId, plan.missionId)
+      assert.deepEqual(changed.steps, [plan.steps[0], { ...plan.steps[1], worker: 'docs' }])
+      assert.ok(await pin(page, 1, 'Default').isChecked())
+      for (const tab of [page, other]) assert.deepEqual(await tab.evaluate(() => window.calls), [])
+    },
+  )
+
+  const slot = 'relay:missions:account-pins:v1:' + draft('first')
+  const backup = 'relay:missions:revision:' + JSON.stringify([slot, plan.missionId])
+  await t.test('a same-run pin copy ahead of the primary blocks Apply until a fresh selection', async (t) => {
+    const { page, p, tab } = await reviewSwitch(t)
+    const other = await tab()
+    await load(other, p, capacity)
+    // Stop the second tab's real pin write after the recovery copy. No timers
+    // or assumptions about which storage event Chromium will deliver first.
+    await other.evaluate((slot) => {
+      const save = Storage.prototype.setItem
+      Storage.prototype.setItem = function (key, value) {
+        if (key !== slot) save.call(this, key, value)
+      }
+    }, slot)
+    await pin(other, 2, 'Default').press('Space')
+    const partial = await other.evaluate(() => ({ ...localStorage }))
+    const original = JSON.parse(partial[slot])
+    assert.equal(original.pins.length, 1)
+    assert.deepEqual(JSON.parse(partial[backup]), {
+      ...original,
+      pins: [...original.pins, JSON.stringify(['first', 'step-2', 'qa', 'default'])],
+    })
+    await page.waitForFunction(
+      ([key, value]) => localStorage.getItem(key) === value,
+      [backup, partial[backup]],
+    )
+    await enter(page, 'Apply to draft')
+    assert.deepEqual(await page.evaluate(() => ({ ...localStorage })), partial)
+    assert.deepEqual(await saved(page), plan)
+    assert.equal(await button(page, 'Apply to draft').count(), 0)
+
+    // A deliberate selection in the original tab reconciles the two copies.
+    await pin(page, 2, 'Default').press('Space')
+    assert.ok(await pin(page, 2, 'Default').isChecked())
+    await pin(page, 2, 'Default').press('Space')
+    await enter(page, 'Review switch')
+    await enter(page, 'Apply to draft')
+    assert.deepEqual((await saved(page)).steps, [plan.steps[0], { ...plan.steps[1], worker: 'docs' }])
+    assert.ok(await pin(page, 1, 'Default').isChecked())
+    for (const tab of [page, other]) assert.deepEqual(await tab.evaluate(() => window.calls), [])
+  })
+
+  for (const [source, missing] of [
+    ['legacy primary', backup],
+    ['recovered copy', slot],
+  ]) {
+    await t.test('a switch accepts a current pin from the ' + source + ' alone', async (t) => {
+      const { page } = await reviewSwitch(t)
+      await page.evaluate((key) => localStorage.removeItem(key), missing)
+      await enter(page, 'Apply to draft')
+      assert.deepEqual((await saved(page)).steps, [plan.steps[0], { ...plan.steps[1], worker: 'docs' }])
+      assert.ok(await pin(page, 1, 'Default').isChecked())
+      assert.deepEqual(await page.evaluate(() => window.calls), [])
+    })
+  }
+
+  await t.test('a temporary pin takes precedence over a leftover recovery copy', async (t) => {
+    const { page } = await reviewSwitch(t, () => {
+      const save = Storage.prototype.setItem
+      Storage.prototype.setItem = function (key, value) {
+        if (key.includes('account-pins:')) throw new DOMException('Full', 'QuotaExceededError')
+        save.call(this, key, value)
+      }
+    })
+    assert.match(await page.locator('.ms-accounts').innerText(), /Pin storage unavailable/)
+    // Simulate an external copy for the same run. The temporary pin is
+    // explicitly local to this tab and must continue working until reload.
+    await page.evaluate(
+      ([key, missionId]) => {
+        localStorage[key] = JSON.stringify({
+          missionId,
+          pins: [JSON.stringify(['first', 'step-2', 'qa', 'default'])],
+        })
+      },
+      [backup, plan.missionId],
+    )
+    await enter(page, 'Apply to draft')
+    assert.deepEqual((await saved(page)).steps, [plan.steps[0], { ...plan.steps[1], worker: 'docs' }])
+    assert.ok(await pin(page, 1, 'Default').isChecked())
+    assert.deepEqual(await page.evaluate(() => window.calls), [])
+  })
+
+  await t.test(
+    'a disconnected review cannot apply its old target or silently switch to a fallback',
+    async (t) => {
+      const { page, p } = await reviewSwitch(t)
+      const apply = button(page, 'Apply to draft')
+      const original = await apply.elementHandle()
+      await show(page, p, { ...capacity, offline: true })
+      const status = page.locator('.ms-account-advice > [role=status]')
+      assert.match(await status.innerText(), /Idle alternative · Cole/)
+      // Exercise a retained button as well as any replacement rendered at its location.
+      await original.evaluate((el) => {
+        if (el.textContent.includes('Apply to draft')) el.click()
+      })
+      if (await apply.isVisible()) assert.ok(await apply.isDisabled())
+      assert.deepEqual(await saved(page), plan)
+      assert.ok(await pin(page, 1, 'Default').isChecked())
+      assert.deepEqual(await page.evaluate(() => window.calls), [])
+    },
+  )
 
   await t.test('reload, reopen, offline and held accounts, edits and explicit unpin', async (t) => {
     const { page } = await setup(t)

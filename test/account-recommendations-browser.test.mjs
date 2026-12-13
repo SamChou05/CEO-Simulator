@@ -529,11 +529,7 @@ test('one free slot still requires an overlap review on the same checkout', asyn
   }
 })
 
-test('mission advice checks only unpinned scopes against active work without reassigning Ben', async (t) => {
-  const ui = await setup(t)
-  if (!ui) return
-  const { page, enter, sent, errors } = ui
-  const { snapshot, starts, launch } = await occupiedCheckout(t)
+async function openCheckoutDraft(page, snapshot, enter) {
   const draft = { ...plan, steps: plan.steps.map((s, i) => ({ ...s, worker: 'Ben', files: scopes[i] })) }
   await page.evaluate(
     ({ snapshot, draft }) => {
@@ -545,6 +541,15 @@ test('mission advice checks only unpinned scopes against active work without rea
   )
   await enter('Launch preview')
   await page.locator('.ms-accounts > summary').press('Space')
+  return draft
+}
+
+test('mission advice checks only unpinned scopes against active work without reassigning Ben', async (t) => {
+  const ui = await setup(t)
+  if (!ui) return
+  const { page, enter, sent, errors } = ui
+  const { snapshot, starts, launch } = await occupiedCheckout(t)
+  const draft = await openCheckoutDraft(page, snapshot, enter)
   const advice = page.locator('.ms-account-advice')
   const pin = (i) => page.getByLabel('Pin stage ' + i + ' to Studio')
   assert.match(await page.locator('.ms-accounts').innerText(), /1 project slot free/)
@@ -574,6 +579,36 @@ test('mission advice checks only unpinned scopes against active work without rea
   assert.deepEqual(errors, [])
   assert.match(nonoverlap, /Ben · Agent queue paused.*Idle alternative · Ada on Default/s)
   assert.match(overlap, /Ben · Agent queue paused.*Idle alternative · Cam on Default/s)
+})
+
+test('an explicit switch to an isolated checkout starts once and leaves pinned work with its original owner', async (t) => {
+  const ui = await setup(t)
+  if (!ui) return
+  const { page, enter, button, sent, errors } = ui
+  const { snapshot, starts, launch } = await occupiedCheckout(t)
+  const draft = await openCheckoutDraft(page, snapshot, enter)
+  await page.getByLabel('Pin stage 2 to Studio').check()
+  await enter('Review switch')
+  const review = page.getByRole('region', { name: 'Draft owner switch' })
+  assert.match(await review.innerText(), /From · Ben.*To · Cam.*independent.*\/isolated.*Review 1/s)
+  assert.ok(await button('Launch mission').isDisabled())
+  await enter('Apply to draft')
+  const notice = page.getByText('Stage 1 assigned to Cam in this draft.')
+  await notice.waitFor()
+  assert.ok(await notice.evaluate((el) => el === document.activeElement))
+  assert.deepEqual(await sent(), [])
+  assert.equal(starts.length, 1)
+  await enter('Launch mission')
+  const [request] = await sent()
+  assert.equal(request.type, 'launchMission')
+  assert.notEqual(request.missionId, draft.missionId)
+  assert.deepEqual(request.steps, [{ ...draft.steps[0], worker: 'Cam' }, draft.steps[1]])
+  const p = await launch(request)
+  assert.equal(p.tasks.find((t) => t.worker === 'Ben').status, 'queued')
+  assert.equal(p.tasks.find((t) => t.worker === 'Cam').status, 'working')
+  await launch(request)
+  assert.deepEqual(starts.slice(1), [['default', 'Cam', '/isolated']])
+  assert.deepEqual(errors, [])
 })
 
 test('proposal account advice releases only the planning review’s file scope', async (t) => {

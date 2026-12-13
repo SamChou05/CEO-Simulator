@@ -9,6 +9,7 @@ export type Worker = {
   forkPoint?: { worker: string; turn: string; item: string; digest: string; at: number }
   profileRevision?: number
   missionVersion?: string
+  threadAccountMismatch?: true
   scheduleVersion?: string
   receiveDelegation?: boolean
   queuePaused?: boolean
