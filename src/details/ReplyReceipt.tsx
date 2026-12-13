@@ -1,3 +1,4 @@
+import { useId, useState } from 'react'
 import { ChevronRight } from 'lucide-react'
 import {
   deliveryLabel,
@@ -103,16 +104,72 @@ export function DeliveryReviews({ message }: { message: Message }) {
   )
 }
 
-export function RecipientQueue({ worker, draft }: { worker: Worker; draft?: boolean }) {
-  const { p, open } = usePanel()
+export function RecipientQueue({
+  worker,
+  draft,
+  message,
+}: {
+  worker: Worker
+  draft?: boolean
+  message?: Message
+}) {
+  const { p, open, run, foreground, busy, panel } = usePanel()
+  const notice = useId()
+  const [saved, setSaved] = useState<string>()
+  // messageLinks supplies the unique paused recipient. On an answered question
+  // the return delivery owns the version, never the original question.
+  const version = message?.resumeVersion
+  const scope =
+    !draft &&
+    message &&
+    panel.kind === 'message' &&
+    panel.id &&
+    (panel.id === message.id || panel.id === message.replyTo) &&
+    foreground !== false &&
+    !p.demo &&
+    !p.activityStale &&
+    !p.storageHold &&
+    message.to === worker.id &&
+    !message.reservedFor &&
+    !message.deliveryHold &&
+    message.withdrawnAt == null &&
+    typeof version === 'string' &&
+    /^[a-f0-9]{64}$/i.test(version)
+      ? JSON.stringify([p.id, worker.id, message.id, version])
+      : undefined
+  const acknowledged = scope && saved === scope
   return (
-    <div className="rd-box rd-callout rd-tight" role="status">
-      <span>
-        <strong>{worker.name}’s queue is paused.</strong>{' '}
-        {draft ? 'You can send now. Delivery will wait.' : 'Delivery is on hold.'}
-        {p.paused && ' The project queue is also paused.'}
+    <div className="rd-box rd-callout rd-tight">
+      <span role="status" id={notice}>
+        {acknowledged ? (
+          'Resume saved. Waiting for an updated receipt.'
+        ) : (
+          <>
+            <strong>{worker.name}’s queue is paused.</strong>{' '}
+            {draft ? 'You can send now. Delivery will wait.' : 'Delivery is on hold.'}
+            {scope && ' Resuming the entire agent queue may start other tasks or messages first.'}
+            {p.paused &&
+              (scope ? ' The project queue will stay paused.' : ' The project queue is also paused.')}
+          </>
+        )}
       </span>
-      <div>
+      <div className="rd-inline rd-wrap">
+        {scope && message && !acknowledged && (
+          <button
+            key={scope}
+            type="button"
+            className="rd-btn"
+            aria-describedby={notice}
+            disabled={busy}
+            onClick={() =>
+              run('resumeRecipient', { worker: worker.id, id: message.id, expectedVersion: version }, () =>
+                setSaved(scope),
+              )
+            }
+          >
+            Resume agent queue
+          </button>
+        )}
         <button type="button" className="rd-link" onClick={() => open({ kind: 'thread', id: worker.id })}>
           Open {worker.name}’s thread <ChevronRight size={13} />
         </button>
@@ -149,7 +206,7 @@ export function ReplyReceipt({
       {reply.dismissed ? (
         <p className="rd-muted">{reply.dismissReason || 'Delivery was dismissed.'}</p>
       ) : paused ? (
-        <RecipientQueue worker={paused} />
+        <RecipientQueue worker={paused} message={hold ? undefined : reply} />
       ) : !hold && reply.state === 'sent' && !reply.failed ? (
         <p className="rd-muted">Waiting for delivery confirmation.</p>
       ) : (

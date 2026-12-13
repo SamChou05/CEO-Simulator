@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
-import { pausedRecipient, pausedRecipientIndex } from '../src/attention/pausedRecipient.mjs'
+import { pausedRecipient, pausedRecipientIndex } from '../server/paused-recipient.mjs'
 
 const { outputFiles } = await build({
   entryPoints: [fileURLToPath(new URL('../src/messageExchange.ts', import.meta.url))],

@@ -1,5 +1,6 @@
 import { liveActivity } from './live-items.mjs'
 import { reviewIntegration } from './integration-review.mjs'
+import { withRecipientResumes } from './recipient-resume.mjs'
 import { presentMessages } from './withdraw-message.mjs'
 import { answerVersion } from './answer-version.mjs'
 import { assignmentVersion } from './assignment-version.mjs'
@@ -117,7 +118,7 @@ export function presentProject(
   return {
     ...visible,
     ...(dispatchAfter && { dispatchAfter }),
-    messages: presentMessages(project),
+    messages: withRecipientResumes(project, presentMessages(project), modelDefaults, mismatch),
     tasks: project.tasks.map((task) => {
       const { delegatedWait, ...row } = task
       row.assignmentVersion = assignmentVersion(task)

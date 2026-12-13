@@ -448,6 +448,10 @@ Office and Map connections show the direction and status of each exchange. Pendi
 
 A **Paused** connection points to a message waiting for the receiving agent’s queue. The question can already say **Acted on** while its reply still says **Sent · Queue paused**. Open the connection to see that reply. The Map inspector shows project and agent pauses separately, including while a turn or approval is active.
 
+In **Overview**, a queued assignment with one verified reply waiting on its agent’s pause offers **Open reply**. The task title still opens the assignment.
+
+On a paused message or the question it answers, choose **Resume agent queue** to release that agent’s entire queue without leaving the receipt. Other eligible work may go first. Project pauses, permissions and checks still apply. If the receipt or pause settings have changed, review the current state before retrying. You can also open the agent’s thread to inspect its work first.
+
 On the Map, focus a connection and press **Enter** or **Space** to jump to its first item in the inspector. Press again to open it. **Esc** or **Clear** returns focus to the original connection when it’s still available.
 
 In **Office**, use **All connections** to follow one agent’s messages, handoffs, delegated work and dependencies. Filter by agent, then switch between **Open** and **Acted on**. Choose a connection for its underlying receipt or task. With an agent selected, **Trace in Office** keeps those connections highlighted on the floor. Reopen the filtered list from the trace bar or press Escape to finish. Expand **Wait chain** to follow an outstanding prerequisite or child assignment through the team. A separate link opens any associated decision. When a mission is selected, **Mission connections** keeps the same controls scoped to that run.

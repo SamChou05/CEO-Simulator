@@ -1935,7 +1935,8 @@ export class Coordinator {
       this.pump(p)
       return
     }
-    if (a.type === 'pause' || a.type === 'pauseWorker') return pauseQueue(this, p, a, key)
+    if (a.type === 'pause' || a.type === 'pauseWorker' || a.type === 'resumeRecipient')
+      return pauseQueue(this, p, a, key)
     if (a.type !== 'sync' && p.calls['action:' + key]?.pauseRequest)
       throw new Error('This request key already belongs to a queue action.')
     const sync = a.type === 'sync'

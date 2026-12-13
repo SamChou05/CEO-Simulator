@@ -1,7 +1,9 @@
 import { accountWaits } from './accountWaits.mjs'
 import { attentionSignals } from '../attention/signals.mjs'
 import { delegatedWait } from '../attention/delegatedWait.mjs'
-import { pausedRecipient } from '../attention/pausedRecipient.mjs'
+import { identifier } from '../../server/attempt-evidence.mjs'
+import { messagePairs } from '../../server/message-pairs.mjs'
+import { pausedRecipientIndex } from '../../server/paused-recipient.mjs'
 
 /** @typedef {import('../types').Project & {usage?:{waits?:Wait[], workers?:{active:boolean}[], limits?:{concurrent:number}}}} Project */
 /** @typedef {import('../types').Task} Task */
@@ -25,6 +27,65 @@ function usage(hold) {
   }
 }
 
+// Only a single pending return delivery can replace the thread shortcut.
+// Never choose between batched answers by recency or pair them by name.
+/**
+ * @param {Project} p
+ * @param {Set<string | undefined>} claimed
+ * @param {Map<string | undefined, Wait>} holds
+ * @param {Map<string | undefined, unknown>} alerts
+ */
+function queueContext(p, claimed, holds, alerts) {
+  const paused = pausedRecipientIndex(p)
+  const workers = new Map()
+  const names = new Map()
+  for (const w of p.workers) {
+    if (!workers.has(w.id)) workers.set(w.id, w)
+    names.set(w.name, (names.get(w.name) ?? 0) + 1)
+  }
+  const replies = new Map()
+  const context = { paused, workers, replies }
+  if (p.demo || p.activityStale || p.storageHold || !p.workers.some((w) => w.queuePaused)) return context
+
+  let pair
+  for (const m of p.messages) {
+    if (!m.resume || m.state !== 'sent' || m.dismissed) continue
+    const recipient = paused(m)
+    if (!recipient || recipient.threadAccountMismatch) continue
+    const duplicate = replies.has(m.resume)
+    replies.set(m.resume, undefined)
+    if (
+      duplicate ||
+      claimed.has(m.id) ||
+      claimed.has(m.replyTo) ||
+      holds.has(m.id) ||
+      alerts.has(m.resume) ||
+      m.actedAt != null ||
+      m.result != null ||
+      typeof m.text !== 'string' ||
+      !m.text.trim() ||
+      ![m.id, m.replyTo, m.resume, m.from, m.to].every(identifier) ||
+      typeof m.resumeVersion !== 'string' ||
+      !/^[a-f0-9]{64}$/i.test(m.resumeVersion)
+    )
+      continue
+    pair ??= messagePairs(p)
+    const links = pair(m)
+    if (links?.reply !== m || links.request?.id !== m.resume) continue
+    const name = workers.get(m.from)?.name
+    if (typeof name !== 'string' || !name.trim()) continue
+    const sender = names.get(name) > 1 ? name + ' (' + m.from + ')' : name
+    replies.set(m.resume, {
+      id: m.id,
+      detail:
+        m.createdByUser || links.question?.actedByUser
+          ? 'You replied on behalf of ' + sender
+          : 'Reply from ' + sender,
+    })
+  }
+  return context
+}
+
 /**
  * @param {Project} p
  * @param {Task} task
@@ -32,9 +93,10 @@ function usage(hold) {
  * @param {Message | undefined} question
  * @param {Wait | undefined} hold
  * @param {RunningCheck | undefined} check
+ * @param {ReturnType<typeof queueContext>} queue
  * @returns {Reason | undefined}
  */
-function waiting(p, task, tasks, question, hold, check) {
+function waiting(p, task, tasks, question, hold, check, queue) {
   const { id, worker } = task
   const shared = delegatedWait(p, task)
   if (shared)
@@ -80,7 +142,7 @@ function waiting(p, task, tasks, question, hold, check) {
       secondary: { label: 'Open prerequisite', panel: { kind: 'task', id: pending[0].id } },
     }
 
-  const owner = p.workers.find((w) => w.id === worker)
+  const owner = queue.workers.get(worker)
   const run = owner?.run
   if (run?.checking && run.task === id) {
     if (task.requireCheck)
@@ -110,7 +172,7 @@ function waiting(p, task, tasks, question, hold, check) {
       },
     }
   if (question) {
-    const recipient = pausedRecipient(p, question)
+    const recipient = queue.paused(question)
     if (recipient)
       return {
         label: 'Recipient queue paused',
@@ -120,18 +182,25 @@ function waiting(p, task, tasks, question, hold, check) {
       }
     return {
       label: question.state === 'sent' ? 'Awaiting delivery' : 'Waiting for reply',
-      detail: (p.workers.find((w) => w.id === question.to)?.name || 'Teammate') + ' · ' + question.text,
+      detail: (queue.workers.get(question.to)?.name || 'Teammate') + ' · ' + question.text,
       routine: true,
       secondary: { label: 'Open question', panel: { kind: 'message', id: question.id } },
     }
   }
-  if (owner?.queuePaused)
+  if (owner?.queuePaused) {
+    const reply = queue.replies.get(id)
+    const detail = reply
+      ? reply.detail + (p.paused ? '.' : ' · Resume the agent queue from the receipt.')
+      : 'Open ' + owner.name + ' to resume.'
     return {
       label: 'Agent queue paused',
-      detail: 'Open ' + owner.name + ' to resume.' + (p.paused ? ' The project queue is also paused.' : ''),
+      detail: detail + (p.paused ? ' The project queue is also paused.' : ''),
       routine: true,
-      secondary: { label: 'Open thread', panel: { kind: 'thread', id: worker } },
+      secondary: reply
+        ? { label: 'Open reply', panel: { kind: 'message', id: reply.id } }
+        : { label: 'Open thread', panel: { kind: 'thread', id: worker } },
     }
+  }
 }
 
 /**
@@ -186,6 +255,7 @@ export function workSignals(projects, now, snapshot) {
       if (hold.task && hold.message) claimedMessages.add(hold.message)
     }
 
+    const queue = queueContext(project, claimedMessages, byMessage, alerts)
     /** @type {Map<string, Message>} */
     const questions = new Map()
     const reported = new Set()
@@ -263,6 +333,7 @@ export function workSignals(projects, now, snapshot) {
           questions.get(id),
           hold?.worker === worker ? hold : undefined,
           cwd ? checks.get(cwd) : undefined,
+          queue,
         )
         // The delivery row already explains the peer wait. Preserve any
         // independent checkout, prerequisite or deadline evidence.

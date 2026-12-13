@@ -1,15 +1,7 @@
+import { messagePairs } from '../server/message-pairs.mjs'
 import { deliveryHolds, deliveryLabel, type DeliveryHold } from './messageDelivery'
-import { pausedRecipientIndex } from './attention/pausedRecipient.mjs'
+import { pausedRecipientIndex } from '../server/paused-recipient.mjs'
 import type { Message, Project, Task, Worker } from './types'
-
-function index<T>(rows: T[], key: (row: T) => string | undefined) {
-  const byId = new Map<string, T | undefined>()
-  for (const row of rows) {
-    const id = key(row)
-    if (typeof id === 'string' && id.trim()) byId.set(id, byId.has(id) ? undefined : row)
-  }
-  return byId
-}
 
 export type MessageLinks = {
   origin?: Task
@@ -21,48 +13,16 @@ export type MessageLinks = {
   replyHold?: DeliveryHold
 }
 
-// The question is acted on when the answer is authored. The answer has
-// its own delivery, receipt and action. Never infer a pair by text, names
-// or time, or use a recipient's unrelated active task as the request.
 export function messageLinks(p: Project) {
+  const pair = messagePairs(p)
   const hold = deliveryHolds(p)
   const paused = pausedRecipientIndex(p)
-  const messages = index(p.messages, (m) => m.id)
-  const replies = index(p.messages, (m) => m.replyTo)
-  const tasks = index(p.tasks, (t) => t.id)
-  const workers = index(p.workers, (w) => w.id)
   return (m: Message): MessageLinks | undefined => {
-    if (messages.get(m.id) !== m) return
-    const origin = m.task ? tasks.get(m.task) : undefined
-    const question = m.replyTo ? messages.get(m.replyTo) : m
-    const reply = question && replies.get(question.id)
-    if (
-      !question?.from ||
-      question.replyTo ||
-      question.kind !== 'question' ||
-      question.state !== 'acted' ||
-      question.dismissed ||
-      !reply ||
-      messages.get(reply.id) !== reply ||
-      !['message', 'handoff'].includes(reply.kind) ||
-      !workers.get(question.from) ||
-      !workers.get(question.to) ||
-      question.from === question.to ||
-      reply.from !== question.to ||
-      reply.to !== question.from ||
-      (question.result !== undefined && question.result !== reply.text) ||
-      ('resume' in reply && reply.resume !== undefined && reply.resume !== question.task)
-    )
-      return { origin, hold: hold(m), paused: paused(m) }
-    return {
-      origin,
-      question,
-      reply,
-      hold: hold(m),
-      replyHold: hold(reply),
-      paused: paused(reply),
-      request: question.task ? tasks.get(question.task) : undefined,
-    }
+    const links = pair(m)
+    if (!links) return
+    const { origin, question, reply, request } = links
+    if (!reply) return { origin, hold: hold(m), paused: paused(m) }
+    return { origin, question, reply, request, hold: hold(m), replyHold: hold(reply), paused: paused(reply) }
   }
 }
 
