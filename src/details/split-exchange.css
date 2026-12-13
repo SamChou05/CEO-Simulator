@@ -1,0 +1,194 @@
+.split-exchange-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  flex: none;
+  border-radius: 8px;
+  color: var(--active);
+  min-height: 32px;
+  padding: 5px 9px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.split-exchange-toggle:hover,
+.split-exchange-toggle[aria-expanded='true'] {
+  background: var(--tint);
+}
+.split-top .split-messages:has(.split-dock) {
+  max-width: 76%;
+}
+.split-exchange .pair-heading button {
+  flex: none;
+}
+.split-dock,
+.split-dock [role='radiogroup'] {
+  display: flex;
+  align-items: center;
+}
+.split-dock {
+  flex: none;
+  gap: 2px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 2px;
+}
+.split-dock :is(label, button) {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 26px;
+  position: relative;
+  color: var(--secondary);
+  border-radius: 5px;
+  cursor: pointer;
+}
+.split-dock input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+.split-dock :is(label, button):hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.split-dock label:has(:checked) {
+  color: var(--active);
+  background: var(--tint);
+}
+.split-dock label:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+}
+.split-dock [role='radiogroup'] {
+  padding-right: 2px;
+  border-right: 1px solid var(--line);
+}
+.split-columns[data-exchange='center'] {
+  grid-template-columns: minmax(368px, 1fr) auto minmax(368px, 1fr);
+  --exchange-column: 2;
+}
+.split-columns[data-exchange='left'] {
+  grid-template-columns: auto repeat(2, minmax(368px, 1fr));
+}
+.split-columns[data-exchange='right'] {
+  grid-template-columns: repeat(2, minmax(368px, 1fr)) auto;
+  --exchange-column: 3;
+}
+/* Size the same grid cell as Exchange, leaving its scroll area interactive. */
+.split-exchange-dividers,
+.split-exchange {
+  grid-column: var(--exchange-column, 1);
+  grid-row: 1;
+}
+.split-exchange-dividers {
+  position: relative;
+  pointer-events: none;
+}
+.split-exchange-dividers .split-chat-divider {
+  pointer-events: auto;
+  left: 0;
+}
+.split-columns:not([data-exchange='right']) .split-exchange-dividers .split-chat-divider:last-child {
+  left: 100%;
+}
+@media (any-pointer: coarse) {
+  .split-exchange-dividers .split-chat-divider::after {
+    content: '';
+    position: absolute;
+    width: 28px;
+    height: 72px;
+  }
+}
+.split-columns:is([data-exchange='center'], [data-exchange='left']) .split-exchange {
+  border-left: 0;
+  border-right: 1px solid var(--line);
+}
+.split-columns[data-exchange='only'] {
+  grid-template-columns: minmax(0, 1fr);
+}
+.split-columns[data-exchange='only'] .split-exchange {
+  padding-inline: max(0px, (100% - 650px) / 2);
+  border: 0;
+}
+.split-exchange {
+  --mi-head-height: 44px;
+}
+.split-exchange .pair-history > p {
+  padding: 20px 10px;
+  color: var(--secondary);
+}
+.split-exchange-rules {
+  flex: none;
+  border-top: 1px solid var(--line);
+  padding: 6px 8px;
+}
+.split-exchange-rules button {
+  width: 100%;
+  padding: 6px;
+  color: var(--text);
+  font-size: 12px;
+}
+.split-exchange-rules svg {
+  flex: none;
+}
+.split-exchange-rules bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.split-exchange-rules button span {
+  flex: none;
+  margin-left: auto;
+  color: var(--active);
+  font-weight: 580;
+}
+@media (max-width: 365px) {
+  .split-top:has(.split-exchange-toggle) {
+    gap: 4px;
+    padding-inline: 9px;
+  }
+  .split-top:has(.split-exchange-toggle) h2 svg {
+    display: none;
+  }
+}
+@media (max-height: 490px) {
+  .split-exchange {
+    --mi-head-height: 36px;
+  }
+  .split-exchange .pair-heading {
+    padding-block: 2px;
+  }
+  .split-exchange-rules {
+    padding-block: 2px;
+    max-height: 38px;
+    overflow: auto;
+  }
+}
+.split-repeat {
+  font-size: 11.5px;
+  color: var(--secondary);
+  display: flex;
+  align-items: center;
+  padding: 7px 10px;
+  gap: 6px;
+  cursor: pointer;
+}
+.split-repeat input {
+  margin: 0;
+}
+@media (max-height: 490px) {
+  .split-exchange-rules {
+    max-height: 66px;
+  }
+  @container map-inspector (width >= 540px) {
+    .split-exchange-rules {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+}

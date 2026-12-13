@@ -1,3 +1,14 @@
+.message-star-filter {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+@container workspace (max-width:380px) {
+  .message-star-filter span {
+    display: none;
+  }
+}
 .record .grow > .message-match,
 .quick-text .message-meta,
 .quick-text .message-match {
