@@ -7,6 +7,7 @@ import { missionWork, type MissionScope } from './missions/scope'
 import { activityRows, taskResults, messageRows, matchQuery, type TaskRow } from './work/projection'
 import { otherTaskReview, taskContext, type TaskContext } from './work/tasks'
 import { projectFilter } from './work/ProjectFilter'
+import { ActivityResults } from './work/ActivityResults'
 import { agentFilter } from './AgentFilter'
 import { SavedViews } from './SavedViews'
 import { downstreamLabel, downstreamSummary, rankedDecisions } from './attention/decisions.mjs'
@@ -828,9 +829,10 @@ export function Work({
       return messageRows(set, projection).map((row) => (
         <MessageItem key={JSON.stringify([row.p.id, row.m.id])} {...row} go={go} />
       ))
-    return activityRows(set, projection, history).map(({ p, e }) => (
-      <EventRow key={JSON.stringify([p.id, e.id])} p={p} e={e} go={go} full />
-    ))
+    const rows = activityRows(set, projection, history)
+    return rows.length
+      ? [<ActivityResults key="activity" scope={JSON.stringify(filters)} rows={rows} go={go} />]
+      : []
   }
   function empty() {
     if (roster?.control && rosterStatus)

@@ -5,7 +5,7 @@ import { makeProject } from '../server/store.mjs'
 import { prepareLookup, recordLookup } from '../server/project-lookup.mjs'
 import { workspaceBundle } from './helpers/workspace-bundle.mjs'
 
-test('Activity can open an older returned passage in another project without requesting history twice', async (t) => {
+async function openActivity(t, seed) {
   let browser
   try {
     browser = await chromium.launch()
@@ -23,25 +23,8 @@ test('Activity can open an older returned passage in another project without req
 
   const projects = ['Garden', 'Bakery'].map((name) => makeProject(name, '/fixture/' + name, 'main'))
   const history = {}
-  const at = Date.now() - 1000
-  for (const p of projects) {
-    const worker = { id: 'ada', name: 'Ada', role: 'Engineer', chat: [], skin: 1 }
-    p.workers.push(worker)
-    // Same local IDs, title and time. Only Bakery's returned passage belongs here.
-    const text =
-      'Before excerpt. ' + 'a'.repeat(120) + p.name + ' recipe ' + 'b'.repeat(380) + 'After excerpt.'
-    const decision = { id: 'rule', at, text, decision: true, revision: 2 }
-    p.notes.push(decision)
-    const response = prepareLookup(p, { query: 'recipe' })
-    const sink = {
-      observe(_, row) {
-        history[p.id] = [{ ...row, id: 'same', at }]
-      },
-    }
-    recordLookup(sink, p, worker, response)
-    p.events = [{ id: 'latest', kind: 'task', text: 'More recent activity', at: at + 1 }]
-    p.notes = [{ ...decision, revision: 3, text: 'New ' + p.name + ' instruction', history: [decision] }]
-  }
+  for (const p of projects) p.workers.push({ id: 'ada', name: 'Ada', role: 'Engineer', chat: [], skin: 1 })
+  seed(projects, history)
   const snapshot = { projects, online: false }
   await page.route('**/*', async (route) => {
     const path = new URL(route.request().url()).pathname
@@ -72,6 +55,32 @@ test('Activity can open an older returned passage in another project without req
   await page.addScriptTag({ content: output('.js') })
   const button = (name) => page.getByRole('button', { name, exact: true })
   await button('Expand activity').press('Enter')
+  return { page, button, projects, history, snapshot, requests, errors }
+}
+
+test('Activity can open an older returned passage in another project without requesting history twice', async (t) => {
+  const ui = await openActivity(t, (projects, history) => {
+    const at = Date.now() - 1000
+    for (const p of projects) {
+      const worker = p.workers[0]
+      // Same local IDs, title and time. Only Bakery's returned passage belongs here.
+      const text =
+        'Before excerpt. ' + 'a'.repeat(120) + p.name + ' recipe ' + 'b'.repeat(380) + 'After excerpt.'
+      const decision = { id: 'rule', at, text, decision: true, revision: 2 }
+      p.notes.push(decision)
+      const response = prepareLookup(p, { query: 'recipe' })
+      const sink = {
+        observe(_, row) {
+          history[p.id] = [{ ...row, id: 'same', at }]
+        },
+      }
+      recordLookup(sink, p, worker, response)
+      p.events = [{ id: 'latest', kind: 'task', text: 'More recent activity', at: at + 1 }]
+      p.notes = [{ ...decision, revision: 3, text: 'New ' + p.name + ' instruction', history: [decision] }]
+    }
+  })
+  if (!ui) return
+  const { page, button, projects, requests, errors, snapshot, history } = ui
   await page.setViewportSize({ width: 320, height: 568 })
   await button('Brief lookups').press('Enter')
   const rows = page.locator('.records .event-row')
@@ -94,6 +103,84 @@ test('Activity can open an older returned passage in another project without req
   await page.evaluate((s) => window.publish(s), snapshot)
   await receipt.getByText('This lookup receipt is unavailable.').waitFor()
   assert.doesNotMatch(await receipt.innerText(), /Bakery recipe/)
+  assert.deepEqual(requests.sort(), projects.map((p) => p.id).sort())
+  assert.deepEqual(errors, [])
+})
+
+test('Activity pages filtered events and searches the entire lookup history', async (t) => {
+  const ui = await openActivity(t, (projects, history) => {
+    const at = Date.now()
+    for (const [index, p] of projects.entries()) {
+      const worker = p.workers[0]
+      p.events = [{ id: 'recent', kind: 'task', text: 'Check sourdough', at }]
+      const observe = (_, row) => {
+        history[p.id] = Array.from({ length: 100 }, (_, i) => ({
+          ...row,
+          id: 'event-' + (i + 1 - index),
+          at: at - 2 * i - index - 1,
+        }))
+      }
+      recordLookup({ observe }, p, worker, prepareLookup(p, { query: 'absent' }))
+    }
+    // Lookup 201 shares its event and agent IDs with Garden, but only Bakery has the passage.
+    const bakery = projects[1]
+    bakery.notes.push({
+      id: 'sourdough',
+      at: at - 500,
+      text: 'Feed the starter',
+      revision: 1,
+      decision: true,
+    })
+    const observe = (_, row) => history[bakery.id].push({ ...row, id: 'event-100', at: at - 201 })
+    recordLookup({ observe }, bakery, bakery.workers[0], prepareLookup(bakery, { query: 'starter' }))
+  })
+  if (!ui) return
+  const { page, button, projects, requests, errors } = ui
+  await button('Brief lookups').press('Enter')
+  const rows = page.locator('.records .event-row')
+  const next = button('Show 100 older events 100 of 201')
+  await next.waitFor()
+  await page.getByText('Showing 100 of 201 events. Search includes older events.').waitFor()
+  assert.equal(await rows.count(), 100)
+
+  const search = page.locator('.work input[type=search]')
+  await search.fill('sourdough')
+  await rows.filter({ hasText: 'Bakery' }).waitFor()
+  assert.equal(await rows.count(), 1)
+  await rows.press('Enter')
+  const receipt = page.getByRole('dialog', { name: 'Brief lookup' })
+  await receipt.getByText('Feed the starter').waitFor()
+  assert.match(await receipt.innerText(), /Bakery/)
+  await page.keyboard.press('Escape')
+  await receipt.waitFor({ state: 'hidden' })
+  assert.equal(await search.inputValue(), 'sourdough')
+
+  await button('Save view').click()
+  await page.getByLabel('View name').fill('Bread lookups')
+  await button('Save').click()
+  await search.clear()
+  await next.press('Enter')
+  assert.equal(await rows.count(), 200)
+  const focused = (index) => rows.nth(index).evaluate((el) => el === document.activeElement)
+  assert.ok(await focused(100))
+  await button('Show 1 older event 200 of 201').press('Enter')
+  assert.equal(await rows.count(), 201)
+  assert.ok(await focused(200))
+  assert.match(await rows.last().innerText(), /Bakery.*sourdough/s)
+  assert.equal(await page.getByRole('button', { name: /^Show .* older event/ }).count(), 0)
+
+  await page.keyboard.press('Enter')
+  await receipt.getByText('Feed the starter').waitFor()
+  await page.keyboard.press('Escape')
+  await receipt.waitFor({ state: 'hidden' })
+  assert.equal(await rows.count(), 201)
+  assert.ok(await focused(200))
+  await button('Clear filters').click()
+  assert.equal(await rows.count(), 100)
+  await button('Bread lookups').click()
+  assert.equal(await button('Brief lookups').getAttribute('aria-pressed'), 'true')
+  assert.equal(await search.inputValue(), 'sourdough')
+  assert.equal(await rows.count(), 1)
   assert.deepEqual(requests.sort(), projects.map((p) => p.id).sort())
   assert.deepEqual(errors, [])
 })
