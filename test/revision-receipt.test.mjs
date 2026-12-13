@@ -199,3 +199,41 @@ test('legacy closed reviews stay untouched and old pending results do not invent
   assert.equal(previous.revisionReceipt, undefined)
   assert.deepEqual(current.revisionReceipt, { at: current.revisionReceipt.at, expected: '' })
 })
+
+test('a second account can return a reassigned result on the same native turn without relinking the first review', async (t) => {
+  const { view } = await fixture(t)
+  const p = view()
+  const [task] = p.tasks
+  const [issue] = p.issues
+  const [first] = task.attempts
+  const prior = {
+    ...issue,
+    id: id(),
+    closed: 'Changes requested · Retry',
+    revisionReceipt: revisionReceipt(p, task, issue),
+  }
+  p.issues.push(prior)
+  const next = { ...first, id: id(), worker: 'second', accountId: 'work' }
+  p.workers.push({ id: next.worker, accountId: next.accountId, name: 'Dev' })
+  task.attempts.push(next)
+  task.worker = issue.worker = next.worker
+  const receipt = revisionReceipt(p, task, issue)
+  assert.equal(receipt.attempt, next.id)
+  assert.equal(receipt.turn, first.turn)
+  assert.equal(prior.revisionReceipt.attempt, first.id)
+
+  for (const mutate of [
+    (row) => (row.worker = 'second'),
+    (row) => (row.revisionReceipt.attempt = 'missing'),
+    (row) => (row.revisionReceipt.attempt = next.id),
+    (row) => (row.turn = 'different'),
+  ]) {
+    const changed = structuredClone(p)
+    mutate(changed.issues[1])
+    assert.equal(
+      revisionReceipt(changed, changed.tasks[0], changed.issues[0]).attempt,
+      undefined,
+      String(mutate),
+    )
+  }
+})

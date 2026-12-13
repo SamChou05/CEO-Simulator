@@ -124,6 +124,26 @@ test('Inbox command evidence belongs to the reviewed turn and opens only on dema
     assert.deepEqual(await calls(), [])
   })
 
+  await t.test('another account using this native turn keeps its own evidence and review', async () => {
+    const p = review('paired')
+    const peer = { ...p.workers[0], id: 'peer', accountId: 'work' }
+    p.workers.push(peer)
+    const other = { ...attempt, id: 'other-run', worker: peer.id, accountId: peer.accountId }
+    p.tasks.push({ ...p.tasks[0], id: 'other-task', worker: peer.id, attempts: [other] })
+    await show(p)
+    await open()
+    await respond({ ...scope, commands: [log(80, 0, 'npm test', 'Reviewed here')], more: false })
+    await rows.first().waitFor()
+    assert.ok(await accept.isEnabled())
+    assert.doesNotMatch(await verification.textContent(), /Reviewed here/)
+    await rows.first().press('Enter')
+    await verification.getByText('Reviewed here', { exact: true }).waitFor()
+    await show({ ...p, workers: [p.workers[0], { ...peer, accountId: 'default' }] })
+    await rows.first().waitFor({ state: 'detached' })
+    assert.equal(await view.count(), 0)
+    assert.doesNotMatch(await verification.textContent(), /Reviewed here/)
+  })
+
   await t.test(
     'keyboard inspection keeps output private, preserves line breaks and allows approval on mobile',
     async () => {

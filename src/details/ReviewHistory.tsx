@@ -1,5 +1,5 @@
 import { ChevronRight, MessageSquareReply } from 'lucide-react'
-import { completedAttempt, timestamp } from '../../server/attempt-evidence.mjs'
+import { completedAttempt, conflictsWithReview, timestamp } from '../../server/attempt-evidence.mjs'
 import { unique, uniqueById } from '../records'
 import { AttemptHistory } from '../TaskEvidence'
 import type { Issue, Project, Task } from '../types'
@@ -96,9 +96,7 @@ function revisionAttempt(p: Project, issue: Issue) {
         other !== issue &&
         other.task === issue.task &&
         other.kind === 'review' &&
-        (other.revisionReceipt?.attempt === run.id ||
-          other.revisionReceipt?.turn === run.turn ||
-          other.acceptance?.attempt === run.id),
+        conflictsWithReview(p, task, run, other),
     )
   )
     return

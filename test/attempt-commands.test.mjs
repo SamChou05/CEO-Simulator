@@ -188,3 +188,43 @@ test('a later reassignment does not change the original recorded worker or turn'
   assert.deepEqual(read(), { ...scope, commands: [original], more: false })
   assert.throws(() => read({ worker: 'peer' }))
 })
+
+test('reused native turn IDs across accounts keep command output on its original attempt after reload', (t) => {
+  const { store, p, task, attempt } = fixture(t)
+  const [, peer] = p.workers
+  peer.accountId = 'work'
+  const other = { ...attempt, id: 'other', worker: peer.id, accountId: peer.accountId }
+  const follow = { ...scope, worker: peer.id, attempt: other.id }
+  task.worker = peer.id
+  task.attempts.push(other)
+  const mine = event('initial')
+  const theirs = event(
+    'later',
+    { worker: peer.id, detail: command + '\nOther account' },
+    { attempt: other.id },
+  )
+  store.save(p, [mine, theirs])
+  const [restored] = store.load()
+  assert.deepEqual(attemptCommands(store, restored, scope).commands, [mine])
+  assert.deepEqual(attemptCommands(store, restored, follow).commands, [theirs])
+  assert.throws(() => attemptCommands(store, restored, { ...scope, worker: peer.id }), /ambiguous/)
+
+  // Delivery turns share their account's namespace too.
+  task.attempts.pop()
+  p.messages.push({ id: 'delivery', attempts: [other] })
+  assert.deepEqual(attemptCommands(store, p, scope).commands, [mine])
+  for (const mutate of [
+    (q, a) => (a.id = attempt.id),
+    (q, a) => (a.worker = 'unknown'),
+    (q, a) => (a.accountId = 'default'),
+    (q) => q.workers.push({ ...peer }),
+    (q) => (q.workers[0].accountId = 'changed'),
+    (q) => (q.workers[1].accountId = 'changed'),
+    (q, a) => (a.accountId = q.workers[1].accountId = 'bad:account'),
+    (q, a) => (a.accountId = q.workers[1].accountId = 'default'),
+  ]) {
+    const q = structuredClone(p)
+    mutate(q, q.messages[0].attempts[0])
+    assert.throws(() => attemptCommands(store, q, scope), /ambiguous/, String(mutate))
+  }
+})
