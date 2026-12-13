@@ -1,17 +1,40 @@
 import { decisionText, matchesPeerTitle } from '../../server/question-title.mjs'
-import { identifier } from '../../server/attempt-evidence.mjs'
+import { identifier, timestamp } from '../../server/attempt-evidence.mjs'
 import { messageLinks } from '../messageExchange'
 import { deliveryLabel } from '../messageDelivery'
-import type { Issue, Project, Worker } from '../types'
-import { textAt } from './decisionHistory'
+import type { Issue, Note, Project, Worker } from '../types'
+import { textAt, validRevision } from './decisionHistory'
 
 function index<T>(rows: T[], key: (row: T) => string | undefined) {
   const byId = new Map<string, T | undefined>()
-  for (const row of rows ?? []) {
+  if (!Array.isArray(rows)) return byId
+  for (const row of rows) {
     const id = row && key(row)
     if (id) byId.set(id, byId.has(id) ? undefined : row)
   }
   return byId
+}
+
+// A withdrawn decision retains its last text. Every earlier revision must
+// still be present, in order, including the original answer at v1.
+function intactHistory(note: Note, version: number) {
+  const history = note.history === undefined ? [] : note.history
+  if (
+    !validRevision(version) ||
+    !timestamp(note.at) ||
+    (note.updatedAt !== undefined && !timestamp(note.updatedAt)) ||
+    (note.withdrawn !== undefined && typeof note.withdrawn !== 'boolean') ||
+    typeof note.text !== 'string' ||
+    !note.text.trim() ||
+    !Array.isArray(history) ||
+    history.length !== version - 1
+  )
+    return false
+  for (const [index, row] of history.entries()) {
+    if (row?.revision !== index + 1 || typeof row.text !== 'string' || !row.text.trim() || !timestamp(row.at))
+      return false
+  }
+  return !note.withdrawn || history.at(-1)?.text === note.text
 }
 
 // Both directions use the same evidence. Only build the message and chat
@@ -29,8 +52,17 @@ export function answerSources(p: Project) {
     const escalations = index(p.issues, (i) =>
       'peerQuestion' in i && i.peerQuestion === true ? i.message : undefined,
     )
-    const notes = index(p.notes, (n) => n.id)
-    const byIssue = index(p.notes, (n) => n.issue)
+    const records = Array.isArray(p.notes) ? p.notes : []
+    const notes = index(records, (n) => n.id)
+    const byIssue = index(records, (n) => n.issue)
+    // Group decisions also claim their source issues, even though an
+    // escalated peer answer can only produce an individual decision.
+    for (const n of records) {
+      if (!Array.isArray(n?.sources)) continue
+      for (const s of n.sources) if (s?.issue) byIssue.set(s.issue, undefined)
+    }
+    const byReply = index(p.issues, (i) => i.peerReply?.id)
+    const byDecision = index(p.issues, (i) => i.peerReply?.decision ?? undefined)
     const chats = new Map<Worker, Map<string, Worker['chat'][number] | undefined>>()
     const link = messageLinks(p, new Set())
 
@@ -44,7 +76,7 @@ export function answerSources(p: Project) {
         notes.get(note.id) !== note ||
         note.decision !== true ||
         note.worker !== asker.id ||
-        note.sources ||
+        note.sources !== undefined ||
         !identifier(note.source)
       )
         return
@@ -54,7 +86,7 @@ export function answerSources(p: Project) {
         chats.set(asker, chat)
       }
       const source = chat.get(note.source!)
-      const version = note.revision ?? 1
+      const version = note.revision === undefined ? 1 : note.revision
       // recordAnswer saves the escalation title (sometimes shortened) and answer
       // together. An edit or withdrawal moves this original text into history.
       const original = textAt(note, 1)
@@ -63,7 +95,7 @@ export function answerSources(p: Project) {
         source.text !== i.closed ||
         // Pre-upgrade decisions may have kept the original split character.
         (original !== decisionText(i.title, i.closed) && original !== i.title + ' ' + i.closed) ||
-        (note.history?.length ?? 0) !== version - 1
+        !intactHistory(note, version)
       )
         return
       return { id: note.id, version, withdrawn: note.withdrawn }
@@ -76,7 +108,8 @@ export function answerSources(p: Project) {
         !identifier(i.id) ||
         issues.get(i.id) !== i ||
         i.kind !== 'question' ||
-        !i.closed ||
+        typeof i.closed !== 'string' ||
+        !i.closed.trim() ||
         !i.message ||
         escalations.get(i.message) !== i
       )
@@ -134,7 +167,37 @@ export function answerSources(p: Project) {
       const user =
         proof?.q.state === 'acted' && proof.q.actedByUser === true && (!reply || reply.createdByUser === true)
       const note = user && proof ? decision(i, proof.asker) : undefined
-      return { proof, user, note }
+      if (!Object.hasOwn(i, 'peerReply')) return { proof, user, note, outcome: undefined }
+
+      // Absence of a note is not evidence of reply-only intent. Both new
+      // outcomes require an exact, unique record of the developer's reply.
+      const receipt = i.peerReply
+      const unconfirmed = { proof, user, note: undefined, outcome: 'unconfirmed' as const }
+      if (
+        !user ||
+        !reply ||
+        !receipt ||
+        typeof receipt !== 'object' ||
+        Array.isArray(receipt) ||
+        Object.keys(receipt).length !== 2 ||
+        receipt.id !== reply.id ||
+        byReply.get(reply.id) !== i ||
+        !identifier(p.id) ||
+        p.demo ||
+        p.storageHold ||
+        p.activityStale ||
+        !Array.isArray(p.notes) ||
+        proof.q.failed ||
+        proof.q.withdrawnAt != null ||
+        proof.q.resume ||
+        reply.defer
+      )
+        return unconfirmed
+      if (receipt.decision === null && !byIssue.has(i.id))
+        return { proof, user, note: undefined, outcome: 'reply' as const }
+      if (note && note.id === receipt.decision && byDecision.get(note.id) === i)
+        return { proof, user, note, outcome: 'shared' as const }
+      return unconfirmed
     }
   }
 }

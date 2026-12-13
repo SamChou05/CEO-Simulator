@@ -237,3 +237,107 @@ test('current work identifies the new owner separately from both archived peers'
   assert.deepEqual(await page.evaluate(() => window.events), [{ kind: 'task', id: 'work' }])
   assert.deepEqual(errors, [])
 })
+
+test('issue and message receipts distinguish a verified reply only from the shared decision', async (t) => {
+  const ui = await detailsPage(t)
+  if (!ui) return
+  const { page, errors } = ui
+  await page.setViewportSize({ width: 320, height: 640 })
+  const { p, issue, question, reply, note } = fixture()
+  const show = async (panel = { kind: 'issue', id: issue.id }) => {
+    await page.evaluate(([p, panel]) => window.show([p, panel, { projects: [p] }]), [p, panel])
+    return page.locator('.modal').innerText()
+  }
+  const view = page.getByRole('button', { name: 'View decision', exact: true })
+  p.notes = []
+  issue.peerReply = { id: reply.id, decision: null }
+  for (const panel of [undefined, { kind: 'message', id: question.id }, { kind: 'message', id: reply.id }]) {
+    assert.match(await show(panel), /Reply only · No decision was added to the project brief/)
+    assert.equal(await view.count(), 0)
+  }
+  // A decision with identical text for a different issue is unrelated.
+  p.notes = [{ ...note, id: 'other', issue: 'elsewhere' }]
+  assert.match(await show(), /Reply only/)
+  p.notes = [note]
+  assert.match(await show(), /Project decision status unconfirmed/)
+  issue.peerReply.decision = note.id
+  for (const panel of [undefined, { kind: 'message', id: question.id }, { kind: 'message', id: reply.id }]) {
+    assert.match(await show(panel), /Shared as a project decision · v1/)
+    await view.press('Enter')
+    assert.deepEqual(await page.evaluate(() => window.events.splice(0)), [{ kind: 'brief', id: note.id }])
+  }
+  updateNote(p, { type: 'note', id: note.id, expectedRevision: 1, text: 'Revised rule' })
+  const revised = await show()
+  assert.match(revised, /Shared as a project decision · v1 · Revised · v2/)
+  assert.ok(revised.includes(issue.closed) && !revised.includes(note.text))
+  updateNote(p, { type: 'deleteNote', id: note.id, expectedRevision: 2 })
+  assert.match(await show(), /Shared as a project decision · v1 · Withdrawn · v3/)
+  assert.ok(await page.locator('.rd-body').evaluate((el) => el.scrollWidth <= el.clientWidth))
+  // A disappearing source must invalidate a focused decision link.
+  await view.focus()
+  await page.keyboard.down('Space')
+  p.notes = []
+  assert.match(await show(), /Project decision status unconfirmed/)
+  await page.keyboard.up('Space')
+  assert.deepEqual(await page.evaluate(() => window.events), [])
+  assert.deepEqual(errors, [])
+})
+
+test('ambiguous exchange, invalid history and stale snapshots cannot establish an answer mode', async (t) => {
+  const ui = await detailsPage(t)
+  if (!ui) return
+  const { page, errors } = ui
+  async function uncertain(p) {
+    await page.evaluate((p) => window.show([p, { kind: 'issue', id: 'issue' }]), p)
+    const text = await page.locator('.modal').innerText()
+    assert.match(text, /Project decision status unconfirmed/)
+    assert.doesNotMatch(text, /Reply only|Shared as a project decision|View decision/)
+  }
+  for (const shared of [true, false]) {
+    for (const change of [
+      ({ p }) => (p.activityStale = true),
+      ({ p }) => (p.storageHold = { id: 'pending', since: 1 }),
+      ({ p }) => (p.notes = undefined),
+      ({ p, issue }) => p.issues.push({ ...issue, id: 'other', message: 'elsewhere' }),
+      ({ p, issue }) => p.notes.push({ id: 'group', decision: true, sources: [{ issue: issue.id }] }),
+      ({ p, reply }) => p.messages.push({ ...reply, id: 'duplicate' }),
+      ({ p, question }) => (p.messages = [question]),
+      ({ p }) => p.workers.push({ ...p.workers[1] }),
+      ({ question }) => delete question.actedByUser,
+      ({ reply }) => delete reply.createdByUser,
+      ({ reply }) => (reply.resume = 'different'),
+      ({ issue }) => (issue.peerReply = null),
+      ({ issue }) => delete issue.peerReply.decision,
+      ({ issue }) => (issue.peerReply.id = 'other'),
+      ({ issue }) => (issue.peerReply.decision = 'different'),
+      ({ issue }) => (issue.peerReply.extra = 'invalid'),
+    ]) {
+      const f = fixture()
+      if (!shared) f.p.notes = []
+      f.issue.peerReply = { id: f.reply.id, decision: shared ? f.note.id : null }
+      change(f)
+      await uncertain(f.p)
+    }
+  }
+  for (const change of [
+    ({ p }) => (p.workers[0].chat[0].text = 'different'),
+    ({ note }) => (note.text = null),
+    ({ note }) => (note.withdrawn = 'false'),
+    ({ note }) => (note.history[0].text = 'different'),
+    ({ note }) => (note.history[1].revision = 7),
+    ({ note }) => (note.history[1].text = null),
+    ({ note }) => (note.history[1].at = 'invalid'),
+    ({ note }) => note.history.reverse(),
+    ({ note }) => note.history.pop(),
+  ]) {
+    const f = fixture()
+    const { p, note, issue, reply } = f
+    issue.peerReply = { id: reply.id, decision: note.id }
+    updateNote(p, { type: 'note', id: note.id, expectedRevision: 1, text: 'v2' })
+    updateNote(p, { type: 'deleteNote', id: note.id, expectedRevision: 2 })
+    change(f)
+    await uncertain(p)
+  }
+  assert.deepEqual(await page.evaluate(() => window.events), [])
+  assert.deepEqual(errors, [])
+})

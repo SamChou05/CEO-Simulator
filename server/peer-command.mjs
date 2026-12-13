@@ -2,6 +2,7 @@ import { saveDraft } from './runtime-writes.mjs'
 import { createHash } from 'node:crypto'
 import { toolResult } from './codex.mjs'
 import { claimPeerSteer, prunePeerGuards } from './peer-guard.mjs'
+import { restorePeerTask } from './peer-question.mjs'
 import { schedule } from './scheduling.mjs'
 import { id } from './store.mjs'
 import { requestDigest } from './request-digest.mjs'
@@ -135,6 +136,12 @@ export function recordPeer(c, p, ticket, { send, source, result, byUser, notice 
   // A developer answering an escalation isn't reporting on the
   // specialist's current assignment.
   if (blocker && ticket?.ack) delete send.task
+  // This path records a reply without adding guidance. Bind the choice to
+  // the exact reply, alongside its closure in the same SQLite transaction.
+  const closure = blocker && {
+    closed: result,
+    ...(byUser && ticket?.ack && { peerReply: { id: send.id, decision: null } }),
+  }
   if (ticket) {
     const receipt = ticket.messageRequest
       ? { messageRequest: ticket.messageRequest, result: send?.id ?? source.id }
@@ -145,11 +152,12 @@ export function recordPeer(c, p, ticket, { send, source, result, byUser, notice 
       ...p,
       messages,
       tasks: p.tasks.map((t) => ({ ...t })),
-      issues: blocker ? p.issues.map((i) => (i === blocker ? { ...i, closed: result } : i)) : p.issues,
+      issues: blocker ? p.issues.map((i) => (i === blocker ? { ...i, ...closure } : i)) : p.issues,
       calls: { ...p.calls, [ticket.op]: receipt },
       events: [event, ...p.events].slice(0, 200),
       peerGuards: p.peerGuards?.map((g) => ({ ...g })),
     }
+    if (blocker) restorePeerTask(draft, blocker, source)
     prunePeerGuards(draft)
     schedule(draft)
     saveDraft(c, p, draft, [event])
@@ -160,7 +168,10 @@ export function recordPeer(c, p, ticket, { send, source, result, byUser, notice 
   }
   // Preserve the live instances referenced by in-flight turns and issues.
   if (source) Object.assign(source, acted)
-  if (blocker) blocker.closed = result
+  if (blocker) {
+    Object.assign(blocker, closure)
+    restorePeerTask(p, blocker, source)
+  }
   if (send) p.messages.unshift(send)
   // A notification (including an overlap warning or automatic answer) is
   // already observed. Never let it flush a storage hold and start a steer.

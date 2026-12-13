@@ -1,4 +1,5 @@
 import { usePeerAnswerCheck } from './usePeerAnswerCheck'
+import { MessageAnswerOutcome } from './PeerAnswerReceipt'
 import { receiptQuestion } from '../work/peerQuestion'
 import { deliveryConnections, standaloneDelivery } from '../messageWait'
 import { Activity, useLayoutEffect, useRef, useState } from 'react'
@@ -522,6 +523,8 @@ export function MessageDetail({ m }: { m: Message }) {
         {m.actedByUser && (
           <span className="rd-muted">You recorded this {question ? 'answer' : 'action'}.</span>
         )}
+        {question && m.state === 'acted' && <MessageAnswerOutcome question={m} />}
+        {original && <MessageAnswerOutcome question={original} />}
         {question && links.reply && (
           <Context.Provider value={display}>
             <ReplyReceipt

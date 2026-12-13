@@ -44,12 +44,8 @@ export function SharedDecisionPreview({
           {text ? (
             <p className="rd-copy">{decisionText(issue.title, text)}</p>
           ) : (
-            <p className="rd-muted">Enter an answer to see the text that will go in the project brief.</p>
+            <p className="rd-muted">Enter an answer to preview what Send answer adds to the project brief.</p>
           )}
-          <p className="rd-muted">
-            To reply without saving a decision, {text && 'copy your draft first, then '}choose Review message
-            and Answer question.
-          </p>
         </div>
       </details>
     </div>

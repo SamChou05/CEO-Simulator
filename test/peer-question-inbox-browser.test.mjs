@@ -222,6 +222,66 @@ test('Inbox previews the exact shared decision for two questions with the same s
   assert.deepEqual(errors, [])
 })
 
+test('Reply only uses the exact Inbox draft and requires a current versioned Codex exchange', async (t) => {
+  const ui = await detailsPage(t)
+  if (!ui) return
+  const { page, errors } = ui
+  await page.setViewportSize({ width: 320, height: 568 })
+  const state = snapshot()
+  const [p] = state.projects
+  const [issue] = p.issues
+  issue.answerVersion = 'a'.repeat(64)
+  p.tasks[0].assignmentVersion = '1'.repeat(64)
+  const show = (data = state) =>
+    page.evaluate((s) => window.show([s.projects[0], { kind: 'issue', id: 'decision' }, s]), data)
+  const button = (name) => page.getByRole('button', { name, exact: true })
+  const reply = button('Reply only')
+  const save = button('Send answer')
+  const draft = page.getByRole('textbox', { name: /Your decision/ })
+  for (const change of [
+    (q) => delete q.issues[0].answerVersion,
+    (q) => delete q.tasks[0].assignmentVersion,
+    (q) => (q.workers[0].provider = 'claude'),
+    (q) => (q.workers[1].provider = 'claude'),
+    (_, s) => (s.accounts[1].provider = 'claude'),
+    (_, s) => s.accounts.pop(),
+    (q) => (q.workers[1].threadAccountMismatch = true),
+    (q) => (q.workers[1].run = { delivery: issue.message }),
+    (q) => (q.activityStale = true),
+  ]) {
+    const changed = structuredClone(state)
+    change(changed.projects[0], changed)
+    await show(changed)
+    assert.equal(await reply.count(), 0)
+    assert.equal(await save.count(), 1)
+  }
+  await show()
+  assert.equal(await reply.getAttribute('type'), 'button')
+  assert.ok(await reply.isDisabled())
+  assert.match(await page.locator('.rd-body').innerText(), /visible reply in the thread.*saves the decision/s)
+  await draft.fill('Discard this outdated answer')
+  await reply.focus()
+  await page.keyboard.down('Space')
+  issue.answerVersion = 'b'.repeat(64)
+  await show()
+  await page.keyboard.up('Space')
+  assert.equal(await draft.inputValue(), '')
+  await draft.fill('  Use /me.  ')
+  await save.focus()
+  await page.keyboard.press('Tab')
+  assert.ok(await reply.evaluate((el) => document.activeElement === el))
+  assert.ok(await page.locator('.rd-body').evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+  assert.deepEqual(await page.evaluate(() => window.events), [])
+  await page.keyboard.press('Enter')
+  assert.deepEqual(await page.evaluate(() => window.events), [
+    {
+      type: 'ack',
+      data: { id: issue.message, result: 'Use /me.', expectedAnswerVersion: issue.answerVersion },
+    },
+  ])
+  assert.deepEqual(errors, [])
+})
+
 test('a drafted escalated answer is bound to the reviewed issue and requesting assignment', async (t) => {
   const ui = await detailsPage(t)
   if (!ui) return
@@ -465,9 +525,13 @@ function recordReply(p, issue, q, text) {
   })
 }
 
-for (const inbox of [true, false]) {
+for (const action of ['Send answer', 'Reply only', 'Submit answer']) {
+  const inbox = action !== 'Submit answer'
+  const post = action === 'Send answer' ? 'resolve' : 'ack'
   test(
-    (inbox ? 'Inbox' : 'Receipt') + ' checks a lost peer answer without resending or replacing newer edits',
+    (inbox ? 'Inbox ' : 'Receipt ') +
+      action +
+      ' checks a lost peer answer without resending or replacing newer edits',
     async (t) => {
       const state = snapshot()
       const [p] = state.projects
@@ -487,7 +551,7 @@ for (const inbox of [true, false]) {
         requests.push(command.type)
         commands.push(command)
         if (commands.length === 2) {
-          const text = inbox ? command.answer : command.result
+          const text = post === 'resolve' ? command.answer : command.result
           recordReply(p, issue, q, text)
         }
         return route.abort()
@@ -509,13 +573,15 @@ for (const inbox of [true, false]) {
         await button('Answer question').click()
       }
       const draft = modal.getByRole('textbox', { name: inbox ? /Your decision/ : /Reply to/ })
-      const submit = button(inbox ? 'Send answer' : 'Submit answer')
+      const submit = button(action)
       const check = button('Check saved answer')
-      const post = inbox ? 'resolve' : 'ack'
       async function lose() {
-        await submit.click()
+        await submit.press('Enter')
         await check.waitFor()
         assert.equal(await submit.count(), 0)
+        assert.equal(await button('Send answer').count(), 0)
+        assert.equal(await button('Reply only').count(), 0)
+        await draft.evaluate((el) => el.form.requestSubmit())
       }
       await draft.fill(answer)
       await lose()
@@ -534,9 +600,9 @@ for (const inbox of [true, false]) {
       assert.equal(await draft.inputValue(), answer)
       await lose()
       for (const command of commands) {
-        assert.equal(command.id, inbox ? issue.id : q.id)
+        assert.equal(command.id, post === 'resolve' ? issue.id : q.id)
         assert.equal(command.expectedAnswerVersion, 'a'.repeat(64))
-        assert.equal(inbox ? command.answer : command.result, answer)
+        assert.equal(post === 'resolve' ? command.answer : command.result, answer)
       }
       await draft.fill('Keep this newer draft')
       assert.deepEqual(requests, [post, 'GET', post])
@@ -549,6 +615,8 @@ for (const inbox of [true, false]) {
       await check.waitFor({ state: 'detached' })
       if (inbox) {
         await modal.getByText(answer, { exact: true }).waitFor()
+        if (action === 'Reply only')
+          await modal.getByText('No verified link to a project decision.').waitFor()
         await button('Review message').click()
       }
       await button('View reply').click()
@@ -559,11 +627,13 @@ for (const inbox of [true, false]) {
   )
 }
 
-for (const [source, inbox, lost] of [
-  ['Inbox after an open check', true, true],
-  ['Inbox during a successful send', true, false],
-  ['Receipt during a successful send', false, false],
+for (const [source, action, lost] of [
+  ['Inbox after an open check', 'Send answer', true],
+  ['Inbox during a successful send', 'Send answer', false],
+  ['Reply only', 'Reply only', false],
+  ['Receipt during a successful send', 'Submit answer', false],
 ]) {
+  const inbox = action !== 'Submit answer'
   test(
     source +
       ' keeps a newer edit as a read-only copy beside the delivered answer when the response arrives late',
@@ -604,8 +674,13 @@ for (const [source, inbox, lost] of [
       }
       const field = modal.getByRole('textbox')
       await field.fill(answer)
-      const submit = button(inbox ? 'Send answer' : 'Submit answer')
+      const submit = button(action)
       await Promise.all([page.waitForRequest('**/api/action'), submit.click()])
+      if (action === 'Reply only') {
+        assert.ok(await submit.isDisabled())
+        assert.ok(await button('Send answer').isDisabled())
+        await field.evaluate((el) => el.form.requestSubmit())
+      }
       if (lost) {
         await button('Check saved answer').click()
         await submit.waitFor()
