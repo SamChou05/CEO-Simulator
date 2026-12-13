@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   Activity,
   Archive,
@@ -39,6 +39,7 @@ import { loginChange } from '../work/loginChange.mjs'
 import { codexStatus } from '../codexStatus'
 import { Avatar } from '../Avatar'
 import { peerLabels } from '../peerLabels'
+import { unique, uniqueById } from '../records'
 import { delegatedWait } from '../attention/delegatedWait.mjs'
 import { gateAction, workGate } from '../attention/workGate.mjs'
 import { useIncomingLink } from './IncomingContext'
@@ -65,6 +66,8 @@ import { date, time, kinds } from './format'
 import { active, done, TaskRow, Delegation } from './TaskRows'
 import { Queue } from './Queue'
 import { NoteEditor } from './NoteEditor'
+import { chatPageSize, useChatWindow } from './useChatWindow'
+import { ThreadMessages } from './ThreadMessages'
 import { useThreadFind } from './ThreadFind'
 import { useReplyReference } from './ReplyReference'
 
@@ -184,6 +187,16 @@ function queueWait(p: Project, task: Task, hint?: string, shown?: string) {
   if (hint) return { label: 'Connection settings', panel: { kind: 'settings', tab: 'account' }, hint }
 }
 
+const ChatMarkdown = memo(Rich)
+const ChatTime = memo(function ChatTime({ at }: { at: number }) {
+  return (
+    <span className="rd-muted rd-fill" title={date(at)}>
+      {time(at)}
+    </span>
+  )
+})
+const atBottom = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight < 48
+
 export function Thread({ w }: { w: Worker }) {
   const scope = usePanel()
   const { p, panel, open, run, busy, foreground, snapshot } = scope
@@ -201,21 +214,24 @@ export function Thread({ w }: { w: Worker }) {
   const [saving, setSaving] = useState('')
   const [confirmArchive, setConfirmArchive] = useState(false)
   const area = useRef<HTMLDivElement>(null)
+  const chatTab = useRef<HTMLButtonElement>(null)
   const activityTab = useRef<HTMLButtonElement>(null)
   // Jumping to current work must not reopen a previous log's details.
   const [skippedEvent, setSkippedEvent] = useState<string>()
   const activitySource = panel.source === skippedEvent ? undefined : panel.source
-  const focus = useRef<HTMLDivElement>(null)
-  const revealedOrigin = useRef<HTMLDivElement | null>(null)
+  const focus = useRef<HTMLElement>(null)
+  const revealedOrigin = useRef<HTMLElement>(null)
   const popover = useRef<HTMLDivElement>(null)
   const composer = useRef<HTMLTextAreaElement>(null)
   const pinned = useRef(!panel.source)
+  const [following, setFollowing] = useState(!panel.source)
   const find = useThreadFind(tab, area, composer, pinned)
-  const tasks = p.tasks.filter((t) => t.worker === w.id)
+  const tasks = useMemo(() => p.tasks.filter((t) => t.worker === w.id), [p.tasks, w.id])
   const queued = tasks.filter((t) => t.status === 'queued')
   const issue = priorityIssue(p.issues.filter((i) => i.worker === w.id))
   const current = currentTask(p, w)
-  const teammate = p.messages.find(
+  const messages = useMemo(() => uniqueById(p.messages), [p.messages])
+  const teammate = messages.find(
     (m) => m.from === w.id && m.kind === 'question' && m.state !== 'acted' && !m.dismissed,
   )
   // Demo assignments have no provider turn. Keep each tied to its own task.
@@ -256,23 +272,35 @@ export function Thread({ w }: { w: Worker }) {
   })
   const retryLabel = retry === 'steer' ? 'steering message' : position ? 'queued task' : 'assignment'
   const hold = useMemo(() => deliveryHolds(p), [p])
-  const inbox = p.messages.filter((m) => m.to === w.id || m.from === w.id)
-  const byMessage = new Map(inbox.map((m) => [m.id, m]))
-  const { proposals, isPlanning, chatIds, replies } = replyIndex(p, w, tasks)
+  const { inbox, byMessage, chat, proposals, isPlanning, replies } = useMemo(() => {
+    const inbox = messages.filter((m) => m.to === w.id || m.from === w.id)
+    const byMessage = new Map(inbox.map((m) => [m.id, m]))
+    const index = replyIndex(p, w, tasks)
+    const chat = [
+      ...w.chat,
+      ...inbox
+        .filter((m) => !index.chatIds.has(m.id) && (m.from === w.id || m.state !== 'sent'))
+        .map((m) => ({
+          id: m.id,
+          role: 'peer',
+          text: m.text,
+          at: m.from === w.id ? m.at : m.receivedAt || m.at,
+        })),
+    ].sort((a, b) => a.at - b.at)
+    return { ...index, inbox, byMessage, chat }
+  }, [p, w, tasks, messages])
   const canFork = codex && !running && hasForkSource(p, w)
-  const { sourceItem, warning } = useForkOrigin(w, replies)
+  const { sourceItem: requested, warning } = useForkOrigin(w, replies)
+  const sourceItem = useMemo(() => unique(chat, requested), [chat, requested])
   const reference = useReplyReference(w.id, replies, tab === 'Chat')
-  const chat = [
-    ...w.chat,
-    ...inbox
-      .filter((m) => !chatIds.has(m.id) && (m.from === w.id || m.state !== 'sent'))
-      .map((m) => ({
-        id: m.id,
-        role: 'peer',
-        text: m.text,
-        at: m.from === w.id ? m.at : m.receivedAt || m.at,
-      })),
-  ].sort((a, b) => a.at - b.at)
+  const history = useChatWindow(
+    chat,
+    find.active && tab === 'Chat',
+    following,
+    sourceItem,
+    saving,
+    reference.item,
+  )
   // Only the reported turn describes current work. The newest event may
   // belong to a previous turn and can contain private command text.
   const signal = w.run && !p.demo && !w.archived ? turnActivity(p, w) : undefined
@@ -324,11 +352,14 @@ export function Thread({ w }: { w: Worker }) {
   const incoming = useIncomingLink(w, running && !changed && !position ? 'steer' : 'thread')
   const last = chat.at(-1)
   useLayoutEffect(() => {
+    if (tab === 'Messages' && area.current) area.current.scrollTop = 0
+  }, [tab])
+  useLayoutEffect(() => {
     if (tab === 'Activity' && area.current && !activitySource) area.current.scrollTop = 0
     if (tab !== 'Chat') return
     // Verification may finish behind another panel. Reveal the row once
     // it is visible, then preserve any manual scroll on subsequent Back.
-    if (panel.forkOrigin) {
+    if (panel.forkOrigin || sourceItem) {
       if (!sourceItem || foreground === false || revealedOrigin.current === focus.current) return
       revealedOrigin.current = focus.current
     }
@@ -342,10 +373,12 @@ export function Thread({ w }: { w: Worker }) {
       pinned.current = overflow <= 0 || overflow > 95 || !!w.run
       area.current.scrollTop = pinned.current ? overflow : 0
     }
-  }, [tab, sourceItem, panel.forkOrigin && foreground])
+  }, [tab, sourceItem?.id, sourceItem && foreground])
   useLayoutEffect(() => {
-    if (foreground !== false && !find.active && tab === 'Chat' && area.current && pinned.current)
-      area.current.scrollTop = area.current.scrollHeight
+    const el = area.current
+    if (foreground === false || find.active || tab !== 'Chat' || !el || !pinned.current) return
+    if (chat.length > chatPageSize && el.contains(document.activeElement)) pinned.current = atBottom(el)
+    else el.scrollTop = el.scrollHeight
   }, [last?.text, chat.length, tab, foreground, preview?.id, wait?.hint, !!incoming, activityText])
   // A covered panel stays mounted in the back stack. Mark replies only
   // when the conversation and its newest content are actually visible.
@@ -358,7 +391,7 @@ export function Thread({ w }: { w: Worker }) {
       el &&
       !el.closest('[inert], [aria-hidden="true"]') &&
       el.getClientRects().length &&
-      el.scrollHeight - el.scrollTop - el.clientHeight < 48
+      atBottom(el)
     )
       markRepliesRead(p, w)
   }
@@ -598,7 +631,7 @@ export function Thread({ w }: { w: Worker }) {
         {tabs.map((item) => (
           <button
             key={item}
-            ref={item === 'Activity' ? activityTab : undefined}
+            ref={item === 'Activity' ? activityTab : item === 'Chat' ? chatTab : undefined}
             aria-pressed={tab === item}
             onClick={() => setTab(item)}
           >
@@ -606,7 +639,7 @@ export function Thread({ w }: { w: Worker }) {
           </button>
         ))}
       </div>
-      {find.bar}
+      {find.bar(history.pending)}
       {w.queuePaused && !w.archived && (
         <div className="rd-strip rd-inline rd-tight" role="status">
           <span className="rd-fill rd-stack rd-tight">
@@ -663,12 +696,30 @@ export function Thread({ w }: { w: Worker }) {
         </div>
       )}
       <div
-        className="rd-body"
+        className={history.expanded ? 'rd-body rd-find-expanded' : 'rd-body'}
         ref={area}
+        onFocus={() => {
+          if (tab === 'Chat') setFollowing(false)
+        }}
+        onBlur={(e) => {
+          if (history.pageFocus) history.pageFocus.current = null
+          if (tab === 'Chat' && !e.currentTarget.contains(e.relatedTarget)) setFollowing(pinned.current)
+        }}
         onScroll={(e) => {
           if (tab !== 'Chat' || foreground === false || find.active) return
           const el = e.currentTarget
-          pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48
+          pinned.current = atBottom(el)
+          // Scrolling back to the tail ends the temporary paging focus.
+          // Leave deliberate focus on controls and editors alone.
+          const row = history.pageFocus?.current
+          if (
+            pinned.current &&
+            row &&
+            row === document.activeElement &&
+            row.getBoundingClientRect().bottom <= el.getBoundingClientRect().top
+          )
+            chatTab.current?.focus({ preventScroll: true })
+          setFollowing(pinned.current && !el.contains(document.activeElement))
           if (pinned.current) markVisibleReplies()
         }}
       >
@@ -730,10 +781,17 @@ export function Thread({ w }: { w: Worker }) {
                 <LeadChatHint worker={w} />
               </div>
             )}
-            {chat.map((c) => {
+            {history.before}
+            {history.rows.map((c) => {
+              if (!c) return history.gap
               const user = c.role === 'user',
                 peer = c.role === 'peer'
-              const source = sourceItem === c.id
+              const source = sourceItem === c
+              const link = source
+                ? (el: HTMLElement | null) => {
+                    focus.current = el
+                  }
+                : undefined
               const proposal = c.role === 'agent' ? proposals.get(c.id) : undefined
               const drafting = w.run?.planningMessage === c.id
               const saved = p.notes.find(
@@ -745,8 +803,9 @@ export function Thread({ w }: { w: Worker }) {
               if (m && m.from === w.id)
                 return (
                   <button
-                    key={m.id}
+                    key={'chat:' + m.id}
                     data-find-row
+                    ref={link}
                     className="rd-outgoing"
                     title={m.text}
                     onClick={() => open({ kind: 'message', id: m.id })}
@@ -766,9 +825,10 @@ export function Thread({ w }: { w: Worker }) {
                 return (
                   <button
                     data-find-row
+                    ref={link}
                     className={'rd-row rd-chat-message ' + (source ? 'rd-highlight' : '')}
                     onClick={() => open({ kind: 'message', id: m.id })}
-                    key={m.id}
+                    key={'chat:' + m.id}
                   >
                     <Avatar skin={peers.worker(m.from)?.skin} size={24} />
                     <span className="rd-fill rd-stack rd-tight">
@@ -793,15 +853,13 @@ export function Thread({ w }: { w: Worker }) {
                 <div
                   data-find-row={proposal || !isPlanning(w, c) ? true : undefined}
                   className={'rd-chat ' + (source ? 'rd-highlight' : '')}
-                  ref={source ? focus : null}
-                  key={c.id}
+                  ref={link}
+                  key={'chat:' + c.id}
                 >
                   <div className="rd-inline rd-wrap">
                     {!user && <Avatar skin={w.skin} size={22} />}
                     <span className="rd-name">{user ? 'You' : peer ? 'Incoming message' : displayName}</span>
-                    <span className="rd-muted rd-fill" title={date(c.at)}>
-                      {time(c.at)}
-                    </span>
+                    <ChatTime at={c.at} />
                     {canFork && replies.has(c.id) && (
                       <button
                         type="button"
@@ -884,7 +942,7 @@ export function Thread({ w }: { w: Worker }) {
                   ) : drafting ? (
                     <span className="rd-muted">Drafting mission…</span>
                   ) : (
-                    <Rich text={c.text} />
+                    <ChatMarkdown text={c.text} />
                   )}
                   {saving === c.id && (
                     <NoteEditor text={c.text} worker={w.id} source={c.id} exit={() => setSaving('')} />
@@ -973,21 +1031,7 @@ export function Thread({ w }: { w: Worker }) {
                 New message
               </button>
             )}
-            {!inbox.length && <p className="rd-muted">Messages and handoffs will appear here.</p>}
-            {inbox.map((m) => (
-              <button className="rd-row" key={m.id} onClick={() => open({ kind: 'message', id: m.id })}>
-                <div className="rd-stack rd-tight rd-fill">
-                  <span className="rd-inline rd-wrap">
-                    <bdi>{peers.sender(m)}</bdi> <ArrowRight size={13} /> <bdi>{peers.name(m.to)}</bdi>
-                  </span>
-                  <span className="rd-copy">{m.text}</span>
-                  <span className="rd-muted">
-                    {kinds[m.kind]} · {deliveryLabel(m, hold(m))} · {date(m.at)}
-                  </span>
-                </div>
-                <ChevronRight size={14} />
-              </button>
-            ))}
+            <ThreadMessages rows={inbox} peers={peers} hold={hold} />
           </>
         )}
         {tab === 'Activity' && <ThreadActivity w={w} signal={signal} source={activitySource} />}
