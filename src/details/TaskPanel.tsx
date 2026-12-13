@@ -44,6 +44,7 @@ import { TaskForm } from './TaskForm'
 import { CommitFiles, type CommitChoice } from './MoveCheckout'
 import { moveRequest } from './moveRequest'
 import { reviewQueue, type QueueFilter } from './MoveDeferred'
+import { useResumeOutcomes } from './MoveOutcomes'
 import { useMoveBrief } from './MoveBrief'
 import { currentDestination, type Destination, moveDestination, MoveReview } from './MoveReview'
 import { PendingContinuationNote, ReassignAction, ResumeSharing } from './ContinuationNote'
@@ -75,6 +76,7 @@ export function TaskPanel() {
   const [stopHeld, setStopHeld] = useState(false)
   const actionsBlocked = busy || stopHeld
   const owner = t && byId(p, t.worker)
+  const resume = useResumeOutcomes(edit ? undefined : t)
   const moveTask = review?.intent === 'move' ? t : undefined
   const pin = review?.destination
   const sourceAttempt = moveTask?.assignmentVersion && owner ? moveSourceAttempt(p, moveTask) : undefined
@@ -747,6 +749,7 @@ export function TaskPanel() {
               </div>
             ) : (
               <div className="rd-inline rd-wrap">
+                {!moving && resume.panel}
                 {!moving && <ResumeSharing task={t} />}
                 {canReassign && (
                   <button
@@ -788,8 +791,8 @@ export function TaskPanel() {
                 {!moving && ['failed', 'interrupted'].includes(t.status) && (
                   <button
                     className={paused ? 'rd-btn rd-mini' : 'rd-primary rd-mini'}
-                    disabled={actionsBlocked}
-                    onClick={() => run('resume', { id: t.id, ...resumeTarget(t) }, close)}
+                    disabled={actionsBlocked || resume.blocked}
+                    onClick={() => run('resume', { id: t.id, ...resumeTarget(t), ...resume.fields }, close)}
                   >
                     <Play size={13} />
                     {paused ? 'Resume with original agent' : 'Resume'}

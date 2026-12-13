@@ -742,9 +742,13 @@ test('chat retries, shared drafts and queue confirmations', async (t) => {
     await flush()
     await a.publish()
     await b.publish()
+    // Publishing a snapshot does not wait for React to render it. Starting
+    // a draft before this turn appears would pin the draft to the idle queue.
+    await Promise.all([a.button('Interrupt').waitFor(), b.button('Interrupt').waitFor()])
     await replace('First direction', 'Check compatibility')
     assert.deepEqual(actions, [])
     assert.deepEqual(calls, ['turn/start'])
+    assert.ok(await a.button('Send').isEnabled(), 'The replacement draft must target the active turn')
     await a.button('Send').press('Space')
     await a.text('')
     assert.deepEqual(

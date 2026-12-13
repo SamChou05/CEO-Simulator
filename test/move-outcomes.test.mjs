@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events'
 import test from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
 import { Coordinator } from '../server/coordinator.mjs'
-import { moveOutcomes } from '../server/move-outcomes.mjs'
+import { moveOutcomes, resumeOutcomes, unconfirmedRows } from '../server/move-outcomes.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
 
 const command = { id: 'cmd', type: 'commandExecution', command: 'private command' }
@@ -71,7 +71,18 @@ async function fixture(t) {
       ...(outcomes && { reviewedOutcomes: outcomes.review }),
     }
   }
-  return { client, p, task, act, event, permission, finish, review, starts }
+  function resume(type) {
+    const [project] = c.snapshot().projects
+    const [current] = project.tasks
+    const issue = project.issues.find((i) => !i.closed && i.task === current.id)
+    return {
+      ...(type === 'resolve' ? { id: issue.id, answer: 'Resume' } : { id: current.id }),
+      expectedAssignmentVersion: current.assignmentVersion,
+      expectedAttemptId: current.attempts.at(-1).id,
+      reviewedOutcomes: resumeOutcomes(project, current)?.review,
+    }
+  }
+  return { client, p, task, act, event, permission, finish, review, resume, starts }
 }
 
 test('an inconclusive action holds either move path, including before a retry can start', async (t) => {
@@ -97,7 +108,7 @@ test('an inconclusive action holds either move path, including before a retry ca
   const old = review('reassign')
   assert.equal(starts.length, 1)
   assert.equal(task.worker, 'A')
-  await act('resume', { id: task.id })
+  await act('resume', f.resume('resume'))
   event(command)
   await finish('failed')
   assert.equal(review('reassign').expectedAssignmentVersion, old.expectedAssignmentVersion)
@@ -146,32 +157,37 @@ test('an action started during a live move keeps the confirmed interruption on i
   assert.doesNotMatch(JSON.stringify(starts[1]), /private patch|reviewedOutcomes/)
 })
 
-test('a stop recovery revalidates the reviewed event IDs after the history lookup', async (t) => {
-  const { task, client, act, event, review, starts } = await fixture(t)
-  event(command)
-  await act('interrupt', { worker: 'A', id: task.id })
-  client.emit('offline', 'Connection lost')
-  const move = review('reassign')
-  assert.ok(move.reviewedOutcomes)
-  const [attempt] = task.attempts
-  const lookup = Promise.withResolvers()
-  const listed = Promise.withResolvers()
-  client.rpc = async (method) => {
-    if (method === 'thread/read') return { thread: { id: 'A', cwd: '/fixture', status: { type: 'idle' } } }
-    assert.equal(method, 'thread/turns/list')
-    listed.resolve()
-    return lookup.promise
-  }
-  const pending = assert.rejects(act('reassign', move), /unconfirmed actions/)
-  await listed.promise
-  // A different receipt for the same attempt, kind and timestamp invalidates
-  // consent even when neither the assignment version nor the count changed.
-  attempt.unconfirmed[0].event = id()
-  lookup.resolve({ data: [{ id: attempt.turn, status: 'interrupted' }] })
-  await pending
-  assert.equal(task.worker, 'A')
-  assert.equal(starts.length, 1)
-})
+for (const type of ['reassign', 'resume', 'resolve'])
+  test(type + ' revalidates the reviewed event IDs after the stop history lookup', async (t) => {
+    const { task, client, act, event, review, resume, starts } = await fixture(t)
+    event(command)
+    await act('interrupt', { worker: 'A', id: task.id })
+    client.emit('offline', 'Connection lost')
+    const request = type === 'reassign' ? review(type) : resume(type)
+    assert.ok(request.reviewedOutcomes)
+    const [attempt] = task.attempts
+    const lookup = Promise.withResolvers()
+    const listed = Promise.withResolvers()
+    let probes = 0
+    client.rpc = async (method) => {
+      probes++
+      if (method === 'thread/read') return { thread: { id: 'A', cwd: '/fixture', status: { type: 'idle' } } }
+      assert.equal(method, 'thread/turns/list')
+      listed.resolve()
+      return lookup.promise
+    }
+    await assert.rejects(act(type, { ...request, reviewedOutcomes: undefined }), /unconfirmed actions/)
+    assert.equal(probes, 0)
+    const pending = assert.rejects(act(type, request), /unconfirmed actions/)
+    await listed.promise
+    // A different receipt for the same attempt, kind and timestamp invalidates
+    // consent even when neither the assignment version nor the count changed.
+    attempt.unconfirmed[0].event = id()
+    lookup.resolve({ data: [{ id: attempt.turn, status: 'interrupted' }] })
+    await pending
+    assert.equal(task.worker, 'A')
+    assert.equal(starts.length, 1)
+  })
 
 test('declining terminal input cannot settle a command without a result', async (t) => {
   const { task, act, event, permission, finish } = await fixture(t)
@@ -203,4 +219,81 @@ test('safety evidence survives native ID collisions, late starts and the live ac
     ['file', 'command'],
   )
   await assert.rejects(act('reassign', { id: task.id, worker: 'B' }), /unconfirmed actions/)
+})
+
+for (const [type, status] of [
+  ['resume', 'failed'],
+  ['resolve', 'interrupted'],
+]) {
+  test(type + ' requires an exact current review before retrying once', async (t) => {
+    const { task, act, event, finish, p, starts, resume, review } = await fixture(t)
+    event(command)
+    event(file)
+    await finish(status)
+    const request = resume(type)
+    assert.ok(request.reviewedOutcomes)
+    assert.doesNotMatch(JSON.stringify(request), /private command|private patch|guide\.md/)
+    const [issue] = p.issues
+    const before = JSON.stringify(p)
+    for (const [change, reason] of [
+      [{ reviewedOutcomes: undefined }, /unconfirmed actions/],
+      [{ reviewedOutcomes: review('reassign').reviewedOutcomes }, /unconfirmed actions/],
+      [{ expectedAssignmentVersion: undefined }, /review is incomplete/],
+      [{ expectedAssignmentVersion: id() }, /assignment changed/],
+      [{ expectedAttemptId: undefined }, /newer attempt/],
+      [{ expectedAttemptId: id() }, /newer attempt/],
+    ])
+      await assert.rejects(act(type, { ...request, ...change }), reason)
+    assert.equal(JSON.stringify(p), before)
+    const [attempt] = task.attempts
+    const actions = attempt.unconfirmed
+    delete attempt.unconfirmed
+    await assert.rejects(act(type, request), /unconfirmed actions/)
+    attempt.unconfirmed = actions
+    actions[0].event = id()
+    await assert.rejects(act(type, request), /unconfirmed actions/)
+    assert.equal(task.status, status)
+    assert.ok(!issue.closed)
+    assert.equal(starts.length, 1)
+    const taskRequest = resume('resume')
+    const fresh = { ...resume(type), key: id() }
+    await act(type, fresh)
+    await assert.rejects(act('resume', taskRequest), /interrupted or failed/)
+    await act(type, fresh)
+    await assert.rejects(act(type, { ...request, key: fresh.key }), /different action/)
+    assert.ok(issue.closed)
+    assert.equal(starts.length, 2)
+    assert.equal(task.attempts.length, 2)
+    assert.doesNotMatch(JSON.stringify(starts[1]), /private command|private patch|reviewedOutcomes/)
+  })
+}
+
+test('Dismiss leaves unconfirmed actions on the task for a later Resume', async (t) => {
+  const { p, task, event, finish, act, starts } = await fixture(t)
+  event(command)
+  await finish('failed')
+  await act('resolve', { id: p.issues[0].id, answer: 'Dismiss' })
+  assert.equal(p.issues[0].closed, 'Dismiss')
+  await assert.rejects(act('resume', { id: task.id }), /unconfirmed actions/)
+  assert.equal(starts.length, 1)
+})
+
+test('worker context skips current work and stops at completion, Resume is scoped to stopped real tasks', () => {
+  const action = { event: 'current', kind: 'command', at: 1 }
+  const attempt = { id: 'failed', status: 'failed', unconfirmed: [action] }
+  const task = {
+    status: 'working',
+    attempts: [
+      { status: 'interrupted', unconfirmed: [action] },
+      { status: 'completed' },
+      attempt,
+      { status: 'working', unconfirmed: [action] },
+    ],
+  }
+  assert.deepEqual(unconfirmedRows(task), [{ index: 2, attempt, action }])
+  assert.equal(resumeOutcomes({}, task), undefined)
+  task.attempts.pop()
+  task.status = 'failed'
+  assert.equal(resumeOutcomes({ demo: true }, task), undefined)
+  assert.deepEqual(resumeOutcomes({}, task).rows, unconfirmedRows(task))
 })
