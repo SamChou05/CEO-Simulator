@@ -5,6 +5,7 @@ import { agentName, moveEndpoint } from './moveEndpoint'
 import type { Task, Worker } from '../types'
 import type { SavedDraft } from '../useTaskDraft'
 import { usePanel } from './context'
+import { unique, uniqueById } from '../records'
 import { MoveContents } from './MoveContents'
 import { MoveDeferred, type QueueChoice } from './MoveDeferred'
 import { MoveReports, type ReportPicker } from './MoveReports'
@@ -31,6 +32,56 @@ function Side({ label, value }: { label: string; value: ReturnType<typeof moveEn
           )}
         </div>
       </dd>
+    </div>
+  )
+}
+
+// Both owner-change paths retire unresolved questions, even within a single checkout.
+// An answer already on its way has a separate confirmation in ReplyDismissal.
+function MoveQuestions({ task }: { task: Task }) {
+  const { p, snapshot, open } = usePanel()
+  const requests = p.issues.some((i) => i.task === task.id && !i.closed)
+  const questions = p.messages.filter(
+    (m) => m.task === task.id && m.kind === 'question' && m.state !== 'acted' && !m.dismissed,
+  )
+  if (!requests && !questions.length) return null
+  const inspect =
+    questions.length > 0 &&
+    !p.activityStale &&
+    !p.storageHold &&
+    snapshot &&
+    unique(snapshot.projects, p.id) === p &&
+    unique(p.tasks, task.id) === task &&
+    unique(p.workers, task.worker)
+  const messages = inspect && new Set(uniqueById(p.messages))
+  return (
+    <div className="rd-stack rd-tight" role="status">
+      {!!questions.length && (
+        <p className="rd-warn">
+          Moving this task dismisses {questions.length} unanswered{' '}
+          {questions.length === 1 ? 'question' : 'questions'}.
+        </p>
+      )}
+      {requests && <p className="rd-warn">Moving this task closes open task requests.</p>}
+      {questions.map((m) => {
+        const peer =
+          messages &&
+          messages.has(m) &&
+          m.from === task.worker &&
+          m.to !== task.worker &&
+          unique(p.workers, m.to)
+        if (!peer || m.replyTo) return null
+        return (
+          <button
+            key={JSON.stringify([p.id, task.id, m.id, m.from, m.to, m.at])}
+            className="rd-link"
+            type="button"
+            onClick={() => open({ kind: 'message', id: m.id, returnToMove: true })}
+          >
+            Open question for <bdi>{agentName(p, peer)}</bdi>
+          </button>
+        )
+      })}
     </div>
   )
 }
@@ -66,7 +117,14 @@ export function currentDestination(pin: Destination, worker?: Worker) {
   return !!pin && pin.id === worker?.id && pin.missionVersion === worker.missionVersion
 }
 
-type Props = { task: Task; from: Worker; to: Worker; sharedBrief: ReactNode; picker?: CommitPicker } & (
+type Props = {
+  task: Task
+  from: Worker
+  to: Worker
+  pendingReplies?: ReactNode
+  sharedBrief: ReactNode
+  picker?: CommitPicker
+} & (
   | {
       history: RefObject<HTMLDivElement | null>
       draft?: never
@@ -80,6 +138,7 @@ export function MoveReview({
   task,
   from,
   to,
+  pendingReplies,
   sharedBrief,
   history,
   draft,
@@ -99,6 +158,8 @@ export function MoveReview({
   if (p.demo) return null
   const previews = (
     <>
+      <MoveQuestions task={task} />
+      {pendingReplies}
       {sharedBrief}
       <MoveDeferred
         choice={queueChoice}
@@ -132,9 +193,6 @@ export function MoveReview({
 
   const source = moveEndpoint(p, snapshot, from)
   const needsResume = draft && (task.status === 'failed' || task.status === 'interrupted')
-  const closes =
-    p.issues.some((i) => i.task === task.id && !i.closed) ||
-    p.messages.some((m) => m.task === task.id && m.kind === 'question' && m.state !== 'acted' && !m.dismissed)
   function reviewHistory() {
     const details = history?.current?.querySelector('details')
     if (!details) return
@@ -176,7 +234,6 @@ export function MoveReview({
         The new agent uses the shared project brief and its own instructions. Private conversation and prior
         permissions stay with the original thread.
       </p>
-      {closes && <p>Reassignment closes open task requests and dismisses outstanding task questions.</p>}
       {(draft ?? task).requireCheck && <p>Check required again in the destination checkout.</p>}
       <p className={destination.status || to.queuePaused ? 'rd-warn' : 'rd-muted'}>
         {picker?.choice

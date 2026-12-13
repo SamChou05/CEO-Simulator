@@ -159,6 +159,7 @@ export type Delegation =
   | { mode: 'shortlist'; recipients: string[]; limit?: number }
 export type Task = {
   resumeQueueVersion?: string
+  pendingReplyVersion?: string
   resultBrief?: ResultBrief
   resultFilter?: ResultFilter
   moveCommit?: NonNullable<Attempt['moveCommit']> & { worker: string; files: string[]; count: number }
@@ -435,6 +436,7 @@ export type Panel = {
   fileEvidence?: import('./files/provenance').FileEvidence
   github?: GitHubRef
   onWorkerCreated?: (id: string) => void
+  returnToMove?: true
   kind: string
   id?: string
   worker?: string

@@ -228,3 +228,103 @@ test('Edit keeps entered changes but requires a fresh choice when the destinatio
   assert.equal(data.expectedAssignmentVersion, task.assignmentVersion)
   assert.deepEqual(data.expectedDecisionRefs, task.decisionRefs)
 })
+
+for (const editing of [false, true]) {
+  test(
+    (editing ? 'Edit' : 'Reassign') + ' previews only unanswered task questions before an owner change',
+    async (t) => {
+      const ui = await setup(t)
+      if (!ui) return
+      const { page, show, button, events } = ui
+      const p = structuredClone(project)
+      delete p.workers[0].run
+      p.workers.at(-1).name = peer.name
+      const [assignment] = p.tasks
+      Object.assign(assignment, { status: 'queued', attempts: [], requireCheck: false })
+      const question = {
+        id: 'ask-near',
+        task: task.id,
+        kind: 'question',
+        from: task.worker,
+        to: peer.id,
+        text: 'Private release question',
+        at: 2,
+        state: 'sent',
+      }
+      p.messages = [
+        question,
+        { ...question, id: 'answered', state: 'acted', actedAt: 4 },
+        { ...question, id: 'dismissed', dismissed: true },
+        { ...question, id: 'other', task: 'different' },
+      ]
+      await show(p)
+      await button(editing ? 'Edit' : 'Reassign').press('Enter')
+      const picker = page.getByRole('combobox', { name: editing ? /^Assign to/ : 'Reassign to' })
+      const warning = page.getByText(/Moving this task dismisses/)
+      const requests = page.getByText('Moving this task closes open task requests.', { exact: true })
+      const near = button('Open question for Lee (near)')
+      const far = button('Open question for Lee (far)')
+      await picker.selectOption(peer.id)
+      assert.ok(
+        await page
+          .getByText('Moving this task dismisses 1 unanswered question.', { exact: true })
+          .isVisible(),
+      )
+      assert.equal(await requests.count(), 0)
+      assert.equal(await near.getAttribute('type'), 'button')
+      await near.press('Enter')
+      assert.deepEqual(await events(), [{ kind: 'message', id: question.id, returnToMove: true }])
+
+      // Neither a replacement with the same label nor an ambiguous ID is safe to open.
+      await near.focus()
+      await page.keyboard.down('Space')
+      question.id = 'replacement'
+      await show(p)
+      await page.keyboard.up('Space')
+      assert.deepEqual(await events(), [])
+      p.messages.push({ ...question })
+      await show(p)
+      assert.equal(await near.count(), 0)
+      p.messages.pop()
+      await show({ ...p, activityStale: true })
+      assert.ok(await warning.isVisible())
+      assert.equal(await near.count(), 0)
+
+      await picker.selectOption(target.id)
+      p.messages.unshift({ ...question, id: 'ask-far', to: target.id, state: 'received', receivedAt: 3 })
+      p.issues.push({
+        id: 'gate',
+        kind: 'question',
+        worker: task.worker,
+        task: task.id,
+        title: 'Confirm release',
+        at: 4,
+      })
+      await show(p)
+      assert.ok(
+        await page
+          .getByText('Moving this task dismisses 2 unanswered questions.', { exact: true })
+          .isVisible(),
+      )
+      assert.ok(await requests.isVisible())
+      assert.ok(await near.isVisible())
+      assert.equal(await far.getAttribute('type'), 'button')
+      await far.press('Space')
+      assert.deepEqual(await events(), [{ kind: 'message', id: 'ask-far', returnToMove: true }])
+      await picker.selectOption(task.worker)
+      assert.equal(await warning.count(), 0)
+      assert.equal(await requests.count(), 0)
+      assert.equal(await far.count(), 0)
+      await picker.selectOption(peer.id)
+      assert.ok(await requests.isVisible())
+      assert.equal(await page.getByRole('checkbox', { name: /dismiss|unanswered/i }).count(), 0)
+      await button(editing ? 'Save changes' : 'Reassign task').press('Enter')
+      const sent = await events()
+      assert.equal(sent.length, 1)
+      const [{ type, data }] = sent
+      assert.equal(type, editing ? 'editTask' : 'reassign')
+      assert.equal(data.worker, peer.id)
+      assert.doesNotMatch(JSON.stringify(data), /dismiss|question|ask-far|replacement/i)
+    },
+  )
+}

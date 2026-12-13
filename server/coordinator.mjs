@@ -26,6 +26,7 @@ import { pauseQueue } from './queue-pause.mjs'
 import { sendUpdate } from './team-update.mjs'
 import { checkAssignmentReplay, startFirstTask, writeAssignment } from './assignment-write.mjs'
 import { checkRepairReplay, createCheckRepair, isCheckRepair } from './checks/repair-write.mjs'
+import { checkReplyDismissal, replyDismissals } from './reply-dismissal.mjs'
 import { actionDigest, actionReceipt, checkActionReplay } from './request-digest.mjs'
 import { moveQueued } from './queue-order.mjs'
 import {
@@ -1269,6 +1270,16 @@ export class Coordinator {
           'interrupted',
         )
       }
+      // A teammate can answer while the interrupt or final checkout read is in flight.
+      if (t && replyDismissals(p, t.id)(t) !== r.moveReplyDismissal) {
+        if (!needsMoveBriefReview(p, r)) clearStop(r)
+        return this.fail(
+          p,
+          w,
+          'Reassignment paused. Review the changed replies before moving this task.',
+          'interrupted',
+        )
+      }
       const reason = moveIssue(this, p, r.move, r.moveOwner)
       if (reason) return this.fail(p, w, reason, 'interrupted')
       // The interrupt and final checkout observation can outlast an open
@@ -1290,7 +1301,7 @@ export class Coordinator {
         if (!i.closed && i.worker === w.id && i.kind !== 'delivery' && !i.peerQuestion)
           i.closed = 'Interrupted'
       if (t) {
-        this.closeTaskIssues(p, t, 'Interrupted')
+        this.closeTaskIssues(p, t, 'Interrupted', { keepReplies: r.stop === 'interrupt' && !r.move })
         if (r.stop === 'interrupt' && attempt?.dismissedQuestion) waitForChildren(p, t)
         applyTaskStop(p, t, r.stop, r.move)
       }
@@ -1484,14 +1495,15 @@ export class Coordinator {
     }
     if (!batch) this.pump(p)
   }
-  closeTaskIssues(p, t, why) {
+  closeTaskIssues(p, t, why, { keepReplies = false } = {}) {
     retainPeerReports(p, t)
     const retired = new Set()
     for (const m of p.messages) {
       const question = m.task === t.id && m.kind === 'question' && m.state !== 'acted'
-      // A held reply belongs to the old assignment. Retain the answer in
-      // the transcript without waking its former worker after cancellation.
-      if (question || (m.resume === t.id && m.state === 'sent')) {
+      // Interrupt keeps the original assignment. Its held answers stay
+      // parked for Resume or a reviewed move. Cancellation retires them.
+      const reply = m.resume === t.id && m.state === 'sent'
+      if (question || (reply && !(keepReplies && m.to === t.worker))) {
         m.dismissed = true
         m.failed = false
         retired.add(m.id)
@@ -1597,11 +1609,12 @@ export class Coordinator {
           id: next.id,
           owner: a.expectedOwner,
           brief: a.expectedMoveBrief,
+          replyDismissal: a.expectedReplyDismissal,
         })
       }
       writeQueue(this, p, a, (p, log) => {
         const t = task(p, a.id)
-        this.closeTaskIssues(p, t, move ? 'Reassigned' : 'Stopped')
+        this.closeTaskIssues(p, t, move ? 'Reassigned' : 'Stopped', { keepReplies: a.type === 'interrupt' })
         applyTaskStop(p, t, a.type, move ? next.id : undefined)
         if (note) t.moveNote = note
         if (commit) {
@@ -1783,7 +1796,11 @@ export class Coordinator {
         checkReviewedMove(this, p, a)
         const recovery = p.issues.find((i) => !i.closed && i.stop && i.task && i.task === a.id)
         const prepare = a.moveCommit === undefined ? undefined : () => reviewedMoveCommit(this, p, a)
-        const update = (commit) => this.updateTask(p, a, commit)
+        checkReplyDismissal(this, p, a)
+        const update = (commit) => {
+          if (recovery || prepare) checkReplyDismissal(this, p, a)
+          return this.updateTask(p, a, commit)
+        }
         // Check consent before probing Codex and again at the actual queue write.
         if (recovery && a.type === 'resume') checkResume(p, task(p, a.id), a)
         if (recovery) return releaseStop(this, p, recovery, a, update, prepare)
@@ -1848,6 +1865,11 @@ export class Coordinator {
     check(
       a.type === 'worker' || !Object.hasOwn(a, 'specialistFor'),
       'Approve a specialist from the pending proposal.',
+    )
+    check(
+      !Object.hasOwn(a, 'pendingReplyVersion') &&
+        (!Object.hasOwn(a, 'expectedReplyDismissal') || a.type === 'reassign' || a.type === 'editTask'),
+      'Confirm pending reply dismissal only when moving an assignment.',
     )
     check(a.type === 'reassign' || !Object.hasOwn(a, 'moveCommit'), 'Choose a missing commit in Reassign.')
     check(
@@ -1988,6 +2010,7 @@ export class Coordinator {
         check(p.calls[op].messageRequest, 'This request key cannot confirm the mission question.')
       if (
         isReviewedMove(a) ||
+        Object.hasOwn(a, 'expectedReplyDismissal') ||
         a.expectedMoveBrief !== undefined ||
         a.moveNote !== undefined ||
         a.moveCommit !== undefined ||

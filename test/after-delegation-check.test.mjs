@@ -356,11 +356,21 @@ for (const type of ['editTask', 'reassign']) {
         })
         await finish(builder)
       }
-      await act(type, {
-        worker: builder.id,
-        id: parent,
-        ...(type === 'editTask' && { title: goal.title, requireCheck: false }),
-      })
+      const move = { worker: builder.id, id: parent }
+      if (type === 'editTask') {
+        const edit = { ...move, title: goal.title, requireCheck: false }
+        await assert.rejects(act(type, edit), /pending replies/)
+        assert.equal(task.worker, lead.id)
+        assert.ok(!p.messages[0].dismissed)
+        const view = c.snapshot().projects[0]
+        const reviewed = view.tasks.find((t) => t.id === parent)
+        await act(type, {
+          ...edit,
+          expectedOwner: view.workers.find((w) => w.id === builder.id).missionVersion,
+          expectedAssignmentVersion: reviewed.assignmentVersion,
+          expectedReplyDismissal: reviewed.pendingReplyVersion,
+        })
+      } else await act(type, move)
       assert.deepEqual(task.deps, [child])
       assert.equal(task.worker, builder.id)
       assert.equal(task.peer, undefined)

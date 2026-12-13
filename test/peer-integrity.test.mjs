@@ -7,18 +7,22 @@ import { Coordinator } from '../server/coordinator.mjs'
 import { deliveryBatch, nextDelivery } from '../server/delivery.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
 
-function fixture(t) {
+function fixture(t, names = ['A', 'B', 'C']) {
   const db = new Store(':memory:')
   t.after(() => db.close())
   const project = makeProject('Peers', '/fixture', 'main')
-  project.workers = ['A', 'B', 'C'].map((name) => ({ name, id: name, codex: name, chat: [] }))
+  project.workers = names.map((name) => ({ name, id: name, codex: name, chat: [] }))
   db.save(project)
   const starts = []
+  const steers = []
   let c, p, client
   const restart = () => {
     client = Object.assign(new EventEmitter(), { online: true, signedIn: true })
     client.rpc = async (method, args) => {
-      if (method === 'turn/steer') return client.steer
+      if (method === 'turn/steer') {
+        steers.push(args)
+        return client.steer
+      }
       if (method !== 'turn/start') return {}
       starts.push(args)
       if (client.rejectNext) {
@@ -60,7 +64,13 @@ function fixture(t) {
     worker,
     finish,
     starts,
+    steers,
     restart,
+    get view() {
+      return c.snapshot().projects[0]
+    },
+    reply: (from, replyTo, text) =>
+      c.agent(p, worker(from), 'relay_send', { kind: 'message', replyTo, to: 'A', text }),
     acknowledge: (message, result) => c.agent(p, worker('A'), 'relay_ack', { id: message, result }),
     get p() {
       return p
@@ -557,3 +567,85 @@ test('cancelling an assignment retires all held answers and their budget decisio
   assert.equal(f.p.tasks[0].status, 'cancelled')
   assert.deepEqual(f.p.issues, [])
 })
+
+for (const type of ['reassign', 'editTask', 'cancel'])
+  for (const state of ['open', 'lost', 'escalated'])
+    test(
+      type + ' keeps a pending answer and a second peer exchange retired across restart · ' + state,
+      async (t) => {
+        const f = fixture(t, ['A', 'B', 'C', 'D'])
+        const task = await f.assign('A')
+        const q1 = await f.ask('B', 'SECRET_Q1')
+        const q2 = await f.ask('C', 'SECRET_Q2')
+        await f.finish('A')
+        await f.finish('B', 'completed', 'SECRET_ANSWER')
+        const msg = (id) => f.p.messages.find((m) => m.id === id)
+        const replies = () => f.p.messages.filter((m) => m.resume === task)
+        assert.equal(msg(q1).state, 'acted')
+        assert.equal(msg(q2).state, 'received')
+        assert.equal(replies().length, 1)
+        const request = () => {
+          const { tasks, workers } = f.view
+          return {
+            id: task,
+            worker: 'D',
+            expectedAssignmentVersion: tasks[0].assignmentVersion,
+            expectedOwner: workers[3].missionVersion,
+            expectedReplyDismissal: tasks[0].pendingReplyVersion,
+            ...(type === 'editTask' ? { title: 'Revised goal' } : {}),
+          }
+        }
+        const first = request()
+        assert.ok(first.expectedReplyDismissal)
+        let issue
+        if (state === 'lost') {
+          f.client.pendingStart = Promise.withResolvers()
+          await f.finish('C', 'completed', 'SECRET_LATE')
+          f.restart()
+          await flush()
+          issue = f.p.issues.find((i) => i.deliveries?.length === 2)
+          assert.ok(issue)
+          if (type !== 'cancel') await assert.rejects(f.act(type, first))
+        }
+        if (state === 'escalated') {
+          await f.finish('C')
+          issue = f.p.issues.find((i) => !i.closed)
+          assert.ok(issue)
+        }
+        const before = f.starts.length
+        await f.act(type, type === 'cancel' ? { id: task } : request())
+        assert.ok(replies().every((m) => m.dismissed && m.to === 'A'))
+        if (state !== 'lost') assert.equal(msg(q2).dismissed, true)
+        if (state === 'open') {
+          assert.throws(() => f.reply('C', q2, 'SECRET_LATE'), /Question is not open/)
+          await f.finish('C', 'completed', 'SECRET_LATE')
+        }
+        await assert.rejects(f.act('ack', { id: q2, result: 'SECRET_LATE' }))
+        if (issue) await assert.rejects(f.act('resolve', { id: issue.id, answer: 'Resume' }))
+        assert.deepEqual(
+          f.p.issues.filter((i) => !i.closed),
+          [],
+        )
+        if (type === 'editTask' && state === 'lost') {
+          assert.equal(f.p.tasks[0].status, 'interrupted')
+          assert.equal(f.starts.length, before)
+          await f.act('resume', { id: task })
+        }
+        assert.deepEqual(
+          f.starts.slice(before).map((r) => r.threadId),
+          type === 'cancel' ? [] : ['D'],
+        )
+        assert.doesNotMatch(JSON.stringify(f.starts.slice(before)), /SECRET/)
+        if (type !== 'cancel') await f.finish('D')
+        f.restart()
+        await flush()
+        assert.equal(f.starts.length, before + Number(type !== 'cancel'))
+        assert.ok(!f.worker('A').run)
+        assert.deepEqual(f.steers, [])
+        assert.equal(replies().length, state === 'lost' ? 2 : 1)
+        assert.deepEqual(
+          f.p.issues.filter((i) => !i.closed),
+          [],
+        )
+      },
+    )

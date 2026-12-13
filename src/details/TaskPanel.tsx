@@ -40,6 +40,7 @@ import { workSignals } from '../overview/waits.mjs'
 import type { Task, Worker } from '../types'
 import { gateAction, workGate } from '../attention/workGate.mjs'
 import { usePanel } from './context'
+import { useReplyDismissal } from './ReplyDismissal'
 import { Rich, Head, Block, Missing } from './Panel'
 import { TaskInputs } from './TaskInputs'
 import { TaskPath } from './TaskPath'
@@ -132,6 +133,7 @@ export function TaskPanel() {
   const resume = useResumeOutcomes(edit ? undefined : t)
   const moveTask = review?.intent === 'move' ? t : undefined
   const pin = review?.destination
+  const dismissal = useReplyDismissal(moveTask, pin)
   const focusChoice = useRef<string | undefined>(undefined)
   // Let the review lay out first. A long list can leave the selector far
   // above the viewport, especially when a shared checkout has no review card.
@@ -689,6 +691,7 @@ export function TaskPanel() {
                     task={t}
                     from={owner}
                     to={assigned}
+                    pendingReplies={dismissal.panel}
                     sharedBrief={moveBrief.panel}
                     results={results}
                     queueChoice={queueChoice}
@@ -767,6 +770,7 @@ export function TaskPanel() {
                   disabled={
                     actionsBlocked ||
                     moveBrief.blocked ||
+                    dismissal.blocked ||
                     queueBlocked ||
                     staleCommit ||
                     !assigned ||
@@ -776,6 +780,7 @@ export function TaskPanel() {
                   submit={(moveNote, outcomes) => {
                     if (
                       moveBrief.blocked ||
+                      dismissal.blocked ||
                       queueBlocked ||
                       review.commitCleared ||
                       staleCommit ||
@@ -795,6 +800,7 @@ export function TaskPanel() {
                         worker: pin.id,
                         ...expected,
                         ...moveBrief.fields,
+                        ...dismissal.fields,
                         ...outcomes,
                         ...(note && { moveNote: note }),
                         ...(choice && { moveCommit: choice }),

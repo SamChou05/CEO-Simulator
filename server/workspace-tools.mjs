@@ -1,5 +1,6 @@
 import { liveActivity } from './live-items.mjs'
 import { reviewIntegration } from './integration-review.mjs'
+import { replyDismissals } from './reply-dismissal.mjs'
 import { recipientReview } from './recipient-resume.mjs'
 import { presentMessages } from './withdraw-message.mjs'
 import { answerVersion } from './answer-version.mjs'
@@ -87,6 +88,7 @@ export function presentProject(
     modelDefaults,
     mismatch,
   )
+  const dismissal = replyDismissals(project)
   const workers = project.demo
     ? project.workers
     : project.workers.map((worker) => {
@@ -127,8 +129,10 @@ export function presentProject(
     ...(dispatchAfter && { dispatchAfter }),
     messages,
     tasks: project.tasks.map((task) => {
-      const { delegatedWait, resumeQueueVersion, ...row } = task
+      const { delegatedWait, resumeQueueVersion, pendingReplyVersion, ...row } = task
       row.assignmentVersion = assignmentVersion(task)
+      const version = dismissal(task)
+      if (version) row.pendingReplyVersion = version
       if (taskVersions.has(task.id)) row.resumeQueueVersion = taskVersions.get(task.id)
       if (pendingChecks.has(task.id)) row.checkWaitingForReports = true
       if (waits.has(task)) row.delegatedWait = waits.get(task)

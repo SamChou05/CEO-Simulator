@@ -370,6 +370,9 @@ function App() {
   const open = (panel: Panel) => {
     if (panel.kind === 'desk') return go(panel, contextual)
     const next = frame(panel, contextual)
+    // Keep linked receipts on the path back to the draft. Sending a new
+    // handoff from a task still closes the completed flow as usual.
+    if (current?.returnToMove && panel.kind === 'message' && panel.id) next.returnToMove = true
     setPanels((stack) => {
       const top = stack.at(-1)
       const sent = current?.kind === 'message' && !current.id && panel.kind === 'message' && panel.id
@@ -552,8 +555,9 @@ function App() {
     }
     const drawer = ['thread', 'brief'].includes(panel.kind)
     const depth = index + 1
-    // A receipt reached from a composer should close back to the unsent draft.
-    const inspecting = index > 0 && (panel.kind === 'incoming' || panels[index - 1].kind === 'incoming')
+    // Closing a receipt (or its linked question) must preserve the underlying draft.
+    const inspecting =
+      index > 0 && (panel.kind === 'incoming' || panels[index - 1].kind === 'incoming' || panel.returnToMove)
     const dismiss = inspecting ? back : close
     const detail = {
       // A late success should retire its own form without closing a newer one.
