@@ -415,7 +415,9 @@ export function MessageDetail({ m }: { m: Message }) {
           </p>
         )}
         {!held && m !== links.question && links.paused && (
-          <RecipientQueue worker={links.paused} message={m.replyTo && !original ? undefined : m} />
+          <Context.Provider value={display}>
+            <RecipientQueue worker={links.paused} message={m.replyTo && !original ? undefined : m} />
+          </Context.Provider>
         )}
         {delivery === 'retry' && !held && !links.paused && <RetryWait message={m} />}
         {queued && <Withdrawal message={m} origin={origin} />}

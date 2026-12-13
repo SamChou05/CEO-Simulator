@@ -1,34 +1,28 @@
 import { threadAccountMismatch } from './accounts/routing.mjs'
 import { identifier } from './attempt-evidence.mjs'
-import { messagePairs } from './message-pairs.mjs'
 import { missionVersion } from './missions/authority.mjs'
 import { pausedRecipientIndex } from './paused-recipient.mjs'
 import { heldByPeerGuard } from './peer-guard.mjs'
 import { requestDigest } from './request-digest.mjs'
+import { queueReview, resumeQueues } from './resume-queue.mjs'
 
-// A receipt is a shortcut to the same whole-queue operation as the thread.
-// Bind it to the displayed delivery, both pause controls and recipient profile.
-// Never persist the derived version or trust a previous snapshot's eligibility.
-function resumeVersions(p, catalog, mismatch, onlyId) {
-  if (p.demo || p.storageHold || !p.workers.some((w) => w.queuePaused)) return
-  const paused = pausedRecipientIndex(p)
-  const recipients = new Map()
+// Hash the pending work once per recipient. Each eligible receipt gets a
+// distinct version even though it would release the same whole queue.
+function resumeVersions(p, catalog, mismatch, onlyWorker, onlyId) {
+  const queues = new Map()
   const versions = new Map()
-  let pairs
-  for (const message of p.messages) {
-    const { id } = message
-    // A click needs only one digest. Pairing still checks the entire history.
-    if (onlyId !== undefined && id !== onlyId) continue
-    const worker = paused(message)
-    if (!worker || !identifier(id) || heldByPeerGuard(p, message) || mismatch?.(worker)) continue
-    pairs ??= messagePairs(p)
-    const pair = pairs(message)
-    if (!pair) continue
-    if (message.replyTo != null || message.resume != null) {
-      if (pair.reply !== message || message.resume !== pair.question?.task) continue
-    }
-    if (!recipients.has(worker)) {
-      recipients.set(worker, [
+  if (p.demo || p.storageHold || !p.workers.some((w) => w.queuePaused)) return { queues, versions }
+  const paused = pausedRecipientIndex(p)
+  for (const rows of resumeQueues(p, onlyWorker).values()) {
+    const { worker, messages } = rows
+    if (mismatch?.(worker)) continue
+    const { queue, version } = queueReview(p, rows)
+    queues.set(worker, queue)
+    let recipient
+    for (const message of messages) {
+      if (onlyId !== undefined && message.id !== onlyId) continue
+      if (paused(message) !== worker || heldByPeerGuard(p, message)) continue
+      recipient ??= [
         missionVersion(p, worker, catalog),
         worker.codex,
         worker.queueRevision ?? 0,
@@ -36,23 +30,35 @@ function resumeVersions(p, catalog, mismatch, onlyId) {
         worker.run?.turn,
         !!p.paused,
         p.queueRevision ?? 0,
-      ])
+        version,
+      ]
+      versions.set(message.id, requestDigest(['resume-recipient-v2', recipient, message.id]))
     }
-    versions.set(id, requestDigest(['resume-recipient-v1', recipients.get(worker), message, pair.question]))
   }
-  return versions
+  return { queues, versions }
+}
+
+export function recipientReview(p, messages, catalog, mismatch) {
+  const { queues, versions } = resumeVersions(p, catalog, mismatch)
+  if (versions.size)
+    messages = messages.map((m) => {
+      const resumeVersion = versions.get(m.id)
+      return resumeVersion ? { ...m, resumeVersion } : m
+    })
+  return { queues, messages }
 }
 
 export function withRecipientResumes(p, messages, catalog, mismatch) {
-  const versions = resumeVersions(p, catalog, mismatch)
-  if (!versions?.size) return messages
-  return messages.map((m) => {
-    const resumeVersion = versions.get(m.id)
-    return resumeVersion ? { ...m, resumeVersion } : m
-  })
+  return recipientReview(p, messages, catalog, mismatch).messages
 }
 
 export function recipientResumeVersion(c, p, worker, id) {
-  if (c.runtimeWrites.hold(p) || !p.messages.some((m) => m.id === id && m.to === worker)) return
-  return resumeVersions(p, c.modelCatalog(), (w) => threadAccountMismatch(c.client, w), id)?.get(id)
+  if (!identifier(worker) || !identifier(id) || c.runtimeWrites.hold(p)) return
+  return resumeVersions(
+    p,
+    c.modelCatalog(),
+    (w) => threadAccountMismatch(c.client, w),
+    worker,
+    id,
+  ).versions.get(id)
 }

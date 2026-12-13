@@ -13,6 +13,8 @@ export type Worker = {
   scheduleVersion?: string
   receiveDelegation?: boolean
   queuePaused?: boolean
+  /** Snapshot of pending work. The next delivery can still be held by dispatch checks. */
+  resumeQueue?: { tasks: string[]; messages: string[]; deferred: string[]; next?: string[] }
   queueRevision?: number
   goal?: WorkerGoal
   nextSettings?: TurnSettings

@@ -1,6 +1,6 @@
 import { liveActivity } from './live-items.mjs'
 import { reviewIntegration } from './integration-review.mjs'
-import { withRecipientResumes } from './recipient-resume.mjs'
+import { recipientReview } from './recipient-resume.mjs'
 import { presentMessages } from './withdraw-message.mjs'
 import { answerVersion } from './answer-version.mjs'
 import { assignmentVersion } from './assignment-version.mjs'
@@ -81,6 +81,7 @@ export function presentProject(
       at: source?.at || usage.since || 0,
     })
   }
+  const { queues, messages } = recipientReview(project, presentMessages(project), modelDefaults, mismatch)
   const workers = project.demo
     ? project.workers
     : project.workers.map((worker) => {
@@ -89,6 +90,7 @@ export function presentProject(
           ...worker,
           ...(worker.run && { run: { ...worker.run, activity: liveActivity(worker.run) } }),
           nextSettings,
+          ...(queues.has(worker) && { resumeQueue: queues.get(worker) }),
           ...(mismatch?.(worker) && { threadAccountMismatch: true }),
           ...(hold && { effortHold: hold }),
         }
@@ -118,7 +120,7 @@ export function presentProject(
   return {
     ...visible,
     ...(dispatchAfter && { dispatchAfter }),
-    messages: withRecipientResumes(project, presentMessages(project), modelDefaults, mismatch),
+    messages,
     tasks: project.tasks.map((task) => {
       const { delegatedWait, ...row } = task
       row.assignmentVersion = assignmentVersion(task)
