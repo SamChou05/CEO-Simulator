@@ -106,7 +106,7 @@ The grouped trial also checks each request against the previous input on the sam
 
 Run `RELAY_TRIAL_GOALS=12 node --test test/efficiency-delegated.integration.mjs` for the longer session. This repeats the same four pairs of subtotals under new goal numbers on the original threads. Each review must use the active report group and link both current child attempts. Repeated instruction lines are a subset of input and can include necessary context. The trial keeps all of them.
 
-#### Optional history compaction trial
+### Optional history compaction trial
 
 Run the [same 12 goals](test/efficiency-delegated.integration.mjs) twice with `RELAY_TRIAL_GOALS=12` and `RELAY_TRIAL_COMPACT=0`, then `RELAY_TRIAL_COMPACT=1`. The second run requests native compaction after goals 4 and 8 on all eight threads. The scripted summary keeps only the last response. The `relay-efficiency-history` diagnostic includes every request, including 16 summary calls, and separates input from schemas. Both runs checked all 48 results and the exact child attempts. The goal-only report excludes summary traffic.
 
@@ -118,6 +118,8 @@ Run the [same 12 goals](test/efficiency-delegated.integration.mjs) twice with `R
 | Grouped delegation | 60 → 66 | 5,492,000 → 4,163,000 |
 
 For the decision check, add `RELAY_TRIAL_DECISIONS=1` to both runs. The three Relay paths pin a new decision revision on each goal. Every Relay request for work must carry the correct revision. Direct Codex remains the plain control. Grouped traffic fell from about 5.74 MB to 4.27 MB in that pair. Totals vary with temporary paths and the roster visible when a helper starts. These are serialized bytes in a scripted experiment. Actual token usage, cache behavior and live summary quality remain unknown. Relay does not schedule automatic compaction.
+
+### Reusing stable context
 
 Relative to the same fixtures on `2c22c1a`, shortening repeated instructions and tool descriptions reduced inventory traffic from 79,817 to 75,291 bytes per result. [Solo context reuse](test/solo-ownership.integration.mjs) brought it to 63,787. Further [marker edits](test/active-marker.test.mjs) and tool changes brought it to 63,503. The [shorter tool descriptions](test/coordination-wording.test.mjs) reduced extra schema bytes per request from 4,976 to 4,494, down from the initial 6,148. Each inventory result took two requests, bringing the average to 62,539 bytes. The solo Relay path still used about 52% more input and schema bytes than direct Codex. An [offline routing test](test/lead-policy.test.mjs) with ten agents and ten 2,000-byte decisions measured 43,913 bytes for the full team response and 3,260 with `rosterOnly`. The smaller response retains assignments, limits and waits.
 
@@ -152,6 +154,16 @@ The [brief trial](test/brief-delta.integration.mjs) compares the same installed 
 | Small brief on a team or solo, large brief on unscoped solo tasks | 0 | About 0% |
 
 The first request with a separate brief cost about 138 extra bytes. On the solo thread, eight turns with changing file scopes produced eight copies of the brief across the cumulative request histories, down from 36. A small amount of CLI metadata varies between runs. These figures measure serialized JSON with scripted responses. A [separate calculation](test/brief-resume.integration.mjs) checks edited brief and decision values after explicit compaction and restart, then checks a fresh peer without private history. In the [partial delegation trial](test/delegation-partial.integration.mjs), a denied request alongside an accepted one produced only the accepted child’s report, with three Relay turns and four provider requests.
+
+The [worker instructions trial](test/instructions-delta.integration.mjs) compares the same ten file-scoped assignments with the instructions inline or in a separate group. Run `node --test test/instructions-delta.integration.mjs` with the installed CLI. A local scripted responder reads the settlement fee at the end of the current instructions. Each case verifies the output and the exact file, with one start and one request per assignment.
+
+| Cumulative requests | Inline bytes | Separate group bytes |
+| --- | ---: | ---: |
+| First assignment | 56,745 | 57,185 |
+| Eight assignments with the same 8,488-byte instructions | 791,636 | 546,208 |
+| All ten including an edit and a clear | 1,101,086 | 732,944 |
+
+These totals include history, schemas and variable CLI metadata. The first request grew by 440 bytes. Across the first eight assignments, input fell from 522,196 to 276,768 bytes and schemas stayed at 81,632 bytes. The [split rules](test/instructions-delta.test.mjs) apply independently to each formatted line of instructions or shared brief at 3,600 UTF-8 bytes or more on a team or a file-scoped solo assignment. Relay falls back to inline text when needed to fit the existing limits. A [restart trial](test/instructions-resume.integration.mjs) checks edits, compaction, SQLite recovery, a fork and clearing. Previous wording can remain in conversation history even when it no longer applies.
 
 **Real tokens per correct result remain unknown.** The loopback supplies fixed synthetic usage. [Accounting tests](test/coordination-usage.test.mjs) exercise chronological provider events, including retries and helper turns. The collector deduplicates readings per account, thread and turn. Cached input is part of input and reasoning output is part of output. Missing or inconsistent coverage leaves totals unknown. Investigate unexplained increases in turns, requests or context before expanding scope. A live comparison needs independently accepted results and complete provider readings.
 

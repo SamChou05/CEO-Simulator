@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 
-const trusted = (name) => name === 'relayBody' || name === 'relayBrief'
+const trusted = (name) => ['relayBody', 'relayBrief', 'relayInstructions'].includes(name)
 
 // Independent of the production encoder. Preserve arrival order to catch
 // missing, reordered or repeated parts, including an unchanged prefix.
@@ -63,6 +63,7 @@ export function activeMarker(input) {
     ...(active.groups.relayBrief ? ['relayBrief'] : []),
     'relayDeferred',
     'relayEvidence',
+    ...(active.groups.relayInstructions ? ['relayInstructions'] : []),
     'relayResults',
   ])
   return active
