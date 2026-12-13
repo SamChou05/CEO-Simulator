@@ -42,13 +42,16 @@ function earlierNote(p: Project, task: Task, to: Worker, snapshot?: Snapshot) {
   // later attempt failed before starting. Resolve identity by Relay ID.
   // A retry reminder describes only the run being resumed.
   const last = task.attempts.length - 1
-  const start = task.worker === to.id ? Math.max(0, last) : 0
+  const retry = task.worker === to.id
+  const start = retry ? Math.max(0, last) : 0
   for (let i = last; i >= start; --i) {
     // Unbatched dispatches can also carry an explicit recovery binding.
     const a = task.attempts[i]
     const note = a.moveNote
-    if (a.worker !== to.id || !a.turn || !note || note.worker !== to.id || !readable(note)) continue
-    const { profile, provider } = turnAccount(to, turnAccounts(snapshot))
+    if (a.worker !== to.id || (!retry && !a.turn) || !note || note.worker !== to.id || !readable(note))
+      continue
+    const accounts = turnAccounts(snapshot)
+    const { profile, provider } = turnAccount(to, accounts)
     if (
       provider !== 'codex' ||
       !profile ||
@@ -66,19 +69,48 @@ function earlierNote(p: Project, task: Task, to: Worker, snapshot?: Snapshot) {
       !['failed', 'interrupted', 'completed'].includes(a.status)
     )
       return
-    const match = ownedAttempt(p, { task: task.id, worker: to.id, attempt: a.id, turn: a.turn })
-    if (match?.task !== task || match.worker !== to || match.attempt !== a) return
     const receipts = attemptReceipts(p)
     const { source, valid } = receipts.moveInfo(a, task.id)
+    const sender = source && receipts.worker(source.worker)
     if (
       !valid ||
       !source ||
+      !sender ||
       !receipts.worker(task.worker) ||
       !identifier(source.id) ||
       !identifier(source.worker) ||
-      !attemptAccount(source, receipts.worker(source.worker))
+      !attemptAccount(source, sender)
     )
       return
+    // The dispatch reservation consumes the note even if the start reply
+    // never arrives. A missing turn can support a retry warning only.
+    if (a.turn === undefined) {
+      const original = turnAccount(sender, accounts).profile
+      if (
+        !identifier(task.id) ||
+        !identifier(a.id) ||
+        task.moveNote !== undefined ||
+        task.proposal ||
+        a.status !== task.status ||
+        a.cwd !== (to.cwd || p.cwd) ||
+        !attemptAccount(a, to) ||
+        (a.recovery && a.recovery.version !== task.assignmentVersion) ||
+        p.workers.some((w) => w.run?.task === task.id || w.run?.key === a.id) ||
+        !original ||
+        original.accountChanged ||
+        original.loginReview ||
+        !resumeMatches(sender, source) ||
+        source.planning ||
+        (source.recovery && source.recovery.task !== task.id) ||
+        task.attempts
+          .slice(task.attempts.indexOf(source) + 1, i)
+          .some((run) => run.worker !== to.id || run.turn || run.moveNote)
+      )
+        return
+      return { number: i + 1, unconfirmed: true }
+    }
+    const match = ownedAttempt(p, { task: task.id, worker: to.id, attempt: a.id, turn: a.turn })
+    if (match?.task !== task || match.worker !== to || match.attempt !== a) return
     const text = formatMoveNote(note)
     return { number: i + 1, text, key: JSON.stringify([i, a.id, a.turn, to.codex, note.attempt, text]) }
   }
@@ -88,6 +120,13 @@ export function PriorMoveNote({ task, to, name }: { task: Task; to: Worker; name
   const { p, snapshot } = usePanel()
   const prior = useMemo(() => earlierNote(p, task, to, snapshot), [p, task, to, snapshot])
   if (!prior) return null
+  if (prior.unconfirmed)
+    return (
+      <p className="rd-warn" role="status" style={{ flexBasis: '100%' }}>
+        The continuation note from Run {prior.number} may have reached the agent. Resume could repeat work and
+        won’t resend the note. Inspect Run history and the checkout first.
+      </p>
+    )
   const retry = task.worker === to.id
   return (
     <details

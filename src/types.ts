@@ -110,7 +110,7 @@ export type TokenBreakdown = {
 }
 export type Attempt = {
   planning?: boolean
-  recovery?: { task: string; thread: string; version: string; revision?: string }
+  recovery?: { task: string; thread: string; version: string; revision?: string; moveSubmission?: string }
   provider?: Account['provider']
   resultBrief?: ResultBrief
   resultFilter?: ResultFilter

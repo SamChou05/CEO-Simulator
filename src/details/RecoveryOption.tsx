@@ -1,7 +1,7 @@
 import { ChevronRight } from 'lucide-react'
 import Recovery, { PreviousActivity } from '../recovery/Recovery'
 import { by as byId } from '../model'
-import { submissionHold } from '../../server/recovery/submission.mjs'
+import { submissionScope } from '../../server/recovery/submission.mjs'
 import { attemptReceipts } from '../deferredAttachments'
 import { unique } from '../records'
 import { turnAccounts } from '../TurnSettings'
@@ -31,21 +31,30 @@ function submissionKey(
     unique(p.tasks, task.id) !== task
   )
     return
-  const hold = submissionHold(p, task, owner, attempt, task.assignmentVersion)
-  if (!hold || (panel.kind !== 'task' && (panel.kind !== 'issue' || hold.id !== panel.id))) return
-  const { provider, profile } = turnAccount(owner, turnAccounts(snapshot))
+  const submission = submissionScope(p, task, owner, attempt, task.assignmentVersion)
+  if (!submission) return
+  const { hold, source } = submission
+  if (panel.kind !== 'task' && (panel.kind !== 'issue' || hold.id !== panel.id)) return
+  const accounts = turnAccounts(snapshot)
+  const endpoints = source ? [owner, source.worker] : [owner]
+  for (const endpoint of endpoints) {
+    const { provider, profile } = turnAccount(endpoint, accounts)
+    if (
+      provider !== 'codex' ||
+      !profile?.online ||
+      !profile.signedIn ||
+      profile.accountChanged ||
+      profile.loginReview ||
+      unique(p.workers, endpoint.id) !== endpoint ||
+      snapshot.projects.some((project) =>
+        project.workers.some((w) => w !== endpoint && w.codex === endpoint.codex),
+      )
+    )
+      return
+  }
   if (
-    provider !== 'codex' ||
-    profile?.online !== true ||
-    profile.signedIn !== true ||
-    profile.accountChanged ||
-    profile.loginReview ||
-    unique(p.workers, owner.id) !== owner ||
     p.workers.some((w) => w.run?.task === task.id || w.run?.key === attempt.id) ||
     p.messages.some((m) => m.attempt === attempt.id) ||
-    snapshot.projects.some((project) =>
-      project.workers.some((w) => w !== owner && w.codex === owner.codex),
-    ) ||
     attemptReceipts(p).run(attempt.id)?.attempt !== attempt
   )
     return
@@ -57,11 +66,8 @@ function submissionKey(
     binding.version,
     hold.id,
     hold.at,
-    owner.id,
-    owner.codex,
-    profile.id,
-    owner.profileRevision,
-    owner.missionVersion,
+    binding.moveSubmission,
+    endpoints.map((w) => [w.id, w.codex, w.accountId, w.profileRevision, w.missionVersion]),
     attempt.cwd,
     attempt.id,
     attempt.status,

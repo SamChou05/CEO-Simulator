@@ -3,19 +3,22 @@ import { EventEmitter } from 'node:events'
 import test from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
 import { Coordinator } from '../server/coordinator.mjs'
+import { withMoveNote } from '../server/move-note.mjs'
+import { submissionScope } from '../server/recovery/submission.mjs'
 import { qualify } from '../server/accounts/handles.mjs'
 import { CodexPool } from '../server/accounts/pool.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
 
 // Keep the dispatch reservation exactly as written before turn/start.
 // The scripted provider records a turn, but never returns its ID to Relay.
-async function lost(t, { restart = true, pooled = false } = {}) {
+async function lost(t, { restart = true, pooled = false, move, source = 'failed' } = {}) {
   const db = new Store(':memory:')
   t.after(() => db.close())
   const project = makeProject('Fixture', '/private/checkout', 'main')
   const owner = pooled ? 'work' : 'default'
   const worker = id()
   project.workers.push({ id: worker, name: 'A', chat: [], accountId: owner, codex: qualify(owner, 'native') })
+  if (move) project.workers.push({ id: 'source', name: 'A', chat: [], codex: 'origin' })
   db.save(project)
   const thread = { id: 'native', cwd: project.cwd, status: { type: 'idle' } }
   const page = { data: [], nextCursor: null }
@@ -31,7 +34,12 @@ async function lost(t, { restart = true, pooled = false } = {}) {
           await hooks.metadata?.()
           return { thread }
         }
+        if (method === 'turn/interrupt') {
+          assert.deepEqual(params, { threadId: 'origin', turnId: 'source-turn' })
+          return {}
+        }
         if (method === 'turn/start') {
+          if (params.threadId === 'origin') return { turn: { id: 'source-turn' } }
           page.data.unshift({
             id: 'remote-turn',
             status: 'completed',
@@ -71,18 +79,43 @@ async function lost(t, { restart = true, pooled = false } = {}) {
   boot()
   const act = (type, fields) => c.action({ type, key: id(), project: project.id, ...fields })
   c.bind = async () => {}
-  const task = await act('task', { worker, title: 'Private task 🪴' })
+  const task = await act('task', { worker: move ? 'source' : worker, title: 'Private task 🪴' })
   await flush()
+  if (move) {
+    const [p] = c.projects
+    if (source === 'restart') {
+      boot()
+      c.bind = async () => {}
+    } else {
+      if (source === 'interrupted')
+        await act('interrupt', { worker: 'source', expectedTurnId: 'source-turn' })
+      await c.finish(p, p.workers[1], { id: 'source-turn', status: source })
+    }
+    await flush()
+    const [view] = c.snapshot().projects
+    const [row] = view.tasks
+    await act('reassign', {
+      id: task,
+      worker,
+      expectedOwner: view.workers[0].missionVersion,
+      expectedAssignmentVersion: row.assignmentVersion,
+      expectedWorker: 'source',
+      expectedStatus: source === 'failed' ? 'failed' : 'interrupted',
+      expectedTurnId: null,
+      moveNote: { attempt: row.attempts[0].id, ...move },
+    })
+    await flush()
+  }
   if (restart) boot()
   const [p] = c.projects
   const [w] = p.workers
   const [job] = p.tasks
-  const [attempt] = job.attempts
+  const attempt = job.attempts.at(-1)
   assert.equal(job.status, restart ? 'interrupted' : 'failed')
   assert.equal(attempt.turn, undefined)
   assert.equal(attempt.recovery.thread, w.codex)
   assert.equal(page.data[0].items[0].clientId, attempt.id)
-  assert.equal(calls.filter((x) => x.method === 'turn/start').length, 1)
+  assert.equal(calls.filter((x) => x.method === 'turn/start').length, move ? 2 : 1)
   calls.length = 0
   const read = () => act('readRecovery', { worker, task, attempt: attempt.id })
   return { db, c, p, w, job, attempt, read, calls, remote, thread, page, hooks }
@@ -353,4 +386,143 @@ test('activity on the correct thread is a reason to wait, never attribution to t
   )
   f.thread.cwd = '/other'
   assert.equal((await f.read()).threadActive, undefined)
+})
+
+const note = {
+  completed: 'Private analysis',
+  remaining: 'Check one file.\nThen verify.',
+  caution: 'No changes yet.',
+}
+test('a moved submission checks only the recipient and never binds, previews or replays a turn', async (t) => {
+  for (const restart of [true, false]) {
+    const f = await lost(t, { move: note, pooled: true, restart, source: restart ? 'failed' : 'restart' })
+    const { p, c, db, job, attempt, page, calls } = f
+    assert.match(attempt.recovery.moveSubmission, /^[a-f0-9]{64}$/)
+    const [snapshot] = c.snapshot().projects
+    const [task] = snapshot.tasks
+    assert.equal(
+      submissionScope(snapshot, task, snapshot.workers[0], task.attempts[1], task.assignmentVersion)?.hold.id,
+      p.issues[0].id,
+    )
+    const user = page.data[0].items[0]
+    assert.equal(user.content[0].text, withMoveNote(job.title, note))
+    const before = structuredClone(p)
+    const saved = db.load()
+    const result = await f.read()
+    assert.equal(result.startMatch, 'completed')
+    assert.equal(result.state, 'unknown')
+    assert.equal(result.turn, undefined)
+    assert.doesNotMatch(JSON.stringify(result), /private|remote-|native|continuation|caution/i)
+    assert.deepEqual(
+      calls.map((c) => c.method),
+      ['thread/read', 'thread/turns/list', 'thread/read', 'thread/turns/list'],
+    )
+    assert.ok(calls.every((c) => c.account === 'work' && c.params.threadId === 'native'))
+    const denied = await c.action({
+      type: 'reviewRecovery',
+      key: id(),
+      project: p.id,
+      worker: job.worker,
+      task: job.id,
+      attempt: attempt.id,
+      turn: page.data[0].id,
+      expectedAssignmentVersion: task.assignmentVersion,
+    })
+    assert.equal(denied.eligible, false)
+    assert.equal(calls.length, 4)
+    assert.deepEqual(p, before)
+    assert.deepEqual(db.load(), saved)
+    user.content[0].text = job.title
+    await unknown(f)
+    user.content[0].text = withMoveNote(job.title, note)
+    f.w.chat.push({ id: attempt.id, role: 'user', text: job.title })
+    calls.length = 0
+    await unknown(f)
+    assert.deepEqual(calls, [])
+  }
+})
+
+test('a note must still name exactly the same failed source, assignment and recipient', async (t) => {
+  for (const change of [
+    ({ attempt }) => delete attempt.recovery.moveSubmission,
+    ({ attempt }) => (attempt.moveNote.completed += ' '),
+    ({ attempt }) => attempt.moveNote.atMove.revision++,
+    ({ attempt }) => (attempt.moveNote.worker = 'source'),
+    ({ attempt }) => (attempt.moveNote.holdForBrief = true),
+    ({ attempt }) => (attempt.moveNote.evidence = []),
+    ({ attempt }) => (attempt.moveNote.omitResults = []),
+    ({ job, attempt }) => {
+      job.attempts[0].id = attempt.moveNote.attempt = id()
+    },
+    ({ job }) => (job.attempts[0].turn = id()),
+    ({ job }) => (job.attempts[0].recovery.version = 'f'.repeat(32)),
+    ({ p }) => (p.workers[1].archived = true),
+    ({ p }) => (p.workers[1].instructions = 'Other instructions'),
+    ({ p }) => (p.workers[1].provider = 'claude'),
+    ({ p, job }) => (p.workers[1].codex = job.attempts[0].recovery.thread = 'other-origin'),
+    ({ job }) => job.deps.push('pending'),
+    ({ job }) => (job.evidence = { kind: 'github', text: 'private', edited: false }),
+    ({ p }) => (p.workers[1].accountId = 'work'),
+    ({ p }) => p.workers.push({ ...p.workers[1] }),
+    ({ w }) => (w.profileRevision = 1),
+    ({ job }) => (job.files = 'changed'),
+    ({ p, job }) => p.messages.push({ id: id(), attempt: job.attempts[0].id, state: 'acted' }),
+    ({ p, job }) => (p.calls.x = { steer: { attempt: job.attempts[0].id } }),
+    ({ p, job }) =>
+      p.issues.push({ id: id(), task: job.id, worker: 'source', kind: 'permission', closed: 'Allowed' }),
+  ]) {
+    const f = await lost(t, { move: note, pooled: true })
+    change(f)
+    await unknown(f)
+    assert.deepEqual(f.calls, [], String(change))
+  }
+  const complex = await lost(t, { move: { ...note, skipDeferred: true } })
+  assert.equal(complex.attempt.recovery.moveSubmission, undefined)
+  await unknown(complex)
+  assert.deepEqual(complex.calls, [])
+})
+
+test('a changed source or note during the last history read invalidates a match', async (t) => {
+  for (const change of [
+    (f) => (f.attempt.moveNote.caution += ' Edited.'),
+    (f) => (f.job.attempts[0].id = f.attempt.moveNote.attempt = id()),
+    (f) => (f.p.workers[1].profileRevision = 2),
+  ]) {
+    const f = await lost(t, { move: note })
+    let n = 0
+    f.hooks.history = () => {
+      if (++n === 2) change(f)
+    }
+    await unknown(f)
+    assert.equal(n, 2)
+  }
+})
+
+test('a confirmed manual interrupt has no prior issue and requires the exact original activity', async (t) => {
+  const f = await lost(t, { move: note, source: 'interrupted', pooled: true })
+  const { p, job, attempt, c, calls } = f
+  assert.equal(p.issues.length, 1)
+  const [prior] = job.attempts
+  const [move, stop, start] = p.events.filter((e) => e.kind === 'task' && e.ref === job.id)
+  assert.equal(start.startedAttempt, prior.id)
+  assert.equal(prior.status, 'interrupted')
+  assert.match(attempt.recovery.moveSubmission, /^[a-f0-9]{64}$/)
+  const [snapshot] = c.snapshot().projects
+  const [task] = snapshot.tasks
+  assert.ok(submissionScope(snapshot, task, snapshot.workers[0], task.attempts[1], task.assignmentVersion))
+  for (const event of [move, stop, start]) event.text = 'Translated label'
+  assert.equal((await f.read()).startMatch, 'completed')
+  calls.length = 0
+  const original = p.events
+  for (const events of [
+    original.filter((e) => e !== stop),
+    original.filter((e) => e !== start),
+    [...original, start],
+    original.map((e) => (e === move ? { ...e, id: id() } : e)),
+    original.map((e) => (e === stop ? { ...e, worker: job.worker } : e)),
+  ]) {
+    p.events = events
+    await unknown(f)
+    assert.equal(calls.length, 0)
+  }
 })

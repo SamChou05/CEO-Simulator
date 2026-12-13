@@ -1,12 +1,14 @@
 import { isDeepStrictEqual } from 'node:util'
 import { attemptAccount, belongsTo } from '../accounts/routing.mjs'
 import { assignmentVersion } from '../assignment-version.mjs'
+import { withMoveNote } from '../move-note.mjs'
+import { moveSubmission } from './move-submission.mjs'
 import { batchIntro } from '../conversation.mjs'
 import { workerKey } from '../usage/budget.mjs'
 import { uniqueWorker } from '../worker-location.mjs'
 import { identifier, matchesThread } from './identity.mjs'
 import { conflicts, otherAccount, requestOnOtherAccount } from './ownership.mjs'
-import { submissionHold } from './submission.mjs'
+import { submissionScope } from './submission.mjs'
 import { visibleItem } from '../turn-output.mjs'
 
 const limit = 25
@@ -121,7 +123,13 @@ function unclaimed(c, { threadId, attempt, record, worker: w }, turn) {
       for (const row of rows)
         for (const other of row.attempts ?? []) {
           if (other.id === attempt.id) bindings++
-          if (turn && other.turn === turn && conflicts(c, project, w, attempt, other, turn)) return false
+          if (
+            turn &&
+            other !== attempt &&
+            other.turn === turn &&
+            conflicts(c, project, w, attempt, other, turn)
+          )
+            return false
         }
     }
   }
@@ -143,8 +151,28 @@ export async function missingStart(c, p, a, scope) {
     /^Relay (?:message|question|handoff) from /.test(title)
   )
     return
-  const hold = submissionHold(p, t, w, attempt, version)
-  if (!hold) return
+  const initial = submissionScope(p, t, w, attempt, version)
+  if (!initial) return
+  const proof = attempt.recovery.moveSubmission
+  const prompt = withMoveNote(title, attempt.moveNote)
+  const from = initial.source?.worker
+  const sourceConnection = from && c.connectionFor(from)
+  const sameSubmission = () => {
+    const fresh = submissionScope(p, t, w, attempt, version)
+    if (fresh?.hold !== initial.hold || attempt.recovery.moveSubmission !== proof) return false
+    if (!from) return !fresh.source
+    const prior = fresh.source?.attempt
+    return (
+      fresh.source?.worker === from &&
+      prior === initial.source.attempt &&
+      c.connected(from) &&
+      !c.threadActivity.marker(from.codex) &&
+      !c.archiving.has(from) &&
+      c.connectionFor(from) === sourceConnection &&
+      moveSubmission(p, t, w, attempt, fresh.source) === proof &&
+      unclaimed(c, { record: t, threadId: from.codex, worker: from, attempt: prior }, prior.turn)
+    )
+  }
   const current = (turn) => {
     const usage = p.usage?.workers[workerKey(w)]
     const meter = usage?.meter?.attempt
@@ -180,8 +208,8 @@ export async function missingStart(c, p, a, scope) {
       meter.task === t.id &&
       !meter.delivery &&
       (!turn || !meter.prior.includes(turn)) &&
-      (!chat.length || (chat.length === 1 && chat[0].role === 'user' && chat[0].text === title)) &&
-      submissionHold(p, t, w, attempt, version) === hold &&
+      (!chat.length || (chat.length === 1 && chat[0].role === 'user' && chat[0].text === prompt)) &&
+      sameSubmission() &&
       unclaimed(c, scope, turn)
     )
   }
@@ -206,7 +234,7 @@ export async function missingStart(c, p, a, scope) {
       threadId,
       cwd,
       attempt.id,
-      title,
+      prompt,
     )
   const state = threadState(await metadata(), threadId, cwd)
   if (!state || !current()) return

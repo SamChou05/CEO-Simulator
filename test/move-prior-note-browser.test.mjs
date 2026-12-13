@@ -307,3 +307,165 @@ test('Task and Inbox show the last confirmed note separately from Resume and its
   assert.deepEqual(await page.evaluate(() => window.events), [])
   assert.deepEqual(errors, [])
 })
+
+test('Task and Inbox warn before retrying a consumed note without a turn acknowledgement', async (t) => {
+  const ui = await detailsPage(t)
+  if (!ui) return
+  const { page, errors } = ui
+  await page.setViewportSize({ width: 320, height: 610 })
+  const agent = { name: 'Sam', role: 'Developer', skin: 1, chat: [], missionVersion: 'v1' }
+  const from = { ...agent, id: 'one', codex: 'original' }
+  const to = { ...agent, id: 'two', codex: 'acct:work:dHdv', accountId: 'work' }
+  const accounts = ['default', 'work'].map((id) => ({
+    id,
+    name: id,
+    provider: 'codex',
+    online: true,
+    signedIn: true,
+  }))
+  const source = {
+    id: 'source',
+    worker: from.id,
+    status: 'failed',
+    cwd: '/docs',
+    turn: 'first',
+    startedAt: 1,
+    endedAt: 2,
+  }
+  const note = { worker: to.id, attempt: source.id, remaining: 'Private note for the receiving agent' }
+  const lost = {
+    id: 'lost',
+    worker: to.id,
+    status: 'failed',
+    cwd: source.cwd,
+    accountId: to.accountId,
+    startedAt: 3,
+    endedAt: 4,
+    moveNote: note,
+    recovery: { thread: to.codex, task: 'docs', version: 'v2' },
+  }
+  const task = {
+    id: 'docs',
+    at: 1,
+    title: 'Update docs',
+    worker: to.id,
+    assignmentVersion: 'v2',
+    status: lost.status,
+    attempts: [source, lost],
+    deps: [],
+  }
+  const issue = { id: 'hold', title: 'Turn failed', worker: to.id, task: task.id, at: 4, kind: task.status }
+  const project = {
+    id: 'p',
+    name: 'Docs',
+    cwd: source.cwd,
+    branch: 'main',
+    workers: [from, to],
+    tasks: [task],
+    issues: [issue],
+    messages: [],
+    notes: [],
+    events: [],
+  }
+  const warning = page.getByRole('status').filter({ hasText: /continuation note from Run 2/ })
+  const resume = page.getByRole('button', { name: 'Resume', exact: true })
+  const events = () => page.evaluate(() => JSON.parse(JSON.stringify(window.events.splice(0))))
+  for (const kind of ['task', 'issue']) {
+    if (kind === 'issue') {
+      task.status = lost.status = issue.kind = 'interrupted'
+      issue.title = 'Turn interrupted'
+    }
+    const panel = { kind, id: kind === 'task' ? task.id : issue.id }
+    const show = (patch = {}, profiles = accounts) => {
+      const p = { ...project, ...patch }
+      return page.evaluate(
+        (args) => window.show(args),
+        [p, panel, { projects: [p], accounts: profiles, online: true, signedIn: true }],
+      )
+    }
+    const replace = (patch) => ({ tasks: [{ ...task, attempts: [source, { ...lost, ...patch }] }] })
+    await show()
+    assert.ok(await warning.isVisible())
+    assert.match(
+      await warning.innerText(),
+      /may have reached.*Resume could repeat work and won’t resend the note.*Run history and the checkout/s,
+    )
+    assert.doesNotMatch(await page.locator('.rd-body').innerText(), /Private note|received this note/)
+    assert.ok(await page.locator('.rd-body').evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+    const history = page.locator('summary').filter({ hasText: 'Run history (2)' })
+    await history.press('Enter')
+    const receipt = page.locator('summary').filter({ hasText: 'Delivery unconfirmed' })
+    await receipt.press('Space')
+    assert.match(await receipt.locator('..').innerText(), /Private note/)
+    await history.press('Space')
+
+    const check = page.getByRole('button', { name: 'Check submission', exact: true })
+    assert.equal(await check.count(), 0)
+    const origin = { ...source, recovery: { task: task.id, thread: from.codex, version: 'v1' } }
+    const bound = {
+      ...lost,
+      moveNote: { ...note, atMove: { revision: 1, decisions: [] } },
+      recovery: { ...lost.recovery, moveSubmission: 'a'.repeat(64) },
+    }
+    const moved = {
+      tasks: [{ ...task, attempts: [origin, bound] }],
+      issues: [
+        issue,
+        {
+          id: 'closed',
+          title: 'Earlier',
+          task: task.id,
+          worker: from.id,
+          kind: 'failed',
+          at: 2,
+          closed: 'Reassigned',
+        },
+      ],
+    }
+    await show(moved)
+    await check.waitFor()
+    assert.ok(await warning.isVisible())
+    assert.equal((await page.locator('.rd-body').innerText()).match(/Resume could repeat work/g)?.length, 1)
+    await show(moved, [{ ...accounts[0], online: false }, accounts[1]])
+    assert.equal(await check.count(), 0)
+
+    for (const patch of [
+      { activityStale: true },
+      { tasks: [{ ...task, moveNote: note }] },
+      { workers: [from, to, { ...from, id: 'alias', codex: to.codex }] },
+      { tasks: [task, { ...task, id: 'other' }] },
+      { tasks: [{ ...task, attempts: [{ ...source, accountId: 'work' }, lost] }] },
+      replace({ accountId: 'default' }),
+      replace({ recovery: { ...lost.recovery, thread: 'different' } }),
+      replace({ recovery: { ...lost.recovery, version: 'old' } }),
+      replace({ moveNote: { ...note, attempt: 'other' } }),
+      replace({ moveNote: { ...note, worker: from.id } }),
+      replace({ moveNote: { attempt: source.id, worker: to.id, skipDeferred: true }, skippedDeferred: 0 }),
+      replace({ moveNote: undefined }),
+      replace({ turn: 'ack' }),
+    ]) {
+      await show(patch)
+      assert.equal(await warning.count(), 0, JSON.stringify(patch))
+    }
+    for (const profiles of [
+      [...accounts, accounts[1]],
+      [accounts[0], { ...accounts[1], accountChanged: true }],
+      [accounts[1]],
+    ]) {
+      await show({}, profiles)
+      assert.equal(await warning.count(), 0)
+    }
+    await show(replace({ recovery: undefined }))
+    assert.ok(await warning.isVisible())
+    await resume.focus()
+    assert.deepEqual(await events(), [])
+    await resume.press('Enter')
+    const target = { expectedAssignmentVersion: task.assignmentVersion, expectedAttemptId: lost.id }
+    assert.deepEqual(await events(), [
+      kind === 'task'
+        ? { type: 'resume', data: { id: task.id, ...target } }
+        : { type: 'resolve', data: { id: issue.id, answer: 'Resume', ...target } },
+    ])
+  }
+  assert.deepEqual(errors, [])
+})
