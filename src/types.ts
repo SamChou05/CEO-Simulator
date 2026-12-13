@@ -404,6 +404,7 @@ export type WorkspaceCapacity = {
 }
 export type Account = {
   accountChanged?: boolean
+  loginReview?: string
   id: string
   name: string
   provider: 'codex' | 'claude'
@@ -413,7 +414,9 @@ export type Account = {
   defaultModel?: string
 }
 export type Snapshot = {
+  loginReviewError?: string
   accountChanged?: boolean
+  loginReview?: string
   accounts?: Account[]
   workspaceCapacity?: WorkspaceCapacity
   online: boolean

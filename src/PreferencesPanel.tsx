@@ -20,7 +20,7 @@ import { ProjectAlerts } from './notifications/ProjectAlerts'
 import { useAlertSettings } from './notifications/settings'
 import { codexStatus } from './codexStatus'
 import { loginChange } from './work/loginChange.mjs'
-import { ConnectionRecovery, connectionState } from './ConnectionRecovery'
+import { ConnectionRecovery, connectionState, reviewHelp } from './ConnectionRecovery'
 import { AccountOrder } from './AccountOrder'
 import { RoleEffortPolicy } from './RoleEffortPolicy'
 import type { Account, DetailProps, Snapshot } from './types'
@@ -83,11 +83,11 @@ function AccountRoster({ accounts }: { accounts: Account[] }) {
   return (
     <>
       <ul className="pref-accounts" aria-label="Codex accounts">
-        {accounts.map((account) => {
+        {accounts.map((account, index) => {
           const status = connectionState(account)
           const dot = status === 'Online' ? 'working' : status === 'Offline' ? 'waiting' : 'blocked'
           return (
-            <li className="pref-row" key={account.id}>
+            <li className="pref-row" key={account.id + ':' + index}>
               <div>
                 <strong>
                   <bdi>{account.name}</bdi>
@@ -102,7 +102,9 @@ function AccountRoster({ accounts }: { accounts: Account[] }) {
                     </>
                   )}
                 </small>
-                {account.accountChanged === true && <small>{loginChange.help}</small>}
+                {account.accountChanged === true && (
+                  <small>{account.loginReview !== undefined ? reviewHelp : loginChange.help}</small>
+                )}
               </div>
               <span className="pref-account-status">
                 <i className={'dot ' + dot} aria-hidden="true" />
@@ -467,14 +469,18 @@ export function PreferencesPanel({
   const projects = snapshot?.projects ?? s.projects
   const disconnected = projects.some((project) => project.activityStale)
   const primaryStatus = connectionState(primary)
+  const needsReview =
+    !multiple && primary.accountChanged && (accounts.length ? accounts[0] : s).loginReview !== undefined
   const connectionHelp = multiple
     ? `${accounts.filter((a) => connectionState(a) === 'Online').length} of ${accounts.length} online`
-    : primaryStatus === 'Unknown'
-      ? 'Codex status unknown. Reconnect to check again.'
-      : primaryStatus === 'Signed out or unconfirmed'
-        ? (checked ? 'Still signed out or unconfirmed. ' : 'Signed out or unconfirmed. ') +
-          'Run codex login in the original Codex home if needed, then reconnect.'
-        : codexStatus(primary).help
+    : needsReview
+      ? reviewHelp
+      : primaryStatus === 'Unknown'
+        ? 'Codex status unknown. Reconnect to check again.'
+        : primaryStatus === 'Signed out or unconfirmed'
+          ? (checked ? 'Still signed out or unconfirmed. ' : 'Signed out or unconfirmed. ') +
+            'Run codex login in the original Codex home if needed, then reconnect.'
+          : codexStatus(primary).help
   const selected = s.models?.find((m) => m.id === (model || s.defaultModel))
   const workers = p.workers.filter((w) => !w.archived)
   const lead = workers.find((w) => w.lead)
@@ -544,7 +550,7 @@ export function PreferencesPanel({
       if (type === 'limits') saveView()
       if (type === 'reset') view(p.id, { zoom: 1, hiddenLayers: [], order: [], pins: [] })
       if (type === 'reconnect') setChecked(true)
-      else close()
+      else if (type !== 'confirmLogin') close()
     } catch {
     } finally {
       setPending(false)
@@ -574,6 +580,12 @@ export function PreferencesPanel({
       ) : section === 'account' ? (
         <div className="pref-content">
           <h2>Connection</h2>
+          {(snapshot ?? s).loginReviewError && (
+            <p className="pref-recovery-card" role="alert">
+              <strong>Relay couldn’t save the sign-in hold status.</strong> Check local storage before
+              restarting Relay.
+            </p>
+          )}
           {disconnected && (
             <p role="status">
               Relay updates disconnected. All connection states and work counts below are last known and may
@@ -605,8 +617,14 @@ export function PreferencesPanel({
               <small>{primary.defaultModel}</small>
             </div>
           )}
-          {!multiple && primaryStatus !== 'Online' && <p>Queued work may resume after reconnecting.</p>}
+          {!multiple && !needsReview && primaryStatus !== 'Online' && (
+            <p>Queued work may resume after reconnecting.</p>
+          )}
           <ConnectionRecovery
+            blocked={pending || disconnected}
+            confirm={(accountId, expectedLoginReview) =>
+              run('confirmLogin', { accountId, expectedLoginReview })
+            }
             snapshot={{ ...s, ...snapshot, projects }}
             current={p.id}
             openThread={(id) => open({ kind: 'thread', id })}

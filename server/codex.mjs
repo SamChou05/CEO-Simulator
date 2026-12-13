@@ -202,6 +202,7 @@ export class Codex extends EventEmitter {
   #seq = 0
   #accountRevision = 0
   #login = new CodexLogin()
+  #review
   #startupNotice = false
   #noticeTimer
   #noticeRead
@@ -215,8 +216,12 @@ export class Codex extends EventEmitter {
     if (pinDefault) this.#directory = primaryDirectory()
     else if (home !== undefined) this.#directory = accountDirectory(home)
   }
+  watchLogins(register, id = 'default') {
+    this.#review = register(id, () => this.#connect())
+    if (this.#review.token && this.proc) this.#dropAccount('Check the original login in Codex.')
+  }
   get accountChanged() {
-    return this.#login.changed
+    return this.#review?.held || this.#login.changed
   }
   #lost(proc, err) {
     if (this.proc !== proc) return
@@ -228,11 +233,17 @@ export class Codex extends EventEmitter {
     this.#invalidateAccount()
     for (const { reject } of this.#pending.values()) reject(err)
     this.#pending.clear()
-    this.emit('offline', err.message)
+    this.emit('offline', this.#review?.token ? 'Check the original ChatGPT login in Codex.' : err.message)
   }
   async connect() {
+    if (this.#review?.token) return
+    return this.#connect()
+  }
+  async #connect() {
     if (this.online) return
     if (this.connecting) return this.connecting
+    // A failed confirmation must not pin the attempted replacement identity.
+    if (this.#review?.token) this.#login = new CodexLogin()
     // In multi-account mode, only start a default CLI on a known home.
     // Secondary accounts can still connect while the default is unconfigured.
     if (this.#primary && !this.#directory) throw new Error('Set up the default Codex home and restart Relay.')
@@ -261,6 +272,10 @@ export class Codex extends EventEmitter {
         // known login. Only the account response can release this buffer.
         if (packet.id == null && packet.method === 'account/updated') {
           this.#accountUpdated(proc)
+        } else if (this.#review?.held) {
+          // No active requests survive disconnection. Discard unsolicited packets
+          // until the startup check and the SQLite write have both succeeded.
+          return
         } else if (this.#login.holding) {
           if (!this.#login.buffer(packet, line))
             this.#dropAccount(
@@ -305,6 +320,9 @@ export class Codex extends EventEmitter {
           if (this.#startupNotice)
             throw new Error('Could not confirm a stable Codex login. Reconnect and check the account.')
         }
+        if (this.#review?.token && (!this.#login.identified || !this.signedIn))
+          throw new Error('Check the original ChatGPT login in Codex.')
+        this.#review?.save(false)
         this.online = true
         this.emit('ready')
       })
@@ -332,6 +350,13 @@ export class Codex extends EventEmitter {
     return ++this.#accountRevision
   }
   #accountUpdated(proc) {
+    // A restarted host has no identity to compare against. An update after
+    // human confirmation invalidates that consent, even during initialize.
+    if (this.#review?.token) {
+      this.#review.invalidateConfirmation()
+      this.#dropAccount('The Codex sign-in changed during confirmation.')
+      return
+    }
     // The notification carries no verified identity. Withdraw even an in-flight
     // catalog immediately. Protect a known login until it is checked again.
     this.#login.hold()
@@ -394,7 +419,14 @@ export class Codex extends EventEmitter {
     if (revision !== this.#accountRevision) return
     const { account, requiresOpenaiAuth } = result ?? {}
     const problem = this.#login.check(account)
-    if (problem) throw this.#dropAccount(problem)
+    if (problem) {
+      try {
+        this.#review?.save(true)
+      } catch {
+        // The snapshot exposes the write failure. Still retire the pipe.
+      }
+      throw this.#dropAccount(problem)
+    }
     this.#login.release(
       (packet) => this.#notify(packet),
       (packet) => this.send(packet),
@@ -434,6 +466,11 @@ export class Codex extends EventEmitter {
   }
   send(packet) {
     if (!this.proc?.stdin.writable) throw new Error('Codex is offline')
+    if (
+      this.#review?.held &&
+      !['initialize', 'initialized', 'account/read', 'config/read', 'model/list'].includes(packet.method)
+    )
+      throw new Error('Check the original login in Codex.')
     if (this.#login.defer(packet)) return
     this.proc.stdin.write(JSON.stringify(packet) + '\n')
   }

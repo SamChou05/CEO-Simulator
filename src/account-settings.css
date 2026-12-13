@@ -70,3 +70,20 @@
   min-height: 34px;
   font-size: 12px;
 }
+.pref-login-review {
+  margin-top: 12px;
+}
+.pref-login-review label,
+.pref-login-review [role='group'] > div {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 10px;
+  flex-wrap: wrap;
+}
+.pref-login-review label span {
+  flex: 1;
+}
+.pref-login-review input {
+  margin-top: 2px;
+}

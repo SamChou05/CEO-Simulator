@@ -1,3 +1,4 @@
+import { LoginReviews } from './accounts/login-review.mjs'
 import {
   authorizeTextTask,
   authorizedTextTask,
@@ -208,6 +209,7 @@ export class Coordinator {
     { worktreeRoot, observeCheckout = observe, terminalBusy, prepareWorktree = createWorktree } = {},
   ) {
     this.store = store
+    this.loginReviews = new LoginReviews(store, client)
     this.capacity = new WorkspaceCapacity(store)
     this.client = client
     this.checks = new TaskChecks(this, { terminalBusy })
@@ -344,6 +346,7 @@ export class Coordinator {
       ...(!catalog.accounts && this.client.accountChanged === true && { accountChanged: true }),
       error: this.connectionError,
       ...catalog,
+      ...this.loginReviews.snapshot(catalog),
       projects: this.projects.map((p) =>
         presentScheduleVersions(
           presentProject(
@@ -2040,6 +2043,7 @@ export class Coordinator {
   }
   async action(a) {
     const key = required(a.key, 'Request key')
+    if (a.type === 'confirmLogin') return this.loginReviews.confirm(a, key)
     check(
       a.type === 'worker' || !Object.hasOwn(a, 'specialistFor'),
       'Approve a specialist from the pending proposal.',

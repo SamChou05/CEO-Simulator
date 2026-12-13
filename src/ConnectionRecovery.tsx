@@ -1,3 +1,5 @@
+import { useRef, useState } from 'react'
+import { accountPattern } from '../server/accounts/routing.mjs'
 import { loginChange } from './work/loginChange.mjs'
 import { ArrowUpRight } from 'lucide-react'
 import { uniqueById } from './records'
@@ -10,6 +12,9 @@ export function connectionState(profile: Pick<Snapshot, 'online' | 'signedIn' | 
   if (profile.signedIn === false) return 'Signed out or unconfirmed'
   return profile.signedIn === true ? 'Online' : 'Unknown'
 }
+
+export const reviewHelp =
+  'Relay restarted with a sign-in change on hold. Reconnecting alone won’t release it.'
 
 const recovery = {
   'Sign-in changed': loginChange.help,
@@ -35,6 +40,7 @@ type Group = {
   name: string
   state: keyof typeof recovery
   projects: Map<Project, Agent[]>
+  review?: { token: string; scope: string } | null
 }
 
 function affectedProfiles(snapshot: Snapshot) {
@@ -91,16 +97,140 @@ function affectedProfiles(snapshot: Snapshot) {
       if (row && m.state === 'sent' && !m.attempt && !m.defer && !m.failed && !m.dismissed) row.messages++
     }
   }
+  // A held profile can have no active agents. A pooled snapshot's aggregate
+  // flags never authorize a review for Default.
+  const roster = snapshot.accounts ?? [{ ...snapshot, id: 'default', name: 'Default', provider: 'codex' }]
+  for (const [index, profile] of roster.entries()) {
+    const { id, name, loginReview } = profile
+    if (profile.accountChanged !== true || loginReview === undefined) continue
+    const group: Group = groups.get(id) ?? { name, state: 'Sign-in changed', projects: new Map() }
+    groups.set(id, group)
+    group.review = null
+    if (
+      profile.provider !== 'codex' ||
+      typeof id !== 'string' ||
+      !accountPattern.test(id) ||
+      typeof name !== 'string' ||
+      !name.trim() ||
+      typeof loginReview !== 'string' ||
+      !loginReview.trim() ||
+      roster.some(
+        (other, position) =>
+          position !== index &&
+          (other.id === id ||
+            other.loginReview === loginReview ||
+            (typeof other.name === 'string' &&
+              other.name.trim().toLowerCase() === name.trim().toLowerCase())),
+      )
+    )
+      continue
+    // Refresh consent when the reviewed account or its visible queues change.
+    const queues = Array.from(group.projects, ([project, agents]) => [
+      project.id,
+      project.name,
+      project.paused,
+      agents.map(({ worker, queued, waiting, messages }) => [
+        worker.id,
+        worker.name,
+        worker.queuePaused,
+        worker.archived,
+        queued,
+        waiting,
+        messages,
+      ]),
+    ])
+    group.review = {
+      token: loginReview,
+      scope: JSON.stringify([
+        !!snapshot.accounts,
+        !!snapshot.loginReviewError,
+        id,
+        name,
+        loginReview,
+        profile.online,
+        profile.signedIn,
+        queues,
+      ]),
+    }
+  }
   return groups
+}
+
+function LoginReview({ name, confirm }: { name: string; confirm: () => void }) {
+  const [open, setOpen] = useState(false)
+  const [checked, setChecked] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+  return (
+    <div className="pref-login-review">
+      <button
+        type="button"
+        className="btn"
+        ref={trigger}
+        aria-expanded={open}
+        aria-label={'Review sign-in for ' + name}
+        onClick={() => {
+          setChecked(false)
+          setOpen(!open)
+        }}
+      >
+        Review sign-in
+      </button>
+      {open && (
+        <div role="group" aria-label={'Confirm sign-in for ' + name}>
+          <p>
+            Check the original account in native Codex for <bdi>{name}</bdi>. Relay can’t verify the previous
+            login after a restart.
+          </p>
+          <p>
+            <strong>
+              Queued work may start and messages may be delivered immediately across all projects using this
+              account.
+            </strong>
+          </p>
+          <label>
+            <input
+              type="checkbox"
+              autoFocus
+              checked={checked}
+              onChange={(event) => setChecked(event.target.checked)}
+            />
+            <span>
+              I checked that <bdi>{name}</bdi> uses the original Codex sign-in.
+            </span>
+          </label>
+          <div>
+            <button type="button" className="btn primary" disabled={!checked} onClick={confirm}>
+              Confirm sign-in
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => {
+                setOpen(false)
+                setChecked(false)
+                trigger.current?.focus()
+              }}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  )
 }
 
 export function ConnectionRecovery({
   snapshot,
+  blocked,
+  confirm,
   current,
   openThread,
   openProjectThread,
 }: {
   snapshot: Snapshot
+  blocked: boolean
+  confirm: (accountId: string, token: string) => void
   current: string
   openThread: (id: string) => void
   openProjectThread?: (projectId: string, workerId: string) => void
@@ -115,13 +245,17 @@ export function ConnectionRecovery({
         Counts show task status and pending messages separately. Other holds can still prevent work from
         starting.
       </p>
-      {Array.from(groups, ([id, group]) => (
+      {Array.from(groups, ([id, { name, state, projects: affected, review }]) => (
         <div className="pref-recovery-card" key={id}>
           <strong>
-            <bdi>{group.name}</bdi> · {group.state}
+            <bdi>{name}</bdi> · {state}
           </strong>
-          <p>{recovery[group.state]}</p>
-          {Array.from(group.projects, ([project, agents], index) => (
+          {review === undefined ? (
+            <p>{recovery[state]}</p>
+          ) : !review ? (
+            <p>Sign-in review unavailable. Refresh the account list.</p>
+          ) : null}
+          {Array.from(affected, ([project, agents], index) => (
             <div
               className="pref-recovery-project"
               key={projects.has(project) ? project.id : 'ambiguous:' + index}
@@ -179,6 +313,9 @@ export function ConnectionRecovery({
               })}
             </div>
           ))}
+          {review && !blocked && (
+            <LoginReview key={review.scope} name={name} confirm={() => confirm(id, review.token)} />
+          )}
         </div>
       ))}
     </section>

@@ -187,6 +187,12 @@ export class CodexPool extends EventEmitter {
     }
   }
 
+  watchLogins(register) {
+    for (const entry of this.#entries.values()) {
+      if (entry.provider === 'codex') entry.client.watchLogins?.(register, entry.id)
+    }
+  }
+
   #invalidate(entry) {
     entry.online = false
     entry.generation = randomUUID()

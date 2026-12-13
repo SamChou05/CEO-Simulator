@@ -1,7 +1,7 @@
 // A changed login is a hold even when the CLI still reports a signed-in session.
 export const loginChange = {
   label: 'Sign-in changed',
-  help: 'Restore the original sign-in and reconnect.',
+  help: 'Restore the original sign-in. Use Settings → Connection to reconnect or review it.',
   queue: 'Assignments are on hold for this account.',
 }
 

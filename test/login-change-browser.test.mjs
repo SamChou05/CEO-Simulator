@@ -62,7 +62,7 @@ test('changed sign-in holds only the matching account across Overview, settings 
   await page.addScriptTag({ content: output('.js') })
   const publish = () => page.evaluate((data) => window.publish(data), state)
   const waiting = page.getByRole('region', { name: 'Work to check' })
-  const help = 'Restore the original sign-in and reconnect.'
+  const help = 'Restore the original sign-in. Use Settings → Connection to reconnect or review it.'
   const panel = page.getByRole('dialog')
   const recovery = panel.getByRole('region', { name: 'Affected agents' })
   await page.getByText('Studio assignment', { exact: true }).first().waitFor()
