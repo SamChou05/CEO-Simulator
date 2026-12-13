@@ -2,7 +2,7 @@ import { answerIdentity, type LocalAnswer } from './usePeerAnswerCheck'
 import { Inbox } from 'lucide-react'
 import { identifier } from '../../server/attempt-evidence.mjs'
 import { agentLabel } from '../agentLabel'
-import { answerSources } from './peerAnswerSource'
+import { answerSources, answerStatus } from './peerAnswerSource'
 import { AttemptHistory } from '../TaskEvidence'
 import { unique } from '../records'
 import type { Issue, Message } from '../types'
@@ -52,7 +52,7 @@ export function PeerAnswerReceipt({ issue: i, local }: { issue: Issue; local?: L
         )}
         <div className="rd-box rd-stack rd-tight">
           <Block label={label} text={i.closed!} />
-          {proof?.status && <span className="rd-muted">Reply · {proof.status}</span>}
+          {reply && <span className="rd-muted">Reply · {answerStatus(p, reply)}</span>}
           {proof && !reply && !proof.q.dismissed && (
             <span className="rd-muted">Reply receipt unavailable.</span>
           )}

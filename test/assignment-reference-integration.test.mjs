@@ -131,7 +131,7 @@ test('a 96 KiB reference stays separate from deferred messages through restart, 
   const [first] = f.starts
   assert.equal(Buffer.byteLength(checkDispatch(first, evidence)), limit)
   assert.deepEqual(JSON.parse(payload(first, 'relayDeferred')), [
-    { id: message, kind: 'message', from: 'B', text, files: '', remaining: '' },
+    { id: message, kind: 'message', from: 'B', createdByUser: true, text, files: '', remaining: '' },
   ])
   const reserved = f.saved()
   assert.deepEqual(reserved.tasks[0].evidence, evidence)

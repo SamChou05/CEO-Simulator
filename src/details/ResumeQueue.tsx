@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useId, useMemo, useState } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { identifier } from '../../server/attempt-evidence.mjs'
 import { messagePairs } from '../../server/message-pairs.mjs'
@@ -7,6 +7,7 @@ import { queueHints, taskQueueReview } from '../taskQueue.mjs'
 import { unique, uniqueById } from '../records'
 import type { Message, Project, Task, Worker } from '../types'
 import { usePanel } from './context'
+import { answerSources } from './peerAnswerSource'
 import { date, kinds } from './format'
 
 const pageSize = 5
@@ -82,11 +83,41 @@ export function ResumeQueue({ worker, message }: { worker: Worker; message: Mess
   return <QueueList worker={worker} message={message} preview={preview} />
 }
 
+// Check every queued reply, including later pages, against one shared index.
+// A matching message alone cannot prove that its answer became a decision.
+function changedAnswers(project: Project | undefined, { messages, receipts }: Preview) {
+  const labels = new Map<string, string>()
+  if (!project || !messages.some((id) => receipts.get(id)?.replyTo)) return { labels, withdrawn: 0 }
+  let withdrawn = 0
+  const sources = answerSources(project)
+  for (const id of messages) {
+    const reply = receipts.get(id)
+    const note = reply && sources.changed(reply)
+    if (!note) continue
+    if (note.withdrawn) withdrawn++
+    labels.set(id, (note.withdrawn ? 'Decision withdrawn' : 'Decision revised') + ' · v' + note.version)
+  }
+  return { labels, withdrawn }
+}
+
 function QueueList({ worker, message, preview }: { worker: Worker; message?: Message; preview: Preview }) {
-  const { open, busy, panel } = usePanel()
+  const { open, busy, panel, p, snapshot } = usePanel()
   const [limit, setLimit] = useState(pageSize)
+  // The receipt may supply a copy with disambiguated worker names.
+  const project = snapshot ? unique(snapshot.projects, p.id) : p
+  const { labels: changed, withdrawn } = useMemo(() => changedAnswers(project, preview), [project, preview])
   const { workers, assignments, receipts, tasks, messages, deferred, batch, incoming, total } = preview
-  if (total <= 1) return null
+  const revised = changed.size - withdrawn
+  const history = changed.size > 0 && (
+    <span role="status">
+      <strong>{changed.size === 1 ? '1 historical reply' : changed.size + ' historical replies'}</strong>
+      {revised > 0 && ' · ' + revised + (revised === 1 ? ' revised decision' : ' revised decisions')}
+      {withdrawn > 0 &&
+        ' · ' + withdrawn + (withdrawn === 1 ? ' withdrawn decision' : ' withdrawn decisions')}
+      . Original text stays on record.
+    </span>
+  )
+  if (total <= 1) return history
   const counts = [
     messages.length && messages.length + (messages.length === 1 ? ' message' : ' messages'),
     tasks.length && tasks.length + (tasks.length === 1 ? ' task' : ' tasks'),
@@ -115,6 +146,7 @@ function QueueList({ worker, message, preview }: { worker: Worker; message?: Mes
         {deferred.length > 0 && 'Deferred findings may attach to an eligible assignment. '}
         {message && 'Other checks still apply.'}
       </div>
+      {history}
       <details className="rd-deps">
         <summary>
           Review queue <ChevronRight size={14} />
@@ -123,12 +155,17 @@ function QueueList({ worker, message, preview }: { worker: Worker; message?: Mes
           {incoming.slice(0, limit).map((id, index) => {
             const m = receipts.get(id)!
             const from = m.from ? workers.get(m.from)?.name || m.from : 'You'
-            const kind = m.replyTo ? 'Reply' : kinds[m.kind] || 'Message'
+            const kind = changed.has(id)
+              ? 'Historical reply'
+              : m.replyTo
+                ? 'Reply'
+                : kinds[m.kind] || 'Message'
             const tag = m.defer ? 'Deferred' : !worker.run && batch.has(id) ? 'May arrive next' : ''
             const description = [
               tag,
               kind + ' from ' + (m.createdByUser && m.from ? 'You for ' : '') + from,
               date(m.at),
+              changed.get(id),
             ]
               .filter(Boolean)
               .join(' · ')

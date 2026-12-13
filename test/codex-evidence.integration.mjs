@@ -192,7 +192,7 @@ test(
         { id: 'E1', ...evidence },
       ])
       assert.deepEqual(JSON.parse(providerGroup(users, 'relayDeferred', groups.relayDeferred)), [
-        { id: message, kind: 'handoff', from: 'Writer', text, files: '', remaining: '' },
+        { id: message, kind: 'handoff', from: 'Writer', createdByUser: true, text, files: '', remaining: '' },
       ])
       previous = groups
     }

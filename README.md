@@ -403,6 +403,10 @@ In **Project brief**, the source link on a verified decision shows who asked who
 
 Both paths send the answer to the original asker. Open the question or reply to check whether the answer was shared as a decision. The receipt distinguishes a later edit or withdrawal from the original answer. If Relay can’t verify the saved choice, check the brief before relying on it. A paused queue can delay delivery. If the assignment or either agent changed while you were writing, review the current question before sending.
 
+When a linked decision changes before delivery, the paused queue shows **Historical reply** and the revision or withdrawal. Relay sends the original answer with its ID and flags it as historical. The receiving agent can look up the active revision when lookup is available. Changes made after submission appear on the receipt and in the brief. They don’t rewrite the input already sent.
+
+When you send a message for an agent, Relay identifies you as its author in the receiving agent’s input, including deferred messages. This attribution grants no extra permissions. The sender’s checkout and the thread that should receive a reply stay the same.
+
 If the connection drops while sending, use **Check saved answer** in the same tab. Relay reads the latest exchange without sending another reply. If delivery is unconfirmed and the same question is still open, you can review and send again. If you see **Answer saved**, a refresh is still pending. Relay keeps the send button unavailable for that version even if an older snapshot still shows the question as open. If the saved answer differs from your draft, copy the draft before clearing it and checking again. A late reply can also leave a read-only copy of your edit in the open panel. Copy it before closing or reloading.
 
 The resolved question shows the recorded answer and links to the reply when Relay can verify the exchange. **View decision** opens the linked project decision, including its current revision or withdrawal. An older answer can lack a verifiable source.
