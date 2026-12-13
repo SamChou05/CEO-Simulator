@@ -113,7 +113,8 @@ function IssueBody({ i, scope, accepted }: IssueProps) {
     overlap = i.kind === 'overlap',
     input = i.kind === 'input',
     question = i.kind === 'question'
-  const resume = useResumeOutcomes(i.closed || overlap ? undefined : t)
+  const recovery = !i.closed && ['failed', 'interrupted', 'delivery'].includes(i.kind)
+  const resume = useResumeOutcomes(recovery ? t : undefined, recovery && !i.task && i.message ? i : undefined)
   const waitHint = useId()
   const excluded =
     overlap &&
@@ -247,8 +248,7 @@ function IssueBody({ i, scope, accepted }: IssueProps) {
         {!i.closed && !i.stop && t && t.worker === i.worker && ['failed', 'interrupted'].includes(i.kind) && (
           <PendingRevision task={t} />
         )}
-        {!i.closed &&
-          (i.kind === 'failed' || i.kind === 'interrupted' || i.kind === 'delivery') &&
+        {recovery &&
           (t ? (
             <RecoveryOption task={t} onHold={onHold} />
           ) : (

@@ -1,8 +1,10 @@
+import { loginChange } from './work/loginChange.mjs'
 import { ArrowUpRight } from 'lucide-react'
 import { uniqueById } from './records'
 import type { Project, Snapshot, Worker } from './types'
 
-export function connectionState(profile: Pick<Snapshot, 'online' | 'signedIn'>) {
+export function connectionState(profile: Pick<Snapshot, 'online' | 'signedIn' | 'accountChanged'>) {
+  if (profile.accountChanged === true) return 'Sign-in changed'
   if (profile.online === false) return 'Offline'
   if (profile.online !== true) return 'Unknown'
   if (profile.signedIn === false) return 'Signed out or unconfirmed'
@@ -10,6 +12,7 @@ export function connectionState(profile: Pick<Snapshot, 'online' | 'signedIn'>) 
 }
 
 const recovery = {
+  'Sign-in changed': loginChange.help,
   Offline:
     'Check that Relay can access the Codex CLI and the original Codex home, then retry the connection.',
   'Signed out or unconfirmed':

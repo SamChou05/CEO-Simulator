@@ -16,6 +16,8 @@ export function checkThreadAccount(c, accountId, threadId) {
   )
 }
 
+export const accountChangedNotice = 'The Codex sign-in changed. Reconnect the original account and try again.'
+
 const unavailable = 'This Codex account is unavailable. Check the connection and try again.'
 
 function accountTransport(c, accountId) {
@@ -28,6 +30,7 @@ function accountTransport(c, accountId) {
 export function workerAccount(c, w) {
   const accountId = storedAccount(w)
   const client = accountTransport(c, accountId)
+  check(!client.accountChanged, accountChangedNotice)
   const { provider = 'codex' } = w
   check(
     (provider === 'codex' || provider === 'claude') &&
@@ -110,6 +113,7 @@ export function validateWorkerAccount(c, p, a) {
     if (editing) return accountId
   }
   const client = accountTransport(c, accountId)
+  if (explicit || importing) check(!client.accountChanged, accountChangedNotice)
   if (explicit || accountId !== 'default' || (importing && c.client.forAccount))
     check(client?.online && client.signedIn, unavailable)
   if (client.provider === 'claude') checkClaudeCreation(c, p, a, client)

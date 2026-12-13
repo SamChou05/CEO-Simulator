@@ -28,7 +28,7 @@ function Row({ label, settings }: { label: string; settings?: Settings }) {
 // Older single-account hosts report the default connection at the top level.
 // Never use that connection or catalog for a missing pool entry.
 export function turnAccounts(
-  snapshot?: Pick<Snapshot, 'accounts' | 'online' | 'signedIn' | 'models'>,
+  snapshot?: Pick<Snapshot, 'accounts' | 'online' | 'signedIn' | 'models' | 'accountChanged'>,
 ): Account[] {
   if (!snapshot) return []
   if (snapshot.accounts) return snapshot.accounts
@@ -38,6 +38,7 @@ export function turnAccounts(
       name: 'Default',
       provider: 'codex',
       online: snapshot.online,
+      ...(snapshot.accountChanged === true && { accountChanged: true }),
       signedIn: snapshot.signedIn === true,
       models: snapshot.models,
     },
@@ -50,7 +51,13 @@ export function confirmedNext(p: Project, worker: Worker, accounts: Account[] = 
   const next = worker.nextSettings
   if (p.demo || p.activityStale || p.storageHold || worker.effortHold || !next?.model) return
   const { profile, provider } = turnAccount(worker, accounts)
-  if (profile?.provider !== provider || profile.online !== true || profile.signedIn !== true) return
+  if (
+    profile?.provider !== provider ||
+    profile.accountChanged === true ||
+    profile.online !== true ||
+    profile.signedIn !== true
+  )
+    return
   if (provider === 'claude') {
     if (worker.textAssignmentHold) return
     // The host offers one fixed request. A broader or changed catalog

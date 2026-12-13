@@ -1,11 +1,12 @@
-import { resumeMatches } from '../../server/accounts/routing.mjs'
+import { resumeDeliveryMatches, resumeMatches } from '../../server/accounts/routing.mjs'
 import { useState } from 'react'
 import { moveOutcomes, resumeOutcomes } from '../../server/move-outcomes.mjs'
 import type { useMoveEvidence } from './MoveEvidence'
+import { loginChange } from '../work/loginChange.mjs'
 import { turnAccount } from '../work/threadAccount'
 import { turnAccounts } from '../TurnSettings'
 import { unique } from '../records'
-import type { Attempt, Project, Task, Worker } from '../types'
+import type { Attempt, Issue, Project, Snapshot, Task, Worker } from '../types'
 import { usePanel } from './context'
 
 type Row = {
@@ -73,24 +74,28 @@ export function useMoveOutcomes(
   return useOutcomeReview(task, current, 'move', !!to?.missionVersion, evidence.stale)
 }
 
-export function useResumeOutcomes(task?: Task) {
+function resumeHold(p: Project, snapshot?: Snapshot, task?: Task, delivery?: Issue) {
+  if (p.demo || !(delivery || (task && ['interrupted', 'failed'].includes(task.status)))) return
+  const owner = unique(p.workers, task?.worker ?? delivery?.worker)
+  if (!owner || (delivery && !resumeDeliveryMatches(owner, delivery, p.messages)))
+    return 'The original recipient changed. Review the latest record.'
+  if (owner.provider === 'claude')
+    return 'Review the prior work and create a new text assignment. This attempt cannot resume.'
+
+  const profile = snapshot && turnAccount(owner, turnAccounts(snapshot)).profile
+  if (profile?.accountChanged)
+    return (
+      loginChange.label +
+      '. Restore the original Codex account and reconnect before resuming. Check the previous turn for a result first.'
+    )
+  if (owner.threadAccountMismatch || (snapshot && !profile) || !resumeMatches(owner, task?.attempts?.at(-1)))
+    return 'Restore the original Codex account before resuming. Check the previous turn for a result first.'
+}
+
+export function useResumeOutcomes(task?: Task, delivery?: Issue) {
   const { p, snapshot } = usePanel()
   const current = task && resumeOutcomes(p, task)
-  const owner = task && unique(p.workers, task.worker)
-  const binding = owner && snapshot && turnAccount(owner, turnAccounts(snapshot))
-  const unavailable =
-    owner?.threadAccountMismatch ||
-    (binding && !binding.profile) ||
-    (owner && !resumeMatches(owner, task?.attempts?.at(-1)))
-  const hold =
-    !p.demo &&
-    task &&
-    ['interrupted', 'failed'].includes(task.status) &&
-    (owner?.provider === 'claude'
-      ? 'Review the prior work and create a new text assignment. This attempt cannot resume.'
-      : unavailable
-        ? 'Restore the original Codex account before resuming. Check the previous turn for a result first.'
-        : undefined)
+  const hold = resumeHold(p, snapshot, task, delivery)
   const ready = !!current && !!task?.attempts?.at(-1)?.id && unique(p.tasks, task.id) === task
   const review = useOutcomeReview(task, current, 'resume', ready, !!hold)
   if (!hold) return review

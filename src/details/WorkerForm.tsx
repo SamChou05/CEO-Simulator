@@ -341,6 +341,7 @@ function WorkerFields({
   const leadChanged = changingLead && (currentLead?.id ?? null) !== expectedLeadId
   const blocked =
     profileBlocked ||
+    !!account?.selected?.accountChanged ||
     leadChanged ||
     delegationChanged ||
     unavailable ||

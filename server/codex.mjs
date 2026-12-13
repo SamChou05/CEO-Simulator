@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { CodexLogin } from './accounts/codex-login.mjs'
 import { createInterface } from 'node:readline'
 import { EventEmitter } from 'node:events'
 import { codexPages } from './codex-pages.mjs'
@@ -200,6 +201,11 @@ export class Codex extends EventEmitter {
   #pending = new Map()
   #seq = 0
   #accountRevision = 0
+  #login = new CodexLogin()
+  #startupNotice = false
+  #noticeTimer
+  #noticeRead
+  #noticeChecks = []
   #directory
   #primary
   online = false
@@ -208,6 +214,21 @@ export class Codex extends EventEmitter {
     this.#primary = pinDefault
     if (pinDefault) this.#directory = primaryDirectory()
     else if (home !== undefined) this.#directory = accountDirectory(home)
+  }
+  get accountChanged() {
+    return this.#login.changed
+  }
+  #lost(proc, err) {
+    if (this.proc !== proc) return
+    this.proc = null
+    this.connecting = null
+    this.online = false
+    this.#login.disconnect()
+    this.#noticeChecks = []
+    this.#invalidateAccount()
+    for (const { reject } of this.#pending.values()) reject(err)
+    this.#pending.clear()
+    this.emit('offline', err.message)
   }
   async connect() {
     if (this.online) return
@@ -221,16 +242,8 @@ export class Codex extends EventEmitter {
       { stdio: ['pipe', 'pipe', 'pipe'], env: childEnvironment(this.#directory, this.#primary) },
     ))
     proc.stderr.resume()
-    const lost = (err) => {
-      if (this.proc !== proc) return
-      this.proc = null
-      this.connecting = null
-      this.online = false
-      this.#invalidateAccount()
-      for (const { reject } of this.#pending.values()) reject(err)
-      this.#pending.clear()
-      this.emit('offline', err.message)
-    }
+    this.#login.hold()
+    const lost = (err) => this.#lost(proc, err)
     proc.on('error', lost)
     proc.stdin.on('error', lost)
     proc.on('exit', () => lost(new Error('Codex disconnected. Check the CLI and reconnect.')))
@@ -244,13 +257,24 @@ export class Codex extends EventEmitter {
       }
       if (!packet || typeof packet !== 'object' || Array.isArray(packet)) return
       if (packet.method) {
-        this.emit(packet.id == null ? 'event' : 'request', packet)
+        // Keep requests and their resolutions in order while checking a
+        // known login. Only the account response can release this buffer.
+        if (packet.id == null && packet.method === 'account/updated') {
+          this.#accountUpdated(proc)
+        } else if (this.#login.holding) {
+          if (!this.#login.buffer(packet, line))
+            this.#dropAccount(
+              'Too much pending activity during a Codex login check. Reconnect and review the thread.',
+            )
+        } else this.#notify(packet)
       } else {
         const call = this.#pending.get(packet.id)
         if (!call) return
         this.#pending.delete(packet.id)
         if (packet.error) {
-          const error = new Error(packet.error.message)
+          const error = new Error(
+            call.accountRead ? 'Could not read the Codex account.' : packet.error.message,
+          )
           if (call.steerTurn) error.code = 'CODEX_RPC_REJECTED'
           call.reject(error)
         } else if (call.steerTurn && packet.result?.turnId !== call.steerTurn) {
@@ -269,8 +293,18 @@ export class Codex extends EventEmitter {
         checkProcess()
         this.send({ method: 'initialized' })
         this.version = info.userAgent?.split(' ')[0]
+        // A startup notification may supersede a slow account read before
+        // the client is online. Retry once before advertising it as ready.
+        this.#startupNotice = false
         await this.refreshAccount()
         checkProcess()
+        if (this.#startupNotice) {
+          this.#startupNotice = false
+          await this.refreshAccount()
+          checkProcess()
+          if (this.#startupNotice)
+            throw new Error('Could not confirm a stable Codex login. Reconnect and check the account.')
+        }
         this.online = true
         this.emit('ready')
       })
@@ -281,20 +315,90 @@ export class Codex extends EventEmitter {
       })
     return this.connecting
   }
-  // A refresh can overlap checkout verification, another refresh or a
-  // disconnect. Keep the transport alive for approvals and current turns,
-  // but withdraw the previous identity and catalog before the first await.
-  #invalidateAccount() {
+  #notify(packet) {
+    this.#login.observe(packet)
+    this.emit(packet.id == null ? 'event' : 'request', packet)
+  }
+  // Withdraw the previous catalog before the first await.
+  #invalidateAccount(fromNotice = false) {
+    if (!fromNotice) {
+      this.#noticeRead = undefined
+      clearTimeout(this.#noticeTimer)
+      this.#noticeTimer = undefined
+    }
     this.signedIn = false
     this.models = []
     this.accountDefault = undefined
     return ++this.#accountRevision
   }
+  #accountUpdated(proc) {
+    // The notification carries no verified identity. Withdraw even an in-flight
+    // catalog immediately. Protect a known login until it is checked again.
+    this.#login.hold()
+    this.#invalidateAccount(true)
+    if (!this.online) {
+      this.#startupNotice = true
+      return
+    }
+    if (proc.killed || this.#noticeRead || this.#noticeTimer) return
+    // Coalesce a burst into one read without extending the hold on every
+    // packet. A notice during that read invalidates it without a retry loop.
+    this.#noticeTimer = setTimeout(async () => {
+      this.#noticeTimer = undefined
+      if (!this.online) return
+      // Allow a rapid sign-out/sign-in pair, but stop delayed feedback loops
+      // where every completed read schedules another notification.
+      const now = performance.now()
+      this.#noticeChecks = this.#noticeChecks.filter((at) => now - at < 2000)
+      if (this.#noticeChecks.length >= 2) {
+        if (this.#login.holding)
+          this.#dropAccount('Could not confirm a stable Codex login. Reconnect and check the account.')
+        return
+      }
+      this.#noticeChecks.push(now)
+      const read = (this.#noticeRead = this.refreshAccount())
+      // A manual refresh or disconnect supersedes this read.
+      const verified = await read.then(
+        () => this.signedIn,
+        () => false,
+      )
+      if (this.#noticeRead !== read) return
+      this.#noticeRead = undefined
+      if (this.#login.holding)
+        this.#dropAccount('Could not confirm a stable Codex login. Reconnect and check the account.')
+      else if (verified && this.signedIn) this.emit('accountChanged', true)
+    }, 100)
+    this.emit('accountChanged', false)
+  }
+  #dropAccount(message) {
+    // Drop the pipe and expire pending approvals synchronously, before another
+    // packet can affect this client's workers. Keep the original login pinned.
+    const error = new Error(message)
+    const proc = this.proc
+    proc?.kill()
+    this.#lost(proc, error)
+    return error
+  }
   async refreshAccount() {
     const revision = this.#invalidateAccount()
-    verifyHome(this.#directory)
-    const { account, requiresOpenaiAuth } = await this.rpc('account/read', { refreshToken: false })
+    this.#login.hold()
+    let result
+    try {
+      verifyHome(this.#directory)
+      result = await this.rpc('account/read', { refreshToken: false })
+    } catch (err) {
+      if (revision === this.#accountRevision && this.#login.holding)
+        throw this.#dropAccount('Could not check the Codex account. Reconnect to check the original login.')
+      throw err
+    }
     if (revision !== this.#accountRevision) return
+    const { account, requiresOpenaiAuth } = result ?? {}
+    const problem = this.#login.check(account)
+    if (problem) throw this.#dropAccount(problem)
+    this.#login.release(
+      (packet) => this.#notify(packet),
+      (packet) => this.send(packet),
+    )
     if (account?.type === 'chatgpt') {
       const catalog = await this.#readCatalog(revision)
       if (revision !== this.#accountRevision) return
@@ -330,6 +434,7 @@ export class Codex extends EventEmitter {
   }
   send(packet) {
     if (!this.proc?.stdin.writable) throw new Error('Codex is offline')
+    if (this.#login.defer(packet)) return
     this.proc.stdin.write(JSON.stringify(packet) + '\n')
   }
   rpc(method, params) {
@@ -378,7 +483,12 @@ export class Codex extends EventEmitter {
         fn(v)
       }
       const steerTurn = method === 'turn/steer' && params.clientUserMessageId && params.expectedTurnId
-      this.#pending.set(id, { resolve: wrap(resolve), reject: wrap(reject), steerTurn })
+      this.#pending.set(id, {
+        resolve: wrap(resolve),
+        reject: wrap(reject),
+        steerTurn,
+        accountRead: method === 'account/read',
+      })
       try {
         this.send({ method, params, id })
       } catch (err) {

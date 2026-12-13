@@ -72,7 +72,14 @@ import { briefLayoutForTurn, confirmedBriefLayout } from './brief-layout.mjs'
 import { assignmentLayoutForTurn } from './context-entries.mjs'
 import { confirmDecision, decisionWaitReason, proposalReviewReason } from './decision-gates.mjs'
 import { migrateDecisionPrompts } from './project-notes.mjs'
-import { availableSlots, newWorker, pickActive, receivesDelegation } from './worker-profiles.mjs'
+import {
+  accountChangedNotice,
+  availableSlots,
+  newWorker,
+  pickActive,
+  receivesDelegation,
+  workerAccount,
+} from './worker-profiles.mjs'
 import { addChat, addReply } from './conversation.mjs'
 import { answerVersion } from './answer-version.mjs'
 import { resolveGroup, recordAnswer, answerLocally } from './decisions.mjs'
@@ -164,6 +171,7 @@ import { demo } from './demo.mjs'
 import { createWorktree } from './git.mjs'
 import { attemptOf, endAttempt, observe, recordAttempt, targetIssue, verifyHandoff } from './handoffs.mjs'
 import { input, toolResult } from './codex.mjs'
+import { queuePacket } from './codex-buffer.mjs'
 import { execFileSync } from 'node:child_process'
 import { realpathSync, statSync } from 'node:fs'
 import { basename, resolve } from 'node:path'
@@ -258,6 +266,10 @@ export class Coordinator {
       this.changed()
       this.pumpAll()
     })
+    client.on('accountChanged', (verified) => {
+      this.changed()
+      if (verified) this.pumpAll(false)
+    })
     client.on('offline', (reason, id) => {
       this.connectionError = client.online && id ? '' : reason
       if (!id || id === 'default') this.connection++
@@ -281,19 +293,7 @@ export class Coordinator {
       pending &&
       (packet.params?.turnId || packet.params?.turn?.id || packet.method === 'serverRequest/resolved')
     ) {
-      // A retired tool call must not create work on replay. Remove only
-      // earlier calls in this run, preserving later ID reuse and the normal
-      // request/resolution history for approvals.
-      if (packet.id == null && packet.method === 'serverRequest/resolved') {
-        const { requestId, turnId } = packet.params
-        for (let i = pending.length - 1; i >= 0; i--) {
-          const request = pending[i]
-          if (request.id == null || request.id !== requestId || request.method !== 'item/tool/call') continue
-          if (turnId != null && request.params.turnId !== turnId) continue
-          pending.splice(i, 1)
-        }
-      }
-      pending.push(packet)
+      queuePacket(pending, packet)
       return
     }
     if (packet.id == null) this.onEvent(packet)
@@ -318,7 +318,7 @@ export class Coordinator {
   }
   connected(worker) {
     const client = this.transport(worker)
-    return client.online && client.signedIn
+    return client.online && client.signedIn && !client.accountChanged
   }
   readyForTurn(p, w) {
     return (
@@ -341,6 +341,7 @@ export class Coordinator {
       workspaceCapacity,
       online: this.client.online,
       signedIn: this.client.signedIn,
+      ...(!catalog.accounts && this.client.accountChanged === true && { accountChanged: true }),
       error: this.connectionError,
       ...catalog,
       projects: this.projects.map((p) =>
@@ -1075,6 +1076,7 @@ export class Coordinator {
       r?.turn && !r.stop && !r.steering && !r.finishing,
       'Wait for the current request to finish connecting',
     )
+    check(!this.transport(w).accountChanged, accountChangedNotice)
     if (action) return directSteer(this, p, w, action, text)
     if (uniqueWorker(p, w.id) !== w || !reservePeerSteer(this, p, w, m)) return
     if (m) rememberPeerAuthor(p, r, m)
@@ -2020,8 +2022,10 @@ export class Coordinator {
       case 'resolve': {
         const issue = p.issues.find((i) => i.id === a.id) || peerGuardIssues(p).find((i) => i.id === a.id)
         if (issue?.stop && !issue.closed) {
-          if (issue.task && required(a.answer, 'Answer') === 'Resume')
-            checkResume(this, p, task(p, issue.task), a, issue.worker)
+          if (required(a.answer, 'Answer') === 'Resume') {
+            if (issue.task) checkResume(this, p, task(p, issue.task), a, issue.worker)
+            else if (!p.demo) workerAccount(this, owner(p, issue.worker))
+          }
           return releaseStop(this, p, issue, a, () => this.resolve(p, issue, a))
         }
         return this.resolve(p, issue, a)

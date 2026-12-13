@@ -19,6 +19,7 @@ import {
 import { ProjectAlerts } from './notifications/ProjectAlerts'
 import { useAlertSettings } from './notifications/settings'
 import { codexStatus } from './codexStatus'
+import { loginChange } from './work/loginChange.mjs'
 import { ConnectionRecovery, connectionState } from './ConnectionRecovery'
 import { AccountOrder } from './AccountOrder'
 import { RoleEffortPolicy } from './RoleEffortPolicy'
@@ -96,11 +97,12 @@ function AccountRoster({ accounts }: { accounts: Account[] }) {
                   {account.defaultModel && (
                     <>
                       {' '}
-                      · {account.online && account.signedIn ? 'Default model' : 'Last known default'} ·{' '}
+                      · {status === 'Online' ? 'Default model' : 'Last known default'} ·{' '}
                       <bdi>{account.defaultModel}</bdi>
                     </>
                   )}
                 </small>
+                {account.accountChanged === true && <small>{loginChange.help}</small>}
               </div>
               <span className="pref-account-status">
                 <i className={'dot ' + dot} aria-hidden="true" />
@@ -112,7 +114,7 @@ function AccountRoster({ accounts }: { accounts: Account[] }) {
       </ul>
       <p>
         Refresh all retries offline connections and checks sign-in and models. Queued work may resume.
-        {accounts.some((account) => account.online && account.signedIn === false) &&
+        {accounts.some((account) => connectionState(account) === 'Signed out or unconfirmed') &&
           ' A failed check can also hide sign-in status.'}
       </p>
       <p>Choose an account in Find Codex threads. Each imported thread stays on its original account.</p>
@@ -457,15 +459,19 @@ export function PreferencesPanel({
   const [reset, setReset] = useState(false)
   const accounts = snapshot?.accounts ?? s.accounts ?? []
   const multiple = accounts.some((a) => a.id !== 'default')
-  const primary = !multiple && accounts.length ? { ...s, ...accounts[0], signedIn: accounts[0].signedIn } : s
+  const primary =
+    !multiple && accounts.length
+      ? { ...s, ...accounts[0], signedIn: accounts[0].signedIn, accountChanged: accounts[0].accountChanged }
+      : s
   const [checked, setChecked] = useState(false)
   const projects = snapshot?.projects ?? s.projects
   const disconnected = projects.some((project) => project.activityStale)
+  const primaryStatus = connectionState(primary)
   const connectionHelp = multiple
-    ? `${accounts.filter((a) => a.online && a.signedIn).length} of ${accounts.length} online`
-    : connectionState(primary) === 'Unknown'
+    ? `${accounts.filter((a) => connectionState(a) === 'Online').length} of ${accounts.length} online`
+    : primaryStatus === 'Unknown'
       ? 'Codex status unknown. Reconnect to check again.'
-      : primary.online && primary.signedIn === false
+      : primaryStatus === 'Signed out or unconfirmed'
         ? (checked ? 'Still signed out or unconfirmed. ' : 'Signed out or unconfirmed. ') +
           'Run codex login in the original Codex home if needed, then reconnect.'
         : codexStatus(primary).help
@@ -577,6 +583,7 @@ export function PreferencesPanel({
           <div className="pref-row">
             <div>
               {multiple ? 'Codex accounts' : 'Codex CLI'}
+              {!multiple && primaryStatus === 'Sign-in changed' && ' · ' + primaryStatus}
               <small role="status">{pending ? 'Checking Codex…' : connectionHelp}</small>
             </div>
             <button className="btn" onClick={() => run('reconnect')} disabled={pending}>
@@ -585,7 +592,7 @@ export function PreferencesPanel({
             </button>
           </div>
           {multiple && <AccountRoster accounts={accounts} />}
-          {!multiple && !primary.online && primary.error && (
+          {!multiple && !primary.accountChanged && !primary.online && primary.error && (
             <details className="connection-details">
               <summary>Connection details</summary>
               <p>{primary.error}</p>
@@ -594,17 +601,11 @@ export function PreferencesPanel({
           {p.demo && <p>Demo agents are simulated. Your connection applies to local repositories.</p>}
           {!multiple && primary.defaultModel && (
             <div className="pref-row">
-              <div>
-                {disconnected || connectionState(primary) !== 'Online'
-                  ? 'Last known default'
-                  : 'Default model'}
-              </div>
+              <div>{disconnected || primaryStatus !== 'Online' ? 'Last known default' : 'Default model'}</div>
               <small>{primary.defaultModel}</small>
             </div>
           )}
-          {!multiple && connectionState(primary) !== 'Online' && (
-            <p>Queued work may resume after reconnecting.</p>
-          )}
+          {!multiple && primaryStatus !== 'Online' && <p>Queued work may resume after reconnecting.</p>}
           <ConnectionRecovery
             snapshot={{ ...s, ...snapshot, projects }}
             current={p.id}

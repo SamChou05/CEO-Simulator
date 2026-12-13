@@ -174,6 +174,11 @@ export class CodexPool extends EventEmitter {
         entry.online = true
         this.emit('ready', id)
       })
+      client.on('accountChanged', (verified) => {
+        if (entry.provider !== 'codex' || !entry.online || entry.closed) return
+        if (verified && client.signedIn) entry.refreshFailed = false
+        this.emit('accountChanged', !!profile(entry).signedIn)
+      })
       client.on('offline', (reason) => {
         this.#invalidate(entry)
         this.emit('offline', reason, id)
@@ -282,6 +287,9 @@ export class CodexPool extends EventEmitter {
       get online() {
         return entry.online
       },
+      get accountChanged() {
+        return client.accountChanged === true || undefined
+      },
       get signedIn() {
         return !!profile(entry).signedIn
       },
@@ -324,6 +332,7 @@ export class CodexPool extends EventEmitter {
       name: entry.name,
       provider: entry.provider,
       online: entry.online,
+      ...(entry.client.accountChanged === true && { accountChanged: true }),
       signedIn: !!profile(entry).signedIn,
       models: (profile(entry).models ?? []).map(({ id, name, defaultEffort, efforts }) => ({
         id,

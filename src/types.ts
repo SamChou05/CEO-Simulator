@@ -403,6 +403,7 @@ export type WorkspaceCapacity = {
   connecting: number
 }
 export type Account = {
+  accountChanged?: boolean
   id: string
   name: string
   provider: 'codex' | 'claude'
@@ -412,6 +413,7 @@ export type Account = {
   defaultModel?: string
 }
 export type Snapshot = {
+  accountChanged?: boolean
   accounts?: Account[]
   workspaceCapacity?: WorkspaceCapacity
   online: boolean

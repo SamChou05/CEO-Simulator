@@ -1,7 +1,8 @@
+import { loginChange } from '../work/loginChange.mjs'
 import { profileConflict } from '../../server/accounts/routing.mjs'
 
 /** @typedef {import('../types').Project & { usage?: import('../usage/Usage').UsageSnapshot }} Project */
-/** @typedef {Pick<import('../types').Snapshot, 'online' | 'signedIn' | 'accounts' | 'workspaceCapacity'>} Snapshot */
+/** @typedef {Pick<import('../types').Snapshot, 'online' | 'signedIn' | 'accountChanged' | 'accounts' | 'workspaceCapacity'>} Snapshot */
 /** @typedef {{ worker: import('../types').Worker, stages: number[], busy: boolean, slot?: boolean, queued: number, issue?: import('../types').Issue, question?: import('../types').Message }} Owner */
 
 // Projected alerts hold a task or delivery, not the whole worker. A
@@ -28,9 +29,15 @@ export function queueBlockers(list) {
 const validLimit = (value) =>
   value !== undefined && Number.isSafeInteger(value) && value >= 0 ? value : undefined
 
-/** @returns {'demo' | 'offline' | 'signed-out' | 'online' | 'unknown'} */
+/** @returns {'demo' | 'changed' | 'offline' | 'signed-out' | 'online' | 'unknown'} */
 function connection(demo, snapshot) {
   if (demo) return 'demo'
+  if (
+    Array.isArray(snapshot?.accounts) && snapshot.accounts.length
+      ? snapshot.accounts.every((a) => a?.accountChanged === true)
+      : snapshot?.accountChanged === true
+  )
+    return 'changed'
   if (snapshot?.online === false) return 'offline'
   if (snapshot?.online !== true) return 'unknown'
   if (snapshot.signedIn === false) return 'signed-out'
@@ -75,7 +82,10 @@ function accountHolds(p, snapshot) {
     }
     // Without the pool the host reports only the default connection.
     // An agent bound to a removed account must never inherit that status.
-    if (accountId === 'default' && !accounts.length) continue
+    if (accountId === 'default' && !accounts.length) {
+      if (snapshot.accountChanged === true) holds.set(id, loginChange.label)
+      continue
+    }
     if (!account) {
       holds.set(id, 'Account unavailable')
       continue
@@ -83,7 +93,13 @@ function accountHolds(p, snapshot) {
     const status = connection(false, account)
     if (status !== 'online') {
       const reason =
-        status === 'offline' ? 'Offline' : status === 'signed-out' ? 'Signed out' : 'Connection unknown'
+        status === 'changed'
+          ? loginChange.label
+          : status === 'offline'
+            ? 'Offline'
+            : status === 'signed-out'
+              ? 'Signed out'
+              : 'Connection unknown'
       holds.set(id, (account.name || accountId) + ' · ' + reason)
     }
   }

@@ -1,15 +1,10 @@
+import { accountProblem, defaultLoginChanged, loginChange } from '../work/loginChange.mjs'
 import { UserRound } from 'lucide-react'
 import { unique, uniqueById } from '../records'
 import { accountLabels } from '../work/threadAccount'
 import { confirmedNext, turnAccounts } from '../TurnSettings'
 import type { Account, Worker } from '../types'
 import type { Scope } from './context'
-
-function unavailable(account?: Account) {
-  if (!account) return 'Unavailable'
-  if (!account.online) return 'Offline'
-  if (!account.signedIn) return 'Signed out'
-}
 
 // Existing threads can belong to a provider that the creation picker
 // deliberately does not offer. Never infer identity from a display name.
@@ -35,7 +30,11 @@ export function threadAccount({ p, snapshot }: Scope, worker: Worker) {
 export function workerAccount(scope: Scope, id: string) {
   const { p, snapshot } = scope
   const records = snapshot?.accounts ?? []
-  if (p.demo || (id === 'default' && !records.some((a) => a.id !== 'default'))) return
+  if (
+    p.demo ||
+    (id === 'default' && !records.some((a) => a.id !== 'default') && !defaultLoginChanged(snapshot))
+  )
+    return
   const choices = uniqueById(records).filter((a) => a.provider === 'codex')
   // A removed account must not silently fall back to the default. Still let
   // the user explicitly choose the default after the last extra account goes away.
@@ -46,6 +45,7 @@ export function workerAccount(scope: Scope, id: string) {
       provider: 'codex',
       online: snapshot.online,
       signedIn: !!snapshot.signedIn,
+      accountChanged: snapshot.accountChanged,
       models: snapshot.models,
       defaultModel: snapshot.defaultModel,
     })
@@ -63,7 +63,7 @@ export function workerAccount(scope: Scope, id: string) {
       defaultModel: selected?.defaultModel,
     },
   }
-  return { context, id, choices, selected, problem: unavailable(selected), useAccountDefault }
+  return { context, id, choices, selected, problem: accountProblem(selected), useAccountDefault }
 }
 
 type Props = {
@@ -130,7 +130,7 @@ export function AccountSelect({ account, mode, choose }: Props) {
           </option>
         )}
         {choices.map((option) => {
-          const reason = unavailable(option)
+          const reason = accountProblem(option)
           return (
             <option key={option.id} value={option.id} disabled={!!reason}>
               {option.name}
@@ -147,7 +147,9 @@ export function AccountSelect({ account, mode, choose }: Props) {
       {field}
       {problem ? (
         <span className="rd-warn" role="alert">
-          Account {problem.toLowerCase()}. Reconnect or choose another account.
+          {selected?.accountChanged
+            ? loginChange.label + '. ' + loginChange.help
+            : 'Account ' + problem.toLowerCase() + '. Reconnect or choose another account.'}
         </span>
       ) : (
         <span className="rd-muted">

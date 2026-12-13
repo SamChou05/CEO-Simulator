@@ -1,3 +1,4 @@
+import { defaultLoginChanged, loginChange } from '../work/loginChange.mjs'
 import { resolveTurnSettings, roleModel } from '../../server/turn-settings.mjs'
 
 /**
@@ -204,6 +205,7 @@ export function roleAccount(member, p, snapshot) {
       provider: 'codex',
       online: snapshot.online,
       signedIn: !!snapshot.signedIn,
+      ...(snapshot.accountChanged && { accountChanged: true }),
       models: snapshot.models,
       defaultModel: snapshot.defaultModel,
     }
@@ -233,8 +235,11 @@ export function validateMembers(members, p, snapshot) {
     if (conflicts(member.name)) return 'This agent name is already in use in this project.'
     if (p.demo) return ''
     const account = roleAccount(member, p, snapshot)
+    if (member.accountId === undefined && !hasAccountPool(snapshot) && defaultLoginChanged(snapshot))
+      return loginChange.label + '. ' + loginChange.help
     if (member.accountId !== undefined || hasAccountPool(snapshot)) {
       if (!account) return 'Choose an available Codex account.'
+      if (account.accountChanged) return account.name + ' · ' + loginChange.label + '. ' + loginChange.help
       if (!account.online) return 'Connect ' + account.name + ' before creating this agent.'
       if (!account.signedIn) return 'Sign in to ' + account.name + ' before creating this agent.'
     }

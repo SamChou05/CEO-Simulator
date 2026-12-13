@@ -106,6 +106,7 @@ test('a missing, ambiguous or disconnected account cannot borrow Default, includ
   for (const accounts of [
     [primary, studio, studio],
     [primary, { ...studio, provider: 'other' }],
+    [primary, { ...studio, accountChanged: true }],
     [primary, { ...studio, signedIn: false }],
     [primary, { ...studio, online: false }],
     [primary],
@@ -118,6 +119,10 @@ test('a missing, ambiguous or disconnected account cannot borrow Default, includ
   assert.deepEqual(roleSettings(choice, project, primary), {})
   assert.deepEqual(validateMembers([{ ...choice, accountId: 'default' }], project, primary), [''])
   assert.deepEqual(validateMembers([member], project, { online: false }), [''])
+  assert.match(
+    validateMembers([member], project, { online: false, accountChanged: true })[0],
+    /Sign-in changed/,
+  )
 })
 
 test('a partial batch survives reconnect and resumes only missing roles on their approved accounts', async (t) => {

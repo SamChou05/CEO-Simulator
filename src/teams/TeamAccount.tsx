@@ -1,3 +1,4 @@
+import { accountProblem } from '../work/loginChange.mjs'
 import { UserRound } from 'lucide-react'
 import { uniqueById } from '../records'
 import type { DetailProps } from '../types'
@@ -37,12 +38,15 @@ export function TeamAccount({ member, p, snapshot, disabled, choose }: Props) {
           </option>
         )}
         {pooled ? (
-          choices.map((account) => (
-            <option key={account.id} value={account.id} disabled={!account.online || !account.signedIn}>
-              {account.name}
-              {!account.online ? ' · Offline' : !account.signedIn ? ' · Signed out' : ''}
-            </option>
-          ))
+          choices.map((account) => {
+            const problem = accountProblem(account)
+            return (
+              <option key={account.id} value={account.id} disabled={!!problem}>
+                {account.name}
+                {problem && ' · ' + problem}
+              </option>
+            )
+          })
         ) : (
           <option value="default">Default</option>
         )}

@@ -1,3 +1,4 @@
+import { loginChange } from '../work/loginChange.mjs'
 import { resolveTurnPlan } from '../../server/turn-settings.mjs'
 import { unique } from '../records'
 import type { Account, Project, Snapshot, Worker } from '../types'
@@ -20,6 +21,7 @@ function compare(
 ): Check {
   const account = unique(accounts, choice.id)
   if (!account || account.name !== choice.name) return { reason: 'Missing or renamed' }
+  if (account.accountChanged === true) return { reason: loginChange.label }
   if (account.online === false) return { reason: 'Offline' }
   if (account.signedIn === false) return { reason: 'Signed out' }
   if (!account.online || !account.signedIn) return { reason: 'Connection unknown' }
@@ -66,6 +68,8 @@ export function accountAdvice(p: Project, worker: Worker, snapshot: Snapshot | u
     accountMismatch(worker, unique(snapshot?.accounts ?? [], worker.accountId ?? 'default')) ||
     missionRestriction(worker)
   if (issue) return { wait: issue + '. Review the selected agent’s account.' }
+  if (!snapshot?.accounts?.length && snapshot?.accountChanged === true)
+    return { wait: loginChange.label + '. ' + loginChange.help }
   const model = worker.nextSettings?.model
   if (!model) return { wait: 'Next model unknown. Review the selected agent’s model.' }
   if (!snapshot || snapshot.online === false || snapshot.signedIn === false)

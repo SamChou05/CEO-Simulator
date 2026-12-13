@@ -1,3 +1,4 @@
+import { loginChange } from '../work/loginChange.mjs'
 import { after } from '../../server/usage/rotation.mjs'
 import { missionRestriction, queueBlockers } from './capacityPreview.mjs'
 import { scopePreview } from './scopePreview.mjs'
@@ -279,11 +280,13 @@ export function firstTurns(queue, steps, info, scope, limit = info.limit, turnLi
   const { current, pairs } = scope.index ?? indexConflicts(scope)
   const stopped = info.paused
     ? 'Needs project resume'
-    : info.connection === 'offline'
-      ? 'Offline'
-      : info.connection === 'signed-out'
-        ? 'Signed out'
-        : ''
+    : info.connection === 'changed'
+      ? loginChange.label
+      : info.connection === 'offline'
+        ? 'Offline'
+        : info.connection === 'signed-out'
+          ? 'Signed out'
+          : ''
   const unknown =
     info.connection === 'unknown' ||
     info.workspace === null ||

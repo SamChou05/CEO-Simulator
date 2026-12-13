@@ -56,6 +56,23 @@ export function resumeMatches(worker, attempt) {
   return thread === undefined || thread === worker.codex
 }
 
+// A failed batch is one decision. Validate every recipient, including
+// replies beyond the first. A steer need not have its own recorded attempt.
+export function resumeDeliveryMatches(worker, issue, messages) {
+  const ids = new Set([issue.message, ...(issue.deliveries || [])])
+  const found = new Set()
+  for (const m of messages) {
+    if (!ids.has(m.id)) continue
+    if (found.has(m.id) || m.to !== worker.id) return false
+    const attempts = m.attempts?.filter((row) => row.id === m.attempt) ?? []
+    if (attempts.length > 1) return false
+    const [attempt] = attempts
+    if (attempt && (attempt.worker !== worker.id || !resumeMatches(worker, attempt))) return false
+    found.add(m.id)
+  }
+  return found.size === ids.size
+}
+
 export function belongsTo(client, thread, id) {
   if (!client.accountOf) return id === 'default' && !String(thread).startsWith('acct:')
   try {

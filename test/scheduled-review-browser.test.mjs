@@ -294,6 +294,10 @@ test('Scheduled mission review', { timeout: 60_000 }, async (t) => {
       assert.match(stale, /Last reported effort hold · Refresh the selected account/)
       assert.doesNotMatch(stale, /Signed in|Effort policy hold/)
       p.activityStale = false
+      studio.accountChanged = true
+      await mount()
+      assert.match(await rows.first().innerText(), /Account Studio · Sign-in changed/)
+      delete studio.accountChanged
       studio.signedIn = false
       await mount()
       assert.match(await rows.first().innerText(), /Account Studio · Signed out/)
