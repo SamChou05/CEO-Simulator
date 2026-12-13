@@ -20,18 +20,21 @@ const limit = 2000
 type Note = Omit<MoveNote, 'worker'>
 
 export function ResumeSharing({ task }: { task: Task }) {
-  const omitted = task.attempts?.at(-1)?.moveNote?.omitResults
-  if (
-    task.moveNote ||
-    !['failed', 'interrupted'].includes(task.status) ||
-    !Array.isArray(omitted) ||
-    !omitted.some((id) => task.deps.includes(id))
-  )
-    return null
+  if (task.moveNote || !['failed', 'interrupted'].includes(task.status)) return null
+  const last = task.attempts?.at(-1)
+  const omitted = last?.moveNote?.omitResults
+  const results = Array.isArray(omitted) && omitted.some((id) => task.deps.includes(id))
+  const skipped =
+    last?.moveNote?.skipDeferred === true &&
+    last.moveNote.worker === task.worker &&
+    last.worker === task.worker
+  if (!results && !skipped) return null
   return (
     <p className="rd-warn" style={{ flexBasis: '100%' }}>
-      Resume includes prerequisite excerpts omitted on the previous attempt. Check Run history before
-      retrying.
+      {results && 'Resume includes prerequisite excerpts omitted on the previous attempt. '}
+      {skipped &&
+        'Resume can receive queued messages. Leaving them for later applied only to the previous attempt. '}
+      Check Run history before retrying.
     </p>
   )
 }
@@ -44,20 +47,27 @@ export function PendingContinuationNote({ task, moving }: { task: Task; moving?:
     if (moving) pending.current?.scrollIntoView({ block: 'start' })
   }, [moving])
   if (p.demo || !note) return null
-  const owner = unique(p.workers, task.worker)
+  const owner = note.worker === task.worker && unique(p.workers, task.worker)
+  const skip = note.skipDeferred === true
+  const heading = skip ? 'Pending reassignment options' : 'Pending continuation note'
+  const hasContent = note.completed || note.remaining || note.caution || note.evidence?.length
   return (
-    <section
-      ref={pending}
-      className="rd-box rd-outline rd-continuation-preview"
-      aria-label="Pending continuation note"
-    >
-      <strong>Pending continuation note</strong>
-      {moving && <p className="rd-warn">Saving this change will remove this note.</p>}
-      {(!note.omitResults?.length ||
-        note.completed ||
-        note.remaining ||
-        note.caution ||
-        note.evidence?.length) && (
+    <section ref={pending} className="rd-box rd-outline rd-continuation-preview" aria-label={heading}>
+      <strong>{heading}</strong>
+      {moving && (
+        <p className="rd-warn">
+          {skip
+            ? 'Saving this change will remove these options.'
+            : 'Saving this change will remove this note.'}
+        </p>
+      )}
+      {skip && owner && (
+        <p>
+          This task’s next attempt will leave queued messages for later, including any that arrive before it
+          starts. Another eligible task or resume for <bdi>{owner.name}</bdi> can receive them.
+        </p>
+      )}
+      {!!hasContent && (
         <div className="rd-copy" tabIndex={0}>
           {formatMoveNote(note)}
         </div>
@@ -67,13 +77,19 @@ export function PendingContinuationNote({ task, moving }: { task: Task; moving?:
           Prerequisite excerpts omitted on the next attempt · <bdi>{note.omitResults.join(', ')}</bdi>
         </p>
       )}
-      {owner && note.worker === task.worker ? (
+      {owner ? (
         <p className="rd-muted">
-          For <bdi>{owner.name}</bdi>’s next attempt only. It won’t follow a new owner. See Run history for
-          previously submitted notes.
+          {skip ? (
+            'These options won’t follow a new owner.'
+          ) : (
+            <>
+              For <bdi>{owner.name}</bdi>’s next attempt only. It won’t follow a new owner. See Run history
+              for previously submitted notes.
+            </>
+          )}
         </p>
       ) : (
-        <p className="rd-warn">The recipient of this note could not be verified.</p>
+        <p className="rd-warn">The recipient could not be verified.</p>
       )}
     </section>
   )
@@ -130,6 +146,7 @@ type Props = {
   to?: Worker
   commitCleared?: boolean
   attempt?: string
+  skipDeferred?: boolean
   results?: ReportPicker
   disabled: boolean
   submit: (note?: Note, fields?: { reviewedOutcomes: string }) => void
@@ -137,7 +154,16 @@ type Props = {
 
 // The parent keys this action to the reviewed assignment, destination and
 // attempt. The draft never enters task templates or other assignment forms.
-export function ReassignAction({ task, to, attempt, commitCleared, disabled, submit, results }: Props) {
+export function ReassignAction({
+  task,
+  to,
+  attempt,
+  commitCleared,
+  disabled,
+  submit,
+  results,
+  skipDeferred: skip,
+}: Props) {
   const evidence = useMoveEvidence(task, attempt, to, disabled, 'reassign')
   const outcomes = useMoveOutcomes(task, to, 'reassign', evidence)
   const [draft, setDraft] = useState(empty)
@@ -160,6 +186,15 @@ export function ReassignAction({ task, to, attempt, commitCleared, disabled, sub
   const included =
     note && (note.completed || note.remaining || note.caution || note.evidence) ? note : undefined
   const omissions = results?.omitted.length ? results : undefined
+  const selection: Note | undefined =
+    attempt && (omissions || skip)
+      ? {
+          ...included,
+          attempt,
+          ...(omissions && { omitResults: omissions.omitted }),
+          ...(skip && { skipDeferred: true }),
+        }
+      : included
   const blocked = !!omissions && (!attempt || omissions.stale || omissions.disabled)
   function remove() {
     setDraft(empty)
@@ -278,10 +313,7 @@ export function ReassignAction({ task, to, attempt, commitCleared, disabled, sub
         disabled={disabled || commitCleared || !!saved || evidence.stale || outcomes.blocked || blocked}
         onClick={() => {
           if (blocked) return
-          submit(
-            omissions && attempt ? { ...included, attempt, omitResults: omissions.omitted } : included,
-            outcomes.fields,
-          )
+          submit(selection, outcomes.fields)
         }}
       >
         Reassign task

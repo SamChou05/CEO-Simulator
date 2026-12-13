@@ -3,6 +3,7 @@ export type Status =
 export type TurnSettings = { model?: string; effort?: string }
 export type WorkerGoal = import('../server/worker-goals.mjs').WorkerGoal
 export type Worker = {
+  imported?: boolean
   specialistFor?: { task: string; proposal: string; stage: string }
   accountId?: string
   forkPoint?: { worker: string; turn: string; item: string; digest: string; at: number }
@@ -65,6 +66,7 @@ export type MoveNote = {
   atMove?: { revision: number; decisions: DecisionRef[] }
   previewMatched?: true
   omitResults?: string[]
+  skipDeferred?: true
   evidence?: import('../server/move-evidence.mjs').MoveEvidence[]
   attempt: string
   worker: string
@@ -86,6 +88,7 @@ export type Attempt = {
   brief?: { revision: number; decisions: DecisionRef[] }
   goal?: WorkerGoal
   deferred?: string[]
+  skippedDeferred?: number
   checkRunId?: string
   deliveries?: string[]
   decisionRefs?: DecisionRef[]

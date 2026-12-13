@@ -6,7 +6,7 @@ import type { Project, Snapshot, Task, Worker } from '../types'
 import type { SavedDraft } from '../useTaskDraft'
 import { usePanel } from './context'
 import { MoveContents } from './MoveContents'
-import { MoveDeferred } from './MoveDeferred'
+import { MoveDeferred, type QueueChoice } from './MoveDeferred'
 import { MoveReports, type ReportPicker } from './MoveReports'
 import { MoveCheckout, type CommitPicker } from './MoveCheckout'
 import './move-review.css'
@@ -103,11 +103,26 @@ export function currentDestination(pin: Destination, worker?: Worker) {
 }
 
 type Props = { task: Task; from: Worker; to: Worker; sharedBrief: ReactNode; picker?: CommitPicker } & (
-  | { history: RefObject<HTMLDivElement | null>; draft?: never; results?: ReportPicker }
-  | { draft: SavedDraft; history?: never; results?: never }
+  | {
+      history: RefObject<HTMLDivElement | null>
+      draft?: never
+      results?: ReportPicker
+      queueChoice?: QueueChoice
+    }
+  | { draft: SavedDraft; history?: never; results?: never; queueChoice?: never }
 )
 
-export function MoveReview({ task, from, to, sharedBrief, history, draft, picker, results }: Props) {
+export function MoveReview({
+  task,
+  from,
+  to,
+  sharedBrief,
+  history,
+  draft,
+  picker,
+  results,
+  queueChoice,
+}: Props) {
   const { p, snapshot } = usePanel()
   const review = useRef<HTMLElement>(null)
   const pending = !!draft && !!task.moveNote
@@ -122,6 +137,7 @@ export function MoveReview({ task, from, to, sharedBrief, history, draft, picker
     <>
       {sharedBrief}
       <MoveDeferred
+        choice={queueChoice}
         key={JSON.stringify([p.id, task.id, from.id, to.id])}
         task={task}
         to={to}

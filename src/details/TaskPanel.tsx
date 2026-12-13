@@ -24,6 +24,7 @@ import { ResultLinks } from './ResultLinks'
 import { ReviewHistory } from './ReviewHistory'
 import { PendingRevision } from './PendingRevision'
 import { pendingRevision } from '../../server/revision-input.mjs'
+import { canLeaveQueued } from '../../server/move-note.mjs'
 import { moveSourceAttempt } from '../../server/move-source.mjs'
 import { AttemptHistory } from '../TaskEvidence'
 import { Proposal } from './Proposal'
@@ -62,6 +63,7 @@ export function TaskPanel() {
     commitCleared?: boolean
     commit?: CommitChoice
     reports?: ReportSelection
+    skipFor?: string
   }>()
   const moveBrief = useMoveBrief(review?.intent === 'move' ? t : undefined, review?.destination?.id)
   const [visibleCommits, setVisibleCommits] = useState<string[]>([])
@@ -218,6 +220,7 @@ export function TaskPanel() {
     setReview({
       ...review,
       destination: null,
+      skipFor: undefined,
       refreshId: assigned?.id,
       commit: undefined,
       commitCleared: !!choice || review.commitCleared,
@@ -232,6 +235,17 @@ export function TaskPanel() {
   const moving = review?.intent === 'move' && !changed && !boundRecipient
   const sourceAttempt = moving && t.assignmentVersion && owner ? moveSourceAttempt(p, t) : undefined
   const noteAttempt = pin?.missionVersion && pin.id !== t.worker ? sourceAttempt : undefined
+  // The destination selector creates a new review. Keep the choice through
+  // queue updates only for the reviewed recipient and exact Relay attempt.
+  const queueChoice =
+    noteAttempt && canLeaveQueued(t)
+      ? {
+          checked: review?.skipFor === noteAttempt,
+          disabled: actionsBlocked,
+          change: (checked: boolean) =>
+            setReview((current) => current && { ...current, skipFor: checked ? noteAttempt : undefined }),
+        }
+      : undefined
   const results = moving
     ? reportPicker(p, t, noteAttempt, assigned, review.reports, actionsBlocked, (reports) =>
         setReview((current) => current && { ...current, reports }),
@@ -574,6 +588,7 @@ export function TaskPanel() {
                     to={assigned}
                     sharedBrief={moveBrief.panel}
                     results={results}
+                    queueChoice={queueChoice}
                     history={history}
                     picker={{
                       choice,
@@ -587,7 +602,11 @@ export function TaskPanel() {
                   <p className="rd-muted">This interrupts the current assignment before it moves.</p>
                 )}
                 {t.moveNote && pin && pin.id !== t.worker && (
-                  <p className="rd-warn">Reassigning will remove the pending continuation note.</p>
+                  <p className="rd-warn">
+                    {t.moveNote.skipDeferred
+                      ? 'Reassigning will remove the pending options. The next agent can receive queued messages.'
+                      : 'Reassigning will remove the pending continuation note.'}
+                  </p>
                 )}
                 {review.commitCleared && pin && assigned && assigned.id !== t.worker && (
                   <div className="rd-stack rd-tight" role="status">
@@ -633,6 +652,7 @@ export function TaskPanel() {
                   task={t}
                   to={assigned}
                   attempt={noteAttempt}
+                  skipDeferred={queueChoice?.checked}
                   results={results}
                   disabled={
                     actionsBlocked ||

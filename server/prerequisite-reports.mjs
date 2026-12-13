@@ -1,3 +1,5 @@
+import { splitImportedResult } from './imported-result.mjs'
+
 // Browser preview and dispatch must agree on order, source, Unicode boundaries
 // and byte limits, including JSON escaping. Only complete tasks supply results.
 export const wire = (data) => JSON.stringify(data).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e')
@@ -44,14 +46,31 @@ function report(dep, index, budget = Infinity) {
 }
 
 /**
- * @param {{id?:string,status:string,title:string,result?:string}[]} deps
+ * @param {{id?:string,worker?:string,status:string,title:string,result?:string,attempts?:{id:string,worker:string}[]}[]} deps
  * @param {string[]} [omitResults]
+ * @param {{id:string,imported?:boolean}[]} [workers]
  */
-export function prerequisiteReports(deps, omitResults = []) {
+export function prerequisiteReports(deps, omitResults = [], workers = []) {
   // Keep the scheduler's source numbers, even across gaps. Omitted reports
   // spend no bytes and can't force shorter excerpts for the remaining rows.
   const omitted = new Set(Array.isArray(omitResults) ? omitResults : [])
-  const included = Array.from(deps.entries()).filter(([, dep]) => !omitted.has(dep.id))
+  const imported = new Set(workers.filter((w) => w.imported).map((w) => w.id))
+  // Older projects stored the imported thread's action in its result. Strip
+  // it before excerpting, without altering any saved review or its digest.
+  const included = []
+  for (const [index, dep] of deps.entries()) {
+    if (omitted.has(dep.id)) continue
+    const attempt = imported.has(dep.worker) && sourceAttempt(dep)
+    if (
+      attempt &&
+      dep.status === 'completed' &&
+      typeof dep.result === 'string' &&
+      dep.result.includes('RELAY_')
+    ) {
+      const { result } = splitImportedResult(dep.result, attempt.id)
+      included.push([index, { ...dep, result }])
+    } else included.push([index, dep])
+  }
   // Preserve all tails if possible. On overflow share the encoded budget
   // equally. Count one separator per row and one extra byte for brackets.
   let reports = []

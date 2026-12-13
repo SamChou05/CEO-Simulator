@@ -3,15 +3,15 @@ import { reviewedMoveEvidence } from './move-evidence.mjs'
 import { moveSourceAttempt } from './move-source.mjs'
 import { briefReceipt } from './project-brief.mjs'
 
-// Only developer-authored text and explicitly selected task history belong here.
 // Keep this module safe to import in the browser for the exact preview.
+// Delivery preferences are local, separate from developer text and history.
 const parts = [
   ['completed', 'Completed steps'],
   ['remaining', 'Remaining work'],
   ['caution', 'Possible side effects'],
 ]
 
-/** @param {{completed?:string, remaining?:string, caution?:string, omitResults?:string[], evidence?:import('./move-evidence.mjs').MoveEvidence[]}} note */
+/** @param {{completed?:string, remaining?:string, caution?:string, omitResults?:string[], evidence?:import('./move-evidence.mjs').MoveEvidence[], skipDeferred?:boolean}} note */
 export function formatMoveNote(note) {
   const count = note.omitResults?.length
   const selection = count
@@ -26,12 +26,14 @@ export function formatMoveNote(note) {
         ]
       : []),
   ]
-  if (!content.length && selection) return selection
+  // A delivery preference alone has no prompt or chat representation.
+  if (!content.length && (selection || note.skipDeferred === true)) return selection
   return ['Continuation note from the developer', ...content, selection].filter(Boolean).join('\n\n')
 }
 
 export function withMoveNote(text, note) {
-  return note ? text + '\n\n' + formatMoveNote(note) : text
+  const body = note && formatMoveNote(note)
+  return body ? text + '\n\n' + body : text
 }
 
 // Select by exact task ID, never a report number, title, or client-supplied
@@ -62,8 +64,18 @@ export function retainMoveSelections(task) {
   const omitted = new Set(omitResults)
   const retained = task.deps.filter((id) => omitted.has(id))
   if (retained.length) task.moveNote = { ...note, omitResults: retained }
-  else if (note.evidence?.length || parts.some(([key]) => note[key])) task.moveNote = note
+  else if (note.skipDeferred === true || note.evidence?.length || parts.some(([key]) => note[key]))
+    task.moveNote = note
   else delete task.moveNote
+}
+
+// Call only after moveSourceAttempt has established the current source.
+export function canLeaveQueued(task) {
+  return (
+    !task.attempts.at(-1).planning &&
+    !task.handoff &&
+    !['handoff', 'result', 'check'].includes(task.evidence?.kind)
+  )
 }
 
 export function reviewedMoveNote(p, task, action) {
@@ -88,7 +100,7 @@ export function reviewedMoveNote(p, task, action) {
   const allowed = new Set([
     'attempt',
     'evidence',
-    ...(action.type === 'reassign' ? ['omitResults'] : []),
+    ...(action.type === 'reassign' ? ['omitResults', 'skipDeferred'] : []),
     ...(action.type === 'editTask' ? [] : parts.map(([key]) => key)),
   ])
   if (Object.keys(note).some((key) => !allowed.has(key)))
@@ -103,10 +115,16 @@ export function reviewedMoveNote(p, task, action) {
   }
   if (Object.hasOwn(note, 'evidence')) fields.evidence = reviewedMoveEvidence(task, note.evidence)
   if (Object.hasOwn(note, 'omitResults')) fields.omitResults = reviewedOmissions(p, task, note.omitResults)
+  if (Object.hasOwn(note, 'skipDeferred')) {
+    if (note.skipDeferred !== true) throw new Error('Set skipDeferred to true or omit it.')
+    if (!canLeaveQueued(task))
+      throw new Error('Only ordinary assignments can leave queued messages for later.')
+    fields.skipDeferred = true
+  }
   if (!Object.keys(fields).length) throw new Error('Add text or remove the empty continuation note.')
   // The final validation runs synchronously with the move write. Record the
   // shared versions then, independently of what the developer saw or what
-  // the next attempt receives. Only the note fields above enter the prompt.
+  // the next attempt receives. Delivery choices stay local to Relay.
   return {
     attempt,
     worker: action.worker,

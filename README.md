@@ -465,6 +465,10 @@ In chat and the task composer, open **Incoming context** to inspect deferred mes
 
 When you move a task in **Reassign** or **Edit**, expand **Queued messages** to see which messages are ready for that agent. Inspect each receipt without leaving your draft. Another task may start first. After dispatch, open **Run history** to see what actually arrived. A lost start confirmation can leave a message on two attempts after an explicit retry. Only the confirmed attempt links back from the receipt.
 
+For failed or interrupted work, **Reassign** offers **Leave queued messages for later** when the recipient has messages ready. Check it to skip the queue for the first attempt, including messages that arrive before it starts. This leaves the messages in order for another eligible task or **Resume**. No extra turn starts. Immediate messages still arrive. Prerequisite results and existing conversation history are separate.
+
+**Run history** shows how many messages the attempt left for later. A connection or storage failure before Relay records the start keeps the choice pending. If Relay records the start but loses confirmation, check the conversation before retrying. The next attempt can receive the messages.
+
 For routine findings, choose **Deliver with next assignment** on a message or handoff. The recipient gets it as reference material when an assignment starts or resumes. Waiting items consume no turn. You can dismiss an unassigned item from its message. Each agent can have eight such items totaling 16 KiB. Questions and replies use immediate delivery. An idle agent can stay idle indefinitely. Review or dismiss pending messages before archiving.
 
 When available, agents can use `relay_receipt` with an exact message ID from `relay_send` to check delivery. Relay reports the last confirmed stage and any delivery problem without waking the recipient or disclosing a private result. An acted-on question means the answer was written. Its delivery is tracked separately. Open the status check in **Activity** to inspect the exchange. Older or imported threads may lack the tool.
@@ -529,7 +533,7 @@ A specialist can answer a single question with a final chat reply. If additional
 
 If a task asks several peers for input, Relay waits for the answers. Eligible replies for the same task and budget can resume it together in one turn. Each reply still has its own receipt. When an agent fails while waiting for a reply, the answer stays attached to the assignment. Dismissing the failure leaves the task stopped. Resuming it from the inbox or task checks the same prerequisites and usage allowance.
 
-Relay uses the [Codex App Server](https://developers.openai.com/codex/app-server/) over stdio. The experimental tool protocol was tested with CLI 0.151.0. Imported threads without Relay tools use a more limited final-message protocol.
+Relay uses the [Codex App Server](https://developers.openai.com/codex/app-server/) over stdio. The experimental tool protocol was tested with CLI 0.151.0. Imported threads without Relay tools use a more limited final-message protocol. Relay keeps the final action in the original conversation and leaves it out of the published task result. For older results, Relay filters automatic prerequisite excerpts when it can match the imported agent and attempt. This does not rewrite saved conversations or prior copies.
 
 ## Verify
 

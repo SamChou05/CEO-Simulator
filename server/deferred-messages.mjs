@@ -5,6 +5,14 @@ import { handoffClaim } from './handoff-evidence.mjs'
 // assignment without truncation or a background turn to drain the backlog.
 const maxItems = 8
 const maxBytes = 16 * 1024
+
+// Absence means normal delivery. Zero records an explicit one-turn
+// choice even if another assignment already received the messages.
+export function matchesDeferredChoice(note, count) {
+  if (note?.skipDeferred === undefined) return count === undefined
+  return note.skipDeferred === true && Number.isInteger(count) && count >= 0 && count <= maxItems
+}
+
 const pending = (m) => m.defer && m.state === 'sent' && !m.dismissed && m.withdrawnAt == null
 const available = (m) => pending(m) && !m.attempt && !m.failed
 export const validDeferredId = (id) => identifier(id) && id.length <= 256

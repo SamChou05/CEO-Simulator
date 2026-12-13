@@ -19,11 +19,15 @@ const reviewedGuidance = (request) =>
   (request.type === 'note' && request.guidance !== undefined) ||
   (['note', 'deleteNote'].includes(request.type) && request.expectedSuggestion !== undefined)
 
+const deferredChoice = (request) =>
+  request.moveNote != null && Object.hasOwn(request.moveNote, 'skipDeferred')
+
 // A note edit accepts only new text at a pinned revision. Old clients can
 // resend the original source fields, but an edit never replaces that source.
 export function actionDigest(request) {
   // Older servers hashed unknown fields even when they ignored them. Their
   // receipts cannot confirm that the corresponding checks actually ran.
+  if (deferredChoice(request)) return requestDigest(['reviewed-move-skip-deferred', request])
   if ((request.type === 'reassign' || request.type === 'editTask') && request.expectedMoveBrief !== undefined)
     return requestDigest(['reviewed-move-brief', request])
   if (request.moveCommit !== undefined || request.removeMoveCommit !== undefined)
@@ -46,6 +50,8 @@ export function actionReceipt(request, result) {
 }
 
 export function checkActionReplay(request, receipt) {
+  if (deferredChoice(request) && !receipt.actionRequest)
+    throw new Error('This request key cannot confirm the queued message choice.')
   if (reviewedGuidance(request) && !receipt.actionRequest)
     throw new Error('This request key cannot confirm the reviewed guidance.')
   if (receipt.actionRequest && receipt.actionRequest !== actionDigest(request))

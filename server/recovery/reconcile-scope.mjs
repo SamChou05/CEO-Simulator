@@ -3,6 +3,7 @@ import { withMoveNote } from '../move-note.mjs'
 import { assignmentVersion } from '../assignment-version.mjs'
 import { requestDigest } from '../request-digest.mjs'
 import { decisionWaitReason } from '../decision-gates.mjs'
+import { matchesDeferredChoice } from '../deferred-messages.mjs'
 import { workerKey } from '../usage/budget.mjs'
 
 export class RecoveryUnavailable extends Error {}
@@ -128,6 +129,8 @@ export function recoveryScope(c, p, a) {
   )
   requireRecovery(
     binding.version === a.expectedAssignmentVersion &&
+      matchesDeferredChoice(attempt.moveNote, attempt.skippedDeferred) &&
+      binding.skippedDeferred === attempt.skippedDeferred &&
       binding.omissions ===
         (attempt.moveNote?.omitResults ? requestDigest(attempt.moveNote.omitResults) : undefined) &&
       assignmentVersion(t) === binding.version &&

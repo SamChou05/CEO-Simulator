@@ -1,4 +1,5 @@
 import { CheckCircle2, ChevronRight, FileDiff, History, NotebookPen, TriangleAlert } from 'lucide-react'
+import { matchesDeferredChoice } from '../server/deferred-messages.mjs'
 import { identifier, timestamp } from '../server/attempt-evidence.mjs'
 import { formatMoveNote } from '../server/move-note.mjs'
 import { deferredAttachments } from './deferredAttachments'
@@ -54,6 +55,14 @@ function GitState({ title, value }: { title: string; value?: Revision }) {
 
 type Props = Pick<DetailProps, 'p' | 'open'> & { attempts?: Attempt[]; commandTask?: string }
 
+function ownsRun(p: Props['p'], attempt: Attempt) {
+  const worker = unique(p.workers, attempt.worker)
+  if (!worker) return false
+  const { accountId = 'default' } = worker
+  const { accountId: dispatched = 'default' } = attempt
+  return [attempt.id, attempt.worker, accountId].every(identifier) && dispatched === accountId
+}
+
 // A review can show only the receiving attempt. Resolve the recorded source
 // in that same task, never by the current owner or the nearest timestamp.
 function moveSource(p: Props['p'], attempt: Attempt) {
@@ -68,6 +77,8 @@ function moveSource(p: Props['p'], attempt: Attempt) {
   const source = unique(runs, note.attempt)
   if (
     !source ||
+    (note.skipDeferred !== undefined &&
+      (p.demo || task.planOnly || !identifier(task.id) || !ownsRun(p, source) || !ownsRun(p, attempt))) ||
     unique(p.tasks, task.id) !== task ||
     unique(runs, attempt.id) !== attempt ||
     !history.slice(0, history.indexOf(attempt)).includes(source) ||
@@ -96,13 +107,30 @@ function omittedIds(ids?: string[]) {
   return ids
 }
 
+// A local queue choice is consumed before turn/start is acknowledged.
+// Only the saved count describes this dispatch, even if the queue has since emptied.
+function queueReceipt(attempt: Attempt, source?: Attempt) {
+  const count = attempt.skippedDeferred
+  if (
+    !source ||
+    attempt.moveNote?.skipDeferred !== true ||
+    count === undefined ||
+    !matchesDeferredChoice(attempt.moveNote, count) ||
+    (attempt.deferred !== undefined && (!Array.isArray(attempt.deferred) || attempt.deferred.length))
+  )
+    return 'Deferred message count unavailable'
+  return count + (count === 1 ? ' message' : ' messages') + ' left for later at dispatch'
+}
+
 function MoveReceipt({ p, open, attempt }: Pick<Props, 'p' | 'open'> & { attempt: Attempt }) {
   const note = attempt.moveNote
   if (!note) return null
   const source = moveSource(p, attempt)
   const owner = source && unique(p.workers, source.worker)
-  const destination = note.worker && note.worker === attempt.worker
-  const confirmed = destination && typeof attempt.turn === 'string' && attempt.turn.trim()
+  const queue = note.skipDeferred !== undefined
+  const destination = note.worker && note.worker === attempt.worker && (!queue || ownsRun(p, attempt))
+  const confirmed =
+    destination && typeof attempt.turn === 'string' && attempt.turn.trim() && (!queue || !!source)
   const audit =
     note.atMove !== undefined &&
     confirmed &&
@@ -114,6 +142,11 @@ function MoveReceipt({ p, open, attempt }: Pick<Props, 'p' | 'open'> & { attempt
       : undefined
   const omitted = omittedIds(note.omitResults)
   const fields = [note.completed, note.remaining, note.caution].filter((value) => value !== undefined)
+  const queueOnly =
+    queue &&
+    !fields.some((value) => typeof value === 'string' && value.trim()) &&
+    !note.evidence?.length &&
+    note.omitResults === undefined
   const readable =
     (fields.length || note.evidence?.length || omitted) &&
     fields.every((value) => typeof value === 'string') &&
@@ -123,8 +156,14 @@ function MoveReceipt({ p, open, attempt }: Pick<Props, 'p' | 'open'> & { attempt
     <details className="rd-continuation-preview">
       <summary className="rd-wrap">
         <NotebookPen size={14} aria-hidden />
-        <span>Continuation note</span>
-        <span className="rd-muted">{confirmed ? 'Delivery confirmed' : 'Delivery unconfirmed'}</span>
+        {!queueOnly && (
+          <>
+            <span>Continuation note</span>
+            <span className="rd-muted">{confirmed ? 'Delivery confirmed' : 'Delivery unconfirmed'}</span>
+          </>
+        )}
+        {queue && <span>{queueReceipt(attempt, source)}</span>}
+        {queueOnly && !confirmed && <span className="rd-muted">Turn unconfirmed</span>}
         {audit?.changed && <span>Shared context changed</span>}
       </summary>
       <div className="rd-box">
@@ -139,13 +178,15 @@ function MoveReceipt({ p, open, attempt }: Pick<Props, 'p' | 'open'> & { attempt
             'Source attempt unavailable'
           )}
         </span>
-        <p className="rd-copy" tabIndex={0}>
-          {!destination
-            ? 'The recorded destination does not match this attempt.'
-            : readable
-              ? formatMoveNote({ ...note, omitResults: omitted })
-              : 'Note text unavailable'}
-        </p>
+        {!queueOnly && (
+          <p className="rd-copy" tabIndex={0}>
+            {!destination
+              ? 'The recorded destination does not match this attempt.'
+              : readable
+                ? formatMoveNote({ ...note, omitResults: omitted })
+                : 'Note text unavailable'}
+          </p>
+        )}
         {destination &&
           note.omitResults !== undefined &&
           (omitted ? (
@@ -207,7 +248,7 @@ export function AttemptHistory({ p, open, attempts, commandTask }: Props) {
   for (const w of p.workers) owners.set(w.id, owners.has(w.id) ? undefined : w)
   const lookup = recent.some((a) => a.deferred?.length) ? deferredAttachments(p) : undefined
   function attachments(a: Attempt) {
-    if (a.deferred === undefined) return null
+    if (a.deferred === undefined || a.moveNote?.skipDeferred === true) return null
     if (!Array.isArray(a.deferred)) return <span className="rd-muted">Deferred attachment unverified</span>
     return [...new Set(a.deferred)].map((id, index) => {
       const link = lookup?.(id)

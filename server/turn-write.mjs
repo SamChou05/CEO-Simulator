@@ -1,5 +1,5 @@
 import { assignmentVersion } from './assignment-version.mjs'
-import { reserveDeferred } from './deferred-messages.mjs'
+import { matchesDeferredChoice, reserveDeferred } from './deferred-messages.mjs'
 import { requestDigest } from './request-digest.mjs'
 import { runCharge, workerKey } from './usage/budget.mjs'
 import { usageStarted } from './usage/index.mjs'
@@ -26,23 +26,30 @@ export function saveDispatch(c, p, w, submission) {
   let noted
   try {
     if (submission) {
-      const { attempt, deferred, fresh } = submission
+      const { attempt, deferred, fresh, skippedDeferred } = submission
       p.usage = chargeLedger(p, w)
       usageStarted(p, w, { fresh })
       reserveDeferred(attempt, deferred)
       // After interruption the same task can be edited in place. Only a
       // dispatch-time binding can prove which assignment Codex received.
       const task = w.run.task && !w.run.delivery && p.tasks.find((t) => t.id === w.run.task)
+      if (
+        !matchesDeferredChoice(task?.moveNote, skippedDeferred) ||
+        (skippedDeferred !== undefined && deferred.length)
+      )
+        throw new Error('The queued message selection changed before dispatch.')
       // Commit consumption with the attempt. A failed bind leaves the note
       // pending. A lost turn/start reply must never cause automatic replay.
       if (task?.moveNote) {
         if (task.moveNote.worker !== w.id) throw new Error('The continuation note targets a different agent.')
         noted = task
         attempt.moveNote = task.moveNote
+        if (skippedDeferred !== undefined) attempt.skippedDeferred = skippedDeferred
         delete task.moveNote
       }
       if (task && w.codex && !attempt.planning && !attempt.deferred) {
         attempt.recovery = { thread: w.codex, task: task.id, version: assignmentVersion(task) }
+        if (skippedDeferred !== undefined) attempt.recovery.skippedDeferred = skippedDeferred
         // The user prompt names only the count. Bind the exact selection
         // locally so a different subset of the same size can't reconcile.
         if (attempt.moveNote?.omitResults)
@@ -58,6 +65,7 @@ export function saveDispatch(c, p, w, submission) {
         delete submission.attempt.moveNote
       }
       delete submission.attempt.recovery
+      delete submission.attempt.skippedDeferred
       delete submission.attempt.deferred
       for (const m of submission.deferred) delete m.attempt
     }
