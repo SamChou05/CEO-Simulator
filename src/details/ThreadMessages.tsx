@@ -58,8 +58,27 @@ type Props = {
   hold: ReturnType<typeof deliveryHolds>
 }
 
-export const ThreadMessages = memo(function ThreadMessages({ rows, peers, hold, escalations }: Props) {
+export function useOpenReceipt() {
   const { open, foreground } = usePanel()
+  // ModalFocus restores the opener without scrolling. After its layout effect,
+  // reveal only that button on return, never follow foreground arrivals.
+  const opener = useRef<HTMLButtonElement | null>(null)
+  useEffect(() => {
+    if (foreground === false) return
+    const row = opener.current
+    opener.current = null
+    if (row && row === document.activeElement) row.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [foreground])
+
+  return (button: HTMLButtonElement, id: string) => {
+    opener.current = button
+    open({ kind: 'message', id })
+  }
+}
+
+export const ThreadMessages = memo(function ThreadMessages({ rows, peers, hold, escalations }: Props) {
+  const { foreground } = usePanel()
+  const openReceipt = useOpenReceipt()
   const { positions, pending } = useMemo(() => history(rows), [rows])
   const [page, show] = useState<{ limit: number; reveal?: string }>({ limit: pageSize })
   const [focused, keep] = useState<string>()
@@ -70,16 +89,6 @@ export const ThreadMessages = memo(function ThreadMessages({ rows, peers, hold, 
   useLayoutEffect(() => {
     reveal.current?.focus()
   }, [page])
-
-  // ModalFocus restores the opener without scrolling. After its layout effect,
-  // reveal only that button on return, never follow foreground arrivals.
-  const opener = useRef<HTMLButtonElement | null>(null)
-  useEffect(() => {
-    if (foreground === false) return
-    const row = opener.current
-    opener.current = null
-    if (row && row === document.activeElement) row.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-  }, [foreground])
 
   if (!rows.length) return <p className="rd-muted">Messages and handoffs will appear here.</p>
   const shown = rows.slice(0, page.limit)
@@ -134,9 +143,8 @@ export const ThreadMessages = memo(function ThreadMessages({ rows, peers, hold, 
             keep(m.id)
           }}
           onClick={(event) => {
-            opener.current = event.currentTarget
             keep(m.id)
-            open({ kind: 'message', id: m.id })
+            openReceipt(event.currentTarget, m.id)
           }}
         >
           <div className="rd-stack rd-tight rd-fill">

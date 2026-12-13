@@ -372,7 +372,7 @@ Press **Cmd/Ctrl+K** without typing a search to see up to three recent or active
 
 Use the arrow keys to choose a result and press Enter to open it. If a filter or account change removes your selection, choose again. Quick search keeps the selection tied to the original thread even when another result moves to the top.
 
-**Chat** opens at the latest 60 entries in a long conversation. Choose **Show older messages** to read back. Following a link to an early reply opens its surrounding messages and keeps the latest replies available. Use **Show later messages** to read across the gap.
+**Chat** opens at the latest 60 entries in a long conversation. Choose **Show older messages** to read back. Following a link to an early reply opens its surrounding messages and keeps the latest replies available. Use **Show later messages** to read across the gap. If new messages arrive while you inspect a receipt, **Back** brings the original message into view. Return to the bottom to follow new replies.
 
 Use **Find in chat** to search the full conversation Relay has loaded, including older pages. **Cmd/Ctrl+F** focuses the search unless you assigned the shortcut elsewhere. You can start typing while the history loads. Once the matches appear, Enter and Shift+Enter move between them. Escape returns to your previous position. **Find in activity** searches the recent event details Relay has loaded, including collapsed command output.
 
