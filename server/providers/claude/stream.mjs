@@ -1,3 +1,5 @@
+import { claudeUsage } from './usage.mjs'
+
 // Keep child output out of errors, including JSON.parse diagnostics and stderr.
 const messages = {
   INVALID_INPUT:
@@ -22,21 +24,18 @@ export class ClaudeError extends Error {
   }
 }
 
-const limit = 256 * 1024
-const count = (n) => (Number.isSafeInteger(n) && n >= 0 ? n : null)
+export function isClaudeModel(model) {
+  return typeof model === 'string' && /^claude-[a-z0-9][a-z0-9.-]{0,99}(?:\[1m\])?$/.test(model)
+}
 
-function resultEvidence(row) {
+const limit = 256 * 1024
+
+function resultEvidence(row, rootModels) {
   const { usage, total_cost_usd: cost } = row
-  const tokens = {
-    inputTokens: count(usage?.input_tokens),
-    outputTokens: count(usage?.output_tokens),
-    cacheReadInputTokens: count(usage?.cache_read_input_tokens),
-    cacheCreationInputTokens: count(usage?.cache_creation_input_tokens),
-  }
   return {
     sessionId: row.session_id,
     text: row.result,
-    usage: Object.values(tokens).some((n) => n !== null) ? tokens : null,
+    ...claudeUsage(usage, rootModels),
     // Restored spend can be included on resume. Never sum these as per-turn charges.
     estimatedSessionCostUsd: Number.isFinite(cost) && cost >= 0 ? cost : null,
   }
@@ -48,7 +47,7 @@ function empty(value) {
 
 // The CLI introduced --safe-mode in 2.1.169. This
 // post-launch observation cannot replace a trusted, validated executable.
-function supportsSafeMode(version) {
+export function supportsSafeMode(version) {
   if (typeof version !== 'string' || !/^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(version)) return false
   const [major, minor, patch] = version.split('.').map(Number)
   return major > 2 || (major === 2 && (minor > 1 || (minor === 1 && patch >= 169)))
@@ -57,6 +56,7 @@ function supportsSafeMode(version) {
 // One --print invocation owns one init and one terminal result. Intermediate
 // assistant text can repeat the result and carry private reasoning. Never relay it.
 export function resultStream(sessionId, cwd) {
+  const rootModels = new Set()
   let initialized = false
   let result
   let bytes = 0
@@ -86,6 +86,16 @@ export function resultStream(sessionId, cwd) {
     }
     if (row.type === 'assistant') {
       if (row.error) throw new ClaudeError('CLI_ERROR')
+      // Adapted from T3 Code's ClaudeAdapterV2 (see NOTICE.md). Ignore
+      // synthetic notices, side chains and replayed assistant messages.
+      const model = row.message?.model
+      if (
+        row.session_id === sessionId &&
+        row.parent_tool_use_id === null &&
+        !row.isReplay &&
+        isClaudeModel(model)
+      )
+        rootModels.add(model)
       const content = row.message?.content
       if (!initialized || !Array.isArray(content)) throw new ClaudeError('INVALID_STREAM')
       if (content.some((part) => !['text', 'thinking', 'redacted_thinking'].includes(part?.type)))
@@ -109,7 +119,7 @@ export function resultStream(sessionId, cwd) {
     if (row.deferred_tool_use || !empty(row.permission_denials)) throw new ClaudeError('PERMISSION')
     if (row.stop_reason !== 'end_turn' || row.num_turns !== 1 || !row.result.trim())
       throw new ClaudeError('UNSUPPORTED')
-    result = resultEvidence(row)
+    result = resultEvidence(row, rootModels)
   }
 
   return {

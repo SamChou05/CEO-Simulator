@@ -27,6 +27,34 @@ async function fakeCli() {
   }
   const trace = () => fs.appendFileSync(home + '/calls', JSON.stringify(record) + '\n')
   const log = (o) => process.stdout.write(JSON.stringify(o) + '\r\n')
+  if (args[0] === '--version') {
+    trace()
+    if (mode === 'timeout') return setInterval(() => {}, 1000)
+    if (mode === 'version-error') process.exitCode = 1
+    return console.log((mode === 'old' ? '2.1.168' : '2.1.251') + ' (Claude Code)')
+  }
+  if (args[0] === 'auth') {
+    trace()
+    const auth = {
+      loggedIn: true,
+      authMethod: 'claude.ai',
+      apiProvider: 'firstParty',
+      email: 'private@example.invalid',
+      configDirectory: record.config,
+    }
+    if (mode === 'out' || mode === 'out-elsewhere') {
+      process.exitCode = 1
+      auth.loggedIn = false
+    }
+    if (mode === 'conflict') process.exitCode = 1
+    if (mode === 'key') auth.apiKeySource = 'environment'
+    if (mode === 'token') auth.authMethod = 'oauth_token'
+    if (mode === 'gateway') auth.apiProvider = 'bedrock'
+    if (mode === 'different-home' || mode === 'out-elsewhere') auth.configDirectory += '-elsewhere'
+    if (mode === 'malformed') return console.log('untrusted raw diagnostic')
+    if (mode === 'huge') return console.log('x'.repeat(20000))
+    return log(auth)
+  }
   const init = {
     type: 'system',
     subtype: 'init',
@@ -107,6 +135,31 @@ async function fakeCli() {
     result.usage = { input_tokens: 0 }
     result.total_cost_usd = 0
   }
+  if (mode === 'selected') {
+    // Cache and thinking fixture adapted from T3 Code TurnTokenUsage.test.ts.
+    result.usage = {
+      input_tokens: 100,
+      cache_read_input_tokens: 40,
+      cache_creation_input_tokens: 10,
+      output_tokens: 20,
+      output_tokens_details: { thinking_tokens: 25 },
+    }
+    const frame = (model, extra = {}) =>
+      log({
+        type: 'assistant',
+        session_id,
+        parent_tool_use_id: null,
+        message: { model, content: [{ type: 'thinking', thinking: 'private' }] },
+        ...extra,
+      })
+    frame('<synthetic>')
+    frame('claude-unbound', { session_id: undefined })
+    frame('claude-old', { isReplay: true })
+    frame('claude-child', { parent_tool_use_id: 'child' })
+    frame('claude-sonnet-4-6')
+    frame('claude-sonnet-4-6')
+  }
+  if (mode === 'overflow') result.usage.input_tokens = Number.MAX_SAFE_INTEGER
   if (mode === 'limited') result.stop_reason = 'max_tokens'
   if (mode === 'failed') {
     result.is_error = true
@@ -185,6 +238,13 @@ test('one no-tool print turn and exact resume use stdin in the selected checkout
     sessionId: reply.sessionId,
     text: 'Only final text 🧪',
     usage: { inputTokens: 17, outputTokens: 0, cacheReadInputTokens: 91, cacheCreationInputTokens: 10 },
+    turnUsage: {
+      models: [],
+      usageStatus: 'complete',
+      inputTokens: 118,
+      outputTokens: 0,
+      reasoningTokens: null,
+    },
     estimatedSessionCostUsd: 0.042,
   })
   const [first] = calls()
@@ -235,6 +295,13 @@ test('one no-tool print turn and exact resume use stdin in the selected checkout
     outputTokens: null,
     cacheReadInputTokens: null,
     cacheCreationInputTokens: null,
+  })
+  assert.deepEqual(next.turnUsage, {
+    models: [],
+    usageStatus: 'partial',
+    inputTokens: null,
+    outputTokens: null,
+    reasoningTokens: null,
   })
   assert.equal(next.estimatedSessionCostUsd, 0)
   assert.deepEqual(calls()[1].args, [...expected, '--resume', reply.sessionId])
@@ -294,6 +361,10 @@ test('only complete terminal evidence survives malformed, oversized, denied and 
     for (const scenario of scenarios) await assert.rejects(run(scenario), fails(code), scenario)
   const reply = await run('unknown-usage')
   assert.equal(reply.usage, null)
+  assert.equal(reply.turnUsage.usageStatus, 'unavailable')
+  const overflow = await run('overflow')
+  assert.equal(overflow.turnUsage.inputTokens, null)
+  assert.equal(overflow.turnUsage.usageStatus, 'partial')
   assert.equal(reply.estimatedSessionCostUsd, null)
 })
 
@@ -314,4 +385,118 @@ test('interrupt is idempotent, bounded, and never accepts a late success', async
   }
   const timeout = createClaudeAdapter({ ...config, timeoutMs: 50 })
   await assert.rejects(timeout.startTurn({ cwd, prompt: 'stop' }).result, fails('TIMEOUT'))
+})
+
+test('explicit Claude diagnostics check the private CLI without a turn, login or account details', async (t) => {
+  const { config, mode, calls, home } = fixture(t)
+  const adapter = createClaudeAdapter(config)
+  assert.deepEqual(calls(), [])
+  const cases = Object.entries({
+    signed: 'signed-in',
+    out: 'signed-out',
+    key: 'unsupported-auth',
+    token: 'unsupported-auth',
+    gateway: 'unsupported-auth',
+    'different-home': 'config-mismatch',
+    'out-elsewhere': 'config-mismatch',
+    malformed: 'unknown',
+    huge: 'unknown',
+    conflict: 'unknown',
+  })
+  for (const [name, status] of cases) {
+    mode(name)
+    assert.deepEqual(await adapter.checkStatus(), { version: '2.1.251', status }, name)
+  }
+  mode('old')
+  assert.deepEqual(await adapter.checkStatus(), { version: '2.1.168', status: 'unsupported-version' })
+  mode('version-error')
+  assert.deepEqual(await adapter.checkStatus(), { version: null, status: 'unknown' })
+  const trace = calls()
+  assert.equal(trace.length, 2 * cases.length + 2)
+  for (const [i, call] of trace.entries()) {
+    assert.deepEqual(call.args, i < 2 * cases.length && i % 2 ? ['auth', 'status'] : ['--version'])
+    assert.equal(call.input, '')
+    assert.equal(call.config, join(home, '.claude'))
+    assert.equal(call.cwd, home)
+    assert.deepEqual(call.env.filter((k) => k !== '__CF_USER_TEXT_ENCODING').sort(), [
+      'CLAUDE_CONFIG_DIR',
+      'HOME',
+      'LANG',
+      'PATH',
+    ])
+  }
+  mode('timeout')
+  assert.deepEqual(await createClaudeAdapter({ ...config, timeoutMs: 50 }).checkStatus(), {
+    version: null,
+    status: 'unknown',
+  })
+  assert.deepEqual(
+    await createClaudeAdapter({ ...config, executable: join(home, 'missing') }).checkStatus(),
+    { version: null, status: 'missing' },
+  )
+})
+
+test('Claude selection survives resume and stays distinct from observed model and inclusive usage', async (t) => {
+  const { config, mode, calls, cwd } = fixture(t)
+  for (const model of ['--resume', 'claude-a --dangerous', 'claude-a,b', 'sonnet', null])
+    assert.throws(() => createClaudeAdapter({ ...config, selection: { model } }), fails('INVALID_INPUT'))
+  const selection = { model: 'claude-opus-4-6', effort: 'high' }
+  for (const extra of [{ effort: 'auto' }, { fast: true }, { env: {} }])
+    assert.throws(
+      () => createClaudeAdapter({ ...config, selection: { ...selection, ...extra } }),
+      fails('UNSUPPORTED'),
+    )
+  assert.deepEqual(calls(), [])
+  const adapter = createClaudeAdapter({ ...config, selection })
+  mode('selected')
+  const first = await adapter.startTurn({ cwd, prompt: 'first' }).result
+  assert.deepEqual(first.turnUsage, {
+    models: ['claude-sonnet-4-6'],
+    usageStatus: 'complete',
+    inputTokens: 150,
+    outputTokens: 20,
+    reasoningTokens: 20,
+  })
+  assert.equal(first.usage.inputTokens, 100)
+  assert.doesNotMatch(JSON.stringify(first), /private|synthetic|child|old/)
+  selection.effort = 'max'
+  mode('partial-usage')
+  const second = await adapter.startTurn({ cwd, prompt: 'second', sessionId: first.sessionId }).result
+  assert.deepEqual(second.turnUsage.models, [])
+  assert.equal(calls().length, 2)
+  for (const [i, call] of calls().entries()) {
+    assert.deepEqual(call.args.slice(-6), [
+      '--model',
+      'claude-opus-4-6',
+      '--effort',
+      'high',
+      i ? '--resume' : '--session-id',
+      first.sessionId,
+    ])
+  }
+})
+
+test('two private Claude homes keep concurrent diagnostics and session ownership separate', async (t) => {
+  const a = fixture(t)
+  const b = fixture(t)
+  a.mode('signed')
+  b.mode('out')
+  const left = createClaudeAdapter(a.config)
+  const right = createClaudeAdapter(b.config)
+  const snapshots = await Promise.all([left.checkStatus(), right.checkStatus()])
+  assert.deepEqual(
+    snapshots.map((row) => row.status),
+    ['signed-in', 'signed-out'],
+  )
+  b.mode('signed')
+  assert.equal((await right.checkStatus()).status, 'signed-in')
+  const request = { cwd: a.cwd, prompt: 'same checkout' }
+  const [first, second] = await Promise.all([left.startTurn(request).result, right.startTurn(request).result])
+  assert.notEqual(first.sessionId, second.sessionId)
+  assert.throws(() => right.startTurn({ ...request, sessionId: first.sessionId }), fails('SESSION_MISMATCH'))
+  assert.throws(() => left.startTurn({ ...request, sessionId: second.sessionId }), fails('SESSION_MISMATCH'))
+  for (const fixture of [a, b]) {
+    assert.equal(fixture.calls().filter((call) => call.args.includes('--print')).length, 1)
+    assert.ok(fixture.calls().every((call) => call.config === join(fixture.home, '.claude')))
+  }
 })
