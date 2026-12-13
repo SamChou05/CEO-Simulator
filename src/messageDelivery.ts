@@ -133,7 +133,7 @@ export function unansweredMissionQuestion(m: Message) {
   if (attempt.status === 'failed') return 'Turn failed · No linked answer'
 }
 
-export function deliveryLabel(m: Message, hold?: DeliveryHold): string {
+export function deliveryLabel(m: Message, hold?: DeliveryHold, inbox = false): string {
   if (hold) return 'On hold'
   const unanswered = unansweredMissionQuestion(m)
   if (unanswered) return unanswered
@@ -142,5 +142,6 @@ export function deliveryLabel(m: Message, hold?: DeliveryHold): string {
     if (m.deliveryHold === 'cancelled') return 'Needs assignment'
     if (m.reservedFor) return 'Reserved for task'
   }
-  return labels[deliveryState(m)]
+  const state = deliveryState(m)
+  return inbox && state === 'received' ? 'Received · Answer in Inbox' : labels[state]
 }

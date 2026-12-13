@@ -334,3 +334,69 @@ test('Back keeps the exact Messages opener in view after arrivals without follow
   assert.equal(await composer.inputValue(), 'Keep this draft')
   assert.deepEqual(errors, [])
 })
+
+test('Thread Messages and Chat mark only the received question awaiting an answer in Inbox', async (t) => {
+  const ui = await detailsPage(t)
+  if (!ui) return
+  const { page, errors } = ui
+  await page.locator('.shade').evaluate((el) => (el.className = 'shade drawer panel-thread'))
+  const p = makeProject('Release', '/fixture', 'main')
+  p.workers = ['Ada', 'Ben'].map((id, skin) => ({ id, name: id, role: 'Engineer', skin, chat: [] }))
+  const task = { id: 'release', title: 'Prepare release', worker: 'Ada', status: 'waiting', deps: [], at: 1 }
+  const question = {
+    id: 'endpoint',
+    from: 'Ada',
+    to: 'Ben',
+    task: task.id,
+    kind: 'question',
+    text: 'Which endpoint?',
+    state: 'received',
+    at: 2,
+    receivedAt: 3,
+    attempt: 'original',
+  }
+  const other = { ...question, id: 'branch', text: 'Which branch?', at: 5, receivedAt: 6, attempt: 'live' }
+  p.tasks = [task]
+  p.messages = [other, question]
+  p.issues = [
+    {
+      id: 'escalation',
+      kind: 'question',
+      peerQuestion: true,
+      message: question.id,
+      worker: question.from,
+      task: question.task,
+      at: 4,
+      title: 'Private question',
+      reason: 'Private reason',
+    },
+  ]
+  p.workers[1].chat = [question, other].map(({ id, text, receivedAt }) => ({
+    id,
+    text,
+    role: 'peer',
+    at: receivedAt,
+  }))
+  await page.evaluate(
+    (p) => window.show([p, { kind: 'thread', id: 'Ben' }, { online: true, signedIn: true, projects: [p] }]),
+    p,
+  )
+  const labels = {}
+  for (const tab of ['Messages', 'Chat']) {
+    await page.getByRole('button', { name: tab, exact: true }).click()
+    const rows = page.locator(tab === 'Messages' ? '.rd-body .rd-row' : '.rd-chat-message')
+    const normal = await rows.filter({ hasText: other.text }).innerText()
+    assert.match(normal, /Received/)
+    assert.doesNotMatch(normal, /Answer in Inbox/)
+    const row = rows.filter({ hasText: question.text })
+    const text = await row.innerText()
+    assert.doesNotMatch(text, /Private/)
+    labels[tab] = text.match(/Received(?: · Answer in Inbox)?/)?.[0]
+    await row.click()
+    assert.deepEqual(await page.evaluate(() => window.events.splice(0)), [
+      { kind: 'message', id: question.id },
+    ])
+  }
+  assert.deepEqual(errors, [])
+  assert.deepEqual(labels, { Messages: 'Received · Answer in Inbox', Chat: 'Received · Answer in Inbox' })
+})

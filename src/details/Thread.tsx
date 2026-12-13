@@ -46,6 +46,7 @@ import { useIncomingLink } from './IncomingContext'
 import { threadAccount } from './AccountSelect'
 import { Checkout, EffortHold, policyEffort } from './AgentRows'
 import { LeadChatHint } from './LeadPolicy'
+import { inboxQuestions } from '../inboxQuestions'
 import { deliveryLabel, deliveryHolds } from '../messageDelivery'
 import { turnActivity } from '../office/TurnActivity'
 import './thread-activity.css'
@@ -62,7 +63,7 @@ import { WorkerGoal, type OpenGoal } from './WorkerGoal'
 import { useThreadCommands } from './ThreadCommands'
 import { threadTarget } from '../files/threadTask'
 import './ThreadFiles.css'
-import { date, time, kinds } from './format'
+import { chatClock, date, time, kinds } from './format'
 import { active, done, TaskRow, Delegation } from './TaskRows'
 import { Queue } from './Queue'
 import { NoteEditor } from './NoteEditor'
@@ -188,10 +189,11 @@ function queueWait(p: Project, task: Task, hint?: string, shown?: string) {
 }
 
 const ChatMarkdown = memo(Rich)
-const ChatTime = memo(function ChatTime({ at }: { at: number }) {
+const ChatTime = memo(function ChatTime({ at, clock }: { at: number; clock: ReturnType<typeof chatClock> }) {
+  const { title, label } = clock(at)
   return (
-    <span className="rd-muted rd-fill" title={date(at)}>
-      {time(at)}
+    <span className="rd-muted rd-fill" title={title}>
+      {label}
     </span>
   )
 })
@@ -201,6 +203,7 @@ export function Thread({ w }: { w: Worker }) {
   const scope = usePanel()
   const { p, panel, open, run, busy, foreground, snapshot } = scope
   const peers = useMemo(() => peerLabels(p.workers), [p.workers])
+  const clock = useMemo(chatClock, [])
   const displayName = peers.name(w.id)
   const account = threadAccount(scope, w)
   const { textOnly, mismatch } = account
@@ -272,6 +275,7 @@ export function Thread({ w }: { w: Worker }) {
   })
   const retryLabel = retry === 'steer' ? 'steering message' : position ? 'queued task' : 'assignment'
   const hold = useMemo(() => deliveryHolds(p), [p])
+  const escalations = useMemo(() => inboxQuestions(p), [p])
   const { inbox, byMessage, chat, proposals, isPlanning, replies } = useMemo(() => {
     const inbox = messages.filter((m) => m.to === w.id || m.from === w.id)
     const byMessage = new Map(inbox.map((m) => [m.id, m]))
@@ -814,6 +818,7 @@ export function Thread({ w }: { w: Worker }) {
                     <span>
                       {kinds[m.kind]} to {peers.name(m.to)}
                       {hold(m) && ' · On hold'}
+                      {escalations.has(m) && ' · Answer in Inbox'}
                     </span>
                     <span className="rd-ellipsis rd-fill" style={{ minWidth: '8ch' }} data-find-text>
                       {m.text}
@@ -842,7 +847,7 @@ export function Thread({ w }: { w: Worker }) {
                         {m.text}
                       </span>
                       <span className="rd-muted">
-                        {kinds[m.kind]} · {deliveryLabel(m, hold(m))}
+                        {kinds[m.kind]} · {deliveryLabel(m, hold(m), escalations.has(m))}
                         {m.createdByUser ? ' · Sent by you' : ''}
                       </span>
                     </span>
@@ -859,7 +864,7 @@ export function Thread({ w }: { w: Worker }) {
                   <div className="rd-inline rd-wrap">
                     {!user && <Avatar skin={w.skin} size={22} />}
                     <span className="rd-name">{user ? 'You' : peer ? 'Incoming message' : displayName}</span>
-                    <ChatTime at={c.at} />
+                    <ChatTime at={c.at} clock={clock} />
                     {canFork && replies.has(c.id) && (
                       <button
                         type="button"
@@ -1031,7 +1036,7 @@ export function Thread({ w }: { w: Worker }) {
                 New message
               </button>
             )}
-            <ThreadMessages rows={inbox} peers={peers} hold={hold} />
+            <ThreadMessages rows={inbox} peers={peers} hold={hold} escalations={escalations} />
           </>
         )}
         {tab === 'Activity' && <ThreadActivity w={w} signal={signal} source={activitySource} />}

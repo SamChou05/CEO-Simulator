@@ -1,14 +1,18 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { openPeerIssue, peerExchange, peerEndpoint } from '../../server/peer-exchange.mjs'
 import type { Issue, Project } from '../types'
 import { usePanel } from './context'
 import { pruneReviewDrafts } from './useReviewDraft'
 
 type Question = Issue & { method?: string; request?: string | number; op?: string }
 
-// Only ordinary Relay questions opt in. New fields (including any structured
+// Only known Relay questions opt in. New fields (including any structured
 // prompts, secrets or approval metadata) default to panel-local state.
 const fields = new Set(
   'id kind worker task title reason recommendation at closed method request op answerVersion'.split(' '),
+)
+const peerFields = new Set(
+  'id kind worker task title reason at message peerQuestion answerVersion'.split(' '),
 )
 const maxLength = 16_384
 const lifetime = 30 * 60 * 1000
@@ -20,7 +24,53 @@ function unique<T extends { id: string }>(items: T[], id: string) {
   return matches.length === 1 ? matches[0] : undefined
 }
 
-export function inboxAnswerScope(p: Project, i: Question) {
+// The server-issued version covers the actual question and assignment.
+// Bind the displayed endpoints as well, without reading either private thread
+// or tying an answer to unrelated work the specialist may have started.
+function peerScope(p: Project, i: Question, projects?: Project[]) {
+  if (
+    p.demo ||
+    !p.id ||
+    !p.cwd ||
+    typeof i.title !== 'string' ||
+    !i.title.trim() ||
+    !projects ||
+    unique(projects, p.id) !== p ||
+    typeof i.answerVersion !== 'string' ||
+    !/^[0-9a-f]{64}$/.test(i.answerVersion) ||
+    Object.keys(i).some((field) => !peerFields.has(field))
+  )
+    return ''
+  const exchange = peerExchange(p, i.message)
+  if (!exchange || exchange.issue !== i) return ''
+  const { asker, specialist, question, task } = exchange
+  if (
+    asker.threadAccountMismatch ||
+    specialist.threadAccountMismatch ||
+    (task && (typeof task.assignmentVersion !== 'string' || !task.assignmentVersion.trim()))
+  )
+    return ''
+  const scope = JSON.stringify([
+    'peer',
+    p.id,
+    p.cwd,
+    p.branch,
+    i.id,
+    i.at,
+    i.answerVersion,
+    question.id,
+    question.at,
+    question.attempt,
+    question.receivedAt,
+    peerEndpoint(asker),
+    peerEndpoint(specialist),
+    task && [task.id, task.at, task.status, task.assignmentVersion, task.attempts?.at(-1)?.id],
+  ])
+  return scope.length <= maxLength ? scope : ''
+}
+
+export function inboxAnswerScope(p: Project, i: Question, projects?: Project[]) {
+  if (openPeerIssue(i)) return peerScope(p, i, projects)
   if (
     i.kind !== 'question' ||
     i.closed ||
@@ -56,7 +106,9 @@ export function inboxAnswerScope(p: Project, i: Question) {
 
 // A changed role or assignment can invalidate the answer without replacing
 // the question. Keep only a read-only copy, tied to the original request.
-function requestKey(p: Project, i: Question) {
+function requestKey(p: Project, i: Question, scope: string) {
+  // Peer answers must never surface as outdated copies on a changed exchange.
+  if (openPeerIssue(i)) return scope
   const w = p.workers.find((worker) => worker.id === i.worker)
   const task = p.tasks.find((task) => task.id === i.task)
   return JSON.stringify([
@@ -112,13 +164,17 @@ export function pruneInboxAnswerDrafts(projects: Project[]) {
     for (const [key, entry] of cache) {
       const project = unique(projects, entry.project)
       const issue = project && unique(project.issues, entry.issue)
-      const scope = project && issue && inboxAnswerScope(project, issue)
+      const scope = project && issue && inboxAnswerScope(project, issue, projects)
       if (cache === drafts && scope === key) {
         if (entry.expires <= now) forget(drafts, key)
         continue
       }
       const same =
-        project && issue && scope && entry.expires > now && requestKey(project, issue) === entry.request
+        project &&
+        issue &&
+        scope &&
+        entry.expires > now &&
+        requestKey(project, issue, scope) === entry.request
       if (cache === copies) {
         if (!same) forget(copies, key)
       } else {
@@ -136,7 +192,7 @@ export function pruneInboxAnswerDrafts(projects: Project[]) {
 // is the unsent text, never a confirmation, a pending operation or a tool answer.
 export function useInboxAnswerDraft(scope: string, i: Issue) {
   const { p, act, close, foreground } = usePanel()
-  const request = useMemo(() => scope && requestKey(p, i), [scope, p, i])
+  const request = useMemo(() => scope && requestKey(p, i, scope), [scope, p, i])
   const [copy, setCopy] = useState(() => currentCopy(request))
   const [draft, setDraft] = useState<Draft>(() => {
     const entry = drafts.get(scope)

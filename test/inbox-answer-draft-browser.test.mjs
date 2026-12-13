@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { chromium } from 'playwright'
+import { answerVersion } from '../server/answer-version.mjs'
+import { assignmentVersion } from '../server/assignment-version.mjs'
 import { workspaceBundle } from './helpers/workspace-bundle.mjs'
 
 const question = 'Choose release window'
@@ -176,6 +178,171 @@ test('single Inbox answer drafts follow the open question in one tab', async (t)
     await quick('Harbor')
     assert.equal(await answer.inputValue(), 'DRAFT_ONLY Friday')
     await checkStorage()
+  })
+
+  async function peerFixture(t) {
+    const ui = await fixture(t)
+    const { atlas: p } = ui
+    const [task] = p.tasks
+    const [issue] = p.issues
+    task.status = 'waiting'
+    task.assignmentVersion = assignmentVersion(task)
+    const message = {
+      id: 'peer-question',
+      kind: 'question',
+      state: 'received',
+      task: task.id,
+      from: task.worker,
+      to: 'Tools',
+      text: question,
+      at: 600,
+      receivedAt: 700,
+      attempt: 'review-1',
+    }
+    p.messages.push(message)
+    Object.assign(issue, { peerQuestion: true, message: message.id })
+    issue.answerVersion = answerVersion(p, issue)
+    const reopen = (page = ui.page) =>
+      page.locator('.decision-row').filter({ hasText: 'Atlas' }).filter({ hasText: question }).click()
+    async function openInbox({ page, publish } = ui) {
+      await publish()
+      await page
+        .locator('nav')
+        .getByRole('button', { name: /^Inbox/ })
+        .click()
+      await reopen(page)
+    }
+    await openInbox()
+    return { ...ui, issue, task, message, reopen, openInbox }
+  }
+
+  await t.test('a versioned peer answer survives inspection and reopening only in its Inbox', async (t) => {
+    const { page, dialog, answer, button, issue, reopen, quick, checkStorage, actions } = await peerFixture(t)
+    const text = '  DRAFT_ONLY Thursday after testing.\nConfirm with QA.  '
+    await answer.fill(text)
+    for (const destination of [button('Tools'), dialog.getByRole('button', { name: /Prepare Docs/ })]) {
+      await destination.press('Enter')
+      await button('Back').click()
+      assert.equal(await answer.inputValue(), text)
+    }
+    await button('Review message').click()
+    await button('Answer question').click()
+    const separate = dialog.locator('textarea[name=result]')
+    assert.equal(await separate.inputValue(), '')
+    await separate.fill('DRAFT_ONLY receipt only')
+    await button('Back').click()
+    assert.equal(await answer.inputValue(), text)
+    await button('Close').click()
+    await quick('Atlas', 'Inspect result')
+    await button('Close').click()
+    await reopen()
+    assert.equal(await answer.inputValue(), text)
+    await quick('Harbor')
+    assert.equal(await answer.inputValue(), '')
+    await button('Close').click()
+    await reopen()
+    assert.equal(await answer.inputValue(), text)
+    assert.deepEqual(actions, [])
+    await button('Send answer').click()
+    await page.getByText('Try again fixture').waitFor()
+    await button('Close').click()
+    await reopen()
+    assert.equal(await answer.inputValue(), text)
+    await button('Send answer').click()
+    await dialog.waitFor({ state: 'hidden' })
+    assert.equal(actions.length, 2)
+    for (const { type, project, id, answer, expectedAnswerVersion } of actions)
+      assert.deepEqual(
+        [type, project, id, answer, expectedAnswerVersion],
+        ['resolve', 'Atlas', issue.id, text.trim(), issue.answerVersion],
+      )
+    await reopen()
+    assert.equal(await answer.inputValue(), '')
+    await checkStorage()
+  })
+
+  await t.test('a peer answer stays in one tab and never follows a replacement question', async (t) => {
+    const ui = await peerFixture(t)
+    const { page, atlas, answer, issue, message, dialog, publish, openInbox, tab, checkStorage, actions } = ui
+    await answer.fill('DRAFT_ONLY one tab')
+    const sibling = await tab()
+    await openInbox(sibling)
+    assert.equal(await sibling.answer.inputValue(), '')
+    assert.equal(await answer.inputValue(), 'DRAFT_ONLY one tab')
+    message.text = 'Choose a different window'
+    issue.answerVersion = answerVersion(atlas, issue)
+    await publish()
+    await dialog.getByRole('heading', { name: message.text }).waitFor()
+    assert.equal(await answer.inputValue(), '')
+    assert.equal(await dialog.getByText('Review outdated draft').count(), 0)
+    await answer.fill('DRAFT_ONLY until reload')
+    await checkStorage()
+    await page.reload()
+    await page.locator('header h1').waitFor()
+    await openInbox()
+    assert.equal(await answer.inputValue(), '')
+    assert.deepEqual(actions, [])
+  })
+
+  await t.test('peer drafts expire and never become outdated copies on a changed exchange', async (t) => {
+    const {
+      page,
+      dialog,
+      answer,
+      button,
+      atlas,
+      issue,
+      task,
+      message,
+      publish,
+      reopen,
+      checkStorage,
+      actions,
+    } = await peerFixture(t)
+    await page.clock.install()
+    const [asker, specialist] = atlas.workers
+    await answer.fill('DRAFT_ONLY exact')
+    await button('Close').click()
+    specialist.chat.push({ role: 'agent', id: 'unrelated', at: 1100, text: 'Separate work' })
+    specialist.run = { turn: 'unrelated', task: 'task-input' }
+    await publish()
+    await reopen()
+    assert.equal(await answer.inputValue(), 'DRAFT_ONLY exact')
+    for (const [record, field, value] of [
+      [asker, 'accountId', 'work'],
+      [specialist, 'role', 'Designer'],
+      [specialist, 'codex', 'different'],
+      [message, 'to', 'QA'],
+      [message, 'attempt', 'other'],
+      [task, 'assignmentVersion', 'f'.repeat(32)],
+      [issue, 'answerVersion', 'e'.repeat(64)],
+      [issue, 'closed', 'Answered'],
+      [issue, 'questions', []],
+    ]) {
+      await answer.fill('DRAFT_ONLY ' + field)
+      await button('Close').click()
+      const before = record[field]
+      record[field] = value
+      await publish()
+      record[field] = before
+      await publish()
+      await reopen()
+      assert.equal(await answer.inputValue(), '', field)
+      assert.equal(await dialog.getByText('Review outdated draft').count(), 0, field)
+    }
+    await answer.fill('DRAFT_ONLY idle')
+    await button('Close').click()
+    await page.clock.fastForward(31 * 60 * 1000)
+    await reopen()
+    assert.equal(await answer.inputValue(), '')
+    delete issue.answerVersion
+    await publish()
+    await answer.fill('DRAFT_ONLY unversioned')
+    await button('Close').click()
+    await reopen()
+    assert.equal(await answer.inputValue(), '')
+    await checkStorage()
+    assert.deepEqual(actions, [])
   })
 
   await t.test('closing and reopening keeps text in this tab only until reload', async (t) => {

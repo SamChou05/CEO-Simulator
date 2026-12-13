@@ -1,3 +1,4 @@
+import { inboxQuestions } from './inboxQuestions'
 import { messagePairs } from '../server/message-pairs.mjs'
 import { deliveryHolds, deliveryLabel, type DeliveryHold } from './messageDelivery'
 import { pausedRecipientIndex } from '../server/paused-recipient.mjs'
@@ -11,22 +12,25 @@ export type MessageLinks = {
   paused?: Worker
   hold?: DeliveryHold
   replyHold?: DeliveryHold
+  inbox?: boolean
 }
 
 export function messageLinks(p: Project) {
   const pair = messagePairs(p)
   const hold = deliveryHolds(p)
+  const inbox = inboxQuestions(p)
   const paused = pausedRecipientIndex(p)
   return (m: Message): MessageLinks | undefined => {
     const links = pair(m)
     if (!links) return
     const { origin, question, reply, request } = links
-    if (!reply) return { origin, hold: hold(m), paused: paused(m) }
+    if (!reply) return { origin, hold: hold(m), paused: paused(m), inbox: inbox.has(m) }
     return { origin, question, reply, request, hold: hold(m), replyHold: hold(reply), paused: paused(reply) }
   }
 }
 
 export function messageCaption(m: Message, links: MessageLinks) {
+  if (links.inbox) return 'Question · Answer in Inbox'
   if (m === links.question && links.reply)
     return links.paused
       ? 'Question · Reply queue paused'
@@ -77,7 +81,7 @@ export function messageSearch(m: Message, links: MessageLinks, terms: string[]) 
           offset += char.length
         }
       }
-      const start = offset > 8 ? offset : 0
+      const start = text.length > 120 && offset > 8 ? offset : 0
       const snippet = (start ? '…' : '') + text.slice(start, start + 120).replace(/\s+/g, ' ')
       return { source, preview: label ? label + ' · ' + snippet : snippet, label }
     }

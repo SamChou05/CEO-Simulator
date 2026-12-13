@@ -1,12 +1,6 @@
 import { assignmentVersion } from './assignment-version.mjs'
-import { peerExchange } from './peer-exchange.mjs'
+import { peerExchange, peerEndpoint } from './peer-exchange.mjs'
 import { requestDigest } from './request-digest.mjs'
-
-// The specialist can already be working on something else. Neither endpoint's
-// current turn, queue, private instructions or chat defines this exchange.
-function endpoint(w) {
-  return [w.id, w.name, w.role, w.lead, w.profileRevision, w.provider, w.accountId, w.codex, w.cwd, w.branch]
-}
 
 export function peerAnswer(p, messageId) {
   const exchange = peerExchange(p, messageId)
@@ -32,8 +26,8 @@ export function peerAnswer(p, messageId) {
     q.receivedAt,
     q.attempt,
     q.senderAttempt,
-    endpoint(asker),
-    endpoint(specialist),
+    peerEndpoint(asker),
+    peerEndpoint(specialist),
     task?.id,
     task?.at,
     task?.status,
