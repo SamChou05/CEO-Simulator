@@ -684,7 +684,7 @@ function TaskSession({ initialDecision }: { initialDecision?: DecisionRef }) {
         )}
         {!!t.attempts?.length && (
           <div ref={history} key={panel.expectedRun && !reportTarget ? 'unavailable' : 'history'}>
-            <AttemptHistory p={p} open={open} attempts={t.attempts} commandTask={t.id} />
+            <AttemptHistory p={p} open={open} attempts={t.attempts} commandTask={t.id} moving={moving} />
           </div>
         )}
         {!p.demo && <GoalUsage key={JSON.stringify([p.id, t.id])} taskId={t.id} />}
@@ -698,7 +698,7 @@ function TaskSession({ initialDecision }: { initialDecision?: DecisionRef }) {
             Hand off result
           </button>
         )}
-        <TaskCorrespondence task={t} />
+        <TaskCorrespondence task={t} moving={moving} />
         {stopping && (
           <div className="rd-box" role="status">
             {stopIssue ? (
