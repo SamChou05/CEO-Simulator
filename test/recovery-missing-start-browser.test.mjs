@@ -105,6 +105,8 @@ test('Inbox checks a lost submission by keyboard without resuming or accepting a
   if (!ui) return
   const { page, button, settle, calls } = ui
   const card = page.locator('.rd-recovery')
+  const conversation = button('Open original conversation')
+  assert.equal(await conversation.count(), 0)
   assert.equal(await button('Check submission').count(), 1)
   assert.match(await card.innerText(), /Resume could repeat work/)
   assert.deepEqual(await calls(), [])
@@ -113,11 +115,13 @@ test('Inbox checks a lost submission by keyboard without resuming or accepting a
   await settle(report)
   await card.getByText(report.summary).waitFor()
   assert.match(await card.innerText(), /Submission unconfirmed/)
+  assert.ok(await conversation.isVisible())
   for (const state of ['completed', 'failed', 'interrupted']) {
     await button('Check again').press('Space')
     await settle({ ...report, startMatch: state, summary: 'Relay has not changed the task.' })
     await card.getByText('Matching Codex turn · ' + state).waitFor()
     assert.equal(await card.getAttribute('data-state'), 'unknown')
+    assert.ok(await conversation.isVisible())
     assert.equal(
       await page
         .getByRole('button', { name: /Review original result|Send to result review|Accept result/ })
@@ -131,7 +135,12 @@ test('Inbox checks a lost submission by keyboard without resuming or accepting a
   await settle({ ...report, state: 'completed', reply: 'Unexpected result', files: ['hidden'] })
   await card.getByRole('alert').waitFor()
   assert.doesNotMatch(await card.innerText(), /Matching Codex turn|Unexpected result|hidden/)
-  assert.deepEqual(await calls(), Array(5).fill({ type: 'readRecovery', data: scope }))
+  await button('Check again').press('Enter')
+  await settle({ ...report, truncated: true, startMatch: 'completed', summary: 'Contradictory match' })
+  await card.getByRole('alert').waitFor()
+  assert.doesNotMatch(await card.innerText(), /Matching Codex turn|Contradictory match/)
+  assert.equal(await conversation.count(), 0)
+  assert.deepEqual(await calls(), Array(6).fill({ type: 'readRecovery', data: scope }))
 })
 
 test('Task rejects unbound submissions and retires reports on account or assignment changes', async (t) => {
@@ -231,4 +240,57 @@ test('a verified active thread pauses Resume until another check in Task and Inb
     await page.getByText(report.summary).waitFor()
     assert.ok(await button('Resume').isEnabled())
   }
+})
+
+test('limited submission history offers manual inspection of the original agent in Task and Inbox', async (t) => {
+  const summary = 'Only 25 turns and 100 items can be checked. Inspect the conversation and checkout.'
+  for (const kind of ['task', 'issue']) {
+    const ui = await setup(t, kind)
+    if (!ui) return
+    const { page, button, show, settle, calls, worker } = ui
+    const input = { id: scope.attempt, role: 'user', text: 'Ship docs', at: 100 }
+    const other = { ...worker, id: 'another', codex: 'other', accountId: 'default', chat: [input] }
+    const owner = { ...worker, chat: kind === 'task' ? [input] : [] }
+    await show({ workers: [other, owner] })
+    const conversation = button('Open original conversation')
+    await button('Check submission').press('Enter')
+    assert.equal(await conversation.count(), 0)
+    await settle({ ...report, summary, truncated: true })
+    const card = page.getByRole('region', { name: 'Turn recovery' })
+    await card.getByText(summary).waitFor()
+    assert.match(await card.innerText(), /Submission unconfirmed/)
+    assert.doesNotMatch(await card.innerText(), /omitted|Matching Codex turn/)
+    assert.equal(await button('Check again').count(), 0)
+    assert.ok(await page.locator('.rd-body').evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+    assert.equal(
+      await conversation.getAttribute('aria-describedby'),
+      await card.getByText(summary).getAttribute('id'),
+    )
+    assert.ok(await conversation.evaluate((el) => document.activeElement === el))
+    await page.keyboard.press('Enter')
+    const expected = [
+      { type: 'readRecovery', data: scope },
+      { kind: 'thread', id: worker.id, ...(kind === 'task' && { source: scope.attempt }) },
+    ]
+    assert.deepEqual(await calls(), expected)
+    await conversation.focus()
+    await page.keyboard.down('Space')
+    await show({ workers: [{ ...owner, missionVersion: 'v2' }, other] })
+    await page.keyboard.up('Space')
+    assert.ok(await button('Check submission').isVisible())
+    assert.equal(await conversation.count(), 0)
+    assert.deepEqual(await calls(), expected)
+  }
+})
+
+test('late limits leave focus on the control the user chose during inspection', async (t) => {
+  const ui = await setup(t, 'task')
+  if (!ui) return
+  const { button, page, settle } = ui
+  await button('Check submission').press('Enter')
+  const other = page.locator('.rd-body summary:visible').first()
+  await other.focus()
+  await settle({ ...report, truncated: true })
+  await button('Open original conversation').waitFor()
+  assert.ok(await other.evaluate((el) => document.activeElement === el))
 })

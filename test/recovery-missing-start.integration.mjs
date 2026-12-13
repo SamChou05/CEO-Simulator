@@ -121,3 +121,42 @@ for (const mode of ['unique', 'missing', 'duplicate']) {
     assert.equal(Object.hasOwn(JSON.parse(JSON.stringify(report)), 'startMatch'), mode === 'unique')
   })
 }
+
+// A locally unique match on page one can be a duplicate across pages.
+// Only this control reads beyond the page that Relay may inspect.
+test(
+  'cold Codex history can hide a second matching client ID beyond 25 turns',
+  { timeout: 30_000 },
+  async (t) => {
+    const { c, threadId, requests } = await isolated(t, () => 'OK')
+    const key = id()
+    const done = new Set()
+    c.on('event', ({ method, params }) => {
+      if (method === 'turn/completed' && params.turn.status === 'completed') done.add(params.turn.id)
+    })
+    const start = async (clientUserMessageId) => {
+      const { turn } = await c.rpc('turn/start', { threadId, input: input('Check.'), clientUserMessageId })
+      await until(() => done.has(turn.id), 'scripted completion')
+    }
+    const read = (cursor) =>
+      c.rpc('thread/turns/list', { threadId, sortDirection: 'desc', itemsView: 'full', limit: 25, cursor })
+    const clients = (page) => page.data.map((row) => row.items[0].clientId)
+    await start(key)
+    for (let n = 1; n < 25; n++) await start(id())
+    const atLimit = await read()
+    assert.equal(atLimit.nextCursor, null)
+    assert.equal(new Set(clients(atLimit)).size, 25)
+
+    await start(key)
+    const offline = once(c, 'offline')
+    c.close()
+    await offline
+    await c.connect()
+    const latest = await read()
+    assert.equal(new Set(clients(latest)).size, 25)
+    assert.equal(clients(latest)[0], key)
+    assert.ok(latest.nextCursor)
+    assert.deepEqual(clients(await read(latest.nextCursor)), [key])
+    assert.equal(requests.length, 26)
+  },
+)

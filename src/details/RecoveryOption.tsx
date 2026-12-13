@@ -153,6 +153,14 @@ export function RecoveryOption({
       : undefined
   const submission =
     task && !message && !stop && !attempt.turn ? submissionKey(scope, task, owner, attempt) : undefined
+  const openConversation = () => {
+    const origin = unique(owner.chat, attempt.id)
+    scope.open({
+      kind: 'thread',
+      id: owner.id,
+      ...(origin?.role === 'user' && { source: attempt.id }),
+    })
+  }
   return (
     <>
       <Recovery
@@ -162,6 +170,7 @@ export function RecoveryOption({
             : review?.id
         }
         submissionKey={submission}
+        openConversation={submission ? openConversation : undefined}
         original={original}
         locked={busy}
         act={act}
