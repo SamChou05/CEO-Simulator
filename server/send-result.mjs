@@ -4,6 +4,7 @@ import { one, checkIsolation } from './cross-project.mjs'
 import { assignmentVersion } from './assignment-version.mjs'
 import { newTask } from './assignments.mjs'
 import { missionVersion } from './missions/authority.mjs'
+import { resultContext } from './result-context.mjs'
 import { taskEvidence } from './evidence.mjs'
 import { id } from './store.mjs'
 import { check, required } from './validation.mjs'
@@ -34,6 +35,8 @@ function request(a) {
   // exact hash for lookup only. New writes always require a reviewed owner.
   const versioned = Object.hasOwn(a ?? {}, 'expectedOwner')
   const expectedOwner = versioned ? a.expectedOwner : undefined
+  const reviewed = Object.hasOwn(a ?? {}, 'expectedContext')
+  const expectedContext = reviewed ? a.expectedContext : undefined
   exact(a, [
     'type',
     'project',
@@ -47,6 +50,7 @@ function request(a) {
     'review',
     'prior',
     ...(versioned ? ['expectedOwner'] : []),
+    ...(reviewed ? ['expectedContext'] : []),
   ])
   exact(a.source, ['task', 'worker', 'attempt', 'version', 'digest', 'start', 'end'])
   const { task, worker, attempt, version, digest: result, start, end } = a.source
@@ -63,6 +67,8 @@ function request(a) {
       end > start &&
       typeof a.review === 'boolean' &&
       (!versioned || (typeof expectedOwner === 'string' && /^[0-9a-f]{64}$/.test(expectedOwner))) &&
+      (!reviewed ||
+        (versioned && typeof expectedContext === 'string' && /^[0-9a-f]{64}$/.test(expectedContext))) &&
       Array.isArray(a.prior) &&
       a.prior.every((key, i) => identifier(key) && (!i || a.prior[i - 1] < key)),
     invalid,
@@ -76,7 +82,8 @@ function request(a) {
   const source = { project: a.project, task, worker, attempt, version, digest: result, start, end }
   const fields = [source, a.destination, a.to, a.title, a.expected, a.review, a.prior]
   if (versioned) fields.push(expectedOwner)
-  return { source, hash: digest(fields), expectedOwner }
+  if (reviewed) fields.push(expectedContext)
+  return { source, hash: digest(fields), expectedOwner, expectedContext }
 }
 
 function replay(projects, destination, a, hash) {
@@ -123,7 +130,7 @@ function excerpt(project, source) {
 // Called before the ordinary per-project mutation cache. Keep validation,
 // replay detection and the destination transaction synchronous.
 export function sendResult(coordinator, a) {
-  const { source, hash, expectedOwner } = request(a)
+  const { source, hash, expectedOwner, expectedContext } = request(a)
   const { projects } = coordinator
   const p = one(projects, a.project, stale)
   const destination = one(projects, a.destination, 'Choose an existing destination project.')
@@ -159,6 +166,13 @@ export function sendResult(coordinator, a) {
     expectedOwner && expectedOwner === missionVersion(destination, target, coordinator.modelCatalog()),
     ownerChanged,
   )
+  if (expectedContext !== undefined) {
+    const current = !coordinator.runtimeWrites?.hold(destination) && resultContext(destination, target)
+    check(
+      current && digest(current) === expectedContext,
+      'Destination context changed. Review it again before assigning.',
+    )
+  }
   const task = newTask(destination, target, {
     worker: target.id,
     title: a.title,

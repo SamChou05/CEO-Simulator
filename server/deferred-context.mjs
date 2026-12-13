@@ -34,23 +34,12 @@ function unique(rows, id) {
 
 const text = (value) => typeof value === 'string' && !!value.trim()
 
-// A move previews a different worker's queue. Use the live task object,
-// not a copy with a substituted worker: handoff reservations use identity.
-/** @param {Project} project @param {string} to @param {Task} task @returns {DeferredContext[] | null} */
-export function previewDeferred(project, to, task) {
-  if (!project || !task || project.activityStale || project.storageHold || !identifier(project.id))
-    return null
+// Use identical identity, size and handoff reservation checks for the two
+// previews. Only an existing assignment can claim a reserved handoff.
+/** @param {Project} project @param {import('../src/types').Worker} target @param {Task} [task] @returns {Message[] | null} */
+export function reviewedQueue(project, target, task) {
   try {
-    const target = unique(project.workers, to)
-    if (
-      !target ||
-      target.archived ||
-      !unique(project.workers, task.worker) ||
-      unique(project.tasks, task.id) !== task
-    )
-      return null
-    if (task.planOnly) return []
-    const queue = deferredQueue(project, to, task)
+    const queue = deferredQueue(project, target.id, task)
     const pending = [...queue.ready, ...queue.held]
     if (queue.unidentified.length || pending.length > queue.maxItems || queue.bytes > queue.maxBytes)
       return null
@@ -89,9 +78,32 @@ export function previewDeferred(project, to, task) {
       )
         return null
     }
-    return deferredPayload(project, queue.ready)
+    return queue.ready
   } catch {
     // Malformed rows or missing message fields cannot establish an empty queue.
+    return null
+  }
+}
+
+// A move previews a different worker's queue. Use the live task object,
+// not a copy with a substituted worker: handoff reservations use identity.
+/** @param {Project} project @param {string} to @param {Task} task @returns {DeferredContext[] | null} */
+export function previewDeferred(project, to, task) {
+  if (!project || !task || project.activityStale || project.storageHold || !identifier(project.id))
+    return null
+  try {
+    const target = unique(project.workers, to)
+    if (
+      !target ||
+      target.archived ||
+      !unique(project.workers, task.worker) ||
+      unique(project.tasks, task.id) !== task
+    )
+      return null
+    if (task.planOnly) return []
+    const ready = reviewedQueue(project, target, task)
+    return ready && deferredPayload(project, ready)
+  } catch {
     return null
   }
 }

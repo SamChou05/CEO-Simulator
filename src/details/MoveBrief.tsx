@@ -14,7 +14,7 @@ type Receipt = NonNullable<Attempt['brief']>
 type Preview = { receipt: Receipt | null; pause?: string }
 type HoldChoice = { checked: boolean; disabled: boolean; change: (checked: boolean) => void }
 
-function capture(p: Project, task: Task, to: string): Receipt | null {
+export function taskBrief(p: Project, task: Task, to: string): Receipt | null {
   if (
     p.activityStale ||
     p.storageHold ||
@@ -60,7 +60,7 @@ export function useMoveBrief(
     : undefined
   const preview = seen.get(scope)
   const saved = pause && preview?.pause !== pause ? undefined : preview?.receipt
-  const latest = saved === undefined ? undefined : capture(p, task, to)
+  const latest = saved === undefined ? undefined : taskBrief(p, task, to)
   const blocked =
     saved === undefined
       ? !!pause || !!hold?.checked
@@ -80,7 +80,7 @@ export function useMoveBrief(
         blocked={blocked}
         saved={saved}
         onOpen={() => {
-          if (saved === undefined || (pause && !saved)) remember(capture(p, task, to))
+          if (saved === undefined || (pause && !saved)) remember(taskBrief(p, task, to))
         }}
         confirm={() => {
           if (latest) remember(latest)

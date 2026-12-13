@@ -436,6 +436,140 @@ test('explicit cross-project result assignment in the real panel', async (t) => 
     },
   )
 
+  const deferred = (id, at) => ({
+    id,
+    at,
+    to: 'same',
+    defer: true,
+    state: 'sent',
+    kind: 'message',
+    text: 'Sensitive deferred body',
+  })
+
+  await t.test(
+    'destination context binds only the reviewed project and survives an exact retry',
+    async (t) => {
+      const f = await setup(t, 320)
+      const { target, modal, from, other, page, actions, control } = f
+      const rule = { id: 'rule', decision: true, revision: 7, text: 'Use the strict contract', at: 1 }
+      target.briefRevision = 3
+      target.brief = {
+        goals: 'Serve mobile clients',
+        constraints: 'No schema drift',
+        conventions: 'Name fields consistently',
+      }
+      target.notes = [rule, { ...rule, id: 'finding', decision: false, text: 'Private finding' }]
+      target.messages = [deferred('later', 3), { ...deferred('held', 2), failed: true }, deferred('first', 1)]
+      for (const project of [from, other]) {
+        project.notes = [{ ...rule, text: 'Wrong project decision' }]
+        project.messages = [deferred('first', 1)]
+      }
+      await f.publish()
+      await f.whole()
+      const context = modal.locator('summary').filter({ hasText: 'Destination context' })
+      assert.equal(await context.count(), 1)
+      await context.press('Enter')
+      const visible = await modal.innerText()
+      for (const value of [...Object.values(target.brief), rule.text])
+        assert.ok(visible.includes(value), value)
+      assert.match(visible, /Brief v3.*Decision · v7/s)
+      assert.match(visible, /2 deferred messages ready/i)
+      assert.doesNotMatch(visible, /Private brief|Private finding|Wrong project|Sensitive deferred/)
+      assert.ok(await modal.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+      await context.press('Space')
+      other.notes[0].revision++
+      from.messages = []
+      await f.publish()
+      control.drop = true
+      await f.assign.click()
+      const retry = f.button('Retry assignment')
+      await retry.waitFor()
+      const [sent] = actions
+      assert.equal(
+        sent.expectedContext,
+        version({
+          receipt: { revision: 3, decisions: [{ id: rule.id, revision: 7 }] },
+          brief: { ...target.brief, decisions: [rule.text] },
+          messages: ['first', 'later'],
+        }),
+      )
+      const storage = await page.evaluate(() => JSON.stringify([sessionStorage, localStorage]))
+      for (const content of [
+        ...Object.values(target.brief),
+        rule.text,
+        'Sensitive deferred body',
+        'first',
+        'later',
+      ]) {
+        assert.ok(!JSON.stringify(sent).includes(content), content)
+        assert.ok(!storage.includes(content), content)
+      }
+      const record = await page.evaluate(() => JSON.parse(sessionStorage.getItem('relay:sendResult')))
+      assert.equal(
+        record.hash,
+        version([
+          { project: sent.project, ...sent.source },
+          sent.destination,
+          sent.to,
+          sent.title,
+          sent.expected,
+          sent.review,
+          sent.prior,
+          sent.expectedOwner,
+          sent.expectedContext,
+        ]),
+      )
+      control.drop = false
+      target.briefRevision++
+      await retry.click()
+      await f.button('Open assigned task').waitFor()
+      assert.equal(actions.length, 2)
+      assert.notEqual(actions[1].key, sent.key)
+      assert.deepEqual(actions[1], { ...sent, key: actions[1].key })
+      assert.equal(target.tasks.length, 1)
+    },
+  )
+
+  await t.test('a collapsed destination review invalidates on drift without losing the draft', async (t) => {
+    const f = await setup(t)
+    const { target, modal, actions } = f
+    await f.whole()
+    const context = modal.locator('summary').filter({ hasText: 'Destination context' })
+    await context.press('Enter')
+    await context.press('Enter')
+    target.briefRevision = 2
+    target.brief.goals = 'Updated goals'
+    await f.publish()
+    await modal
+      .getByText(/Destination context changed/)
+      .first()
+      .waitFor()
+    assert.deepEqual(actions, [])
+    await f.review.waitFor()
+    assert.equal(await f.label('Goal').inputValue(), goal)
+    assert.equal(await f.label('Expected result').inputValue(), expected)
+    assert.equal(await modal.locator('pre').textContent(), result)
+    await f.review.click()
+    await context.press('Enter')
+    await modal.getByText('Updated goals', { exact: true }).waitFor()
+    // Simulate a queue change reaching the server before the browser.
+    f.control.expectedError = /Destination context changed/
+    target.messages.unshift(deferred('new', 4))
+    await f.assign.click()
+    await f.review.waitFor()
+    assert.equal(await f.button('Retry assignment').count(), 0)
+    assert.ok(await f.review.isDisabled())
+    assert.equal(target.tasks.length, 0)
+    assert.equal(await f.page.evaluate(() => sessionStorage.getItem('relay:sendResult')), null)
+    await f.publish()
+    await f.review.click()
+    await context.press('Enter')
+    await f.assign.click()
+    await f.button('Open assigned task').waitFor()
+    assert.equal(target.tasks.length, 1)
+    assert.notEqual(actions[0].expectedContext, actions[1].expectedContext)
+  })
+
   await t.test('unversioned snapshots cannot enable a new assignment', async (t) => {
     const f = await setup(t)
     f.control.omitVersions = true

@@ -9,6 +9,8 @@ import { setImmediate as flush } from 'node:timers/promises'
 import { assignmentVersion } from '../server/assignment-version.mjs'
 import { newTask } from '../server/assignments.mjs'
 import { Coordinator } from '../server/coordinator.mjs'
+import { reviewHandoff } from '../server/handoff-evidence.mjs'
+import { resultContext } from '../server/result-context.mjs'
 import { sendResult } from '../server/send-result.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
 
@@ -672,4 +674,149 @@ test('older tabs can replay a saved unversioned receipt but cannot queue work', 
   await assert.rejects(f.c.action({ ...legacy, title: 'Edited' }), /original assignment/)
   await assert.rejects(f.c.action({ ...legacy, intent: id(), prior: [task.id] }), /settings changed/)
   assert.equal(f.get('target').tasks.length, 2)
+})
+
+function destinationContext(f) {
+  const p = f.get('target')
+  const [worker] = p.workers
+  p.brief.goals = 'Destination goal'
+  p.notes = [{ id: 'decision', decision: true, revision: 3, text: 'Use v3', at: 1 }]
+  const message = {
+    to: worker.id,
+    kind: 'message',
+    state: 'sent',
+    defer: true,
+    createdByUser: true,
+    text: 'LOCAL_DETAIL',
+  }
+  p.messages = ['second', 'first'].map((id, i) => ({ ...message, id, at: 2 - i }))
+  const view = f.c.snapshot().projects.find((row) => row.id === p.id)
+  const context = resultContext(view, view.workers[0])
+  assert.deepEqual(context, {
+    receipt: { revision: 1, decisions: [{ id: 'decision', revision: 3 }] },
+    brief: { goals: 'Destination goal', constraints: '', conventions: '', decisions: ['Use v3'] },
+    messages: ['first', 'second'],
+  })
+  assert.deepEqual(context, resultContext(p, worker))
+  return { ...f.a, expectedContext: digest(context) }
+}
+
+test('result context is destination-local and excludes held handoffs on raw and projected records', (t) => {
+  const f = fixture(t)
+  const a = destinationContext(f)
+  const p = f.get('target')
+  const [worker] = p.workers
+  const other = f.get('source')
+  other.messages = structuredClone(p.messages)
+  other.notes = [{ ...p.notes[0], text: 'PRIVATE-source' }]
+  assert.equal(resultContext(p, other.workers[0]), null)
+  const reserved = { ...p.messages[0], id: 'reserved', kind: 'handoff' }
+  p.messages.unshift(reserved)
+  const { evidence } = reviewHandoff(p, reserved)
+  p.tasks.push({ ...newTask(p, worker, { title: 'Reserved work' }), evidence })
+  const view = f.c.snapshot().projects.find((row) => row.id === p.id)
+  assert.equal(view.messages[0].reservedFor, p.tasks.at(-1).id)
+  assert.equal(digest(resultContext(view, view.workers[0])), a.expectedContext)
+  assert.equal(digest(resultContext(p, worker)), a.expectedContext)
+  assert.throws(
+    () => sendResult(f.c, { ...a, expectedContext: digest(resultContext(other, other.workers[0])) }),
+    /Destination context changed/,
+  )
+  assert.equal(sendResult(f.c, a).project, p.id)
+})
+
+test('a reviewed result rejects changed guidance or ready queue without writing or starting', async (t) => {
+  const f = fixture(t)
+  const a = destinationContext(f)
+  const state = structuredClone(f.get('target'))
+  for (const change of [
+    (p) => (p.briefRevision = 2),
+    (p) => (p.brief.conventions = 'Different'),
+    (p) => p.notes[0].revision++,
+    (p) => (p.notes[0].text = 'New wording'),
+    (p) => (p.notes[0].withdrawn = true),
+    (p) => p.messages.reverse(),
+    (p) => (p.messages[0].attempt = 'another'),
+    (p) => (p.messages[0].id = 'replacement'),
+    (p) => p.messages.push({ ...p.messages[0], id: 'extra' }),
+  ]) {
+    const p = f.get('target')
+    Object.assign(p, structuredClone(state))
+    change(p)
+    const before = structuredClone(p)
+    await assert.rejects(f.c.action(a), /Destination context changed/)
+    assert.deepEqual(p, before)
+    assert.deepEqual(f.c.store.history(p), [])
+    assert.deepEqual(f.starts, [])
+  }
+  assert.equal((await f.c.action(f.a)).project, 'target')
+})
+
+test('unverified or injected destination context cannot attest a handoff', async (t) => {
+  const f = fixture(t)
+  const a = destinationContext(f)
+  const p = f.get('target')
+  for (const expectedContext of [
+    null,
+    undefined,
+    {},
+    'A'.repeat(64),
+    'a'.repeat(63),
+    resultContext(p, p.workers[0]),
+  ])
+    await assert.rejects(f.c.action({ ...a, expectedContext }), /Invalid result handoff/)
+  const { expectedOwner, ...noOwner } = a
+  await assert.rejects(f.c.action(noOwner), /Invalid result handoff/)
+  for (const change of [
+    (p) => (p.briefRevision = -1),
+    (p) => (p.brief.goals = {}),
+    (p) => (p.notes[0].id = 'bad id'),
+    (p) => (p.messages[0].reservedFor = 'injected'),
+    (p) => (p.messages[0].deliveryHold = 'ambiguous'),
+    (p) => (p.messages[0].failed = 'false'),
+    (p) => p.messages.push({ ...p.messages[0], to: 'another' }),
+    (p) => p.workers.push({ ...p.workers[0] }),
+    (p) => (p.activityStale = true),
+  ]) {
+    const copy = structuredClone(p)
+    change(copy)
+    assert.equal(resultContext(copy, copy.workers[0]), null)
+  }
+  p.messages.push({ ...p.messages[0] })
+  await assert.rejects(f.c.action({ ...a, expectedContext: digest(null) }), /Destination context changed/)
+  assert.equal(p.tasks.length, 1)
+})
+
+test('context-bound intent replays after restart and drift but cannot drop or replace its digest', async (t) => {
+  const f = fixture(t, true)
+  const a = destinationContext(f)
+  const receipt = await f.c.action(a)
+  const p = f.get('target')
+  const task = p.tasks.at(-1)
+  assert.equal(
+    task.handoff.hash,
+    digest([
+      { project: a.project, ...a.source },
+      a.destination,
+      a.to,
+      a.title,
+      a.expected,
+      a.review,
+      a.prior,
+      a.expectedOwner,
+      a.expectedContext,
+    ]),
+  )
+  assert.doesNotMatch(JSON.stringify(task), /LOCAL_DETAIL|Destination goal|Use v3|expectedContext/)
+  p.messages = []
+  f.c.store.save(p)
+  f.restart()
+  assert.deepEqual(await f.c.action({ ...a, key: id() }), receipt)
+  await assert.rejects(f.c.action(f.a), /original assignment/)
+  const current = f.get('target')
+  const expectedContext = digest(resultContext(current, current.workers[0]))
+  await assert.rejects(f.c.action({ ...a, expectedContext }), /original assignment/)
+  const repeat = { ...a, prior: [receipt.task], intent: id(), key: id() }
+  await assert.rejects(f.c.action(repeat), /Destination context changed/)
+  assert.equal((await f.c.action({ ...repeat, expectedContext })).project, 'target')
 })
