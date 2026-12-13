@@ -1065,11 +1065,14 @@ time {
 .record .pill {
   font-size: 11.5px;
 }
+.decision-row .guidance,
 .decision-row .blocks {
   color: light-dark(#a65e1f, #ffc780);
-  display: -webkit-box;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+.decision-row .blocks {
+  display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
 }

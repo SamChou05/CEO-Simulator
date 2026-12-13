@@ -27,6 +27,11 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.ov-guidance {
+  color: var(--ov-tone);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
 .ov-clamp {
   display: -webkit-box;
   -webkit-box-orient: vertical;

@@ -6,6 +6,11 @@ import { workspaceBundle } from './helpers/workspace-bundle.mjs'
 import { rankedDecisions, decisionGroups, answerScope } from '../src/attention/decisions.mjs'
 import { workGate } from '../src/attention/workGate.mjs'
 import { attentionSignals } from '../src/attention/signals.mjs'
+import { assignmentVersion } from '../server/assignment-version.mjs'
+import { missionVersion } from '../server/missions/authority.mjs'
+import { moveBriefAlerts } from '../server/move-brief-gate.mjs'
+import { briefReceipt } from '../server/project-brief.mjs'
+import { guidanceGroups } from '../src/attention/guidanceGroups.mjs'
 import { makeProject } from '../server/store.mjs'
 
 function project(id) {
@@ -15,6 +20,34 @@ function project(id) {
     workers: [{ id: 'owner', name: 'Private Agent', role: 'Developer', skin: 1, chat: [] }],
   }
 }
+function holdGuidance(p, revisions, grouped = 2) {
+  p.briefRevision = 3
+  p.workers.push({ ...p.workers[0], id: 'source', name: 'Sender' })
+  for (const w of p.workers) w.missionVersion = missionVersion(p, w, {})
+  p.tasks = revisions.map((revision, index) => {
+    const attempt = 'prior-' + index
+    const task = {
+      id: 'draft-' + index,
+      title: p.id + ' draft ' + index,
+      worker: 'owner',
+      status: 'waiting',
+      deps: [],
+      at: 1,
+      attempts: [{ id: attempt, worker: 'source', status: 'failed', startedAt: 1, endedAt: 2, cwd: p.cwd }],
+      moveNote: {
+        worker: 'owner',
+        attempt,
+        holdForBrief: true,
+        previewMatched: true,
+        atMove: { revision, decisions: [] },
+      },
+    }
+    return { ...task, assignmentVersion: assignmentVersion(task) }
+  })
+  p.issues = moveBriefAlerts(p)
+  assert.equal(guidanceGroups(p).size, grouped)
+}
+
 const issue = (id, kind = 'question') => ({ id, kind, title: 'Private /work/' + id, worker: 'owner', at: 1 })
 const toggle = (page, name = 'Notify me when a live project needs input') =>
   page.getByRole('switch', { name, exact: true })
@@ -175,6 +208,140 @@ test('desktop notices use only fresh, live, project-scoped issues', async (t) =>
     const click = async ({ tab, i }) => pages[tab].evaluate((index) => window.notices[index].saved(), i)
     return { tab, pages, publish, count, click }
   }
+
+  await t.test(
+    'simultaneous guidance holds share one notice per project without hiding other requests',
+    async (t) => {
+      const { tab, publish, count, click } = await fixture(t, { enabled: true })
+      const page = await tab()
+      const a = project('alpha'),
+        b = project('beta')
+      await publish([a, b])
+      holdGuidance(a, [1, 1, 2])
+      // The second request blocks more work, so it owns the click even
+      // when the first one appears earlier in the snapshot.
+      a.tasks.push({
+        id: 'collect',
+        title: 'Collect drafts',
+        worker: 'owner',
+        status: 'waiting',
+        deps: ['draft-1'],
+        at: 2,
+      })
+      holdGuidance(b, [1, 1])
+      a.issues.push(issue('approval', 'permission'))
+      await publish([a, b])
+      const notices = await count(4)
+      const grouped = notices.filter((n) => n.body === 'Shared guidance changed for 2 tasks.')
+      assert.deepEqual(grouped.map((n) => n.title).sort(), [
+        'Secret alpha needs your input',
+        'Secret beta needs your input',
+      ])
+      assert.ok(notices.some((n) => n.body === a.issues[2].title))
+      assert.ok(notices.some((n) => n.body === a.issues[3].title))
+      assert.equal(new Set(notices.map((n) => n.tag)).size, 4)
+
+      const alpha = grouped.find((n) => n.title.startsWith(a.name))
+      const beta = grouped.find((n) => n.title.startsWith(b.name))
+      const task = page.getByRole('dialog', { name: 'Task details' })
+      await click(alpha)
+      await task.getByRole('heading', { name: a.tasks[1].title, exact: true }).waitFor()
+      await page.keyboard.press('Escape')
+      await click(alpha)
+      assert.equal(await page.getByRole('dialog').count(), 0)
+
+      // Resolving the primary must not replay the other member as a new alert.
+      const first = b.tasks[0]
+      first.moveNote.confirmedBrief = briefReceipt(b)
+      first.assignmentVersion = assignmentVersion(first)
+      first.status = 'queued'
+      b.issues = moveBriefAlerts(b)
+      await publish([a, b])
+      assert.ok((await count(4))[beta.i].closed)
+      await click(beta)
+      assert.equal(await page.getByRole('dialog').count(), 0)
+      b.issues = []
+      await publish([a, b])
+      await click(beta)
+      assert.equal(await page.getByRole('dialog').count(), 0)
+      await count(4)
+    },
+  )
+
+  for (const total of [2, 3]) {
+    await t.test('a delayed tab alerts only the unseen holds in a cluster of ' + total, async (t) => {
+      const { tab, pages, publish, count, click } = await fixture(t, { enabled: true })
+      const a = await tab(),
+        b = await tab()
+      const p = project('delayed')
+      await publish([p])
+      holdGuidance(p, Array(total).fill(1), total)
+      await publish([{ ...p, tasks: p.tasks.slice(0, 1), issues: p.issues.slice(0, 1) }], [a])
+      const [first] = await count(1)
+      assert.equal(first.body, p.issues[0].title)
+      await a.close()
+      pages.shift() // Read only the surviving tab after the first lock is released.
+
+      await publish([p])
+      const [remaining] = await count(1)
+      assert.equal(remaining.body, total === 2 ? p.issues[1].title : 'Shared guidance changed for 2 tasks.')
+      await click(remaining)
+      await b
+        .getByRole('dialog', { name: 'Task details' })
+        .getByRole('heading', {
+          name: p.tasks[1].title,
+          exact: true,
+        })
+        .waitFor()
+      await publish([p])
+      await count(1)
+    })
+  }
+
+  await t.test('a replacement seen only by another tab retires the original guidance notice', async (t) => {
+    const { tab, publish, count, click } = await fixture(t, { enabled: true })
+    const a = await tab(),
+      b = await tab()
+    const p = project('replaced')
+    await publish([p])
+    holdGuidance(p, [1, 1])
+    await publish([p], [a])
+    const [notice] = await count(1)
+    assert.equal(notice.body, 'Shared guidance changed for 2 tasks.')
+    await publish([p], [b])
+    await count(1)
+
+    for (const task of p.tasks) {
+      task.title += ' revised'
+      task.assignmentVersion = assignmentVersion(task)
+    }
+    p.issues = moveBriefAlerts(p)
+    await publish([p], [b])
+    await a.waitForFunction(() => window.notices[0].closed)
+    await click(notice)
+    assert.equal(await a.getByRole('dialog').count(), 0)
+  })
+
+  await t.test('private grouped notices hide the count and retire stale clicks across tabs', async (t) => {
+    const { tab, publish, count, click, pages } = await fixture(t, { enabled: true })
+    const page = await tab()
+    await page.evaluate(() => localStorage.setItem('relay:alerts:hidden', 'on'))
+    await tab()
+    const p = project('hidden')
+    await publish([p])
+    holdGuidance(p, [1, 1])
+    await publish([p])
+    await publish([p])
+    const [notice] = await count(1)
+    assert.equal(notice.title, 'Relay')
+    assert.equal(notice.body, 'Open your Inbox to review a new request.')
+    assert.doesNotMatch(notice.tag, /hidden|draft|move-brief|owner/)
+    p.issues = []
+    await publish([p])
+    assert.ok((await count(1))[0].closed)
+    await click(notice)
+    assert.equal(await pages[notice.tab].getByRole('dialog').count(), 0)
+  })
 
   await t.test('a private shared guidance alert and Inbox open the exact handoff', async (t) => {
     const { tab, publish, count, click } = await fixture(t, { enabled: true })

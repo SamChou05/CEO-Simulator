@@ -320,6 +320,8 @@ Review the account and any reasoning hold before approving delegation or a sched
 
 Under **Settings → Workspace → Notifications**, opt into desktop alerts for live projects while Relay is open. **Only blockers and decisions** skips routine result reviews unless other work depends on them. **Hide details** replaces names and issue text with a generic prompt. The full Inbox stays available. Delivery depends on browser permissions. Duplicate suppression across tabs is best effort in browsers without Web Locks.
 
+When several handoffs in one project need the same guidance review and appear in the same update, Relay sends one desktop alert. Open it to review the highest-ranked new task. Each task keeps its own Inbox entry and permission requests stay separate.
+
 Expand **Project alerts** to limit an individual repository to **Blockers & decisions** or turn off its desktop alerts. **Use default** restores the global preference. These choices apply in this browser and leave the in-app Inbox intact.
 
 Press **Cmd/Ctrl+K** to search projects, agents, tasks, messages, chat, decisions and findings, or run commands. Use the arrow keys and Enter to open a match. **Cmd/Ctrl+Shift+J** opens the highest-priority pending decision across repositories, **Cmd/Ctrl+Shift+D** opens Git changes, and **Cmd/Ctrl+Shift+L** switches office and list. Remap or clear shortcuts in **Settings → Shortcuts**.
@@ -446,7 +448,9 @@ When an account disconnects, **Usage** counts the tokens Relay observed and mark
 
 #### Review a guidance change on several handoffs
 
-If several tasks in the same project are waiting on the same change, open one in **Inbox → Review shared guidance → Review together**. The current task is included. Check the agent, account and checkout for each additional task you select. Confirm up to 25 tasks at once, or leave every other box unchecked to confirm just the open task.
+**Attention center** groups handoffs waiting on the same guidance change into one card. **Inbox** and **Overview** keep each task visible with its short ID and the number you can review together.
+
+Open a task in **Inbox → Review shared guidance → Review together**. The current task is included. Check the agent, account and checkout for each additional task you select. Confirm up to 25 tasks at once, or leave every other box unchecked to confirm just the open task.
 
 This works across reassigned tasks and results sent from other projects when their last reviewed brief and recent decision versions match. Tasks with pinned decisions need individual review. Selected tasks can start as soon as their other checks, dependencies and queue limits allow. Unselected tasks keep waiting.
 

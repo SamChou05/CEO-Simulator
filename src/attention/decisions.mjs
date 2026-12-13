@@ -1,4 +1,5 @@
 import { plainQuestion } from '../../server/question-title.mjs'
+import { guidanceGroups } from './guidanceGroups.mjs'
 import { deadline, isPermission } from './signals.mjs'
 import {
   checkSourceTuple,
@@ -99,21 +100,37 @@ function collectDecisions(projects, grouped) {
       if (sender) held.add(sender)
       budgets.set(key, held)
     }
+    const guidance = grouped ? guidanceGroups(project) : undefined
     /** @type {Map<string, Issue[]>} */
-    const byQuestion = new Map()
+    const requests = new Map()
     for (const issue of open.sort((a, b) => a.at - b.at || a.id.localeCompare(b.id))) {
+      const matches = guidance?.get(issue)
+      if (matches) {
+        // The index shares one ordered array per hold. Emit it once and
+        // remount the review when its membership changes.
+        if (matches[0] === issue)
+          requests.set(JSON.stringify([project.id, 'guidance', matches.map((i) => i.id).sort()]), matches)
+        continue
+      }
       const question = grouped && plainQuestion(issue)
       const key = JSON.stringify(
         question ? [project.id, 'question', question] : [project.id, 'issue', issue.id],
       )
-      if (!byQuestion.has(key)) byQuestion.set(key, [])
-      byQuestion.get(key)?.push(issue)
+      if (grouped && !question && requests.has(key)) {
+        // Ambiguous alert IDs are not evidence of a shared review.
+        requests.set(JSON.stringify([project.id, 'duplicate', issue.id, requests.size]), [issue])
+      } else {
+        if (!requests.has(key)) requests.set(key, [])
+        requests.get(key)?.push(issue)
+      }
     }
 
-    for (const [key, issues] of byQuestion) {
+    for (const [key, issues] of requests) {
       /** @type {Set<Task>} */
       const affected = new Set()
+      let at = issues[0].at
       for (const issue of issues) {
+        at = Math.min(at, issue.at)
         const task = issue.task && tasks.get(issue.task)
         if (task) affected.add(task)
         if (issue.kind === 'budget') {
@@ -127,7 +144,7 @@ function collectDecisions(projects, grouped) {
       }
       const direct = [...affected]
       const blocked = downstream(direct.map((task) => task.id))
-      groups.push({ key, project, issues, tasks: direct, blocked, at: issues[0].at })
+      groups.push({ key, project, issues, tasks: direct, blocked, at })
     }
   }
 
