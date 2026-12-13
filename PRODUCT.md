@@ -94,6 +94,17 @@ The initial run exposed a second assignment edit, an occasional extra dismissal 
 
 For the human comparison, give the same developer equivalent tasks and checkouts with and without Relay. Record the first correct blocker selection and decision time, manual forwards, avoidable interruptions, revisions requested, defects found after acceptance and actual usage. The under-one-minute target applies to this human trial. The scripted run measures UI response, message delivery and evidence handling.
 
+### Reusing decisions with the same title
+
+The [offline memory trial](test/scoped-peer-memory.test.mjs) runs twice with a simulated transport and a real SQLite restart. Two specialists receive “Which endpoint?” on the same assignment. The developer supplies both answers. A fresh worker uses project lookup to find the endpoint, asks the production specialist for the missing timeout and combines the two pieces in a saved task result. A routine finding waits for an existing turn.
+
+| Developer wording | Saved production endpoint | Timeout from the peer | Endpoint after an edit and withdrawal |
+| --- | --- | --- | --- |
+| “Use /red” and “Use /blue” | Unknown | 2,500 ms | Unknown |
+| “Production uses /red” and “Staging uses /blue” | /red | 2,500 ms | /green |
+
+Both paths used eight starts, three lookups, two developer answers and zero human forwards. The check inspects the saved result, the original revision references and the updated guidance after restart. The scripted reader only recognizes the explicit production wording. Live judgment, token cost and any reduction in real questions remain unmeasured.
+
 ### Finding an older decision
 
 Can a fresh worker use a corrected decision after restart and ask a teammate only what remains unresolved? We drew the update and unanswered-question checks from [LongMemEval](https://arxiv.org/abs/2410.10813). [Anthropic’s context engineering guide](https://www.anthropic.com/research/effective-context-engineering-for-ai-agents) motivates comparing a short brief with on-demand lookup. [Google Research’s coordination study](https://research.google/blog/towards-a-science-of-scaling-agent-systems-when-and-why-agent-systems-work/) motivates counting the cost of the full team. Relay’s results below come from local trials.

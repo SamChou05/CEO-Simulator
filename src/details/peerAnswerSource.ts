@@ -1,4 +1,4 @@
-import { decisionText, short } from '../../server/question-title.mjs'
+import { decisionText, matchesPeerTitle } from '../../server/question-title.mjs'
 import { identifier } from '../../server/attempt-evidence.mjs'
 import { messageLinks } from '../messageExchange'
 import { deliveryLabel } from '../messageDelivery'
@@ -57,10 +57,12 @@ export function answerSources(p: Project) {
       const version = note.revision ?? 1
       // recordAnswer saves the escalation title (sometimes shortened) and answer
       // together. An edit or withdrawal moves this original text into history.
+      const original = textAt(note, 1)
       if (
         source?.role !== 'user' ||
         source.text !== i.closed ||
-        textAt(note, 1) !== decisionText(i.title, i.closed) ||
+        // Pre-upgrade decisions may have kept the original split character.
+        (original !== decisionText(i.title, i.closed) && original !== i.title + ' ' + i.closed) ||
         (note.history?.length ?? 0) !== version - 1
       )
         return
@@ -86,7 +88,7 @@ export function answerSources(p: Project) {
         q.kind !== 'question' ||
         typeof q.text !== 'string' ||
         !q.text.trim() ||
-        i.title !== short(q.text) ||
+        !matchesPeerTitle(i.title, q.text) ||
         q.replyTo ||
         q.from !== i.worker ||
         q.task !== i.task ||

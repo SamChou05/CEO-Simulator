@@ -399,7 +399,7 @@ If the turn ends without a linked answer, open **Inbox**. Search for **Answer in
 - Use **Send answer** in Inbox to save the answer as a shared decision in the project brief. **Preview shared decision** shows the exact text. It uses the question title, which can be shorter than the message. If two questions look alike, name the feature or environment your answer applies to.
 - Choose **Review message** and then **Answer question** to reply without adding a decision to the brief. Copy any draft first. The two editors are separate.
 
-In **Project brief**, the source link on a verified decision shows who asked whom and that you answered. Open it to review the exchange.
+In **Project brief**, the source link on a verified decision shows who asked whom and that you answered. Open it to review the exchange. If an older decision shows an incomplete character, use **Edit note** to correct the text. Agents can then find the new revision through project lookup. Earlier receipts keep the original text.
 
 Both paths send the answer to the original asker. A paused queue can delay delivery. If the assignment or either agent changed while you were writing, review the current question before sending.
 

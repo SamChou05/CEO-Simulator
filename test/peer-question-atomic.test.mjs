@@ -2,12 +2,15 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import test from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
+import { short } from '../server/question-title.mjs'
+import { brief } from '../server/project-brief.mjs'
+import { lookupNotes, teamFindings } from '../server/project-lookup.mjs'
 import { requestDigest } from '../server/request-digest.mjs'
 import { Coordinator } from '../server/coordinator.mjs'
 import { questionSource } from '../server/message-source.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
 
-async function waiting(t, { peers = ['B'], standalone = false } = {}) {
+async function waiting(t, { peers = ['B'], standalone = false, text = 'Which endpoint?' } = {}) {
   const db = new Store(':memory:')
   t.after(() => db.close())
   const project = makeProject('Inbox', '/fixture', 'main')
@@ -38,7 +41,7 @@ async function waiting(t, { peers = ['B'], standalone = false } = {}) {
   const [asker] = p.workers
   for (const to of peers) {
     await assign(to)
-    const message = { kind: 'question', to, text: 'Which endpoint?' }
+    const message = { kind: 'question', to, text }
     if (standalone) await act('message', { ...message, from: 'A', expectedSource: questionSource(p, 'A') })
     else c.agent(p, asker, 'relay_send', message)
     await flush()
@@ -459,4 +462,44 @@ test('a reviewed standalone receipt needs a live escalation and an exact, versio
     f.starts.map((s) => s.worker),
     ['B', 'A'],
   )
+})
+
+test('short titles preserve whole characters at either side of the limit', () => {
+  const prefix = 'x'.repeat(97)
+  assert.equal(short(prefix + '🧭xx'), prefix + '🧭…')
+  assert.equal(short(prefix + 'x🧭'), prefix + 'x🧭')
+  assert.equal(short(prefix + 'xx🧭'), prefix + 'xx…')
+})
+
+test('an emoji crossing the question title boundary cannot hide an answer from a fresh worker', async (t) => {
+  for (const legacy of [false, true]) {
+    const prefix = 'x'.repeat(98)
+    const text = prefix + '🧭 Which endpoint?'
+    const f = await waiting(t, { text })
+    const [issue] = f.p.issues
+    assert.equal(issue.title, prefix + '…')
+    if (legacy) {
+      // Older builds could leave this open request in storage.
+      issue.title = text.slice(0, 99) + '…'
+      assert.equal(issue.title.isWellFormed(), false)
+      f.db.save(f.p)
+    }
+    f.restart()
+    const request = { ...f.requests[0], expectedAnswerVersion: f.version() }
+    await f.act('resolve', request)
+    await f.act('resolve', request)
+    const saved = f.db.load()[0]
+    assert.equal(saved.notes.length, 1)
+    const [note] = saved.notes
+    assert.equal(note.text, prefix + '… /B')
+    assert.deepEqual(brief(saved).decisions, [note.text])
+    assert.equal(teamFindings(saved)[0].text, note.text)
+    assert.equal(lookupNotes(saved, { query: '/B' }).matches[0].id, note.id)
+    assert.equal(lookupNotes(saved, { id: note.id, revision: 1 }).entry.text, note.text)
+    assert.equal(saved.messages.find((m) => m.id === issue.message).text, text)
+    assert.deepEqual(
+      f.starts.map((s) => s.worker),
+      ['A', 'B', 'A'],
+    )
+  }
 })
