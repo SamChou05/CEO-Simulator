@@ -188,3 +188,41 @@ test('only exact project-local recipients and unambiguous records can expose att
   assert.deepEqual(await page.evaluate(() => window.events), [])
   assert.deepEqual(errors, [])
 })
+
+test('reviewed queue receipts agree in history, correspondence and the message panel', async (t) => {
+  const ui = await detailsPage(t)
+  if (!ui) return
+  const { page, errors } = ui
+  for (const change of [
+    null,
+    ({ run }) => (run.moveNote.onlyDeferred = ['different']),
+    ({ run }) => run.moveNote.onlyDeferred.push('finding'),
+    ({ run }) => delete run.skippedDeferred,
+    ({ run }) => (run.skippedDeferred = 8),
+    ({ run }) => delete run.moveNote,
+    ({ run }) => (run.moveNote.skipDeferred = true),
+    ({ task }) => (task.attempts[0].accountId = 'wrong'),
+    ({ p, task }) => p.messages.push({ id: 'other', attempts: [task.attempts[0]] }),
+    ({ task, run }) =>
+      task.attempts.splice(1, 0, { ...run, id: 'prior', moveNote: undefined, deferred: undefined }),
+  ]) {
+    const data = fixture()
+    const { p, task, run, message, sender } = data
+    task.attempts.unshift({ id: 'original', worker: sender.id, startedAt: 20, endedAt: 50, status: 'failed' })
+    run.moveNote = { worker: run.worker, attempt: 'original', onlyDeferred: ['gone', message.id] }
+    run.skippedDeferred = 1
+    change?.(data)
+    const expected = change ? 0 : 1
+    await show(page, p)
+    const history = page.locator('[data-attempt="retry"]')
+    assert.equal(await history.locator('button.rd-row').count(), expected, String(change))
+    assert.equal(await page.locator('.rd-correspondence').count(), expected, String(change))
+    await page.evaluate((data) => window.show(data), [p, { kind: 'message', id: message.id }])
+    assert.equal(
+      await page.getByRole('button', { name: 'Delivered with Publish docs' }).count(),
+      expected,
+      String(change),
+    )
+  }
+  assert.deepEqual(errors, [])
+})

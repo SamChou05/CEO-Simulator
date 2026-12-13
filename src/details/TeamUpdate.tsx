@@ -125,7 +125,7 @@ export function TeamUpdate({ active, back }: { active: boolean; back: () => void
           <div ref={heading} className="rd-inline rd-team-note" tabIndex={-1}>
             <Clock3 size={16} />
             <span>
-              Your update goes to each agent when a task starts or resumes. It won’t start a new turn.
+              Your update waits for each agent’s next eligible assignment. It won’t start a new turn.
             </span>
           </div>
           {notice && (

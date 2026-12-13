@@ -419,6 +419,7 @@ export function MessageDetail({ m }: { m: Message }) {
         {queued && <Withdrawal message={m} origin={origin} />}
         {!prior && !withdrawn && (
           <DeferredReceipt
+            preparing={preparing}
             p={labels}
             message={m}
             open={open}

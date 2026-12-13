@@ -489,6 +489,8 @@ When reassigning a failed or interrupted task, you can control which queued mess
 
 Relay checks your selection again when you save. If a selected message disappears, review the queue again. Saving a selection does not reserve messages. Another task can receive them first. The recipient can still see its earlier conversation, including messages from those tasks. Immediate messages and prerequisite results follow their own rules.
 
+While a move is pending, expand **Only selected queued messages** on the task to check eligibility or open a receipt. From a waiting message, expand **Assignment filters** to see which pending tasks selected it or will leave it for later. Another assignment can still receive it first.
+
 **Run history** shows how many messages you selected, how many Relay included at dispatch and how many it left for later. Open an attached message for its receipt. A connection or storage failure before Relay records the start keeps the choice pending. If Relay records the start but loses confirmation, check the conversation before retrying. **Resume** after a recorded attempt restores normal delivery.
 
 For routine findings, choose **Deliver with next assignment** on a message or handoff. The recipient gets it as reference material when an assignment starts or resumes. Waiting items consume no turn. You can dismiss an unassigned item from its message. Each agent can have eight such items totaling 16 KiB. Questions and replies use immediate delivery. An idle agent can stay idle indefinitely. Review or dismiss pending messages before archiving.

@@ -250,8 +250,8 @@ export function IncomingContext() {
                 <p className="rd-muted">
                   {panel.tab === 'plan' && <strong>This planning turn skips deferred messages. </strong>}
                   {panel.tab === 'steer' && <strong>Steering the active turn skips these messages. </strong>}
-                  The next non-planning task to start or resume receives the untrusted references in delivery
-                  order below. The queue can change and another task may run first.
+                  The next eligible assignment receives these untrusted references in the order shown. A
+                  reassigned task can skip some or all messages. Open a receipt to check its delivery options.
                 </p>
                 <section className="rd-stack rd-tight" aria-label="Delivery order">
                   <strong>Delivery order · {ready.length}</strong>
