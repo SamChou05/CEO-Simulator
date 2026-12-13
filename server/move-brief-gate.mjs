@@ -28,7 +28,14 @@ export function pendingResultBrief(task) {
   const attempts = task.attempts ?? []
   if (!Array.isArray(attempts)) return
   for (const attempt of attempts) {
-    if (attempt?.worker !== guard.worker || attempt.turn || attempt.resultBrief !== undefined) return
+    if (
+      attempt?.worker !== guard.worker ||
+      attempt.turn ||
+      attempt.status === 'completed' ||
+      attempt.recovery !== undefined ||
+      attempt.resultBrief !== undefined
+    )
+      return
   }
   return guard
 }

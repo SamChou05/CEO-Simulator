@@ -15,3 +15,13 @@ export function unique<T extends { id: string }>(rows: T[], id?: string) {
   const matches = rows.filter((row) => row.id === id)
   return matches.length === 1 ? matches[0] : undefined
 }
+
+// Generated IDs are normally distinct at a glance. Imported IDs may
+// share a prefix or suffix, so never shorten them into identical labels.
+export function displayId(ids: string[]) {
+  const prefix = (id: string) => id.slice(0, 8)
+  const suffix = (id: string) => id.slice(-8)
+  if (new Set(ids.map(prefix)).size === ids.length) return prefix
+  if (new Set(ids.map(suffix)).size === ids.length) return suffix
+  return (id: string) => id
+}

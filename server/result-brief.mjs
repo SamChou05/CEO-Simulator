@@ -13,7 +13,7 @@ function exact(value, keys) {
 }
 
 // Persist just the ordered revision references from the destination's recent window.
-function validReceipt(receipt) {
+export function validGuidanceReceipt(receipt) {
   if (!exact(receipt, ['revision', 'decisions']) || !revision(receipt.revision)) return false
   const refs = receipt.decisions
   if (!Array.isArray(refs) || refs.length > 10) return false
@@ -64,7 +64,7 @@ export function validResultBrief(task, guard) {
   const confirmed = Object.hasOwn(guard, 'confirmedBrief')
   return (
     exact(guard, ['worker', 'intent', 'atReview', ...(confirmed ? ['confirmedBrief'] : [])]) &&
-    validReceipt(guard.atReview) &&
-    (!confirmed || validReceipt(guard.confirmedBrief))
+    validGuidanceReceipt(guard.atReview) &&
+    (!confirmed || validGuidanceReceipt(guard.confirmedBrief))
   )
 }

@@ -6,16 +6,13 @@ import { unique } from '../records'
 import type { DecisionRef, ResultBrief, Task, Worker } from '../types'
 import { BriefVersion, validReceipt } from './BriefReceipt'
 import { decisionById, textAt } from './decisionHistory'
+import { GuidanceGroup, type GuidanceItem } from './GuidanceGroup'
 import { moveEndpoint } from './moveEndpoint'
 import { changeSummary, SharedContext } from './MoveBrief'
 import { compareBrief } from './MoveBriefAudit'
 import { usePanel } from './context'
 
-type Confirmation = {
-  task: string
-  worker: string
-  expectedAssignmentVersion: string
-  expectedOwner: string
+type Confirmation = GuidanceItem & {
   brief: ReturnType<typeof briefReceipt>
 }
 
@@ -51,10 +48,12 @@ function PreviousGuidance({ diff }: { diff: Difference }) {
 }
 
 function Review({
+  task,
   request,
   required,
   diff,
 }: {
+  task: Task
   request: Confirmation
   required: DecisionRef[]
   diff: Difference
@@ -62,12 +61,16 @@ function Review({
   const { run, busy } = usePanel()
   const [open, setOpen] = useState(false)
   const [submitted, setSubmitted] = useState(false)
-  async function confirm() {
+  async function confirm(additional: GuidanceItem[]) {
     if (!open || busy || submitted) return
     setSubmitted(true)
-    if (!(await run('confirmMoveBrief', request))) {
+    const { brief, ...first } = request
+    const ok = additional.length
+      ? await run('confirmMoveBriefs', { brief, items: [first, ...additional] })
+      : await run('confirmMoveBrief', request)
+    if (!ok) {
       setSubmitted(false)
-      setOpen(false)
+      if (!additional.length) setOpen(false)
     }
   }
   return (
@@ -86,12 +89,7 @@ function Review({
             <PreviousGuidance diff={diff} />
             <SharedContext required={required} receipt={request.brief} />
           </section>
-          <p className="rd-muted">
-            Confirming may start work. Required decisions and other prerequisites still apply.
-          </p>
-          <button type="button" className="rd-btn" disabled={busy || submitted} onClick={confirm}>
-            Confirm current guidance
-          </button>
+          <GuidanceGroup task={task} disabled={busy || submitted} confirm={confirm} />
           {submitted && !busy && <p role="status">Guidance confirmed. Waiting for the updated task.</p>}
         </>
       )}
@@ -200,7 +198,8 @@ export function MoveBriefHold({
       )}
       {/* A different receipt, assignment or recipient must be opened again. */}
       <Review
-        key={JSON.stringify([p.id, request])}
+        key={JSON.stringify([p.id, request, saved])}
+        task={task}
         request={request}
         diff={diff}
         required={task.decisionRefs ?? []}

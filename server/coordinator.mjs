@@ -42,7 +42,7 @@ import { withdrawMessage } from './withdraw-message.mjs'
 import { shareNote } from './share-note.mjs'
 import { sendResult } from './send-result.mjs'
 import { assignmentInput } from './revision-input.mjs'
-import { confirmMoveBrief } from './move-brief-review.mjs'
+import { confirmMoveBrief, confirmMoveBriefs } from './move-brief-review.mjs'
 import { moveBriefWaitReason } from './move-brief-gate.mjs'
 import { reviewedMoveNote } from './move-note.mjs'
 import { requiredCheckout } from './move-checkout-git.mjs'
@@ -1681,6 +1681,8 @@ export class Coordinator {
         return startFirstTask(this, p, a)
       case 'confirmMoveBrief':
         return confirmMoveBrief(this, p, a)
+      case 'confirmMoveBriefs':
+        return confirmMoveBriefs(this, p, a)
       case 'confirmDecision': {
         const t = task(p, a.task)
         requireAssignmentVersion(t, a)

@@ -29,6 +29,7 @@ const pendingOmissions = (request) =>
 
 const briefGuard = (request) =>
   request.type === 'confirmMoveBrief' ||
+  request.type === 'confirmMoveBriefs' ||
   (request.moveNote != null && Object.hasOwn(request.moveNote, 'holdForBrief'))
 
 // A note edit accepts only new text at a pinned revision. Old clients can

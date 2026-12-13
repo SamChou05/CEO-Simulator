@@ -2,20 +2,11 @@ import { useState } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { Avatar } from '../Avatar'
 import { by } from '../model'
+import { displayId } from '../records'
 import { cancellationRecord } from '../cancellationReceipt'
 import type { Issue, Task } from '../types'
 import { usePanel } from './context'
 import './dependencyReview.css'
-
-// Generated IDs are normally distinct at a glance. Imported IDs may
-// share a prefix or suffix, so never shorten them into identical labels.
-function displayId(ids: string[]) {
-  const prefix = (id: string) => id.slice(0, 8)
-  const suffix = (id: string) => id.slice(-8)
-  if (new Set(ids.map(prefix)).size === ids.length) return prefix
-  if (new Set(ids.map(suffix)).size === ids.length) return suffix
-  return (id: string) => id
-}
 
 function uniqueTasks(tasks: Task[]) {
   const byId = new Map<string, Task | undefined>()

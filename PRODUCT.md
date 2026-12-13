@@ -195,7 +195,9 @@ Run `node --test test/cross-project.integration.mjs` to repeat the [two-reposito
 | The developer returns to Overview. | One review shows Client’s result and identifies downstream QA. The QA assignment remains waiting. |
 | The developer accepts once. The test sends that request twice. | QA starts exactly once. The full exercise uses four distinct threads and five turns. |
 
-Without Chromium, the test reports that it approved through the coordinator directly. The trial checks routing, recovery and approval behavior. It does not measure a model’s engineering judgment or how quickly a person can find the decision. Use the substantial trial above for those questions.
+A [second scripted CLI trial](test/guidance-group.integration.mjs) sends three excerpts to a paused destination. After the brief and a decision change, the developer confirms two handoffs together. The host restarts and receives the same confirmation again. Resuming the queue starts each selected task once with its own excerpt and current guidance. The third stays on hold. Across both projects the trial used five turns and five model requests, including the three source turns. [Local HTTP and Chromium](test/send-result-http.test.mjs) separately exercise stale review and a lost confirmation response.
+
+Without Chromium, the first test reports that it approved through the coordinator directly. The trial checks routing, recovery and approval behavior. It does not measure a model’s engineering judgment or how quickly a person can find the decision. Use the substantial trial above for those questions.
 
 ## First supervised trial with live Codex
 
