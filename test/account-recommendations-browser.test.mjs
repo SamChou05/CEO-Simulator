@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
 import test from 'node:test'
+import { setImmediate as flush } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { chromium } from 'playwright'
+import { CodexPool } from '../server/accounts/pool.mjs'
+import { Coordinator } from '../server/coordinator.mjs'
+import { id, makeProject, Store } from '../server/store.mjs'
 
 const account = (id, name, efforts) => ({
   id,
@@ -83,10 +88,10 @@ async function setup(t) {
       if(type==='readQuota' && window.delay) await new Promise(resolve=>window.complete=resolve)
       if(type==='readQuota') return {status:'ok',checkedAt:Date.now(),buckets:window.buckets ?? [{label:'Codex',windows:[{kind:'primary',usedPercent:100,resetsAt:null,minutes:300}]}]}
    }
-   window.show=({view,p,snapshot})=>{
+   window.show=({view,p,snapshot,proposal})=>{
       document.querySelector('.shade').className='shade panel-'+view
       pruneQuota(p.activityStale ? undefined : snapshot.accounts)
-      const props={p,snapshot,act,open:()=>{},close:()=>{},panel:{kind:view}}
+      const props={p,snapshot,act,open:()=>{},close:()=>{},panel:{kind:view,proposal}}
       flushSync(()=>root.render(
          view==='settings'? <PreferencesPanel {...props} s={{...snapshot,projects:[p]}} ui={{prefs:defaults,view:()=>{}}}/>:
          view==='usage'? <AccountUsage {...props} data={{rows:[]}}/>:<Missions {...props}/>
@@ -115,14 +120,15 @@ async function setup(t) {
   await page.addScriptTag({ content: code('.js') })
   const draft = 'relay:missions:draft:one'
   await page.evaluate(([key, plan]) => localStorage.setItem(key, JSON.stringify(plan)), [draft, plan])
-  const show = (view, p = base, second = studio) =>
+  const show = (view, p = base, second = studio, { proposal, occupied = 3 } = {}) =>
     page.evaluate((input) => window.show(input), {
       view,
+      proposal,
       p,
       snapshot: {
         ...primary,
         accounts: [primary, second],
-        workspaceCapacity: { limit: 3, occupied: 3, connecting: 0, revision: 1 },
+        workspaceCapacity: { limit: 3, occupied, connecting: 0, revision: 1 },
       },
     })
   const button = (name) => page.getByRole('button', { name, exact: true })
@@ -442,5 +448,166 @@ test('role preferences follow explicit approvals and respect stage pins, agent b
   await enter('Launch mission')
   assert.equal((await sent()).length, 3)
   assert.deepEqual((await sent())[2], { type: 'launchMission', ...plan })
+  assert.deepEqual(errors, [])
+})
+
+// Same model and effort for every candidate. Only Cam has a separate checkout.
+async function occupiedCheckout(t) {
+  const db = new Store(':memory:')
+  t.after(() => db.close())
+  const p = makeProject('Scope', '/fixture', 'main')
+  p.effortPolicy = 'medium'
+  p.workers = ['Ada', 'Ben', 'Cam', 'Dee'].map((name) => ({
+    id: name,
+    name,
+    role: 'Dev',
+    skin: 0,
+    chat: [],
+    ...(name === 'Ben' ? { accountId: 'work', queuePaused: true } : { codex: name }),
+    ...(name === 'Cam' && { cwd: '/isolated', branch: 'independent' }),
+  }))
+  db.save(p)
+  const starts = []
+  const pool = new CodexPool(
+    order.map((a) => ({
+      ...a,
+      client: Object.assign(new EventEmitter(), {
+        online: true,
+        signedIn: true,
+        models: primary.models,
+        accountDefault: 'A',
+        async rpc(method, { threadId, cwd }) {
+          if (method === 'thread/name/set') return {}
+          assert.equal(method, 'turn/start')
+          starts.push([a.id, threadId, cwd])
+          return { turn: { id: id() } }
+        },
+      }),
+    })),
+  )
+  const c = new Coordinator(db, pool, undefined, { observeCheckout: () => ({ dirty: false }) })
+  // Prebound synthetic threads skip Git and require no provider.
+  c.bind = async () => {}
+  const act = async (type, data) => {
+    await c.action({ type, project: p.id, key: id(), ...data })
+    await flush()
+  }
+  await act('accountRecommendations', { order, expectedRevision: 0 })
+  await act('usageLimits', { concurrent: 2, turns: 0, peer: 0 })
+  await act('task', { worker: 'Dee', title: 'Edit source', files: 'src/' })
+  assert.deepEqual(starts, [['default', 'Dee', p.cwd]])
+  return {
+    snapshot: c.snapshot(),
+    starts,
+    launch: async (data) => {
+      await act('launchMission', data)
+      return db.load()[0]
+    },
+  }
+}
+
+const scopes = ['src/api.ts', 'src2/api.ts']
+
+test('one free slot still requires an overlap review on the same checkout', async (t) => {
+  for (const [owner, files, blocked] of [
+    ['Ada', scopes[0], true],
+    ['Cam', scopes[0], false],
+    ['Ada', scopes[1], false],
+  ]) {
+    const { launch, starts } = await occupiedCheckout(t)
+    const p = await launch({ ...plan, steps: [{ ...plan.steps[0], worker: owner, files }] })
+    const task = p.tasks.find((row) => row.worker === owner)
+    assert.equal(task.status, blocked ? 'blocked' : 'working')
+    if (blocked) {
+      assert.equal(starts.length, 1)
+      assert.equal(p.issues[0].kind, 'overlap')
+      assert.equal(p.issues[0].task, task.id)
+      assert.equal(p.issues[0].other, p.tasks.find((row) => row.worker === 'Dee').id)
+    } else {
+      assert.deepEqual(starts.slice(1), [['default', owner, owner === 'Cam' ? '/isolated' : p.cwd]])
+    }
+  }
+})
+
+test('mission advice checks only unpinned scopes against active work without reassigning Ben', async (t) => {
+  const ui = await setup(t)
+  if (!ui) return
+  const { page, enter, sent, errors } = ui
+  const { snapshot, starts, launch } = await occupiedCheckout(t)
+  const draft = { ...plan, steps: plan.steps.map((s, i) => ({ ...s, worker: 'Ben', files: scopes[i] })) }
+  await page.evaluate(
+    ({ snapshot, draft }) => {
+      const [p] = snapshot.projects
+      localStorage.setItem('relay:missions:draft:' + p.id, JSON.stringify(draft))
+      window.show({ view: 'missions', p, snapshot })
+    },
+    { snapshot, draft },
+  )
+  await enter('Launch preview')
+  await page.locator('.ms-accounts > summary').press('Space')
+  const advice = page.locator('.ms-account-advice')
+  const pin = (i) => page.getByLabel('Pin stage ' + i + ' to Studio')
+  assert.match(await page.locator('.ms-accounts').innerText(), /1 project slot free/)
+  // Compare one stage at a time against the very same snapshot and owner.
+  await pin(1).check()
+  const nonoverlap = await advice.innerText()
+  await pin(2).check()
+  assert.doesNotMatch(await advice.innerText(), /Idle alternative/)
+  await pin(1).uncheck()
+  const overlap = await advice.innerText()
+  assert.ok(await pin(2).isChecked())
+  assert.deepEqual(await sent(), [])
+  await enter('Launch mission')
+  const requests = await sent()
+  assert.deepEqual(
+    requests.map((r) => r.type),
+    ['launchMission'],
+  )
+  const [request] = requests
+  assert.deepEqual(request.steps, draft.steps)
+  const p = await launch(request)
+  assert.deepEqual(
+    p.tasks.filter((row) => row.worker === 'Ben').map((row) => row.status),
+    ['queued', 'queued'],
+  )
+  assert.equal(starts.length, 1)
+  assert.deepEqual(errors, [])
+  assert.match(nonoverlap, /Ben · Agent queue paused.*Idle alternative · Ada on Default/s)
+  assert.match(overlap, /Ben · Agent queue paused.*Idle alternative · Cam on Default/s)
+})
+
+test('proposal account advice releases only the planning review’s file scope', async (t) => {
+  const ui = await setup(t)
+  if (!ui) return
+  const { page, errors, show, enter, sent } = ui
+  const lead = { ...worker, id: 'lead', name: 'Ada', lead: true }
+  const proposal = { task: 'planning', id: 'proposal' }
+  const planning = {
+    id: proposal.task,
+    title: 'Plan release',
+    worker: lead.id,
+    status: 'blocked',
+    files: 'part1',
+    planOnly: true,
+    proposal: { id: proposal.id, worker: lead.id, goal: plan.goal, steps: plan.steps, at: 10 },
+  }
+  const workers = [worker, lead]
+  const p = {
+    ...base,
+    workers,
+    usage: { ...base.usage, workers: workers.map(({ id }) => ({ worker: id, active: false })) },
+    accountRecommendations: { revision: 1, order: [order[1]] },
+    issues: [{ id: 'review', kind: 'review', task: planning.id, worker: lead.id, proposalId: proposal.id }],
+  }
+  const preview = (tasks) => show('missions', { ...p, tasks }, studio, { proposal, occupied: 0 })
+  await preview([planning])
+  await enter('Launch preview')
+  await page.locator('.ms-accounts > summary').press('Space')
+  const advice = page.locator('.ms-account-advice')
+  assert.match(await advice.innerText(), /Sam · Idle queue/)
+  assert.doesNotMatch(await advice.innerText(), /Files in use/)
+  await preview([planning, { id: 'other', title: 'Fix', worker: lead.id, status: 'blocked', files: 'part2' }])
+  assert.match(await advice.innerText(), /Sam · Stage 2 · Files in use/)
+  assert.deepEqual(await sent(), [])
   assert.deepEqual(errors, [])
 })

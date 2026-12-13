@@ -139,6 +139,8 @@ test('invalid local scope fails before reading and remote failures are sanitized
 test('rejects ambiguous, stale, unsuccessful or truncated turns, even if the thread has a plausible answer', async () => {
   for (const change of [
     (f) => (f.thread.id = 'private-other'),
+    (f) => (f.thread.threadId = 'private-other'),
+    (f) => f.turns.data.push({ ...f.turn, id: 'older', threadId: 'private-other' }),
     (f) => (f.thread.cwd = '/private/other'),
     (f) => (f.thread.status.type = 'active'),
     (f) => (f.thread.status.type = 'systemError'),

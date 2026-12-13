@@ -82,7 +82,11 @@ export function RecoveryOption({
   return (
     <>
       <Recovery
-        key={original ? JSON.stringify([issue?.id, original]) : review?.id}
+        key={
+          original
+            ? JSON.stringify([p.id, issue?.id, owner?.accountId, attempt.accountId, original])
+            : review?.id
+        }
         original={original}
         locked={busy}
         act={act}

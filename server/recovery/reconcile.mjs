@@ -11,6 +11,7 @@ import {
   cleanCheckout,
   identifier,
   recoveryScope,
+  RecoveryPeerHold,
   RecoveryUnavailable,
   requireRecovery,
 } from './reconcile-scope.mjs'
@@ -42,7 +43,7 @@ function reason(error) {
     : 'Could not verify the original turn. Reconnect and check the checkout before trying again.'
 }
 
-function version({ hold, attempt, w, cwd, before, connection, thread }) {
+function version(p, { hold, attempt, w, cwd, before, connection, thread }) {
   return digest([
     connection,
     thread,
@@ -55,12 +56,17 @@ function version({ hold, attempt, w, cwd, before, connection, thread }) {
     attempt.id,
     attempt.startedAt,
     attempt.endedAt,
+    // A message can arrive and be resolved in another tab between inspection
+    // and submission. Bind this worker's receipt history without storing text.
+    p.messages
+      .filter((m) => m.from === w.id || m.to === w.id)
+      .map((m) => [m.id, m.at, m.attempt, m.state, m.dismissed]),
   ])
 }
 
 async function inspect(c, p, a) {
   const scope = recoveryScope(c, p, a)
-  const original = version(scope)
+  const original = version(p, scope)
   const { thread, cwd, t } = scope
   const answer = await readOriginalAnswer(c.transport(scope.w), {
     thread,
@@ -69,7 +75,7 @@ async function inspect(c, p, a) {
     turn: a.turn,
     prompt: withMoveNote(t.title, scope.attempt.moveNote),
   })
-  requireRecovery(version(recoveryScope(c, p, a)) === original, stale)
+  requireRecovery(version(p, recoveryScope(c, p, a)) === original, stale)
   const checkout = cleanCheckout(await c.observeCheckout(cwd))
   requireRecovery(
     checkout.branch === scope.before.branch && checkout.revision === scope.before.revision,
@@ -82,7 +88,7 @@ async function inspect(c, p, a) {
 // between this last identity check and issuing the preview or committing it.
 function verified(c, p, a, { original, answer }) {
   const scope = recoveryScope(c, p, a)
-  requireRecovery(version(scope) === original, stale)
+  requireRecovery(version(p, scope) === original, stale)
   checkChat(scope, answer)
   return scope
 }
@@ -121,7 +127,11 @@ export async function reviewRecovery(c, p, action) {
       checkout,
     }
   } catch (error) {
-    return { eligible: false, reason: reason(error) }
+    return {
+      eligible: false,
+      reason: reason(error),
+      ...(error instanceof RecoveryPeerHold && { peerHold: error.peerHold }),
+    }
   }
 }
 

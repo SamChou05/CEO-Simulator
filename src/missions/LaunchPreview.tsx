@@ -295,7 +295,7 @@ export default function LaunchPreview({
       {expanded && (
         <section id={id} className="ms-preview-details" aria-label="Launch details" tabIndex={0}>
           <AccountReadiness
-            p={p}
+            p={project}
             snapshot={snapshot}
             info={info}
             steps={steps}

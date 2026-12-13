@@ -1,6 +1,8 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { usePanel } from '../details/context'
 import { date, time } from '../details/format'
+import { PeerHold } from './PeerHold'
+import { reviewPeers } from './reviewPeers'
 import { useIntentKey } from '../useIntentKey'
 
 type Target = {
@@ -51,17 +53,28 @@ function matches(value: Preview, { target, thread }: OriginalTask) {
 }
 
 export function OriginalResult({ source, children }: { source: OriginalTask; children: ReactNode }) {
-  const { act, run, busy, open } = usePanel()
+  const { act, run, busy, open, p } = usePanel()
   const { keyFor } = useIntentKey()
   const [preview, setPreview] = useState<Preview>()
   const [reading, setReading] = useState(false)
   const [notice, setNotice] = useState('')
+  const [blocked, setBlocked] = useState<string>()
   const [sending, setSending] = useState(false)
   const [saved, setSaved] = useState(false)
   const request = useRef(0)
   const posting = useRef(false)
   const answer = useRef<HTMLDivElement>(null)
   const { target } = source
+
+  // Only link records that match the inspection and live workspace. Both
+  // sides use the same ordered, bounded projection, never message bodies.
+  const peers = preview || blocked ? reviewPeers(p, source) : undefined
+  const held = blocked && peers && JSON.stringify(peers) === blocked ? peers : undefined
+  const changed = (!!blocked && !held) || (!!preview && peers !== undefined)
+  useLayoutEffect(() => {
+    if (changed && !sending && !saved)
+      clear('The recovery details changed. Review the original result again.')
+  }, [changed, sending, saved])
 
   // A closed, replaced or hidden panel cannot adopt a late answer.
   useLayoutEffect(
@@ -77,9 +90,10 @@ export function OriginalResult({ source, children }: { source: OriginalTask; chi
     return () => clearTimeout(timer)
   }, [preview, sending, saved])
 
-  function clear(message = '') {
+  function clear(message = '', hold?: unknown) {
     request.current++
     setNotice(message)
+    setBlocked(hold ? JSON.stringify(hold) : undefined)
     setReading(false)
     setPreview(undefined)
   }
@@ -88,11 +102,12 @@ export function OriginalResult({ source, children }: { source: OriginalTask; chi
     if (reading || busy) return
     const id = ++request.current
     setNotice('')
+    setBlocked(undefined)
     setReading(true)
     try {
       const value = await act('reviewRecovery', target)
       if (id !== request.current) return
-      if (value?.eligible === false && text(value.reason)) return clear(value.reason)
+      if (value?.eligible === false && text(value.reason)) return clear(value.reason, value.peerHold)
       if (!matches(value, source)) return clear('The original result could not be matched to this task.')
       if (value.expiresAt <= Date.now()) return clear(expired)
       setPreview(value)
@@ -104,7 +119,7 @@ export function OriginalResult({ source, children }: { source: OriginalTask; chi
   }
 
   async function send() {
-    if (busy || posting.current || !preview || saved) return
+    if (busy || posting.current || !preview || saved || changed) return
     if (Date.now() >= preview.expiresAt) return clear(expired)
     posting.current = true
     setSending(true)
@@ -126,7 +141,7 @@ export function OriginalResult({ source, children }: { source: OriginalTask; chi
     return (
       <>
         {children}
-        {notice && <p role="status">{notice}</p>}
+        {held ? <PeerHold hold={held} /> : notice && <p role="status">{notice}</p>}
         {reading ? (
           <div className="rd-inline rd-space">
             <span role="status">Inspecting the original result…</span>

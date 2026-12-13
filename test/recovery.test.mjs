@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { readRecovery } from '../server/recovery/index.mjs'
+import { readRecovery, readStopState } from '../server/recovery/index.mjs'
 
 function fixture({ delivery = false } = {}) {
   const worker = { id: 'agent', codex: 'bound-thread', cwd: '/project/isolated' }
@@ -290,4 +290,48 @@ test('a reassignment or rebind during a read invalidates the result', async () =
     return { data: f.items }
   }
   await assert.rejects(f.read, /thread changed/)
+})
+
+test('Check turn and stop recovery reject conflicting thread IDs before inspecting evidence', async () => {
+  for (const method of ['thread/read', 'thread/turns/list', 'turn', 'thread']) {
+    const f = fixture()
+    if (method === 'turn' || method === 'thread') f[method].threadId = 'other'
+    else {
+      const original = f.responses[method]
+      f.responses[method] = () => ({ ...original(), threadId: 'other' })
+    }
+    const report = await f.read()
+    assert.equal(report.state, 'unknown')
+    assert.equal(report.reply, undefined)
+    assert.equal(
+      await readStopState(f.client, { threadId: f.worker.codex, turnId: f.turn.id, cwd: f.worker.cwd }),
+      'changed',
+    )
+    assert.ok(!f.calls.some(([name]) => name === 'thread/items/list'))
+  }
+})
+
+test('a mismatched item page, record or item hides all evidence, including earlier file names', async () => {
+  for (const invalid of ['pageThread', 'pageTurn', 'row', 'itemThread', 'itemTurn', null]) {
+    const f = fixture()
+    const threadId = f.worker.codex
+    const turnId = f.turn.id
+    const file = f.entry({ type: 'fileChange', status: 'completed', changes: [{ path: 'result.js' }] })
+    const row = f.entry({ ...f.final('Private reply'), threadId, turnId })
+    row.threadId = threadId
+    const page = { threadId, turnId, data: [file, row] }
+    if (invalid === 'pageThread') page.threadId = 'other'
+    if (invalid === 'pageTurn') page.turnId = 'other'
+    if (invalid === 'row') row.threadId = 'other'
+    if (invalid === 'itemThread') row.item.threadId = 'other'
+    if (invalid === 'itemTurn') row.item.turnId = 'other'
+    f.responses['thread/read'] = () => ({ thread: f.thread, threadId })
+    f.responses['thread/turns/list'] = () => ({ data: [{ ...f.turn, threadId }], threadId })
+    f.responses['thread/items/list'] = () => page
+    const result = await f.read()
+    assert.equal(result.state, 'completed')
+    assert.equal(result.truncated, !!invalid)
+    assert.deepEqual(result.files, invalid ? [] : ['result.js'])
+    assert.equal(result.reply, invalid ? undefined : 'Private reply')
+  }
 })

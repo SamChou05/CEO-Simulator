@@ -65,17 +65,43 @@ test(
       turn: turn.id,
       expectedAssignmentVersion: assignment.assignmentVersion,
     }
-    const report = await relay.action({ ...target, type: 'reviewRecovery', key: id() })
+    const inspect = () => relay.action({ ...target, type: 'reviewRecovery', key: id() })
+    const send = (review) => relay.action({ ...target, type: 'recoverResult', review, key: id() })
+    const firstReview = await inspect()
+    assert.ok(firstReview.eligible, firstReview.reason)
+    // A new pending message blocks the next inspection locally, even though
+    // the original answer is still available on the unloaded thread.
+    const reads = calls.length
+    const message = await relay.action({
+      type: 'message',
+      project: seed.id,
+      key: id(),
+      to: target.worker,
+      kind: 'message',
+      defer: true,
+      text: 'PENDING_ONLY',
+    })
+    const held = await inspect()
+    assert.equal(held.eligible, false)
+    assert.equal(held.peerHold.total, 1)
+    assert.equal(held.peerHold.messages[0].id, message)
+    assert.equal(held.peerHold.messages[0].linked, false)
+    assert.doesNotMatch(JSON.stringify(held), /PENDING_ONLY/)
+    assert.equal(calls.length, reads)
+    await relay.action({ project: seed.id, key: id(), type: 'dismissDeferred', id: message })
+    await assert.rejects(send(firstReview.review), /changed or expired/)
+    assert.equal(db.load()[0].tasks[0].status, 'interrupted')
+    const report = await inspect()
     assert.equal(report.eligible, true, report.reason)
     assert.equal(report.thread, threadId)
     assert.equal(report.reply, reply)
-    const issue = await relay.action({ ...target, type: 'recoverResult', review: report.review, key: id() })
+    const issue = await send(report.review)
     const [project] = db.load()
     assert.equal(project.issues[0].id, issue)
     assert.equal(project.issues[0].result, reply)
     assert.equal(project.tasks[0].status, 'blocked')
     assert.equal(project.usage.roots['task:' + task].total, 1)
-    assert.equal(calls.filter((m) => m === 'thread/items/list').length, 2)
+    assert.equal(calls.filter((m) => m === 'thread/items/list').length, 4)
     assert.equal(requests.length, 1)
   },
 )

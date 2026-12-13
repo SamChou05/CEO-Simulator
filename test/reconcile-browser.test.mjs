@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { peerHold } from '../server/recovery/peer-hold.mjs'
 import { detailsPage } from './helpers/details-page.mjs'
 
 const scope = { worker: 'agent', task: 'job', attempt: 'run' }
@@ -282,4 +283,181 @@ test('active, failed and stop-held turns remain informational and ordinary Resum
   assert.equal(data.expectedAttemptId, scope.attempt)
   assert.equal(data.expectedAssignmentVersion, target.expectedAssignmentVersion)
   assert.ok(calls.every((c) => ['readRecovery', 'resolve'].includes(c.type)))
+})
+
+function exchange(fields = {}) {
+  return {
+    id: 'handoff',
+    to: scope.worker,
+    from: 'second',
+    at: 180,
+    kind: 'handoff',
+    state: 'sent',
+    defer: true,
+    text: 'Private details',
+    files: 'private.ts',
+    remaining: 'Private follow-up',
+    ...fields,
+  }
+}
+
+function blockedReview(f) {
+  return {
+    eligible: false,
+    reason: 'Review messages separately.',
+    peerHold: peerHold(f.p, f.task, f.task.attempts[0]),
+  }
+}
+
+test('a narrow Inbox links exact blockers by direction and distinguishes history from pending delivery', async (t) => {
+  const f = await setup(t, 'issue')
+  if (!f) return
+  const { page, p, task, press, button, card, calls, responses, show } = f
+  await page.setViewportSize({ width: 320, height: 660 })
+  p.workers.push({ id: 'second', name: 'Ada', role: 'Peer', chat: [], skin: 1 })
+  p.workers[0].chat.push({ id: scope.attempt, role: 'user', text: task.title, at: 100 })
+  p.messages = [
+    exchange(),
+    exchange({
+      id: 'reply',
+      from: scope.worker,
+      to: 'second',
+      kind: 'message',
+      defer: false,
+      state: 'received',
+    }),
+    exchange({ id: 'unknown', from: 'gone' }),
+  ]
+  await show()
+  await press('Check turn')
+  const region = card.getByRole('region', { name: 'Recovery blockers' })
+  const links = region.getByRole('button', { name: /Open receipt/ })
+  const inspectHold = async () => {
+    responses.reviewRecovery = blockedReview(f)
+    await press(inspect)
+    await region.waitFor()
+    assert.ok(await button(send).isHidden())
+    assert.doesNotMatch(await region.innerText(), /private|Private/)
+  }
+  await inspectHold()
+  assert.match(await region.innerText(), /3 blocking messages.*2 verified links/)
+  assert.match(
+    await links.first().getAttribute('aria-label'),
+    /Handoff from Ada \(second\) to Ada \(agent\).*Held for later/,
+  )
+  assert.match(
+    await links.last().getAttribute('aria-label'),
+    /Message from Ada \(agent\) to Ada \(second\).*Received/,
+  )
+  assert.equal(await links.count(), 2)
+  assert.ok(await page.locator('.modal').evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+  await links.last().press('Enter')
+  assert.deepEqual(
+    calls.splice(0).map((event) => event.type ?? event),
+    ['readRecovery', 'reviewRecovery', { kind: 'message', id: 'reply' }],
+  )
+  p.messages = [
+    // Five handoffs within one displayed minute, two at the exact same instant.
+    ...Array.from({ length: 5 }, (_, i) =>
+      exchange({ id: 'recent-' + i, at: 5000 - Math.floor(i / 2) * 1000 }),
+    ),
+    exchange({ id: 'past', resume: task.id, state: 'acted' }),
+  ]
+  await show()
+  await inspectHold()
+  assert.equal(await links.count(), 5)
+  assert.match(await region.innerText(), /6 blocking messages.*5 verified links/)
+  assert.match(await region.innerText(), /review the conversation and checkout manually/i)
+  assert.match(await links.first().innerText(), /Linked to task/)
+  assert.ok(await page.locator('.modal').evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+  await button('Open original conversation').focus()
+  // Navigation is recorded in this harness so every link can be tried in sequence.
+  const ids = ['past', 'recent-0', 'recent-1', 'recent-2', 'recent-3']
+  for (const [i, id] of ids.entries()) {
+    await page.keyboard.press('Tab')
+    const link = links.nth(i)
+    assert.ok(
+      await link.evaluate((el) => document.activeElement === el && el.scrollWidth <= el.clientWidth + 1),
+    )
+    const label = 'Open receipt ' + (i + 1)
+    assert.ok((await link.innerText()).includes(label))
+    assert.ok((await link.getAttribute('aria-label')).startsWith(label))
+    await page.keyboard.press('Enter')
+    assert.deepEqual(calls.at(-1), { kind: 'message', id })
+  }
+  await press('Open original conversation')
+  assert.deepEqual(calls.at(-1), { kind: 'thread', id: scope.worker, source: scope.attempt })
+  p.messages = []
+  p.tasks.push({
+    id: 'subtask',
+    worker: 'second',
+    parent: task.id,
+    title: 'Private assignment',
+    status: 'completed',
+    deps: [],
+    at: 105,
+  })
+  await show()
+  await inspectHold()
+  assert.equal(await links.count(), 0)
+  assert.match(await region.innerText(), /delegated work/)
+  assert.ok(await button('Open original conversation').isVisible())
+  assert.ok(!calls.some((c) => c.type === 'recoverResult'))
+})
+
+test('a changed receipt, its replacement delivery or a stale snapshot retires the previous inspection', async (t) => {
+  const f = await setup(t, 'task')
+  if (!f) return
+  const { p, task, press, show, card, responses, button, calls } = f
+  const region = card.getByRole('region', { name: 'Recovery blockers' })
+  const row = exchange({ from: undefined, createdByUser: true, attempt: 'delivery-1', resume: task.id })
+  p.messages = [row]
+  await show()
+  await press('Check turn')
+  for (const change of [
+    () => (row.attempt = 'delivery-2'),
+    () => (row.state = 'received'),
+    () => (row.to = 'other'),
+    () => p.messages.push({ ...row, state: 'acted' }),
+    () => (p.activityStale = true),
+    () => (p.storageHold = { id: 'held', since: 200 }),
+  ]) {
+    responses.reviewRecovery = blockedReview(f)
+    await press(inspect)
+    await region.waitFor()
+    assert.equal(await region.getByRole('button', { name: /Open receipt/ }).count(), 1)
+    change()
+    await show()
+    await card.getByText(/recovery details changed/i).waitFor()
+    assert.equal(await region.count(), 0)
+    delete p.activityStale
+    delete p.storageHold
+    p.messages = [row]
+    row.to = scope.worker
+    await show()
+    assert.equal(await region.count(), 0)
+  }
+  const late = Promise.withResolvers()
+  const stale = blockedReview(f)
+  responses.reviewRecovery = late.promise
+  await press(inspect)
+  await press('Cancel')
+  late.resolve(stale)
+  responses.reviewRecovery = { ...stale, peerHold: { ...stale.peerHold, project: 'other' } }
+  await press(inspect)
+  await card.getByText(/recovery details changed/i).waitFor()
+  assert.equal(await region.count(), 0)
+  p.messages = []
+  await show()
+  responses.reviewRecovery = f.preview
+  await press(inspect)
+  await button(send).waitFor()
+  p.messages = [exchange({ from: undefined, createdByUser: true })]
+  await show()
+  await card.getByText(/recovery details changed/i).waitFor()
+  p.messages = []
+  await show()
+  assert.ok(await button(send).isHidden())
+  assert.ok(await button(inspect).isEnabled())
+  assert.ok(!calls.some((c) => c.type === 'recoverResult' || c.kind))
 })
