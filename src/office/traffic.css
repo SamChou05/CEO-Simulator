@@ -1,0 +1,100 @@
+.office-traffic-trail,
+.office-traffic-arrival,
+.team-map-delivery {
+  pointer-events: none;
+  opacity: 0;
+}
+.team-map-delivery {
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  path.office-traffic {
+    clip-path: none;
+  }
+  /* A folded envelope with a pointed nose. Keep the shared arrow as
+     the fallback for browsers without CSS path geometry. */
+  .team-map-lines [data-packets] .office-traffic {
+    d: path(
+      'M-12 -5 Q-12 -8 -9 -8 H3 Q5 -8 6 -7 L12 -1 Q13 0 12 1 L6 7 Q5 8 3 8 H-9 Q-12 8 -12 5 Z M-8 -3 L-3 1 L2 -3'
+    );
+    stroke-linecap: round;
+    stroke-width: 1.8;
+    filter: drop-shadow(0 1px 1px #14152d42);
+    transform: scale(var(--packet-size));
+  }
+  .team-map-lines [data-packets='2'] .office-traffic {
+    /* Replace the shared marker's fixed inline lane offset at map zoom. */
+    transform: scale(var(--packet-size)) translateY(9px) !important;
+  }
+  .team-map-lines [data-packets] .office-traffic-arrival {
+    transform: scale(var(--packet-size));
+  }
+  .team-map-lines [data-packets] .office-traffic-trail {
+    stroke-width: calc(6px * var(--packet-size));
+  }
+  .office-traffic-trail {
+    /* One dash on the normalized path. Keep its leading end at the
+       arrow even as it rounds bends or crosses a badge. */
+    --start: 20;
+    --end: -80;
+    stroke-dasharray: 20 101;
+    animation: office-trail both;
+  }
+  .office-traffic-trail[data-reverse='true'] {
+    --start: 0;
+    --end: -100;
+  }
+  path.office-traffic,
+  .office-traffic-trail {
+    animation-timing-function: cubic-bezier(0.32, 0.03, 0.68, 0.97);
+  }
+  .office-traffic-arrival {
+    animation: office-arrive ease-out both;
+  }
+  .team-map-delivery {
+    border: 1px solid var(--edge);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--edge) 20%, transparent);
+    animation: map-delivery ease-in-out both;
+  }
+}
+
+@keyframes office-trail {
+  from {
+    stroke-dashoffset: var(--start);
+    opacity: 0;
+  }
+  14%,
+  86% {
+    opacity: 0.35;
+  }
+  to {
+    stroke-dashoffset: var(--end);
+    opacity: 0;
+  }
+}
+@keyframes office-arrive {
+  0%,
+  82% {
+    r: 4px;
+    opacity: 0;
+  }
+  88% {
+    opacity: 0.9;
+  }
+  100% {
+    r: 19px;
+    opacity: 0;
+  }
+}
+@keyframes map-delivery {
+  25%,
+  75% {
+    opacity: 0;
+  }
+  50% {
+    opacity: 1;
+  }
+}

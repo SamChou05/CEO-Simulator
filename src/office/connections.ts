@@ -21,10 +21,13 @@ export type TaskEdge = {
   relation: 'Prerequisite' | 'External prerequisite' | 'Delegated work' | 'Shared files'
 }
 export type Link = {
+  rule?: 'ready' | 'paused' | 'review'
+  sharing?: string
   a: string
   b: string
   key: string
-  kind: Kind
+  // Only the Map adds planned updates. They have no message or receipt.
+  kind: Kind | 'planned'
   heading: string
   reassigned?: boolean
   detail: string
@@ -34,6 +37,9 @@ export type Link = {
   reply?: boolean
   inbox?: boolean
   queuePaused?: boolean
+  // Only populated for individual receipts in a filtered Map view.
+  pending?: 'Unanswered' | 'Waiting' | 'Blocked' | 'Deferred'
+  accountWait?: string
   receipt?: ReturnType<typeof receipt>
   priority?: number
   target: Panel
@@ -105,7 +111,6 @@ export function connections(p: MissionProject, hidden: string[] = [], scope?: Mi
   const tasks = new Map(p.tasks.map((t) => [t.id, t]))
   const pairs = new Map<string, Pair>()
   const mission = missionLabels(p)
-  const origins = messageTaskIds(p.messages)
   const gates = new Map<string, ReturnType<typeof workGate>>()
   function request(t: Task) {
     if (!gates.has(t.id)) gates.set(t.id, workGate(p, t))
@@ -183,44 +188,8 @@ export function connections(p: MissionProject, hidden: string[] = [], scope?: Mi
       })
     }
   }
-  const lookup = messageLinks(p)
-  const byUser = developerSenders(p, lookup)
-  const current = !scope || unique(p.missions ?? [], scope.mission.id) === scope.mission
-  for (const m of p.messages) {
-    if (!m.from || m.dismissed || (scope && !scope.messages.has(m.id))) continue
-    const exchange = lookup(m)
-    const personal = byUser(m)
-    const hold = exchange?.hold
-    const reply = exchange?.reply === m
-    // A pending reply may be waiting for the receiving worker. Elevate only
-    // an escalation verified by messageLinks in this exact mission.
-    const inbox = !!exchange?.inbox && !hold && current && (!scope || !m.task || scope.tasks.has(m.task))
-    // An acted question also links to the paused reply, but this arrow
-    // represents only the message travelling in its own direction.
-    const queuePaused = !p.activityStale && !!exchange?.paused && exchange.question !== m && !hold
-    add({
-      a: m.from,
-      b: m.to,
-      kind: m.kind === 'handoff' ? 'handoff' : 'message',
-      key: 'message:' + m.id,
-      heading: (personal ? 'You for ' : '') + agents.get(m.from) + ' → ' + agents.get(m.to),
-      ...(personal && { byUser: true }),
-      detail: m.text,
-      message: m,
-      reply,
-      queuePaused,
-      ...(inbox && { inbox }),
-      receipt: receipt(m, hold, inbox),
-      priority: hold || inbox ? 1 : queuePaused ? 2 : undefined,
-      state: join(
-        m.kind === 'handoff' ? 'Handoff' : m.kind === 'question' ? 'Question' : !reply && 'Message',
-        reply && 'Reply',
-        deliveryLabel(m, hold),
-        queuePaused && 'Queue paused',
-        mission(origins.get(m.id)),
-      ),
-      target: { kind: 'message', id: m.id },
-    })
+  if (!hidden.includes('message') || !hidden.includes('handoff')) {
+    messageConnections(p, agents, mission, add, scope)
   }
   for (const t of active) {
     const parent = t.parent && tasks.get(t.parent)
@@ -265,4 +234,63 @@ export function connections(p: MissionProject, hidden: string[] = [], scope?: Mi
   // The route and its picker should feature the same decision or exchange.
   for (const pair of pairs.values()) pair.links.sort(connectionOrder)
   return Array.from(pairs.values())
+}
+
+// Split chats need the same directed receipts as the Map, without walking
+// task dependencies or building links for the rest of the project.
+export function messageConnections(
+  p: MissionProject,
+  agents: ReadonlyMap<string, string>,
+  mission: ReturnType<typeof missionLabels>,
+  add: (link: Link) => void,
+  scope?: MissionScope,
+) {
+  const origins = messageTaskIds(p.messages)
+  const lookup = messageLinks(p)
+  const byUser = developerSenders(p, lookup)
+  const current = !scope || unique(p.missions ?? [], scope.mission.id) === scope.mission
+  for (const m of p.messages) {
+    if (
+      !m.from ||
+      m.from === m.to ||
+      !agents.has(m.from) ||
+      !agents.has(m.to) ||
+      m.dismissed ||
+      (scope && !scope.messages.has(m.id))
+    )
+      continue
+    const exchange = lookup(m)
+    const personal = byUser(m)
+    const hold = exchange?.hold
+    const reply = exchange?.reply === m
+    // A pending reply may be waiting for the receiving worker. Elevate only
+    // an escalation verified by messageLinks in this exact mission.
+    const inbox = !!exchange?.inbox && !hold && current && (!scope || !m.task || scope.tasks.has(m.task))
+    // An acted question also links to the paused reply, but this arrow
+    // represents only the message travelling in its own direction.
+    const queuePaused = !p.activityStale && !!exchange?.paused && exchange.question !== m && !hold
+    add({
+      a: m.from,
+      b: m.to,
+      kind: m.kind === 'handoff' ? 'handoff' : 'message',
+      key: 'message:' + m.id,
+      heading: (personal ? 'You for ' : '') + agents.get(m.from) + ' → ' + agents.get(m.to),
+      ...(personal && { byUser: true }),
+      detail: m.text,
+      message: m,
+      reply,
+      queuePaused,
+      ...(inbox && { inbox }),
+      receipt: receipt(m, hold, inbox),
+      priority: hold || inbox ? 1 : queuePaused ? 2 : undefined,
+      state: join(
+        m.kind === 'handoff' ? 'Handoff' : m.kind === 'question' ? 'Question' : !reply && 'Message',
+        reply && 'Reply',
+        deliveryLabel(m, hold),
+        queuePaused && 'Queue paused',
+        mission(origins.get(m.id)),
+      ),
+      target: { kind: 'message', id: m.id },
+    })
+  }
 }

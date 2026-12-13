@@ -1,3 +1,4 @@
+import { Fragment } from 'react'
 import {
   ArrowRightLeft,
   CalendarClock,
@@ -9,6 +10,7 @@ import {
   GitFork,
   Hourglass,
   Inbox,
+  MailClock,
   MessageCircleQuestionMark,
   MessageSquare,
   Send,
@@ -18,9 +20,22 @@ import type { Pair } from './connections'
 import type { routeLayout } from './layout'
 import { flightMs, useTraffic } from './traffic'
 import './receipts.css'
+import './traffic.css'
 
-const colors = { message: '#8163d6', handoff: '#209e96', dependency: '#ac7944', delegation: '#4977c8' }
-const icons = { message: MessageSquare, handoff: ArrowRightLeft, dependency: Hourglass, delegation: GitFork }
+const colors = {
+  message: '#8163d6',
+  handoff: '#209e96',
+  dependency: '#ac7944',
+  delegation: '#4977c8',
+  planned: 'light-dark(#954873, #eaaace)',
+}
+const icons = {
+  message: MessageSquare,
+  handoff: ArrowRightLeft,
+  dependency: Hourglass,
+  delegation: GitFork,
+  planned: MailClock,
+}
 export { icons, colors }
 const receipts = {
   sent: Send,
@@ -43,29 +58,62 @@ export function TrafficMarker({
   links,
   path,
   traffic,
+  color,
 }: {
   links: Pair['links']
   path: string
   traffic: ReturnType<typeof useTraffic>
+  color?: (link: Pair['links'][number]) => string
 }) {
   if (!traffic.size) return null
-  const link = links.find((l) => traffic.has(l.key))
-  if (!link) return null
-  const forward = link.a === links[0].a
-  return (
-    <circle
-      key={traffic.get(link.key)?.event}
-      className="office-traffic"
-      r={10}
-      fill={colors[link.kind]}
-      style={{
-        offsetPath: 'path("' + path + '")',
-        offsetRotate: forward ? 'auto' : 'reverse',
-        animationDirection: forward ? 'normal' : 'reverse',
-        animationDuration: flightMs + 'ms',
-      }}
-    />
-  )
+  const moving = links.filter((link) => traffic.has(link.key))
+  // Rotate the lane offset with the arrow, so opposing deliveries pass on
+  // different sides even on curved and vertical segments.
+  return moving.map((link) => {
+    const forward = link.a === links[0].a
+    const ink = color?.(link) ?? colors[link.kind]
+    const offsetPath = 'path("' + path + '")'
+    const animationDuration = flightMs + 'ms'
+    const animationDirection = forward ? 'normal' : 'reverse'
+    return (
+      <Fragment key={traffic.get(link.key)?.event}>
+        <path
+          className="office-traffic-trail"
+          d={path}
+          pathLength={100}
+          fill="none"
+          stroke={ink}
+          strokeWidth={6}
+          strokeLinecap="round"
+          data-reverse={!forward}
+          style={{ animationDirection, animationDuration }}
+        />
+        <circle
+          className="office-traffic-arrival"
+          fill={ink}
+          fillOpacity={0.22}
+          stroke={ink}
+          strokeWidth={2}
+          style={{ offsetPath, offsetDistance: forward ? '100%' : '0%', animationDuration }}
+        />
+        <path
+          className="office-traffic"
+          d="M-8 -7 Q-9 -9 -7 -8 L9 -1 Q11 0 9 1 L-7 8 Q-9 9 -8 7 L-5 0 Z"
+          fill={ink}
+          stroke="var(--surface)"
+          strokeWidth={2}
+          strokeLinejoin="round"
+          style={{
+            offsetPath,
+            offsetRotate: forward ? 'auto' : 'reverse',
+            animationDirection,
+            animationDuration,
+            transform: moving.length > 1 ? 'translateY(8px)' : undefined,
+          }}
+        />
+      </Fragment>
+    )
+  })
 }
 
 type RouteProps = {

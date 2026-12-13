@@ -101,16 +101,17 @@ export function useTraffic(p: Project, motion: boolean, paths: Pair[]) {
     const next = new Map<string, Pulse>()
     if (enabled && live.size)
       for (const { links } of paths) {
-        // Each path is drawn in the direction of the highest-priority link.
-        // Never reverse a pulse mid-flight or guess between simultaneous directions.
+        // Keep one verified signal per direction, even if a turn accepts
+        // several messages. The path starts at the highest-priority sender.
         const start = links[0].a
         const fresh = links.filter((link) => {
           const item = live.get(link.key)
           return item && item.from === link.a && item.to === link.b && !seen.current.has(item.event)
         })
         if (fresh.length) {
-          const [link] = fresh
-          if (fresh.every((x) => x.a === link.a))
+          const first = fresh[0]
+          const opposite = fresh.find((link) => link.a === first.b && link.b === first.a)
+          for (const link of opposite ? [first, opposite] : [first])
             next.set(link.key, { ...live.get(link.key)!, start, until: now + flightMs + 50 })
           continue
         }
