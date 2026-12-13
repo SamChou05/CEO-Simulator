@@ -15,6 +15,23 @@ const prefix = 'Private preface\r\n'
 const excerpt = '  Accepted 💡\r\n<raw>  '
 const result = prefix + excerpt + '\r\nPrivate appendix'
 const version = (text) => createHash('sha256').update(JSON.stringify(text)).digest('hex')
+function markerHash(sent, reviewHash) {
+  const { task, worker, attempt, version: revision, digest, start, end } = sent.source
+  return version([
+    'relay-result-v1',
+    reviewHash,
+    sent.destination,
+    sent.to,
+    sent.project,
+    task,
+    worker,
+    attempt,
+    revision,
+    digest,
+    start,
+    end,
+  ])
+}
 function project(id) {
   return {
     id,
@@ -132,6 +149,7 @@ async function fixture(t, browser, output, width = 1200) {
     await page.evaluate((s) => {
       window.EventSource = class {
         set onmessage(fn) {
+          window.disconnect = () => this.onerror()
           window.publish = (value) => fn({ data: JSON.stringify(value) })
           window.publish(s)
         }
@@ -196,6 +214,7 @@ test('explicit cross-project result assignment in the real panel', async (t) => 
   t.after(() => browser.close())
   const output = await workspaceBundle()
   const setup = (t, width) => fixture(t, browser, output, width)
+  const pending = (f) => f.page.evaluate(() => JSON.parse(sessionStorage.getItem('relay:sendResult')))
 
   await t.test(
     'the selector, review and receipt identify the same recipient across account and name collisions',
@@ -305,6 +324,17 @@ test('explicit cross-project result assignment in the real panel', async (t) => 
       await f.publish()
       await f.label('Destination agent').locator('option[value=same]:disabled').waitFor({ state: 'attached' })
       assert.equal(f.actions.length, 1)
+      assert.equal((await pending(f)).intent, f.actions[0].intent)
+      f.control.connection = {}
+      f.control.snapshot = {}
+      await f.publish()
+      await f.label('Destination agent').selectOption('same')
+      await f.review.click()
+      assert.equal(f.actions.length, 1)
+      await f.assign.click()
+      await f.button('Open assigned task').waitFor()
+      assert.equal(f.actions[1].intent, f.actions[0].intent)
+      assert.equal(f.target.tasks.length, 1)
     },
   )
 
@@ -607,7 +637,7 @@ test('explicit cross-project result assignment in the real panel', async (t) => 
         version({ receipt, brief: { ...target.brief, decisions: [rule.text] }, messages: [] }),
       )
       const stored = await f.page.evaluate(() => sessionStorage.getItem('relay:sendResult'))
-      assert.equal(JSON.parse(stored).hash, reviewHash(sent, false, true))
+      assert.equal(JSON.parse(stored).hash, markerHash(sent, reviewHash(sent, false, true)))
       assert.doesNotMatch(
         JSON.stringify([sent, stored]),
         /private-rule|Destination policy|Private brief|resultBrief|atReview/,
@@ -726,7 +756,7 @@ test('explicit cross-project result assignment in the real panel', async (t) => 
         JSON.stringify([sent, stored]),
         /private-id|Sensitive deferred|onlyDeferred|skipDeferred|moveNote|resultFilter/,
       )
-      assert.equal(JSON.parse(stored).hash, reviewHash(sent, true))
+      assert.equal(JSON.parse(stored).hash, markerHash(sent, reviewHash(sent, true)))
       // A response may have been lost. Retry must not silently pick up a later arrival.
       target.messages.unshift(deferred('late', 3))
       await f.publish()
@@ -837,7 +867,7 @@ test('explicit cross-project result assignment in the real panel', async (t) => 
         assert.ok(!storage.includes(content), content)
       }
       const record = await page.evaluate(() => JSON.parse(sessionStorage.getItem('relay:sendResult')))
-      assert.equal(record.hash, reviewHash(sent, false))
+      assert.equal(record.hash, markerHash(sent, reviewHash(sent, false)))
       control.drop = false
       target.briefRevision++
       await retry.click()
@@ -929,6 +959,216 @@ test('explicit cross-project result assignment in the real panel', async (t) => 
     assert.equal(f.target.tasks.length, 1)
   })
 
+  await t.test('a lost response can be opened after reload despite a login hold and rename', async (t) => {
+    const f = await setup(t, 320)
+    const { target, control, actions, page } = f
+    control.drop = true
+    await f.whole()
+    await contextToggle(f).click()
+    await limit(f).check()
+    await guard(f).check()
+    await f.assign.click()
+    await f.button('Retry assignment').waitFor()
+    const [saved] = target.tasks
+    const marker = { hash: markerHash(actions[0], saved.handoff.hash), intent: actions[0].intent }
+    assert.deepEqual(await pending(f), marker)
+
+    target.workers[0].name = 'Renamed'
+    control.snapshot = { accountChanged: true }
+    // A stale stream can show the login hold before it catches up with the POST.
+    target.tasks.pop()
+    await f.publish()
+    await f.review.waitFor()
+    assert.deepEqual(await pending(f), marker)
+    target.tasks.push(saved)
+    await f.publish()
+    await f.button('Open assigned task').waitFor()
+    assert.equal(await f.label('Goal').inputValue(), goal)
+    await f.open()
+    const found = f.modal.getByRole('region', { name: 'Saved assignment' })
+    const open = found.getByRole('button', { name: 'Open assigned task' })
+    await open.waitFor()
+    assert.match(await found.innerText(), /Renamed/)
+    assert.match(await found.innerText(), /Sign-in changed/)
+    assert.equal(await found.getByText(saved.id, { exact: true }).count(), 1)
+    assert.equal(await found.getByText(target.workers[0].cwd, { exact: true }).count(), 1)
+    assert.match(await found.innerText(), /Current checkout/)
+    assert.equal(await found.getByText(target.cwd, { exact: true }).count(), 0)
+    assert.doesNotMatch(await found.innerHTML(), /Private|Accepted|Add contract tests/)
+    assert.ok(await f.modal.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+    assert.equal(await f.label('Goal').inputValue(), '')
+    assert.equal(await f.label('Destination agent').inputValue(), '')
+    assert.deepEqual(await pending(f), marker)
+    assert.equal(actions.length, 1)
+
+    async function staysHidden() {
+      await found.waitFor({ state: 'detached' })
+      // A rerender hides the old link synchronously. Let the replacement
+      // digests resolve before checking that it stays hidden.
+      await page.evaluate(async () => {
+        await crypto.subtle.digest('SHA-256', new Uint8Array())
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+      })
+      assert.equal(await found.count(), 0)
+    }
+    // A pasted handoff can keep its opaque hash and still point to a
+    // different project, worker or valid passage of the same source.
+    target.tasks.splice(target.tasks.indexOf(saved), 1)
+    f.other.tasks.push(saved)
+    await f.publish()
+    await staysHidden()
+    f.other.tasks.pop()
+    target.tasks.push(saved)
+    await f.publish()
+    await open.waitFor()
+    const original = structuredClone(saved)
+    saved.handoff.source.start = prefix.length
+    saved.handoff.source.end = prefix.length + excerpt.length
+    saved.evidence.text = excerpt
+    await f.publish()
+    await staysHidden()
+    Object.assign(saved, original)
+    await f.publish()
+    await open.waitFor()
+
+    // Later identical-looking tasks and ambiguous receipts must never become this link.
+    const other = structuredClone(saved)
+    other.id = 'other'
+    other.title = 'Different assignment'
+    target.tasks.push(other)
+    await f.publish()
+    await found.waitFor({ state: 'detached' })
+    other.handoff.intent = 'different'
+    await f.publish()
+    await open.waitFor()
+    for (const [row, key, value] of [
+      [saved.handoff, 'hash', '0'.repeat(64)],
+      [saved, 'worker', 'retired'],
+      [saved.handoff, 'to', 'retired'],
+      [target, 'workers', [...target.workers, structuredClone(target.workers[0])]],
+      [saved.handoff.source, 'project', f.other.id],
+      [saved.handoff.source, 'worker', 'wrong-writer'],
+      [saved.handoff.source, 'attempt', 'stale'],
+      [f.source, 'result', result + ' changed'],
+      [target, 'storageHold', { id: 'held', since: 1 }],
+      [other, 'id', saved.id],
+    ]) {
+      const before = row[key]
+      row[key] = value
+      await f.publish()
+      await found.waitFor({ state: 'detached' })
+      row[key] = before
+      await f.publish()
+      await open.waitFor()
+    }
+    await f.label('Destination project').selectOption(f.other.id)
+    assert.equal(await found.count(), 0)
+    await f.label('Destination project').selectOption(target.id)
+    await open.press('Enter')
+    await f.modal.getByText(goal, { exact: true }).first().waitFor()
+    assert.equal(await pending(f), null)
+    assert.equal(actions.length, 1)
+    assert.equal(await page.evaluate(() => localStorage.getItem('relay:sendResult')), null)
+  })
+
+  await t.test(
+    'a login hold preserves only the uncertain fingerprint for an exact manual retry',
+    async (t) => {
+      const f = await setup(t)
+      f.control.reject = true
+      await f.whole()
+      await f.assign.click()
+      await f.button('Retry assignment').waitFor()
+      const marker = await pending(f)
+      f.control.snapshot = { accountChanged: true }
+      await f.publish()
+      await f.review.waitFor()
+      assert.equal(await f.label('Destination agent').inputValue(), '')
+      assert.equal(await f.label('Goal').inputValue(), goal)
+      assert.equal(await f.modal.locator('pre').textContent(), result)
+      assert.deepEqual(await pending(f), marker)
+      await f.open()
+      assert.equal(await f.button('Open assigned task').count(), 0)
+      assert.equal(await f.label('Goal').inputValue(), '')
+      f.control.snapshot = {}
+      f.control.reject = false
+      await f.publish()
+      await f.whole()
+      assert.equal(f.actions.length, 1)
+      await f.assign.click()
+      await f.button('Open assigned task').waitFor()
+      assert.equal(f.actions[1].intent, marker.intent)
+      assert.equal(f.target.tasks.length, 1)
+    },
+  )
+
+  await t.test(
+    'display renames preserve the excerpt and stale Relay data blocks sends, unlike an offline account',
+    async (t) => {
+      const f = await setup(t, 320)
+      f.target.paused = false
+      f.control.snapshot = { online: false, signedIn: false }
+      await f.publish()
+      await f.whole()
+      f.from.workers[0].name = 'Writer'
+      await f.publish()
+      await f.review.waitFor()
+      assert.equal(await f.modal.locator('pre').textContent(), result)
+      assert.equal(await f.label('Destination agent').inputValue(), 'same')
+      await f.review.click()
+      await f.modal.getByText(/destination account is offline/i).waitFor()
+      const enabled = f.modal.locator('.rd-foot .rd-primary:enabled')
+      await enabled.waitFor()
+      for (const project of [f.from, f.target]) {
+        project.storageHold = { id: 'held', since: 1 }
+        await f.publish()
+        await enabled.waitFor({ state: 'detached' })
+        assert.equal(await f.assign.isDisabled(), true)
+        delete project.storageHold
+        await f.publish()
+        await enabled.waitFor()
+      }
+      await f.page.evaluate(() => window.disconnect())
+      await enabled.waitFor({ state: 'detached' })
+      assert.equal(await f.assign.isDisabled(), true)
+      assert.deepEqual(f.actions, [])
+      await f.publish()
+      await f.assign.press('Enter')
+      await f.button('Open assigned task').waitFor()
+      assert.equal(f.target.tasks.length, 1)
+    },
+  )
+
+  await t.test(
+    'a pre-upgrade tab can explicitly retry an identical request without a second assignment',
+    async (t) => {
+      const f = await setup(t)
+      f.control.drop = true
+      await f.whole()
+      await f.assign.click()
+      await f.button('Retry assignment').waitFor()
+      const [saved] = f.target.tasks
+      const { hash, intent } = saved.handoff
+      await f.page.evaluate((marker) => sessionStorage.setItem('relay:sendResult', JSON.stringify(marker)), {
+        hash,
+        intent,
+      })
+      // Reload before the destination update reaches the tab.
+      f.target.tasks.pop()
+      await f.open()
+      assert.equal(f.actions.length, 1)
+      await f.whole()
+      f.target.tasks.push(saved)
+      f.control.drop = false
+      await f.assign.click()
+      await f.button('Open assigned task').waitFor()
+      assert.equal(f.actions.length, 2)
+      assert.equal(f.actions[1].intent, intent)
+      assert.equal(f.target.tasks.length, 1)
+      assert.equal(await pending(f), null)
+    },
+  )
+
   await t.test(
     'an uncertain receipt reuses only its intent after reload and a matching snapshot resolves it',
     async (t) => {
@@ -949,7 +1189,7 @@ test('explicit cross-project result assignment in the real panel', async (t) => 
       await f.button('Retry assignment').waitFor()
       assert.notEqual(f.actions[0].key, f.actions[1].key)
       assert.equal(f.actions[0].intent, f.actions[1].intent)
-      assert.equal(record.hash, f.target.tasks[0].handoff.hash)
+      assert.equal(record.hash, markerHash(f.actions[0], f.target.tasks[0].handoff.hash))
       f.target.workers[0].archived = true
       await f.publish()
       await f.button('Open assigned task').waitFor()

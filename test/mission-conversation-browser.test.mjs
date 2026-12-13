@@ -118,7 +118,7 @@ function project() {
   }
 }
 
-test('Mission conversation follows task links, shows each exchange once and opens exact sources', async (t) => {
+async function fixture(t) {
   let browser
   try {
     browser = await chromium.launch()
@@ -132,6 +132,13 @@ test('Mission conversation follows task links, shows each exchange once and open
   page.on('pageerror', (e) => errors.push(e.message))
   page.setDefaultTimeout(3000)
   await mount(page)
+  t.after(() => assert.deepEqual(errors, []))
+  return page
+}
+
+test('Mission conversation follows task links, shows each exchange once and opens exact sources', async (t) => {
+  const page = await fixture(t)
+  if (!page) return
   const p = project()
   const render = () => page.evaluate((data) => window.render(data), p)
   await render()
@@ -182,5 +189,95 @@ test('Mission conversation follows task links, shows each exchange once and open
   await toggle.press('Enter')
   await row(/Other mission/).waitFor()
   assert.doesNotMatch(await feed.innerText(), /Passed lint|Unit tests passed|New patch/)
-  assert.deepEqual(errors, [])
+})
+
+test('long mission history keeps outstanding exchanges and focused receipts reachable across refresh', async (t) => {
+  const page = await fixture(t)
+  if (!page) return
+  const p = project()
+  const [ask, reply, foreign, handoff] = p.messages
+  Object.assign(ask, { task: 'verify' })
+  Object.assign(reply, { resume: 'verify', state: 'sent' })
+  p.issues = [{ id: 'held', kind: 'effort', worker: 'api', message: 'check', title: 'Check reasoning' }]
+  const held = { ...ask, id: 'check', state: 'sent', text: 'Check pricing?', result: undefined }
+  const history = Array.from({ length: 5000 }, (_, i) => ({
+    id: 'm-' + i,
+    task: i % 2 ? 'release' : 'verify',
+    kind: 'message',
+    from: 'api',
+    to: 'web',
+    text: 'Finding ' + i + '!',
+    at: 10000 - i,
+    ...(i % 2 ? { state: 'sent', defer: true } : { state: 'acted' }),
+  }))
+  p.messages = [...history, ask, reply, foreign, handoff, held]
+  for (const w of p.workers) w.missionVersion = 'a'.repeat(64)
+  const render = () => page.evaluate((data) => window.render(data), p)
+  await render()
+  const toggle = page.getByRole('button', { name: 'Mission conversation', exact: true })
+  const feed = page.getByRole('region', { name: 'Mission conversation' })
+  const row = (name) => feed.getByRole('button', { name })
+  const active = () => page.evaluate(() => document.activeElement.innerText)
+  const visible = () =>
+    feed.evaluate((el) => {
+      const a = document.activeElement.getBoundingClientRect()
+      const b = el.getBoundingClientRect()
+      return a.top >= Math.max(0, b.top) - 1 && a.bottom <= Math.min(innerHeight, b.bottom) + 1
+    })
+  await toggle.press('Enter')
+  await page.keyboard.press('Tab')
+  assert.equal(await active(), 'Jump to pending reply')
+  assert.ok((await feed.getByRole('button').count()) < 60)
+  assert.match(await feed.innerText(), /5004 messages/)
+  assert.match(await row(/Review changes/).innerText(), /Latest handoff/)
+  assert.match(await row(/Check pricing/).innerText(), /On hold/)
+  assert.equal(await row(/Other mission/).count(), 0)
+  await page.keyboard.down('Space')
+  p.messages.unshift({ ...history[0], id: 'new', at: 11000, text: 'Fresh update!' })
+  await render()
+  await page.keyboard.up('Space')
+  assert.match(await active(), /QA \(api\) → Captain.*Unit tests passed/s)
+  assert.ok(await visible())
+  await page.keyboard.press('Enter')
+  assert.deepEqual(await page.evaluate(() => window.routes), [{ kind: 'message', id: 'r' }])
+  reply.state = 'acted'
+  await render()
+  assert.match(await active(), /Acted on.*Unit tests passed/s)
+  assert.ok(await visible())
+  assert.equal(await row('Jump to pending reply').count(), 0)
+  await page.keyboard.press('Escape')
+  await toggle.press('Enter')
+  await feed.getByText('Ask an agent', { exact: true }).press('Enter')
+  const text = feed.getByRole('textbox', { name: 'Question' })
+  await text.fill('Do not send this draft')
+  const more = row(/Show more for stage 1/)
+  assert.match(await more.innerText(), /21 of 2501 messages/)
+  await more.press('Enter')
+  assert.match(await active(), /Finding 41!/)
+  assert.ok(await visible())
+  assert.match(await more.innerText(), /61 of 2501 messages/)
+  assert.match(await row(/Show more for stage 2/).innerText(), /21 of 2504 messages/)
+  // Push the focused message beyond the new page boundary without losing
+  // keyboard position. Other stages and the current question stay intact.
+  p.messages.unshift(
+    ...Array.from({ length: 45 }, (_, i) => ({
+      ...history[1],
+      id: 'batch-' + i,
+      at: 12000 + i,
+      text: 'Updated finding',
+    })),
+  )
+  await render()
+  assert.match(await active(), /Finding 41!/)
+  assert.ok(await visible())
+  assert.equal(await text.inputValue(), 'Do not send this draft')
+  assert.ok(await feed.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+  p.messages.splice(0, 45)
+  p.id = 'unrelated'
+  await render()
+  assert.equal(await feed.count(), 0)
+  await toggle.press('Enter')
+  assert.equal(await row(/Finding 41!/).count(), 0)
+  await feed.getByText('Ask an agent', { exact: true }).press('Enter')
+  assert.equal(await text.inputValue(), '')
 })

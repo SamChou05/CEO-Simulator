@@ -42,6 +42,19 @@ export function questionAccount(p: Project, worker: Worker, snapshot?: Snapshot)
   }
 }
 
+// Exclude grouped and assignment-bound records even if a partial snapshot
+// lacks their usual deferred or reply flags.
+export function standaloneDelivery(m: Message) {
+  return (
+    (m.kind === 'message' || m.kind === 'handoff') &&
+    m.replyTo == null &&
+    m.resume == null &&
+    m.updateId == null &&
+    m.noteSource == null &&
+    m.missionQuestion == null
+  )
+}
+
 // Use one Overview projection per open panel, only if a pending message
 // needs it. Account waits belong to the exact queue head, even in a filtered
 // mission. A reply resuming a task must also match its question receipt.
@@ -88,7 +101,9 @@ export function deliveryConnections(p: Project, snapshot?: Connections) {
     const recipient = queue.workers.get(m.to)
     if (!recipient || recipient.effortHold) return
     const personal = m.kind === 'question' && m.createdByUser === true && m.from == null
-    if (!personal && (!m.from || !identifier(m.from) || !queue.workers.has(m.from))) return
+    // An absent sender alone is not evidence that the developer sent it.
+    const direct = m.from == null && m.createdByUser === true && m.task == null && standaloneDelivery(m)
+    if (!personal && !direct && (!m.from || !identifier(m.from) || !queue.workers.has(m.from))) return
     const links = queue.pair(m)
     if (!links) return
     if (m.resume || m.replyTo) {

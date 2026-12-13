@@ -637,3 +637,90 @@ test(
     assert.deepEqual(stored(app).history, saved.history)
   },
 )
+
+test(
+  'reopening Send after a lost response and reload finds the saved task without another POST',
+  { timeout: 30000 },
+  async (t) => {
+    const app = relayServer('result-reload')
+    let browser
+    t.after(() => app.cleanup(browser))
+    try {
+      browser = await chromium.launch()
+    } catch (error) {
+      if (!error.message.includes("Executable doesn't exist")) throw error
+      return t.skip('Install Playwright Chromium to run the HTTP result test')
+    }
+    seed(app, false)
+    const url = await app.start()
+    const before = stored(app)
+    const page = await browser.newPage()
+    page.setDefaultTimeout(6000)
+    const errors = []
+    page.on('pageerror', (e) => errors.push(e.message))
+    await delayUpdates(page)
+    await review(page, url, before)
+
+    // The server commits, but this tab loses both the reply and live updates.
+    await page.evaluate(() => {
+      window.holdUpdates = true
+    })
+    const block = (route) => route.abort()
+    await page.route('**/api/state', block)
+    const committed = Promise.withResolvers()
+    let sends = 0
+    await page.route('**/api/action', async (route) => {
+      if (!send(route.request())) return route.continue()
+      if (++sends === 1) committed.resolve(await route.fetch())
+      await route.abort()
+    })
+    await button(page, 'Assign task').click()
+    const response = await committed.promise
+    assert.equal(response.status(), 200)
+    const { result: receipt } = await response.json()
+    assert.equal(receipt.project, 'client')
+    await button(page, 'Retry assignment').waitFor()
+    const storage = () => page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))
+    const pending = await page.evaluate(() => JSON.parse(sessionStorage.getItem('relay:sendResult')))
+    const after = stored(app)
+    const target = after.client.tasks.find((task) => task.id === receipt.task)
+    assert.equal(target.handoff.intent, pending.intent)
+    const { project, task, worker, attempt, version, digest, start, end } = target.handoff.source
+    const proof = [
+      'relay-result-v1',
+      target.handoff.hash,
+      receipt.project,
+      target.handoff.to,
+      project,
+      task,
+      worker,
+      attempt,
+      version,
+      digest,
+      start,
+      end,
+    ]
+    assert.equal(createHash('sha256').update(JSON.stringify(proof)).digest('hex'), pending.hash)
+    assert.deepEqual(Object.keys(pending).sort(), ['hash', 'intent'])
+    const checkStorage = async () => {
+      const raw = await storage()
+      for (const text of [excerpt, goal, expected, 'PRIVATE']) assert.ok(!raw.includes(text))
+    }
+    await checkStorage()
+    await page.unroute('**/api/state', block)
+    await page.reload()
+    await openTask(page, title)
+    await button(page, 'Send to another project').click()
+    const open = button(page, 'Open assigned task')
+    await open.waitFor()
+    const text = await dialog(page).innerText()
+    assert.ok(text.includes(receipt.task))
+    assert.ok(text.includes(before.client.workers[1].cwd))
+    await open.click()
+    await followLinks(page, before)
+    await checkStorage()
+    assert.equal(sends, 1)
+    assert.deepEqual(stored(app).client.tasks, after.client.tasks)
+    assert.deepEqual(errors, [])
+  },
+)
