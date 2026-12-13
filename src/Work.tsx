@@ -717,7 +717,7 @@ export function Work({
           ? ['All', 'Open', 'Needs action', 'Queued', 'Waiting', 'Blocked', 'Completed']
           : page === 'list'
             ? ['Active', 'Archived']
-            : ['All', 'Work', 'Communication', 'Decisions']
+            : ['All', 'Work', 'Communication', 'Decisions', 'Brief lookups']
   function rosterRows() {
     const phrase = query.trim().toLowerCase()
     const tasks = taskContext(p)

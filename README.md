@@ -588,7 +588,11 @@ When an assignment depends on another result, Relay identifies the prerequisite,
 
 Open **Inspect code prerequisites** on a waiting assignment to check all required commits together. On the producer’s completed task, **Inspect code destinations** shows which receiving checkouts have the work. Look for missing commits, changed files and local edits. Inspection is read-only. After integrating the change yourself, choose **Recheck code** on the waiting task to ask Relay to check again and release eligible work.
 
-Agents with the `relay_lookup` tool can search current project decisions and findings by phrase, including older entries. Each search returns up to five excerpts. A worker can read a longer entry by ID and revision. Activity links back to the brief. Results exclude withdrawn decisions, revision history and linked chat text. Planning turns and older tool definitions may lack this lookup. Peer communication stays within a project. A fork inherits its source conversation.
+Agents with the `relay_lookup` tool can search current project decisions and findings by phrase, including older entries. Each search returns up to five excerpts. A worker can read a longer entry by ID and revision. Results exclude withdrawn decisions, revision history and linked chat text. Planning turns and older tool definitions may lack this lookup. Peer communication stays within a project. A fork inherits its source conversation.
+
+In **Activity**, select **Brief lookups** and open a row. In a thread’s **Activity** tab, choose **View receipt**. New receipts show which revisions or excerpts Relay returned, including searches with no matches. A receipt cannot tell you whether the agent used an answer. Use **View current decision** or **View current finding** to compare with the brief.
+
+Relay saves the source references and excerpt boundaries in Activity without saving the search phrase or a second copy of the text. If a decision changed, the receipt uses its recorded revision. Edited findings lack version history, so the old passage may be unavailable. Older activity without a receipt still opens the brief.
 
 | Message state | Evidence |
 | --- | --- |

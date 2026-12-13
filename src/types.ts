@@ -332,6 +332,17 @@ export type Note = {
   sources?: { worker: string; issue: string; source: string }[]
 }
 export type Log = {
+  lookup?: {
+    project: string
+    entries: {
+      id: string
+      at: number
+      revision: number
+      kind: 'decision' | 'finding'
+      truncated: boolean
+      range?: { start: number; end: number }
+    }[]
+  }
   startedAttempt?: string
   usage?: { action: 'hold' | 'usageLimits' | 'usageRenew' | 'usageMissionIncrease'; root?: string }
   id: string
@@ -406,6 +417,7 @@ export type Snapshot = {
   projects: Project[]
 }
 export type Panel = {
+  lookupEvent?: Pick<Log, 'id' | 'at' | 'worker'> & { project: string }
   decisionPin?: DecisionRef & { project: string }
   compareMove?: { project: string; worker: string; owner: string; assignment: string; revision: number }
   importThread?: { id: string; cwd: string; accountId?: string }
@@ -469,6 +481,7 @@ export type Panel = {
 }
 export type Action = (type: string, data?: Record<string, unknown>) => Promise<any>
 export type DetailProps = {
+  activityHistory?: Log[]
   openNoteLink?: (projectId: string, kind: 'brief' | 'message', id: string) => void
   openProjectTask?: (projectId: string, taskId: string) => void
   retire?: () => void

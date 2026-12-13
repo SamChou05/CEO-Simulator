@@ -21,12 +21,11 @@ import './details/attempt-commands.css'
 
 function Content() {
   const { p, panel } = usePanel()
-  const w = byId(p, panel.id)
-  const m = p.messages.find((x) => x.id === panel.id)
-  const i = p.issues.find((x) => x.id === panel.id)
   switch (panel.kind) {
-    case 'thread':
+    case 'thread': {
+      const w = byId(p, panel.id)
       return w ? <Thread w={w} /> : <Missing />
+    }
     case 'codeReview':
       return <CodeReview />
     case 'incoming':
@@ -41,10 +40,14 @@ function Content() {
       return <WorkerForm />
     case 'discover':
       return <ThreadDiscovery key={p.cwd} />
-    case 'message':
+    case 'message': {
+      const m = p.messages.find((x) => x.id === panel.id)
       return m ? <MessageDetail m={m} /> : panel.id ? <Missing /> : <ComposeMessage />
-    case 'issue':
+    }
+    case 'issue': {
+      const i = p.issues.find((x) => x.id === panel.id)
       return i ? <IssueDetail i={i} /> : <Missing />
+    }
     case 'brief':
       return <Brief />
     default:
