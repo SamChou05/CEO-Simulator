@@ -191,3 +191,92 @@ test('Overview distinguishes same-title tasks by current queue position at 320px
   })
   assert.deepEqual(errors, [])
 })
+
+test('project cards identify the exact question and paused return with duplicate names', async (t) => {
+  const p = project('Garden')
+  const [asker, specialist] = p.workers
+  asker.name = specialist.name = 'Alex'
+  p.workers.push({ ...asker, id: 'other', queuePaused: false })
+  const [reply, question] = p.messages
+  const [task] = p.tasks
+  task.context = 'PRIVATE CONTEXT'
+  task.status = 'waiting'
+  asker.queuePaused = false
+  p.messages = [{ ...question, state: 'received', actedAt: undefined, result: undefined }]
+  const app = await overview(t, [p], 320)
+  if (!app) return
+  const { page, snapshot, calls, errors } = app
+  const publish = async () => page.evaluate((s) => window.publish(s), snapshot)
+  const card = page.getByRole('article', { name: p.name })
+  const primary = card.getByRole('button', { name: /Publish Garden guide/ })
+  const avatar = card.getByTitle('Open Alex · author thread in Garden')
+  await primary.waitFor()
+  assert.match(await primary.innerText(), /Waiting for reply[\s\S]*Alex · author → Alex · viewer/)
+  assert.equal(await avatar.count(), 1)
+  assert.ok(await card.evaluate((el) => el.scrollWidth <= el.clientWidth))
+  const dialog = page.getByRole('dialog')
+  await card.getByRole('button', { name: 'Open question' }).press('Enter')
+  await dialog.getByText(question.text, { exact: true }).waitFor()
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'hidden' })
+  const q = p.messages[0]
+  q.state = 'sent'
+  delete q.receivedAt
+  await publish()
+  await primary.getByText('Awaiting delivery').waitFor()
+  specialist.queuePaused = true
+  await publish()
+  await primary.getByText('Recipient queue paused').waitFor()
+  await card.getByRole('button', { name: 'Open recipient' }).waitFor()
+  specialist.queuePaused = false
+  for (const overrides of [
+    { activityStale: true },
+    { workers: [asker, { ...specialist, archived: true }] },
+    { workers: [...p.workers, { ...asker }] },
+    { messages: [q, { ...q }] },
+    { messages: [q, reply] },
+    { messages: [{ ...q, senderAttempt: 'gone' }] },
+  ]) {
+    snapshot.projects = [{ ...p, ...overrides }]
+    await publish()
+    await card.getByText('Exchange unverified').waitFor()
+    assert.equal(
+      await card.getByRole('button', { name: /Open question|Open recipient|thread in Garden/ }).count(),
+      0,
+    )
+    assert.doesNotMatch(await card.innerText(), /Alex|Release Garden|PRIVATE/)
+  }
+  task.status = 'queued'
+  asker.queuePaused = true
+  p.messages = [reply, question]
+  p.workers.reverse()
+  snapshot.projects = [p]
+  await publish()
+  await card.getByRole('button', { name: 'Open reply' }).waitFor()
+  assert.match(await primary.innerText(), /Agent queue paused[\s\S]*Alex · viewer → Alex · author/)
+  assert.doesNotMatch(await primary.innerText(), /Ship Garden|PRIVATE/)
+  // Archiving the author after answering leaves the return in the asker's queue.
+  specialist.archived = true
+  delete reply.resumeVersion
+  const archived = presentProject(p)
+  assert.ok(archived.messages.find((m) => m.id === reply.id).resumeVersion)
+  snapshot.projects = [archived]
+  await publish()
+  await card.getByText('2 agents', { exact: true }).waitFor()
+  assert.match(await primary.innerText(), /Agent queue paused[\s\S]*Alex · viewer → Alex · author/)
+  assert.equal(await avatar.count(), 1)
+  await card.getByRole('button', { name: 'Open reply' }).press('Enter')
+  await dialog.getByText(reply.text, { exact: true }).waitFor()
+  assert.ok(await dialog.getByRole('button', { name: 'Resume agent queue' }).isEnabled())
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'hidden' })
+  specialist.archived = false
+  reply.createdByUser = true
+  snapshot.projects = [presentProject(p)]
+  await publish()
+  await primary.getByText(/You replied on behalf of Alex · viewer/).waitFor()
+  await avatar.press('Enter')
+  await dialog.getByRole('textbox', { name: 'Message Alex · author' }).waitFor()
+  assert.deepEqual(calls, [])
+  assert.deepEqual(errors, [])
+})

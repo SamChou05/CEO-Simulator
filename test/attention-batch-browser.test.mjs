@@ -63,6 +63,7 @@ async function bundle() {
         import Attention from './src/attention/Attention'
         const root = createRoot(document.querySelector('.modal'))
         window.calls = []
+        window.jumps = []
         const actFor = id => (type, payload) => new Promise((resolve,reject) => {
           window.calls.push([id,type,payload])
           window.respond = resolve
@@ -70,7 +71,7 @@ async function bundle() {
         })
         window.render = ({projects, enabled, active}) => flushSync(() => root.render(
           <Attention p={projects[active]} snapshot={{online:true,projects}} panel={{kind:'attention'}}
-            act={actFor(projects[active].id)} actFor={enabled ? actFor : undefined} jump={() => {}} close={()=>root.render(null)} />
+            act={actFor(projects[active].id)} actFor={enabled ? actFor : undefined} jump={(p,panel) => window.jumps.push([p.id,panel])} close={()=>root.render(null)} />
         ))
       `,
     },
@@ -257,6 +258,107 @@ test('sharing an answer across plain questions', { timeout: 35_000 }, async (t) 
       await page.getByRole('status').filter({ hasText: '2 of 2 questions answered' }).waitFor()
       await button('Done').click()
       assert.equal((await calls()).length, 1)
+    },
+  )
+
+  await scenario(
+    'identical peer questions show both agents and retain exact routes through roster changes',
+    3,
+    async ({ page, target, render, calls, button }) => {
+      const [asker, east, west] = target.workers
+      const [task] = target.tasks
+      const longName = 'SpecialistWithTheSameLongDisplayName'
+      for (const w of target.workers) w.name = longName
+      task.status = 'waiting'
+      target.tasks = [task]
+      target.messages = [east, west].map((w, index) => ({
+        id: 'q' + index,
+        task: task.id,
+        from: asker.id,
+        to: w.id,
+        kind: 'question',
+        state: 'received',
+        at: task.at + 1,
+        receivedAt: task.at + 2,
+        text: title,
+        remaining: 'PRIVATE',
+      }))
+      target.issues = target.messages.map((m, index) => ({
+        id: 'peer' + index,
+        task: task.id,
+        worker: asker.id,
+        kind: 'question',
+        peerQuestion: true,
+        message: m.id,
+        title,
+        reason: 'PRIVATE historical reason',
+        at: task.at + 3,
+        answerVersion: String(index).repeat(64),
+      }))
+      await render()
+      const label = (index) => longName + ' · rker-0 asked ' + longName + ' · rker-' + index
+      const card = (pair) => page.locator('.ac-preview').filter({ hasText: pair })
+      const actions = () => page.evaluate(() => window.jumps.splice(0))
+      assert.equal(await card(label(1)).count(), 1)
+      assert.equal(await card(label(2)).count(), 1)
+      await card(label(2)).press('Enter')
+      const detail = page.locator('.ac-request')
+      assert.ok((await detail.textContent()).includes(label(2)))
+      assert.equal(await detail.getByText('Read full question').count(), 0)
+      for (const m of target.messages) m.text = 'Which endpoint for ' + 'x'.repeat(112) + ' on ' + m.id + '?'
+      for (const i of target.issues) i.title = target.messages[0].text.slice(0, 99) + '…'
+      await render()
+      await detail.getByText('Read full question').press('Enter')
+      assert.match(await detail.innerText(), /on q1\?/)
+      assert.doesNotMatch(await detail.innerText(), /on q0\?/)
+      const send = button('Answer question · ' + label(2))
+      await send.focus()
+      target.workers.reverse()
+      target.messages.reverse()
+      target.issues.reverse()
+      await render()
+      assert.ok(await send.evaluate((el) => el === document.activeElement))
+      await page.keyboard.press('Enter')
+      await button('View message · ' + label(2)).press('Enter')
+      assert.deepEqual(await actions(), [
+        ['garden', { kind: 'issue', id: 'peer1' }],
+        ['garden', { kind: 'message', id: 'q1' }],
+      ])
+      assert.doesNotMatch(await page.locator('.ac-detail').textContent(), /PRIVATE/)
+      assert.equal(await button('Answer together').count(), 0)
+      await send.focus()
+      await page.keyboard.down('Space')
+      west.name = 'West'
+      target.issues[0].answerVersion = 'd'.repeat(64)
+      await render()
+      await page.keyboard.up('Space')
+      assert.deepEqual(await actions(), [])
+      await page.setViewportSize({ width: 320, height: 568 })
+      const compact = async () =>
+        assert.ok(
+          await page
+            .locator('.ac-list,.ac-detail,.ac-preview,.ac-person')
+            .evaluateAll((nodes) => nodes.every((el) => el.scrollWidth <= el.clientWidth + 1)),
+        )
+      await button('All requests').press('Enter')
+      await compact()
+      await card(label(1)).press('Enter')
+      await compact()
+      await button('Answer question · ' + label(1)).press('Space')
+      await button('View message · ' + label(1)).press('Enter')
+      assert.deepEqual(await actions(), [
+        ['garden', { kind: 'issue', id: 'peer0' }],
+        ['garden', { kind: 'message', id: 'q0' }],
+      ])
+      target.activityStale = true
+      await render()
+      assert.ok((await detail.textContent()).includes('Last reported · ' + label(1)))
+      delete target.activityStale
+      east.archived = true
+      await render()
+      await page.locator('.ac-detail').getByText('Question details unavailable').waitFor()
+      assert.equal(await page.locator('.ac-actions').count(), 0)
+      assert.deepEqual(await calls(), [])
     },
   )
 

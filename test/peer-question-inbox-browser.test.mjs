@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { chromium } from 'playwright'
+import { recordAnswer } from '../server/decisions.mjs'
+import { brief } from '../server/project-brief.mjs'
+import { short } from '../server/turn-context.mjs'
 import { makeProject } from '../server/store.mjs'
 import { detailsPage } from './helpers/details-page.mjs'
 import { workspaceBundle } from './helpers/workspace-bundle.mjs'
@@ -169,6 +172,54 @@ test('Inbox follows a received peer question through renames, account changes an
   assert.equal(await button('Review message').count(), 0)
   assert.equal(await button('Send answer').count(), 0)
   assert.equal(await button('Send and resume').count(), 0)
+})
+
+test('Inbox previews the exact shared decision for two questions with the same shortened title', async (t) => {
+  const ui = await detailsPage(t)
+  if (!ui) return
+  const { page, errors } = ui
+  await page.setViewportSize({ width: 320, height: 650 })
+  const state = snapshot()
+  const [p] = state.projects
+  const [issue] = p.issues
+  const [similar, original] = p.messages
+  const prefix = 'Which endpoint handles ' + 'mobile '.repeat(16)
+  original.text = prefix + 'accounts?'
+  similar.text = prefix + 'OTHER CASE?'
+  issue.title = short(original.text)
+  issue.answerVersion = 'a'.repeat(64)
+  p.tasks[0].assignmentVersion = 'b'.repeat(64)
+  const show = () => page.evaluate((data) => window.show(data), [p, { kind: 'issue', id: issue.id }, state])
+  await show()
+  await page.getByText(/The brief uses a shorter question/).waitFor()
+  assert.equal(await page.getByText(/same title/).count(), 0)
+  const input = page.getByRole('textbox', { name: /Your decision/ })
+  await input.fill('  For mobile accounts, use /me.\nKeep /user for the web.   ')
+  p.issues.push({ ...issue, id: 'other-case', message: similar.id, title: short(similar.text) })
+  await show()
+  await page.getByText(/same title/).waitFor()
+  const toggle = page.getByText('Preview shared decision', { exact: true })
+  await toggle.press('Enter')
+  const box = page.locator('details').filter({ has: toggle })
+  const preview = box.locator('.rd-copy')
+  const expected = issue.title + ' For mobile accounts, use /me.\nKeep /user for the web.'
+  assert.equal(await preview.textContent(), expected)
+  assert.doesNotMatch(await box.innerText(), /PRIVATE FINAL|OTHER CASE|API Writer|Original instructions/)
+  assert.ok(await box.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+  assert.deepEqual(await page.evaluate(() => window.events), [])
+  await page.getByRole('button', { name: 'Send answer' }).press('Enter')
+  const [event] = await page.evaluate(() => window.events.filter((e) => e.type))
+  assert.deepEqual(event, {
+    type: 'resolve',
+    data: {
+      id: issue.id,
+      answer: expected.slice(issue.title.length + 1),
+      expectedAnswerVersion: issue.answerVersion,
+    },
+  })
+  recordAnswer(p, p.workers[0], issue, event.data.answer)
+  assert.deepEqual(brief(p).decisions, [expected])
+  assert.deepEqual(errors, [])
 })
 
 test('a drafted escalated answer is bound to the reviewed issue and requesting assignment', async (t) => {

@@ -1,3 +1,4 @@
+import { short } from './question-title.mjs'
 import { messageAuthor, nameOf, checkout, locationOf, sameCheckout } from './worker-location.mjs'
 import { deferredPayload } from './deferred-context.mjs'
 import { unconfirmedRows } from './move-outcomes.mjs'
@@ -23,8 +24,7 @@ import { isChildReview, terminal } from './scheduling.mjs'
 import { receivesDelegation } from './worker-profiles.mjs'
 import { workerGoalContext } from './worker-goals.mjs'
 
-export const short = (s) => (s.length > 100 ? s.slice(0, 99) + '…' : s)
-export { nameOf, checkout, locationOf, sameCheckout }
+export { short, nameOf, checkout, locationOf, sameCheckout }
 
 export const team = (p, includeIds = false, scope) =>
   p.workers

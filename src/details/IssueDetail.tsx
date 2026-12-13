@@ -42,6 +42,7 @@ import { dismissalNotice, recordedOutcome } from '../work/decisionRecord'
 import { DecisionImpact } from './DecisionImpact'
 import { EffortIssue } from './EffortIssue'
 import { Proposal } from './Proposal'
+import { SharedDecisionPreview } from './SharedDecisionPreview'
 import { PeerAnswerReceipt } from './PeerAnswerReceipt'
 import { ReviewReceipt } from './ReviewReceipt'
 import { PendingRevision } from './PendingRevision'
@@ -532,6 +533,9 @@ function IssueBody({ i, scope, accepted, peer, keepLocal }: IssueProps) {
                   </span>
                 )}
               </label>
+            )}
+            {peer && !check.control && !draft.pending && (
+              <SharedDecisionPreview peer={peer} answer={draft.text} />
             )}
             {check.control || (
               <button
