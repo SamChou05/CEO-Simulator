@@ -1,4 +1,4 @@
-import { matchesPeerIssue, openPeerIssue, receivedQuestion } from '../server/peer-exchange.mjs'
+import { openPeerIssue, visibleEscalation } from '../server/peer-exchange.mjs'
 import { attemptReceipts } from './deferredAttachments'
 import { uniqueById } from './records'
 import type { Issue, Message, Project } from './types'
@@ -27,20 +27,9 @@ export function inboxQuestions(p: Project): ReadonlySet<Message> {
   let runs: ReturnType<typeof attemptReceipts> | undefined
   for (const m of uniqueById(p.messages)) {
     const issue = escalations.get(m.id)
-    if (!issue || !receivedQuestion(m) || m.replyTo || m.resume || !m.from || !workers.has(m.from)) continue
-    const recipient = workers.get(m.to)
-    const run = recipient?.run
+    if (!issue || !m.from || !workers.has(m.from)) continue
     const task = m.task ? tasks.get(m.task) : undefined
-    if (
-      !recipient ||
-      run?.delivery === m.id ||
-      (m.attempt && run?.key === m.attempt) ||
-      !matchesPeerIssue(issue, m, task) ||
-      !Number.isFinite(issue.at) ||
-      !(issue.at >= (m.receivedAt ?? m.at) && (m.receivedAt ?? m.at) >= m.at) ||
-      (task && (!(task.at <= m.at) || !task.title?.trim()))
-    )
-      continue
+    if (!visibleEscalation(issue, m, task, workers.get(m.to))) continue
     if (task && 'senderAttempt' in m && m.senderAttempt !== undefined) {
       runs ??= attemptReceipts(p)
       const owner = typeof m.senderAttempt === 'string' && runs.confirmed(m.senderAttempt)
