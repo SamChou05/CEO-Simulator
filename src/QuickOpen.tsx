@@ -482,8 +482,15 @@ export function QuickOpen(props: Props) {
           setSelection({ key, fixedTarget })
         } else if (e.key === 'Enter') {
           e.preventDefault()
-          const row = value === query ? results[selected] : search(props, query, section)[0]
-          row?.action()
+          if (e.repeat) return
+          if (value === query) results[selected]?.action()
+          else {
+            // Typing resets selection. A later arrow or pointer choice must
+            // still match the new filter, even before deferred results commit.
+            const current = search(props, query, section).slice(0, resultLimit)
+            const row = selection ? current.find((r) => r.key === selection.key) : current[0]
+            row?.action()
+          }
         }
       }}
     >

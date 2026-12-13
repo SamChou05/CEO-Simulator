@@ -118,7 +118,10 @@ function script(grouped, waitForB, queries) {
       switch (++auditor) {
         case 1: {
           assert.ok(user.endsWith(countQuestion))
-          assert.match(context(input), /forwards your final answer directly.*approval request.*replyTo/)
+          assert.match(
+            context(input),
+            /forwards your final answer directly unless you attempt an explicit reply.*approval request.*replyTo/,
+          )
           const replyTo = user.match(/\(ID ([^)]+)\)/)[1]
           const count = context(input).match(/Verified nightly record count: (\d+)/)[1]
           await waitForB()
