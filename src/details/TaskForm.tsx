@@ -153,6 +153,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
   const { worker, setWorker, content, setContent } = form
   const revision = t && !p.demo ? form.revision : undefined
   const revisionHint = useId()
+  const missionHint = useId()
   const feedback = revision?.goalOnly ? null : revision?.text.trim()
   const blankFeedback = feedback === ''
   const delegating = !t && !!panel.source
@@ -268,6 +269,10 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
     !form.ownerChanged &&
     form.reviewedOwner.version !== assigned.missionVersion
   const uncertainProject = standalone && !currentDraftProject(p, panel, snapshot)
+  const mission =
+    standalone && !uncertainProject && !panel.decisionPin && !form.planOnly && !form.delegate
+      ? scope.activeMission
+      : undefined
   // An edit can retain a previously accepted pin while the task waits.
   // Only a newly selected requirement must still be current to save.
   const staleDecision =
@@ -549,6 +554,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                   <Avatar skin={assigned?.skin} size={30} />
                   <select
                     disabled={!!t?.handoff || t?.evidence?.kind === 'handoff' || repair}
+                    aria-describedby={mission ? missionHint : undefined}
                     value={changedRecipient ? '' : assigned?.id || ''}
                     required
                     onChange={(e) => chooseWorker(e.target.value)}
@@ -588,6 +594,14 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                   </span>
                 )}
               </label>
+              {mission && (
+                <p className="rd-muted" id={missionHint} role="status">
+                  This task is separate from the filtered mission “<bdi>{mission.name}</bdi>”.
+                  {assigned && !changedRecipient && !mission.participants.has(assigned.id) && (
+                    <strong> The selected agent is outside this filter.</strong>
+                  )}
+                </p>
+              )}
               {textOnly && (
                 <div className="rd-stack rd-tight rd-muted" role={textHold ? 'alert' : 'status'}>
                   <span>Claude Code accepts independent text tasks only. No checkout or tools.</span>

@@ -39,8 +39,11 @@ import {
   TriangleAlert,
 } from 'lucide-react'
 import { MissionFilter } from './missions/MissionFilter'
+import { missionChoices } from './missions/missionChoices'
+import type { MissionProject } from './missions/plan'
+import { mapVisitKey } from './office/mapVisit'
 import { mapMessage, type MapRequest } from './office/mapMessage'
-import { missionScope } from './missions/scope'
+import { useMissionMemory } from './missions/useMissionMemory'
 import { Office } from './Office'
 import { turnAccounts } from './TurnSettings'
 import { FirstAssignment } from './FirstAssignment'
@@ -127,7 +130,6 @@ function App() {
   const [requested, setRequested] = useState<ViewFilters & { page: Page }>()
   const [mapRequest, setMapRequest] = useState<MapRequest>()
   const [desk, setDesk] = useState<{ project: string; worker: string }>()
-  const [missionIds, setMissionIds] = useState<Record<string, string>>({})
   const [searching, setSearching] = useState(false)
   const [focusMode, setFocusMode] = useState(false)
   const [width, setWidth] = useState(window.innerWidth)
@@ -159,6 +161,7 @@ function App() {
         Number(!!prefs.projectViews[b.id]?.pin) - Number(!!prefs.projectViews[a.id]?.pin) ||
         Number(!!a.demo) - Number(!!b.demo),
     )
+  const missions = useMissionMemory(projects)
   useReplyTracking(projects)
   const tags = projectTags(projects)
   const real = projects.filter((x) => !x.demo)
@@ -215,6 +218,11 @@ function App() {
     setToast(text)
     timer.current = window.setTimeout(() => setToast(''), 4800)
   }
+  function acceptSnapshot(next: Snapshot) {
+    pruneInboxAnswerDrafts(next.projects)
+    missions.prune(next.projects)
+    setSnapshot(next)
+  }
   useEffect(() => {
     const es = new EventSource('/api/events')
     es.onmessage = (e) => {
@@ -228,8 +236,7 @@ function App() {
       }
       if (!order.accept(e.lastEventId)) return
       setDisconnected(false)
-      pruneInboxAnswerDrafts(next.projects)
-      setSnapshot(next)
+      acceptSnapshot(next)
     }
     es.onerror = () => setDisconnected(true)
     const clock = setInterval(() => update((x) => x + 1), 20000)
@@ -294,8 +301,7 @@ function App() {
       if (!Array.isArray(next?.projects)) throw new Error('Invalid snapshot')
       if (accept && (order.serial !== before || !accept(next))) return false
       if (order.accept(response.headers.get('X-Relay-Snapshot'), before)) {
-        pruneInboxAnswerDrafts(next.projects)
-        setSnapshot(next)
+        acceptSnapshot(next)
       } else if (accept) return false
       return true
     } catch {
@@ -335,7 +341,7 @@ function App() {
       }
     }
   const act = actionFor(p.id)
-  const scope = local ? missionScope(p, missionIds[p.id]) : undefined
+  const scope = local ? missions.scope(p) : undefined
   const go: Go = (panel, project = p) => {
     // A desk is a workspace destination. Never push it onto the panel stack.
     if (panel.kind === 'desk') {
@@ -567,19 +573,25 @@ function App() {
       unique(projects, contextual.id) === contextual
         ? mapMessage(contextual, panel.id)
         : undefined
-    const filter = message && missionScope(contextual, missionIds[contextual.id])
+    const filter = message && missions.scope(contextual)
     const clearMission = !!message && !!filter && !filter.messages.has(message.id)
+    const filteredRun =
+      scope && contextual === p && panel.kind === 'task' && !panel.id
+        ? missionChoices((p as MissionProject).missions).find((row) => row.mission === scope.mission)
+        : undefined
     const detail = {
       // A late success should retire its own form without closing a newer one.
       retire: () => setPanels((stack) => stack.filter((entry) => entry.frameId !== panel.frameId)),
       foreground,
+      activeMission:
+        filteredRun && scope ? { name: filteredRun.name, participants: scope.participants } : undefined,
       mapLink: message?.from
         ? {
             clearMission,
             open: () => {
               const { id, from, to, at, kind } = message
               if (!from) return
-              if (clearMission) setMissionIds((ids) => ({ ...ids, [contextual.id]: '' }))
+              if (clearMission) missions.choose(contextual, '')
               nav('map', contextual)
               setMapRequest({
                 project: contextual.id,
@@ -1049,7 +1061,7 @@ function App() {
           <MissionFilter
             p={p}
             scope={scope}
-            choose={(id) => setMissionIds((byProject) => ({ ...byProject, [p.id]: id }))}
+            choose={(id) => missions.choose(p, id)}
             open={(panel) => go(panel, p)}
             inspect={
               scope && (!p.demo || !real.length)
@@ -1099,7 +1111,7 @@ function App() {
                   if (!found) notify('This connection is no longer available on the Map.')
                 }}
                 accounts={turnAccounts(s)}
-                key={JSON.stringify([p.id, !!p.demo, scope?.mission.id])}
+                key={mapVisitKey(p, scope)}
                 p={p}
                 open={go}
                 scope={scope}
