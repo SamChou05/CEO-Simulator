@@ -97,6 +97,15 @@ In a December 12 run with the scripted loopback endpoint, each path passed every
 
 Both inventory paths performed eight file reads. On subtotals, direct Codex and solo Relay each used one request per goal. Both delegated paths used eight helper turns, four initial captain turns and four reviews. Reusing the roster and grouping calls reduced follow-up requests from twelve to four. Every child had its own task, receipt and usage charge. No path retried or woke extra workers. Use one agent for work this small. Compare quality and rework on substantial projects before drawing conclusions about useful delegation.
 
+The grouped trial also checks each request against the previous input on the same thread. It counts the repeated prefix as replay and treats new items and the two JSON array brackets as fresh bytes. The report separates captain dispatch, tool follow-ups, helpers and final review. These counts measure serialized input. They cannot tell us whether the provider cached it or how many tokens were billed.
+
+| Grouped subtotal goals | Verified results | Requests | Fresh input bytes | Replayed input bytes | Tool schema bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 4 | 4 | 20 | 103,408 | 452,388 | 204,080 |
+| 12 | 12 | 60 | 243,665 | 3,228,806 | 612,240 |
+
+Run `RELAY_TRIAL_GOALS=12 node --test test/efficiency-delegated.integration.mjs` for the longer session. This repeats the same four pairs of subtotals under new goal numbers on the original threads. Each review must use the active report group and link both current child attempts. Repeated instruction lines are a subset of input and can include necessary context. The trial keeps all of them.
+
 Relative to the same fixtures on `2c22c1a`, shortening repeated instructions and tool descriptions reduced inventory traffic from 79,817 to 75,291 bytes per result. [Solo context reuse](test/solo-ownership.integration.mjs) brought it to 63,787. Further [marker edits](test/active-marker.test.mjs) and tool changes brought it to 63,503. The [shorter tool descriptions](test/coordination-wording.test.mjs) reduced extra schema bytes per request from 4,976 to 4,494, down from the initial 6,148. Each inventory result took two requests, bringing the average to 62,539 bytes. The solo Relay path still used about 52% more input and schema bytes than direct Codex. An [offline routing test](test/lead-policy.test.mjs) with ten agents and ten 2,000-byte decisions measured 43,913 bytes for the full team response and 3,260 with `rosterOnly`. The smaller response retains assignments, limits and waits.
 
 On eligible solo turns the user message already supplies the goal and the active marker identifies the assignment. Removing the second copy from the ownership list lets Codex reuse unchanged instructions from history. Cumulative input in the inventory trial dropped from 430,808 to 337,048 bytes. The [installed CLI trial](test/solo-ownership.integration.mjs) checks the current assignment, restart, explicit compaction and restoration of the full list when a teammate joins. This optimization leaves the live ownership lookup unchanged.

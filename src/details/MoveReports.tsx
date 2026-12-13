@@ -1,13 +1,15 @@
 import { useState } from 'react'
+import { canOmitPendingResult } from '../../server/move-note.mjs'
 import { prerequisiteReports, reportId, sourceAttempt } from '../../server/prerequisite-reports.mjs'
 import { unique } from '../records'
 import type { Project, Task, Worker } from '../types'
 import { usePanel } from './context'
 import './move-contents.css'
 
-export type ReportSelection = { scope: string; omitted: string[] }
+export type ReportSelection = { scope: string; omitted: string[]; pending: string[] }
 export type ReportPicker = {
   omitted: string[]
+  fields: { omitResults?: string[]; omitPendingResults?: string[] }
   stale: boolean
   disabled: boolean
   change: (ids: string[]) => void
@@ -36,18 +38,32 @@ export function reportPicker(
     task.deps,
   ])
   const omitted = selection?.omitted ?? []
-  const rows = selection && sources(p, { task, deps: task.deps ?? [] })
-  const stale =
-    !!selection &&
-    (selection.scope !== scope ||
-      !rows ||
-      omitted.some((id) => !rows.some(({ dep }) => dep.id === id && dep.status === 'completed')))
+  // An unfinished source may finish during review. Use the completed field
+  // as soon as it does, but never widen a completed choice to a future result.
+  const completed: string[] = []
+  const pending: string[] = []
+  if (selection?.scope === scope) {
+    const rows = sources(p, { task, deps: task.deps ?? [] })
+    for (const { dep } of rows ?? []) {
+      if (!omitted.includes(dep.id)) continue
+      if (dep.status === 'completed') completed.push(dep.id)
+      else if (selection.pending.includes(dep.id) && canOmitPendingResult(task, dep)) pending.push(dep.id)
+    }
+  }
+  const stale = completed.length + pending.length !== omitted.length
   return {
     omitted,
+    fields: {
+      ...(completed.length && { omitResults: completed }),
+      ...(pending.length && { omitPendingResults: pending }),
+    },
     stale,
     disabled: disabled || !!p.activityStale || !!p.storageHold,
     change(ids) {
-      update(ids.length ? { scope, omitted: task.deps.filter((id) => ids.includes(id)) } : undefined)
+      if (!ids.length) return update()
+      const next = task.deps.filter((id) => ids.includes(id))
+      const unfinished = next.filter((id) => unique(p.tasks, id)?.status !== 'completed')
+      update({ scope, omitted: next, pending: unfinished })
     },
   }
 }
@@ -79,6 +95,13 @@ function Reports(props: Props) {
   const picker = props.picker
   if (picker?.stale) return <p className="rd-warn">Review result sharing before continuing.</p>
   const omitted = picker?.omitted ?? []
+  const future = new Set(
+    picker
+      ? rows
+          .filter(({ dep }) => dep.status !== 'completed' && canOmitPendingResult(props.task, dep))
+          .map(({ dep }) => dep.id)
+      : [],
+  )
   let reports
   try {
     // Returned rows are dense. Match by the original R position, not array index.
@@ -101,9 +124,16 @@ function Reports(props: Props) {
         Relay sends the latest included excerpts as references when work starts. They don’t verify code.
         Opening a source leaves this review.
       </p>
+      {future.size > 0 && (
+        <p className="rd-muted">
+          This task still waits for unfinished prerequisites. Their results may arrive after review. Clear
+          “Include future excerpt” to omit one from the first attempt only.
+        </p>
+      )}
       {rows.map(({ dep, owner }, index) => {
         const id = reportId(index)
         const skip = omitted.includes(dep.id)
+        const pending = future.has(dep.id)
         const report = skip ? undefined : reports.get(id)
         const attempt = sourceAttempt(dep)
         const final =
@@ -124,18 +154,18 @@ function Reports(props: Props) {
               {final && report?.truncated && ' · Showing end only'}
               {picker && props.task.codeDeps?.includes(dep.id) && ' · Code required'}
             </strong>
-            {picker && dep.status === 'completed' && (
+            {picker && (dep.status === 'completed' || pending) && (
               <label className="rd-check">
                 <input
                   type="checkbox"
                   checked={!skip}
                   disabled={picker.disabled}
-                  aria-label={'Include ' + id + ' excerpt · ' + dep.id}
+                  aria-label={(pending ? 'Include future ' : 'Include ') + id + ' excerpt · ' + dep.id}
                   onChange={() =>
                     picker.change(skip ? omitted.filter((key) => key !== dep.id) : [...omitted, dep.id])
                   }
                 />
-                Include excerpt
+                {pending ? 'Include future excerpt' : 'Include excerpt'}
               </label>
             )}
             <button type="button" className="rd-link" onClick={() => open({ kind: 'task', id: dep.id })}>

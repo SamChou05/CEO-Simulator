@@ -5,7 +5,7 @@ import test from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
 import { Coordinator } from '../server/coordinator.mjs'
 import { moveEvidenceOptions } from '../server/move-evidence.mjs'
-import { formatMoveNote, reviewedMoveNote } from '../server/move-note.mjs'
+import { canOmitPendingResult, formatMoveNote, reviewedMoveNote } from '../server/move-note.mjs'
 import { prerequisiteReports, wire } from '../server/prerequisite-reports.mjs'
 import { id, makeProject, Store } from '../server/store.mjs'
 import { groupText } from './helpers/context-groups.mjs'
@@ -174,6 +174,143 @@ test('only exact completed prerequisite IDs on a reviewed reassign may be omitte
   for (const bad of ['a b', 'a\0b', '\ud800', 'a'.repeat(513)])
     reject([{ ...dep, id: bad }], { ...task, deps: [bad] }, f.request([bad]))
   assert.deepEqual(f.task, before)
+  assert.equal(f.starts.length, 0)
+})
+
+test('future omissions use exact ordinary prerequisite IDs, never broaden completed-only choices', async (t) => {
+  const f = fixture(t)
+  const { task, p } = f
+  const dep = p.tasks[1]
+  const req = f.request()
+  const moveNote = { attempt: 'source', omitPendingResults: [dep.id] }
+  const action = { type: 'reassign', ...req, moveNote }
+  const review = (project = p, target = task) => reviewedMoveNote(project, target, action)
+  const before = structuredClone(task)
+  for (const status of ['queued', 'working', 'waiting', 'blocked', 'failed', 'interrupted', 'completed']) {
+    dep.status = status
+    assert.equal(canOmitPendingResult(task, dep), true)
+    assert.deepEqual(review().omitResults, [dep.id])
+    if (status !== 'completed')
+      assert.throws(
+        () =>
+          reviewedMoveNote(p, task, { ...action, moveNote: { attempt: 'source', omitResults: [dep.id] } }),
+        /prerequisite results/,
+      )
+  }
+  for (const change of [
+    { status: 'cancelled' },
+    { status: 'idle' },
+    { status: 'unknown' },
+    { planOnly: true },
+    { proposal: {} },
+    { parent: task.id },
+    { parent: 42 },
+    { worker: '' },
+    { title: null },
+  ]) {
+    const row = { ...dep, ...change }
+    assert.equal(canOmitPendingResult(task, row), false)
+    assert.throws(() => review({ ...p, tasks: [task, row] }), /prerequisite results/)
+  }
+  for (const change of [
+    { proposal: {} },
+    { handoff: {} },
+    { attempts: [{ ...task.attempts[0], planning: true }] },
+    ...['check', 'handoff', 'result'].map((kind) => ({ evidence: { kind } })),
+  ]) {
+    const target = { ...task, ...change }
+    assert.equal(canOmitPendingResult(target, dep), false)
+    assert.throws(() => review({ ...p, tasks: [target, dep] }, target), /prerequisite results/)
+  }
+  for (const project of [
+    { ...p, tasks: [task] },
+    { ...p, tasks: [...p.tasks, dep] },
+    { ...p, tasks: [...p.tasks, task] },
+    { ...p, workers: p.workers.slice(0, 2) },
+    { ...p, workers: [...p.workers, p.workers[2]] },
+  ])
+    assert.throws(() => review(project), /prerequisite results/)
+  for (const omitPendingResults of [
+    undefined,
+    null,
+    'zeta',
+    [],
+    [''],
+    [null],
+    [{ id: 'zeta' }],
+    ['other'],
+    ['R1'],
+    ['review'],
+    ['zeta', 'zeta'],
+  ])
+    await assert.rejects(
+      f.act('reassign', { ...req, moveNote: { ...moveNote, omitPendingResults } }),
+      /prerequisite results/,
+    )
+  await assert.rejects(
+    f.act('reassign', { ...req, moveNote: { ...moveNote, omitResults: ['zeta'] } }),
+    /prerequisite results/,
+  )
+  await assert.rejects(f.act('editTask', { ...req, title: 'Edited', moveNote }), /Unexpected/)
+  assert.deepEqual(task, before)
+  assert.equal(f.starts.length, 0)
+})
+
+test('pending and completed omissions merge once, preserving waits across restart and a completion race', async (t) => {
+  let f = fixture(t, 'interrupted')
+  f.p.tasks[1].status = 'failed'
+  f.p.tasks[3].status = 'working'
+  const req = f.request(['alpha'])
+  req.moveNote.omitPendingResults = ['beta', 'zeta']
+  // The developer chose beta before its final result arrived.
+  f.p.tasks[3].status = 'completed'
+  await f.act('reassign', req)
+  f = f.restart()
+  const saved = { attempt: 'source', worker: 'B', atMove: { revision: 1, decisions: [] }, omitResults: deps }
+  assert.deepEqual(f.task.moveNote, saved)
+  assert.equal(await f.act('reassign', req), f.task.id)
+  await assert.rejects(
+    f.act('reassign', { ...req, moveNote: { ...req.moveNote, omitPendingResults: ['zeta'] } }),
+    /different action/,
+  )
+  await f.run()
+  assert.equal(f.task.status, 'waiting')
+  assert.equal(f.starts.length, 0)
+  assert.deepEqual(f.task.deps, deps)
+  await f.act('pause', { paused: true })
+  Object.assign(f.p.tasks[1], { status: 'completed', result: 'PRIVATE_LATE_RESULT' })
+  f.persist()
+  await f.run()
+  assert.equal(f.starts.length, 1)
+  assert.equal(groupText(f.starts[0].additionalContext, 'relayResults'), '')
+  assert.doesNotMatch(
+    JSON.stringify(f.starts[0]),
+    /PRIVATE_LATE_RESULT|RESULT_beta|RESULT_alpha|omitPendingResults/,
+  )
+  assert.equal(f.task.moveNote, undefined)
+  assert.deepEqual(f.task.attempts.at(-1).moveNote, saved)
+  f = f.restart()
+  await f.act('resume', { id: f.task.id })
+  assert.equal(f.starts.length, 2)
+  assert.match(groupText(f.starts[1].additionalContext, 'relayResults'), /PRIVATE_LATE_RESULT/)
+})
+
+test('omitting a future excerpt alone cannot substitute for required code evidence', async (t) => {
+  const f = fixture(t, 'failed', { codeDeps: ['zeta'] })
+  const source = f.p.tasks[1]
+  source.status = 'interrupted'
+  await f.act('reassign', {
+    ...f.request(),
+    moveNote: { attempt: 'source', omitPendingResults: [source.id] },
+  })
+  // Complete the current project row after the queue write, without a verified turn.
+  f.p.tasks[1].status = 'completed'
+  f.persist()
+  await f.run()
+  assert.equal(f.task.status, 'waiting')
+  assert.deepEqual(f.task.codeDeps, ['zeta'])
+  assert.match(f.task.waitReason, /no completed turn evidence/)
+  assert.deepEqual(f.task.moveNote.omitResults, ['zeta'])
   assert.equal(f.starts.length, 0)
 })
 

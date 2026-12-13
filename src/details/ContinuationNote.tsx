@@ -246,6 +246,9 @@ export function useEditContinuation(task: Task | undefined, to: Worker | undefin
   }
 }
 
+// Pending omissions are request-only. Stored notes use omitResults.
+type ReassignNote = Note & ReportPicker['fields']
+
 type Props = {
   task: Task
   to?: Worker
@@ -254,7 +257,7 @@ type Props = {
   queueFilter?: QueueFilter
   results?: ReportPicker
   disabled: boolean
-  submit: (note?: Note, fields?: { reviewedOutcomes: string }) => void
+  submit: (note?: ReassignNote, fields?: { reviewedOutcomes: string }) => void
 }
 
 // The parent keys this action to the reviewed assignment, destination and
@@ -291,12 +294,12 @@ export function ReassignAction({
   const included =
     note && (note.completed || note.remaining || note.caution || note.evidence) ? note : undefined
   const omissions = results?.omitted.length ? results : undefined
-  const selection: Note | undefined =
+  const selection: ReassignNote | undefined =
     attempt && (omissions || queueFilter)
       ? {
           ...included,
           attempt,
-          ...(omissions && { omitResults: omissions.omitted }),
+          ...omissions?.fields,
           ...(queueFilter === 'skip' && { skipDeferred: true }),
           ...(Array.isArray(queueFilter) && { onlyDeferred: queueFilter }),
         }

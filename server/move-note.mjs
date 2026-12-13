@@ -45,23 +45,69 @@ export function withMoveNote(text, note) {
   return body ? text + '\n\n' + body : text
 }
 
-// Select by exact task ID, never a report number, title, or client-supplied
-// excerpt. Canonical order follows the reviewed assignment's prerequisites.
-function reviewedOmissions(p, task, ids) {
-  const stale = () => new Error('Review the completed prerequisite results again before reassigning.')
-  if (!Array.isArray(ids) || !ids.length || !Array.isArray(task.deps) || ids.length > task.deps.length)
-    throw stale()
-  const selected = new Set(ids)
-  if (selected.size !== ids.length || !ids.every(identifier)) throw stale()
+// Per-row eligibility for the picker. Membership and uniqueness are checked
+// together below. Completion between preview and save must not undo a choice.
+const omittable = new Set(['queued', 'working', 'waiting', 'blocked', 'failed', 'interrupted', 'completed'])
+
+export function canOmitPendingResult(task, dep) {
+  return !!(
+    identifier(task?.id) &&
+    !task.planOnly &&
+    !task.proposal &&
+    Array.isArray(task.attempts) &&
+    identifier(task.attempts.at(-1)?.id) &&
+    canLeaveQueued(task) &&
+    identifier(dep?.id) &&
+    dep.id !== task.id &&
+    identifier(dep.worker) &&
+    typeof dep.title === 'string' &&
+    dep.title.trim() &&
+    !dep.planOnly &&
+    !dep.proposal &&
+    (dep.parent == null || (identifier(dep.parent) && dep.parent !== task.id && dep.parent !== dep.id)) &&
+    omittable.has(dep.status)
+  )
+}
+
+// The two incoming lists have different eligibility rules but only one
+// persisted meaning. Match each requested ID once in both deps and tasks.
+function reviewedOmissions(p, task, note) {
+  const stale = () => new Error('Review the prerequisite results again before reassigning.')
+  if (!Array.isArray(task.deps) || !Array.isArray(p.tasks)) throw stale()
+  const selected = new Map()
+  for (const key of ['omitResults', 'omitPendingResults']) {
+    if (!Object.hasOwn(note, key)) continue
+    const ids = note[key]
+    if (!Array.isArray(ids) || !ids.length || ids.length > task.deps.length) throw stale()
+    for (const id of ids) {
+      if (!identifier(id) || id === task.id || selected.has(id)) throw stale()
+      selected.set(id, key)
+    }
+  }
   const ordered = task.deps.filter((id) => selected.has(id))
-  if (ordered.length !== ids.length || new Set(ordered).size !== ids.length) throw stale()
+  if (ordered.length !== selected.size || new Set(ordered).size !== selected.size) throw stale()
+
+  const owners = new Map()
   const found = new Set()
+  let assignments = 0
   for (const row of p.tasks) {
-    if (!selected.has(row.id)) continue
-    if (row.id === task.id || row.status !== 'completed' || found.has(row.id)) throw stale()
+    if (row?.id === task.id) assignments++
+    if (!selected.has(row?.id)) continue
+    if (found.has(row.id)) throw stale()
+    if (selected.get(row.id) === 'omitPendingResults') {
+      if (!canOmitPendingResult(task, row)) throw stale()
+      owners.set(row.worker, 0)
+    } else if (row.status !== 'completed') throw stale()
     found.add(row.id)
   }
   if (found.size !== selected.size) throw stale()
+  if (owners.size) {
+    if (assignments !== 1) throw stale()
+    for (const { id } of p.workers) {
+      if (owners.has(id)) owners.set(id, owners.get(id) + 1)
+    }
+    for (const count of owners.values()) if (count !== 1) throw stale()
+  }
   return ordered
 }
 
@@ -134,7 +180,9 @@ export function reviewedMoveNote(p, task, action) {
   const allowed = new Set([
     'attempt',
     'evidence',
-    ...(action.type === 'reassign' ? ['omitResults', 'skipDeferred', 'onlyDeferred', 'holdForBrief'] : []),
+    ...(action.type === 'reassign'
+      ? ['omitResults', 'omitPendingResults', 'skipDeferred', 'onlyDeferred', 'holdForBrief']
+      : []),
     ...(action.type === 'editTask' ? [] : parts.map(([key]) => key)),
   ])
   if (Object.keys(note).some((key) => !allowed.has(key)))
@@ -148,7 +196,8 @@ export function reviewedMoveNote(p, task, action) {
     if (value.trim()) fields[key] = value.trim()
   }
   if (Object.hasOwn(note, 'evidence')) fields.evidence = reviewedMoveEvidence(task, note.evidence)
-  if (Object.hasOwn(note, 'omitResults')) fields.omitResults = reviewedOmissions(p, task, note.omitResults)
+  if (Object.hasOwn(note, 'omitResults') || Object.hasOwn(note, 'omitPendingResults'))
+    fields.omitResults = reviewedOmissions(p, task, note)
   const skip = Object.hasOwn(note, 'skipDeferred')
   const select = Object.hasOwn(note, 'onlyDeferred')
   if (skip && select) throw new Error('Choose only one delivery option for queued messages.')
