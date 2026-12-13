@@ -1,4 +1,5 @@
 import { ChevronRight, FolderOutput } from 'lucide-react'
+import { isMoveBrief } from '../attention/workGate.mjs'
 import type { Project, Task } from '../types'
 import { usePanel } from './context'
 import { eligibleResult } from './resultHandoff'
@@ -38,6 +39,13 @@ function TaskLink({ project, task, inbound = false }: Target & { inbound?: boole
   const confirmed = last?.turn && last.status === 'working' && last.worker === agent.id && !last.endedAt
   const starting = task.status === 'working' && !confirmed
   const status = inbound ? undefined : starting ? 'starting' : task.status
+  const guidance =
+    (status === 'queued' || status === 'waiting') &&
+    !project.activityStale &&
+    project.issues.some(
+      (issue) => !issue.closed && issue.task === task.id && issue.worker === agent.id && isMoveBrief(issue),
+    ) &&
+    'Shared guidance changed'
   const action = inbound ? 'Open original task' : 'Open destination task'
   const content = (
     <>
@@ -45,6 +53,7 @@ function TaskLink({ project, task, inbound = false }: Target & { inbound?: boole
         <span className="rd-name">
           <bdi>{identity}</bdi>
         </span>
+        {guidance && <span className="rd-result-guidance rd-warn">{guidance}</span>}
         <span className="rd-result-title" title={task.title}>
           {task.title}
         </span>
@@ -66,7 +75,7 @@ function TaskLink({ project, task, inbound = false }: Target & { inbound?: boole
     <button
       type="button"
       className="rd-row"
-      aria-label={[action, identity, task.title, status, path].filter(Boolean).join(' · ')}
+      aria-label={[action, identity, task.title, status, path, guidance].filter(Boolean).join(' · ')}
       onClick={() => openProjectTask(project.id, task.id)}
     >
       {content}

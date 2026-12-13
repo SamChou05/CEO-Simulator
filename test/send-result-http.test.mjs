@@ -446,7 +446,14 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line=
     assert.deepEqual(await (await post(payload)).json(), { result: receipt })
     assert.equal((await post({ type: 'pause', paused: false, expectedRevision: 0 })).status(), 200)
     await page.reload()
-    await openTask(page, goal)
+    // Follow the actual alert back from the source while project names and
+    // agent IDs collide. The source link should never quote destination guidance.
+    await openTask(page, title)
+    const held = button(page, /^Open destination task.*Shared guidance changed/)
+    await held.waitFor()
+    assert.doesNotMatch(await held.innerText(), /Rule 2|Use UTC/)
+    await held.click()
+    await heading(page, goal)
     const inspect = () => dialog(page).getByText('Review shared guidance', { exact: true }).click()
     await inspect()
     await dialog(page).getByText('Rule 2', { exact: true }).waitFor()
@@ -498,6 +505,11 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line=
     assert.deepEqual(attempt.brief, request.brief)
     assert.deepEqual(attempt.resultFilter, task.resultFilter)
     assert.deepEqual(attempt.deferred, ['later'])
+    await button(page, /^Open original task/).click()
+    await heading(page, title)
+    const running = button(page, /^Open destination task.*working/)
+    await running.waitFor()
+    assert.doesNotMatch(await running.innerText(), /Shared guidance changed/)
     assert.equal(readFileSync(log, 'utf8'), '1')
   },
 )
