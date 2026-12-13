@@ -31,6 +31,7 @@ function unchangedCheckout(p, t, prior, attempt) {
 // linked only by the original Relay attempt ID, with no task reference.
 function mixedHistory(p, t, prior, attempt) {
   return (
+    prior.recoveryConflict ||
     prior.dismissedQuestion ||
     prior.deliveries?.length ||
     prior.deferred?.length ||

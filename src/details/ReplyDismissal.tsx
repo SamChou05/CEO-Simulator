@@ -1,10 +1,27 @@
 import { useState } from 'react'
 import { messagePairs } from '../../server/message-pairs.mjs'
+import { moveSourceAttempt } from '../../server/move-source.mjs'
 import { unique } from '../records'
 import type { Task } from '../types'
 import { usePanel } from './context'
 import { agentName } from './moveEndpoint'
 import type { Destination } from './MoveReview'
+
+function ReplyPreview({ name, text }: { name: string; text: string }) {
+  const [preview, setPreview] = useState<string>()
+  if (preview !== undefined && preview !== text) setPreview(undefined)
+  return (
+    <details
+      className="rd-continuation-preview"
+      onToggle={(e) => setPreview(e.currentTarget.open ? text : undefined)}
+    >
+      <summary>
+        Preview reply from <bdi>{name}</bdi>
+      </summary>
+      {preview === text && <textarea aria-label={'Reply from ' + name} readOnly rows={4} value={text} />}
+    </details>
+  )
+}
 
 export function useReplyDismissal(task?: Task, to?: Destination) {
   const { p, snapshot, open, busy } = usePanel()
@@ -64,15 +81,28 @@ export function useReplyDismissal(task?: Task, to?: Destination) {
           {replies.length === 1 ? '1 pending reply' : replies.length + ' pending replies'}
         </strong>
         <p>
-          Moving this task dismisses pending replies. They stay in Correspondence. Relay won’t forward them to
-          the new agent.
+          Moving this task dismisses pending replies. Moving back won’t restore delivery. Replies stay in
+          Correspondence and won’t be forwarded to the new agent.
         </p>
         <details>
           <summary>Review pending replies</summary>
+          {moveSourceAttempt(p, task) && (
+            <p className="rd-muted">
+              To share details for one attempt only, use Reassign. After checking dismissal, paste selected
+              details into Remaining work in the continuation note.
+            </p>
+          )}
           {replies.map((m, i) => {
             const links = pair(m)
             const sender = unique(p.workers, m.from)
-            if (!sender || links?.reply !== m || links.request !== task || m.to !== task.worker)
+            if (
+              !sender ||
+              typeof m.text !== 'string' ||
+              !m.text.trim() ||
+              links?.reply !== m ||
+              links.request !== task ||
+              m.to !== task.worker
+            )
               return (
                 <p key={i} className="rd-muted">
                   Reply link unavailable
@@ -80,7 +110,9 @@ export function useReplyDismissal(task?: Task, to?: Destination) {
               )
             const name = m.createdByUser || links.question?.actedByUser ? 'you' : agentName(p, sender)
             return (
-              <p key={i}>
+              // The dismissal version in scope binds the question, reply and both worker identities.
+              <div key={JSON.stringify([scope, m.id])}>
+                <ReplyPreview name={name} text={m.text} />
                 <button
                   type="button"
                   className="rd-link"
@@ -88,7 +120,7 @@ export function useReplyDismissal(task?: Task, to?: Destination) {
                 >
                   Open reply from {name}
                 </button>
-              </p>
+              </div>
             )
           })}
         </details>

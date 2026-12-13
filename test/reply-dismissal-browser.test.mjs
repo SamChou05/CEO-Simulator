@@ -96,9 +96,16 @@ for (const editing of [false, true]) {
         assert.deepEqual(await events(), [])
       }
       await blocked()
+      await page.getByText(/Moving back won’t restore delivery/).waitFor()
+      await page.getByText('Review pending replies', { exact: true }).press('Enter')
+      assert.equal(await page.getByText(/one attempt only/).count(), 0)
+      await page.getByText(/^Preview reply from/).press('Enter')
+      await page.getByRole('textbox', { name: /^Reply from/ }).waitFor()
+      await blocked()
       await confirm.press('Space')
       assert.ok(await save.isEnabled())
       await picker.selectOption('editor')
+      assert.equal(await page.getByRole('textbox', { name: /^Reply from/ }).count(), 0)
       await blocked()
 
       // A held Space started on one answer must not dismiss a newly returned one.
@@ -161,6 +168,13 @@ test('review links distinguish senders, reject ambiguity and never dismiss on ca
   await show()
   if (!(await details.evaluate((el) => el.open))) await summary.press('Enter')
   assert.equal(await details.getByRole('button', { name: /^Open reply.*editor/ }).count(), 0)
+  assert.equal(
+    await details
+      .locator('summary')
+      .filter({ hasText: /Preview reply.*editor/ })
+      .count(),
+    0,
+  )
   p.messages.pop()
   task.pendingReplyVersion = 'b'.repeat(64)
   await show()
@@ -239,4 +253,47 @@ test('moving live work requires fresh dismissal consent for the replacement turn
       },
     },
   ])
+})
+
+test('only the reviewed answer opens as selectable plain text, and replacement closes it', async (t) => {
+  const ui = await setup(t, false, 'first')
+  if (!ui) return
+  const { page, p, task, show, button, picker, confirm, events } = ui
+  await button('Keep assignee').press('Enter')
+  delete p.workers[0].run
+  task.status = 'interrupted'
+  Object.assign(task.attempts[0], { status: task.status, endedAt: 5 })
+  const [reply, question] = p.messages
+  reply.createdByUser = true
+  reply.text = question.result = 'Use **version 17**.\n  Keep spacing ✓ ' + 'x'.repeat(170)
+  await show()
+  await button('Reassign').press('Enter')
+  await picker.selectOption('editor')
+  await page.getByText('Review pending replies', { exact: true }).press('Enter')
+  await page.getByText(/one attempt only.*Remaining work/).waitFor()
+  const preview = page.getByText('Preview reply from you', { exact: true })
+  const answer = page.getByRole('textbox', { name: 'Reply from you', exact: true })
+  assert.equal(await answer.count(), 0)
+  await preview.press('Enter')
+  assert.equal(await answer.inputValue(), reply.text)
+  assert.ok(await answer.evaluate((el) => el.readOnly && el.getBoundingClientRect().right <= innerWidth))
+  await answer.selectText()
+  assert.equal(await answer.evaluate((el) => el.value.slice(el.selectionStart, el.selectionEnd)), reply.text)
+  assert.ok(await button('Open reply from you').isVisible())
+  assert.equal(await confirm.isChecked(), false)
+  assert.equal(
+    await page.getByRole('textbox', { name: 'Remaining work', includeHidden: true }).inputValue(),
+    '',
+  )
+  reply.text = question.result = 'Replacement answer'
+  task.pendingReplyVersion = 'b'.repeat(64)
+  await show()
+  assert.equal(await answer.count(), 0)
+  await preview.press('Enter')
+  assert.equal(await answer.inputValue(), reply.text)
+  p.activityStale = true
+  await show()
+  assert.equal(await answer.count(), 0)
+  assert.equal(await preview.count(), 0)
+  assert.deepEqual(await events(), [])
 })

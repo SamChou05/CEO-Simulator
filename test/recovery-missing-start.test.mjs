@@ -11,7 +11,7 @@ import { id, makeProject, Store } from '../server/store.mjs'
 
 // Keep the dispatch reservation exactly as written before turn/start.
 // The scripted provider records a turn, but never returns its ID to Relay.
-async function lost(t, { restart = true, pooled = false, move, source = 'failed' } = {}) {
+async function lost(t, { restart = true, pooled = false, move, source = 'failed', failedCommand } = {}) {
   const db = new Store(':memory:')
   t.after(() => db.close())
   const project = makeProject('Fixture', '/private/checkout', 'main')
@@ -83,6 +83,15 @@ async function lost(t, { restart = true, pooled = false, move, source = 'failed'
   await flush()
   if (move) {
     const [p] = c.projects
+    if (failedCommand)
+      c.route({
+        method: 'item/completed',
+        params: {
+          threadId: 'origin',
+          turnId: 'source-turn',
+          item: { id: id(), type: 'commandExecution', command: 'false', status: 'completed', exitCode: 1 },
+        },
+      })
     if (source === 'restart') {
       boot()
       c.bind = async () => {}
@@ -393,6 +402,13 @@ const note = {
   remaining: 'Check one file.\nThen verify.',
   caution: 'No changes yet.',
 }
+test('a failed command on the source leaves the moved submission independently inspectable', async (t) => {
+  const f = await lost(t, { move: note, failedCommand: true })
+  assert.equal(f.job.attempts[0].recoveryConflict, true)
+  assert.equal(f.attempt.recoveryConflict, undefined)
+  assert.equal((await f.read()).startMatch, 'completed')
+})
+
 test('a moved submission checks only the recipient and never binds, previews or replays a turn', async (t) => {
   for (const restart of [true, false]) {
     const f = await lost(t, { move: note, pooled: true, restart, source: restart ? 'failed' : 'restart' })
