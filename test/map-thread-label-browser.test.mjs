@@ -132,6 +132,51 @@ test('Map and the active conversation agree on same-named agents across accounts
   await check('Morgan', personal, 'Personal')
   await page.keyboard.press('Escape')
   await open('Ivy', solo, 'Personal')
+  await page.keyboard.press('Escape')
+
+  // The archived literal still owns its name in history and on both live routes.
+  studio.name = 'Morgan'
+  const sender = 'You for Morgan · agent-111111'
+  const route = sender + ' → Morgan · 222222'
+  p.workers.push({ ...solo, id: 'former', name: 'Morgan · 111111', archived: true })
+  p.messages = [
+    {
+      id: 'plan',
+      from: personal.id,
+      to: studio.id,
+      kind: 'message',
+      text: 'Check the build',
+      state: 'received',
+      at: 3,
+      createdByUser: true,
+    },
+  ]
+  await publish()
+  await map.getByRole('button', { name: 'Messages', exact: true }).press('Enter')
+  const edge = map.locator('.team-map-link')
+  assert.ok((await edge.getAttribute('aria-label')).includes(route))
+  await edge.press('Enter')
+  assert.equal(await map.locator('.mi-list[data-detail] .mi-row strong').innerText(), route)
+  await page.setViewportSize({ width: 1360, height: 820 })
+  const press = (name) => page.getByRole('button', { name, exact: true }).press('Enter')
+  await press('Office')
+  await press('Connections')
+  await press('All connections')
+  const selector = dialog.getByRole('combobox', { name: 'Filter connections by agent' })
+  assert.equal(
+    await selector.locator('option', { hasText: 'Morgan · agent-111111' }).getAttribute('value'),
+    personal.id,
+  )
+  await selector.selectOption(studio.id)
+  p.workers.reverse()
+  studio.chat.push({ id: 'after', role: 'agent', at: 4, text: 'Checked build' })
+  await publish()
+  await dialog.locator('.office-links-list strong').filter({ hasText: route }).waitFor()
+  await press('Open Morgan · 222222’s thread')
+  await check('Morgan · 222222', studio, 'Studio')
+  await dialog.getByText('Checked build', { exact: true }).waitFor()
+  const incoming = dialog.locator('.rd-chat-message').filter({ hasText: 'Check the build' })
+  assert.deepEqual(await incoming.locator('.rd-name').allTextContents(), [sender, 'Morgan · 222222'])
   assert.equal(actions.length, 1)
   assert.deepEqual(errors, [])
 })
