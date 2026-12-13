@@ -2,6 +2,7 @@ import {
   authorizeTextTask,
   authorizedTextTask,
   prepareClaudeTurn,
+  textAssignmentHold,
   textOnly,
 } from './providers/claude/dispatch.mjs'
 import { uniqueWorker, messageAuthor } from './worker-location.mjs'
@@ -351,6 +352,7 @@ export class Coordinator {
             workspaceCapacity,
             this.capacity.lastWorker(p),
             (w) => threadAccountMismatch(this.client, w),
+            (w) => textAssignmentHold(this, p, w),
           ),
           catalog,
         ),
@@ -1740,7 +1742,7 @@ export class Coordinator {
       if (a.moveNote !== undefined) fields.moveNote = reviewedMoveNote(p, t, a)
       writeAssignment(this, p, a, t, fields)
     } else if (a.type === 'resume') {
-      checkResume(p, t, a)
+      checkResume(this, p, t, a)
       check(!w.archived, 'Restore this thread first')
       writeQueue(this, p, a, (p, log) => {
         const t = task(p, a.id)
@@ -1965,7 +1967,7 @@ export class Coordinator {
           return this.updateTask(p, a, commit)
         }
         // Check consent before probing Codex and again at the actual queue write.
-        if (recovery && a.type === 'resume') checkResume(p, task(p, a.id), a)
+        if (recovery && a.type === 'resume') checkResume(this, p, task(p, a.id), a)
         if (recovery) return releaseStop(this, p, recovery, a, update, prepare)
         if (!prepare) return update()
         const commit = await prepare()
@@ -2018,7 +2020,8 @@ export class Coordinator {
       case 'resolve': {
         const issue = p.issues.find((i) => i.id === a.id) || peerGuardIssues(p).find((i) => i.id === a.id)
         if (issue?.stop && !issue.closed) {
-          if (issue.task && required(a.answer, 'Answer') === 'Resume') checkResume(p, task(p, issue.task), a)
+          if (issue.task && required(a.answer, 'Answer') === 'Resume')
+            checkResume(this, p, task(p, issue.task), a, issue.worker)
           return releaseStop(this, p, issue, a, () => this.resolve(p, issue, a))
         }
         return this.resolve(p, issue, a)

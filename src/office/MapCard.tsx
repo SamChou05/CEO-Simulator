@@ -14,7 +14,7 @@ import { modelHint, ModelHint } from './ModelHint'
 import { workGate } from '../attention/workGate.mjs'
 import { missionWork, type MissionScope } from '../missions/scope'
 import { currentTask, priorityIssue, status, statuses } from '../model'
-import { uniqueById } from '../records'
+import { accountLabels } from '../work/threadAccount'
 import type { Account, Panel, Project, Task, Worker } from '../types'
 import './map-card.css'
 
@@ -28,45 +28,44 @@ type Props = {
   open: (x: Panel) => void
 }
 
-// The graph, Files layer and inspector share the same account lookup. A
-// removed secondary account must never inherit the default connection.
-type AccountLabel = { name?: string; problem?: string }
+type AccountLabel = { name?: string; problem?: string; description: string }
 export const MapAccounts = createContext<{
   accounts?: Account[]
   lookup?: (w: Worker) => AccountLabel
 }>({})
 
-export function mapAccounts(p: Project, accounts: Account[] = []) {
-  if (
-    p.demo ||
-    (!accounts.some((a) => a.id !== 'default') &&
-      !p.workers.some((w) => !w.archived && w.accountId && w.accountId !== 'default'))
-  )
-    return
-  const records = new Map(uniqueById(accounts).map((a) => [a.id, a]))
+// Older hosts without a pool report only the single default account.
+export function mapAccounts(p: Project, accounts?: Account[]) {
+  const labels = accountLabels(p, accounts ?? [])
+  if (!labels.visible) return
   return (w: Worker): AccountLabel => {
-    const id = w.accountId ?? 'default'
-    const account = records.get(id)
-    if (id === 'default' && !accounts.length) return { name: 'Default' }
-    if (!account) return { problem: 'Unavailable' }
+    const { label, name, problem, profile, mismatch } = labels.get(w)
+    if (!profile) {
+      if (!accounts && !mismatch && (w.accountId === undefined || w.accountId === 'default'))
+        return { name: 'Default', description: 'Codex account · Default' }
+      return { problem: mismatch ? 'Mismatch' : 'Unavailable', description: problem ?? 'Account unavailable' }
+    }
     return {
-      name: account.name,
-      problem: !account.online ? 'Offline' : !account.signedIn ? 'Signed out' : undefined,
+      name: labels.mixed ? label + ' · ' + name : name,
+      problem,
+      description: [label + ' account', name, problem].filter(Boolean).join(' · '),
     }
   }
 }
 
-export function accountText({ name, problem }: AccountLabel) {
-  return [name, problem].filter(Boolean).join(' · ')
+export function checkoutPath(p: Project, w: Worker) {
+  return w.provider === 'claude' ? null : w.cwd || p.cwd || undefined
 }
 
 // Forks can share the same worktree. A matching branch name alone says
 // nothing about which agents see one another's uncommitted files.
 export function checkoutGroup(p: Project, w: Worker): Worker[] {
-  const cwd = w.cwd || p.cwd
+  const cwd = checkoutPath(p, w)
+  if (cwd === null) return []
+  if (!cwd) return [w]
   return [
     w,
-    ...p.workers.filter((other) => !other.archived && other.id !== w.id && (other.cwd || p.cwd) === cwd),
+    ...p.workers.filter((other) => !other.archived && other.id !== w.id && checkoutPath(p, other) === cwd),
   ]
 }
 
@@ -92,7 +91,7 @@ export function MapCard({ p, w, scope, selected, compact, onSelect, open }: Prop
   const { accounts, lookup } = useContext(MapAccounts)
   const account = lookup?.(w)
   const label = w[agentTag]
-  const identity = account && 'Codex account · ' + accountText(account)
+  const identity = account?.description
   const task = currentTask(p, w)
   const mission = scope && missionLabel(scope, w, task)
   const stage = mission && !compact && <b title={mission}>{mission}</b>
@@ -111,7 +110,10 @@ export function MapCard({ p, w, scope, selected, compact, onSelect, open }: Prop
   const isolated = !!w.cwd && w.cwd !== p.cwd
   const branch = (isolated ? w.branch : p.branch) || 'No branch'
   const sharing = group.length > 1 ? 'shared ×' + group.length : isolated ? 'isolated' : 'solo'
-  const checkout = [branch, sharing, ...group.slice(1).map((peer) => peer.name)].join(' · ')
+  const textOnly = w.provider === 'claude'
+  const checkout = textOnly
+    ? 'Text only · No checkout or tools'
+    : [branch, sharing, ...group.slice(1).map((peer) => peer.name)].join(' · ')
   const hint = modelHint(p, w, accounts)
   const details = [
     title,
@@ -182,16 +184,25 @@ export function MapCard({ p, w, scope, selected, compact, onSelect, open }: Prop
         )}
         {hint && <ModelHint hint={hint} />}
         <span className="map-card-checkout" title={checkout}>
-          <GitBranch size={13} aria-hidden />
-          <span>{branch}</span>
-          {compact
-            ? group.length > 1 && (
-                <>
-                  <UsersRound size={12} aria-hidden />
-                  {group.length}
-                </>
-              )
-            : ' · ' + sharing}
+          {textOnly ? (
+            <>
+              <MessageSquare size={13} aria-hidden />
+              <span>Text only</span>
+            </>
+          ) : (
+            <>
+              <GitBranch size={13} aria-hidden />
+              <span>{branch}</span>
+              {compact
+                ? group.length > 1 && (
+                    <>
+                      <UsersRound size={12} aria-hidden />
+                      {group.length}
+                    </>
+                  )
+                : ' · ' + sharing}
+            </>
+          )}
         </span>
       </button>
       <button

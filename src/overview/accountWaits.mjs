@@ -1,3 +1,4 @@
+import { profileConflict } from '../../server/accounts/routing.mjs'
 import { identifier } from '../../server/attempt-evidence.mjs'
 import { comparableTask, versionedAgent } from '../details/moveEligibility.mjs'
 import { queueBlockers } from '../missions/capacityPreview.mjs'
@@ -13,16 +14,24 @@ function accountWait(snapshot, worker, records) {
   const roster = snapshot.accounts ?? []
   const account = records.length === 1 ? records[0] : undefined
   const status = !roster.length && id === 'default' ? snapshot : account
-  const name = account?.name && account.name !== id ? account.name + ' (' + id + ')' : id
+  const conflict = profileConflict(worker, account)
+  const name = !conflict && account?.name && account.name !== id ? account.name + ' (' + id + ')' : id
   // Only the coordinator can verify the binding. Connection health cannot
   // establish ownership, even when the configured account is online.
-  if (worker.threadAccountMismatch === true)
+  if (worker.threadAccountMismatch === true || conflict)
     return {
       label: 'Thread account mismatch',
       detail: 'Relay can’t verify this thread for the “' + name + '” account.',
       secondary: { label: 'Open thread', panel: { kind: 'thread', id: worker.id } },
     }
-  if (status?.online && status.signedIn) return
+  if (status?.online && status.signedIn) {
+    if (!worker.textAssignmentHold) return
+    return {
+      label: worker.textAssignmentHold === 'new-worker' ? 'New agent required' : 'Check text session',
+      detail: 'This thread cannot accept another text assignment. Review its conversation first.',
+      secondary: { label: 'Open thread', panel: { kind: 'thread', id: worker.id } },
+    }
+  }
   const secondary = { label: 'Connection settings', panel: { kind: 'settings', tab: 'account' } }
   if (!status)
     return {

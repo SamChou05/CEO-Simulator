@@ -1,4 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
+import { workerAccount } from './worker-profiles.mjs'
+import { hasRecoveryDecision, threadAccountMismatch } from './accounts/routing.mjs'
 import { briefReceipt } from './project-brief.mjs'
 import { unsentQuestion } from './message-source.mjs'
 import { setCheckRequirement } from './checks/requirements.mjs'
@@ -30,6 +32,10 @@ export function moveIssue(c, p, id, expectedOwner) {
     return 'The destination is unavailable. Choose an active thread to reassign.'
   if (expectedOwner !== undefined && expectedOwner !== missionVersion(p, target, c.modelCatalog()))
     return 'The destination agent changed. Review its account and checkout before reassigning.'
+  // An offline account can reconnect. A conflicting binding cannot safely
+  // receive this assignment, even if the reviewed settings still match.
+  if (threadAccountMismatch(c.client, target))
+    return 'The destination thread does not match its account. Choose another agent.'
 }
 
 export function isReviewedMove(action) {
@@ -97,9 +103,21 @@ export function checkReviewedMove(c, p, action) {
     reviewedMoveNote(p, task, action)
     requireAssignmentVersion(task, action)
   }
-  if (!isReviewedMove(action)) return
-  const reason = moveIssue(c, p, action.worker, action.expectedOwner)
+  let destination = action.worker
+  if (!isReviewedMove(action)) {
+    // Older callers can address a worker by display name. Apply the same
+    // routing check to the resolved recipient, never to the outgoing owner.
+    if (!task || !destination || destination === task.worker) return
+    destination = c.pick(p, destination).id
+    if (destination === task.worker) return
+  }
+  const reason = moveIssue(c, p, destination, action.expectedOwner)
   if (reason) throw new Error(reason)
+  if (destination !== task?.worker && hasRecoveryDecision(p, task))
+    workerAccount(
+      c,
+      p.workers.find((w) => w.id === destination),
+    )
 }
 
 export function beginStop(worker, kind, move) {

@@ -28,7 +28,7 @@ import type { Account, Project, Panel, Worker } from '../types'
 import { connections, connectionOrder, type Link, type Pair } from './connections'
 import { colors, icons, TrafficMarker } from './Routes'
 import { useTraffic } from './traffic'
-import { accountText, mapAccounts, MapAccounts, MapCard } from './MapCard'
+import { mapAccounts, MapAccounts, MapCard } from './MapCard'
 import { MapFiles } from './MapFiles'
 import { MapInspector } from './MapInspector'
 import { mapLayout, mapRoutes } from './mapLayout'
@@ -187,7 +187,7 @@ function AccountFinder({ workers, focus }: { workers: Worker[]; focus: (id: stri
   if (!lookup) return null
   const terms = query.toLowerCase().trim().split(/\s+/)
   const matches = workers.filter((w) => {
-    const text = (w.name + ' ' + accountText(lookup(w))).toLowerCase()
+    const text = (w.name + ' ' + lookup(w).description).toLowerCase()
     return terms.every((term) => text.includes(term))
   })
   function select(worker: Worker) {
@@ -228,7 +228,7 @@ function AccountFinder({ workers, focus }: { workers: Worker[]; focus: (id: stri
             <input
               type="search"
               aria-label="Search accounts and agents"
-              placeholder="Account or agent name"
+              placeholder="Provider, account or agent"
               autoComplete="off"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
@@ -250,13 +250,21 @@ function AccountFinder({ workers, focus }: { workers: Worker[]; focus: (id: stri
                 <button
                   type="button"
                   key={worker.id}
-                  title={worker.name + ' · ' + accountText(account)}
+                  title={[
+                    worker.name,
+                    account.name,
+                    account.problem,
+                    worker.provider === 'claude' && 'Text only',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
                   onClick={() => select(worker)}
                 >
                   <strong dir="auto">{worker.name}</strong>
                   <span data-warning={!!account.problem}>
                     {account.name && <bdi>{account.name}</bdi>}
                     {account.problem}
+                    {worker.provider === 'claude' && ' · Text only'}
                   </span>
                 </button>
               )

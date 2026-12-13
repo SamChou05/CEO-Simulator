@@ -761,6 +761,7 @@ function App() {
               </button>
             </div>
             <ProjectTree
+              accounts={turnAccounts(s)}
               projects={projects}
               current={p}
               page={page}
@@ -1076,6 +1077,7 @@ function App() {
       {visiblePanels.map(modal)}
       {searching && (
         <QuickOpen
+          accounts={turnAccounts(s)}
           recent={threads.recent}
           previous={threads.previous}
           openSavedView={openSavedView}

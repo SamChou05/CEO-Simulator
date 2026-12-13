@@ -25,6 +25,7 @@ import { by as byId, label as name } from '../model'
 import { unique } from '../records'
 import type { Worker, Task, DecisionRef } from '../types'
 import { OpenWorker, ThreadList, DelegationNotice } from './AgentRows'
+import { threadAccount } from './AccountSelect'
 import { useMoveBrief } from './MoveBrief'
 import { currentDestination, type Destination, moveDestination, MoveReview } from './MoveReview'
 import { PendingContinuationNote, useEditContinuation } from './ContinuationNote'
@@ -54,11 +55,13 @@ function DependencyChoice({
   form,
   assigned,
   omitted,
+  textOnly,
 }: {
   task: Task
   form: Form
   assigned?: Worker
   omitted?: boolean
+  textOnly?: boolean
 }) {
   const { p, panel } = usePanel()
   const retained =
@@ -67,6 +70,7 @@ function DependencyChoice({
     p.tasks.find((t) => t.id === panel.id)?.deps.includes(task.id)
   const noCode = task.planOnly || task.status === 'cancelled'
   const chosen = form.deps.includes(task.id)
+  if (textOnly && !chosen) return null
   const requireCode = form.codeDeps.includes(task.id)
   const otherCheckout = (byId(p, task.worker)?.cwd || p.cwd) !== (assigned?.cwd || p.cwd)
   return (
@@ -84,13 +88,13 @@ function DependencyChoice({
           {task.title}
           <span className="rd-muted" style={{ display: 'block' }}>
             {name(p, task.worker)}
-            {otherCheckout && ' · Different checkout'}
+            {!textOnly && otherCheckout && ' · Different checkout'}
             {retained && ' · Required for lead review'}
           </span>
         </span>
         <Status task={task} />
       </label>
-      {chosen && (
+      {chosen && !textOnly && (
         <div className="rd-dep-options">
           <div className="rd-inline rd-wrap rd-tight">
             <label className="rd-check">
@@ -136,7 +140,8 @@ function DependencyChoice({
 }
 
 export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
-  const { p, panel, run, act, open, close, busy, foreground, snapshot } = usePanel()
+  const scope = usePanel()
+  const { p, panel, run, act, open, close, busy, foreground, snapshot } = scope
   const [previewChanged, setPreviewChanged] = useState(false)
   // The worker's recorded branch can lag a manual Git refresh. The path
   // is also what restricts this assignment to agents in the same checkout.
@@ -188,8 +193,35 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
   const moveBrief = useMoveBrief(t, moving ? worker : undefined, form.decisionRefs)
   const dismissal = useReplyDismissal(t, moving ? destination : undefined)
   const continuation = useEditContinuation(t, moving ? assigned : undefined)
+  // Switching agents must never discard a file scope, check or other requirement.
+  // Let the author remove incompatible inputs or return to the previous agent.
+  const draftOwner = !t && !p.demo ? (assigned ?? unique(p.workers, worker)) : undefined
+  const textOnly = draftOwner?.provider === 'claude' ? threadAccount(scope, draftOwner) : undefined
+  const unsupported =
+    textOnly &&
+    [
+      content.files.trim() && 'file scope',
+      form.requireCheck && 'required check',
+      (form.deps.length || form.codeDeps.length) && 'prerequisites',
+      (form.evidence || form.fileEvidence) && 'reference',
+      github && form.linked && 'GitHub link',
+    ]
+      .filter(Boolean)
+      .join(', ')
+  const textHold =
+    textOnly &&
+    (textOnly.problem
+      ? draftOwner?.textAssignmentHold === 'new-worker'
+        ? 'This session cannot accept new tasks. Choose another agent.'
+        : textOnly.problem + '. Verify this session or choose another agent.'
+      : delegating || parent || checkout
+        ? 'Choose another agent for this assignment.'
+        : unsupported
+          ? 'Choose another agent or remove the following (' + unsupported + ').'
+          : undefined)
   const queueNotice =
     !t &&
+    !textOnly &&
     !p.demo &&
     snapshot &&
     codexStatus(snapshot, assigned ?? (snapshot.accounts?.length ? {} : undefined)).banner
@@ -203,7 +235,10 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
     (form.ownerChanged ||
       (delegating && expectedRecipient !== recipientKey(p, assigned)) ||
       (linkedDraft && githubOwner !== linkedOwnerVersion(assigned)))
-  const incoming = useIncomingLink(changedRecipient ? undefined : assigned, form.planOnly ? 'plan' : 'task')
+  const incoming = useIncomingLink(
+    changedRecipient || textOnly ? undefined : assigned,
+    form.planOnly ? 'plan' : 'task',
+  )
   const repair = t?.evidence?.kind === 'check'
   const fixedReview = form.planOnly || repair
   const policy = leadPolicy(p, assigned, form, t, delegating || !!t?.parent || repair)
@@ -217,7 +252,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
   const confirmScope = (panel.evidenceKind === 'files' || !!checkout?.review) && !!content.files.trim()
   const scopePending = confirmScope && form.confirmedScope !== content.files
   const referenceBlocked = !!referenceError(form.evidence)
-  const picker = useFindingPicker(!t && !form.evidence, (evidence) => form.update({ evidence }))
+  const picker = useFindingPicker(!t && !textOnly && !form.evidence, (evidence) => form.update({ evidence }))
   const finding = useFindingStatus(p, referenceBlocked ? undefined : form.evidence)
   const staleFinding = finding !== undefined && finding !== 'current' && (!t || worker !== t.worker)
   const invalidCodeGate = form.codeDeps.some((id) => {
@@ -244,6 +279,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
   const blocked =
     busy ||
     uncertainProject ||
+    !!textHold ||
     changedSettings ||
     staleDecision ||
     turnCeiling === null ||
@@ -538,7 +574,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                         : 'The agent’s name, role or checkout changed. Choose an agent again to confirm.'}
                   </span>
                 )}
-                {checkout && (
+                {checkout && !textOnly && (
                   <span className="rd-muted">
                     Showing agents in{' '}
                     {reviewCheckout ? (
@@ -552,6 +588,12 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                   </span>
                 )}
               </label>
+              {textOnly && (
+                <div className="rd-stack rd-tight rd-muted" role={textHold ? 'alert' : 'status'}>
+                  <span>Claude Code accepts independent text tasks only. No checkout or tools.</span>
+                  {textHold && <span className="rd-warn">{textHold}</span>}
+                </div>
+              )}
               {changedSettings && assigned && (
                 <div ref={settingsNotice} className="rd-stack rd-tight rd-box rd-callout">
                   <span role="alert">
@@ -716,24 +758,28 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                 <input
                   name="expected"
                   required={repair}
-                  placeholder="Verified changes and a summary"
+                  placeholder={
+                    textOnly ? 'What should the answer include?' : 'Verified changes and a summary'
+                  }
                   value={content.expected}
                   onChange={(e) => setContent({ ...content, expected: e.target.value })}
                 />
               </label>
-              <label className="rd-field">
-                File scope
-                <input
-                  name="files"
-                  placeholder="src/auth, tests/session.test.ts"
-                  value={content.files}
-                  onChange={(e) => setContent({ ...content, files: e.target.value })}
-                />
-                <span className="rd-muted">
-                  Separate files or folders with commas to flag overlapping work.
-                </span>
-              </label>
-              {confirmScope && (
+              {(!textOnly || content.files) && (
+                <label className="rd-field">
+                  File scope
+                  <input
+                    name="files"
+                    placeholder="src/auth, tests/session.test.ts"
+                    value={content.files}
+                    onChange={(e) => setContent({ ...content, files: e.target.value })}
+                  />
+                  <span className="rd-muted">
+                    Separate files or folders with commas to flag overlapping work.
+                  </span>
+                </label>
+              )}
+              {confirmScope && !textOnly && (
                 <label className="rd-check">
                   <input
                     type="checkbox"
@@ -762,7 +808,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                       : 'Ask me to review the result before marking this task complete'}
                 </span>
               </label>
-              {!p.demo && (
+              {!p.demo && (!textOnly || form.requireCheck) && (
                 <>
                   <label className="rd-check">
                     <input
@@ -777,7 +823,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                         : 'Require a passing check before starting'}
                     </span>
                   </label>
-                  {form.requireCheck ? (
+                  {form.requireCheck && !textOnly ? (
                     <span className="rd-muted">
                       {t?.checkWaitingForReports
                         ? 'Once delegated work finishes, open the task or Inbox to review and run a fresh check.'
@@ -827,7 +873,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                   A selected prerequisite cannot provide code. Choose Result available to continue.
                 </span>
               )}
-              {dependencies.length > 0 && (
+              {dependencies.length > 0 && (!textOnly || form.deps.length > 0) && (
                 <details className="rd-deps" open={!!form.deps.length}>
                   <summary>
                     <Link2 size={15} />
@@ -842,6 +888,7 @@ export function TaskForm({ task: t, parent, people, checkout, form }: Props) {
                         form={form}
                         assigned={assigned}
                         omitted={draftOmissions?.includes(v.id)}
+                        textOnly={!!textOnly}
                       />
                     ))}
                   </div>

@@ -178,7 +178,7 @@ export function MoveReview({
     </>
   )
   const destination = moveEndpoint(p, snapshot, to)
-  if (!crossAccount && shared)
+  if (!crossAccount && shared && !from.threadAccountMismatch)
     return (
       <>
         {(destination.agent !== to.name ||

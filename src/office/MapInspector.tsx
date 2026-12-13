@@ -27,7 +27,7 @@ import { deliveryLabel, deliveryHolds, type DeliveryHold } from '../messageDeliv
 import { currentTask, priorityIssue, statuses } from '../model'
 import type { Message, Panel, Project, Worker } from '../types'
 import type { Link, Pair } from './connections'
-import { accountText, checkoutGroup, MapAccounts, mapPauseLabel } from './MapCard'
+import { checkoutGroup, MapAccounts, mapPauseLabel } from './MapCard'
 import { reportedTurn } from './observations'
 import { colors, icons } from './Routes'
 import './map-inspector.css'
@@ -237,7 +237,7 @@ function CurrentWork({ p, worker, scope, open }: Pick<Props, 'p' | 'scope' | 'op
       </div>
       {account && (
         <div className="mi-account" data-warning={!!account.problem}>
-          Codex account · <bdi>{accountText(account)}</bdi>
+          <bdi>{account.description}</bdi>
         </div>
       )}
       {!p.demo && !p.activityStale && (worker.run?.settings || worker.nextSettings) && (
@@ -369,9 +369,18 @@ export function MapInspector({ p, workers, pairs, worker, pair, open, focus, ins
           <div className="mi-peers" data-pair={!!pair || undefined}>
             {worker && (
               <div className="mi-checkout">
-                <FolderGit2 size={14} aria-hidden />
-                <span title={worker.cwd || p.cwd}>{branch || 'No branch'}</span>
-                {peers.length ? 'Shared checkout' : 'Checkout'}
+                {worker.provider === 'claude' ? (
+                  <>
+                    <MessageSquare size={14} aria-hidden />
+                    <span>Text only</span>No checkout or tools
+                  </>
+                ) : (
+                  <>
+                    <FolderGit2 size={14} aria-hidden />
+                    <span title={worker.cwd || p.cwd}>{branch || 'No branch'}</span>
+                    {peers.length ? 'Shared checkout' : 'Checkout'}
+                  </>
+                )}
               </div>
             )}
             {sharedAcrossAccounts && (
@@ -382,7 +391,7 @@ export function MapInspector({ p, workers, pairs, worker, pair, open, focus, ins
               const label = visible
                 ? (worker ? 'Focus checkout peer ' : 'Focus participant ') + peer.name
                 : 'Open thread for ' + peer.name
-              const account = lookup && 'Codex account · ' + accountText(lookup(peer))
+              const account = lookup?.(peer).description
               return (
                 <span key={peer.id} className="mi-peer">
                   <button

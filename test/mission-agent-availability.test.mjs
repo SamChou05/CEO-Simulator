@@ -418,3 +418,79 @@ test('prefer the idle agent without an independent draft root so both slots can 
   assert.equal(docs.status, 'working')
   assert.deepEqual([suggestedId, primary.id], ['Cam', 'Cam'])
 })
+
+test('mission advice respects saved provider ownership and independent-text restrictions', async (t) => {
+  const model = 'claude-sonnet-4-6'
+  for (const [saved, provider] of [
+    ['codex', 'claude'],
+    ['claude', 'codex'],
+    ['claude', 'claude'],
+  ]) {
+    const mismatch = saved !== provider
+    const reason = mismatch ? /Thread and account do not match/ : /independent text assignments/
+    const db = new Store(':memory:')
+    t.after(() => db.close())
+    const calls = []
+    const pool = new CodexPool(
+      order.map((a) => ({
+        ...a,
+        client: Object.assign(new EventEmitter(), {
+          ...catalog,
+          models: [{ id: model, efforts: ['medium'] }],
+          provider: a.id === 'work' ? provider : 'codex',
+          async rpc(method) {
+            calls.push([a.id, method])
+            throw Error('No transport expected')
+          },
+        }),
+      })),
+    )
+    const project = makeProject('Recycled', '/fixture', 'main')
+    const [ada, ben] = owners()
+    // Deliberately identical model strings. Only the binding distinguishes the providers.
+    Object.assign(ada, { model, effort: 'medium' })
+    Object.assign(ben, { model, effort: 'medium', lead: false, receiveDelegation: false })
+    if (saved === 'claude') ben.provider = 'claude'
+    project.workers = [ada, ben]
+    project.accountRecommendations = { order, revision: 1 }
+    db.save(project)
+    const c = new Coordinator(db, pool)
+    const snapshot = c.snapshot()
+    const [p] = snapshot.projects
+    const worker = p.workers[1]
+    assert.equal(!!worker.threadAccountMismatch, mismatch)
+    assert.equal(c.readyForTurn(c.projects[0], c.projects[0].workers[1]), !mismatch)
+    const steps = [{ id: 'audit', worker: ben.id, title: 'Audit', files: '', deps: [], codeDeps: [] }]
+    const info = capacityPreview(p, steps, snapshot)
+    const { queue, scope } = forecastInputs(p, steps, scopePreview(p, steps))
+    assert.match(firstTurns(queue, steps, info, scope).rows[0].reason, reason)
+    assert.equal(info.accountHolds.has(worker.id), mismatch)
+    const launch = c.action({
+      project: p.id,
+      type: 'launchMission',
+      key: id(),
+      missionId: 'audit',
+      goal: 'Audit',
+      steps,
+      expectedOwners: [{ id: worker.id, version: worker.missionVersion }],
+    })
+    if (saved === 'claude') {
+      await assert.rejects(launch, /independent text assignments/)
+      assert.equal(c.projects[0].tasks.length, 0)
+    } else {
+      await launch
+      assert.equal(c.projects[0].tasks[0].status, 'queued')
+      assert.equal(c.projects[0].tasks[0].worker, ben.id)
+    }
+    await flush()
+    assert.deepEqual(calls, [])
+    const advice = accountAdvice(p, worker, snapshot, Date.now())
+    assert.equal(advice.first, undefined)
+    assert.match(advice.wait, reason)
+    if (provider === 'claude') {
+      const control = accountAdvice(p, p.workers[0], snapshot, Date.now())
+      assert.equal(control.first.id, 'default')
+      assert.match(control.checks[0].reason, /independent text assignments/)
+    }
+  }
+})

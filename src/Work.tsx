@@ -62,6 +62,9 @@ import { matchWorkerGoal, WorkerGoalMatch } from './WorkerGoalMatch'
 import { blocksWorker, currentTask, label, elapsed, status, statuses, priorityIssue } from './model'
 import type { Action, Issue, Panel, Project, Log, Worker, WorkspaceCapacity } from './types'
 import './office/thread-list.css'
+import { turnAccounts } from './TurnSettings'
+import { threadAccounts } from './work/threadAccount'
+import './work/thread-account.css'
 const Overview = lazy(() => import('./overview/Overview').then((module) => ({ default: module.Overview })))
 
 export const projectPages = ['office', 'map', 'list'] as const
@@ -388,6 +391,7 @@ function threadSummary(
   display: string,
   unread: boolean,
   query: string,
+  account?: string,
   scope?: MissionScope,
 ) {
   const t = currentTask(p, w)
@@ -418,7 +422,7 @@ function threadSummary(
   const queue = !w.archived && w.queuePaused ? 'Queue paused' : undefined
   const fields = (
     w.archived
-      ? [display, w.role, 'Archived', reply]
+      ? [display, w.role, 'Archived', reply, account]
       : [
           display,
           w.role,
@@ -433,11 +437,12 @@ function threadSummary(
           reply,
           queue,
           signal?.summary,
+          account,
         ]
   )
     .join(' ')
     .toLowerCase()
-  const direct = fields.includes(query)
+  const direct = fields.includes(query) || account?.toLowerCase().replaceAll(' · ', ' ').includes(query)
   const reason =
     !direct &&
     !w.archived &&
@@ -448,6 +453,7 @@ function threadSummary(
   return {
     w,
     display,
+    account,
     t,
     why,
     title,
@@ -468,6 +474,7 @@ function ThreadItem({ p, entry, go }: { p: Project; entry: ReturnType<typeof thr
   const {
     w,
     display,
+    account,
     t,
     why,
     title,
@@ -482,6 +489,11 @@ function ThreadItem({ p, entry, go }: { p: Project; entry: ReturnType<typeof thr
     reason,
     signal,
   } = entry
+  const profile = account && (
+    <small className="thread-account" aria-hidden>
+      <bdi>{account}</bdi>
+    </small>
+  )
   const reply = unread ? 'New reply' : undefined
   const marker = unread && <Mail className="reply-marker" size={13} strokeWidth={2.5} aria-hidden />
   if (w.archived)
@@ -491,7 +503,7 @@ function ThreadItem({ p, entry, go }: { p: Project; entry: ReturnType<typeof thr
           className="inline archived-thread"
           aria-label={'Open archived thread · ' + display}
           title={reply}
-          aria-description={[reply, w.role, goal?.label].filter(Boolean).join(' · ')}
+          aria-description={[reply, w.role, account, goal?.label].filter(Boolean).join(' · ')}
           onClick={() => go({ kind: 'thread', id: w.id }, p)}
         >
           <Avatar skin={w.skin} size={38} />
@@ -501,6 +513,7 @@ function ThreadItem({ p, entry, go }: { p: Project; entry: ReturnType<typeof thr
               {display}
             </strong>
             <small>{w.role}</small>
+            {profile}
             {goal && <WorkerGoalMatch match={goal} inThread />}
           </div>
           <span className="pill">Archived</span>
@@ -525,6 +538,7 @@ function ThreadItem({ p, entry, go }: { p: Project; entry: ReturnType<typeof thr
         title={[reply, queue, signal?.summary].filter(Boolean).join(' · ') || undefined}
         aria-description={[
           statuses[state],
+          account,
           reply,
           title,
           why,
@@ -546,6 +560,7 @@ function ThreadItem({ p, entry, go }: { p: Project; entry: ReturnType<typeof thr
             {display} {w.lead && <Crown size={13} />}
           </strong>
           <small>{w.role}</small>
+          {profile}
           {queue && (
             <small className="queue-label" aria-hidden>
               {queue}
@@ -755,6 +770,7 @@ export function Work({
           : page === 'list'
             ? ['Active', 'Archived']
             : ['All', 'Work', 'Communication', 'Decisions', 'Brief lookups']
+  const threadAccount = page === 'list' ? threadAccounts(p, turnAccounts(snapshot)) : undefined
   function rosterRows() {
     const phrase = query.trim().toLowerCase()
     const tasks = taskContext(p)
@@ -762,7 +778,17 @@ export function Work({
     const labels = agentLabels(archived ? p.workers : p.workers.filter((w) => !w.archived))
     const entries = (archived ? p.workers : arrange(p, ui.prefs))
       .filter((w) => (!scope || scope.participants.has(w.id)) && !!w.archived === archived)
-      .map((w) => threadSummary(tasks, w, labels.get(w.id) ?? w.name, unread.has(w.id), phrase, scope))
+      .map((w) =>
+        threadSummary(
+          tasks,
+          w,
+          labels.get(w.id) ?? w.name,
+          unread.has(w.id),
+          phrase,
+          threadAccount?.(w),
+          scope,
+        ),
+      )
       .filter((entry) => entry.matches)
     return archived
       ? { rows: entries, control: null }
@@ -978,7 +1004,11 @@ export function Work({
                   type="search"
                   value={query}
                   aria-label={
-                    page === 'list' ? 'Search agents by name, role, goal, or wait reason' : undefined
+                    threadAccount
+                      ? 'Search agents by name, role, account, goal, or wait reason'
+                      : page === 'list'
+                        ? 'Search agents by name, role, goal, or wait reason'
+                        : undefined
                   }
                   placeholder={page === 'list' ? 'Search agents or waits' : 'Search'}
                   onChange={(e) => setQuery(e.target.value)}

@@ -78,3 +78,32 @@ test('missing accounts and ambiguous workers never fall back to Default', () => 
   assert.equal(accountUsage([{ id: 'a' }], meters.slice(0, 1)), undefined)
   assert.equal(accountUsage([{ id: 'a', accountId: 'default' }], [], accounts.slice(0, 1)), undefined)
 })
+
+test('replacement profiles cannot inherit earlier meters, even with identical IDs and labels', () => {
+  for (const [before, after, label] of [
+    [undefined, 'claude', 'Codex'],
+    ['claude', 'codex', 'Claude Code'],
+  ]) {
+    const workers = [
+      { id: 'first', accountId: 'team', provider: before, archived: true },
+      { id: 'second', accountId: 'team', provider: before, threadAccountMismatch: true },
+      { id: 'current', accountId: 'team', provider: after },
+    ]
+    const meters = [
+      { worker: 'first', turns: 1, active: false, tokens: 41, partial: true },
+      { worker: 'second', turns: 1, active: false },
+      { worker: 'current', turns: 1, active: true, tokens: 0 },
+    ]
+    const { rows, labels } = accountUsage(workers, meters, [accounts[0], { ...accounts[1], provider: after }])
+    const original = label + ' · team (historical)'
+    assert.deepEqual(
+      rows.map((r) => [r.label, r.active, r.turns, r.tokens, r.partial]),
+      [
+        ['Default', 0, 0, undefined, false],
+        ['Studio', 1, 1, 0, false],
+        [original, 0, 2, 41, true],
+      ],
+    )
+    assert.deepEqual([...labels.values()], [original, original, 'Studio'])
+  }
+})

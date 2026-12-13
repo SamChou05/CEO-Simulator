@@ -1,5 +1,5 @@
 import { after } from '../../server/usage/rotation.mjs'
-import { queueBlockers } from './capacityPreview.mjs'
+import { missionRestriction, queueBlockers } from './capacityPreview.mjs'
 import { scopePreview } from './scopePreview.mjs'
 
 /** @typedef {import('./plan').Step} Step */
@@ -331,8 +331,10 @@ export function firstTurns(queue, steps, info, scope, limit = info.limit, turnLi
     const stage = index + 1
     let reason = ''
     const owner = owners.get(step.worker)
+    const restriction = owner && missionRestriction(owner)
     if (!owner) reason = 'Choose an owner'
     else if (!step.title.trim()) reason = 'Add a stage title'
+    else if (restriction) reason = info.accountHolds.get(owner.id) || restriction
     else if (step.deps.length) {
       const deps = step.deps.map((id) => numbers.get(id))
       const reviews = deps.filter((n) => n && steps[n - 1].review)

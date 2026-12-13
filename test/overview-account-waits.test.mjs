@@ -447,3 +447,18 @@ test('a local project alias preserves the reply but stale or ambiguous project d
   state.projects.push({ ...p })
   assert.equal(read(alias, state)[0].reply, undefined)
 })
+
+test('a recycled profile cannot lend a queued worker its name or availability', () => {
+  const changed = snapshot(primary, { ...work, provider: 'claude', name: 'Replacement' })
+  for (const worker of [agent, mismatch]) {
+    const [wait] = read(project({ workers: [worker], tasks: [task] }), changed)
+    assert.equal(wait.label, 'Thread account mismatch')
+    assert.doesNotMatch(wait.detail, /Replacement/)
+    assert.deepEqual(wait.secondary.panel, { kind: 'thread', id: worker.id })
+  }
+  const worker = { ...agent, provider: 'claude', textAssignmentHold: 'new-worker' }
+  const [wait] = read(project({ workers: [worker], tasks: [task] }), changed)
+  assert.equal(wait.label, 'New agent required')
+  assert.deepEqual(wait.secondary.panel, { kind: 'thread', id: worker.id })
+  assert.deepEqual(read(project({ workers: [worker], tasks: [] }), changed), [])
+})

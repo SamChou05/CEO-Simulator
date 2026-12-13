@@ -50,8 +50,11 @@ async function setup(t) {
     child,
     { ...root, id: 'other', title: 'Other goal', attempts: [run('other', 'lead', { tokens: 999 })] },
   ]
-  const show = (id = child.id) =>
-    page.evaluate(([p, id]) => window.show([p, { kind: 'task', id }, { projects: [p] }]), [p, id])
+  const show = (id = child.id, accounts) =>
+    page.evaluate(
+      ([p, id, accounts]) => window.show([p, { kind: 'task', id }, { projects: [p], accounts }]),
+      [p, id, accounts],
+    )
   const toggle = page.locator('summary').filter({ hasText: 'Goal token usage' })
   const usage = page.getByRole('region', { name: 'Goal token usage' })
   t.after(() => assert.deepEqual(errors, []))
@@ -316,5 +319,32 @@ test('local Run history keeps focus through start and metering but drops it on i
     await show()
     assert.equal(await focused.count(), 0)
   }
+  assert.deepEqual(await page.evaluate(() => window.events), [])
+})
+
+test('an interrupted Codex attempt keeps its tokens when another provider reuses its ID', async (t) => {
+  const ui = await setup(t)
+  if (!ui) return
+  const { page, p, root, child, show, toggle, usage } = ui
+  const profile = { id: 'work', provider: 'codex', name: 'Original Codex', online: true, signedIn: true }
+  p.workers[0].accountId = 'work'
+  root.status = 'interrupted'
+  Object.assign(root.attempts[0], {
+    accountId: 'work',
+    status: 'interrupted',
+    meter: { tokens: 41, partial: true },
+  })
+  child.attempts = []
+  p.usage = { roots: [{ root: 'task:docs', total: 1 }], workers: [], waits: [] }
+  await show(root.id, [profile])
+  await toggle.press('Enter')
+  assert.match(await usage.innerText(), /41 tokens \(partial\).*Original Codex/s)
+  const replacement = { ...profile, provider: 'claude', name: 'Replacement Claude' }
+  await show(root.id, [replacement])
+  assert.match(await usage.innerText(), /41 reported tokens \(partial\).*Codex · work \(historical\)/s)
+  assert.doesNotMatch(await usage.innerText(), /Replacement/)
+  p.workers[0].threadAccountMismatch = true
+  await show(root.id, [profile])
+  assert.doesNotMatch(await usage.innerText(), /Original Codex/)
   assert.deepEqual(await page.evaluate(() => window.events), [])
 })

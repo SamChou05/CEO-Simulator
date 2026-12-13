@@ -1,3 +1,4 @@
+import { historicalAccount } from '../../server/accounts/usage.mjs'
 import type { Account, Attempt, Project, Task, Worker } from '../types'
 
 const valid = (s?: string): s is string => typeof s === 'string' && !!s.trim() && s === s.trim()
@@ -132,7 +133,8 @@ export function attemptLabels(workers: Worker[], accounts: Account[]) {
   }
   return ({ attempt, accountId, implicit }: TaskAttempt) => {
     const worker = agents.get(attempt.worker)
-    const account = accountId && names.get(accountId)
+    const account = accountId ? names.get(accountId) : undefined
+    const historical = accountId && historicalAccount(accountId, attempt, account, worker)
     const agent = worker
       ? label(worker) + (worker.archived ? ' (archived)' : '')
       : 'Agent unavailable' + (valid(attempt.worker) ? ' · ' + attempt.worker : '')
@@ -143,6 +145,6 @@ export function attemptLabels(workers: Worker[], accounts: Account[]) {
         : accountId
           ? 'Unavailable · ' + accountId
           : 'Account unknown'
-    return { agent, run: worker?.run, account: name + (implicit ? ' (implicit)' : '') }
+    return { agent, run: worker?.run, account: (historical || name) + (implicit ? ' (implicit)' : '') }
   }
 }

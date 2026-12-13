@@ -145,6 +145,18 @@ test('mission preview compares next models only against selected account catalog
   assert.match(await rows.nth(1).innerText(), /low reasoning · Listed/)
   await show([primary, { ...studio, models: [{ id: 'B', name: 'B' }] }, offline])
   assert.match(await rows.nth(1).innerText(), /A · Not listed/)
+  // Provider data can arrive before the server's explicit mismatch flag.
+  await show([primary, { ...studio, provider: 'claude' }, offline], {
+    accountRecommendations: { order: [{ id: 'work', name: 'Studio' }] },
+  })
+  const mismatch = rows.nth(1)
+  assert.match(await mismatch.innerText(), /Thread and account do not match/)
+  assert.doesNotMatch(await mismatch.innerText(), /Studio|Signed in|Keep |Consider /)
+  const owner = page.locator('.ms-owner-line').filter({ hasText: 'Lee' })
+  await owner.getByText('Owner settings', { exact: true }).press('Enter')
+  assert.match(await owner.locator('details').innerText(), /Thread and account do not match/)
+  assert.doesNotMatch(await owner.locator('details').innerText(), /Studio/)
+  assert.match(await forecast.getByRole('listitem').nth(1).innerText(), /Thread and account do not match/)
   await show([primary, studio, offline], { activityStale: true })
   assert.equal(await rows.filter({ hasText: 'Stale snapshot' }).count(), 3)
   assert.doesNotMatch(await details.innerText(), /Signed in|Listed/)

@@ -148,6 +148,35 @@ test('Usage scopes each quota read to the selected connection and discards late 
     await actions(),
     ['second', 'default', 'second'].map((accountId) => ['readQuota', { accountId }]),
   )
+  // A different provider can reuse the same profile id, display name and
+  // connection flags. It owns neither the worker totals nor the last read.
+  await check.click()
+  await page.evaluate(() => window.complete[3](62))
+  assert.equal(await meter.getAttribute('aria-valuenow'), '62')
+  await show([primary, { ...team, provider: 'claude' }])
+  assert.equal(await meter.count(), 0)
+  assert.equal(await check.count(), 0)
+  assert.equal(await picker.inputValue(), 'second')
+  assert.equal((await actions()).length, 4)
+  assert.deepEqual(await table.locator('tbody th').allTextContents(), [
+    'Default',
+    'Studio',
+    'Codex · second (historical)',
+  ])
+  assert.deepEqual(await table.locator('tbody td').allTextContents(), [
+    '0',
+    '1',
+    'Unknown',
+    '0',
+    '0',
+    '—',
+    '1',
+    '3',
+    '1,234Partial',
+  ])
+  assert.match(await page.locator('.usage-agents').innerText(), /Lee\s+Codex · second \(historical\)/)
+  assert.deepEqual(await page.locator('.usage-stats dd').allTextContents(), ['1', '4', '1,234'])
+  assert.ok(await page.locator('.usage-body').evaluate((el) => el.scrollWidth <= el.clientWidth))
   await show([primary, team], { ...p, demo: true })
   assert.equal(await table.count(), 0)
   assert.equal(await picker.count(), 0)

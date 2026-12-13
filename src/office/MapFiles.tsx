@@ -1,8 +1,8 @@
 import { useLayoutEffect, useRef } from 'react'
-import { FolderGit2, GitFork, UsersRound } from 'lucide-react'
+import { FolderGit2, GitFork, MessageSquareText, UsersRound } from 'lucide-react'
 import type { MissionScope } from '../missions/scope'
 import type { Panel, Project, Worker } from '../types'
-import { checkoutGroup, MapCard } from './MapCard'
+import { checkoutGroup, checkoutPath, MapCard } from './MapCard'
 import './map-files.css'
 
 type Props = {
@@ -16,7 +16,8 @@ type Props = {
 
 export function MapFiles({ p, workers, focus, selected, open, scope }: Props) {
   const current = useRef<HTMLDivElement>(null)
-  const selectedPath = workers.find((w) => w.id === selected)?.cwd || p.cwd
+  const active = workers.find((w) => w.id === selected)
+  const selectedPath = active && checkoutPath(p, active)
   useLayoutEffect(() => {
     current.current?.scrollIntoView({ block: 'nearest' })
   }, [selected, selectedPath])
@@ -24,9 +25,9 @@ export function MapFiles({ p, workers, focus, selected, open, scope }: Props) {
   // Only visible agents get cards. Sharing follows the checkout across the
   // entire project, even when a mission hides everyone else in that folder.
   const visible = new Set(workers.map((w) => w.id))
-  const groups = new Map<string | undefined, Worker[]>()
+  const groups = new Map<string | null | undefined, Worker[]>()
   for (const w of workers) {
-    const cwd = w.cwd || p.cwd
+    const cwd = checkoutPath(p, w)
     const group = groups.get(cwd)
     if (group) group.push(w)
     else groups.set(cwd, [w])
@@ -34,25 +35,29 @@ export function MapFiles({ p, workers, focus, selected, open, scope }: Props) {
 
   return (
     <div className="map-files" role="region" aria-label="Agents by checkout">
-      <p className="map-files-hint">
-        {p.demo
-          ? 'These agents share an example checkout. No local files are used.'
-          : 'Agents in the same checkout see each other’s edits. Separate worktrees keep their own files.'}
-      </p>
+      {!(groups.size === 1 && groups.has(null)) && (
+        <p className="map-files-hint">
+          {p.demo
+            ? 'These agents share an example checkout. No local files are used.'
+            : 'Agents in the same checkout see each other’s edits. Separate worktrees keep their own files.'}
+        </p>
+      )}
       <div className="map-files-groups">
         {Array.from(groups, ([cwd, members]) => {
+          const textOnly = cwd === null
           const all = checkoutGroup(p, members[0])
           const hidden = all.filter((w) => !visible.has(w.id))
           const outside = scope && hidden.every((w) => !scope.participants.has(w.id))
-          const worktree = cwd !== p.cwd
-          const Icon = worktree ? GitFork : FolderGit2
-          const title = p.demo ? 'Example checkout' : worktree ? 'Worktree' : 'Project checkout'
+          const worktree = !!cwd && cwd !== p.cwd
+          const Icon = textOnly ? MessageSquareText : worktree ? GitFork : FolderGit2
+          const checkout = p.demo ? 'Example checkout' : worktree ? 'Worktree' : 'Project checkout'
+          const title = textOnly ? 'Text only · No checkout' : checkout
           // Prefer a row of 192–226px cards. Leave room for the heading on small groups.
           const frame = 26 + (members.length - 1) * 12
           return (
             <section
               className="map-files-group"
-              key={cwd || ''}
+              key={textOnly ? 'text' : 'files:' + (cwd || '')}
               aria-label={p.demo || !cwd ? title : title + ' · ' + cwd}
               style={{
                 flexBasis: members.length * 192 + frame,
@@ -71,10 +76,16 @@ export function MapFiles({ p, workers, focus, selected, open, scope }: Props) {
                     Shared by {all.length}
                   </span>
                 ) : (
-                  <span>1 agent</span>
+                  <span>
+                    {members.length} {members.length === 1 ? 'agent' : 'agents'}
+                  </span>
                 )}
               </div>
-              {!p.demo && <code dir="ltr">{cwd || 'Path unavailable'}</code>}
+              {textOnly ? (
+                <p className="map-files-peers">Text responses only. No access to files or tools.</p>
+              ) : (
+                !p.demo && <code dir="ltr">{cwd || 'Path unavailable'}</code>
+              )}
               {hidden.length > 0 && (
                 <p className="map-files-peers">
                   <strong>{outside ? 'Outside this mission' : 'Also sharing'} · </strong>

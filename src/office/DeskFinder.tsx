@@ -7,13 +7,14 @@ import './desk-finder.css'
 
 type Props = {
   project: Project
+  profile?: (worker: Worker) => string | undefined
   workers: Worker[]
   relation: (worker: Worker) => string | undefined
   jump: (id: string) => void
   close: () => void
 }
 
-export function DeskFinder({ project, workers, relation, jump, close }: Props) {
+export function DeskFinder({ project, profile, workers, relation, jump, close }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
@@ -32,7 +33,7 @@ export function DeskFinder({ project, workers, relation, jump, close }: Props) {
     }
     return workers
       .filter((w) => {
-        const text = (w.name + ' ' + w.role).toLowerCase()
+        const text = [w.name, w.role, profile?.(w)].join(' ').toLowerCase()
         return terms.every((term) => text.includes(term))
       })
       .sort((a, b) => rank(a) - rank(b))
@@ -69,11 +70,12 @@ export function DeskFinder({ project, workers, relation, jump, close }: Props) {
             spellCheck={false}
             role="combobox"
             aria-label="Find agent by name or role"
+            aria-description={profile ? 'You can also search by provider or profile.' : undefined}
             aria-expanded="true"
             aria-controls={id}
             aria-autocomplete="list"
             aria-activedescendant={index >= 0 ? id + '-' + index : undefined}
-            placeholder="Agent name or role"
+            placeholder={profile ? 'Name, role or profile' : 'Agent name or role'}
             onChange={(e) => {
               setQuery(e.target.value)
               setSelected(matches(e.target.value)[0]?.id)
@@ -104,12 +106,14 @@ export function DeskFinder({ project, workers, relation, jump, close }: Props) {
           {results.map((w, i) => {
             const state = status(project, w)
             const scope = relation(w)
+            const account = profile?.(w)
             return (
               <button
                 id={id + '-' + i}
                 key={w.id}
                 role="option"
                 aria-label={[w.name, w.role, statuses[state], scope].filter(Boolean).join(' · ')}
+                aria-description={account}
                 aria-selected={i === index}
                 tabIndex={-1}
                 onClick={() => jump(w.id)}
@@ -118,6 +122,7 @@ export function DeskFinder({ project, workers, relation, jump, close }: Props) {
                 <span>
                   <strong>{w.name}</strong>
                   {w.role}
+                  {account && <small dir="auto">{account}</small>}
                   {scope && <small>{scope}</small>}
                 </span>
                 <span className={'pill ' + state}>

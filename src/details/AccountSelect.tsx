@@ -1,12 +1,33 @@
 import { UserRound } from 'lucide-react'
-import { uniqueById } from '../records'
-import type { Account } from '../types'
+import { unique, uniqueById } from '../records'
+import { accountLabels } from '../work/threadAccount'
+import { confirmedNext, turnAccounts } from '../TurnSettings'
+import type { Account, Worker } from '../types'
 import type { Scope } from './context'
 
 function unavailable(account?: Account) {
   if (!account) return 'Unavailable'
   if (!account.online) return 'Offline'
   if (!account.signedIn) return 'Signed out'
+}
+
+// Existing threads can belong to a provider that the creation picker
+// deliberately does not offer. Never infer identity from a display name.
+export function threadAccount({ p, snapshot }: Scope, worker: Worker) {
+  const accounts = turnAccounts(snapshot)
+  const labels = accountLabels(p, accounts)
+  const account = labels.get(worker)
+  const next = confirmedNext(p, worker, accounts)
+  const textOnly = !p.demo && account.provider === 'claude'
+  return {
+    ...account,
+    textOnly,
+    next,
+    visible: labels.visible || (!p.demo && !!snapshot?.accounts && !account.profile),
+    mismatch: account.mismatch || account.ambiguous,
+    problem: account.problem ?? (textOnly && !next ? 'Settings unverified' : undefined),
+    label: textOnly ? 'Claude Code' : account.label,
+  }
 }
 
 // Keep the model picker, role previews and fork checks on the same account.
@@ -53,7 +74,27 @@ type Props = {
 
 export function AccountSelect({ account, mode, choose }: Props) {
   const { id, selected, choices, problem } = account
-  if (mode === 'edit' || mode === 'fork')
+  if (mode === 'edit' || mode === 'fork') {
+    const { p, panel } = account.context
+    const worker = unique(p.workers, mode === 'edit' ? panel.id : panel.worker)
+    const saved = worker && threadAccount(account.context, worker)
+    if (saved?.textOnly || saved?.mismatch)
+      return (
+        <div className="rd-stack rd-tight">
+          <span>
+            {saved.label}
+            {saved.name && (
+              <>
+                {' '}
+                · <bdi>{saved.name}</bdi>
+              </>
+            )}
+          </span>
+          <span role="status" className="rd-warn">
+            {saved.problem && saved.problem + '. '}Editing and forking are unavailable for this agent.
+          </span>
+        </div>
+      )
     return (
       <div className="rd-stack rd-tight">
         <span className="rd-name rd-inline">
@@ -72,6 +113,7 @@ export function AccountSelect({ account, mode, choose }: Props) {
         )}
       </div>
     )
+  }
   const field = (
     <label className="rd-field">
       Codex account

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { agentName } from '../details/moveEndpoint'
 import { unique } from '../records'
 import type { DetailProps } from '../types'
-import type { capacityPreview } from './capacityPreview.mjs'
+import { accountMismatch, missionRestriction, type capacityPreview } from './capacityPreview.mjs'
 import { AccountAdvice, type AdviceControls } from './AccountAdvice'
 import { capacityEvidence } from './compareAccounts'
 import './AccountReadiness.css'
@@ -29,20 +29,23 @@ export function AccountReadiness({ p, snapshot, info, ...controls }: Props) {
     // never inherit the model list or connection of a different account.
     const single = id === 'default' && !accounts.length
     const account = unique(accounts, id)
-    const catalog = single ? snapshot : account
-    const name = account?.name || (id === 'default' ? 'Default' : id)
-    const hold = info.accountHolds.get(worker.id)
-    const connected = !stale && !hold && catalog?.online && catalog.signedIn
+    const mismatch = accountMismatch(worker, account)
+    const catalog = mismatch ? undefined : single ? snapshot : account
+    const name = mismatch ? 'Saved account' : account?.name || (id === 'default' ? 'Default' : id)
+    const accountHold = info.accountHolds.get(worker.id)
+    const restriction = missionRestriction(worker)
+    const connected = !stale && !accountHold && !restriction && catalog?.online && catalog.signedIn
     let status = 'Connection unknown'
     if (stale) status = stale
-    else if (worker.threadAccountMismatch && hold) status = hold
+    else if (mismatch) status = mismatch
     else if (snapshot && !catalog) status = 'Unavailable'
     else if (catalog?.online === false) status = 'Offline'
     else if (catalog?.signedIn === false) status = 'Signed out'
+    else if (restriction) status = restriction
     else if (connected) status = 'Signed in'
     // Current turns and saved preferences can differ from the projected
     // settings for a new stage. Never fill an absent setting from defaults.
-    const { model, effort } = worker.nextSettings ?? {}
+    const { model, effort } = mismatch ? {} : (worker.nextSettings ?? {})
     const models = connected ? catalog.models : undefined
     const support = model
       ? listed(
@@ -51,10 +54,21 @@ export function AccountReadiness({ p, snapshot, info, ...controls }: Props) {
         )
       : 'Model unknown'
     const reasoning = effort && listed(effort, unique(models ?? [], model)?.efforts)
-    return { worker, stages, name, status, connected, model, support, effort, reasoning }
+    return {
+      worker,
+      stages,
+      name,
+      status,
+      connected,
+      model,
+      support,
+      effort,
+      reasoning,
+      hold: !mismatch && worker.effortHold,
+    }
   })
   const unavailable = rows.filter((r) => !r.connected).length
-  const held = rows.filter(({ worker }) => worker.effortHold).length
+  const held = rows.filter(({ hold }) => hold).length
   const missing = rows.filter((r) => r.support === 'Not listed' || r.reasoning === 'Not listed').length
   return (
     <details className="ms-accounts" onToggle={(event) => expand(event.currentTarget.open)}>
@@ -90,7 +104,7 @@ export function AccountReadiness({ p, snapshot, info, ...controls }: Props) {
         </p>
       )}
       <ul aria-label="Selected owners and accounts">
-        {rows.map(({ worker, stages, name, status, connected, model, support, effort, reasoning }) => (
+        {rows.map(({ worker, stages, name, status, connected, model, support, effort, reasoning, hold }) => (
           <li key={worker.id}>
             <span>
               <strong>
@@ -117,9 +131,9 @@ export function AccountReadiness({ p, snapshot, info, ...controls }: Props) {
               ) : (
                 <div className="ms-muted">Reasoning unknown</div>
               )}
-              {worker.effortHold && (
+              {hold && (
                 <div className="ms-caution">
-                  {stale ? 'Last reported effort hold' : 'Effort policy hold'} · {worker.effortHold}
+                  {stale ? 'Last reported effort hold' : 'Effort policy hold'} · {hold}
                 </div>
               )}
             </div>

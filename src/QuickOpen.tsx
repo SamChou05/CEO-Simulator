@@ -21,6 +21,7 @@ import {
 } from 'lucide-react'
 import { toolIcons } from './ProjectTools'
 import { Avatar } from './Avatar'
+import { threadAccounts } from './work/threadAccount'
 import { quickMissions } from './quickMissions'
 import type { RecentThread } from './recentThreads'
 import { uniqueById } from './records'
@@ -31,7 +32,7 @@ import { label, status, statuses } from './model'
 import { decisionRecord } from './work/decisionRecord'
 import { planningReplies, proposalSearch } from './proposalSearch'
 import { matchWorkerGoal, WorkerGoalMatch } from './WorkerGoalMatch'
-import type { Panel, Project, Worker } from './types'
+import type { Account, Panel, Project, Worker } from './types'
 import {
   bindings,
   commands,
@@ -65,6 +66,7 @@ type Result = {
   group: string
   groupLabel?: string
   threadStatus?: string
+  account?: string
   source?: string
   action: () => void
   icon: LucideIcon
@@ -81,6 +83,7 @@ type Result = {
   fixedTarget?: boolean
 }
 type Props = {
+  accounts?: Account[]
   recent?: RecentThread[]
   previous?: RecentThread
   openSavedView: (view: SavedView) => void
@@ -97,7 +100,7 @@ function preview(text: string, term: string) {
   return (start ? '…' : '') + text.slice(start, start + 150).replace(/\s+/g, ' ')
 }
 function search(
-  { projects, active, prefs, run, jump, openSavedView, recent = [], previous }: Props,
+  { projects, accounts, active, prefs, run, jump, openSavedView, recent = [], previous }: Props,
   query: string,
   section: string,
 ) {
@@ -127,6 +130,20 @@ function search(
     }
   }
 
+  const byProject = new Map(projects.map((p) => [p, threadAccounts(p, accounts)]))
+  function thread(p: Project, w: Worker) {
+    const account = byProject.get(p)?.(w)
+    return {
+      // A held selection must not transfer to a replacement account.
+      key: JSON.stringify([w.id, !!p.demo, w.accountId, w.provider, account]),
+      account,
+      source: [w.provider !== 'claude' && w.branch, account].filter(Boolean).join(' '),
+      worker: w,
+      fixedTarget: true,
+      action: () => jump(p, { kind: 'thread', id: w.id }),
+    }
+  }
+
   const nameCounts = new Map<string, number>()
   for (const p of projects) nameCounts.set(p.name, (nameCounts.get(p.name) ?? 0) + 1)
   const projectName = (p: Project) =>
@@ -136,7 +153,7 @@ function search(
     for (const { project: p, worker: w, current } of recent) {
       collect(
         {
-          key: JSON.stringify([w.id, !!p.demo]),
+          ...thread(p, w),
           group: recentGroup,
           groupLabel: current ? 'Current' : 'Recent',
           title:
@@ -145,11 +162,7 @@ function search(
               w,
             ) ?? w.name,
           detail: [projectName(p), w.role, statuses[status(p, w)]].join(' · '),
-          source: w.branch,
           icon: History,
-          worker: w,
-          fixedTarget: true,
-          action: () => jump(p, { kind: 'thread', id: w.id }),
         },
         p.id,
       )
@@ -215,7 +228,7 @@ function search(
       action: () => openSavedView(v),
     })
   const emptyAll = section === 'All' && !q
-  const roster = emptyAll ? new Set(uniqueById(projects)) : undefined
+  const roster = new Set(uniqueById(projects))
   const visits = new Map(
     recent.map(({ project, worker, current }, index) => [
       threadKey(project, worker.id),
@@ -238,9 +251,8 @@ function search(
       icon: Folder,
       pin: view?.pin,
     })
-    // Empty All uses exact, visible targets only. A live refresh must not
-    // transfer a selection to a namesake or to the demo.
-    const workers = !roster ? p.workers : roster.has(p) ? uniqueById(p.workers) : []
+    // An account label cannot disambiguate two identical navigation IDs.
+    const workers = roster.has(p) ? uniqueById(p.workers) : []
     const names = agentLabels(q ? workers : workers.filter((w) => !w.archived))
     for (const w of workers) {
       if (w.archived && !q) continue
@@ -252,15 +264,11 @@ function search(
           : statuses[state]
       const detail = project + ' · ' + w.role
       const row = add({
-        key: JSON.stringify([w.id, !!p.demo]),
+        ...thread(p, w),
         group: 'Agents',
-        fixedTarget: true,
         title: names.get(w.id) ?? w.name,
         detail: detail + ' · ' + activity,
         icon: Activity,
-        worker: w,
-        action: () => jump(p, { kind: 'thread', id: w.id }),
-        source: w.branch,
         pin: view?.pins?.includes(w.id),
       })
       if (!emptyAll || !row || row.pin || !!p.demo !== !!active.demo) continue
@@ -426,6 +434,14 @@ function search(
   return page
 }
 
+function placeholder(section: string, accounts?: Account[]) {
+  const mixed = accounts?.some((a) => a?.id !== 'default')
+  if (section === recentGroup) return mixed ? 'Recent thread or account…' : 'Search recent threads…'
+  if (section === 'Agents') return mixed ? 'Name, role, goal, or account…' : 'Search by name, role, or goal…'
+  if (section === 'Missions') return 'Goal, stage, or owner…'
+  return 'Search projects, agents, goals, tasks, or commands…'
+}
+
 export function QuickOpen(props: Props) {
   const [query, setQuery] = useState('')
   const [section, select] = useState<string>('All')
@@ -492,15 +508,7 @@ export function QuickOpen(props: Props) {
             aria-controls="quick-results"
             aria-activedescendant={results.length && !stale ? 'quick-' + selected : undefined}
             value={query}
-            placeholder={
-              section === 'Missions'
-                ? 'Goal, stage, or owner…'
-                : section === recentGroup
-                  ? 'Search recent threads…'
-                  : section === 'Agents'
-                    ? 'Search by name, role, or goal…'
-                    : 'Search projects, agents, goals, tasks, or commands…'
-            }
+            placeholder={placeholder(section, props.accounts)}
             onChange={(e) => {
               setQuery(e.target.value)
               setSelection(undefined)
@@ -547,6 +555,7 @@ export function QuickOpen(props: Props) {
                 group,
                 groupLabel,
                 threadStatus,
+                account,
                 shortcut,
                 pin,
                 request,
@@ -588,6 +597,11 @@ export function QuickOpen(props: Props) {
                     {detail}
                     {timestamp && <span className="quick-mission-time"> · {timestamp}</span>}
                   </small>
+                  {account && (
+                    <small style={{ display: 'block', whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
+                      <bdi>{account}</bdi>
+                    </small>
+                  )}
                   {goal && <WorkerGoalMatch match={goal} />}
                   {context && (
                     <small className={group === 'Messages' ? 'message-match' : undefined} title={context}>

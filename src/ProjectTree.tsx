@@ -29,7 +29,8 @@ import {
 import { ProjectGroups } from './ProjectGroups'
 import { Avatar } from './Avatar'
 import { isProjectPage, type Go, type Nav, type Page } from './Work'
-import type { Project, Worker } from './types'
+import type { Account, Project, Worker } from './types'
+import { threadAccounts } from './work/threadAccount'
 import { arrange, chord, colors, commands, shortcut, type WorkspacePrefs } from './preferences'
 import { priorityIssue, status } from './model'
 import { draftKey, useLocalText } from './localDrafts'
@@ -51,6 +52,7 @@ function Draft({ project, id }: { project: string; id: string }) {
   return text.trim() ? <PenLine size={12} className="has-draft" aria-label="Unsent draft" /> : null
 }
 type Props = {
+  accounts?: Account[]
   projects: Project[]
   current: Project
   page: Page
@@ -60,7 +62,7 @@ type Props = {
   activeThread?: string
 }
 type Menu = { project: string; worker?: string; anchor: HTMLElement }
-export function ProjectTree({ projects, current, page, go, nav, ui, activeThread }: Props) {
+export function ProjectTree({ projects, current, page, go, nav, ui, activeThread, accounts }: Props) {
   const { prefs, view } = ui
   const focus = useAttention(projects)
   const hiddenCount = attentionScope(projects, current, focus).quiet.size
@@ -266,6 +268,7 @@ export function ProjectTree({ projects, current, page, go, nav, ui, activeThread
           const expanded = !v.collapsed && (!project.demo || current.demo)
           const workers = visible(project)
           const labels = agentLabels(project.workers.filter((other) => !other.archived))
+          const lookup = expanded ? threadAccounts(project, accounts) : undefined
           const needs = project.issues.filter((i) => !i.closed).length
           const Icon = expanded ? FolderOpen : Folder
           const local = isProjectPage(page)
@@ -311,9 +314,21 @@ export function ProjectTree({ projects, current, page, go, nav, ui, activeThread
                 <div className="team">
                   {workers.map((w) => {
                     const name = labels.get(w.id) ?? w.name
+                    const profile = lookup?.(w)
+                    const title =
+                      profile || name !== w.name
+                        ? [name, w.role, profile].filter(Boolean).join(' · ')
+                        : w.role
                     const key = threadKey(project, w.id)
                     const active = activeThread === key
                     const pinned = !!v.pins?.includes(w.id)
+                    const marks = (
+                      <>
+                        {w.lead && <Crown className="crown" size={13} />}
+                        {pinned && <Pin size={12} color="var(--accent)" />}
+                        <Draft project={project.id} id={w.id} />
+                      </>
+                    )
                     return (
                       <div
                         key={key}
@@ -353,16 +368,28 @@ export function ProjectTree({ projects, current, page, go, nav, ui, activeThread
                       >
                         <button
                           className="agent-main"
+                          data-profile={profile ? true : undefined}
                           aria-current={active || undefined}
                           onClick={() => go({ kind: 'thread', id: w.id }, project)}
-                          title={name === w.name ? w.role : name + ' · ' + w.role}
+                          title={title}
                         >
                           <Avatar skin={w.skin} size={24} />
-                          <span>{name}</span>
-                          {w.lead && <Crown className="crown" size={13} />}
-                          {pinned && <Pin size={12} color="var(--accent)" />}
-                          <Draft project={project.id} id={w.id} />
+                          {profile && name !== w.name ? (
+                            <span className="tree-thread">
+                              <span>{w.name}</span>
+                              <bdi>{name.slice(w.name.length)}</bdi>
+                            </span>
+                          ) : (
+                            <span>{name}</span>
+                          )}
+                          {!profile && marks}
                           <i className={'dot ' + status(project, w)} />
+                          {profile && (
+                            <small>
+                              <bdi>{profile}</bdi>
+                              {marks}
+                            </small>
+                          )}
                         </button>
                         <button
                           className="tree-menu"
