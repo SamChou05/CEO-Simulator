@@ -42,6 +42,32 @@ test('literal project lookup returns a bounded current excerpt and detects chang
   assert.throws(() => page(first.next), /cursor/)
 })
 
+test('only one complete short decision includes its premise when a literal match comes late', () => {
+  const query = 'North / 🧭'
+  const text = 'Reserve 17. '.padEnd(384 - query.length, '·') + query
+  const rule = note(text, { decision: true, history: ['PRIVATE'], revision: 2 })
+  const p = project(rule, note(query, { decision: true, withdrawn: true }))
+  const search = (kind) => lookupNotes(p, { query, kind }).matches
+  const [match] = search()
+  assert.equal(match.text, text)
+  assert.equal(match.truncated, false)
+  assert.doesNotMatch(JSON.stringify(match), /PRIVATE/)
+
+  const finding = note(text)
+  p.notes.push(finding)
+  assert.ok(search().every((m) => m.truncated))
+  assert.ok(search('finding')[0].truncated)
+  assert.deepEqual(search('decision'), [match])
+  rule.text = 'X' + text
+  rule.revision++
+  const [long] = search('decision')
+  assert.ok(long.truncated && long.text.endsWith(query) && long.text.isWellFormed())
+  assert.throws(() => lookupNotes(p, { id: match.id, revision: match.revision }), /changed/)
+  assert.equal(lookupNotes(p, { id: long.id, revision: long.revision }).entry.text, rule.text)
+  rule.withdrawn = true
+  assert.deepEqual(search('decision'), [])
+})
+
 test('exact reads preserve whole Unicode code points and never include history or private source fields', () => {
   const text = 'x'.repeat(2047) + '🍒' + '🌍'.repeat(1400)
   const n = note(text, { worker: 'PRIVATE', source: 'PRIVATE', sources: ['PRIVATE'], history: ['PRIVATE'] })

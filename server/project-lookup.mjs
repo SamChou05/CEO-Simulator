@@ -118,7 +118,11 @@ export function lookupNotes(p, a) {
     )
     start = Number(m[2])
   }
-  const matches = rows.slice(start, start + pageSize).map(({ n, start }) => excerpt(n, start, maxExcerpt))
+  // A lone decision that fits can include its premise even on a late match.
+  const matches = rows.slice(start, start + pageSize).map(({ n, start }) => {
+    const whole = rows.length === 1 && n.decision === true && n.text.length <= maxExcerpt
+    return excerpt(n, whole ? 0 : start, maxExcerpt)
+  })
   const end = start + matches.length
   return { matches, ...(end < rows.length && { next: version + '.' + end }) }
 }

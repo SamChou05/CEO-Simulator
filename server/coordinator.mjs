@@ -546,13 +546,21 @@ export class Coordinator {
     }
     const w = this.pick(p, a.worker)
     if (a.parent) checkManualTarget(p, w, a)
-    if (a.github && a.expectedGitHubOwner !== undefined)
+    const linked = a.github && a.expectedGitHubOwner !== undefined
+    if (linked || a.expectedTaskOwner !== undefined) {
+      const version = missionVersion(p, w, this.modelCatalog())
       check(
-        w.id === a.worker &&
-          !p.workers.some((other) => other !== w && other.id === w.id) &&
-          a.expectedGitHubOwner === missionVersion(p, w, this.modelCatalog()),
-        'The GitHub task recipient changed. Review the agent and checkout before assigning.',
+        typeof a.worker === 'string' &&
+          a.worker.trim() &&
+          w.id === a.worker &&
+          p.workers.filter((other) => other.id === w.id).length === 1 &&
+          (!linked || a.expectedGitHubOwner === version) &&
+          (a.expectedTaskOwner === undefined || a.expectedTaskOwner === version),
+        linked
+          ? 'The GitHub task recipient changed. Review the agent and checkout before assigning.'
+          : 'The task recipient changed. Review the agent and checkout before assigning.',
       )
+    }
     const t = newTask(p, w, a, repair)
     if (w.provider === 'claude') authorizeTextTask(this, p, w, t, request)
     writeAssignment(this, p, a, t, undefined, request)
@@ -2009,6 +2017,10 @@ export class Coordinator {
     check(
       a.type === 'editTask' || !Object.hasOwn(a, 'revisionFeedback'),
       'Edit the pending revision on its task.',
+    )
+    check(
+      a.type === 'task' || !Object.hasOwn(a, 'expectedTaskOwner'),
+      'Review the task recipient only when creating an assignment.',
     )
     check(
       a.checkAfterDelegation === undefined || a.type === 'task',

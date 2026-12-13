@@ -113,7 +113,9 @@ One local run measured the following totals across both workers. Full request by
 
 Each completed case used revision 2, asked Stock once, returned the correct carton count and recorded three starts. The ambiguous pin supplies the scope up front. With the North rule withdrawn before dispatch, the pinned task stopped for review with zero requests. The lookup path reached a question after two requests. Neither supplied an answer from the other warehouse. This tests delivery and accounting with scripted choices. Human time, model judgment and actual token savings remain unmeasured.
 
-Keep production lookup unchanged. Require a correct result, explicit uncertainty when the scope is unclear, and fewer total requests or measured tokens before adopting a more complex lookup. Never infer authority from ranking.
+A [scripted lookup with the installed CLI](test/codex-lookup.integration.mjs) searches for a phrase at the end of an older decision. Previously the excerpt omitted the quantity at the beginning, so the script needed a separate exact read. When exactly one result is a decision and the whole text fits within 384 UTF-16 code units, one lookup now returns both the quantity and its revision. [Boundary tests](test/project-lookup.test.mjs) preserve existing behavior for findings, multiple matches and longer entries. This measures the scripted path only. Live model behavior and token cost remain unknown.
+
+Keep production search literal. Require a correct result, explicit uncertainty when the scope is unclear, and fewer total requests or measured tokens before adopting a more complex lookup. Never infer authority from ranking.
 
 ## Efficiency per correct result
 

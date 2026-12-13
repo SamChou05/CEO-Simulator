@@ -1,6 +1,7 @@
 import { useRef, useState, type MouseEvent } from 'react'
 import { ChevronRight, Copy, FileClock, Trash2 } from 'lucide-react'
 import type { TaskRecovery, UnsentTask } from '../taskRecovery'
+import { usePanel } from './context'
 import { date } from './format'
 import './unsent-tasks.css'
 
@@ -41,22 +42,42 @@ function SavedText({ content }: Pick<UnsentTask, 'content'>) {
   )
 }
 
-const pending =
-  'Submission unconfirmed. Check Tasks first. An exact retry reuses the original request. Edited details can create a new task.'
+function Unconfirmed({ matchingTask, reason }: Pick<UnsentTask, 'matchingTask' | 'reason'>) {
+  const { open } = usePanel()
+  return (
+    <div role="status" className="rd-box rd-callout">
+      Submission unconfirmed.{' '}
+      {matchingTask ? (
+        <>
+          One task matches a request ID from this draft. Sending edits can create another task.{' '}
+          <button
+            key={matchingTask}
+            type="button"
+            className="rd-link"
+            onClick={() => open({ kind: 'task', id: matchingTask })}
+          >
+            Open matching task
+          </button>
+        </>
+      ) : reason ? (
+        'Check Tasks before creating another task.'
+      ) : (
+        'Check Tasks first. An exact retry reuses the original request. Edited details can create a new task.'
+      )}
+    </div>
+  )
+}
 
 export function UnsentTasks({ recovery }: { recovery?: TaskRecovery }) {
+  const { busy } = usePanel()
   const summaryRef = useRef<HTMLElement>(null)
   const [confirm, setConfirm] = useState<string>()
   const [notice, setNotice] = useState('')
   const [attempted, setAttempted] = useState(false)
   if (!recovery) return null
   const { items, pristine, resume, discard } = recovery
-  if (!pristine && attempted)
-    return (
-      <p role="status" className="rd-box rd-callout">
-        {pending}
-      </p>
-    )
+  if (!pristine && !busy && (attempted || recovery.matchingTask))
+    return <Unconfirmed matchingTask={recovery.matchingTask} />
   if (!items.length) return null
   if (!pristine) return <p className="rd-muted">Reopen New task to recover other drafts.</p>
 
@@ -122,13 +143,7 @@ export function UnsentTasks({ recovery }: { recovery?: TaskRecovery }) {
                 {content.title.trim() ? content.title : 'No goal yet'}
               </p>
               {summary && <span className="rd-muted">{summary}</span>}
-              {item.submitted && (
-                <p className="rd-box rd-callout">
-                  {item.reason
-                    ? 'Submission unconfirmed. Check Tasks before creating another task.'
-                    : pending}
-                </p>
-              )}
+              {item.submitted && <Unconfirmed matchingTask={item.matchingTask} reason={item.reason} />}
               {item.reason && (
                 <>
                   <p className="rd-muted">{item.reason}</p>

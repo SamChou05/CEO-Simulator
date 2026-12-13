@@ -64,7 +64,7 @@ async function fixture(t, browser, output, width = 1260) {
       if (control.drop) return route.abort()
       return route.fulfill({ json: { result } })
     } catch (err) {
-      errors.push(err.message)
+      if (!control.expectedError?.test(err.message)) errors.push(err.message)
       return route.fulfill({ status: 400, json: { error: err.message } })
     }
   })
@@ -72,6 +72,9 @@ async function fixture(t, browser, output, width = 1260) {
     await page.goto('https://relay.invalid/')
     await page.evaluate((initial) => {
       window.EventSource = class {
+        set onerror(fn) {
+          window.disconnect = fn
+        }
         set onmessage(fn) {
           window.publish = (s) => fn({ data: JSON.stringify(s) })
           window.publish(initial)
@@ -114,13 +117,14 @@ async function fixture(t, browser, output, width = 1260) {
     await field('title').fill(title)
     await close()
   }
-  const publish = ({ legacy = false } = {}) =>
+  const publish = ({ legacy = false, held = false } = {}) =>
     page.evaluate(
-      ([s, legacy]) => {
+      ([s, legacy, held]) => {
         if (legacy) for (const p of s.projects) for (const w of p.workers) delete w.missionVersion
+        if (held) s.projects[0].storageHold = { id: 'hold', since: 1 }
         window.publish(s)
       },
-      [relay.snapshot(), legacy],
+      [relay.snapshot(), legacy, held],
     )
   return {
     page,
@@ -137,6 +141,7 @@ async function fixture(t, browser, output, width = 1260) {
     save,
     publish,
     project: relay.projects[0],
+    other: relay.projects[1],
   }
 }
 
@@ -151,6 +156,263 @@ test('unsent tasks in the workspace', async (t) => {
   t.after(() => browser.close())
   const output = await workspaceBundle()
   const setup = (t, width) => fixture(t, browser, output, width)
+
+  async function fromDecision({ page, button, field, summary }) {
+    await page.getByTitle('Project brief', { exact: true }).first().click()
+    await button('Create task with decision').click()
+    await field('title').waitFor()
+    assert.equal(await field('title').inputValue(), '')
+    assert.equal(await summary.count(), 0)
+  }
+
+  async function reopenDraft({ close, open, summary, button }) {
+    await close()
+    await open()
+    await summary.click()
+    await button('Resume draft').click()
+  }
+
+  for (const resumed of [false, true]) {
+    const when = resumed ? 'after resume and account change' : 'before the first goal edit'
+    await t.test('losing lead authority keeps the draft read-only ' + when, async (t) => {
+      const ui = await setup(t)
+      const { modal, field, button, open, close, summary, actions, publish, project } = ui
+      await open()
+      await modal.locator('summary').filter({ hasText: 'Automatic delegation' }).click()
+      const check = field('checkAfterDelegation')
+      await check.check()
+      if (resumed) {
+        await field('title').fill('Initial draft')
+        await reopenDraft(ui)
+        assert.ok(await check.isChecked())
+        project.workers[0].accountId = 'studio'
+      }
+      project.workers[0].lead = false
+      await publish()
+      await check.waitFor({ state: 'detached' })
+      await field('title').fill('Keep this goal')
+      assert.ok(await button('Assign task').isDisabled())
+      await close()
+      await open()
+      await summary.click()
+      const copy = modal.getByLabel('Saved draft text')
+      assert.equal(await copy.inputValue(), 'Goal\nKeep this goal')
+      assert.ok(await copy.evaluate((el) => el.readOnly))
+      assert.equal(await button('Resume draft').count(), 0)
+      assert.deepEqual(actions, [])
+      assert.deepEqual(
+        project.tasks.map((task) => task.id),
+        ['prereq'],
+      )
+    })
+  }
+
+  await t.test('resumed pins require fresh decision and owner choices after changes', async (t) => {
+    const ui = await setup(t)
+    const { page, modal, field, button, actions, publish, project } = ui
+    await fromDecision(ui)
+    await field('title').fill('Implement the format')
+    const decisions = modal.locator('summary').filter({ hasText: 'Require decisions' })
+    await reopenDraft(ui)
+    const assign = button('Assign task')
+    assert.ok(await assign.isEnabled())
+    Object.assign(project.notes[0], { text: 'Require YAML', revision: 4, history: [{ ...project.notes[0] }] })
+    await publish()
+    const revised = modal.getByRole('checkbox', { name: /Require YAML/ })
+    await decisions.getByText('Needs review').waitFor()
+    assert.ok(await assign.isDisabled())
+    if (!(await revised.isVisible())) await decisions.click()
+    await modal.getByRole('checkbox', { name: /Require JSON/ }).uncheck()
+    await revised.check()
+    assert.ok(await assign.isEnabled())
+    project.workers[0].role = 'Reviewer'
+    await publish()
+    const owner = modal.getByRole('combobox', { name: /Assign to/ })
+    await owner.locator('option').filter({ hasText: 'Reviewer' }).waitFor({ state: 'attached' })
+    assert.ok(await assign.isDisabled())
+    assert.deepEqual(actions, [])
+    await owner.selectOption('agent-0')
+    const snapshot = await page.evaluate(async () => (await fetch('/api/state')).json())
+    const version = snapshot.projects[0].workers[0].missionVersion
+    assert.ok(version)
+    await assign.click()
+    await modal.waitFor({ state: 'hidden' })
+    assert.equal(actions.length, 1)
+    assert.equal(actions[0].worker, 'agent-0')
+    assert.equal(actions[0].expectedTaskOwner, version)
+    assert.deepEqual(actions[0].decisionRefs, [{ id: 'policy', revision: 4 }])
+    assert.doesNotMatch(JSON.stringify(actions[0]), /Require YAML|Require JSON|decisionPin/)
+  })
+
+  await t.test('pin recovery survives explicit reselection of a revised requirement', async (t) => {
+    const ui = await setup(t)
+    const { modal, field, button, open, close, summary, actions, publish, project } = ui
+    await fromDecision(ui)
+    await field('title').fill('Do not lose this goal')
+    Object.assign(project.notes[0], { text: 'Require YAML', revision: 4, history: [{ ...project.notes[0] }] })
+    await publish()
+    await modal.getByRole('checkbox', { name: /Require JSON/ }).uncheck()
+    await modal.getByRole('checkbox', { name: /Require YAML/ }).check()
+    await close()
+    await open()
+    assert.equal(await summary.count(), 1)
+    await summary.click()
+    await button('Resume draft').click()
+    assert.equal(await field('title').inputValue(), 'Do not lose this goal')
+    assert.deepEqual(actions, [])
+    await button('Assign task').click()
+    await modal.waitFor({ state: 'hidden' })
+    assert.equal(actions.length, 1)
+    assert.deepEqual(actions[0].decisionRefs, [{ id: 'policy', revision: 4 }])
+    assert.doesNotMatch(JSON.stringify(actions[0]), /Require YAML|Require JSON|decisionPin/)
+  })
+
+  await t.test(
+    'closing a pinned draft offline preserves edits until the same project is current',
+    async (t) => {
+      const ui = await setup(t)
+      const { page, field, button, open, close, summary, actions, publish, jump } = ui
+      await fromDecision(ui)
+      await field('title').fill('Pinned goal')
+      await page.evaluate(() => window.disconnect())
+      await page.getByText(/Lost connection to Relay/).waitFor()
+      await field('context').fill('Written offline')
+      await close()
+      await open()
+      assert.equal(await summary.count(), 0)
+      await publish({ held: true })
+      await page.getByText(/Lost connection to Relay/).waitFor({ state: 'hidden' })
+      assert.equal(await summary.count(), 0)
+      await publish()
+      await close()
+      await jump('Orchard')
+      await open()
+      assert.equal(await summary.count(), 0)
+      await close()
+      await jump('Garden')
+      await open()
+      await summary.click()
+      await button('Resume draft').click()
+      assert.equal(await field('title').inputValue(), 'Pinned goal')
+      assert.equal(await field('context').inputValue(), 'Written offline')
+      assert.deepEqual(actions, [])
+      await button('Assign task').click()
+      await ui.modal.waitFor({ state: 'hidden' })
+      assert.deepEqual(actions[0].decisionRefs, [{ id: 'policy', revision: 3 }])
+    },
+  )
+
+  await t.test('a hold cannot rebind ordinary or pinned drafts to a different owner policy', async (t) => {
+    const ui = await setup(t)
+    const { modal, field, button, open, close, summary, actions, publish, project } = ui
+    await fromDecision(ui)
+    await field('title').fill('Before hold')
+    await publish({ held: true })
+    await modal.getByText(/Wait for a current project snapshot/).waitFor()
+    project.workers[0].lead = false
+    await publish()
+    await modal.getByText(/Wait for a current project snapshot/).waitFor({ state: 'hidden' })
+    await close()
+    await open()
+    await summary.click()
+    assert.equal(await button('Resume draft').count(), 0)
+    await field('title').fill('Ordinary goal')
+    project.workers[0].accountId = 'studio'
+    await publish({ held: true })
+    await ui.page.locator('[aria-label="Retry save for Garden"]').waitFor({ state: 'attached' })
+    await field('context').fill('During hold')
+    await close()
+    await publish()
+    await open()
+    await summary.click()
+    const texts = await modal.getByLabel('Saved draft text').evaluateAll((nodes) => nodes.map((n) => n.value))
+    assert.deepEqual(texts, ['Goal\nOrdinary goal\n\nContext\nDuring hold', 'Goal\nBefore hold'])
+    assert.equal(await button('Resume draft').count(), 0)
+    assert.deepEqual(actions, [])
+  })
+
+  await t.test('brief pins save into ordinary New task without accepting another draft', async (t) => {
+    const ui = await setup(t)
+    const { modal, field, button, open, close, save, jump, summary, actions } = ui
+    await save('Other draft')
+    await fromDecision(ui)
+    await field('title').fill('Build the formatter')
+    await modal.getByRole('combobox', { name: /Assign to/ }).selectOption('agent-1')
+    await field('requireCheck').check()
+    await modal.getByText('Start after…', { exact: true }).click()
+    await field('deps').check()
+    await close()
+    await fromDecision(ui)
+    await close()
+    await jump('Orchard')
+    await open()
+    assert.equal(await summary.count(), 0)
+    await close()
+    await jump('Garden')
+    await open()
+    await summary.press('Enter')
+    const item = modal.getByRole('article').filter({ hasText: 'Build the formatter' })
+    assert.equal(await item.count(), 1)
+    assert.doesNotMatch(await item.innerText(), /Require JSON/)
+    await item.getByRole('button', { name: 'Resume draft' }).press('Enter')
+    assert.ok(await field('requireCheck').isChecked())
+    assert.equal(await field('title').inputValue(), 'Build the formatter')
+    assert.deepEqual(actions, [])
+    await button('Assign task').click()
+    await modal.waitFor({ state: 'hidden' })
+    assert.equal(actions.length, 1)
+    assert.deepEqual(actions[0].decisionRefs, [{ id: 'policy', revision: 3 }])
+    assert.deepEqual(actions[0].deps, ['prereq'])
+    assert.equal(actions[0].requireCheck, true)
+    assert.equal(actions[0].worker, 'agent-1')
+    assert.doesNotMatch(JSON.stringify(actions[0]), /Require JSON|decisionPin/)
+    await open()
+    await summary.click()
+    assert.deepEqual(await modal.getByRole('article').locator('p').allTextContents(), ['Other draft'])
+  })
+
+  await t.test(
+    'brief pin recovery excludes removed pins and blocks stale authority or versions',
+    async (t) => {
+      const ui = await setup(t)
+      const { modal, field, button, open, close, summary, actions, publish, project } = ui
+      await fromDecision(ui)
+      await field('title').fill('Dropped requirement')
+      await modal.getByRole('checkbox', { name: /Require JSON/ }).uncheck()
+      await close()
+      project.notes.push({ id: 'finding', text: 'Local evidence', at: 3 })
+      await publish()
+      await fromDecision(ui)
+      await field('title').fill('Mixed draft')
+      await button('Attach saved finding').click()
+      await modal.getByRole('combobox', { name: 'Saved finding' }).selectOption('finding')
+      await button('Attach full finding').click()
+      await button('Remove reference').waitFor()
+      await close()
+      await fromDecision(ui)
+      await field('title').fill('Review this goal')
+      await close()
+      await open()
+      await summary.click()
+      assert.equal(await modal.getByRole('article').count(), 1)
+      await button('Resume draft').waitFor()
+      const copy = modal.getByLabel('Saved draft text')
+      project.workers[0].lead = false
+      await publish()
+      await copy.waitFor()
+      assert.equal(await button('Resume draft').count(), 0)
+      project.workers[0].lead = true
+      await publish()
+      await button('Resume draft').waitFor()
+      project.notes[0].revision++
+      await publish()
+      await copy.waitFor()
+      assert.equal(await button('Resume draft').count(), 0)
+      assert.equal(await copy.inputValue(), 'Goal\nReview this goal')
+      assert.equal(await field('title').inputValue(), '')
+      assert.deepEqual(actions, [])
+    },
+  )
 
   await t.test(
     'project switching, keyboard restore, policy and pins survive without automatic submission',
@@ -313,6 +575,121 @@ test('unsent tasks in the workspace', async (t) => {
     },
   )
 
+  await t.test(
+    'a matching request opens the exact task and preserves newer text, even for copy-only drafts',
+    async (t) => {
+      const {
+        open,
+        close,
+        button,
+        field,
+        summary,
+        modal,
+        control,
+        actions,
+        page,
+        project,
+        other,
+        publish,
+        jump,
+      } = await setup(t, 320)
+      const match = button('Open matching task')
+      await open()
+      await field('title').fill('Define schema') // Same title as an existing task in both projects.
+      control.drop = true
+      await button('Assign task').click()
+      await page.getByText('Failed to fetch', { exact: true }).waitFor()
+      control.drop = false
+      await close()
+      const [task] = project.tasks.splice(
+        project.tasks.findIndex((task) => task.id === actions[0].key),
+        1,
+      )
+      assert.equal(task.id, actions[0].key)
+      other.tasks.push({ ...task, title: 'Wrong project' })
+      await publish()
+      await open()
+      await summary.click()
+      await modal.getByText(/Submission unconfirmed/).waitFor()
+      assert.equal(await match.count(), 0)
+      task.title = 'Updated on the server'
+      project.tasks.push(task)
+      await publish()
+      await match.press('Enter')
+      await modal.getByRole('heading', { name: task.title }).waitFor()
+      await button('Back').click()
+      await button('Resume draft').click()
+      await field('title').fill('My later edit')
+      await match.click()
+      await modal.getByRole('heading', { name: task.title }).waitFor()
+      await button('Back').click()
+      assert.equal(await field('title').inputValue(), 'My later edit')
+      await close()
+      await jump('Orchard')
+      await open()
+      assert.equal(await summary.count(), 0)
+      await close()
+      await jump('Garden')
+      project.workers[0].role = 'Reviewer'
+      await publish()
+      await open()
+      await summary.click()
+      const saved = modal.getByLabel('Saved draft text')
+      assert.equal(await saved.inputValue(), 'Goal\nMy later edit')
+      assert.equal(await button('Resume draft').count(), 0)
+      await match.click()
+      await modal.getByRole('heading', { name: task.title }).waitFor()
+      await button('Back').click()
+      assert.equal(await saved.inputValue(), 'Goal\nMy later edit')
+      assert.equal(actions.length, 1)
+      assert.equal(project.tasks.length, 2)
+    },
+  )
+
+  await t.test('a stale or ambiguous snapshot cannot redirect a pending task link', async (t) => {
+    const { open, close, button, field, summary, modal, control, actions, page, project, publish } =
+      await setup(t)
+    await open()
+    control.drop = true
+    await field('title').fill('Original request')
+    await button('Assign task').click()
+    await page.getByText('Failed to fetch', { exact: true }).waitFor()
+    await close()
+    await publish()
+    await open()
+    await summary.click()
+    const match = button('Open matching task')
+    await match.focus()
+    await page.keyboard.down('Space')
+    project.tasks.push({ ...project.tasks.find((task) => task.id === actions[0].key) })
+    await publish()
+    await match.waitFor({ state: 'detached' })
+    await page.keyboard.up('Space')
+    await button('Resume draft').waitFor()
+    project.tasks.pop()
+    await publish()
+    await match.waitFor()
+    await publish({ held: true })
+    await summary.waitFor({ state: 'detached' })
+    assert.equal(await match.count(), 0)
+    await publish()
+    await summary.click()
+    await button('Resume draft').click()
+    await field('title').fill('A distinct request')
+    const failed = page.waitForEvent('requestfailed', (r) => r.url().endsWith('/api/action'))
+    await button('Assign task').click()
+    await failed
+    await close()
+    await publish()
+    await open()
+    await summary.click()
+    await modal.getByText(/Submission unconfirmed/).waitFor()
+    assert.equal(actions.length, 2)
+    assert.notEqual(actions[0].key, actions[1].key)
+    assert.equal(project.tasks.length, 3)
+    assert.equal(await match.count(), 0)
+  })
+
   await t.test('a lost response reuses the request key and never schedules a second copy', async (t) => {
     const { open, close, button, field, summary, modal, control, actions, page, project } = await setup(t)
     await open()
@@ -334,6 +711,65 @@ test('unsent tasks in the workspace', async (t) => {
     await open()
     assert.equal(await summary.count(), 0)
   })
+
+  for (const changed of ['profile', 'lead', 'recipient']) {
+    await t.test(
+      'a lost response followed by a changed ' + changed + ' cannot duplicate the same work',
+      async (t) => {
+        const ui = await setup(t)
+        const { open, button, field, modal, control, actions, page, project, publish } = ui
+        const assign = button('Assign task')
+        if (changed === 'profile') await fromDecision(ui)
+        else await open()
+        await field('title').fill('One assignment')
+        if (changed !== 'profile') {
+          await modal.locator('summary').filter({ hasText: 'Automatic delegation' }).click()
+          await field('checkAfterDelegation').check()
+          await field('delegate').check()
+        }
+        control.drop = true
+        await assign.click()
+        await page.getByText('Failed to fetch', { exact: true }).waitFor()
+        control.drop = false
+        const [first] = actions
+        assert.equal(project.tasks.filter((task) => task.id === first.key).length, 1)
+        const original = project.workers.find((w) => w.id === first.worker)
+        original.role = 'Reviewer'
+        if (changed === 'lead') original.lead = false
+        await publish()
+        const owner = modal.getByRole('combobox', { name: /Assign to/ })
+        await owner.locator('option').filter({ hasText: 'Reviewer' }).waitFor({ state: 'attached' })
+        assert.ok(await assign.isDisabled())
+        await button('Open matching task').click()
+        await modal.getByRole('heading', { name: first.title }).waitFor()
+        await button('Back').click()
+        assert.equal(await field('title').inputValue(), first.title)
+        assert.equal(actions.length, 1)
+        await owner.selectOption(changed === 'recipient' ? 'agent-1' : first.worker)
+        control.expectedError = /Check Tasks/
+        const response = page.waitForResponse('**/api/action')
+        await assign.click()
+        const reply = await response
+        assert.match(actions[1].expectedTaskOwner, /^[a-f0-9]{64}$/)
+        assert.notEqual(actions[1].expectedTaskOwner, first.expectedTaskOwner)
+        assert.equal(actions[1].key, first.key)
+        if (changed === 'profile') {
+          assert.deepEqual(actions[1], { ...first, expectedTaskOwner: actions[1].expectedTaskOwner })
+        } else {
+          assert.equal(first.checkAfterDelegation, true)
+          assert.match(first.context, /relay_delegate/)
+          assert.equal(actions[1].checkAfterDelegation, undefined)
+          assert.equal(actions[1].context, '')
+          assert.ok(project.tasks.find((task) => task.id === first.key).checkAfterDelegation)
+        }
+        assert.equal(project.tasks.filter((task) => task.title === first.title).length, 1)
+        assert.equal(reply.status(), 400)
+        const { error } = await reply.json()
+        assert.match(error, control.expectedError)
+        await page.getByText(error, { exact: true }).waitFor()
+      },
+    )
+  }
 
   await t.test(
     'a late receipt retires only the submitted version after the draft was reopened and edited',
