@@ -35,6 +35,8 @@ import { useTaskDraft } from '../useTaskDraft'
 import { delegatedWait } from '../attention/delegatedWait.mjs'
 import { by as byId } from '../model'
 import { unique } from '../records'
+import { workSignals } from '../overview/waits.mjs'
+import type { Task, Worker } from '../types'
 import { gateAction, workGate } from '../attention/workGate.mjs'
 import { usePanel } from './context'
 import { Rich, Head, Block, Missing } from './Panel'
@@ -53,24 +55,48 @@ import { PendingContinuationNote, ReassignAction, ResumeSharing } from './Contin
 import { reportPicker, type ReportSelection } from './MoveReports'
 import { active, done, Status, TaskRow, Delegation, resumeTarget } from './TaskRows'
 
+type TaskReview = {
+  compare?: boolean
+  intent: 'move' | 'cancel'
+  target: string
+  destination?: Destination
+  refreshId?: string
+  commitCleared?: boolean
+  commit?: CommitChoice
+  reports?: ReportSelection
+  queue?: { attempt: string; filter: QueueFilter; previous?: string[] }
+  holdFor?: string
+}
+
+function moveTarget(t: Task, owner?: Worker) {
+  const turn = owner?.run
+  return {
+    id: t.id,
+    expectedWorker: t.worker,
+    expectedAssignmentVersion: t.assignmentVersion,
+    expectedStatus: t.status,
+    expectedTurnId: turn?.task === t.id ? (turn.turn ?? null) : null,
+  }
+}
+
 export function TaskPanel() {
-  const { p, panel, parentPanel, run, act, open, close, busy } = usePanel()
+  const { p, snapshot, panel, parentPanel, run, act, open, close, busy } = usePanel()
   const t = p.tasks.find((x) => x.id === panel.id)
   const parent = p.tasks.find((x) => x.id === (t ? t.parent : panel.source))
   const [edit, setEdit] = useState<{ checkedStop?: string } | null>(
     !panel.id || panel.tab === 'edit' ? {} : null,
   )
-  const [review, setReview] = useState<{
-    intent: 'move' | 'cancel'
-    target: string
-    destination?: Destination
-    refreshId?: string
-    commitCleared?: boolean
-    commit?: CommitChoice
-    reports?: ReportSelection
-    queue?: { attempt: string; filter: QueueFilter; previous?: string[] }
-    holdFor?: string
-  }>()
+  const owner = t && byId(p, t.worker)
+  const [review, setReview] = useState<TaskReview | undefined>(() => {
+    // A queue may advance while the panel loads. Open once, only for the
+    // exact wait the developer clicked. Never carry a recipient into it.
+    const request = panel.compareMove
+    if (!request || !t || !snapshot || unique(snapshot.projects, request.project) !== p) return
+    const row = workSignals([p], Date.now(), snapshot).find((r) => r.compare?.id === t.id)
+    const current = row?.compare?.compareMove
+    if (!current || JSON.stringify(current) !== JSON.stringify(request)) return
+    return { intent: 'move', target: JSON.stringify([p.id, moveTarget(t, owner)]), compare: true }
+  })
   const [visibleCommits, setVisibleCommits] = useState<string[]>([])
   const choice = review?.commit
   const staleCommit = !!choice && !visibleCommits.includes(choice.binding)
@@ -78,7 +104,6 @@ export function TaskPanel() {
   const recipient = useRef<HTMLSelectElement>(null)
   const [stopHeld, setStopHeld] = useState(false)
   const actionsBlocked = busy || stopHeld
-  const owner = t && byId(p, t.worker)
   const resume = useResumeOutcomes(edit ? undefined : t)
   const moveTask = review?.intent === 'move' ? t : undefined
   const pin = review?.destination
@@ -221,13 +246,7 @@ export function TaskPanel() {
   const turn = owner?.run
   const stopping = turn?.task === t.id && !!turn.stop
   const stopIssue = stopping && p.issues.find((issue) => issue.id === turn.stopIssue && liveStop(p, issue))
-  const target = {
-    id: t.id,
-    expectedWorker: t.worker,
-    expectedAssignmentVersion: t.assignmentVersion,
-    expectedStatus: t.status,
-    expectedTurnId: turn?.task === t.id ? (turn.turn ?? null) : null,
-  }
+  const target = moveTarget(t, owner)
   const reviewed = JSON.stringify([p.id, target])
   const changed =
     !!review &&
@@ -610,6 +629,7 @@ export function TaskPanel() {
                   !actionsBlocked &&
                   !!p.accountRecommendations?.order.length && (
                     <MoveAdvicePanel
+                      startOpen={review.compare}
                       task={t}
                       choose={(worker) => {
                         if (worker.id === t.worker || unique(destinations, worker.id) !== worker) return

@@ -204,3 +204,97 @@ test('thread mismatch follows delivery and resume priority without duplicating o
   assert.equal(overdue[0].label, 'Overdue')
   assert.match(overdue[0].detail, /Thread account mismatch/)
 })
+
+function comparable() {
+  const owner = { ...agent, missionVersion: 'owner-v1' }
+  const peer = { ...owner, id: 'peer', accountId: 'default', missionVersion: 'peer-v1' }
+  const head = { ...task, assignmentVersion: 'head-v1' }
+  const p = project({
+    workers: [owner, peer],
+    tasks: [head, { ...head, id: 'next', assignmentVersion: 'next-v1' }],
+    accountRecommendations: { revision: 3, order: [{ id: primary.id, name: primary.name }] },
+  })
+  return { p, head, owner, peer }
+}
+
+test('account waits offer an unselected comparison for the exact head alongside Task and Connection settings', () => {
+  const { p, head, owner } = comparable()
+  p.messages.push({ ...message, defer: true })
+  const before = structuredClone(p)
+  for (const state of [
+    snapshot(primary, { ...work, online: false }),
+    snapshot(primary, { ...work, signedIn: false }),
+    snapshot(primary),
+  ]) {
+    const signals = read(p, state)
+    assert.equal(signals.length, 1)
+    const [row] = signals
+    const panel = { kind: 'task', id: head.id }
+    assert.deepEqual(row.panel, panel)
+    assert.deepEqual(row.secondary.panel, { kind: 'settings', tab: 'account' })
+    assert.deepEqual(row.compare, {
+      ...panel,
+      compareMove: {
+        project: p.id,
+        worker: owner.id,
+        owner: owner.missionVersion,
+        assignment: head.assignmentVersion,
+        revision: 3,
+      },
+    })
+  }
+  assert.deepEqual(p, before)
+})
+
+test('comparison is unavailable for stale, ambiguous, ineligible or already bound work', () => {
+  for (const change of [
+    ({ p }) => (p.activityStale = true),
+    ({ p }) => (p.accountRecommendations.order = []),
+    ({ owner }) => delete owner.missionVersion,
+    ({ head }) => delete head.assignmentVersion,
+    ({ peer }) => (peer.archived = true),
+    ({ peer }) => delete peer.missionVersion,
+    ({ peer }) => (peer.accountId = 'unapproved'),
+    ({ peer }) => (peer.threadAccountMismatch = true),
+    ({ peer }) => (peer.lead = true),
+    ({ p }) => p.accountRecommendations.order.push({ ...p.accountRecommendations.order[0] }),
+    ({ owner }) => (owner.threadAccountMismatch = true),
+    ({ head }) => (head.planOnly = true),
+    ({ head }) => (head.moveCommit = {}),
+    ({ head }) => (head.handoff = {}),
+    ({ head }) => (head.evidence = { kind: 'check' }),
+    ({ p, head }) => p.tasks.push({ ...head }),
+  ]) {
+    const f = comparable()
+    change(f)
+    const [row] = read(f.p)
+    assert.deepEqual(row.panel, { kind: 'task', id: f.head.id }, String(change))
+    assert.equal(row.compare, undefined, String(change))
+  }
+  const { p, owner, peer } = comparable()
+  assert.deepEqual(read({ ...p, demo: true }), [])
+  assert.deepEqual(read({ ...p, workers: [...p.workers, { ...owner }] }), [])
+  assert.deepEqual(read({ ...p, workers: [{ ...owner, run: { key: 'active' } }, peer] }), [])
+  const [checking] = read(p, snapshot(primary, { ...work, signedIn: undefined }))
+  assert.equal(checking.compare, undefined)
+})
+
+test('a delivery or reply-bound assignment keeps its receipt route even when it targets the queue head', () => {
+  const { p, head } = comparable()
+  for (const [delivery, panel] of [
+    [message, { kind: 'message', id: message.id }],
+    [
+      { ...message, resume: head.id },
+      { kind: 'task', id: head.id },
+    ],
+    [
+      { ...message, resume: 'next' },
+      { kind: 'task', id: 'next' },
+    ],
+  ]) {
+    const [row] = read({ ...p, messages: [delivery] })
+    assert.deepEqual(row.panel, panel)
+    assert.deepEqual(row.secondary.panel, { kind: 'settings', tab: 'account' })
+    assert.equal(row.compare, undefined)
+  }
+})

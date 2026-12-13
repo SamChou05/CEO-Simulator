@@ -1,3 +1,4 @@
+import { comparableTask, versionedAgent } from '../details/moveEligibility.mjs'
 import { queueBlockers } from '../missions/capacityPreview.mjs'
 
 /** @typedef {Pick<import('../types').Snapshot,'accounts'|'online'|'signedIn'>} Connections */
@@ -64,6 +65,19 @@ export function accountWaits(project, snapshot, tasks, checks, holds) {
     if (workers.has(w.id)) blocked.add(w.id)
     workers.set(w.id, w)
   }
+  const prefs = project.accountRecommendations
+  const approved = new Set(prefs?.order?.map((a) => a.id))
+  // Index possible recipients only. Current queues, settings, quota and
+  // checkout conflicts are compared when the developer opens the picker.
+  const recipients =
+    approved.size &&
+    prefs?.order.length === approved.size &&
+    Number.isSafeInteger(prefs.revision) &&
+    prefs.revision > 0 &&
+    tasks.size === project.tasks.length &&
+    workers.size === project.workers.length
+      ? project.workers.filter((w) => versionedAgent(w) && approved.has(w.accountId ?? 'default'))
+      : []
   const heads = new Map()
   for (const task of project.tasks) {
     if (task.status === 'working' || task.status === 'blocked') blocked.add(task.worker)
@@ -105,7 +119,36 @@ export function accountWaits(project, snapshot, tasks, checks, holds) {
           routine: true,
         }
       : accountWait(snapshot, w)
-    if (reason) waits.set(head, reason)
+    if (!reason) continue
+    // Keep the original settings and evidence links. A reply can also name
+    // a queued task, but belongs to its receiving conversation.
+    if (
+      reason.secondary?.panel.kind === 'settings' &&
+      !deliveries.has(w.id) &&
+      prefs &&
+      tasks.get(head.id) === head &&
+      typeof head.assignmentVersion === 'string' &&
+      head.assignmentVersion.trim() &&
+      comparableTask(head) &&
+      versionedAgent(w) &&
+      (!head.parent || workers.has(tasks.get(head.parent)?.worker)) &&
+      recipients.some(
+        (peer) => peer.id !== w.id && peer.id !== tasks.get(head.parent)?.worker && !!peer.lead === !!w.lead,
+      )
+    ) {
+      reason.compare = {
+        kind: 'task',
+        id: head.id,
+        compareMove: {
+          project: project.id,
+          worker: w.id,
+          owner: w.missionVersion,
+          assignment: head.assignmentVersion,
+          revision: prefs.revision,
+        },
+      }
+    }
+    waits.set(head, reason)
   }
   return waits
 }

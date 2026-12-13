@@ -196,6 +196,8 @@ To change an assignment before launch, open **Launch preview → Accounts & mode
 
 Pins stay in the draft in this browser across reloads. Changing a stage’s owner or account clears that pin. If browser storage is unavailable, pins last for this tab only. Templates and exports omit them. An account can go offline after you apply a switch. Work waits on the selected agent until you intervene or it can start. Relay never chooses a replacement on its own.
 
+When an account is offline or signed out, go to **Overview → Work to check**. If the next task can be compared with another agent on an approved account, **Compare agents** opens its [reassignment review](#move-an-assignment-between-agents) with the original owner still selected. Use **Connection settings** to restore the original profile. Replies and other immediate messages stay with their thread.
+
 If **Thread account mismatch** appears in Overview, Relay could not verify a queued agent’s saved thread against its configured account. Open the affected thread and check the profile before reassigning the work. A signed-in account alone cannot clear this hold.
 
 Provider permissions remain unverified. Manual quota checks stay in this tab for up to five minutes or until the reported reset. A full window, including an additional limit whose scope is unknown, rules out a suggestion. After a disconnect, refresh previously checked accounts in **Usage**. An unchecked quota gives no assurance of remaining capacity.

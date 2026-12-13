@@ -12,7 +12,7 @@ import { pausedRecipientIndex } from '../../server/paused-recipient.mjs'
 /** @typedef {import('../types').Panel} Panel */
 /** @typedef {{task:string, run:import('../checks/types').CheckRun}} RunningCheck */
 /** @typedef {{kind: 'capacity'|'turns'|'peer'|'mission', reason:string, worker:string, root:string, task?:string, message?:string}} Wait */
-/** @typedef {{label:string, detail?:string, secondary?:{label:string, panel:Panel}, routine?:boolean}} Reason */
+/** @typedef {{label:string, detail?:string, secondary?:{label:string, panel:Panel}, compare?: Panel, routine?:boolean}} Reason */
 /** @typedef {Reason & {project:Project, worker:string, panel:Panel, key:string, at:number, title:string}} WorkSignal */
 
 /** @param {Wait} hold @returns {Reason} */

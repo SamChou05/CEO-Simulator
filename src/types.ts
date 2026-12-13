@@ -397,6 +397,7 @@ export type Snapshot = {
   projects: Project[]
 }
 export type Panel = {
+  compareMove?: { project: string; worker: string; owner: string; assignment: string; revision: number }
   importThread?: { id: string; cwd: string; accountId?: string }
   replyFork?: {
     project: string

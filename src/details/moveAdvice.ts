@@ -2,6 +2,7 @@ import { agentAvailability, agentRoster } from '../missions/agentAvailability'
 import { accountAdvice } from '../missions/compareAccounts'
 import { unique, uniqueById } from '../records'
 import type { Project, Snapshot, Task, Worker } from '../types'
+import { comparableTask, versionedAgent } from './moveEligibility.mjs'
 import { moveEndpoint } from './moveEndpoint'
 
 export type MoveAdvice = {
@@ -9,16 +10,6 @@ export type MoveAdvice = {
   until?: number
   suggestion?: { to: Worker; account: string; reason: string; stamp: string }
   rows: { id: string; name: string; detail: string }[]
-}
-
-function versioned(worker?: Worker): worker is Worker {
-  return (
-    !!worker &&
-    !worker.archived &&
-    !worker.threadAccountMismatch &&
-    typeof worker.missionVersion === 'string' &&
-    !!worker.missionVersion.trim()
-  )
 }
 
 function identity(w: Worker) {
@@ -48,16 +39,7 @@ export function moveAdvice(
   if (
     p.demo ||
     !prefs?.order?.length ||
-    !['queued', 'waiting', 'interrupted', 'failed'].includes(task.status) ||
-    task.planOnly ||
-    task.proposal ||
-    task.moveCommit ||
-    task.handoff ||
-    task.delegatedWait ||
-    task.resultBrief ||
-    task.resultFilter ||
-    ['handoff', 'result', 'check', 'finding'].includes(task.evidence?.kind ?? '') ||
-    task.checkRuns?.at(-1)?.status === 'running' ||
+    !comparableTask(task) ||
     p.workers.some((w) => w.run?.task === task.id) ||
     p.issues.some((i) => !i.closed && i.task === task.id && i.stop?.active)
   )
@@ -72,7 +54,7 @@ export function moveAdvice(
     !Array.isArray(task.deps) ||
     typeof task.assignmentVersion !== 'string' ||
     !task.assignmentVersion.trim() ||
-    !versioned(from) ||
+    !versionedAgent(from) ||
     (task.parent !== undefined && (!parent || !unique(p.workers, parent.worker))) ||
     uniqueById(p.workers).length !== p.workers.length ||
     uniqueById(prefs.order).length !== prefs.order.length ||
@@ -90,7 +72,7 @@ export function moveAdvice(
   for (const [account, workers] of roster.byAccount) {
     roster.byAccount.set(
       account,
-      workers.filter((w) => w !== from && w.id !== parent?.worker && versioned(w)),
+      workers.filter((w) => w !== from && w.id !== parent?.worker && versionedAgent(w)),
     )
   }
   const { matches, suggestedId } = agentAvailability(p, snapshot, from, checks, roster, {
