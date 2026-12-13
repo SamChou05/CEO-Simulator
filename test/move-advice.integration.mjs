@@ -56,7 +56,16 @@ async function disconnect(client) {
 test(
   'a reviewed file assignment waits for the suggested account and starts there only once',
   { timeout: 25000 },
-  async (t) => {
+  trial(false),
+)
+test(
+  'an explicit idle alternative on the approved account starts once without charging the primary',
+  { timeout: 25000 },
+  trial(true),
+)
+
+function trial(alternative) {
+  return async (t) => {
     const title = 'Review the account guide'
     const files = 'docs/accounts.md'
     const reply = Promise.withResolvers()
@@ -92,7 +101,10 @@ test(
       // assignment's reviewed model or depend on an unavailable default.
       const profile = { role: 'Docs', model: work.accountDefault, effort: 'medium' }
       const original = await act('worker', { ...profile, name: 'Ada' })
-      const target = await act('worker', { ...profile, name: 'Bea', accountId: 'work' })
+      const primary = await act('worker', { ...profile, name: 'Bea', accountId: 'work' })
+      const target = alternative
+        ? await act('worker', { ...profile, name: 'Cy', accountId: 'work' })
+        : primary
       await disconnect(c)
       const key = await act('task', { title, files: 'docs/old.md', worker: original, review: false })
       function review() {
@@ -112,8 +124,19 @@ test(
       }
       assert.equal(review().advice, undefined)
       await act('accountRecommendations', { order, expectedRevision: 0 })
+      function select(advice) {
+        assert.equal(advice.suggestion?.to.id, primary)
+        if (!alternative) return advice.suggestion
+        const { agents } = advice.rows.find((row) => row.id === 'work')
+        assert.ok(Array.isArray(agents), 'Expected individual choices on the Work profile')
+        assert.equal(agents.find((a) => a.to.id === primary)?.choice, advice.suggestion)
+        const other = agents.find((a) => a.to.id === target)
+        assert.ok(other?.choice && !other.wait)
+        assert.notEqual(other.choice.stamp, advice.suggestion.stamp)
+        return other.choice
+      }
       const earlier = review()
-      assert.equal(earlier.advice?.suggestion?.to.id, target)
+      const prior = select(earlier.advice)
       await act('editTask', {
         id: key,
         title,
@@ -122,30 +145,30 @@ test(
         expectedAssignmentVersion: earlier.task.assignmentVersion,
       })
       const { task, advice } = review()
-      const suggestion = advice?.suggestion
-      assert.ok(suggestion, JSON.stringify(advice))
+      const choice = select(advice)
+      assert.ok(choice, JSON.stringify(advice))
       assert.deepEqual(
         advice.rows.map((row) => row.id),
         ['default', 'work'],
       )
       assert.match(advice.rows[0].detail, /offline/i)
-      assert.equal(suggestion.to.id, target)
-      assert.match(suggestion.account, /work/i)
-      assert.ok(suggestion.reason.includes(profile.model))
-      assert.match(suggestion.reason, /medium/i)
-      assert.match(suggestion.reason, /quota unchecked/i)
-      assert.match(suggestion.reason, /provider permissions unknown/i)
-      assert.notEqual(suggestion.stamp, earlier.advice.suggestion.stamp)
-      assert.ok(suggestion.stamp)
-      assert.equal(review().advice.suggestion.stamp, suggestion.stamp)
+      assert.equal(choice.to.id, target)
+      assert.match(choice.account, /work/i)
+      assert.ok(choice.reason.includes(profile.model))
+      assert.match(choice.reason, /medium/i)
+      assert.match(choice.reason, /quota unchecked/i)
+      assert.match(choice.reason, /provider permissions unknown/i)
+      assert.notEqual(choice.stamp, prior.stamp)
+      assert.ok(choice.stamp)
+      assert.equal(select(review().advice).stamp, choice.stamp)
       queued(original)
       // Prepare the usual Task detail action while Work is available. Only
       // this explicit choice may move the task, even if Work drops in flight.
       const move = {
         key: id(),
         id: task.id,
-        worker: suggestion.to.id,
-        expectedOwner: suggestion.to.missionVersion,
+        worker: choice.to.id,
+        expectedOwner: choice.to.missionVersion,
         expectedWorker: task.worker,
         expectedAssignmentVersion: task.assignmentVersion,
         expectedStatus: task.status,
@@ -156,7 +179,9 @@ test(
         /assignment changed/i,
       )
       await disconnect(work)
-      assert.equal(review().advice?.suggestion, undefined)
+      const offline = review().advice
+      assert.equal(offline?.suggestion, undefined)
+      assert.ok(!offline?.rows.some((row) => row.agents?.some((agent) => agent.choice)))
       queued(original)
       assert.equal(await act('reassign', move), key)
       queued(target)
@@ -186,6 +211,11 @@ test(
       assert.equal(pool.accountOf(worker.codex), 'work')
       assert.deepEqual(starts, [[worker.codex, attempt.turn]])
       assert.equal(saved.usage.roots['task:' + key].total, 1)
+      assert.deepEqual(Object.keys(saved.usage.workers), ['worker:' + target])
+      if (alternative) {
+        const idle = saved.workers.find((w) => w.id === primary)
+        assert.ok(!idle.run && !idle.chat.length)
+      }
       assert.equal(requests.length, 1)
       assert.doesNotMatch(
         JSON.stringify(requests),
@@ -207,5 +237,5 @@ test(
       pool.close()
       await Promise.all(exits)
     }
-  },
-)
+  }
+}

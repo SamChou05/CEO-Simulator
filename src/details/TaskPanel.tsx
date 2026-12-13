@@ -1,4 +1,4 @@
-import { Activity, useRef, useState } from 'react'
+import { Activity, useLayoutEffect, useRef, useState } from 'react'
 import {
   ArrowUp,
   Check,
@@ -107,6 +107,16 @@ export function TaskPanel() {
   const resume = useResumeOutcomes(edit ? undefined : t)
   const moveTask = review?.intent === 'move' ? t : undefined
   const pin = review?.destination
+  const focusChoice = useRef<string | undefined>(undefined)
+  // Let the review lay out first. A long list can leave the selector far
+  // above the viewport, especially when a shared checkout has no review card.
+  useLayoutEffect(() => {
+    const id = focusChoice.current
+    focusChoice.current = undefined
+    if (!id || id !== pin?.id || recipient.current?.value !== id) return
+    recipient.current.focus({ preventScroll: true })
+    recipient.current.scrollIntoView({ block: 'start' })
+  }, [pin])
   const sourceAttempt = moveTask?.assignmentVersion && owner ? moveSourceAttempt(p, moveTask) : undefined
   const noteAttempt = pin?.missionVersion && pin.id !== t?.worker ? sourceAttempt : undefined
   const moveBrief = useMoveBrief(
@@ -601,6 +611,7 @@ export function TaskPanel() {
                   Reassign to
                   <select
                     ref={recipient}
+                    style={{ scrollMarginBlockStart: 'clamp(115px, 20dvh, 160px)' }}
                     autoFocus
                     disabled={actionsBlocked}
                     value={assigned?.id || ''}
@@ -633,8 +644,8 @@ export function TaskPanel() {
                       task={t}
                       choose={(worker) => {
                         if (worker.id === t.worker || unique(destinations, worker.id) !== worker) return
+                        focusChoice.current = worker.id
                         setReview({ intent: 'move', target: reviewed, destination: moveDestination(worker) })
-                        recipient.current?.focus({ preventScroll: true })
                       }}
                     />
                   )}

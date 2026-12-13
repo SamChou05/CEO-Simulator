@@ -214,7 +214,12 @@ test('a child cannot move to the parent agent or rely on a missing parent', () =
   task.assignmentVersion = assignmentVersion(task)
   assert.equal(advice()?.suggestion, undefined)
   p.tasks.push({ id: task.parent, worker: 'near', status: 'waiting', deps: [task.id] })
-  assert.equal(advice().suggestion.to, far)
+  const { suggestion, rows } = advice()
+  assert.equal(suggestion.to, far)
+  assert.deepEqual(
+    rows[1].agents.map((a) => a.to.id),
+    [far.id],
+  )
 })
 
 test('active file overlap is checkout-specific, including worktree changes', () => {
@@ -267,5 +272,87 @@ test('observed quota expiry invalidates the suggestion at the exact reset time',
   await report(20)
   assert.equal(advice().until, until)
   assert.equal(advice(until - 1).suggestion.to, near)
-  assert.equal(advice(until).suggestion, undefined)
+  assert.ok(advice(until - 1).rows[1].agents[1].choice)
+  const expired = advice(until)
+  assert.equal(expired.suggestion, undefined)
+  assert.deepEqual(expired.rows[1].agents, [])
+})
+
+test('same-name alternatives keep roster order and bind recommendation changes in both directions', () => {
+  const { near, far, advice } = fixture()
+  const { suggestion, rows } = advice()
+  assert.deepEqual(rows[0].agents, [])
+  const [first, other] = rows[1].agents
+  assert.equal(first.to, near)
+  assert.equal(first.choice, suggestion)
+  assert.equal(other.to, far)
+  assert.equal(other.choice.to, far)
+  assert.notEqual(other.choice.stamp, first.choice.stamp)
+  assert.equal(other.choice.stamp, advice(now + 1).rows[1].agents[1].choice.stamp)
+
+  near.queuePaused = true
+  const promoted = advice()
+  assert.deepEqual(promoted.rows[1].agents[0], { to: near, wait: 'Agent queue paused' })
+  assert.equal(promoted.suggestion, promoted.rows[1].agents[1].choice)
+  assert.notEqual(promoted.suggestion.stamp, other.choice.stamp)
+  near.queuePaused = false
+  assert.notEqual(promoted.suggestion.stamp, advice().rows[1].agents[1].choice.stamp)
+})
+
+test('held matches explain their own waits without offering a hidden fallback', () => {
+  const { p, near, far, accounts, advice } = fixture()
+  p.tasks.push({ id: 'edit', worker: 'owner', status: 'working', files: 'docs', deps: [] })
+  far.queuePaused = true
+  const { rows, suggestion } = advice()
+  assert.equal(suggestion, undefined)
+  assert.deepEqual(rows[1].agents, [
+    { to: near, wait: 'Files in use · overlap review' },
+    { to: far, wait: 'Agent queue paused' },
+  ])
+  assert.equal(rows[1].detail, rows[1].agents[0].wait)
+  far.queuePaused = false
+  accounts[1].online = false
+  assert.deepEqual(advice().rows[1].agents, [])
+  accounts[1].online = true
+  accounts.push({ ...accounts[1] })
+  assert.deepEqual(advice().rows[1].agents, [])
+})
+
+test('choices across duplicate account names bind the exact profile and recipient version', () => {
+  const { p, task, near, far, accounts, snapshot, advice } = fixture()
+  accounts[0].name = p.accountRecommendations.order[0].name = 'Default'
+  far.accountId = 'work'
+  far.missionVersion = missionVersion(p, far, snapshot)
+  near.chat.push({ text: 'private chat' })
+  task.context = 'private instructions'
+  task.assignmentVersion = assignmentVersion(task)
+  const { suggestion, rows } = advice()
+  assert.deepEqual(
+    rows.map((r) => r.name),
+    ['Default (work)', 'Default (default)'],
+  )
+  assert.equal(suggestion, rows[0].agents[0].choice)
+  assert.equal(suggestion.account, rows[0].name)
+  const alternate = rows[1].agents[0].choice
+  assert.equal(alternate.account, rows[1].name)
+  assert.equal(alternate.to, near)
+  assert.doesNotMatch(alternate.stamp, /private|docs\/api/)
+  near.missionVersion = 'changed'
+  assert.notEqual(advice().rows[1].agents[0].choice.stamp, alternate.stamp)
+  near.threadAccountMismatch = true
+  assert.deepEqual(advice().rows[1].agents, [])
+  p.workers.push({ ...far })
+  assert.deepEqual(advice().rows, [])
+})
+
+test('current waits do not predict queue order or delivery after a move', () => {
+  const { p, task, advice } = fixture()
+  p.tasks.push({ id: 'later', worker: 'near', status: 'queued', deps: [] })
+  p.messages.push({ id: 'ask', kind: 'question', state: 'sent', task: task.id, from: 'owner', to: 'far' })
+  const { suggestion, rows } = advice()
+  assert.equal(suggestion, undefined)
+  assert.deepEqual(
+    rows[1].agents.map((a) => a.wait),
+    ['Has queued work', 'Has a pending message'],
+  )
 })

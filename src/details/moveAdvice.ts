@@ -3,13 +3,32 @@ import { accountAdvice } from '../missions/compareAccounts'
 import { unique, uniqueById } from '../records'
 import type { Project, Snapshot, Task, Worker } from '../types'
 import { comparableTask, versionedAgent } from './moveEligibility.mjs'
-import { moveEndpoint } from './moveEndpoint'
+
+export type MoveChoice = { to: Worker; account: string; reason: string; stamp: string }
+type Agent = { to: Worker; wait?: string; choice?: MoveChoice }
 
 export type MoveAdvice = {
   wait?: string
   until?: number
-  suggestion?: { to: Worker; account: string; reason: string; stamp: string }
-  rows: { id: string; name: string; detail: string }[]
+  suggestion?: MoveChoice
+  rows: { id: string; name: string; detail: string; agents: Agent[] }[]
+}
+
+// Approved rows can include missing accounts. Choices must disambiguate
+// against the live catalog, including profiles outside the approved order.
+function labels(accounts: { id: string; name: string }[]) {
+  const counts = new Map<string, number>()
+  for (const { name } of accounts) counts.set(name, (counts.get(name) ?? 0) + 1)
+  return (id: string, name: string) => ((counts.get(name) ?? 0) > 1 ? name + ' (' + id + ')' : name)
+}
+
+// Compare current queues. A move can change task order or dismiss a question,
+// so a busy queue today doesn't prove what will run before this assignment.
+function currentWait(reason: string) {
+  if (reason === 'Queued work ahead') return 'Has queued work'
+  if (reason === 'Message ahead') return 'Has a pending message'
+  if (reason === 'Owner busy') return 'Agent busy'
+  return reason.replace(/^Stage 1 · /, '')
 }
 
 function identity(w: Worker) {
@@ -45,7 +64,8 @@ export function moveAdvice(
   )
     return
 
-  const from = unique(p.workers, task.worker)
+  const workers = new Map(uniqueById(p.workers).map((w) => [w.id, w]))
+  const from = workers.get(task.worker)
   const parent = unique(p.tasks, task.parent)
   if (
     !snapshot?.projects ||
@@ -55,8 +75,8 @@ export function moveAdvice(
     typeof task.assignmentVersion !== 'string' ||
     !task.assignmentVersion.trim() ||
     !versionedAgent(from) ||
-    (task.parent !== undefined && (!parent || !unique(p.workers, parent.worker))) ||
-    uniqueById(p.workers).length !== p.workers.length ||
+    (task.parent !== undefined && (!parent || !workers.has(parent.worker))) ||
+    workers.size !== p.workers.length ||
     uniqueById(prefs.order).length !== prefs.order.length ||
     prefs.order.some((a) => typeof a.name !== 'string' || !a.name.trim()) ||
     !Number.isFinite(now)
@@ -69,10 +89,10 @@ export function moveAdvice(
   // Keep every worker in the live capacity, queue and checkout scans. Only
   // narrow the candidate lists, before the mission ranking can retain self.
   const roster = agentRoster(p, snapshot)
-  for (const [account, workers] of roster.byAccount) {
+  for (const [account, candidates] of roster.byAccount) {
     roster.byAccount.set(
       account,
-      workers.filter((w) => w !== from && w.id !== parent?.worker && versionedAgent(w)),
+      candidates.filter((w) => w !== from && w.id !== parent?.worker && versionedAgent(w)),
     )
   }
   const { matches, suggestedId } = agentAvailability(p, snapshot, from, checks, roster, {
@@ -80,28 +100,15 @@ export function moveAdvice(
     stages: [1],
   })
 
-  const role = from.lead ? 'lead' : 'worker'
-  const rows = checks.map(({ id, name, reason, match }) => {
-    const agents = matches.get(id)
-    const idle = agents?.some((a) => !a.reason)
-    const blocked = agents?.[0]?.reason?.replace(/^Stage 1 · /, '')
-    const detail = !match ? reason : idle ? 'Idle ' + role : blocked || 'No other compatible ' + role
-    const duplicate = checks.some((c) => c.id !== id && c.name === name)
-    return { id, name: duplicate ? name + ' (' + id + ')' : name, detail }
-  })
-  const until = Math.min(...checks.map((c) => c.until ?? Infinity))
-  const advice: MoveAdvice = { rows }
-  if (Number.isFinite(until)) advice.until = until
-  const to = unique(p.workers, suggestedId)
-  if (!to) return advice
-  const check = checks.find((c) => c.match && c.id === (to.accountId ?? 'default'))
-  if (!check) return advice
-  const { account } = moveEndpoint(p, snapshot, to)
-  const preference = preferred === check ? ' · Preferred account' : ''
-  const reason = 'Idle ' + role + preference + ' · ' + check.reason + ' · Provider permissions unknown'
-  // Review-local only. A fresh lookup must still choose the same recipient
-  // under the same reviewed settings. Don't bind to wall-clock ticks or chat.
-  const stamp = JSON.stringify([
+  // Bind the assignment and source once for all choices. The destination
+  // also binds its recommendation status so a click can't silently promote
+  // or demote a reviewed alternative. Keep chat and task content out.
+  const accounts = snapshot.accounts ?? []
+  const accountLabel = labels(accounts)
+  const rowLabel = labels(checks)
+  const sourceId = from.accountId ?? 'default'
+  const source = unique(accounts, sourceId)
+  const review = JSON.stringify([
     p.id,
     p.cwd,
     p.branch,
@@ -109,17 +116,44 @@ export function moveAdvice(
     task.id,
     task.assignmentVersion,
     task.status,
-    task.files,
     task.attempts?.at(-1)?.id,
     task.parent,
     parent?.worker,
     identity(from),
-    moveEndpoint(p, snapshot, from).account,
-    identity(to),
-    account,
-    reason,
-    check.until,
+    source && accountLabel(sourceId, source.name),
   ])
-  advice.suggestion = { to, account, reason, stamp }
+
+  const role = from.lead ? 'lead' : 'worker'
+  const advice: MoveAdvice = { rows: [] }
+  for (const check of checks) {
+    const { id, name, until } = check
+    if (until !== undefined && Number.isFinite(until))
+      advice.until = Math.min(until, advice.until ?? Infinity)
+    const agents: Agent[] = []
+    if (check.match) {
+      const account = accountLabel(id, name)
+      const preference = preferred === check ? ' · Preferred account' : ''
+      const reason = 'Idle ' + role + preference + ' · ' + check.reason + ' · Provider permissions unknown'
+      for (const match of matches.get(id) ?? []) {
+        const to = workers.get(match.id)
+        if (!to || (to.accountId ?? 'default') !== id) continue
+        if (match.reason) {
+          agents.push({ to, wait: currentWait(match.reason) })
+          continue
+        }
+        const recommended = to.id === suggestedId
+        const stamp = review + '\n' + JSON.stringify([identity(to), account, reason, until, recommended])
+        const choice = { to, account, reason, stamp }
+        agents.push({ to, choice })
+        if (recommended) advice.suggestion = choice
+      }
+    }
+    const detail = !check.match
+      ? check.reason
+      : agents.some((a) => a.choice)
+        ? 'Idle ' + role
+        : agents[0]?.wait || 'No other compatible ' + role
+    advice.rows.push({ id, name: rowLabel(id, name), detail, agents })
+  }
   return advice
 }
